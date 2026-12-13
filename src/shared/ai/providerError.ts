@@ -22,6 +22,9 @@ const TERMINATED_RESPONSE_MESSAGE = 'Invalid response: response processing termi
 const UNPROCESSABLE_RESPONSE_MESSAGE =
   'Invalid response: the provider response could not be processed. Retry or check the provider endpoint and model.'
 
+export const PROXY_413_ERROR_MESSAGE =
+  'Upstream proxy rejected the request (HTTP 413 Request Entity Too Large): the request body exceeded the proxy size limit.'
+
 interface ProviderErrorSource {
   message?: unknown
   responseBody?: unknown
@@ -78,6 +81,31 @@ function providerPayloadText(value: unknown): string {
   return actionableText(value)
 }
 
+function validationIssueText(...containers: Array<Record<string, unknown> | null>): string {
+  for (const container of containers) {
+    if (!Array.isArray(container?.issues)) continue
+    for (const issue of container.issues) {
+      if (!issue || typeof issue !== 'object' || Array.isArray(issue)) continue
+      const issueMessage = providerPayloadText(issue.message)
+      if (!issueMessage) continue
+
+      const rawPath = Array.isArray(issue.path)
+        ? issue.path
+            .filter(
+              (segment) => typeof segment === 'number' || (typeof segment === 'string' && segment.trim().length > 0)
+            )
+            .map((segment) => String(segment).trim())
+            .join('.')
+        : ''
+      const pathText = providerPayloadText(rawPath)
+      const combined = pathText ? `${pathText}: ${issueMessage}` : issueMessage
+      const safeText = providerPayloadText(combined)
+      if (safeText) return safeText
+    }
+  }
+  return ''
+}
+
 function payloadText(value: unknown, decodeDepth = 0): string {
   if (typeof value === 'string') {
     if (value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH || decodeDepth >= MAX_PROVIDER_ERROR_DECODE_DEPTH) return ''
@@ -96,6 +124,8 @@ function payloadText(value: unknown, decodeDepth = 0): string {
   const detailError =
     detail?.error && typeof detail.error === 'object' ? (detail.error as Record<string, unknown>) : null
 
+  const issueText = validationIssueText(error, payload, detailError, detail)
+  if (issueText) return issueText
   return (
     [error?.message, payload.message, detailError?.message, detail?.message, payload.msg, payload.detail, payload.error]
       .map(providerPayloadText)
@@ -128,11 +158,16 @@ function providerErrorCodes(value: unknown, decodeDepth = 0): string {
 }
 
 const CLAUDE_CODE_REJECTION_PREFIX = /^API Error: Request rejected \(\d{3}\) \u00b7 /
-const HTTP_STATUS_JSON_PREFIX = /^(?:API Error:\s*[45]\d{2}\s+|[45]\d{2}:\s*)/i
+const HTTP_STATUS_JSON_PREFIX =
+  /^(?:(?:Compaction failed:\s*)?Summarization failed:\s*[45]\d{2}:?\s+|API Error:\s*[45]\d{2}\s+|[45]\d{2}:\s*)/i
 
 /** Drops the `API Error: Request rejected (429) · ` prefix Claude Code puts before a provider's own rejection text. */
 export function stripClaudeCodeRejectionPrefix(text: string): string {
-  return text.replace(CLAUDE_CODE_REJECTION_PREFIX, '')
+  const stripped = text.replace(CLAUDE_CODE_REJECTION_PREFIX, '')
+  if (stripped.replace(/^(?:API Error:\s*)?400\s+/i, '') === PROXY_413_ERROR_MESSAGE) {
+    return PROXY_413_ERROR_MESSAGE
+  }
+  return stripped
 }
 
 // Claude Code formats HTTP rejections as `API Error: 400 {"error":{"message":"..."}}`;

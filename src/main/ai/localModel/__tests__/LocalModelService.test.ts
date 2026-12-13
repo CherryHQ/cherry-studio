@@ -90,6 +90,41 @@ describe('lifecycle', () => {
     )
   })
 
+  it('waits for all startup sweeps touching a shared runtime before starting a download', async () => {
+    let releaseOcrSweep!: () => void
+    sweepStaleDownloads.mockImplementation((bundle: { id: string }) => {
+      if (bundle.id === OCR) {
+        return new Promise<void>((resolve) => {
+          releaseOcrSweep = resolve
+        })
+      }
+      return Promise.resolve()
+    })
+
+    const init = localModelService._doInit()
+    await vi.waitFor(() => expect(releaseOcrSweep).toBeDefined())
+
+    let sourceResolved = false
+    let releaseSource!: () => void
+    const download = localModelService.download(EMBEDDING, () => {
+      sourceResolved = true
+      return new Promise((resolve) => {
+        releaseSource = () => resolve('global-first')
+      })
+    })
+
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(sourceResolved).toBe(false)
+
+    releaseOcrSweep()
+    await init
+    await vi.waitFor(() => expect(sourceResolved).toBe(true))
+
+    await localModelService.cancel(EMBEDDING)
+    releaseSource()
+    await expect(download).resolves.toBe('cancelled')
+  })
+
   it('cancels an in-flight download on stop instead of leaving it to die with the process', async () => {
     const download = localModelService.download(EMBEDDING, () => new Promise(() => {}))
 

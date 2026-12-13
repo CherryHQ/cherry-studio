@@ -56,7 +56,12 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
   const presentation: ErrorToastPresentation = planQuota ? { type: 'warning' } : errorToastPresentations[category]
   const details = planQuota ? cloudPresentation.text : providerErrorText(serialized)
   const configure = provider
-    ? () => openSettingsTab(`/settings/provider?id=${encodeURIComponent(provider.id)}`)
+    ? () =>
+        openSettingsTab(
+          classification.navTarget === '/settings/profile'
+            ? '/settings/profile'
+            : `/settings/provider?id=${encodeURIComponent(provider.id)}`
+        )
     : undefined
   const billing = provider?.websites?.billing
   const actions = {

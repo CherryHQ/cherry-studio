@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "package": {
     "name": "CherryStudio",
-    "version": "2.2.5",
+    "version": "2.2.8",
     "description": "A powerful AI assistant for producer.",
     "homepage": "https://github.com/CherryHQ/cherry-studio"
   },
@@ -55,6 +55,10 @@
       {
         "id": "api_gateway",
         "path": "/app/api-gateway"
+      },
+      {
+        "id": "usage",
+        "path": "/app/usage"
       }
     ],
     "all": [
@@ -74,6 +78,7 @@
       "/app/release-notes",
       "/app/scheduled-tasks",
       "/app/translate",
+      "/app/usage",
       "/settings/about",
       "/settings/api-gateway",
       "/settings/appearance",
@@ -86,6 +91,7 @@
       "/settings/dependencies",
       "/settings/device-connections",
       "/settings/file-processing",
+      "/settings/gen-ui",
       "/settings/general",
       "/settings/local-agents",
       "/settings/local-models",
@@ -93,6 +99,7 @@
       "/settings/model",
       "/settings/notifications",
       "/settings/ocr",
+      "/settings/plugins",
       "/settings/profile",
       "/settings/prompts",
       "/settings/provider",
@@ -116,6 +123,7 @@
       "/settings/mcp/mcp-install",
       "/settings/mcp/npx-search",
       "/settings/mcp/servers",
+      "/settings/plugins/$pluginId",
       "/settings/scheduled-tasks/$taskId",
       "/settings/skills/$skillId",
       "/app/mini-app",
@@ -897,8 +905,8 @@
     }
   ],
   "providers": {
-    "version": "5179a16fddc562d9",
-    "count": 68,
+    "version": "62fc3b9b203e6d18",
+    "count": 69,
     "entries": [
       {
         "id": "cherryin",
@@ -1171,6 +1179,10 @@
       {
         "id": "minimax-global",
         "name": "minimax-global"
+      },
+      {
+        "id": "commandcode",
+        "name": "Command Code"
       }
     ]
   },
@@ -1296,6 +1308,7 @@
         "qoder-cli",
         "github-copilot-cli",
         "pi",
+        "omp",
         "hermes",
         "minimax-code"
       ]
@@ -1331,6 +1344,7 @@
         "manual",
         "ai_assisted",
         "protocol",
+        "plugin",
         "unknown"
       ]
     },

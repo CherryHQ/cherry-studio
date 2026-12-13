@@ -12,6 +12,9 @@ description: Develop, fix, profile, and test PRs in a tracked Cherry Studio Elec
 - For a bounded PR test, read [PR Testing](references/pr-testing.md) and follow
   that workflow with the `ephemeral` runtime policy. It covers PR checkout,
   interactive tests, reporting, cleanup, and restoration of the original branch.
+- For any other bounded task that needs its own instance, such as reproducing an
+  issue or making captures, use the `ephemeral` runtime policy with a
+  `task:<short-name>` launch purpose.
 - For code review without interactive app testing, use `gh-pr-review`.
 
 ## Required runtime workflow
@@ -32,6 +35,8 @@ control.
 2. Read the relevant code and nearby README files.
 3. Verify and reuse the tracked instance through the runtime reference.
 4. Reproduce or inspect the current behavior before editing when practical.
+   For a user-visible change, follow [UI capture](../verification/references/ui-capture.md)
+   to collect the baseline before editing.
 5. Capture the smallest useful evidence: UI state, DOM, console/network output,
    main-process logs, persisted state, or performance metrics.
 6. Trace the responsible code path and make only the requested change.

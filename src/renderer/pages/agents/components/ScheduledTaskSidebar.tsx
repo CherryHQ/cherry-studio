@@ -25,8 +25,10 @@ import {
 import { cn } from '@renderer/utils/style'
 import type { ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
 
-const TaskFormDialog = lazy(() =>
-  import('@renderer/components/ScheduledTask/TaskFormDialog').then((module) => ({ default: module.TaskFormDialog }))
+const SelectableTaskFormDialog = lazy(() =>
+  import('@renderer/components/ScheduledTask/SelectableTaskFormDialog').then((module) => ({
+    default: module.SelectableTaskFormDialog
+  }))
 )
 
 export interface ScheduledTaskGroupProps {
@@ -81,7 +83,7 @@ function TaskRow({
       <Button
         variant="ghost"
         className={cn(
-          'h-auto min-w-0 flex-1 justify-start rounded-lg bg-transparent px-2.5 py-1.5 text-left shadow-none hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+          'h-auto min-w-0 flex-1 justify-start rounded-lg bg-transparent px-2.5 py-1.5 text-left shadow-none hover:bg-transparent focus-visible:bg-transparent',
           selected && 'text-resource-list-row-selected-foreground'
         )}
         aria-pressed={selected}
@@ -112,7 +114,7 @@ function TaskRow({
         <Tooltip title={t('common.more')}>
           <DropdownMenuTrigger asChild>
             <ResourceList.HeaderActionButton
-              className="bg-transparent opacity-0 shadow-none hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring data-[state=open]:bg-transparent data-[state=open]:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 no-hover:opacity-100"
+              className="bg-transparent opacity-0 shadow-none hover:bg-transparent focus-visible:bg-transparent data-[state=open]:bg-transparent data-[state=open]:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 no-hover:opacity-100"
               disabled={busy}
               aria-label={`${t('common.more')} ${task.name}`}>
               <MoreHorizontal className="size-4" />
@@ -153,7 +155,7 @@ function TaskRow({
       </DropdownMenu>
       {editOpen !== undefined && (
         <Suspense fallback={null}>
-          <TaskFormDialog
+          <SelectableTaskFormDialog
             open={editOpen}
             task={task}
             agents={[{ id: task.agentId, name: agentName ?? task.agentId }]}

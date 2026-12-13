@@ -1,0 +1,56 @@
+import * as z from 'zod'
+
+import {
+  type GenUiCatalog,
+  genUiCatalog,
+  type GenUiComponentDefinition,
+  type GenUiComponentName,
+  type GenUiInputProps
+} from './catalog'
+
+/** An element as the model writes it and the conversation stores it. */
+export type GenUiInputElement = {
+  [T in GenUiComponentName]: {
+    id: string
+    type: T
+    props: GenUiInputProps<T>
+  } & (GenUiCatalog[T]['container'] extends true ? { children?: string[] } : unknown)
+}[GenUiComponentName]
+
+export interface GenUiInput {
+  elements: GenUiInputElement[]
+}
+
+// Defaults stay out of the written schema, so the stored input is exactly what the model sent.
+function writtenProps(props: z.ZodObject): z.ZodObject {
+  const shape = Object.entries(props.shape).map(([key, schema]) => [
+    key,
+    schema instanceof z.ZodDefault ? (schema.unwrap() as z.ZodType).optional() : schema
+  ])
+  return z.strictObject(Object.fromEntries(shape))
+}
+
+function writtenElement(type: string, { container, description, props }: GenUiComponentDefinition) {
+  const shape = { id: z.string().min(1), type: z.literal(type), props: writtenProps(props) }
+  const children = z.array(z.string()).optional().describe('IDs of child elements, in display order.')
+  return z.strictObject(container ? { ...shape, children } : shape).describe(`${type}: ${description}`)
+}
+
+const elementSchemas = Object.entries(genUiCatalog).map(([type, definition]) => writtenElement(type, definition))
+
+/** One element of the strict write schema; only the current catalog is admitted. */
+export const genUiElementSchema = z.discriminatedUnion(
+  'type',
+  elementSchemas as [(typeof elementSchemas)[number], ...typeof elementSchemas]
+) as unknown as z.ZodType<GenUiInputElement>
+
+/** The `render_ui` tool input. Writes are strict, so a model mistake comes back as an error it can fix. */
+export const genUiInputSchema = z.strictObject({
+  elements: z
+    .array(genUiElementSchema)
+    .min(1)
+    .describe(
+      'Flat list of UI elements. Elements that no other element lists as a child are top-level and stack ' +
+        'vertically in order. List every parent before its children, and reference children by ID.'
+    )
+})

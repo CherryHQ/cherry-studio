@@ -1,13 +1,74 @@
+import path from 'node:path'
+
 import { Agent, Cursor, type AgentOptions } from '@cursor/sdk'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { listCursorModels, openCursorSession, sendCursorTurn, type SDKAgent } from '../src/adapter'
+import {
+  completeCursorCompaction,
+  cursorCommandCatalog,
+  listCursorModels,
+  openCursorSession,
+  sendCursorTurn,
+  type SDKAgent
+} from '../src/adapter'
 
 const env = {}
 const readShellEnv = async () => ({})
 const signal = new AbortController().signal
 
 afterEach(() => vi.restoreAllMocks())
+
+it.each([false, true])('keeps the completed Cursor summary only when fallback is %s', async (fallback) => {
+  const outcome = await completeCursorCompaction({
+    id: 'compact',
+    async *stream() {
+      yield { type: 'summary', agent_id: 'agent', run_id: 'compact', status: 'completed', fallback }
+    },
+    async wait() {
+      return { id: 'compact', status: 'finished', result: '## Continue from the retained plan' }
+    }
+  })
+  expect(outcome).toEqual({
+    status: 'confirmed',
+    value: fallback ? undefined : { summary: '## Continue from the retained plan' }
+  })
+})
+
+it('uses the workspace Skill when an enabled user directory contains the same name', async () => {
+  const workspace = path.resolve('project')
+  const home = path.resolve('home')
+  const catalog = await cursorCommandCatalog.listOffline({
+    workspace,
+    home,
+    async readSkills(root) {
+      if (root === path.join(workspace, '.cursor', 'skills'))
+        return [{ name: 'review', description: 'Project review.', filePath: path.join(root, 'review', 'SKILL.md') }]
+      if (root === path.join(home, '.agents', 'skills'))
+        return [
+          { name: 'review', description: 'User review.', filePath: path.join(root, 'review', 'SKILL.md') },
+          { name: 'test', description: 'Run tests.', filePath: path.join(root, 'test', 'SKILL.md') }
+        ]
+      return []
+    }
+  })
+  expect(catalog.map(({ name, description }) => ({ name, description }))).toEqual([
+    { name: 'skill:review', description: 'Project review.' },
+    { name: 'skill:test', description: 'Run tests.' }
+  ])
+})
+
+it('sends a prepared user prompt through the existing SDK tool policy', async () => {
+  const text = 'Read the selected Skill instructions and review the staged changes.'
+  const host = { modelCallCompleted: vi.fn(), append: vi.fn(), toolStarted: vi.fn(), toolCompleted: vi.fn() }
+  const accepted = new Error('Observed SDK send')
+  const send: SDKAgent['send'] = async (message, options) => {
+    expect(message.text).toBe(text)
+    expect(options?.mode).toBe('plan')
+    expect(options?.local?.customTools).toBeUndefined()
+    throw accepted
+  }
+  await expect(sendCursorTurn({ send }, { text, images: [] }, 'plan', host)).rejects.toBe(accepted)
+})
 
 it.each([undefined, 'saved-agent'])('opens %s with the native workspace, toolset and permissions', async (agentId) => {
   const cwd = '/selected/workspace'
@@ -112,16 +173,26 @@ it('reports a native shell permission denial on the original tool call', async (
     const call = { callId: 'shell-1', modelCallId: 'turn-1' }
     const tool = { type: 'shell' as const, args: { command: 'pwd' } }
     await options?.onDelta?.({ update: { type: 'tool-call-started', ...call, toolCall: tool } })
+    const completedTool = { ...tool, result: { status: 'error' as const, error: denied } }
     await options?.onDelta?.({
       update: {
         type: 'tool-call-completed',
         ...call,
-        toolCall: { ...tool, result: { status: 'error', error: denied } }
+        toolCall: completedTool
       }
     })
     throw stopped
   }
   await expect(sendCursorTurn({ send }, { text: 'inspect' }, 'plan', host)).rejects.toBe(stopped)
-  expect(host.toolStarted).toHaveBeenCalledWith('shell-1', 'Shell', { command: 'pwd' })
-  expect(host.toolCompleted).toHaveBeenCalledWith('shell-1', denied, true)
+  expect(host.toolStarted).toHaveBeenCalledWith(
+    'shell-1',
+    'Shell',
+    { command: 'pwd' },
+    { type: 'shell', args: { command: 'pwd' } }
+  )
+  expect(host.toolCompleted).toHaveBeenCalledWith('shell-1', denied, true, {
+    type: 'shell',
+    args: { command: 'pwd' },
+    result: { status: 'error', error: denied }
+  })
 })

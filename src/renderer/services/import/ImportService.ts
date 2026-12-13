@@ -306,8 +306,19 @@ class ImportService {
     }
 
     for (const conversation of conversations) {
+      const createdAt =
+        conversation.createdAt ??
+        conversation.messages.reduce<string | undefined>((earliest, message) => {
+          const time = message.createdAt ?? message.updatedAt
+          return time && (!earliest || time < earliest) ? time : earliest
+        }, conversation.lastActivityAt)
       const createdTopic = await dataApiService.post('/topics', {
-        body: { name: conversation.name, assistantId: assistant.id }
+        body: {
+          name: conversation.name,
+          assistantId: assistant.id,
+          createdAt,
+          lastActivityAt: conversation.lastActivityAt
+        }
       })
       createdTopicIds?.push(createdTopic.id)
       completeStep()
@@ -346,7 +357,11 @@ class ImportService {
           }
 
           const created = await dataApiService.post(`/topics/${createdTopic.id}/messages`, {
-            body: this.toMessageDto(message, parentId, siblingGroupIds.get(message.sourceId), assistant)
+            body: {
+              ...this.toMessageDto(message, parentId, siblingGroupIds.get(message.sourceId), assistant),
+              createdAt: message.createdAt ?? message.updatedAt ?? createdAt,
+              updatedAt: message.updatedAt
+            }
           })
           createdIds.set(message.sourceId, created.id)
           pendingSourceIds.delete(message.sourceId)

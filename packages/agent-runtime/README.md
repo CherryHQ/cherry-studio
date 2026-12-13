@@ -24,6 +24,11 @@ semantics and when a selection applies. A selection can take effect on the curre
 next turn or across a reconnect. A catalog describes available choices. A live connection confirms
 the policy it has applied.
 
+`RuntimeCommandCatalog` declares builtin metadata, offline discovery with host-supplied sources,
+and how a live catalog is delivered. `RuntimeCommandInvocation` carries the selected name,
+arguments and correlated input ID. The native entry point returns the outcome its harness can
+confirm. Turn state and model output remain observable through the runtime.
+
 `Thread` is the stable native context identity within a backend. `ThreadHandle` is a live access
 with observation and release operations. A writable handle exposes its supported operations under
 `input`. `submit` rejects busy work, `steer.submit` declares what happens when idle, and
@@ -100,7 +105,6 @@ Mixed edits stay in their original order in one `message.parts` event. The feed 
 positions together before notifying observers. A rejected batch leaves the source and its revision intact.
 Explicit snapshot and reconciliation reads materialize the accepted source when needed.
 
-Pi-specific APIs previously in this package live in `@cherrystudio/agent-runtime-pi`. Pi Durable
-has a separate adapter in `@cherrystudio/agent-runtime-pi-durable`; both are wired into the desktop.
+Pi Durable has a separate adapter in [`@cherrystudio/agent-runtime-pi-durable`](../agent-runtime-pi-durable/README.md), wired into the desktop.
 [`@cherrystudio/agent-runtime-claude-code`](../agent-runtime-claude-code/README.md) provides Claude's
 package adapter and powers the Claude desktop connection. See the [runtime contract](../../.agents/notes/proposed/architecture/2026-10-17-agent-runtime-contract.md).

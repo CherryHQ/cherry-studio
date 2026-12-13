@@ -1,23 +1,13 @@
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai'
-import { SessionManager } from '@earendil-works/pi-coding-agent'
 import { configure, createRegistry, defineExtension, defineTool, MemoryStorage } from '@earendil-works/pi-durable'
 import { num, obj } from '@earendil-works/pi-schema'
+import { gate } from '@test-helpers/piTestSupport'
 import { expect, it, onTestFinished } from 'vitest'
 
-import { createScriptedHost } from '@cherrystudio/agent-behavior'
 import { runtimeId, type OperationResult, type Subagent, type ThreadHandle } from '@cherrystudio/agent-runtime'
-import { createPiRuntime, type PiSessionOptions } from '@cherrystudio/agent-runtime-pi'
 import { createPiDurableRuntime } from '@cherrystudio/agent-runtime-pi-durable'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
-import {
-  assistantReply,
-  createTestBinding,
-  respondingModel,
-  tempDir,
-  type TestStream
-} from '../../../../../packages/agent-runtime-pi/tests/sessionSupport'
-import { gate, subagentCall } from '../../../../../packages/agent-runtime-pi/tests/subagentSupport'
 import { ThreadMessageProjection } from '../ThreadMessageProjection'
 
 function confirmed<T>(result: OperationResult<T>): T {
@@ -66,159 +56,6 @@ async function project(handle: ThreadHandle, projection = new ThreadMessageProje
   })
   return { projection, children, observation, streamed: () => sawStreaming }
 }
-
-async function pi(stream: TestStream) {
-  const cwd = tempDir('thread-projection')
-  const config: PiSessionOptions = {
-    ...(await createTestBinding({ stream })),
-    cwd,
-    agentDir: cwd,
-    sessionManager: SessionManager.inMemory(cwd),
-    compaction: { enabled: false, reserveTokens: 1, keepRecentTokens: 1 },
-    behavior: {
-      configureChild: () => ({}),
-      host: createScriptedHost({
-        settings: {
-          goalDefaults: { maxGoalRounds: 3, maxGoalRoundsCeiling: 50, blockedAfter: 3 },
-          autonomy: 'auto',
-          permissionMode: 'auto',
-          attendance: 'stream',
-          maxBackground: 4,
-          offloadThreshold: 20000
-        },
-        modelKeys: { parentModelKey: 'test/test-model', defaultChildModelKey: 'test/test-model' }
-      })
-    }
-  }
-  const errors: unknown[] = []
-  const runtime = confirmed(
-    await createPiRuntime({
-      backendId: runtimeId('pi'),
-      load: async () => config,
-      onError: (error) => errors.push(error)
-    })
-  )
-  onTestFinished(async () => {
-    await runtime.shutdown()
-  })
-  return { runtime, root: confirmed(await runtime.create(config)), errors }
-}
-
-// Parent completion, closing views and releasing handles must not end a background child's stream.
-it('projects two Pi background children independently across parent release, selective stop and continuation', async () => {
-  const a = gate()
-  const b = gate()
-  const continuation = gate()
-  onTestFinished(() => {
-    a.open()
-    b.open()
-    continuation.open()
-  })
-  let rootId = ''
-  const children = new Map<string, string>()
-  const provider = respondingModel((call) => {
-    if (call.sessionId !== rootId) {
-      const history = JSON.stringify(call.messages)
-      if (history.includes('continue A')) return continuation.wait(assistantReply('child A continued'))
-      const name = history.includes('work A') ? 'A' : 'B'
-      children.set(name, call.sessionId!)
-      return (name === 'A' ? a : b).wait(assistantReply(`child ${name} finished`))
-    }
-    if (JSON.stringify(call.messages.at(-1)).includes('delegate'))
-      return assistantReply(
-        [
-          subagentCall('spawn-a', { description: 'first child', prompt: 'work A', background: true }),
-          subagentCall('spawn-b', { description: 'second child', prompt: 'work B', background: true })
-        ],
-        'toolUse'
-      )
-    return assistantReply('parent finished')
-  }, 1)
-  const { runtime, root, errors } = await pi(provider.model)
-  rootId = root.thread.id
-  const parent = await project(root)
-  await root.input.submit!(draft('delegate'))
-  await Promise.all([a.reached, b.reached])
-  await expect
-    .poll(async () => (await runtime.lookupInput(parent.projection.thread, runtimeId('delegate')))?.outcome)
-    .toBe('completed')
-  expect(parent.children.size).toBe(2)
-  const openChild = async (name: string) => {
-    const ref = [...parent.children.values()].find((relation) => relation.child?.id === children.get(name))?.child
-    if (!ref) throw new Error(`Missing child ${name}`)
-    return confirmed(await runtime.open(ref))
-  }
-  const childA = await openChild('A')
-  const childB = await openChild('B')
-  let viewA = await project(childA)
-  const viewB = await project(childB)
-  await root.release()
-  await parent.observation.stop()
-  await parent.projection.close()
-  const savedParent = parent.projection.snapshot()
-  a.open()
-  await expect.poll(() => answers(viewA)).toEqual(['child A finished'])
-  await expect.poll(() => viewA.projection.snapshot().activity.state).toBe('idle')
-  expect(viewA.streamed()).toBe(true)
-  expect(answers(viewB)).not.toContain('child A finished')
-  expect(viewB.projection.snapshot().activity.state).toBe('active')
-  confirmed(await childB.interrupt!())
-  await expect.poll(() => viewB.projection.snapshot().activity.state).toBe('idle')
-  expect(answers(viewB)).not.toContain('child B finished')
-  expect(parent.projection.snapshot()).toBe(savedParent)
-  expect(answers(parent)).toEqual(['parent finished'])
-
-  expect(await childA.input.steer.submit(draft('continue A'))).toMatchObject({ status: 'acknowledged' })
-  await continuation.reached
-  const secondAccess = confirmed(await runtime.open(childA.thread))
-  await viewA.observation.stop()
-  viewA = await project(secondAccess, viewA.projection)
-  await childA.release()
-  continuation.open()
-  await expect
-    .poll(async () => (await runtime.lookupInput(viewA.projection.thread, runtimeId('continue A')))?.outcome)
-    .toBe('completed')
-  expect(answers(viewA)).toEqual(['child A finished', 'child A continued'])
-  expect(new Set(viewA.projection.snapshot().messages.map((message) => message.id)).size).toBe(
-    viewA.projection.snapshot().messages.length
-  )
-  expect(parent.projection.snapshot()).toBe(savedParent)
-  expect(errors).toEqual([])
-})
-
-// A foreground child stop owns its waiting parent turn, but not a later parent turn.
-it('shows Pi foreground cancellation in the parent and leaves its next turn isolated from the child', async () => {
-  const held = gate()
-  onTestFinished(() => held.open())
-  let rootId = ''
-  const provider = respondingModel((call) => {
-    if (call.sessionId !== rootId) return held.wait(assistantReply('cancelled child answer'))
-    if (JSON.stringify(call.messages.at(-1)).includes('delegate'))
-      return assistantReply([subagentCall('spawn', { description: 'foreground child', prompt: 'work' })], 'toolUse')
-    return assistantReply('next parent answer')
-  }, 1)
-  const { runtime, root, errors } = await pi(provider.model)
-  rootId = root.thread.id
-  const parent = await project(root)
-  await root.input.submit!(draft('delegate'))
-  await held.reached
-  await expect.poll(() => parent.children.size).toBe(1)
-  const child = confirmed(await runtime.open(firstChild(parent)))
-  const view = await project(child)
-  confirmed(await child.interrupt!())
-  await expect
-    .poll(async () => (await runtime.lookupInput(parent.projection.thread, runtimeId('delegate')))?.outcome)
-    .toBe('aborted')
-  await root.input.submit!(draft('next'))
-  confirmed(await child.interrupt!())
-  await expect
-    .poll(async () => (await runtime.lookupInput(parent.projection.thread, runtimeId('next')))?.outcome)
-    .toBe('completed')
-  expect(answers(parent)).toContain('next parent answer')
-  expect(answers(view)).not.toContain('cancelled child answer')
-  expect(answers(view)).not.toContain('next parent answer')
-  expect(errors).toEqual([])
-})
 
 // Durable repeatedly replaces current-view snapshots; previews must become one saved answer per thread.
 it('projects a Durable parent, child and grandchild, then continues only the child after reattachment', async () => {

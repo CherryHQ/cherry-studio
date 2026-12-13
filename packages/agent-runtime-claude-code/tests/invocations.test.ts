@@ -41,6 +41,8 @@ it('merges native usage, preserves unreported counts, accepts zero, and emits ea
       usage: {
         input_tokens: null,
         output_tokens: 23,
+        output_tokens_details: null,
+        fallback_credit: null,
         cache_read_input_tokens: null,
         cache_creation_input_tokens: 0,
         iterations: null,

@@ -123,7 +123,7 @@ describe('LocalAgentThoughtControl', () => {
         value: 'xhigh'
       })
     )
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Error: network failed'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('network failed'))
     expect(screen.getByTestId('model-speed-effort-label')).toHaveTextContent('低')
   })
 

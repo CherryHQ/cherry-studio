@@ -2,7 +2,7 @@ import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { COMPOSER_FILE_KIND, type PastedTextFileMetadata } from '@renderer/types/file'
-import { getFileExtension, isSupportedExtension, isSupportedFile } from '@renderer/utils/file'
+import { getFileExtension, getFileMetadataByPath, isSupportedExtension, isSupportedFile } from '@renderer/utils/file'
 import { type ComposerAttachment, toComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
@@ -38,7 +38,7 @@ async function readPathBackedClipboardEntry(
   if (!metadata) return null
   if (metadata.kind === 'directory') return { kind: 'directory', path: filePath }
   if (!(await isSupportedFile(filePath, extensionSet))) return null
-  const selectedFile = await window.api.file.get(filePath)
+  const selectedFile = await getFileMetadataByPath(filePath)
   return selectedFile ? { kind: 'file', attachment: toComposerAttachment(selectedFile) } : null
 }
 
@@ -86,7 +86,7 @@ export const handlePaste = async (
 
         const tempFilePath = await window.api.file.createTempFile('pasted_text.txt')
         await window.api.file.write(tempFilePath, clipboardText)
-        const selectedFile = await window.api.file.get(tempFilePath)
+        const selectedFile = await getFileMetadataByPath(tempFilePath)
         if (selectedFile) {
           const pastedTextFile: PastedTextFileMetadata = {
             ...selectedFile,
@@ -156,7 +156,7 @@ export const handlePaste = async (
                 const arrayBuffer = await file.arrayBuffer()
                 const uint8Array = new Uint8Array(arrayBuffer)
                 await window.api.file.write(tempFilePath, uint8Array)
-                const selectedFile = await window.api.file.get(tempFilePath)
+                const selectedFile = await getFileMetadataByPath(tempFilePath)
                 if (selectedFile) {
                   setFiles((prevFiles) => [
                     ...prevFiles,
