@@ -1240,6 +1240,8 @@
   "chat.settings.show_line_numbers": "Pokaż numery linii w kodzie",
   "chat.settings.thought_auto_collapse.label": "Zwiń treść przemyśleń",
   "chat.settings.thought_auto_collapse.tip": "Domyślnie pokazuj tok rozumowania w formie zwiniętej od samego początku",
+  "chat.tools.schema_dropped_description": "Pominięto w tym żądaniu: {{tools}}. Ich schemat używa odwołania, którego ten model nie może rozwiązać.",
+  "chat.tools.schema_dropped_title": "Pominięto niektóre narzędzia",
   "chat.topics.auto_rename": "Generuj nazwę rozmowy",
   "chat.topics.auto_rename_failed": "Nie udało się automatycznie wygenerować nazwy rozmowy",
   "chat.topics.clear.title": "Wyczyść wiadomości",

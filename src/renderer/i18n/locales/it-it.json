@@ -1222,6 +1222,8 @@
   "chat.settings.show_line_numbers": "Mostra numeri di riga nel codice",
   "chat.settings.thought_auto_collapse.label": "Comprimi il ragionamento",
   "chat.settings.thought_auto_collapse.tip": "Mostra il ragionamento compresso per impostazione predefinita fin dall’inizio",
+  "chat.tools.schema_dropped_description": "Ignorato per questa richiesta: {{tools}}. Il loro schema usa un riferimento che questo modello non può risolvere.",
+  "chat.tools.schema_dropped_title": "Alcuni strumenti sono stati ignorati",
   "chat.topics.auto_rename": "Genera nome della conversazione",
   "chat.topics.auto_rename_failed": "Impossibile generare automaticamente il nome della conversazione",
   "chat.topics.clear.title": "Cancella messaggi",

@@ -6,9 +6,10 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { JSONSchema7, LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 import { asSchema, generateText, jsonSchema, streamText, tool, wrapLanguageModel } from 'ai'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, beforeEach, vi } from 'vitest'
 import * as z from 'zod'
 
+import { application } from '@application'
 import { createCherryIn } from '@cherrystudio/ai-sdk-provider'
 import { createAihubmix } from '@main/ai/provider/custom/aihubmix/aihubmixProvider'
 import { createNewApi } from '@main/ai/provider/custom/newapiProvider'
@@ -19,6 +20,7 @@ import { createToolSearchTool } from '@main/ai/tools/adapters/aiSdk/meta/toolSea
 import { ToolRegistry } from '@main/ai/tools/adapters/aiSdk/registry'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { isPortableSchemaPattern, stripIncompatibleSchemaPatterns } from '@main/ai/utils/toolSchema'
+import { WindowType } from '@main/core/window/types'
 import { readFileInputSchema } from '@shared/ai/builtinTools'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 
@@ -2115,6 +2117,234 @@ describe('toolSchemaCompatibilityFeature', () => {
       expect(requests).toHaveLength(1)
       const declarations = requests[0].tools.flatMap(({ functionDeclarations }) => functionDeclarations ?? [])
       expect(declarations.find(({ name }) => name === 'tree')?.parametersJsonSchema).toEqual(original)
+    })
+
+    describe('Gemini references the Google adapter cannot resolve (#27505)', () => {
+      beforeEach(() => {
+        vi.clearAllMocks()
+      })
+
+      async function captureDeclarationNames(schema: JSONSchema7) {
+        const { model, requests } = await captureGoogleTools()
+        await generateText({
+          model,
+          prompt: 'Use a tool',
+          tools: {
+            broken: tool({ inputSchema: jsonSchema(schema) }),
+            keep: tool({ inputSchema: z.object({ value: z.string() }) })
+          }
+        })
+        const declarations = requests.flatMap(({ tools }) =>
+          tools.flatMap(({ functionDeclarations }) => functionDeclarations ?? [])
+        )
+        return { requests, names: declarations.map(({ name }) => name) }
+      }
+
+      const unresolvableCases: { name: string; schema: JSONSchema7 }[] = [
+        {
+          name: 'a pointer into a definition',
+          schema: {
+            type: 'object',
+            properties: { a: { $ref: '#/$defs/A/properties/x' } },
+            $defs: { A: { type: 'object', properties: { x: string } } }
+          }
+        },
+        {
+          name: 'definitions nested under a property',
+          schema: {
+            type: 'object',
+            properties: {
+              a: { $ref: '#/$defs/A' },
+              holder: { type: 'object', properties: {}, $defs: { A: string } }
+            }
+          }
+        },
+        {
+          name: 'a root without $defs',
+          schema: { type: 'object', properties: { a: { $ref: '#/$defs/A' } } }
+        },
+        {
+          name: 'a pointer into properties',
+          schema: { type: 'object', properties: { a: { $ref: '#/properties/b' }, b: string } }
+        },
+        {
+          name: 'the root pointer',
+          schema: { type: 'object', properties: { a: { $ref: '#' } } }
+        },
+        {
+          name: 'an external URI',
+          schema: { type: 'object', properties: { a: { $ref: 'https://example.com/schema.json' } } }
+        },
+        {
+          name: 'a missing definition',
+          schema: { type: 'object', properties: { a: { $ref: '#/$defs/Missing' } }, $defs: { A: string } }
+        },
+        {
+          name: 'an encoded slash',
+          schema: { type: 'object', properties: { a: { $ref: '#/$defs/a%2Fb' } }, $defs: { 'a/b': string } }
+        },
+        {
+          name: 'an invalid tilde escape',
+          schema: { type: 'object', properties: { a: { $ref: '#/$defs/a~2b' } }, $defs: { 'a~b': string } }
+        },
+        {
+          name: 'a non-string $ref',
+          schema: { type: 'object', properties: { a: { $ref: 42 as unknown as string } } }
+        }
+      ]
+
+      it.each(unresolvableCases)('drops the tool for $name and still sends the request', async ({ schema }) => {
+        const { requests, names } = await captureDeclarationNames(schema)
+
+        expect(requests).toHaveLength(1)
+        expect(names).toEqual(['keep'])
+      })
+
+      const resolvableCases: { name: string; schema: JSONSchema7 }[] = [
+        {
+          name: 'a root-level $defs reference',
+          schema: { type: 'object', properties: { a: { $ref: '#/$defs/A' } }, $defs: { A: string } }
+        },
+        {
+          name: 'a root-level definitions reference',
+          schema: { type: 'object', properties: { a: { $ref: '#/definitions/A' } }, definitions: { A: string } }
+        },
+        {
+          name: 'escaped ~0 and ~1 definition names',
+          schema: {
+            type: 'object',
+            properties: { slash: { $ref: '#/$defs/a~1b' }, tilde: { $ref: '#/$defs/c~0d' } },
+            $defs: { 'a/b': string, 'c~d': string }
+          }
+        },
+        {
+          name: 'boolean definitions',
+          schema: {
+            type: 'object',
+            properties: { yes: { $ref: '#/$defs/Yes' }, no: { $ref: '#/$defs/No' } },
+            $defs: { Yes: true, No: false }
+          }
+        },
+        {
+          name: 'an unreachable broken definition',
+          schema: {
+            type: 'object',
+            properties: { a: string },
+            $defs: { Broken: { type: 'object', properties: { x: { $ref: '#/$defs/Missing' } } } }
+          }
+        },
+        {
+          name: 'a recursive reference',
+          schema: {
+            type: 'object',
+            properties: { tree: { $ref: '#/$defs/node' } },
+            $defs: {
+              node: { type: 'object', properties: { label: string, next: { $ref: '#/$defs/node' } } }
+            }
+          }
+        }
+      ]
+
+      it.each(resolvableCases)('keeps the tool for $name', async ({ schema }) => {
+        const { requests, names } = await captureDeclarationNames(schema)
+
+        expect(requests).toHaveLength(1)
+        expect(names).toContain('broken')
+      })
+
+      // The adapter throws at the first offending node, so whichever reference comes first wins.
+      const recursiveDefinition: NonNullable<JSONSchema7['$defs']> = {
+        node: { type: 'object', properties: { label: string, next: { $ref: '#/$defs/node' } } }
+      }
+
+      it('drops the tool when the unresolvable reference is traversed before the recursive one', async () => {
+        const { requests, names } = await captureDeclarationNames({
+          type: 'object',
+          properties: { a: { $ref: '#/$defs/Missing' }, tree: { $ref: '#/$defs/node' } },
+          $defs: recursiveDefinition
+        })
+
+        expect(requests).toHaveLength(1)
+        expect(names).not.toContain('broken')
+      })
+
+      it('keeps the tool when the recursive reference is traversed before the unresolvable one', async () => {
+        const { requests, names } = await captureDeclarationNames({
+          type: 'object',
+          properties: { a: { $ref: '#/$defs/node' }, z: { $ref: '#/$defs/Missing' } },
+          $defs: recursiveDefinition
+        })
+
+        expect(requests).toHaveLength(1)
+        expect(names).toContain('broken')
+        const declaration = requests[0].tools
+          .flatMap(({ functionDeclarations }) => functionDeclarations ?? [])
+          .find(({ name }) => name === 'broken')
+        expect(declaration?.parametersJsonSchema).toBeDefined()
+      })
+
+      it('broadcasts the dropped tool names to the main window', async () => {
+        const { names } = await captureDeclarationNames({
+          type: 'object',
+          properties: { a: { $ref: '#/$defs/Missing' } },
+          $defs: { A: string }
+        })
+
+        expect(names).toEqual(['keep'])
+        expect(application.get('IpcApiService').broadcastToType).toHaveBeenCalledWith(
+          WindowType.Main,
+          'ai.tool_schema.dropped',
+          { toolNames: ['broken'] }
+        )
+      })
+
+      it('keeps the tool when only a filtered anyOf null branch carries an unresolvable reference', async () => {
+        const { requests, names } = await captureDeclarationNames({
+          type: 'object',
+          properties: { a: { anyOf: [{ type: 'null', $ref: '#/$defs/Missing' }, string] } },
+          $defs: { A: string }
+        })
+
+        expect(requests).toHaveLength(1)
+        expect(names).toContain('broken')
+      })
+
+      it('drops the tool when an anyOf branch with a type array reaches an unresolvable reference', async () => {
+        const { requests, names } = await captureDeclarationNames({
+          type: 'object',
+          properties: {
+            a: {
+              anyOf: [{ type: ['null', 'string'], anyOf: [{ $ref: '#/$defs/Missing' }] }, { type: 'number' }]
+            }
+          },
+          $defs: { A: string }
+        })
+
+        expect(requests).toHaveLength(1)
+        expect(names).not.toContain('broken')
+      })
+
+      it('keeps the tool when a sibling overrides the referenced definition with valid properties', async () => {
+        const { requests, names } = await captureDeclarationNames({
+          type: 'object',
+          properties: { a: { $ref: '#/$defs/A', properties: { x: string } } },
+          $defs: { A: { type: 'object', properties: { x: { $ref: '#/$defs/Missing' } } } }
+        })
+
+        expect(requests).toHaveLength(1)
+        expect(names).toContain('broken')
+      })
+
+      it('drops the tool when a sibling introduces an unresolvable reference into a valid definition', async () => {
+        const { requests, names } = await captureDeclarationNames({
+          type: 'object',
+          properties: { a: { $ref: '#/$defs/A', allOf: [{ $ref: '#/$defs/Missing' }] } },
+          $defs: { A: { type: 'object', properties: { x: string } } }
+        })
+
+        expect(requests).toHaveLength(1)
+        expect(names).not.toContain('broken')
+      })
     })
   })
 

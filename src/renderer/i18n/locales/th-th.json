@@ -1222,6 +1222,8 @@
   "chat.settings.show_line_numbers": "แสดงหมายเลขบรรทัดในโค้ด",
   "chat.settings.thought_auto_collapse.label": "ยุบเนื้อหาความคิด",
   "chat.settings.thought_auto_collapse.tip": "แสดงเนื้อหาการให้เหตุผลแบบยุบไว้ตั้งแต่เริ่มต้นตามค่าเริ่มต้น",
+  "chat.tools.schema_dropped_description": "ข้ามสำหรับคำขอนี้: {{tools}} สคีมาของเครื่องมือเหล่านี้ใช้การอ้างอิงที่โมเดลนี้แก้ไขไม่ได้",
+  "chat.tools.schema_dropped_title": "ข้ามเครื่องมือบางรายการ",
   "chat.topics.auto_rename": "สร้างชื่อสนทนา",
   "chat.topics.auto_rename_failed": "ไม่สามารถสร้างชื่อสนทนาอัตโนมัติ",
   "chat.topics.clear.title": "ลบข้อความ",

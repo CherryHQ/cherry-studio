@@ -1222,6 +1222,8 @@
   "chat.settings.show_line_numbers": "Kodda satır numaralarını göster",
   "chat.settings.thought_auto_collapse.label": "Düşünce İçeriğini Daralt",
   "chat.settings.thought_auto_collapse.tip": "Akıl yürütme içeriğini başlangıçtan itibaren varsayılan olarak daraltılmış göster",
+  "chat.tools.schema_dropped_description": "Bu istek için atlandı: {{tools}}. Şemaları bu modelin çözümleyemediği bir başvuru kullanıyor.",
+  "chat.tools.schema_dropped_title": "Bazı araçlar atlandı",
   "chat.topics.auto_rename": "Konuşma adı oluştur",
   "chat.topics.auto_rename_failed": "Konuşma adı otomatik olarak oluşturulamadı",
   "chat.topics.clear.title": "Mesajları Temizle",

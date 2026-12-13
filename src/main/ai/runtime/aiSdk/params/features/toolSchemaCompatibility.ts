@@ -23,6 +23,8 @@
  *
  * Native Gemini drops tools with untyped array items: no safe type can be inferred.
  * It drops `propertyNames` / `additionalProperties`, absent from its proto (#20939).
+ * It also drops tools whose reachable `$ref` the Google adapter cannot resolve to a
+ * root-level `$defs` / `definitions` child, which otherwise fails the whole turn (#27505).
  *
  * Chat completions normalizes incompatible enums and drops `propertyNames` for
  * recognizable Gemini raw model identities; opaque upstream aliases stay unrecognized.
@@ -51,6 +53,7 @@ import {
 } from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 
+import { application } from '@application'
 import { definePlugin } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
 import {
@@ -59,6 +62,7 @@ import {
   resolveRefTarget,
   stripIncompatibleSchemaPatterns
 } from '@main/ai/utils/toolSchema'
+import { WindowType } from '@main/core/window/types'
 import { ENDPOINT_TYPE, isUniqueModelId } from '@shared/data/types/model'
 import { isGeminiModel } from '@shared/utils/model'
 
@@ -478,6 +482,91 @@ function normalizeGeminiAnyOf(node: JSONSchema7, root: Record<string, unknown>, 
   return changed ? { ...node, anyOf } : node
 }
 
+/**
+ * Mirrors `@ai-sdk/google`'s `getReferencedDefinition`: the root-level definition a
+ * pointer resolves to, or `undefined` when the adapter aborts the whole request.
+ */
+function resolveGeminiDefinition(
+  root: JSONSchema7,
+  reference: unknown
+): { definition: JSONSchema7Definition; key: string } | undefined {
+  if (typeof reference !== 'string') return undefined
+  const match = GEMINI_DEFINITION_REF.exec(reference)
+  if (!match) return undefined
+  let name: string
+  try {
+    name = decodeURIComponent(match[2])
+  } catch {
+    return undefined
+  }
+  if (name.includes('/') || /~(?![01])/u.test(name)) return undefined
+  name = name.replace(/~1/g, '/').replace(/~0/g, '~')
+
+  const definitions = match[1] === '$defs' ? root.$defs : root.definitions
+  if (definitions == null || !Object.prototype.hasOwnProperty.call(definitions, name)) return undefined
+  return { definition: definitions[name], key: `#/${match[1]}/${name}` }
+}
+
+/** Mirrors the adapter's null-branch filter: strict `type === 'null'` only, so `type: ['null', ...]` stays. */
+function isGeminiNullBranch(branch: unknown): boolean {
+  return (
+    typeof branch === 'object' && branch !== null && !Array.isArray(branch) && (branch as JSONSchema7).type === 'null'
+  )
+}
+
+/** The subschemas `convertJSONSchemaDefinition` reaches, in the adapter's own order. */
+function geminiChildSchemas(node: JSONSchema7): unknown[] {
+  const children: unknown[] = []
+  if (node.properties != null) children.push(...Object.values(node.properties))
+  if (node.items) children.push(...(Array.isArray(node.items) ? node.items : [node.items]))
+  if (Array.isArray(node.allOf)) children.push(...node.allOf)
+  if (Array.isArray(node.anyOf)) children.push(...node.anyOf.filter((branch) => !isGeminiNullBranch(branch)))
+  if (Array.isArray(node.oneOf)) children.push(...node.oneOf)
+  return children
+}
+
+/**
+ * Mirrors `@ai-sdk/google`'s `convertJSONSchemaToOpenAPISchema`, which only reaches a
+ * node's own `$ref` plus `properties` / `items` / `allOf` / `anyOf` / `oneOf`, entering
+ * definitions solely through a reference. Returns true when the adapter throws for an
+ * unresolvable reference; recursive references are safe because the adapter falls back
+ * to `parametersJsonSchema`.
+ */
+function hasUnsupportedGeminiReference(root: JSONSchema7): boolean {
+  // Same order of magnitude as the adapter's own node budget: beyond it the adapter
+  // fails on its own, so stop scanning rather than expand a pathological schema forever.
+  let remaining = 10_000
+
+  const visit = (schema: unknown, resolving: ReadonlySet<string>): 'ok' | 'recursive' | 'unsupported' => {
+    if (--remaining < 0) return 'ok'
+    if (typeof schema !== 'object' || schema === null || Array.isArray(schema)) return 'ok'
+
+    const node = schema as JSONSchema7
+    if (node.$ref != null) {
+      const resolved = resolveGeminiDefinition(root, node.$ref)
+      if (!resolved) return 'unsupported'
+      if (resolving.has(resolved.key)) return 'recursive'
+      const siblings: JSONSchema7 = { ...node }
+      delete siblings.$ref
+      const definition = resolved.definition
+      if (definition === false) return 'ok'
+      return visit(
+        typeof definition === 'boolean' ? siblings : { ...definition, ...siblings },
+        new Set(resolving).add(resolved.key)
+      )
+    }
+
+    // The adapter throws at the first offending node, so the first outcome wins.
+    for (const child of geminiChildSchemas(node)) {
+      const outcome = visit(child, resolving)
+      if (outcome !== 'ok') return outcome
+    }
+    return 'ok'
+  }
+
+  return visit(root, new Set()) === 'unsupported'
+}
+
 function isGeminiArraySchema(schema: JSONSchema7): boolean {
   return schema.type === 'array' || (Array.isArray(schema.type) && schema.type.includes('array'))
 }
@@ -583,6 +672,7 @@ function normalizeToolSchemas(params: LanguageModelV3CallOptions, scope: Request
 
   let changed = false
   const droppedTools: string[] = []
+  const referenceDroppedTools: string[] = []
   const describedTools: string[] = []
   const transformedTools: NonNullable<LanguageModelV3CallOptions['tools']> = []
   for (const tool of tools) {
@@ -617,6 +707,11 @@ function normalizeToolSchemas(params: LanguageModelV3CallOptions, scope: Request
         return describeEnum(stripped)
       })
       if (described) describedTools.push(tool.name)
+      if (hasUnsupportedGeminiReference(inputSchema as JSONSchema7)) {
+        changed = true
+        referenceDroppedTools.push(tool.name)
+        continue
+      }
     }
     if (isChatGeminiModel) inputSchema = stripKeywords(inputSchema, CHAT_GEMINI_UNSUPPORTED)
     const optOutOfStrict = isResponsesEndpoint && tool.strict === undefined
@@ -637,6 +732,13 @@ function normalizeToolSchemas(params: LanguageModelV3CallOptions, scope: Request
       toolNames: droppedTools
     })
   }
+  if (referenceDroppedTools.length > 0) {
+    logger.warn('Dropped tools with references the Google adapter cannot resolve', {
+      providerId: scope.sdkConfig.providerId,
+      toolNames: referenceDroppedTools
+    })
+    notifyDroppedGeminiTools(referenceDroppedTools)
+  }
   if (describedTools.length > 0) {
     logger.warn('Moved Gemini-incompatible enum values into tool descriptions', {
       providerId: scope.sdkConfig.providerId,
@@ -645,6 +747,15 @@ function normalizeToolSchemas(params: LanguageModelV3CallOptions, scope: Request
   }
 
   return changed ? { ...params, tools: transformedTools } : params
+}
+
+/** Tells the main window which tools were skipped, so the degradation is not silent. */
+function notifyDroppedGeminiTools(toolNames: string[]): void {
+  try {
+    application.get('IpcApiService').broadcastToType(WindowType.Main, 'ai.tool_schema.dropped', { toolNames })
+  } catch (error) {
+    logger.warn('Failed to broadcast dropped tool schemas', error as Error)
+  }
 }
 
 function createToolSchemaCompatibilityMiddleware(scope: RequestScope): LanguageModelMiddleware {

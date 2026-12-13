@@ -1222,6 +1222,8 @@
   "chat.settings.show_line_numbers": "代码显示行号",
   "chat.settings.thought_auto_collapse.label": "思考内容自动折叠",
   "chat.settings.thought_auto_collapse.tip": "从推理开始就默认折叠推理正文",
+  "chat.tools.schema_dropped_description": "本次请求已跳过：{{tools}}。它们的 schema 使用了该模型无法解析的引用。",
+  "chat.tools.schema_dropped_title": "部分工具已被跳过",
   "chat.topics.auto_rename": "生成对话名",
   "chat.topics.auto_rename_failed": "自动生成对话名失败",
   "chat.topics.clear.title": "清空消息",
