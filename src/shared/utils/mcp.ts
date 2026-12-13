@@ -61,6 +61,9 @@ export function getEffectiveMcpMode(assistant: Pick<Assistant, 'settings'>): Mcp
 export const isBrowserMcpServer = (server: Pick<McpServer, 'type' | 'name'>): boolean =>
   server.type === 'inMemory' && server.name === BuiltinMcpServerNames.browser
 
+export const isAppleCalendarMcpServer = (server: Pick<McpServer, 'installSource' | 'name'>): boolean =>
+  server.installSource === 'builtin' && server.name === BuiltinMcpServerNames.appleCalendar
+
 /**
  * Spec-aligned guard for a single MCP `CallToolResult` content block
  * (text / image / audio / resource_link / embedded resource).

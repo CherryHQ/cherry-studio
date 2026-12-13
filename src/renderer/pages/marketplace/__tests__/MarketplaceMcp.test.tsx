@@ -27,13 +27,18 @@ vi.mock('@renderer/components/icons/FallbackFavicon', () => ({
     />
   )
 }))
+const mocks = vi.hoisted(() => ({ openRoute: vi.fn() }))
+vi.mock('@renderer/services/mainWindowNavigation', () => ({ openRoute: mocks.openRoute }))
+vi.mock('@renderer/services/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 function Catalog({
   presets = [],
-  moreSources = true
+  moreSources = true,
+  add = vi.fn()
 }: {
   presets?: ReturnType<typeof useBuiltinMcpCatalog>['presets']
   moreSources?: boolean
+  add?: ReturnType<typeof useBuiltinMcpCatalog>['add']
 }) {
   const [providerKey, setProviderKey] = useState<McpProviderKey>()
   const catalog: ReturnType<typeof useBuiltinMcpCatalog> = {
@@ -41,7 +46,7 @@ function Catalog({
     featured: [],
     mcpServers: [],
     findInstalled: () => undefined,
-    add: vi.fn(),
+    add,
     installFeatured: vi.fn(),
     adding: new Set(),
     isLoading: false,
@@ -132,4 +137,16 @@ it('renders brand favicons and bundled brand icons for third-party built-in MCP 
   }
 
   expect(findCard(BuiltinMcpServerNames.difyKnowledge)?.querySelector('svg')).toHaveClass('size-full')
+})
+
+// Calendar access is granted on the server's settings page, so adding Apple Calendar goes there.
+it('opens the Apple Calendar settings page after adding it', async () => {
+  const user = userEvent.setup()
+  const preset = PRESET_MCP_SERVERS.find((server) => server.name === BuiltinMcpServerNames.appleCalendar)!
+  const add = vi.fn(async () => ({ ...preset, id: 'apple-calendar-id' }))
+  render(<Catalog presets={[preset]} moreSources={false} add={add} />)
+
+  await user.click(screen.getByRole('button', { name: `Add: ${BuiltinMcpServerNames.appleCalendar}` }))
+
+  await waitFor(() => expect(mocks.openRoute).toHaveBeenCalledWith('/app/marketplace/mcp/apple-calendar-id'))
 })

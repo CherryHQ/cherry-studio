@@ -1,15 +1,22 @@
+import { render, screen } from '@testing-library/react'
+import { useForm } from 'react-hook-form'
 import { describe, expect, it } from 'vitest'
 
+import { Form } from '@cherrystudio/ui'
+import i18n from '@renderer/i18n/resolver'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
 import {
   buildMcpSchema,
+  McpIdentityFields,
   type McpFormValues,
+  McpRuntimeFields,
   resolveMcpConfigInstallSource,
   resolveMcpConfigTransportType,
   showsEnvEditor,
   toMcpFormDefaultValues,
-  toMcpServerFields
+  toMcpServerFields,
+  useMcpRegistryState
 } from '../McpServerFields'
 
 const stdioFormValues = (overrides: Partial<McpFormValues> = {}): McpFormValues => ({
@@ -163,5 +170,36 @@ describe('showsEnvEditor', () => {
     // flomo and Nowledge Mem are built-in HTTP servers with no env consumer.
     expect(showsEnvEditor('streamableHttp')).toBe(false)
     expect(showsEnvEditor('sse')).toBe(false)
+  })
+})
+
+describe('optional fields', () => {
+  function Fields({ omit = false }: { omit?: boolean }) {
+    const form = useForm<McpFormValues>({ defaultValues: stdioFormValues() })
+    const props = {
+      form,
+      serverType: 'stdio' as const,
+      onServerTypeChange: () => {},
+      registryState: useMcpRegistryState(form)
+    }
+    return (
+      <Form {...form}>
+        <McpIdentityFields {...props} includeDescription={!omit} />
+        <McpRuntimeFields {...props} includeLongRunning={!omit} />
+      </Form>
+    )
+  }
+
+  // The Apple Calendar server drops both: main launches its helper and ignores them.
+  it('leaves out the description and long-running fields when asked', async () => {
+    await i18n.changeLanguage('en-us')
+    const { rerender } = render(<Fields />)
+    expect(screen.getByLabelText('Description')).toBeVisible()
+    expect(screen.getByText('Long Running Mode')).toBeVisible()
+
+    rerender(<Fields omit />)
+    expect(screen.queryByLabelText('Description')).not.toBeInTheDocument()
+    expect(screen.queryByText('Long Running Mode')).not.toBeInTheDocument()
+    expect(screen.getByLabelText(/^Name/)).toBeVisible()
   })
 })
