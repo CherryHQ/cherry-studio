@@ -954,7 +954,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     let resolvePreview!: (value: unknown) => void
     vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
       if (route === 'plugin.catalog') return []
-      if (route === 'plugin.install.preview') return new Promise((resolve) => (resolvePreview = resolve))
+      if (route === 'plugin.install.preview') return new Promise<unknown>((resolve) => (resolvePreview = resolve))
       return undefined
     }) as typeof ipcApi.request)
 
