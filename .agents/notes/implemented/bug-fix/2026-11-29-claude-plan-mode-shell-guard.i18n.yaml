@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-29-claude-plan-mode-shell-guard.md
+2026-11-29-claude-plan-mode-shell-guard.md: 256e3a44e3b71f683c2cbc9bea1f4ad94c3ea595
+2026-11-29-claude-plan-mode-shell-guard.zh.md: b4229cab596b8f458396c544f395adfec24b70a5

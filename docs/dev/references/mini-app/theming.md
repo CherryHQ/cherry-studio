@@ -34,7 +34,7 @@ Two groups of unprefixed variables are the public contract: the host keeps their
 --background --foreground --card --card-foreground --popover --popover-foreground
 --primary --primary-foreground --secondary --secondary-foreground --muted --muted-foreground
 --accent --accent-foreground --destructive --destructive-foreground --border --input --ring
---chart-1 … --chart-5
+--chart-1 … --chart-8
 --sidebar --sidebar-foreground --sidebar-primary --sidebar-primary-foreground
 --sidebar-accent --sidebar-accent-foreground --sidebar-border --sidebar-ring
 --radius

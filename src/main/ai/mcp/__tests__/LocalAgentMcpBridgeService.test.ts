@@ -1,0 +1,404 @@
+import { spawn } from 'node:child_process'
+import http from 'node:http'
+import { createInterface } from 'node:readline'
+
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import { setupTestDatabase } from '@test-helpers/db'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentProviderService } from '@data/services/AgentProviderService'
+import { BaseService, Emitter } from '@main/core/lifecycle'
+import type { AutomationAccess, AutomationOwner } from '@main/services/automation/contracts'
+
+import { buildStdioHttpMcpShimConfig } from '../../runtime/acp/stdioHttpMcpShim'
+import { LocalAgentMcpBridgeService } from '../LocalAgentMcpBridgeService'
+
+describe('LocalAgentMcpBridgeService', () => {
+  const dbh = setupTestDatabase()
+  let bridge: LocalAgentMcpBridgeService
+  let terminal: Emitter<never>
+  let idle: Emitter<never>
+  let browserEnabled: boolean
+  let liveMessageId: string | undefined
+  let capturedAccess: AutomationAccess | undefined
+  let closeOwnerCalls: number
+  let blockingCall: { started: boolean; aborted: boolean }
+
+  beforeEach(async () => {
+    BaseService.resetInstances()
+    browserEnabled = true
+    liveMessageId = 'assistant-msg-1'
+    capturedAccess = undefined
+    closeOwnerCalls = 0
+    blockingCall = { started: false, aborted: false }
+    terminal = new Emitter()
+    idle = new Emitter()
+
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: 'agent-1',
+        type: 'local',
+        name: 'Claude Local',
+        instructions: '',
+        orderKey: 'a0'
+      })
+      .run()
+    dbh.db.transaction((tx) => agentProviderService.setBindingTx(tx, 'agent-1', { presetId: 'claude', enabled: true }))
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-1', name: 'Workspace', path: '/test/workspace', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 'session-1', agentId: 'agent-1', workspaceId: 'ws-1', name: 'Task', orderKey: 'a0' })
+      .run()
+
+    const get = application.getContainer().get.bind(application.getContainer())
+    vi.spyOn(application, 'get').mockImplementation(((name: string) => {
+      if (name === 'PreferenceService') {
+        return { get: (key: string) => (key === 'app.browser.agent_control.enabled' ? browserEnabled : undefined) }
+      }
+      if (name === 'AgentSessionRuntimeService') {
+        return {
+          getLiveAssistantMessageId: () => liveMessageId,
+          onTurnTerminal: terminal.event,
+          onRuntimeIdle: idle.event
+        }
+      }
+      if (name === 'AutomationReplService') {
+        return {
+          beginRun: (_owner: AutomationOwner, _runId: string, access: () => AutomationAccess) => ({
+            execute: async (code: string, signal?: AbortSignal) => {
+              capturedAccess = access()
+              if (code === 'block') {
+                blockingCall.started = true
+                await new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve(), { once: true }))
+                blockingCall.aborted = true
+              }
+              return { content: [{ type: 'text', text: `ran:${code}` }] }
+            },
+            reset: async () => {
+              capturedAccess = access()
+              return { content: [{ type: 'text', text: 'reset-ok' }] }
+            },
+            finish: async () => {}
+          }),
+          close: async () => {
+            closeOwnerCalls++
+          }
+        }
+      }
+      return get(name as Parameters<typeof get>[0])
+    }) as typeof application.get)
+
+    bridge = new LocalAgentMcpBridgeService()
+    await bridge._doInit()
+  })
+
+  afterEach(async () => {
+    await bridge._doStop()
+    terminal.dispose()
+    idle.dispose()
+    vi.restoreAllMocks()
+  })
+
+  async function rawHttp(
+    urlString: string,
+    options: { method?: string; headers?: Record<string, string>; body?: string } = {}
+  ): Promise<{ status: number; body: string }> {
+    const target = new URL(urlString)
+    return new Promise((resolve, reject) => {
+      const req = http.request(
+        {
+          hostname: target.hostname,
+          port: target.port,
+          path: target.pathname + target.search,
+          method: options.method ?? 'POST',
+          headers: options.headers
+        },
+        (res) => {
+          const chunks: Buffer[] = []
+          res.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)))
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }))
+        }
+      )
+      req.on('error', reject)
+      if (options.body) req.write(options.body)
+      req.end()
+    })
+  }
+
+  function startShim(url: string, token: string) {
+    const config = buildStdioHttpMcpShimConfig(url, token)
+    const child = spawn(config.command, config.args, {
+      env: { ...process.env, ...Object.fromEntries(config.env.map((item) => [item.name, item.value])) },
+      stdio: ['pipe', 'pipe', 'pipe']
+    })
+    const lines = createInterface({ input: child.stdout })
+    const received: Array<Record<string, unknown>> = []
+    lines.on('line', (line) => {
+      received.push(JSON.parse(line) as Record<string, unknown>)
+    })
+    return {
+      config,
+      received,
+      send: (message: Record<string, unknown>) =>
+        child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`),
+      stop: () => {
+        lines.close()
+        child.kill()
+      }
+    }
+  }
+
+  async function initializeShim(shim: ReturnType<typeof startShim>) {
+    shim.send({
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'shim-test', version: '1.0.0' } }
+    })
+    await vi.waitFor(() => expect(shim.received.some((msg) => msg.id === 1)).toBe(true))
+    shim.send({ method: 'notifications/initialized' })
+  }
+
+  it('enforces Bearer token, Host, Origin, browser-only exposure, read-only propagation, and lease disposal', async () => {
+    let readOnly = false
+    let browserAllowed = true
+    const lease = await bridge.issueBrowserLease({
+      sessionId: 'session-1',
+      agentId: 'agent-1',
+      isBrowserAllowed: () => browserAllowed,
+      isReadOnly: () => readOnly
+    })
+    const url = new URL(lease.url)
+
+    expect(
+      (
+        await rawHttp(lease.url, {
+          headers: { 'content-type': 'application/json' },
+          body: '{"jsonrpc":"2.0","id":1,"method":"initialize"}'
+        })
+      ).status
+    ).toBe(401)
+
+    expect(
+      (
+        await rawHttp(lease.url, {
+          headers: { authorization: 'Bearer wrong-token', 'content-type': 'application/json' },
+          body: '{"jsonrpc":"2.0","id":1,"method":"initialize"}'
+        })
+      ).status
+    ).toBe(401)
+
+    expect(
+      (
+        await rawHttp(lease.url, {
+          headers: {
+            host: `evil.example:${url.port}`,
+            authorization: `Bearer ${lease.token}`,
+            'content-type': 'application/json'
+          },
+          body: '{"jsonrpc":"2.0","id":1,"method":"initialize"}'
+        })
+      ).status
+    ).toBe(403)
+
+    expect(
+      (
+        await rawHttp(lease.url, {
+          headers: {
+            origin: 'https://evil.example',
+            authorization: `Bearer ${lease.token}`,
+            'content-type': 'application/json'
+          },
+          body: '{"jsonrpc":"2.0","id":1,"method":"initialize"}'
+        })
+      ).status
+    ).toBe(403)
+
+    const client = new Client({ name: 'test-http', version: '1.0.0' })
+    const transport = new StreamableHTTPClientTransport(url, {
+      requestInit: { headers: { ...lease.headers } }
+    })
+    await client.connect(transport)
+    try {
+      const listed = await client.listTools()
+      expect(listed.tools.map((tool) => tool.name)).toEqual(['js', 'reset'])
+      const jsTool = listed.tools.find((tool) => tool.name === 'js')
+      expect(jsTool?.description).toContain('cherry-browser')
+      expect(jsTool?.description).not.toContain('computer.getApp')
+
+      const okResult = await client.callTool({ name: 'js', arguments: { code: '1+1' } })
+      expect(okResult.isError).not.toBe(true)
+      expect(capturedAccess).toEqual({ browser: true, computer: false, browserReadOnly: false })
+
+      readOnly = true
+      await client.callTool({ name: 'js', arguments: { code: 'read' } })
+      expect(capturedAccess).toEqual({ browser: true, computer: false, browserReadOnly: true })
+
+      browserAllowed = false
+      await client.callTool({ name: 'js', arguments: { code: 'denied' } })
+      expect(capturedAccess).toEqual({ browser: false, computer: false, browserReadOnly: true })
+
+      liveMessageId = undefined
+      const inactiveResult = await client.callTool({ name: 'js', arguments: { code: 'after-turn' } })
+      expect(inactiveResult.isError).toBe(true)
+    } finally {
+      await transport.close().catch(() => {})
+    }
+
+    await lease.dispose()
+    expect(closeOwnerCalls).toBe(1)
+
+    expect(
+      (
+        await rawHttp(lease.url, {
+          headers: { ...lease.headers, 'content-type': 'application/json' },
+          body: '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+        })
+      ).status
+    ).toBe(401)
+  })
+
+  it('relays MCP JSON-RPC through stdioHttpMcpShim without exposing tokens in argv', async () => {
+    const lease = await bridge.issueBrowserLease({
+      sessionId: 'session-1',
+      agentId: 'agent-1'
+    })
+    const shim = startShim(lease.url, lease.token)
+    expect(shim.config.args.join(' ')).not.toContain(lease.token)
+    expect(shim.config.env).toEqual(
+      expect.arrayContaining([
+        { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
+        { name: 'CHERRY_MCP_URL', value: lease.url },
+        { name: 'CHERRY_MCP_TOKEN', value: lease.token }
+      ])
+    )
+
+    try {
+      await initializeShim(shim)
+      shim.send({ id: 2, method: 'tools/list' })
+      await vi.waitFor(() => expect(shim.received.some((msg) => msg.id === 2)).toBe(true))
+
+      const toolsResponse = shim.received.find((msg) => msg.id === 2) as {
+        result?: { tools?: Array<{ name: string }> }
+      }
+      expect(toolsResponse.result?.tools?.map((t) => t.name)).toEqual(['js', 'reset'])
+
+      shim.send({ id: 3, method: 'tools/call', params: { name: 'js', arguments: { code: 'via-shim' } } })
+      await vi.waitFor(() => expect(shim.received.some((msg) => msg.id === 3)).toBe(true))
+      const callResponse = shim.received.find((msg) => msg.id === 3) as {
+        result?: { content?: Array<{ type: string; text: string }> }
+      }
+      expect(callResponse.result?.content).toEqual([{ type: 'text', text: 'ran:via-shim' }])
+    } finally {
+      shim.stop()
+      await lease.dispose()
+    }
+  })
+
+  it('serves later requests during a long tool call and cancels it through the shim', async () => {
+    const lease = await bridge.issueBrowserLease({ sessionId: 'session-1', agentId: 'agent-1' })
+    const shim = startShim(lease.url, lease.token)
+
+    try {
+      await initializeShim(shim)
+      shim.send({ id: 3, method: 'tools/call', params: { name: 'js', arguments: { code: 'block' } } })
+      await vi.waitFor(() => expect(blockingCall.started).toBe(true))
+
+      shim.send({ id: 4, method: 'tools/list' })
+      await vi.waitFor(() => expect(shim.received.some((msg) => msg.id === 4)).toBe(true))
+
+      shim.send({ method: 'notifications/cancelled', params: { requestId: 3, reason: 'user stopped' } })
+      await vi.waitFor(() => expect(blockingCall.aborted).toBe(true))
+
+      shim.send({ id: 5, method: 'tools/list' })
+      await vi.waitFor(() => expect(shim.received.some((msg) => msg.id === 5)).toBe(true))
+      expect(shim.received.some((msg) => msg.id === 3)).toBe(false)
+    } finally {
+      shim.stop()
+      await lease.dispose()
+    }
+  })
+
+  it('cancels an in-flight modern (2026-07-28) tool call when the HTTP client disconnects', async () => {
+    const lease = await bridge.issueBrowserLease({ sessionId: 'session-1', agentId: 'agent-1' })
+    const url = new URL(lease.url)
+    const client = new Client(
+      { name: 'test-http-cancel', version: '1.0.0' },
+      { versionNegotiation: { mode: { pin: '2026-07-28' } } }
+    )
+    const transport = new StreamableHTTPClientTransport(url, {
+      requestInit: { headers: { ...lease.headers } }
+    })
+
+    try {
+      await client.connect(transport)
+      const pendingCall = client.callTool({ name: 'js', arguments: { code: 'block' } }).catch(() => undefined)
+      await vi.waitFor(() => expect(blockingCall.started).toBe(true))
+
+      await transport.close()
+      await vi.waitFor(() => expect(blockingCall.aborted).toBe(true))
+      await pendingCall
+
+      const followUpClient = new Client(
+        { name: 'test-http-followup', version: '1.0.0' },
+        { versionNegotiation: { mode: { pin: '2026-07-28' } } }
+      )
+      const followUpTransport = new StreamableHTTPClientTransport(url, {
+        requestInit: { headers: { ...lease.headers } }
+      })
+      try {
+        await followUpClient.connect(followUpTransport)
+        const result = await followUpClient.callTool({ name: 'js', arguments: { code: 'after-cancel' } })
+        expect(result.isError).not.toBe(true)
+      } finally {
+        await followUpTransport.close().catch(() => {})
+      }
+    } finally {
+      await transport.close().catch(() => {})
+      await lease.dispose()
+    }
+  })
+
+  it('aborts an in-flight modern (2026-07-28) tool call when its HTTP request aborts before response headers', async () => {
+    const lease = await bridge.issueBrowserLease({ sessionId: 'session-1', agentId: 'agent-1' })
+    const url = new URL(lease.url)
+    let callAbort: AbortController | undefined
+    const client = new Client(
+      { name: 'test-http-abort', version: '1.0.0' },
+      { versionNegotiation: { mode: { pin: '2026-07-28' } } }
+    )
+    const transport = new StreamableHTTPClientTransport(url, {
+      requestInit: { headers: { ...lease.headers } },
+      fetch: (input, init) => {
+        const body = typeof init?.body === 'string' ? init.body : ''
+        if (!body.includes('"code":"block"')) return globalThis.fetch(input, init)
+        callAbort = new AbortController()
+        const signal = init?.signal ? AbortSignal.any([init.signal, callAbort.signal]) : callAbort.signal
+        return globalThis.fetch(input, { ...init, signal })
+      }
+    })
+
+    try {
+      await client.connect(transport)
+      const pendingCall = client.callTool({ name: 'js', arguments: { code: 'block' } }).catch(() => undefined)
+
+      await vi.waitFor(() => expect(blockingCall.started).toBe(true))
+      callAbort!.abort()
+      await vi.waitFor(() => expect(blockingCall.aborted).toBe(true))
+      await pendingCall
+
+      const nextResult = await client.callTool({ name: 'js', arguments: { code: 'after-abort' } })
+      expect(nextResult.isError).not.toBe(true)
+    } finally {
+      await transport.close().catch(() => {})
+      await lease.dispose()
+    }
+  })
+})

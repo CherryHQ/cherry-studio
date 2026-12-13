@@ -102,7 +102,7 @@ Check if the file opens correctly, if the processor and OCR are available, and i
 
 <summary>Why is there no text in scanned PDFs? </summary>
 
-Scanned documents require OCR. Go to **Settings** → **Document Processing**, select an available OCR engine, and re-index the document. For complex layouts, try a dedicated document processor.
+Scanned documents require OCR. Go to **Settings** → **Tools** → **OCR**, select an available engine, and re-index the document. For complex layouts, try a dedicated document processor.
 
 </details>
 

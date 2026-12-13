@@ -41,10 +41,9 @@ describe('Knowledge base schemas', () => {
     })
 
     expect(result.success).toBe(true)
-    if (result.success) {
-      expect(result.data.groupId).toBe(GROUP_ID)
-      expect(result.data.threshold).toBe(0.4)
-    }
+    if (!result.success) throw result.error
+    expect(result.data.groupId).toBe(GROUP_ID)
+    expect(result.data.threshold).toBe(0.4)
   })
 
   it('accepts a create request without an embedding model or dimensions (BM25-only)', () => {
@@ -147,9 +146,8 @@ describe('Knowledge base schemas', () => {
     })
 
     expect(result.success).toBe(true)
-    if (result.success) {
-      expect(result.data.name).toBe('Base 1_bak')
-    }
+    if (!result.success) throw result.error
+    expect(result.data.name).toBe('Base 1_bak')
   })
 
   it('accepts a BM25-only restore and rejects half-set embedding config', () => {
@@ -283,17 +281,24 @@ describe('Knowledge base schemas', () => {
   })
 
   it('rejects invalid numeric tuning fields in update schema', () => {
-    const result = UpdateKnowledgeBaseSchema.safeParse({
-      chunkSize: -10,
-      chunkOverlap: -1,
-      documentCount: -1
-    })
+    const validBaseline = { chunkSize: 512, chunkOverlap: 50, documentCount: 3 }
+    expect(UpdateKnowledgeBaseSchema.safeParse(validBaseline).success).toBe(true)
 
-    expect(result.success).toBe(false)
+    // One invalid field per case: several invalid fields at once would let one
+    // surviving validation hide the others.
+    const invalidFields: Array<Record<string, unknown>> = [
+      { chunkSize: -10 },
+      { chunkSize: 0 },
+      { chunkOverlap: -1 },
+      { documentCount: -1 }
+    ]
+    for (const invalid of invalidFields) {
+      expect(UpdateKnowledgeBaseSchema.safeParse({ ...validBaseline, ...invalid }).success).toBe(false)
+    }
   })
 
   it('rejects invalid numeric tuning fields in entity schema', () => {
-    const result = KnowledgeBaseSchema.safeParse({
+    const validBaseline = {
       id: KNOWLEDGE_BASE_ID,
       orderKey: 'a0',
       name: 'KB',
@@ -302,35 +307,29 @@ describe('Knowledge base schemas', () => {
       groupId: null,
       status: 'completed',
       error: null,
-      chunkSize: 0,
-      chunkOverlap: -1,
-      threshold: 2,
-      documentCount: -1,
+      chunkSize: DEFAULT_KNOWLEDGE_BASE_CHUNK_SIZE,
+      chunkOverlap: DEFAULT_KNOWLEDGE_BASE_CHUNK_OVERLAP,
+      chunkStrategy: 'structured',
+      chunkSeparator: '\\n\\n',
+      threshold: 0.5,
+      documentCount: 0,
       createdAt: '2026-04-10T00:00:00.000Z',
       updatedAt: '2026-04-10T00:00:00.000Z'
-    })
+    }
+    expect(KnowledgeBaseSchema.safeParse(validBaseline).success).toBe(true)
 
-    expect(result.success).toBe(false)
-
-    expect(
-      KnowledgeBaseSchema.safeParse({
-        id: KNOWLEDGE_BASE_ID,
-        orderKey: 'a0',
-        name: 'KB',
-        dimensions: 1024,
-        embeddingModelId: 'embed-model',
-        groupId: null,
-        status: 'completed',
-        error: null,
-        chunkSize: DEFAULT_KNOWLEDGE_BASE_CHUNK_SIZE,
-        chunkOverlap: DEFAULT_KNOWLEDGE_BASE_CHUNK_OVERLAP,
-        chunkStrategy: 'structured',
-        chunkSeparator: '\\n\\n',
-        threshold: -0.1,
-        createdAt: '2026-04-10T00:00:00.000Z',
-        updatedAt: '2026-04-10T00:00:00.000Z'
-      }).success
-    ).toBe(false)
+    // One invalid field per case: several invalid fields at once would let one
+    // surviving validation hide the others.
+    const invalidFields: Array<Record<string, unknown>> = [
+      { chunkSize: 0 },
+      { chunkOverlap: -1 },
+      { threshold: -0.1 },
+      { threshold: 2 },
+      { documentCount: -1 }
+    ]
+    for (const invalid of invalidFields) {
+      expect(KnowledgeBaseSchema.safeParse({ ...validBaseline, ...invalid }).success).toBe(false)
+    }
   })
 
   it('accepts documentCount 0 for empty knowledge bases', () => {
@@ -353,9 +352,8 @@ describe('Knowledge base schemas', () => {
     })
 
     expect(result.success).toBe(true)
-    if (result.success) {
-      expect(result.data.documentCount).toBe(0)
-    }
+    if (!result.success) throw result.error
+    expect(result.data.documentCount).toBe(0)
   })
 
   it('accepts nullable groupId and requires persisted defaults in entity schema', () => {
@@ -705,12 +703,11 @@ it('accepts nullable model and processor clears in patch schema', () => {
   })
 
   expect(result.success).toBe(true)
-  if (result.success) {
-    expect(result.data).toEqual({
-      rerankModelId: null,
-      fileProcessorId: null
-    })
-  }
+  if (!result.success) throw result.error
+  expect(result.data).toEqual({
+    rerankModelId: null,
+    fileProcessorId: null
+  })
 })
 
 it('rejects non-nullable optional config null clears in patch schema', () => {

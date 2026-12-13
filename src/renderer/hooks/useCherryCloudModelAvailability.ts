@@ -9,6 +9,7 @@ import {
   isManagedCherryCloudModel
 } from '@shared/data/presets/cherryai'
 import { createUniqueModelId, type Model } from '@shared/data/types/model'
+import { createCherryCloudModelAccess } from '@shared/utils/cherryCloudModelAvailability'
 
 import { useCherryCloudReceipt } from './useCherryCloudReceipt'
 
@@ -24,7 +25,7 @@ export function useCherryCloudModelAvailability(enabled = true) {
   const { t } = useTranslation()
   const { receipt, error: receiptError } = useCherryCloudReceipt(enabled)
   const scopeId = receipt?.status.scopeId
-  useSWR(
+  const { error: syncError } = useSWR(
     enabled && scopeId ? [CHERRY_CLOUD_AVAILABILITY_KEY, scopeId] : null,
     () => ipcApi.request('cherry_cloud.models.sync'),
     {
@@ -41,12 +42,12 @@ export function useCherryCloudModelAvailability(enabled = true) {
     () => (fact && fact.freshness !== 'fresh' && fact.error ? new Error(fact.error) : receiptError),
     [fact, receiptError]
   )
+  const isAvailabilityLoading = enabled && availabilityFreshness === 'unknown' && !availabilityError && !syncError
 
   return useMemo(() => {
+    const access = createCherryCloudModelAccess(fact)
+    const entitledModelIds = new Set(cloudAvailability?.entitledModelIds)
     const freeModelIds = new Set(cloudAvailability?.freeModelIds)
-    const quotaExhaustedModelIds = new Set(cloudAvailability?.quotaExhaustedModelIds)
-    const agentModelIds = new Set(cloudAvailability?.availableModelIds.agent)
-    const generalModelIds = new Set(cloudAvailability?.availableModelIds.general)
     const settled = availabilityFreshness === 'fresh'
     const amdActivationRequiredModels = cloudAvailability?.amdActivationRequiredModels ?? []
     const signInRequiredModels = cloudAvailability?.signInRequiredModels ?? []
@@ -58,6 +59,7 @@ export function useCherryCloudModelAvailability(enabled = true) {
     return {
       /** False until a server snapshot arrives, including after a status reset. */
       isAvailabilityReady: settled,
+      isAvailabilityLoading,
       availabilityError,
       availabilityFreshness,
       scopeId,
@@ -71,33 +73,38 @@ export function useCherryCloudModelAvailability(enabled = true) {
       /** A Cloud model the server no longer lists at all, so no sign-in or plan can bring it back. */
       isModelDelisted: (model: Pick<Model, 'id' | 'providerId'>) =>
         settled && isManagedCherryCloudModel(model.providerId) && !!catalogModelIds && !catalogModelIds.has(model.id),
-      /** Hidden until the first snapshot arrives, then hidden wherever the server does not enable it. */
-      isModelHidden: (model: Pick<Model, 'id' | 'providerId'>, includeAgentOnlyModels: boolean) =>
-        isManagedCherryCloudModel(model.providerId) &&
-        !(includeAgentOnlyModels ? agentModelIds : generalModelIds).has(model.id),
+      isModelHidden: access.isHidden,
+      isModelEntitled: (model: Pick<Model, 'id' | 'providerId'>) =>
+        !isManagedCherryCloudModel(model.providerId) || (settled && entitledModelIds.has(model.id)),
       /** Unusable here per a settled snapshot: signed out, not entitled, or not enabled for this module. */
       isModelLocked: (model: Pick<Model, 'id' | 'providerId'>, includeAgentOnlyModels: boolean) =>
-        settled &&
-        isManagedCherryCloudModel(model.providerId) &&
-        !(includeAgentOnlyModels ? agentModelIds : generalModelIds).has(model.id),
+        settled && access.isHidden(model, includeAgentOnlyModels),
       /** The built-in CherryAI models and Cloud models granted only by a free plan. */
       isModelFree: (model: Pick<Model, 'id' | 'providerId'>) =>
         isManagedCherryAiProviderId(model.providerId) || freeModelIds.has(model.id),
-      isModelUnavailable: (model: Pick<Model, 'id' | 'providerId'>) =>
-        settled && isManagedCherryCloudModel(model.providerId) && quotaExhaustedModelIds.has(model.id),
+      isModelUnavailable: access.isUnavailable,
       getModelDescription: (model: Pick<Model, 'id' | 'providerId'>): string | undefined => {
         if (!isManagedCherryCloudModel(model.providerId)) return undefined
         const isFree = freeModelIds.has(model.id)
-        if (settled && quotaExhaustedModelIds.has(model.id)) {
+        if (access.isUnavailable(model)) {
           return t(isFree ? 'models.detail.free_quota_exhausted' : 'models.detail.quota_exhausted')
         }
         if (!isFree) return undefined
         return t(
-          generalModelIds.has(model.id)
-            ? 'models.detail.limited_time_free'
-            : 'models.detail.limited_time_free_agent_only'
+          access.isHidden(model, false)
+            ? 'models.detail.limited_time_free_agent_only'
+            : 'models.detail.limited_time_free'
         )
       }
     }
-  }, [cloudAvailability, availabilityError, availabilityFreshness, receipt?.status.revision, scopeId, t])
+  }, [
+    fact,
+    cloudAvailability,
+    availabilityError,
+    availabilityFreshness,
+    isAvailabilityLoading,
+    receipt?.status.revision,
+    scopeId,
+    t
+  ])
 }

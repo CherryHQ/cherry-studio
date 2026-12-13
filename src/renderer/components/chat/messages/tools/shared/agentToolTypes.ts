@@ -1,56 +1,301 @@
-import type {
-  AgentInput,
-  AgentOutput,
-  AskUserQuestionInput,
-  AskUserQuestionOutput,
-  BashInput,
-  BashOutput,
-  EnterWorktreeInput,
-  EnterWorktreeOutput,
-  ExitPlanModeInput,
-  ExitPlanModeOutput,
-  ExitWorktreeInput,
-  ExitWorktreeOutput,
-  FileEditInput,
-  FileEditOutput,
-  FileReadInput,
-  FileReadOutput,
-  FileWriteInput,
-  FileWriteOutput,
-  GlobInput,
-  GlobOutput,
-  GrepInput,
-  GrepOutput,
-  ListMcpResourcesInput,
-  ListMcpResourcesOutput,
-  NotebookEditInput,
-  NotebookEditOutput,
-  ReadMcpResourceInput,
-  ReadMcpResourceOutput,
-  TaskCreateInput,
-  TaskCreateOutput,
-  TaskGetInput,
-  TaskGetOutput,
-  TaskListInput,
-  TaskListOutput,
-  TaskStopInput,
-  TaskStopOutput,
-  TaskUpdateInput,
-  TaskUpdateOutput,
-  TodoWriteInput,
-  TodoWriteOutput,
-  WebFetchInput,
-  WebFetchOutput,
-  WebSearchInput,
-  WebSearchOutput,
-  WorkflowInput,
-  WorkflowOutput
-} from '@anthropic-ai/claude-agent-sdk/sdk-tools'
 import * as z from 'zod'
 
+import type {
+  ToolAskUserQuestionItem as RuntimeAskUserQuestionItem,
+  ToolTodoItem
+} from '@cherrystudio/agent-runtime/tools'
 import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
+import { ElicitationFormSchema, type ElicitationForm } from '@shared/ai/elicitation'
+import { InterviewActionSchema, type InterviewAction, NativeInteractionInputSchema } from '@shared/ai/nativeInteraction'
 
 import type { ToolDisclosureItem } from './ToolDisclosure'
+
+export interface AgentInput {
+  description: string
+  prompt: string
+  subagent_type: string
+  model?: string
+  resume?: string
+  run_in_background?: boolean
+  name?: string
+  team_name?: string
+}
+
+export type AgentOutput =
+  | {
+      status: 'completed'
+      prompt?: string
+      content: Array<{ type: 'text'; text: string }>
+      totalDurationMs: number
+      totalTokens: number
+      totalToolUseCount: number
+    }
+  | { status: 'async_launched'; agentId: string; description?: string; prompt?: string; outputFile?: string }
+  | { status: 'remote_launched'; taskId?: string; description?: string; prompt?: string }
+  | {
+      status: 'teammate_spawned'
+      teammate_id?: string
+      agent_id?: string
+      name?: string
+      team_name?: string
+      agent_type?: string
+    }
+
+export interface AskUserQuestionInput {
+  questions: Array<{
+    question: string
+    header: string
+    options: Array<{ label: string; description?: string; preview?: string }>
+    multiSelect: boolean
+  }>
+  answers?: Record<string, string>
+  annotations?: Record<string, { preview?: string; notes?: string }>
+  metadata?: { source?: string }
+}
+
+export type AskUserQuestionOutput = {
+  questions?: AskUserQuestionInput['questions']
+  answers?: Record<string, string>
+  annotations?: Record<string, { preview?: string; notes?: string }>
+}
+
+export interface BashInput {
+  command: string
+  description?: string
+  timeout?: number
+  run_in_background?: boolean
+}
+export interface BashOutput {
+  stdout: string
+  stderr: string
+  interrupted: boolean
+  isImage?: boolean
+  backgroundTaskId?: string
+}
+
+export interface EnterWorktreeInput {
+  name?: string
+}
+export type EnterWorktreeOutput = Record<string, unknown> | string
+
+export interface ExitPlanModeInput {
+  plan?: string
+  allowedPrompts?: Array<{ tool: string; prompt: string }>
+}
+export interface ExitPlanModeOutput {
+  plan: string | null
+  isAgent: boolean
+  filePath?: string
+  hasTaskTool?: boolean
+}
+
+export interface ExitWorktreeInput {
+  action?: 'keep' | 'remove'
+  discard_changes?: boolean
+}
+export type ExitWorktreeOutput = Record<string, unknown> | string
+
+export interface FileEditInput {
+  file_path: string
+  old_string: string
+  new_string: string
+  replace_all?: boolean
+}
+export type FileEditOutput = Record<string, unknown>
+
+export interface FileReadInput {
+  file_path: string
+  offset?: number
+  limit?: number
+}
+export type FileReadOutput = {
+  type?: 'text' | 'image' | 'pdf' | 'notebook' | 'parts'
+  file?: {
+    filePath: string
+    content: string
+    numLines?: number
+    startLine?: number
+    totalLines?: number
+    base64?: string
+    type?: string
+  }
+}
+
+export interface FileWriteInput {
+  file_path: string
+  content: string
+}
+export type FileWriteOutput = Record<string, unknown>
+
+export interface GlobInput {
+  pattern: string
+  path?: string
+}
+export type GlobOutput =
+  | { filenames?: string[]; durationMs?: number; numFiles?: number; truncated?: boolean }
+  | Record<string, unknown>
+
+export interface GrepInput {
+  pattern: string
+  path?: string
+  glob?: string
+  type?: string
+  output_mode?: 'content' | 'files_with_matches' | 'count' | string
+  head_limit?: number
+  multiline?: boolean
+  '-i'?: boolean
+  '-n'?: boolean
+  '-A'?: number
+  '-B'?: number
+  '-C'?: number
+}
+export type GrepOutput =
+  | {
+      mode?: string
+      numFiles?: number
+      filenames?: string[]
+      content?: string
+      numLines?: number
+      numMatches?: number
+    }
+  | Record<string, unknown>
+
+export interface ListMcpResourcesInput {
+  server?: string
+}
+export type ListMcpResourcesOutput = Array<{
+  uri: string
+  name?: string
+  description?: string
+  mimeType?: string
+  server?: string
+}>
+
+export interface NotebookEditInput {
+  notebook_path: string
+  cell_id?: string
+  new_source: string
+  cell_type?: 'code' | 'markdown'
+  edit_mode?: 'replace' | 'insert' | 'delete'
+}
+export type NotebookEditOutput = Record<string, unknown>
+
+export interface ReadMcpResourceInput {
+  server: string
+  uri: string
+}
+export type ReadMcpResourceOutput =
+  | { contents?: Array<{ uri: string; mimeType?: string; text?: string; blob?: string }> }
+  | Record<string, unknown>
+
+export interface TaskCreateInput {
+  subject: string
+  description: string
+  activeForm?: string
+  metadata?: Record<string, unknown>
+}
+export type TaskCreateOutput = { task?: { id: string; subject: string } } | Record<string, unknown>
+
+export interface TaskGetInput {
+  taskId: string
+}
+export interface TaskGetOutput {
+  task: {
+    id: string
+    subject: string
+    description: string
+    status: 'pending' | 'in_progress' | 'completed'
+    blocks: string[]
+    blockedBy: string[]
+  } | null
+}
+
+export interface TaskListInput {}
+export interface TaskListOutput {
+  tasks: Array<{
+    id: string
+    subject: string
+    status: 'pending' | 'in_progress' | 'completed'
+    owner?: string
+    blockedBy: string[]
+  }>
+}
+
+export interface TaskStopInput {
+  task_id?: string
+  shell_id?: string
+}
+export interface TaskStopOutput {
+  message?: string
+  task_id?: string
+  task_type?: string
+}
+
+export interface TaskUpdateInput {
+  taskId: string
+  subject?: string
+  description?: string
+  activeForm?: string
+  status?: 'pending' | 'in_progress' | 'completed' | 'deleted'
+  owner?: string
+  addBlocks?: string[]
+  addBlockedBy?: string[]
+}
+export type TaskUpdateOutput = Record<string, unknown>
+
+export interface TodoWriteInput {
+  todos: ToolTodoItem[]
+}
+export interface TodoWriteOutput {
+  oldTodos?: ToolTodoItem[]
+  newTodos?: ToolTodoItem[]
+}
+
+export interface WebFetchInput {
+  url: string
+  prompt: string
+}
+export interface WebFetchOutput {
+  bytes?: number
+  code?: number
+  codeText?: string
+  result?: string
+  url?: string
+  durationMs?: number
+}
+
+export interface WebSearchInput {
+  query: string
+  allowed_domains?: string[]
+  blocked_domains?: string[]
+}
+export interface WebSearchOutput {
+  query?: string
+  results?: Array<unknown>
+  durationSeconds?: number
+}
+
+export interface WorkflowInput {
+  script?: string
+  name?: string
+  description?: string
+  title?: string
+}
+export interface WorkflowOutput {
+  status?: 'async_launched' | 'remote_launched'
+  taskId?: string
+  taskType?: 'local_workflow' | 'remote_agent'
+  workflowName?: string
+  runId?: string
+  summary?: string
+  warning?: string
+  error?: string
+  scriptPath?: string
+  durationMs?: number
+  totalToolUseCount?: number
+  totalTokens?: number
+}
+export type SDKAskUserQuestionInputItem = RuntimeAskUserQuestionItem
 
 export const AgentToolsType = {
   Skill: 'Skill',
@@ -187,22 +432,29 @@ export const ToolSearchToolOutputSchema = z.union([
 export type ToolSearchToolOutput = z.infer<typeof ToolSearchToolOutputSchema>
 
 export const AskUserQuestionOptionSchema = z.object({
+  id: z.string().optional(),
   label: z.string(),
   description: z.string().optional(),
   preview: z.string().optional()
 })
 
 export const AskUserQuestionItemSchema = z.object({
+  id: z.string().optional(),
   question: z.string(),
   header: z.string(),
-  options: z.array(AskUserQuestionOptionSchema).min(2).max(4),
-  multiSelect: z.boolean().default(false)
+  options: z.array(AskUserQuestionOptionSchema),
+  multiSelect: z.boolean().default(false),
+  allowCustomAnswer: z.boolean().optional()
 })
 
 export const AskUserQuestionAnswerSchema = z.record(z.string(), z.string())
 
 export const AskUserQuestionToolInputSchema = z.object({
-  questions: z.array(AskUserQuestionItemSchema).min(1).max(4),
+  responseMode: NativeInteractionInputSchema.shape.responseMode.optional(),
+  interviewActions: z.array(InterviewActionSchema).optional(),
+  interviewAction: InterviewActionSchema.optional(),
+  elicitation: z.object({ schema: ElicitationFormSchema, message: z.string(), agentName: z.string() }).optional(),
+  questions: z.array(AskUserQuestionItemSchema).min(1),
   answers: AskUserQuestionAnswerSchema.optional(),
   annotations: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
   metadata: z.record(z.string(), z.unknown()).optional()
@@ -212,12 +464,19 @@ type SDKAskUserQuestionItem = AskUserQuestionInput['questions'][number]
 type SDKAskUserQuestionOption = SDKAskUserQuestionItem['options'][number]
 
 export type AskUserQuestionOption = Omit<SDKAskUserQuestionOption, 'description'> & {
+  id?: string
   description?: string
 }
 export type AskUserQuestionItem = Omit<SDKAskUserQuestionItem, 'options'> & {
+  id?: string
   options: AskUserQuestionOption[]
+  allowCustomAnswer?: boolean
 }
 export type AskUserQuestionToolInput = Omit<AskUserQuestionInput, 'questions'> & {
+  responseMode?: 'native-request'
+  interviewActions?: InterviewAction[]
+  interviewAction?: InterviewAction
+  elicitation?: { schema: ElicitationForm; message: string; agentName: string }
   questions: AskUserQuestionItem[]
 }
 export type AskUserQuestionToolOutput = AskUserQuestionOutput
