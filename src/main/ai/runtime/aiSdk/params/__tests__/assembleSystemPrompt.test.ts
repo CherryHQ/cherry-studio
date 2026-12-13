@@ -63,8 +63,6 @@ describe('assembleSystemPrompt', () => {
       tools: { tool_search: {} } as unknown as ToolSet
     })
     expect(out).toContain('base')
-
-    // tool_exec is intentionally NOT advertised to the model (privilege-escalation surface).
   })
 
   // Catches render_ui offered without guidance, which leaves models to use it only when asked.
