@@ -57,6 +57,11 @@ import type { ScheduledTaskEntity } from '@shared/data/types/agent'
 import type { AgentTaskForm, AgentTaskPatch } from '@shared/ipc/schemas/ai'
 
 import {
+  MultiRulePrototypeSwitcher,
+  MultiRuleSchedulePrototype,
+  useMultiRuleProtoVariant
+} from './MultiRuleSchedulePrototype'
+import {
   DEFAULT_SCHEDULE,
   formatTimes,
   formStateToTrigger,
@@ -123,8 +128,10 @@ export function toChannelInfo(channel: AgentChannelEntity): ChannelInfo {
 export const TaskTimeSelect: FC<{
   value: string
   disabled?: boolean
+  /** PROTOTYPE: lets the multi-rule prototype use a compact hour picker. */
+  hourWidth?: number
   onChange: (value: string) => void
-}> = ({ value, disabled, onChange }) => {
+}> = ({ value, disabled, hourWidth = 160, onChange }) => {
   const { t } = useTranslation()
   // An empty preset means the user cleared every hour; render no selection so the
   // UI agrees with the empty form value (which blocks saving until repopulated).
@@ -160,7 +167,7 @@ export const TaskTimeSelect: FC<{
       <Combobox
         multiple
         searchable={false}
-        width={160}
+        width={hourWidth}
         aria-label={t('agent.tasks.schedule.hours')}
         placeholder={t('agent.tasks.schedule.hours')}
         disabled={disabled}
@@ -220,6 +227,7 @@ const TaskScheduleControls: FC<{
 }> = ({ value, disabled, invalid, onChange }) => {
   const { t } = useTranslation()
   const id = useId()
+  const protoVariant = useMultiRuleProtoVariant()
 
   const updateKind = (kind: ScheduleKind) => {
     onChange(scheduleForKind(kind, value))
@@ -300,33 +308,38 @@ const TaskScheduleControls: FC<{
 
   return (
     <FieldGroup>
-      <Field data-invalid={invalid || undefined}>
-        <FieldLabel htmlFor={`${id}-kind`}>{t('agent.tasks.frequency.label')}</FieldLabel>
-        <RowFlex className="flex-wrap items-center gap-3">
-          <Select value={value.kind} disabled={disabled} onValueChange={(kind) => updateKind(kind as ScheduleKind)}>
-            <SelectTrigger id={`${id}-kind`} aria-invalid={invalid || undefined}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem value="hourly">{t('agent.tasks.schedule.hourly')}</SelectItem>
-                <SelectItem value="daily">{t('agent.tasks.schedule.daily')}</SelectItem>
-                <SelectItem value="weekdays">{t('agent.tasks.schedule.weekdaysOnly')}</SelectItem>
-                <SelectItem value="weekly">{t('agent.tasks.schedule.weekly')}</SelectItem>
-                <SelectItem value="interval">{t('agent.tasks.schedule.interval')}</SelectItem>
-                <SelectItem value="once">{t('agent.tasks.schedule.once')}</SelectItem>
-                <SelectItem value="cron">{t('agent.tasks.schedule.cron')}</SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-          {frequencyControl}
-        </RowFlex>
-        <FieldError>
-          {invalid
-            ? t(value.kind === 'cron' ? 'agent.tasks.schedule.invalidCron' : 'agent.tasks.schedule.invalid')
-            : undefined}
-        </FieldError>
-      </Field>
+      <MultiRulePrototypeSwitcher />
+      {protoVariant !== 'baseline' ? (
+        <MultiRuleSchedulePrototype variant={protoVariant} TimeSelect={TaskTimeSelect} />
+      ) : (
+        <Field data-invalid={invalid || undefined}>
+          <FieldLabel htmlFor={`${id}-kind`}>{t('agent.tasks.frequency.label')}</FieldLabel>
+          <RowFlex className="flex-wrap items-center gap-3">
+            <Select value={value.kind} disabled={disabled} onValueChange={(kind) => updateKind(kind as ScheduleKind)}>
+              <SelectTrigger id={`${id}-kind`} aria-invalid={invalid || undefined}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value="hourly">{t('agent.tasks.schedule.hourly')}</SelectItem>
+                  <SelectItem value="daily">{t('agent.tasks.schedule.daily')}</SelectItem>
+                  <SelectItem value="weekdays">{t('agent.tasks.schedule.weekdaysOnly')}</SelectItem>
+                  <SelectItem value="weekly">{t('agent.tasks.schedule.weekly')}</SelectItem>
+                  <SelectItem value="interval">{t('agent.tasks.schedule.interval')}</SelectItem>
+                  <SelectItem value="once">{t('agent.tasks.schedule.once')}</SelectItem>
+                  <SelectItem value="cron">{t('agent.tasks.schedule.cron')}</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            {frequencyControl}
+          </RowFlex>
+          <FieldError>
+            {invalid
+              ? t(value.kind === 'cron' ? 'agent.tasks.schedule.invalidCron' : 'agent.tasks.schedule.invalid')
+              : undefined}
+          </FieldError>
+        </Field>
+      )}
 
       <Field>
         <FieldLabel htmlFor={`${id}-timeout`}>{t('agent.tasks.timeout.label')}</FieldLabel>
