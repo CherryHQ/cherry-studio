@@ -14,9 +14,11 @@ SDK 仍可能协商出新版连接。`server/discover` 探针的 `classifyResult
 
 保留对 `2026-07-28` 修订版的严格校验。列出工具时，仅当外部服务器当前的新版连接调用 `connection.listTools()` 抛出 `SdkErrorCode.InvalidResult`，才按 `serverKey` 尝试一次回退。进程内的内置服务器从不进入此回退流程。`createExternalMcpConnection` 接收默认值为 `'auto'` 的 `versionMode` 选项。回退时传入 `'legacy'`，选用 `versionNegotiation: { mode: 'legacy' }` 并直接发送 `initialize`。
 
-并发调用共用一次回退建连尝试。只有当候选连接声明了 `serverCapabilities.tools`、其 `listTools()` 成功（合法的空列表也符合条件），且原连接仍是当前连接时，运行时才会发布候选连接。成功时，候选连接接管，运行时关闭原连接。尝试失败时，运行时关闭已创建的候选连接，保留仍为当前连接的原连接，并重新抛出同一个原始错误对象。取消或替换连接后，迟到的候选连接无法接管。
+并发调用共用一次回退建连尝试。只有当候选连接声明了 `serverCapabilities.tools`、其 `listTools()` 成功（合法的空列表也符合条件），且原连接仍是当前连接时，运行时才会发布候选连接。成功时，候选连接成为旧版旁路连接并服务全部工具路径，而新版连接保持为当前连接，继续服务提示词、资源、资源模板、订阅、技能、能力和说明。尝试失败时，运行时关闭已创建的候选连接，保留仍为当前连接的原连接，并重新抛出同一个原始错误对象。取消或替换连接后，迟到的候选连接无法发布。
 
-运行时在内存中按 `serverKey` 记录模式。缺少记录时可以尝试，尝试前记为 `'auto'`，候选连接通过验证并接管时才记为 `'legacy'`。尝试失败时保留 `'auto'`，因此常规建连仍自动协商，后续列表失败也不会再次触发回退。停止、重启或移除服务器、更改其连接配置以及运行时停机都会清理相应记录。
+运行时在内存中按 `serverKey` 记录尝试。缺少记录时可以尝试，且记录在创建候选连接之前写入，因此后续列表失败不会再次触发回退。旁路连接、旁路事件代次、进行中的尝试与尝试记录构成一个拆除单元：停止、重启或移除服务器、新版连接健康检查失败、更改其连接配置、取消授权以及运行时停机，都会一并清理。
+
+旁路连接存在期间，新版连接的 `toolsChanged` 推送会被丢弃，因此旁路连接是工具目录的唯一来源。任何路径都不会合并两条连接的工具列表。
 
 ## 考虑过的替代方案
 
@@ -27,7 +29,7 @@ SDK 仍可能协商出新版连接。`server/discover` 探针的 `classifyResult
 
 ## 后果
 
-连接符合新版协议的服务器时不会产生额外请求。仅支持新版且拒绝 `initialize` 的部分合规服务器仍会在列出工具时失败，并保留原始诊断。记住的 `'legacy'` 模式仅存于内存。手动重启服务器、更改连接配置或重启应用后，协商回到 `'auto'`，重新探测对新版协议的支持。
+连接符合新版协议的服务器时不会产生额外请求。仅支持新版且拒绝 `initialize` 的部分合规服务器仍会在列出工具时失败，并保留原始诊断。需要回退的服务器会同时维持两条会话：一条新版会话负责提示词和资源，一条旧版会话负责工具。旁路连接不做探活，因此若只有旧版会话自行断开，工具会持续报错，直到服务器被停止或重启，或新版健康检查失败并拆除整个单元。尝试记录仅存于内存，因此手动重启服务器、更改连接配置或重启应用后可以重新尝试。
 
 ## 验证
 
@@ -35,10 +37,15 @@ SDK 仍可能协商出新版连接。`server/discover` 探针的 `classifyResult
 - Regression — `initializes directly when legacy mode is requested`：显式指定旧版模式时，先发送 `initialize`，再发送 `tools/list`。
 - Regression — `keeps the existing path for inMemory`、`keeps the existing path for list error` 和 `keeps the existing path for health error`：进程内连接、列表请求超时和健康检查返回的 `InvalidResult` 均不触发回退。
 - Regression — `preserves the original error and connection after legacy failure: handshake`、`preserves the original error and connection after legacy failure: list` 和 `preserves the original error and connection after legacy failure: no tools capability`：每种失败都保留原始错误对象和连接。下次列表失败不会再次触发尝试。
-- Regression — `coalesces legacy handshakes and publishes the candidate only after validating a legal empty catalog`：并发调用共用一次握手。验证期间原连接仍是当前连接，合法的空列表允许候选连接接管。
+- Regression — `coalesces legacy handshakes and publishes the candidate only after validating a legal empty catalog`：并发调用共用一次握手。验证期间原连接仍是当前连接，合法的空列表允许发布旁路连接，且新版连接保留说明并且从未被关闭。
+- Regression — `keeps modern prompts and resources usable while serving tools from legacy fallback over HTTP`：回退后，工具的列出与调用走 `legacy:tools/*`，而提示词和资源的列出与读取走 `modern:prompts/*` 与 `modern:resources/*`。
+- Regression — `keeps a single modern connection when the modern tools/list result is valid`：新版结果合法时完全不建立旧版会话。
+- Regression — `tears down both connections and re-establishes dual fallback after stop and restart`：停止与重启各关闭两条连接一次，清空旁路连接、进行中的尝试和尝试记录，并允许重新回退。
+- Regression — `forwards toolsChanged only from the legacy sidecar while suppressing the main connection`：旁路连接存在期间，只有它的 `toolsChanged` 会送达订阅者，它的提示词、资源和资源更新事件均被丢弃。
+- Regression — `cancels an in-flight legacy fallback authorization via cancelAuthorization`：取消授权会中止回退自身的控制器。
 - Regression — `discards a late legacy list after stop`、`discards a late legacy list after remove`、`discards a late legacy list after configuration change`、`discards a late legacy list after restart` 和 `discards a late legacy list after runtime stop`：清理后，迟到的列表结果无法发布候选连接。
-- Regression — `preserves the original ConnectionClosed when stopped during tools/list`、`preserves the original InvalidResult when stopped during tools/list` 和 `aborts a waiting prompt when stopped while closing the modern connection`：停止时保留原始列表错误，并取消正在等待的提示词请求。
+- Regression — `preserves the original ConnectionClosed when stopped during tools/list`、`preserves the original InvalidResult when stopped during tools/list` 和 `serves prompts on the modern connection and stops both connections on stop`：停止时保留原始列表错误，提示词仍走新版连接，并关闭两条连接。
 - Regression — `does not start another legacy fallback while stopping an in-flight fallback`：停止期间的第二次列表失败保留原始错误，且不会再发起旧版握手。后续连接仍可从 `'auto'` 开始并再次回退。
-- Regression — `forgets a failed fallback after a configuration change with no live connection`：即使只剩失败尝试记录，改回原配置后仍可重新尝试。
+- Regression — `forgets a failed fallback after a configuration change with no live connection`：健康检查失败会连同连接一起清理尝试记录，因此后续列表失败可以再次尝试回退。
 - Regression — `pnpm vitest run src/main/ai/mcp/connections/__tests__/ExternalMcpConnection.test.ts src/main/ai/mcp/__tests__/McpRuntimeService.test.ts`：2 个文件中的 113 项测试通过。
 - Regression — `pnpm vitest run src/main/ai/mcp/connections/__tests__/McpCatalogWire.test.ts src/main/ai/mcp/__tests__/failureFacts.test.ts`：2 个文件中的 24 项测试通过。

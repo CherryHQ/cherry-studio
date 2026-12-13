@@ -731,29 +731,38 @@ describe('McpRuntimeService tools/list legacy fallback', () => {
     expect(connectionFactoryMocks.createExternal).toHaveBeenCalledTimes(1)
   })
 
-  it('aborts a waiting prompt when stopped while closing the modern connection', async () => {
+  it('serves prompts on the modern connection and stops both connections on stop', async () => {
     const service = new McpRuntimeService()
-    const modern = mockConnection('modern')
+    const modern = { ...mockConnection('modern'), getPrompt: vi.fn().mockResolvedValue({ messages: [] }) }
     const legacy = { ...mockConnection('legacy'), getPrompt: vi.fn().mockResolvedValue({ messages: [] }) }
-    const modernCloseStarted = createDeferred<void>()
-    const modernCloseFinished = createDeferred<void>()
+    const started = createDeferred<void>()
+    const verified = createDeferred<Tool[]>()
     modern.listTools.mockRejectedValue(original)
-    modern.close.mockImplementation(() => {
-      modernCloseStarted.resolve()
-      return modernCloseFinished.promise
+    legacy.listTools.mockImplementation(() => {
+      started.resolve()
+      return verified.promise
     })
     connectionFactoryMocks.createExternal.mockResolvedValueOnce(modern).mockResolvedValueOnce(legacy)
 
-    const failedList = expect(service.listTools(server.id)).rejects.toBe(original)
-    await modernCloseStarted.promise
-    const failedPrompt = expect(service.getPrompt({ serverId: server.id, name: 'ready' })).rejects.toMatchObject({
+    const listing = service.listTools(server.id)
+    await started.promise
+    verified.resolve([tool])
+    await expect(listing).resolves.toEqual([tool])
+    expect(modern.close).not.toHaveBeenCalled()
+    await expect(service.getPrompt({ serverId: server.id, name: 'ready' })).resolves.toEqual({ messages: [] })
+    expect(modern.getPrompt).toHaveBeenCalledTimes(1)
+    expect(legacy.getPrompt).not.toHaveBeenCalled()
+
+    // Main stays current, so stop must still abort a prompt waiting on its probe.
+    const health = createDeferred<void>()
+    modern.health.mockReturnValueOnce(health.promise)
+    const abortedPrompt = expect(service.getPrompt({ serverId: server.id, name: 'ready' })).rejects.toMatchObject({
       name: 'AbortError'
     })
     const stopped = service.stopServer(server.id)
-    modernCloseFinished.resolve()
-    await Promise.all([failedList, failedPrompt, stopped])
+    health.resolve()
+    await Promise.all([abortedPrompt, stopped])
 
-    expect(legacy.getPrompt).not.toHaveBeenCalled()
     expect(modern.close).toHaveBeenCalledTimes(1)
     expect(legacy.close).toHaveBeenCalledTimes(1)
   })
@@ -823,8 +832,9 @@ describe('McpRuntimeService tools/list legacy fallback', () => {
       'auto',
       'legacy'
     ])
-    expect(service.getConnectedServerInstructions(server.id)?.text).toBe(legacy.instructions)
-    expect(modern.close).toHaveBeenCalledTimes(1)
+    // The modern connection keeps everything except tools, so its pushes stay muted.
+    expect(service.getConnectedServerInstructions(server.id)?.text).toBe(modern.instructions)
+    expect(modern.close).not.toHaveBeenCalled()
     modernEvents.toolsChanged(null, [tool])
     legacyEvents.toolsChanged(null, [])
     expect(onChange.mock.calls).toEqual([
@@ -834,6 +844,7 @@ describe('McpRuntimeService tools/list legacy fallback', () => {
     subscription.dispose()
     connectionFactoryMocks.createExternal.mockResolvedValueOnce(mockConnection('modern'))
     await service.restartServer(server.id)
+    expect(modern.close).toHaveBeenCalledTimes(1)
     expect(legacy.close).toHaveBeenCalledTimes(1)
     expect(connectionFactoryMocks.createExternal).toHaveBeenLastCalledWith(
       expect.objectContaining({ versionMode: 'auto' })
@@ -916,7 +927,7 @@ describe('McpRuntimeService tools/list legacy fallback', () => {
     const failedSecond = expect(second).rejects.toBe(original)
     await started.promise
 
-    const pending = (service as any).pendingConnections.get(service.getServerKey(server))
+    const pending = (service as any).pendingLegacyToolFallbacks.get(service.getServerKey(server))?.promise
     // Deliver the second error after the pending fallback clears and before stop closes the old connection.
     void pending.catch(() => secondList.reject(original))
     const stopped = service.stopServer(server.id)
@@ -948,6 +959,8 @@ describe('McpRuntimeService tools/list legacy fallback', () => {
     modern.health.mockRejectedValue(original)
     await expect(service.listTools(server.id)).rejects.toBe(original)
     expect(modern.close).toHaveBeenCalledTimes(1)
+    // The teardown unit clears the attempted marker together with the connection.
+    expect((service as any).legacyToolFallbackAttempted.size).toBe(0)
 
     getByIdMock.mockReturnValue({ ...server, baseUrl: 'https://changed.example/mcp' })
     const [onChanged] = onServerChangedMock.mock.calls[0]
@@ -966,6 +979,240 @@ describe('McpRuntimeService tools/list legacy fallback', () => {
       'auto',
       'legacy'
     ])
+    await service.stopServer(server.id)
+  })
+
+  /** Modern session serves tools + prompts + resources; the legacy session serves tools only. */
+  const createDualProtocolFixture = (malformed: boolean) => {
+    const methods: string[] = []
+    const content = [{ type: 'text' as const, text: 'echoed' }]
+    const prompt = { name: 'qa_prompt' }
+    const resource = { uri: 'docs://guide', name: 'Guide' }
+    const build = (capabilities: { tools: object; prompts?: object; resources?: object }) => {
+      const mcp = new Server({ name: 'dual-protocol', version: '1' }, { capabilities })
+      mcp.setRequestHandler('tools/list', async () => ({ tools: [tool] }))
+      mcp.setRequestHandler('tools/call', async () => ({ content }))
+      if (capabilities.prompts) {
+        mcp.setRequestHandler('prompts/list', async () => ({ prompts: [prompt] }))
+        mcp.setRequestHandler('prompts/get', async () => ({
+          messages: [{ role: 'user', content: { type: 'text', text: 'qa' } }]
+        }))
+      }
+      if (capabilities.resources) {
+        mcp.setRequestHandler('resources/list', async () => ({ resources: [resource] }))
+        mcp.setRequestHandler('resources/read', async () => ({ contents: [{ uri: resource.uri, text: 'guide' }] }))
+      }
+      return mcp
+    }
+    const modernHandler = createMcpHandler(() => build({ tools: {}, prompts: {}, resources: {} }), {
+      legacy: 'stateless'
+    })
+    const legacyHandler = createMcpHandler(() => build({ tools: {} }), { legacy: 'stateless' })
+    const fetch = vi.spyOn(net, 'fetch').mockImplementation(async (input, init) => {
+      const request = new Request(input, init)
+      const method = request.method === 'POST' ? (await request.clone().json()).method : request.method
+      const modern = request.headers.get('mcp-protocol-version') === '2026-07-28'
+      methods.push(`${modern ? 'modern' : 'legacy'}:${method}`)
+      const response = await fetchMcpHandler(modern ? modernHandler : legacyHandler, request)
+      if (!malformed || !modern || method !== 'tools/list') return response
+      const body = await response.json()
+      return Response.json({ ...body, result: { tools: [tool] } }, response)
+    })
+    const close = async () => {
+      fetch.mockRestore()
+      await modernHandler.close()
+      await legacyHandler.close()
+    }
+    return { methods, content, prompt, resource, close }
+  }
+
+  it('keeps modern prompts and resources usable while serving tools from legacy fallback over HTTP', async () => {
+    const service = new McpRuntimeService()
+    const fixture = createDualProtocolFixture(true)
+    const real = await vi.importActual<{ createExternalMcpConnection: typeof createExternalMcpConnection }>(
+      '../connections/ExternalMcpConnection'
+    )
+    connectionFactoryMocks.createExternal.mockImplementation(real.createExternalMcpConnection)
+    try {
+      const tools = await service.listTools(server.id)
+      expect(tools).toHaveLength(1)
+      expect(tools).toContainEqual(tool)
+      await expect(service.callTool({ serverId: server.id, name: tool.name, args: {} })).resolves.toMatchObject({
+        content: fixture.content
+      })
+      await expect(service.listPrompts(server.id)).resolves.toMatchObject([{ name: fixture.prompt.name }])
+      await expect(service.getPrompt({ serverId: server.id, name: fixture.prompt.name })).resolves.toMatchObject({
+        messages: [{ role: 'user', content: { type: 'text', text: 'qa' } }]
+      })
+      await expect(service.listResources(server.id)).resolves.toMatchObject([{ uri: fixture.resource.uri }])
+      await expect(service.getResource({ serverId: server.id, uri: fixture.resource.uri })).resolves.toMatchObject({
+        contents: [{ uri: fixture.resource.uri, text: 'guide' }]
+      })
+      const capabilities = service.getConnectedServerCapabilities(server.id)
+      expect(capabilities?.tools).toBeDefined()
+      expect(capabilities?.prompts).toBeDefined()
+      expect(capabilities?.resources).toBeDefined()
+
+      expect(fixture.methods).toContain('legacy:tools/list')
+      expect(fixture.methods).toContain('legacy:tools/call')
+      expect(fixture.methods).toContain('modern:prompts/list')
+      expect(fixture.methods).toContain('modern:prompts/get')
+      expect(fixture.methods).toContain('modern:resources/list')
+      expect(fixture.methods).toContain('modern:resources/read')
+      expect(fixture.methods.filter((method) => /^legacy:(prompts|resources)/.test(method))).toEqual([])
+    } finally {
+      await service.stopServer(server.id)
+      await fixture.close()
+    }
+  })
+
+  it('keeps a single modern connection when the modern tools/list result is valid', async () => {
+    const service = new McpRuntimeService()
+    const fixture = createDualProtocolFixture(false)
+    const real = await vi.importActual<{ createExternalMcpConnection: typeof createExternalMcpConnection }>(
+      '../connections/ExternalMcpConnection'
+    )
+    connectionFactoryMocks.createExternal.mockImplementation(real.createExternalMcpConnection)
+    try {
+      await expect(service.listTools(server.id)).resolves.toContainEqual(tool)
+      await expect(service.callTool({ serverId: server.id, name: tool.name, args: {} })).resolves.toMatchObject({
+        content: fixture.content
+      })
+      await expect(service.getPrompt({ serverId: server.id, name: fixture.prompt.name })).resolves.toMatchObject({
+        messages: [{ role: 'user', content: { type: 'text', text: 'qa' } }]
+      })
+      await expect(service.getResource({ serverId: server.id, uri: fixture.resource.uri })).resolves.toMatchObject({
+        contents: [{ uri: fixture.resource.uri, text: 'guide' }]
+      })
+      expect(fixture.methods.filter((method) => method.startsWith('legacy:'))).toEqual([])
+      expect((service as any).legacyToolConnections.size).toBe(0)
+      expect((service as any).legacyToolFallbackAttempted.size).toBe(0)
+    } finally {
+      await service.stopServer(server.id)
+      await fixture.close()
+    }
+  })
+
+  it('tears down both connections and re-establishes dual fallback after stop and restart', async () => {
+    const service = new McpRuntimeService()
+    const key = service.getServerKey(server)
+    const fullConnection = (era: 'modern' | 'legacy') => ({
+      ...mockConnection(era),
+      listPrompts: vi.fn().mockResolvedValue([{ name: 'qa_prompt' }]),
+      listResources: vi.fn().mockResolvedValue([{ uri: 'docs://guide', name: 'Guide' }])
+    })
+    const expectTeardownUnitCleared = () => {
+      expect((service as any).legacyToolConnections.size).toBe(0)
+      expect((service as any).pendingLegacyToolFallbacks.size).toBe(0)
+      expect((service as any).legacyToolFallbackAttempted.size).toBe(0)
+    }
+    const expectDualFallback = async (modern: ReturnType<typeof fullConnection>, legacy: typeof modern) => {
+      await expect(service.listTools(server.id)).resolves.toEqual([tool])
+      expect((service as any).legacyToolConnections.get(key)).toBe(legacy)
+      await expect(service.listPrompts(server.id)).resolves.toMatchObject([{ name: 'qa_prompt' }])
+      await expect(service.listResources(server.id)).resolves.toMatchObject([{ uri: 'docs://guide' }])
+      expect(modern.listPrompts).toHaveBeenCalled()
+      expect(modern.listResources).toHaveBeenCalled()
+      expect(legacy.listPrompts).not.toHaveBeenCalled()
+      expect(legacy.listResources).not.toHaveBeenCalled()
+    }
+
+    const modern = fullConnection('modern')
+    const legacy = fullConnection('legacy')
+    modern.listTools.mockRejectedValue(original)
+    connectionFactoryMocks.createExternal.mockResolvedValueOnce(modern).mockResolvedValueOnce(legacy)
+    await expectDualFallback(modern, legacy)
+
+    await service.stopServer(server.id)
+    expect(modern.close).toHaveBeenCalledTimes(1)
+    expect(legacy.close).toHaveBeenCalledTimes(1)
+    expectTeardownUnitCleared()
+
+    const reconnectedModern = fullConnection('modern')
+    const reconnectedLegacy = fullConnection('legacy')
+    reconnectedModern.listTools.mockRejectedValue(original)
+    connectionFactoryMocks.createExternal
+      .mockResolvedValueOnce(reconnectedModern)
+      .mockResolvedValueOnce(reconnectedLegacy)
+    await expectDualFallback(reconnectedModern, reconnectedLegacy)
+
+    const restartedModern = fullConnection('modern')
+    const restartedLegacy = fullConnection('legacy')
+    restartedModern.listTools.mockRejectedValue(original)
+    connectionFactoryMocks.createExternal.mockResolvedValueOnce(restartedModern).mockResolvedValueOnce(restartedLegacy)
+    await service.restartServer(server.id)
+    expect(reconnectedModern.close).toHaveBeenCalledTimes(1)
+    expect(reconnectedLegacy.close).toHaveBeenCalledTimes(1)
+    expectTeardownUnitCleared()
+    await expectDualFallback(restartedModern, restartedLegacy)
+
+    expect(connectionFactoryMocks.createExternal.mock.calls.map(([options]) => options.versionMode)).toEqual([
+      'auto',
+      'legacy',
+      'auto',
+      'legacy',
+      'auto',
+      'legacy'
+    ])
+    await service.stopServer(server.id)
+  })
+
+  it('forwards toolsChanged only from the legacy sidecar while suppressing the main connection', async () => {
+    const service = new McpRuntimeService()
+    const modern = mockConnection('modern')
+    const legacy = mockConnection('legacy')
+    modern.listTools.mockRejectedValue(original)
+    connectionFactoryMocks.createExternal.mockResolvedValueOnce(modern).mockResolvedValueOnce(legacy)
+    const onTools = vi.fn()
+    const onCatalog = vi.fn()
+    const onResource = vi.fn()
+    const subscriptions = [
+      service.onToolListChanged(onTools),
+      service.onCatalogChanged(onCatalog),
+      service.onResourceUpdated(onResource)
+    ]
+    try {
+      await expect(service.listTools(server.id)).resolves.toEqual([tool])
+      const [modernEvents, legacyEvents] = connectionFactoryMocks.createExternal.mock.calls.map(
+        ([{ events }]) => events as McpConnectionEvents
+      )
+      modernEvents.toolsChanged(null, [tool])
+      expect(onTools).not.toHaveBeenCalled()
+      legacyEvents.toolsChanged(null, [tool])
+      expect(onTools.mock.calls).toEqual([[{ serverId: server.id, tools: [tool] }]])
+
+      legacyEvents.promptsChanged(null, null)
+      legacyEvents.resourcesChanged(null, null)
+      legacyEvents.resourceUpdated('docs://guide')
+      expect(onCatalog).not.toHaveBeenCalled()
+      expect(onResource).not.toHaveBeenCalled()
+    } finally {
+      for (const subscription of subscriptions) subscription.dispose()
+      await service.stopServer(server.id)
+    }
+  })
+
+  it('cancels an in-flight legacy fallback authorization via cancelAuthorization', async () => {
+    const service = new McpRuntimeService()
+    const modern = mockConnection('modern')
+    modern.listTools.mockRejectedValue(original)
+    let fallbackSignal: AbortSignal | undefined
+    connectionFactoryMocks.createExternal
+      .mockResolvedValueOnce(modern)
+      .mockImplementationOnce(({ signal }: { signal: AbortSignal }) => {
+        fallbackSignal = signal
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+        })
+      })
+
+    const failed = expect(service.listTools(server.id)).rejects.toBe(original)
+    await vi.waitFor(() => expect(fallbackSignal).toBeDefined())
+    service.cancelAuthorization(server.id)
+    await failed
+    expect(fallbackSignal?.aborted).toBe(true)
+    expect(fallbackSignal?.reason).toBeInstanceOf(UnauthorizedError)
+    expect((service as any).legacyToolFallbackAttempted.size).toBe(0)
     await service.stopServer(server.id)
   })
 })

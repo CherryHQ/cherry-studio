@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-08-mcp-tools-list-legacy-fallback.md
-2026-12-08-mcp-tools-list-legacy-fallback.md: 94693f1089dc57cd133cc54592f174ec22402ae3
-2026-12-08-mcp-tools-list-legacy-fallback.zh.md: 69746bd56e9940087f07060157697b642d56258f
+2026-12-08-mcp-tools-list-legacy-fallback.md: 9de5fe8afa7ae631c7d911b0cdcb10c5a1161ba4
+2026-12-08-mcp-tools-list-legacy-fallback.zh.md: c070111325a2b9b3c825d7631e018ffbf933ce03
