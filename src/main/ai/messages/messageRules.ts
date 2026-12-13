@@ -123,6 +123,16 @@ function hasOpaqueReasoningReplayState(metadata: Record<string, unknown> | undef
   })
 }
 
+/**
+ * Reasoning `@ai-sdk/anthropic` silently drops: no signature field and no redacted data, as
+ * left by a reply stopped before `signature_delta`. Edited reasoning is replayed as text instead.
+ */
+function isUnsendableAnthropicThinking(metadata: Record<string, unknown> | undefined): boolean {
+  const anthropic = metadata?.anthropic as Record<string, unknown> | undefined
+  const cherry = metadata?.cherry as Record<string, unknown> | undefined
+  return anthropic?.signature == null && anthropic?.redactedData == null && cherry?.editedReasoningReplay !== 'think'
+}
+
 /** Intersection of the provider rules: OpenAI `^[a-zA-Z0-9_-]{1,64}$`, Gemini's leading letter/underscore. */
 const WIRE_TOOL_NAME = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/
 const NAME_DIGEST_LENGTH = 8
@@ -377,7 +387,10 @@ export async function toModelMessages(
           (options.preserveSignedGeminiWhitespace && isSignedGeminiWhitespace(part.text, part.providerMetadata))
         )
       }
-      if (part.type !== 'reasoning' || part.text.trim().length > 0) return true
+      if (part.type !== 'reasoning') return true
+      // Drop it here so a turn left with nothing else is removed instead of sent as empty content.
+      if (options.preserveEmptyAnthropicThinking && isUnsendableAnthropicThinking(part.providerMetadata)) return false
+      if (part.text.trim().length > 0) return true
       return (
         (options.preserveEmptyAnthropicThinking && !!part.providerMetadata?.anthropic?.signature) ||
         (options.preserveSignedGeminiWhitespace && isSignedGeminiWhitespace(part.text, part.providerMetadata)) ||

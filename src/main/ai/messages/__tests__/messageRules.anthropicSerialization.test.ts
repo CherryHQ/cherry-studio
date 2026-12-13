@@ -106,6 +106,26 @@ async function replay(parts: UIMessage['parts']) {
   return entries.filter((part) => part.type === 'tool_use' || part.type === 'tool_result')
 }
 
+async function replayOnAnthropicRoute(parts: UIMessage['parts']): Promise<WireBody> {
+  const messages = await toModelMessages(
+    [
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'before' }] },
+      { id: 'a1', role: 'assistant', parts },
+      { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'after' }] }
+    ],
+    undefined,
+    undefined,
+    undefined,
+    { preserveEmptyAnthropicThinking: true }
+  )
+  await generateText({
+    model: createAnthropic({ apiKey: 'dummy-key', baseURL })('claude-sonnet-4-5'),
+    messages,
+    maxRetries: 0
+  })
+  return JSON.parse(captures.at(-1)!.bytes)
+}
+
 const successBytes =
   '[{"type":"tool_use","id":"good","name":"lookup","input":{"query":"hello","options":{"flags":[true,false]}}},{"type":"tool_result","tool_use_id":"good","content":"{\\"found\\":true}"}]'
 const errorBytes =
@@ -123,6 +143,39 @@ describe('Anthropic replay over loopback HTTP', () => {
           { type: 'text', text: 'after' }
         ]
       }
+    ])
+  })
+
+  it('drops thinking stopped before its signature instead of sending an empty assistant turn', async () => {
+    // The persisted shape of a reply stopped before `signature_delta`.
+    const body = await replayOnAnthropicRoute([
+      { type: 'step-start' },
+      { type: 'reasoning', text: 'Let me think about X', state: 'done' }
+    ])
+    expect(body.messages).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'before' },
+          { type: 'text', text: 'after' }
+        ]
+      }
+    ])
+  })
+
+  it('keeps edited thinking, which lost its signature, as <think> text', async () => {
+    const body = await replayOnAnthropicRoute([
+      {
+        type: 'reasoning',
+        text: 'Corrected thought',
+        state: 'done',
+        providerMetadata: { cherry: { editedReasoningReplay: 'think' } }
+      },
+      { type: 'text', text: 'Answer' }
+    ])
+    expect(body.messages.find((message) => message.role === 'assistant')?.content).toEqual([
+      { type: 'text', text: '<think>\nCorrected thought\n</think>' },
+      { type: 'text', text: 'Answer' }
     ])
   })
 
