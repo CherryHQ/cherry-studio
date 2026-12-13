@@ -5,6 +5,7 @@ import { join } from 'node:path'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
+import type { KnowledgeBaseListResponse } from '@shared/data/api/schemas/knowledges'
 import type { AgentEntity } from '@shared/data/types/agent'
 import { KnowledgeBaseSchema, KnowledgeItemSchema } from '@shared/data/types/knowledge'
 import { createUniqueModelId } from '@shared/data/types/model'
@@ -459,10 +460,11 @@ export async function agentKnowledgeManage(app: RegressionApp, page: Page, testI
       window.api.dataApi.request({ id: 'mp157-list-bases', method: 'GET', path: '/knowledge-bases' })
     )
     expect(allBasesBeforeRestart.status).toBe(200)
-    const rawBases = Array.isArray(allBasesBeforeRestart.data)
-      ? allBasesBeforeRestart.data
-      : ((allBasesBeforeRestart.data as { items?: unknown[] })?.items ?? [])
-    const namesBeforeRestart = rawBases.map((b) => KnowledgeBaseSchema.parse(b).name)
+    // The list endpoint returns KnowledgeBaseListItem (base fields + itemCount), which is wider
+    // than the strict KnowledgeBase schema, so read the names the list contract exposes.
+    const listedBases = (allBasesBeforeRestart.data as KnowledgeBaseListResponse).items
+    expect(Array.isArray(listedBases)).toBe(true)
+    const namesBeforeRestart = listedBases.map((base) => base.name)
     expect(namesBeforeRestart).toContain(kbName)
     expect(namesBeforeRestart).not.toContain(deniedKbName)
 
