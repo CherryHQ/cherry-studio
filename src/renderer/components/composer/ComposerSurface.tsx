@@ -493,11 +493,16 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       </div>
       <div
         data-ui="part:composer-actions"
+        data-composer-actions=""
         data-composer-toolbar=""
         className="relative z-2 flex h-10 shrink-0 flex-row justify-between gap-4 px-2 py-1.25">
-        <div className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">{leftControls}</div>
+        <div data-composer-fit-group="" className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">
+          {leftControls}
+        </div>
         <div className="flex min-w-0 shrink flex-row items-center gap-1.5">
-          <div className="-m-[3px] flex min-w-0 shrink items-center gap-1.5 overflow-hidden p-[3px]">
+          <div
+            data-composer-fit-group=""
+            className="-m-[3px] flex min-w-0 shrink items-center gap-1.5 overflow-hidden p-[3px]">
             {sendAccessoryElement}
           </div>
           <div className="flex shrink-0 items-center">{sendAction}</div>

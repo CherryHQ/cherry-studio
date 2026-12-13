@@ -61,7 +61,7 @@ export const ComposerToolbarControls = ({
 
   if (toolMenuPlacement === 'beforeContext') {
     return (
-      <div ref={toolbarRef} className={cn(COMPOSER_TOOLBAR_CLASS, 'w-full')}>
+      <div ref={toolbarRef} data-composer-fit-group="" className={cn(COMPOSER_TOOLBAR_CLASS, 'w-full')}>
         {leading}
         <ComposerToolMenuControls
           inputAdapter={inputAdapter}
@@ -74,7 +74,7 @@ export const ComposerToolbarControls = ({
   }
 
   return (
-    <div ref={toolbarRef} className={cn(COMPOSER_TOOLBAR_CLASS, 'w-full')}>
+    <div ref={toolbarRef} data-composer-fit-group="" className={cn(COMPOSER_TOOLBAR_CLASS, 'w-full')}>
       {leading}
       {contextControls}
       <ComposerToolMenuControls

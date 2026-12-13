@@ -1,4 +1,4 @@
-import { Bot, ChevronDown } from 'lucide-react'
+import { Bot, ChevronDown, Cpu } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -199,15 +199,37 @@ export function ChatModelControl({
         align={align}
         mountStrategy="lazy-keep"
         trigger={
-          <Button variant="ghost" size="sm" className={modelTriggerClassName} disabled={modelPending}>
-            {model ? <ModelAvatar model={model} size={compact ? 16 : 20} className="shrink-0" /> : null}
-            <span className={cn(compact ? 'max-w-40' : 'max-w-52', modelLabelClassName)} title={modelLabel}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className={modelTriggerClassName}
+            disabled={modelPending}
+            data-composer-model-picker={compact || undefined}
+            title={compact ? modelLabel : undefined}>
+            {model ? <ModelAvatar model={model} size={20} className="shrink-0" /> : null}
+            {!model && compact && (
+              <Cpu
+                size={20}
+                aria-hidden
+                className="hidden shrink-0 group-data-[composer-model-icon-only]/composer:block"
+              />
+            )}
+            <span
+              className={cn(
+                compact ? 'max-w-40 group-data-[composer-model-icon-only]/composer:sr-only' : 'max-w-52',
+                modelLabelClassName
+              )}
+              title={compact ? undefined : modelLabel}>
               {modelDisplayLabel}
             </span>
             <ChevronDown
               size={compact ? 13 : 14}
               aria-hidden
-              className={cn('text-muted-foreground', iconOnly && model && 'hidden')}
+              className={cn(
+                'text-muted-foreground',
+                compact && 'group-data-[composer-model-icon-only]/composer:hidden',
+                iconOnly && model && 'hidden'
+              )}
             />
           </Button>
         }

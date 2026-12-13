@@ -204,23 +204,29 @@ function ModelControl({
       : !compact && side === 'bottom' && COMPOSER_TOP_BAR_SHRINK_CLASS
   )
   const labelClassName = cn(
-    compact ? 'max-w-40 truncate' : 'max-w-52 truncate',
+    compact ? 'max-w-40 truncate group-data-[composer-model-icon-only]/composer:sr-only' : 'max-w-52 truncate',
     iconOnly && model && COMPOSER_ICON_ONLY_LABEL_CLASS
   )
   const loadedProviderName = useProviderDisplayName(model?.providerId)
   const providerName = model ? loadedProviderName || getProviderDisplayNameById(model.providerId) : undefined
   const modelLabel = model ? `${model.name} | ${providerName}` : selectModelLabel
   const modelDisplayLabel = model ? (compact ? model.name : modelLabel) : selectModelLabel
-  const avatarSize = compact ? 16 : 20
+  const avatarSize = 20
   const trigger = (
-    <Button variant="ghost" size="sm" className={triggerClassName} disabled={!canChangeModel}>
+    <Button
+      variant="ghost"
+      size="sm"
+      className={triggerClassName}
+      disabled={!canChangeModel}
+      data-composer-model-picker={compact || undefined}
+      title={compact ? modelLabel : undefined}>
       {model ? (
         <ModelAvatar model={model} size={avatarSize} className="shrink-0" />
       ) : (
         <Sparkles size={avatarSize} aria-hidden className="text-muted-foreground" />
       )}
       <span
-        title={modelLabel}
+        title={compact ? undefined : modelLabel}
         className={cn(
           'text-xs',
           !compact && (canChangeModel ? (model ? 'text-foreground' : 'text-muted-foreground') : undefined),
@@ -231,7 +237,11 @@ function ModelControl({
       <ChevronDown
         size={compact ? 13 : 14}
         aria-hidden
-        className={cn('text-muted-foreground', iconOnly && model && 'hidden')}
+        className={cn(
+          'text-muted-foreground',
+          compact && 'group-data-[composer-model-icon-only]/composer:hidden',
+          iconOnly && model && 'hidden'
+        )}
       />
     </Button>
   )

@@ -2820,6 +2820,7 @@ export default function ComposerSurfaceRuntime({
             stateful composer controls (e.g. model pickers) preserve open popovers instead of remounting. */}
         <div
           data-ui="part:composer-actions"
+          data-composer-actions=""
           data-composer-toolbar={isCompact ? undefined : ''}
           className={
             isCompact
@@ -2827,11 +2828,16 @@ export default function ComposerSurfaceRuntime({
               : 'relative z-2 flex h-10 shrink-0 flex-row justify-between gap-4 px-2 py-1.25'
           }>
           {isCompact ? null : (
-            <div className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">{leftControls}</div>
+            <div
+              data-composer-fit-group=""
+              className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">
+              {leftControls}
+            </div>
           )}
           <div className={cn('flex flex-row items-center gap-1', isCompact ? 'shrink-0' : 'min-w-0 shrink')}>
             {isCompact ? compactControls : null}
             <div
+              data-composer-fit-group=""
               className={cn(
                 'flex items-center gap-1',
                 isCompact ? 'shrink-0' : '-m-[3px] min-w-0 shrink overflow-hidden p-[3px]'
