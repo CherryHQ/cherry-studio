@@ -2,6 +2,7 @@ import { application } from '@application'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES } from '@data/services/agentTaskDefaults'
 import {
   agentTaskService,
   clearMissedTask,
@@ -29,7 +30,6 @@ import { KeyedMutex } from '@shared/utils/async'
 
 import { agentArchiveWorkspaceJobHandler } from './agentArchiveWorkspaceJobHandler'
 import { agentDataDirectoryPath, assertAgentStorageDirectory } from './agentDataDirectory'
-import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES } from './agentTaskDefaults'
 import { agentTaskJobHandler } from './agentTaskJobHandler'
 import { readHeartbeat } from './heartbeat'
 import { readHeartbeatDocument, writeHeartbeatDocument } from './heartbeatDocument'

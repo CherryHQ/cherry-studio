@@ -40,9 +40,11 @@ export function CherryCloudQuotaNotice({ exhaustion }: { exhaustion: CherryCloud
       style={{ borderRadius: 16, backgroundColor: 'color-mix(in srgb, var(--background) 88%, transparent)' }}>
       <Icon className="size-3.5 shrink-0 text-warning" aria-hidden />
       <div className="min-w-0 flex-1 truncate text-xs text-foreground">
-        {reason === 'quota_exhausted' ? (
+        {reason === 'quota_exhausted' && exhaustion.isFreeModel ? (
+          t('chat.input.quota_notice.free_daily_limit')
+        ) : reason === 'quota_exhausted' ? (
           <>
-            {t(exhaustion.isFreeModel ? 'models.detail.free_quota_exhausted' : 'models.detail.quota_exhausted')}
+            {t('models.detail.quota_exhausted')}
             {exhaustion.recoversAt ? (
               <span className="ml-1.5 text-muted-foreground">
                 {t('settings.subscription.next_recovery', {

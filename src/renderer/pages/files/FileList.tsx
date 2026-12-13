@@ -211,7 +211,11 @@ export const FileList = memo(function FileList({
                       {file.name}
                     </span>
                     {file.isMissing && (
-                      <span className="shrink-0 rounded border border-error-border bg-error-subtle px-1.5 py-0.5 text-[10px] text-error-subtle-foreground">
+                      <span
+                        className="shrink-0 rounded border border-error-border bg-error-subtle px-1.5 py-0.5 text-[10px] text-error-subtle-foreground"
+                        title={
+                          file.origin === 'internal' ? t('file_preview.unavailable.internal_description') : undefined
+                        }>
                         {t('files.missing')}
                       </span>
                     )}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { getReleaseTargets } from '../release/targets'
+import { getPreviewTargets, getReleaseTargets } from '../release/targets'
 
 describe('release target selection', () => {
   it('keeps USB signing on one Windows job per edition and separates hosted architectures', () => {
@@ -11,6 +11,18 @@ describe('release target selection', () => {
       'mac-arm64',
       'mac-x64',
       'windows-all'
+    ])
+  })
+
+  it('splits Windows preview targets into parallel x64 and arm64 jobs', () => {
+    const targets = getPreviewTargets('all')
+    expect(targets.map(({ platform, arch }) => `${platform}-${arch}`).sort()).toEqual([
+      'linux-arm64',
+      'linux-x64',
+      'mac-arm64',
+      'mac-x64',
+      'windows-arm64',
+      'windows-x64'
     ])
   })
 

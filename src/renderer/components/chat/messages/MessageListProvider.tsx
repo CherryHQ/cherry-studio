@@ -313,8 +313,18 @@ export const useMessageListItemActivityState = (message: MessageListItem) => {
 }
 
 export const useAnyMessageListItemProcessing = (messages: readonly MessageListItem[]) => {
-  const activity = useRequiredContext(MessageListActivityContext, 'useAnyMessageListItemProcessing')
-  const store = activity.messageActivityStore
+  return useAnyProcessing(useRequiredContext(MessageListActivityContext, 'useAnyMessageListItemProcessing'), messages)
+}
+
+const NO_MESSAGES: readonly MessageListItem[] = []
+
+/** Whether a reply in the surrounding list is still generating; false in embeds without a list. */
+export const useOptionalMessageListGenerating = (): boolean => {
+  return useAnyProcessing(use(MessageListActivityContext), use(MessageListMessagesContext) ?? NO_MESSAGES)
+}
+
+function useAnyProcessing(activity: MessageListActivityValue | null, messages: readonly MessageListItem[]) {
+  const store = activity?.messageActivityStore
   const subscribe = useCallback(
     (listener: () => void) => {
       if (!store) return () => {}
@@ -326,7 +336,7 @@ export const useAnyMessageListItemProcessing = (messages: readonly MessageListIt
   const getSnapshot = useCallback(
     () =>
       messages.some((message) => {
-        const state = store?.getSnapshot(message) ?? activity.getMessageActivityState?.(message)
+        const state = store?.getSnapshot(message) ?? activity?.getMessageActivityState?.(message)
         return state?.isProcessing ?? message.status === 'pending'
       }),
     [activity, messages, store]

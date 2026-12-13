@@ -1,5 +1,6 @@
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 
+import { loggerService } from '@logger'
 import type { HighlightRequest, HighlightResponse, HighlightValue } from '@renderer/types/codeHighlight'
 
 import { codeHighlightService } from '../CodeHighlightService'
@@ -36,6 +37,7 @@ afterEach(() => {
   codeHighlightService.dispose()
   FakeWorker.instances = []
   vi.useRealTimers()
+  vi.restoreAllMocks()
 })
 const latest = () => FakeWorker.instances.at(-1)!
 const flush = async () => {
@@ -124,9 +126,12 @@ describe('CodeHighlightService', () => {
   })
 
   it('ignores a closed session result and isolates a replacement with the same caller ID', async () => {
+    const warnSpy = vi.spyOn(loggerService, 'warn').mockImplementation(() => {})
+    const debugSpy = vi.spyOn(loggerService, 'debug').mockImplementation(() => {})
     const first = read('old', 'reuse')
     await flush()
     const old = latest().requests.at(-1)!
+    const queued = read('old queued', 'reuse')
     codeHighlightService.cleanupTokenizers('reuse')
     const next = read('new', 'reuse')
     await flush()
@@ -138,6 +143,24 @@ describe('CodeHighlightService', () => {
     latest().respond(old, lines('obsolete'))
     expect((await first).lines).toEqual(lines('old').lines)
     expect((await next).lines).toEqual(lines('new').lines)
+    expect((await queued).lines).toEqual(lines('old queued').lines)
+    expect(warnSpy).not.toHaveBeenCalled()
+    expect(debugSpy).toHaveBeenCalledWith('Highlight session closed')
+  })
+
+  it('still warns on worker failure when a session is closed while in flight', async () => {
+    const warnSpy = vi.spyOn(loggerService, 'warn').mockImplementation(() => {})
+    const pending = read('closing', 'crash-after-close')
+    await flush()
+    codeHighlightService.cleanupTokenizers('crash-after-close')
+    latest().onerror!()
+
+    expect((await pending).lines).toEqual(lines('closing').lines)
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+    expect(warnSpy).toHaveBeenCalledWith(
+      'Code highlighting unavailable; displaying plain text',
+      expect.objectContaining({ message: 'Code highlight worker failed' })
+    )
   })
 
   it('settles all crash requests and recovers without a stale worker killing its replacement', async () => {

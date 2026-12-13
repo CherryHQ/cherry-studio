@@ -370,6 +370,106 @@ describe('ProviderService.delete — preset protection boundary', () => {
     ])
   })
 
+  it('clears local_model on sessions using deleted provider models while preserving native and other Cherry models', async () => {
+    const workGpt4 = createUniqueModelId('openai-work', 'gpt-4o')
+    const workOther = createUniqueModelId('openai-work', 'o3')
+    const otherClaude = createUniqueModelId('anthropic-other', 'claude-sonnet')
+    const [p1, p2, m1, m2, m3] = generateOrderKeySequence(5)
+
+    await dbh.db.insert(userProviderTable).values([
+      { providerId: 'openai-work', name: 'OpenAI Work', orderKey: p1 },
+      { providerId: 'anthropic-other', name: 'Anthropic Other', orderKey: p2 }
+    ])
+    await dbh.db.insert(userModelTable).values([
+      {
+        id: workGpt4,
+        providerId: 'openai-work',
+        modelId: 'gpt-4o',
+        name: 'GPT-4o',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: m1
+      },
+      {
+        id: workOther,
+        providerId: 'openai-work',
+        modelId: 'o3',
+        name: 'o3',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: m2
+      },
+      {
+        id: otherClaude,
+        providerId: 'anthropic-other',
+        modelId: 'claude-sonnet',
+        name: 'Claude',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: m3
+      }
+    ])
+    await dbh.db
+      .insert(agentTable)
+      .values({ id: 'agent-local-del', type: 'local', name: 'Local', instructions: '', model: null, orderKey: 'a0' })
+    await dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-local-del', name: 'WS', path: '/ws-local-del', orderKey: 'a0' })
+    await dbh.db.insert(agentSessionTable).values([
+      {
+        id: 'session-work-1',
+        name: 'W1',
+        agentId: 'agent-local-del',
+        workspaceId: 'ws-local-del',
+        orderKey: 'a0',
+        lastActivityAt: 1,
+        localModel: { kind: 'cherry', modelId: workGpt4 }
+      },
+      {
+        id: 'session-work-2',
+        name: 'W2',
+        agentId: 'agent-local-del',
+        workspaceId: 'ws-local-del',
+        orderKey: 'a1',
+        lastActivityAt: 1,
+        localModel: { kind: 'cherry', modelId: workOther }
+      },
+      {
+        id: 'session-other-cherry',
+        name: 'Other',
+        agentId: 'agent-local-del',
+        workspaceId: 'ws-local-del',
+        orderKey: 'a2',
+        lastActivityAt: 1,
+        localModel: { kind: 'cherry', modelId: otherClaude }
+      },
+      {
+        id: 'session-native',
+        name: 'Native',
+        agentId: 'agent-local-del',
+        workspaceId: 'ws-local-del',
+        orderKey: 'a3',
+        lastActivityAt: 1,
+        localModel: { kind: 'native', modelId: 'gpt-4o' }
+      }
+    ])
+    notifyDataApiDataChangeMock.mockClear()
+
+    providerService.delete('openai-work')
+
+    const sessions = await dbh.db.select().from(agentSessionTable)
+    const byId = new Map(sessions.map((row) => [row.id, row.localModel]))
+    expect(byId.get('session-work-1')).toBeNull()
+    expect(byId.get('session-work-2')).toBeNull()
+    expect(byId.get('session-other-cherry')).toEqual({ kind: 'cherry', modelId: otherClaude })
+    expect(byId.get('session-native')).toEqual({ kind: 'native', modelId: 'gpt-4o' })
+    const notifiedSessionIds = notifyDataApiDataChangeMock.mock.calls
+      .flatMap(([events]) => events)
+      .filter((event: { endpoint: string }) => event.endpoint === '/agent-sessions/:sessionId')
+      .flatMap((event: { entityIds?: string[] }) => event.entityIds ?? [])
+    expect(notifiedSessionIds.sort()).toEqual(['session-work-1', 'session-work-2'])
+  })
+
   it('throws notFound when the provider row does not exist (no silent zero-row delete)', async () => {
     expect(() => providerService.delete('does-not-exist')).toThrow(/not found/i)
   })

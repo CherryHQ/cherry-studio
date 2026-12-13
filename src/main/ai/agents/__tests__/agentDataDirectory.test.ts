@@ -83,6 +83,7 @@ describe('agentDataDirectory', () => {
     expect(existsSync(systemRoot)).toBe(true)
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates a POSIX symbolic link.
   it.skipIf(process.platform === 'win32')('rejects an existing symlink target', async () => {
     const outside = path.join(agentsDataRoot, 'outside')
     await mkdir(outside)

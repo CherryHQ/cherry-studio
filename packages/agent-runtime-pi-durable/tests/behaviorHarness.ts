@@ -23,7 +23,8 @@ import {
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { onTestFinished } from 'vitest'
 
-import type { ContractHarness, HarnessPorts, ScriptedReply } from '@cherrystudio/agent-behavior'
+import type { HarnessPorts } from '@cherrystudio/agent-behavior'
+import type { ContractHarness, ScriptedReply } from '@cherrystudio/agent-behavior/testing'
 import type { ThreadId } from '@cherrystudio/agent-runtime'
 
 import { createPiDurableBehavior, type PiDurableBehavior, type PiDurableBehaviorOptions } from '../src/behavior/harness'
@@ -39,6 +40,7 @@ export async function openDurableHarness(
     configureChild?: PiDurableBehaviorOptions['configureChild']
     modelId?: string
     folds?: () => DurableFolds
+    env?: HarnessOptions['env']
   } = {}
 ): Promise<{ harness: ContractHarness; errors: unknown[]; native(): Harness; behavior(): PiDurableBehavior }> {
   const directory = await mkdtemp(join(tmpdir(), 'durable-behavior-'))
@@ -122,6 +124,7 @@ export async function openDurableHarness(
       {
         models: meteredModels(models, behavior),
         registry,
+        env: options.env,
         settings: options.settings ?? {
           retry: { enabled: false },
           compaction: { enabled: false, keepRecentTokens: 1 }
