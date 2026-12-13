@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import { resolve as resolvePath } from 'node:path'
 
+import type * as MarkdownReaderModule from '@vectorstores/readers/markdown'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as FsUtils from '@main/utils/file'
@@ -80,12 +81,12 @@ vi.mock('@vectorstores/readers/json', () => ({
 }))
 
 vi.mock('@vectorstores/readers/markdown', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@vectorstores/readers/markdown')>()
+  const actual = await importOriginal<typeof MarkdownReaderModule>()
   return {
     ...actual,
     MarkdownReader: class extends actual.MarkdownReader {
       override async loadData(filePath: string) {
-        readerSpies.markdown(filePath)
+        void readerSpies.markdown(filePath)
         return super.loadData(filePath)
       }
     }
