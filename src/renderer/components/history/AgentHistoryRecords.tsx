@@ -11,6 +11,7 @@ import {
   createSessionActionContext,
   useSessionMenuPreset
 } from '@renderer/components/chat/actions/useSessionMenuActions'
+import { archiveBackgroundTasksPopup } from '@renderer/components/chat/archiveBackgroundTasksPopup'
 import { permanentDeletePopup } from '@renderer/components/chat/DeleteConversationOwnerConfirmDialog'
 import { AgentSelector } from '@renderer/components/resourceCatalog/selectors'
 import { dataApiService } from '@renderer/data/DataApiService'
@@ -206,6 +207,7 @@ const AgentHistoryRecords = ({
   const handleDeleteSession = useCallback(
     async (id: string) => {
       if (isSessionPinned(id)) return
+      if (!(await archiveBackgroundTasksPopup.confirm([id], t))) return
 
       const success = await deleteSession(id)
       if (!success) return
@@ -322,6 +324,7 @@ const AgentHistoryRecords = ({
 
   const handleBulkDeleteSessions = useCallback(
     async (ids: string[]): Promise<HistoryBulkDeleteResult> => {
+      if (!(await archiveBackgroundTasksPopup.confirm(ids, t))) return { succeeded: [], failed: [] }
       const outcomes = await Promise.allSettled(ids.map((id) => deleteSessionWithOutcome(id, { showFeedback: false })))
       const staleIds: string[] = []
       const result = outcomes.reduce<HistoryBulkDeleteResult>(

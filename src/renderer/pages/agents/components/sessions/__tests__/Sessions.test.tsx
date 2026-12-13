@@ -15,6 +15,7 @@ import type * as ImageCaptureTargetsHook from '@renderer/hooks/useImageCaptureTa
 import { popup } from '@renderer/services/popup'
 import type * as RecycleBinFeedback from '@renderer/services/recycleBinFeedback'
 import { toast } from '@renderer/services/toast'
+import { AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY } from '@shared/ai/agentSessionBackgroundTasks'
 import type { TopicStreamStatus } from '@shared/ai/transport'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -2370,6 +2371,34 @@ describe('Sessions', () => {
     await user.click(within(pinnedRow as HTMLElement).getByRole('button', { name: 'Archive' }))
     await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-pinned'))
   })
+
+  it.each([false, true])(
+    'asks before archiving a session whose background tasks still run (confirmed: %s)',
+    async (confirmed) => {
+      const user = userEvent.setup()
+      setupSessions({ sessions: [createSession({ id: 'session-a', name: 'Alpha session', orderKey: 'a' })] })
+      const tasksKey = AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY('session-a')
+      cacheService.setShared(tasksKey, [{ id: 'task-a', type: 'local_agent', description: 'Review the parser' }])
+      const confirmSpy = vi.spyOn(ConfirmActionPopup, 'show').mockResolvedValue(confirmed)
+      try {
+        render(<SessionsForTest />)
+        const row = screen.getByText('Alpha session').closest('[role="option"]')
+        await user.click(within(row as HTMLElement).getByRole('button', { name: 'Archive' }))
+
+        await vi.waitFor(() =>
+          expect(confirmSpy).toHaveBeenCalledWith(
+            expect.objectContaining({ title: 'agent.session.archive.background_tasks.title' })
+          )
+        )
+        await act(async () => {})
+        if (confirmed) expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-a')
+        else expect(sessionDataMocks.deleteSession).not.toHaveBeenCalled()
+      } finally {
+        confirmSpy.mockRestore()
+        cacheService.setShared(tasksKey, [])
+      }
+    }
+  )
 
   it('moves a session to the Recycle Bin immediately and offers Undo', async () => {
     sessionDataMocks.restoreSession.mockRejectedValueOnce(

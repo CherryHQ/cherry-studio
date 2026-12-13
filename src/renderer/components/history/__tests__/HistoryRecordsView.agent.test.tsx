@@ -10,6 +10,7 @@ import { dataApiService } from '@renderer/data/DataApiService'
 import type * as UseCacheModule from '@renderer/data/hooks/useCache'
 import type * as RecycleBinFeedback from '@renderer/services/recycleBinFeedback'
 import { toast } from '@renderer/services/toast'
+import { AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY } from '@shared/ai/agentSessionBackgroundTasks'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentEntity } from '@shared/data/types/agent'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
@@ -1210,6 +1211,56 @@ describe('HistoryRecordsView agent mode', () => {
 
     await vi.waitFor(() => expect(hookMocks.deleteSession).toHaveBeenCalledWith('session-alpha'))
     expect(onActiveRecordChange).toHaveBeenCalledWith('session-beta')
+  })
+
+  it('asks before archiving a session whose background tasks still run, and keeps it on cancel', async () => {
+    const user = userEvent.setup()
+    setupAgentHistory({ activeRecordId: 'session-alpha' })
+    cacheService.setShared(AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY('session-alpha'), [
+      { id: 'task-a', type: 'local_agent', description: 'Review the parser' }
+    ])
+    confirmActionShow.mockResolvedValueOnce(false)
+
+    const alphaMenu = screen.getByText('Alpha session').closest('[data-testid="context-menu"]')
+    const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
+    await user.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' }))
+    await act(async () => {
+      await flushCommandMenuAction()
+    })
+
+    await vi.waitFor(() =>
+      expect(confirmActionShow).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'agent.session.archive.background_tasks.title' })
+      )
+    )
+    await act(async () => {
+      await flushAnimationFrame()
+    })
+    expect(hookMocks.deleteSession).not.toHaveBeenCalled()
+  })
+
+  it('asks before bulk archiving sessions whose background tasks still run, and archives none on cancel', async () => {
+    setupAgentHistory({
+      sessions: [
+        createSession(),
+        createSession({ id: 'session-beta', agentId: 'agent-beta', name: 'Beta session', orderKey: 'b' })
+      ]
+    })
+    cacheService.setShared(AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY('session-beta'), [
+      { id: 'task-a', type: 'local_agent', description: 'Review the parser' }
+    ])
+    confirmActionShow.mockResolvedValueOnce(false)
+
+    for (const name of ['Alpha session', 'Beta session']) {
+      fireEvent.click(within(screen.getByText(name).closest('[role="row"]') as HTMLElement).getByRole('checkbox'))
+    }
+    await clickBulkDelete()
+
+    await vi.waitFor(() => expect(confirmActionShow).toHaveBeenCalledOnce())
+    await act(async () => {
+      await flushAnimationFrame()
+    })
+    expect(hookMocks.deleteSessionWithOutcome).not.toHaveBeenCalled()
   })
 
   it('clears the active session after archiving the last session from history', async () => {
