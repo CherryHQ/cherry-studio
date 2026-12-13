@@ -74,11 +74,13 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
     RowFlex: passthrough('div'),
     SegmentedControl: ({
       'aria-label': ariaLabel,
+      disabled,
       options,
       value,
       onValueChange
     }: {
       'aria-label'?: string
+      disabled?: boolean
       options: Array<{ disabled?: boolean; label: string; value: string }>
       value: string
       onValueChange?: (value: string) => void
@@ -91,7 +93,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
             'button',
             {
               'aria-checked': value === option.value,
-              disabled: option.disabled,
+              disabled: disabled || option.disabled,
               key: option.value,
               onClick: () => option.value !== value && onValueChange?.(option.value),
               role: 'radio',
@@ -101,8 +103,8 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
           )
         )
       ),
-    Switch: ({ checked }: { checked: boolean }) =>
-      React.createElement('input', { checked, readOnly: true, type: 'checkbox' })
+    Switch: ({ checked, disabled, 'aria-label': ariaLabel }: React.ComponentProps<typeof actual.Switch>) =>
+      React.createElement('input', { 'aria-label': ariaLabel, checked, disabled, readOnly: true, type: 'checkbox' })
   }
 })
 
@@ -137,7 +139,7 @@ vi.mock('@renderer/components/Avatar/ModelAvatar', () => ({
   default: () => null
 }))
 
-vi.mock('@renderer/windows/quickAssistant/home/HomeWindow', () => ({
+vi.mock('@renderer/components/quickAssistant/home/QuickAssistantView', () => ({
   default: () => <div data-testid="quick-assistant-preview" />
 }))
 
@@ -158,6 +160,18 @@ describe('QuickAssistantSettings', () => {
     assistantState.hasLoaded = true
     modelState.defaultModel = undefined
     navigateMock.mockClear()
+  })
+
+  it('keeps saved options visible and disables their controls when Quick Assistant is off', () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.quick_assistant.enabled', false)
+    MockUsePreferenceUtils.setPreferenceValue('feature.quick_assistant.read_clipboard_at_startup', true)
+    render(<QuickAssistantSettings />)
+
+    const clipboard = screen.getByRole('checkbox', { name: 'settings.quickAssistant.read_clipboard_at_startup' })
+    expect(clipboard).toBeChecked()
+    expect(clipboard).toBeDisabled()
+    expect(screen.getByRole('radio', { name: 'settings.models.use_model' })).toBeDisabled()
+    expect(screen.queryByTestId('quick-assistant-preview')).not.toBeInTheDocument()
   })
 
   it('opens the default model setting', async () => {

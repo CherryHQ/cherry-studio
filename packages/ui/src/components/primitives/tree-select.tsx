@@ -323,7 +323,7 @@ export function TreeSelect({
               disabled={option.disabled}
               onClick={() => handleSelect(option)}
               className={cn(
-                'flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors outline-none',
+                'flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-[color] outline-none',
                 selected ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-accent/60',
                 option.disabled && 'pointer-events-none opacity-50',
                 option.selectable === false && 'text-muted-foreground'
@@ -357,7 +357,7 @@ export function TreeSelect({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        className={cn('w-(--radix-popover-trigger-width) rounded-md p-1', popoverClassName)}
+        className={cn('w-(--radix-popover-trigger-width) p-1', popoverClassName)}
         style={{ width: triggerWidth }}
         onOpenAutoFocus={(event) => {
           if (!searchable) {

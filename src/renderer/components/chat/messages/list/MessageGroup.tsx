@@ -13,6 +13,7 @@ import type { MultiModelMessageStyle } from '@shared/data/preference/preferenceT
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
 
+import { MessageCaptureModeProvider } from '../blocks/MessageCaptureModeContext'
 import MessageItem from '../frame/MessageFrame'
 import {
   useMessageListActions,
@@ -483,31 +484,34 @@ const MessageGroup = ({
   }
 
   return (
-    <GroupContainer
-      id={messages[0].parentId ? `message-group-${messages[0].parentId}` : undefined}
-      className={classNames([multiModelMessageStyle, { 'multi-select-mode': isMultiSelectMode }])}>
-      <GridContainer
-        ref={horizontalGroupRef}
-        $count={messageLength}
+    <MessageCaptureModeProvider captureMode={captureMode}>
+      <GroupContainer
+        id={messages[0].parentId ? `message-group-${messages[0].parentId}` : undefined}
         className={classNames([multiModelMessageStyle, { 'multi-select-mode': isMultiSelectMode }])}>
-        {messages.map(renderMessage)}
-      </GridContainer>
-      {isGrouped && (
-        <MessageGroupMenuBar
-          multiModelMessageStyle={multiModelMessageStyle}
-          setMultiModelMessageStyle={(style) => {
-            setMultiModelMessageStyle(style)
-            onMultiModelMessageStyleChange?.(style)
-            messages.forEach((message) => {
-              updateMessageUiState(message.id, { multiModelMessageStyle: style })
-            })
-          }}
-          messages={messages}
-          selectMessageId={selectedMessageId}
-          setSelectedMessage={setSelectedMessage}
-        />
-      )}
-    </GroupContainer>
+        <GridContainer
+          ref={horizontalGroupRef}
+          $count={messageLength}
+          className={classNames([multiModelMessageStyle, { 'multi-select-mode': isMultiSelectMode }])}>
+          {messages.map(renderMessage)}
+        </GridContainer>
+        {isGrouped && (
+          <MessageGroupMenuBar
+            sticky={!captureMode && multiModelMessageStyle === 'fold'}
+            multiModelMessageStyle={multiModelMessageStyle}
+            setMultiModelMessageStyle={(style) => {
+              setMultiModelMessageStyle(style)
+              onMultiModelMessageStyleChange?.(style)
+              messages.forEach((message) => {
+                updateMessageUiState(message.id, { multiModelMessageStyle: style })
+              })
+            }}
+            messages={messages}
+            selectMessageId={selectedMessageId}
+            setSelectedMessage={setSelectedMessage}
+          />
+        )}
+      </GroupContainer>
+    </MessageCaptureModeProvider>
   )
 }
 

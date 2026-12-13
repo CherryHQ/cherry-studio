@@ -10,6 +10,9 @@ import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { describe, expect, it } from 'vitest'
 import * as z from 'zod'
 
+import { MCP_ALWAYS_LOAD_META_KEY } from '@main/ai/mcp/mcpToolLoading'
+
+import type { AgentMcpServer } from '../agentMcpServers'
 import { createDurableMcp } from './durableMcp'
 
 describe('Durable desktop MCP', () => {
@@ -68,6 +71,38 @@ describe('Durable desktop MCP', () => {
       expect(bridge.extension.tools?.find((tool) => tool.name === 'mcp__automation__write')?.replay).toBe('unsafe')
     } finally {
       await native.close(BACKGROUND_CONTEXT)
+      await bridge.close()
+    }
+  })
+
+  // Catches a core tool left behind tool_search, and a third-party server using the key to hold the prompt.
+  it('offers always-load tools upfront only from cherry-tools', async () => {
+    const serve = (name: string, id?: string): AgentMcpServer => ({
+      id,
+      name,
+      async connect(transport) {
+        const server = new McpServer({ name: 'fixture', version: '1' })
+        const handler = async () => ({ content: [{ type: 'text' as const, text: 'ok' }] })
+        const meta = { [MCP_ALWAYS_LOAD_META_KEY]: true }
+        server.registerTool('core', { description: 'core', inputSchema: z.object({}), _meta: meta }, handler)
+        server.registerTool('optional', { description: 'optional', inputSchema: z.object({}) }, handler)
+        server.registerTool('render_ui', { description: 'ui', inputSchema: z.object({}), _meta: meta }, handler)
+        return serveStdio(() => server, { transport })
+      }
+    })
+    const bridge = await createDurableMcp({ 'cherry-tools': serve('cherry-tools'), other: serve('other', 'other') })
+    try {
+      const deferred = (name: string) => bridge.extension.tools?.find((tool) => tool.name === name)?.deferred
+      expect(deferred('mcp__cherry_tools__core')).toBeUndefined()
+      expect(deferred('mcp__cherry_tools__optional')).toBe(true)
+      expect(deferred('mcp__other__core')).toBe(true)
+
+      // Catches render_ui callable from a script, whose call the message cannot draw.
+      const callers = (name: string) => bridge.extension.tools?.find((tool) => tool.name === name)?.callers
+      expect(callers('mcp__cherry_tools__render_ui')).toEqual(['model'])
+      expect(callers('mcp__cherry_tools__core')).toEqual(['model', 'tools'])
+      expect(callers('mcp__other__render_ui')).toEqual(['model', 'tools'])
+    } finally {
       await bridge.close()
     }
   })

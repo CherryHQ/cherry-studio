@@ -139,7 +139,7 @@ describe('SelectionContextMenu', () => {
         writeText: vi.fn().mockResolvedValue(undefined)
       }
     })
-    ;(window as any).api = { quoteToMainWindow: vi.fn() }
+    ;(window as any).api = { ipcApi: { request: vi.fn().mockResolvedValue({ ok: true, data: undefined }) } }
     ;(window as any).toast = {
       error: vi.fn(),
       success: vi.fn()

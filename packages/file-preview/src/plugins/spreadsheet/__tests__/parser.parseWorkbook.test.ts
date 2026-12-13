@@ -7,7 +7,7 @@ import { OFFICE_ZIP_LIMITS } from '../../../officeZipPreflight'
 import { MAX_COLS, MAX_MERGED_RANGES, MAX_ROWS } from '../gridLayout'
 import type { CellStyle, WorkbookRenderModel } from '../renderModel'
 import { loadExcelJsWorkbook, parseWorkbook } from '../worker/parseWorkbook'
-import { buildChartWorkbookArrayBuffer } from './xlsxTestPackages'
+import { buildChartWorkbookArrayBuffer, buildChartWorkbookZip } from './xlsxTestPackages'
 
 async function toArrayBuffer(workbook: ExcelJS.Workbook): Promise<ArrayBuffer> {
   const buf = await workbook.xlsx.writeBuffer()
@@ -23,6 +23,44 @@ const excelColor = (color: { theme?: number; tint?: number; indexed?: number }):
 
 describe('parseWorkbook — sheets, values, hidden', () => {
   let model: WorkbookRenderModel
+
+  it('distinguishes error cells and formula errors from text with the same spelling', async () => {
+    const wb = new ExcelJS.Workbook()
+    const sheet = wb.addWorksheet('Report')
+    sheet.getCell('A1').value = { error: '#N/A' }
+    sheet.getCell('A2').value = { formula: 'NA()', result: { error: '#N/A' } }
+    sheet.getCell('A3').value = { formula: '1/0' }
+    sheet.getCell('A4').value = '#N/A'
+    sheet.getCell('A5').value = { formula: '"#N/A"' }
+    for (let row = 1; row <= 5; row++) sheet.getCell(`B${row}`).value = { formula: `IFERROR(A${row},0)` }
+    sheet.getCell('C1').value = { formula: 'MAX(A4:A5,7)' }
+
+    const { sheets } = await parseWorkbook(await toArrayBuffer(wb), 'report.xlsx')
+    const { cells } = sheets[0]
+    expect([1, 2, 3, 4, 5].map((row) => cells[`${row}:2`].raw)).toEqual([0, 0, 0, '#N/A', '#N/A'])
+    expect(cells['1:3'].raw).toBe(7)
+  })
+
+  it('preserves stored #NAME? errors through references and leaves unresolved names unevaluated', async () => {
+    const wb = new ExcelJS.Workbook()
+    const sheet = wb.addWorksheet('Report')
+    sheet.getCell('A1').value = { error: '#NAME?' }
+    sheet.getCell('A2').value = { formula: 'MissingName', result: { error: '#NAME?' } }
+    sheet.getCell('A3').value = { formula: 'MissingName' }
+    for (const row of [1, 2, 3]) {
+      sheet.getCell(`B${row}`).value = { formula: `A${row}` }
+      sheet.getCell(`C${row}`).value = { formula: `IFERROR(B${row},0)` }
+    }
+
+    const { sheets } = await parseWorkbook(await toArrayBuffer(wb), 'names.xlsx')
+    const { cells } = sheets[0]
+    for (const row of [1, 2]) {
+      expect(cells[`${row}:2`]).toMatchObject({ text: '#NAME?', formulaState: 'evaluated' })
+      expect(cells[`${row}:3`]).toMatchObject({ raw: 0, formulaState: 'evaluated' })
+    }
+    expect(cells['3:1']).toMatchObject({ text: '=MissingName', formulaState: 'unevaluated' })
+    expect(cells['3:3']).toMatchObject({ text: '=IFERROR(B3,0)', formulaState: 'unevaluated' })
+  })
 
   beforeAll(async () => {
     const wb = new ExcelJS.Workbook()
@@ -330,6 +368,20 @@ describe('parseWorkbook — per-sheet defaults + cell-less row definitions', () 
 describe('parseWorkbook — formulas: three states', () => {
   let model: WorkbookRenderModel
 
+  it.each([false, true])('reads cached zero and false in a workbook with date1904=%s', async (date1904) => {
+    const wb = new ExcelJS.Workbook()
+    wb.properties.date1904 = date1904
+    const ws = wb.addWorksheet('Inventory')
+    ws.getCell('A1').value = 12
+    ws.getCell('A2').value = 0
+    ws.fillFormula('B1:B2', 'A1*2', [24, 0])
+    ws.getCell('C2').value = { formula: 'B2>0', result: false }
+
+    const { sheets } = await parseWorkbook(await toArrayBuffer(wb), 'inventory.xlsx')
+    expect(sheets[0].cells['2:2']).toMatchObject({ formulaState: 'cached', raw: 0, text: '0' })
+    expect(sheets[0].cells['2:3']).toMatchObject({ formulaState: 'cached', raw: false, text: 'FALSE' })
+  })
+
   beforeAll(async () => {
     const wb = new ExcelJS.Workbook()
     const ws = wb.addWorksheet('S1')
@@ -342,6 +394,13 @@ describe('parseWorkbook — formulas: three states', () => {
     ws.getCell('A4').value = { formula: 'A1*A2' }
     // an evaluator-unfriendly / unknown function should remain unevaluated
     ws.getCell('A5').value = { formula: 'NOTAREALFUNCTION(A1)' }
+    ws.getCell('B1').value = { formula: '_xlfn.XLOOKUP(20,A1:A2,A1:A2)' }
+    ws.getCell('C1').value = { formula: 'B1*2' }
+    ws.getCell('C2').value = 3
+    ws.getCell('D1').value = { formula: 'SUM(C1:C2)' }
+    ws.getCell('D2').value = { formula: 'SUM(B2:C2)' }
+    ws.getCell('E1').value = { formula: 'IF(TRUE,42,B1)' }
+    ws.getCell('E2').value = { formula: 'IFERROR(B1,9)' }
 
     const buffer = await toArrayBuffer(wb)
     model = await parseWorkbook(buffer, 'formulas.xlsx')
@@ -352,6 +411,16 @@ describe('parseWorkbook — formulas: three states', () => {
     expect(cell.formula).toBe('A1+A2')
     expect(cell.formulaState).toBe('cached')
     expect(cell.text).toBe('30')
+  })
+
+  it('keeps dependent formulas unevaluated while a genuine blank still contributes zero', () => {
+    const { cells } = model.sheets[0]
+    expect(cells['1:2'].formulaState).toBe('unevaluated')
+    expect(cells['1:3'].text).toBe('=B1*2')
+    expect(cells['1:4'].text).toBe('=SUM(C1:C2)')
+    expect(cells['2:4'].text).toBe('3')
+    expect(cells['1:5'].text).toBe('42')
+    expect(cells['2:5'].text).toBe('=IFERROR(B1,9)')
   })
 
   it('formula without cache: a supported multiplication evaluates to its computed result', () => {
@@ -385,6 +454,8 @@ describe('parseWorkbook — formulas: forward references evaluate recursively', 
     // A2 references a formula cell on a later sheet.
     ws1.getCell('A2').value = { formula: 'S2!A1+1' }
     ws2.getCell('A1').value = { formula: '5*2' }
+    ws2.getCell('A2').value = 7
+    ws1.getCell('A3').value = { formula: "SUM('s2'!A1:A2)" }
     // Mutual reference cycle: must not hang, and both cells should remain unevaluated.
     ws1.getCell('A5').value = { formula: 'A6' }
     ws1.getCell('A6').value = { formula: 'A5' }
@@ -409,6 +480,10 @@ describe('parseWorkbook — formulas: forward references evaluate recursively', 
     expect(model.sheets[0].cells['5:1'].formulaState).toBe('unevaluated')
     expect(model.sheets[0].cells['6:1'].formulaState).toBe('unevaluated')
     expect(model.warnings).toContain('formula-unevaluated')
+  })
+
+  it('resolves a mixed-case sheet reference to both formula and literal cells', () => {
+    expect(model.sheets[0].cells['3:1'].text).toBe('17')
   })
 })
 
@@ -472,6 +547,28 @@ describe('parseWorkbook — formulas: shared formula text is translated per cell
 })
 
 describe('parseWorkbook — number formats', () => {
+  it.each([
+    { date1904: false, expectedUncachedFormula: { formulaState: 'evaluated', raw: 36 } },
+    { date1904: true, expectedUncachedFormula: { formulaState: 'unevaluated' } }
+  ])('preserves elapsed time in a workbook with date1904=$date1904', async ({ date1904, expectedUncachedFormula }) => {
+    const workbook = new ExcelJS.Workbook()
+    workbook.properties.date1904 = date1904
+    const sheet = workbook.addWorksheet('Timesheet')
+    sheet.getCell('A1').value = 0.25
+    sheet.getCell('A1').numFmt = '[h]:mm'
+    sheet.getCell('A2').value = { formula: 'A1*6', result: 1.5 }
+    sheet.getCell('A2').numFmt = '[h]:mm'
+    sheet.getCell('B1').value = 0.25
+    sheet.getCell('B1').numFmt = '[mm]:ss'
+    sheet.getCell('B2').value = { formula: 'A2*24' }
+
+    const { cells } = (await parseWorkbook(await toArrayBuffer(workbook), 'timesheet.xlsx')).sheets[0]
+    expect(cells['1:1'].text).toBe('6:00')
+    expect(cells['2:1'].text).toBe('36:00')
+    expect(cells['1:2'].text).toBe('360:00')
+    expect(cells['2:2']).toMatchObject(expectedUncachedFormula)
+  })
+
   let model: WorkbookRenderModel
 
   beforeAll(async () => {
@@ -754,6 +851,16 @@ describe('parseWorkbook — ZIP preflight rejects decompression bombs', () => {
 })
 
 describe('parseWorkbook — openpyxl default-namespace chart drawings must not crash ExcelJS', () => {
+  it('reads uncached chart values with a mixed-case sheet reference', async () => {
+    const zip = await buildChartWorkbookZip('no-cache')
+    const chartPath = 'xl/charts/chart1.xml'
+    const chart = await zip.file(chartPath)!.async('string')
+    zip.file(chartPath, chart.replaceAll('Data', 'DATA'))
+
+    const model = await parseWorkbook(await zip.generateAsync({ type: 'arraybuffer' }), 'chart.xlsx')
+    expect(model.sheets[0].charts[0].series[0].values).toEqual([10, 20, 30, 40])
+  })
+
   // openpyxl-style drawings use <wsDr xmlns=...> without an xdr: prefix; without
   // normalization ExcelJS crashes during reconcile.
   it.each([

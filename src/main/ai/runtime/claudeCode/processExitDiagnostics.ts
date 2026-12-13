@@ -13,6 +13,7 @@ export interface ClaudeCodeProcessDiagnostics {
   exitCode?: number
   exitSignal?: NodeJS.Signals
   spawnFailed?: true
+  spawnErrorCode?: string
 }
 
 export function createClaudeCodeProcessDiagnostics(reference: string = randomUUID()): ClaudeCodeProcessDiagnostics {
@@ -25,6 +26,7 @@ export function resetClaudeCodeProcessDiagnostics(diagnostics: ClaudeCodeProcess
   delete diagnostics.exitCode
   delete diagnostics.exitSignal
   delete diagnostics.spawnFailed
+  delete diagnostics.spawnErrorCode
 }
 
 /** Windows reports NTSTATUS exits as unsigned (3221225501) or signed (-1073741795); `>>> 0` normalizes both. */
@@ -56,6 +58,11 @@ export function recordClaudeCodeSpawnError(diagnostics: ClaudeCodeProcessDiagnos
   diagnostics.terminalReason = `Failed to spawn Claude Code process: ${error.message}`
   diagnostics.category = classifyClaudeCodeTerminalReason(diagnostics.terminalReason)
   diagnostics.spawnFailed = true
+  const code = (error as NodeJS.ErrnoException).code
+  // UNKNOWN is a valid symbolic code here: libuv produces UV_UNKNOWN for system
+  // errors it has no mapping for (e.g. unmapped Windows process-creation
+  // failures), and Node exposes it as code 'UNKNOWN', which does not start with E.
+  if (typeof code === 'string' && /^(?:E[A-Z0-9_]{1,63}|UNKNOWN)$/.test(code)) diagnostics.spawnErrorCode = code
 }
 
 export function isClaudeCodeProcessFailure(error: unknown, diagnostics?: ClaudeCodeProcessDiagnostics): error is Error {
@@ -83,6 +90,7 @@ export function createClaudeCodeProcessExitError(
     claudeCodeExitCategory:
       diagnostics.category ?? classifyClaudeCodeTerminalReason(diagnostics.terminalReason ?? originalError.message),
     diagnosticReference: diagnostics.reference,
+    ...(diagnostics.spawnFailed && diagnostics.spawnErrorCode ? { code: diagnostics.spawnErrorCode } : {}),
     ...(diagnostics.exitCode !== undefined ? { processExitCode: diagnostics.exitCode } : {}),
     ...(diagnostics.exitSignal ? { processExitSignal: diagnostics.exitSignal } : {})
   })

@@ -17,10 +17,10 @@ import { autoDiscoverGitBash, findExecutableInEnv } from '@main/utils/commandRes
 import { getEnvironmentValue, mergeEnvironment } from '@main/utils/env'
 import { getRawShellEnv } from '@main/utils/shellEnv'
 import { getLocalAgentPreset, type LocalAgentConfiguration } from '@shared/ai/localAgent'
-import type { CliConfigTarget } from '@shared/utils/cliConfig'
+import type { CliConfigTarget } from '@shared/cliConfig'
 
 import { readModelProfile, type CliModelBinding, type CliModelProfile } from './cliModelProfile'
-import { type InstalledBinary, selectAvailableInstallation } from './installedCli'
+import { getClaudeSdkFallback, type InstalledBinary, selectAvailableInstallation } from './installedCli'
 import { bindLaunchModel } from './launchBinding'
 import { resolveRequiredRuntime } from './runtimeDependency'
 
@@ -29,7 +29,7 @@ type LaunchPurpose = 'session' | 'chat' | 'models' | 'account' | 'terminal-accou
 type CliCommand = { executable: string; args: string[]; env: Record<string, string> }
 export type PrepareCliCommand = (command: CliCommand) => Promise<CliCommand & { source: InstalledBinary['source'] }>
 
-type CliLaunchPolicy = CliModelBinding & {
+export type CliLaunchPolicy = CliModelBinding & {
   componentId?: string
   defaultEnv?(): Record<string, string>
   hostBinary?: AcpHostBinary
@@ -165,6 +165,7 @@ export async function resolveCliProgram(
     const names = [preset.executable, ...(preset.aliases ?? [])]
     const snapshots = await application.get('BinaryManager').getToolSnapshots(names)
     installation = await selectAvailableInstallation(preset, snapshots)
+    if (installation.source === 'none') installation = getClaudeSdkFallback(preset.executable) ?? installation
   }
   if (installation.source === 'none') {
     throw Object.assign(new Error('Local agent is not installed'), { code: 'LOCAL_AGENT_NOT_INSTALLED' })

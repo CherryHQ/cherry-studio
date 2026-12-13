@@ -10,6 +10,12 @@ describe('hasUnwrappableLine', () => {
     expect(hasUnwrappableLine(`${long}\nshort`)).toBe(true)
   })
 
+  it('counts line content without the CRLF separator', () => {
+    const line = 'x'.repeat(SOFT_WRAP_MAX_LINE_LENGTH)
+    expect(hasUnwrappableLine(`${line}\r\nshort`)).toBe(false)
+    expect(hasUnwrappableLine(`short\r\n${line}x`)).toBe(true)
+  })
+
   it('allows large files whose lines all fit, including a line exactly at the limit', () => {
     const line = 'x'.repeat(SOFT_WRAP_MAX_LINE_LENGTH)
     expect(hasUnwrappableLine(`${line}\n${line}\n${line}`)).toBe(false)

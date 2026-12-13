@@ -6,6 +6,7 @@ import type {
   SDKPartialAssistantMessage,
   SDKUserMessage,
   SessionMessage,
+  Settings,
   WarmQuery
 } from '@anthropic-ai/claude-agent-sdk'
 
@@ -19,6 +20,9 @@ import type {
   Observation,
   ObservationPayload,
   OperationResult,
+  RuntimeCommand,
+  RuntimeCommandInvocation,
+  SubmitResult,
   Subagent,
   Thread,
   ThreadHandle,
@@ -113,6 +117,12 @@ export interface ClaudeArchive {
   readonly retracted: readonly string[]
 }
 
+export interface ClaudeLoadedSettings {
+  readonly effective: Settings
+  /** Each settings tier that contributed, low to high precedence, e.g. `policySettings` or `flagSettings`. */
+  readonly sources: readonly { readonly source: string; readonly settings: Settings }[]
+}
+
 export interface ClaudeInput {
   readonly inputId: InputId
   readonly content: SDKUserMessage['message']['content']
@@ -133,10 +143,13 @@ export interface ClaudeThreadHandle extends ThreadHandle {
     readonly sessionId: string
     /** Start the native connection without submitting input; a warm handoff transfers sole ownership. */
     start(warm?: { query: WarmQuery; exited: Promise<void> }): OperationResult<void>
-    supportedCommands(): Promise<OperationResult<Awaited<ReturnType<Query['supportedCommands']>>>>
+    supportedCommands(refresh?: boolean): Promise<OperationResult<RuntimeCommand[]>>
+    executeCommand?(command: RuntimeCommandInvocation): Promise<SubmitResult>
     supportedModels(): Promise<OperationResult<Awaited<ReturnType<Query['supportedModels']>>>>
     setEffort(effort: NonNullable<Options['effort']> | null): Promise<OperationResult<void>>
     setPermissionMode(mode: Parameters<Query['setPermissionMode']>[0]): Promise<OperationResult<void>>
+    /** The settings the running CLI loaded, as its `get_settings` control request reports them. */
+    settings(): Promise<OperationResult<ClaudeLoadedSettings>>
     readonly input?: ThreadInput<ClaudeInput>
     observe(
       sink: ClaudeObservationSink,

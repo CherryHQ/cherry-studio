@@ -7,6 +7,7 @@ import { Button, ScrollArea } from '@cherrystudio/ui'
 import { Sortable } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import agentsIcon from '@renderer/assets/images/apps/launchpad-agents.svg'
+import apiGatewayIcon from '@renderer/assets/images/apps/launchpad-api-gateway.svg'
 import assistantsIcon from '@renderer/assets/images/apps/launchpad-assistants.svg'
 import codeToolsIcon from '@renderer/assets/images/apps/launchpad-code-tools.svg'
 import filesIcon from '@renderer/assets/images/apps/launchpad-files.svg'
@@ -17,7 +18,7 @@ import notesIcon from '@renderer/assets/images/apps/launchpad-notes.svg'
 import paintingsIcon from '@renderer/assets/images/apps/launchpad-paintings.svg'
 import scheduledTasksIcon from '@renderer/assets/images/apps/launchpad-scheduled-tasks.svg'
 import translateIcon from '@renderer/assets/images/apps/launchpad-translate.svg'
-import { SidebarIcon } from '@renderer/components/app/sidebarIcons'
+import usageIcon from '@renderer/assets/images/apps/launchpad-usage.svg'
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
 import App from '@renderer/components/MiniApp/MiniApp'
@@ -32,17 +33,19 @@ import type { SidebarAppId } from '@renderer/utils/sidebar'
 import { createSidebarShortcutTarget, getSidebarMenuPath, SIDEBAR_SHORTCUT_PROVIDER_IDS } from '@renderer/utils/sidebar'
 import type { MiniApp as MiniAppType } from '@shared/data/types/miniApp'
 
+// Sortable cell shells take focus, so their halo follows the tile radius.
 const LAUNCHPAD_GRID_CLASS =
-  'grid grid-cols-[repeat(auto-fit,minmax(max(92px,calc((100%_-_40px)/6)),1fr))] justify-items-center gap-2 px-2'
+  'grid grid-cols-[repeat(auto-fill,minmax(max(92px,calc((100%_-_40px)/6)),1fr))] gap-2 px-2 [&_[aria-roledescription=draggable]]:rounded-2xl'
 const LAUNCHPAD_ITEM_CLASS = 'mx-auto w-[92px]'
+// The icon surface draws the tile's focus halo, like the mini app tiles' icon frames.
 const APP_ICON_SURFACE_CLASS =
-  'relative flex size-14 items-center justify-center overflow-hidden rounded-2xl bg-muted group-focus-visible:inset-ring-2 group-focus-visible:inset-ring-ring'
+  'relative flex size-14 items-center justify-center overflow-hidden rounded-2xl bg-muted group-focus-visible:outline-3'
 const APP_ICON_FRAME_CLASS =
   'relative flex size-full shrink-0 items-center justify-center overflow-hidden rounded-[inherit] [color-scheme:light] dark:[color-scheme:dark] select-none'
 const APP_ICON_CLASS = 'size-full object-contain'
 const SORTABLE_CONTENTS_STYLE = { display: 'contents' } as const
 
-const APP_ICON_SOURCES: Record<SidebarAppId, string | undefined> = {
+const APP_ICON_SOURCES: Record<SidebarAppId, string> = {
   assistants: assistantsIcon,
   agents: agentsIcon,
   scheduled_tasks: scheduledTasksIcon,
@@ -54,7 +57,8 @@ const APP_ICON_SOURCES: Record<SidebarAppId, string | undefined> = {
   files: filesIcon,
   code_tools: codeToolsIcon,
   notes: notesIcon,
-  api_gateway: undefined
+  api_gateway: apiGatewayIcon,
+  usage: usageIcon
 }
 
 export default function LaunchpadPage() {
@@ -203,7 +207,7 @@ export default function LaunchpadPage() {
           {
             id: favorite,
             iconSrc: APP_ICON_SOURCES[favorite],
-            text: t(getSidebarIconLabelKey(favorite)),
+            text: t(favorite === 'api_gateway' ? 'launchpad.api_gateway' : getSidebarIconLabelKey(favorite)),
             menuItems: getAppContextMenuItems(favorite)
           }
         ]
@@ -258,19 +262,15 @@ export default function LaunchpadPage() {
         type="button"
         data-dnd-row-control
         onClick={() => openLaunchpadItem(item.id)}
-        className={`${LAUNCHPAD_ITEM_CLASS} group flex cursor-pointer flex-col items-center gap-1 rounded-2xl px-1 py-2 text-center outline-none transition-transform duration-200 hover:scale-105 focus-visible:scale-105 active:scale-95`}>
+        className="group flex w-full min-w-0 cursor-pointer flex-col items-center gap-1 rounded-2xl px-1 py-2 text-center outline-none transition-transform duration-200 hover:scale-105 focus-visible:scale-105 active:scale-95">
         <span className="relative flex size-14 items-center justify-center">
           <span className={APP_ICON_SURFACE_CLASS}>
             <span className={APP_ICON_FRAME_CLASS}>
-              {item.iconSrc ? (
-                <img src={item.iconSrc} alt="" className={APP_ICON_CLASS} draggable={false} />
-              ) : (
-                <SidebarIcon icon={item.id} className="size-9 text-foreground" />
-              )}
+              <img src={item.iconSrc} alt="" className={APP_ICON_CLASS} draggable={false} />
             </span>
           </span>
         </span>
-        <span className="w-full break-words text-[12px] text-foreground">{item.text}</span>
+        <span className="w-full truncate text-[12px] text-foreground">{item.text}</span>
       </button>
     </CommandContextMenu>
   )
@@ -325,7 +325,7 @@ export default function LaunchpadPage() {
                 <Button
                   type="button"
                   variant="ghost"
-                  className="inline min-h-0 p-0 align-baseline text-inherit opacity-80 [font:inherit] hover:bg-transparent hover:text-inherit hover:opacity-100 focus-visible:bg-transparent focus-visible:text-inherit focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring"
+                  className="inline min-h-0 rounded-sm p-0 align-baseline text-inherit opacity-80 [font:inherit] hover:bg-transparent hover:text-inherit hover:opacity-100 focus-visible:bg-transparent focus-visible:text-inherit focus-visible:opacity-100"
                   onClick={() => openLaunchpadItem('mini_app')}>
                   {t('launchpad.miniApps')}
                 </Button>

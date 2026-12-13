@@ -19,7 +19,12 @@ export function isStartupCommitChunk(chunk: UIMessageChunk): boolean {
 
 // Count these chunks' semantic frames separately from the adapter's lazy opening frames.
 export function requiresSemanticFrames(chunk: UIMessageChunk): boolean {
-  return chunk.type === 'tool-input-error' || chunk.type === 'file'
+  return (
+    chunk.type === 'tool-input-start' ||
+    chunk.type === 'tool-input-delta' ||
+    chunk.type === 'tool-input-error' ||
+    chunk.type === 'file'
+  )
 }
 
 export function streamInterruptedError(): Error & { status: number } {

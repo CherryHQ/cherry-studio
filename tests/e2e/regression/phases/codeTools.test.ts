@@ -4,7 +4,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { createServer, type AddressInfo } from 'node:net'
 import { join } from 'node:path'
 
-import type { Locator, Page } from '@playwright/test'
+import type { JSHandle, Locator, Page } from '@playwright/test'
 
 import { createUniqueModelId } from '@shared/data/types/model'
 import type { IpcResult } from '@shared/ipc/errors/IpcError'
@@ -25,7 +25,8 @@ import type { RegressionApp } from '../RegressionApp'
 async function openCodeTool(page: Page, name: string): Promise<void> {
   await openLaunchpad(page)
   await page
-    .getByRole('button', { name: /^(Code|Code Mate)$/ })
+    .locator('[data-ui~="app.content"]:visible')
+    .getByRole('button', { name: /^(Agent services|Code|Code Mate)$/ })
     .last()
     .click()
   await page
@@ -99,8 +100,11 @@ test(...caseDefinition('CODE-01'), async ({ app, mainWindow: page }) => {
   if (await terminal.isVisible()) {
     await expect(terminal).toBeEnabled({ timeout: 30_000 })
     const models = codeView.getByRole('region', { name: 'Models', exact: true })
-    await models.getByRole('tab', { name: 'Unified Gateway', exact: true }).click()
-    const model = models.getByRole('button').filter({ hasText: app.config.customProvider.chatModel }).last()
+    await models.getByRole('button', { name: 'Search', exact: true }).click()
+    await models
+      .getByRole('textbox', { name: 'Search models...', exact: true })
+      .fill(app.config.customProvider.chatModel)
+    const model = models.getByRole('button', { name: app.config.customProvider.chatModel, exact: true })
     await model.click()
     await expect(model).toHaveAttribute('aria-pressed', 'true')
     await launchWithWorkspace(app, page, terminal)
@@ -111,7 +115,7 @@ test(...caseDefinition('CODE-01'), async ({ app, mainWindow: page }) => {
 })
 
 test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) => {
-  test.setTimeout(3 * 60_000)
+  test.setTimeout(4 * 60_000)
   const previous = await page.evaluate(async () => ({
     port: await window.api.preference.get('feature.openclaw.gateway_port'),
     configs: await window.api.preference.get('feature.code_cli.configs')
@@ -131,7 +135,64 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
     })
   const launchAlert = page.getByRole('region', { name: 'notifications', exact: true }).getByRole('alert').last()
   const redact = createRedactor(getSensitiveConfigValues())
+  const diagnostics: Record<string, unknown> = {}
+  const collect = async <T>(read: () => Promise<T>): Promise<T | { error: string }> => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([
+        read(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Diagnostic collection timed out after 500ms')), 500)
+        })
+      ])
+    } catch (error) {
+      return { error: String(error) }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const readUi = async () => {
+    const codeView = page.locator('[data-ui~="code.view"]:visible').first()
+    const [tabs, codeViewVisible, buttons, webviewCount] = await Promise.all([
+      page.locator('[data-ui~="app.tab-bar"] button[data-tab-id]').evaluateAll((elements) =>
+        elements.map((element) => ({
+          ariaLabel: element.getAttribute('aria-label'),
+          text: element.textContent?.trim(),
+          dataActive: element.getAttribute('data-active')
+        }))
+      ),
+      codeView.isVisible(),
+      page
+        .locator('[data-ui~="code.view"]:visible')
+        .getByRole('button')
+        .evaluateAll((elements) =>
+          elements.slice(0, 20).map((element) => element.getAttribute('aria-label') || element.textContent?.trim())
+        ),
+      page.locator('webview[data-mini-app-id="openclaw-dashboard"]').count()
+    ])
+    return {
+      url: page.url(),
+      tabs,
+      activeTabs: tabs.filter((tab) => tab.dataActive === 'true'),
+      codeViewVisible,
+      buttons,
+      dashboardWebviewExists: webviewCount > 0
+    }
+  }
+  const attachDiagnostics = () =>
+    collect(() =>
+      testInfo.attach('code-03 state', {
+        body: JSON.stringify(
+          redact(diagnostics),
+          (_key, value) => (typeof value === 'string' ? redactSecretText(value) : value),
+          2
+        ),
+        contentType: 'application/json'
+      })
+    )
+  let webUiProbe: JSHandle<{ finish: () => unknown }> | undefined
   let lastAlert: string | undefined
+  let fixtureAgentId: string | undefined
   try {
     await page.evaluate((port) => window.api.preference.set('feature.openclaw.gateway_port', port), port)
     const providerId = await ensureCustomChatProvider(app, page)
@@ -165,7 +226,22 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
         { providerId, uniqueModelId, port }
       )
       const enable = codeView.getByRole('switch', { name: 'Enable this agent', exact: true })
-      if (!(await enable.isChecked())) await enable.click()
+      if (!(await enable.isChecked())) {
+        // The WebUI scenario needs an enabled agent without opening an ACP session.
+        const created = (await page.evaluate(() =>
+          window.api.ipcApi.request('ai.agent.create', {
+            type: 'local',
+            name: 'OpenClaw',
+            model: null,
+            localRuntime: { presetId: 'openclaw', enabled: true, args: [], env: {} }
+          })
+        )) as IpcResult<OutputFor<'ai.agent.create'>>
+        if (!created.ok) throw new Error(created.error.message)
+        fixtureAgentId = created.data.id
+        await closeSettings(page)
+        await page.reload()
+        await openCodeTool(page, 'OpenClaw')
+      }
       await expect(enable).toBeChecked()
     } else {
       await configureTool(page, app.config.customProvider.chatModel, CUSTOM_CHAT_PROVIDER)
@@ -181,10 +257,79 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
         { timeout: 2 * 60_000 }
       )
       .toBe('running')
+    lastAlert = undefined
     if (usesAgentServices) {
+      diagnostics.gatewayStatusBeforeOpenWebUi = await collect(() =>
+        page.evaluate(
+          async () => (await window.api.cache.getAllShared())['feature.openclaw.gateway_status']?.value ?? null
+        )
+      )
+      diagnostics.webUiProbeSetup = await collect(async () => {
+        webUiProbe = await page.evaluateHandle(() => {
+          const startedAt = performance.now()
+          const samples: Array<{ elapsedMs: number; tabs: Array<{ title: string; dataActive: string | null }> }> = []
+          const alerts = new Set<string>()
+          const errors: string[] = []
+          const counts = { tabAbsent: 0, tabPresentInactive: 0, tabActive: 0 }
+          const observe = (saveSample = false) => {
+            try {
+              const tabs = Array.from(
+                document.querySelectorAll('[data-ui~="app.tab-bar"] button[data-tab-id]'),
+                (element) => ({
+                  title: element.getAttribute('aria-label') || element.textContent?.trim() || '',
+                  dataActive: element.getAttribute('data-active')
+                })
+              )
+              const dashboardTabs = tabs.filter((tab) => tab.title === 'OpenClaw')
+              if (!dashboardTabs.length) counts.tabAbsent++
+              else if (dashboardTabs.some((tab) => tab.dataActive === 'true')) counts.tabActive++
+              else counts.tabPresentInactive++
+              if (saveSample) samples.push({ elapsedMs: Math.round(performance.now() - startedAt), tabs })
+              for (const element of document.querySelectorAll('[role="alert"], [data-sonner-toast]')) {
+                const text = element.textContent?.trim()
+                if (text) alerts.add(text)
+              }
+            } catch (error) {
+              errors.push(String(error))
+            }
+          }
+          const observer = new MutationObserver(() => observe())
+          observer.observe(document.body, {
+            subtree: true,
+            childList: true,
+            characterData: true,
+            attributes: true,
+            attributeFilter: ['aria-label', 'data-active']
+          })
+          observe(true)
+          const interval = setInterval(() => observe(true), 2_000)
+          const finish = () => {
+            observer.disconnect()
+            clearInterval(interval)
+            clearTimeout(expiry)
+            observe(true)
+            return {
+              samples,
+              alerts: [...alerts],
+              errors,
+              counts,
+              tabNeverObserved: counts.tabPresentInactive + counts.tabActive === 0,
+              tabObservedButNeverActive: counts.tabPresentInactive > 0 && counts.tabActive === 0
+            }
+          }
+          const expiry = setTimeout(finish, 60_000)
+          return { finish }
+        })
+        return 'observing'
+      })
       await codeView.getByRole('button', { name: 'Open WebUI', exact: true }).click()
     }
-    await expect(dashboardTab).toHaveAttribute('data-active', 'true')
+    try {
+      await expect(dashboardTab).toHaveAttribute('data-active', 'true')
+    } finally {
+      const probe = webUiProbe
+      if (probe) diagnostics.openWebUi = await collect(() => probe.evaluate((probe) => probe.finish()))
+    }
     const guest = page.locator('webview[data-mini-app-id="openclaw-dashboard"]:visible')
     await expect(guest).toBeVisible()
     await expect
@@ -197,10 +342,35 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
       .toBe(`http://127.0.0.1:${port}`)
     await dashboardTab.getByRole('button', { name: 'Close Tab', exact: true }).click()
     await expect(dashboardTab).toHaveCount(0)
-    await openCodeTool(page, 'OpenClaw')
+    diagnostics.returnToCode = 'before openCodeTool'
+    if (!(await codeView.isVisible())) await openCodeTool(page, 'OpenClaw')
+    diagnostics.returnToCode = await collect(readUi)
+    diagnostics.gatewayOwnedBeforeStop = await collect(() =>
+      page.evaluate(
+        async () => (await window.api.cache.getAllShared())['feature.openclaw.gateway_owned']?.value ?? null
+      )
+    )
     await codeView.getByRole('button', { name: usesAgentServices ? 'Stop service' : 'Stop', exact: true }).click()
     await expect.poll(gatewayStatus).toBe('stopped')
+    await attachDiagnostics()
   } catch (error) {
+    const [status, owned, ui, openWebUi] = await Promise.all([
+      collect(() =>
+        page.evaluate(
+          async () => (await window.api.cache.getAllShared())['feature.openclaw.gateway_status']?.value ?? null
+        )
+      ),
+      collect(() =>
+        page.evaluate(
+          async () => (await window.api.cache.getAllShared())['feature.openclaw.gateway_owned']?.value ?? null
+        )
+      ),
+      collect(readUi),
+      collect(async () => (webUiProbe ? webUiProbe.evaluate((probe) => probe.finish()) : null))
+    ])
+    Object.assign(diagnostics, { gatewayStatus: status, 'feature.openclaw.gateway_owned': owned, url: page.url(), ui })
+    if (!diagnostics.openWebUi) diagnostics.openWebUi = openWebUi
+    await attachDiagnostics()
     if (app.record.mode === 'branch') {
       const directory = join(app.paths.profiles, app.record.profile, 'logs')
       const names = await readdir(directory).catch(() => [])
@@ -228,6 +398,13 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
       expect(stopped.ok && stopped.data.success, 'Owned OpenClaw gateway must stop').toBe(true)
       if (await dashboardTab.isVisible())
         await dashboardTab.getByRole('button', { name: 'Close Tab', exact: true }).click()
+      if (fixtureAgentId) {
+        const result = (await page.evaluate(
+          (agentId) => window.api.ipcApi.request('ai.agent.delete', { agentId }),
+          fixtureAgentId
+        )) as IpcResult<OutputFor<'ai.agent.delete'>>
+        if (!result.ok) throw new Error(result.error.message)
+      }
     } finally {
       await page.evaluate(
         ({ port, configs }) =>

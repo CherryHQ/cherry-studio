@@ -8,7 +8,8 @@ import {
   type SDKAgent,
   type SDKModel,
   type SDKUserMessage,
-  type SendOptions
+  type SendOptions,
+  type ToolCall
 } from '@cursor/sdk'
 
 import type {
@@ -23,6 +24,7 @@ import { readCursorSdkLoginKey, readCursorSubscriptionUsage } from './accountUsa
 import { cursorApiKeyMethod, cursorLoginMethod, type CursorPermissionMode } from './cli'
 
 export type { Run, SDKAgent, SDKUserMessage } from '@cursor/sdk'
+export { cursorCommandCatalog } from './commands'
 
 export async function listCursorModels(
   env: CursorEnvironment,
@@ -163,12 +165,33 @@ export function sendCursorTurn(
   host: {
     modelCallCompleted(modelCallId: string, inputTokens: number): void
     append(kind: 'text' | 'reasoning', text: string): void
-    toolStarted(id: string, name: string, args: Record<string, unknown>): void
-    toolCompleted(id: string, output: unknown, failed: boolean): void
+    toolStarted(id: string, name: string, args: Record<string, unknown>, toolCall: ToolCall): void
+    toolCompleted(id: string, output: unknown, failed: boolean, toolCall: ToolCall): void
+    compactionStarted?(): void
+    compactionFinished?(result: { failed: boolean; fallback: boolean; summary?: string }): void
   },
   model?: ModelSelection
 ) {
+  let summary: string | undefined
   const onDelta: NonNullable<SendOptions['onDelta']> = ({ update }) => {
+    if (update.type === 'summary-started') {
+      summary = undefined
+      host.compactionStarted?.()
+      return
+    }
+    if (update.type === 'summary') {
+      summary = update.summary
+      return
+    }
+    if (update.type === 'summary-completed') {
+      host.compactionFinished?.({
+        failed: update.failed === true,
+        fallback: update.fallback === true,
+        ...(summary && { summary })
+      })
+      summary = undefined
+      return
+    }
     if (update.type === 'model-call-completed') {
       host.modelCallCompleted(update.modelCallId, update.usage.inputTokens)
       return
@@ -180,16 +203,17 @@ export function sendCursorTurn(
     if (tool.type === 'mcp') {
       const { providerIdentifier, toolName, args } = tool.args
       const name = providerIdentifier && toolName ? `mcp__${providerIdentifier}__${toolName}` : (toolName ?? 'MCP')
-      host.toolStarted(update.callId, name, args ?? {})
+      host.toolStarted(update.callId, name, args ?? {}, tool)
     } else {
-      host.toolStarted(update.callId, tool.type.charAt(0).toUpperCase() + tool.type.slice(1), tool.args)
+      host.toolStarted(update.callId, tool.type.charAt(0).toUpperCase() + tool.type.slice(1), tool.args, tool)
     }
     if (update.type === 'tool-call-completed' && tool.result) {
       const result = tool.result
       host.toolCompleted(
         update.callId,
         result.status === 'success' ? result.value : result.error,
-        result.status === 'error' || ('isError' in result.value && result.value.isError === true)
+        result.status === 'error' || ('isError' in result.value && result.value.isError === true),
+        tool
       )
     }
   }
@@ -225,19 +249,22 @@ export function bindCursorSteer(
   }
 }
 
-export async function completeCursorCompaction(run: Run): ReturnType<CompactThread> {
+export async function completeCursorCompaction(run: Pick<Run, 'id' | 'stream' | 'wait'>): ReturnType<CompactThread> {
   let summaryCompleted = false
+  let fallback = false
   const observe = async () => {
     for await (const message of run.stream()) {
-      if (message.type === 'summary' && message.run_id === run.id && message.status === 'completed')
+      if (message.type === 'summary' && message.run_id === run.id && message.status === 'completed') {
         summaryCompleted = true
+        fallback = message.fallback === true
+      }
     }
   }
   const [terminal, summary] = await Promise.allSettled([run.wait(), observe()])
   if (terminal.status === 'rejected') throw terminal.reason
   const result = terminal.value
   if (result.status === 'finished' && summary.status === 'fulfilled' && summaryCompleted)
-    return { status: 'confirmed', value: undefined }
+    return { status: 'confirmed', value: !fallback && result.result?.trim() ? { summary: result.result } : undefined }
   const cancelled = result.status === 'cancelled'
   return {
     status: result.status === 'finished' ? 'unknown' : 'rejected',
