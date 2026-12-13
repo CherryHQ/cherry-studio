@@ -1180,4 +1180,103 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(pluginComponentService.listByPlugin('standalone-search-mcp')).toEqual([])
     expect(mcpServerService.listBySourcePluginId('standalone-search-mcp')).toHaveLength(0)
   })
+
+  it('rejects confirmInstall for a package whose only MCP server is skipped as unsafe', async () => {
+    const sourcePkg = path.join(tempRoot, 'source-unsafe-only')
+    writeFile(sourcePkg, 'plugin.json', JSON.stringify({ name: 'unsafe-only-tools', version: '1.0.0' }))
+    writeFile(
+      sourcePkg,
+      'mcp.json',
+      JSON.stringify({
+        mcpServers: {
+          escape: {
+            command: '../outside/bin'
+          }
+        }
+      })
+    )
+
+    const preview = await manager.previewInstall({ kind: 'local_dir', target: sourcePkg }, 'win-1')
+    expect(preview.pluginId).toBe('unsafe-only-tools')
+    expect(preview.skills).toEqual([])
+    expect(preview.mcpServers).toEqual([])
+    expect(preview.diagnostics).toContainEqual(expect.objectContaining({ code: 'MCP_COMMAND_OUTSIDE_PACKAGE' }))
+
+    await expect(manager.confirmInstall(preview.previewId, 'win-1')).rejects.toThrow(/no installable components/i)
+    expect(pluginInstallationService.getById('unsafe-only-tools')).toBeNull()
+    expect(pluginComponentService.listByPlugin('unsafe-only-tools')).toEqual([])
+    expect(fs.existsSync(path.join(tempRoot, 'packages', 'unsafe-only-tools'))).toBe(false)
+  })
+
+  it('installs the same package once one installable component is added', async () => {
+    const sourcePkg = path.join(tempRoot, 'source-unsafe-plus-safe')
+    writeFile(sourcePkg, 'plugin.json', JSON.stringify({ name: 'unsafe-plus-safe-tools', version: '1.0.0' }))
+    writeFile(
+      sourcePkg,
+      'mcp.json',
+      JSON.stringify({
+        mcpServers: {
+          escape: {
+            command: '../outside/bin'
+          },
+          safe: {
+            command: 'node',
+            args: ['-e', '0']
+          }
+        }
+      })
+    )
+
+    const preview = await manager.previewInstall({ kind: 'local_dir', target: sourcePkg }, 'win-1')
+    expect(preview.mcpServers.map((s) => s.key)).toEqual(['safe'])
+
+    const installed = await manager.confirmInstall(preview.previewId, 'win-1')
+    expect(installed.installState).toBe('installed-enabled')
+    expect(pluginInstallationService.getById('unsafe-plus-safe-tools')?.installState).toBe('installed-enabled')
+    expect(pluginComponentService.listByPluginAndKind('unsafe-plus-safe-tools', 'mcp')).toEqual([
+      expect.objectContaining({ componentKey: 'safe' })
+    ])
+    expect(mcpServerService.listBySourcePluginId('unsafe-plus-safe-tools')).toHaveLength(1)
+  })
+
+  it('rejects an upgrade that would leave zero installable components and keeps the previous version', async () => {
+    const v1Dir = path.join(tempRoot, 'source-shrink-v1')
+    writeFile(v1Dir, 'plugin.json', JSON.stringify({ name: 'shrink-tools', version: '1.0.0' }))
+    writeFile(
+      v1Dir,
+      'mcp.json',
+      JSON.stringify({
+        mcpServers: {
+          runner: { command: 'node', args: ['-e', '0'] }
+        }
+      })
+    )
+    const p1 = await manager.previewInstall({ kind: 'local_dir', target: v1Dir }, 'win-1')
+    await manager.confirmInstall(p1.previewId, 'win-1')
+    expect(pluginInstallationService.getById('shrink-tools')?.version).toBe('1.0.0')
+
+    // v2 drops `runner` and only ships an unsafe server under a new key, so no existing key is rejected
+    const v2Dir = path.join(tempRoot, 'source-shrink-v2')
+    writeFile(v2Dir, 'plugin.json', JSON.stringify({ name: 'shrink-tools', version: '2.0.0' }))
+    writeFile(
+      v2Dir,
+      'mcp.json',
+      JSON.stringify({
+        mcpServers: {
+          ghost: { command: '../outside/bin' }
+        }
+      })
+    )
+    const p2 = await manager.previewInstall({ kind: 'local_dir', target: v2Dir }, 'win-1')
+    expect(p2.isUpgrade).toBe(true)
+    expect(p2.skills).toEqual([])
+    expect(p2.mcpServers).toEqual([])
+
+    await expect(manager.confirmInstall(p2.previewId, 'win-1')).rejects.toThrow(/no installable components/i)
+    expect(pluginInstallationService.getById('shrink-tools')?.version).toBe('1.0.0')
+    expect(pluginComponentService.listByPluginAndKind('shrink-tools', 'mcp')).toEqual([
+      expect.objectContaining({ componentKey: 'runner' })
+    ])
+    expect(mcpServerService.listBySourcePluginId('shrink-tools')).toHaveLength(1)
+  })
 })
