@@ -236,11 +236,11 @@ describe('MessageMcpTool', () => {
     )
     await user.click(screen.getByRole('button', { name: /CherryBrowser : execute/ }))
 
-    expect(await screen.findByRole('img', { name: 'Generated image' })).toHaveAttribute(
+    expect(await screen.findByRole('button', { name: 'Generated image' })).toHaveAttribute(
       'src',
       'data:image/png;base64,aW1hZ2U='
     )
-    expect(await screen.findByRole('img', { name: 'message.tools.sections.output' })).toHaveAttribute(
+    expect(await screen.findByRole('button', { name: 'message.tools.sections.output' })).toHaveAttribute(
       'src',
       'data:image/png;base64,aW1hZ2U='
     )
@@ -259,7 +259,10 @@ describe('MessageMcpTool', () => {
       />
     )
     await user.click(screen.getByRole('button', { name: /CherryBrowser : execute/ }))
-    expect(await screen.findByRole('img')).toHaveAttribute('src', 'data:image/png;base64,aW1hZ2U=')
+    expect(await screen.findByRole('button', { name: 'message.tools.sections.output' })).toHaveAttribute(
+      'src',
+      'data:image/png;base64,aW1hZ2U='
+    )
     expect(screen.queryByText('"https://example.com/result.webp"')).not.toBeInTheDocument()
   })
   it('previews a large URL array inside an MCP text block without exceeding the argument limit', async () => {

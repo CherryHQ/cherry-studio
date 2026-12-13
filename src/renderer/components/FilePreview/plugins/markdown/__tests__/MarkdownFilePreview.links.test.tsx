@@ -112,7 +112,7 @@ describe('MarkdownFilePreview links', () => {
     const user = userEvent.setup()
     renderArtifactPreview(openFile)
 
-    expect(await screen.findByRole('img', { name: 'diagram' })).toHaveAttribute(
+    expect(await screen.findByRole('button', { name: 'diagram' })).toHaveAttribute(
       'src',
       'file:///tmp/workspace/docs/images/diagram.png'
     )

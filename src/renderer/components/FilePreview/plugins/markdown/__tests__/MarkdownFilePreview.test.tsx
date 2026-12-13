@@ -252,7 +252,7 @@ describe('MarkdownFilePreview', () => {
   it('uses the new document directory after an image failed in the previous document', async () => {
     mocks.readText.mockResolvedValue('![diagram](images/diagram.png)')
     const view = renderPreview()
-    fireEvent.error(await screen.findByRole('img', { name: 'diagram' }))
+    fireEvent.error(await screen.findByRole('button', { name: 'diagram' }))
     expect(screen.getByRole('img', { name: 'diagram' }).tagName).toBe('SPAN')
 
     view.rerender(
@@ -264,7 +264,7 @@ describe('MarkdownFilePreview', () => {
       />
     )
     await waitFor(() =>
-      expect(screen.getByRole('img', { name: 'diagram' })).toHaveAttribute(
+      expect(screen.getByRole('button', { name: 'diagram' })).toHaveAttribute(
         'src',
         'file:///tmp/other/images/diagram.png'
       )

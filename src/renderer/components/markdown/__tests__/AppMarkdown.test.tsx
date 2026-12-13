@@ -123,7 +123,7 @@ After`}</AppMarkdown>
     )
     expect(screen.getByText('diagram')).toBeVisible()
     expect(container.querySelectorAll('img')).toHaveLength(1)
-    expect(screen.getByRole('img', { name: 'icon' })).toHaveAttribute('src', '/icon.svg')
+    expect(screen.getByRole('button', { name: 'icon' })).toHaveAttribute('src', '/icon.svg')
   })
 
   it('opens relative links only through an explicitly supplied host', async () => {

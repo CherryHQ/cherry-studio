@@ -67,7 +67,7 @@ describe('UnknownToolRenderer', () => {
         }}
       />
     )
-    expect(await screen.findByRole('img', { name: 'message.tools.sections.output' })).toHaveAttribute(
+    expect(await screen.findByRole('button', { name: 'message.tools.sections.output' })).toHaveAttribute(
       'src',
       'data:image/png;base64,aW1hZ2U='
     )
