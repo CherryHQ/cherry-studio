@@ -47,7 +47,7 @@ export function getEditFailure(
   if (driver && !driver.isForkCheckpoint) return 'runtime_unsupported'
   if (edit.kind !== 'ready' || !driver || !edit.boundary) return 'checkpoint_unsupported'
   const boundary = edit.boundary
-  return boundary.role === 'root' || inspectForkBoundary(driver, boundary).reason === null
-    ? null
-    : 'checkpoint_unsupported'
+  if (boundary.role === 'root' || inspectForkBoundary(driver, boundary).reason === null) return null
+  if (edit.contextId && edit.contextId !== boundary.contextId) return null
+  return 'checkpoint_unsupported'
 }

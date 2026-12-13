@@ -1,15 +1,22 @@
-import { Check, ChevronRight, Monitor, Moon, Sun } from 'lucide-react'
+import { Monitor, Moon, Sun } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, MenuItem, MenuList, Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui'
-import { useAccountSubmenu } from '@renderer/hooks/useAccountSubmenu'
+import {
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger
+} from '@cherrystudio/ui'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 
 export function AppearanceMenu({ onRequestClose }: { onRequestClose?: () => void }) {
   const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const triggerRef = useRef<HTMLDivElement>(null)
   const { settedTheme, setTheme } = useTheme()
-  const { open, onOpenChange, initialFocusRef, triggerProps, contentProps } = useAccountSubmenu()
   const labels = {
     [ThemeMode.light]: t('settings.theme.light'),
     [ThemeMode.dark]: t('settings.theme.dark'),
@@ -20,53 +27,42 @@ export function AppearanceMenu({ onRequestClose }: { onRequestClose?: () => void
   const options = [ThemeMode.light, ThemeMode.dark, ThemeMode.system]
 
   return (
-    <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          aria-label={t('settings.appearance.title')}
-          {...triggerProps}
-          className="h-8 min-h-8 w-full justify-start gap-2 rounded-md bg-transparent px-2 py-0 text-[13px] text-foreground leading-5">
-          <CurrentThemeIcon className="!text-muted-foreground size-4" aria-hidden />
-          <span className="min-w-0 flex-1 truncate text-left">{t('settings.appearance.title')}</span>
-          <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
-            <span>{labels[settedTheme]}</span>
-            <ChevronRight className="size-4" aria-hidden />
-          </span>
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent
+    <DropdownMenuSub open={open} onOpenChange={setOpen}>
+      <DropdownMenuSubTrigger
+        ref={triggerRef}
         aria-label={t('settings.appearance.title')}
-        align="end"
-        side="right"
+        className="h-8 min-h-8 gap-2 py-0">
+        <CurrentThemeIcon className="size-4 !text-muted-foreground" aria-hidden />
+        <span className="min-w-0 flex-1 truncate text-left">{t('settings.appearance.title')}</span>
+        <span className="shrink-0 text-muted-foreground">{labels[settedTheme]}</span>
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent
+        aria-label={t('settings.appearance.title')}
         sideOffset={8}
-        className="w-52 rounded-md p-1.5"
-        {...contentProps}>
-        <MenuList role="group" aria-label={t('settings.appearance.title')} className="gap-0.5">
+        className="w-48"
+        onEscapeKeyDown={(event) => {
+          if (!open) return
+          event.preventDefault()
+          setOpen(false)
+          triggerRef.current?.focus()
+        }}>
+        <DropdownMenuRadioGroup
+          value={settedTheme}
+          onValueChange={(value) => {
+            setTheme(value as ThemeMode)
+            onRequestClose?.()
+          }}>
           {options.map((value) => {
             const Icon = icons[value]
             return (
-              <MenuItem
-                key={value}
-                ref={value === settedTheme ? initialFocusRef : undefined}
-                aria-pressed={value === settedTheme}
-                size="sm"
-                className="h-8 gap-2 rounded-md border-0 bg-transparent px-2 py-0 text-[13px] leading-5 [&_svg]:text-muted-foreground"
-                icon={<Icon size={16} />}
-                label={labels[value]}
-                suffix={value === settedTheme ? <Check size={16} aria-hidden /> : undefined}
-                onClick={() => {
-                  setTheme(value)
-                  onOpenChange(false)
-                  onRequestClose?.()
-                }}
-              />
+              <DropdownMenuRadioItem key={value} value={value}>
+                <Icon className="size-3.5 text-muted-foreground" aria-hidden />
+                <span>{labels[value]}</span>
+              </DropdownMenuRadioItem>
             )
           })}
-        </MenuList>
-      </PopoverContent>
-    </Popover>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
   )
 }

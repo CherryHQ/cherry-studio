@@ -180,8 +180,10 @@ it('does not retain stale timeline rows when switching groupBy while pending or 
   expect(result.current.exploreTimelineRows).toEqual([])
   expect(result.current.exploreTimelineLoading).toBe(true)
 
-  await act(async () => pendingModelTimeline.reject(new Error('Timeline failed')))
-  await waitFor(() => expect(result.current.exploreTimelineLoading).toBe(false))
+  const error = new Error('Timeline failed')
+  await act(async () => pendingModelTimeline.reject(error))
+  await waitFor(() => expect(result.current.exploreTimelineError).toEqual(error))
+  expect(result.current.exploreTimelineLoading).toBe(false)
   expect(result.current.exploreTimelineRows).toEqual([])
 })
 

@@ -20,6 +20,7 @@ import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { getOpenTargetBadge, getOpenTargetLabel, OpenTargetIcon } from '@renderer/components/OpenTarget'
 import { useExternalOpenTargets } from '@renderer/hooks/useExternalOpenTargets'
 import { ipcApi } from '@renderer/ipc'
+import { readTextFile } from '@renderer/utils/file'
 import { normalizeInlineFilePath, parseInlineFileTarget } from '@renderer/utils/filePath'
 import { normalizeFilePreviewPath } from '@renderer/utils/filePreview'
 import { openFileTarget } from '@renderer/utils/openFileTarget'
@@ -94,7 +95,7 @@ export const ClickableFilePath = memo(function ClickableFilePath({
 
   const handleCopy = async (content: boolean) => {
     try {
-      const text = content ? await window.api.fs.readText(targetPath) : targetPath
+      const text = content ? await readTextFile(targetPath, { detectEncoding: true }) : targetPath
       await navigator.clipboard.writeText(text)
       actions?.notifySuccess?.(t('message.copy.success'))
     } catch {
@@ -193,7 +194,9 @@ export const ClickableFilePath = memo(function ClickableFilePath({
             onClick={canOpen ? handleOpen : undefined}
             onKeyDown={canOpen ? handleKeyDown : undefined}
             className={`break-all [table_&]:break-normal ${
-              canOpen ? 'cursor-pointer text-link hover:underline' : 'cursor-default text-muted-foreground'
+              canOpen
+                ? 'cursor-pointer text-link hover:underline focus-visible:underline focus-visible:outline-hidden'
+                : 'cursor-default text-muted-foreground'
             }`}>
             <FileIcon path={displayPath} className="mr-1 inline-block align-text-top" style={{ fontSize: '1.1em' }} />
             {displayName ?? displayPath}

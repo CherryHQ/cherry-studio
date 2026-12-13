@@ -3,6 +3,7 @@ import type { Editor } from '@tiptap/core'
 import type { MentionNodeAttrs } from '@tiptap/extension-mention'
 import { posToDOMRect, ReactRenderer } from '@tiptap/react'
 import type { SuggestionOptions } from '@tiptap/suggestion'
+import i18n from 'i18next'
 import type { LucideIcon } from 'lucide-react'
 import {
   Bold,
@@ -31,6 +32,7 @@ import {
 } from 'lucide-react'
 
 import { loggerService } from '@logger'
+import { defaultLanguage } from '@shared/utils/languages'
 
 import CommandListPopover from './CommandListPopover'
 
@@ -466,6 +468,12 @@ export interface CommandFilterOptions {
   disabledCommands?: readonly string[]
 }
 
+function getLocalizedCommandText(cmd: Command, field: 'title' | 'description'): string {
+  const key = `richEditor.commands.${cmd.id}.${field}`
+  const translated = i18n.t(key)
+  return translated === key ? cmd[field] : translated
+}
+
 // Filter commands based on search query and category
 export function filterCommands(options: CommandFilterOptions = {}): Command[] {
   const { query = '', category, enableImageInsertion = true, disabledCommands = [] } = options
@@ -488,29 +496,33 @@ export function filterCommands(options: CommandFilterOptions = {}): Command[] {
 
   // Filter by search query
   if (query) {
+    const locale = i18n.resolvedLanguage || i18n.language || defaultLanguage
+    // Locale-agnostic lowercasing of `İ` emits `i + U+0307`, which `toLocaleLowerCase('tr')` preserves.
+    const stripCombiningDotAfterI = /^tr(?:-|$)/i.test(locale)
+    const normalizeLocalized = (value: string) => {
+      const lower = value.toLocaleLowerCase(locale)
+      return stripCombiningDotAfterI ? lower.replaceAll('i\u0307', 'i') : lower
+    }
+    const localizedQuery = normalizeLocalized(query).trim()
     const searchTerm = query.toLowerCase().trim()
-    filtered = filtered.filter((cmd) => {
-      const searchableText = [cmd.title, cmd.description, ...cmd.keywords].join(' ').toLowerCase()
+    const matches = filtered.flatMap((cmd) => {
+      const localizedTitle = normalizeLocalized(getLocalizedCommandText(cmd, 'title'))
+      const localizedDescription = normalizeLocalized(getLocalizedCommandText(cmd, 'description'))
+      const englishTitle = cmd.title.toLowerCase()
+      const englishText = [englishTitle, cmd.description, ...cmd.keywords].join(' ').toLowerCase()
+      if (!`${localizedTitle} ${localizedDescription}`.includes(localizedQuery) && !englishText.includes(searchTerm))
+        return []
 
-      return searchableText.includes(searchTerm)
+      // Sort by relevance (exact matches first, then title matches, then keyword matches)
+      const exactTitleMatch = localizedTitle === localizedQuery || englishTitle === searchTerm
+      const partialTitleMatch = localizedTitle.includes(localizedQuery) || englishTitle.includes(searchTerm)
+      const rank = exactTitleMatch ? 0 : partialTitleMatch ? 1 : 2
+      return [{ cmd, rank }]
     })
 
-    // Sort by relevance (exact matches first, then title matches, then keyword matches)
-    filtered.sort((a, b) => {
-      const aTitle = a.title.toLowerCase()
-      const bTitle = b.title.toLowerCase()
-      const aExactMatch = aTitle === searchTerm
-      const bExactMatch = bTitle === searchTerm
-      const aTitleMatch = aTitle.includes(searchTerm)
-      const bTitleMatch = bTitle.includes(searchTerm)
-
-      if (aExactMatch && !bExactMatch) return -1
-      if (bExactMatch && !aExactMatch) return 1
-      if (aTitleMatch && !bTitleMatch) return -1
-      if (bTitleMatch && !aTitleMatch) return 1
-
-      return a.title.localeCompare(b.title)
-    })
+    // Tie-break on the English title so the order stays the same in every locale.
+    matches.sort((a, b) => a.rank - b.rank || a.cmd.title.localeCompare(b.cmd.title))
+    filtered = matches.map(({ cmd }) => cmd)
   }
 
   return filtered

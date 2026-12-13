@@ -23,7 +23,7 @@ Status: proposed
 - 一行产品回复由多个原生 source 消息的 parts 和 Cherry 追加的 parts（如 task event）拼成。root checkpoint 只记录每个 source 的 offset 和 count，`replaceMessageParts` 整行替换。为了在某个 source 或 extra 变化时重建整行，[RootMessageProjection](../../../../src/main/ai/agentSession/RootMessageProjection.ts) 在构造时读取 context root 映射里的每一行，并保留它接收的每个 source 的 parts。会话的 runtime entry 存活期间，这些内容都不会释放。需要重建的晚到变化有后台结果、task event、审批撤销和 Claude 全量刷新，它们其实都只需要找到所属回复，再重写那一行。
 - [MessageProjection](../../../../src/main/ai/messages/MessageProjection.ts) 对除文本增长以外的任何变化，都通过 `ai.projection.changed` 发送整条消息。已经含有图片的回复，每新增一个工具 part 或变化一次状态，都会把这些图片重发一遍。
 
-**每次原生模型调用都在同一进程内绕一圈 HTTP，并重新校验每一张图片。** 原生 Pi provider 把请求发往 `127.0.0.1` 上的内部网关监听端口（[binding](../../../../src/main/ai/runtime/pi/gatewayModelBinding.ts)）。一次调用依次经过：
+**每次原生模型调用都在同一进程内绕一圈 HTTP，并重新校验每一张图片。** 原生 Pi provider 把请求发往 `127.0.0.1` 上的内部网关监听端口（[binding](../../../../src/main/ai/runtime/piDurable/gatewayModelBinding.ts)）。一次调用依次经过：
 
 1. Pi 序列化 wire 请求。
 2. fetch 把请求编码后写入 socket。
