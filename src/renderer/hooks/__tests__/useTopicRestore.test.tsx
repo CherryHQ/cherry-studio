@@ -28,16 +28,13 @@ it('opens a restored topic while its first active detail request is still pendin
     .mockImplementationOnce(() => new Promise(() => {}))
   vi.mocked(dataApiService.post).mockResolvedValueOnce(topic)
   const { Wrapper } = createSWRTestWrapper()
-  const detail = renderHook(({ topicId }: { topicId?: string }) => useTopicById(topicId), {
-    wrapper: Wrapper,
-    initialProps: { topicId: id }
-  })
+  const detail = renderHook(useTopicById, { wrapper: Wrapper, initialProps: id })
   await waitFor(() => expect(detail.result.current.error).toBe(archived))
-  detail.rerender({})
+  detail.rerender(undefined)
 
   const { result } = renderHook(() => useTopicMutations(), { wrapper: Wrapper })
   await act(() => result.current.restoreTopic(id))
-  detail.rerender({ topicId: id })
+  detail.rerender(id)
 
   expect(detail.result.current.error).toBeUndefined()
   expect(detail.result.current.topic).toEqual(topic)
