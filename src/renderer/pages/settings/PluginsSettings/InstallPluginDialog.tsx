@@ -19,10 +19,11 @@ import {
   TabsList,
   TabsTrigger
 } from '@cherrystudio/ui'
+import { usePluginInstallPreview } from '@renderer/hooks/usePluginInstallPreview'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
-import type { PluginCatalogItem, PluginInstallPreview } from '@shared/ipc/schemas/plugin'
+import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 
 type SourceTab = 'url' | 'local_dir' | 'zip'
 
@@ -48,28 +49,20 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
   const { t } = useTranslation()
   const [sourceTab, setSourceTab] = useState<SourceTab>('url')
   const [target, setTarget] = useState('')
-  const [loading, setLoading] = useState(false)
   const [installing, setInstalling] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [preview, setPreview] = useState<PluginInstallPreview | null>(null)
-
-  const cancelActivePreview = useCallback(async (activePreview: PluginInstallPreview | null) => {
-    if (!activePreview) return
-    await ipcApi.request('plugin.install.cancel', { previewId: activePreview.previewId }).catch(() => {})
-  }, [])
+  const { preview, loading, load, discard, consume } = usePluginInstallPreview()
 
   const resetState = useCallback(() => {
     setTarget('')
     setErrorMessage(null)
-    setPreview(null)
-    setLoading(false)
+    discard()
     setInstalling(false)
-  }, [])
+  }, [discard])
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
       if (installing) return
-      void cancelActivePreview(preview)
       resetState()
     }
     onOpenChange(nextOpen)
@@ -77,6 +70,7 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
 
   const handleTabChange = (value: string) => {
     const next = value as SourceTab
+    discard()
     setSourceTab(next)
     setTarget('')
     setErrorMessage(null)
@@ -112,30 +106,22 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
   const handlePreview = async () => {
     const trimmed = target.trim()
     if (!trimmed) return
-    setLoading(true)
     setErrorMessage(null)
     try {
-      const result = await ipcApi.request('plugin.install.preview', {
-        kind: sourceTab,
-        target: trimmed
-      })
-      setPreview(result)
+      await load(() => ipcApi.request('plugin.install.preview', { kind: sourceTab, target: trimmed }))
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : t('settings.plugins.installPreviewFailed'))
-    } finally {
-      setLoading(false)
     }
   }
 
   const handleBackToSource = () => {
-    const active = preview
-    setPreview(null)
+    discard()
     setErrorMessage(null)
-    void cancelActivePreview(active)
   }
 
   const handleConfirm = async () => {
     if (!preview) return
+    consume()
     setInstalling(true)
     setErrorMessage(null)
     try {

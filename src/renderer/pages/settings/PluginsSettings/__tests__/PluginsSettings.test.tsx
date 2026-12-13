@@ -949,4 +949,41 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       expect(screen.getByText(/no results|没有结果|未找到/i)).toBeInTheDocument()
     })
   })
+
+  it('releases a preview that arrives after the install dialog was closed and reopens on the source form', async () => {
+    let resolvePreview!: (value: unknown) => void
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return []
+      if (route === 'plugin.install.preview') return new Promise((resolve) => (resolvePreview = resolve))
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginsSettings registry={new UiPluginRegistry()} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /(install plugin|安装插件)/i }))
+    const urlInput = await screen.findByPlaceholderText('https://example.com/owner/repo')
+    fireEvent.change(urlInput, { target: { value: 'https://example.com/abandoned/plugin' } })
+    fireEvent.click(screen.getByRole('button', { name: /(preview|预览)/i }))
+    await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('plugin.install.preview', expect.anything()))
+
+    fireEvent.click(screen.getByRole('button', { name: /^(close|关闭)$/i }))
+    await act(async () =>
+      resolvePreview({
+        previewId: 'prev-abandoned',
+        isUpgrade: false,
+        version: '1.0.0',
+        display: { displayName: 'Abandoned Plugin' },
+        skills: [],
+        mcpServers: [],
+        diagnostics: []
+      })
+    )
+
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.install.cancel', { previewId: 'prev-abandoned' })
+    )
+    fireEvent.click(screen.getByRole('button', { name: /(install plugin|安装插件)/i }))
+    expect(await screen.findByPlaceholderText('https://example.com/owner/repo')).toHaveValue('')
+    expect(screen.queryByText('Abandoned Plugin')).not.toBeInTheDocument()
+  })
 })

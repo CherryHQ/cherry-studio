@@ -326,6 +326,40 @@ describe('AddMcpServerModal', () => {
     expect(onSuccess).not.toHaveBeenCalled()
   })
 
+  it('does not install a package whose preview arrives after the modal was closed', async () => {
+    const onSuccess = vi.fn()
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+    let resolvePreview!: (value: unknown) => void
+
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.install.preview_archive') return new Promise((resolve) => (resolvePreview = resolve))
+      return undefined
+    })
+
+    render(<AddMcpServerModal visible onClose={onClose} onSuccess={onSuccess} initialImportMethod="dxt" />)
+    const file = new File([new Uint8Array([80, 75, 3, 4])], 'late.dxt', { type: 'application/octet-stream' })
+    Object.defineProperty(file, 'arrayBuffer', {
+      value: async () => new Uint8Array([80, 75, 3, 4]).buffer
+    })
+
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, file)
+    await user.click(screen.getByRole('button', { name: 'common.confirm' }))
+    await waitFor(() =>
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.preview_archive', expect.anything())
+    )
+
+    await user.keyboard('{Escape}')
+    expect(onClose).toHaveBeenCalledTimes(1)
+    resolvePreview({ previewId: 'prev-late', isUpgrade: false })
+
+    await waitFor(() =>
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: 'prev-late' })
+    )
+    expect(mocks.ipcRequest).not.toHaveBeenCalledWith('plugin.install.confirm', expect.anything())
+    expect(mocks.toastSuccess).not.toHaveBeenCalled()
+  })
+
   it('surfaces preview_archive identity mismatch errors inline without calling confirm', async () => {
     const onSuccess = vi.fn()
     const onClose = vi.fn()

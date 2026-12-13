@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { ImportIcon } from 'lucide-react'
 import type { FC } from 'react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
@@ -29,6 +29,7 @@ import { useInvalidateCache } from '@data/hooks/useDataApi'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { LazyCodeEditor } from '@renderer/components/LazyCodeEditor'
+import { usePluginInstallPreview } from '@renderer/hooks/usePluginInstallPreview'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
@@ -106,16 +107,15 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
   const [importMethod, setImportMethod] = useState<'json' | 'dxt' | 'mcpb'>(initialImportMethod)
 
   const [packageFile, setPackageFile] = useState<File | null>(null)
-  const [pendingUpgradePreview, setPendingUpgradePreview] = useState<PluginInstallPreview | null>(null)
   const [packageError, setPackageError] = useState<string | null>(null)
-  const pendingUpgradePreviewRef = useRef<PluginInstallPreview | null>(null)
-  pendingUpgradePreviewRef.current = pendingUpgradePreview
+  const {
+    preview: packagePreview,
+    load: loadPackagePreview,
+    discard: discardPackagePreview,
+    consume: consumePackagePreview
+  } = usePluginInstallPreview()
+  const pendingUpgradePreview = packagePreview?.isUpgrade ? packagePreview : null
   const invalidateCache = useInvalidateCache()
-
-  const cancelUpgradePreview = async (preview: PluginInstallPreview | null) => {
-    if (!preview) return
-    await ipcApi.request('plugin.install.cancel', { previewId: preview.previewId }).catch(() => {})
-  }
 
   // A failed connect stays enabled on purpose: the server card only surfaces the runtime error for
   // active servers, so disabling it again would hide why the import did not work.
@@ -140,11 +140,8 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
   useEffect(() => {
     setImportMethod(initialImportMethod)
     setPackageError(null)
-    if (pendingUpgradePreviewRef.current) {
-      void cancelUpgradePreview(pendingUpgradePreviewRef.current)
-      setPendingUpgradePreview(null)
-    }
-  }, [initialImportMethod])
+    discardPackagePreview()
+  }, [initialImportMethod, discardPackagePreview])
 
   /**
    * 从JSON字符串中解析MCP服务器配置
@@ -204,11 +201,12 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
 
         const finalizePackageInstall = async (preview: PluginInstallPreview) => {
           let installed
+          consumePackagePreview()
           try {
             installed = await ipcApi.request('plugin.install.confirm', { previewId: preview.previewId })
           } catch (confirmError) {
             await ipcApi.request('plugin.install.cancel', { previewId: preview.previewId }).catch(() => {})
-            setPendingUpgradePreview(null)
+            discardPackagePreview()
             throw confirmError
           }
 
@@ -224,7 +222,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
           toast.success(t('settings.plugins.installSuccess', { name: installed.display.displayName }))
           form.reset({ serverConfig: '' })
           setPackageFile(null)
-          setPendingUpgradePreview(null)
+          discardPackagePreview()
           setPackageError(null)
           onClose()
         }
@@ -238,16 +236,13 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
           }
           if (!packageFile) return
 
-          const packageBuffer = await packageFile.arrayBuffer()
-          const preview = await ipcApi.request('plugin.install.preview_archive', {
-            buffer: packageBuffer,
-            fileName: packageFile.name
-          })
-
-          if (preview.isUpgrade) {
-            setPendingUpgradePreview(preview)
-            return
-          }
+          const preview = await loadPackagePreview(async () =>
+            ipcApi.request('plugin.install.preview_archive', {
+              buffer: await packageFile.arrayBuffer(),
+              fileName: packageFile.name
+            })
+          )
+          if (!preview || preview.isUpgrade) return
 
           await finalizePackageInstall(preview)
         } catch (error) {
@@ -308,8 +303,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
   }
 
   const handleClose = () => {
-    void cancelUpgradePreview(pendingUpgradePreview)
-    setPendingUpgradePreview(null)
+    discardPackagePreview()
     setPackageError(null)
     form.reset({ serverConfig: '' })
     setPackageFile(null)
@@ -318,8 +312,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
   }
 
   const handleBackFromUpgradePreview = () => {
-    void cancelUpgradePreview(pendingUpgradePreview)
-    setPendingUpgradePreview(null)
+    discardPackagePreview()
     setPackageError(null)
   }
 
@@ -413,8 +406,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
               maxFiles={1}
               src={packageFile ? [packageFile] : undefined}
               onDrop={(files) => {
-                void cancelUpgradePreview(pendingUpgradePreview)
-                setPendingUpgradePreview(null)
+                discardPackagePreview()
                 setPackageError(null)
                 setPackageFile(files[0] ?? null)
               }}>
