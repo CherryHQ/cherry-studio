@@ -7,9 +7,9 @@ Local models are small, built-in models in Cherry Studio that **run offline afte
 
 Open `Settings → Local Models` to manage them:
 
-<figure><img src="../../../../assets/de49a621a6d8b65c3725ff3a.webp" alt=""><figcaption><p>Local Models: the Local Embedding model (shown as "Ready"; click the delete icon to remove it) and the Local OCR model (click Download to install it). The Hardware acceleration switch at the top uses DirectML or CoreML to speed up local inference</p></figcaption></figure>
+<figure><img src="../../../../assets/local-models-settings-en.webp" alt="Local Models settings"><figcaption><p>Icons on the left indicate each model's purpose. Download buttons appear on the right.</p></figcaption></figure>
 
-Two types of local models are currently built in:
+The table lists the local models used for knowledge bases and OCR.
 
 | Local Model | Underlying Model | Size | Use Case |
 | ------------- | -------------------- | -------- | --------------------------------------------------------------- |
@@ -18,7 +18,7 @@ Two types of local models are currently built in:
 
 ### Download and Status
 
-* A status badge appears next to the model name: cards that have not been downloaded have a full-width **Download** button at the **bottom**; click it to start the download. Once complete, the badge changes to **Ready**.
+* Click **Download** next to the model. Once the download finishes, **Ready** appears next to the model name.
 * Ready models can be removed by clicking the **Delete** icon on the right to free up disk space; you can download them again if needed. (If the embedding model is still in use by the Knowledge Base, deletion will be rejected and the weights will be retained.)
 * On some platforms/architectures that do not support local inference, the panel will display "**Current platform does not support local models**", and no download option will be provided.
 

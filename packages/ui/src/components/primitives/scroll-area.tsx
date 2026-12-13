@@ -38,7 +38,8 @@ function ScrollArea({
         data-slot="scroll-area-viewport"
         {...viewportProps}
         disableImplicitContentElement
-        className={cn('min-h-0 min-w-0 [scrollbar-gutter:auto]!', viewportProps?.className)}>
+        // Scroll padding keeps a focus-scrolled item's halo inside the viewport.
+        className={cn('min-h-0 min-w-0 scroll-p-[3px] [scrollbar-gutter:auto]!', viewportProps?.className)}>
         <ScrollAreaPrimitive.Content
           {...contentProps}
           data-slot="scroll-area-content"

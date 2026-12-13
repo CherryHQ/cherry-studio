@@ -29,7 +29,7 @@ describe('unreferenced internal entry retirement', () => {
     root = await mkdtemp(path.join(tmpdir(), 'cherry-avatar-files-'))
     vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
       if (key === 'feature.files.data') return filename ? path.join(root, filename) : root
-      return filename ? `/mock/${key}/${filename}` : `/mock/${key}`
+      return path.join(root, key, filename ?? '')
     })
     deps = {
       fileEntryService,

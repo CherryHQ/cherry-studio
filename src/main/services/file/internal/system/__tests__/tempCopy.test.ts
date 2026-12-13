@@ -48,7 +48,7 @@ describe('internal/system/tempCopy', () => {
         // mkdtemp requires a real, writable parent dir — point at the test tmpdir.
         return filename ? path.join(tmp, filename) : tmp
       }
-      return filename ? `/mock/${key}/${filename}` : `/mock/${key}`
+      return path.join(tmp, key, filename ?? '')
     })
     deps = {
       fileEntryService,

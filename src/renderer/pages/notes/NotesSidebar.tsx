@@ -30,6 +30,7 @@ interface NotesSidebarProps {
   onUploadFiles: (files: File[]) => void
   onLocateNoteLine: (noteId: string, match: SearchMatch) => void
   notesTree: NotesTreeNode[]
+  searchTree: NotesTreeNode[] | null
   activeFilePath?: string
   sortType: NotesSortType
   selectedFolderId?: string | null
@@ -87,6 +88,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
   onUploadFiles,
   onLocateNoteLine,
   notesTree,
+  searchTree,
   activeFilePath,
   sortType,
   selectedFolderId
@@ -151,17 +153,15 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
     notesTreeRef.current = notesTree
   }, [notesTree])
 
+  const activeSearchTree = isShowSearch && hasSearchKeyword ? searchTree : null
   useEffect(() => {
-    if (!isShowSearch) {
+    if (!activeSearchTree) {
       reset()
       return
     }
-    if (hasSearchKeyword) {
-      search(notesTreeRef.current, trimmedSearchKeyword)
-    } else {
-      reset()
-    }
-  }, [isShowSearch, hasSearchKeyword, trimmedSearchKeyword, search, reset])
+    search(activeSearchTree, trimmedSearchKeyword)
+    return cancel
+  }, [activeSearchTree, trimmedSearchKeyword, search, reset, cancel])
 
   const handleCreateFolder = useCallback(() => {
     onCreateFolder(t('notes.untitled_folder'))
@@ -306,7 +306,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
               key={`${match.lineNumber}:${index}`}
               type="button"
               onClick={() => onLocateNoteLine(node.id, match)}
-              className="flex min-w-0 gap-2 rounded-sm px-1.5 py-1 text-left text-muted-foreground text-xs outline-none hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover">
+              className="flex min-w-0 gap-2 rounded-sm px-1.5 py-1 text-left text-muted-foreground text-xs hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover">
               <span className="w-7 shrink-0 text-foreground-tertiary tabular-nums">{match.lineNumber}</span>
               <span className="min-w-0 flex-1 truncate">
                 <HighlightText text={match.context} keyword={trimmedSearchKeyword} />
@@ -317,7 +317,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
             <button
               type="button"
               onClick={() => toggleMatchesExpanded(node.id)}
-              className="flex items-center gap-1 rounded-sm px-1.5 py-1 text-left text-muted-foreground text-xs outline-none hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover">
+              className="flex items-center gap-1 rounded-sm px-1.5 py-1 text-left text-muted-foreground text-xs hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover">
               {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
               {isExpanded
                 ? t('notes.search.show_less')
@@ -425,7 +425,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
             <span>
               {t('notes.search.found_results', {
                 count: searchStats.total,
-                nameCount: searchStats.fileNameMatches,
+                nameCount: searchStats.fileNameMatches + searchStats.bothMatches,
                 contentCount: searchStats.contentMatches + searchStats.bothMatches
               })}
             </span>

@@ -1,11 +1,13 @@
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
+import type { BrowserWindow } from 'electron'
 import { vi } from 'vitest'
 
+import type { CliConfigTarget } from '@shared/cliConfig'
 import type { NotificationRecord, TaskResultNotificationInput } from '@shared/data/types/notification'
 import type { NotificationSource } from '@shared/types/notification'
-import type { CliConfigTarget } from '@shared/utils/cliConfig'
 
 import { mockAttachmentPresenceService } from './AttachmentPresenceService'
 import { MockMainCacheServiceExport } from './CacheService'
@@ -88,7 +90,15 @@ const mockIpcApiService = {
 /** Minimal JobManager mock for handler registration and startup enqueues. */
 export const mockJobManager = {
   registerHandler: vi.fn(),
-  enqueue: vi.fn(() => ({ id: 'mock-job-id', snapshot: {}, finished: Promise.resolve({}) }))
+  enqueue: vi.fn(() => ({ id: 'mock-job-id', snapshot: {}, finished: Promise.resolve({}) })),
+  enqueueTx: vi.fn((_tx: unknown, _type: string, _input: unknown) => ({
+    id: 'mock-job-id',
+    snapshot: {},
+    finished: Promise.resolve({})
+  })),
+  cancel: vi.fn(async (_jobId: string, _reason?: string) => ({ outcome: 'cancelled' as const })),
+  suspendQueue: vi.fn(() => ({ dispose: vi.fn() })),
+  waitForLocalExecution: vi.fn(async () => true)
 }
 
 export const mockNotificationService = {
@@ -132,7 +142,13 @@ export const defaultServiceInstances = {
   },
   LocalAgentInstallService: { isUninstalling: vi.fn(() => false) },
   AgentDelegationService: { cancelOwnedBy: vi.fn(async () => {}) },
-  AgentSessionRuntimeService: { closeIdleSessions: vi.fn(async () => true) },
+  AgentSessionRuntimeService: {
+    closeIdleSessions: vi.fn(async () => true),
+    listClaimedResumeTokens: vi.fn(() => new Set<string>()),
+    assertSessionEditable: vi.fn(),
+    closeSessionForArchive: vi.fn(async () => {})
+  },
+  ComposerFollowupQueueService: { hasQueuedItemsForSession: vi.fn(() => false) },
   BinaryManager: { getToolSnapshots: vi.fn(async () => ({})) },
   AgentImportService: {
     pause: vi.fn(() => ({ dispose: vi.fn() })),
@@ -142,6 +158,10 @@ export const defaultServiceInstances = {
   PowerService: {
     preventSleep: vi.fn(() => ({ dispose: vi.fn() })),
     onResume: vi.fn(() => ({ dispose: vi.fn() }))
+  },
+  PluginRegistryService: {
+    registerProtectedDataPathsProvider: vi.fn(() => ({ dispose: vi.fn() })),
+    getProtectedDataPaths: vi.fn(() => [])
   },
   RuntimeActivityService: { begin: vi.fn(() => ({ dispose: vi.fn() })), hasActiveTasks: vi.fn(() => false) }
 } as const
@@ -199,13 +219,23 @@ export function createMockApplication(overrides: ServiceOverrides = {}) {
     getContainer: vi.fn(() => container),
     // Keep registry paths absolute on every host, including a drive on Windows.
     // Override per-test with vi.spyOn when a fixture needs a specific location.
-    getPath: vi.fn((key: string, filename?: string) =>
-      key === 'feature.agents.command_parser_assets'
-        ? resolve(dirname(createRequire(import.meta.url).resolve('@vscode/tree-sitter-wasm')), filename ?? '')
-        : resolve('/mock', key, filename ?? '')
-    ),
+    getPath: vi.fn((key: string, filename?: string) => {
+      if (key === 'feature.agents.command_parser_assets') {
+        return resolve(dirname(createRequire(import.meta.url).resolve('@vscode/tree-sitter-wasm')), filename ?? '')
+      }
+      if (key === 'feature.agents.local_avatar_sources') {
+        return resolve(fileURLToPath(new URL('../../../packages/ui/icons', import.meta.url)), filename ?? '')
+      }
+      return resolve('/mock', key, filename ?? '')
+    }),
     registerAll: vi.fn(),
     initPathRegistry: vi.fn(),
+    get startupPanel(): BrowserWindow | undefined {
+      return undefined
+    },
+    remainingStartupFeedbackMs: 0,
+    showStartupPanel: vi.fn(),
+    dismissStartupPanel: vi.fn(),
     bootstrap: vi.fn().mockResolvedValue(undefined),
     isReady: vi.fn(() => true),
     shutdown: vi.fn().mockResolvedValue(undefined),
@@ -214,6 +244,7 @@ export function createMockApplication(overrides: ServiceOverrides = {}) {
     // Graceful quit entry point (real Application.quit()). Tests can assert it was called.
     quit: vi.fn(),
     markQuitting: vi.fn(),
+    preventQuit: vi.fn(() => ({ dispose: vi.fn() })),
     // Tests can mutate `application.isQuitting = true` to exercise quit-aware code paths.
     isQuitting: false
   }

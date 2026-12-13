@@ -37,9 +37,6 @@
   --cs-border-strong: oklch(0 0 0 / 0.2);
   --cs-border-selected: oklch(0 0 0 / 0.3);
 
-  /* Ring (Focus) */
-  --cs-ring: var(--cs-brand-700);
-
   /* UI Element Colors */
   --cs-secondary: oklch(0 0 0 / 0.05); /* Secondary Button Background */
   --cs-secondary-hover: oklch(0 0 0 / 0.1);
@@ -120,9 +117,6 @@
   --cs-border-strong: oklch(1 0 0 / 0.2);
   --cs-border-selected: oklch(1 0 0 / 0.3);
 
-  /* Ring (Focus) */
-  --cs-ring: oklch(0.76 0.204 131);
-
   /* UI Element Colors - Dark Mode */
   --cs-secondary: oklch(1 0 0 / 0.1); /* Secondary Button Background */
   --cs-secondary-hover: oklch(1 0 0 / 0.2);
@@ -137,7 +131,7 @@
 
   /* Surface-paired foregrounds */
   --cs-card-foreground: oklch(0.985 0 0);
-  --cs-popover-foreground: oklch(0.985 0 0);
+  --cs-popover-foreground: var(--cs-foreground);
   --cs-secondary-foreground: oklch(0.985 0 0);
   --cs-accent-foreground: oklch(0.985 0 0);
 

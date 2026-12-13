@@ -15,6 +15,20 @@ const sources = (overrides: Partial<PromptVariableSources> = {}): PromptVariable
 })
 
 describe('replacePromptVariables', () => {
+  it('writes the local datetime in year-month-day order with an explicit offset', async () => {
+    const localTime = new Date(2026, 11, 8, 5, 6, 7)
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(localTime)
+      const timestamp = await replacePromptVariables('{{datetime}}', undefined, sources())
+
+      expect(timestamp).toMatch(/^2026-12-08T05:06:07[+-][0-9]{2}:[0-9]{2}$/)
+      expect(Date.parse(timestamp)).toBe(localTime.getTime())
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('fills every sourced variable and the model name', async () => {
     const result = await replacePromptVariables(
       '{{username}} on {{system}}/{{arch}} speaks {{language}} to {{model_name}}',
@@ -56,8 +70,26 @@ describe('replacePromptVariables', () => {
     expect(system).not.toHaveBeenCalled()
   })
 
-  it('replaces every occurrence of a variable', async () => {
-    expect(await replacePromptVariables('{{username}} and {{username}}', undefined, sources())).toBe('Ada and Ada')
+  it('inserts literal names at every occurrence without interpreting replacement-string syntax', async () => {
+    const username = "Ada $$ $& $` $'"
+    const model = 'Model $&'
+    const result = await replacePromptVariables(
+      '{{username}} / {{model_name}} / {{username}}',
+      model,
+      sources({ username: () => username })
+    )
+    expect(result).toBe(`${username} / ${model} / ${username}`)
+  })
+
+  it('only resolves placeholders present in the original template', async () => {
+    const system = vi.fn(() => 'mac')
+    const result = await replacePromptVariables(
+      '{{username}} / {{model_name}} / {{unknown}}',
+      '{{username}}',
+      sources({ username: () => '{{system}} {{model_name}}', system })
+    )
+    expect(result).toBe('{{system}} {{model_name}} / {{username}} / {{unknown}}')
+    expect(system).not.toHaveBeenCalled()
   })
 })
 

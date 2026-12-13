@@ -37,16 +37,21 @@ const availability = vi.hoisted(() => ({
   hidesEveryModel: true,
   amdLocked: [] as { id: string; display_name: string; available_features: ('chat' | 'translate')[] }[]
 }))
+const mockIsModelHidden = () => availability.hidesEveryModel
+const mockIsModelFree = (model: { providerId: string }) => model.providerId === 'cherryai'
+const mockIsModelUnavailable = () => false
+const mockGetModelDescription = () => undefined
+const mockSignInRequiredModels: never[] = []
 vi.mock('@renderer/hooks/useCherryCloudModelAvailability', () => ({
   useCherryCloudModelAvailability: () => ({
-    isModelHidden: () => availability.hidesEveryModel,
-    isModelFree: (model: { providerId: string }) => model.providerId === 'cherryai',
-    isModelUnavailable: () => false,
-    getModelDescription: () => undefined,
+    isModelHidden: mockIsModelHidden,
+    isModelFree: mockIsModelFree,
+    isModelUnavailable: mockIsModelUnavailable,
+    getModelDescription: mockGetModelDescription,
     isAvailabilityReady: true,
     availabilityError: undefined,
     amdActivationRequiredModels: availability.amdLocked,
-    signInRequiredModels: []
+    signInRequiredModels: mockSignInRequiredModels
   })
 }))
 vi.mock('@renderer/services/cherryCloudSubscription', () => ({
@@ -67,7 +72,9 @@ beforeEach(() => {
 })
 
 describe('Cloud selector subscription entries', () => {
-  it('offers no header subscription before sign-in', () => {
+  // Without this a signed-out user facing an empty list has no way forward; Main signs in before the portal.
+  it('opens the subscription flow from an empty selector before sign-in', async () => {
+    const user = userEvent.setup()
     render(
       <CherryCloudModelSelector
         multiple={false}
@@ -76,10 +83,12 @@ describe('Cloud selector subscription entries', () => {
         trigger={<button type="button">Models</button>}
       />
     )
-    expect(screen.queryByRole('button', { name: 'Subscribe' })).not.toBeInTheDocument()
+    const entry = within(screen.getByTestId('model-selector-empty')).getByRole('button', { name: 'Subscribe' })
+    await user.click(entry)
+    expect(startCherryCloudSubscription).toHaveBeenCalledOnce()
   })
 
-  it('reports the empty entry view to an unsubscribed account and preserves its source when clicked', async () => {
+  it('opens the subscription flow from an empty selector for an unsubscribed account', async () => {
     plans.phase = 'signed-in'
     const user = userEvent.setup()
     render(
@@ -91,14 +100,8 @@ describe('Cloud selector subscription entries', () => {
       />
     )
     const entry = await screen.findByRole('button', { name: 'Subscribe' })
-    await waitFor(() =>
-      expect(request).toHaveBeenCalledWith('cherry_cloud.analytics.track', {
-        payload: { event: 'subscription_entry_view', source: 'selector_header' },
-        scopeId: undefined
-      })
-    )
     await user.click(entry)
-    expect(startCherryCloudSubscription).toHaveBeenCalledWith('selector_header')
+    expect(startCherryCloudSubscription).toHaveBeenCalledOnce()
   })
 
   it('keeps empty capability-only pickers free of unrelated marketing', () => {
@@ -188,6 +191,7 @@ describe('AMD free models', () => {
       expect(screen.getByText('Free Model').compareDocumentPosition(amdRow)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
       expect(text.slice(text.indexOf('CherryAI'), text.indexOf('AMD Qwen'))).not.toContain('gpt-4')
       // The Free filter keeps both locked rows: each is free once unlocked.
+      await userEvent.click(screen.getByTestId('model-selector-filter-toggle'))
       await userEvent.click(within(screen.getByTestId('model-selector-filter-tags')).getByText('models.type.free'))
       expect(await screen.findByText('AMD Qwen')).toBeInTheDocument()
       expect(screen.getByText('Free Model')).toBeInTheDocument()
@@ -272,6 +276,12 @@ describe('Built-in CherryAI models', () => {
     await waitFor(() => expect(onSelect).toHaveBeenCalledWith(qwen))
   })
 
+  // Signed out, the rows already lead to sign-in; a header Subscribe link would be a second, competing prompt.
+  it('keeps the CherryAI group header free of Subscribe before sign-in', () => {
+    renderQwen('signed-out')
+    expect(screen.queryByRole('button', { name: 'Subscribe' })).not.toBeInTheDocument()
+  })
+
   it('leaves the selection unchanged when sign-in is cancelled', async () => {
     const { onSelect, row } = renderQwen('signed-out', { loginOutcome: 'cancelled' })
     await userEvent.click(row)
@@ -302,5 +312,89 @@ describe('Built-in CherryAI models', () => {
     await userEvent.click(row)
     expect(onSelect).toHaveBeenCalledWith(qwen)
     expect(request).not.toHaveBeenCalledWith('cherry_cloud.login.start', undefined)
+  })
+
+  it('does not rebuild catalog filtering while a lazy-keep cloud selector is closed during unrelated host rerenders', () => {
+    plans.phase = 'signed-in'
+    availability.hidesEveryModel = false
+    const modelsData = [qwen]
+    const providersData = [
+      { id: 'cherryai', name: 'CherryAI', apiKeys: [], authType: 'api-key', settings: {}, isEnabled: true }
+    ]
+    const emptyData: never[] = []
+    const refetch = vi.fn(async () => undefined)
+    const mutate = vi.fn(async () => undefined)
+    const queryResults = {
+      '/models': { data: modelsData, isLoading: false, isRefreshing: false, refetch, mutate },
+      '/providers': { data: providersData, isLoading: false, isRefreshing: false, refetch, mutate },
+      default: { data: emptyData, isLoading: false, isRefreshing: false, refetch, mutate }
+    }
+    mockUseQuery.mockImplementation((path: string) =>
+      path === '/models'
+        ? queryResults['/models']
+        : path === '/providers'
+          ? queryResults['/providers']
+          : queryResults.default
+    )
+    const filter = vi.fn(() => true)
+    const { rerender } = render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <CherryCloudModelSelector
+          multiple={false}
+          mountStrategy="lazy-keep"
+          filter={filter}
+          onSelect={vi.fn()}
+          trigger={<button type="button">Draft v1</button>}
+        />
+      </SWRConfig>
+    )
+
+    expect(filter).not.toHaveBeenCalled()
+
+    // Open once to activate lazy-keep, then close it.
+    rerender(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <CherryCloudModelSelector
+          multiple={false}
+          open
+          mountStrategy="lazy-keep"
+          filter={filter}
+          onSelect={vi.fn()}
+          trigger={<button type="button">Draft v1</button>}
+        />
+      </SWRConfig>
+    )
+    const callsAfterOpen = filter.mock.calls.length
+    expect(callsAfterOpen).toBeGreaterThan(0)
+
+    rerender(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <CherryCloudModelSelector
+          multiple={false}
+          open={false}
+          mountStrategy="lazy-keep"
+          filter={filter}
+          onSelect={vi.fn()}
+          trigger={<button type="button">Draft v1</button>}
+        />
+      </SWRConfig>
+    )
+    const callsAfterClose = filter.mock.calls.length
+
+    // Unrelated parent re-renders while closed (e.g. composer keystrokes) must keep catalog references stable.
+    rerender(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <CherryCloudModelSelector
+          multiple={false}
+          open={false}
+          mountStrategy="lazy-keep"
+          filter={filter}
+          onSelect={vi.fn()}
+          trigger={<button type="button">Draft v2</button>}
+        />
+      </SWRConfig>
+    )
+
+    expect(filter.mock.calls.length).toBe(callsAfterClose)
   })
 })

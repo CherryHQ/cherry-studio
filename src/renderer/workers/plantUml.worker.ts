@@ -1,19 +1,22 @@
 import { renderSvg } from '@plantuml/mcp-js/engine.js'
 import { instance } from '@viz-js/viz'
 
+import { splitPlantUmlPages } from '../utils/plantUmlPages'
 import { registerPlantUmlOpeniconic } from './plantUmlOpeniconic'
+import { loadPlantUmlStdlib } from './plantUmlStdlib'
 
-export type PlantUmlRenderResponse = { svg: string } | { error: string; line?: number }
+export type PlantUmlRenderResponse = { svgs: string[] } | { error: string; line?: number }
 
 type PlantUmlEngineResult =
   | { valid: true; svg: string }
   | { valid: false; errorMessage: string; errorLineNumber?: number }
 
-// PlantUML looks up Viz.js and resource loaders in its worker realm; fail unbundled bundles
-// immediately so TeaVM does not access `document` and wedge subsequent renders.
+// PlantUML looks up Viz.js and resource loaders in its worker realm; serve bundled libraries
+// (C4) and fail the rest immediately so TeaVM does not access `document` and wedge subsequent renders.
 Object.assign(globalThis, {
   Viz: { instance },
-  PLANTUML_STDLIB_LOADER: (name: string, _ok: () => void, fail: (message?: string) => void) => {
+  PLANTUML_STDLIB_LOADER: (name: string, ok: () => void, fail: (message?: string) => void) => {
+    if (loadPlantUmlStdlib(name)) return ok()
     fail(`Unbundled PlantUML resource: ${name}`)
   }
 })
@@ -25,9 +28,21 @@ registerPlantUmlOpeniconic()
 self.onmessage = async ({ data: source }: MessageEvent<string>) => {
   let response: PlantUmlRenderResponse
   try {
-    const json = await new Promise<string>((resolve) => renderSvg(source, resolve))
-    const result: PlantUmlEngineResult = JSON.parse(json)
-    response = result.valid ? { svg: result.svg } : { error: result.errorMessage, line: result.errorLineNumber }
+    // PlantUML renders only the first page of a multi-page (`newpage`) diagram,
+    // so each page is rendered separately.
+    const pages = splitPlantUmlPages(source)
+    const svgs: string[] = []
+    for (const page of pages) {
+      const json = await new Promise<string>((resolve) => renderSvg(page, resolve))
+      const result: PlantUmlEngineResult = JSON.parse(json)
+      if (!result.valid) {
+        response = { error: result.errorMessage, line: result.errorLineNumber }
+        self.postMessage(response)
+        return
+      }
+      svgs.push(result.svg)
+    }
+    response = { svgs }
   } catch (error) {
     response = { error: error instanceof Error ? error.message : String(error) }
   }

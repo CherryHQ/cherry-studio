@@ -36,3 +36,171 @@ diff --git a/out/codeSign/macCodeSign.js b/out/codeSign/macCodeSign.js
      }
      return {
          keychainFile,
+diff --git a/out/asar/asarUtil.js b/out/asar/asarUtil.js
+index 50aa891..40a7633 100644
+--- a/out/asar/asarUtil.js
++++ b/out/asar/asarUtil.js
+@@ -75,40 +75,61 @@ class AsarPackager {
+         }
+         const resultsMap = new Map();
+         const streamOrdering = [];
+-        const normalizedUnpackedPaths = Array.from(unpackedPaths).map(p => path.normalize(p));
+-        // Check whether a file or directory should be unpacked, using pre-normalized unpacked paths and early returns
++        const normalizedUnpackedSet = new Set(Array.from(unpackedPaths, p => path.normalize(p)));
++        const workspaceRoot = await this.packager.info.getWorkspaceRoot();
++        const resolvedWorkspace = await resolvePath(workspaceRoot);
++        const allowlist = await ALLOWLIST;
++        const denylist = await DENYLIST;
++        const safeDirs = new Set();
+         const isUnpacked = (dir, file, stat) => {
+             var _a, _b;
+-            const normalizedDir = path.normalize(dir);
+-            // Check file pattern first (most specific)
+             if (!(0, builder_util_1.isEmptyOrSpaces)(file) && stat && ((_b = (_a = this.config).unpackPattern) === null || _b === void 0 ? void 0 : _b.call(_a, file, stat))) {
+                 return true;
+             }
+-            // Check if path is within any unpacked directory
+-            for (const unpackedPath of normalizedUnpackedPaths) {
+-                if (normalizedDir === unpackedPath || normalizedDir.startsWith(unpackedPath + path.sep)) {
++            let current = path.normalize(dir);
++            while (true) {
++                if (normalizedUnpackedSet.has(current)) {
+                     return true;
+                 }
++                const parent = path.dirname(current);
++                if (parent === current) {
++                    return false;
++                }
++                current = parent;
+             }
+-            return false;
+         };
+-        // First pass: process all files in order, ensuring parent directories exist
++        // Process stat/symlink safety checks concurrently, then assemble results in exact fileSet order
+         for (const fileSet of fileSets) {
+-            // Don't use Promise.all, we need to retain order of execution/iteration through the already-ordered fileset
+-            for (const [index, file] of fileSet.files.entries()) {
+-                const transformedData = (_a = fileSet.transformedFiles) === null || _a === void 0 ? void 0 : _a.get(index);
+-                const stat = fileSet.metadata.get(file);
+-                const destination = path.relative(this.config.defaultDestination, (0, appFileCopier_1.getDestinationPath)(file, fileSet));
+-                // Ensure parent directories exist before processing file
++            const concurrency = 32;
++            const fileCount = fileSet.files.length;
++            const entries = new Array(fileCount);
++            let cursor = 0;
++            const worker = async () => {
++                while (cursor < fileCount) {
++                    const index = cursor++;
++                    const file = fileSet.files[index];
++                    const transformedData = (_a = fileSet.transformedFiles) === null || _a === void 0 ? void 0 : _a.get(index);
++                    const stat = fileSet.metadata.get(file);
++                    const destination = path.relative(this.config.defaultDestination, (0, appFileCopier_1.getDestinationPath)(file, fileSet));
++                    const result = await this.processFileOrSymlink({
++                        file,
++                        destination,
++                        fileSet,
++                        transformedData,
++                        stat,
++                        isUnpacked,
++                        workspaceRoot,
++                        resolvedWorkspace,
++                        safeDirs,
++                        allowlist,
++                        denylist,
++                    });
++                    entries[index] = { destination, result };
++                }
++            };
++            await Promise.all(Array.from({ length: Math.min(concurrency, fileCount) }, worker));
++            for (const { destination, result } of entries) {
+                 this.ensureParentDirectories(destination, resultsMap, streamOrdering);
+-                const result = await this.processFileOrSymlink({
+-                    file,
+-                    destination,
+-                    fileSet,
+-                    transformedData,
+-                    stat,
+-                    isUnpacked,
+-                });
+                 if (result && !resultsMap.has(result.path)) {
+                     resultsMap.set(result.path, result);
+                     streamOrdering.push(result.path);
+@@ -185,7 +206,7 @@ class AsarPackager {
+             };
+         }
+         // verify that the file is not a direct link or symlinked to access/copy a system file
+-        await this.protectSystemAndUnsafePaths(file, await this.packager.info.getWorkspaceRoot());
++        await this.protectSystemAndUnsafePaths(file, options.workspaceRoot || (await this.packager.info.getWorkspaceRoot()), stat.isSymbolicLink(), options);
+         const baseConfig = {
+             path: destination,
+             streamGenerator: () => fs.createReadStream(file),
+@@ -260,20 +281,32 @@ class AsarPackager {
+         }
+         return false;
+     }
+-    async protectSystemAndUnsafePaths(file, workspaceRoot) {
++    async protectSystemAndUnsafePaths(file, workspaceRoot, isSymlink = true, cache = null) {
++        const workspace = cache && "resolvedWorkspace" in cache ? cache.resolvedWorkspace : await resolvePath(workspaceRoot);
++        const safeDirs = cache === null || cache === void 0 ? void 0 : cache.safeDirs;
++        if (!isSymlink && workspace && safeDirs) {
++            const parentDir = path.dirname(file);
++            if (safeDirs.has(parentDir)) {
++                return;
++            }
++            const resolvedParent = await resolvePath(parentDir);
++            if (resolvedParent && (resolvedParent === workspace || resolvedParent.startsWith(workspace + path.sep))) {
++                safeDirs.add(parentDir);
++                return;
++            }
++        }
+         const resolved = await resolvePath(file);
+         const logFields = { source: file, realPath: resolved };
+-        const workspace = await resolvePath(workspaceRoot);
+         // If in workspace, always safe
+         if (workspace && (resolved === null || resolved === void 0 ? void 0 : resolved.startsWith(workspace))) {
+             return;
+         }
+         // Check allowlist (priority)
+-        if (await this.checkAgainstRoots(file, await ALLOWLIST)) {
++        if (await this.checkAgainstRoots(file, (cache === null || cache === void 0 ? void 0 : cache.allowlist) || (await ALLOWLIST))) {
+             return;
+         }
+         // Check denylist
+-        if (await this.checkAgainstRoots(file, await DENYLIST)) {
++        if (await this.checkAgainstRoots(file, (cache === null || cache === void 0 ? void 0 : cache.denylist) || (await DENYLIST))) {
+             builder_util_1.log.error(logFields, `denied access to system or unsafe path`);
+             throw new Error(`Cannot copy file [${file}] symlinked to file [${resolved}] outside the package to a system or unsafe path`);
+         }
+diff --git a/out/codeSign/windowsSignToolManager.js b/out/codeSign/windowsSignToolManager.js
+index 6244b8c..34e1b8c 100644
+--- a/out/codeSign/windowsSignToolManager.js
++++ b/out/codeSign/windowsSignToolManager.js
+@@ -94,6 +94,8 @@ class WindowsSignToolManager {
+             }));
+         });
+         this.platformSpecificBuildOptions = packager.platformSpecificBuildOptions;
++        this._cachedWorkspaceRoot = null;
++        this._cachedCustomSign = new Map();
+     }
+     initialize() {
+         return Promise.resolve();
+@@ -129,7 +131,18 @@ class WindowsSignToolManager {
+         }
+         const name = this.packager.appInfo.productName;
+         const site = await this.packager.appInfo.computePackageUrl();
+-        const customSign = await (0, resolve_1.resolveFunction)(this.packager.appInfo.type, (_b = options.options.signtoolOptions) === null || _b === void 0 ? void 0 : _b.sign, "sign", await this.packager.info.getWorkspaceRoot());
++        const signHook = (_b = options.options.signtoolOptions) === null || _b === void 0 ? void 0 : _b.sign;
++        const customSignKey = typeof signHook === "string" ? signHook : "__direct__";
++        let customSign = typeof signHook === "string" ? this._cachedCustomSign.get(customSignKey) : undefined;
++        if (customSign === undefined) {
++            if (this._cachedWorkspaceRoot == null) {
++                this._cachedWorkspaceRoot = await this.packager.info.getWorkspaceRoot();
++            }
++            customSign = await (0, resolve_1.resolveFunction)(this.packager.appInfo.type, signHook, "sign", this._cachedWorkspaceRoot);
++            if (typeof signHook === "string") {
++                this._cachedCustomSign.set(customSignKey, customSign);
++            }
++        }
+         const cscInfo = await this.cscInfo.value;
+         if (cscInfo) {
+             let logInfo = {

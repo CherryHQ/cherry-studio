@@ -7,12 +7,16 @@ import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { fileEntryTable } from '@data/db/schemas/file'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { savedChildView } from '@data/services/agentSessionChildArchive'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
+import { bindNativeInput } from '@main/ai/agentSession/nativeSubmission'
 import { AiService } from '@main/ai/AiService'
-import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
+import { allocateDurableBackendTx, prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeConnection, AgentRuntimeEvent } from '@main/ai/runtime/types'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
@@ -21,8 +25,8 @@ import type { AgentChildUpdate, AgentChildView } from '@shared/ai/agentChildProj
 import type { ProjectionNotification } from '@shared/ai/messageProjection'
 
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
-import { savedChildView } from '../childArchive'
 import { childTimelines } from '../childTimelines'
+import { validateEditedInput } from '../editInput'
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory, defaultServiceInstances } = await import('@test-mocks/main/application')
@@ -55,7 +59,7 @@ function fixture() {
     .insert(agentTable)
     .values({
       id: 'agent',
-      type: 'pi',
+      type: 'pi-durable',
       name: 'Agent',
       instructions: '',
       model: 'test::model',
@@ -70,11 +74,11 @@ function fixture() {
     .insert(agentSessionTable)
     .values({ id: 'root', agentId: 'agent', workspaceId: 'workspace', name: 'Root', orderKey: 'a0' })
     .run()
-  const parent = preparePiBranch('root')
+  const parent = prepareDurableBranch('root')
   const context = contexts.child(parent.id, 'child', 'spawn', 'Child')
   messages.saveMessagesTx(dbh.db, {
     sessionId: context.sessionId,
-    parentId: context.anchorMessageId!,
+    parentId: ensureAgentSessionRootTx(dbh.db, context.sessionId),
     messages: [
       { id: replyId, role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Saved answer' }] } }
     ]
@@ -99,7 +103,7 @@ function fixture() {
   }
   const connect = vi.fn(() => ready.promise)
   runtimeDriverRegistry.register({
-    type: 'pi',
+    type: 'pi-durable',
     connect,
     validateSession: () => {}
   })
@@ -134,7 +138,7 @@ it.each([false, true])('resolves MCP interactions from the initiating window (he
     sessionId: 'root',
     topicId: 'agent-session:root',
     agentId: 'agent',
-    agentType: 'pi',
+    agentType: 'pi-durable',
     modelId: 'test::model',
     assistantMessageId: replyId,
     headless
@@ -158,9 +162,19 @@ it('sends to the archived child owner while another branch is selected', async (
   const f = fixture()
   const sessionId = 'root'
   const root = contexts.context(f.context.parentContextId!)
+  const sessionRoot = ensureAgentSessionRootTx(dbh.db, sessionId)
+  const rootMessage = messages.saveMessage({
+    sessionId,
+    parentId: sessionRoot,
+    contextId: root.id,
+    message: {
+      role: 'user',
+      data: { parts: [{ type: 'text', text: 'Root branch' }] }
+    }
+  })
   const other = messages.saveMessage({
     sessionId,
-    parentId: root.anchorMessageId!,
+    parentId: sessionRoot,
     message: {
       role: 'user',
       data: { parts: [{ type: 'text', text: 'Different branch' }] }
@@ -168,10 +182,12 @@ it('sends to the archived child owner while another branch is selected', async (
   })
   contexts.reserveBranchTx(dbh.db, {
     sessionId,
-    backendId: root.backendId,
+    runtimeKind: root.runtimeKind,
+    durableStoreId: allocateDurableBackendTx(dbh.db).id,
     nativeThreadId: 'other-native-root',
-    anchorMessageId: other.id
+    handoffCutoffMessageId: other.id
   })
+  messages.selectBranch(sessionId, other.id)
   const sent: string[] = []
   f.connection.messageChild = async (contextId, text) => {
     sent.push(contextId, text)
@@ -179,10 +195,10 @@ it('sends to the archived child owner while another branch is selected', async (
   f.ready.resolve(f.connection)
   try {
     await f.service.messageChild(sessionId, f.context.id, 'Continue the archived child')
-    expect(f.connect.mock.calls[0]).toMatchObject([{ sessionId, branchHead: root.anchorMessageId }])
+    expect(f.connect.mock.calls[0]).toMatchObject([{ sessionId, branchHead: rootMessage.id }])
     expect(sent).toEqual([f.context.id, 'Continue the archived child'])
     expect(f.service.inspect(sessionId)).toBeUndefined()
-    expect(messages.branchTip(sessionId, root.anchorMessageId!, dbh.db, root.id)).toBe(root.anchorMessageId)
+    expect(messages.branchTip(sessionId, rootMessage.id, dbh.db, root.id)).toBe(rootMessage.id)
   } finally {
     await f.service._doDestroy()
   }
@@ -264,6 +280,87 @@ it.each(['complete', 'reject'] as const)('drains admitted child input when it wi
     ready.resolve()
     await result
     hold.dispose()
+  }
+})
+
+// Catches backup draining the connection while an admitted Save is still validating its attachment.
+it('waits for an admitted follow-up Save before draining its connection', async () => {
+  const f = fixture()
+  const validating = Promise.withResolvers<void>()
+  const attachment = Promise.withResolvers<void>()
+  MockApplicationUtils.setService('FileManager', {
+    readChunk: async () => {
+      validating.resolve()
+      await attachment.promise
+    }
+  })
+  onTestFinished(() => MockApplicationUtils.resetServices())
+  f.connection.messageChild = async () => {}
+  const queued = messages.saveMessage({
+    sessionId: 'root',
+    stageFollowup: true,
+    message: { role: 'user', data: { parts: [{ type: 'text', text: 'original' }] } }
+  })
+  bindNativeInput('root', f.connection.contextId!, queued)
+  f.connection.changeFollowups = async (change) => {
+    if (change.type !== 'edit') return false
+    await validateEditedInput(change.parts)
+    messages.applyNativeFollowupEdit('root', f.connection.contextId!, queued.id, change.parts)
+    return true
+  }
+  let partsAtDrain: unknown
+  f.connection.drainChildWrites = async () => {
+    partsAtDrain = messages.getSessionMessage('root', queued.id).data.parts
+  }
+  f.ready.resolve(f.connection)
+  await f.service.messageChild('root', f.context.id, 'connect')
+  dbh.db
+    .insert(fileEntryTable)
+    .values({
+      id: 'attachment',
+      origin: 'internal',
+      name: 'edited',
+      ext: 'txt',
+      size: 1,
+      cleanupPolicy: 'delete_when_unreferenced'
+    })
+    .run()
+  const parts = [
+    { type: 'text' as const, text: 'edited' },
+    {
+      type: 'file' as const,
+      mediaType: 'text/plain',
+      url: 'file:///edited.txt',
+      providerMetadata: { cherry: { fileEntryId: 'attachment' } }
+    }
+  ]
+  const saving = f.service.changeFollowups(
+    'agent-session:root',
+    { type: 'edit', inputId: queued.id, token: 'hold', revision: 0, parts },
+    { id: 'editor', isLive: () => true }
+  )
+  try {
+    await Promise.race([
+      validating.promise,
+      saving.then(() => {
+        throw new Error('Save did not reach attachment validation')
+      })
+    ])
+    const hold = f.service.pause('backup')
+    try {
+      expect(await f.service.drainInFlight({ timeoutMs: 25 })).toEqual({ stragglerIds: ['root'] })
+      expect(partsAtDrain).toBeUndefined()
+      const draining = f.service.drainInFlight({ timeoutMs: 5_000 })
+      attachment.resolve()
+      await expect(saving).resolves.toBe(true)
+      expect(await draining).toEqual({ stragglerIds: [] })
+      expect(partsAtDrain).toEqual(parts)
+    } finally {
+      hold.dispose()
+    }
+  } finally {
+    attachment.resolve()
+    await saving
   }
 })
 
