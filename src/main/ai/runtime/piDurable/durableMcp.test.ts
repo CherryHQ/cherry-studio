@@ -16,8 +16,8 @@ import { buildMcpWireWildcard, buildMcpWireToolId } from '@shared/ai/tools/mcpSo
 import { McpServerSchema } from '@shared/data/types/mcpServer'
 
 import type { AgentMcpServer } from '../agentMcpServers'
-import { buildPiMcpToolName } from '../pi/piMcpExtension'
 import { createDurableMcp } from './durableMcp'
+import { buildPiMcpToolName } from './piMcpExtension'
 
 describe('Durable desktop MCP', () => {
   it.each(['raw', 'legacy', 'catalog', 'wildcard', 'unmatched'] as const)(
