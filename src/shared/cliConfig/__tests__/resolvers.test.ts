@@ -295,6 +295,9 @@ describe('openCodeNpmInfoFromPackage normalized alias round-trip', () => {
     ['aisdk:@ai-sdk/openai-compatible', 'openai-compatible', 'openai-chat-completions']
   ])('recognizes %s as %s/%s', (pkg, providerType, endpointType) => {
     expect(openCodeNpmInfoFromPackage(pkg)).toEqual({ package: pkg, providerType, endpointType })
+  })
+})
+
 describe('resolveOmpProviderInfo', () => {
   it('prefers a model-supported endpoint and maps it to OMP API names', () => {
     expect(
