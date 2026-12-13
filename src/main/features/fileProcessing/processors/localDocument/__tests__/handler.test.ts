@@ -321,9 +321,43 @@ describe('localDocumentToMarkdownHandler', () => {
       ).resolves.toEqual({ kind: 'markdown', markdownContent: 'page one\n\npage two\n\npage three' })
     })
 
+    it('falls back to pdfjs text layer when anydoc rejects a text-layer PDF as malformed', async () => {
+      getTextMock
+        .mockResolvedValueOnce({
+          total: 3,
+          pages: [
+            { num: 1, text: 'one' },
+            { num: 2, text: 'two' },
+            { num: 3, text: 'three' }
+          ]
+        })
+        .mockResolvedValueOnce({
+          total: 3,
+          pages: [
+            { num: 1, text: '  Page one text \n' },
+            { num: 2, text: '   \n\t ' },
+            { num: 3, text: '\nPage three text  ' }
+          ]
+        })
+      const prepared = await prepareBackground()
+      toMarkdownBytesMock.mockRejectedValueOnce(
+        anydocError('malformed', "malformed document: couldn't parse input: invalid file trailer")
+      )
+      const reportProgress = vi.fn()
+
+      await expect(prepared.execute({ signal: new AbortController().signal, reportProgress })).resolves.toEqual({
+        kind: 'markdown',
+        markdownContent: 'Page one text\n\nPage three text'
+      })
+
+      expect(recognizeMock).not.toHaveBeenCalled()
+      expect(getScreenshotMock).not.toHaveBeenCalled()
+      expect(reportProgress).toHaveBeenLastCalledWith(100)
+      expect(destroyMock).toHaveBeenCalledTimes(2)
+    })
+
     it.each([
       ['encrypted', 'document is encrypted'],
-      ['malformed', 'malformed document: invalid PDF structure'],
       ['unsupported', 'unsupported input: unrecognized file content: name the format explicitly'],
       ['unsupported', 'unsupported input: PDF has no extractable text (Scanned, 0 pages): OCR is required'],
       ['io', 'io error: permission denied'],
@@ -369,6 +403,75 @@ describe('localDocumentToMarkdownHandler', () => {
 
       expect(removeDirMock).toHaveBeenCalledTimes(1)
       expect(removeMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('fails with an actionable OCR error when a 15-page scan yields no text instead of empty markdown (#24551)', async () => {
+      getTextMock.mockResolvedValue({
+        total: 15,
+        pages: Array.from({ length: 15 }, (_, index) => ({ num: index + 1, text: '' }))
+      })
+      const prepared = await prepareBackground()
+      getScreenshotMock.mockImplementation(async ({ partial }: { partial: number[] }) => ({
+        pages: [{ data: new Uint8Array([partial[0]]) }]
+      }))
+      recognizeMock.mockResolvedValue({ text: '   \n', lines: [] })
+
+      const result = prepared.execute({ signal: new AbortController().signal, reportProgress: vi.fn() })
+      await expect(result).rejects.toThrow(
+        /Local OCR produced no readable text for 15 pages \(rendered 15\/15, recognized 0\/15\)/
+      )
+      await expect(result).rejects.toThrow('If the pages contain readable text,')
+
+      expect(getScreenshotMock).toHaveBeenCalledTimes(15)
+      expect(recognizeMock).toHaveBeenCalledTimes(15)
+      expect(removeDirMock).toHaveBeenCalledTimes(1)
+      // Every per-page image is still cleaned up even though none produced text.
+      expect(removeMock).toHaveBeenCalledTimes(15)
+    })
+
+    it('uses singular OCR guidance when a one-page scan yields no text', async () => {
+      getTextMock.mockResolvedValue({ total: 1, pages: [{ num: 1, text: '' }] })
+      const prepared = await prepareBackground()
+      getScreenshotMock.mockResolvedValue({ pages: [{ data: new Uint8Array([1]) }] })
+      recognizeMock.mockResolvedValue({ text: '  \n', lines: [] })
+
+      const result = prepared.execute({ signal: new AbortController().signal, reportProgress: vi.fn() })
+      await expect(result).rejects.toThrow(
+        'Local OCR produced no readable text for 1 page (rendered 1/1, recognized 0/1).'
+      )
+      await expect(result).rejects.toThrow(
+        'If the page contains readable text, re-download the local OCR model (Settings → Local Models → OCR) and reindex.'
+      )
+    })
+
+    it('fails with a render error when no PDF page can be rasterized', async () => {
+      getTextMock.mockResolvedValue({
+        total: 3,
+        pages: [
+          { num: 1, text: '' },
+          { num: 2, text: '' },
+          { num: 3, text: '' }
+        ]
+      })
+      const prepared = await prepareBackground()
+      getScreenshotMock.mockResolvedValue({ pages: [] })
+
+      await expect(prepared.execute({ signal: new AbortController().signal, reportProgress: vi.fn() })).rejects.toThrow(
+        /Local OCR could not render any of 3 PDF pages/
+      )
+
+      expect(recognizeMock).not.toHaveBeenCalled()
+      expect(removeDirMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('uses a singular render error when a one-page PDF cannot be rasterized', async () => {
+      getTextMock.mockResolvedValue({ total: 1, pages: [{ num: 1, text: '' }] })
+      const prepared = await prepareBackground()
+      getScreenshotMock.mockResolvedValue({ pages: [] })
+
+      await expect(prepared.execute({ signal: new AbortController().signal, reportProgress: vi.fn() })).rejects.toThrow(
+        'Local OCR could not render any of 1 PDF page, so there was nothing to recognize.'
+      )
     })
   })
 })

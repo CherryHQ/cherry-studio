@@ -1,0 +1,408 @@
+import {
+  client,
+  CreateElicitationRequest,
+  methods,
+  PROTOCOL_VERSION,
+  RequestError,
+  type ClientRequestContext,
+  type InitializeRequest,
+  type InitializeResponse,
+  type LoadSessionRequest,
+  type LoadSessionResponse,
+  type NewSessionRequest,
+  type NewSessionResponse,
+  type PromptRequest,
+  type ResumeSessionRequest,
+  type SessionNotification,
+  type Stream
+} from '@agentclientprotocol/sdk'
+import * as z from 'zod'
+
+import type { RuntimeLoginHost } from '@cherrystudio/agent-runtime'
+
+import type {
+  AcpAccountReader,
+  AcpBackgroundTask,
+  AcpHarnessAdapter,
+  AcpNativeTurn,
+  AcpModelCatalogReader,
+  AcpSubscriptionUsageReader
+} from './harness'
+import type { AcpClientCallbacks, AcpSessionConfiguration } from './types'
+import { readPromptUsage } from './usage'
+
+type WireMessage = Stream['readable'] extends ReadableStream<infer Message> ? Message : never
+
+function readSessionUpdateKind(params: unknown): string | undefined {
+  if (!params || typeof params !== 'object' || !('update' in params)) return undefined
+  const update = params.update
+  if (!update || typeof update !== 'object' || !('sessionUpdate' in update)) return undefined
+  return typeof update.sessionUpdate === 'string' ? update.sessionUpdate : undefined
+}
+
+const legacyModelsSchema = z.object({
+  currentModelId: z.string(),
+  availableModels: z.array(
+    z.object({
+      modelId: z.string(),
+      name: z.string(),
+      description: z.string().nullish().catch(undefined),
+      _meta: z.record(z.string(), z.unknown()).nullish().catch(undefined)
+    })
+  )
+})
+
+export interface AcpClientOptions {
+  clientInfo: NonNullable<InitializeRequest['clientInfo']>
+  authCapabilities?: NonNullable<InitializeRequest['clientCapabilities']>['auth']
+  sessionCapabilities?: NonNullable<InitializeRequest['clientCapabilities']>['session']
+  planCapabilities?: NonNullable<InitializeRequest['clientCapabilities']>['plan']
+  subagentCapabilities?: NonNullable<InitializeRequest['clientCapabilities']>['subagents']
+  /** Reject unsolicited host writes and terminal creation when the host advertises read-only access. */
+  denyMutation?(sessionId: string): Error
+  callbacks: AcpClientCallbacks
+  confirmLoginInBrowser?: RuntimeLoginHost['confirmBrowser']
+  update(notification: SessionNotification): void
+  nativeTurn?(event: AcpNativeTurn): void
+  backgroundTasks?(sessionId: string, tasks: readonly AcpBackgroundTask[]): void
+  harness?: AcpHarnessAdapter
+}
+
+/** One reader for the supplied stream. Live notifications and prompt responses are delivered without retaining history. */
+export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
+  const { callbacks, confirmLoginInBrowser, harness, denyMutation } = options
+  let authenticating = false
+  const orderedNotifications = new Map<string, (params: unknown) => void>()
+  const orderedSessionUpdates = new Map<string, (params: unknown) => void>()
+  const app = client({ name: options.clientInfo.name })
+    .onNotification(methods.client.session.update, ({ params }) => {
+      options.update(params)
+    })
+    .onNotification(methods.client.elicitation.complete, ({ params }) => {
+      callbacks.elicitationComplete?.(params)
+    })
+    .onRequest(
+      methods.client.session.requestPermission,
+      ({ params, signal }) => callbacks.permission?.(params, { signal }) ?? { outcome: { outcome: 'cancelled' } }
+    )
+
+  function callback<P, R>(run: (params: P, context: { signal: AbortSignal }) => Promise<R>) {
+    return ({ params, signal }: ClientRequestContext<P>) => run(params, { signal })
+  }
+  function mutation<P extends { sessionId: string }, R>(
+    run: (params: P, context: { signal: AbortSignal }) => Promise<R>
+  ) {
+    return ({ params, signal }: ClientRequestContext<P>) => {
+      if (denyMutation) throw denyMutation(params.sessionId)
+      return run(params, { signal })
+    }
+  }
+  if (callbacks.elicitation || callbacks.urlElicitation || confirmLoginInBrowser) {
+    app.onRequest(methods.client.elicitation.create, async ({ params, signal }) => {
+      if (CreateElicitationRequest.isUrl(params)) {
+        if ('sessionId' in params) {
+          if (callbacks.urlElicitation) return callbacks.urlElicitation(params, { signal })
+          if (confirmLoginInBrowser) {
+            const action = await confirmLoginInBrowser({ url: params.url, message: params.message }, signal)
+            return { action }
+          }
+          throw RequestError.invalidParams('Session-scoped URL elicitation is not supported')
+        }
+        if (!confirmLoginInBrowser || !authenticating || !('requestId' in params))
+          throw RequestError.invalidParams('URL elicitation requires an active login request')
+        const action = await confirmLoginInBrowser({ url: params.url, message: params.message }, signal)
+        return { action }
+      }
+      if (callbacks.elicitation && CreateElicitationRequest.isForm(params))
+        return callbacks.elicitation(params, { signal })
+      throw RequestError.invalidParams('Unsupported elicitation mode')
+    })
+  }
+  if (callbacks.readTextFile) app.onRequest(methods.client.fs.readTextFile, callback(callbacks.readTextFile))
+  if (callbacks.writeTextFile) app.onRequest(methods.client.fs.writeTextFile, mutation(callbacks.writeTextFile))
+  if (callbacks.terminal) {
+    app.onRequest(methods.client.terminal.create, mutation(callbacks.terminal.create))
+    app.onRequest(methods.client.terminal.output, callback(callbacks.terminal.output))
+    app.onRequest(methods.client.terminal.waitForExit, callback(callbacks.terminal.waitForExit))
+    app.onRequest(methods.client.terminal.kill, callback(callbacks.terminal.kill))
+    app.onRequest(methods.client.terminal.release, callback(callbacks.terminal.release))
+  }
+  harness?.registerRequests?.((method, schema, handle) => {
+    app.onRequest(method, schema, ({ params, signal }) => handle(params, signal))
+  })
+  const beginPromptUsage = harness?.registerProtocol?.({
+    nativeTurn: (event) => options.nativeTurn?.(event),
+    backgroundTasks: (sessionId, tasks) => options.backgroundTasks?.(sessionId, tasks),
+    emitUpdate: (notification) => options.update(notification),
+    onNotification: (method, schema, handle) => {
+      orderedNotifications.set(method, (params) => handle(schema.parse(params)))
+    },
+    onSessionUpdate: (kind, schema, handle) => {
+      orderedSessionUpdates.set(kind, (params) => handle(schema.parse(params)))
+    }
+  })
+  for (const [method, receive] of orderedNotifications) {
+    app.onNotification(
+      method,
+      (params) => params,
+      ({ params }) => receive(params)
+    )
+  }
+  const orderedSessionUpdateMethod =
+    orderedSessionUpdates.size > 0 ? `_cherry/ordered_session_update/${crypto.randomUUID()}` : undefined
+  if (orderedSessionUpdateMethod) {
+    app.onNotification(
+      orderedSessionUpdateMethod,
+      (params) => params,
+      ({ params }) => {
+        const updateKind = readSessionUpdateKind(params)
+        const receive = updateKind !== undefined ? orderedSessionUpdates.get(updateKind) : undefined
+        receive?.(params)
+      }
+    )
+  }
+  const readable = orderedSessionUpdateMethod
+    ? stream.readable.pipeThrough(
+        new TransformStream<WireMessage, WireMessage>({
+          transform(message, controller) {
+            if (message && typeof message === 'object' && 'method' in message && !('id' in message)) {
+              if (message.method === orderedSessionUpdateMethod) return
+              if (message.method === methods.client.session.update) {
+                const updateKind = readSessionUpdateKind('params' in message ? message.params : undefined)
+                if (updateKind !== undefined && orderedSessionUpdates.has(updateKind)) {
+                  // Route non-standard session updates through SDK notification dispatch to preserve
+                  // wire order and isolate schema validation errors without a flush counter.
+                  controller.enqueue({ ...message, method: orderedSessionUpdateMethod })
+                  return
+                }
+              }
+            }
+            controller.enqueue(message)
+          }
+        })
+      )
+    : stream.readable
+  const connection = app.connect({ readable, writable: stream.writable })
+  const { agent } = connection
+  const requestOptions = (signal?: AbortSignal) => (signal ? { cancellationSignal: signal } : undefined)
+  async function sendPrompt(
+    sessionId: string,
+    prompt: PromptRequest['prompt'],
+    metadata?: PromptRequest['_meta'],
+    signal?: AbortSignal
+  ) {
+    const usage = beginPromptUsage?.(sessionId)
+    try {
+      const promptMeta = usage?.metadata ? { ...metadata, ...usage.metadata } : metadata
+      const response = await agent.request(
+        methods.agent.session.prompt,
+        {
+          sessionId,
+          prompt,
+          ...(promptMeta !== undefined && { _meta: promptMeta })
+        },
+        requestOptions(signal)
+      )
+      const observedUsage = usage?.read(response)
+      return { response, usage: readPromptUsage(response) ?? observedUsage }
+    } finally {
+      usage?.release()
+    }
+  }
+  return {
+    signal: connection.signal,
+    close: (reason?: Error) => connection.close(reason),
+    async initialize(signal?: AbortSignal) {
+      const response = await agent.request(
+        methods.agent.initialize,
+        {
+          protocolVersion: PROTOCOL_VERSION,
+          clientInfo: options.clientInfo,
+          clientCapabilities: {
+            fs: { readTextFile: !!callbacks.readTextFile, writeTextFile: !!callbacks.writeTextFile && !denyMutation },
+            terminal: !!callbacks.terminal && !denyMutation,
+            ...(options.authCapabilities && { auth: options.authCapabilities }),
+            ...((callbacks.elicitation || callbacks.urlElicitation || confirmLoginInBrowser) && {
+              elicitation: {
+                ...(callbacks.elicitation && { form: {} }),
+                ...((callbacks.urlElicitation || confirmLoginInBrowser) && { url: {} })
+              }
+            }),
+            ...(options.sessionCapabilities && { session: options.sessionCapabilities }),
+            ...(options.planCapabilities && { plan: options.planCapabilities }),
+            ...(options.subagentCapabilities && { subagents: options.subagentCapabilities })
+          }
+        },
+        requestOptions(signal)
+      )
+      if (response.protocolVersion !== PROTOCOL_VERSION)
+        throw new Error(`Unsupported ACP protocol version: ${response.protocolVersion}`)
+      const capabilities = response.agentCapabilities
+      function bindSession(
+        id: string,
+        configuration: LoadSessionResponse,
+        cwd?: string,
+        newSessionMetadata?: NewSessionResponse['_meta']
+      ) {
+        const legacyModelState = 'models' in configuration ? configuration.models : undefined
+        const models = legacyModelsSchema.safeParse(legacyModelState)
+        return {
+          id,
+          prompt: (prompt: PromptRequest['prompt'], metadata?: PromptRequest['_meta'], signal?: AbortSignal) =>
+            sendPrompt(id, prompt, metadata, signal),
+          cancel: () => agent.notify(methods.agent.session.cancel, { sessionId: id }),
+          cancelSession: (targetSessionId: string) =>
+            agent.notify(methods.agent.session.cancel, { sessionId: targetSessionId }),
+          close: capabilities?.sessionCapabilities?.close
+            ? (signal?: AbortSignal) =>
+                agent.request(methods.agent.session.close, { sessionId: id }, requestOptions(signal))
+            : undefined,
+          setMode: (modeId: string, signal?: AbortSignal) =>
+            agent.request(methods.agent.session.setMode, { sessionId: id, modeId }, requestOptions(signal)),
+          setConfigOption: (configId: string, value: string | boolean, signal?: AbortSignal) =>
+            agent.request(
+              methods.agent.session.setConfigOption,
+              {
+                sessionId: id,
+                configId,
+                ...(typeof value === 'boolean' ? { type: 'boolean', value } : { value })
+              },
+              requestOptions(signal)
+            ),
+          legacyModels: models.success
+            ? {
+                ...models.data,
+                select: (modelId: string, signal?: AbortSignal) =>
+                  agent.request('session/set_model', { sessionId: id, modelId }, requestOptions(signal))
+              }
+            : undefined,
+          bindHarness: (currentModel: () => string | undefined) =>
+            harness?.bind?.({
+              agent,
+              agentInfo: response.agentInfo,
+              agentCapabilities: capabilities,
+              initializeMetadata: response._meta,
+              sessionId: id,
+              cwd,
+              newSessionMetadata,
+              legacyModelState: configuration.configOptions?.length ? undefined : legacyModelState,
+              emitUpdate: (notification) => options.update(notification),
+              nativeTurn: (event) => options.nativeTurn?.(event),
+              backgroundTasks: (tasks) => options.backgroundTasks?.(id, tasks),
+              currentModel
+            })
+        }
+      }
+      return {
+        response,
+        readAccount: (read: AcpAccountReader, launch: Parameters<AcpAccountReader>[2]) => read(agent, response, launch),
+        readModelCatalog: (read: AcpModelCatalogReader) => read(agent, response),
+        readSubscriptionUsage: (read: AcpSubscriptionUsageReader, target: Parameters<AcpSubscriptionUsageReader>[2]) =>
+          read(agent, response, target),
+        async authenticate(methodId: string, signal?: AbortSignal) {
+          if (authenticating) throw new Error('ACP authentication is already running')
+          authenticating = true
+          try {
+            await agent.request(methods.agent.authenticate, { methodId }, requestOptions(signal))
+          } finally {
+            authenticating = false
+          }
+        },
+        logout: capabilities?.auth?.logout
+          ? async (signal?: AbortSignal) => {
+              await agent.request(methods.agent.logout, {}, requestOptions(signal))
+            }
+          : undefined,
+        async create(config: NewSessionRequest, signal?: AbortSignal) {
+          const configuration = await agent.request(methods.agent.session.new, config, requestOptions(signal))
+          if (typeof configuration.sessionId !== 'string' || configuration.sessionId.length === 0)
+            throw new Error('Agent returned an empty ACP session ID')
+          return {
+            configuration,
+            session: bindSession(configuration.sessionId, configuration, config.cwd, configuration._meta)
+          }
+        },
+        load: capabilities?.loadSession
+          ? async (config: LoadSessionRequest, signal?: AbortSignal) => {
+              const configuration = await agent.request(methods.agent.session.load, config, requestOptions(signal))
+              return { configuration, session: bindSession(config.sessionId, configuration, config.cwd) }
+            }
+          : undefined,
+        resume: capabilities?.sessionCapabilities?.resume
+          ? async (config: ResumeSessionRequest, signal?: AbortSignal) => {
+              const configuration = await agent.request(methods.agent.session.resume, config, requestOptions(signal))
+              return { configuration, session: bindSession(config.sessionId, configuration, config.cwd) }
+            }
+          : undefined
+      }
+    }
+  }
+}
+
+export type AcpClient = ReturnType<typeof connectAcpClient>
+export type AcpAgent = Awaited<ReturnType<AcpClient['initialize']>>
+export type AcpSession = Awaited<ReturnType<AcpAgent['create']>>['session']
+
+export function acpEffortOption(options: AcpSessionConfiguration['configOptions']) {
+  return (
+    options?.find((option) => option.type === 'select' && option.category === 'thought_level') ??
+    options?.find(
+      ({ type, category, id }) =>
+        type === 'select' &&
+        (category === 'thinking' ||
+          category === 'effort' ||
+          (category == null && ['thought_level', 'reasoning_effort', 'effort'].includes(id)))
+    )
+  )
+}
+
+export function acpModelCatalog(options: AcpSessionConfiguration['configOptions'], legacy: AcpSession['legacyModels']) {
+  const model =
+    options?.find((option) => option.type === 'select' && option.category === 'model') ??
+    options?.find((option) => option.type === 'select' && option.category == null && option.id === 'model')
+  if (model?.type === 'select') {
+    return {
+      configId: model.id,
+      activeModel: { id: model.currentValue },
+      models: model.options
+        .flatMap((option) => ('group' in option ? option.options : [option]))
+        .map(({ value, name, description, _meta }) => ({
+          id: value,
+          name,
+          ...(description != null && { description }),
+          ...(_meta != null && { _meta })
+        }))
+    }
+  }
+  return {
+    configId: undefined,
+    activeModel: legacy ? { id: legacy.currentModelId } : undefined,
+    models:
+      legacy?.availableModels.map(({ modelId, name, description, _meta }) => ({
+        id: modelId,
+        name,
+        ...(description != null && { description }),
+        ...(_meta != null && { _meta })
+      })) ?? []
+  }
+}
+
+export function acpAuthMethods(response: InitializeResponse) {
+  return (response.authMethods ?? []).flatMap((method) => {
+    const rawType = 'type' in method ? (method.type as string | undefined) : undefined
+    const terminal = rawType === 'terminal'
+    const legacyTerminal = !terminal && !!method._meta?.['terminal-auth']
+    if (!terminal && !legacyTerminal && rawType !== undefined && rawType !== 'agent') return []
+    return [
+      {
+        id: method.id,
+        name: method.name,
+        type: terminal || legacyTerminal ? ('terminal' as const) : ('agent' as const),
+        ...(legacyTerminal && { legacy: true as const }),
+        ...(method.description != null && { description: method.description }),
+        ...(terminal && 'args' in method && method.args !== undefined && { args: [...method.args] }),
+        ...(terminal && 'env' in method && method.env !== undefined && { env: { ...method.env } })
+      }
+    ]
+  })
+}

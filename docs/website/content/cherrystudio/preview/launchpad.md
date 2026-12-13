@@ -6,23 +6,26 @@ icon: grid
 
 启动台集中展示 Cherry Studio 的常用功能入口。点击顶部标签栏右侧的 **+**，即可打开新的启动台标签页；关闭最后一个标签页时，也会自动回到启动台。
 
-![启动台中的九个内置应用入口](../../assets/7521831e54a609b69a5fceeb.png)
+![启动台中的 12 个内置应用入口](../../assets/4932292dadf4977e17e0d821.webp)
 
 ## 默认应用
 
-当前启动台包含 9 个内置应用：
+当前启动台包含 12 个内置应用：
 
 | 应用 | 用途 |
 | --------------------------------------- | ----------------------- |
-| [对话](chat.md) | 与模型对话，管理助手与对话列表 |
 | [工作](../../advanced-basic/agent.md) | 让智能体调用工具并完成多步骤任务 |
+| [对话](chat.md) | 与模型对话，管理助手与对话列表 |
+| [定时任务](../../advanced-basic/automation/scheduled-heartbeat.md) | 让智能体按计划自动运行，查看运行记录 |
 | [绘画](drawing.md) | 使用图像模型生成和管理图片 |
+| 市场 | 浏览并添加技能、智能体和 MCP 服务器 |
 | [翻译](translation.md) | 翻译文本并对照查看原文和译文 |
 | [小程序](../../cherry-studio/preview/app/) | 在 Cherry Studio 中使用网页应用 |
 | [知识库](knowledge-base.md) | 导入资料并进行检索和问答 |
 | [文件](files.md) | 查看和管理应用内使用的文件 |
-| [编码搭档](../../advanced-basic/developer-tools/code-cli.md) | 安装、配置和启动 AI 编程 CLI 工具 |
+| [智能体服务](../../advanced-basic/developer-tools/code-cli.md) | 安装、配置和启动 AI 编程 CLI 工具 |
 | [笔记](notes.md) | 创建和整理 Markdown 笔记 |
+| [统一网关](../../advanced-basic/developer-tools/api-gateway.md) | 让外部工具通过 Cherry Studio 调用已配置的模型 |
 
 ## 调整应用顺序
 

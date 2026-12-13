@@ -28,7 +28,7 @@ import {
   CHERRYAI_DEFAULT_UNIQUE_MODEL_ID,
   CHERRYAI_PROVIDER_ID
 } from '@shared/data/presets/cherryai'
-import { createUniqueModelId, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { createUniqueModelId, MODEL_CAPABILITY, ModelSchema } from '@shared/data/types/model'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
@@ -160,6 +160,7 @@ describe('UPDATE_MODEL_FIELD_MAP completeness', () => {
       'maxInputTokens',
       'maxOutputTokens',
       'pricing',
+      'customParameters',
       'isEnabled',
       'isHidden',
       'isDeprecated',
@@ -239,20 +240,6 @@ describe('ModelService.update', () => {
       id: 'openai::gpt-4o',
       presetModelId: 'gpt-4o'
     })
-  })
-
-  it('parameterSupport DTO key maps to parameters DB column', async () => {
-    await seedExistingModel()
-
-    const params = { temperature: { supported: true } } as any
-    modelService.update('openai', 'gpt-4o', { parameterSupport: params })
-
-    const [row] = await dbh.db
-      .select()
-      .from(userModelTable)
-      .where(and(eq(userModelTable.providerId, 'openai'), eq(userModelTable.modelId, 'gpt-4o')))
-
-    expect(row.parameters).toEqual(params)
   })
 
   it('records an explicitly empty input-modality update as user-owned', async () => {
@@ -356,7 +343,7 @@ describe('ModelService.update', () => {
     expect(updated.name).toBe('DeepSeek-V4-Flash 原厂直供')
   })
 
-  it('does not freeze the edit drawer empty-pricing echo when the registry has no pricing', async () => {
+  it('preserves explicit zero rates across preset edits until both rates are cleared', async () => {
     await seedExistingModel()
     resolveModelMock.mockReturnValue({
       presetModel: { id: 'gpt-4o', name: 'GPT-4o' },
@@ -364,11 +351,20 @@ describe('ModelService.update', () => {
       reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
     })
 
+    for (const input of [2, null, 0]) {
+      const pricing = {
+        input: { perMillionTokens: input, currency: 'USD' as const },
+        output: { perMillionTokens: 0, currency: 'USD' as const }
+      }
+      modelService.update('openai', 'gpt-4o', { pricing })
+      expect(modelService.getByKey('openai', 'gpt-4o').pricing).toMatchObject(pricing)
+    }
+
     modelService.update('openai', 'gpt-4o', {
       name: 'GPT-4o',
       pricing: {
-        input: { perMillionTokens: 0, currency: 'USD' },
-        output: { perMillionTokens: 0, currency: 'USD' }
+        input: { perMillionTokens: null, currency: 'USD' },
+        output: { perMillionTokens: null, currency: 'USD' }
       }
     })
 
@@ -1029,6 +1025,10 @@ describe('ModelService.delete', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('ModelService.list', () => {
+  it('does not expose storage-only input provenance in the runtime schema', () => {
+    expect(ModelSchema.shape).not.toHaveProperty('inputModalitiesExplicit')
+  })
+
   const dbh = setupTestDatabase()
 
   async function seedMultipleModels() {
@@ -1424,6 +1424,45 @@ describe('ModelService.list — registry enrichment', () => {
     expect(storedAfterRegistryUpdate).toEqual(storedBeforeRegistryUpdate)
   })
 
+  it.each([MODEL_CAPABILITY.IMAGE_RECOGNITION, MODEL_CAPABILITY.AUDIO_RECOGNITION, MODEL_CAPABILITY.VIDEO_RECOGNITION])(
+    'retains a migrated custom %s choice during registry enrichment without exposing provenance',
+    async (capability) => {
+      await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
+      await dbh.db.insert(userModelTable).values(
+        modelRow('openai', 'legacy-recognition', {
+          capabilities: [capability],
+          inputModalities: null,
+          inputModalitiesExplicit: false
+        })
+      )
+      resolveModelMock.mockReturnValue({
+        presetModel: {
+          id: 'legacy-recognition',
+          name: 'Legacy Recognition',
+          inputModalities: ['text', 'image', 'audio', 'video']
+        },
+        registryOverride: null,
+        reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+      })
+      const storedBefore = dbh.db.select().from(userModelTable).get()
+      const model = modelService.getByKey('openai', 'legacy-recognition')
+      expect(model?.capabilities).toContain(capability)
+      expect(model?.inputModalities).toBeUndefined()
+      expect(model).not.toHaveProperty('inputModalitiesExplicit')
+      expect(dbh.db.select().from(userModelTable).get()).toEqual(storedBefore)
+
+      modelService.update('openai', 'legacy-recognition', { capabilities: [capability, MODEL_CAPABILITY.REASONING] })
+      const updated = modelService.getByKey('openai', 'legacy-recognition')
+      expect(updated?.capabilities).toContain(capability)
+      expect(updated?.inputModalities).toBeUndefined()
+      expect(updated).not.toHaveProperty('inputModalitiesExplicit')
+      expect(dbh.db.select().from(userModelTable).get()).toMatchObject({
+        inputModalities: null,
+        inputModalitiesExplicit: false
+      })
+    }
+  )
+
   it('hydrates legacy implicit empty input modalities without mutating the stored row', async () => {
     await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
     await dbh.db.insert(userModelTable).values(
@@ -1544,6 +1583,7 @@ describe('ModelService.list — registry enrichment', () => {
 
     const [model] = modelService.list({ providerId: 'openai' })
 
+    expect(model).not.toHaveProperty('inputModalitiesExplicit')
     expect(model).toMatchObject({
       id: 'openai::gpt-4o',
       providerId: 'openai',
@@ -2312,6 +2352,66 @@ describe('ModelService.delete', () => {
 describe('ModelService — deleting a model an agent runs on', () => {
   const dbh = setupTestDatabase()
   const modelId = createUniqueModelId('openai', 'gpt-4o')
+
+  it.each([
+    ['delete', () => modelService.delete('openai', 'gpt-4o')],
+    ['bulkDelete', () => modelService.bulkDelete([{ providerId: 'openai', modelId: 'gpt-4o' }])],
+    ['reconcileForProvider', () => modelService.reconcileForProvider('openai', { toAdd: [], toRemove: [modelId] })]
+  ])('%s clears local session Cherry models and notifies affected sessions', async (_, deleteModel) => {
+    const otherModelId = createUniqueModelId('openai', 'gpt-5')
+    await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
+    await dbh.db
+      .insert(userModelTable)
+      .values([
+        modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o', name: 'GPT-4o' }),
+        modelRow('openai', 'gpt-5', { id: otherModelId, name: 'GPT-5' })
+      ])
+    await dbh.db
+      .insert(agentTable)
+      .values({ id: 'agent-local', type: 'local', name: 'Local', instructions: '', model: null, orderKey: 'a0' })
+    await dbh.db.insert(agentWorkspaceTable).values({ id: 'ws-local', name: 'WS', path: '/ws-local', orderKey: 'a0' })
+    await dbh.db.insert(agentSessionTable).values([
+      {
+        id: 'session-cherry-target',
+        name: 'Target Cherry',
+        agentId: 'agent-local',
+        workspaceId: 'ws-local',
+        orderKey: 'a0',
+        lastActivityAt: 1,
+        localModel: { kind: 'cherry', modelId }
+      },
+      {
+        id: 'session-cherry-other',
+        name: 'Other Cherry',
+        agentId: 'agent-local',
+        workspaceId: 'ws-local',
+        orderKey: 'a1',
+        lastActivityAt: 1,
+        localModel: { kind: 'cherry', modelId: otherModelId }
+      },
+      {
+        id: 'session-native',
+        name: 'Native',
+        agentId: 'agent-local',
+        workspaceId: 'ws-local',
+        orderKey: 'a2',
+        lastActivityAt: 1,
+        localModel: { kind: 'native', modelId: 'gpt-4o' }
+      }
+    ])
+    notifyDataApiDataChangeMock.mockClear()
+
+    deleteModel()
+
+    const sessions = await dbh.db.select().from(agentSessionTable)
+    const byId = new Map(sessions.map((row) => [row.id, row.localModel]))
+    expect(byId.get('session-cherry-target')).toBeNull()
+    expect(byId.get('session-cherry-other')).toEqual({ kind: 'cherry', modelId: otherModelId })
+    expect(byId.get('session-native')).toEqual({ kind: 'native', modelId: 'gpt-4o' })
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith(
+      expect.arrayContaining([{ endpoint: '/agent-sessions/:sessionId', entityIds: ['session-cherry-target'] }])
+    )
+  })
 
   it.each([
     ['delete', () => modelService.delete('openai', 'gpt-4o')],

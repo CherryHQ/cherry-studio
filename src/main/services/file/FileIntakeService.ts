@@ -47,7 +47,7 @@ export class FileIntakeService extends BaseService {
   private readonly changes = new Emitter<{ ownerId: string; uploadId: string }>()
   readonly onChanged = this.changes.event
   protected async onInit(): Promise<void> {
-    this.registerDisposable(this.changes)
+    this.stopped = false
     await this.load()
     for (const upload of this.uploads.values()) if (upload.state === 'verifying') this.verify(upload)
     this.registerDisposable(() => {
@@ -59,6 +59,9 @@ export class FileIntakeService extends BaseService {
   }
   protected async onStop(): Promise<void> {
     await this.drain()
+  }
+  protected onDestroy(): void {
+    this.changes.dispose()
   }
 
   private get store() {

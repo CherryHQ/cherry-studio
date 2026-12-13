@@ -50,8 +50,8 @@ test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
     await expect(navigation.getByRole('button', { name: '模型服务', exact: true })).toBeVisible()
 
     // Soft checks preserve every requirement while allowing later steps to collect independent evidence.
-    for (const group of ['效率', '偏好', '工具', '系统']) {
-      await expect.soft(navigation.getByText(group, { exact: true })).toBeVisible({ timeout: 3_000 })
+    for (const group of [/^效率$/, /^偏好$/, /^(工具|扩展)$/, /^系统$/]) {
+      await expect.soft(navigation.getByText(group).and(navigation.locator('div'))).toBeVisible({ timeout: 3_000 })
     }
     for (const section of ['模型服务', '数据', '快捷键', '关于我们']) {
       await expect(navigation.getByRole('button', { name: section, exact: true })).toBeVisible()
@@ -85,14 +85,20 @@ test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
     await expect(displayLanguage).toHaveClass(/\bsearch-hit-highlight\b/)
     await expect(navigation.getByRole('button', { name: '通用', exact: true })).toHaveAttribute('data-active', 'true')
 
-    const builtinTools = settings.getByRole('navigation', { name: '内置工具', exact: true })
-    await navigation.getByRole('button', { name: '内置工具', exact: true }).click()
+    const toolsName = /^(工具|内置工具)$/
+    const builtinTools = settings.getByRole('navigation', { name: toolsName })
+    await navigation.getByRole('button', { name: toolsName }).click()
+    await expect(builtinTools).toBeVisible()
+    const documentParsing = (
+      await builtinTools.getByRole('button', { name: /^(文档解析|文档处理)$/ }).innerText()
+    ).trim()
     const toolSections = [
       { name: '提示词', marker: content.getByRole('button', { name: '添加提示词', exact: true }) },
       { name: '电脑操作', marker: content.getByText('允许智能体控制桌面应用', { exact: true }) },
       { name: '浏览器', marker: content.getByText('允许 AI 控制浏览器', { exact: true }) },
-      { name: '网络搜索', marker: content.locator('#web-search-searchKeywords-title') },
-      { name: '文档处理', marker: content.getByRole('combobox', { name: '文档处理', exact: true }) },
+      { name: '界面组件', marker: content.locator('#gen-ui-enabled-title') },
+      { name: '网络搜索', marker: content.getByRole('heading', { name: /^(关键词搜索|搜索服务商)$/ }) },
+      { name: documentParsing, marker: content.getByRole('combobox', { name: documentParsing, exact: true }) },
       { name: 'OCR', marker: content.getByRole('combobox', { name: 'OCR', exact: true }) }
     ]
     await expect(builtinTools.getByRole('button')).toHaveText(toolSections.map(({ name }) => name))
@@ -104,10 +110,7 @@ test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
         'data-active',
         'true'
       )
-      await expect(navigation.getByRole('button', { name: '内置工具', exact: true })).toHaveAttribute(
-        'data-active',
-        'true'
-      )
+      await expect(navigation.getByRole('button', { name: toolsName })).toHaveAttribute('data-active', 'true')
       await expect(builtinTools.locator('[data-slot="menu-item"][data-active="true"]')).toHaveCount(1)
     }
     await attachScreenshot('MP-104 built-in tool secondary navigation')
@@ -131,7 +134,9 @@ test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
 
     const sections = [
       { name: '模型服务', marker: content.getByPlaceholder('搜索模型平台...', { exact: true }) },
-      { name: '数据', marker: content.getByText('数据', { exact: true }).first() },
+      // Panel-only marker: the submenu shares the same localized title, so a
+      // text match could pass while the panel itself is empty.
+      { name: '数据', marker: content.locator('#setting-data-data-backup-restore') },
       { name: '快捷键', marker: content.getByRole('heading', { name: '快捷键', exact: true }) },
       { name: '关于我们', marker: content.getByText('全能 AI 工作站', { exact: true }) },
       { name: '外观', marker: content.locator('#setting-appearance-theme-mode') }
@@ -268,8 +273,10 @@ test(...caseDefinition('MP-105'), async ({ app, mainWindow }, testInfo) => {
       style: await window.api.preference.get('ui.window_style')
     }))
   const original = await readAppearance()
-  const color = original.color.toUpperCase() === '#3B82F6' ? '#8B5CF6' : '#3B82F6'
-  const rgb = color === '#3B82F6' ? 'rgb(59, 130, 246)' : 'rgb(139, 92, 246)'
+  // #26278 换过一次主色预设，写死色值会再次过期：打开设置页后从当前色板里挑一个与现值不同的色块，
+  // 期望的 rgb 由选中的色值算出来，断言强度不变（仍然校验偏好值、aria-pressed 和边框颜色）。
+  let color = ''
+  let rgb = ''
   const finalTransparent = original.style !== 'transparent'
   const themeButton = (name: string) =>
     page.locator('#setting-appearance-theme-mode').getByRole('button', { name, exact: true })
@@ -369,9 +376,25 @@ test(...caseDefinition('MP-105'), async ({ app, mainWindow }, testInfo) => {
           frames.filter((frame) => frame.dark && frame.brightness > 128),
           'Dark frames must never flash a white background'
         ).toEqual([])
-        expect(frames.at(-1)!.brightness, 'The rendered background must match the selected theme')[
-          dark ? 'toBeLessThan' : 'toBeGreaterThan'
-        ](128)
+        // The last sampled frame can land before the repaint, so poll the live value until it settles.
+        const readBrightness = () =>
+          page.evaluate(() => {
+            const canvas = document.createElement('canvas')
+            canvas.width = canvas.height = 1
+            const context = canvas.getContext('2d')!
+            const surface = document.querySelector('[data-ui~="settings.view"]')
+            context.clearRect(0, 0, 1, 1)
+            context.fillStyle = surface ? getComputedStyle(surface).backgroundColor : '#ffffff'
+            context.fillRect(0, 0, 1, 1)
+            const [r, g, b, alpha] = context.getImageData(0, 0, 1, 1).data
+            return alpha === 0 ? 255 : (r + g + b) / 3
+          })
+        await expect
+          .poll(readBrightness, {
+            message: 'The rendered background must match the selected theme',
+            timeout: 5_000
+          })
+          [dark ? 'toBeLessThan' : 'toBeGreaterThan'](128)
         await testInfo.attach(`MP-105 ${mode} transition frames`, {
           body: JSON.stringify(frames),
           contentType: 'application/json'
@@ -380,6 +403,16 @@ test(...caseDefinition('MP-105'), async ({ app, mainWindow }, testInfo) => {
       })
     }
     await test.step('Primary color updates controls and selection highlights', async () => {
+      const names = await page
+        .locator('#setting-appearance-theme-color-primary button[aria-label]')
+        .evaluateAll((nodes) =>
+          nodes.map((node) => (node.getAttribute('aria-label') || '').trim().toUpperCase()).filter(Boolean)
+        )
+      const currentColor = (original.color || '').trim().toUpperCase()
+      color = names.find((name) => name !== currentColor) ?? ''
+      expect(color, 'the primary-color palette must expose a swatch other than the current value').not.toBe('')
+      const [r, g, b] = [1, 3, 5].map((index) => parseInt(color.slice(index, index + 2), 16))
+      rgb = `rgb(${r}, ${g}, ${b})`
       await page
         .locator('#setting-appearance-theme-color-primary')
         .getByRole('button', { name: color, exact: true })
@@ -961,7 +994,7 @@ test(...caseDefinition('MP-109'), async ({ app, mainWindow: page }, testInfo) =>
     create: await window.api.preference.get('shortcut.topic.create'),
     search: await window.api.preference.get('shortcut.app.search')
   }))
-  const custom = { binding: ['CommandOrControl', 'Shift', 'Y'], enabled: true }
+  const custom = { binding: ['CommandOrControl', 'Shift', 'J'], enabled: true }
   const defaults = { binding: ['CommandOrControl', 'N'], enabled: true }
   const assistantName = app.resourceName('Shortcut assistant')
   const topicName = app.resourceName('Shortcut starting topic')
@@ -979,7 +1012,7 @@ test(...caseDefinition('MP-109'), async ({ app, mainWindow: page }, testInfo) =>
   const openShortcut = async () => {
     await openSettingsSection(page, 'Keyboard Shortcuts')
     const settings = page.locator('[data-ui~="settings.view"]:visible')
-    await settings.getByRole('button', { name: 'Search', exact: true }).click()
+    // #26278 replaced the Search button with a persistent search input.
     await settings.getByPlaceholder('Search shortcuts...').fill('New Conversation')
     await expect(row).toBeVisible()
     await expect(settings.locator('[id^="setting-shortcut-"]')).toHaveCount(1)
@@ -1031,9 +1064,9 @@ test(...caseDefinition('MP-109'), async ({ app, mainWindow: page }, testInfo) =>
     await showStartingTopic()
     await openShortcut()
     await row.locator('kbd').first().locator('..').click()
-    await row.getByRole('button', { name: 'Press Shortcut', exact: true }).press(`${primary}+Shift+Y`)
+    await row.getByRole('button', { name: 'Press Shortcut', exact: true }).press(`${primary}+Shift+J`)
     await expect.poll(readShortcut).toEqual(custom)
-    await expect(row.locator('kbd').last()).toHaveText('Y')
+    await expect(row.locator('kbd').last()).toHaveText('J')
     await screenshot('MP-109 custom shortcut saved')
 
     const chat = await showStartingTopic()
@@ -1073,7 +1106,7 @@ test(...caseDefinition('MP-109'), async ({ app, mainWindow: page }, testInfo) =>
       await input.press('Enter')
       await expect(topic).toContainText(app.resourceName(name))
     }
-    let createdId = await createWithShortcut(`${primary}+Shift+Y`)
+    let createdId = await createWithShortcut(`${primary}+Shift+J`)
     await expect(chat.getByRole('heading', { name: 'What should we talk about today?', exact: true })).toBeVisible()
     await screenshot('MP-109 custom shortcut creates conversation immediately')
     await nameCreatedTopic(createdId, 'Custom shortcut conversation')
@@ -1085,7 +1118,7 @@ test(...caseDefinition('MP-109'), async ({ app, mainWindow: page }, testInfo) =>
     await screenshot('MP-109 occupied shortcut rejected')
     expect(await readShortcut()).toEqual(custom)
     await page.keyboard.press('Escape')
-    await expect(row.locator('kbd').last()).toHaveText('Y')
+    await expect(row.locator('kbd').last()).toHaveText('J')
 
     await row.locator('.shortcut-undo-icon').click()
     await expect.poll(readShortcut).toEqual(defaults)
@@ -1162,7 +1195,10 @@ test(...caseDefinition('MP-114'), async ({ app, mainWindow: page }, testInfo) =>
     const info = result.data
     const packageInfo = JSON.parse(await readFile(join(app.record.targetRoot, 'package.json'), 'utf8'))
     expect(info.version).toBe(packageInfo.version)
-    await expect(content.getByRole('button', { name: 'Release Notes', exact: true })).toHaveText(`v${info.version}`)
+    const versionBadge = content
+      .getByRole('button', { name: /^Release Notes(?: · v.+)?$/ })
+      .filter({ hasText: /^v\d+\./ })
+    await expect(versionBadge).toHaveText(`v${info.version}`)
     await screenshot('MP-114 about version')
   })
   await test.step('Checking updates returns a current or available version', async () => {
@@ -1184,14 +1220,23 @@ test(...caseDefinition('MP-114'), async ({ app, mainWindow: page }, testInfo) =>
     try {
       await content.getByRole('button', { name: 'Check Update', exact: true }).click()
       const updateError = page.getByRole('dialog', { name: 'Update error', exact: true })
-      const updateResult = page
+      const availableVersion = content
+        .getByRole('heading', { name: 'Release Notes', exact: true, level: 3 })
+        .locator('..')
+        .getByText(/^v\d+\./)
+        .first()
+      const updateSuccess = page
         .getByText('You are using the latest version', { exact: true })
         .or(page.getByText(/^Found new version \d+\./))
-        .or(updateError)
-      await expect(updateResult).toBeVisible({ timeout: 60_000 })
+        .or(page.getByText(/^New version \d+\..+ is ready,/))
+        .or(availableVersion)
+      await expect(updateSuccess.or(updateError).filter({ visible: true }).first()).toBeVisible({ timeout: 60_000 })
       await expect
-        .soft(updateResult, 'A real update check must report the latest status or an available version')
-        .toContainText(/You are using the latest version|Found new version \d+\./, { timeout: 1_000 })
+        .soft(
+          updateSuccess.filter({ visible: true }).first(),
+          'A real update check must report the latest status or an available version'
+        )
+        .toBeVisible({ timeout: 1_000 })
       await screenshot('MP-114 update result')
       if (await updateError.isVisible()) await updateError.getByRole('button', { name: 'Confirm', exact: true }).click()
       if (feed) {

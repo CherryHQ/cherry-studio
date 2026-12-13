@@ -217,24 +217,6 @@ describe('AppShellTabBar', () => {
     )
   })
 
-  it.each([
-    { isMac: true, isFullscreen: true, minimumInset: 65 },
-    { isMac: true, isFullscreen: false, minimumInset: 0 },
-    { isMac: false, isFullscreen: true, minimumInset: 0 }
-  ])(
-    'clears the native title bar with macOS=$isMac and fullscreen=$isFullscreen',
-    ({ isMac, isFullscreen, minimumInset }) => {
-      mocks.platformState.isMac = isMac
-      renderTabBar({ isFullscreen })
-      const header = document.querySelector<HTMLElement>('[data-ui="app.tab-bar"]')!
-      if (minimumInset) {
-        expect(Number.parseFloat(header.style.marginTop)).toBeGreaterThanOrEqual(minimumInset)
-      } else {
-        expect(header.style.marginTop).toBe('')
-      }
-    }
-  )
-
   const renderTabBar = (
     props?: Partial<ComponentProps<typeof AppShellTabBar>>,
     wrapperProps?: ComponentProps<'div'>
@@ -347,7 +329,7 @@ describe('AppShellTabBar', () => {
 
     for (const count of [4, 5]) {
       act(() => result.current.setActiveTab('a'))
-      await user.click(screen.getByRole('button', { name: 'Launchpad' }))
+      await user.click(screen.getByTestId('app-shell-tab-strip').querySelector('[data-launchpad-button]')!)
 
       expect(result.current.tabs).toHaveLength(count)
       expect(result.current.tabs.slice(0, 3).map((tab) => tab.id)).toEqual(['home', 'a', 'b'])

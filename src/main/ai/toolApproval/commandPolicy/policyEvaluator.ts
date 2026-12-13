@@ -1,12 +1,16 @@
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
+import { joinCommandRuleLabels } from '@shared/ai/commandApproval'
 
 import { detectBuiltinDestructiveCommand } from './builtinDestructiveDetector'
 import bundledPolicy from './command-policy.json'
 import {
   type CommandAnalysis,
   type CommandDialect,
+  type CommandHeredoc,
   type CommandRange,
+  type CommandRedirection,
+  type CommandWord,
   type ExecutableCommand,
   initializeCommandParser,
   MAX_COMMAND_NESTING,
@@ -18,7 +22,10 @@ import {
   discardsGitWorktree,
   executedCommandWords,
   findHeredocConsumer,
-  interpretCommand
+  interpretCommand,
+  isStdinForwardingCat,
+  redirectionTargetsCommand,
+  sharesPipeline
 } from './commandSemantics'
 import { commandPolicySchema, type CommandPolicyRule, type CommandSelector } from './policySchema'
 
@@ -43,6 +50,7 @@ export interface CommandPolicyDecision {
 const logger = loggerService.withContext('CommandPolicy')
 const defaultSnapshot = commandPolicySchema.safeParse(bundledPolicy)
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash'])
+const OUTPUT_REDIRECT_OPERATORS = new Set(['>', '>>', '>|', '>&', '&>', '&>>'])
 const INTERPRETERS = new Set([
   ...SHELLS,
   'node',
@@ -78,6 +86,10 @@ const ruleReasons = {
   truncation: () => t('command_approval.truncation')
 } satisfies Record<CommandPolicyRule['reasonCode'], () => string>
 
+export function commandRuleLabel(reasonCode: CommandPolicyRule['reasonCode']): string {
+  return ruleReasons[reasonCode]()
+}
+
 export function matchesCommandSelector(selector: CommandSelector, command: CommandSemantics): boolean {
   if (!selector.executables.includes(command.executable)) return false
   if (selector.subcommands?.some((part, index) => command.subcommands[index] !== part)) return false
@@ -87,6 +99,10 @@ export function matchesCommandSelector(selector: CommandSelector, command: Comma
     (!selector.options?.anyOf || selector.options.anyOf.some(has)) &&
     (!selector.options?.noneOf || !selector.options.noneOf.some(has))
   )
+}
+
+function isOutputOnlyRedirection(redirection: CommandRedirection): boolean {
+  return OUTPUT_REDIRECT_OPERATORS.has(redirection.operator) && !/^0+[<>]/.test(redirection.raw.trimStart())
 }
 
 function appendSource(
@@ -103,6 +119,8 @@ function appendSource(
     return []
   }
   const parsed = parseCommandSyntax(text, dialect, source)
+  if (parsed.hasPowerShellAssignment) analysis.hasPowerShellAssignment = true
+  analysis.assignments.push(...parsed.assignments)
   analysis.redirections.push(...parsed.redirections)
   analysis.heredocs.push(...parsed.heredocs)
   analysis.diagnostics.push(...parsed.diagnostics)
@@ -136,14 +154,20 @@ function appendSource(
         )
       )
     // `find -exec` runs an argv of its own; give it a separate pipeline so it is not read as stdin.
-    for (const [index, words] of executedCommandWords(command).entries())
-      visit({ ...node, pipeline: `${node.pipeline}:exec:${index}`, words })
+    for (const [index, words] of executedCommandWords(command).entries()) {
+      const execPipeline = `${node.pipeline}:exec:${index}`
+      visit({ ...node, pipeline: execPipeline, pipelines: [execPipeline], words })
+    }
   }
   for (const node of parsed.commands) {
     node.id = analysis.commands.length
     analysis.commands.push(node)
     visit(node)
   }
+  const shells = commands.filter(
+    (command) => command.node.range.source === source && SHELLS.has(command.executable) && !command.inline
+  )
+  const directStdinCommands = new Set<ExecutableCommand>()
   for (const heredoc of parsed.heredocs) {
     const resolved = findHeredocConsumer(parsed, heredoc)
     const consumer = resolved && commands.find(({ node }) => node === resolved.node)
@@ -153,23 +177,49 @@ function appendSource(
       consumer.args.some(({ value }) => value !== undefined && value !== '-' && !value.startsWith('-'))
     )
       continue
+    if (heredoc.owner === consumer.node.range.start) directStdinCommands.add(consumer.node)
     consumer.inline = {
-      language: SHELLS.has(consumer.executable) ? 'bash' : consumer.executable,
+      language: SHELLS.has(consumer.executable)
+        ? 'bash'
+        : consumer.executable === 'pwsh'
+          ? 'powershell'
+          : consumer.executable,
       code: heredoc.body,
       word: { raw: heredoc.body, value: heredoc.body, quoted: heredoc.quoted, range: heredoc.range }
     }
     if (consumer.inline.language === 'bash' || consumer.inline.language === 'powershell')
       commands.push(...appendSource(analysis, heredoc.body, consumer.inline.language, depth + 1, heredoc.range))
   }
-  for (const command of commands.filter(({ executable }) => SHELLS.has(executable))) {
-    if (command.inline) continue
-    const redirect = parsed.redirections.find(({ pipeline }) => pipeline === command.node.pipeline)
-    if (redirect?.operator === '<<<' && redirect.target?.value !== undefined) {
-      command.inline = { language: 'bash', code: redirect.target.value, word: redirect.target }
-      commands.push(...appendSource(analysis, redirect.target.value, 'bash', depth + 1, redirect.range))
-    } else if (
-      redirect ||
-      commands.some((other) => other !== command && other.node.pipeline === command.node.pipeline)
+  for (const command of shells) {
+    const pipelineRedirects = parsed.redirections.filter((redirect) =>
+      redirectionTargetsCommand(parsed, redirect, command.node)
+    )
+    let hasUnresolvedInput = false
+    for (const redirect of pipelineRedirects) {
+      if (redirect.operator === '<<<') {
+        if (redirect.owner === command.node.range.start) directStdinCommands.add(command.node)
+        if (redirect.target?.value !== undefined) {
+          command.inline = { language: 'bash', code: redirect.target.value, word: redirect.target }
+          commands.push(...appendSource(analysis, redirect.target.value, 'bash', depth + 1, redirect.range))
+        } else {
+          hasUnresolvedInput = true
+        }
+      } else if (!isOutputOnlyRedirection(redirect)) {
+        hasUnresolvedInput = true
+      }
+    }
+    const upstream = commands.filter(
+      (other) =>
+        other !== command &&
+        other.node.range.end <= command.node.range.start &&
+        sharesPipeline(other.node, command.node)
+    )
+    if (
+      hasUnresolvedInput ||
+      (!command.inline && commands.some((other) => other !== command && sharesPipeline(other.node, command.node))) ||
+      (command.inline &&
+        !directStdinCommands.has(command.node) &&
+        upstream.some((other) => !isStdinForwardingCat(other)))
     ) {
       analysis.diagnostics.push({ reason: 'unresolved-interpreter-input', range: command.node.range })
     }
@@ -272,7 +322,7 @@ function matchesDetector(
       return (
         INTERPRETERS.has(executable) &&
         commands.some(
-          (other) => other.node.pipeline === command.node.pipeline && ['curl', 'wget'].includes(other.executable)
+          (other) => sharesPipeline(other.node, command.node) && ['curl', 'wget'].includes(other.executable)
         )
       )
     case 'inline-interpreter':
@@ -314,6 +364,41 @@ function hidesSelectedSubcommand(command: CommandSemantics, rules: readonly Comm
   return command.args.some(({ value }) => value !== undefined && selected.has(value))
 }
 
+/**
+ * Every command an invocation runs, including wrapped, substituted and nested-shell commands.
+ * `complete` is false when any part could not be resolved, so a caller can fail closed.
+ */
+export async function resolveInvocationCommands(
+  command: string,
+  dialect: CommandDialect
+): Promise<{
+  commands: CommandSemantics[]
+  assignments: CommandWord[]
+  redirections: CommandRedirection[]
+  heredocs: CommandHeredoc[]
+  complete: boolean
+  hasPowerShellAssignment: boolean
+}> {
+  await initializeCommandParser()
+  const analysis: CommandAnalysis = {
+    sources: [],
+    commands: [],
+    assignments: [],
+    redirections: [],
+    heredocs: [],
+    diagnostics: []
+  }
+  const commands = appendSource(analysis, command, dialect, 0)
+  return {
+    commands,
+    assignments: analysis.assignments,
+    redirections: analysis.redirections,
+    heredocs: analysis.heredocs,
+    complete: analysis.diagnostics.length === 0,
+    hasPowerShellAssignment: !!analysis.hasPowerShellAssignment
+  }
+}
+
 /** Folds the whole invocation before callers may execute any constituent command. */
 export async function evaluateCommandPolicy(
   input: CommandPolicyInput,
@@ -332,7 +417,14 @@ export async function evaluateCommandPolicy(
     return { effect: 'deny', revision, hits: [], reason: t('command_approval.configuration_error') }
   }
   try {
-    const analysis: CommandAnalysis = { sources: [], commands: [], redirections: [], heredocs: [], diagnostics: [] }
+    const analysis: CommandAnalysis = {
+      sources: [],
+      commands: [],
+      assignments: [],
+      redirections: [],
+      heredocs: [],
+      diagnostics: []
+    }
     const commands = appendSource(analysis, input.command, input.dialect, 0)
     for (const command of commands)
       if (hidesSelectedSubcommand(command, rules))
@@ -403,7 +495,7 @@ export async function evaluateCommandPolicy(
       ...(effect !== 'allow'
         ? {
             reason: relevant.length
-              ? relevant.map(({ reasonCode }) => ruleReasons[reasonCode]()).join('; ')
+              ? joinCommandRuleLabels(relevant.map(({ reasonCode }) => commandRuleLabel(reasonCode)))
               : t('command_approval.incomplete')
           }
         : {})

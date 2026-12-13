@@ -2,12 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const fetchUrlsUnprocessedMock = vi.hoisted(() => vi.fn())
 
-vi.mock('@application', async () => {
-  const { mockApplicationFactory } = await import('@test-mocks/main/application')
-  return mockApplicationFactory({
-    WebSearchService: { fetchUrlsUnprocessed: fetchUrlsUnprocessedMock }
-  } as never)
-})
+vi.mock('@main/services/webSearch', () => ({
+  webSearchService: { fetchUrlsUnprocessed: fetchUrlsUnprocessedMock }
+}))
 
 vi.mock('@logger', () => ({
   loggerService: {

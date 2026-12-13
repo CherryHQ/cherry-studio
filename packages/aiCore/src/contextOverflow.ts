@@ -13,6 +13,7 @@ export function isContextOverflowMessage(message: string): boolean {
     (msg.includes('input is too long') && /model|context|token/.test(msg)) ||
     /input.{0,80}(?:longer than|exceeds).{0,80}context length/.test(msg) ||
     /input token count.*exceeds the maximum/.test(msg) ||
+    /input length.{0,40}exceeds the maximum length/.test(msg) ||
     /(?:exceed|too (?:long|large)).*(?:maximum context length|context window)/.test(msg)
   )
 }
