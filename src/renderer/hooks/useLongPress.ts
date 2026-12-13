@@ -46,6 +46,7 @@ export function useLongPressToContextMenu(options?: UseLongPressToContextMenuOpt
   const startRef = useRef<(LongPressPoint & { pointerId: number }) | null>(null)
   const targetRef = useRef<Element | null>(null)
   const firedRef = useRef(false)
+  const interruptedReleaseRef = useRef<AbortController | null>(null)
   const windowListenersRef = useRef<(() => void) | null>(null)
 
   const detachWindowListeners = useCallback(() => {
@@ -64,6 +65,7 @@ export function useLongPressToContextMenu(options?: UseLongPressToContextMenuOpt
     () => () => {
       clearTimer()
       detachWindowListeners()
+      interruptedReleaseRef.current?.abort()
     },
     [clearTimer, detachWindowListeners]
   )
@@ -117,10 +119,54 @@ export function useLongPressToContextMenu(options?: UseLongPressToContextMenuOpt
         startRef.current = null
         targetRef.current = null
       }
+      const row = event.currentTarget
+      let touchIdentifier: number | undefined
+      const onWindowTouchStart = (touch: TouchEvent) => {
+        touchIdentifier ??= Array.from(touch.changedTouches).find(
+          (point) => point.target === targetRef.current
+        )?.identifier
+      }
+      const interrupt = () => {
+        cancel()
+        if (touchIdentifier === undefined) return
+        interruptedReleaseRef.current?.abort()
+        const release = new AbortController()
+        interruptedReleaseRef.current = release
+        const hasTouch = (touch: TouchEvent) =>
+          Array.from(touch.changedTouches).some((point) => point.identifier === touchIdentifier)
+        window.addEventListener(
+          'touchend',
+          (touch) => {
+            if (!hasTouch(touch)) return
+            touch.preventDefault()
+            release.abort()
+          },
+          { capture: true, passive: false, signal: release.signal }
+        )
+        window.addEventListener(
+          'touchcancel',
+          (touch) => {
+            if (hasTouch(touch)) release.abort()
+          },
+          { capture: true, signal: release.signal }
+        )
+        window.addEventListener('pointerdown', () => release.abort(), { capture: true, signal: release.signal })
+      }
+      const onWindowFocusIn = (focus: FocusEvent) => {
+        if (!(focus.target instanceof Node) || !row.contains(focus.target)) interrupt()
+      }
+      window.addEventListener('keydown', interrupt, { capture: true })
+      window.addEventListener('touchstart', onWindowTouchStart, { capture: true })
+      window.addEventListener('focusin', onWindowFocusIn, { capture: true })
+      window.addEventListener('blur', interrupt)
       window.addEventListener('pointermove', onWindowPointerMove, { capture: true })
       window.addEventListener('pointerup', onWindowPointerDone, { capture: true })
       window.addEventListener('pointercancel', onWindowPointerDone, { capture: true })
       windowListenersRef.current = () => {
+        window.removeEventListener('keydown', interrupt, { capture: true })
+        window.removeEventListener('touchstart', onWindowTouchStart, { capture: true })
+        window.removeEventListener('focusin', onWindowFocusIn, { capture: true })
+        window.removeEventListener('blur', interrupt)
         window.removeEventListener('pointermove', onWindowPointerMove, { capture: true })
         window.removeEventListener('pointerup', onWindowPointerDone, { capture: true })
         window.removeEventListener('pointercancel', onWindowPointerDone, { capture: true })

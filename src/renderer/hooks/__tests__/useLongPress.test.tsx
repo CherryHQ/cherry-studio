@@ -37,6 +37,13 @@ function pointer(
   fireEvent(element, event)
 }
 
+function touch(element: Element, type: 'touchstart' | 'touchend' | 'touchcancel', identifier = 7) {
+  const event = new Event(type, { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'changedTouches', { value: [{ target: element, identifier }] })
+  fireEvent(element, event)
+  return event
+}
+
 describe('useLongPressToContextMenu', () => {
   it('dispatches a synthetic contextmenu after a sustained touch hold', () => {
     vi.useFakeTimers()
@@ -47,6 +54,7 @@ describe('useLongPressToContextMenu', () => {
       area.addEventListener('contextmenu', onContextMenu)
 
       pointer(screen.getByText('Row'), 'pointerdown', { clientX: 11, clientY: 22 })
+      screen.getByRole('button', { name: 'Row' }).focus()
       expect(onContextMenu).not.toHaveBeenCalled()
 
       void act(() => vi.advanceTimersByTime(500))
@@ -118,6 +126,96 @@ describe('useLongPressToContextMenu', () => {
       window.dispatchEvent(move)
       void act(() => vi.advanceTimersByTime(1000))
 
+      expect(onContextMenu).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([{ key: 'Escape' }, { key: 'F', metaKey: true, shiftKey: true }])(
+    'cancels a pending hold when interrupted by $key',
+    (key) => {
+      vi.useFakeTimers()
+      try {
+        render(<Host />)
+        const row = screen.getByRole('button', { name: 'Row' })
+        const onContextMenu = vi.fn()
+        row.addEventListener('contextmenu', onContextMenu)
+
+        pointer(row, 'pointerdown')
+        void act(() => vi.advanceTimersByTime(120))
+        fireEvent.keyDown(document, key)
+        void act(() => vi.advanceTimersByTime(500))
+        pointer(row, 'pointerup')
+        expect(onContextMenu).not.toHaveBeenCalled()
+
+        pointer(row, 'pointerdown')
+        void act(() => vi.advanceTimersByTime(500))
+        expect(onContextMenu).toHaveBeenCalledOnce()
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
+
+  it('keeps focus in search when focus leaves a pending hold', () => {
+    vi.useFakeTimers()
+    try {
+      render(
+        <>
+          <Host />
+          <input aria-label="Search" />
+        </>
+      )
+      const row = screen.getByRole('button', { name: 'Row' })
+      const search = screen.getByRole('textbox', { name: 'Search' })
+      const onContextMenu = vi.fn(() => row.focus())
+      row.addEventListener('contextmenu', onContextMenu)
+
+      pointer(row, 'pointerdown')
+      touch(row, 'touchstart')
+      touch(search, 'touchstart', 8)
+      row.focus()
+      void act(() => vi.advanceTimersByTime(120))
+      search.focus()
+      void act(() => vi.advanceTimersByTime(500))
+      pointer(row, 'pointerup')
+      expect(onContextMenu).not.toHaveBeenCalled()
+      expect(search).toHaveFocus()
+      expect(touch(row, 'touchend', 8).defaultPrevented).toBe(false)
+      expect(touch(row, 'touchend').defaultPrevented).toBe(true)
+      expect(touch(row, 'touchend').defaultPrevented).toBe(false)
+      pointer(search, 'pointerdown', { pointerType: 'mouse' })
+      expect(fireEvent.click(search)).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['new press', 'touch cancellation', 'unmount'])('releases interrupted-touch suppression on %s', (cleanup) => {
+    const renderResult = render(<Host />)
+    const row = screen.getByRole('button', { name: 'Row' })
+    pointer(row, 'pointerdown')
+    touch(row, 'touchstart')
+    fireEvent.keyDown(document, { key: 'Escape' })
+
+    if (cleanup === 'new press') pointer(row, 'pointerdown', { pointerType: 'mouse' })
+    if (cleanup === 'touch cancellation') touch(row, 'touchcancel')
+    if (cleanup === 'unmount') renderResult.unmount()
+    expect(touch(row, 'touchend').defaultPrevented).toBe(false)
+  })
+
+  it('cancels a pending hold when the window loses focus', () => {
+    vi.useFakeTimers()
+    try {
+      render(<Host />)
+      const row = screen.getByRole('button', { name: 'Row' })
+      const onContextMenu = vi.fn()
+      row.addEventListener('contextmenu', onContextMenu)
+
+      pointer(row, 'pointerdown')
+      fireEvent.blur(window)
+      void act(() => vi.advanceTimersByTime(500))
       expect(onContextMenu).not.toHaveBeenCalled()
     } finally {
       vi.useRealTimers()
