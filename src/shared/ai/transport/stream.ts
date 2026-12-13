@@ -35,6 +35,8 @@ export interface AiChatRequestBody extends AssistantTurnOptions {
   files?: Array<{ id: string; name: string; type: string; size: number; url: string }>
   /** Agent sessions: a busy session answers this input after its current work instead of steering it. */
   followUp?: boolean
+  /** Temporary chats: the window shows this reply but cannot send another message, so inline UI is not offered. */
+  oneShot?: boolean
 }
 
 // ── Push payloads (Main → Renderer) ─────────────────────────────────
@@ -231,6 +233,8 @@ export type AiStreamOpenRequest = {
       fastMode?: boolean
       /** Agent sessions: a busy session answers this input after its current work instead of steering it. */
       followUp?: boolean
+      /** Temporary chats: the window shows this reply but cannot send another message, so inline UI is not offered. */
+      oneShot?: boolean
       /** Agent sessions: replace this paused user input when the new attempt is saved. */
       resendUnsentMessageId?: string
     }

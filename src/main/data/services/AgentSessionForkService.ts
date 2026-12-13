@@ -133,6 +133,7 @@ export class AgentSessionForkService {
       current.workspace.id !== source.workspace.id ||
       current.workspace.path !== source.workspace.path ||
       current.session.model !== source.session.model ||
+      JSON.stringify(current.session.localModel ?? null) !== JSON.stringify(source.session.localModel ?? null) ||
       JSON.stringify(current.messages) !== JSON.stringify(source.messages) ||
       JSON.stringify(current.contexts) !== JSON.stringify(source.contexts)
     )
@@ -170,7 +171,9 @@ export class AgentSessionForkService {
           source.workspace.type === 'system' ? { type: 'system' } : { type: 'user', workspaceId: source.workspace.id }
       },
       'conversation',
-      input.createdAt
+      input.createdAt,
+      null,
+      source.session.localModel ?? null
     )
     agentSessionMessageService.insertForkMessagesTx(
       tx,

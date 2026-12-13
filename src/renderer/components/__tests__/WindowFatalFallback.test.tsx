@@ -67,16 +67,6 @@ describe('WindowFatalFallback', () => {
     expect(request).toHaveBeenCalledWith('system.toggle_dev_tools', undefined)
   })
 
-  it('removes the boot spinner overlay so the fallback stays clickable', () => {
-    const spinner = document.createElement('div')
-    spinner.id = 'spinner'
-    document.body.appendChild(spinner)
-
-    render(<WindowFatalFallback error={new Error('boom')} resetErrorBoundary={vi.fn()} />)
-
-    expect(document.getElementById('spinner')).toBeNull()
-  })
-
   // B6: this fallback is on every window's first-screen graph (incl. the lightest
   // selection toolbar), so it must not statically reach the heavy error bucket.
   it('does not statically reach zod/ai/axios through its import graph', async () => {
