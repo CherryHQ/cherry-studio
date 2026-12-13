@@ -203,7 +203,7 @@ describe('ConversationHandoff', () => {
       () =>
         new Promise<string>((done) => {
           resolve = done
-        }) as never
+        })
     )
     render(<ConversationHandoff sessionId="topic" modelId={modelId} hasMessages />)
     fireEvent.click(screen.getByText('handoff.create'))
