@@ -168,45 +168,29 @@ export const mainResolveAlias = {
 // Emit opted-in module workers as renderer entries so both can import the same grammars and WASM.
 export const rendererWorkerEntriesPlugin = (): Plugin => {
   const prefix = '\0cherry-worker-url:'
-  const workerChunks = new Set<string>()
+  const vitePreload = '\0vite/preload-helper.js'
+  const sharedPreload = '\0cherry-preload-helper'
 
   return {
     name: 'cherry-renderer-worker-entries',
     apply: 'build',
     enforce: 'pre',
     async resolveId(source, importer) {
+      if (source === vitePreload && importer !== sharedPreload) return sharedPreload
       if (!source.endsWith('.worker.ts?worker&url')) return
       const worker = await this.resolve(source.slice(0, -'?worker&url'.length), importer)
       return worker ? prefix + worker.id : null
     },
     load(id) {
+      // The same chunk can run in a page or a worker. Vite's helper needs document
+      // for preloading and window for reporting rejected imports, even with no deps.
+      if (id === sharedPreload) {
+        return `import { __vitePreload as preload } from ${JSON.stringify(vitePreload)}
+          export const __vitePreload = typeof document === 'undefined' ? load => load() : preload`
+      }
       if (!id.startsWith(prefix)) return
       const ref = this.emitFile({ type: 'chunk', id: id.slice(prefix.length) })
       return `export default import.meta.ROLLUP_FILE_URL_${ref}`
-    },
-    generateBundle(_, bundle) {
-      workerChunks.clear()
-      const visit = (file: string) => {
-        const chunk = bundle[file]
-        if (chunk?.type !== 'chunk' || workerChunks.has(file)) return
-        workerChunks.add(file)
-        chunk.imports.forEach(visit)
-        chunk.dynamicImports.forEach(visit)
-      }
-      for (const chunk of Object.values(bundle)) {
-        if (chunk.type === 'chunk' && chunk.isEntry && chunk.facadeModuleId?.endsWith('.worker.ts'))
-          visit(chunk.fileName)
-      }
-    },
-    config() {
-      // Vite's preload helper accesses document. Workers must use native dynamic imports throughout.
-      return {
-        build: {
-          modulePreload: {
-            resolveDependencies: (_, deps, { hostId }) => (workerChunks.has(hostId) ? [] : deps)
-          }
-        }
-      }
     }
   }
 }

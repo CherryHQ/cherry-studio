@@ -8,16 +8,22 @@ import { expect, it } from 'vitest'
 
 import { rendererWorkerEntriesPlugin } from '../../electron.vite.config'
 
-it('loads the same module file from a page and a lazy worker import without a DOM', async () => {
+it('shares a module with the page and preserves lazy import errors in a worker without a DOM', async () => {
   const root = await mkdtemp(join(tmpdir(), 'cherry-renderer-worker-'))
   try {
     await writeFile(join(root, 'shared.js'), 'export const url = import.meta.url')
     await writeFile(join(root, 'language.js'), "export { url } from './shared.js'")
-    await writeFile(join(root, 'loader.js'), "export const load = () => import('./language.js')")
+    await writeFile(join(root, 'broken.js'), "throw new Error('grammar failed to load')")
+    await writeFile(
+      join(root, 'loader.js'),
+      `export const load = () => import('./language.js')
+       export const fail = () => import('./broken.js')`
+    )
     await writeFile(
       join(root, 'editor.worker.ts'),
-      `const { load } = await import('./loader.js')
-       console.log((await load()).url)`
+      `const { load, fail } = await import('./loader.js')
+       console.log((await load()).url)
+       await fail().catch(error => console.log(error.message))`
     )
     await writeFile(
       join(root, 'page.js'),
@@ -35,6 +41,7 @@ it('loads the same module file from a page and a lazy worker import without a DO
       plugins: [rendererWorkerEntriesPlugin()],
       build: {
         target: 'esnext',
+        minify: 'oxc',
         rolldownOptions: {
           input: join(root, 'page.js'),
           external: ['node:worker_threads'],
@@ -44,9 +51,10 @@ it('loads the same module file from a page and a lazy worker import without a DO
     })
 
     const output = execFileSync(process.execPath, [join(root, 'dist/page.mjs')], { encoding: 'utf8', timeout: 10_000 })
-    const [pageUrl, workerUrl] = output.trim().split(/\r?\n/)
+    const [pageUrl, workerUrl, workerError] = output.trim().split(/\r?\n/)
     expect(pageUrl).toMatch(/^file:/)
     expect(workerUrl).toBe(pageUrl)
+    expect(workerError).toBe('grammar failed to load')
   } finally {
     await rm(root, { recursive: true, force: true })
   }
