@@ -300,17 +300,35 @@ export function collectUsedMainI18nKeysFromSource(sourceFile: SourceFile, locale
     .filter((declaration) => declaration.getModuleSpecifierValue() === '@main/i18n')
     .flatMap((declaration) => declaration.getNamedImports())
     .find((specifier) => specifier.getName() === 't')
-  if (!tImport) return usedKeys
 
-  const tName = tImport.getAliasNode()?.getText() ?? 't'
+  /*
+   * A stored diagnostic (LocalizableMessage) carries its key in a `key:`
+   * property to be re-rendered later, so the t() call that spends the key
+   * sits behind the store. Files importing the localizable-message helpers
+   * therefore spend their keys right there, as `key: 'dotted'` properties.
+   */
+  const storesLocalizableMessages = sourceFile
+    .getImportDeclarations()
+    .some((declaration) => declaration.getModuleSpecifierValue().endsWith('localizableMessage'))
+
+  if (!tImport && !storesLocalizableMessages) return usedKeys
+
+  const tName = tImport?.getAliasNode()?.getText() ?? 't'
   sourceFile.forEachDescendant((node) => {
-    if (!Node.isCallExpression(node)) return
+    if (Node.isCallExpression(node)) {
+      const expression = node.getExpression()
+      if (Node.isIdentifier(expression) && expression.getText() === tName) {
+        const key = getStringValue(node.getArguments()[0])
+        if (key && localeKeys.has(key)) usedKeys.add(key)
+      }
+      return
+    }
 
-    const expression = node.getExpression()
-    if (!Node.isIdentifier(expression) || expression.getText() !== tName) return
-
-    const key = getStringValue(node.getArguments()[0])
-    if (key && localeKeys.has(key)) usedKeys.add(key)
+    if (storesLocalizableMessages && Node.isPropertyAssignment(node)) {
+      const propertyName = getPropertyName(node.getNameNode())
+      const value = getStringValue(node.getInitializer())
+      if (propertyName === 'key' && value && localeKeys.has(value)) usedKeys.add(value)
+    }
   })
 
   return usedKeys
