@@ -21,6 +21,15 @@ import type { BinaryInstallStage, BinaryOperation } from '@shared/types/binary'
  * looked. Shows the first line of the mise error; the full output opens in
  * BinaryInstallErrorDialog via onShowError.
  */
+/** Static key map: oxlint forbids template-literal t() keys, and each stage key stays greppable. */
+const STAGE_LABEL_KEYS: Record<BinaryInstallStage, string> = {
+  queued: 'settings.dependencies.stage.queued',
+  downloading: 'settings.dependencies.stage.downloading',
+  verifying: 'settings.dependencies.stage.verifying',
+  installing: 'settings.dependencies.stage.installing',
+  migrating: 'settings.dependencies.stage.migrating'
+}
+
 export const BinaryInstallFailureRow: FC<{
   error: string
   onShowError: () => void
@@ -36,7 +45,7 @@ export const BinaryInstallFailureRow: FC<{
       className="mt-3 flex w-full min-w-0 items-center gap-1.5 rounded-lg border border-error-border bg-error-subtle px-2.5 py-1.5 text-left text-[11px] text-error-subtle-foreground transition-colors hover:bg-error-subtle">
       <TriangleAlert className="size-3 shrink-0" />
       <span className="min-w-0 flex-1 truncate">
-        {stage && `${t('settings.dependencies.stageFailed', { stage: t(`settings.dependencies.stage.${stage}`) })} · `}
+        {stage && `${t('settings.dependencies.stageFailed', { stage: t(STAGE_LABEL_KEYS[stage]) })} · `}
         {error.split(/\r?\n/)[0]}
       </span>
       <span className="shrink-0 underline underline-offset-2">{t('settings.dependencies.viewErrorDetails')}</span>
@@ -62,7 +71,7 @@ export const BinaryInstallingHint: FC<{ operation?: BinaryOperation }> = ({ oper
       : (progress.targetVersion ?? progress.currentVersion)
   return (
     <p className="mt-1.5 text-[11px] leading-4 text-muted-foreground" role="status">
-      {t(`settings.dependencies.stage.${progress.stage}`)}
+      {t(STAGE_LABEL_KEYS[progress.stage])}
       {versions && ` · ${versions}`}
     </p>
   )
