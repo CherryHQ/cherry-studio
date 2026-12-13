@@ -1,31 +1,37 @@
 import { List, SquareCheckBig } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
   Button,
-  Checkbox,
   type ComboboxOption,
-  InfoTooltip,
+  HelpTooltip,
   Input,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Switch,
   Tooltip
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { FileProcessorIcon } from '@renderer/components/icons/FileProcessorIcon'
 import {
+  SettingDivider,
   SettingGroup,
   SettingHelpLink,
-  SettingHelpText,
   SettingRow,
-  SettingRowTitle,
-  SettingTitle
+  SettingRowTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useLanguages } from '@renderer/hooks/translate'
+import {
+  settingsControlClasses,
+  settingsFlatDividerClassName,
+  settingsFlatFieldClassName,
+  settingsFlatGroupClassName,
+  settingsSelectContentClassName
+} from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { formatApiKeys, joinApiKeyString, splitApiKeyString, validateApiHost } from '@renderer/utils/api'
 import { cn } from '@renderer/utils/style'
@@ -92,31 +98,24 @@ export function ProcessorPanel({
     entry.feature === 'image_to_text'
       ? 'settings.tool.file_processing.features.image_to_text.title'
       : 'settings.tool.file_processing.features.document_to_markdown.title'
-  const featureTooltipKey =
-    entry.feature === 'image_to_text'
-      ? 'settings.tool.file_processing.features.image_to_text.tooltip'
-      : 'settings.tool.file_processing.features.document_to_markdown.tooltip'
   const featureTitle = t(featureTitleKey)
   const showApiSettings = supportsApiSettings(processor)
   const showLanguageOptions = shouldShowLanguageOptions(processor.id)
   const requiredLocalModel = FILE_PROCESSOR_LOCAL_MODEL[processor.id]
-  const hasProcessorDetails =
-    showApiSettings ||
-    processor.id === 'paddleocr' ||
-    processor.id === 'system' ||
-    Boolean(requiredLocalModel) ||
-    showLanguageOptions
+  const advancedDoc2x = doc2xCapability?.modelId === 'v3-2026'
 
   const [apiKeysInput, setApiKeysInput] = useState(() => joinApiKeyString(processor.apiKeys ?? []))
   const [apiHostInput, setApiHostInput] = useState(entry.capability.apiHost ?? '')
   const [modelIdInput, setModelIdInput] = useState(entry.capability.modelId ?? '')
+  const [inputEntryKey, setInputEntryKey] = useState(entry.key)
   const pendingDefaultKeyRef = useRef<string | null>(null)
 
-  useEffect(() => {
+  if (inputEntryKey !== entry.key) {
+    setInputEntryKey(entry.key)
     setApiKeysInput(joinApiKeyString(processor.apiKeys ?? []))
     setApiHostInput(entry.capability.apiHost ?? '')
     setModelIdInput(entry.capability.modelId ?? '')
-  }, [entry.key])
+  }
 
   const languageOptions = useMemo(() => {
     if (!languages) {
@@ -263,21 +262,20 @@ export function ProcessorPanel({
   )
 
   return (
-    <SettingGroup className="flex w-full flex-col gap-2">
-      <div className={cn('flex min-h-8 flex-wrap items-center justify-between gap-3', hasProcessorDetails && 'mb-2')}>
-        <SettingTitle className="h-8 min-w-0 justify-start gap-1.5">
-          <span className="truncate">{featureTitle}</span>
-          <InfoTooltip
-            content={t(featureTooltipKey)}
-            placement="right"
-            iconProps={{ size: 13, color: 'currentColor', className: 'shrink-0 opacity-80' }}
-          />
-        </SettingTitle>
+    <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-6')}>
+      <SettingRow>
+        <SettingRowTitle>{t('settings.tool.file_processing.default_engine')}</SettingRowTitle>
         <Select value={processor.id} disabled={selectionDisabled} onValueChange={handleProcessorChange}>
-          <SelectTrigger size="sm" className="h-8 w-56 text-sm" aria-label={featureTitle}>
+          <SelectTrigger
+            size="sm"
+            className={cn(
+              entry.feature === 'document_to_markdown' ? settingsControlClasses.inlineText : settingsFlatFieldClassName,
+              'ml-auto'
+            )}
+            aria-label={featureTitle}>
             <SelectValue placeholder={t('common.select')} />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent align="end" className={settingsSelectContentClassName}>
             {entries.map((item) => (
               <SelectItem key={item.key} value={item.processor.id}>
                 <div className="flex items-center gap-2">
@@ -288,30 +286,31 @@ export function ProcessorPanel({
             ))}
           </SelectContent>
         </Select>
-      </div>
+      </SettingRow>
+      <SettingDivider className={settingsFlatDividerClassName} />
 
       {showApiSettings ? (
-        <div className="flex flex-col gap-3 border-border-subtle border-t pt-4">
-          <div className="flex flex-col gap-2">
-            <div className="flex min-w-0 items-baseline gap-2">
-              <SettingRowTitle className="font-medium">
-                {t('settings.tool.file_processing.fields.api_key')}
-              </SettingRowTitle>
+        <>
+          <SettingRow>
+            <SettingRowTitle>
+              {t('settings.tool.file_processing.fields.api_key')}
+              <HelpTooltip content={t('settings.tool.file_processing.fields.api_keys_placeholder')} />
               {apiKeyWebsite ? (
                 <SettingHelpLink className="text-xs leading-5" target="_blank" href={apiKeyWebsite}>
                   {t('settings.provider.get_api_key')}
                 </SettingHelpLink>
               ) : null}
-            </div>
-            <div className="flex min-w-0 items-center gap-2">
+            </SettingRowTitle>
+            <div className={cn(settingsControlClasses.inlineText, 'ml-auto flex items-center gap-2')}>
               <Input
                 type="password"
+                aria-label={t('settings.tool.file_processing.fields.api_key')}
                 value={apiKeysInput}
                 onChange={(event) => setApiKeysInput(event.target.value)}
                 onBlur={() => void handleApiKeysBlur()}
-                placeholder={t('settings.tool.file_processing.fields.api_keys_placeholder')}
+                placeholder={t('settings.tool.file_processing.fields.api_key')}
                 spellCheck={false}
-                className="min-w-0 flex-1"
+                className="h-8 flex-1 text-left"
               />
               <Tooltip content={t('settings.provider.api.key.list.open')} delay={500}>
                 <Button
@@ -321,25 +320,29 @@ export function ProcessorPanel({
                   className="size-8 shrink-0 text-muted-foreground shadow-none hover:text-foreground"
                   aria-label={t('settings.provider.api.key.list.open')}
                   onClick={() => void openApiKeyList()}>
-                  <List size={14} />
+                  <List className="size-3.5" />
                 </Button>
               </Tooltip>
             </div>
-          </div>
+          </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
           {entry.capability.apiHost !== undefined ? (
-            <div className="flex flex-col gap-2 border-border-subtle border-t pt-3">
-              <SettingRowTitle className="font-medium">
-                {t('settings.tool.file_processing.fields.api_base_url')}
-              </SettingRowTitle>
-              <Input
-                value={apiHostInput}
-                onChange={(event) => setApiHostInput(event.target.value)}
-                onBlur={() => void handleApiHostBlur()}
-                placeholder={t('settings.provider.api_host')}
-              />
-            </div>
+            <>
+              <SettingRow>
+                <SettingRowTitle>{t('settings.tool.file_processing.fields.api_base_url')}</SettingRowTitle>
+                <Input
+                  aria-label={t('settings.tool.file_processing.fields.api_base_url')}
+                  className={cn(settingsControlClasses.inlineText, 'ml-auto h-8 text-left')}
+                  value={apiHostInput}
+                  onChange={(event) => setApiHostInput(event.target.value)}
+                  onBlur={() => void handleApiHostBlur()}
+                  placeholder={t('settings.provider.api_host')}
+                />
+              </SettingRow>
+              <SettingDivider className={settingsFlatDividerClassName} />
+            </>
           ) : null}
-        </div>
+        </>
       ) : null}
 
       {processor.id === 'paddleocr' && entry.capability.modelId !== undefined ? (
@@ -351,35 +354,40 @@ export function ProcessorPanel({
       ) : null}
 
       {doc2xCapability ? (
-        <div className="flex flex-col gap-3 border-border-subtle border-t pt-4">
-          <SettingRow className="items-center gap-4 py-0">
-            <SettingRowTitle className="w-24 shrink-0">
-              {t('settings.tool.file_processing.processors.doc2x.fields.model')}
-            </SettingRowTitle>
+        <>
+          <SettingRow>
+            <SettingRowTitle>{t('settings.tool.file_processing.processors.doc2x.fields.model')}</SettingRowTitle>
             <Select
               value={doc2xCapability.modelId || 'v2'}
               onValueChange={(value) => void setDoc2xOptionAndPersist('modelId', value)}>
-              <SelectTrigger size="sm" className="w-full max-w-65">
+              <SelectTrigger
+                size="sm"
+                className={cn(settingsControlClasses.compact, 'ml-auto')}
+                aria-label={t('settings.tool.file_processing.processors.doc2x.fields.model')}>
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent align="start">
+              <SelectContent align="end" className={settingsSelectContentClassName}>
                 <SelectItem value="v2">v2</SelectItem>
                 <SelectItem value="v3-2026">v3-2026</SelectItem>
               </SelectContent>
             </Select>
           </SettingRow>
-          <SettingRow className="items-center gap-4 py-0">
-            <SettingRowTitle className="w-24 shrink-0">
+          <SettingDivider className={settingsFlatDividerClassName} />
+          <SettingRow>
+            <SettingRowTitle className={cn(!advancedDoc2x && 'text-foreground-tertiary')}>
               {t('settings.tool.file_processing.processors.doc2x.fields.formula_level')}
             </SettingRowTitle>
             <Select
               value={String(doc2xCapability.formulaLevel ?? 0)}
-              disabled={doc2xCapability.modelId !== 'v3-2026'}
+              disabled={!advancedDoc2x}
               onValueChange={(value) => void setDoc2xOptionAndPersist('formulaLevel', Number(value))}>
-              <SelectTrigger size="sm" className="w-full max-w-65">
+              <SelectTrigger
+                size="sm"
+                className={cn(settingsControlClasses.compact, 'ml-auto')}
+                aria-label={t('settings.tool.file_processing.processors.doc2x.fields.formula_level')}>
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent align="start">
+              <SelectContent align="end" className={settingsSelectContentClassName}>
                 {[0, 1, 2].map((level) => (
                   <SelectItem key={level} value={String(level)}>
                     {level}
@@ -388,17 +396,22 @@ export function ProcessorPanel({
               </SelectContent>
             </Select>
           </SettingRow>
-          <SettingRow className="items-center gap-4 py-0">
-            <Checkbox
-              checked={doc2xCapability.mergeCrossPageForms ?? false}
-              disabled={doc2xCapability.modelId !== 'v3-2026'}
-              onCheckedChange={(checked) => void setDoc2xOptionAndPersist('mergeCrossPageForms', checked === true)}
-            />
-            <SettingRowTitle>
+          <SettingDivider className={settingsFlatDividerClassName} />
+          <SettingRow className="flex-nowrap">
+            <SettingRowTitle
+              id="doc2x-merge-cross-page-forms"
+              className={cn(!advancedDoc2x && 'text-foreground-tertiary')}>
               {t('settings.tool.file_processing.processors.doc2x.fields.merge_cross_page_forms')}
             </SettingRowTitle>
+            <Switch
+              checked={doc2xCapability.mergeCrossPageForms ?? false}
+              disabled={!advancedDoc2x}
+              aria-labelledby="doc2x-merge-cross-page-forms"
+              onCheckedChange={(checked) => void setDoc2xOptionAndPersist('mergeCrossPageForms', checked)}
+            />
           </SettingRow>
-        </div>
+          <SettingDivider className={settingsFlatDividerClassName} />
+        </>
       ) : null}
 
       {processor.id === 'paddleocr' ? <PaddleOcrDeploymentInfo /> : null}
@@ -412,19 +425,16 @@ export function ProcessorPanel({
       ) : null}
 
       {processor.id === 'system' ? (
-        <div className="flex flex-col gap-3 border-border-subtle border-t pt-4">
-          <SettingRow className="items-start justify-start gap-2 py-1">
-            <SquareCheckBig size={13} className="mt-0.5 shrink-0 text-success" />
-            <div>
-              <SettingRowTitle className="text-success text-xs">
-                {t('settings.tool.file_processing.processors.system.status.available')}
-              </SettingRowTitle>
-              <SettingHelpText className="mt-1 text-xs">
-                {t('settings.tool.file_processing.processors.system.status.no_configuration')}
-              </SettingHelpText>
-            </div>
+        <>
+          <SettingRow>
+            <SettingRowTitle className="text-success">
+              <SquareCheckBig className="size-3.5 shrink-0" aria-hidden />
+              <span>{t('settings.tool.file_processing.processors.system.status.available')}</span>
+              <HelpTooltip content={t('settings.tool.file_processing.processors.system.status.no_configuration')} />
+            </SettingRowTitle>
           </SettingRow>
-        </div>
+          <SettingDivider className={settingsFlatDividerClassName} />
+        </>
       ) : null}
 
       {showLanguageOptions ? (

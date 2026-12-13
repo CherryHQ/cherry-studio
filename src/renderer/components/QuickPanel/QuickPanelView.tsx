@@ -9,7 +9,9 @@ import { defaultFilterFn, defaultSortFn } from './defaultStrategies'
 import {
   getQuickPanelBodyVerticalSpace,
   getQuickPanelHeights,
+  getQuickPanelListContentHeight,
   QUICK_PANEL_ITEM_HEIGHT,
+  QUICK_PANEL_LIST_PADDING,
   QUICK_PANEL_SAFE_MARGIN
 } from './heights'
 import {
@@ -216,7 +218,7 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
   const navigationItems = useMemo<QuickPanelListItem[]>(() => [...list, ...footerActions], [footerActions, list])
 
   const consumeInputQuery = useCallback(() => {
-    if (!inputAdapter) return
+    if (!inputAdapter || !isTrackedInputPanel) return
 
     const queryAnchor = queryAnchorRef.current ?? ctx.queryAnchor
     if (queryAnchor === undefined) return
@@ -234,7 +236,7 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
     const cursorOffset = inputAdapter.getCursorOffset?.() ?? text.length
     if (cursorOffset <= queryAnchor) return
     inputAdapter.deleteTriggerRange({ from: queryAnchor, to: cursorOffset })
-  }, [ctx.queryAnchor, ctx.triggerInfo?.type, inputAdapter])
+  }, [ctx.queryAnchor, ctx.triggerInfo?.type, inputAdapter, isTrackedInputPanel])
 
   const consumeInputQueryOnce = useCallback(() => {
     if (inputQueryConsumedRef.current) return
@@ -1071,7 +1073,7 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
     chromeHeight: measuredChromeHeight ?? undefined,
     emptyStateHeight: measuredEmptyStateHeight
   })
-  const listContentHeight = Math.min(ctx.pageSize, list.length) * ITEM_HEIGHT
+  const listContentHeight = getQuickPanelListContentHeight(ctx.pageSize, list.length)
   // Home/fill constrains the body only when content overflows and the list shrinks.
   const constrainBody = fillEffective && !collapsed && ctx.isVisible && listHeight < listContentHeight
 
@@ -1161,6 +1163,10 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
               list={list}
               size={listHeight}
               estimateSize={estimateSize}
+              paddingStart={QUICK_PANEL_LIST_PADDING}
+              paddingEnd={QUICK_PANEL_LIST_PADDING}
+              scrollPaddingStart={QUICK_PANEL_LIST_PADDING}
+              scrollPaddingEnd={QUICK_PANEL_LIST_PADDING}
               overscan={5}
               scrollerStyle={{
                 pointerEvents: ctx.isVisible && isMouseOver ? 'auto' : 'none'

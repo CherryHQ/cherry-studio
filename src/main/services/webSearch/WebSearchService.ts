@@ -1,7 +1,6 @@
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { TraceMethod } from '@main/ai/observability'
-import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isAbortError } from '@main/utils/error'
 import { resolveRemoteFetchUrl } from '@main/utils/remoteUrlSafety'
 import type { WebSearchCapability, WebSearchProvider } from '@shared/data/preference/preferenceTypes'
@@ -49,15 +48,9 @@ type PreparedWebSearchContext = {
   capability: WebSearchCapability
 }
 
-@Injectable('WebSearchService')
-@ServicePhase(Phase.WhenReady)
-export class WebSearchService extends BaseService {
-  // Service-scoped state preserves API key rotation across IPC calls and is cleared on stop.
+export class WebSearchService {
+  // Singleton-scoped state preserves API key rotation across calls.
   private readonly apiKeyRotationState = new ApiKeyRotationState()
-
-  protected onInit(): void {
-    this.registerDisposable(() => this.apiKeyRotationState.clear())
-  }
 
   private async prepareContext(request: RunCapabilityRequest): Promise<PreparedWebSearchContext> {
     const preferenceService = application.get('PreferenceService')
@@ -382,3 +375,5 @@ export class WebSearchService extends BaseService {
     )
   }
 }
+
+export const webSearchService = new WebSearchService()

@@ -9,7 +9,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 
 const require = createRequire(import.meta.url)
 const binary = join(dirname(require.resolve('oxlint/package.json')), 'bin/oxlint')
-const config = fileURLToPath(new URL('../../../.oxlintrc.json', import.meta.url))
+const config = fileURLToPath(new URL('../../../oxlint.config.mts', import.meta.url))
 const directory = mkdtempSync(join(tmpdir(), 'cherry-import-layout-'))
 const blockRule = 'import-layout(no-block-comments-between-imports)'
 

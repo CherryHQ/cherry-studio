@@ -7,6 +7,7 @@ import { Button, ConfirmDialog, EmptyState, SegmentedControl, Skeleton } from '@
 import { loggerService } from '@logger'
 import { FilePreview } from '@renderer/components/FilePreview'
 import { FileTree, type FileTreeNode } from '@renderer/components/FileTree'
+import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { useDirectoryTree } from '@renderer/hooks/useDirectoryTree'
 import { useFileEditSession } from '@renderer/hooks/useFileEditSession'
 import { ipcApi } from '@renderer/ipc'
@@ -321,7 +322,7 @@ export const SkillFileBrowser = function SkillFileBrowser({
   const previewHeader = (
     <>
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        <FileIcon path={selectedFileName} className="size-3.5 shrink-0" aria-hidden />
         <span className="truncate text-sm font-medium text-foreground">
           {selectedFileName || t('library.skill_detail.select_file')}
         </span>
@@ -366,7 +367,8 @@ export const SkillFileBrowser = function SkillFileBrowser({
           <div className="flex h-10 shrink-0 items-center px-3 text-xs font-medium text-muted-foreground">
             {t('library.skill_detail.source_files')}
           </div>
-          <div className="min-h-0 flex-1 overflow-hidden">
+          {/* Rows span the full width, so trade 3px of margin for padding to keep their halos inside both clips. */}
+          <div className="-mx-[3px] min-h-0 flex-1 overflow-hidden">
             {tree.length === 0 ? (
               <div className="flex h-full items-center justify-center px-4 text-center text-xs text-foreground-tertiary">
                 {t('library.skill_detail.no_files')}
@@ -382,6 +384,7 @@ export const SkillFileBrowser = function SkillFileBrowser({
                   if (id && filePaths.has(id)) void selectFile(AbsoluteFilePathSchema.parse(id))
                 }}
                 stickyFolders={false}
+                contentProps={{ className: 'px-[3px]' }}
               />
             )}
           </div>

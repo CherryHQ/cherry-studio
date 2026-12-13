@@ -153,6 +153,8 @@ describe('AnthropicImporter', () => {
       const [userMessage, assistantMessage] = importedConversation.messages
       expect(userMessage).toEqual({
         sourceId: 'msg-human-Hello',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:01.000Z',
         role: 'user',
         parts: [{ type: 'text', text: 'Hello' }]
       })
@@ -233,7 +235,8 @@ describe('AnthropicImporter', () => {
       ])
     })
 
-    it('keeps text content blocks separate and ignores the flat text field', async () => {
+    it('keeps text blocks verbatim and separate and ignores the flat text field', async () => {
+      const recipe = '\tpython -m unittest\n\tpython -m compileall -q src\n'
       const result = await importer.parse(
         JSON.stringify([
           conversation({
@@ -242,8 +245,9 @@ describe('AnthropicImporter', () => {
                 uuid: 'm1',
                 text: 'flat fallback',
                 content: [
-                  { type: 'text', text: 'block one' },
-                  { type: 'text', text: 'block two' }
+                  { type: 'text', text: recipe },
+                  { type: 'text', text: '  \n' },
+                  { type: 'text', text: 'Done.\n' }
                 ],
                 sender: 'human',
                 created_at: '2026-01-01T00:00:00.000Z',
@@ -255,20 +259,21 @@ describe('AnthropicImporter', () => {
       )
 
       expect(result.conversations[0].messages[0].parts).toEqual([
-        { type: 'text', text: 'block one' },
-        { type: 'text', text: 'block two' }
+        { type: 'text', text: recipe },
+        { type: 'text', text: 'Done.\n' }
       ])
     })
 
-    it('falls back to the flat text field when there are no text content blocks', async () => {
+    it('keeps the flat text verbatim when the content blocks are blank', async () => {
+      const code = '    def double(value):\n        return value * 2\n'
       const result = await importer.parse(
         JSON.stringify([
           conversation({
             chat_messages: [
               {
                 uuid: 'm1',
-                text: 'flat fallback',
-                content: [],
+                text: code,
+                content: [{ type: 'text', text: ' \t' }],
                 sender: 'human',
                 created_at: '2026-01-01T00:00:00.000Z',
                 updated_at: '2026-01-01T00:00:00.000Z'
@@ -278,7 +283,7 @@ describe('AnthropicImporter', () => {
         ])
       )
 
-      expect(result.conversations[0].messages[0].parts).toEqual([{ type: 'text', text: 'flat fallback' }])
+      expect(result.conversations[0].messages[0].parts).toEqual([{ type: 'text', text: code }])
     })
 
     it('builds ordered reasoning, text, and tool parts', async () => {

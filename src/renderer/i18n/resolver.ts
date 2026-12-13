@@ -5,6 +5,7 @@ import 'dayjs/locale/es'
 import 'dayjs/locale/fr'
 import 'dayjs/locale/it'
 import 'dayjs/locale/ja'
+import 'dayjs/locale/ko'
 import 'dayjs/locale/pl'
 import 'dayjs/locale/pt'
 import 'dayjs/locale/ro'
@@ -40,6 +41,7 @@ const localeLoaders = {
   'fr-FR': () => import('./locales/fr-fr.json'),
   'it-IT': () => import('./locales/it-it.json'),
   'ja-JP': () => import('./locales/ja-jp.json'),
+  'ko-KR': () => import('./locales/ko-kr.json'),
   'pl-PL': () => import('./locales/pl-pl.json'),
   'pt-PT': () => import('./locales/pt-pt.json'),
   'ro-RO': () => import('./locales/ro-ro.json'),
@@ -61,6 +63,7 @@ export const getLanguageCode = async () => {
 const dayjsLocaleMap: Record<string, string> = {
   'en-US': 'en',
   'ja-JP': 'ja',
+  'ko-KR': 'ko',
   'ru-RU': 'ru',
   'zh-CN': 'zh-cn',
   'zh-TW': 'zh-tw',
@@ -92,7 +95,8 @@ const doInit = async (): Promise<void> => {
 
   await i18n
     .use(
-      resourcesToBackend((language: string) => {
+      resourcesToBackend((language: string, namespace: string) => {
+        if (namespace !== 'translation') return Promise.resolve({})
         const loader = localeLoaders[language as LanguageVarious]
         return loader ? loader() : Promise.reject(new Error(`No locale pack for "${language}"`))
       })

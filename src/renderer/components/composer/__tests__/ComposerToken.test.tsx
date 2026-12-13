@@ -10,8 +10,8 @@ import { type HTMLAttributes, type ReactNode, useEffect } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUI from '@cherrystudio/ui'
-import { COMPOSER_FILE_KIND, FILE_TYPE, type FileMetadata } from '@renderer/types/file'
-import type { AbsoluteFilePath } from '@shared/types/file'
+import { COMPOSER_FILE_KIND, type FileMetadata } from '@renderer/types/file'
+import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
 
 import { serializeComposerDocument } from '../composerDraft'
 import { createComposerEditorPreset } from '../composerPreset'
@@ -200,21 +200,13 @@ const readPastedTextMock = vi.fn()
 beforeEach(() => {
   MockCacheUtils.resetMocks()
   ipcRequestMock.mockReset()
-  ipcRequestMock.mockResolvedValue(undefined)
+  ipcRequestMock.mockImplementation(async (route: string, input: { path: string }) =>
+    route === 'file.read_text' ? readPastedTextMock(input.path) : undefined
+  )
   imagePreviewShowMock.mockReset()
   imagePreviewShowMock.mockResolvedValue(undefined)
   readPastedTextMock.mockReset()
   readPastedTextMock.mockResolvedValue('第一段粘贴文本\n第二段粘贴文本')
-  Object.defineProperty(window, 'api', {
-    value: {
-      ...window.api,
-      fs: {
-        ...window.api?.fs,
-        readText: readPastedTextMock
-      }
-    },
-    configurable: true
-  })
 })
 
 const promptVariableToken: PromptVariableComposerInputToken = {
