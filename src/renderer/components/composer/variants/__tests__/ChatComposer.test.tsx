@@ -3223,78 +3223,105 @@ describe('ChatComposer', () => {
     })
   })
 
-  it.each(['input', 'compositionend', 'Shift+Enter'] as const)(
-    'keeps restored quote and reference chips when text is appended before the rich editor loads (%s)',
-    async (event) => {
-      const createRange = document.createRange.bind(document)
-      const rangeSpy = vi.spyOn(document, 'createRange').mockImplementation(() => {
-        const range = createRange()
-        range.getBoundingClientRect = () => new DOMRect()
-        range.getClientRects = () => [] as unknown as DOMRectList
-        return range
-      })
-      onTestFinished(() => rangeSpy.mockRestore())
-      mocks.realSurface = (await vi.importActual<typeof ComposerSurfaceModule>('../../ComposerSurface')).default
-      const text = 'quoted context\nreferenced context'
-      const tokens: ComposerSerializedToken[] = [
-        {
-          id: 'quote-1',
-          kind: 'quote',
-          label: 'Selected quote',
-          promptText: 'quoted context',
-          sourceMessageId: 'source-message',
-          index: 0,
-          textOffset: 0
-        },
-        {
-          id: 'reference-1',
-          kind: 'reference',
-          label: 'Referenced note',
-          promptText: 'referenced context',
-          index: 1,
-          textOffset: 'quoted context\n'.length
-        }
-      ]
-      vi.mocked(cacheService.get).mockImplementation((key: string) =>
-        key === 'chat.composer_draft.topic-1' ? { text, tokens, files: [] } : undefined
-      )
-      const onSend = vi.fn().mockResolvedValue(undefined)
-      const view = render(
-        <QuickPanelProvider>
-          <ChatComposer topic={topic} onSend={onSend} />
-        </QuickPanelProvider>
-      )
-
-      // Dispatch before the runtime import resolves to reproduce typing into the loading fallback.
-      const input = screen.getByRole<HTMLTextAreaElement>('textbox')
-      if (event === 'Shift+Enter') {
-        input.setSelectionRange(text.length, text.length)
-        fireEvent.keyDown(input, { key: 'Enter', code: 'Enter', shiftKey: true })
-        expect(input).toHaveValue(`${text}\n`)
-      } else if (event === 'compositionend') {
-        fireEvent.compositionStart(input)
-        fireEvent.compositionEnd(input, { target: { value: `${text}\nFollow up` } })
-      } else {
-        fireEvent.change(input, { target: { value: `${text}\nFollow up` } })
+  it.each([
+    'input',
+    'compositionend',
+    'Shift+Enter',
+    'dictate after',
+    'dictate before',
+    'replace quote',
+    'replace with identical text'
+  ] as const)('keeps untouched draft chips when text changes before the rich editor loads (%s)', async (event) => {
+    const createRange = document.createRange.bind(document)
+    const rangeSpy = vi.spyOn(document, 'createRange').mockImplementation(() => {
+      const range = createRange()
+      range.getBoundingClientRect = () => new DOMRect()
+      range.getClientRects = () => [] as unknown as DOMRectList
+      return range
+    })
+    onTestFinished(() => rangeSpy.mockRestore())
+    mocks.realSurface = (await vi.importActual<typeof ComposerSurfaceModule>('../../ComposerSurface')).default
+    const text = 'quoted context\nreferenced context'
+    const tokens: ComposerSerializedToken[] = [
+      {
+        id: 'quote-1',
+        kind: 'quote',
+        label: 'Selected quote',
+        promptText: 'quoted context',
+        sourceMessageId: 'source-message',
+        index: 0,
+        textOffset: 0
+      },
+      {
+        id: 'reference-1',
+        kind: 'reference',
+        label: 'Referenced note',
+        promptText: 'referenced context',
+        index: 1,
+        textOffset: 'quoted context\n'.length
       }
+    ]
+    vi.mocked(cacheService.get).mockImplementation((key: string) =>
+      key === 'chat.composer_draft.topic-1' ? { text, tokens, files: [] } : undefined
+    )
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    const view = render(
+      <QuickPanelProvider>
+        <ChatComposer topic={topic} onSend={onSend} />
+      </QuickPanelProvider>
+    )
 
-      expect(await screen.findByText('Selected quote')).toBeVisible()
-      expect(screen.getByText('Referenced note')).toBeVisible()
-      fireEvent.keyDown(view.container.querySelector<HTMLElement>('.tiptap')!, { key: 'Enter', code: 'Enter' })
-      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1))
-      expect(onSend.mock.calls[0][1].userMessageParts).toContainEqual(
-        expect.objectContaining({
-          type: 'text',
-          text: event === 'Shift+Enter' ? expect.stringContaining(text) : `${text}\nFollow up`,
-          providerMetadata: {
-            cherry: {
-              composer: { version: 1, tokens: tokens.map((token) => expect.objectContaining(token)) }
-            }
-          }
-        })
-      )
+    // Dispatch before the runtime import resolves to reproduce typing into the loading fallback.
+    const input = screen.getByRole<HTMLTextAreaElement>('textbox')
+    let expectedText = `${text}\nFollow up`
+    let expectedTokens = tokens
+    const replaceQuote = event === 'replace quote' || event === 'replace with identical text'
+    if (event === 'dictate before' || event === 'dictate after' || replaceQuote) {
+      const start = event === 'dictate after' ? text.length : 0
+      const end = replaceQuote ? 'quoted context'.length : start
+      let transcript = '\nFollow up'
+      if (event === 'dictate before') {
+        transcript = 'quoted '
+        expectedText = transcript + text
+        expectedTokens = tokens.map((token) => ({ ...token, textOffset: token.textOffset + transcript.length }))
+      } else if (replaceQuote) {
+        transcript = event === 'replace quote' ? 'New text' : 'quoted context'
+        expectedText = `${transcript}\nreferenced context`
+        expectedTokens = [{ ...tokens[1], index: 0, textOffset: transcript.length + 1 }]
+      }
+      act(() => {
+        input.focus()
+        input.setSelectionRange(start, end)
+        expect(voiceTargetManager.insertIntoCurrent(transcript, 'user_recovery')).toBe('inserted')
+      })
+    } else if (event === 'Shift+Enter') {
+      input.setSelectionRange(text.length, text.length)
+      fireEvent.keyDown(input, { key: 'Enter', code: 'Enter', shiftKey: true })
+      expect(input).toHaveValue(`${text}\n`)
+    } else if (event === 'compositionend') {
+      fireEvent.compositionStart(input)
+      fireEvent.compositionEnd(input, { target: { value: `${text}\nFollow up` } })
+    } else {
+      fireEvent.change(input, { target: { value: `${text}\nFollow up` } })
     }
-  )
+
+    expect(await screen.findByText('Referenced note')).toBeVisible()
+    if (replaceQuote) expect(screen.queryByText('Selected quote')).not.toBeInTheDocument()
+    else expect(screen.getByText('Selected quote')).toBeVisible()
+    fireEvent.keyDown(view.container.querySelector<HTMLElement>('.tiptap')!, { key: 'Enter', code: 'Enter' })
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1))
+    expect(onSend.mock.calls[0][1].userMessageParts).toContainEqual(
+      expect.objectContaining({
+        type: 'text',
+        text: event === 'Shift+Enter' ? expect.stringContaining(text) : expectedText,
+        providerMetadata: {
+          cherry: {
+            composer: { version: 1, tokens: expectedTokens.map((token) => expect.objectContaining(token)) }
+          }
+        }
+      })
+    )
+  })
 
   it('keeps knowledge instructions out of the draft and sent text after rebuilding an editor restored with a file', async ({
     onTestFinished

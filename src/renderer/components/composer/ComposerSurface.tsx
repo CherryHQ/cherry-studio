@@ -19,7 +19,7 @@ import SendMessageButton from '@renderer/components/SendMessageButton'
 import { useTabInputFocus } from '@renderer/hooks/tab'
 import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import { toast } from '@renderer/services/toast'
-import { voiceTargetManager } from '@renderer/services/voice'
+import { type VoiceReplaceRange, voiceTargetManager } from '@renderer/services/voice'
 import {
   getComposerShortcutLabel,
   matchesComposerShortcut,
@@ -61,17 +61,20 @@ function loadRuntime() {
 function rebaseFallbackDraftTokens(
   previousText: string,
   nextText: string,
-  tokens: readonly ComposerSerializedToken[] | undefined
+  tokens: readonly ComposerSerializedToken[] | undefined,
+  range?: VoiceReplaceRange
 ): ComposerSerializedToken[] | undefined {
   if (!tokens) return undefined
-  if (!tokens.length || previousText === nextText) return [...tokens]
+  if (!tokens.length || (previousText === nextText && range?.from === range?.to)) return [...tokens]
 
   const lengthDelta = nextText.length - previousText.length
-  let start = 0
-  while (start < Math.min(previousText.length, nextText.length) && previousText[start] === nextText[start]) start++
-
-  let end = previousText.length
-  while (end > start && end + lengthDelta > start && previousText[end - 1] === nextText[end + lengthDelta - 1]) end--
+  // A repeated prefix can make a text diff place an insertion inside the adjacent token.
+  let start = range?.from ?? 0
+  let end = range?.to ?? previousText.length
+  if (!range) {
+    while (start < Math.min(previousText.length, nextText.length) && previousText[start] === nextText[start]) start++
+    while (end > start && end + lengthDelta > start && previousText[end - 1] === nextText[end + lengthDelta - 1]) end--
+  }
 
   const rebased: ComposerSerializedToken[] = []
   for (const token of tokens) {
@@ -116,12 +119,8 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
     []
   )
   const sendBlockedReasonRef = useRef(props.sendBlockedReason)
-  const editableRef = useRef(props.editable)
-  editableRef.current = props.editable
-  const textRef = useRef(props.text)
-  const onTextChangeRef = useRef(props.onTextChange)
-  textRef.current = props.text
-  onTextChangeRef.current = props.onTextChange
+  const propsRef = useRef(props)
+  propsRef.current = props
 
   const fallbackVoiceAdapterRef = useRef<
     Pick<QuickPanelInputAdapter, 'captureReplaceRange' | 'replaceRange'> | undefined
@@ -135,7 +134,8 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
           : { from: selectionRef.current.start, to: selectionRef.current.end }
       },
       replaceRange: (range, insertedText) => {
-        const current = textRef.current.replace(/\r\n?/g, '\n')
+        const { text, draftTokens, onTextChange } = propsRef.current
+        const current = text.replace(/\r\n?/g, '\n')
         if (
           !Number.isInteger(range.from) ||
           !Number.isInteger(range.to) ||
@@ -151,7 +151,9 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
         const nextPosition = range.from + normalizedText.length
         selectionRef.current = { start: nextPosition, end: nextPosition }
         intentRef.current.preservePlainText = true
-        onTextChangeRef.current(nextText)
+        if (draftTokens?.length)
+          onTextChange(nextText, rebaseFallbackDraftTokens(current, nextText, draftTokens, range))
+        else onTextChange(nextText)
         return true
       }
     }
@@ -174,7 +176,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       owner: window,
       captureReplaceRange: () => voiceInputAdapterRef.current.captureReplaceRange?.() ?? null,
       replaceRange: (range, text) =>
-        editableRef.current !== false && (voiceInputAdapterRef.current.replaceRange?.(range, text) ?? false)
+        propsRef.current.editable !== false && (voiceInputAdapterRef.current.replaceRange?.(range, text) ?? false)
     })
   }, [voiceSourceEntityId, voiceTargetId])
 
