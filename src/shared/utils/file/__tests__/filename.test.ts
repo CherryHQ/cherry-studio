@@ -7,7 +7,6 @@ import {
   validateFileName,
   validateRenamedFileName
 } from '../filename'
-import { isValidPosixFileName, isValidWindowsFileName, sanitizeFilename, validateFileName } from '../filename'
 
 describe('Windows device names with superscript digits', () => {
   it.each(['COM¹', 'COM²', 'COM³', 'LPT¹', 'LPT²', 'LPT³'])('recognizes %s with an extension', (device) => {
