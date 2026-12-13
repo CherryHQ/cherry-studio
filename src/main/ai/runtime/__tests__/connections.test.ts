@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -2076,6 +2076,19 @@ describe('local protocol processes', () => {
     toolApprovalRegistry.dispatch(approval.request.approvalId, { approved: true })
     await sending
     expect(JSON.parse(text())).toMatchObject({ output: expect.stringContaining(expected), exitStatus: { exitCode } })
+  })
+
+  it('runs an ACP terminal with a relative cwd inside the session workspace', async () => {
+    const sub = path.join(cwd, 'sub')
+    await mkdir(sub)
+    const { connection, events, text } = create('acp', 'terminal-relative-cwd')
+    await connection.start(cwd)
+    const sending = connection.send(input)
+    const approval = await waitForApproval(events)
+    expect(approval.request.input.cwd).toBe(sub)
+    toolApprovalRegistry.dispatch(approval.request.approvalId, { approved: true })
+    await sending
+    expect(JSON.parse(text())).toMatchObject({ output: await realpath(sub), exitStatus: { exitCode: 0 } })
   })
 
   it('performs declared file and terminal callbacks only after write/execution approval', async () => {
