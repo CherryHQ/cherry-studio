@@ -894,7 +894,7 @@ describe('All archive actions', () => {
     mocks.pagesByPath.set('/archives', [
       {
         items: [
-          { id: 'topics:same', entityId: 'same', domain: 'topics', name: 'Archived topic', deletedAt: 200 },
+          { id: 'paintings:same', entityId: 'same', domain: 'paintings', name: 'Archived painting', deletedAt: 200 },
           { id: 'files:same', entityId: 'same', domain: 'files', name: 'Archived file', deletedAt: 100 }
         ]
       }
@@ -910,46 +910,18 @@ describe('All archive actions', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Select all visible items' }))
     await user.click(screen.getByRole('button', { name: 'Restore 2' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Restore 1' })).toBeEnabled())
-    expect(screen.getByRole('checkbox', { name: 'Select Archived topic' })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Select Archived painting' })).not.toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Select Archived file' })).toBeChecked()
-    expect(mocks.mutate).toHaveBeenCalledWith('POST', '/topics/:id/restore', { params: { id: 'same' } })
+    expect(mocks.mutate).toHaveBeenCalledWith('POST', '/paintings/:id/restore', { params: { id: 'same' } })
     expect(mocks.ipcRequest).toHaveBeenCalledWith('file.batch_restore', { ids: ['same'] })
     expect(toast.warning).toHaveBeenCalledWith('Restored 1 item; 1 failed')
-  })
-
-  it('offers a way into a conversation restored from the mixed All tab', async () => {
-    // All is the default tab, so this is the path most restores actually take — it reaches
-    // the topic action through the per-domain map rather than TopicArchiveSection directly.
-    mocks.pagesByPath.set('/archives', [
-      {
-        items: [
-          { id: 'topics:t1', entityId: 't1', domain: 'topics', name: 'Archived topic', deletedAt: 200 },
-          { id: 'files:f1', entityId: 'f1', domain: 'files', name: 'Archived file', deletedAt: 100 }
-        ]
-      }
-    ])
-    const user = userEvent.setup()
-    render(
-      <AllArchiveSection retentionDays={30} isBatchMode={false} isPermanentDeleting={false} onRequestDelete={vi.fn()} />
-    )
-
-    await user.click(screen.getAllByRole('button', { name: 'Restore' })[0])
-
-    await waitFor(() => expect(toast.success).toHaveBeenCalled())
-    const config = vi.mocked(toast.success).mock.calls.at(-1)?.[0]
-    if (!config || typeof config === 'string' || !config.action) {
-      throw new Error('expected the topic restore toast to carry the conversation link')
-    }
-    expect(config.title).toBe('Restored')
-    await config.action.onClick()
-    expect(mocks.openRoute).toHaveBeenCalledWith('/app/chat', { topicId: 't1' })
   })
 
   it('offers a way back into a Session restored from the mixed All tab', async () => {
     mocks.pagesByPath.set('/archives', [
       {
         items: [
-          { id: 'topics:t1', entityId: 't1', domain: 'topics', name: 'Archived topic', deletedAt: 200 },
+          { id: 'paintings:p1', entityId: 'p1', domain: 'paintings', name: 'Archived painting', deletedAt: 200 },
           { id: 'sessions:s1', entityId: 's1', domain: 'sessions', name: 'Archived session', deletedAt: 200 }
         ]
       }
@@ -975,7 +947,7 @@ describe('All archive actions', () => {
     mocks.pagesByPath.set('/archives', [
       {
         items: [
-          { id: 'topics:t1', entityId: 't1', domain: 'topics', name: 'Archived topic', deletedAt: 200 },
+          { id: 'sessions:s1', entityId: 's1', domain: 'sessions', name: 'Archived session', deletedAt: 200 },
           { id: 'files:f1', entityId: 'f1', domain: 'files', name: 'Archived file', deletedAt: 100 }
         ]
       }
@@ -999,8 +971,8 @@ describe('All archive actions', () => {
     await act(async () => {})
     mocks.refresh.mockClear()
     const changes = [
-      { endpoint: '/topics', kind: 'membership' },
-      { endpoint: '/assistants', kind: 'membership' }
+      { endpoint: '/agent-sessions', kind: 'membership' },
+      { endpoint: '/agents', kind: 'membership' }
     ] as const
     await act(async () => MockDataApiUtils.emitDataChange([...changes]))
     expect(mocks.refresh).toHaveBeenCalledTimes(1)
@@ -1016,8 +988,8 @@ describe('All archive actions', () => {
     let pending: PendingPermanentDelete | undefined
     mocks.mutate.mockImplementation(async () => {
       MockDataApiUtils.emitDataChange([
-        { endpoint: '/topics', kind: 'membership' },
-        { endpoint: '/assistants', kind: 'membership' }
+        { endpoint: '/paintings', kind: 'membership' },
+        { endpoint: '/agents', kind: 'membership' }
       ])
       expect(mocks.refresh).not.toHaveBeenCalled()
     })
@@ -1041,11 +1013,11 @@ describe('All archive actions', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Select all visible items' }))
     await user.click(screen.getByRole('button', { name: 'Delete Permanently 2' }))
     expect(await runPendingRequest(pending)).toEqual({
-      succeeded: ['topics:same'],
+      succeeded: ['paintings:same'],
       failed: [{ id: 'files:same', error: 'File unavailable' }]
     })
     expect(mocks.refresh).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('checkbox', { name: 'Select Archived topic' })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Select Archived painting' })).not.toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Select Archived file' })).toBeChecked()
     await act(async () => MockDataApiUtils.emitDataChange([{ endpoint: '/files/entries', kind: 'membership' }]))
     expect(mocks.refresh).toHaveBeenCalledTimes(2)
@@ -1071,8 +1043,8 @@ describe('All archive actions', () => {
     expect(pending?.fileEntryIds).toEqual(['same'])
     expect(mocks.mutate).not.toHaveBeenCalled()
     expect(mocks.ipcRequest).not.toHaveBeenCalled()
-    expect(await runPendingRequest(pending)).toEqual({ succeeded: ['topics:same', 'files:same'], failed: [] })
-    expect(mocks.mutate).toHaveBeenCalledWith('DELETE', '/topics/:id', {
+    expect(await runPendingRequest(pending)).toEqual({ succeeded: ['paintings:same', 'files:same'], failed: [] })
+    expect(mocks.mutate).toHaveBeenCalledWith('DELETE', '/paintings/:id', {
       params: { id: 'same' },
       query: { permanent: true }
     })
