@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useInvalidateCache } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
-// eslint-disable-next-line barrel/closed -- Bypass the flow barrel so chat startup does not touch TopicMessageFlowCanvas.
+// oxlint-disable-next-line barrel/closed -- Bypass the flow barrel so chat startup does not touch TopicMessageFlowCanvas.
 import {
   buildTopicMessageFlowLiveState,
   type TopicMessageFlowLiveState
@@ -40,6 +40,8 @@ import { useToolApprovalBridge } from './hooks/useToolApprovalBridge'
 import { useTopicMessagesCache, type UseTopicMessagesCacheParams } from './hooks/useTopicMessagesCache'
 
 const logger = loggerService.withContext('useChatRuntimeState')
+const EMPTY_LIVE_MESSAGES: CherryUIMessage[] = []
+const EMPTY_LIVE_EXECUTIONS: ActiveExecution[] = []
 
 export interface ChatTurnInput {
   text: string
@@ -62,6 +64,7 @@ interface UseChatRuntimeStateParams {
   refresh: () => Promise<void>
   activeNodeId: string | null
   messagesCacheMutate: UseTopicMessagesCacheParams['mutate']
+  messagesCacheWrite?: UseTopicMessagesCacheParams['writeCache']
   assistant?: Assistant
   composerModelId?: UniqueModelId
   onBranchLiveStateChange?: (state: TopicMessageFlowLiveState | null) => void
@@ -112,6 +115,7 @@ export function useChatRuntimeState({
   refresh,
   activeNodeId,
   messagesCacheMutate,
+  messagesCacheWrite,
   assistant,
   composerModelId,
   onBranchLiveStateChange
@@ -141,32 +145,39 @@ export function useChatRuntimeState({
     else dispatchLocateMessage(messageListRuntimeRef.current, messageId, highlight)
   }, [])
 
-  const [branchLiveMessages, setBranchLiveMessages] = useState<CherryUIMessage[]>([])
-  const [branchLiveExecutions, setBranchLiveExecutions] = useState<ActiveExecution[]>([])
-  const [branchLiveActiveNodeOverride, setBranchLiveActiveNodeOverride] = useState<{
-    previousActiveNodeId: string | null
-    activeNodeId: string
-  } | null>(null)
+  const currentTopicIdRef = useRef(topic.id)
+  currentTopicIdRef.current = topic.id
+  const [branchLiveState, setBranchLiveState] = useState<{
+    topicId: string
+    messages: CherryUIMessage[]
+    executions: ActiveExecution[]
+    activeNodeOverride: { previousActiveNodeId: string | null; activeNodeId: string } | null
+  }>(() => ({
+    topicId: topic.id,
+    messages: EMPTY_LIVE_MESSAGES,
+    executions: EMPTY_LIVE_EXECUTIONS,
+    activeNodeOverride: null
+  }))
+  const branchLiveMessages = branchLiveState.topicId === topic.id ? branchLiveState.messages : EMPTY_LIVE_MESSAGES
+  const branchLiveExecutions = branchLiveState.topicId === topic.id ? branchLiveState.executions : EMPTY_LIVE_EXECUTIONS
+  const branchLiveActiveNodeOverride = branchLiveState.topicId === topic.id ? branchLiveState.activeNodeOverride : null
   const finishedBranchExecutionKeysRef = useRef<Set<number>>(new Set())
   const runtimeBranchLiveStatePublishedRef = useRef(false)
-  // Ref-guarded against <Activity> re-show: hide/show re-runs this effect with
-  // an unchanged topic.id, and the fresh [] literals would defeat React's
-  // setState bail-out and force a full chat-runtime re-render per tab switch.
   const branchLiveResetTopicIdRef = useRef(topic.id)
   useEffect(() => {
     if (branchLiveResetTopicIdRef.current === topic.id) return
     branchLiveResetTopicIdRef.current = topic.id
     finishedBranchExecutionKeysRef.current.clear()
-    runtimeBranchLiveStatePublishedRef.current = false
-    setBranchLiveMessages([])
-    setBranchLiveExecutions([])
-    setBranchLiveActiveNodeOverride(null)
   }, [topic.id])
   useEffect(() => {
-    setBranchLiveActiveNodeOverride((current) =>
-      current && current.previousActiveNodeId !== activeNodeId ? null : current
+    setBranchLiveState((current) =>
+      current.topicId === topic.id &&
+      current.activeNodeOverride &&
+      current.activeNodeOverride.previousActiveNodeId !== activeNodeId
+        ? { ...current, activeNodeOverride: null }
+        : current
     )
-  }, [activeNodeId])
+  }, [activeNodeId, topic.id])
   const branchActiveExecutions = useMemo(
     () => mergeActiveExecutions([...activeExecutions], branchLiveExecutions),
     [activeExecutions, branchLiveExecutions]
@@ -249,31 +260,53 @@ export function useChatRuntimeState({
     [toolApprovalComposerOverrides]
   )
 
-  const cache = useTopicMessagesCache({ topicId: topic.id, mutate: messagesCacheMutate })
+  const cache = useTopicMessagesCache({
+    topicId: topic.id,
+    mutate: messagesCacheMutate,
+    writeCache: messagesCacheWrite
+  })
   const seedMessagesCache = cache.seedReservedMessages
   const seedReservedMessages = useCallback(
     async (reservedMessages: CherryUIMessage[], options: ReservedMessageSeedOptions = {}) => {
+      const seedTopicId = topic.id
       const { activeExecutions: openedExecutions, preserveActiveNode } = options
-      errorToastsRef.current?.track(openedExecutions, reservedMessages)
-      if (reservedMessages.length > 0) {
+      if (currentTopicIdRef.current === seedTopicId) {
+        errorToastsRef.current?.track(openedExecutions, reservedMessages)
+      }
+      if (reservedMessages.length > 0 && currentTopicIdRef.current === seedTopicId) {
         const reservedExecutions = openedExecutions ?? []
         if (reservedExecutions.length > 0) {
           for (const execution of reservedExecutions) {
             finishedBranchExecutionKeysRef.current.delete(executionAttemptKey(execution))
           }
-          setBranchLiveExecutions((current) => mergeActiveExecutions(current, reservedExecutions))
         }
-        setBranchLiveMessages((current) => mergeMessagesById(current, reservedMessages))
-        if (!preserveActiveNode) {
-          const reservedActiveNodeId = reservedMessages.at(-1)?.id
-          if (reservedActiveNodeId) {
-            setBranchLiveActiveNodeOverride({ previousActiveNodeId: activeNodeId, activeNodeId: reservedActiveNodeId })
+        setBranchLiveState((current) => {
+          const base =
+            current.topicId === seedTopicId
+              ? current
+              : {
+                  topicId: seedTopicId,
+                  messages: EMPTY_LIVE_MESSAGES,
+                  executions: EMPTY_LIVE_EXECUTIONS,
+                  activeNodeOverride: null
+                }
+          const reservedActiveNodeId = !preserveActiveNode ? reservedMessages.at(-1)?.id : undefined
+          return {
+            topicId: seedTopicId,
+            messages: mergeMessagesById(base.messages, reservedMessages),
+            executions:
+              reservedExecutions.length > 0
+                ? mergeActiveExecutions(base.executions, reservedExecutions)
+                : base.executions,
+            activeNodeOverride: reservedActiveNodeId
+              ? { previousActiveNodeId: activeNodeId, activeNodeId: reservedActiveNodeId }
+              : base.activeNodeOverride
           }
-        }
+        })
       }
       await seedMessagesCache(reservedMessages, { preserveActiveNode })
     },
-    [activeNodeId, seedMessagesCache]
+    [activeNodeId, seedMessagesCache, topic.id]
   )
   const ensureConversation = useCallback(
     async ({ options }: ChatTurnInput) => {
@@ -399,45 +432,61 @@ export function useChatRuntimeState({
 
   const handleExecutionFinish = useCallback(
     (executionId: string, { attemptId, message, isAbort, isError }: ExecutionFinishEvent) => {
+      const finishTopicId = topic.id
       void autoReadService.consume({
         enabled: autoReadEnabled,
         message,
         attemptId,
         isAbort,
         isError,
-        eligible: message.id === branchFlowActiveNodeIdRef.current
+        eligible: currentTopicIdRef.current === finishTopicId && message.id === branchFlowActiveNodeIdRef.current
       })
       const finishedKey = attemptId
-      const treeCachePath = `/topics/${topic.id}/tree`
+      const treeCachePath = `/topics/${finishTopicId}/tree`
       void (async () => {
         try {
           await invalidateCache(treeCachePath)
         } catch (err) {
           logger.warn('failed to reconcile topic branch flow after execution finish', err as Error)
-        } finally {
-          finishedBranchExecutionKeysRef.current.add(finishedKey)
-          const replacementIsLive = branchActiveExecutionsRef.current.some(
-            (execution) =>
-              execution.executionId === executionId &&
-              execution.anchorMessageId === message.id &&
-              executionAttemptKey(execution) !== finishedKey
+        }
+        if (currentTopicIdRef.current !== finishTopicId) return
+        finishedBranchExecutionKeysRef.current.add(finishedKey)
+        const replacementIsLive = branchActiveExecutionsRef.current.some(
+          (execution) =>
+            execution.executionId === executionId &&
+            execution.anchorMessageId === message.id &&
+            executionAttemptKey(execution) !== finishedKey
+        )
+        const hasRemainingExecutions =
+          !replacementIsLive &&
+          branchActiveExecutionsRef.current.some(
+            (execution) => !finishedBranchExecutionKeysRef.current.has(executionAttemptKey(execution))
           )
-          setBranchLiveExecutions((current) =>
-            current.filter((execution) => executionAttemptKey(execution) !== finishedKey)
+        setBranchLiveState((current) => {
+          if (current.topicId !== finishTopicId) return current
+          const nextExecutions = current.executions.filter(
+            (execution) => executionAttemptKey(execution) !== finishedKey
           )
-          if (!replacementIsLive) {
-            const hasRemainingExecutions = branchActiveExecutionsRef.current.some(
-              (execution) => !finishedBranchExecutionKeysRef.current.has(executionAttemptKey(execution))
-            )
-            if (hasRemainingExecutions) {
-              setBranchLiveMessages((current) => current.filter((item) => item.id !== message.id))
-            } else {
-              setBranchLiveMessages([])
-              setBranchLiveActiveNodeOverride(null)
-              runtimeBranchLiveStatePublishedRef.current = false
-              onBranchLiveStateChange?.(null)
+          if (replacementIsLive) {
+            return { ...current, executions: nextExecutions }
+          }
+          if (hasRemainingExecutions) {
+            return {
+              ...current,
+              executions: nextExecutions,
+              messages: current.messages.filter((item) => item.id !== message.id)
             }
           }
+          return {
+            topicId: finishTopicId,
+            executions: nextExecutions,
+            messages: EMPTY_LIVE_MESSAGES,
+            activeNodeOverride: null
+          }
+        })
+        if (!replacementIsLive && !hasRemainingExecutions) {
+          runtimeBranchLiveStatePublishedRef.current = false
+          onBranchLiveStateChange?.(null)
         }
       })()
     },

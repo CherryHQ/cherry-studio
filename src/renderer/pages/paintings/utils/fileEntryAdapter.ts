@@ -1,3 +1,4 @@
+import { ipcApi } from '@renderer/ipc'
 import type { FileMetadata } from '@renderer/types/file'
 import type { FileEntry } from '@shared/data/types/file'
 
@@ -18,7 +19,7 @@ import type { FileEntry } from '@shared/data/types/file'
  * — no more v1 `FileMetadata` shape, no `getPhysicalPath` round-trip.
  */
 export async function fileEntryToMetadata(entry: FileEntry): Promise<FileMetadata> {
-  const path = await window.api.file.getPhysicalPath({ id: entry.id })
+  const path = await ipcApi.request('file.get_physical_path', { id: entry.id })
   const dottedExt = entry.ext ? `.${entry.ext}` : ''
   // Preserve the legacy `FileMetadata.name` on-disk filename shape while
   // paintings still carry FileMetadata. Rendering now uses the main-resolved

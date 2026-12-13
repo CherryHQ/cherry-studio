@@ -165,7 +165,7 @@ export function getWebSearchProviderApiKeyWebsite(providerId: WebSearchProviderI
 export function getWebSearchCapabilityTitleKey(capability: WebSearchCapability): string {
   if (capability === 'fetchUrls') return 'settings.tool.websearch.fetch_urls_provider'
   if (capability === 'searchImages') return 'settings.tool.websearch.search_images_provider'
-  return 'settings.tool.websearch.search_provider'
+  return 'settings.tool.websearch.keyword_search'
 }
 
 export function createWebSearchMenuEntry(

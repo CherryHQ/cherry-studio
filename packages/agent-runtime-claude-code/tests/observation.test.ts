@@ -149,6 +149,10 @@ it('attaches current background occupancy without replaying an earlier completio
           type: 'background-tasks',
           tasks: [{ task_id: 'child', task_type: 'local_agent', description: 'Still working' }]
         },
+        {
+          type: 'background-results',
+          result: { status: 'unknown', error: expect.objectContaining({ code: 'missing-result-origin' }) }
+        },
         { type: 'background-work-state', active: true }
       ])
     )

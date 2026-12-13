@@ -173,8 +173,8 @@ current database.
 
 FileManager starts one ungated pass during initialization. It also registers a 30-minute interval;
 an interval pass runs when the system has been idle for at least 60 seconds or no pass has completed
-for two hours. `runSweep()` invokes cleanup before its DB/file orphan reports, but that legacy IPC
-method has no renderer caller. Source services do not schedule the pass after deleting refs.
+for two hours. `runSweep()` invokes cleanup before its DB/file orphan reports, but that method
+is main-only and has no renderer caller. Source services do not schedule the pass after deleting refs.
 
 `hasPendingRestore()` is checked before discovery. A staged restore can have blobs on disk that are
 not yet referenced by the live DB, so cleanup reports `skipped` and examines nothing.

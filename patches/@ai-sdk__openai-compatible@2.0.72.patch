@@ -317,8 +317,8 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..9dc51316dfc387d145d141135d6291a3
        return {
 -        images: response2.data.map((item) => item.b64_json),
 +        images: response2.data.flatMap((item) => {
-+          if (typeof item.b64_json === 'string') return [item.b64_json];
-+          if (typeof item.url === 'string') return [item.url];
++          if (typeof item.b64_json === 'string' && item.b64_json.length > 0) return [item.b64_json];
++          if (typeof item.url === 'string' && item.url.length > 0) return [item.url];
 +          return [];
 +        }),
          warnings,
@@ -367,8 +367,8 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..9dc51316dfc387d145d141135d6291a3
      return {
 -      images: response.data.map((item) => item.b64_json),
 +      images: response.data.flatMap((item) => {
-+        if (typeof item.b64_json === 'string') return [item.b64_json];
-+        if (typeof item.url === 'string') return [item.url];
++        if (typeof item.b64_json === 'string' && item.b64_json.length > 0) return [item.b64_json];
++        if (typeof item.url === 'string' && item.url.length > 0) return [item.url];
 +        return [];
 +      }),
        warnings,
@@ -679,8 +679,8 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..6748f367b1b2d1a9fbe1e482d6dce32a
        return {
 -        images: response2.data.map((item) => item.b64_json),
 +        images: response2.data.flatMap((item) => {
-+          if (typeof item.b64_json === 'string') return [item.b64_json];
-+          if (typeof item.url === 'string') return [item.url];
++          if (typeof item.b64_json === 'string' && item.b64_json.length > 0) return [item.b64_json];
++          if (typeof item.url === 'string' && item.url.length > 0) return [item.url];
 +          return [];
 +        }),
          warnings,
@@ -729,8 +729,8 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..6748f367b1b2d1a9fbe1e482d6dce32a
      return {
 -      images: response.data.map((item) => item.b64_json),
 +      images: response.data.flatMap((item) => {
-+        if (typeof item.b64_json === 'string') return [item.b64_json];
-+        if (typeof item.url === 'string') return [item.url];
++        if (typeof item.b64_json === 'string' && item.b64_json.length > 0) return [item.b64_json];
++        if (typeof item.url === 'string' && item.url.length > 0) return [item.url];
 +        return [];
 +      }),
        warnings,

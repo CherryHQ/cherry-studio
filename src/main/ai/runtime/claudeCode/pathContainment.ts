@@ -2,7 +2,7 @@
  * Workspace path containment for Claude Code file tools.
  *
  * Resolves a tool-requested path against the session workspace and answers whether it stays inside
- * the allowed roots (workspace + agent data directory). Symlinks are canonicalized so an outside
+ * the allowed roots (workspace, agent data and enabled managed skills). Symlinks are canonicalized so an outside
  * target cannot look lexically inside; for not-yet-existing targets the nearest existing ancestor is
  * canonicalized and the missing suffix re-appended. Ambiguity (`~`, dangling symlinks, resolution
  * failure) counts as outside so the caller requires approval.
@@ -11,7 +11,7 @@
 import * as fs from 'node:fs'
 import path from 'node:path'
 
-import { canonicalizePathForContainment, isPathInside } from '@main/utils/file'
+import { canonicalizePathForContainment, isSameOrInside } from '@main/utils/file'
 
 async function resolveRealOrNearestExistingPath(targetPath: string): Promise<string> {
   try {
@@ -38,7 +38,8 @@ async function resolveRealOrNearestExistingPath(targetPath: string): Promise<str
 export async function isPathWithinAllowedRoots(
   cwd: string,
   agentDataPath: string,
-  requestedPath: string
+  requestedPath: string,
+  skillRoots: readonly string[] = []
 ): Promise<boolean> {
   if (requestedPath === '~' || requestedPath.startsWith('~/') || requestedPath.startsWith('~\\')) {
     return false
@@ -51,10 +52,5 @@ export async function isPathWithinAllowedRoots(
     canonicalizePathForContainment(absoluteTarget, { allowMissing: true })
   ])
   if (!resolvedTarget) return false
-  return (
-    resolvedTarget === resolvedWorkspace ||
-    isPathInside(resolvedTarget, resolvedWorkspace) ||
-    resolvedTarget === resolvedAgentDataPath ||
-    isPathInside(resolvedTarget, resolvedAgentDataPath)
-  )
+  return [resolvedWorkspace, resolvedAgentDataPath, ...skillRoots].some((root) => isSameOrInside(resolvedTarget, root))
 }

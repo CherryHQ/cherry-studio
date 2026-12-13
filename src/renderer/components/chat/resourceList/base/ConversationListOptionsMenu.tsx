@@ -41,6 +41,7 @@ type ConversationListSectionToggle = {
 }
 
 type ConversationListOptionsMenuProps<TMode extends string> = {
+  createGroupAction?: ConversationListMenuAction
   historyAction?: ConversationListMenuAction
   manageAction?: ConversationListMenuAction
   mode: TMode
@@ -61,6 +62,7 @@ const SORT_LABEL_KEYS: Record<ConversationListSortBy, string> = {
 const SORT_OPTIONS: ConversationListSortBy[] = ['lastActivityAt', 'createdAt', 'name', 'orderKey']
 
 export function ConversationListOptionsMenu<TMode extends string>({
+  createGroupAction,
   historyAction,
   manageAction,
   mode,
@@ -193,9 +195,10 @@ export function ConversationListOptionsMenu<TMode extends string>({
             />
           </DropdownMenuItem>
         )}
-        {(historyAction || manageAction) && (
+        {(createGroupAction || historyAction || manageAction) && (
           <>
             <DropdownMenuSeparator />
+            {createGroupAction && renderAction(createGroupAction)}
             {historyAction && renderAction(historyAction)}
             {manageAction && renderAction(manageAction)}
           </>

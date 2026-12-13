@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events'
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@logger', () => ({
@@ -18,15 +20,12 @@ vi.mock('ws', () => {
   return { default: Ctor, WebSocket: Ctor }
 })
 
+import WebSocket from 'ws'
+
 import { createQqAdapter } from '../qq/QqAdapter'
 
 function mockBinaryResponse(buf: Buffer, contentType = 'image/png'): Response {
-  return {
-    ok: true,
-    status: 200,
-    headers: new Headers({ 'content-type': contentType }),
-    arrayBuffer: () => Promise.resolve(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength))
-  } as unknown as Response
+  return new Response(new Uint8Array(buf), { status: 200, headers: { 'content-type': contentType } })
 }
 
 function mockOkJson(): Response {
@@ -62,11 +61,38 @@ function createAdapter(): any {
   })
 }
 
+class FakeWebSocket extends EventEmitter {
+  readyState: number = WebSocket.OPEN
+  send = vi.fn()
+  close = vi.fn(() => {
+    this.readyState = WebSocket.CLOSING
+  })
+}
+
+function mockGatewayStartupFetch() {
+  mockNetFetch.mockImplementation(async (url: string) => {
+    if (url.includes('getAppAccessToken')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ access_token: 'tok', expires_in: 7200 })
+      }
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ url: 'wss://gateway.qq.test' })
+    }
+  })
+}
+
 describe('QqAdapter connection lifecycle', () => {
   beforeEach(() => {
     mockNetFetch.mockReset()
+    vi.mocked(WebSocket).mockReset()
   })
   afterEach(() => {
+    vi.useRealTimers()
     vi.restoreAllMocks()
   })
 
@@ -90,6 +116,127 @@ describe('QqAdapter connection lifecycle', () => {
     if (!observedSignal) rejectStartup(new Error('test cleanup'))
     await expect(connecting).resolves.toBeUndefined()
     expect(observedSignal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('ignores late close events from a retired socket after OP_RECONNECT', async () => {
+    vi.useFakeTimers()
+    mockGatewayStartupFetch()
+    const sockets: FakeWebSocket[] = []
+    vi.mocked(WebSocket).mockImplementation(function WebSocketMock() {
+      const ws = new FakeWebSocket()
+      sockets.push(ws)
+      return ws as unknown as WebSocket
+    })
+
+    const adapter = createAdapter()
+    await adapter.connect()
+    expect(sockets).toHaveLength(1)
+    const ws1 = sockets[0]
+
+    ws1.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+    ws1.emit(
+      'message',
+      Buffer.from(
+        JSON.stringify({ op: 0, s: 1, t: 'READY', d: { session_id: 'sess-1', user: { id: '1', username: 'bot' } } })
+      )
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    expect(adapter.connected).toBe(true)
+
+    ws1.emit('message', Buffer.from(JSON.stringify({ op: 7 })))
+    await vi.advanceTimersByTimeAsync(1_000)
+
+    expect(sockets).toHaveLength(2)
+    const ws2 = sockets[1]
+    ws2.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+    ws2.emit('message', Buffer.from(JSON.stringify({ op: 0, s: 2, t: 'RESUMED', d: {} })))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(adapter.connected).toBe(true)
+
+    // Delayed TCP close from the retired first socket must not tear down ws2.
+    ws1.readyState = WebSocket.CLOSED
+    ws1.emit('close', 1000, Buffer.from('normal closure'))
+    expect(adapter.connected).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(sockets).toHaveLength(2)
+    expect(ws2.close).not.toHaveBeenCalled()
+
+    await adapter.disconnect()
+  })
+
+  it('does not leak a duplicate reconnect timer when OP_INVALID_SESSION is followed by socket close', async () => {
+    vi.useFakeTimers()
+    mockGatewayStartupFetch()
+    const sockets: FakeWebSocket[] = []
+    vi.mocked(WebSocket).mockImplementation(function WebSocketMock() {
+      const ws = new FakeWebSocket()
+      sockets.push(ws)
+      return ws as unknown as WebSocket
+    })
+
+    const adapter = createAdapter()
+    await adapter.connect()
+    const ws1 = sockets[0]
+
+    ws1.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+    ws1.emit(
+      'message',
+      Buffer.from(
+        JSON.stringify({ op: 0, s: 1, t: 'READY', d: { session_id: 'sess-1', user: { id: '1', username: 'bot' } } })
+      )
+    )
+    await vi.advanceTimersByTimeAsync(0)
+
+    ws1.emit('message', Buffer.from(JSON.stringify({ op: 9 })))
+    ws1.readyState = WebSocket.CLOSED
+    ws1.emit('close', 4009, Buffer.from('invalid session'))
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(sockets).toHaveLength(2)
+    const ws2 = sockets[1]
+    ws2.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+    ws2.emit(
+      'message',
+      Buffer.from(
+        JSON.stringify({ op: 0, s: 1, t: 'READY', d: { session_id: 'sess-2', user: { id: '1', username: 'bot' } } })
+      )
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    expect(adapter.connected).toBe(true)
+
+    // No leaked second reconnect timer should fire and replace ws2.
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(sockets).toHaveLength(2)
+    expect(ws2.close).not.toHaveBeenCalled()
+
+    await adapter.disconnect()
+  })
+
+  it('replaces any existing heartbeat interval on repeated OP_HELLO frames', async () => {
+    vi.useFakeTimers()
+    mockGatewayStartupFetch()
+    const sockets: FakeWebSocket[] = []
+    vi.mocked(WebSocket).mockImplementation(function WebSocketMock() {
+      const ws = new FakeWebSocket()
+      sockets.push(ws)
+      return ws as unknown as WebSocket
+    })
+
+    const adapter = createAdapter()
+    await adapter.connect()
+    const ws = sockets[0]
+
+    ws.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 1_000 } })))
+    ws.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 1_000 } })))
+    await vi.advanceTimersByTimeAsync(0)
+    ws.send.mockClear()
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    const heartbeats = ws.send.mock.calls.map(([raw]) => JSON.parse(String(raw))).filter((payload) => payload.op === 1)
+    expect(heartbeats).toHaveLength(1)
+
+    await adapter.disconnect()
   })
 })
 

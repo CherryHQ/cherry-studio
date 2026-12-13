@@ -94,11 +94,12 @@ function ChannelsSummary({ agentId }: { agentId: string }) {
             {pending ? (
               <>
                 <span className="ml-0.5">{t('library.config.dialogs.create.result.qr_pending')}</span>
+                {/* Underlined at rest, so the link variant's focus underline would not show; keep the halo. */}
                 <Button
                   type="button"
                   variant="link"
                   size="sm"
-                  className="ml-1.5 h-auto p-0 text-[13px] underline shadow-none"
+                  className="ml-1.5 h-auto p-0 text-[13px] underline shadow-none focus-visible:outline-solid"
                   onClick={() => setLoginId(channel.id)}>
                   {t('library.config.dialogs.create.result.qr_login')}
                 </Button>

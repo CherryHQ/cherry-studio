@@ -225,7 +225,8 @@ const TraceTree = ({ model, revision, handleClick, handleToggle }: TraceTreeProp
   return (
     <div
       data-testid="trace-table"
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md border border-border-subtle bg-card">
+      // The tree fills this clipped frame, so the frame shows the tree's keyboard focus.
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md border border-border-subtle bg-card has-[[role=tree]:focus-visible]:border-ring has-[[role=tree]:focus-visible]:outline-3">
       <div className={`${TRACE_ROW_GRID} z-[2] w-full shrink-0 border-border border-b-[0.5px] bg-card`}>
         <div className="flex h-8 min-w-0 items-center bg-background-subtle px-2 text-left font-medium text-muted-foreground text-xs max-[520px]:px-1">
           <span className="min-w-0 truncate">{t('trace.name')}</span>
@@ -242,6 +243,7 @@ const TraceTree = ({ model, revision, handleClick, handleToggle }: TraceTreeProp
           ref: scrollerRef,
           'data-testid': 'trace-list-scroll',
           role: 'tree',
+          className: 'focus-visible:outline-hidden',
           'aria-label': t('trace.label'),
           'aria-activedescendant': activeNodeId ? getTraceTreeItemId(activeNodeId) : undefined,
           tabIndex: 0,
@@ -321,7 +323,9 @@ const TraceTreeRow = memo(function TraceTreeRow({
       aria-level={depth + 1}
       aria-expanded={hasChildren ? isExpanded : undefined}
       tabIndex={-1}
-      className={`${TRACE_ROW_GRID} h-8 w-full overflow-hidden border-border-subtle border-b-[0.5px] px-2 text-xs hover:cursor-pointer hover:bg-accent max-[520px]:px-1 [&>div]:min-w-0 ${isActive ? 'bg-accent' : ''}`}
+      // Forced colors drop the accent, so the active row takes the system highlight; adjust-none
+      // keeps text backplates from covering it.
+      className={`${TRACE_ROW_GRID} h-8 w-full overflow-hidden border-border-subtle border-b-[0.5px] px-2 text-xs hover:cursor-pointer hover:bg-accent max-[520px]:px-1 [&>div]:min-w-0 ${isActive ? 'bg-accent forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:forced-color-adjust-none forced-colors:[&_*]:text-[HighlightText]!' : ''}`}
       onClick={(event) => {
         event.preventDefault()
         handleClick(node.id)

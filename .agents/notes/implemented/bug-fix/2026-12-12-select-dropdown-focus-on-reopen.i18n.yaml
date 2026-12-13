@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-select-dropdown-focus-on-reopen.md
+2026-12-12-select-dropdown-focus-on-reopen.md: 76535ba804ba66d55640ffb276417c0d8e273f2e
+2026-12-12-select-dropdown-focus-on-reopen.zh.md: cf0ba121f0c37888078fb5b30abb4aab510fdaf8

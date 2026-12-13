@@ -65,7 +65,7 @@ async function resolveHandlePath(handle: FileHandle): Promise<AbsoluteFilePath |
   if (isFilePathHandle(handle)) return handle.path
 
   try {
-    return await window.api.file.getPhysicalPath({ id: handle.entryId })
+    return await ipcApi.request('file.get_physical_path', { id: handle.entryId })
   } catch (error) {
     logger.warn('resolveHandlePath: no physical path for entry', { entryId: handle.entryId, error })
     return undefined

@@ -22,7 +22,7 @@ import {
 import { useToolApproval } from '../hooks/useToolApproval'
 import { ArgKey, ArgsSection, ArgsSectionTitle, ArgsTable, ArgValue, ResponseSection } from '../shared/ArgsTable'
 import { DeferredToolDetails } from '../shared/DeferredToolDetails'
-import { getEffectiveStatus, SkeletonSpan, ToolStatusIndicator, TruncatedIndicator } from '../shared/GenericTools'
+import { getEffectiveStatus, SkeletonSpan, ToolStatusIndicator } from '../shared/GenericTools'
 import { ToolApprovalOutcome } from '../shared/ToolApprovalOutcome'
 import { ToolDisclosure, type ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { ToolResultLinkList } from '../shared/ToolResultLinkList'
@@ -127,7 +127,8 @@ const MessageMcpTool: FC<Props> = ({ toolResponse }) => {
           <TitleContent>
             <ToolName className="min-w-0 items-center gap-1">
               <span className="truncate">
-                {tool.serverName} : {tool.name}
+                {/* A built-in tool such as a failed render_ui reaches this card without a server. */}
+                {tool.serverName ? `${tool.serverName} : ${tool.name}` : tool.name}
               </span>
             </ToolName>
             <TitleActions>
@@ -362,21 +363,21 @@ function DeferredMcpMedia({ resultRef }: { resultRef: DeferredToolResultRef }) {
   )
 }
 
-// Unified tool response content component
+type RenderedResponse = { kind: 'highlighted'; content: string } | { kind: 'plain'; content: string }
+
 const ExpandedToolResponseContent: FC<{
   args: string | Record<string, unknown> | Record<string, unknown>[] | undefined
   isStreaming: boolean
   response?: unknown
 }> = ({ args, isStreaming, response }) => {
+  const { t } = useTranslation()
   const { highlightCode } = useCodeStyle()
   const [showArgs, setShowArgs] = useState(false)
   const [showResponse, setShowResponse] = useState(false)
-  const [highlightedResponse, setHighlightedResponse] = useState<string>('')
+  const [renderedResponse, setRenderedResponse] = useState<RenderedResponse | null>(null)
   const [responseImages, setResponseImages] = useState<Array<{ src: string }>>([])
   const [responseLinks, setResponseLinks] = useState<ToolResultLinkData[]>([])
-  const [isTruncated, setIsTruncated] = useState(false)
-  const [originalLength, setOriginalLength] = useState(0)
-  const highlightedForRef = useRef<{ response: unknown; highlight: typeof highlightCode } | null>(null)
+  const highlightedForRef = useRef<{ response: unknown; highlight: typeof highlightCode | null } | null>(null)
 
   useEffect(() => {
     const argsTimer = window.setTimeout(() => setShowArgs(true), TOOL_ARGS_RENDER_DELAY_MS)
@@ -408,36 +409,34 @@ const ExpandedToolResponseContent: FC<{
   // Extract and highlight response when available
   useEffect(() => {
     if (!showResponse || !response) return
-    // Skip when the last completed highlight already covers these inputs — an
-    // <Activity> re-show re-runs this effect with an unchanged response, and
-    // the unconditional clear+shiki pass would flash and re-pay the highlight.
+    // Reuse completed output on Activity re-show to avoid flashing and repeating the work.
     const last = highlightedForRef.current
-    if (last && last.response === response && last.highlight === highlightCode) return
+    if (last && last.response === response && (last.highlight === null || last.highlight === highlightCode)) return
 
     let cancelled = false
 
     const highlight = async () => {
-      setHighlightedResponse('')
+      setRenderedResponse(null)
       setResponseImages([])
       setResponseLinks([])
-      setIsTruncated(false)
-      setOriginalLength(0)
       const { text: previewContent, images, links } = extractPreviewContent(response)
       if (cancelled) return
       setResponseImages(images)
       setResponseLinks(links)
-      const {
-        data: truncatedContent,
-        isTruncated: wasTruncated,
-        originalLength: origLen
-      } = truncateOutput(previewContent)
-      if (cancelled) return
-      setIsTruncated(wasTruncated)
-      setOriginalLength(origLen)
-      const result = truncatedContent ? await highlightCode(truncatedContent, 'json') : ''
+      if (!previewContent) {
+        highlightedForRef.current = { response, highlight: null }
+        return
+      }
+      // Skip Shiki tokenization above the truncation threshold so large inline outputs stay readable and responsive.
+      if (truncateOutput(previewContent).isTruncated) {
+        highlightedForRef.current = { response, highlight: null }
+        setRenderedResponse({ kind: 'plain', content: previewContent })
+        return
+      }
+      const result = await highlightCode(previewContent, 'json')
       if (cancelled) return
       highlightedForRef.current = { response, highlight: highlightCode }
-      setHighlightedResponse(result)
+      setRenderedResponse(result ? { kind: 'highlighted', content: result } : null)
     }
 
     if (window.requestIdleCallback) {
@@ -469,7 +468,7 @@ const ExpandedToolResponseContent: FC<{
     if (entries.length === 0) return null
     return (
       <ArgsSection>
-        <ArgsSectionTitle>Arguments</ArgsSectionTitle>
+        <ArgsSectionTitle>{t('message.tools.sections.args')}</ArgsSectionTitle>
         <ArgsTable>
           <tbody>
             {entries.map(([key, value]) => (
@@ -502,16 +501,25 @@ const ExpandedToolResponseContent: FC<{
       {/* Response */}
       {response !== undefined &&
         response !== null &&
-        (highlightedResponse || responseImages.length > 0 || responseLinks.length > 0) && (
+        (renderedResponse || responseImages.length > 0 || responseLinks.length > 0) && (
           <ResponseSection>
-            <ArgsSectionTitle>Response</ArgsSectionTitle>
-            {highlightedResponse && (
-              <MarkdownContainer className="markdown" dangerouslySetInnerHTML={{ __html: highlightedResponse }} />
+            <ArgsSectionTitle>{t('message.tools.sections.response')}</ArgsSectionTitle>
+            {renderedResponse?.kind === 'highlighted' && (
+              <MarkdownContainer className="markdown" dangerouslySetInnerHTML={{ __html: renderedResponse.content }} />
             )}
-            {isTruncated && <TruncatedIndicator originalLength={originalLength} />}
+            {renderedResponse?.kind === 'plain' && (
+              <pre className="m-0 whitespace-pre-wrap wrap-break-word font-(family-name:--code-font-family) text-xs leading-normal text-foreground">
+                {renderedResponse.content}
+              </pre>
+            )}
             <ToolResultLinkList links={responseLinks} />
             {responseImages.map((img, idx) => (
-              <img key={idx} src={img.src} alt="Tool output" style={{ maxWidth: 300, borderRadius: 4, marginTop: 8 }} />
+              <img
+                key={idx}
+                src={img.src}
+                alt={t('message.tools.output_image_alt')}
+                style={{ maxWidth: 300, borderRadius: 4, marginTop: 8 }}
+              />
             ))}
           </ResponseSection>
         )}
@@ -580,7 +588,7 @@ const ActionButton = ({ className, type = 'button', ...props }: ComponentPropsWi
   <button
     type={type}
     className={[
-      'flex h-5 cursor-pointer items-center justify-center rounded border-none bg-transparent px-1 text-[11px] text-muted-foreground opacity-70 transition-all duration-200 hover:bg-accent hover:text-foreground hover:opacity-100 focus-visible:bg-accent focus-visible:text-foreground focus-visible:opacity-100 focus-visible:outline-none',
+      'flex h-5 cursor-pointer items-center justify-center rounded border-none bg-transparent px-1 text-[11px] text-muted-foreground opacity-70 transition-all duration-200 hover:bg-accent hover:text-foreground hover:opacity-100 focus-visible:bg-accent focus-visible:text-foreground focus-visible:opacity-100',
       className
     ]
       .filter(Boolean)

@@ -224,7 +224,7 @@ function applySettingsInput(
     patch.mcps = unique(input.mcpServerIds)
   }
   if (input.disabledTools !== undefined) {
-    const isPi = agentType === 'pi' || agentType === 'pi-durable'
+    const isPi = agentType === 'pi-durable'
     const requested = input.disabledTools.map((id) => (isPi ? normalizePiDisabledToolId(id) : id))
     const catalog = builtinToolIds(agentType)
     assertKnownIds(

@@ -15,4 +15,5 @@ find-simplifications
 cherry-regression-test
 product-guide
 gh-attach
-capture-ui
+verification
+cherry-settings-ui

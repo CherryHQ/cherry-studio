@@ -58,6 +58,7 @@ function DialogOverlay({ className, onPointerDown, ...props }: React.ComponentPr
 
 type DialogContentSize = 'sm' | 'default' | 'lg' | 'xl'
 type DialogContentMotion = 'directional' | 'fade-scale'
+type DialogSurface = 'default' | 'bare'
 
 const dialogContentSizeClass: Record<DialogContentSize, string> = {
   sm: 'sm:max-w-sm',
@@ -75,6 +76,7 @@ type DialogContentProps = React.ComponentProps<typeof DialogPrimitive.Content> &
   overlayClassName?: string
   showCloseButton?: boolean
   size?: DialogContentSize
+  surface?: DialogSurface
 }
 
 /**
@@ -100,6 +102,7 @@ function DialogContent({
   onEscapeKeyDown,
   onPointerDownOutside,
   size = 'default',
+  surface = 'default',
   style,
   ref,
   ...props
@@ -158,7 +161,8 @@ function DialogContent({
         className={cn(
           // no-drag punches the dialog's area out of any titlebar drag region it overlaps,
           // so the close button stays clickable when the dialog reaches max height (Electron).
-          'fixed top-[50%] left-[50%] z-[80] grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-3xl border-0 bg-card p-6 text-card-foreground shadow-xl [-webkit-app-region:no-drag]',
+          'fixed top-[50%] left-[50%] z-[80] w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] outline-none [-webkit-app-region:no-drag]',
+          surface === 'default' && 'grid gap-4 rounded-3xl border-0 bg-card p-6 text-card-foreground shadow-xl',
           'data-[state=open]:animate-in data-[state=open]:ease-[cubic-bezier(0.16,1,0.3,1)] data-[state=open]:animation-duration-[260ms] data-[state=open]:fade-in-0',
           'data-[state=closed]:animate-out data-[state=closed]:ease-[cubic-bezier(0.4,0,1,1)] data-[state=closed]:animation-duration-[200ms] data-[state=closed]:fade-out-0',
           motion === 'directional' &&
@@ -198,7 +202,7 @@ function DialogContent({
             {showCloseButton && (
               <DialogPrimitive.Close
                 data-slot="dialog-close"
-                className="absolute top-4 right-4 rounded-md opacity-70 transition-opacity hover:opacity-100 focus:outline-hidden focus-visible:bg-accent focus-visible:opacity-100 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4">
+                className="absolute top-4 right-4 rounded-md opacity-70 transition-opacity hover:opacity-100 focus-visible:bg-accent focus-visible:opacity-100 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4">
                 <XIcon />
                 <span className="sr-only">{closeLabel}</span>
               </DialogPrimitive.Close>
@@ -259,6 +263,7 @@ export {
   DialogHeader,
   DialogOverlay,
   DialogPortal,
+  type DialogSurface,
   DialogTitle,
   DialogTrigger
 }

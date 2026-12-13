@@ -1,6 +1,7 @@
 import type { LucideProps } from 'lucide-react'
 import {
   BotMessageSquare,
+  ChartColumn,
   Clock,
   Code,
   Database,
@@ -47,7 +48,8 @@ export const SIDEBAR_ICON_COMPONENTS = {
   notes: NotepadText,
   api_gateway: ({ size, ...props }: LucideProps) => (
     <GatewayIcon {...props} width={size} height={size} viewBox="0 0 640 640" />
-  )
+  ),
+  usage: ChartColumn
 } satisfies Record<SidebarAppId, SidebarIconComponent>
 
 const RESOURCE_ICON_COMPONENTS = {
@@ -73,6 +75,9 @@ const FILLED_PATHS: Partial<Record<SidebarGlyph, string>> = {
     'M6 2h7v5a2 2 0 0 0 2 2h5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-.897a5.2 5.2 0 0 0 2.776-.216l.668.669a2.2 2.2 0 0 0 3.112-3.112l-.669-.668A5.2 5.2 0 0 0 4 8.897V4a2 2 0 0 1 2-2Z M15 2l5 5h-5Z M8.192 16.061l1.374 1.373a.8.8 0 0 1-1.132 1.132l-1.373-1.374a3.8 3.8 0 1 1 1.131-1.131Z',
   notes:
     'M6 4h1V2h2v2h2V2h2v2h2V2h2v2h1a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z M8 9v2h6V9Z M8 13v2h8v-2Z M8 17v2h5v-2Z',
+  // ChartColumn's open axis path would fill as a wedge; only the bars are filled.
+  usage:
+    'M4.5 20v-6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v6z M10 20V9a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v11z M15.5 20V4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v16z',
   knowledgeBase:
     'M21 5a9 3 0 1 1-18 0 9 3 0 1 1 18 0Z M3 8c4 2.4 14 2.4 18 0v4c0 4-18 4-18 0Z M3 15c4 2.4 14 2.4 18 0v4c0 4-18 4-18 0Z',
   topic:

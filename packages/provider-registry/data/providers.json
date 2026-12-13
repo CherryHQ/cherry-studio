@@ -760,9 +760,9 @@
       "id": "radeon-cloud",
       "metadata": {
         "website": {
-          "apiKey": "https://developer.amd.com.cn/radeon/tokenfactory?source=cherry-studio",
+          "apiKey": "https://developer.amd.com.cn/login?source=pJDtMPfnY&returnUrl=https%3A%2F%2Fdeveloper.amd.com.cn%2Fradeon%2Ftokenfactory",
           "docs": "https://developer.amd.com.cn/radeon/",
-          "models": "https://developer.amd.com.cn/radeon/tokenfactory?source=cherry-studio",
+          "models": "https://developer.amd.com.cn/login?source=pJDtMPfnY&returnUrl=https%3A%2F%2Fdeveloper.amd.com.cn%2Fradeon%2Ftokenfactory",
           "official": "https://developer.amd.com.cn/radeon/"
         }
       },
@@ -1077,7 +1077,6 @@
           "official": "https://openai.com/codex"
         }
       },
-      "modelListSource": "registry",
       "name": "OpenAI Codex"
     },
     {
@@ -3001,5 +3000,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "838dd44dfad6e333"
+  "version": "62fc3b9b203e6d18"
 }

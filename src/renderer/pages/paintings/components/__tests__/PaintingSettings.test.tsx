@@ -210,10 +210,14 @@ describe('Seedream size source switching', () => {
       })
       return (
         <>
-          <button onClick={() => void switchModel({ providerId: draft.providerId, modelId: 'doubao-seedream-5-5' })}>
+          <button
+            type="button"
+            onClick={() => void switchModel({ providerId: draft.providerId, modelId: 'doubao-seedream-5-5' })}>
             Select Seedream
           </button>
-          <button onClick={() => setOpen(true)}>Open settings</button>
+          <button type="button" onClick={() => setOpen(true)}>
+            Open settings
+          </button>
           {open && <PaintingSettings painting={draft} onConfigChange={update} />}
         </>
       )
@@ -304,4 +308,49 @@ describe('Seedream size source switching', () => {
       expect(validateSeedreamImageParams(params())).toBeUndefined()
     }
   )
+})
+
+describe('PaintingSettings Nano Banana 3 upscale resolution', () => {
+  const hint = '8K upscale requires an input of at least 2K (or longest side ≥ 4096px). Upscale to 2K first.'
+
+  function renderUpscaleSettings(upscale8kDisabled: boolean) {
+    const model = 'gemini-nano-banana-3'
+    const support = ModelListSchema.parse(catalog).models.find((entry) => entry.id === model)?.imageGeneration
+    if (!support?.modes.upscale) throw new Error('Missing Nano Banana 3 upscale support')
+    vi.mocked(useImageGenerationSupport).mockReturnValue(support)
+    const onConfigChange = vi.fn()
+    renderWithI18n(
+      <PaintingSettings
+        painting={{ ...painting, providerId: 'gemini', model, mode: 'upscale', params: { imageResolution: '2K' } }}
+        inputImageCount={1}
+        upscale8kDisabled={upscale8kDisabled}
+        onConfigChange={onConfigChange}
+      />
+    )
+    return onConfigChange
+  }
+
+  it('disables only 8K and explains the input size requirement', () => {
+    const onConfigChange = renderUpscaleSettings(true)
+    const eightK = screen.getByRole('button', { name: '8K' })
+    expect(eightK).toBeDisabled()
+    fireEvent.click(eightK)
+    expect(onConfigChange).not.toHaveBeenCalled()
+    expect(screen.getByText(hint)).toBeVisible()
+    for (const tier of ['4K', '2K']) {
+      const chip = screen.getByRole('button', { name: tier })
+      expect(chip).toBeEnabled()
+      fireEvent.click(chip)
+      expect(onConfigChange).toHaveBeenLastCalledWith({ params: { imageResolution: tier } })
+    }
+  })
+
+  it('allows 8K and hides the hint when the gate is inactive', () => {
+    const onConfigChange = renderUpscaleSettings(false)
+    const eightK = screen.getByRole('button', { name: '8K' })
+    expect(eightK).toBeEnabled()
+    fireEvent.click(eightK)
+    expect(onConfigChange).toHaveBeenCalledWith({ params: { imageResolution: '8K' } })
+    expect(screen.queryByText(hint)).not.toBeInTheDocument()
+  })
 })

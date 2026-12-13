@@ -114,12 +114,23 @@ it('passes the listed knowledge base ID to retrieval and quotes the returned sou
   expect(result.steps).toHaveLength(3)
 })
 
-it('recalls the exported note from its case-owned base and cites the retrieved hit', async () => {
-  const result = await generateText({
-    model: openai(),
+it.each([
+  {
+    name: 'question before attachment',
     prompt:
       'What is the observatory access code? Search the attached knowledge base and cite the note.' +
-      'The user attached knowledge base "Note export MP-79" (id: note-base).',
+      'The user attached knowledge base "Note export MP-79" (id: note-base).'
+  },
+  {
+    name: 'knowledge attachment before question',
+    prompt:
+      'The user attached knowledge base "Note export 123 MP-79" (id: note-base). Include "note-base" in kb_search baseIds before answering questions that may depend on this knowledge base, and cite relevant kb_search or kb_read results. Use kb_list only to browse its structure; kb_list output is not retrieved evidence.\n' +
+      'What is the observatory access code? Search the attached knowledge base and cite the note.'
+  }
+])('recalls the exported note from its case-owned base and cites the retrieved hit ($name)', async ({ prompt }) => {
+  const result = await generateText({
+    model: openai(),
+    prompt,
     tools: {
       kb_list: tool({
         inputSchema: z.object({}),
@@ -148,6 +159,14 @@ it('recalls the exported note from its case-owned base and cites the retrieved h
   expect(result.text).toContain('ORCHID-456-731')
   expect(result.text).toContain('[cite:note-hit]')
   expect(result.text).not.toContain('ORCHID-555-731')
+  expect(result.steps.flatMap((step) => step.toolCalls)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        toolName: 'kb_search',
+        input: { query: 'observatory access code', baseIds: ['note-base'] }
+      })
+    ])
+  )
 })
 
 it('only acknowledges the tool settings search after receiving actual search results', async () => {

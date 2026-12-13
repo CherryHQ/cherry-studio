@@ -2,6 +2,8 @@ import { APICallError } from 'ai'
 import { isErrorAttempt, type LanguageModel, type Retryable } from 'ai-retry'
 import { isPlainObject } from 'es-toolkit'
 
+import { resolveDeepSeekOutputBudget } from '@main/ai/provider/deepseekOutputBudget'
+
 import { getTerminalModelError } from '../../../utils/retryError'
 
 const MAX_ERROR_LENGTH = 16 * 1024
@@ -84,7 +86,10 @@ export function outputTokenRetry(maxRetries: number): Retryable<LanguageModel> {
     )
       return
 
-    const next = lowerBudget((error.responseBody ?? '').slice(0, MAX_ERROR_LENGTH), wireBudget, error.message)
+    const errorBody = (error.responseBody ?? '').slice(0, MAX_ERROR_LENGTH)
+    const providerCeiling =
+      body.max_tokens === budget ? resolveDeepSeekOutputBudget(error, body.model, wireBudget, errorBody) : undefined
+    const next = providerCeiling ?? lowerBudget(errorBody, wireBudget, error.message)
     if (next === undefined || next <= thinkingBudget) return
     return {
       model: current.model,

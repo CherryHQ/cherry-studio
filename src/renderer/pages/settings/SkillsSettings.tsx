@@ -92,14 +92,16 @@ export function SkillsSettings() {
 
   return (
     <SettingsContentBody
-      className="min-h-0 flex-1 overflow-hidden p-0 pt-4"
-      innerClassName="flex min-h-0 max-w-none flex-1 flex-col">
-      <Tabs value={scope} onValueChange={setScope} className="min-h-0 flex-1">
+      width="wide"
+      className="min-h-0 flex-1 overflow-hidden"
+      innerClassName="flex min-h-0 flex-1 flex-col">
+      <Tabs variant="line" value={scope} onValueChange={setScope} className="min-h-0 flex-1">
         <TabsContent value={scope} className="mt-0 flex min-h-0 flex-1 flex-col">
           <ResourceCatalogView
             resourceType="skill"
             variant="settings"
             title={t('settings.skills.title')}
+            description={t('settings.skills.description')}
             headerActions={
               <Dialog>
                 <Tooltip title={t('settings.skills.settings.title')} asChild>
@@ -107,9 +109,9 @@ export function SkillsSettings() {
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      className="text-muted-foreground"
+                      className="size-8 text-muted-foreground"
                       aria-label={t('settings.skills.settings.title')}>
-                      <Settings size={16} aria-hidden />
+                      <Settings className="size-3.5" aria-hidden />
                     </Button>
                   </DialogTrigger>
                 </Tooltip>
@@ -177,12 +179,12 @@ export function SkillsSettings() {
                       variant="ghost"
                       size="icon-sm"
                       aria-label={t('settings.skills.filterLabel')}
-                      className={cn('text-muted-foreground', enabledOnly && 'text-primary')}>
-                      <Filter size={16} aria-hidden />
+                      className={cn('size-8', enabledOnly ? 'text-primary' : 'text-muted-foreground')}>
+                      <Filter className="size-3.25" aria-hidden />
                     </Button>
                   </DropdownMenuTrigger>
                 </Tooltip>
-                <DropdownMenuContent align="start" className="min-w-44">
+                <DropdownMenuContent align="end" className="min-w-44">
                   <DropdownMenuCheckboxItem checked={enabledOnly} onCheckedChange={setEnabledOnly}>
                     {enabledOnlyLabel}
                   </DropdownMenuCheckboxItem>
@@ -190,7 +192,7 @@ export function SkillsSettings() {
               </DropdownMenu>
             }
             toolbarFooter={
-              <TabsList className="shrink-0 [&_[data-slot=tabs-trigger]]:px-4" aria-label={t('settings.skills.title')}>
+              <TabsList className="shrink-0" aria-label={t('settings.skills.title')}>
                 <TabsTrigger value="all">{t('common.all')}</TabsTrigger>
                 <TabsTrigger value="system">{t('settings.skills.tabs.system')}</TabsTrigger>
                 <TabsTrigger value="builtin">{t('settings.skills.tabs.builtin')}</TabsTrigger>
@@ -201,6 +203,11 @@ export function SkillsSettings() {
               void navigate({ to: '/settings/skills/$skillId', params: { skillId: skill.id }, search: { scope } })
             }
             onLaunchSkill={launchSkill}
+            onManagePlugin={(pluginId) =>
+              void navigate(
+                pluginId ? { to: '/settings/plugins/$pluginId', params: { pluginId } } : { to: '/settings/plugins' }
+              )
+            }
             filterResource={filterResource}
           />
         </TabsContent>

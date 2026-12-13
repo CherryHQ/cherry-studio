@@ -6,11 +6,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
 import { ipcApi } from '@renderer/ipc'
+import type { CliConfigTarget } from '@shared/cliConfig'
 import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import type { AgentEntity } from '@shared/data/types/agent'
 import { createUniqueModelId } from '@shared/data/types/model'
 import { CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
-import type { CliConfigTarget } from '@shared/utils/cliConfig'
 
 import { useLocalAgentModelSelection } from '../useLocalAgentModelSelection'
 
@@ -74,7 +74,7 @@ beforeEach(() => {
       const { targets } = input as { targets: CliConfigTarget[] }
       return {
         files: targets.map((target) => ({ target, path: `/test/${target}`, content: disk.get(target) ?? null }))
-      } as never
+      }
     }
     if (route === 'ai.local_agents.select_model') {
       const selection = input as {
@@ -90,7 +90,7 @@ beforeEach(() => {
           sourceModelId: selection.sourceModelId,
           sourceModelViaGateway: selection.sourceModelViaGateway
         }
-      } as never
+      }
     }
     throw new Error(`Unexpected route ${route}`)
   })

@@ -7,7 +7,7 @@ import {
 } from '@cherrystudio/agent-runtime/cli'
 import { reasoningEffortLabel } from '@renderer/utils/reasoning'
 import {
-  ACP_LAUNCH_BYPASS_VALUE,
+  getLocalAgentPreset,
   getLocalPermissionChoice,
   type LocalAgentConfigChoice,
   type LocalAgentConfigOption,
@@ -44,11 +44,22 @@ const CANONICAL_PERMISSION_MODE_ORDER: readonly AgentPermissionMode[] = [
   'bypassPermissions'
 ]
 
+const canonicalModeDescriptionKeys = new Map<string, Readonly<Record<string, string>>>([
+  [
+    'codex-mode',
+    {
+      workspace: 'local_agents.modes.workspace_native_approval_description',
+      manualReview: 'local_agents.modes.workspace_manual_approval_description',
+      autoReview: 'agent.settings.tooling.permissionMode.auto.description'
+    }
+  ]
+])
+
 export function isUnifiedLocalPermissionMode(mode?: LocalAgentSelection): boolean {
   return hasPermissionModeChoices(mode)
 }
 
-export function resolveUnifiedLocalPermissionModes(mode?: LocalAgentSelection) {
+export function resolveUnifiedLocalPermissionModes(mode?: LocalAgentSelection, t?: TFunction) {
   if (!mode || !isUnifiedLocalPermissionMode(mode)) return undefined
   return {
     id: mode.id,
@@ -62,13 +73,15 @@ export function resolveUnifiedLocalPermissionModes(mode?: LocalAgentSelection) {
       const choice = getLocalPermissionChoice(mode, canonicalMode)
       if (!choice) return []
       const { value, name, description } = choice
+      const descriptionKey = canonicalModeDescriptionKeys.get(mode.id)?.[value]
       return [
         {
           canonicalMode,
           value,
-          ...(mode.nativePermissionNames && canonicalMode !== 'plan' && value !== ACP_LAUNCH_BYPASS_VALUE
+          ...(mode.nativePermissionNames && canonicalMode !== 'plan' && !choice.usesCanonicalLabel
             ? { name, description }
-            : {})
+            : {}),
+          ...(t && descriptionKey && { description: t(descriptionKey) })
         }
       ]
     })
@@ -80,7 +93,7 @@ export function findLocalPlanModeOption(mode?: LocalAgentSelection) {
   return mode.options.find((option) => option.permissionMode === 'plan' && !requiresPermissionConfirmation(option))
 }
 
-export function findLocalDefaultNonPlanOption(mode: LocalAgentSelection, planValue: string) {
+export function findLocalDefaultNonPlanOption(mode: LocalAgentSelection, planValue: string, presetId?: string) {
   const candidates = mode.options.filter(
     (option) =>
       option.value !== planValue &&
@@ -88,7 +101,12 @@ export function findLocalDefaultNonPlanOption(mode: LocalAgentSelection, planVal
       option.permissionMode !== 'plan' &&
       !requiresPermissionConfirmation(option)
   )
-  return candidates.find((option) => option.permissionMode === 'default') ?? candidates[0]
+  const presetDefault = getLocalAgentPreset(presetId)?.defaultMode?.currentValue
+  return (
+    candidates.find((option) => option.value === presetDefault) ??
+    candidates.find((option) => option.permissionMode === 'default') ??
+    candidates[0]
+  )
 }
 
 // Translate recognized native descriptions exactly; custom permission semantics stay intact.

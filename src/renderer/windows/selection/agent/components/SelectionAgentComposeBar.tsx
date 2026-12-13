@@ -268,7 +268,7 @@ const SelectionQuote: FC<SelectionQuoteProps> = ({ text, onRemove }) => {
         showArrow={false}
         contentProps={{ className: QUOTE_TOOLTIP_CONTENT_CLASS_NAME }}
         triggerProps={{ tabIndex: 0, 'aria-label': t('selection.action.builtin.quote') }}>
-        <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-sm">
+        <div className="flex min-w-0 items-center gap-1.5 rounded-sm text-muted-foreground text-sm">
           <TextQuote className="size-3.5 shrink-0" />
           <span className="min-w-0 truncate">{text.replace(/\s+/g, ' ').trim()}</span>
         </div>

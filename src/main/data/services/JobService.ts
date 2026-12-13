@@ -112,12 +112,11 @@ export class JobService {
           .orderBy(desc(jobTable.createdAt), desc(jobTable.id))
       : db.select().from(jobTable).orderBy(desc(jobTable.createdAt), desc(jobTable.id))
 
-    const rows =
-      filter.limit !== undefined
-        ? filter.offset !== undefined
-          ? baseQuery.limit(filter.limit).offset(filter.offset).all()
-          : baseQuery.limit(filter.limit).all()
-        : baseQuery.all()
+    // SQLite uses LIMIT -1 for an unbounded offset. Drizzle omits a negative numeric limit unless it is bound.
+    const rows = baseQuery
+      .limit(sql.placeholder('limit'))
+      .offset(filter.offset ?? 0)
+      .all({ limit: filter.limit ?? -1 })
 
     return rows.map((r) => this.rowToSnapshot(r))
   }

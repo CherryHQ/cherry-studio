@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { createServer, type ListenOptions, Server } from 'node:net'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -39,12 +40,34 @@ vi.mock('@logger', () => ({
 vi.mock('../app', async () => {
   const { Elysia } = await import('elysia')
   const { node } = await import('@elysia/node')
-  return { buildApp: () => new Elysia({ adapter: node() }).get('/health', () => 'ok') }
+  const ipv6Identities: Record<string, string> = { '::': '0.0.0.0', '::1': '127.0.0.1' }
+  return {
+    buildApp: ({ host }: { host: string }) =>
+      new Elysia({ adapter: node() }).get('/health', () => 'ok').get('/identity', () => ipv6Identities[host] ?? host)
+  }
 })
 
 import { ApiGatewayService } from '../ApiGatewayService'
 import { mapGatewayBindError } from '../bindError'
 import { ApiGateway } from '../server'
+
+async function hasIPv6Loopback(): Promise<boolean> {
+  await using fixture = createServer()
+  try {
+    await once(fixture.listen({ host: '::1', port: 0 }), 'listening')
+    return true
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'EAFNOSUPPORT' || code === 'EADDRNOTAVAIL') return false
+    throw error
+  }
+}
+
+async function expectServing(address: string, port: number, identity: string): Promise<void> {
+  const response = await fetch(`http://${address}:${port}/identity`, { headers: { Connection: 'close' } })
+  expect(response.status).toBe(200)
+  expect(await response.text()).toBe(identity)
+}
 
 describe('ApiGateway server lifecycle', () => {
   let gateway: ApiGateway | null = null
@@ -123,7 +146,7 @@ describe('ApiGateway server lifecycle', () => {
     context.skip('This platform permits binding TCP port 1001; no real privileged-port EACCES fixture')
   })
 
-  it('keeps occupied-port failures as EADDRINUSE without permission recovery', async () => {
+  it('turns an occupied-port failure into a public diagnostic instead of a raw EADDRINUSE', async () => {
     const occupied = createServer()
     await new Promise<void>((resolve) => occupied.listen({ host: '127.0.0.1', port: 0 }, resolve))
     try {
@@ -138,11 +161,72 @@ describe('ApiGateway server lifecycle', () => {
         (error: unknown) => error
       )
       expect(error).toMatchObject({ code: 'EADDRINUSE', syscall: 'listen' })
-      expect(mapGatewayBindError(error, endpoint, 'public')).toBe(error)
+      const diagnostic = mapGatewayBindError(error, endpoint, 'public') as Error
+      expect(diagnostic.message).toContain(String(address.port))
+      expect(diagnostic.message).toContain('already in use')
+      expect(diagnostic.cause).toBe(error)
       expect(gateway.isRunning()).toBe(false)
     } finally {
       await new Promise<void>((resolve, reject) => occupied.close((error) => (error ? reject(error) : resolve())))
     }
+  })
+
+  it.for(['0.0.0.0', '127.0.0.1'])(
+    'keeps the gateway on %s serving both loopbacks when a second starts',
+    async (host, context) => {
+      if (!(await hasIPv6Loopback())) context.skip('IPv6 loopback is unavailable')
+
+      const occupant = new ApiGateway({ host, port: 0 })
+      const contenderHost = host === '0.0.0.0' ? '127.0.0.1' : '0.0.0.0'
+      let port: number
+      try {
+        await occupant.start()
+        port = occupant.getPort()
+        gateway = new ApiGateway({ host: contenderHost, port })
+        await expect(gateway.start()).rejects.toMatchObject({
+          code: 'EADDRINUSE',
+          syscall: 'listen',
+          address: '127.0.0.1',
+          port
+        })
+        expect(gateway.isRunning()).toBe(false)
+        expect(gateway.getHosts()).toEqual([])
+        await expectServing('127.0.0.1', port, host)
+        await expectServing('[::1]', port, host)
+      } finally {
+        await occupant.stop()
+      }
+
+      await gateway.start()
+      expect(gateway.isRunning()).toBe(true)
+      await expectServing('127.0.0.1', port, contenderHost)
+      await expectServing('[::1]', port, contenderHost)
+    }
+  )
+
+  it.for(['::', '0.0.0.0'])('rejects a port with a single-family wildcard listener on %s', async (host, context) => {
+    const ipv6Only = host === '::'
+    if (ipv6Only && !(await hasIPv6Loopback())) context.skip('IPv6 loopback is unavailable')
+
+    await using occupant = createServer((socket) => {
+      socket.once('data', () => {
+        socket.end('HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\noccupant-A')
+      })
+    })
+    await once(occupant.listen({ host, port: 0, ipv6Only }), 'listening')
+    const address = occupant.address()
+    if (!address || typeof address === 'string') throw new Error('TCP fixture has no address')
+    const { port } = address
+    gateway = new ApiGateway({ host: '127.0.0.1', port })
+    await expect(gateway.start()).rejects.toMatchObject({
+      code: 'EADDRINUSE',
+      syscall: 'listen',
+      address: ipv6Only ? '::1' : '127.0.0.1',
+      port
+    })
+    expect(gateway.isRunning()).toBe(false)
+    expect(gateway.getHosts()).toEqual([])
+    await expectServing(ipv6Only ? '[::1]' : '127.0.0.1', port, 'occupant-A')
   })
 
   it('reports a controlled second-bind IPv6 refusal with its assigned port and releases IPv4', async () => {

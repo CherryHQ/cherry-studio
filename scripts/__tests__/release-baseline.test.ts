@@ -78,6 +78,7 @@ afterEach(() => {
 })
 
 // These steps target Ubuntu runners; Windows Bash cannot consume native fixture paths.
+// oxlint-disable-next-line native-platform/explicit-tags -- The fixture feeds POSIX paths to Bash.
 describe.skipIf(process.platform === 'win32')('release preparation baseline', () => {
   it.each(['deleted', 'draft'])('prepares 2.1.2 with the withdrawn changes when 2.1.1 is %s', (state) => {
     const fixture = createFixture()

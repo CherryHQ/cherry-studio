@@ -274,13 +274,17 @@ describe('AgentBrowserRuntimeHost', () => {
     expect(runtime.get('session-a')?.loading).toBe(false)
   })
 
-  it('clears only chat selections after an agent browser press', async () => {
+  it('clears only chat selections after an agent browser press, even behind a hidden Activity #messages', async () => {
     const outside = document.createElement('div')
     outside.textContent = 'Outside selection'
+    const hiddenMessages = document.createElement('div')
+    hiddenMessages.id = 'messages'
+    hiddenMessages.style.display = 'none'
+    hiddenMessages.textContent = 'Hidden warm topic'
     const messages = document.createElement('div')
     messages.id = 'messages'
     messages.textContent = 'Chat selection'
-    document.body.append(outside, messages)
+    document.body.append(outside, hiddenMessages, messages)
 
     runtime.ensure('session-a', 'https://example.com/')
     const view = render(<Harness visible />)

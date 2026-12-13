@@ -38,7 +38,7 @@ vi.mock('@main/core/platform', () => ({
     return mocks.isWin
   }
 }))
-vi.mock('@main/services/codeCli', () => ({ getHermesHome: mocks.getHermesHome }))
+vi.mock('@main/services/localRuntime', () => ({ getHermesHome: mocks.getHermesHome }))
 vi.mock('@main/utils/processRunner', async (importOriginal) => ({
   ...(await importOriginal<typeof ProcessRunner>()),
   crossPlatformSpawn: mocks.spawn

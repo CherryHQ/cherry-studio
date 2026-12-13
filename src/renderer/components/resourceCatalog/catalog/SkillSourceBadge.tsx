@@ -8,6 +8,7 @@ const SOURCE_LABEL_KEYS: Record<string, string> = {
   builtin: 'settings.skills.source.builtin',
   local: 'settings.skills.source.local',
   marketplace: 'settings.skills.source.marketplace',
+  plugin: 'settings.skills.source.plugin',
   system: 'settings.skills.source.system',
   zip: 'settings.skills.source.zip'
 }

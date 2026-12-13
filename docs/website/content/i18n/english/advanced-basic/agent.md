@@ -31,9 +31,9 @@ The easiest way to use it: tell the Agent what you want to accomplish and let it
 
 ## Permission Modes
 
-When an Agent works with files or commands, you can choose one of five permission modes, from most cautious to most hands-off: **Ask Before Acting / Plan Only / Auto-accept Edits / Approve for Me / Full Access**. Use the more hands-off modes only for unattended runs (such as Channels or Scheduled Tasks).
+When an Agent works with files or commands, you can choose one of five permission modes, from most cautious to most hands-off: **Ask Before Acting / Plan Mode / Auto-accept Edits / Approve for Me / Full Access**. Use the more hands-off modes only for unattended runs (such as Channels or Scheduled Tasks).
 
-<figure><img src="../../../assets/906c724fab374eec468add69.webp" alt="Permission mode dropdown listing Ask Before Acting, Plan Only, Auto-accept Edits, Approve for Me and Full Access"><figcaption><p>The five permission modes</p></figcaption></figure>
+<figure><img src="../../../assets/906c724fab374eec468add69.webp" alt="Permission mode dropdown listing Ask Before Acting, Plan Mode, Auto-accept Edits, Approve for Me and Full Access"><figcaption><p>The five permission modes</p></figcaption></figure>
 
 ***
 

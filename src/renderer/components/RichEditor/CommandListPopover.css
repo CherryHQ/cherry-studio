@@ -54,8 +54,10 @@
     position: relative;
   }
 
-  .command-list-popover [data-index]:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: -2px;
+  /* Focus stays in the editor; forced colors drop the fill, so outline the active item. */
+  @media (forced-colors: active) {
+    .command-list-popover [data-index][data-active] {
+      outline: 2px solid;
+    }
   }
 }

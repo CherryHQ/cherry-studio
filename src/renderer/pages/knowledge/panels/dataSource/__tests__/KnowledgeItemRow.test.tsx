@@ -427,7 +427,9 @@ describe('KnowledgeItemRow', () => {
   })
 
   it('shows the copy percentage while preparing a directory', () => {
-    mockUseSharedCacheValue.mockReturnValue(38)
+    mockUseSharedCacheValue.mockImplementation((key) =>
+      key === 'knowledge.item.directory_copy_progress.directory-1' ? 38 : undefined
+    )
 
     render(
       <KnowledgeItemRow item={createDirectoryItem({ id: 'directory-1', status: 'preparing' })} {...defaultHandlers} />
@@ -813,6 +815,30 @@ describe('KnowledgeItemRow', () => {
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith('数据源重新索引失败: reindex failed')
     })
+  })
+
+  it('shows a blocked rebuild after the directory row is remounted', () => {
+    const reason = 'Move the individually added documents to the knowledge base root.'
+    const row = (
+      <KnowledgeItemRow item={createDirectoryItem({ id: 'folder-1', status: 'completed' })} {...defaultHandlers} />
+    )
+    const initial = render(row)
+    expect(screen.getByText('就绪')).toBeVisible()
+    initial.unmount()
+
+    mockUseSharedCacheValue.mockImplementation((key) =>
+      key === 'knowledge.item.reindex_blocked.folder-1' ? reason : undefined
+    )
+    const blocked = render(row)
+    expect(screen.getByText(reason)).toBeVisible()
+    expect(screen.getByText('失败')).toBeVisible()
+    expect(screen.queryByText('就绪')).not.toBeInTheDocument()
+    blocked.unmount()
+
+    mockUseSharedCacheValue.mockReturnValue(undefined)
+    render(row)
+    expect(screen.getByText('就绪')).toBeVisible()
+    expect(screen.queryByText(reason)).not.toBeInTheDocument()
   })
 
   it.each(['completed', 'failed'] as const)('shows reindex for %s items', (status) => {

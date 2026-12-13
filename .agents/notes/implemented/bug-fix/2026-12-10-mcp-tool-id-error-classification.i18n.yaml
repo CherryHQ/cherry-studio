@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-10-mcp-tool-id-error-classification.md
+2026-12-10-mcp-tool-id-error-classification.md: 3ddb20fd299b610829d65397aa2895bba6bcc3ee
+2026-12-10-mcp-tool-id-error-classification.zh.md: 11de5c436f91f4d36f53c6d35ec9591d2e22834b

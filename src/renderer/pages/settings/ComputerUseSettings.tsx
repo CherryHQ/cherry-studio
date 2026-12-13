@@ -1,9 +1,10 @@
+import { RefreshCw } from 'lucide-react'
 import { Fragment, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 import useSWRMutation from 'swr/mutation'
 
-import { Button, Switch, HelpTooltip } from '@cherrystudio/ui'
+import { Button, HelpTooltip, Switch, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import {
@@ -13,13 +14,24 @@ import {
   SettingRow,
   SettingRowTitle,
   SettingsContentColumn,
-  SettingsPageHeader
+  SettingsPageHeader,
+  SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { ipcApi } from '@renderer/ipc'
 import { isLinux } from '@renderer/utils/platform'
+import { cn } from '@renderer/utils/style'
+
+import { settingsFlatDividerClassName, settingsFlatGroupClassName } from './settingsStyles'
 
 const logger = loggerService.withContext('ComputerUseSettings')
 const PERMISSION_KEY = 'computer_use.get_permission_status'
+
+const permissionStatusKeys = {
+  denied: 'settings.computerUse.status.denied',
+  granted: 'settings.computerUse.status.granted',
+  unavailable: 'settings.computerUse.status.unavailable',
+  unknown: 'settings.computerUse.status.unknown'
+}
 
 export function ComputerUseSettings() {
   const { t } = useTranslation()
@@ -59,8 +71,8 @@ export function ComputerUseSettings() {
 
   return (
     <SettingsContentColumn>
-      <SettingsPageHeader title={t('settings.computerUse.title')} help={t('settings.computerUse.description')} />
-      <SettingGroup>
+      <SettingsPageHeader title={t('settings.computerUse.title')} description={t('settings.computerUse.description')} />
+      <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-6')}>
         <SettingRow className="flex-nowrap">
           <div className="min-w-0 flex-1">
             <SettingRowTitle className="flex items-center gap-1.5">
@@ -90,27 +102,22 @@ export function ComputerUseSettings() {
             }}
           />
         </SettingRow>
-        {saveError && (
-          <p role="alert" className="mt-2 text-error text-sm">
-            {t('settings.computerUse.controlError')}
-          </p>
-        )}
-        {isLinux && enabled && (
+        {isLinux && (
           <>
-            <SettingDivider />
-            <SettingRow className="flex-nowrap items-start">
+            <SettingDivider className={settingsFlatDividerClassName} />
+            <SettingRow className="flex-nowrap">
               <div className="min-w-0 flex-1">
-                <SettingRowTitle id="computer-use-global-input-title">
-                  {t('settings.computerUse.globalInput')}
+                <SettingRowTitle className={cn(!enabled && 'text-foreground-tertiary')}>
+                  <span id="computer-use-global-input-title">{t('settings.computerUse.globalInput')}</span>
+                  <HelpTooltip content={t('settings.computerUse.globalInputHelp')} />
                 </SettingRowTitle>
-                <SettingDescription id="computer-use-global-input-help">
+                <SettingDescription id="computer-use-global-input-help" className="sr-only">
                   {t('settings.computerUse.globalInputHelp')}
                 </SettingDescription>
               </div>
               <Switch
-                className="mt-0.5"
                 checked={globalInput}
-                disabled={saving}
+                disabled={saving || !enabled}
                 aria-labelledby="computer-use-global-input-title"
                 aria-describedby="computer-use-global-input-help"
                 onCheckedChange={async (value) => {
@@ -129,27 +136,64 @@ export function ComputerUseSettings() {
             </SettingRow>
           </>
         )}
-        <SettingDivider />
-        {busy && <SettingDescription role="status">{t('common.loading')}</SettingDescription>}
+        <SettingDivider className={settingsFlatDividerClassName} />
+        {saveError && (
+          <p role="alert" className="mt-2 text-sm text-error">
+            {t('settings.computerUse.controlError')}
+          </p>
+        )}
+      </SettingGroup>
+      <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle className="justify-start gap-1">
+          <span role="heading" aria-level={2}>
+            {t('settings.computerUse.permissions')}
+          </span>
+          <Tooltip content={t('settings.computerUse.recheck')}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground"
+              aria-label={t('settings.computerUse.recheck')}
+              disabled={busy}
+              onClick={() => {
+                reset()
+                void mutate()
+              }}>
+              <RefreshCw aria-hidden className="size-3.5" />
+            </Button>
+          </Tooltip>
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        {busy && (
+          <SettingDescription role="status" className="mt-0 flex min-h-8 items-center">
+            {t('common.loading')}
+          </SettingDescription>
+        )}
         {!error && data && (
           <>
             {data.permissions.length === 0 && (
-              <SettingDescription>{t('settings.computerUse.noPermissions')}</SettingDescription>
+              <SettingDescription className="mt-0 flex min-h-8 items-center">
+                {t('settings.computerUse.noPermissions')}
+              </SettingDescription>
             )}
             {data.permissions.map((permission, index) => {
               const id = permission.id
               const known = id === 'accessibility' || id === 'screenRecording'
-              const label = known ? t(`settings.computerUse.${id}`) : permission.label
+              const label =
+                id === 'accessibility'
+                  ? t('settings.computerUse.accessibility')
+                  : id === 'screenRecording'
+                    ? t('settings.computerUse.screenRecording')
+                    : permission.label
               return (
                 <Fragment key={id}>
-                  {index > 0 && <SettingDivider />}
-                  <SettingRow className="flex-nowrap" data-testid={`computer-use-permission-${id}`}>
+                  {index > 0 && <SettingDivider className={settingsFlatDividerClassName} />}
+                  <SettingRow data-testid={`computer-use-permission-${id}`}>
                     <div className="min-w-0 flex-1">
                       <SettingRowTitle>{label}</SettingRowTitle>
                       <SettingDescription className="mt-1">
-                        {t(
-                          `settings.computerUse.status.${permission.status === 'notDetermined' ? 'unknown' : permission.status}`
-                        )}
+                        {t(permissionStatusKeys[permission.status === 'notDetermined' ? 'unknown' : permission.status])}
                       </SettingDescription>
                     </div>
                     {known &&
@@ -159,6 +203,7 @@ export function ComputerUseSettings() {
                         <Button
                           variant="outline"
                           size="sm"
+                          className="ml-auto h-8"
                           disabled={busy}
                           aria-label={t('settings.computerUse.requestLabel', { permission: label })}
                           onClick={() => void trigger(id)}>
@@ -171,51 +216,52 @@ export function ComputerUseSettings() {
             })}
           </>
         )}
-        <div className="mt-3 flex flex-wrap items-center gap-3">
-          {(error || requestError) && (
-            <p role="alert" className="text-error text-sm">
-              {t('settings.computerUse.error')}
-            </p>
-          )}
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={() => {
-              reset()
-              void mutate()
-            }}>
-            {t('settings.computerUse.recheck')}
-          </Button>
-        </div>
+        {(error || requestError) && (
+          <p role="alert" className="mt-3 text-sm text-error">
+            {t('settings.computerUse.error')}
+          </p>
+        )}
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
-      <SettingGroup>
-        <SettingRowTitle>{t('settings.computerUse.approval.saved')}</SettingRowTitle>
+      <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.computerUse.approval.saved')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         {approvedApps.length === 0 && (
-          <SettingDescription>{t('settings.computerUse.approval.empty')}</SettingDescription>
+          <>
+            <SettingDescription className="mt-0 flex min-h-8 items-center">
+              {t('settings.computerUse.approval.empty')}
+            </SettingDescription>
+            <SettingDivider className={settingsFlatDividerClassName} />
+          </>
         )}
         {approvedApps.map((identity) => (
-          <SettingRow key={identity}>
-            <span className="min-w-0 flex-1 break-all text-sm">{identity}</span>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={saving}
-              onClick={async () => {
-                setSaving(true)
-                setSaveError(false)
-                try {
-                  await ipcApi.request('computer_use.revoke_approval', { identity })
-                } catch (error) {
-                  logger.warn('Failed to revoke application approval', error as Error)
-                  setSaveError(true)
-                } finally {
-                  setSaving(false)
-                }
-              }}>
-              {t('common.delete')}
-            </Button>
-          </SettingRow>
+          <Fragment key={identity}>
+            <SettingRow>
+              <span className="min-w-0 flex-1 text-sm break-all">{identity}</span>
+              <Button
+                variant="outline"
+                size="sm"
+                className="ml-auto h-8"
+                disabled={saving}
+                onClick={async () => {
+                  setSaving(true)
+                  setSaveError(false)
+                  try {
+                    await ipcApi.request('computer_use.revoke_approval', { identity })
+                  } catch (error) {
+                    logger.warn('Failed to revoke application approval', error as Error)
+                    setSaveError(true)
+                  } finally {
+                    setSaving(false)
+                  }
+                }}>
+                {t('common.delete')}
+              </Button>
+            </SettingRow>
+            <SettingDivider className={settingsFlatDividerClassName} />
+          </Fragment>
         ))}
       </SettingGroup>
     </SettingsContentColumn>

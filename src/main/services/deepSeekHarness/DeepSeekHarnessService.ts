@@ -10,8 +10,15 @@ import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isWin } from '@main/core/platform'
+import { getGatewayModelCatalog } from '@main/features/apiGateway/utils/models'
 import { t } from '@main/i18n'
-import { crossPlatformSpawn, executeCommand, terminateProcessTree, waitForProcessExit } from '@main/utils/processRunner'
+import {
+  createOutputTail,
+  crossPlatformSpawn,
+  executeCommand,
+  terminateProcessTree,
+  waitForProcessExit
+} from '@main/utils/processRunner'
 import { getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import { parseUniqueModelId, type Model, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
@@ -73,6 +80,7 @@ interface GatewayLaunch {
   apiKey: string
   env: NodeJS.ProcessEnv
   dispose: () => Promise<void>
+  setModel: (modelId: string) => boolean
 }
 
 interface GatewayTarget {
@@ -80,10 +88,20 @@ interface GatewayTarget {
   modelId: string
 }
 
-interface DeepSeekHarnessAcpLaunch {
-  nativeModel: string
-  gateway?: Omit<GatewayLaunch, 'apiKey'>
+interface PreparedAgentGateway {
+  patchPath: string
+  env: NodeJS.ProcessEnv
+  dispose: () => Promise<void>
+  contextWindow?: number
+  modelSwitch?: {
+    contextWindow?: number
+    pending(): { id: string; contextWindow?: number; authorize(): boolean } | undefined
+  }
 }
+
+export type DeepSeekHarnessModelOverride =
+  | { kind: 'native'; modelId: string }
+  | { kind: 'cherry'; modelId: UniqueModelId }
 
 @Injectable('DeepSeekHarnessService')
 @ServicePhase(Phase.WhenReady)
@@ -156,9 +174,32 @@ export class DeepSeekHarnessService extends BaseService {
     })
   }
 
-  async prepareAgent(sessionId?: string): Promise<DeepSeekHarnessAcpLaunch | undefined> {
+  async prepareAgent(
+    sessionId?: string,
+    overrideSelection?: DeepSeekHarnessModelOverride
+  ): Promise<{ nativeModel: string; gateway?: PreparedAgentGateway } | undefined> {
     return this.operationMutex.runExclusive(async () => {
-      const state = application.get('PreferenceService').get(CONFIGS_KEY)[CodeCli.DEEPSEEK_HARNESS]
+      if (overrideSelection?.kind === 'native') return undefined
+      const preferences = application.get('PreferenceService')
+      const state = preferences.get(CONFIGS_KEY)[CodeCli.DEEPSEEK_HARNESS]
+      if (overrideSelection?.kind === 'cherry') {
+        // Only the shipped ACP profile has the `acp` entry the gateway patch selects the model through.
+        if (!sessionId) throw new Error(t('deepseek_harness.gateway_requires_default_profile'))
+        const settings = normalizeDeepSeekHarnessSettings(state?.providers[CLI_API_GATEWAY_PROVIDER_ID]?.config)
+        const target = this.resolveGatewayTarget(overrideSelection.modelId)
+        const { patchPath, env, dispose } = await this.prepareGatewayLaunch(target, settings, 'acp', sessionId, {
+          includeCatalog: false
+        })
+        return {
+          nativeModel: JSON.stringify([DEEPSEEK_HARNESS_GATEWAY_ROUTE, target.modelId]),
+          gateway: {
+            patchPath,
+            env,
+            dispose,
+            contextWindow: target.model.contextWindow
+          }
+        }
+      }
       if (!state?.current) return
       const selected = state.providers[state.current]
       const uniqueModelId = selected?.modelId
@@ -171,10 +212,33 @@ export class DeepSeekHarnessService extends BaseService {
       // Only the shipped ACP profile has the `acp` entry the gateway patch selects the model through.
       if (!sessionId) throw new Error(t('deepseek_harness.gateway_requires_default_profile'))
       const target = await this.applyGatewaySelection({ uniqueModelId, ...settings })
-      const { patchPath, env, dispose } = await this.prepareGatewayLaunch(target, settings, 'acp', sessionId)
+      const { patchPath, env, dispose, setModel } = await this.prepareGatewayLaunch(target, settings, 'acp', sessionId)
+      let authorizedModel = uniqueModelId
       return {
         nativeModel: JSON.stringify([DEEPSEEK_HARNESS_GATEWAY_ROUTE, target.modelId]),
-        gateway: { patchPath, env, dispose }
+        gateway: {
+          patchPath,
+          env,
+          dispose,
+          modelSwitch: {
+            contextWindow: target.model.contextWindow,
+            pending: () => {
+              const selection = preferences.get(CONFIGS_KEY)[CodeCli.DEEPSEEK_HARNESS]
+              const modelId = selection?.providers[CLI_API_GATEWAY_PROVIDER_ID]?.modelId
+              if (selection?.current !== CLI_API_GATEWAY_PROVIDER_ID || !modelId || modelId === authorizedModel) return
+              const next = this.resolveGatewayTarget(modelId)
+              return {
+                id: JSON.stringify([DEEPSEEK_HARNESS_GATEWAY_ROUTE, next.modelId]),
+                contextWindow: next.model.contextWindow,
+                authorize: () => {
+                  if (!setModel(next.modelId)) return false
+                  authorizedModel = modelId
+                  return true
+                }
+              }
+            }
+          }
+        }
       }
     })
   }
@@ -194,7 +258,8 @@ export class DeepSeekHarnessService extends BaseService {
     target: GatewayTarget,
     settings: DeepSeekHarnessSettings,
     plugin: 'acp' | 'agent-default-model',
-    sessionId?: string
+    sessionId?: string,
+    options?: { includeCatalog?: boolean }
   ): Promise<GatewayLaunch> {
     const dir = await mkdtemp(application.getPath('app.temp', 'dsh-gateway-'))
     const cleanup = () =>
@@ -222,7 +287,9 @@ export class DeepSeekHarnessService extends BaseService {
             agentPreset: settings.agentPreset
           },
           plugin,
-          LAUNCH_GATEWAY_CREDENTIAL_REF
+          LAUNCH_GATEWAY_CREDENTIAL_REF,
+          (options?.includeCatalog ?? plugin === 'acp') ? await getGatewayModelCatalog() : undefined,
+          { replaceRouteModels: options?.includeCatalog === false }
         )
         const patchPath = path.join(dir, 'gateway.patch.yml')
         await writeFile(patchPath, patch, { mode: 0o600 })
@@ -230,6 +297,7 @@ export class DeepSeekHarnessService extends BaseService {
           patchPath,
           apiKey: lease.apiKey,
           env: { [LAUNCH_GATEWAY_CREDENTIAL_REF]: lease.apiKey },
+          setModel: lease.setModel,
           dispose: () => {
             lease.dispose()
             return cleanup()
@@ -545,10 +613,6 @@ export class DeepSeekHarnessService extends BaseService {
   }
 }
 
-function appendBounded(current: string, chunk: Buffer | string): string {
-  return `${current}${chunk.toString()}`.slice(-OUTPUT_CAPTURE_LIMIT)
-}
-
 function sanitizeDiagnostic(value: string, secret?: string): string {
   return redactSecretText(redactLiteral(value, secret)).slice(0, DIAGNOSTIC_LIMIT)
 }
@@ -637,8 +701,8 @@ function resolvesTo(location: string | null, baseUrl: URL, target: string): bool
 
 function waitForReady(child: ChildProcess, secret: string, signal: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
-    let stdout = ''
-    let stderr = ''
+    const stdout = createOutputTail(OUTPUT_CAPTURE_LIMIT)
+    const stderr = createOutputTail(OUTPUT_CAPTURE_LIMIT)
     let checkingUrl = false
     let settled = false
 
@@ -657,12 +721,15 @@ function waitForReady(child: ChildProcess, secret: string, signal: AbortSignal):
       if (settled) return
       settled = true
       cleanup()
-      const diagnostic = sanitizeDiagnostic([error.message, stderr, stdout].filter(Boolean).join('\n'), secret)
+      const diagnostic = sanitizeDiagnostic(
+        [error.message, stderr.read(), stdout.read()].filter(Boolean).join('\n'),
+        secret
+      )
       reject(new Error(diagnostic || 'DeepSeek Harness failed during startup'))
     }
     const onStdout = (chunk: Buffer) => {
-      stdout = appendBounded(stdout, chunk)
-      const url = parseReadyUrl(stdout)
+      stdout.append(chunk)
+      const url = parseReadyUrl(stdout.read())
       if (!url || checkingUrl) return
       checkingUrl = true
       void assertWebReady(url)
@@ -674,9 +741,7 @@ function waitForReady(child: ChildProcess, secret: string, signal: AbortSignal):
         })
         .catch((error) => fail(error instanceof Error ? error : new Error('DeepSeek Harness Web UI is unavailable')))
     }
-    const onStderr = (chunk: Buffer) => {
-      stderr = appendBounded(stderr, chunk)
-    }
+    const onStderr = (chunk: Buffer) => stderr.append(chunk)
     const onError = (error: Error) => fail(error)
     const onAbort = () => fail(new Error('DeepSeek Harness startup was cancelled'))
     const onClose = (code: number | null, signal: NodeJS.Signals | null) =>

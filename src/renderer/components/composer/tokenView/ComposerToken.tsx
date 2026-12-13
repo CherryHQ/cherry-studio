@@ -39,7 +39,7 @@ import { ipcApi } from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { ImagePreviewService } from '@renderer/services/ImagePreviewService'
 import { COMPOSER_FILE_KIND, type ComposerFileKind } from '@renderer/types/file'
-import { formatFileSize } from '@renderer/utils/file'
+import { formatFileSize, readTextFile } from '@renderer/utils/file'
 import { normalizeFilePreviewPath } from '@renderer/utils/filePreview'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { type AbsoluteFilePath, FILE_TYPE, type FileUrlString } from '@shared/types/file'
@@ -59,7 +59,7 @@ const composerChipClassName = cn(
   'group/composer-token mx-0.5 inline-flex max-w-[calc(100%_-_0.25rem)] items-baseline gap-1',
   'rounded-xs bg-muted px-1.5',
   'font-medium text-foreground transition-colors select-none',
-  'group-focus-visible:ring-1 group-focus-visible:ring-ring group-focus-visible:ring-inset'
+  'group-focus-visible:outline-3'
 )
 
 // `translate-y` (/not `vertical-align`) nudges the glyph optically below the baseline: inside the
@@ -188,7 +188,6 @@ function InlineTokenRemoveButton({
       className={cn(
         'pointer-events-none absolute inset-0 size-auto min-h-0 border-0 bg-transparent p-0 text-[length:inherit] leading-none text-current opacity-0 transition-opacity dark:text-current',
         'hover:bg-transparent hover:text-current focus-visible:bg-transparent focus-visible:text-current',
-        'focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset',
         'hover:opacity-100',
         'focus-visible:pointer-events-auto focus-visible:opacity-100',
         'group-focus-within/composer-token:pointer-events-auto group-focus-within/composer-token:opacity-100 group-hover/composer-token:pointer-events-auto group-hover/composer-token:opacity-100',
@@ -266,7 +265,7 @@ function renderActiveComposerTokenElement({
         'group/composer-token mx-0.5 inline-flex items-baseline gap-1 align-baseline leading-[inherit] select-none',
         maxWidthClassName,
         colorClassName,
-        readOnly && 'focus-visible:underline focus-visible:underline-offset-2 focus-visible:outline-none',
+        readOnly && 'rounded-sm focus-visible:underline focus-visible:underline-offset-2',
         selected && 'text-primary underline decoration-primary/40 underline-offset-2',
         className
       )}
@@ -336,7 +335,7 @@ export function LinkComposerToken(props: ComposerTokenProps) {
     ...props,
     colorClassName: 'text-link',
     className: cn(
-      'cursor-pointer rounded-[4px] focus-visible:bg-accent focus-visible:outline-none',
+      'cursor-pointer rounded-[4px] focus-visible:bg-accent',
       props.readOnly && 'inline select-text',
       props.className
     ),
@@ -384,7 +383,7 @@ function readPastedTextPreview(path: string) {
   }
   if (cached) pastedTextPreviewCache.delete(path)
 
-  const request = window.api.fs.readText(path).catch((error) => {
+  const request = readTextFile(path, { detectEncoding: true }).catch((error) => {
     if (pastedTextPreviewCache.get(path)?.request === request) {
       pastedTextPreviewCache.delete(path)
     }
@@ -522,7 +521,9 @@ function FileTokenPreviewCard({
 
   if (previewUrl) {
     return (
-      <div className="flex max-h-48 max-w-60 overflow-hidden bg-muted text-left" data-file-token-image-preview="">
+      <div
+        className="flex max-h-48 max-w-60 overflow-hidden rounded-lg bg-muted text-left shadow-lg dark:shadow-2xl"
+        data-file-token-image-preview="">
         <img
           src={previewUrl}
           alt={label}
@@ -536,7 +537,7 @@ function FileTokenPreviewCard({
   if (hasFailedPreview) {
     return (
       <div
-        className="bg-muted px-5 py-4 text-center text-sm text-muted-foreground"
+        className="rounded-lg bg-muted px-5 py-4 text-center text-sm text-muted-foreground shadow-lg dark:shadow-2xl"
         data-file-token-image-preview-error="">
         {t('chat.input.image_preview_failed')}
       </div>
@@ -581,7 +582,7 @@ interface ComposerTokenHoverPopoverProps {
   trigger: ReactNode
   content: ReactNode | ((controls: { closePopover: () => void }) => ReactNode)
   ariaLabel: string
-  contentClassName?: string
+  surface?: 'default' | 'bare'
   onActivate?: () => void
 }
 
@@ -589,7 +590,7 @@ function ComposerTokenHoverPopover({
   trigger,
   content,
   ariaLabel,
-  contentClassName,
+  surface = 'default',
   onActivate
 }: ComposerTokenHoverPopoverProps) {
   const [popoverOpen, setPopoverOpen] = useState(false)
@@ -767,10 +768,15 @@ function ComposerTokenHoverPopover({
       <PopoverTrigger asChild>{tokenElement}</PopoverTrigger>
       <PopoverContent
         ref={contentRef}
+        surface={surface}
         side="top"
         align="start"
         sideOffset={8}
-        className={cn('w-fit max-w-[calc(100vw-24px)] overflow-hidden rounded-2xl p-0 shadow-xl', contentClassName)}
+        className={
+          surface === 'bare'
+            ? 'w-fit max-w-[calc(100vw-24px)] overflow-visible'
+            : 'w-fit max-w-[calc(100vw-24px)] overflow-hidden p-0'
+        }
         onMouseEnter={openPointerPopover}
         onMouseLeave={scheduleClosePopover}
         onFocus={clearCloseTimer}
@@ -821,7 +827,7 @@ const ComposerTokenActivationTrigger = function ComposerTokenActivationTrigger({
     <span
       {...triggerProps}
       ref={ref}
-      className={cn('inline align-baseline outline-none', triggerProps.className)}
+      className={cn('group inline align-baseline outline-none', triggerProps.className)}
       role="button"
       tabIndex={0}
       aria-label={ariaLabel}
@@ -931,8 +937,6 @@ export function FileComposerToken(props: FileComposerTokenProps) {
       className={cn(
         composerChipClassName,
         'rounded-md font-normal',
-        (readOnly || canOpenFilePreview) &&
-          'focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
         (canOpenFilePreview || readOnlyFilePreviewActivation) && 'cursor-pointer',
         props.selected && 'ring-1 ring-border-selected ring-inset',
         props.className
@@ -1006,7 +1010,7 @@ export function FileComposerToken(props: FileComposerTokenProps) {
     <ComposerTokenHoverPopover
       trigger={chipElement}
       ariaLabel={accessibleTitle}
-      contentClassName={presentation.previewUrl ? 'rounded-lg border-0 bg-transparent' : undefined}
+      surface={presentation.previewUrl ? 'bare' : 'default'}
       onActivate={
         readOnlyFilePreviewActivation ??
         (canOpenFilePreview ? openFilePreview : presentation.previewUrl ? openImagePreview : undefined)
@@ -1031,13 +1035,7 @@ export function FolderComposerToken(props: ComposerTokenProps) {
 
   const chipElement = (
     <span
-      className={cn(
-        composerChipClassName,
-        props.readOnly &&
-          'focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
-        props.selected && 'ring-1 ring-border-selected ring-inset',
-        props.className
-      )}
+      className={cn(composerChipClassName, props.selected && 'ring-1 ring-border-selected ring-inset', props.className)}
       title={path ? undefined : title}
       data-composer-token-kind={props.token.kind}
       onMouseDown={props.onMouseDown}>

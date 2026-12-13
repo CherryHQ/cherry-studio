@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/web-search",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Portable web search provider protocols with host-owned transports and policies",
   "license": "MIT",
   "author": "Cherry Studio",
@@ -383,8 +383,8 @@
   },
   "devDependencies": {
     "@types/node": "^24.10.2",
-    "tsdown": "^0.22.14",
-    "typescript": "npm:@typescript/typescript6@6.0.2",
-    "vitest": "^5.0.1"
+    "tsdown": "0.23.8",
+    "typescript": "7.1.1-rc",
+    "vitest": "^5.1.2"
   }
 }

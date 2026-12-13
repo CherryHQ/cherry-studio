@@ -65,6 +65,7 @@ const chatEffortModels: Array<{
       output: { currency: 'USD', perMillionTokens: 0.5 }
     }
   },
+  { modelId: 'glm-5-4', values: ['low', 'high', 'max'], defaultEffort: 'max' },
   { modelId: 'hy3', values: ['none', 'low', 'high'] },
   { modelId: 'kimi-k3', values: ['max'] },
   { modelId: 'minimax-m3-1-flash', values: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'max' },
@@ -103,6 +104,7 @@ const endpointOverrides: ProviderModelTemplate[] = [
     }
   })),
   { modelId: 'longcat-2-0', endpointTypes: ['openai-chat-completions'] },
+  { modelId: 'step-5', endpointTypes: ['openai-chat-completions'] },
   // models.dev routes Zen Go's Grok 4.5 through `@ai-sdk/openai` (Responses); the Go endpoint table
   // still prints chat/completions, so Chat stays selectable behind the Responses default (#17860).
   {

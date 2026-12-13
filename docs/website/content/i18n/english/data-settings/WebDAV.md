@@ -9,14 +9,12 @@ Cherry Studio can back up your data to any WebDAV service. Because the backup li
 
 Open **Settings → Data → WebDAV** and fill in the details from your WebDAV provider:
 
-<figure><img src="../../../assets/606a16303b3b226611632114.webp" alt="WebDAV settings in Settings → Data with host, user, password, path, backup and restore buttons and backup options"><figcaption><p>Settings → Data → WebDAV</p></figcaption></figure>
-
 | Setting | Description |
 | --- | --- |
 | **WebDAV Host** | The WebDAV server address from your provider |
 | **WebDAV User** / **WebDAV Password** | Your WebDAV account. Many providers ask you to create a separate app password for WebDAV |
 | **WebDAV Path** | The folder on the server where backups are stored (default `/cherry-studio`) |
-| **Data Backup and Recovery** | **Backup to WebDAV** uploads a backup now; **Restore from WebDAV** restores from a backup on the server |
+| **Backup Settings** | Select **Backup** to upload a backup or **Restore** to choose a backup on the server |
 | **Auto Backup** | Back up automatically at the interval you choose (off by default) |
 | **Maximum Backups** | How many backups to keep on the server (unlimited by default) |
 | **Slim Backup** | Skips data files such as images and knowledge bases and backs up only chat history and settings — smaller and faster |

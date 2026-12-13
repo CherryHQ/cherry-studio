@@ -204,12 +204,14 @@ const MessageTokenDetailsCard = ({
   message,
   records = [],
   showMoreDetails = false,
+  showThroughput = true,
   isLoadingDetails = false,
   onShowMoreDetailsChange
 }: {
   message: MessageListItem
   records?: readonly AiUsageRecordEntry[]
   showMoreDetails?: boolean
+  showThroughput?: boolean
   isLoadingDetails?: boolean
   onShowMoreDetailsChange?: (show: boolean) => void
 }) => {
@@ -281,7 +283,7 @@ const MessageTokenDetailsCard = ({
         ? t('chat.message.token_details.cost_estimated')
         : undefined
   const speedLabel =
-    performance.modelTokensPerSecond === undefined
+    !showThroughput || performance.modelTokensPerSecond === undefined
       ? unavailableLabel
       : t('chat.message.token_details.tokens_per_second_value', {
           value: decimalFormatter.format(performance.modelTokensPerSecond)
@@ -322,7 +324,7 @@ const MessageTokenDetailsCard = ({
           value: formatMilliseconds(performance.timeFirstTokenMs)
         }
       : undefined,
-    performance.endToEndTokensPerSecond !== undefined
+    showThroughput && performance.endToEndTokensPerSecond !== undefined
       ? {
           id: 'end-to-end-throughput',
           label: t('chat.message.token_details.end_to_end_throughput'),

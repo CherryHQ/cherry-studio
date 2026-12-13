@@ -1,6 +1,33 @@
 import type { TFunction } from 'i18next'
 
 import type { ThinkingOption } from '@renderer/types/reasoning'
+import { deriveThinkingOptions } from '@shared/ai/reasoning'
+import type { Model, ServiceTierSelection } from '@shared/data/types/model'
+
+export const SERVICE_TIER_LABEL_KEYS: Record<ServiceTierSelection, string> = {
+  standard: 'agent.speed.service_tier.standard',
+  auto: 'agent.speed.service_tier.auto',
+  fast: 'agent.speed.service_tier.fast',
+  flex: 'agent.speed.service_tier.flex'
+}
+
+export const REASONING_EFFORT_ORDER: readonly ThinkingOption[] = [
+  'default',
+  'none',
+  'auto',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+  'ultra'
+]
+
+export function getOrderedThinkingOptions(model: Model): ThinkingOption[] {
+  const declaredEfforts = new Set(deriveThinkingOptions(model) ?? [])
+  return REASONING_EFFORT_ORDER.filter((effort) => declaredEfforts.has(effort))
+}
 
 const EFFORT_LABEL_KEYS: Record<ThinkingOption, string> = {
   default: 'assistants.settings.reasoning_effort.default',
