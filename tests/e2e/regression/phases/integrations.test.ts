@@ -267,19 +267,21 @@ test(...caseDefinition('MCP-01'), async ({ app, mainWindow: page }, testInfo) =>
 
 test(...caseDefinition('A-02'), async ({ app, mainWindow: page }) => {
   const providerId = await ensureCustomChatProvider(app, page)
+  // The installed resource card and the import dialog result list both render the skill name, so the
+  // installed state is keyed on the card heading alone.
+  const installedSkill = page.getByRole('heading', { name: 'cherry-regression-fixture', exact: true })
   await openSettingsSection(page, 'Skills')
-  if (
-    !(await page
-      .getByText('cherry-regression-fixture', { exact: true })
-      .isVisible()
-      .catch(() => false))
-  ) {
+  if (!(await installedSkill.isVisible().catch(() => false))) {
     await page.getByRole('button', { name: /^(Add|Add Skill)$/ }).click()
     await page.getByText('Local import', { exact: true }).click()
     await page.getByRole('button', { name: 'Install from directory', exact: true }).click()
     await page.waitForTimeout(1_000)
     chooseNativeFile(app.record.platform, app.paths, join(app.paths.fixtures, 'cherry-regression-fixture'))
-    await expect(page.getByText('cherry-regression-fixture', { exact: true })).toBeVisible({ timeout: 60_000 })
+    // The import result list names the imported skill; the dialog and the card behind it both render it,
+    // so the assertion is scoped to the result list instead of matching both.
+    await expect(
+      page.getByTestId('skill-import-results').getByText('cherry-regression-fixture', { exact: true })
+    ).toBeVisible({ timeout: 60_000 })
   }
 
   page = await app.restart('authenticated')
