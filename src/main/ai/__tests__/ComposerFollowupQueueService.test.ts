@@ -87,25 +87,27 @@ describe('ComposerFollowupQueueService', () => {
     ;(service as unknown as { onInit(): void }).onInit()
   })
 
-  function completeTurn(targetTopicId: string = topicId) {
+  function completeTurn(targetTopicId: string = topicId, abortRequested = false) {
     cacheService.setShared(`topic.stream.statuses.${targetTopicId}`, {
       status: 'done',
       turnId: 'turn-1',
       activeExecutions: [],
       awaitingApprovalAnchors: [],
-      lastCompletedAt: Date.now()
+      lastCompletedAt: Date.now(),
+      ...(abortRequested ? { abortRequested: true as const } : {})
     })
     statusListeners.get(`topic.stream.statuses.${targetTopicId}`)?.(
       cacheService.getShared(`topic.stream.statuses.${targetTopicId}`)
     )
   }
 
-  function failTurn(targetTopicId: string = topicId, awaitingApprovalAnchors: any[] = []) {
+  function failTurn(targetTopicId: string = topicId, awaitingApprovalAnchors: any[] = [], abortRequested = false) {
     cacheService.setShared(`topic.stream.statuses.${targetTopicId}`, {
       status: 'error',
       turnId: 'turn-1',
       activeExecutions: [],
-      awaitingApprovalAnchors
+      awaitingApprovalAnchors,
+      ...(abortRequested ? { abortRequested: true as const } : {})
     })
     statusListeners.get(`topic.stream.statuses.${targetTopicId}`)?.(
       cacheService.getShared(`topic.stream.statuses.${targetTopicId}`)
@@ -184,6 +186,34 @@ describe('ComposerFollowupQueueService', () => {
     expect(dispatch).not.toHaveBeenCalled()
     expect(service.hasQueuedItems(agentTopicId)).toBe(true)
     expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(agentTopicId))?.items).toHaveLength(1)
+  })
+
+  it('does not auto-drain an agent turn the user stopped after a sibling failed (error + abortRequested)', async () => {
+    // Failed-sibling-then-Stop: `computeTopicStatus` folds mixed error/aborted into `error`,
+    // so the aggregate alone looks like a drainable provider failure. The separate
+    // `abortRequested` signal (set by AiStreamManager.abort) must win over the agent-session
+    // error drain — the user pressed Stop, so the queued message stays put.
+    service.enqueue({ topicId: agentTopicId, draft, payload: payload() })
+
+    failTurn(agentTopicId, [], true)
+    await Promise.resolve()
+
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(service.hasQueuedItems(agentTopicId)).toBe(true)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(agentTopicId))?.items).toHaveLength(1)
+  })
+
+  it('does not auto-drain a done turn the user stopped (mixed done/aborted folds into done)', async () => {
+    // One sibling finishes clean, the user stops the other: the aggregate recomputes to
+    // `done`, but `abortRequested` still marks the explicit Stop.
+    service.enqueue({ topicId, draft, payload: payload() })
+
+    completeTurn(topicId, true)
+    await Promise.resolve()
+
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(service.hasQueuedItems(topicId)).toBe(true)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items).toHaveLength(1)
   })
 
   it('does not auto-drain queued items when the turn is aborted (user Stop stays resendable)', async () => {

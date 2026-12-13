@@ -305,6 +305,12 @@ export class ComposerFollowupQueueService extends BaseService {
     // so draining chat `error` would send after explicit Stop. An `error` with non-empty
     // `awaitingApprovalAnchors` must not start a new stream either — it would replace the
     // approval snapshot and cause AiService to reject the pending approval response.
+    //
+    // Belt-and-suspenders: an explicit Stop also sets `abortRequested` on the broadcast
+    // snapshot (AiStreamManager.abort), which survives the aggregate recomputation above —
+    // including mixed done/aborted folding into `done`. A turn the user explicitly stopped
+    // never auto-drains, whatever the aggregate status says; the queued rows stay resendable.
+    if (status?.abortRequested) return
     if (status?.status === 'done') {
       if (status.lastCompletedAt == null) return
     } else if (status?.status === 'error') {

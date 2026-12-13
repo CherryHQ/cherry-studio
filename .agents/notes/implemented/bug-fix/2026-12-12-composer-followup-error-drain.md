@@ -10,7 +10,7 @@ English | [中文](2026-12-12-composer-followup-error-drain.zh.md)
 
 ## Decision
 
-`maybeDrain` treats a settled terminal as drainable with guards: `done` still requires `lastCompletedAt`; `error` drains only for agent-session streams (`agent-session:*` scope or status topic) with empty `awaitingApprovalAnchors`. Multi-model chat `error` never auto-drains — the aggregate reports `error` even when the user pressed Stop on a still-streaming sibling (`computeTopicStatus`), so draining it would send after explicit cancellation. `error` with pending approvals never auto-drains either — starting a new stream would replace the approval snapshot and reject the approval response. `aborted` (user Stop) never auto-drains; its persisted user rows stay resendable and the user decides. Dispatch failure still pauses the queue via the existing `send()` path instead of looping.
+`maybeDrain` treats a settled terminal as drainable with guards: `done` still requires `lastCompletedAt`; `error` drains only for agent-session streams (`agent-session:*` scope or status topic) with empty `awaitingApprovalAnchors`. Multi-model chat `error` never auto-drains — the aggregate reports `error` even when the user pressed Stop on a still-streaming sibling (`computeTopicStatus`), so draining it would send after explicit cancellation. Explicit cancellation is also preserved as a separate signal: `abort()` / `pauseRuntimeTurn()` set `abortRequested` on the stream, broadcast on the topic status snapshot, and `maybeDrain` never auto-drains a snapshot carrying it whatever the aggregate recomputed to (`error`, or `done` for a mixed done/aborted turn) — this guards agent-session topics too if a turn ever settles mixed. `error` with pending approvals never auto-drains either — starting a new stream would replace the approval snapshot and reject the approval response. `aborted` (user Stop) never auto-drains; its persisted user rows stay resendable and the user decides. Dispatch failure still pauses the queue via the existing `send()` path instead of looping.
 
 The agent runtime FIFO already schedules its queued turn on `turn-terminal: error` (same as success), so no state-machine change was needed there; this note locks that behavior with a regression test.
 
@@ -26,7 +26,7 @@ An errored agent-session turn now dispatches the queued head once, preserving FI
 
 ## Verification
 
-- Regression — `pnpm vitest run src/main/ai/__tests__/ComposerFollowupQueueService.test.ts`: drains head on agent-session `error`, does not auto-drain on chat `error`, `aborted`, or `error` with approval anchors.
+- Regression — `pnpm vitest run src/main/ai/__tests__/ComposerFollowupQueueService.test.ts`: drains head on agent-session `error`, does not auto-drain on chat `error`, `aborted`, `error` with approval anchors, or any snapshot with `abortRequested` (failed-sibling-then-Stop, mixed done/aborted).
 - Regression — `pnpm vitest run src/main/ai/agentSession/__tests__/AgentSessionRuntimeService.test.ts -t "live turn errors"`: error terminal still schedules the queued-turn drain, opens the next stream with `taskIds: ['user-2']` exactly once, and stays busy through it.
-- Regression — `pnpm vitest run src/main/ai/streamManager/__tests__/AiStreamManager.test.ts`: 192 passed.
+- Regression — `pnpm vitest run src/main/ai/streamManager/__tests__/AiStreamManager.test.ts`: 194 passed, including the failed-sibling-then-Stop sequence through the real status calculation (`abortRequested` survives the `error` fold; a pure error carries no signal).
 - Regression — `pnpm vitest run src/main/ai/agentSession/__tests__/AgentSessionRuntimeService.test.ts`: 251 passed.

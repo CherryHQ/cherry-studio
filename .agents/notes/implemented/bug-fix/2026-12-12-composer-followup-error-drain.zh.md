@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决策
 
-`maybeDrain` 把已终态的结算视为可排空，但带有守卫：`done` 仍要求 `lastCompletedAt`；`error` 仅对无待审批锚点（`awaitingApprovalAnchors` 为空）的 Agent 会话流（`agent-session:*` 作用域或状态主题）排空。多模型聊天的 `error` 永不自动排空——即使用户已对仍在流式的兄弟模型按下停止，聚合状态仍为 `error`（`computeTopicStatus`），排空会违背显式取消。带待审批的 `error` 也不排空，否则新流会替换审批快照并导致审批响应被拒绝。`aborted`（用户停止）永不自动排空，其已持久化的用户行保持可重发，由用户决定。分发失败仍走既有的 `send()` 暂停路径，不会循环重试。
+`maybeDrain` 把已终态的结算视为可排空，但带有守卫：`done` 仍要求 `lastCompletedAt`；`error` 仅对无待审批锚点（`awaitingApprovalAnchors` 为空）的 Agent 会话流（`agent-session:*` 作用域或状态主题）排空。多模型聊天的 `error` 永不自动排空——即使用户已对仍在流式的兄弟模型按下停止，聚合状态仍为 `error`（`computeTopicStatus`），排空会违背显式取消。显式取消亦作为独立信号保留：`abort()` / `pauseRuntimeTurn()` 在流上设置 `abortRequested` 并广播到主题状态快照，无论聚合状态重算为何值（混合错误/中止的 `error`，或混合完成/中止的 `done`），携带该信号的快照永不自动排空——若 Agent 会话轮次出现混合终态同样受此保护。带待审批的 `error` 也不排空，否则新流会替换审批快照并导致审批响应被拒绝。`aborted`（用户停止）永不自动排空，其已持久化的用户行保持可重发，由用户决定。分发失败仍走既有的 `send()` 暂停路径，不会循环重试。
 
 Agent 运行时 FIFO 在 `turn-terminal: error` 时与成功一样调度排队轮次，因此状态机无需改动；本记录用回归测试锁定该行为。
 
@@ -26,7 +26,7 @@ Agent 运行时 FIFO 在 `turn-terminal: error` 时与成功一样调度排队�
 
 ## 验证
 
-- Regression — `pnpm vitest run src/main/ai/__tests__/ComposerFollowupQueueService.test.ts`：Agent 会话 `error` 时排空队首，聊天 `error`、`aborted` 或带审批锚点的 `error` 时不自动排空。
+- Regression — `pnpm vitest run src/main/ai/__tests__/ComposerFollowupQueueService.test.ts`：Agent 会话 `error` 时排空队首，聊天 `error`、`aborted`、带审批锚点的 `error` 或任何携带 `abortRequested` 的快照（兄弟失败后停止、混合完成/中止）时不自动排空。
 - Regression — `pnpm vitest run src/main/ai/agentSession/__tests__/AgentSessionRuntimeService.test.ts -t "live turn errors"`：错误终态仍调度排队轮次排空，以 `taskIds: ['user-2']` 恰好打开一次新流，并在排空期间保持忙碌。
-- Regression — `pnpm vitest run src/main/ai/streamManager/__tests__/AiStreamManager.test.ts`：192 项通过。
+- Regression — `pnpm vitest run src/main/ai/streamManager/__tests__/AiStreamManager.test.ts`：194 项通过，包括经由真实状态计算的兄弟失败后停止序列（`abortRequested` 在 `error` 折叠后仍保留；纯错误不携带该信号）。
 - Regression — `pnpm vitest run src/main/ai/agentSession/__tests__/AgentSessionRuntimeService.test.ts`：251 项通过。
