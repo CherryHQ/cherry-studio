@@ -11,12 +11,14 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { mcpServerService } from '@data/services/McpServerService'
+import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
-import { resolvePluginSkillFolderName, skillService } from '@main/ai/skills/SkillService'
+import { skillService } from '@main/ai/skills/SkillService'
 import { BaseService } from '@main/core/lifecycle'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
+import { resolvePluginSkillFolderName } from '@main/utils/skillNaming'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
 import { PluginManagerService } from '../PluginManagerService'
@@ -259,20 +261,31 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(coldEntry?.skills).toHaveLength(1)
     expect(coldEntry?.mcpServers).toHaveLength(2)
 
-    // Projected Skill exists with sourcePluginId and enabled state
+    // Projected Skill exists in catalog pointing directly to PluginsPackages without a Data/Skills copy
     const projectedSkills = agentGlobalSkillService.listBySourcePluginId('acme-tools')
     expect(projectedSkills).toHaveLength(1)
     expect(projectedSkills[0]).toMatchObject({
       source: 'plugin',
       sourcePluginId: 'acme-tools',
+      sourcePluginSkillPath: 'skills/lint',
       isGlobalEnabled: true
     })
+    const expectedPkgDir = fs.realpathSync(path.join(tempRoot, 'packages', 'acme-tools'))
+    const skillFolderName = resolvePluginSkillFolderName('acme-tools', 'lint')
+    expect(fs.existsSync(path.join(tempRoot, 'skills', skillFolderName))).toBe(false)
+    expect(fs.realpathSync(skillService.getInstalledSkillDirectory(projectedSkills[0]))).toBe(
+      path.join(expectedPkgDir, 'skills', 'lint')
+    )
+    const mirrorSkillPath = path.join(tempRoot, 'claude-skills', skillFolderName, 'SKILL.md')
+    expect(fs.existsSync(mirrorSkillPath)).toBe(true)
+    expect(fs.readFileSync(mirrorSkillPath, 'utf8')).toBe(
+      fs.readFileSync(path.join(expectedPkgDir, 'skills', 'lint', 'SKILL.md'), 'utf8')
+    )
 
     // Projected MCP servers point at FINAL installed packagePath & pluginDataDir (not staging)
     const projectedMcps = mcpServerService.listBySourcePluginId('acme-tools')
     expect(projectedMcps).toHaveLength(2)
     const stdioServer = projectedMcps.find((s) => s.type === 'stdio')!
-    const expectedPkgDir = fs.realpathSync(path.join(tempRoot, 'packages', 'acme-tools'))
     const expectedDataDir = path.join(tempRoot, 'plugin-data', 'acme-tools')
     expect(stdioServer.installSource).toBe('plugin')
     expect(stdioServer.sourcePluginId).toBe('acme-tools')
@@ -622,10 +635,10 @@ describe('PluginManagerService (SQLite integration)', () => {
     const origPrepare = skillService.preparePluginSkillsSync.bind(skillService)
     const prepareSpy = vi
       .spyOn(skillService, 'preparePluginSkillsSync')
-      .mockImplementationOnce(async (pluginId, desired, enabled) => {
+      .mockImplementationOnce(async (pluginId, desired, enabled, options) => {
         swapped.resolve(undefined)
         await proceed.promise
-        return origPrepare(pluginId, desired, enabled)
+        return origPrepare(pluginId, desired, enabled, options)
       })
     const insertSpy = vi.spyOn(agentGlobalSkillService, 'insertTx').mockImplementationOnce(() => {
       throw new Error('simulated v2 skill DB failure')
@@ -658,6 +671,17 @@ describe('PluginManagerService (SQLite integration)', () => {
       const afterEntry = afterCatalog.find((entry) => entry.id === 'acme-tools')
       expect(afterEntry?.version).toBe('1.0.0')
       expect(afterEntry?.skills.map((s) => s.name)).toEqual(['acme-lint'])
+
+      const restoredMirror = path.join(
+        tempRoot,
+        'claude-skills',
+        resolvePluginSkillFolderName('acme-tools', 'lint'),
+        'SKILL.md'
+      )
+      expect(fs.existsSync(restoredMirror)).toBe(true)
+      expect(fs.readFileSync(restoredMirror, 'utf8')).toBe(
+        fs.readFileSync(path.join(tempRoot, 'packages', 'acme-tools', 'skills', 'lint', 'SKILL.md'), 'utf8')
+      )
     } finally {
       insertSpy.mockRestore()
       prepareSpy.mockRestore()
@@ -672,10 +696,15 @@ describe('PluginManagerService (SQLite integration)', () => {
 
     const v1Servers = mcpServerService.listBySourcePluginId('acme-tools')
     expect(v1Servers).toHaveLength(2)
-    const docsV1 = v1Servers.find((s) => s.reference === 'plugin:acme-tools:docs')!
-    const runnerV1 = v1Servers.find((s) => s.reference === 'plugin:acme-tools:runner')!
+    const v1Components = pluginComponentService.listByPluginAndKind('acme-tools', 'mcp')
+    const docsTargetId = v1Components.find((c) => c.componentKey === 'docs')?.targetId
+    const runnerTargetId = v1Components.find((c) => c.componentKey === 'runner')?.targetId
+    const docsV1 = v1Servers.find((s) => s.id === docsTargetId)!
+    const runnerV1 = v1Servers.find((s) => s.id === runnerTargetId)!
     expect(docsV1).toBeDefined()
     expect(runnerV1).toBeDefined()
+    expect(docsV1.reference).toBeUndefined()
+    expect(runnerV1.reference).toBeUndefined()
 
     // Part A: v2 drops `docs`; DB row is already deleted before post-commit cleanup even if runtime cleanup fails
     const v2Dir = path.join(tempRoot, 'source-atomic-mcp-v2')
@@ -771,6 +800,9 @@ describe('PluginManagerService (SQLite integration)', () => {
       tags: ['dxt', 'mcp']
     })
     expect(installed.mcpServers[0]?.installedServerId).toBe(projectedMcp.id)
+    expect(pluginComponentService.listByPluginAndKind('sample-dxt-tool', 'mcp')).toEqual([
+      expect.objectContaining({ componentKey: 'default', targetId: projectedMcp.id, relativePath: '.' })
+    ])
     expect(refreshToolsSpy).toHaveBeenCalledWith(projectedMcp.id, 'win-1')
 
     const catalog = await manager.listCatalog()
@@ -780,6 +812,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     await manager.uninstall('sample-dxt-tool')
     expect(removeServerSpy).toHaveBeenCalledWith(projectedMcp.id, { allowPluginManaged: true })
     expect(mcpServerService.listBySourcePluginId('sample-dxt-tool')).toHaveLength(0)
+    expect(pluginComponentService.listByPlugin('sample-dxt-tool')).toEqual([])
   })
 
   it('hydrates installedSkillId / installedServerId and blocks direct SkillService.uninstall for plugin skills', async () => {
@@ -1042,5 +1075,109 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(await dbh.db.select().from(agentMcpServerTable)).toEqual([
       expect.objectContaining({ agentId, mcpServerId: serverV1.id })
     ])
+  })
+
+  it('installs multi-skill directories without plugin.json via installPackageDirect, survives cold restart, and cleans up on uninstall', async () => {
+    const bundleDir = path.join(tempRoot, 'multi-skill-bundle')
+    writeFile(
+      bundleDir,
+      'skills/alpha/SKILL.md',
+      '---\nname: Alpha Skill\ndescription: First bundled skill\n---\n# Alpha\n'
+    )
+    writeFile(
+      bundleDir,
+      'skills/beta/SKILL.md',
+      '---\nname: Beta Skill\ndescription: Second bundled skill\n---\n# Beta\n'
+    )
+
+    const installed = await manager.installPackageDirect({ kind: 'local_dir', target: bundleDir })
+    expect(installed.manifestSource).toBe('skills-collection')
+    expect(installed.skills.map((s) => s.id)).toEqual(['alpha', 'beta'])
+    expect(pluginInstallationService.getById(installed.id)).not.toBeNull()
+
+    const projected = agentGlobalSkillService.listBySourcePluginId(installed.id)
+    expect(projected).toHaveLength(2)
+    for (const row of projected) {
+      expect(row.source).toBe('plugin')
+      expect(row.sourcePluginId).toBe(installed.id)
+    }
+
+    BaseService.resetInstances()
+    const coldManager = new PluginManagerService()
+    const coldCatalog = await coldManager.listCatalog()
+    const reloaded = coldCatalog.find((entry) => entry.id === installed.id)
+    expect(reloaded?.manifestSource).toBe('skills-collection')
+    expect(reloaded?.skills).toHaveLength(2)
+    expect(reloaded?.skills.map((s) => s.installedSkillId)).toEqual(expect.arrayContaining(projected.map((p) => p.id)))
+
+    expect(pluginComponentService.listByPluginAndKind(installed.id, 'skill')).toHaveLength(2)
+
+    await manager.uninstall(installed.id)
+    expect(pluginInstallationService.getById(installed.id)).toBeNull()
+    expect(pluginComponentService.listByPlugin(installed.id)).toEqual([])
+    expect(agentGlobalSkillService.listBySourcePluginId(installed.id)).toHaveLength(0)
+  })
+
+  it('reloads skills-only plugin packages with stray empty plugin.json: {} on cold start without failing listCatalog', async () => {
+    const dir = path.join(tempRoot, 'stray-empty-plugin-json')
+    writeFile(dir, 'plugin.json', '{}')
+    writeFile(dir, 'SKILL.md', '---\nname: Stray Skill\ndescription: Cold-start fallback test\n---\n# Stray\n')
+
+    const { catalogItem: installed, projectedSkills } = await manager.installStagedDirectoryDirect({
+      fetched: {
+        sourceKind: 'local',
+        sourceUrl: dir,
+        commitSha: null,
+        packageRoot: dir,
+        fallbackName: 'Stray Empty Skill'
+      },
+      pluginIdOverride: 'stray-empty-skill-plugin',
+      displayNameOverride: 'Stray Empty Skill',
+      parseMode: 'skills-only',
+      minProjectedSkills: 1
+    })
+    expect(installed.manifestSource).toBe('SKILL.md')
+    expect(installed.skills).toHaveLength(1)
+    expect(projectedSkills).toHaveLength(1)
+
+    BaseService.resetInstances()
+    const coldManager = new PluginManagerService()
+    const coldCatalog = await coldManager.listCatalog()
+    const reloaded = coldCatalog.find((entry) => entry.id === 'stray-empty-skill-plugin')
+    expect(reloaded?.manifestSource).toBe('SKILL.md')
+    expect(reloaded?.skills).toHaveLength(1)
+    expect(reloaded?.skills[0]?.installedSkillId).toBe(projectedSkills[0]?.id)
+  })
+
+  it('installs standalone mcp.json without plugin.json, hydrates via plugin_component, and uninstalls cleanly', async () => {
+    const dir = path.join(tempRoot, 'standalone-mcp-config-bundle')
+    writeFile(
+      dir,
+      'mcp.json',
+      JSON.stringify({
+        mcpServers: {
+          search: {
+            command: 'npx',
+            args: ['-y', '@example/search-mcp']
+          }
+        }
+      })
+    )
+
+    const installed = await manager.installPackageDirect(
+      { kind: 'local_dir', target: dir },
+      { pluginIdOverride: 'standalone-search-mcp', displayNameOverride: 'Standalone Search' }
+    )
+    expect(installed.manifestSource).toBe('mcp.json')
+    expect(installed.mcpServers).toHaveLength(1)
+    const serverId = installed.mcpServers[0]?.installedServerId
+    expect(serverId).toBeTruthy()
+    expect(pluginComponentService.listByPluginAndKind('standalone-search-mcp', 'mcp')).toEqual([
+      expect.objectContaining({ componentKey: 'search', targetId: serverId, relativePath: '.' })
+    ])
+
+    await manager.uninstall('standalone-search-mcp')
+    expect(pluginComponentService.listByPlugin('standalone-search-mcp')).toEqual([])
+    expect(mcpServerService.listBySourcePluginId('standalone-search-mcp')).toHaveLength(0)
   })
 })

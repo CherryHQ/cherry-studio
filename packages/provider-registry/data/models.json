@@ -22914,10 +22914,10 @@
         "controls": [
           {
             "kind": "effort",
-            "values": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+            "values": ["minimal", "low", "medium", "high", "xhigh", "max"]
           }
         ],
-        "supportedEfforts": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+        "supportedEfforts": ["minimal", "low", "medium", "high", "xhigh", "max"]
       }
     },
     {
@@ -24757,10 +24757,10 @@
         "controls": [
           {
             "kind": "effort",
-            "values": ["low", "medium", "high", "xhigh"]
+            "values": ["low", "medium", "high"]
           }
         ],
-        "supportedEfforts": ["low", "medium", "high", "xhigh"]
+        "supportedEfforts": ["low", "medium", "high"]
       }
     },
     {
@@ -26811,5 +26811,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "9b9f86077001159f"
+  "version": "783d10ac72902dd8"
 }

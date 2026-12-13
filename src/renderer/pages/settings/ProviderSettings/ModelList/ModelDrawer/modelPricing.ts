@@ -45,36 +45,22 @@ function priceToDraft(price: { perMillionTokens: number | null } | undefined): s
 
 function createTierDraft(
   minInputTokens: number,
-  prices: Pick<ModelPricing, 'input' | 'output' | 'cacheRead' | 'cacheWrite'>
+  prices?: Pick<ModelPricing, 'input' | 'output' | 'cacheRead' | 'cacheWrite'>
 ): ModelPricingTierDraft {
   return {
     minInputTokens: String(minInputTokens),
-    inputPrice: priceToDraft(prices.input),
-    outputPrice: priceToDraft(prices.output),
-    cacheReadPrice: priceToDraft(prices.cacheRead),
-    cacheWritePrice: priceToDraft(prices.cacheWrite)
+    inputPrice: priceToDraft(prices?.input),
+    outputPrice: priceToDraft(prices?.output),
+    cacheReadPrice: priceToDraft(prices?.cacheRead),
+    cacheWritePrice: priceToDraft(prices?.cacheWrite)
   }
 }
 
 export function createModelPricingDraft(pricing: Model['pricing']): ModelPricingDraft {
-  const baseTier = createTierDraft(0, {
-    input: pricing?.input ?? { perMillionTokens: 0 },
-    output: pricing?.output ?? { perMillionTokens: 0 },
-    cacheRead: pricing?.cacheRead,
-    cacheWrite: pricing?.cacheWrite
-  })
-
   return {
     tiers: [
-      baseTier,
-      ...(pricing?.inputTokenTiers ?? []).map((tier) =>
-        createTierDraft(tier.minInputTokens, {
-          input: tier.input,
-          output: tier.output,
-          cacheRead: tier.cacheRead,
-          cacheWrite: tier.cacheWrite
-        })
-      )
+      createTierDraft(0, pricing),
+      ...(pricing?.inputTokenTiers ?? []).map((tier) => createTierDraft(tier.minInputTokens, tier))
     ]
   }
 }

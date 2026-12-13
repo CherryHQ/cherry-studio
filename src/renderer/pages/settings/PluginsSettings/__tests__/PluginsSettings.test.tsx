@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
 import { defineUiPlugin, UiPluginRegistry } from '@cherrystudio/plugin-sdk/ui'
+import type * as CherryUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { ipcApi } from '@renderer/ipc'
@@ -20,6 +22,18 @@ const { navigateMock, listeners } = vi.hoisted(() => ({
   navigateMock: vi.fn(),
   listeners: new Map<string, Set<(payload: unknown) => void>>()
 }))
+
+vi.mock('@cherrystudio/ui', async (importOriginal) => {
+  const mocked = await importOriginal<typeof CherryUi>()
+  const actual = await vi.importActual<typeof CherryUi>('@cherrystudio/ui')
+  return {
+    ...mocked,
+    Tabs: actual.Tabs,
+    TabsList: actual.TabsList,
+    TabsTrigger: actual.TabsTrigger,
+    TabsContent: actual.TabsContent
+  }
+})
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigateMock
@@ -815,6 +829,124 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(navigateMock).toHaveBeenCalledWith({
       to: '/settings/mcp/settings/$serverId',
       params: { serverId: 'mcp-row-1' }
+    })
+  })
+
+  it('filters catalog entries by Plugins, Skills, and MCP component tabs cleanly', async () => {
+    const registry = new UiPluginRegistry()
+    const user = userEvent.setup()
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') {
+        return [
+          {
+            id: 'builtin-helper',
+            version: '1.0.0',
+            builtin: true,
+            installState: 'installed-enabled' as const,
+            runtimeState: 'active' as const,
+            generation: 1,
+            source: 'builtin' as const,
+            display: { displayName: 'Builtin Plugin' },
+            skills: [{ id: 's1', name: 'Builtin Skill', relativeDir: 'skills/s1' }],
+            mcpServers: [],
+            diagnostics: []
+          },
+          {
+            id: 'full-plugin',
+            version: '1.2.0',
+            builtin: false,
+            installState: 'installed-enabled' as const,
+            runtimeState: 'active' as const,
+            generation: 1,
+            source: 'remote' as const,
+            manifestSource: 'plugin.json',
+            display: { displayName: 'Full Bundle' },
+            skills: [{ id: 's2', name: 'Bundled Skill', relativeDir: 'skills/s2' }],
+            mcpServers: [{ key: 'm1', name: 'Bundled MCP', type: 'stdio' as const, sourceFile: 'mcp.json' }],
+            diagnostics: []
+          },
+          {
+            id: 'solo-skill',
+            version: '0.1.0',
+            builtin: false,
+            installState: 'installed-enabled' as const,
+            runtimeState: 'active' as const,
+            generation: 1,
+            source: 'archive' as const,
+            manifestSource: 'SKILL.md',
+            display: { displayName: 'Standalone Skill' },
+            skills: [{ id: 'solo-skill', name: 'Solo Skill', relativeDir: '.' }],
+            mcpServers: [],
+            diagnostics: []
+          },
+          {
+            id: 'skill-collection',
+            version: '0.0.0',
+            builtin: false,
+            installState: 'installed-enabled' as const,
+            runtimeState: 'active' as const,
+            generation: 1,
+            source: 'remote' as const,
+            manifestSource: 'skills-collection',
+            display: { displayName: 'Skill Pack' },
+            skills: [{ id: 'pack-a', name: 'Pack A', relativeDir: 'skills/a' }],
+            mcpServers: [],
+            diagnostics: []
+          },
+          {
+            id: 'standalone-dxt',
+            version: '2.0.0',
+            builtin: false,
+            installState: 'installed-enabled' as const,
+            runtimeState: 'active' as const,
+            generation: 1,
+            source: 'archive' as const,
+            manifestSource: 'manifest.json',
+            display: { displayName: 'DXT Server' },
+            skills: [],
+            mcpServers: [{ key: 'default', name: 'DXT Server', type: 'stdio' as const, sourceFile: 'manifest.json' }],
+            diagnostics: []
+          }
+        ]
+      }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginsSettings registry={registry} />)
+
+    await screen.findByRole('button', { name: 'Standalone Skill' })
+    expect(screen.getByRole('button', { name: 'Builtin Plugin' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Full Bundle' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Skill Pack' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'DXT Server' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('tab', { name: /plugins|插件/i }))
+    expect(screen.getByRole('button', { name: 'Builtin Plugin' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Full Bundle' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Standalone Skill' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Skill Pack' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'DXT Server' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('tab', { name: /skills|技能/i }))
+    expect(screen.getByRole('button', { name: 'Builtin Plugin' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Full Bundle' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Standalone Skill' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Skill Pack' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'DXT Server' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('tab', { name: /^mcp$/i }))
+    expect(screen.getByRole('button', { name: 'Full Bundle' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'DXT Server' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Builtin Plugin' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Standalone Skill' })).not.toBeInTheDocument()
+
+    // Combine MCP tab with search yielding empty filtered state
+    fireEvent.click(screen.getByRole('button', { name: /(search|搜索)/i }))
+    const searchInput = await screen.findByRole('searchbox')
+    fireEvent.change(searchInput, { target: { value: 'nonexistent-keyword' } })
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'DXT Server' })).not.toBeInTheDocument()
+      expect(screen.getByText(/no results|没有结果|未找到/i)).toBeInTheDocument()
     })
   })
 })
