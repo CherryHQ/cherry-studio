@@ -16,7 +16,7 @@ Issue #27531 报告：在 Windows 11 上，与本地 ACP 智能体的会话失�
 
 - 对 code 为 `-32603` 的 `RequestError`，当 `error.data` 得不到字符串 detail 时，`formatAcpError` 回退到 `stderr`，与两条退出消息的处理完全一致。`error.data.details` 或 `message` 优先，`stderr` 为空白时返回原错误对象，其他 code 不变，脱敏与保留末尾 4000 个字符仍留在 `acpError`。
 - `acpError(error, stderr, presetId?)` 只在 `acpError.ts` 一处写一条结构化告警 `ACP operation failed`，内容为 `{ presetId, errorName, errorCode, hasStderr }`。`AcpManagement.run`、`AcpConnection.start` 与 `AcpConnection.finish` 只透传 `this.config.presetId`，自身不打日志。不记录环境变量、token 或未脱敏的 stderr；成功的轮次（`finish(undefined, …)`）不打日志。
-- `refreshSessionCommands` 捕获 `getSupportedCommands()` 的 rejection，通过既有的 `closeConnectionAsync(entry)`（与 reconcile 判定 `failed` 时相同的路径）关闭可疑连接，然后原样重新抛出错误。当 entry 处于 busy、autonomous、transitioning，或持有已准入的活跃轮次时，或者捕获的连接已不是当前连接、entry 正在关闭时，不关闭连接。不重试任何请求：下一次打开会先等待关闭屏障再 spawn 新进程，与 [ACP v1 运行时笔记](2026-11-09-agent-runtime-acp-v1.md) 一致。
+- `refreshSessionCommands` 捕获 `getSupportedCommands()` 的 rejection，通过既有的 `closeConnectionAsync(entry)`（与 reconcile 判定 `failed` 时相同的路径）关闭可疑连接，然后原样重新抛出错误。当 entry 处于 busy、autonomous、transitioning，或持有已准入的活跃轮次时，或者捕获的连接已不是当前连接、entry 正在关闭时，不关闭连接。不重试任何请求：下一次打开会先等待关闭屏障再 spawn 新进程，与 [ACP v1 运行时笔记](../architecture/2026-11-09-agent-runtime-acp-v1.md) 一致。
 
 ## 考虑过的替代方案
 
