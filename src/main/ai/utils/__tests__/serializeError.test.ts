@@ -1,10 +1,14 @@
+import { createAnthropic } from '@ai-sdk/anthropic'
+import { InvalidArgumentError } from '@ai-sdk/provider'
 import { APICallError, JSONParseError, NoSuchToolError, RetryError, TypeValidationError } from 'ai'
 import Database from 'better-sqlite3'
 import { describe, expect, it } from 'vitest'
 
 import { normalizeProviderError } from '@main/ai/runtime/aiSdk/params/features/providerErrorBoundary'
+import { withProviderOptionDetails } from '@shared/ai/providerError'
 import { createLocalError } from '@shared/utils/localError'
 
+import { mergeCustomProviderParameters } from '../options'
 import { serializeError } from '../serializeError'
 
 describe('serializeError', () => {
@@ -493,5 +497,117 @@ describe('serializeError', () => {
       expect(result.toolName).toBe('missing_tool')
       expect(result.availableTools).toEqual(['alpha', 'beta'])
     })
+  })
+})
+
+describe('provider option rejection diagnostics (#27073)', () => {
+  const noNetwork = (async () => {
+    throw new Error('the provider must not be contacted')
+  }) as unknown as typeof globalThis.fetch
+
+  async function rejectAnthropicOptions(customParameters: Record<string, unknown>): Promise<unknown> {
+    const providerOptions = mergeCustomProviderParameters(
+      { anthropic: { thinking: { type: 'adaptive', display: 'summarized' }, effort: 'high' } },
+      customParameters,
+      'deepseek',
+      'anthropic'
+    )
+    const model = createAnthropic({ apiKey: 'fixture', baseURL: 'http://127.0.0.1:1', fetch: noNetwork })(
+      'deepseek-flash'
+    )
+    return model
+      .doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'fixture' }] }],
+        providerOptions
+      })
+      .then(
+        () => undefined,
+        (error: unknown) => error
+      )
+  }
+
+  it('names a model custom parameter the anthropic schema rejects', async () => {
+    const error = await rejectAnthropicOptions({ effort: 'auto' })
+
+    expect(error).toMatchObject({ name: 'AI_InvalidArgumentError', argument: 'providerOptions' })
+    const result = serializeError(error)
+    expect(result.message).toContain('invalid anthropic provider options')
+    expect(result.message).toContain('effort')
+    expect(result.message).toContain('low')
+  })
+
+  it('names every rejected field without echoing the rejected value', async () => {
+    const error = await rejectAnthropicOptions({
+      effort: 'super-secret-token',
+      cacheControl: { type: 'ephemeral', ttl: '24h' }
+    })
+
+    const result = serializeError(error)
+    expect(result.message).toContain('effort')
+    expect(result.message).toContain('cacheControl.ttl')
+    expect(result.message).not.toContain('super-secret-token')
+  })
+
+  it('leaves other invalid-argument failures unchanged', () => {
+    const error = new InvalidArgumentError({ argument: 'tools', message: 'invalid tool arguments' })
+    expect(serializeError(error).message).toBe('invalid tool arguments')
+  })
+})
+
+describe('provider option rejection hardening (#27073)', () => {
+  function rejectionWith(issues: unknown[]): Error {
+    return Object.assign(new Error('invalid anthropic provider options'), {
+      name: 'AI_InvalidArgumentError',
+      argument: 'providerOptions',
+      cause: new TypeValidationError({ value: {}, cause: { issues } })
+    })
+  }
+
+  it('names a root-level rejection when the namespace is not an object', async () => {
+    const noNetwork = (async () => {
+      throw new Error('the provider must not be contacted')
+    }) as unknown as typeof globalThis.fetch
+    const model = createAnthropic({ apiKey: 'fixture', baseURL: 'http://127.0.0.1:1', fetch: noNetwork })(
+      'deepseek-flash'
+    )
+    const error = await model
+      .doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'fixture' }] }],
+        providerOptions: { anthropic: 'not-an-object' } as never
+      })
+      .then(
+        () => undefined,
+        (rejection: unknown) => rejection
+      )
+
+    expect(serializeError(error).message).toContain('providerOptions (')
+  })
+
+  it('does not append the same detail twice', () => {
+    const error = rejectionWith([{ path: ['effort'], message: 'Invalid option' }])
+    const once = serializeError(error).message ?? ''
+    expect(once).toContain('effort')
+    expect(withProviderOptionDetails(once, error)).toBe(once)
+  })
+
+  it('leaves the message unchanged when the cause cannot be read', () => {
+    const error = Object.assign(new Error('invalid anthropic provider options'), {
+      name: 'AI_InvalidArgumentError',
+      argument: 'providerOptions'
+    })
+    Object.defineProperty(error, 'cause', {
+      get() {
+        throw new Error('unreadable cause')
+      }
+    })
+
+    expect(withProviderOptionDetails(error.message, error)).toBe('invalid anthropic provider options')
+  })
+
+  it('bounds the enriched message', () => {
+    const error = rejectionWith([
+      { path: Array.from({ length: 200 }, (_, index) => `k${index}`), message: 'x'.repeat(1000) }
+    ])
+    expect((serializeError(error).message ?? '').length).toBeLessThanOrEqual(501)
   })
 })

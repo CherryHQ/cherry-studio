@@ -487,6 +487,12 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     return 'knowledge'
   }
 
+  // A provider-options schema rejection is a local request-configuration error, never a
+  // malformed response — even when the appended zod detail mentions a schema mismatch (#27073).
+  if (/\binvalid [a-z0-9._-]+ provider options\b/u.test(msg)) {
+    return 'bad_request'
+  }
+
   // Response parse errors. A "failed to parse" that names the REQUEST is the upstream
   // rejecting our payload ("Failed to parse request body" — #22164), not a malformed AI
   // response, so it falls through to the request-failure branch instead.

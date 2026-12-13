@@ -188,6 +188,73 @@ export function getSafeProviderErrorMessage(source: ProviderErrorSource): string
   return text.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH ? `${text.slice(0, MAX_PROVIDER_ERROR_MESSAGE_LENGTH)}…` : text
 }
 
+const MAX_PROVIDER_OPTION_ISSUES = 3
+const MAX_PROVIDER_OPTION_ISSUE_LENGTH = 160
+const MAX_PROVIDER_OPTION_DETAIL_LENGTH = 300
+const PROVIDER_OPTION_REJECTION_MESSAGE = /^invalid [a-z0-9._-]+ provider options$/i
+
+function issueMessageOf(issue: Record<string, unknown>): string {
+  // `invalid_union` wraps the per-branch expectations in `errors`; they are more useful than "Invalid input".
+  const nested = Array.isArray(issue.errors) ? issue.errors.flat() : []
+  const candidates = nested.length > 0 ? nested : [issue.message]
+  const messages = candidates.flatMap((entry) => {
+    const message =
+      typeof entry === 'string'
+        ? entry
+        : entry && typeof entry === 'object' && !Array.isArray(entry)
+          ? (entry as Record<string, unknown>).message
+          : undefined
+    return typeof message === 'string' && message.trim() ? [message.trim()] : []
+  })
+  return [...new Set(messages)].join(' | ')
+}
+
+/**
+ * Name the provider-options fields a local schema rejection refused, so a bare
+ * `invalid anthropic provider options` becomes actionable. Zod issues carry only
+ * paths and expected values — the rejected payload is never read.
+ */
+export function describeProviderOptionIssues(error: unknown): string | undefined {
+  if (error === null || typeof error !== 'object') return undefined
+  try {
+    const rejected = error as Record<string, unknown>
+    if (rejected.name !== 'AI_InvalidArgumentError' || rejected.argument !== 'providerOptions') return undefined
+    const validation = TypeValidationError.isInstance(rejected.cause) ? rejected.cause : undefined
+    const issues = (validation?.cause as { issues?: unknown } | undefined)?.issues
+    if (!Array.isArray(issues)) return undefined
+
+    const details: string[] = []
+    for (const issue of issues) {
+      if (details.length >= MAX_PROVIDER_OPTION_ISSUES) break
+      if (!issue || typeof issue !== 'object' || Array.isArray(issue)) continue
+      const record = issue as Record<string, unknown>
+      const path = Array.isArray(record.path) ? record.path.map(String) : []
+      const message = redactSecretText(issueMessageOf(record)).slice(0, MAX_PROVIDER_OPTION_ISSUE_LENGTH)
+      if (!message) continue
+      // A root-level issue (the namespace itself was not an object) has no field path.
+      details.push(`${path.length > 0 ? `${path.join('.')} ` : 'providerOptions '}(${message})`)
+    }
+    const detail = details.join('; ').slice(0, MAX_PROVIDER_OPTION_DETAIL_LENGTH)
+    return detail || undefined
+  } catch {
+    // Diagnostics must never replace the error they describe.
+    return undefined
+  }
+}
+
+/** Append the rejected option names to a provider-options rejection message. */
+export function withProviderOptionDetails(message: string, error: unknown): string {
+  // Only the adapter's own `invalid <provider> provider options` text is extended, so an
+  // already-enriched message is left alone.
+  if (!PROVIDER_OPTION_REJECTION_MESSAGE.test(message.trim())) return message
+  const detail = describeProviderOptionIssues(error)
+  if (!detail) return message
+  const combined = `${message}: ${detail}`
+  return combined.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH
+    ? `${combined.slice(0, MAX_PROVIDER_ERROR_MESSAGE_LENGTH)}…`
+    : combined
+}
+
 export function getSafeAiSdkErrorDiscriminants(source: Record<string, unknown>): Record<string, Serializable> {
   const discriminants: Record<string, Serializable> = {}
 

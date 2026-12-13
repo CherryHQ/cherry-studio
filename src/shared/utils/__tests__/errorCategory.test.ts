@@ -882,3 +882,16 @@ describe('tool-schema validation mentioning MCP tool ids (#26754)', () => {
     expect(classifyErrorCategory({ text })).toBe('unknown')
   })
 })
+
+describe('classifyErrorCategory provider option rejections (#27073)', () => {
+  it('treats a bare provider-options rejection as a request error', () => {
+    expect(classifyErrorCategory({ text: 'invalid anthropic provider options' })).toBe('bad_request')
+  })
+
+  it('keeps a request error even when the appended schema detail reads like a response failure', () => {
+    const text =
+      'invalid anthropic provider options: thinking (Invalid discriminator value. Expected ' +
+      "'adaptive' | 'enabled' | 'disabled' | 'between_tools' | Invalid input: expected object, received undefined)"
+    expect(classifyErrorCategory({ text })).toBe('bad_request')
+  })
+})
