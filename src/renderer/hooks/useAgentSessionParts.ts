@@ -114,6 +114,7 @@ export function toAgentSessionUIMessage(row: AgentSessionMessageEntity): CherryU
   if (row.provenance) metadata.provenance = row.provenance
   if (row.stats) metadata.stats = row.stats
   if (row.data.localTurnUsage) metadata.localTurnUsage = row.data.localTurnUsage
+  if (row.data.turnOrigin) metadata.turnOrigin = row.data.turnOrigin
   if (row.delivery) metadata.delivery = row.delivery
 
   return {
@@ -291,7 +292,7 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
   const projected = useRef(new WeakMap<AgentSessionMessageEntity, CherryUIMessage>()).current
   const project = useCallback(
     (row: AgentSessionMessageEntity) => {
-      const origin = turnOrigins[row.id]
+      const origin = turnOrigins[row.id] ?? row.data.turnOrigin
       const cached = projected.get(row)
       if (cached && cached.metadata?.turnOrigin === origin) return cached
       const message = toAgentSessionUIMessage(row)

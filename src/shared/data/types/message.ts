@@ -15,7 +15,7 @@ import * as z from 'zod'
 import { CURRENCY, objectValues } from '@cherrystudio/provider-registry'
 import { AgentSessionCostSnapshotSchema, type AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
 import type { AgentSessionDelivery } from '@shared/ai/agentSessionDelivery'
-import type { AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
+import { AutonomousTurnOriginSchema, type AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
 import { LocalAgentTurnUsageSchema, type LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import type { CursorPaginationResponse } from '@shared/data/api/types'
 import { type ReasoningEffortOption, ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
@@ -174,6 +174,12 @@ export interface MessageData {
   localTurnUsage?: LocalAgentTurnUsage
   /** Main-authored cumulative native-session cost, independent of per-message usage statistics. */
   localSessionCost?: AgentSessionCostSnapshot
+  /**
+   * Agent sessions: why a runtime opened this reply on its own. Main writes it when it creates the row
+   * and keeps it through later saves and renderer edits. Interim home until #27564 stores how each
+   * message is presented.
+   */
+  turnOrigin?: AutonomousTurnOrigin
 }
 
 // ── Cherry-specific UI message types ────────────────────────────────
@@ -453,6 +459,7 @@ export const MessageDataSchema = z.custom<MessageData>((value) => {
     }
     if (v.turnOptions.fastMode !== undefined && typeof v.turnOptions.fastMode !== 'boolean') return false
   }
+  if (v.turnOrigin !== undefined && !AutonomousTurnOriginSchema.safeParse(v.turnOrigin).success) return false
   return true
 })
 

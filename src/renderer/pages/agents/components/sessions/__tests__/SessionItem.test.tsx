@@ -1,12 +1,14 @@
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { SessionHoverPreviewGroup } from '@renderer/components/chat/resourceList/SessionHoverPreview'
 import * as topicStreamStatus from '@renderer/hooks/useTopicStreamStatus'
+import { AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY } from '@shared/ai/agentSessionBackgroundTasks'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
 import SessionItem, { type SessionItemMenuActions } from '../SessionItem'
@@ -144,6 +146,34 @@ sessionMenuActions.exportMenuOptions = {
 }
 
 describe('SessionItem', () => {
+  afterEach(() => MockUseCacheUtils.resetMocks())
+
+  it.each([false, true])(
+    'shows the running status after the reply settles only while background tasks run (%s)',
+    (running) => {
+      if (running)
+        MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY(session.id), [
+          { id: 'task-a', type: 'local_agent', description: 'Review the parser' }
+        ])
+      const Provider = ResourceList.Provider<AgentSessionEntity>
+      render(
+        <Provider items={[session]} selectedId={session.id}>
+          <SessionHoverPreviewGroup>
+            <SessionItem
+              session={session}
+              sessionMenuActions={sessionMenuActions}
+              onDelete={vi.fn()}
+              onOpenRenameDialog={vi.fn()}
+              onPress={vi.fn()}
+            />
+          </SessionHoverPreviewGroup>
+        </Provider>
+      )
+
+      expect(screen.queryByRole('img', { name: 'message.tools.status.running' }) !== null).toBe(running)
+    }
+  )
+
   it('shows the number shortcut in place of the stream status until the hint clears', () => {
     using statusSpy = vi.spyOn(topicStreamStatus, 'useTopicStreamStatus')
     statusSpy.mockReturnValue({
