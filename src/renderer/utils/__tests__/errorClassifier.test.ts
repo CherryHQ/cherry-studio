@@ -531,7 +531,10 @@ describe('classifyError', () => {
     }
   )
 
-  it('uses the neutral diagnosis for a sign-in refusal without provider identity', () => {
+  // Only the structured i18nKey/providerId identity may route to sign-in
+  // recovery. Without it, an unclassified response-stream failure stays on
+  // the neutral diagnosis instead of being mislabeled as a stream interruption.
+  it('keeps a message-only sign-in refusal on the neutral diagnosis', () => {
     const error = makeError({
       name: 'ModelUnavailableError',
       message: 'Sign in to Cherry AI to use this model',
