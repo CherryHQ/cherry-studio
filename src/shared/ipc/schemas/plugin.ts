@@ -8,6 +8,7 @@ import {
 } from '@cherrystudio/plugin-sdk'
 
 import { defineRoute } from '../define'
+import { MCP_PACKAGE_UPLOAD_MAX_BYTES } from '../limits'
 
 const serializedPluginErrorSchema = z.object({
   code: z.string(),
@@ -159,7 +160,17 @@ export const pluginRequestSchemas = {
     output: pluginInstallPreviewSchema
   }),
   'plugin.install.preview_archive': defineRoute({
-    input: z.object({ buffer: z.instanceof(ArrayBuffer), fileName: z.string().min(1).max(255) }).strict(),
+    input: z
+      .object({
+        // 100 MiB cap mirrors the service backstop (`validateArchiveUploadPayload`):
+        // this refine runs main-side after deserialization, so it is defense in
+        // depth — the renderer pre-checks `file.size` before `arrayBuffer()`.
+        buffer: z
+          .instanceof(ArrayBuffer)
+          .refine((buffer) => buffer.byteLength <= MCP_PACKAGE_UPLOAD_MAX_BYTES, 'package exceeds max size'),
+        fileName: z.string().min(1).max(255)
+      })
+      .strict(),
     output: pluginInstallPreviewSchema
   }),
   'plugin.install.confirm': defineRoute({

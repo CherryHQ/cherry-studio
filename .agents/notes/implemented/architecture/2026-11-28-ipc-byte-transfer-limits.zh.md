@@ -6,7 +6,7 @@ Status: implemented
 
 ## Problem
 
-多处渲染进程到主进程的字节传输经结构化克隆过 IPC，且没有任何大小上限：主/渲染进程需同时持有完整副本，峰值内存成倍放大。包括 MCP `.dxt`/`.mcpb` 插件包上传（`mcp.package.upload_dxt` / `upload_mcpb`）、`file.batch_create_internal_entries` 的 `bytes` 分支、经 legacy `File_Write` 通道的无路径剪贴板图片，以及 `file.write_if_unchanged` 的数据载荷。此前只有 MCP 服务在主进程侧有上限（100 MiB，且在克隆完成后才校验）；路由 schema 与渲染进程调用方均无限制。
+多处渲染进程到主进程的字节传输经结构化克隆过 IPC，且没有任何大小上限：主/渲染进程需同时持有完整副本，峰值内存成倍放大。包括 MCP `.dxt`/`.mcpb` 插件包上传（`plugin.install.preview_archive`，技能-MCP 插件迁移前为 `mcp.package.upload_dxt` / `upload_mcpb`）、`file.batch_create_internal_entries` 的 `bytes` 分支、经 legacy `File_Write` 通道的无路径剪贴板图片，以及 `file.write_if_unchanged` 的数据载荷。此前只有插件包服务在主进程侧有上限（100 MiB，且在克隆完成后才校验）；路由 schema 与渲染进程调用方均无限制。
 
 ## Decision
 
@@ -14,7 +14,7 @@ Status: implemented
 
 - 渲染进程在 `arrayBuffer()` 之前预检 `file.size` / `blob.size`（插件包弹窗、会话粘贴、翻译页粘贴、发送时组装、笔记编辑器），长文本转文件粘贴经 `exceedsUtf8ByteLimit` 以无分配、早退出的方式预检 UTF-8 字节数（不调用 `TextEncoder.encode` 构造完整缓冲），超限载荷根本不进入 IPC；面向用户的提示中携带 MiB 上限。
 - 主进程侧 zod 路由 schema 拒收超限缓冲。`base64` 按解码后字节数（扣除 padding，单条与批量总量共用同一 helper）判定，因此 50 MiB + 1 字节的图片被拒绝，而恰好 100 MiB 的带 padding base64 + 二进制混合被放行。`file.write_if_unchanged` 仅对 `entry` 句柄限流（内部附件）；`path` 句柄（用户文档）豁免，以保留文件夹模式导出中图片密集型 Markdown 的版本校验修复。legacy `File_CreateInternalEntry` 通道解析的是同一 schema，一并覆盖。
-- 无 schema 通道的主进程侧兜底：`FileStorage.writeFile` 对二进制载荷一律限流，对字符串载荷仅在剪贴板拥有的临时写入（`tempDir` 内且带 `temp_file_*` 前缀）上限流——位于笔记目录的 `temp_file_archive.md` 等合法文档不在 temp 内，不受字符串上限影响；笔记导入与配置目录导出等用户文档写入（非 temp 路径）不受字符串上限影响；`validatePackageUploadPayload` 保留 100 MiB 检查。
+- 无 schema 通道的主进程侧兜底：`FileStorage.writeFile` 对二进制载荷一律限流，对字符串载荷仅在剪贴板拥有的临时写入（`tempDir` 内且带 `temp_file_*` 前缀）上限流——位于笔记目录的 `temp_file_archive.md` 等合法文档不在 temp 内，不受字符串上限影响；笔记导入与配置目录导出等用户文档写入（非 temp 路径）不受字符串上限影响；`validateArchiveUploadPayload` 保留 100 MiB 检查，并配有对应的 `plugin.install.preview_archive` schema refine。
 
 用户文档可合法超过 50 MiB（4K 截图约 1–3 MB，但包含四个不同 10 MiB 内嵌图片的 Markdown 导出会超过上限，且通过保存对话框、笔记导入与导出修复仍受支持）；`path` / `url` 分支不受影响；单条 50 MiB 仍容纳大尺寸照片，而批量总上限约束了单次 100 条的调用。
 
@@ -30,7 +30,7 @@ Status: implemented
 
 ## Verification
 
-- AC1 — 超过 100 MiB 的 MCP 插件包上传在 schema、服务端与渲染进程预检三层均被拒绝（verification: unit + renderer：`ipcLimits.test.ts`、`McpPackageService.test.ts`）
+- AC1 — 超过 100 MiB 的 MCP 插件包上传在 schema、服务端与渲染进程预检三层均被拒绝（verification: unit + renderer：`ipcLimits.test.ts` 覆盖 `plugin.install.preview_archive` refine 与预检；上游 `archive.test.ts` 覆盖服务端兜底）
 - AC2 — 批量条目的 `bytes` / `base64` 载荷受单条（50 MiB）与批量总量（100 MiB）约束，且解码尺寸计算一致（含 padding：50 MiB + 1 字节拒绝、恰好 100 MiB 的带 padding 混合放行；`write_if_unchanged` 仅对 entry 限流、path 修复放行）（verification: unit：`ipcLimits.test.ts`，含 3 x 40 MiB 超总量用例）
 - AC3 — 超限剪贴板粘贴（图片、blob 与长文本 UTF-8，均以无完整编码的方式计数，超限路径不调用 `TextEncoder.encode`）不进入 IPC 并给出明确提示；合法 path + 超限 blob 的混合发送零创建（verification: renderer：`pasteHandling.test.ts`、`buildFileParts.test.ts`；`FileStorage.test.ts` 覆盖作用域限定的 `writeFile` 兜底：二进制一律限流，字符串仅在 `tempDir` 内限流，含 temp 外的超限 `temp_file_*` 笔记文件名放行、temp 内的同名写入拒绝）
 - AC4 — 大 Markdown 修复保留链接清除与版本 + contentHash 校验（verification: renderer：`markdownImageExport.test.ts` 大文档修复；`ipcLimits.test.ts` path 句柄放行）

@@ -6,7 +6,7 @@ English | [中文](2026-11-28-ipc-byte-transfer-limits.zh.md)
 
 ## Problem
 
-Several renderer-to-main byte transfers cross IPC via structured clone with no size limit, forcing both processes to hold full copies simultaneously and multiplying peak memory: MCP `.dxt`/`.mcpb` package uploads (`mcp.package.upload_dxt` / `upload_mcpb`), the `bytes` branch of `file.batch_create_internal_entries`, pathless clipboard images via the legacy `File_Write` channel, and `file.write_if_unchanged` payloads. Only the MCP service had a main-side cap (100 MiB, enforced after the clone); the route schemas and renderer call sites had none.
+Several renderer-to-main byte transfers cross IPC via structured clone with no size limit, forcing both processes to hold full copies simultaneously and multiplying peak memory: MCP `.dxt`/`.mcpb` package uploads (`plugin.install.preview_archive`, formerly `mcp.package.upload_dxt` / `upload_mcpb` before the skill-MCP plugin migration), the `bytes` branch of `file.batch_create_internal_entries`, pathless clipboard images via the legacy `File_Write` channel, and `file.write_if_unchanged` payloads. Only the package service had a main-side cap (100 MiB, enforced after the clone); the route schemas and renderer call sites had none.
 
 ## Decision
 
@@ -14,7 +14,7 @@ Enforce three layers from one shared contract in `src/shared/ipc/limits.ts`: `MC
 
 - Renderer pre-checks `file.size` / `blob.size` before `arrayBuffer()` (package modal, composer paste, translate paste, send-time parts, notes editor), plus allocation-free UTF-8 bytes via `exceedsUtf8ByteLimit` (early exit, no `TextEncoder.encode` buffer) for long-text-as-file pastes, so oversized payloads never enter IPC; user-facing toasts carry the MiB limit.
 - Zod route schemas reject oversized buffers main-side with a clear error. `base64` uses decoded bytes (padding-subtracted, same helper for per-entry and batch-total) so a 50 MiB + 1 byte image is rejected and an exactly-100 MiB padded-base64 + binary mix is accepted. `file.write_if_unchanged` caps only `entry` handles (internal attachments); `path` handles (user documents) are exempt so folder-mode Export repairs of image-heavy Markdown preserve the version-checked rewrite. This also covers the legacy `File_CreateInternalEntry` channel, which parses the same schema.
-- Main-side backstops for schema-less channels: `FileStorage.writeFile` caps binary payloads everywhere and string payloads only for clipboard-owned temp writes (inside `tempDir` with the `temp_file_*` prefix — a Notes document named `temp_file_archive.md` outside `tempDir` is not capped); Notes imports and configured-directory Export writes (user documents outside temp) bypass the string cap. `validatePackageUploadPayload` keeps the 100 MiB check.
+- Main-side backstops for schema-less channels: `FileStorage.writeFile` caps binary payloads everywhere and string payloads only for clipboard-owned temp writes (inside `tempDir` with the `temp_file_*` prefix — a Notes document named `temp_file_archive.md` outside `tempDir` is not capped); Notes imports and configured-directory Export writes (user documents outside temp) bypass the string cap. `validateArchiveUploadPayload` keeps the 100 MiB check, with a matching `plugin.install.preview_archive` schema refine.
 
 User documents legitimately exceed 50 MiB (4K screenshots are 1–3 MB, but a Markdown export with four distinct 10 MiB embedded images exceeds the cap and remains supported via the save dialog, Notes import, and Export repair); `path` / `url` branches are unaffected, and 50 MiB per entry still allows large photos while the batch total bounds 100-item calls.
 
@@ -30,7 +30,7 @@ Oversized clipboard and attachment uploads fail fast with explicit errors instea
 
 ## Verification
 
-- AC1 — MCP package uploads over 100 MiB are rejected at the schema, service, and renderer pre-check (verification: unit + renderer: `ipcLimits.test.ts`, `McpPackageService.test.ts`)
+- AC1 — MCP package uploads over 100 MiB are rejected at the schema, service, and renderer pre-check (verification: unit + renderer: `ipcLimits.test.ts` for the `plugin.install.preview_archive` refine and pre-check; upstream `archive.test.ts` for the service backstop)
 - AC2 — Batch entry `bytes`/`base64` payloads are bounded per entry (50 MiB) and per batch (100 MiB), with padding-consistent decoded sizing (50 MiB + 1 byte rejection, exactly-100 MiB padded mix acceptance, entry-only `write_if_unchanged` with path repair allowance) (verification: unit: `ipcLimits.test.ts` including the 3 x 40 MiB over-total case)
 - AC3 — Over-cap clipboard pastes (images, blobs, and long-text UTF-8 counted without a full encode, with `TextEncoder.encode` never called on the oversized path) never reach IPC and surface an explicit toast; mixed valid-path + over-cap-blob sends create zero entries (verification: renderer: `pasteHandling.test.ts`, `buildFileParts.test.ts`; `FileStorage.test.ts` for the scoped `writeFile` backstop: binary always capped, strings capped only inside `tempDir`, including an oversized `temp_file_*` Notes filename allowed outside temp and rejected inside temp)
 - AC4 — Large Markdown repair preserves link stripping with version + contentHash intact (verification: renderer: `markdownImageExport.test.ts` large-document repair; `ipcLimits.test.ts` path-handle allowance)

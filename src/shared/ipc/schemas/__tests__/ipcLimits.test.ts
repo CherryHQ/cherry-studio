@@ -6,7 +6,7 @@ import {
   MCP_PACKAGE_UPLOAD_MAX_BYTES
 } from '../../limits'
 import { decodedBase64DataUrlBytes, fileRequestSchemas } from '../file'
-import { mcpRequestSchemas } from '../mcp'
+import { pluginRequestSchemas } from '../plugin'
 
 const UUID = '019606a0-0000-7000-8000-000000000003'
 
@@ -19,26 +19,22 @@ const bytesItem = (data: Uint8Array) => ({
 })
 
 describe('IPC byte-transfer size guards (#18945)', () => {
-  describe('mcp.package.upload_dxt / upload_mcpb', () => {
-    it.each(['mcp.package.upload_dxt', 'mcp.package.upload_mcpb'] as const)(
-      'accepts a package within the limit on %s',
-      (route) => {
-        const input = { buffer: new ArrayBuffer(1024), fileName: 'server.dxt' }
-        expect(mcpRequestSchemas[route].input.safeParse(input).success).toBe(true)
-      }
-    )
+  describe('plugin.install.preview_archive (.dxt/.mcpb)', () => {
+    const route = pluginRequestSchemas['plugin.install.preview_archive']
 
-    it.each(['mcp.package.upload_dxt', 'mcp.package.upload_mcpb'] as const)(
-      'rejects a package over the limit on %s',
-      (route) => {
-        const input = { buffer: new ArrayBuffer(MCP_PACKAGE_UPLOAD_MAX_BYTES + 1), fileName: 'server.dxt' }
-        const result = mcpRequestSchemas[route].input.safeParse(input)
-        expect(result.success).toBe(false)
-        if (!result.success) {
-          expect(result.error.issues[0]?.message).toMatch('package exceeds max size')
-        }
+    it('accepts a package within the limit', () => {
+      const input = { buffer: new ArrayBuffer(1024), fileName: 'server.dxt' }
+      expect(route.input.safeParse(input).success).toBe(true)
+    })
+
+    it('rejects a package over the limit', () => {
+      const input = { buffer: new ArrayBuffer(MCP_PACKAGE_UPLOAD_MAX_BYTES + 1), fileName: 'server.dxt' }
+      const result = route.input.safeParse(input)
+      expect(result.success).toBe(false)
+      if (!result.success) {
+        expect(result.error.issues[0]?.message).toMatch('package exceeds max size')
       }
-    )
+    })
   })
 
   describe('file.batch_create_internal_entries', () => {
