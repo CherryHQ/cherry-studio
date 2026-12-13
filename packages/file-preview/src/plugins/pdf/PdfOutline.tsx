@@ -79,8 +79,12 @@ export function PdfOutline({ className, items, onNavigate, status }: PdfOutlineP
         'flex h-full w-64 shrink-0 flex-col border-border border-r-[0.5px] bg-sidebar text-sidebar-foreground',
         className
       )}>
-      <h2 className="flex h-10 shrink-0 items-center border-border border-b-[0.5px] px-3 font-medium text-sm">
-        {t('file_preview.pdf.outline.title')}
+      <h2
+        className={cn(
+          'flex h-10 shrink-0 items-center border-b-[0.5px] border-border px-3 text-sm font-medium',
+          options?.pdf?.outlineLayout === 'overlay' && 'pr-12'
+        )}>
+        <span className="truncate">{t('file_preview.pdf.outline.title')}</span>
       </h2>
       <ScrollArea
         contentProps={{ className: 'px-2 py-2' }}
