@@ -30,7 +30,8 @@ const AddKnowledgeItemDialogFooter = ({
       ? t('knowledge.data_source.add_dialog.footer.selected_notes', { count: selectedNoteCount })
       : t('knowledge.data_source.add_dialog.footer.selected_urls', { count: validUrlCount })
   return (
-    <div className="flex w-full min-w-0 shrink-0 flex-col gap-3 overflow-hidden">
+    // The cancelled 3px padding keeps the buttons' halos inside the overflow clip.
+    <div className="-m-[3px] flex min-w-0 shrink-0 flex-col gap-3 overflow-hidden p-[3px]">
       {errorMessage ? (
         <div
           role="alert"

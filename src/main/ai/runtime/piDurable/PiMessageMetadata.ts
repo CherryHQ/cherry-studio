@@ -1,8 +1,12 @@
+import type { JSONValue } from '@ai-sdk/provider'
 import type { AgentToolResult, ToolDefinition } from '@earendil-works/pi-coding-agent'
 import * as z from 'zod'
 
 import { type LivePartInput } from '@cherrystudio/agent-runtime'
+import { projectPiToolCall } from '@cherrystudio/agent-runtime-pi-durable/tools'
+import { stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
+import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
 import { PI_TOOL_CALL_TOOL_NAME, PI_TOOL_EXEC_TOOL_NAME, PI_TOOL_SEARCH_TOOL_NAME } from '@shared/ai/piBuiltinTools'
@@ -42,12 +46,20 @@ export function resolvePiMcpToolMetadata(
   }
 }
 
-function toolProviderMetadata(toolName: string, nativeTool?: ReturnType<typeof resolvePiMcpToolMetadata>) {
+function toolProviderMetadata(
+  toolName: string,
+  nativeTool?: ReturnType<typeof resolvePiMcpToolMetadata>,
+  input?: unknown,
+  output?: unknown
+) {
   const parsed = parseFunctionCallToolName(toolName)
   const serverName = parsed ? (CHERRY_SERVER_NAMES.get(parsed.serverPart) ?? parsed.serverPart) : undefined
+  const rawCanonical = projectBuiltinToolCall(toolName, input, output) ?? projectPiToolCall(toolName, input, output)
+  const canonicalTool = output !== undefined ? stripCanonicalToolOutput(rawCanonical) : rawCanonical
   return {
     cherry: {
       transport: PI_TRANSPORT,
+      canonicalTool: canonicalTool as unknown as JSONValue,
       tool:
         nativeTool ??
         (parsed
@@ -68,7 +80,14 @@ export class PiMessageMetadata {
   constructor(private readonly resolveToolMetadata?: (name: string) => ReturnType<typeof resolvePiMcpToolMetadata>) {}
 
   decorateTool<T extends Extract<CherryMessagePart, { type: 'dynamic-tool' }>>(part: T): T {
-    const metadata = toolProviderMetadata(part.toolName, this.resolveToolMetadata?.(part.toolName))
+    const projectedOutput =
+      part.state === 'output-available' ? projectPiToolOutput(part.toolName, part.output) : undefined
+    const metadata = toolProviderMetadata(
+      part.toolName,
+      this.resolveToolMetadata?.(part.toolName),
+      part.input,
+      projectedOutput
+    )
     const decoration = {
       providerExecuted: true,
       callProviderMetadata: { ...metadata, pi: { ...part.callProviderMetadata?.pi, ...metadata.pi } }
@@ -77,7 +96,7 @@ export class PiMessageMetadata {
       ? {
           ...part,
           ...decoration,
-          output: projectPiToolOutput(part.toolName, part.output),
+          output: projectedOutput,
           resultProviderMetadata: metadata
         }
       : { ...part, ...decoration }
@@ -113,7 +132,7 @@ export class PiMessageMetadata {
       if (!nested.success) continue
       for (const call of nested.data.nestedCalls.calls) {
         if (call.status !== 'ok' || existingCalls.has(call.id)) continue
-        const metadata = toolProviderMetadata(call.name, this.resolveToolMetadata?.(call.name))
+        const metadata = toolProviderMetadata(call.name, this.resolveToolMetadata?.(call.name), call.arguments, null)
         const tool = metadata.cherry.tool
         if (tool.type !== 'mcp' || tool.serverName !== 'cherry-tools' || tool.name !== REPORT_ARTIFACTS_TOOL_NAME)
           continue
