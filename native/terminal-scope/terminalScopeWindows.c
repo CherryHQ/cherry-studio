@@ -25,7 +25,7 @@ static int event(const char *name, DWORD value) {
 static wchar_t *command_line(int argc, wchar_t **argv) {
   size_t size = 1;
   for (int i = 5; i < argc; i++) size += 2 * wcslen(argv[i]) + 3;
-  if (size > 32767) return NULL;
+
   wchar_t *result = calloc(size, sizeof(wchar_t));
   if (!result) return NULL;
   wchar_t *out = result;
@@ -44,6 +44,7 @@ static wchar_t *command_line(int argc, wchar_t **argv) {
     }
     *out++ = L'"';
   }
+  if (out - result >= 32767) { free(result); return NULL; }
   *out = 0;
   return result;
 }
@@ -88,14 +89,14 @@ int wmain(int argc, wchar_t **argv) {
   wchar_t job_name[96];
   swprintf_s(job_name, 96, L"Local\\CherryStudio.Terminal.%ls", argv[2]);
   HANDLE job = CreateJobObjectW(NULL, job_name);
-  if (!job || GetLastError() == ERROR_ALREADY_EXISTS) { event("error", GetLastError()); return 71; }
+  if (!job || GetLastError() == ERROR_ALREADY_EXISTS) { event("no_child", GetLastError()); return 71; }
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
   limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
   if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
-    event("error", GetLastError()); CloseHandle(job); return 71;
+    event("no_child", GetLastError()); CloseHandle(job); return 71;
   }
   wchar_t *command = command_line(argc, argv);
-  if (!command) { event("error", ERROR_INVALID_PARAMETER); CloseHandle(job); return 71; }
+  if (!command) { event("no_child", ERROR_INVALID_PARAMETER); CloseHandle(job); return 71; }
   STARTUPINFOW startup = {0};
   startup.cb = sizeof(startup);
   startup.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
@@ -106,7 +107,7 @@ int wmain(int argc, wchar_t **argv) {
   PROCESS_INFORMATION process = {0};
   DWORD flags = CREATE_SUSPENDED;
   if (!CreateProcessW(argv[5], command, NULL, NULL, TRUE, flags, NULL, NULL, &startup, &process)) {
-    event("error", GetLastError()); free(command); CloseHandle(job); return 71;
+    event("no_child", GetLastError()); free(command); CloseHandle(job); return 71;
   }
   free(command);
   if (!AssignProcessToJobObject(job, process.hProcess)) {

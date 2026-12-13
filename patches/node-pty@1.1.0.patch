@@ -160,10 +160,9 @@ index 1ec12f796a822c78fba9ad7f6448c3987e325c23..12f730bed275a05f30a7a723682c7c67
 -//# sourceMappingURL=unixTerminal.js.map
 \ No newline at end of file
 diff --git a/lib/windowsTerminal.js b/lib/windowsTerminal.js
-index 3c38f89d14cece8081782a9600ebc582b7c2a62a..ba262ec912b18e08c67731f2ec317d42eab7f698 100644
 --- a/lib/windowsTerminal.js
 +++ b/lib/windowsTerminal.js
-@@ -8,10 +8,12 @@ var __extends = (this && this.__extends) || (function () {
+@@ -8,10 +8,12 @@
      var extendStatics = function (d, b) {
          extendStatics = Object.setPrototypeOf ||
              ({ __proto__: [] } instanceof Array && function (d, b) { d.__proto__ = b; }) ||
@@ -177,7 +176,7 @@ index 3c38f89d14cece8081782a9600ebc582b7c2a62a..ba262ec912b18e08c67731f2ec317d42
          extendStatics(d, b);
          function __() { this.constructor = d; }
          d.prototype = b === null ? Object.create(b) : (__.prototype = b.prototype, new __());
-@@ -37,7 +39,7 @@ var WindowsTerminal = /** @class */ (function (_super) {
+@@ -37,7 +39,7 @@
          if (opt.encoding) {
              console.warn('Setting encoding on Windows is not supported');
          }
@@ -186,18 +185,43 @@ index 3c38f89d14cece8081782a9600ebc582b7c2a62a..ba262ec912b18e08c67731f2ec317d42
          _this._cols = opt.cols || terminal_1.DEFAULT_COLS;
          _this._rows = opt.rows || terminal_1.DEFAULT_ROWS;
          var cwd = opt.cwd || process.cwd();
-@@ -109,6 +111,10 @@ var WindowsTerminal = /** @class */ (function (_super) {
+@@ -50,6 +52,7 @@
+         // Create new termal.
+         _this._agent = new windowsPtyAgent_1.WindowsPtyAgent(file, args, parsedEnv, cwd, _this._cols, _this._rows, false, opt.useConpty, opt.useConptyDll, opt.conptyInheritCursor);
+         _this._socket = _this._agent.outSocket;
++        _this._socket.once('close', function () { return _this._cancelWrites(); });
+         // Not available until `ready` event emitted.
+         _this._pid = _this._agent.innerPid;
+         _this._fd = _this._agent.fd;
+@@ -109,6 +112,19 @@
      WindowsTerminal.prototype._write = function (data) {
          this._defer(this._doWrite, data);
      };
 +    WindowsTerminal.prototype._writeAsync = function (data, callback) {
 +        var _this = this;
-+        this._defer(function () { return _this._agent.inSocket.write(data, callback); });
++        var write = function () { _this._agent.inSocket.write(data, callback); };
++        if (this._isReady) return write();
++        this._deferreds.push({ run: write, cancel: function () { callback(new Error('Terminal is closed')); } });
++    };
++    WindowsTerminal.prototype._cancelWrites = function () {
++        this._writable = false;
++        this._deferreds = this._deferreds.filter(function (item) {
++            if (item.cancel) item.cancel();
++            return !item.cancel;
++        });
 +    };
      WindowsTerminal.prototype._doWrite = function (data) {
          this._agent.inSocket.write(data);
      };
-@@ -196,4 +202,3 @@ var WindowsTerminal = /** @class */ (function (_super) {
+@@ -140,6 +156,7 @@
+     };
+     WindowsTerminal.prototype.destroy = function () {
+         var _this = this;
++        this._cancelWrites();
+         this._deferNoArgs(function () {
+             _this.kill();
+         });
+@@ -196,4 +213,3 @@
      return WindowsTerminal;
  }(terminal_1.Terminal));
  exports.WindowsTerminal = WindowsTerminal;
@@ -321,20 +345,49 @@ index 98733dc0cd752b554bd94e45904ca341ad141bba..0222191a4614d6a9e3fe63e898ec379c
  
        // Since there is more room in the kernel buffer, we can continue to write
 diff --git a/src/windowsTerminal.ts b/src/windowsTerminal.ts
-index 13f6c6dbb3d7965c4699568f4704be3b6a33d947..20b040eaa8bce223708bbd27eb66d5fbc7ebb183 100644
 --- a/src/windowsTerminal.ts
 +++ b/src/windowsTerminal.ts
-@@ -122,6 +122,10 @@ export class WindowsTerminal extends Terminal {
+@@ -17,4 +17,4 @@
+ export class WindowsTerminal extends Terminal {
+   private _isReady: boolean;
+-  private _deferreds: { run: () => void }[];
++  private _deferreds: { run: () => void; cancel?: () => void }[];
+   private _agent: WindowsPtyAgent;
+@@ -50,5 +50,6 @@
+     // Create new termal.
+     this._agent = new WindowsPtyAgent(file, args, parsedEnv, cwd, this._cols, this._rows, false, opt.useConpty, opt.useConptyDll, opt.conptyInheritCursor);
+     this._socket = this._agent.outSocket;
++    this._socket.once('close', () => this._cancelWrites());
+-
++
+     // Not available until `ready` event emitted.
+@@ -122,6 +123,20 @@
      this._defer(this._doWrite, data);
    }
  
 +  protected _writeAsync(data: string | Buffer, callback: (error?: Error | null) => void): void {
-+    this._defer(() => this._agent.inSocket.write(data, callback));
++    const write = () => { this._agent.inSocket.write(data, callback); };
++    if (this._isReady) return write();
++    this._deferreds.push({ run: write, cancel: () => callback(new Error('Terminal is closed')) });
++  }
++
++  private _cancelWrites(): void {
++    this._writable = false;
++    this._deferreds = this._deferreds.filter(item => {
++      if (item.cancel) item.cancel();
++      return !item.cancel;
++    });
 +  }
 +
    private _doWrite(data: string | Buffer): void {
      this._agent.inSocket.write(data);
    }
+@@ -158,4 +173,5 @@
+   public destroy(): void {
++    this._cancelWrites();
+     this._deferNoArgs(() => {
+       this.kill();
+     });
 diff --git a/typings/node-pty.d.ts b/typings/node-pty.d.ts
 index 6f050ff1d97b8d3477be7ee95d2af516bd9517b7..be199beda67ed9638f1cb529d2ca95140497aad8 100644
 --- a/typings/node-pty.d.ts

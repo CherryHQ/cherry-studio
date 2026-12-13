@@ -24,6 +24,10 @@ function prepareNodePty({ projectRoot, platform, arch }) {
       [
         'run',
         '--rm',
+        '--user',
+        `${process.getuid()}:${process.getgid()}`,
+        '--env',
+        'HOME=/tmp',
         '--platform',
         `linux/${arch === 'arm64' ? 'arm64' : 'amd64'}`,
         '--mount',

@@ -144,6 +144,10 @@ describe.skipIf(process.platform === 'win32')('TerminalHost real executions', { 
       ).toEqual({ kind: 'rejected', reason: 'identity_conflict' })
       await expect.poll(() => item.states.get(id)?.cleanup).toBe('confirmed')
       expect(item.states.get(id)?.process).toEqual({ kind: 'exited', exitCode: 23, signal: null })
+      expect(await item.run({ kind: 'promote', id, context, cancelRevision: 0 })).toMatchObject({
+        kind: 'resource',
+        resource: { process: { kind: 'exited', exitCode: 23 }, retention: { kind: 'turn' }, cancelRevision: 0 }
+      })
       expect(Buffer.from(item.host.read(item.host.init.host, id, 0, 1024).data).toString()).toBe('ONCE')
       expect(item.host.release(item.host.init.host, id)).toBe(true)
       for (let n = 0; n < 1024; n++) await item.run({ kind: 'bind', context })
@@ -179,6 +183,10 @@ describe.skipIf(process.platform === 'win32')('TerminalHost real executions', { 
       ).toEqual({ kind: 'rejected', reason: 'stale_control' })
       await expect.poll(() => item.states.get(id)?.cleanup).toBe('confirmed')
       expect(item.states.get(id)?.stopReason).toBe('deadline')
+      expect(await item.run({ kind: 'promote', id, context, cancelRevision: 1 })).toEqual({
+        kind: 'rejected',
+        reason: 'closing'
+      })
       expect(item.states.get(id)?.process).toEqual({ kind: 'exited', exitCode: null, signal: 15 })
     } finally {
       await item.dispose()

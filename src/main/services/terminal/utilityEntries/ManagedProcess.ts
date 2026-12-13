@@ -7,7 +7,7 @@ import * as z from 'zod'
 import type { TerminalCleanup, TerminalLaunch, TerminalResourceId } from '../contracts'
 
 const nativeEvent = z.object({
-  event: z.enum(['ready', 'running', 'exit', 'empty', 'error']),
+  event: z.enum(['ready', 'running', 'exit', 'empty', 'no_child', 'error']),
   scopeId: z.uuid(),
   value: z.number().int(),
   signal: z.number().int().nonnegative()
@@ -112,8 +112,9 @@ export class ManagedProcess {
       if (launch.kind === 'pipe') this.pipe?.stdin.end(launch.stdin)
     } catch (cause) {
       const error = cause instanceof Error ? cause : new Error(String(cause))
-      // node-pty throws this exact native error before any child exists.
-      if (!this.pty && !this.pipe && error.message === 'forkpty(3) failed.') this.launched = false
+      // node-pty throws these exact native errors before any child exists.
+      if (!this.pty && !this.pipe && ['forkpty(3) failed.', 'posix_spawnp failed.'].includes(error.message))
+        this.launched = false
       this.fail(error)
       if (!this.launched && !this.pipe) this.finish('confirmed')
       throw error
@@ -162,6 +163,13 @@ export class ManagedProcess {
             return
           }
           if (!this.socket) {
+            if (frame.event === 'no_child') {
+              this.socket = socket
+              this.empty = true
+              this.fail(new Error(`Terminal scope launch failed (${frame.value})`))
+              if (this.helperExited) this.finish('confirmed')
+              return
+            }
             if (frame.event !== 'ready') {
               socket.destroy()
               return
@@ -180,7 +188,7 @@ export class ManagedProcess {
             case 'exit':
               if (this.rootExited) throw new Error('Duplicate terminal root exit')
               this.rootExited = true
-              this.options.onExit(frame.value === -1 ? null : frame.value, frame.signal || null)
+              if (this.running) this.options.onExit(frame.value === -1 ? null : frame.value, frame.signal || null)
               break
             case 'empty':
               if (!this.rootExited) throw new Error('Terminal scope reported empty before root exit')

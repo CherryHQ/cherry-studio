@@ -58,22 +58,38 @@ static int session_members(pid_t session, pid_t root) {
   if (!directory) return -1;
   int count = 0;
   struct dirent *entry;
-  while ((entry = readdir(directory))) {
+  for (;;) {
+    errno = 0;
+    entry = readdir(directory);
+    if (!entry) {
+      if (errno) count = -1;
+      break;
+    }
     char *end;
     long pid = strtol(entry->d_name, &end, 10);
     if (!pid || *end || pid == session) continue;
     char filename[64], line[4096];
     snprintf(filename, sizeof(filename), "/proc/%ld/stat", pid);
     FILE *file = fopen(filename, "r");
-    if (!file) continue;
-    char *read = fgets(line, sizeof(line), file);
+    if (!file) {
+      if (errno == ENOENT || errno == ESRCH) continue;
+      count = -1;
+      break;
+    }
+    // Task names may contain newlines and right parentheses.
+    size_t length = fread(line, 1, sizeof(line) - 1, file);
+    int complete = feof(file) && !ferror(file);
     fclose(file);
-    if (!read) continue;
+    if (!complete) { count = -1; break; }
+    line[length] = 0;
     char *fields = strrchr(line, ')');
     char state;
     long parent, group, sid;
-    if (fields && sscanf(fields + 1, " %c %ld %ld %ld", &state, &parent, &group, &sid) == 4 &&
-        sid == session && state != 'Z') count++;
+    if (!fields || sscanf(fields + 1, " %c %ld %ld %ld", &state, &parent, &group, &sid) != 4) {
+      count = -1;
+      break;
+    }
+    if (sid == session && state != 'Z') count++;
   }
   closedir(directory);
   (void)root;
@@ -106,12 +122,13 @@ int main(int argc, char **argv) {
   address.sin_port = htons((unsigned short)port);
   address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   if (connect(control, (struct sockaddr *)&address, sizeof(address)) < 0) return 71;
-  if (getsid(0) != getpid() && setsid() < 0) { event("error", errno, 0); return 71; }
-  int gate[2];
-  if (pipe(gate) < 0) { event("error", errno, 0); return 71; }
+  if (getsid(0) != getpid() && setsid() < 0) { event("no_child", errno, 0); return 71; }
+  int gate[2], report[2];
+  if (pipe(gate) < 0 || pipe(report) < 0 || fcntl(report[1], F_SETFD, FD_CLOEXEC) < 0) { event("no_child", errno, 0); return 71; }
   pid_t root = fork();
-  if (root < 0) { event("error", errno, 0); return 71; }
+  if (root < 0) { event("no_child", errno, 0); return 71; }
   if (root == 0) {
+    close(report[0]);
     close(gate[1]);
     close(control);
     if (setpgid(0, 0) < 0) _exit(125);
@@ -126,18 +143,24 @@ int main(int argc, char **argv) {
     signal(SIGQUIT, SIG_DFL);
     signal(SIGTTOU, SIG_DFL);
     execv(argv[5], &argv[5]);
+    int failure = errno;
+    while (write(report[1], &failure, sizeof(failure)) < 0 && errno == EINTR) {}
     _exit(127);
   }
   close(gate[0]);
+  close(report[1]);
   if (setpgid(root, root) < 0 && errno != EACCES) { close(gate[1]); gate[1] = -1; event("error", errno, 0); }
   if (is_pty && tcsetpgrp(STDIN_FILENO, root) < 0) { close(gate[1]); gate[1] = -1; event("error", errno, 0); }
   int disconnected = event("ready", root, 0) < 0;
   int started = 0, exited = 0, forced = 0;
   struct timespec disconnect_at = {0};
   for (;;) {
-    struct pollfd descriptor = { .fd = control, .events = POLLIN };
-    int polled = disconnected ? 0 : poll(&descriptor, 1, 20);
-    if (polled > 0) {
+    struct pollfd descriptors[] = {
+      { .fd = control, .events = POLLIN },
+      { .fd = started ? report[0] : -1, .events = POLLIN }
+    };
+    int polled = disconnected ? 0 : poll(descriptors, 2, 20);
+    if (polled > 0 && descriptors[0].revents) {
       char command;
       ssize_t count = recv(control, &command, 1, 0);
       if (count <= 0) disconnected = 1;
@@ -145,7 +168,6 @@ int main(int argc, char **argv) {
         started = 1;
         if (write(gate[1], "S", 1) != 1) disconnected = 1;
         close(gate[1]); gate[1] = -1;
-        if (event("running", root, 0) < 0) disconnected = 1;
       } else if (command == 'T' || command == 'K') {
         if (gate[1] >= 0) { close(gate[1]); gate[1] = -1; }
         kill(-root, command == 'K' ? SIGKILL : is_pty ? SIGHUP : SIGTERM);
@@ -160,8 +182,18 @@ int main(int argc, char **argv) {
       kill(-root, SIGKILL);
       forced = 1;
     }
+    // Keep stop and disconnect handling live while execv is pending.
+    if (descriptors[1].revents) {
+      int failure = 0;
+      ssize_t bytes;
+      do { bytes = read(report[0], &failure, sizeof(failure)); } while (bytes < 0 && errno == EINTR);
+      close(report[0]);
+      report[0] = -1;
+      if (bytes != 0) event("error", bytes == (ssize_t)sizeof(failure) ? failure : EIO, 0);
+      else if (event("running", root, 0) < 0) disconnected = 1;
+    }
     siginfo_t status = {0};
-    if (!exited && waitid(P_PID, (id_t)root, &status, WEXITED | WNOHANG | WNOWAIT) == 0 && status.si_pid == root) {
+    if ((disconnected || !started || report[0] < 0) && !exited && waitid(P_PID, (id_t)root, &status, WEXITED | WNOHANG | WNOWAIT) == 0 && status.si_pid == root) {
       exited = 1;
       if (event("exit", status.si_code == CLD_EXITED ? status.si_status : -1,
           status.si_code == CLD_EXITED ? 0 : status.si_status) < 0) disconnected = 1;

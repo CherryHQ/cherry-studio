@@ -209,6 +209,8 @@ export class TerminalHost {
         return rejected('stale_context')
       if (resource.state.kind !== 'pipe' || resource.state.shell !== 'bash') return rejected('unsupported')
       if (command.cancelRevision !== resource.state.cancelRevision) return rejected('stale_control')
+      if (resource.state.process.kind === 'exited' && resource.state.stopReason === 'root_exited')
+        return this.result(resource)
       if (resource.state.process.kind !== 'running' && resource.state.process.kind !== 'starting')
         return rejected('closing')
       resource.state.retention = { kind: 'session' }
@@ -420,6 +422,7 @@ export class TerminalHost {
     } finally {
       resource.writes--
       resource.writeBytes -= bytes
+      if (!resource.writes && resource.state.cleanup === 'confirmed') this.changed(resource)
       this.flushReplies(resource)
     }
   }

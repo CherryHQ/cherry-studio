@@ -50,6 +50,16 @@ function resource(spec: TerminalLaunch) {
 describe.skipIf(process.platform === 'win32')('ManagedProcess real POSIX scopes', { tags: ['native/macos'] }, () => {
   beforeAll(() => execFileSync('node', ['native/terminal-scope/build.cjs'], { cwd: root }))
 
+  it('distinguishes exec failure from a command exiting 127', async () => {
+    const missing = resource({ ...launch(''), file: path.join(root, randomUUID()) })
+    await expect(missing.process.start()).rejects.toThrow()
+    expect(await missing.closed).toBe('confirmed')
+    const command = resource(launch('exit 127'))
+    await command.process.start()
+    expect(await command.exited).toEqual({ exitCode: 127, signal: null })
+    expect(await command.closed).toBe('confirmed')
+  })
+
   it('captures both pipes, supplies EOF, and preserves a nonzero root status', async () => {
     const item = resource({
       ...launch('read value; printf "out:%s" "$value"; printf err >&2; exit 17'),
@@ -62,6 +72,31 @@ describe.skipIf(process.platform === 'win32')('ManagedProcess real POSIX scopes'
     expect(item.output()).toContain('err')
     expect(item.faults).toEqual([])
   })
+
+  it.skipIf(process.platform !== 'linux')(
+    'waits for a detached process group with a newline in its task name',
+    async () => {
+      const item = resource(
+        launch(`python3 -c '
+import os, time
+if os.fork() == 0:
+    os.setpgid(0, 0)
+    with open("/proc/self/comm", "w") as comm:
+        comm.write("worker\\nmember")
+    os.close(1)
+    os.close(2)
+    time.sleep(0.6)
+else:
+    time.sleep(0.1)
+'`)
+      )
+      const started = Date.now()
+      await item.process.start()
+      expect(await item.exited).toEqual({ exitCode: 0, signal: null })
+      expect(await item.closed).toBe('confirmed')
+      expect(Date.now() - started).toBeGreaterThanOrEqual(550)
+    }
+  )
 
   it('terminates descendants in one scope while a sibling remains usable', async () => {
     const first = resource(launch('sleep 60 & wait'))
