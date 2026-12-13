@@ -1,5 +1,9 @@
 import { isContextOverflowMessage } from '@cherrystudio/ai-core/contextOverflow'
 
+import { INTERNAL_GATEWAY_FORBIDDEN_ERROR } from './apiGateway'
+
+const INTERNAL_GATEWAY_FORBIDDEN_MARKER = INTERNAL_GATEWAY_FORBIDDEN_ERROR.toLowerCase()
+
 // Single source of error-text recognition. Main classifies subprocess stderr, the renderer
 // classifies provider responses; both must agree on precedence (region before 403, quota
 // before 429, feature timeouts before generic network).
@@ -289,6 +293,11 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
   if (status === 402 || isQuotaExhaustionMessage(msg)) return 'quota'
   if (isGroqServiceTierPermissionErrorMessage(msg)) return 'permission'
   if (isQuotaErrorMessage(msg)) return 'quota'
+
+  // Internal-gateway refusals are local and must not point users at provider settings.
+  if (msg.includes(INTERNAL_GATEWAY_FORBIDDEN_MARKER)) {
+    return 'unknown'
+  }
 
   // 403 = the request was refused, cause unspecified. Kept below region/model/quota because
   // those more specific causes also ship as 403.

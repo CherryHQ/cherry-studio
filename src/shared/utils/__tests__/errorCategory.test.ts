@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { INTERNAL_GATEWAY_FORBIDDEN_ERROR } from '../apiGateway'
 import {
   classifyErrorCategory,
   extractHttpStatus,
@@ -880,5 +881,16 @@ describe('tool-schema validation mentioning MCP tool ids (#26754)', () => {
     const text = 'Tool "mcp__schema_server__unsafe" finished successfully.'
     expect(isMcpErrorMessage(text)).toBe(false)
     expect(classifyErrorCategory({ text })).toBe('unknown')
+  })
+})
+
+describe('classifyErrorCategory internal API gateway 403', () => {
+  it('classifies an internal-gateway 403 refusal wrapped in Codex error text as unknown', () => {
+    const text = `unexpected status 403 Forbidden: {"error":"${INTERNAL_GATEWAY_FORBIDDEN_ERROR}"}`
+    expect(classifyErrorCategory({ text, status: 403 })).toBe('unknown')
+  })
+
+  it('keeps an ordinary upstream 403 Forbidden classified as permission', () => {
+    expect(classifyErrorCategory({ text: '403 Forbidden: insufficient permissions', status: 403 })).toBe('permission')
   })
 })

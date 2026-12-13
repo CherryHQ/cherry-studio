@@ -13,6 +13,7 @@ import type { SerializedError } from '@renderer/types/error'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
+import { INTERNAL_GATEWAY_FORBIDDEN_ERROR } from '@shared/utils/apiGateway'
 import { createLocalError } from '@shared/utils/localError'
 
 import {
@@ -2014,4 +2015,23 @@ required service tier.`
       expect(screen.queryByText('error.diagnosis.provider_unavailable')).not.toBeInTheDocument()
     }
   )
+
+  it('attributes an internal-gateway 403 without pointing to provider settings', () => {
+    mocks.actions = { navigateErrorTarget: vi.fn() }
+    // Codex app-server copies the gateway's response body verbatim into `turn.error.message`;
+    // the agent session surfaces it through `controller.error`, and `serializeError` keeps the
+    // message but cannot attach `statusCode`/`responseBody` (no APICallError crosses IPC).
+    const serialized: SerializedError = {
+      name: 'Error',
+      message: INTERNAL_GATEWAY_FORBIDDEN_ERROR,
+      stack: null
+    }
+
+    render(<ErrorBlock partId="message-internal-gateway-403" error={serialized} message={message} />)
+
+    expect(screen.getByText('error.diagnosis.unknown')).toBeInTheDocument()
+    expect(screen.queryByText('error.diagnosis.permission')).not.toBeInTheDocument()
+    expect(screen.getByText(INTERNAL_GATEWAY_FORBIDDEN_ERROR)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+  })
 })

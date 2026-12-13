@@ -2,6 +2,8 @@ import { request, type Server } from 'node:http'
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { INTERNAL_GATEWAY_FORBIDDEN_ERROR } from '@shared/utils/apiGateway'
+
 /**
  * Integration tests that drive the real Elysia app via `app.handle(Request)`.
  *
@@ -22,7 +24,8 @@ const {
   scopedCredentials,
   mockPreferenceGet,
   mockProcessMessage,
-  mockResolveGatewayModelAddress
+  mockResolveGatewayModelAddress,
+  mockLoggerWarn
 } = vi.hoisted(() => ({
   mockGetModels: vi.fn(async () => ({ object: 'list', data: [{ id: 'openai:gpt-4' }] })),
   mockEstimateAnthropicRequestTokens: vi.fn(async () => 42),
@@ -46,7 +49,8 @@ const {
     async () =>
       new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } })
   ),
-  mockResolveGatewayModelAddress: vi.fn()
+  mockResolveGatewayModelAddress: vi.fn(),
+  mockLoggerWarn: vi.fn()
 }))
 
 vi.mock('@application', async () => {
@@ -67,7 +71,7 @@ vi.mock('@application', async () => {
 
 vi.mock('@logger', () => ({
   loggerService: {
-    withContext: vi.fn(() => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }))
+    withContext: vi.fn(() => ({ debug: vi.fn(), info: vi.fn(), warn: mockLoggerWarn, error: vi.fn() }))
   }
 }))
 
@@ -1010,23 +1014,41 @@ describe('internal consumer authorization', () => {
   it('limits a scoped credential to its path and model until revoked', async () => {
     const app = buildApp({ surface: 'internal' })
     const headers = { authorization: 'Bearer job-key', 'content-type': 'application/json' }
-    const chat = (model: string) =>
+    const post = (path: string, body: unknown, reqHeaders: Record<string, string> = headers) =>
       app.handle(
-        new Request('http://localhost/v1/chat/completions', {
+        new Request(`http://localhost${path}`, {
           method: 'POST',
-          headers,
-          body: JSON.stringify({ model, messages: [{ role: 'user', content: 'translate' }] })
+          headers: reqHeaders,
+          body: JSON.stringify(body)
         })
       )
-    scopedCredentials.set('job-key', { paths: ['/v1/chat/completions'], model: 'openai:gpt-4o' })
+    scopedCredentials.set('job-key', { paths: ['/v1/responses'], model: 'openai:gpt-4o' })
 
-    expect((await chat('openai:gpt-4o')).status).toBe(200)
-    expect((await chat('openai:gpt-4.1')).status).toBe(403)
+    expect((await post('/v1/responses', { model: 'openai:gpt-4o', input: 'hi' })).status).toBe(200)
+
+    mockLoggerWarn.mockClear()
+    const wrongModel = await post('/v1/responses', { model: 'openai:gpt-4.1', input: 'hi' })
+    expect(wrongModel.status).toBe(403)
+    expect(await wrongModel.json()).toEqual({ error: 'Forbidden: rejected by Cherry Studio internal API gateway' })
+    expect(mockLoggerWarn).toHaveBeenCalledTimes(1)
+    expect(mockLoggerWarn).toHaveBeenCalledWith('Internal API gateway request rejected', {
+      method: 'POST',
+      path: '/v1/responses',
+      reason: 'scope_model_mismatch',
+      expectedModel: 'openai:gpt-4o',
+      presentedModel: 'openai:gpt-4.1'
+    })
+    expect(JSON.stringify(mockLoggerWarn.mock.calls)).not.toContain('job-key')
+    expect(JSON.stringify(mockLoggerWarn.mock.calls)).not.toContain('Bearer')
+
     expect((await app.handle(new Request('http://localhost/v1/models', { headers }))).status).toBe(403)
-    const messages = { model: 'openai:gpt-4o', max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] }
-    const post = (path: string, body: unknown) =>
-      app.handle(new Request(`http://localhost${path}`, { method: 'POST', headers, body: JSON.stringify(body) }))
-    expect((await post('/v1/messages', messages)).status).toBe(403)
+    const wrongPath = await post('/v1/messages', {
+      model: 'openai:gpt-4o',
+      max_tokens: 8,
+      messages: [{ role: 'user', content: 'hi' }]
+    })
+    expect(wrongPath.status).toBe(403)
+    expect(await wrongPath.json()).toEqual({ error: INTERNAL_GATEWAY_FORBIDDEN_ERROR })
     expect(
       (
         await post('/v1beta/models/openai:gpt-4o:generateContent', {
@@ -1036,7 +1058,18 @@ describe('internal consumer authorization', () => {
     ).toBe(403)
 
     scopedCredentials.delete('job-key')
-    expect((await chat('openai:gpt-4o')).status).toBe(403)
+    const revoked = await post('/v1/responses', { model: 'openai:gpt-4o', input: 'hi' })
+    expect(revoked.status).toBe(403)
+    expect(await revoked.json()).toEqual({ error: INTERNAL_GATEWAY_FORBIDDEN_ERROR })
+
+    mockLoggerWarn.mockClear()
+    const unauthenticated = await post(
+      '/v1/responses',
+      { model: 'openai:gpt-4o', input: 'hi' },
+      { 'content-type': 'application/json' }
+    )
+    expect(unauthenticated.status).toBe(401)
+    expect(mockLoggerWarn).not.toHaveBeenCalled()
   })
 
   it('authorizes every path a multi-path scope names and no other', async () => {

@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { authorizeApiRequest } from '../auth'
+import { INTERNAL_GATEWAY_FORBIDDEN_ERROR } from '@shared/utils/apiGateway'
+
+import { authorizeApiRequest, authorizeCredentialScope } from '../auth'
 
 // Mock preferenceService via application.get()
-const { mockPreferenceGet } = vi.hoisted(() => ({
-  mockPreferenceGet: vi.fn()
+const { mockPreferenceGet, mockGetCredentialScope } = vi.hoisted(() => ({
+  mockPreferenceGet: vi.fn(),
+  mockGetCredentialScope: vi.fn()
 }))
 
 vi.mock('@application', async () => {
@@ -12,7 +15,8 @@ vi.mock('@application', async () => {
   return mockApplicationFactory({
     PreferenceService: { get: mockPreferenceGet },
     ApiGatewayService: {
-      isInternalRequest: (headers: Headers) => headers.get('authorization') === 'Bearer internal-key'
+      isInternalRequest: (headers: Headers) => headers.get('authorization') === 'Bearer internal-key',
+      getCredentialScope: mockGetCredentialScope
     }
   } as never)
 })
@@ -23,6 +27,11 @@ vi.mock('@application', async () => {
  * `@elysia/bearer` plugin's job and is covered by the routes integration test.
  */
 const FORBIDDEN = { status: 403, error: 'Forbidden' }
+const INTERNAL_FORBIDDEN = {
+  status: 403,
+  error: INTERNAL_GATEWAY_FORBIDDEN_ERROR,
+  reason: 'invalid_internal_credential'
+}
 
 describe('authorizeApiRequest', () => {
   beforeEach(() => {
@@ -63,8 +72,12 @@ describe('authorizeApiRequest', () => {
       mockPreferenceGet.mockReturnValue('user-key')
       const headers = new Headers({ authorization: 'Bearer internal-key' })
       expect(authorizeApiRequest(undefined, 'internal-key', undefined, headers, 'internal')).toBeUndefined()
-      expect(authorizeApiRequest(undefined, 'user-key', undefined, new Headers(), 'internal')).toEqual(FORBIDDEN)
-      expect(authorizeApiRequest(undefined, undefined, 'internal-key', new Headers(), 'internal')).toEqual(FORBIDDEN)
+      expect(authorizeApiRequest(undefined, 'user-key', undefined, new Headers(), 'internal')).toEqual(
+        INTERNAL_FORBIDDEN
+      )
+      expect(authorizeApiRequest(undefined, undefined, 'internal-key', new Headers(), 'internal')).toEqual(
+        INTERNAL_FORBIDDEN
+      )
     })
 
     it('rejects an internal key on the public surface', () => {
@@ -177,6 +190,56 @@ describe('authorizeApiRequest', () => {
       expect(multibyte.length).toBe(validApiKey.length)
       expect(Buffer.byteLength(multibyte)).not.toBe(Buffer.byteLength(validApiKey))
       expect(authorizeApiRequest(multibyte, undefined)).toEqual({ status: 403, error: 'Forbidden' })
+    })
+  })
+})
+
+describe('authorizeCredentialScope', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockGetCredentialScope.mockReturnValue({
+      paths: ['/v1/responses'],
+      model: 'openai:gpt-5.4'
+    })
+  })
+
+  it('rejects non-POST methods with scope_method_mismatch', () => {
+    const request = new Request('http://localhost/v1/responses', { method: 'GET' })
+    expect(authorizeCredentialScope(request, { model: 'openai:gpt-5.4' }, 'internal')).toEqual({
+      status: 403,
+      error: INTERNAL_GATEWAY_FORBIDDEN_ERROR,
+      reason: 'scope_method_mismatch'
+    })
+  })
+
+  it('rejects paths outside the credential scope with scope_path_mismatch', () => {
+    const request = new Request('http://localhost/v1/chat/completions', { method: 'POST' })
+    expect(authorizeCredentialScope(request, { model: 'openai:gpt-5.4' }, 'internal')).toEqual({
+      status: 403,
+      error: INTERNAL_GATEWAY_FORBIDDEN_ERROR,
+      reason: 'scope_path_mismatch'
+    })
+  })
+
+  it('rejects mismatched models with scope_model_mismatch and expected/presented models', () => {
+    const request = new Request('http://localhost/v1/responses', { method: 'POST' })
+    expect(authorizeCredentialScope(request, { model: 'openai:gpt-4.1' }, 'internal')).toEqual({
+      status: 403,
+      error: INTERNAL_GATEWAY_FORBIDDEN_ERROR,
+      reason: 'scope_model_mismatch',
+      expectedModel: 'openai:gpt-5.4',
+      presentedModel: 'openai:gpt-4.1'
+    })
+  })
+
+  it('sets presentedModel to undefined when body.model is not a string', () => {
+    const request = new Request('http://localhost/v1/responses', { method: 'POST' })
+    expect(authorizeCredentialScope(request, { model: 123 }, 'internal')).toEqual({
+      status: 403,
+      error: INTERNAL_GATEWAY_FORBIDDEN_ERROR,
+      reason: 'scope_model_mismatch',
+      expectedModel: 'openai:gpt-5.4',
+      presentedModel: undefined
     })
   })
 })
