@@ -286,7 +286,7 @@ export default function LaunchpadPage() {
         type="button"
         data-dnd-row-control
         onClick={() => openLaunchpadItem(item.id)}
-        className="group flex w-full min-w-0 cursor-pointer flex-col items-center gap-1 rounded-2xl px-1 py-2 text-center outline-none transition-transform duration-200 hover:scale-105 focus-visible:scale-105 active:scale-95">
+        className="group flex w-full min-w-0 cursor-pointer flex-col items-center gap-2 rounded-2xl px-1 py-2 text-center outline-none motion-safe:transition-transform motion-safe:duration-200 motion-safe:hover:scale-105 motion-safe:active:scale-95">
         <span className="relative flex size-14 items-center justify-center">
           <span className={APP_ICON_SURFACE_CLASS}>
             <span className={APP_ICON_FRAME_CLASS}>
@@ -294,7 +294,7 @@ export default function LaunchpadPage() {
             </span>
           </span>
         </span>
-        <span className="w-full truncate text-[12px] text-foreground">{item.text}</span>
+        <span className="w-full truncate text-[13px] leading-[18px] text-foreground">{item.text}</span>
       </button>
     </CommandContextMenu>
   )
@@ -302,7 +302,7 @@ export default function LaunchpadPage() {
   const renderMiniAppItem = (app: MiniAppType) => (
     <div
       key={app.appId}
-      className={`${LAUNCHPAD_ITEM_CLASS} flex justify-center rounded-[8px] px-0 py-2 transition-transform duration-200 hover:scale-105 active:scale-95`}>
+      className={`${LAUNCHPAD_ITEM_CLASS} flex justify-center rounded-lg px-0 py-2 motion-safe:transition-transform motion-safe:duration-200 motion-safe:hover:scale-105 motion-safe:active:scale-95`}>
       <App
         app={app}
         size={56}
@@ -331,11 +331,9 @@ export default function LaunchpadPage() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <ScrollArea className="min-h-0 flex-1">
-        <div className="mx-auto flex w-full max-w-180 flex-col gap-5 py-12.5">
+        <div className="mx-auto flex w-full max-w-180 flex-col gap-6 py-6 lg:py-9">
           <section className="flex flex-col gap-2">
-            <h2 className="m-0 px-9 py-0 font-semibold text-[14px] text-foreground opacity-80">
-              {t('launchpad.apps')}
-            </h2>
+            <h2 className="m-0 px-9 py-0 text-sm font-medium text-muted-foreground">{t('launchpad.apps')}</h2>
             <div className={LAUNCHPAD_GRID_CLASS}>
               <Sortable
                 items={appMenuItems}
@@ -353,11 +351,11 @@ export default function LaunchpadPage() {
 
           {launchpadMiniAppsVisible && (
             <section className="flex flex-col gap-2">
-              <h2 className="m-0 px-9 py-0 font-semibold text-[14px] text-foreground">
+              <h2 className="m-0 px-9 py-0 text-sm font-medium text-muted-foreground">
                 <Button
                   type="button"
                   variant="ghost"
-                  className="inline min-h-0 p-0 align-baseline text-inherit opacity-80 [font:inherit] hover:bg-transparent hover:text-inherit hover:opacity-100 focus-visible:bg-transparent focus-visible:text-inherit focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring"
+                  className="inline min-h-0 p-0 align-baseline text-inherit [font:inherit] hover:bg-transparent hover:text-foreground focus-visible:bg-transparent focus-visible:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                   onClick={() => openLaunchpadItem('mini_app')}>
                   {t('launchpad.miniApps')}
                 </Button>

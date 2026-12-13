@@ -1141,7 +1141,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           {showWorkspace && (
             <motion.div
               initial={{ width: 0, opacity: 0 }}
-              animate={{ width: 250, opacity: 1 }}
+              animate={{ width: 'auto', opacity: 1 }}
               exit={{ width: 0, opacity: 0 }}
               transition={{ duration: 0.3, ease: 'easeInOut' }}
               style={{ height: '100%', overflow: 'hidden', flexShrink: 0 }}>

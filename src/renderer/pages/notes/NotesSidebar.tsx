@@ -3,6 +3,7 @@ import type { FC } from 'react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@cherrystudio/ui'
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 import { FileTree, type FileTreeNode } from '@renderer/components/FileTree'
 import HighlightText from '@renderer/components/HighlightText'
@@ -384,7 +385,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
   return (
     <div
       data-ui="notes.navigation"
-      className="relative isolate flex h-full min-h-0 w-62.5 min-w-62.5 flex-col rounded-tl-lg border-border border-r-[0.5px]"
+      className="relative isolate flex h-full min-h-0 w-(--settings-width) flex-col rounded-tl-lg border-border border-r-[0.5px]"
       onDragOver={(e) => {
         e.preventDefault()
         setIsDragOverSidebar(true)
@@ -436,7 +437,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
           <CommandContextMenu location="webcontents.context" extraItems={emptyAreaMenuItems}>
             <div className="h-full min-h-0">
               <FileTree
-                contentProps={{ className: 'px-2 pt-2' }}
+                contentProps={{ className: 'px-1.5 pt-1.5' }}
                 nodes={fileTreeNodes}
                 showFolderIcons={false}
                 expandedIds={expandedIds}
@@ -462,12 +463,15 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
         </div>
 
         {!isShowStarred && !isShowSearch && (
-          <div
-            className="mt-1.5 mb-3 flex cursor-pointer items-center gap-2 px-3.5 py-1 text-muted-foreground text-xs italic hover:text-foreground"
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="mx-1.5 my-2 h-auto justify-start gap-1.5 rounded-lg px-0.5 py-1.5 text-left text-xs whitespace-normal text-muted-foreground hover:text-foreground focus-visible:text-foreground"
             onClick={handleSelectFiles}>
-            <FilePlus size={14} className="shrink-0" />
-            <span>{t('notes.drop_markdown_hint')}</span>
-          </div>
+            <FilePlus className="size-3.5" />
+            <span className="min-w-0 text-balance">{t('notes.drop_markdown_hint')}</span>
+          </Button>
         )}
       </div>
 

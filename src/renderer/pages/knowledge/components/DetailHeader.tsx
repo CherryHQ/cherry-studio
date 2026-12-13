@@ -2,6 +2,7 @@ import { FlaskConical, SlidersHorizontal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, PageHeader } from '@cherrystudio/ui'
+import { workspaceContentHeaderClassName, workspaceToolClassName } from '@renderer/components/workspaceLayoutStyles'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 
 import { statusBadgeClassNames } from './statusStyles'
@@ -22,7 +23,7 @@ const DetailHeader = ({ base, onOpenRagConfig, onOpenRecallTest, onRebuild }: De
   return (
     <PageHeader
       title={base.name}
-      className="relative mb-0 h-9 pb-1 after:pointer-events-none after:absolute after:right-3 after:bottom-0 after:left-3 after:border-b-[0.5px] after:border-border after:content-['']"
+      className={workspaceContentHeaderClassName}
       action={
         base.status === 'failed' ? (
           <Button
@@ -38,23 +39,18 @@ const DetailHeader = ({ base, onOpenRagConfig, onOpenRecallTest, onRebuild }: De
           </Button>
         ) : (
           <div className="flex shrink-0 items-center gap-1">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-7 text-muted-foreground"
-              onClick={onOpenRecallTest}>
+            <Button type="button" variant="ghost" className={workspaceToolClassName} onClick={onOpenRecallTest}>
               <FlaskConical size={14} />
               {t('knowledge.tabs.recall_test')}
             </Button>
             <Button
               type="button"
               variant="ghost"
-              size="icon-sm"
+              size="icon-navbar"
               aria-label={t('knowledge.tabs.rag_config')}
-              className="size-6 text-muted-foreground hover:text-foreground"
+              className={workspaceToolClassName}
               onClick={onOpenRagConfig}>
-              <SlidersHorizontal size={14} />
+              <SlidersHorizontal />
             </Button>
           </div>
         )
