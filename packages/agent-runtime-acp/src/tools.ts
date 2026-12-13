@@ -85,7 +85,18 @@ export function resolveAcpSubagentSessionId(tool: AcpToolCallState, output?: unk
   return undefined
 }
 
-const RAW_INPUT_PATH_KEYS = ['path', 'Path', 'file_path', 'filePath', 'TargetFile', 'target_file'] as const
+const RAW_INPUT_PATH_KEYS = [
+  'path',
+  'Path',
+  'file_path',
+  'filePath',
+  'TargetFile',
+  'target_file',
+  'old_path',
+  'oldPath',
+  'new_path',
+  'newPath'
+] as const
 const RAW_INPUT_COMMAND_KEYS = ['CommandLine', 'command', 'cmd'] as const
 const ASK_USER_QUESTION_NAMES = new Set(['askuserquestion', 'askuser', 'askquestion', 'question'])
 
