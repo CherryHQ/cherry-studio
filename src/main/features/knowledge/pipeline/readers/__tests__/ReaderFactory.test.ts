@@ -79,14 +79,18 @@ vi.mock('@vectorstores/readers/json', () => ({
   }
 }))
 
-vi.mock('@vectorstores/readers/markdown', () => ({
-  MarkdownReader: class {
-    loadData = readerSpies.markdown
-    loadDataAsContent = async (fileContent: Uint8Array) => [
-      { text: Buffer.from(fileContent).toString('utf8'), metadata: {} }
-    ]
+vi.mock('@vectorstores/readers/markdown', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@vectorstores/readers/markdown')>()
+  return {
+    ...actual,
+    MarkdownReader: class extends actual.MarkdownReader {
+      override async loadData(filePath: string) {
+        readerSpies.markdown(filePath)
+        return super.loadData(filePath)
+      }
+    }
   }
-}))
+})
 
 vi.mock('@vectorstores/readers/pdf', () => ({
   PDFReader: class {
