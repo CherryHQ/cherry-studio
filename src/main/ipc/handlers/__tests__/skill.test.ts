@@ -3,13 +3,14 @@ import { shell } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { loggerService } from '@logger'
-import { SkillImportError } from '@main/ai/skills/SkillImportError'
 import en from '@main/i18n/locales/en-us.json'
 import zh from '@main/i18n/locales/zh-cn.json'
 import { PluginError } from '@main/utils/markdownParser'
+import { SkillImportError, SkillRemoteUpdateError } from '@main/utils/skillErrors'
 
 const {
   installMock,
+  installMarketplaceSkillMock,
   setMirrorEnabledMock,
   uninstallMock,
   installFromZipMock,
@@ -26,6 +27,7 @@ const {
   applyRemoteUpdateMock
 } = vi.hoisted(() => ({
   installMock: vi.fn(),
+  installMarketplaceSkillMock: vi.fn(),
   setMirrorEnabledMock: vi.fn(),
   uninstallMock: vi.fn(),
   installFromZipMock: vi.fn(),
@@ -42,31 +44,38 @@ const {
   applyRemoteUpdateMock: vi.fn()
 }))
 
-vi.mock('@main/ai/skills/SkillService', () => ({
-  SkillRemoteUpdateError: class SkillRemoteUpdateError extends Error {
-    constructor(
-      readonly code: string,
-      message: string
-    ) {
-      super(message)
+vi.mock('@application', async () => {
+  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  const result = mockApplicationFactory()
+  const originalGet = result.application.get.getMockImplementation()!
+  result.application.get.mockImplementation((name: string) => {
+    if (name === 'PluginManagerService') {
+      return {
+        installRemoteSkill: installMock,
+        installMarketplaceSkill: installMarketplaceSkillMock,
+        installSkillFromZip: installFromZipMock,
+        installSkillFromDirectory: installFromDirectoryMock,
+        importSystemSkill: importSystemMock,
+        checkLegacySkillRemoteUpdate: checkRemoteUpdateMock,
+        applyLegacySkillRemoteUpdate: applyRemoteUpdateMock
+      }
     }
-  },
+    return originalGet(name)
+  })
+  return result
+})
+
+vi.mock('@main/ai/skills/SkillService', () => ({
   skillService: {
-    install: installMock,
     setMirrorEnabled: setMirrorEnabledMock,
     uninstall: uninstallMock,
-    installFromZip: installFromZipMock,
-    installFromDirectory: installFromDirectoryMock,
     listLocal: listLocalMock,
     discoverSystem: discoverSystemMock,
     getById: getByIdMock,
     getInstalledSkillDirectory: getInstalledSkillDirectoryMock,
-    importSystem: importSystemMock,
     syncExternalExports: syncExternalExportsMock,
     reconcileSkills: reconcileMock,
-    reconcileSkill: reconcileSkillMock,
-    checkRemoteUpdate: checkRemoteUpdateMock,
-    applyRemoteUpdate: applyRemoteUpdateMock
+    reconcileSkill: reconcileSkillMock
   }
 }))
 
@@ -261,7 +270,6 @@ describe('skillHandlers', () => {
       remoteVersion: '1.0.0'
     })
 
-    const { SkillRemoteUpdateError } = await import('@main/ai/skills/SkillService')
     applyRemoteUpdateMock.mockRejectedValue(new SkillRemoteUpdateError('SKILL_REMOTE_STALE', 'stale'))
     await expect(
       skillHandlers['skill.remote.apply']({ skillId: 's1', revision: 'revision', overwriteLocalChanges: false }, ctx)

@@ -6,13 +6,15 @@
  * - Listing with optional filters (isActive, type)
  */
 
-import { and, asc, eq, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, or, type SQL, sql } from 'drizzle-orm'
 import { isEqual } from 'es-toolkit/compat'
 
 import { application } from '@application'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
+import { type PluginComponentRow, pluginComponentTable } from '@data/db/schemas/pluginComponent'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
+import { pluginComponentService } from '@data/services/PluginComponentService'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { defaultAppHeaders, mergeHeaders } from '@main/utils/http'
@@ -33,10 +35,14 @@ const logger = loggerService.withContext('DataApi:McpServerService')
 /**
  * Convert database row to McpServer entity
  */
-function rowToMcpServer(row: typeof mcpServerTable.$inferSelect): McpServer {
+function rowToMcpServer(
+  row: typeof mcpServerTable.$inferSelect,
+  component: PluginComponentRow | null = null
+): McpServer {
   const clean = nullsToUndefined(row)
   return {
     ...clean,
+    sourcePluginId: component?.pluginId ?? clean.sourcePluginId,
     type: clean.type as McpServer['type'],
     installSource: clean.installSource as McpServer['installSource'],
     createdAt: timestampToISO(row.createdAt),
@@ -59,7 +65,7 @@ export interface PluginProjectedMcpServerInput {
   readonly cwd?: string
   readonly baseUrl?: string
   readonly headers?: Readonly<Record<string, string>>
-  readonly reference: string
+  readonly reference?: string | null
   readonly sourcePluginId: string
 }
 
@@ -78,17 +84,27 @@ export class McpServerService {
     return application.get('DbService').getDb()
   }
 
+  private selectWithComponent(dbOrTx: DbOrTx) {
+    return dbOrTx
+      .select({ server: mcpServerTable, component: pluginComponentTable })
+      .from(mcpServerTable)
+      .leftJoin(
+        pluginComponentTable,
+        and(eq(pluginComponentTable.kind, 'mcp'), eq(pluginComponentTable.targetId, mcpServerTable.id))
+      )
+  }
+
   /**
    * Get an MCP server by ID
    */
   getById(id: string): McpServer {
-    const [row] = this.db.select().from(mcpServerTable).where(eq(mcpServerTable.id, id)).limit(1).all()
+    const [row] = this.selectWithComponent(this.db).where(eq(mcpServerTable.id, id)).limit(1).all()
 
     if (!row) {
       throw DataApiErrorFactory.notFound('McpServer', id)
     }
 
-    return rowToMcpServer(row)
+    return rowToMcpServer(row.server, row.component)
   }
 
   /**
@@ -108,7 +124,7 @@ export class McpServerService {
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined
 
-    const rows = this.db.select().from(mcpServerTable).where(whereClause).orderBy(asc(mcpServerTable.sortOrder)).all()
+    const rows = this.selectWithComponent(this.db).where(whereClause).orderBy(asc(mcpServerTable.sortOrder)).all()
     const [{ count }] = this.db
       .select({ count: sql<number>`count(*)` })
       .from(mcpServerTable)
@@ -116,7 +132,7 @@ export class McpServerService {
       .all()
 
     return {
-      items: rows.map(rowToMcpServer),
+      items: rows.map((row) => rowToMcpServer(row.server, row.component)),
       total: count,
       page: 1
     }
@@ -127,13 +143,11 @@ export class McpServerService {
   }
 
   listBySourcePluginIdTx(tx: DbOrTx, sourcePluginId: string): McpServer[] {
-    const rows = tx
-      .select()
-      .from(mcpServerTable)
-      .where(eq(mcpServerTable.sourcePluginId, sourcePluginId))
+    const rows = this.selectWithComponent(tx)
+      .where(or(eq(pluginComponentTable.pluginId, sourcePluginId), eq(mcpServerTable.sourcePluginId, sourcePluginId)))
       .orderBy(asc(mcpServerTable.sortOrder), asc(mcpServerTable.createdAt))
       .all()
-    return rows.map(rowToMcpServer)
+    return rows.map((row) => rowToMcpServer(row.server, row.component))
   }
 
   findByConfig(
@@ -147,13 +161,11 @@ export class McpServerService {
       Object.entries(env ?? {})
         .filter(([key]) => key.toLowerCase() === 'path')
         .at(-1)?.[1]
-    return this.db
-      .select()
-      .from(mcpServerTable)
+    return this.selectWithComponent(this.db)
       .where(eq(mcpServerTable.name, config.name))
       .orderBy(asc(mcpServerTable.createdAt), asc(mcpServerTable.id))
       .all()
-      .map(rowToMcpServer)
+      .map((row) => rowToMcpServer(row.server, row.component))
       .find((server) => {
         if (server.installSource === 'builtin' || server.type === 'inMemory') return false
         if (
@@ -254,7 +266,7 @@ export class McpServerService {
     })
 
     logger.info('Created MCP servers', { count: created.length })
-    return created.map(rowToMcpServer)
+    return created.map((row) => rowToMcpServer(row))
   }
 
   /**
@@ -275,7 +287,7 @@ export class McpServerService {
         typeof mcpServerTable.$inferInsert
       >
       const [row] = tx.update(mcpServerTable).set(updates).where(eq(mcpServerTable.id, id)).returning().all()
-      return rowToMcpServer(row)
+      return rowToMcpServer(row, pluginComponentService.getByTargetTx(tx, 'mcp', id))
     })
 
     this._onChanged.fire(id)
@@ -304,7 +316,7 @@ export class McpServerService {
         cwd: input.cwd ?? null,
         baseUrl: input.baseUrl ?? null,
         headers: input.headers ? { ...input.headers } : null,
-        reference: input.reference,
+        reference: input.reference ?? null,
         installSource: 'plugin',
         sourcePluginId: input.sourcePluginId,
         sortOrder: 0
@@ -334,7 +346,7 @@ export class McpServerService {
         cwd: input.cwd ?? null,
         baseUrl: input.baseUrl ?? null,
         headers: input.headers ? { ...input.headers } : null,
-        reference: input.reference,
+        reference: input.reference ?? null,
         installSource: 'plugin',
         sourcePluginId: input.sourcePluginId,
         updatedAt: Date.now()
@@ -345,11 +357,12 @@ export class McpServerService {
     if (!row) {
       throw DataApiErrorFactory.notFound('McpServer', id)
     }
-    return rowToMcpServer(row)
+    return rowToMcpServer(row, pluginComponentService.getByTargetTx(tx, 'mcp', id))
   }
 
   deleteTx(tx: DbOrTx, id: string): string[] {
     const affectedAgentIds = agentService.removeMcpFromAllAgentsTx(tx, id)
+    pluginComponentService.deleteByTargetTx(tx, 'mcp', id)
     tx.delete(mcpServerTable).where(eq(mcpServerTable.id, id)).run()
     return affectedAgentIds
   }
@@ -379,13 +392,13 @@ export class McpServerService {
    * name is shared by several servers (names are display labels, not unique).
    */
   findByIdOrName(idOrName: string): McpServer | undefined {
-    const [row] = this.db.select().from(mcpServerTable).where(eq(mcpServerTable.id, idOrName)).limit(1).all()
+    const [row] = this.selectWithComponent(this.db).where(eq(mcpServerTable.id, idOrName)).limit(1).all()
 
-    if (row) return rowToMcpServer(row)
+    if (row) return rowToMcpServer(row.server, row.component)
 
-    const byName = this.db.select().from(mcpServerTable).where(eq(mcpServerTable.name, idOrName)).limit(2).all()
+    const byName = this.selectWithComponent(this.db).where(eq(mcpServerTable.name, idOrName)).limit(2).all()
 
-    return byName.length === 1 ? rowToMcpServer(byName[0]) : undefined
+    return byName.length === 1 ? rowToMcpServer(byName[0].server, byName[0].component) : undefined
   }
 
   /**
