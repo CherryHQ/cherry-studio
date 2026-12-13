@@ -6,6 +6,8 @@ sources:
   - src/main/ai/messages/attachmentInlineBudget.ts
   - src/main/ai/messages/attachmentWorkerClient.ts
   - src/main/ai/messages/attachmentTextExtraction.ts
+  - src/main/ai/messages/pdfPageImageParts.ts
+  - src/main/utils/pdfPageImages.ts
   - src/main/ai/messages/fileProcessor.ts
   - src/main/ai/runtime/aiSdk/params/nativeFileSupport.ts
   - src/main/ai/runtime/aiSdk/params/features/openaiVideo.ts
@@ -20,7 +22,8 @@ How a user's attached files reach the model on a chat turn.
 
 **One rule, per attachment:** if the provider+model can take it as a native
 input, send the **native file**; otherwise send its **extracted text**, inlined
-and capped. The `read_file` tool only exists to page the overflow of large
+and capped. A vision model can also receive page images from an uploaded PDF.
+The `read_file` tool only exists to page the overflow of large
 text — it is never the *only* way the model sees content.
 
 This is deliberate: visibility must not depend on the model choosing to call a
@@ -39,6 +42,7 @@ Decided per file part in `prepareChatMessages`
 | image | non-vision, OCR finds text | OCR text, inline (capped) |
 | image | non-vision, no OCR text (or OCR unconfigured/failed) | user-facing error; no provider request |
 | pdf | provider+model native PDF | native PDF part (inline) |
+| pdf | vision model without native PDF input | extracted text (capped) and labeled JPEGs of up to 10 pages with no extractable text |
 | pdf | otherwise | extracted text, inline (capped) |
 | office (`docx/xlsx/pptx/odf`) | — | extracted text, inline (capped) |
 | text / code | — | decoded text, inline (capped) |
@@ -97,7 +101,11 @@ Decided per file part in `prepareChatMessages`
   degrades to a `[could not read this file].` note rather than dropping the
   file or failing the request.
 - **Non-native** → the file part is replaced by its extracted text (see the
-  cap below). The internal `fileEntryId` is never written into the prompt.
+  cap below). For a vision model, uploaded PDFs also include page images after
+  the text. Each JPEG has a maximum edge of 1800 pixels and a size limit of
+  512 KiB. The request includes a note when a page cannot be sent or when
+  additional pages exceed the image count limit. The internal `fileEntryId`
+  is never written into the prompt.
 
 Only `fileEntryId`-backed (first-party chat) images enter the OCR path. Gateway /
 external file parts (no `fileEntryId`) are still eagerly materialized, but
@@ -188,13 +196,16 @@ extension (`FILE_TYPE.OTHER`) via `decodeTextBufferIfText`) and dispatches on
 the `FileEntry` canonical `ext`. The conservative decoder returns `null` when
 the bytes are binary or their legacy encoding is too ambiguous to decode safely.
 
-Plain-text decoding and inline-budget allocation run in short-lived worker
-threads, with at most two active workers across requests. FileManager owns file
+Plain-text decoding, PDF page rendering for vision input, and inline-budget
+allocation run in short-lived worker threads, with at most two active workers
+across requests. FileManager owns file
 access and main retains the version cache. Queued cancellation skips worker
 creation; active cancellation terminates its worker, and the concurrency slot
 remains occupied until termination finishes. Worker errors propagate to the
-existing attachment-routing error handling. PDF/Office parsing keeps its
-existing path.
+existing attachment-routing error handling. The vision PDF path extracts text
+and renders page images in one worker, with successful results cached by file
+version for 30 minutes. If that worker fails, request preparation falls back to
+ordinary text extraction and adds an image-availability note.
 
 
 ## Capability resolution
