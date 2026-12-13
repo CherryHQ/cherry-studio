@@ -32,6 +32,11 @@ import { createAssistantServer } from '../assistant'
 import { type AutonomyToolsContext, registerAutonomyTools } from '../cherryAutonomyTools'
 import { callBuiltinTool, listBuiltinTools, toolText } from './builtinMcpClient'
 
+// Stands for any host that cannot run the calendar helper (Windows, Linux, macOS 13).
+vi.mock('@data/services/mcpServerSupport', () => ({
+  isMcpServerSupportedHere: (server: { name: string }) => server.name !== '@cherry/apple-calendar'
+}))
+
 const DEFAULT_MODEL = 'wire::default-model'
 const OTHER_MODEL = 'wire::other-model'
 const USER_SKILL = 'user-skill'
@@ -216,6 +221,11 @@ describe('Agent create and configure tools', () => {
       })
       .run()
     dbh.db.insert(mcpServerTable).values({ id: 'mcp-1', name: 'Search', isActive: true }).run()
+    // Carried over from a Mac: installed and enabled, but this system cannot run it.
+    dbh.db
+      .insert(mcpServerTable)
+      .values({ id: 'calendar', name: '@cherry/apple-calendar', installSource: 'builtin', isActive: true })
+      .run()
   })
 
   afterEach(() => {
@@ -306,6 +316,18 @@ describe('Agent create and configure tools', () => {
 
       expect(result.isError).toBe(true)
       expect(toolText(result)).toContain(message)
+      expect(liveAgents()).toEqual([])
+    })
+
+    it('rejects an MCP server this system cannot run without creating an Agent', async () => {
+      const result = await callBuiltinTool(assistantServer, 'create_agent', {
+        name: 'Planner',
+        instructions: 'Plan.',
+        mcpServerIds: ['calendar']
+      })
+
+      expect(result.isError).toBe(true)
+      expect(toolText(result)).toContain('Unknown MCP server ID: calendar')
       expect(liveAgents()).toEqual([])
     })
 

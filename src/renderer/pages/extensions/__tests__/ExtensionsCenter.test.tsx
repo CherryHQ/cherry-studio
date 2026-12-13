@@ -4,6 +4,7 @@ import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
+import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
@@ -296,6 +297,31 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     mocks.pluginsCatalog = [{ ...entry, manifestSource: 'plugin.json' }]
     await result.current.refreshPluginsCatalog()
     await waitFor(() => expect(source()).toBe('plugin'))
+  })
+
+  it('leaves builtin MCP servers this machine cannot run out of the MCP count', async () => {
+    mocks.mcpServers = [
+      ...mocks.mcpServers,
+      {
+        id: 'calendar',
+        name: BuiltinMcpServerNames.appleCalendar,
+        type: 'stdio',
+        isActive: true,
+        installSource: 'builtin'
+      }
+    ]
+    const request = mocks.ipcRequest.getMockImplementation()!
+    mocks.ipcRequest.mockImplementation(async (route: string) =>
+      route === 'mcp.preset.list_unsupported' ? [BuiltinMcpServerNames.appleCalendar] : request(route)
+    )
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <ExtensionsLayout />
+      </SWRConfig>
+    )
+
+    const nav = screen.getByRole('complementary')
+    expect(await within(nav).findByRole('button', { name: /^(ModelContextProtocol\s+)?MCP\s+2$/ })).toBeVisible()
   })
 
   it('excludes standalone single-skill wrapper plugins from the Plugins count and classifies them as skills in Recent Installs', async () => {

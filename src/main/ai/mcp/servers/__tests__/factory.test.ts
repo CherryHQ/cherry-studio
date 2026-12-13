@@ -1,6 +1,6 @@
 import path from 'node:path'
 
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
@@ -8,6 +8,13 @@ import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({})
+})
+
+const support = vi.hoisted(() => ({ supported: true }))
+vi.mock('@data/services/mcpServerSupport', () => ({ isMcpServerSupportedHere: () => support.supported }))
+
+afterEach(() => {
+  support.supported = true
 })
 
 const { createBuiltinMcpEndpoint, getBuiltinAutoInstallEnv, resolveBuiltinExternalMcpServer } =
@@ -109,6 +116,16 @@ describe('resolveBuiltinExternalMcpServer', () => {
       args: [],
       disabledAutoApproveTools: ['events_create']
     })
+  })
+
+  it('keeps the stored placeholder on a machine that cannot run the helper', () => {
+    support.supported = false
+    const stored = server({
+      name: BuiltinMcpServerNames.appleCalendar,
+      command: 'cherry-apple-calendar',
+      installSource: 'builtin'
+    })
+    expect(resolveBuiltinExternalMcpServer(stored)).toBe(stored)
   })
 
   it('leaves non-builtin servers and manual name collisions unchanged', () => {

@@ -67,6 +67,8 @@ export const mcpRequestSchemas = {
     output: z.void()
   }),
   // Server lifecycle + per-server queries.
+  /** Names of the builtin presets this machine cannot run; the UI hides them and their installed rows. */
+  'mcp.preset.list_unsupported': defineRoute({ input: z.void(), output: z.string().array() }),
   'mcp.server.remove': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.restart': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.stop': defineRoute({ input: serverId, output: z.void() }),

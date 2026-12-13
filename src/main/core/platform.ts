@@ -1,6 +1,10 @@
 export const isMac = process.platform === 'darwin'
 export const isWin = process.platform === 'win32'
 export const isLinux = process.platform === 'linux'
+// Electron-only API: plain Node (unit tests) has no `getSystemVersion`, which leaves this undefined.
+export const macosMajorVersion = isMac
+  ? Number.parseInt(process.getSystemVersion?.() ?? '', 10) || undefined
+  : undefined
 // Session type, not Chromium's ozone backend: a Wayland session forced onto X11 via --ozone-platform=x11 still reads true.
 export const isLinuxWayland = isLinux && process.env.XDG_SESSION_TYPE === 'wayland'
 export const isDev = process.env.NODE_ENV === 'development'

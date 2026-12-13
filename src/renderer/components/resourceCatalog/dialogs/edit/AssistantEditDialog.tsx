@@ -25,6 +25,7 @@ import PromptEditorField from '@renderer/components/PromptEditorField'
 import { useAssistantMutationsById } from '@renderer/hooks/resourceCatalog'
 import { useCloseBeforeAction } from '@renderer/hooks/useCloseBeforeAction'
 import { useGroupMutations, useGroups } from '@renderer/hooks/useGroups'
+import { useIsMcpServerSupported } from '@renderer/hooks/useIsMcpServerSupported'
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { usePromptProcessor } from '@renderer/hooks/usePromptProcessor'
@@ -592,7 +593,8 @@ function AssistantSettingsCards({
   const values = form.watch()
   const { bases } = useKnowledgeBases()
   const { mcpServers } = useMcpServers()
-  const servers = mcpServers.filter((server) => !isBrowserMcpServer(server))
+  const isMcpServerSupported = useIsMcpServerSupported()
+  const servers = mcpServers.filter((server) => !isBrowserMcpServer(server) && isMcpServerSupported(server))
   const linkedBases = bases.filter((base) => values.knowledgeBaseIds.includes(base.id)).length
   const enabledServers = servers.filter((server) => values.mcpServerIds.includes(server.id)).length
   const set = <K extends keyof AssistantEditFormValues>(key: K, value: AssistantEditFormValues[K]) =>
