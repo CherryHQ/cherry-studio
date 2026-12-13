@@ -31,7 +31,8 @@ const updateAgentMock = vi.hoisted(() => ({
   updateAgent: vi.fn()
 }))
 const updateSessionMock = vi.hoisted(() => ({
-  updateSession: vi.fn()
+  updateSession: vi.fn(),
+  reassignSessionAgent: vi.fn()
 }))
 const modelSwitchConfirmationCacheMock = vi.hoisted(() => ({
   value: false,
@@ -412,6 +413,8 @@ describe('AgentChat settings panel', () => {
     updateAgentMock.updateAgent.mockResolvedValue({ id: 'agent-1' })
     updateSessionMock.updateSession.mockReset()
     updateSessionMock.updateSession.mockResolvedValue({ id: 'session-1' } as any)
+    updateSessionMock.reassignSessionAgent.mockReset()
+    updateSessionMock.reassignSessionAgent.mockResolvedValue({ id: 'session-1' } as any)
     agentRightPanePropsMock.openAgentToolFlow.mockReset()
     agentRightPanePropsMock.openArtifactFile.mockReset()
     toolApprovalRespondMock.mockReset()
@@ -550,7 +553,7 @@ describe('AgentChat settings panel', () => {
   it('reassigns an unlinked existing session without replacing it', async () => {
     const user = userEvent.setup()
     let finishUpdate: (() => void) | undefined
-    updateSessionMock.updateSession.mockReturnValueOnce(
+    updateSessionMock.reassignSessionAgent.mockReturnValueOnce(
       new Promise<void>((resolve) => {
         finishUpdate = resolve
       })
@@ -563,10 +566,7 @@ describe('AgentChat settings panel', () => {
     const selectAgent = screen.getByRole('button', { name: 'select replacement agent' })
     await user.click(selectAgent)
 
-    expect(updateSessionMock.updateSession).toHaveBeenCalledWith(
-      { id: 'session-unlinked', agentId: 'agent-2' },
-      { showSuccessToast: false }
-    )
+    expect(updateSessionMock.reassignSessionAgent).toHaveBeenCalledWith('session-unlinked', 'agent-2')
     expect(selectAgent).toBeDisabled()
 
     finishUpdate?.()
@@ -576,7 +576,7 @@ describe('AgentChat settings panel', () => {
   it('re-enables agent selection when reassigning an unlinked session fails', async () => {
     const user = userEvent.setup()
     let failUpdate: ((error: Error) => void) | undefined
-    updateSessionMock.updateSession.mockReturnValueOnce(
+    updateSessionMock.reassignSessionAgent.mockReturnValueOnce(
       new Promise<void>((_resolve, reject) => {
         failUpdate = reject
       })

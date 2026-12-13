@@ -88,6 +88,7 @@ const mocks = vi.hoisted(() => ({
   updateAgent: vi.fn(),
   updateModel: vi.fn(),
   updateSession: vi.fn(),
+  reassignSessionAgent: vi.fn(),
   setFiles: vi.fn(),
   setSelectedKnowledgeBases: vi.fn(),
   inputAdapterFocus: vi.fn(),
@@ -567,7 +568,7 @@ vi.mock('@renderer/hooks/agent/useAgentModelFilter', () => ({
 }))
 
 vi.mock('@renderer/hooks/agent/useSession', () => ({
-  useUpdateSession: () => ({ updateSession: mocks.updateSession })
+  useUpdateSession: () => ({ updateSession: mocks.updateSession, reassignSessionAgent: mocks.reassignSessionAgent })
 }))
 
 vi.mock('@renderer/hooks/useKnowledgeBase', () => ({
@@ -982,6 +983,8 @@ describe('AgentComposer', () => {
     })
     mocks.updateSession.mockReset()
     mocks.updateSession.mockResolvedValue({ id: 'session-1' })
+    mocks.reassignSessionAgent.mockReset()
+    mocks.reassignSessionAgent.mockResolvedValue({ id: 'session-1' })
     mocks.setFiles.mockReset()
     mocks.setSelectedKnowledgeBases.mockReset()
     mocks.inputAdapterFocus.mockReset()
@@ -6775,10 +6778,7 @@ describe('AgentComposer', () => {
 
     fireEvent.click(screen.getByText('select agent 2'))
 
-    expect(mocks.updateSession).toHaveBeenCalledWith(
-      { id: 'session-1', agentId: 'agent-2' },
-      { showSuccessToast: false }
-    )
+    expect(mocks.reassignSessionAgent).toHaveBeenCalledWith('session-1', 'agent-2')
   })
 
   it('resets the agent-scoped draft and tool runtime after switching agents', async () => {
@@ -6811,10 +6811,7 @@ describe('AgentComposer', () => {
 
     fireEvent.click(screen.getByText('select agent 2'))
     await waitFor(() => {
-      expect(mocks.updateSession).toHaveBeenCalledWith(
-        { id: 'session-1', agentId: 'agent-2' },
-        { showSuccessToast: false }
-      )
+      expect(mocks.reassignSessionAgent).toHaveBeenCalledWith('session-1', 'agent-2')
     })
 
     rerender(
