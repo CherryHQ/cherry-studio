@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-28-full-image-request-url.md
-2026-11-28-full-image-request-url.md: 3e00cddf3e3df05aca294be546c91a1d73d42e08
-2026-11-28-full-image-request-url.zh.md: e19a69959a30298765593e76b7f2914469492ab5
+2026-11-28-full-image-request-url.md: a0a5269a03739ee5574358bed0db1c402750686d
+2026-11-28-full-image-request-url.zh.md: c733195e7a66287f903171e215a28722f96a9e02

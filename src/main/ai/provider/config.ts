@@ -43,7 +43,7 @@ import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import type { ProviderConfig } from '../types'
 import { type AppProviderId, appProviderIds, type AppProviderSettingsMap } from '../types'
-import { customFetch, HTTP_TRACE_FINAL_URL_SLOT } from '../utils/customFetch'
+import { customFetch, HTTP_TRACE_FINAL_URL_SLOT, type HttpTraceFinalUrlSlot } from '../utils/customFetch'
 import {
   getBaseUrl,
   getExtraHeaders,
@@ -962,6 +962,22 @@ function stripGroqReasoningHistory(body: Record<string, unknown>): Record<string
   return { ...body, messages }
 }
 
+/**
+ * Whether the SDK's outbound image request is an edit operation.
+ * Matches the parsed pathname suffix only — a configured full-URL query such as
+ * `?route=/images/edits` must not reroute a generation POST to the edit host
+ * (see #25653 review).
+ */
+function isImagesEditsOperation(input: string): boolean {
+  try {
+    return new URL(input).pathname.toLowerCase().endsWith('/images/edits')
+  } catch {
+    const queryIndex = input.search(/[?#]/)
+    const path = queryIndex === -1 ? input : input.slice(0, queryIndex)
+    return path.toLowerCase().endsWith('/images/edits')
+  }
+}
+
 function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'openai-compatible'> {
   const commonOptions = buildCommonOptions(ctx)
   const isDirectGroqChat =
@@ -997,9 +1013,9 @@ function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'opena
           includeUsage: resolveEndpointDialect(ctx.actualProvider, ctx.endpointType).streamOptions,
           fetch: (input, init) => {
             const inputStr = input instanceof Request ? input.url : String(input)
-            const isEditOp = inputStr.includes('/images/edits')
+            const isEditOp = isImagesEditsOperation(inputStr)
             const dest = isEditOp ? (editFull ?? genFull ?? baseFull) : (genFull ?? editFull ?? baseFull)
-            const urlSlot = (init as { [HTTP_TRACE_FINAL_URL_SLOT]?: { url?: string } } | undefined)?.[
+            const urlSlot = (init as { [HTTP_TRACE_FINAL_URL_SLOT]?: HttpTraceFinalUrlSlot } | undefined)?.[
               HTTP_TRACE_FINAL_URL_SLOT
             ]
             if (urlSlot) urlSlot.url = dest

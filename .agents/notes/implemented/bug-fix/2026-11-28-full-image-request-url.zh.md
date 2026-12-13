@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-`src/shared/utils/api/format.ts` 中的 `isFullImageRequestUrl()` 基于解析后的 pathname 识别完整的图片请求地址：以 `/images/generations|edits` 结尾（检测时忽略可选 query），或为带点版本号且其后仅有一段路径的厂商地址（`/v2.1/tti`）。`.../v2.1/openai/v1`（点版本后还有两段）、`.../v2.1/openai`（网关标记）或以普通版本号结尾（`.../v2.1/v1`）仍视为普通 host。检测前会先去掉末尾 `#`。`normalizeFullImageRequestUrl()` 会原样保留 query（`.../generations?tenant=x`、`.../v2.1/tti?prefix=tenant/`）。`src/main/ai/provider/config.ts` 中的 `formatBaseURL()` 仅对明确配置的图片端点返回归一化结果，不再追加 `/v1`，因此图片栏留空而回退到 `.../v2.1/openai/v1` 这类对话 host 时仍保持 SDK 拼接；`buildOpenAICompatibleConfig()` 会按实际操作（`/images/edits` 与 `/images/generations`）在不同的生成/编辑完整地址之间路由，并通过 `HTTP_TRACE_FINAL_URL_SLOT` 记录实际发出的 URL，使开发者模式的 `http.url` 展示真实路径。`customProviderCreation.ts` 中的自定义服务商预览同样原样展示最终地址。`https://relay.example.com/custom#` 这类普通 host，以及 `.../multimodal-generation/generation#` 这类不符合规范的厂商路径，仍保持 `base + /images/...` 的原有行为，相关说明已在全部 renderer 语言包中更新。
+`src/shared/utils/api/format.ts` 中的 `isFullImageRequestUrl()` 基于解析后的 pathname 识别完整的图片请求地址：以 `/images/generations|edits` 结尾（检测时忽略可选 query），或为带点版本号且其后仅有一段路径的厂商地址（`/v2.1/tti`）。`.../v2.1/openai/v1`（点版本后还有两段）、`.../v2.1/openai`/`.../v2.1/custom`（通用网关尾段：`openai`/`custom`/`gateway`/`relay`/`proxy`/`api`）或以普通版本号结尾（`.../v2.1/v1`）仍视为普通 host。检测前会先去掉末尾 `#`。`normalizeFullImageRequestUrl()` 会原样保留 query（`.../generations?tenant=x`、`.../v2.1/tti?prefix=tenant/`）。`src/main/ai/provider/config.ts` 中的 `formatBaseURL()` 仅对明确配置的图片端点返回归一化结果，不再追加 `/v1`，因此图片栏留空而回退到 `.../v2.1/openai/v1` 这类对话 host 时仍保持 SDK 拼接；`buildOpenAICompatibleConfig()` 会按实际操作（`/images/edits` 与 `/images/generations`）在不同的生成/编辑完整地址之间路由，并通过 `HTTP_TRACE_FINAL_URL_SLOT` 记录实际发出的 URL，使开发者模式的 `http.url` 展示真实路径。`customProviderCreation.ts` 中的自定义服务商预览同样原样展示最终地址。`https://relay.example.com/custom#` 这类普通 host，以及 `.../multimodal-generation/generation#` 这类不符合规范的厂商路径，仍保持 `base + /images/...` 的原有行为，相关说明已在全部 renderer 语言包中更新。
 
 ## Alternatives considered
 
@@ -25,6 +25,6 @@ Status: implemented
 ## Verification
 
 - Regression — `src/shared/utils/api/__tests__/api.test.ts`：`.../v2.1/tti`、`.../v2.1/tti#` 与 `.../v1/images/generations`（含 `?tenant=x` 变体）判定为完整地址；`.../custom#`、`.../gateway/v1`、`.../v2.1/openai/v1`、`.../v2.1/openai#` 与 `.../multimodal-generation/generation#` 不是；query 值保留末尾斜杠。
-- Regression — `src/main/ai/provider/__tests__/config.test.ts`：完整图片地址解析为 `openai-compatible` 且 `baseURL` 精确一致（含 query），并安装改写 fetch；图片留空回退到网关对话地址与明确配置的 `.../v2.1/openai#` 仍使用 `customFetch`；不同生成/编辑完整地址按 `/images/edits` 与 `/images/generations` 路由。
+- Regression — `src/main/ai/provider/__tests__/config.test.ts`：完整图片地址解析为 `openai-compatible` 且 `baseURL` 精确一致（含 query），并安装改写 fetch；图片留空回退到网关对话地址与明确配置的 `.../v2.1/openai#` 仍使用 `customFetch`；不同生成/编辑完整地址按 `/images/edits` 与 `/images/generations` 路由（仅看 pathname，`?route=/images/edits` 不得误路由）；SDK `imageModel` 线级调用将 `.../v2.1/custom#` 发往 `.../v2.1/custom/images/generations`，而 `.../v2.1/tti` 按原样直发。
 - Regression — `src/renderer/pages/settings/ProviderSettings/ProviderList/__tests__/customProviderCreation.test.ts`：完整图片地址（含 query）预览原样展示；网关风格路径保持原有预览。
 - Regression — `src/main/ai/observability/__tests__/httpTraceFetch.test.ts`：`HTTP_TRACE_FINAL_URL_SLOT` 将脱敏后的 `http.url` 改写为解析后的实际发出地址。

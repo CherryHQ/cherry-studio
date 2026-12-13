@@ -32,6 +32,7 @@ import type { AuthConfig } from '@shared/data/types/provider'
 
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
+import { customFetch } from '../../utils/customFetch'
 import { splitParamValues } from '../../utils/imageOptions'
 import { resolveImageTransport } from '../custom/imageTransportRegistry'
 import { createNewApi, type NewApiProviderSettings } from '../custom/newapiProvider'
@@ -1887,7 +1888,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
 
       expect(config.providerId).toBe('openai-compatible')
       expect(settings.baseURL).toBe('https://relay.example.com/custom')
-      expect(settings.fetch).toBe(customFetch)
+      await expectFetchDelegatesToCustomFetch(settings.fetch)
     })
 
     it('preserves the query string when POSTing a full image request URL as-is (#25653)', async () => {
@@ -1969,7 +1970,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         const settings = config.providerSettings as Record<string, unknown>
 
         expect(settings.baseURL).toBe(expectedBase)
-        expect(settings.fetch).toBe(customFetch)
+        await expectFetchDelegatesToCustomFetch(settings.fetch)
       }
     )
 
@@ -1992,7 +1993,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       const settings = config.providerSettings as Record<string, unknown>
 
       expect(settings.baseURL).toBe('https://relay.example/v2.1/openai')
-      expect(settings.fetch).toBe(customFetch)
+      await expectFetchDelegatesToCustomFetch(settings.fetch)
     })
 
     it('routes /images/edits to the configured edit full URL when generation is primary (#25653)', async () => {
@@ -2035,6 +2036,137 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       })
 
       expect(seen).toEqual([genFull, editFull])
+    })
+
+    it('keeps a generation POST on the generation full URL when its query contains /images/edits (#25653)', async () => {
+      const genFull = 'https://gen.example/v2.1/tti?route=/images/edits'
+      const editFull = 'https://edit.example/v1/images/edits'
+      const provider = makeProvider({
+        id: 'custom-query-route',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.example.com/v1' },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: genFull },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: { baseUrl: editFull }
+        }
+      })
+      const model = makeModel({
+        providerId: 'custom-query-route',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+      const settings = config.providerSettings as Record<string, unknown>
+      const fetchFn = settings.fetch as (input: unknown, init?: RequestInit) => Promise<Response>
+
+      expect(settings.baseURL).toBe(genFull)
+
+      vi.mocked(net.fetch).mockImplementationOnce(async (input) => {
+        expect(String(input)).toBe(genFull)
+        return new Response(JSON.stringify({ data: [{ b64_json: 'QUJD' }] }), {
+          headers: { 'content-type': 'application/json' }
+        })
+      })
+      // The SDK builds a JSON generation request; only the pathname carries the
+      // operation — the `route=/images/edits` query value must not reroute it.
+      await fetchFn('https://gen.example/v2.1/tti/images/generations?route=/images/edits', {
+        method: 'POST',
+        body: '{}'
+      })
+    })
+
+    it.each([
+      ['https://relay.example/v2.1/custom', 'https://relay.example/v2.1/custom/v1'],
+      ['https://relay.example/v2.1/custom#', 'https://relay.example/v2.1/custom'],
+      ['https://relay.example/v2.1/custom/', 'https://relay.example/v2.1/custom/v1']
+    ])('keeps ambiguous dotted gateway base %s on SDK path joining (#25653)', async (baseUrl, expectedBase) => {
+      const provider = makeProvider({
+        id: 'custom-gateway-custom',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://relay.example.com/v1' },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl }
+        }
+      })
+      const model = makeModel({
+        providerId: 'custom-gateway-custom',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+      const settings = config.providerSettings as Record<string, unknown>
+
+      expect(settings.baseURL).toBe(expectedBase)
+      await expectFetchDelegatesToCustomFetch(settings.fetch)
+    })
+
+    it('wire-level: posts .../v2.1/custom# via SDK joining but .../v2.1/tti as-is (#25653)', async () => {
+      const seen: string[] = []
+      vi.mocked(net.fetch).mockImplementation(async (input) => {
+        seen.push(String(input))
+        return new Response(JSON.stringify({ data: [{ b64_json: 'QUJD' }] }), {
+          headers: { 'content-type': 'application/json' }
+        })
+      })
+      const imageOptions = {
+        prompt: 'a red circle',
+        n: 1,
+        size: undefined,
+        aspectRatio: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions: {}
+      } as const
+
+      // Ambiguous dotted gateway base with the legacy `#` marker: the SDK must
+      // keep appending `/images/generations` (merge-base behaviour).
+      const gatewayProvider = makeProvider({
+        id: 'custom-gateway-wire',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://relay.example.com/v1' },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: 'https://relay.example/v2.1/custom#' }
+        }
+      })
+      const gatewayModel = makeModel({
+        providerId: 'custom-gateway-wire',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+      })
+      const gatewayConfig = await providerToAiSdkConfig(gatewayProvider, gatewayModel)
+      const gatewayResult = await createOpenAICompatible(
+        gatewayConfig.providerSettings as OpenAICompatibleProviderSettings
+      )
+        .imageModel('test-model')
+        .doGenerate(imageOptions)
+      expect(gatewayResult.images).toEqual(['QUJD'])
+      expect(seen).toEqual(['https://relay.example/v2.1/custom/images/generations'])
+
+      // Explicit vendor full request path: POSTed exactly as entered.
+      seen.length = 0
+      const ttiUrl = 'https://maas-api.cn-huabei-1.xf-yun.com/v2.1/tti'
+      const ttiProvider = makeProvider({
+        id: 'custom-spark-wire',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.example.com/v1' },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: ttiUrl }
+        }
+      })
+      const ttiModel = makeModel({
+        providerId: 'custom-spark-wire',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+      })
+      const ttiConfig = await providerToAiSdkConfig(ttiProvider, ttiModel)
+      const ttiResult = await createOpenAICompatible(ttiConfig.providerSettings as OpenAICompatibleProviderSettings)
+        .imageModel('test-model')
+        .doGenerate(imageOptions)
+      expect(ttiResult.images).toEqual(['QUJD'])
+      expect(seen).toEqual([ttiUrl])
     })
 
     it('routes DashScope openai-compatible endpoints through DashScope config and preserves stream usage support', async () => {

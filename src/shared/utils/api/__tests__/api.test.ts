@@ -420,6 +420,11 @@ describe('api', () => {
       'https://relay.example/v2.1/openai',
       'https://relay.example/v2.1/openai/',
       'https://relay.example/v2.1/v1',
+      'https://relay.example/v2.1/custom',
+      'https://relay.example/v2.1/custom#',
+      'https://relay.example/v2.1/custom/',
+      'https://relay.example/v2.1/gateway',
+      'https://relay.example/v2.1/relay#',
       'https://api.example.com/api/v1/services/aigc/multimodal-generation/generation#'
     ])('treats %s as a base host, not a full request URL', (url) => {
       expect(isFullImageRequestUrl(url)).toBe(false)

@@ -16,6 +16,14 @@ const VERSION_REGEX = /\/v\d+(?:alpha|beta)?(?:\/|$)/i
 const FULL_IMAGE_REQUEST_SUFFIXES = ['/images/generations', '/images/edits'] as const
 
 /**
+ * Single-segment tails after a dotted version that denote a gateway base host,
+ * not a vendor full request path. `openai` is the OpenAI-compatible gateway
+ * marker; `custom`/`gateway`/`relay`/`proxy`/`api` are generic placeholders
+ * used for legacy `...#` base hosts (see #25653 review).
+ */
+const GENERIC_IMAGE_GATEWAY_TAILS = new Set(['openai', 'custom', 'gateway', 'relay', 'proxy', 'api'])
+
+/**
  * Formats an API key string.
  *
  * @param {string} value - The API key string to format.
@@ -244,11 +252,11 @@ export function formatOllamaApiHost(host: string): string {
  *   `formatApiHost` would otherwise corrupt with a spurious `/v1`.
  *
  * Narrowing (review #25653): gateway bases such as `.../v2.1/openai/v1`
- * (two segments after the dotted version) or `.../v2.1/openai` (gateway marker
- * `openai`, or a trailing plain version like `/v1`) stay base hosts and keep
- * the legacy `base + /images/...` SDK join. A trailing `#` is stripped before
- * detection, so `.../v2.1/tti#` is also a full request URL. A bare
- * `.../custom#` stays a base host and keeps the legacy behaviour.
+ * (two segments after the dotted version), `.../v2.1/openai`/`.../v2.1/custom`
+ * (generic gateway tails), or a trailing plain version like `/v1` stay base
+ * hosts and keep the legacy `base + /images/...` SDK join. A trailing `#` is
+ * stripped before detection, so `.../v2.1/tti#` is also a full request URL.
+ * A bare `.../custom#` stays a base host and keeps the legacy behaviour.
  */
 export function isFullImageRequestUrl(url?: string): boolean {
   const trimmed = trim(url ?? '')
@@ -282,9 +290,10 @@ export function isFullImageRequestUrl(url?: string): boolean {
     const tail = dottedTail[1]
     // A trailing plain version (`.../v2.1/v1`) is a gateway base, not a vendor path.
     if (/^v\d+(?:alpha|beta)?$/i.test(tail)) return false
-    // `.../v2.1/openai` is an OpenAI-compatible gateway base; `.../v2.1/tti`
-    // is a vendor full path. Distinguish by the gateway marker.
-    if (tail.toLowerCase() === 'openai') return false
+    // Generic single-segment gateway placeholders (`.../v2.1/openai`,
+    // `.../v2.1/custom`) stay base hosts with legacy SDK joining; `.../v2.1/tti`
+    // is a vendor full path (see #18572, #25653 review).
+    if (GENERIC_IMAGE_GATEWAY_TAILS.has(tail.toLowerCase())) return false
     return true
   }
 
