@@ -212,7 +212,7 @@ export function LocalHistoryImportDialog({ source, open, resolve }: Props) {
     setSelections((current) => current.map((item) => (item.ref === ref ? { ...item, ...patch } : item)))
   }
   async function chooseFolder() {
-    return window.api.file.selectFolder({ title: t('history_import.folder'), properties: ['openDirectory'] })
+    return ipcApi.request('file.select_folder', { title: t('history_import.folder') })
   }
   const targets = agents?.items.filter((agent) => supportsHistoryImport(agent.type))
   const targetValid = targets?.some((agent) => agent.id === target)

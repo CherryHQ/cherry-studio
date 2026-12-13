@@ -114,6 +114,46 @@ it('opens a fresh reply without reading settled parts and restores only the repl
   expect(bodies.mock.calls.every(([, id]) => id === old)).toBe(true)
 })
 
+it.each(['same reasoning', 'explicit timing', 'changed text', 'changed state', 'changed metadata'] as const)(
+  'refreshes stored reasoning with %s at the same part address',
+  (scenario) => {
+    const f = fixture()
+    const id = f.reply()
+    const reasoning = {
+      type: 'reasoning' as const,
+      text: 'Consider the options',
+      state: 'done' as const,
+      providerMetadata: { cherry: { note: 'retain this', startedAt: 1000, thinkingMs: 25 } }
+    }
+    const source: CherryUIMessage = { id: 'reasoning-source', role: 'assistant', parts: [reasoning] }
+    f.projection.accept(f.update([source]), id)
+    f.save(id)
+    const [original] = messages.getStoredMessageParts(f.sessionId, id)
+    const incoming = {
+      ...reasoning,
+      text: scenario === 'changed text' ? 'Reconsider the options' : reasoning.text,
+      state: scenario === 'changed state' ? ('streaming' as const) : reasoning.state,
+      providerMetadata: {
+        cherry: {
+          note: scenario === 'changed metadata' ? 'new metadata' : 'retain this',
+          ...(scenario === 'explicit timing' && { startedAt: 2000 })
+        }
+      }
+    }
+    const next = f.reopen()
+    const updated = { ...source, parts: [incoming, ...text('', 'Answer').parts] }
+    next.accept(f.update([updated], { live: [], refresh: [source.id] }))
+    saveProjection(f.sessionId, id, next)
+
+    const parts = messages.getStoredMessageParts(f.sessionId, id)
+    expect(parts.map(({ payload }) => payload)).toEqual([
+      scenario === 'same reasoning' ? reasoning : incoming,
+      updated.parts[1]
+    ])
+    expect(parts[0].partId).toBe(original.partId)
+  }
+)
+
 it('restores the stable part address without loading the archived tool result into the live reply', () => {
   const f = fixture()
   const replyId = f.reply()

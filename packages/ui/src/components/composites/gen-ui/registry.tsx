@@ -10,6 +10,7 @@ import {
   genUiCatalog,
   type GenUiComponentName,
   genUiMetricTone,
+  genUiPlaceholders,
   type GenUiProps,
   type GenUiView
 } from '@cherrystudio/gen-ui-protocol'
@@ -45,6 +46,9 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 import { Chart } from '../chart'
 import { useGenUi } from './context'
 import { genUiIcons } from './icons'
+
+const DEFAULT_MISSING_FIELD_HINT =
+  'A field this button needs is missing from the form. Reply in the chat input instead.'
 
 type Cell = string | number | null
 
@@ -458,16 +462,33 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       )
     },
     Button: ({ props }) => {
+      const hintId = useId()
       const form = useGenUi()
       const message = composeGenUiMessage(props.message, form.fields, form.valueOf)
-      return (
+      const showMissingFieldHint =
+        form.interactive &&
+        message === undefined &&
+        props.message !== undefined &&
+        genUiPlaceholders(props.message).some((name) => !form.fields.has(name))
+      const button = (
         <Button
           className="w-fit shrink whitespace-normal"
           variant={BUTTON_VARIANT[props.variant]}
           disabled={!form.interactive || message === undefined}
+          aria-describedby={showMissingFieldHint ? hintId : undefined}
           onClick={() => message !== undefined && form.send(message)}>
           {props.label}
         </Button>
+      )
+      if (!showMissingFieldHint) return button
+
+      return (
+        <div className="flex min-w-0 flex-col gap-1">
+          {button}
+          <p id={hintId} className="text-sm text-muted-foreground">
+            {form.missingFieldHint ?? DEFAULT_MISSING_FIELD_HINT}
+          </p>
+        </div>
       )
     }
   }

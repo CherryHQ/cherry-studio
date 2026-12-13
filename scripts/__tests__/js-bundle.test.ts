@@ -15,8 +15,11 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { runInNewContext } from 'node:vm'
 
+import type { Plugin } from 'vite'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import electronViteConfig from '../../electron.vite.config'
+import { listLocalAgentAvatarSourceFiles } from '../../src/main/services/remoteAccess/localAgentAvatarAssets'
 import { mergeStagedUnits, verifyBundle, writeBundle } from '../release/js-bundle'
 import { BUNDLE_UNITS, computeAllUnitCacheKeys } from '../release/js-bundle-cache'
 import { readReleaseMetadata, renderReleaseMetadataScript, writeReleaseMetadata } from '../release/release-metadata'
@@ -218,6 +221,43 @@ describe('release metadata script', () => {
     )
     expect(() => readReleaseMetadata(root)).toThrow('release-history.json must contain current stable version 2.2.7')
   })
+})
+
+describe('remote avatar bundle inputs', () => {
+  it('registers the avatar generator SVGs as watched build inputs', async () => {
+    const { main } = electronViteConfig as { main: { plugins: Plugin[] } }
+    const plugin = main.plugins.find(({ name }) => name === 'cherry-remote-agent-avatars')
+    const buildStart = plugin?.buildStart
+    if (typeof buildStart !== 'function') throw new Error('Remote avatar SVGs need to be watched from buildStart')
+
+    const watched = new Set<string>()
+    const context = { addWatchFile: (file: string) => watched.add(file) }
+    await buildStart.call(
+      context as unknown as ThisParameterType<typeof buildStart>,
+      {} as Parameters<typeof buildStart>[0]
+    )
+    const iconsDir = path.resolve('packages/ui/icons')
+    expect(watched).toEqual(new Set(listLocalAgentAvatarSourceFiles(iconsDir)))
+    expect(watched).toContain(path.join(iconsDir, 'general', 'claude-code.svg'))
+    expect(watched).toContain(path.join(iconsDir, 'providers', 'light', 'minimax.svg'))
+    expect(watched).toContain(path.join(iconsDir, 'providers', 'dark', 'minimax.svg'))
+  })
+
+  it.each(['packages/ui/icons/general/claude-code.svg', 'packages/ui/icons/providers/dark/minimax.svg'])(
+    'invalidates the main bundle when avatar artwork changes in %s',
+    (sourceFile) => {
+      const root = createBundleRepoFixture()
+      const options = { rootDir: root, env: {} }
+      writeFixtureFile(root, sourceFile, '<svg viewBox="0 0 24 24"/>')
+      const before = computeAllUnitCacheKeys(options)
+
+      writeFixtureFile(root, sourceFile, '<svg viewBox="0 0 48 48"/>')
+      const after = computeAllUnitCacheKeys(options)
+      expect(after.main).not.toBe(before.main)
+      expect(after['utility-process']).toBe(before['utility-process'])
+      expect(after['ui-icons']).toBe(before['ui-icons'])
+    }
+  )
 })
 
 describe('unit cache key isolation', () => {

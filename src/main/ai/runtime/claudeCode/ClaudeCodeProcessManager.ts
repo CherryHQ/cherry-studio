@@ -91,6 +91,8 @@ class ManagedClaudeCodeProcess implements SpawnedProcess {
       this.deliverExit()
     })
     child.once('exit', (code, signal) => {
+      if (code !== null) diagnostics.exitCode = code
+      if (signal !== null) diagnostics.exitSignal = signal
       this.pendingExit = { code, signal }
       if (this.stderrClosed) return this.deliverExit()
       this.drainTimer = setTimeout(() => {
