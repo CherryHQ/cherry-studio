@@ -118,6 +118,8 @@ test('ModelSelector keeps each provider group header pinned while its models scr
       await expect(head, `${name} header must render above its models`).toBeVisible()
       const atTop = await rowState(head)
       expect.soft(Math.abs(atTop.top), `${name}: header sits at the list top`).toBeLessThanOrEqual(2)
+      const firstModel = await rowState(namedRow(list, `${name} model 01`))
+      expect(firstModel.index, `${name}: the first model starts right below the header`).toBe(atTop.index + 1)
       const maxScroll = await list.evaluate((el: HTMLElement) => el.scrollHeight - el.clientHeight)
       expect(maxScroll, `${name} needs a scrollable tail`).toBeGreaterThan(160)
       await scroll(list, maxScroll)
@@ -128,8 +130,14 @@ test('ModelSelector keeps each provider group header pinned while its models scr
       const overlap = await hit(list, 4)
       expect(overlap.index, `${name}: the pinned header owns the top slot`).toBe(atEnd.index)
       const below = await hit(list, atEnd.height + 4)
-      expect(below.index, `${name}: a model row sits directly below the pinned header`).toBe(atEnd.index + 1)
-      positions.push({ name, atTop, atEnd, overlap, below, maxScroll })
+      // The models between the first and the last one scroll underneath the pinned header.
+      expect(below.index, `${name}: a later model row is below the pinned header`).toBeGreaterThan(atEnd.index)
+      expect(below.text, `${name}: the rows below the pinned header stay models of this group`).toContain(
+        `${name} model`
+      )
+      const lastRow = await findRow(list, `${name} model 20`)
+      await expect(lastRow, `${name}: the tail of the group is reachable`).toBeVisible()
+      positions.push({ name, atTop, atEnd, overlap, below, firstModel, maxScroll })
       await screenshot(page, info, `group-${name.at(-1)}`)
     }
 
