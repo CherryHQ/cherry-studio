@@ -7,7 +7,6 @@ import type { FileLocation } from '@renderer/types/fileLocation'
 import type { InputFilePreview } from '@renderer/types/inputFilePreview'
 import type { Citation, MessageUiState } from '@renderer/types/message'
 import type { MessageExportTarget, MessageExportView } from '@renderer/types/messageExport'
-import type { McpTool } from '@renderer/types/tool'
 import type { Topic } from '@renderer/types/topic'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import type { AgentSessionDelivery } from '@shared/ai/agentSessionDelivery'
@@ -34,6 +33,7 @@ import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 import type { OutputFor } from '@shared/ipc/types'
 import type { FileUrlString } from '@shared/types/file'
+import type { McpTool } from '@shared/types/mcp'
 
 import type { ActionAvailabilityInput } from '../actions/actionTypes'
 
@@ -224,6 +224,8 @@ export interface RemoveMessageErrorPartInput {
 export interface MessageListItem {
   /** Durable owner when this row is a segment of an execution. */
   sourceMessageId?: string
+  /** True only when the source message was split into multiple or non-content timeline rows. */
+  isFilteredSlice?: boolean
   isBeforeLatestRunInput?: boolean
   isRunBoundary?: boolean
   presentation?: 'content' | 'marker' | 'interrupted'
@@ -382,11 +384,12 @@ export interface MessageListState {
   translationLanguagesStatus?: 'loading' | 'error' | 'ready'
   getMessageUiState?: (messageId: string) => MessageUiState
   getMessageSiblings?: (messageId: string) => MessageSiblingInfo | null
+  isAgentToolFlowActive?: (toolCallId: string) => boolean
   messageActivityStore?: MessageActivityStore
   getMessageActivityState?: (message: MessageListItem) => MessageActivityState
   isMessageTranslating?: (messageId: string) => boolean
   getFileView?: (file: Pick<FileMetadata, 'origin_name' | 'ext' | 'created_at'>) => MessageFileView
-  isToolAutoApproved?: (tool: McpTool, allowedTools?: string[]) => boolean
+  isToolAutoApproved?: (tool: Pick<McpTool, 'id' | 'serverId' | 'name'>, allowedTools?: string[]) => boolean
   getTranslationLanguageLabel?: (
     language: TranslateLangCode | TranslateLanguage | null,
     withEmoji?: boolean
@@ -404,6 +407,8 @@ export const DEFAULT_MESSAGE_LIST_CONFIG = {
 export interface MessageListActions {
   openMcpApp?: (messageId: string, toolCallId: string, requestId: string) => Promise<OutputFor<'mcp.app.open'>>
   addGeneratedImageToComposer?: (image: { url: string; name: string }) => void | Promise<void>
+  /** Sends `text` as the user's next message; resolves false when the conversation did not accept it. */
+  sendMessage?: (text: string) => Promise<boolean>
   openForkSourceSession?: (sessionId: string) => Promise<void>
   /** Sends again a user message (status `paused`) that the runtime withdrew before the agent received it. */
   resendUnsentMessage?: (message: MessageListItem) => void

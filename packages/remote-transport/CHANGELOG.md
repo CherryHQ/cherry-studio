@@ -6,6 +6,17 @@
 
 - Declare the MIT license and include a package-local license file.
 
+## 0.3.0
+
+### Minor Changes
+
+- [#26196](https://github.com/CherryHQ/cherry-studio/pull/26196) [`70201cf`](https://github.com/CherryHQ/cherry-studio/commit/70201cfe2febb611d3c5fa70017d10e2b24fb9c0) Thanks [@DeJeune](https://github.com/DeJeune)! - Expose the shared P2P DataChannel transport at `@cherrystudio/remote-transport/p2p`.
+
+### Patch Changes
+
+- Updated dependencies [[`70201cf`](https://github.com/CherryHQ/cherry-studio/commit/70201cfe2febb611d3c5fa70017d10e2b24fb9c0)]:
+  - @cherrystudio/remote-protocol@0.13.0
+
 ## 0.2.9
 
 ### Patch Changes

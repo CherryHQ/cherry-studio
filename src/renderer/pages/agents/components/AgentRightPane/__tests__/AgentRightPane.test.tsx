@@ -518,29 +518,20 @@ let browserOpenListener: (payload: EventPayload<'browser.pane.open_requested'>) 
 
 type TestAgentRightPaneProps = ComponentProps<typeof AgentRightPane.Scope>
 
-function createTaskPart(sequence: number, subject: string, activeForm?: string): CherryMessagePart {
-  return {
-    type: 'dynamic-tool',
-    toolCallId: `task-create-${sequence}`,
-    toolName: 'TaskCreate',
-    state: 'input-available',
-    input: { subject, activeForm }
-  } as unknown as CherryMessagePart
-}
-
-function updateTaskPart(
-  sequence: number,
-  taskId: string,
-  status: 'completed' | 'in_progress',
-  activeForm?: string
+function planPart(
+  entries: Array<{
+    id?: string
+    content: string
+    status: 'pending' | 'in_progress' | 'completed' | 'error'
+    activeForm?: string
+  }>,
+  id = 'task-plan'
 ): CherryMessagePart {
   return {
-    type: 'dynamic-tool',
-    toolCallId: `task-update-${sequence}`,
-    toolName: 'TaskUpdate',
-    state: 'input-available',
-    input: { taskId, status, activeForm }
-  } as unknown as CherryMessagePart
+    type: 'data-agent-plan',
+    id,
+    data: { entries }
+  }
 }
 
 function createTaskMessages(parts: CherryMessagePart[], status: 'pending' | 'success'): CherryUIMessage[] {
@@ -802,6 +793,7 @@ describe('AgentRightPane', () => {
     'shows context in session details only when used tokens are known (%j)',
     async (used) => {
       MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY('session-a'), {
+        sessionId: 'session-a',
         result: {
           status: 'confirmed',
           value: { model: 'test-model', revision: 'r1', basis: 'current-context', contextWindow: 100_000, used }
@@ -1069,26 +1061,10 @@ describe('AgentRightPane', () => {
     'hides a settled task plan without inventing completion (%s)',
     (scenario) => {
       uiMockState.useRealHoverCard = true
-      const tool = (id: string, toolName: string, input: unknown, output: unknown): CherryMessagePart => ({
-        type: 'dynamic-tool',
-        toolCallId: id,
-        toolName,
-        state: 'output-available',
-        input,
-        output
-      })
       const initial =
         scenario === 'no-tools'
           ? []
-          : [
-              tool(
-                'create',
-                'TaskCreate',
-                { subject: 'Inspect setup', activeForm: 'Inspecting setup' },
-                'Task #1 created successfully: Inspect setup'
-              ),
-              tool('start', 'TaskUpdate', { taskId: '1', status: 'in_progress' }, 'Updated task #1 status')
-            ]
+          : [planPart([{ id: '1', content: 'Inspect setup', status: 'in_progress', activeForm: 'Inspecting setup' }])]
       const pane = (parts: CherryMessagePart[], status: 'pending' | 'success') => (
         <TestAgentRightPane
           sessionId="diagnostic-24240"
@@ -1099,13 +1075,13 @@ describe('AgentRightPane', () => {
       )
       const view = render(pane(initial, 'pending'))
       if (scenario !== 'no-tools') expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0')
-      const terminal =
+      const settled =
         scenario === 'completed-update'
-          ? [tool('complete', 'TaskUpdate', { taskId: '1', status: 'completed' }, 'Updated task #1 status')]
+          ? [planPart([{ id: '1', content: 'Inspect setup', status: 'completed', activeForm: 'Inspecting setup' }])]
           : scenario === 'empty-list'
-            ? [tool('list', 'TaskList', {}, 'No tasks found')]
-            : []
-      const parts: CherryMessagePart[] = [...initial, ...terminal, { type: 'text', text: 'All done.', state: 'done' }]
+            ? [...initial, planPart([])]
+            : initial
+      const parts: CherryMessagePart[] = [...settled, { type: 'text', text: 'All done.', state: 'done' }]
       view.rerender(pane(parts, 'success'))
       expect(screen.queryByRole('progressbar')).toBeNull()
       view.unmount()
@@ -1118,10 +1094,15 @@ describe('AgentRightPane', () => {
     uiMockState.useRealHoverCard = true
     const user = userEvent.setup()
     const parts = [
-      createTaskPart(1, 'Collect context'),
-      createTaskPart(2, 'Build a capsule with a long wrapping task title'),
-      updateTaskPart(1, '1', 'completed'),
-      updateTaskPart(2, '2', 'in_progress', 'Building capsule')
+      planPart([
+        { id: '1', content: 'Collect context', status: 'completed' },
+        {
+          id: '2',
+          content: 'Build a capsule with a long wrapping task title',
+          status: 'in_progress',
+          activeForm: 'Building capsule'
+        }
+      ])
     ]
     const messages = createTaskMessages(parts, 'pending')
 
@@ -1152,7 +1133,12 @@ describe('AgentRightPane', () => {
     expect(document.activeElement).toHaveTextContent('Step 2/2')
     expect(within(await screen.findByTestId('agent-task-progress-details')).getByText('Building capsule')).toBeVisible()
 
-    const completedParts = [...parts, updateTaskPart(3, '2', 'completed')]
+    const completedParts = [
+      planPart([
+        { id: '1', content: 'Collect context', status: 'completed' },
+        { id: '2', content: 'Build a capsule with a long wrapping task title', status: 'completed' }
+      ])
+    ]
     const completedMessages = createTaskMessages(completedParts, 'success')
 
     view.rerender(
@@ -1171,7 +1157,12 @@ describe('AgentRightPane', () => {
   })
 
   it('infers the first pending task as active only while the assistant turn is running', () => {
-    const parts = [createTaskPart(1, 'Collect context', 'Collecting context'), createTaskPart(2, 'Build capsule')]
+    const parts = [
+      planPart([
+        { id: '1', content: 'Collect context', status: 'pending', activeForm: 'Collecting context' },
+        { id: '2', content: 'Build capsule', status: 'pending' }
+      ])
+    ]
     const messages = createTaskMessages(parts, 'pending')
 
     const view = render(
@@ -2920,35 +2911,69 @@ describe('AgentRightPane', () => {
     expect(screen.getByText('agent.right_pane.info.subagents')).toBeInTheDocument()
   })
 
-  it('shows a dsh todo_write snapshot in the floating task capsule', () => {
-    const todoPart = {
-      type: 'dynamic-tool',
-      toolCallId: 'dsh-todos-1',
-      toolName: 'todo_write',
-      state: 'output-available',
-      input: {
-        todos: [
-          { content: 'Connect the task list', status: 'completed' },
-          { content: 'Verify the right pane', status: 'in_progress' }
-        ]
-      },
-      callProviderMetadata: {
-        cherry: { transport: 'dsh-agent', tool: { type: 'builtin', name: 'todo_write' } }
-      }
-    } as unknown as CherryMessagePart
+  it('renders data-agent-plan entries (including activeForm) in the floating capsule and Plan section', () => {
+    const initialPlan = planPart(
+      [
+        { id: '1', content: 'Collect diagnostics', status: 'completed' },
+        { id: '2', content: 'Patch scheduler', status: 'in_progress', activeForm: 'Patching scheduler' }
+      ],
+      'codex-turn-1'
+    )
     const messages = [
-      { id: 'm1', role: 'assistant', parts: [todoPart], metadata: { status: 'pending' } }
+      { id: 'm1', role: 'assistant', parts: [initialPlan], metadata: { status: 'pending' } }
+    ] as CherryUIMessage[]
+
+    const { rerender } = render(
+      <TestAgentRightPane sessionId="session-a" messages={messages} partsByMessageId={{ m1: [initialPlan] }}>
+        <AgentTaskProgressCapsule />
+        <AgentRightPane.Shortcuts />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    expect(
+      within(screen.getByTestId('agent-task-progress-details')).getByText('Patching scheduler')
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
+    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.plan/ }))
+    expect(screen.getByText('Patch scheduler')).toBeInTheDocument()
+
+    const synthesizedPlan = planPart([
+      { id: 'todo:0:Verify canonical steps', content: 'Verify canonical steps', status: 'in_progress' }
+    ])
+    const updatedMessages = [
+      { id: 'm1', role: 'assistant', parts: [synthesizedPlan], metadata: { status: 'pending' } }
+    ] as CherryUIMessage[]
+
+    rerender(
+      <TestAgentRightPane sessionId="session-a" messages={updatedMessages} partsByMessageId={{ m1: [synthesizedPlan] }}>
+        <AgentTaskProgressCapsule />
+        <AgentRightPane.Shortcuts />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    expect(
+      within(screen.getByTestId('agent-task-progress-details')).getByText('Verify canonical steps')
+    ).toBeInTheDocument()
+  })
+
+  it('hides the floating task capsule when all remaining tasks have terminated with completed or error status', () => {
+    const terminalPlan = planPart([
+      { id: '1', content: 'Collect diagnostics', status: 'completed' },
+      { id: '2', content: 'Deploy preview', status: 'error' }
+    ])
+    const messages = [
+      { id: 'm1', role: 'assistant', parts: [terminalPlan], metadata: { status: 'pending' } }
     ] as CherryUIMessage[]
 
     render(
-      <TestAgentRightPane sessionId="session-a" messages={messages} partsByMessageId={{ m1: [todoPart] }}>
+      <TestAgentRightPane sessionId="session-a" messages={messages} partsByMessageId={{ m1: [terminalPlan] }}>
         <AgentTaskProgressCapsule />
       </TestAgentRightPane>
     )
 
-    const details = screen.getByTestId('agent-task-progress-details')
-
-    expect(within(details).getByText('Verify the right pane')).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-task-progress-capsule')).toBeNull()
   })
 
   it('renders local Workflow progress separately without offering a root FlowTab fallback', () => {
@@ -3235,8 +3260,12 @@ describe('AgentRightPane', () => {
         return (
           <>
             <output aria-label="active session">{session}</output>
-            <button onClick={() => requestNavigation?.(() => setSession('B'))}>Session B</button>
-            <button onClick={() => setSession('C')}>Session C</button>
+            <button type="button" onClick={() => requestNavigation?.(() => setSession('B'))}>
+              Session B
+            </button>
+            <button type="button" onClick={() => setSession('C')}>
+              Session C
+            </button>
             <TestAgentRightPane
               defaultOpen
               sessionId={session}

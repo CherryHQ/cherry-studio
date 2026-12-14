@@ -1,4 +1,4 @@
-import { isDataUIPart } from 'ai'
+import { isDataUIPart, isToolUIPart } from 'ai'
 
 import type { LivePartInput } from '@cherrystudio/agent-runtime'
 import {
@@ -9,6 +9,7 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import type { AgentControlChunk, AgentRuntimeEvent, RuntimeMessageProjection } from '@main/ai/runtime/types'
 import { type ExecutionPart } from '@main/ai/streamManager'
 import { asMessagePartId, type MessagePartBody, type MessagePartId } from '@main/utils/MessagePartBody'
+import { createTaskPlanProjector, hasTaskPlanToolPart } from '@main/utils/taskPlanProjection'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
 
@@ -37,6 +38,7 @@ export class RootMessageProjection {
   private readonly replies = new Map<AgentReplyId, ReplyEntry>()
   private readonly sourceOwner = new Map<NativeSourceId, AgentReplyId>()
   private readonly archivedRanges = new Map<NativeSourceId, ArchivedSourceRange>()
+  private readonly archivedPlanParts = new Map<AgentReplyId, readonly Part[]>()
   private readonly removed = new Set<NativeSourceId>()
   private readonly deferredApprovals = new Map<ToolCallId, ToolApprovalDecision>()
   private readonly committedValues = new WeakSet<Part>()
@@ -53,7 +55,7 @@ export class RootMessageProjection {
   ) {
     const context = contexts.context(contextId)
     this.sessionId = context.sessionId
-    const saved = context.checkpointMapping?.root
+    const saved = context.projectionState?.root
     for (const id of saved?.removed ?? []) this.removed.add(asNativeSourceId(id))
     for (const [rawId, range] of Object.entries(saved?.sources ?? {})) {
       const sourceId = asNativeSourceId(rawId)
@@ -86,6 +88,7 @@ export class RootMessageProjection {
         this.archivedRanges.delete(sourceId)
       }
       this.replies.delete(messageId)
+      this.archivedPlanParts.delete(messageId)
       return undefined
     }
     const storedFacts = messages.getStoredMessagePartFacts(this.sessionId, messageId)
@@ -102,6 +105,7 @@ export class RootMessageProjection {
       if (fact.toolCallId) this.deferredApprovals.delete(asToolCallId(fact.toolCallId))
     }
     for (const sourceId of existing.sources) this.archivedRanges.delete(sourceId)
+    this.archivedPlanParts.delete(messageId)
     this.replies.set(messageId, { kind: 'active', ledger })
     return ledger
   }
@@ -146,6 +150,43 @@ export class RootMessageProjection {
       )
       return stored.get(slot.partId)
     }
+  }
+
+  private syncReplyTaskPlan(replyId: AgentReplyId, ledger: ReplyLedger): AcceptedRootPart | undefined {
+    const currentParts = ledger
+      .entries(this.sourcePartReader(replyId), this.storedFactsReader(replyId))
+      .map((entry) => entry.payload)
+    const scan = hasTaskPlanToolPart(currentParts)
+    if (!scan.hasAny) return undefined
+
+    const projector = createTaskPlanProjector()
+    if (scan.hasIncrementalLedger) {
+      for (const [earlierId, entry] of this.replies) {
+        if (earlierId === replyId) break
+        let earlierParts: readonly Part[]
+        if (entry.kind === 'active') {
+          earlierParts = entry.ledger
+            .entries(this.sourcePartReader(earlierId), this.storedFactsReader(earlierId))
+            .map((e) => e.payload)
+        } else {
+          let cached = this.archivedPlanParts.get(earlierId)
+          if (!cached) {
+            try {
+              cached = messages.getStoredMessageParts(this.sessionId, earlierId).map((p) => p.payload)
+            } catch {
+              cached = []
+            }
+            this.archivedPlanParts.set(earlierId, cached)
+          }
+          earlierParts = cached
+        }
+        projector.applyMessage(earlierId, earlierParts)
+      }
+    }
+
+    const outcome = projector.applyMessage(replyId, currentParts)
+    if (outcome.writer !== 'tool' || outcome.entries === undefined) return undefined
+    return ledger.syncTaskPlan(outcome.entries, this.singlePartReader(replyId))
   }
 
   private singlePartReader(messageId: string) {
@@ -242,6 +283,7 @@ export class RootMessageProjection {
       const owner = ledger.messageId
       this.sourceOwner.set(sourceId, owner)
       if (ledger.reconcileSource(sourceId, message.parts, this.sourcePartReader(owner))) {
+        this.syncReplyTaskPlan(owner, ledger)
         changed.add(owner)
       }
     }
@@ -261,7 +303,14 @@ export class RootMessageProjection {
   changePart(event: LivePartInput): AcceptedRootPart[] {
     const active = this.activeSourceOwner(event.ref.id)
     if (!active) return []
-    return active.ledger.applyLiveEdit(active.sourceId, event, this.singlePartReader(active.ledger.messageId))
+    const accepted = active.ledger.applyLiveEdit(active.sourceId, event, this.singlePartReader(active.ledger.messageId))
+    if (
+      accepted.some(({ patch }) => (patch.type === 'part-add' || patch.type === 'part-put') && isToolUIPart(patch.part))
+    ) {
+      const planPatch = this.syncReplyTaskPlan(active.ledger.messageId, active.ledger)
+      if (planPatch) accepted.push(planPatch)
+    }
+    return accepted
   }
 
   toolCallMessageId(rawToolCallId: string): string | undefined {
@@ -353,7 +402,9 @@ export class RootMessageProjection {
     if ('transient' in chunk && chunk.transient) return false
     const ledger = this.ensureReply(messageId)
     if (!ledger) return false
-    return ledger.control(chunk, this.singlePartReader(ledger.messageId))
+    const result = ledger.control(chunk, this.singlePartReader(ledger.messageId))
+    if (result === 'reconcile') this.syncReplyTaskPlan(ledger.messageId, ledger)
+    return result
   }
 
   resolveToolApproval(rawToolCallId: string, approvalId: string, approved: boolean): void {
@@ -448,6 +499,7 @@ export class RootMessageProjection {
           }
         }
         this.replies.delete(owner)
+        this.archivedPlanParts.delete(owner)
         continue
       }
       const entry = this.replies.get(owner)
@@ -456,6 +508,7 @@ export class RootMessageProjection {
       } else if (entry?.kind === 'archived') {
         const idx = entry.sources.indexOf(sourceId)
         if (idx >= 0) entry.sources.splice(idx, 1)
+        this.archivedPlanParts.delete(owner)
       }
     }
   }

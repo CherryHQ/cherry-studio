@@ -114,6 +114,46 @@ it('opens a fresh reply without reading settled parts and restores only the repl
   expect(bodies.mock.calls.every(([, id]) => id === old)).toBe(true)
 })
 
+it.each(['same reasoning', 'explicit timing', 'changed text', 'changed state', 'changed metadata'] as const)(
+  'refreshes stored reasoning with %s at the same part address',
+  (scenario) => {
+    const f = fixture()
+    const id = f.reply()
+    const reasoning = {
+      type: 'reasoning' as const,
+      text: 'Consider the options',
+      state: 'done' as const,
+      providerMetadata: { cherry: { note: 'retain this', startedAt: 1000, thinkingMs: 25 } }
+    }
+    const source: CherryUIMessage = { id: 'reasoning-source', role: 'assistant', parts: [reasoning] }
+    f.projection.accept(f.update([source]), id)
+    f.save(id)
+    const [original] = messages.getStoredMessageParts(f.sessionId, id)
+    const incoming = {
+      ...reasoning,
+      text: scenario === 'changed text' ? 'Reconsider the options' : reasoning.text,
+      state: scenario === 'changed state' ? ('streaming' as const) : reasoning.state,
+      providerMetadata: {
+        cherry: {
+          note: scenario === 'changed metadata' ? 'new metadata' : 'retain this',
+          ...(scenario === 'explicit timing' && { startedAt: 2000 })
+        }
+      }
+    }
+    const next = f.reopen()
+    const updated = { ...source, parts: [incoming, ...text('', 'Answer').parts] }
+    next.accept(f.update([updated], { live: [], refresh: [source.id] }))
+    saveProjection(f.sessionId, id, next)
+
+    const parts = messages.getStoredMessageParts(f.sessionId, id)
+    expect(parts.map(({ payload }) => payload)).toEqual([
+      scenario === 'same reasoning' ? reasoning : incoming,
+      updated.parts[1]
+    ])
+    expect(parts[0].partId).toBe(original.partId)
+  }
+)
+
 it('restores the stable part address without loading the archived tool result into the live reply', () => {
   const f = fixture()
   const replyId = f.reply()
@@ -185,11 +225,11 @@ it.each(['connected', 'reconnected'])(
     const stale = f.projection.checkpoint()
 
     messages.deleteSessionMessage(f.sessionId, deleted)
-    const saved = contexts.context(f.context.id).checkpointMapping!.root!
+    const saved = contexts.context(f.context.id).projectionState!.root!
     expect(Object.keys(saved.sources)).toEqual(['retained'])
     expect(saved.removed).toEqual(expect.arrayContaining(['old', 'old:2']))
     messages.replaceMessageParts(f.sessionId, retained, text('', 'Retained answer').parts, stale)
-    expect(Object.keys(contexts.context(f.context.id).checkpointMapping!.root!.sources)).toEqual(['retained'])
+    expect(Object.keys(contexts.context(f.context.id).projectionState!.root!.sources)).toEqual(['retained'])
 
     const projection = mode === 'connected' ? f.projection : f.reopen()
     const next = f.reply()
@@ -215,12 +255,12 @@ it('recovers an existing dangling checkpoint without assigning its sources to th
   const deleted = f.reply()
   f.projection.accept(f.update([text('old', 'Deleted answer')]), deleted)
   f.save(deleted)
-  const checkpointMapping = contexts.context(f.context.id).checkpointMapping
+  const projectionState = contexts.context(f.context.id).projectionState
   messages.deleteSessionMessage(f.sessionId, deleted)
   // Reproduce the checkpoint left by the old deletion path.
   dbh.db
     .update(agentSessionContextTable)
-    .set({ checkpointMapping })
+    .set({ projectionState })
     .where(eq(agentSessionContextTable.id, f.context.id))
     .run()
 
@@ -229,7 +269,7 @@ it('recovers an existing dangling checkpoint without assigning its sources to th
   projection.accept(f.update([text('old', 'Replay'), text('next', 'New answer')]), next)
   saveProjection(f.sessionId, next, projection)
   expect(f.reopen().parts(next)).toEqual(text('', 'New answer').parts)
-  expect(contexts.context(f.context.id).checkpointMapping!.root!.removed).toContain('old')
+  expect(contexts.context(f.context.id).projectionState!.root!.removed).toContain('old')
 })
 
 it('rolls back root ownership and tombstones with a failed message deletion transaction', () => {
@@ -237,7 +277,7 @@ it('rolls back root ownership and tombstones with a failed message deletion tran
   const id = f.reply()
   f.projection.accept(f.update([text('native', 'Answer')]), id)
   f.save(id)
-  const before = contexts.context(f.context.id).checkpointMapping
+  const before = contexts.context(f.context.id).projectionState
   expect(() =>
     application.get('DbService').withWriteTx((tx) => {
       messages.deleteSessionMessageTx(tx, f.sessionId, id)
@@ -245,7 +285,7 @@ it('rolls back root ownership and tombstones with a failed message deletion tran
     })
   ).toThrow('Rollback deletion')
   expect(messages.getSessionMessage(f.sessionId, id).data.parts).toEqual(text('', 'Answer').parts)
-  expect(contexts.context(f.context.id).checkpointMapping).toEqual(before)
+  expect(contexts.context(f.context.id).projectionState).toEqual(before)
 })
 
 it.each(['success', 'paused'] as const)(
@@ -383,10 +423,14 @@ it('recovers interleaved native parts by ID and admits a newly discovered source
 
 it('updates only the owning reply across interleaved sources, replacements, removal and host display', () => {
   const f = fixture()
-  const fork = { prefix: { runtime: 'claude-code', sessionId: 'original', messageId: 'boundary' } }
+  const checkpointMsg = f.reply()
+  const forkCheckpoint = {
+    checkpoint: { runtime: 'claude-code' as const, runtimeSessionId: 'original', messageUuid: checkpointMsg },
+    excludedMessageIds: []
+  }
   application
     .get('DbService')
-    .withWriteTx((tx) => contexts.publishBranchTx(tx, f.sessionId, f.context.nativeThreadId!, fork))
+    .withWriteTx((tx) => contexts.saveCheckpointTx(tx, f.context.id, checkpointMsg, forkCheckpoint))
   const first = f.reply()
   const second = f.reply()
   f.projection.accept(f.update([text('a', 'A')]), first)
@@ -408,7 +452,7 @@ it('updates only the owning reply across interleaved sources, replacements, remo
   ])
   expect(restored.parts(second)).toEqual(text('', 'B').parts)
   expect(Object.keys(restored.checkpoint().root.sources)).toEqual(['b', 'c', 'd'])
-  expect(contexts.context(f.context.id).checkpointMapping?.fork).toEqual(fork)
+  expect(contexts.readCheckpointTx(dbh.db, f.context.id, checkpointMsg)).toEqual(forkCheckpoint)
 })
 
 it('keeps root history when incremental thread reconciliation drops compacted sources', () => {
@@ -1472,4 +1516,169 @@ it('restores checkpoints with coexisting legacy/canonical sources or overlapping
     { type: 'text', text: 'Overlap', state: 'done' },
     { type: 'text', text: 'Updated B1', state: 'done' }
   ])
+})
+
+it('synthesizes data-agent-plan for live todo_write and cross-turn TaskUpdate after reopen, and fills legacy history on read', () => {
+  const f = fixture()
+  const reply1 = f.reply()
+  f.projection.accept(
+    f.update([
+      {
+        id: 'turn-1',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'create-1',
+            toolName: 'TaskCreate',
+            state: 'output-available',
+            input: { subject: 'Build shared projector', activeForm: 'Building shared projector' },
+            output: { task: { id: '1', subject: 'Build shared projector' } }
+          } as unknown as CherryUIMessage['parts'][number]
+        ]
+      }
+    ]),
+    reply1
+  )
+  expect(f.projection.parts(reply1)).toContainEqual({
+    type: 'data-agent-plan',
+    id: 'task-plan',
+    data: {
+      entries: [
+        {
+          id: '1',
+          content: 'Build shared projector',
+          status: 'pending',
+          activeForm: 'Building shared projector'
+        }
+      ]
+    }
+  })
+  f.save(reply1)
+
+  const reopened = f.reopen()
+  const reply2 = f.reply()
+  reopened.accept(
+    f.update([
+      {
+        id: 'turn-2',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'update-1',
+            toolName: 'TaskUpdate',
+            state: 'output-available',
+            input: { taskId: '1', status: 'completed' },
+            output: { success: true }
+          } as unknown as CherryUIMessage['parts'][number]
+        ]
+      }
+    ]),
+    reply2
+  )
+  expect(reopened.parts(reply2)).toContainEqual({
+    type: 'data-agent-plan',
+    id: 'task-plan',
+    data: {
+      entries: [
+        {
+          id: '1',
+          content: 'Build shared projector',
+          status: 'completed',
+          activeForm: 'Building shared projector'
+        }
+      ]
+    }
+  })
+  saveProjection(f.sessionId, reply2, reopened)
+
+  const liveTodoReply = f.reply()
+  reopened.accept(
+    f.update([
+      {
+        id: 'turn-3',
+        role: 'assistant',
+        parts: []
+      }
+    ]),
+    liveTodoReply
+  )
+  const livePatches = reopened.changePart({
+    type: 'message.parts',
+    ref: {
+      session: { backendId: runtimeId<'backend'>('test'), id: runtimeId<'thread'>('thread') },
+      id: runtimeId<'item'>('turn-3')
+    },
+    changes: [
+      {
+        type: 'put',
+        part: 0,
+        value: {
+          type: 'dynamic-tool',
+          toolCallId: 'todo-live',
+          toolName: 'todo_write',
+          state: 'input-available',
+          input: { todos: [{ content: 'Live step', status: 'in_progress' }] },
+          callProviderMetadata: {
+            cherry: {
+              transport: 'acp',
+              canonicalTool: {
+                kind: 'todo_write',
+                rawName: 'todo_write',
+                todos: [{ content: 'Live step', status: 'in_progress', activeForm: 'Running live step' }]
+              }
+            }
+          }
+        }
+      }
+    ]
+  })
+  expect(livePatches.map((entry) => entry.patch)).toContainEqual(
+    expect.objectContaining({
+      type: 'part-add',
+      part: {
+        type: 'data-agent-plan',
+        id: 'task-plan',
+        data: {
+          entries: [
+            {
+              id: 'todo:0:Live step',
+              content: 'Live step',
+              status: 'in_progress',
+              activeForm: 'Running live step'
+            }
+          ]
+        }
+      }
+    })
+  )
+
+  const legacyReply = messages.saveMessage({
+    sessionId: f.sessionId,
+    message: {
+      role: 'assistant',
+      status: 'success',
+      data: {
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'legacy-todo',
+            toolName: 'TodoWrite',
+            state: 'output-available',
+            input: { todos: [{ content: 'Legacy step', status: 'completed' }] }
+          } as unknown as CherryUIMessage['parts'][number]
+        ]
+      }
+    }
+  }).id
+  const history = messages.listSessionMessages(f.sessionId, { deferToolOutputs: true })
+  const restoredLegacy = history.items.find((item) => item.id === legacyReply)
+  expect(restoredLegacy?.data.parts).toContainEqual({
+    type: 'data-agent-plan',
+    id: 'task-plan',
+    data: {
+      entries: [{ id: 'todo:0:Legacy step', content: 'Legacy step', status: 'completed' }]
+    }
+  })
 })

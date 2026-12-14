@@ -1,7 +1,9 @@
 import {
   type ContentBlock,
   type Plan,
+  type PlanUpdateContent,
   type SessionUpdate,
+  type SubagentUpdate,
   type ToolCallUpdate,
   type UsageUpdate
 } from '@agentclientprotocol/sdk'
@@ -11,22 +13,32 @@ import type { RuntimeCommand, RuntimeCommandCatalog } from '@cherrystudio/agent-
 import type { AcpSession } from './client'
 import { updateAcpCompactionSummary } from './compactionSummary'
 import type { AcpSessionControls } from './configuration'
-import type { AcpHarnessAdapter, AcpNativeTurn } from './harness'
+import type { AcpBackgroundTask, AcpHarnessAdapter, AcpNativeTurn } from './harness'
 import type { AcpSessionConfiguration, AcpThreadHandle } from './types'
 
 export const acpCommandCatalog = { liveCatalog: 'push' } as const satisfies RuntimeCommandCatalog
 
 type ToolPatch = {
-  [K in Exclude<keyof ToolCallUpdate, 'toolCallId' | '_meta'>]?: NonNullable<ToolCallUpdate[K]>
+  [K in Exclude<keyof ToolCallUpdate, 'toolCallId'>]?: NonNullable<ToolCallUpdate[K]>
 }
 
 export interface AcpDesktopEvents {
   opened(session: AcpThreadHandle<true>, configuration: AcpSessionConfiguration): void
   nativeTurn?(event: AcpNativeTurn): boolean
+  backgroundTasks?(tasks: readonly AcpBackgroundTask[]): void
   content(kind: 'text' | 'reasoning', block: ContentBlock, messageId?: string): void
   tool(id: string, patch: ToolPatch): void
   plan(entries: Plan['entries']): void
+  planUpdate?(plan: PlanUpdateContent): void
+  planRemoved?(planId: string): void
+  subagent?(update: SubagentUpdate, parentSessionId: string): void
+  subagentUpdate?(sessionId: string, update: SessionUpdate): void
+  sessionMessage?(
+    update: Extract<SessionUpdate, { sessionUpdate: 'session_message' | 'session_message_chunk' }>,
+    sessionId: string
+  ): void
   title(title: string): void
+  sessionInfo?(info: { title?: string | null; updatedAt?: string | null }): void
   notice(notice: { title: string; description?: string; severity: 'info' | 'warning' | 'error' }): void
   usage(usage: UsageUpdate): void
   commands(commands: RuntimeCommand[]): void
@@ -47,6 +59,7 @@ export function acpSetupUpdate(update: SessionUpdate, harness?: AcpHarnessAdapte
     case 'session_info_update':
     case 'notice':
     case 'current_mode_update':
+    case 'subagent_update':
       return true
     default:
       return (
@@ -71,33 +84,96 @@ export function bindDesktopUpdates(
     events?.options(controls.extraOptions, controls.snapshot.modes)
   }
   const compact = harness?.compact
+  const postSettleConfig = harness?.postSettleContinuation === true ? {} : harness?.postSettleContinuation || undefined
+  const usageQuietMs = postSettleConfig?.usageQuietMs ?? 1500
+  const idleQuietMs = postSettleConfig?.idleQuietMs ?? 5000
   const compactions = new Map<string, boolean>()
   const summaries = new Map<string, string>()
+  const trackedTools = new Set<string>()
+  const syntheticTools = new Set<string>()
   let activeCompactions = 0
   let compacted = false
   let completedSummary: string | undefined
   let compacting: PromiseWithResolvers<void> | undefined
   let standalone: { id?: string; completed?: boolean; summary?: string } | undefined
+  let syntheticNativeId: string | undefined
+  let syntheticSeq = 0
+  let syntheticTimer: ReturnType<typeof setTimeout> | undefined
+  let pendingPermissions = 0
   let native:
     | {
         start: Extract<AcpNativeTurn, { state: 'started' }>
         observing: boolean
-        updates: SessionUpdate[]
+        updates: { update: SessionUpdate; sessionId: string }[]
         done: PromiseWithResolvers<void>
         finished?: Extract<AcpNativeTurn, { state: 'finished' }>
       }
     | undefined
 
+  function clearSyntheticTimer() {
+    if (syntheticTimer !== undefined) {
+      clearTimeout(syntheticTimer)
+      syntheticTimer = undefined
+    }
+  }
+
+  function clearSyntheticState() {
+    clearSyntheticTimer()
+    syntheticTools.clear()
+    syntheticNativeId = undefined
+  }
+
+  function armSyntheticTimer(delayMs: number) {
+    clearSyntheticTimer()
+    if (!syntheticNativeId || native?.start.id !== syntheticNativeId || !native.observing) return
+    if (syntheticTools.size > 0 || pendingPermissions > 0) return
+    syntheticTimer = setTimeout(() => {
+      syntheticTimer = undefined
+      if (syntheticNativeId && syntheticTools.size === 0 && pendingPermissions === 0) {
+        finishSyntheticNativeTurn()
+      }
+    }, delayMs)
+    syntheticTimer.unref?.()
+  }
+
+  function finishSyntheticNativeTurn(extra?: { cancelled?: true; error?: string }) {
+    const id = syntheticNativeId
+    if (!id) return
+    clearSyntheticState()
+    acceptNativeTurn({ state: 'finished', sessionId: session.id, id, ...extra })
+  }
+
+  function isPostSettleStartUpdate(update: SessionUpdate): boolean {
+    switch (update.sessionUpdate) {
+      case 'agent_message_chunk':
+        return update.content.type !== 'text' || update.content.text.trim().length > 0
+      case 'agent_thought_chunk':
+      case 'plan':
+      case 'plan_update':
+      case 'plan_removed':
+        return true
+      case 'tool_call':
+        return !trackedTools.has(update.toolCallId)
+      default:
+        return false
+    }
+  }
+
+  function isSyntheticObserving(): boolean {
+    return syntheticNativeId !== undefined && native?.start.id === syntheticNativeId && native.observing
+  }
+
   function drainNativeTurn() {
     if (!ready || !native || prompting() || compacting || controls.busy || native.observing) return
     const turn = native
     if (events && !events.nativeTurn?.(turn.start)) {
+      if (turn.start.id === syntheticNativeId) clearSyntheticState()
       turn.done.resolve()
       native = undefined
       return
     }
     turn.observing = true
-    for (const update of turn.updates) receive(update)
+    for (const item of turn.updates) receive(item.update, item.sessionId)
     turn.updates.length = 0
     if (turn.finished) acceptNativeTurn(turn.finished)
   }
@@ -107,12 +183,20 @@ export function bindDesktopUpdates(
       if (native) return
       native = { start: event, observing: false, updates: [], done: Promise.withResolvers<void>() }
       drainNativeTurn()
-    } else if (native?.start.id === event.id) {
-      if (native.observing) {
-        native.done.resolve()
-        native = undefined
-        events?.nativeTurn?.(event)
-      } else native.finished ??= event
+    } else {
+      const targetId =
+        event.id === '*' && syntheticNativeId !== undefined && native?.start.id === syntheticNativeId
+          ? syntheticNativeId
+          : event.id
+      if (native?.start.id === targetId) {
+        const resolved = targetId === event.id ? event : { ...event, id: targetId }
+        if (targetId === syntheticNativeId) clearSyntheticState()
+        if (native.observing) {
+          native.done.resolve()
+          native = undefined
+          events?.nativeTurn?.(resolved)
+        } else native.finished ??= resolved
+      }
     }
   }
 
@@ -130,7 +214,7 @@ export function bindDesktopUpdates(
     summaries.clear()
   }
 
-  function receive(update: SessionUpdate) {
+  function receive(update: SessionUpdate, sessionId = session.id, replayed = false) {
     if (native && !native.observing && !acpSetupUpdate(update)) {
       if (!events) return
       // Bound the overlap while the preceding prompt waits for its RPC response.
@@ -142,27 +226,85 @@ export function bindDesktopUpdates(
           error: 'ACP native turn exceeded the pending update limit'
         }
       }
-      if (!native.finished) native.updates.push(update)
+      if (!native.finished) native.updates.push({ update, sessionId })
+      return
+    }
+    if (sessionId !== session.id) {
+      if (update.sessionUpdate === 'subagent_update') {
+        events?.subagent?.(replayed ? { ...update, state: undefined, capabilities: undefined } : update, sessionId)
+        return
+      }
+      if (replayed) return
+      if (update.sessionUpdate === 'session_message' || update.sessionUpdate === 'session_message_chunk') {
+        events?.sessionMessage?.(update, sessionId)
+        return
+      }
+      harness?.observeChildUpdate?.(update, sessionId)
+      events?.subagentUpdate?.(sessionId, update)
       return
     }
     harness?.observeUpdate?.(update)
+    if (
+      !replayed &&
+      ready &&
+      !prompting() &&
+      !compacting &&
+      !controls.busy &&
+      !native &&
+      postSettleConfig &&
+      isPostSettleStartUpdate(update)
+    ) {
+      if (
+        update.sessionUpdate === 'agent_message_chunk' &&
+        update.content.type === 'text' &&
+        harness?.consumeAssistantText?.(update.content.text)
+      ) {
+        return
+      }
+      const id = `post-settle:${session.id}:${++syntheticSeq}`
+      syntheticNativeId = id
+      acceptNativeTurn({ state: 'started', sessionId: session.id, id })
+    }
     switch (update.sessionUpdate) {
       case 'agent_message_chunk':
         if (update.content.type === 'text' && harness?.consumeAssistantText?.(update.content.text)) return
-        if (prompting() || native?.observing) events?.content('text', update.content, update.messageId ?? undefined)
+        if (prompting() || native?.observing) {
+          events?.content('text', update.content, update.messageId ?? undefined)
+          if (isSyntheticObserving()) armSyntheticTimer(idleQuietMs)
+        }
         return
       case 'agent_thought_chunk':
-        if (prompting() || native?.observing)
+        if (prompting() || native?.observing) {
           events?.content('reasoning', update.content, update.messageId ?? undefined)
+          if (isSyntheticObserving()) armSyntheticTimer(idleQuietMs)
+        }
         return
       case 'plan':
-        if (prompting() || native?.observing) events?.plan(update.entries)
+        if (prompting() || native?.observing) {
+          events?.plan(update.entries)
+          if (isSyntheticObserving()) armSyntheticTimer(idleQuietMs)
+        }
+        return
+      case 'plan_update':
+        if (prompting() || native?.observing) {
+          events?.planUpdate?.(update.plan)
+          if (isSyntheticObserving()) armSyntheticTimer(idleQuietMs)
+        }
+        return
+      case 'plan_removed':
+        if (prompting() || native?.observing) {
+          events?.planRemoved?.(update.planId)
+          if (isSyntheticObserving()) armSyntheticTimer(idleQuietMs)
+        }
         return
       case 'tool_call':
       case 'tool_call_update': {
-        if (!prompting() && !native?.observing) return
-        const { title, name, kind, status, content, locations, rawInput, rawOutput } = update
-        const patch = {
+        const activeTurn = prompting() || !!native?.observing
+        if (!activeTurn && !(update.sessionUpdate === 'tool_call_update' && trackedTools.has(update.toolCallId))) {
+          return
+        }
+        const { title, name, kind, status, content, locations, rawInput, rawOutput, _meta } = update
+        const patch: ToolPatch = {
           ...(title != null && { title }),
           ...(name != null && { name }),
           ...(kind != null && { kind }),
@@ -172,7 +314,19 @@ export function bindDesktopUpdates(
           ...(rawInput != null && { rawInput }),
           ...(rawOutput != null && { rawOutput })
         }
-        if (update.sessionUpdate === 'tool_call' || Object.keys(patch).length) events?.tool(update.toolCallId, patch)
+        const hasTimelineFields = Object.keys(patch).length > 0
+        if (_meta != null) patch._meta = _meta
+        if (update.sessionUpdate === 'tool_call' || hasTimelineFields) {
+          if (status === 'completed' || status === 'failed') trackedTools.delete(update.toolCallId)
+          else if (activeTurn) trackedTools.add(update.toolCallId)
+          events?.tool(update.toolCallId, patch)
+        }
+        if (isSyntheticObserving()) {
+          if (status === 'completed' || status === 'failed') syntheticTools.delete(update.toolCallId)
+          else syntheticTools.add(update.toolCallId)
+          if (syntheticTools.size === 0) armSyntheticTimer(idleQuietMs)
+          else clearSyntheticTimer()
+        }
         return
       }
       case 'compaction_update': {
@@ -219,6 +373,12 @@ export function bindDesktopUpdates(
         return
       }
       case 'session_info_update':
+        if (update.title !== undefined || update.updatedAt !== undefined) {
+          events?.sessionInfo?.({
+            ...(update.title !== undefined && { title: update.title }),
+            ...(update.updatedAt !== undefined && { updatedAt: update.updatedAt })
+          })
+        }
         if (update.title?.trim()) events?.title(update.title)
         return
       case 'notice':
@@ -230,7 +390,12 @@ export function bindDesktopUpdates(
           })
         return
       case 'usage_update':
-        if (!compacting) events?.usage(update)
+        if (!compacting) {
+          events?.usage(update)
+          if (isSyntheticObserving() && syntheticTools.size === 0 && pendingPermissions === 0) {
+            armSyntheticTimer(usageQuietMs)
+          }
+        }
         return
       case 'available_commands_update':
         events?.commands(
@@ -248,8 +413,6 @@ export function bindDesktopUpdates(
       case 'current_mode_update':
         if (controls.acceptMode(update.currentModeId)) publishOptions()
         return
-      case 'user_message_chunk':
-        return
       case 'compaction_summary_chunk':
         if (standalone && !compactions.has(update.compactionId)) {
           standalone.id ??= update.compactionId
@@ -264,6 +427,15 @@ export function bindDesktopUpdates(
           }
         }
         return
+      case 'subagent_update':
+        events?.subagent?.(replayed ? { ...update, state: undefined, capabilities: undefined } : update, sessionId)
+        return
+      case 'session_message':
+      case 'session_message_chunk':
+        if (!replayed) events?.sessionMessage?.(update, sessionId)
+        return
+      case 'user_message_chunk':
+        return
       default:
         update satisfies never
     }
@@ -273,6 +445,26 @@ export function bindDesktopUpdates(
     receive,
     finish,
     acceptNativeTurn,
+    acceptBackgroundTasks(tasks: readonly AcpBackgroundTask[]) {
+      events?.backgroundTasks?.(tasks)
+    },
+    setPermissionPending(delta: 1 | -1) {
+      pendingPermissions = Math.max(0, pendingPermissions + delta)
+      if (pendingPermissions > 0) clearSyntheticTimer()
+      else if (isSyntheticObserving() && syntheticTools.size === 0) armSyntheticTimer(idleQuietMs)
+    },
+    get isSyntheticNativeTurn() {
+      return syntheticNativeId !== undefined && native?.start.id === syntheticNativeId
+    },
+    get canYieldSyntheticNativeTurn() {
+      return (
+        syntheticNativeId !== undefined &&
+        native?.start.id === syntheticNativeId &&
+        syntheticTools.size === 0 &&
+        pendingPermissions === 0
+      )
+    },
+    finishSyntheticNativeTurn,
     publishOptions,
     ready() {
       ready = true
@@ -287,12 +479,18 @@ export function bindDesktopUpdates(
     },
     releaseObserver() {
       events = undefined
+      clearSyntheticState()
+      pendingPermissions = 0
       if (native) native.updates.length = 0
     },
     get work() {
       return compacting?.promise ?? native?.done.promise
     },
     close() {
+      harness?.close?.()
+      trackedTools.clear()
+      clearSyntheticState()
+      pendingPermissions = 0
       native?.done.resolve()
       native = undefined
       compacting?.resolve()

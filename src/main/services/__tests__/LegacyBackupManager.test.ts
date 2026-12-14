@@ -2,13 +2,17 @@ import type * as CryptoModule from 'node:crypto'
 import { Readable, Writable } from 'node:stream'
 import type * as PathModule from 'path'
 
+import { resolveMigrationsPath } from '@test-helpers/db/internal/migrationsPath'
+import { readMigrationFiles } from 'drizzle-orm/migrator'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as AppliedChain from '@main/data/db/restore/appliedChain'
 import type * as FileUtils from '@main/utils/file'
 import {
   BACKUP_ACTIVE_WRITERS_ERROR_CODE,
   BACKUP_BACKGROUND_TASKS_ERROR_CODE,
-  BACKUP_DISK_FULL_ERROR_CODE
+  BACKUP_DISK_FULL_ERROR_CODE,
+  BACKUP_NEWER_VERSION_ERROR_CODE
 } from '@shared/types/backup'
 
 // Mock path module to normalize all paths to POSIX format for cross-platform consistency
@@ -175,7 +179,8 @@ vi.mock('@main/data/db/restore/checkpoint', () => ({
   checkpointTruncateAssert: mockCheckpointTruncateAssert
 }))
 
-vi.mock('@main/data/db/restore/appliedChain', () => ({
+vi.mock('@main/data/db/restore/appliedChain', async (importOriginal) => ({
+  ...(await importOriginal<typeof AppliedChain>()),
   readAppliedChain: mockReadAppliedChain
 }))
 
@@ -304,6 +309,7 @@ vi.mock('@application', () => ({
         'app.userdata': '/mock/userData',
         'app.userdata.data': '/mock/userData/Data',
         'app.database.file': '/mock/userData/Data/cherrystudio.sqlite',
+        'app.database.migrations': resolveMigrationsPath(),
         'feature.backup.temp': '/mock/temp/backup',
         'feature.backup.restore.file': '/mock/userData/Data/restore-journal.json',
         'feature.backup.restore.staging': '/mock/userData/restore-staging',
@@ -362,6 +368,19 @@ const createStats = (type: 'directory' | 'file' | 'symlink', size = 0) => ({
 
 describe('BackupManager direct v2 data compatibility', () => {
   let backupManager: BackupManager
+  const bundledChain = readMigrationFiles({ migrationsFolder: resolveMigrationsPath() }).map(
+    ({ folderMillis, hash }) => ({
+      folderMillis,
+      hash
+    })
+  )
+  const original0042 = {
+    folderMillis: 1795662594367,
+    hash: '9d6f8519588650f63310279138a9733d2ad03c4361c323fc50168f6d199bc9c6'
+  }
+  const originalChain = bundledChain.map((entry) =>
+    entry.folderMillis === original0042.folderMillis ? original0042 : entry
+  )
   const metadata = {
     version: 7,
     appName: 'Cherry Studio',
@@ -404,7 +423,7 @@ describe('BackupManager direct v2 data compatibility', () => {
     mockRandomUUID.mockReturnValue('operation-id')
     mockHashDbFile.mockResolvedValue('same-fingerprint')
     mockReadRestoreJournal.mockReturnValue({ kind: 'none' })
-    mockReadAppliedChain.mockReturnValue([{ folderMillis: 1, hash: 'migration-hash' }])
+    mockReadAppliedChain.mockReturnValue(bundledChain)
     mockZipExtract.mockResolvedValue(undefined)
     mockZipClose.mockResolvedValue(undefined)
     vi.mocked(fs.remove).mockResolvedValue(undefined)
@@ -821,15 +840,13 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(mockAgentIngressHold.dispose).toHaveBeenCalledOnce()
   })
 
-  const arrangeDirectRestore = (restoreMetadata = metadata) => {
+  const arrangeDirectRestore = (restoreMetadata = metadata, chain = bundledChain) => {
     vi.mocked(fs.readJson).mockResolvedValue(restoreMetadata)
     vi.mocked(fs.lstat).mockResolvedValue(createStats('file') as never)
     vi.mocked(fs.pathExists).mockImplementation(async (entryPath) => String(entryPath).startsWith('/mock/userData/'))
     vi.spyOn(backupManager as any, 'stageArchiveDirectory').mockResolvedValue(undefined)
     vi.spyOn(backupManager as any, 'copyClaudeState').mockResolvedValue(undefined)
-    vi.spyOn(backupManager as any, 'validateStagedDatabase').mockReturnValue([
-      { folderMillis: 1, hash: 'migration-hash' }
-    ])
+    vi.spyOn(backupManager as any, 'validateStagedDatabase').mockReturnValue(chain)
     vi.spyOn(backupManager as any, 'fsyncTree').mockResolvedValue(undefined)
   }
 
@@ -924,8 +941,18 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(fs.close).toHaveBeenCalledWith(42)
   })
 
-  it('commits one crash-safe restore journal without relaunching inside staging', async () => {
-    arrangeDirectRestore()
+  it('refuses to stage a backup with an unrecognized 0042 hash', async () => {
+    const fork = bundledChain.map((entry) =>
+      entry.folderMillis === original0042.folderMillis ? { ...entry, hash: 'f'.repeat(64) } : entry
+    )
+    arrangeDirectRestore(metadata, fork)
+
+    await expect((backupManager as any).restoreDirect('/extract')).rejects.toThrow(BACKUP_NEWER_VERSION_ERROR_CODE)
+    expect(mockWriteRestoreJournal).not.toHaveBeenCalled()
+  })
+
+  it('commits one crash-safe restore journal with the original 0042 hash without relaunching inside staging', async () => {
+    arrangeDirectRestore(metadata, originalChain)
 
     await (backupManager as any).restoreDirect('/extract')
 
@@ -940,7 +967,7 @@ describe('BackupManager direct v2 data compatibility', () => {
           promote: 'restore-staging/operation-id/work.sqlite',
           aside: 'restore-staging/operation-id/aside/cherrystudio.sqlite',
           fingerprint: 'same-fingerprint',
-          chain: [{ folderMillis: 1, hash: 'migration-hash' }]
+          chain: originalChain
         },
         fileResources: expect.arrayContaining([
           expect.objectContaining({

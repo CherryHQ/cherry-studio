@@ -260,6 +260,8 @@ const AgentHistoryRecords = ({
           kind: 'conversation',
           target: 'session',
           workspace: current?.workspace,
+          environment: current?.environment,
+          sessionId: id,
           name: historySessionLabel(current?.name),
           action: async () => {
             if (pinIdBySessionIdRef.current.has(id)) {
