@@ -44,6 +44,7 @@ interface Resource {
   core?: GhosttyTerminalCore
   themeSignature?: string
   integration?: ShellIntegration
+  guardedInput: boolean
   programRevision: number
   views: Map<
     string,
@@ -304,14 +305,16 @@ export class TerminalHost {
               return character === "'" || character === '\\' ? `\\${character}` : character
             }).join('')
           : submitted.replaceAll("'", "'\\''")
+      const guard = command.actor.kind === 'agent' && resource.state.shell !== 'other'
       const powershellScript = `${submitted}\n; $global:__CherryCommandResult = if ($?) { 0 } elseif ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }`
       const data =
         resource.state.shell === 'powershell'
-          ? `Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(powershellScript).toString('base64')}')))\r`
-          : `builtin eval -- ${resource.state.shell === 'bash' ? '$' : ''}'${quoted}'\r`
+          ? `${guard ? '$global:__CherryDrain = $true; ' : ''}Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(powershellScript).toString('base64')}')))\r`
+          : `${guard ? '__cherry_pending=1; ' : ''}builtin eval -- ${resource.state.shell === 'bash' ? '$' : ''}'${quoted}'\r`
       if (Buffer.byteLength(data) > 64 * 1024) return rejected('capacity_exceeded')
       if (resource.writes >= 2) return rejected('busy')
       claim()
+      resource.guardedInput = guard
       resource.state.command = { id: command.commandId, start: resource.capture.cursor, status: 'running' }
       resource.state.shellFacts = { kind: 'unknown' }
       this.changed(resource)
@@ -343,9 +346,10 @@ export class TerminalHost {
           return rejected('unsupported')
         if (command.commandId !== facts.commandId || command.programRevision !== facts.programRevision)
           return rejected('stale_control')
-        // A compound command shares one input target across its foreground programs.
+        if (command.kind === 'input' && !resource.guardedInput) return rejected('unsupported')
         data = command.kind === 'interrupt' ? '\x03' : command.data
         if (!data || data.includes('\0') || Buffer.byteLength(data) > 32 * 1024) return rejected('unsupported')
+        if (resource.writes >= 2) return rejected('busy')
         claim()
       } else {
         if (resource.state.control.kind !== 'user') return rejected('stale_control')
@@ -384,7 +388,7 @@ export class TerminalHost {
       }
       if (
         (resource.state.shellFacts?.kind !== 'program' ||
-          [3, 4, 26].some((code) => data.includes(String.fromCharCode(code)))) &&
+          (command.actor.kind === 'user' && [3, 4, 26].some((code) => data.includes(String.fromCharCode(code))))) &&
         data
       )
         resource.state.shellFacts = { kind: 'unknown' }
@@ -478,6 +482,7 @@ export class TerminalHost {
         shellFacts: { kind: 'unknown' }
       },
       capture,
+      guardedInput: false,
       programRevision: 0,
       views: new Map(),
       writes: 0,
@@ -541,7 +546,22 @@ export class TerminalHost {
       })
     }
     if (launch.kind === 'pty' && this.init.integrationDirectory && launch.shell !== 'other')
-      resource.integration = new ShellIntegration(token, (event) => this.shellEvent(resource, event))
+      resource.integration = new ShellIntegration(
+        token,
+        (event) => this.shellEvent(resource, event),
+        (challenge) => {
+          if (!resource.guardedInput || resource.state.cleanup !== 'none') return
+          resource.guardedInput = false
+          // Fence new Agent writes before appending the delimiter behind all accepted input.
+          resource.state.shellFacts = { kind: 'unknown' }
+          this.changed(resource)
+          void this.write(resource, '\r' + challenge + '\r')
+            .then((ok) => {
+              if (!ok) return this.stop(resource, 'host_stopped')
+            })
+            .catch(() => this.stop(resource, 'host_stopped'))
+        }
+      )
     this.resources.register(command.id, resource)
     this.changed(resource)
     try {
@@ -614,6 +634,7 @@ export class TerminalHost {
           exitCode: event.exitCode,
           end: resource.capture.cursor
         }
+      resource.guardedInput = false
       resource.state.shellFacts = { kind: 'prompt', revision: event.revision, cwd: event.cwd }
     }
     this.changed(resource)

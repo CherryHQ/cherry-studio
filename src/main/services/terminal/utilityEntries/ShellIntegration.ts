@@ -15,7 +15,8 @@ export class ShellIntegration {
 
   constructor(
     token: string,
-    private readonly event: (event: ShellIntegrationEvent) => void
+    private readonly event: (event: ShellIntegrationEvent) => void,
+    private readonly drain?: (challenge: string) => void
   ) {
     this.prefix = `\x1b]633;Cherry;${token};`
   }
@@ -45,6 +46,10 @@ export class ShellIntegration {
       const fields = this.pending.slice(this.prefix.length, end).split(';')
       this.pending = this.pending.slice(end + 1)
       const revision = Number(fields[0])
+      if (fields[1] === 'D' && fields.length === 3 && revision === this.revision && /^[a-f0-9]{32}$/.test(fields[2])) {
+        this.drain?.(fields[2])
+        continue
+      }
       if (!Number.isSafeInteger(revision) || revision <= this.revision) continue
       this.revision = revision
       if (fields.length === 2 && fields[1] === 'B') this.event({ kind: 'program', revision })
