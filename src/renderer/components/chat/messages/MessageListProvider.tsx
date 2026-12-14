@@ -312,6 +312,24 @@ export const useMessageListItemActivityState = (message: MessageListItem) => {
   return store ? snapshot : (activity.getMessageActivityState?.(message) ?? INACTIVE_MESSAGE_ACTIVITY_STATE)
 }
 
+/** Optional variant for components that may render outside MessageListActivityContext in tests/embeds. */
+export const useOptionalMessageListItemActivityState = (message: MessageListItem) => {
+  const activity = use(MessageListActivityContext)
+  const store = activity?.messageActivityStore
+  const subscribe = useCallback(
+    (listener: () => void) => store?.subscribe(message, listener) ?? (() => {}),
+    [message, store]
+  )
+  const getSnapshot = useCallback(
+    () => store?.getSnapshot(message) ?? INACTIVE_MESSAGE_ACTIVITY_STATE,
+    [message, store]
+  )
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+
+  if (!activity) return INACTIVE_MESSAGE_ACTIVITY_STATE
+  return store ? snapshot : (activity.getMessageActivityState?.(message) ?? INACTIVE_MESSAGE_ACTIVITY_STATE)
+}
+
 export const useAnyMessageListItemProcessing = (messages: readonly MessageListItem[]) => {
   return useAnyProcessing(useRequiredContext(MessageListActivityContext, 'useAnyMessageListItemProcessing'), messages)
 }
