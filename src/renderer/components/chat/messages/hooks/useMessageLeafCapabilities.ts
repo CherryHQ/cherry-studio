@@ -1,3 +1,8 @@
+import dayjs from 'dayjs'
+import type { TFunction } from 'i18next'
+import { useCallback, useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import { useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import type {
@@ -7,27 +12,21 @@ import type {
 } from '@renderer/components/chat/messages/types'
 import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
-import type { FileMetadata } from '@renderer/types/file'
+import { openExternalWebsite } from '@renderer/services/website'
+import { type FileMetadata } from '@renderer/types/file'
 import type { McpTool } from '@renderer/types/tool'
-import { parseFileTypes } from '@renderer/utils/file'
 import { safeOpen } from '@renderer/utils/file/safeOpen'
+import { type MessagePartRows, messagePartsAt, messagePartEntries } from '@renderer/utils/message/messagePartRows'
 import type { FileHandle } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { AbsoluteFilePathSchema } from '@shared/types/file'
-import { createFileEntryHandle, createFilePathHandle, toSafeFileUrl } from '@shared/utils/file'
-import dayjs from 'dayjs'
-import type { TFunction } from 'i18next'
-import { useCallback, useMemo } from 'react'
-import { useTranslation } from 'react-i18next'
+import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
+import { resolveSafeExternalUrl } from '@shared/utils/externalUrlSafety'
+import { getFileTypeByExt, isFilePathHandle } from '@shared/utils/file'
 
 import { useAttachment } from './useAttachment'
 import { type MessagePlatformActions, useMessagePlatformActions } from './useMessagePlatformActions'
 
 const logger = loggerService.withContext('useMessageLeafCapabilities')
-
-// `getFileView` runs on every message render; dedupe the warn per offending
-// path so a bad attachment path can't flood the log across rerenders/streams.
-const warnedFileViewPaths = new Set<string>()
 
 type MessageLeafActions = Pick<
   MessageListActions,
@@ -37,7 +36,7 @@ type MessageLeafActions = Pick<
 type MessageLeafState = Pick<MessageListState, 'getFileView' | 'isToolAutoApproved'>
 
 interface MessageLeafCapabilitiesParams {
-  partsByMessageId: Record<string, CherryMessagePart[]>
+  partsByMessageId: MessagePartRows
   streamingLayers?: MessageStreamingLayers
 }
 
@@ -61,21 +60,16 @@ function isMcpToolPart(part: CherryMessagePart): boolean {
   return tool?.type === 'mcp'
 }
 
-function fileMetadataToHandle(file: FileMetadata): FileHandle {
-  if (file.path) {
-    try {
-      return createFilePathHandle(AbsoluteFilePathSchema.parse(file.path))
-    } catch {
-      // Fall back to the entry id for legacy FileMetadata whose path is not an
-      // absolute filesystem path. The IPC schema is still the authority.
-      logger.debug('fileMetadataToHandle: falling back to entry id for non-absolute path', {
-        fileId: file.id,
-        path: file.path
-      })
-    }
-  }
+/** Ask Main where an entry lives; a path handle already carries its own answer. */
+async function resolveHandlePath(handle: FileHandle): Promise<AbsoluteFilePath | undefined> {
+  if (isFilePathHandle(handle)) return handle.path
 
-  return createFileEntryHandle(file.id)
+  try {
+    return await ipcApi.request('file.get_physical_path', { id: handle.entryId })
+  } catch (error) {
+    logger.warn('resolveHandlePath: no physical path for entry', { entryId: handle.entryId, error })
+    return undefined
+  }
 }
 
 /**
@@ -89,7 +83,10 @@ function fileMetadataToHandle(file: FileMetadata): FileHandle {
  * `origin_name` here. Keep this local while `FileMetadata` / sent file parts do
  * not carry a stable pasted-source field.
  */
-function formatMessageAttachmentFileName(file: FileMetadata, t: TFunction): string {
+function formatMessageAttachmentFileName(
+  file: Pick<FileMetadata, 'origin_name' | 'ext' | 'created_at'>,
+  t: TFunction
+): string {
   if (!file.origin_name) {
     return ''
   }
@@ -114,39 +111,32 @@ export function useMessageLeafCapabilities({
   const { t } = useTranslation()
   const { preview } = useAttachment()
   const platformActions = useMessagePlatformActions()
-  const historyPartsByMessageId = streamingLayers?.historyPartsByMessageId
-  const historyHasMcpToolParts = useMemo(
-    () =>
-      historyPartsByMessageId
-        ? Object.values(historyPartsByMessageId).some((parts) => parts.some(isMcpToolPart))
-        : false,
-    [historyPartsByMessageId]
-  )
-  const hasMcpToolParts = useMemo(() => {
-    if (!streamingLayers) {
-      return Object.values(partsByMessageId).some((parts) => parts.some(isMcpToolPart))
+  const historyPartsByMessageId = streamingLayers?.historyPartsByMessageId ?? partsByMessageId
+  const historyHasMcpToolParts = useMemo(() => {
+    for (const [, parts] of messagePartEntries(historyPartsByMessageId)) {
+      if (parts.some(isMcpToolPart)) return true
     }
-    if (historyHasMcpToolParts) return true
-    return streamingLayers.liveMessageIds.some((messageId) => partsByMessageId[messageId]?.some(isMcpToolPart))
-  }, [historyHasMcpToolParts, partsByMessageId, streamingLayers])
+    return false
+  }, [historyPartsByMessageId])
+  const hasMcpToolParts =
+    historyHasMcpToolParts ||
+    streamingLayers?.liveMessageIds.some((id) => messagePartsAt(partsByMessageId, id)?.some(isMcpToolPart)) === true
   const { data: mcpServersData } = useQuery('/mcp-servers', { enabled: hasMcpToolParts })
   const mcpServers = useMemo(() => mcpServersData?.items ?? [], [mcpServersData])
 
   const previewFile = useCallback<NonNullable<MessageListActions['previewFile']>>(
-    async (file) => {
-      const fileType = parseFileTypes(file.type)
-      if (fileType === null) {
-        void popup.error({ content: t('files.preview.error'), centered: true })
-        return
-      }
-
-      if (fileType === 'text') {
-        await preview(file.path, formatMessageAttachmentFileName(file, t), fileType, file.ext)
-        return
+    async (target) => {
+      if (getFileTypeByExt(target.ext) === FILE_TYPE.TEXT) {
+        // Main owns path resolution; the inline text preview reads the path it hands back.
+        const path = await resolveHandlePath(target.handle)
+        if (path) {
+          await preview(path, target.name, FILE_TYPE.TEXT, target.ext)
+          return
+        }
       }
 
       try {
-        await safeOpen(fileMetadataToHandle(file))
+        await safeOpen(target.handle)
       } catch {
         void popup.error({ content: t('files.preview.error'), centered: true })
       }
@@ -155,22 +145,12 @@ export function useMessageLeafCapabilities({
   )
 
   const getFileView = useCallback<NonNullable<MessageListState['getFileView']>>(
-    (file) => {
-      const parsedPath = file.path ? AbsoluteFilePathSchema.safeParse(file.path) : undefined
-      if (parsedPath && !parsedPath.success && file.path && !warnedFileViewPaths.has(file.path)) {
-        warnedFileViewPaths.add(file.path)
-        logger.warn('getFileView: non-canonical/invalid attachment path', { fileId: file.id, path: file.path })
-      }
-      return {
-        displayName: formatMessageAttachmentFileName(file, t),
-        previewUrl: parsedPath?.success ? toSafeFileUrl(parsedPath.data, file.ext || null) : undefined
-      }
-    },
+    (file) => ({ displayName: formatMessageAttachmentFileName(file, t) }),
     [t]
   )
 
-  const openFile = useCallback<NonNullable<MessageListActions['openFile']>>((file) => {
-    return safeOpen(fileMetadataToHandle(file))
+  const openFile = useCallback<NonNullable<MessageListActions['openFile']>>((target) => {
+    return safeOpen(target.handle)
   }, [])
 
   const subscribeToolProgress = useCallback<NonNullable<MessageListActions['subscribeToolProgress']>>(
@@ -187,6 +167,10 @@ export function useMessageLeafCapabilities({
   )
 
   const openExternalUrl = useCallback<NonNullable<MessageListActions['openExternalUrl']>>((url) => {
+    if (resolveSafeExternalUrl(url)?.requiresConfirmation) {
+      void openExternalWebsite(url)
+      return
+    }
     window.open(url, '_blank', 'noopener,noreferrer')
   }, [])
 

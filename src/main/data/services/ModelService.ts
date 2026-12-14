@@ -7,14 +7,24 @@
  * - Registry import support
  */
 
+import { and, asc, eq, inArray, type SQL } from 'drizzle-orm'
+import { isEqual } from 'es-toolkit/compat'
+
 import { application } from '@application'
 import type { ModelLookupResult } from '@cherrystudio/provider-registry'
 import { inferReasoningOwnedBy } from '@cherrystudio/provider-registry'
 import type { InsertUserModelRow, UserModelRow } from '@data/db/schemas/userModel'
 import { userModelTable } from '@data/db/schemas/userModel'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import { defaultHandlersFor, type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbType } from '@data/db/types'
+import {
+  clearSessionsUsingLocalModelsTx,
+  notifyModelsDeleted,
+  selectSessionsUsingModelsTx
+} from '@data/services/modelDeletionEffects'
 import { pinService } from '@data/services/PinService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import {
   createCustomModel,
   inferCustomModelReasoning,
@@ -26,6 +36,11 @@ import {
   type ResolvedReasoningProfile,
   type ResolvedServiceTierControl
 } from '@data/services/ProviderRegistryService'
+import {
+  isProviderIdentityAvailable,
+  providerAvailabilityColumns,
+  providerService
+} from '@data/services/ProviderService'
 import { insertManyWithOrderKey } from '@data/services/utils/orderKey'
 import { loggerService } from '@logger'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -45,11 +60,25 @@ import type {
   RuntimeReasoning
 } from '@shared/data/types/model'
 import { createUniqueModelId, MODEL_CAPABILITY, ReasoningConfigSchema } from '@shared/data/types/model'
-import { and, asc, eq, inArray, type SQL } from 'drizzle-orm'
-import { isEqual } from 'es-toolkit/compat'
+import { projectModelParameterSupport } from '@shared/utils/model'
 
 const logger = loggerService.withContext('DataApi:ModelService')
 const SQLITE_INARRAY_CHUNK = 500
+
+/**
+ * Model rows joined to their provider's identity columns, so retired provider filtering
+ * is decided from this one query. Every `user_model` row has a provider row (FK,
+ * ON DELETE CASCADE), so the inner join drops nothing.
+ */
+function selectWithProviderIdentity(tx: Pick<DbType, 'select'>) {
+  return tx
+    .select({
+      model: userModelTable,
+      ...providerAvailabilityColumns
+    })
+    .from(userModelTable)
+    .innerJoin(userProviderTable, eq(userProviderTable.providerId, userModelTable.providerId))
+}
 
 /** Reason string for DataApiError when deleting a model currently set as a user default */
 const MODEL_IN_USE_AS_DEFAULT_REASON = 'model is in use as the default model'
@@ -116,12 +145,19 @@ function assertManagedCherryAiDefaultModelMutationAllowed(
   throw DataApiErrorFactory.invalidOperation(operation, 'managed CherryAI default model cannot be modified')
 }
 
+function assertProvidersAvailable(providerIds: Iterable<string>): void {
+  for (const providerId of new Set(providerIds)) {
+    providerService.assertAvailable(providerId)
+  }
+}
+
 /**
  * Registry data for model creation.
  * Must stay in sync with the return type of {@link ProviderRegistryService.lookupModel}.
  * Defined explicitly (not via ReturnType) to avoid a circular import.
  */
 type CreateModelRegistryData = ModelLookupResult & {
+  providerModel?: Model
   reasoningProfile: ResolvedReasoningProfile
   serviceTierControl?: ResolvedServiceTierControl
 }
@@ -219,6 +255,16 @@ export interface CreateModelInput {
   registryData?: CreateModelRegistryData
 }
 
+interface ProviderModelReconcilePayload {
+  toAdd: CreateModelInput[]
+  toRemove: string[]
+}
+
+interface ProviderModelReconcileResult {
+  models: Model[]
+  deletedIds: string[]
+}
+
 type NewUserModelInput = Omit<InsertUserModelRow, 'orderKey'>
 
 function createModelsSqliteHandlers(values: NewUserModelInput[]): SqliteErrorHandlers {
@@ -257,16 +303,29 @@ export const UPDATE_MODEL_FIELD_MAP: Array<keyof UpdateModelDto | [keyof UpdateM
   'outputModalities',
   'endpointTypes',
   ['parameterSupport', 'parameters'],
+  'reasoning',
   'supportsStreaming',
   'contextWindow',
   'maxInputTokens',
   'maxOutputTokens',
   'pricing',
+  'customParameters',
   'isEnabled',
   'isHidden',
   'isDeprecated',
   'notes'
 ]
+
+function mergeUserReasoning(
+  existing: InsertUserModelRow['reasoning'],
+  patch: UpdateModelDto['reasoning']
+): InsertUserModelRow['reasoning'] {
+  if (patch?.defaultEffort === undefined) return existing ?? null
+  const reasoning = { ...existing }
+  if (patch.defaultEffort === null) delete reasoning.defaultEffort
+  else reasoning.defaultEffort = patch.defaultEffort
+  return Object.keys(reasoning).length ? reasoning : null
+}
 
 /** Convert CreateModelDto to an InsertUserModelRow (shared by preset and custom paths). */
 function dtoToNewUserModel(dto: CreateModelDto): NewUserModelInput {
@@ -278,11 +337,11 @@ function dtoToNewUserModel(dto: CreateModelDto): NewUserModelInput {
     name: dto.name ?? dto.modelId,
     description: dto.description ?? null,
     group: dto.group ?? null,
-    capabilities: (dto.capabilities ?? []) as ModelCapability[],
-    inputModalities: (dto.inputModalities ?? null) as Modality[] | null,
+    capabilities: dto.capabilities ?? [],
+    inputModalities: dto.inputModalities ?? null,
     inputModalitiesExplicit: dto.inputModalities !== undefined,
-    outputModalities: (dto.outputModalities ?? null) as Modality[] | null,
-    endpointTypes: (dto.endpointTypes ?? null) as EndpointType[] | null,
+    outputModalities: dto.outputModalities ?? null,
+    endpointTypes: dto.endpointTypes ?? null,
     contextWindow: dto.contextWindow ?? null,
     maxInputTokens: dto.maxInputTokens ?? null,
     maxOutputTokens: dto.maxOutputTokens ?? null,
@@ -290,6 +349,7 @@ function dtoToNewUserModel(dto: CreateModelDto): NewUserModelInput {
     reasoning: null,
     parameters: dto.parameterSupport ?? null,
     pricing: dto.pricing ?? null,
+    customParameters: dto.customParameters ?? null,
     isEnabled: true,
     isHidden: false
   }
@@ -343,18 +403,19 @@ function presetDeltaToNewUserModel(
     name: fields.has('name') ? (dto.name ?? null) : null,
     description: fields.has('description') ? (dto.description ?? null) : null,
     group: fields.has('group') ? (dto.group ?? null) : null,
-    capabilities: fields.has('capabilities') ? ((dto.capabilities ?? null) as ModelCapability[] | null) : null,
-    inputModalities: fields.has('inputModalities') ? ((dto.inputModalities ?? null) as Modality[] | null) : null,
+    capabilities: fields.has('capabilities') ? (dto.capabilities ?? null) : null,
+    inputModalities: fields.has('inputModalities') ? (dto.inputModalities ?? null) : null,
     inputModalitiesExplicit: fields.has('inputModalities'),
-    outputModalities: fields.has('outputModalities') ? ((dto.outputModalities ?? null) as Modality[] | null) : null,
-    endpointTypes: fields.has('endpointTypes') ? ((dto.endpointTypes ?? null) as EndpointType[] | null) : null,
+    outputModalities: fields.has('outputModalities') ? (dto.outputModalities ?? null) : null,
+    endpointTypes: fields.has('endpointTypes') ? (dto.endpointTypes ?? null) : null,
     contextWindow: fields.has('contextWindow') ? (dto.contextWindow ?? null) : null,
     maxInputTokens: fields.has('maxInputTokens') ? (dto.maxInputTokens ?? null) : null,
     maxOutputTokens: fields.has('maxOutputTokens') ? (dto.maxOutputTokens ?? null) : null,
     supportsStreaming: fields.has('supportsStreaming') ? (dto.supportsStreaming ?? null) : null,
-    reasoning: null,
+    reasoning: mergeUserReasoning(null, dto.reasoning),
     parameters: fields.has('parameters') ? (dto.parameterSupport ?? null) : null,
     pricing: fields.has('pricing') ? (dto.pricing ?? null) : null,
+    customParameters: dto.customParameters ?? null,
     isEnabled: true,
     isHidden: false
   }
@@ -373,7 +434,7 @@ function applyStoredPresetDeltas(baseline: Model, row: UserModelRow): Model {
     maxInputTokens: row.maxInputTokens,
     maxOutputTokens: row.maxOutputTokens,
     supportsStreaming: row.supportsStreaming,
-    parameterSupport: row.parameters as RuntimeParameterSupport | null,
+    parameterSupport: projectModelParameterSupport(row.parameters),
     pricing: row.pricing
   })
 }
@@ -390,6 +451,28 @@ function assertCompleteCustomModelRow(row: UserModelRow): asserts row is Complet
   if (row.presetModelId !== null || row.name === null || row.capabilities === null || row.supportsStreaming === null) {
     throw new Error(`Custom model row '${row.id}' violates user_model_custom_config_check`)
   }
+}
+
+function hasExplicitInputModalities(
+  row: Pick<UserModelRow, 'inputModalities' | 'inputModalitiesExplicit' | 'capabilities' | 'presetModelId'>
+): boolean {
+  // Migrated saved Vision/Audio/Video choices can predate the modalities column.
+  // Custom rows store complete user config. Preset capability deltas can also
+  // contain inherited modalities, so they cannot prove saved modality intent.
+  const legacySelection =
+    row.presetModelId === null &&
+    row.inputModalities === null &&
+    row.capabilities?.some(
+      (capability) =>
+        capability === MODEL_CAPABILITY.IMAGE_RECOGNITION ||
+        capability === MODEL_CAPABILITY.AUDIO_RECOGNITION ||
+        capability === MODEL_CAPABILITY.VIDEO_RECOGNITION
+    )
+  return (
+    row.inputModalitiesExplicit ||
+    (row.inputModalities !== null && row.inputModalities.length > 0) ||
+    Boolean(legacySelection)
+  )
 }
 
 function customRowToRuntimeModel(row: UserModelRow): Model {
@@ -415,8 +498,11 @@ function customRowToRuntimeModel(row: UserModelRow): Model {
     // Strip legacy fields (notably `type`) and materialize the runtime-only
     // selection list until registry enrichment projects the active profile.
     reasoning: reasoning ? { ...reasoning, selectableEfforts: reasoning.selectableEfforts ?? [] } : undefined,
-    parameterSupport: (row.parameters ?? undefined) as RuntimeParameterSupport | undefined,
+    userDefaultReasoningEffort: row.reasoning?.defaultEffort,
+    parameterSupport: projectModelParameterSupport(row.parameters),
     pricing: row.pricing ?? undefined,
+    customParameters: row.customParameters ?? undefined,
+    hasCustomPricing: row.pricing != null,
     isEnabled: row.isEnabled,
     isHidden: row.isHidden,
     isDeprecated: row.isDeprecated,
@@ -427,6 +513,12 @@ function customRowToRuntimeModel(row: UserModelRow): Model {
 function applyStoredModelState(model: Model, row: UserModelRow): Model {
   return {
     ...model,
+    customParameters: row.customParameters ?? undefined,
+    hasCustomPricing: row.pricing != null,
+    ...(model.reasoning && row.reasoning?.defaultEffort !== undefined
+      ? { reasoning: { ...model.reasoning, defaultEffort: row.reasoning.defaultEffort } }
+      : {}),
+    userDefaultReasoningEffort: row.reasoning?.defaultEffort,
     id: createUniqueModelId(row.providerId, row.modelId),
     providerId: row.providerId,
     apiModelId: row.modelId,
@@ -448,21 +540,15 @@ function createPresetFallback(
 }
 
 class ModelService {
-  private getRegistryBaseline(
-    providerId: string,
-    modelId: string,
-    reasoningConfigCache?: Map<string, ReasoningProviderContext>
-  ): Model | null {
-    const { presetModel, registryOverride, reasoningProfile, serviceTierControl } = providerRegistryService.lookupModel(
-      providerId,
-      modelId,
-      reasoningConfigCache
-    )
+  private getRegistryBaseline(providerContext: ReasoningProviderContext, modelId: string): Model | null {
+    const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
+      providerRegistryService.resolveModel(providerContext, modelId)
+    if (providerModel) return providerModel
     if (!presetModel) return null
     return mergePresetModel(
       presetModel,
       registryOverride,
-      providerId,
+      providerContext.id,
       reasoningProfile.wire,
       reasoningProfile.support,
       serviceTierControl
@@ -470,6 +556,12 @@ class ModelService {
   }
 
   private buildCreateValues(dto: CreateModelDto, registryData?: CreateModelRegistryData): NewUserModelInput {
+    if (registryData?.providerModel) {
+      return {
+        ...dtoToNewUserModel({ ...registryData.providerModel, ...dto, presetModelId: undefined }),
+        reasoning: mergeUserReasoning(null, dto.reasoning)
+      }
+    }
     const presetModel = registryData?.presetModel ?? null
     const dtoValues = dtoToNewUserModel(dto)
 
@@ -504,10 +596,15 @@ class ModelService {
       if (inferred) dtoValues.reasoning = inferred
     }
 
+    dtoValues.reasoning = mergeUserReasoning(dtoValues.reasoning, dto.reasoning)
     return dtoValues
   }
 
-  private buildUpdates(existing: UserModelRow, dto: UpdateModelDto): Partial<InsertUserModelRow> {
+  private buildUpdatesTx(
+    tx: Pick<DbType, 'select'>,
+    existing: UserModelRow,
+    dto: UpdateModelDto
+  ): Partial<InsertUserModelRow> {
     const updates: Partial<InsertUserModelRow> = {}
     const hasPresetDeltaField = (Object.keys(dto) as (keyof UpdateModelDto)[])
       .map(dtoKeyToDbKey)
@@ -516,7 +613,10 @@ class ModelService {
     let baseline: Model | null = null
     if (existing.presetModelId && hasPresetDeltaField) {
       try {
-        baseline = this.getRegistryBaseline(existing.providerId, existing.modelId)
+        const context = providerService
+          .getReasoningContextsByProviderIdsTx(tx, [existing.providerId])
+          .get(existing.providerId)
+        if (context) baseline = this.getRegistryBaseline(context, existing.modelId)
       } catch (error) {
         logger.warn('Registry baseline lookup failed; preserving model fields as user overrides', {
           providerId: existing.providerId,
@@ -530,6 +630,11 @@ class ModelService {
       const [dtoKey, dbKey] = Array.isArray(entry) ? entry : [entry, entry as keyof InsertUserModelRow]
       const value = dto[dtoKey]
       if (value === undefined) continue
+
+      if (dtoKey === 'reasoning') {
+        updates.reasoning = mergeUserReasoning(existing.reasoning, dto.reasoning)
+        continue
+      }
 
       if (existing.presetModelId && isPresetDeltaField(String(dbKey))) {
         const field = String(dbKey) as PresetDeltaField
@@ -629,6 +734,12 @@ class ModelService {
   list(query: ListModelsQuery): Model[] {
     const db = application.get('DbService').getDb()
 
+    if (query.providerId && !providerService.isAvailableByProviderId(query.providerId)) {
+      return []
+    }
+
+    const availableProviderIds = query.providerId ? undefined : providerService.listAvailableProviderIds()
+
     const conditions: SQL[] = []
 
     if (query.providerId) {
@@ -646,11 +757,14 @@ class ModelService {
       .orderBy(asc(userModelTable.providerId), asc(userModelTable.orderKey))
       .all()
 
-    let models = this.enrichRowsFromRegistry(rows)
+    let models = this.enrichRowsFromRegistryTx(
+      db,
+      availableProviderIds ? rows.filter((row) => availableProviderIds.has(row.providerId)) : rows
+    )
 
     // Post-filter by capability (JSON array column, can't filter in SQL easily)
     if (query.capability !== undefined) {
-      const cap = query.capability as ModelCapability
+      const cap = query.capability
       models = models.filter((m) => m.capabilities.includes(cap))
     }
 
@@ -664,13 +778,21 @@ class ModelService {
    * capabilities while recognized models receive narrow metadata/reasoning
    * enrichment plus missing limits and pricing. Nothing is written back.
    */
-  private enrichRowsFromRegistry(rows: UserModelRow[]): Model[] {
-    const reasoningConfigCache = new Map<string, ReasoningProviderContext>()
-    return rows.map((row) => {
+  private enrichRowsFromRegistryTx(tx: Pick<DbType, 'select'>, rows: UserModelRow[]): Model[] {
+    const providerContexts = providerService.getReasoningContextsByProviderIdsTx(
+      tx,
+      rows.map((row) => row.providerId)
+    )
+    return rows.flatMap((row) => {
+      const providerContext = providerContexts.get(row.providerId)
+      if (!providerContext) return []
       if (row.presetModelId) {
         try {
-          const { presetModel, registryOverride, reasoningProfile, serviceTierControl } =
-            providerRegistryService.lookupModel(row.providerId, row.modelId, reasoningConfigCache)
+          const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
+            providerRegistryService.resolveModel(providerContext, row.modelId)
+          if (providerModel) {
+            return { ...applyStoredModelState(applyStoredPresetDeltas(providerModel, row), row), presetModelId: null }
+          }
           if (!presetModel) {
             return createPresetFallback(row, reasoningProfile.wire, serviceTierControl)
           }
@@ -700,8 +822,11 @@ class ModelService {
       const modelId = model.apiModelId
       if (!modelId) return model
       try {
-        const { presetModel, registryOverride, reasoningProfile, serviceTierControl } =
-          providerRegistryService.lookupModel(model.providerId, modelId, reasoningConfigCache)
+        const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
+          providerRegistryService.resolveModel(providerContext, modelId)
+        if (providerModel) {
+          return { ...applyStoredModelState(applyStoredPresetDeltas(providerModel, row), row), presetModelId: null }
+        }
         const imageGeneration = registryOverride?.imageGeneration ?? presetModel?.imageGeneration
         const registryModel = presetModel
           ? mergePresetModel(
@@ -719,9 +844,7 @@ class ModelService {
         if (model.description === undefined && registryModel?.description !== undefined) {
           updates.description = registryModel.description
         }
-        const hasExplicitInputModalities =
-          row.inputModalitiesExplicit || (row.inputModalities !== null && row.inputModalities.length > 0)
-        if (!hasExplicitInputModalities && registryModel?.inputModalities !== undefined) {
+        if (!hasExplicitInputModalities(row) && registryModel?.inputModalities !== undefined) {
           updates.inputModalities = registryModel.inputModalities
         }
         if (model.outputModalities === undefined && registryModel?.outputModalities !== undefined) {
@@ -736,13 +859,20 @@ class ModelService {
         if (model.maxOutputTokens === undefined && registryModel?.maxOutputTokens !== undefined) {
           updates.maxOutputTokens = registryModel.maxOutputTokens
         }
+        if (model.parameterSupport === undefined && registryModel?.parameterSupport !== undefined) {
+          updates.parameterSupport = registryModel.parameterSupport
+        }
         if (model.pricing === undefined && registryModel?.pricing !== undefined) {
           updates.pricing = registryModel.pricing
         }
         if (registryOverride?.supportsFastMode) updates.supportsFastMode = true
         if (serviceTierControl) {
           updates.requestControls = {
-            serviceTier: { default: serviceTierControl.default, options: serviceTierControl.options }
+            serviceTier: {
+              default: serviceTierControl.default,
+              options: serviceTierControl.options,
+              values: serviceTierControl.wire.values
+            }
           }
         }
         const ownedBy = registryOverride?.ownedBy ?? presetModel?.ownedBy ?? inferReasoningOwnedBy(modelId)
@@ -757,7 +887,11 @@ class ModelService {
             declaredReasoning: model.capabilities.includes(MODEL_CAPABILITY.REASONING)
           })
         }
-        if (reasoning) updates.reasoning = reasoning
+        if (reasoning)
+          updates.reasoning = {
+            ...reasoning,
+            ...(row.reasoning?.defaultEffort !== undefined ? { defaultEffort: row.reasoning.defaultEffort } : {})
+          }
         else if (model.reasoning) updates.reasoning = undefined
         return Object.keys(updates).length > 0 ? { ...model, ...updates } : model
       } catch (error) {
@@ -779,22 +913,19 @@ class ModelService {
    *
    * Foreign services call this inside their own transaction when they need a
    * soft fallback instead of a thrown not-found error. The caller owns the
-   * domain-specific validation message; this method only returns the row.
+   * domain-specific validation message. Models from retired providers are treated as missing before the row is enriched.
    */
   findByIdTx(tx: Pick<DbType, 'select'>, id: string): Model | null {
-    const [row] = tx.select().from(userModelTable).where(eq(userModelTable.id, id)).limit(1).all()
-    return row ? this.enrichRowsFromRegistry([row])[0] : null
+    const [row] = selectWithProviderIdentity(tx).where(eq(userModelTable.id, id)).limit(1).all()
+    if (!row) return null
+
+    return this.enrichRowsFromRegistryTx(tx, [row.model])[0] ?? null
   }
 
-  /** Check model existence without resolving a registry-backed runtime model. */
+  /** Check model existence under an available provider. */
   existsByIdTx(tx: Pick<DbType, 'select'>, id: string): boolean {
-    const [row] = tx
-      .select({ id: userModelTable.id })
-      .from(userModelTable)
-      .where(eq(userModelTable.id, id))
-      .limit(1)
-      .all()
-    return Boolean(row)
+    const [row] = selectWithProviderIdentity(tx).where(eq(userModelTable.id, id)).limit(1).all()
+    return row !== undefined && isProviderIdentityAvailable(row)
   }
 
   /**
@@ -820,9 +951,12 @@ class ModelService {
     const ids = Array.from(new Set(uniqueIds.filter((id): id is string => typeof id === 'string' && id.length > 0)))
     if (ids.length === 0) return result
 
-    const rows = tx.select().from(userModelTable).where(inArray(userModelTable.id, ids)).all()
+    const rows = selectWithProviderIdentity(tx).where(inArray(userModelTable.id, ids)).all()
 
-    for (const model of this.enrichRowsFromRegistry(rows)) {
+    for (const model of this.enrichRowsFromRegistryTx(
+      tx,
+      rows.map((row) => row.model)
+    )) {
       if (model.name) result.set(model.id, model.name)
     }
     return result
@@ -832,6 +966,8 @@ class ModelService {
    * Get a model by composite key (providerId + modelId)
    */
   getByKey(providerId: string, modelId: string): Model {
+    providerService.assertAvailable(providerId)
+
     const db = application.get('DbService').getDb()
 
     const [row] = db
@@ -845,7 +981,7 @@ class ModelService {
       throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
     }
 
-    return this.enrichRowsFromRegistry([row])[0]
+    return this.enrichRowsFromRegistryTx(db, [row])[0]
   }
 
   /**
@@ -869,6 +1005,7 @@ class ModelService {
    */
   create(items: CreateModelInput[]): Model[] {
     if (items.length === 0) return []
+    assertProvidersAvailable(items.map(({ dto }) => dto.providerId))
     for (const { dto } of items) {
       assertManagedCherryAiDefaultModelMutationAllowed(
         dto.providerId,
@@ -920,13 +1057,14 @@ class ModelService {
       })
     }
 
-    return this.enrichRowsFromRegistry(rows)
+    return this.enrichRowsFromRegistryTx(db, rows)
   }
 
   /**
    * Update an existing model
    */
   update(providerId: string, modelId: string, dto: UpdateModelDto): Model {
+    providerService.assertAvailable(providerId)
     assertManagedCherryAiDefaultModelPatchAllowed(providerId, modelId, dto)
 
     const db = application.get('DbService').getDb()
@@ -943,10 +1081,10 @@ class ModelService {
       throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
     }
 
-    const updates = this.buildUpdates(existing, dto)
+    const updates = this.buildUpdatesTx(db, existing, dto)
 
     if (Object.keys(updates).length === 0) {
-      return this.enrichRowsFromRegistry([existing])[0]
+      return this.enrichRowsFromRegistryTx(db, [existing])[0]
     }
 
     const [row] = db
@@ -958,7 +1096,7 @@ class ModelService {
 
     logger.info('Updated model', { providerId, modelId, changes: Object.keys(dto) })
 
-    return this.enrichRowsFromRegistry([row])[0]
+    return this.enrichRowsFromRegistryTx(db, [row])[0]
   }
 
   /**
@@ -974,6 +1112,7 @@ class ModelService {
    */
   bulkUpdate(items: Array<{ providerId: string; modelId: string; patch: UpdateModelDto }>): Model[] {
     if (items.length === 0) return []
+    assertProvidersAvailable(items.map((item) => item.providerId))
 
     const db = application.get('DbService').getDb()
 
@@ -996,7 +1135,7 @@ class ModelService {
           throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
         }
 
-        const updates = this.buildUpdates(existing, patch)
+        const updates = this.buildUpdatesTx(tx, existing, patch)
 
         if (Object.keys(updates).length === 0) {
           results.push(existing)
@@ -1021,7 +1160,7 @@ class ModelService {
       providers: [...new Set(items.map((item) => item.providerId))]
     })
 
-    return this.enrichRowsFromRegistry(rows)
+    return this.enrichRowsFromRegistryTx(db, rows)
   }
 
   /**
@@ -1034,61 +1173,19 @@ class ModelService {
    * one. Pins for removed models are purged in the same transaction.
    */
   reconcileForProvider(providerId: string, payload: { toAdd: CreateModelInput[]; toRemove: string[] }): Model[] {
+    providerService.assertAvailable(providerId)
     if (payload.toAdd.length === 0 && payload.toRemove.length === 0) {
       return this.list({ providerId })
     }
 
     const db = application.get('DbService').getDb()
-    const values = payload.toAdd.map(({ dto, registryData }) => this.buildCreateValues(dto, registryData))
     const removalFilter = this.filterReconcileRemovals(providerId, payload.toRemove, db)
     const toRemove = removalFilter.toRemove
-
-    let actuallyDeleted = 0
-    const deletedIds: string[] = []
-    const rows = withSqliteErrors(
-      () =>
-        db.transaction((tx) => {
-          if (toRemove.length > 0) {
-            for (let i = 0; i < toRemove.length; i += SQLITE_INARRAY_CHUNK) {
-              const chunk = toRemove.slice(i, i + SQLITE_INARRAY_CHUNK)
-              const deletedRows = tx
-                .delete(userModelTable)
-                .where(and(eq(userModelTable.providerId, providerId), inArray(userModelTable.id, chunk)))
-                .returning({ id: userModelTable.id })
-                .all()
-              actuallyDeleted += deletedRows.length
-              deletedIds.push(...deletedRows.map((row) => row.id))
-
-              if (deletedRows.length > 0) {
-                pinService.purgeForEntitiesTx(
-                  tx,
-                  'model',
-                  deletedRows.map((row) => row.id)
-                )
-              }
-            }
-          }
-
-          if (values.length > 0) {
-            // Chunk per-INSERT to stay under SQLite's compound-statement parameter limit.
-            const INSERT_CHUNK_SIZE = 500
-            for (let offset = 0; offset < values.length; offset += INSERT_CHUNK_SIZE) {
-              insertManyWithOrderKey(tx, userModelTable, values.slice(offset, offset + INSERT_CHUNK_SIZE), {
-                pkColumn: userModelTable.id,
-                scope: eq(userModelTable.providerId, providerId)
-              })
-            }
-          }
-
-          return tx
-            .select()
-            .from(userModelTable)
-            .where(eq(userModelTable.providerId, providerId))
-            .orderBy(asc(userModelTable.orderKey))
-            .all() as UserModelRow[]
-        }),
-      createModelsSqliteHandlers(values)
-    )
+    const result = this.applyProviderModelReconcile(providerId, {
+      toAdd: payload.toAdd,
+      toRemove
+    })
+    const actuallyDeleted = result.deletedIds.length
 
     if (actuallyDeleted < toRemove.length) {
       // Stale renderer state — caller's toRemove referenced IDs that no longer
@@ -1103,9 +1200,7 @@ class ModelService {
       })
     }
 
-    if (actuallyDeleted > 0) pinService.notifyPurged()
-
-    const deletedPresetBackedIds = deletedIds.filter((id) => removalFilter.presetBackedRemovalIds.has(id))
+    const deletedPresetBackedIds = result.deletedIds.filter((id) => removalFilter.presetBackedRemovalIds.has(id))
     if (deletedPresetBackedIds.length > 0) {
       logger.info('Deleted preset-backed models during reconcile', {
         providerId,
@@ -1116,25 +1211,82 @@ class ModelService {
 
     logger.info('Reconciled provider models', {
       providerId,
-      added: values.length,
+      added: payload.toAdd.length,
       removed: actuallyDeleted
     })
 
-    return this.enrichRowsFromRegistry(rows)
+    return result.models
+  }
+
+  private applyProviderModelReconcile(
+    providerId: string,
+    payload: ProviderModelReconcilePayload
+  ): ProviderModelReconcileResult {
+    const dbService = application.get('DbService')
+    const values = payload.toAdd.map(({ dto, registryData }) => this.buildCreateValues(dto, registryData))
+    const deletedIds: string[] = []
+    const affectedSessionIds: string[] = []
+    const rows = withSqliteErrors(
+      () =>
+        dbService.withWriteTx((tx) => {
+          for (let i = 0; i < payload.toRemove.length; i += SQLITE_INARRAY_CHUNK) {
+            const chunk = payload.toRemove.slice(i, i + SQLITE_INARRAY_CHUNK)
+            // Read affected session overrides before the rows go: the FK clears
+            // agent_session.model on delete and only these ids know which sessions re-fetched.
+            affectedSessionIds.push(...selectSessionsUsingModelsTx(tx, chunk))
+            const deletedRows = tx
+              .delete(userModelTable)
+              .where(and(eq(userModelTable.providerId, providerId), inArray(userModelTable.id, chunk)))
+              .returning({ id: userModelTable.id })
+              .all()
+            deletedIds.push(...deletedRows.map((row) => row.id))
+            if (deletedRows.length > 0) {
+              const deletedChunkIds = deletedRows.map((row) => row.id)
+              affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds))
+              pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
+              pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
+            }
+          }
+
+          // Chunk per-INSERT to stay under SQLite's compound-statement parameter limit.
+          const INSERT_CHUNK_SIZE = 500
+          for (let offset = 0; offset < values.length; offset += INSERT_CHUNK_SIZE) {
+            insertManyWithOrderKey(tx, userModelTable, values.slice(offset, offset + INSERT_CHUNK_SIZE), {
+              pkColumn: userModelTable.id,
+              scope: eq(userModelTable.providerId, providerId)
+            })
+          }
+
+          return tx
+            .select()
+            .from(userModelTable)
+            .where(eq(userModelTable.providerId, providerId))
+            .orderBy(asc(userModelTable.orderKey))
+            .all()
+        }),
+      createModelsSqliteHandlers(values)
+    )
+
+    if (deletedIds.length > 0) pinService.notifyPurged()
+    notifyModelsDeleted(deletedIds, affectedSessionIds)
+    return { models: this.enrichRowsFromRegistryTx(dbService.getDb(), rows), deletedIds }
   }
 
   /**
    * Delete a model
    */
   delete(providerId: string, modelId: string): void {
+    providerService.assertAvailable(providerId)
     assertManagedCherryAiDefaultModelMutationAllowed(providerId, modelId, `delete model ${providerId}/${modelId}`)
 
     const uniqueModelId = createUniqueModelId(providerId, modelId)
     assertModelNotUsedAsDefaultModel(uniqueModelId, `delete model ${uniqueModelId}`)
 
+    let affectedSessionIds: string[] = []
     withSqliteErrors(
       () =>
         application.get('DbService').withWriteTx((tx) => {
+          affectedSessionIds = selectSessionsUsingModelsTx(tx, [uniqueModelId])
           const rows = tx
             .delete(userModelTable)
             .where(and(eq(userModelTable.providerId, providerId), eq(userModelTable.modelId, modelId)))
@@ -1145,11 +1297,14 @@ class ModelService {
             throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
           }
 
+          affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, [rows[0].id]))
           pinService.purgeForEntityTx(tx, 'model', rows[0].id)
+          pluginStorageService.purgeForEntityTx(tx, 'model', rows[0].id)
         }),
       deleteModelsSqliteHandlers(`${providerId}/${modelId}`)
     )
     pinService.notifyPurged()
+    notifyModelsDeleted([uniqueModelId], affectedSessionIds)
 
     logger.info('Deleted model', { providerId, modelId })
   }
@@ -1159,6 +1314,7 @@ class ModelService {
    */
   bulkDelete(items: { providerId: string; modelId: string }[]): void {
     if (items.length === 0) return
+    assertProvidersAvailable(items.map((item) => item.providerId))
 
     const uniqueItems = new Map<string, { providerId: string; modelId: string }>()
 
@@ -1176,6 +1332,7 @@ class ModelService {
     }
 
     const ids = [...uniqueItems.keys()]
+    let affectedSessionIds: string[] = []
 
     withSqliteErrors(
       () =>
@@ -1196,6 +1353,7 @@ class ModelService {
             throw DataApiErrorFactory.notFound('Model', missingId)
           }
 
+          affectedSessionIds = selectSessionsUsingModelsTx(tx, ids)
           for (let i = 0; i < ids.length; i += SQLITE_INARRAY_CHUNK) {
             const chunk = ids.slice(i, i + SQLITE_INARRAY_CHUNK)
             const deletedRows = tx
@@ -1205,17 +1363,17 @@ class ModelService {
               .all()
 
             if (deletedRows.length > 0) {
-              pinService.purgeForEntitiesTx(
-                tx,
-                'model',
-                deletedRows.map((row) => row.id)
-              )
+              const deletedChunkIds = deletedRows.map((row) => row.id)
+              affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds))
+              pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
+              pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
             }
           }
         }),
       deleteModelsSqliteHandlers(ids.length === 1 ? ids[0] : `batch(${ids.length} items)`)
     )
     pinService.notifyPurged()
+    notifyModelsDeleted(ids, affectedSessionIds)
 
     logger.info('Bulk deleted models', {
       count: ids.length,

@@ -1,3 +1,8 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import React, { useEffect, useState } from 'react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { createUnifiedQuickPanelOpenOptions } from '@renderer/components/composer/quickPanel'
 import type { ToolLauncherApi } from '@renderer/components/composer/tools/types'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import {
@@ -7,9 +12,6 @@ import {
   useQuickPanel
 } from '@renderer/components/QuickPanel'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import React, { useEffect, useState } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { KnowledgeBaseToolRuntime } from '../KnowledgeBaseButton'
 
@@ -72,6 +74,8 @@ vi.mock('react-i18next', () => ({
     t: (key: string, options?: Record<string, unknown>) => {
       const translations: Record<string, string> = {
         'chat.input.knowledge_base': 'Knowledge Base',
+        'chat.input.knowledge_base_retrieval_label': 'Retrieval',
+        'chat.input.knowledge_base_retrieve': 'Retrieve from Knowledge Base',
         'chat.save.knowledge.empty.no_knowledge_base': 'No knowledge base',
         'common.selectedItems': `${options?.count ?? 0} selected`,
         'library.config.knowledge.doc_count': `${options?.count ?? 0} docs`,
@@ -230,5 +234,42 @@ describe('KnowledgeBaseToolRuntime QuickPanel integration', () => {
     await waitFor(() => {
       expect(screen.getByTestId('quick-panel')).not.toHaveClass('visible')
     })
+  })
+
+  it('selects a knowledge base through the unified root panel', async () => {
+    let quickPanel: QuickPanelContextType | undefined
+    const input = createInputAdapter()
+    const onSelect = vi.fn()
+    let registeredLauncher: Parameters<ToolLauncherApi['registerLaunchers']>[0][number] | undefined
+    const launcher: ToolLauncherApi = {
+      registerLaunchers: vi.fn((entries) => {
+        registeredLauncher = entries[0]
+        return vi.fn()
+      })
+    }
+
+    render(
+      <QuickPanelProvider>
+        <ControlledKnowledgeBaseRuntime launcher={launcher} onSelect={onSelect} />
+        <QuickPanelBridge inputAdapter={input.adapter} onContext={(context) => (quickPanel = context)} />
+      </QuickPanelProvider>
+    )
+
+    await waitFor(() => expect(registeredLauncher).toBeDefined())
+    await waitFor(() => expect(quickPanel).toBeDefined())
+
+    act(() => {
+      quickPanel!.open(
+        createUnifiedQuickPanelOpenOptions([registeredLauncher!], {
+          inputAdapter: input.adapter,
+          quickPanel: quickPanel!,
+          initialSearchText: 'Knowledge One'
+        })
+      )
+    })
+
+    fireEvent.click(await screen.findByText('Knowledge One'))
+
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith([mocks.knowledgeBases[0]]))
   })
 })

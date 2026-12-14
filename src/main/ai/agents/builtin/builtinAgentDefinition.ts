@@ -1,10 +1,11 @@
+import fs from 'fs'
+import path from 'path'
+
 import { application } from '@application'
+import { type BuiltinAgentDefaults, parseBuiltinAgentDefaults } from '@data/services/builtinAgentDefaults'
 import { loggerService } from '@logger'
 import { getAppLanguage } from '@main/i18n'
 import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole } from '@shared/ai/builtinAgent'
-import { type AgentConfiguration, sanitizeAgentConfiguration } from '@shared/data/api/schemas/agents'
-import fs from 'fs'
-import path from 'path'
 
 const logger = loggerService.withContext('BuiltinAgentDefinition')
 
@@ -13,12 +14,14 @@ export const BUILTIN_AGENT_PLUGIN_NAME = 'cherry-assistant-builtin'
 
 const TEMPLATE_NAME_BY_ROLE: Record<string, string> = {
   [BUILTIN_AGENT_ROLE.ASSISTANT]: 'cherry-assistant',
-  [BUILTIN_AGENT_ROLE.SUPPORT]: 'cherry-support'
+  [BUILTIN_AGENT_ROLE.SUPPORT]: 'cherry-support',
+  [BUILTIN_AGENT_ROLE.DOCTOR]: 'cherry-doctor'
 }
 
 const PLUGIN_TEMPLATE_NAME_BY_ROLE: Record<string, string> = {
   [BUILTIN_AGENT_ROLE.ASSISTANT]: 'cherry-assistant',
-  [BUILTIN_AGENT_ROLE.SUPPORT]: 'cherry-assistant'
+  [BUILTIN_AGENT_ROLE.SUPPORT]: 'cherry-assistant',
+  [BUILTIN_AGENT_ROLE.DOCTOR]: 'cherry-assistant'
 }
 
 // No `description` here: the builtin agent's display/search description is owned by i18n
@@ -26,14 +29,12 @@ const PLUGIN_TEMPLATE_NAME_BY_ROLE: Record<string, string> = {
 // drift-prone second source of truth.
 export interface BuiltinAgentDefinition {
   name?: string
+  type?: unknown
   instructions?: string
   configuration?: Record<string, unknown>
   skills?: string[]
-}
-
-export interface BuiltinAgentDefaults {
-  name: string
-  configuration: AgentConfiguration
+  /** Core tools the bundle opts out of; narrowing only, so it may live in the data file. */
+  disabledTools?: string[]
 }
 
 /** Resolve a localized field: string passes through; locale-keyed object resolves by language. */
@@ -83,17 +84,19 @@ export function loadBuiltinAgentDefinition(
 
   try {
     const agentConfig = JSON.parse(fs.readFileSync(agentJsonPath, 'utf-8'))
-    if (
-      agentConfig.skills !== undefined &&
-      (!Array.isArray(agentConfig.skills) || agentConfig.skills.some((skill: unknown) => typeof skill !== 'string'))
-    ) {
-      throw new Error('Builtin agent skills must be a string array')
+    for (const field of ['skills', 'disabled_tools'] as const) {
+      const value = agentConfig[field]
+      if (value !== undefined && (!Array.isArray(value) || value.some((item: unknown) => typeof item !== 'string'))) {
+        throw new Error(`Builtin agent ${field} must be a string array`)
+      }
     }
     return {
       name: resolveLocalizedField(agentConfig.name, language),
+      type: agentConfig.type,
       instructions: resolveLocalizedField(agentConfig.instructions, language),
       configuration: agentConfig.configuration,
-      skills: agentConfig.skills
+      skills: agentConfig.skills,
+      disabledTools: agentConfig.disabled_tools
     }
   } catch (error) {
     logger.error('Failed to load builtin agent definition', {
@@ -111,15 +114,5 @@ export function loadBuiltinAgentDefaults(builtinRole: BuiltinAgentRole, language
     throw new Error(`Builtin Agent package definition is unavailable: ${builtinRole}`)
   }
 
-  const { data: configuration, invalidKeys } = sanitizeAgentConfiguration(definition.configuration)
-  if (!configuration || invalidKeys.length > 0) {
-    throw new Error(
-      `Builtin Agent package configuration is invalid for ${builtinRole}: ${invalidKeys.join(', ') || '<root>'}`
-    )
-  }
-
-  return {
-    name: definition.name?.trim() || 'Built-in Agent',
-    configuration: { ...configuration, builtin_role: builtinRole }
-  }
+  return parseBuiltinAgentDefaults(builtinRole, definition)
 }

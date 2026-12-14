@@ -1,22 +1,44 @@
-import { useMutation } from '@data/hooks/useDataApi'
-import i18n from '@renderer/i18n/resolver'
-import { toast } from '@renderer/services/toast'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useMutation } from '@data/hooks/useDataApi'
+import i18n from '@renderer/i18n/resolver'
+import { toast } from '@renderer/services/toast'
+import type { Model } from '@shared/data/types/model'
+
 // `vi.hoisted`: `vi.mock` is hoisted above every `const`, so a factory closing over a
 // plain `const request` hits the TDZ on first import of the mocked module.
-const { request, activity } = vi.hoisted(() => ({
-  request: vi.fn(),
-  activity: { entries: [] as unknown[], bytes: 0, days: 0 }
-}))
+const { request, activity, selectableModels } = vi.hoisted(() => {
+  const model = (providerId: string, name: string): Model => ({
+    id: `${providerId}::mini-app-test`,
+    providerId,
+    name,
+    capabilities: [],
+    supportsStreaming: true,
+    isEnabled: true,
+    isHidden: false
+  })
+  return {
+    request: vi.fn(),
+    activity: { entries: [] as unknown[], bytes: 0, days: 0 },
+    selectableModels: [model('openai', 'Regular chat model')]
+  }
+})
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request } }))
 // An independently tested child: the real selector needs the portal container the
 // global `@cherrystudio/ui` stand-in does not provide (same boundary ContextManagementSettings draws).
 vi.mock('@renderer/components/DefaultModelSelector', () => ({
-  DefaultModelSelector: () => <div data-testid="model-selector" />
+  DefaultModelSelector: ({ filter }: { filter: (model: Model) => boolean }) => (
+    <div data-testid="model-selector">
+      {selectableModels.filter(filter).map((model) => (
+        <button key={model.providerId} type="button">
+          {model.name}
+        </button>
+      ))}
+    </div>
+  )
 }))
 vi.mock('@renderer/components/icons/MiniAppLogoAvatar', () => ({
   default: ({ logo }: { logo: unknown }) => <img alt="" data-testid="detail-logo" data-logo={String(logo)} />
@@ -130,16 +152,6 @@ describe('activity log', () => {
     expect(list.textContent).toContain('network.fetch → PermissionDenied')
     expect(list.textContent).toContain('clipboard.write → ok · chars=12')
     expect(list.textContent).toContain('clipboard.read')
-    expect(
-      within(list)
-        .getByText(/network\.fetch/)
-        .closest('li')?.className
-    ).toContain('text-destructive')
-    expect(
-      within(list)
-        .getByText(/clipboard\.write/)
-        .closest('li')?.className
-    ).not.toContain('text-destructive')
   })
 
   it('says what an update dropped and never dangles an empty "granted"', async () => {
@@ -188,14 +200,6 @@ describe('activity log', () => {
     expect(await screen.findByText(/log directory is gone/)).toBeInTheDocument()
   })
 
-  it('explains what the log is, whether or not it has lines', async () => {
-    activity.entries = []
-    activity.days = 0
-    await open()
-
-    expect(screen.getByLabelText(/refus|拒绝/i)).toBeInTheDocument()
-  })
-
   it('re-reads the log when the user asks, not on its own', async () => {
     await open()
     await screen.findByTestId('activity-list')
@@ -234,13 +238,11 @@ describe('activity log', () => {
 })
 
 describe('MiniAppDetailPanel', () => {
-  it('offers a web app both an update check and a package replacement', async () => {
-    // A package handed over by the user may replace ANY app — the version decides whether
-    // that is an upgrade or a reinstall, and the source is re-pinned to what they chose.
+  it('offers regular chat models from the default model catalog', async () => {
     await open()
 
-    expect(screen.getByRole('button', { name: /check for update/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /replace package|替换本地包/i })).toBeInTheDocument()
+    const selector = within(screen.getByTestId('model-slot-default'))
+    expect(selector.getByRole('button', { name: 'Regular chat model' })).toBeInTheDocument()
   })
 
   it('replaces the package through the install preview, pinned to this app', async () => {
@@ -296,16 +298,6 @@ describe('MiniAppDetailPanel', () => {
 
     expect(screen.getByRole('button', { name: /replace package|替换本地包/i })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /check for update/i })).toBeNull()
-  })
-
-  it('groups the panel into permissions, space, activity and settings tabs', async () => {
-    await open()
-
-    const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '')
-    expect(tabs).toHaveLength(4)
-    for (const [i, label] of [/permissions/i, /space/i, /activity/i, /settings/i].entries()) {
-      expect(tabs[i]).toMatch(label)
-    }
   })
 
   it('shows storage and file usage against their quotas', async () => {

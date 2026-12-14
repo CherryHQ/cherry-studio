@@ -4,7 +4,7 @@
  * A warm-pooled query bakes its `canUseTool` + hooks at prewarm time, and the warm pool strips
  * closures from its signature — so those callbacks must resolve the CURRENT session state by id at
  * fire-time, never capture a per-build instance. This service owns that state: the approval-emitter
- * and steer holders a live connection binds, the shared tool-policy snapshot a mid-session agent
+ * holder a live connection binds, the shared tool-policy snapshot a mid-session agent
  * update refreshes in place, and the MCP catalog subscription that keeps snapshot + tool-card
  * metadata in sync with a live `tools/list_changed`.
  *
@@ -21,8 +21,16 @@ import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry
 import { createClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 
+import {
+  BASH_HISTORY_LIMIT,
+  BASH_RUN_BREAK_MARKER,
+  bashNoProgressRunLength,
+  type BashOutcome,
+  fingerprintBashOutput,
+  normalizeBashCommand
+} from './bashNoProgress'
 import { buildMcpToolMetadata } from './mcpCatalog'
-import type { McpToolDisplayMetadata, SteerHolder, ToolApprovalEmitterHolder } from './types'
+import type { McpToolDisplayMetadata, ToolApprovalEmitterHolder } from './types'
 
 const logger = loggerService.withContext('ClaudeCodeSessionStateService')
 
@@ -40,9 +48,9 @@ interface McpSessionCatalogState {
 @ServicePhase(Phase.WhenReady)
 export class ClaudeCodeSessionStateService extends BaseService {
   private readonly toolApprovalEmitters = new Map<string, ToolApprovalEmitterHolder>()
-  private readonly steerHolders = new Map<string, SteerHolder>()
   private readonly toolPolicySnapshots = new Map<string, ToolPolicySnapshot>()
   private readonly mcpSessionCatalogStates = new Map<string, McpSessionCatalogState>()
+  private readonly bashOutcomes = new Map<string, BashOutcome[]>()
 
   getToolApprovalEmitterHolder(sessionId: string): ToolApprovalEmitterHolder {
     let holder = this.toolApprovalEmitters.get(sessionId)
@@ -74,22 +82,6 @@ export class ClaudeCodeSessionStateService extends BaseService {
     return this.toolApprovalEmitters.get(sessionId)
   }
 
-  getSteerHolder(sessionId: string): SteerHolder {
-    let holder = this.steerHolders.get(sessionId)
-    if (!holder) {
-      const nextHolder: SteerHolder = {
-        pending: [],
-        dispose: () => {
-          nextHolder.pending = []
-          if (this.steerHolders.get(sessionId) === nextHolder) this.steerHolders.delete(sessionId)
-        }
-      }
-      holder = nextHolder
-      this.steerHolders.set(sessionId, holder)
-    }
-    return holder
-  }
-
   async ensureToolPolicySnapshot(
     sessionId: string,
     agent: Parameters<typeof createClaudeAgentToolPolicySnapshot>[0],
@@ -111,8 +103,53 @@ export class ClaudeCodeSessionStateService extends BaseService {
     return this.toolPolicySnapshots.get(sessionId)
   }
 
+  /**
+   * Bash outcome history is scoped per agent within the session: subagent (Task) hook events carry
+   * `agent_id`, and a child's repeated calls must not poison the parent's run detection.
+   */
+  private bashScopeKey(sessionId: string, agentId?: string): string {
+    return agentId ? `${sessionId} ${agentId}` : sessionId
+  }
+
+  recordBashOutcome(sessionId: string, command: string, output: unknown, failed: boolean, agentId?: string): void {
+    const normalized = normalizeBashCommand(command)
+    if (!normalized) return
+    const key = this.bashScopeKey(sessionId, agentId)
+    const history = this.bashOutcomes.get(key) ?? []
+    history.push({ command: normalized, fingerprint: fingerprintBashOutput(output, failed) })
+    if (history.length > BASH_HISTORY_LIMIT) history.shift()
+    this.bashOutcomes.set(key, history)
+  }
+
+  getBashNoProgressRun(sessionId: string, command: string, agentId?: string): number | undefined {
+    const history = this.bashOutcomes.get(this.bashScopeKey(sessionId, agentId))
+    return history ? bashNoProgressRunLength(history, command) : undefined
+  }
+
+  /**
+   * Ends any trailing no-progress run without recording output: a mutating tool changed the
+   * workspace, so an unchanged verifier output afterwards is fresh evidence, not a stuck loop.
+   * No-op when the scope has no Bash history — there is no run to break, and scopes that
+   * never touch Bash should not grow this map.
+   */
+  recordBashRunBreak(sessionId: string, agentId?: string): void {
+    const history = this.bashOutcomes.get(this.bashScopeKey(sessionId, agentId))
+    if (!history?.length) return
+    history.push({ command: BASH_RUN_BREAK_MARKER, fingerprint: '' })
+    if (history.length > BASH_HISTORY_LIMIT) history.shift()
+  }
+
+  /** Drops a subagent's Bash history when the subagent stops; the parent scope is untouched. */
+  disposeBashScope(sessionId: string, agentId: string): void {
+    this.bashOutcomes.delete(this.bashScopeKey(sessionId, agentId))
+  }
+
   disposeToolPolicySnapshot(sessionId: string): void {
     this.toolPolicySnapshots.delete(sessionId)
+    // Subagent scopes key as `${sessionId} ${agentId}` — sweep them with the parent.
+    for (const key of [...this.bashOutcomes.keys()]) {
+      if (key === sessionId || key.startsWith(`${sessionId} `)) this.bashOutcomes.delete(key)
+    }
     this.mcpSessionCatalogStates.get(sessionId)?.subscription?.dispose()
     this.mcpSessionCatalogStates.delete(sessionId)
   }
@@ -185,9 +222,8 @@ export class ClaudeCodeSessionStateService extends BaseService {
   private disposeAllSessionState(): void {
     for (const holder of [...this.toolApprovalEmitters.values()]) holder.dispose?.()
     this.toolApprovalEmitters.clear()
-    for (const holder of [...this.steerHolders.values()]) holder.dispose()
-    this.steerHolders.clear()
     this.toolPolicySnapshots.clear()
+    this.bashOutcomes.clear()
     for (const state of [...this.mcpSessionCatalogStates.values()]) state.subscription?.dispose()
     this.mcpSessionCatalogStates.clear()
   }

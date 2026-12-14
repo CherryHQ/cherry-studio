@@ -1,15 +1,27 @@
+import { setupTestDatabase } from '@test-helpers/db'
+import { eq } from 'drizzle-orm'
+import { describe, expect, it } from 'vitest'
+
 import { jobScheduleTable } from '@data/db/schemas/job'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import type { Trigger } from '@shared/data/api/schemas/jobs'
 import { JOB_ERROR_CODES } from '@shared/data/api/schemas/jobs'
-import { setupTestDatabase } from '@test-helpers/db'
-import { eq } from 'drizzle-orm'
-import { describe, expect, it } from 'vitest'
 
 describe('JobScheduleService', () => {
   const dbh = setupTestDatabase()
 
   const baseTrigger: Trigger = { kind: 'interval', ms: 60_000 }
+
+  it('returns no schedules when the offset skips all matches without a limit', () => {
+    jobScheduleService.create({
+      type: 'agent.task',
+      trigger: baseTrigger,
+      jobInputTemplate: {},
+      catchUpPolicy: { kind: 'skip-missed' }
+    })
+
+    expect(jobScheduleService.listAll({ type: 'agent.task', offset: 1 })).toEqual([])
+  })
 
   describe('create', () => {
     it('writes singleton sentinel "" when name is undefined', async () => {

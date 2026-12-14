@@ -1,11 +1,18 @@
-import type { ComposerToolLauncher, ComposerToolLauncherKind } from '@renderer/components/composer/toolLauncher'
-import type { Assistant } from '@renderer/types/assistant'
-import { TopicType } from '@renderer/types/topic'
-import type { SlashCommand } from '@shared/ai/slashCommands'
-import type { Model } from '@shared/data/types/model'
-import type { AbsoluteFilePath } from '@shared/types/file'
 import type { TFunction } from 'i18next'
 import React from 'react'
+
+import type {
+  ComposerToolFooterAction,
+  ComposerToolLauncher,
+  ComposerToolLauncherKind
+} from '@renderer/components/composer/toolLauncher'
+import type { Assistant } from '@renderer/types/assistant'
+import { TopicType } from '@renderer/types/topic'
+import type { LocalAgentConfigOption, LocalAgentSelection, LocalAgentSessionView } from '@shared/ai/localAgent'
+import type { SlashCommand } from '@shared/ai/slashCommands'
+import type { AgentType } from '@shared/data/types/agent'
+import type { Model } from '@shared/data/types/model'
+import type { AbsoluteFilePath } from '@shared/types/file'
 
 import type { ComposerSerializedToken } from '../tokens'
 import type { ComposerToolContextValue } from './ComposerToolProvider'
@@ -52,7 +59,7 @@ export interface ToolContext {
   scope: ComposerToolScope
   /** Absent in Agent Session scope — Sessions have an `agentId` (see `session`), not an assistant row. */
   assistant?: Assistant
-  model: Model
+  model?: Model
   // Session data for Agent Session scope (only available when scope is TopicType.Session).
   // Note: config fields (model/instructions/...) live on the parent agent — fetch via
   // useAgent(session.agentId). agentType drives the builtin slash command fallback; slashCommands
@@ -60,17 +67,24 @@ export interface ToolContext {
   session?: {
     agentId?: string
     sessionId?: string
-    agentType?: string
+    agentType?: AgentType
     tools?: Array<{ id: string; name: string; type: string; description?: string }>
     accessiblePaths?: readonly AbsoluteFilePath[]
-    slashCommands?: SlashCommand[]
+    slashCommands?: (SlashCommand & { builtin?: boolean; aliases?: readonly string[] })[]
     /** Knowledge bases statically bound to the Agent. */
     knowledgeBaseIds?: readonly string[]
+    localPermission?: Pick<LocalAgentSessionView, 'providerId' | 'presetId'> & {
+      mode?: LocalAgentSelection
+      options?: LocalAgentConfigOption[]
+      connecting?: boolean
+      unavailable?: boolean
+      disabled?: boolean
+    }
   }
 }
 
 export interface ToolLauncherApi {
-  registerLaunchers: (entries: ComposerToolLauncher[]) => () => void
+  registerLaunchers: (entries: ComposerToolLauncher[], footerActions?: ComposerToolFooterAction[]) => () => void
 }
 
 /**
@@ -99,6 +113,8 @@ export interface ToolComposerToolbarContribution {
   kind: ComposerToolLauncherKind
   order: number
   icon: React.ReactNode
+  /** Lets a resolved tool bypass the composer's chat-model-required guard. */
+  availableWithoutModel?: boolean
 }
 
 export interface ToolTokenContribution<
@@ -144,6 +160,7 @@ export interface ToolDefinition<
   condition?: (context: ToolContext) => boolean
   visibleInScopes?: ComposerToolScope[]
   defaultHidden?: boolean
+  availableWithoutModel?: boolean
 
   // Dependencies
   dependencies?: {

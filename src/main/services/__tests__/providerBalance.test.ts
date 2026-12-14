@@ -1,7 +1,10 @@
 import '@data/services/ProviderRegistryService'
-
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+
+import { setupTestDatabase } from '@test-helpers/db'
+import { net } from 'electron'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { userProviderTable } from '@data/db/schemas/userProvider'
@@ -9,9 +12,6 @@ import { providerService } from '@data/services/ProviderService'
 import { CreateProviderSchema, UpdateProviderSchema } from '@shared/data/api/schemas/providers'
 import type { ProviderBalanceConfig } from '@shared/data/types/providerBalance'
 import { ProviderBalanceErrorCode as Code } from '@shared/ipc/errors/providerBalance'
-import { setupTestDatabase } from '@test-helpers/db'
-import { net } from 'electron'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BALANCE_PROVIDER_IDS, queryProviderBalance } from '../providerBalance'
 

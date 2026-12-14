@@ -1,3 +1,5 @@
+import { describe, expect, it } from 'vitest'
+
 import type { PosixPath, WindowsPath } from '@shared/utils/file/pathSpec'
 import {
   type PosixRelativeFilePath,
@@ -8,7 +10,6 @@ import {
   type WindowsRelativeFilePath,
   WindowsRelativeFilePathSchema
 } from '@shared/utils/file/relativeFilePath'
-import { describe, expect, it } from 'vitest'
 
 const accepts = (schema: { safeParse: (v: string) => { success: boolean } }, value: string) =>
   schema.safeParse(value).success
@@ -140,17 +141,6 @@ describe('where the two sub-brands disagree', () => {
   ])('%s is POSIX-only — %s', (value) => {
     expect(accepts(PosixRelativeFilePathSchema, value)).toBe(true)
     expect(accepts(WindowsRelativeFilePathSchema, value)).toBe(false)
-  })
-
-  it('nests as value sets but not as types — the brand records the reading', () => {
-    // Every Windows-relative string is also POSIX-relative: POSIX only refuses the
-    // empty string, a leading `/`, and NUL, all of which Windows refuses too. The
-    // brands stay distinct because they mean different readings of the same string.
-    const both = 'a\\b.txt'
-    expect(accepts(WindowsRelativeFilePathSchema, both)).toBe(true)
-    expect(accepts(PosixRelativeFilePathSchema, both)).toBe(true)
-    expect(resolveWindowsRelativeSegments(both)).toEqual(['a', 'b.txt'])
-    expect(resolvePosixRelativeSegments(both)).toEqual(['a\\b.txt'])
   })
 
   it('nests as value sets but not as types — the brand records the reading', () => {

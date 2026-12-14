@@ -1,15 +1,19 @@
-import { Badge, Button, Switch } from '@cherrystudio/ui'
+import { Play, Trash2 } from 'lucide-react'
+import type { KeyboardEvent } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { Badge, Button, Switch, Tooltip } from '@cherrystudio/ui'
+import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
+import { SettingRow } from '@renderer/components/SettingsPrimitives'
 import { useSkillMutationsById } from '@renderer/hooks/resourceCatalog'
 import { toast } from '@renderer/services/toast'
 import type { ResourceItem } from '@renderer/types/resourceCatalog'
 import { RESOURCE_TYPE_META } from '@renderer/utils/resourceCatalog'
 import { cn } from '@renderer/utils/style'
 import type { Group } from '@shared/data/types/group'
-import { Trash2 } from 'lucide-react'
-import type { KeyboardEvent } from 'react'
-import { useTranslation } from 'react-i18next'
 
 import { ResourceCardMenu } from './ResourceCardMenu'
+import { SkillSourceBadge } from './SkillSourceBadge'
 
 // Cards expose their primary action on the outer element, so keyboard users need
 // Enter/Space to mirror the pointer click. Guard on the event target: a key press on
@@ -31,10 +35,12 @@ interface ResourceCardProps {
   onDuplicate: (resource: ResourceItem) => void
   onEdit: (resource: ResourceItem) => void
   onExport: (resource: ResourceItem) => void
+  onLaunchSkill?: (resource: ResourceItem) => void
+  onManagePlugin?: (pluginId?: string) => void
 }
 
 function hasOverflowActions(resource: ResourceItem) {
-  return resource.type === 'assistant'
+  return resource.type === 'assistant' || resource.type === 'agent' || resource.type === 'skill'
 }
 
 function SkillGlobalToggle({ resource }: { resource: Extract<ResourceItem, { type: 'skill' }> }) {
@@ -50,13 +56,17 @@ function SkillGlobalToggle({ resource }: { resource: Extract<ResourceItem, { typ
   }
 
   return (
-    <Switch
-      size="sm"
-      checked={resource.raw.isGlobalEnabled}
-      disabled={isUpdating}
-      aria-label={t('settings.skills.globalToggle', { name: resource.name })}
-      onCheckedChange={handleCheckedChange}
-    />
+    <Tooltip title={t('settings.skills.globalEnabled')} asChild>
+      <span className="inline-flex shrink-0">
+        <Switch
+          size="sm"
+          checked={resource.raw.isGlobalEnabled}
+          disabled={isUpdating}
+          aria-label={t('settings.skills.globalToggle', { name: resource.name })}
+          onCheckedChange={handleCheckedChange}
+        />
+      </span>
+    </Tooltip>
   )
 }
 
@@ -67,63 +77,99 @@ export function ResourceCard({
   onDelete,
   onDuplicate,
   onEdit,
-  onExport
+  onExport,
+  onLaunchSkill,
+  onManagePlugin
 }: ResourceCardProps) {
   const { t } = useTranslation()
   const cfg = RESOURCE_TYPE_META[r.type]
   const isSettings = variant === 'settings'
+  const isSkillSettings = isSettings && r.type === 'skill'
+  const isPluginSkill = r.type === 'skill' && (Boolean(r.raw.sourcePluginId) || r.raw.source === 'plugin')
   const showTypeIcon = r.type === 'skill'
   const TypeIcon = cfg.icon
   const showOverflowMenu = hasOverflowActions(r)
   const visibleGroup = r.type === 'assistant' ? r.groupName : undefined
   const skillVersion = r.type === 'skill' ? r.raw.version?.trim() : undefined
+  const ContentRow = isSkillSettings ? SettingRow : 'div'
 
   return (
     <div
       className={cn(
-        'group relative cursor-pointer border bg-card transition-[border-color,box-shadow] hover:shadow-sm focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+        'group relative cursor-pointer border bg-card transition-[border-color,box-shadow] hover:shadow-sm focus-visible:border-ring',
         isSettings
-          ? 'rounded-xl border-border hover:border-border-strong'
-          : 'rounded-lg border-border-subtle hover:border-border-subtle'
+          ? 'hover:border-border-strong rounded-xl border-border'
+          : 'rounded-lg border-border-subtle hover:border-border-subtle',
+        isSkillSettings && 'rounded-md border-0 bg-transparent shadow-none hover:shadow-none'
       )}
-      style={r.type === 'skill' ? { backgroundColor: 'var(--settings-group-background, var(--card))' } : undefined}
+      style={
+        r.type === 'skill' && !isSkillSettings
+          ? { backgroundColor: 'var(--settings-group-background, var(--card))' }
+          : undefined
+      }
       role="button"
       tabIndex={0}
       aria-label={r.name}
       onClick={() => onEdit(r)}
       onKeyDown={(e) => activateCardOnKeyDown(e, () => onEdit(r))}>
-      <div className={isSettings ? 'p-4' : 'p-3.5'}>
-        <div className="flex items-center gap-3">
-          <div
-            className={cn(
-              'flex size-10 shrink-0 items-center justify-center rounded-lg text-base',
-              showTypeIcon ? cfg.color : 'bg-secondary text-secondary-foreground'
-            )}>
-            {showTypeIcon ? <TypeIcon size={20} aria-hidden className="lucide-custom" /> : r.avatar}
-          </div>
+      <div className={isSkillSettings ? 'py-1' : isSettings ? 'p-4' : 'p-3.5'}>
+        <ContentRow className={isSkillSettings ? 'flex-nowrap gap-3' : 'flex items-center gap-3'}>
+          {!isSkillSettings && (
+            <div
+              className={cn(
+                'flex size-10 shrink-0 items-center justify-center rounded-lg text-base',
+                showTypeIcon ? cfg.color : 'bg-secondary text-secondary-foreground'
+              )}>
+              {showTypeIcon ? (
+                <TypeIcon size={20} aria-hidden className="lucide-custom" />
+              ) : (
+                <AssistantAvatarImage
+                  src={r.avatarSrc}
+                  alt={r.name}
+                  className="size-10 rounded-lg object-cover"
+                  fallback={r.avatar}
+                />
+              )}
+            </div>
+          )}
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-1.5">
-              <h4 className="min-w-0 truncate font-medium text-foreground text-sm leading-5">{r.name}</h4>
+              <h4 className="min-w-0 truncate text-sm leading-5 font-medium text-foreground">{r.name}</h4>
               {skillVersion && (
                 <Badge
                   variant="secondary"
-                  className="shrink-0 border-0 bg-secondary px-1.5 py-px font-normal text-muted-foreground text-xs">
+                  className={cn(
+                    'text-muted-foreground shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal',
+                    isSkillSettings && 'bg-transparent px-0'
+                  )}>
                   {skillVersion}
                 </Badge>
               )}
+              {r.type === 'skill' ? (
+                <SkillSourceBadge
+                  source={r.raw.source}
+                  sourceUrl={r.raw.sourceUrl}
+                  className={isSkillSettings ? 'border border-border bg-transparent text-muted-foreground' : undefined}
+                />
+              ) : null}
             </div>
-            <p
-              className={cn(
-                'mt-0.5 text-muted-foreground text-xs leading-4',
-                isSettings ? 'line-clamp-2 min-h-8' : 'truncate'
-              )}>
-              {r.description}
-            </p>
+            {(!isSkillSettings || r.description) && (
+              <Tooltip title={r.description} delay={1000} isDisabled={!isSkillSettings} asChild>
+                <p
+                  className={cn(
+                    'text-muted-foreground mt-0.5 text-xs leading-4',
+                    isSettings && !isSkillSettings ? 'line-clamp-2 min-h-8' : 'truncate'
+                  )}
+                  tabIndex={isSkillSettings ? 0 : undefined}>
+                  {r.description}
+                </p>
+              </Tooltip>
+            )}
             {visibleGroup && (
               <div className="mt-1.5 flex min-w-0 items-center gap-1">
                 <Badge
                   variant="secondary"
-                  className="max-w-24 truncate border-0 bg-secondary px-1.5 py-px text-muted-foreground text-xs">
+                  className="text-muted-foreground max-w-24 truncate border-0 bg-secondary px-1.5 py-px text-xs">
                   {visibleGroup}
                 </Badge>
               </div>
@@ -131,16 +177,27 @@ export function ResourceCard({
           </div>
           <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
             {r.type === 'skill' && isSettings ? (
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-3">
+                {onLaunchSkill ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => onLaunchSkill(r)}
+                    className="h-8 gap-1.5 text-muted-foreground">
+                    <Play size={12} aria-hidden />
+                    {t('settings.skills.tryNow')}
+                  </Button>
+                ) : null}
                 <SkillGlobalToggle resource={r} />
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t('library.action.uninstall')}
-                  onClick={() => onDelete(r)}
-                  className="text-muted-foreground opacity-0 hover:bg-error-subtle hover:text-error-subtle-foreground focus-visible:opacity-100 group-hover:opacity-100">
-                  <Trash2 size={12} className="lucide-custom" />
-                </Button>
+                <ResourceCardMenu
+                  resource={r}
+                  onDuplicate={onDuplicate}
+                  onDelete={onDelete}
+                  onExport={onExport}
+                  onManagePlugin={onManagePlugin}
+                  allGroups={allGroups}
+                  triggerClassName="size-8 text-muted-foreground hover:text-foreground"
+                />
               </div>
             ) : showOverflowMenu ? (
               <ResourceCardMenu
@@ -148,21 +205,22 @@ export function ResourceCard({
                 onDuplicate={onDuplicate}
                 onDelete={onDelete}
                 onExport={onExport}
+                onManagePlugin={onManagePlugin}
                 allGroups={allGroups}
                 triggerClassName="text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
               />
-            ) : (
+            ) : !isPluginSkill ? (
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label={r.type === 'skill' ? t('library.action.uninstall') : t('common.delete')}
+                aria-label={t('common.delete')}
                 onClick={() => onDelete(r)}
-                className="text-muted-foreground opacity-0 hover:bg-error-subtle hover:text-error-subtle-foreground focus-visible:opacity-100 group-hover:opacity-100">
+                className="text-muted-foreground hover:bg-error-subtle hover:text-error-subtle-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100">
                 <Trash2 size={12} className="lucide-custom" />
               </Button>
-            )}
+            ) : null}
           </div>
-        </div>
+        </ContentRow>
       </div>
     </div>
   )

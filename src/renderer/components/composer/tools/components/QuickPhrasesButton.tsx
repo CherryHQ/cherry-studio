@@ -1,7 +1,16 @@
+import { Globe2, Plus, Zap } from 'lucide-react'
+import type { Dispatch, SetStateAction } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import { useDataChange, useMutation, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
-import { ComposerPanelSymbol } from '@renderer/components/composer/quickPanel'
-import { getQuickPanelSearchAliases } from '@renderer/components/composer/quickPanel'
+import {
+  ComposerPanelSymbol,
+  getQuickPanelSearchAliases,
+  prepareComposerQuickPanelSearch
+} from '@renderer/components/composer/quickPanel'
+import type { ComposerToolFooterAction } from '@renderer/components/composer/toolLauncher'
 import { QUICK_PHRASES_TOOLBAR_MANIFEST } from '@renderer/components/composer/tools/toolbarManifests'
 import type { ToolLauncherApi } from '@renderer/components/composer/tools/types'
 import {
@@ -11,17 +20,12 @@ import {
 } from '@renderer/components/QuickPanel'
 import { useQuickPanel } from '@renderer/components/QuickPanel'
 import { PromptEditDialog } from '@renderer/components/resourceCatalog/dialogs/edit'
-import { openResourceEditDialog } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import type { ListPromptsQueryParams } from '@shared/data/api/schemas/prompts'
 import type { Prompt, PromptBindingTarget, PromptVisibility } from '@shared/data/types/prompt'
-import { Plus, Settings, Zap } from 'lucide-react'
-import type { Dispatch, SetStateAction } from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
 interface Props {
   launcher: ToolLauncherApi
@@ -144,14 +148,9 @@ const useQuickPhrasesToolController = ({ agentId, assistantId, launcher, setInpu
     restoreInputFocus()
   }, [restoreInputFocus])
 
-  const openPromptManagement = useCallback(() => {
-    if (bindingTarget) {
-      openResourceEditDialog({ kind: bindingTarget.type, id: bindingTarget.id, initialTab: 'prompts' })
-      return
-    }
-
+  const openGlobalPromptManagement = useCallback(() => {
     openSettingsTab('/settings/prompts')
-  }, [bindingTarget])
+  }, [])
 
   const phraseItems = useMemo(() => {
     const newList: QuickPanelListItem[] = []
@@ -171,37 +170,47 @@ const useQuickPhrasesToolController = ({ agentId, assistantId, launcher, setInpu
     } else {
       newList.push(
         ...promptItems.map((item) => ({
+          id: `quick-phrase:${item.id}`,
           label: item.title,
           description: item.content,
           icon: <Zap />,
+          suffix: t('settings.prompts.title'),
           action: (options) => handleItemSelect(item, options)
         }))
       )
     }
 
-    newList.push({
-      label: t('settings.prompts.manage'),
-      icon: <Settings />,
-      action: openPromptManagement
-    })
-
-    newList.push({
-      label: t('settings.prompts.add'),
-      icon: <Plus />,
-      action: openAddModal
-    })
-
     return newList
-  }, [
-    handleItemSelect,
-    isPromptsLoading,
-    openAddModal,
-    openPromptManagement,
-    promptItems,
-    promptsEnabled,
-    promptsError,
-    t
-  ])
+  }, [handleItemSelect, isPromptsLoading, promptItems, promptsEnabled, promptsError, t])
+
+  const footerActions = useMemo<ComposerToolFooterAction[]>(() => {
+    const actions: ComposerToolFooterAction[] = [
+      {
+        id: 'quick-phrases:add',
+        panelSymbol: ComposerPanelSymbol.QuickPhrases,
+        order: 10,
+        label: t('common.add'),
+        ariaLabel: t('settings.prompts.add'),
+        tooltip: t('settings.prompts.add'),
+        icon: <Plus />,
+        action: openAddModal
+      }
+    ]
+
+    const globalAriaLabel = t('settings.prompts.manageGlobal')
+    actions.push({
+      id: 'quick-phrases:manage-global',
+      panelSymbol: ComposerPanelSymbol.QuickPhrases,
+      order: 30,
+      label: t('settings.quickPanel.scope.global'),
+      ariaLabel: globalAriaLabel,
+      tooltip: globalAriaLabel,
+      icon: <Globe2 />,
+      action: openGlobalPromptManagement
+    })
+
+    return actions
+  }, [openAddModal, openGlobalPromptManagement, t])
 
   const quickPanelOpenOptions = useMemo<QuickPanelOpenOptions>(
     () => ({
@@ -225,37 +234,51 @@ const useQuickPhrasesToolController = ({ agentId, assistantId, launcher, setInpu
     }
   }, [isQuickPanelVisible, phraseItems, quickPanelSymbol, updateQuickPanelList])
 
+  useEffect(() => {
+    if (isQuickPanelVisible && quickPanelSymbol === ComposerPanelSymbol.Root) {
+      setPromptsEnabled(true)
+    }
+  }, [isQuickPanelVisible, quickPanelSymbol])
+
   const openQuickPanel = useCallback(
-    (parentPanel?: QuickPanelOpenOptions, queryAnchor?: number) => {
+    (
+      inputAdapter?: QuickPanelCallBackOptions['inputAdapter'],
+      parentPanel?: QuickPanelOpenOptions,
+      queryAnchor?: number,
+      triggerInfo?: QuickPanelOpenOptions['triggerInfo']
+    ) => {
       openQuickPanelContext({
         ...quickPanelOpenOptionsRef.current,
         parentPanel,
-        queryAnchor,
-        triggerInfo: { type: 'button' }
+        ...prepareComposerQuickPanelSearch({ inputAdapter, queryAnchor, triggerInfo })
       })
     },
     [openQuickPanelContext]
   )
 
   useEffect(() => {
-    const disposeLauncher = launcher.registerLaunchers([
-      {
-        ...QUICK_PHRASES_TOOLBAR_MANIFEST.toolbar,
-        sources: ['popover', 'root-panel'],
-        label: t('settings.prompts.title'),
-        description: '',
-        searchAliases: getQuickPanelSearchAliases(t, 'settings.prompts.title'),
-        action: ({ parentPanel, queryAnchor }) => {
-          setPromptsEnabled(true)
-          openQuickPanel(parentPanel, queryAnchor)
+    const disposeLauncher = launcher.registerLaunchers(
+      [
+        {
+          ...QUICK_PHRASES_TOOLBAR_MANIFEST.toolbar,
+          sources: ['popover', 'root-panel'],
+          label: t('settings.prompts.title'),
+          description: '',
+          searchAliases: getQuickPanelSearchAliases(t, 'settings.prompts.title'),
+          rootSearchItems: phraseItems,
+          action: ({ inputAdapter, parentPanel, queryAnchor, triggerInfo }) => {
+            setPromptsEnabled(true)
+            openQuickPanel(inputAdapter, parentPanel, queryAnchor, triggerInfo)
+          }
         }
-      }
-    ])
+      ],
+      footerActions
+    )
 
     return () => {
       disposeLauncher()
     }
-  }, [launcher, openQuickPanel, t])
+  }, [footerActions, launcher, openQuickPanel, phraseItems, t])
 
   return {
     handleAddModalSave,

@@ -1,8 +1,9 @@
+import useSWR from 'swr'
+
 import { useProvider } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
 import type { ProviderBalance } from '@shared/data/types/providerBalance'
 import type { IpcError } from '@shared/ipc/errors/IpcError'
-import useSWR from 'swr'
 
 export function useProviderBalance(providerId: string, keyId: string | undefined) {
   const { provider } = useProvider(providerId)

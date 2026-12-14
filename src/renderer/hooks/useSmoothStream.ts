@@ -8,7 +8,20 @@ interface UseSmoothStreamOptions {
   initialText?: string
 }
 
-const languages = ['en-US', 'de-DE', 'es-ES', 'zh-CN', 'zh-TW', 'ja-JP', 'ru-RU', 'el-GR', 'fr-FR', 'pt-PT', 'ro-RO']
+const languages = [
+  'en-US',
+  'de-DE',
+  'es-ES',
+  'zh-CN',
+  'zh-TW',
+  'ja-JP',
+  'ru-RU',
+  'el-GR',
+  'fr-FR',
+  'pl-PL',
+  'pt-PT',
+  'ro-RO'
+]
 const segmenter = new Intl.Segmenter(languages)
 
 /**
@@ -77,17 +90,6 @@ const MAX_BACKLOG = 400
 /** rAF doesn't fire in background tabs; on return `dt` would be huge and
  *  drain the whole queue. Clamp so a hidden→visible tab resumes smoothly. */
 const MAX_FRAME_DT_MS = 100
-
-/**
- * After the upstream stream ends there are no more arrivals, so `rate_est`
- * decays to ~0. The tail then plays out at `max(POST_STREAM_STEP per frame,
- * fast enough to finish within POST_STREAM_DRAIN_SEC)`: a short tail keeps
- * the gentle typewriter; a multi-thousand-char tail finishes in a couple of
- * seconds instead of crawling at MIN_STEP.
- */
-const POST_STREAM_STEP = 5
-const POST_STREAM_DRAIN_SEC = 2.0
-
 const MIN_STEP = 1
 
 export const useSmoothStream = ({
@@ -110,14 +112,7 @@ export const useSmoothStream = ({
   const stallEstRef = useRef<number>(0)
   /** Ring of recent inter-arrival gaps (ms) for the relative ARM threshold. */
   const gapsRef = useRef<number[]>([])
-  /** Last arrival timestamp — survives `arrivalsRef` pruning so a >window
-   *  stall's gap is still measurable. Seeded to stream-start while idling so
-   *  the first arrival's gap is the startup/TTFT latency. */
-  const lastArrivalTRef = useRef<number>(0)
-  /** False until the first chunk: the startup/TTFT gap arms the cushion but
-   *  must NOT enter the cadence-median samples (it would poison the relative
-   *  ARM threshold for every later stall). */
-  const sawFirstChunkRef = useRef<boolean>(false)
+  const lastArrivalTRef = useRef<number | null>(null)
   /** Sub-1-grapheme-per-frame playout budget carried between frames so slow
    *  streams aren't forced up to MIN_STEP/frame. */
   const creditRef = useRef<number>(0)
@@ -134,21 +129,22 @@ export const useSmoothStream = ({
     if (chars.length === 0) return
     const now = performance.now()
     chunkQueueRef.current = [...chunkQueueRef.current, ...chars]
-    if (firstChunkTRef.current < 0) firstChunkTRef.current = now
+    const isFirstChunk = firstChunkTRef.current < 0
+    if (isFirstChunk) firstChunkTRef.current = now
     totalCharsRef.current += chars.length
 
     // Stall detection: a gap is a "stall" only if it dwarfs this stream's
     // own recent cadence (relative ARM) — protects slow-but-steady providers.
     const prev = lastArrivalTRef.current
     lastArrivalTRef.current = now
-    if (prev > 0) {
+    if (prev !== null) {
       const gap = now - prev
       const gaps = gapsRef.current
       // Startup/TTFT gap arms the cushion but is excluded from the cadence
       // median (median over GAP_SAMPLES is already robust to the ~few-percent
       // recurring stalls, but a single huge TTFT in a near-empty ring would
       // poison it). All later gaps feed the median.
-      if (sawFirstChunkRef.current) {
+      if (!isFirstChunk) {
         gaps.push(gap)
         if (gaps.length > GAP_SAMPLES) gaps.shift()
       }
@@ -159,7 +155,6 @@ export const useSmoothStream = ({
         // Fast attack: one stall arms the cushion (clamped to CAP).
         stallEstRef.current = Math.max(stallEstRef.current, Math.min(gap / 1000, TARGET_DELAY_CAP_SEC))
       }
-      sawFirstChunkRef.current = true
     }
     ensureLoopRef.current()
   }, [])
@@ -175,17 +170,13 @@ export const useSmoothStream = ({
       firstChunkTRef.current = -1
       stallEstRef.current = 0
       gapsRef.current = []
-      lastArrivalTRef.current = 0
-      sawFirstChunkRef.current = false
+      lastArrivalTRef.current = externalStreamDone === true ? null : performance.now()
       creditRef.current = 0
       lastFrameTimeRef.current = 0
       displayedTextRef.current = newText
       lastAccumulatedRef.current = newText
       if (externalStreamDone === undefined) setInternalStreamDone(false)
       onUpdateRef.current(newText)
-      // Revive the loop: it was just cancelled, and a same-value
-      // setInternalStreamDone wouldn't change renderLoop identity.
-      ensureLoopRef.current()
     },
     [externalStreamDone]
   )
@@ -224,20 +215,16 @@ export const useSmoothStream = ({
 
   const renderLoop = useCallback(() => {
     const queue = chunkQueueRef.current
-
-    // Empty queue: finalize + stop if the stream ended, else idle one frame.
     if (queue.length === 0) {
-      if (streamDone) {
-        onUpdateRef.current(displayedTextRef.current)
-        animationFrameRef.current = null
-        return
-      }
-      // Stamp stream-start while idling pre-first-token, so the first
-      // arrival's gap = startup/TTFT latency and arms the cushion like the
-      // (largest) stall it effectively is — covering even the first
-      // mid-stream stall. Fast-start providers (TTFT < ARM) stay at FLOOR.
-      if (lastArrivalTRef.current === 0) lastArrivalTRef.current = performance.now()
-      animationFrameRef.current = requestAnimationFrame(renderLoop)
+      animationFrameRef.current = null
+      return
+    }
+
+    if (streamDone) {
+      displayedTextRef.current += queue.join('')
+      chunkQueueRef.current = []
+      onUpdateRef.current(displayedTextRef.current)
+      animationFrameRef.current = null
       return
     }
 
@@ -253,11 +240,7 @@ export const useSmoothStream = ({
       displayedTextRef.current += queue.slice(0, n).join('')
       chunkQueueRef.current = queue.slice(n)
       onUpdateRef.current(displayedTextRef.current)
-      if (chunkQueueRef.current.length > 0 || !streamDone) {
-        animationFrameRef.current = requestAnimationFrame(renderLoop)
-      } else {
-        animationFrameRef.current = null
-      }
+      animationFrameRef.current = chunkQueueRef.current.length > 0 ? requestAnimationFrame(renderLoop) : null
       return
     }
 
@@ -273,47 +256,40 @@ export const useSmoothStream = ({
     const dt = Math.min(elapsed, MAX_FRAME_DT_MS)
 
     let count: number
-    if (streamDone) {
-      // No more arrivals: gentle typewriter for short tails, but fast enough
-      // that a huge tail still finishes within POST_STREAM_DRAIN_SEC.
-      const perFrameToFinish = Math.ceil((queue.length * dt) / (POST_STREAM_DRAIN_SEC * 1000))
-      count = Math.max(POST_STREAM_STEP, perFrameToFinish)
+    // Sustained rate: total / max(elapsed, floor). Never 0 mid-stall
+    // (total>0, elapsed monotonic), so the cushion below truly spans it.
+    const elapsedMs = now - firstChunkTRef.current
+    const ratePerSec = (totalCharsRef.current / Math.max(elapsedMs, SUSTAINED_MIN_MS)) * 1000
+
+    // Slow release: the armed cushion decays toward 0 (→ FLOOR) so a
+    // stream that stops stalling returns to low latency.
+    stallEstRef.current *= Math.exp(-(dt / 1000) / STALL_RELEASE_SEC)
+    const targetSec = Math.min(TARGET_DELAY_CAP_SEC, Math.max(TARGET_DELAY_FLOOR_SEC, stallEstRef.current))
+
+    // Play at the inbound rate, pulled toward the adaptive cushion:
+    // below target → slower (let the next burst refill), above → faster.
+    const target = ratePerSec * targetSec
+    const adjustedRate = ratePerSec + (queue.length - target) / RELAX_SEC
+
+    if (adjustedRate > 0) {
+      // Fractional credit: a sub-1-grapheme-per-frame budget accumulates,
+      // so a genuinely slow stream plays at its true rate instead of the
+      // old MIN_STEP (≈60/s at 60fps) floor that dumped slow input then
+      // stalled. MIN_STEP is no longer a speed floor.
+      creditRef.current += (adjustedRate * dt) / 1000
+      count = Math.floor(creditRef.current)
+      creditRef.current -= count
     } else {
-      // Sustained rate: total / max(elapsed, floor). Never 0 mid-stall
-      // (total>0, elapsed monotonic), so the cushion below truly spans it.
-      const elapsedMs = now - firstChunkTRef.current
-      const ratePerSec = (totalCharsRef.current / Math.max(elapsedMs, SUSTAINED_MIN_MS)) * 1000
-
-      // Slow release: the armed cushion decays toward 0 (→ FLOOR) so a
-      // stream that stops stalling returns to low latency.
-      stallEstRef.current *= Math.exp(-(dt / 1000) / STALL_RELEASE_SEC)
-      const targetSec = Math.min(TARGET_DELAY_CAP_SEC, Math.max(TARGET_DELAY_FLOOR_SEC, stallEstRef.current))
-
-      // Play at the inbound rate, pulled toward the adaptive cushion:
-      // below target → slower (let the next burst refill), above → faster.
-      const target = ratePerSec * targetSec
-      const adjustedRate = ratePerSec + (queue.length - target) / RELAX_SEC
-
-      if (adjustedRate > 0) {
-        // Fractional credit: a sub-1-grapheme-per-frame budget accumulates,
-        // so a genuinely slow stream plays at its true rate instead of the
-        // old MIN_STEP (≈60/s at 60fps) floor that dumped slow input then
-        // stalled. MIN_STEP is no longer a speed floor.
-        creditRef.current += (adjustedRate * dt) / 1000
-        count = Math.floor(creditRef.current)
-        creditRef.current -= count
-      } else {
-        // adjustedRate ≤ 0 only when the queue is deep below the cushion —
-        // a stall draining past equilibrium. Dribble MIN_STEP so the buffer
-        // keeps flowing instead of freezing with content unshown.
-        // Slow-steady streams keep adjustedRate > 0 and never reach here.
-        count = MIN_STEP
-        creditRef.current = 0
-      }
-      if (queue.length - count > MAX_BACKLOG) {
-        // Hard latency ceiling vs the live model.
-        count = queue.length - MAX_BACKLOG
-      }
+      // adjustedRate ≤ 0 only when the queue is deep below the cushion —
+      // a stall draining past equilibrium. Dribble MIN_STEP so the buffer
+      // keeps flowing instead of freezing with content unshown.
+      // Slow-steady streams keep adjustedRate > 0 and never reach here.
+      count = MIN_STEP
+      creditRef.current = 0
+    }
+    if (queue.length - count > MAX_BACKLOG) {
+      // Hard latency ceiling vs the live model.
+      count = queue.length - MAX_BACKLOG
     }
 
     count = Math.min(count, queue.length)
@@ -323,20 +299,11 @@ export const useSmoothStream = ({
 
     onUpdateRef.current(displayedTextRef.current)
 
-    if (chunkQueueRef.current.length > 0 || !streamDone) {
-      animationFrameRef.current = requestAnimationFrame(renderLoop)
-    } else {
-      animationFrameRef.current = null
-    }
+    animationFrameRef.current = chunkQueueRef.current.length > 0 ? requestAnimationFrame(renderLoop) : null
   }, [streamDone, minDelay])
 
-  // The loop stops itself (animationFrameRef → null) when there is nothing
-  // to do. `ensureLoop` revives it; `addChunk`/`reset` call it so a queued
-  // chunk or a post-reset restart is never stranded waiting for a
-  // `renderLoop`-identity change (the old bug: reset cancelled the frame,
-  // and when `streamDone` didn't change value nothing rescheduled it).
   const ensureLoop = useCallback(() => {
-    if (animationFrameRef.current === null) {
+    if (animationFrameRef.current === null && chunkQueueRef.current.length > 0) {
       animationFrameRef.current = requestAnimationFrame(renderLoop)
     }
   }, [renderLoop])
@@ -346,6 +313,8 @@ export const useSmoothStream = ({
   })
 
   useEffect(() => {
+    // Measure the first-chunk wait without polling the empty queue.
+    if (!streamDone && lastArrivalTRef.current === null) lastArrivalTRef.current = performance.now()
     ensureLoop()
     return () => {
       if (animationFrameRef.current !== null) {
@@ -353,7 +322,7 @@ export const useSmoothStream = ({
         animationFrameRef.current = null
       }
     }
-  }, [ensureLoop])
+  }, [ensureLoop, streamDone])
 
   return { addChunk, reset, update }
 }

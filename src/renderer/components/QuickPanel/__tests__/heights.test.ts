@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
-import { getQuickPanelBodyVerticalSpace, getQuickPanelHeights, QUICK_PANEL_ITEM_HEIGHT } from '../heights'
+import {
+  getQuickPanelBodyVerticalSpace,
+  getQuickPanelHeights,
+  QUICK_PANEL_ITEM_HEIGHT,
+  QUICK_PANEL_LIST_PADDING
+} from '../heights'
 
 const ITEM = QUICK_PANEL_ITEM_HEIGHT
+// The list pads above the first row and below the last, so the scroller is that much taller than its rows.
+const rows = (count: number) => count * ITEM + 2 * QUICK_PANEL_LIST_PADDING
 const DEFAULT_CHROME = 98
 const READONLY_CHROME = 50
 
@@ -17,10 +24,6 @@ const base = {
 }
 
 describe('getQuickPanelHeights', () => {
-  it('accounts for the 34px rendered row plus its one-pixel inter-row gap', () => {
-    expect(QUICK_PANEL_ITEM_HEIGHT).toBe(35)
-  })
-
   it('sums the rendered body padding and border widths', () => {
     const style = {
       paddingTop: '5px',
@@ -35,31 +38,52 @@ describe('getQuickPanelHeights', () => {
   describe('default (docked / non-fill): fixed height, ignores availableHeight', () => {
     it('uses the fixed ideal height when availableHeight is null', () => {
       const { panelMaxHeight, listHeight } = getQuickPanelHeights(base)
-      expect(panelMaxHeight).toBe(base.pageSize * ITEM + DEFAULT_CHROME)
-      expect(listHeight).toBe(Math.min(base.pageSize, base.itemCount) * ITEM)
+      expect(panelMaxHeight).toBe(rows(base.pageSize) + DEFAULT_CHROME)
+      expect(listHeight).toBe(rows(Math.min(base.pageSize, base.itemCount)))
     })
 
     it('still uses the fixed height even when availableHeight is small (docked has no top clipping)', () => {
       const { panelMaxHeight, listHeight } = getQuickPanelHeights({ ...base, availableHeight: 120 })
-      expect(panelMaxHeight).toBe(base.pageSize * ITEM + DEFAULT_CHROME)
-      expect(listHeight).toBe(base.pageSize * ITEM)
+      expect(panelMaxHeight).toBe(rows(base.pageSize) + DEFAULT_CHROME)
+      expect(listHeight).toBe(rows(base.pageSize))
     })
 
     it('caps the list height to the actual item count', () => {
-      expect(getQuickPanelHeights({ ...base, itemCount: 2 }).listHeight).toBe(2 * ITEM)
+      expect(getQuickPanelHeights({ ...base, itemCount: 2 }).listHeight).toBe(rows(2))
     })
 
     it('uses the read-only chrome height', () => {
       expect(getQuickPanelHeights({ ...base, readOnly: true }).panelMaxHeight).toBe(
-        base.pageSize * ITEM + READONLY_CHROME
+        rows(base.pageSize) + READONLY_CHROME
       )
     })
 
-    it('reserves a page slot for a bottom-fixed row', () => {
-      const { panelMaxHeight, listHeight } = getQuickPanelHeights({ ...base, fixedItemCount: 1 })
+    it('keeps a measured read-only footer visible when search results collapse', () => {
+      const measuredChrome = 82
 
-      expect(panelMaxHeight).toBe(base.pageSize * ITEM + DEFAULT_CHROME)
-      expect(listHeight).toBe((base.pageSize - 1) * ITEM)
+      expect(
+        getQuickPanelHeights({
+          ...base,
+          readOnly: true,
+          collapsed: true,
+          chromeHeight: measuredChrome
+        })
+      ).toEqual({ panelMaxHeight: measuredChrome, listHeight: 0 })
+    })
+
+    it('includes the rendered empty state when search results collapse', () => {
+      const measuredChrome = 82
+      const emptyStateHeight = 48
+
+      expect(
+        getQuickPanelHeights({
+          ...base,
+          readOnly: true,
+          collapsed: true,
+          chromeHeight: measuredChrome,
+          emptyStateHeight
+        })
+      ).toEqual({ panelMaxHeight: measuredChrome + emptyStateHeight, listHeight: 0 })
     })
   })
 
@@ -72,9 +96,9 @@ describe('getQuickPanelHeights', () => {
         itemCount: 2,
         availableHeight: available
       })
-      expect(panelMaxHeight).toBe(DEFAULT_CHROME + 2 * ITEM)
+      expect(panelMaxHeight).toBe(DEFAULT_CHROME + rows(2))
       expect(panelMaxHeight).not.toBe(available)
-      expect(listHeight).toBe(2 * ITEM)
+      expect(listHeight).toBe(rows(2))
     })
 
     it('uses content height when pageSize-capped content still fits', () => {
@@ -85,9 +109,9 @@ describe('getQuickPanelHeights', () => {
         itemCount: 50,
         availableHeight: available
       })
-      expect(panelMaxHeight).toBe(DEFAULT_CHROME + base.pageSize * ITEM)
+      expect(panelMaxHeight).toBe(DEFAULT_CHROME + rows(base.pageSize))
       expect(panelMaxHeight).not.toBe(available)
-      expect(listHeight).toBe(base.pageSize * ITEM)
+      expect(listHeight).toBe(rows(base.pageSize))
     })
 
     it('caps the panel at the available height and shrinks the list when content overflows', () => {
@@ -116,23 +140,9 @@ describe('getQuickPanelHeights', () => {
       expect(listHeight).toBe(3 * ITEM)
     })
 
-    it('keeps a bottom-fixed row outside the shrunken virtual list', () => {
-      const available = DEFAULT_CHROME + 3 * ITEM
-      const { panelMaxHeight, listHeight } = getQuickPanelHeights({
-        ...base,
-        fill: true,
-        fixedItemCount: 1,
-        itemCount: 50,
-        availableHeight: available
-      })
-
-      expect(panelMaxHeight).toBe(available)
-      expect(listHeight).toBe(2 * ITEM)
-    })
-
     it('never shrinks the panel below one row of chrome when the available space is tiny', () => {
       expect(getQuickPanelHeights({ ...base, fill: true, itemCount: 1, availableHeight: 10 }).panelMaxHeight).toBe(
-        DEFAULT_CHROME + ITEM
+        DEFAULT_CHROME + rows(1)
       )
     })
 
@@ -144,19 +154,6 @@ describe('getQuickPanelHeights', () => {
         availableHeight: 400
       })
       expect(panelMaxHeight).toBe(DEFAULT_CHROME)
-      expect(listHeight).toBe(0)
-    })
-
-    it('keeps the bottom-fixed row visible when collapsed', () => {
-      const { panelMaxHeight, listHeight } = getQuickPanelHeights({
-        ...base,
-        fill: true,
-        collapsed: true,
-        fixedItemCount: 1,
-        availableHeight: 400
-      })
-
-      expect(panelMaxHeight).toBe(DEFAULT_CHROME + ITEM)
       expect(listHeight).toBe(0)
     })
   })

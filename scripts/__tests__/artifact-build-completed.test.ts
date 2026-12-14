@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import artifactBuildCompleted, { normalizeArtifactFilePath } from '../artifact-build-completed'
+import artifactBuildCompleted, { normalizeArtifactFilePath } from '../packaging/artifact-build-completed'
 
 const PRODUCT_NAME = 'Cherry Studio'
 const VERSION = '2.0.9'
@@ -64,6 +64,7 @@ describe('artifactBuildCompleted', () => {
       safeArtifactName: 'Cherry-Studio-2.0.9-x86_64.AppImage',
       packager: {
         appInfo: { productName: PRODUCT_NAME, version: VERSION },
+        config: {},
         platform: { name: 'linux' }
       }
     }
@@ -74,5 +75,21 @@ describe('artifactBuildCompleted', () => {
     expect(buildResult.safeArtifactName).toBe('Cherry-Studio-2.0.9-linux-x64.AppImage')
     expect(fs.existsSync(source)).toBe(false)
     expect(fs.readFileSync(expected, 'utf8')).toBe('artifact')
+  })
+
+  it('propagates rename failures so packaging cannot continue with a stale path', () => {
+    const source = path.join(temporaryDirectory(), 'Cherry Studio-2.0.9-x86_64.AppImage')
+    const buildResult = {
+      file: source,
+      safeArtifactName: 'Cherry-Studio-2.0.9-x86_64.AppImage',
+      packager: {
+        appInfo: { productName: PRODUCT_NAME, version: VERSION },
+        config: {},
+        platform: { name: 'linux' }
+      }
+    }
+
+    expect(() => artifactBuildCompleted(buildResult)).toThrow()
+    expect(buildResult.file).toBe(source)
   })
 })

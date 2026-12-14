@@ -1,5 +1,6 @@
-import { cn } from '@cherrystudio/ui/lib/utils'
 import * as React from 'react'
+
+import { cn } from '@cherrystudio/ui/lib/utils'
 
 type PageHeaderProps = Omit<React.ComponentProps<'div'>, 'title'> & {
   title: React.ReactNode
@@ -14,11 +15,16 @@ function PageHeader({ title, titleClassName, action, bordered, className, ...pro
       data-slot="page-header"
       className={cn(
         'mt-2 mb-2 flex h-8 shrink-0 items-center justify-between gap-2 pr-3 pl-5',
-        bordered && 'border-border border-b',
+        bordered && 'border-b border-border',
         className
       )}
       {...props}>
-      <h2 className={cn('min-w-0 flex-1 truncate font-medium text-foreground text-sm leading-4', titleClassName)}>
+      <h2
+        // Truncates like `truncate`; the clip margin keeps the halo of a control in the title visible.
+        className={cn(
+          'min-w-0 flex-1 overflow-clip text-sm/(--line-height-body-sm) font-medium text-ellipsis whitespace-nowrap text-foreground [overflow-clip-margin:3px]',
+          titleClassName
+        )}>
         {title}
       </h2>
       {action}

@@ -1,9 +1,12 @@
-import { toast } from '@renderer/services/toast'
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ComponentProps } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type * as CherryUiModule from '@cherrystudio/ui'
+import { toast } from '@renderer/services/toast'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { ProviderList } from '../ProviderList'
 
@@ -15,17 +18,37 @@ const useReorderMock = vi.fn()
 const useOvmsSupportMock = vi.fn()
 const deleteProviderMock = vi.fn()
 const scrollIntoViewMock = vi.fn()
-const { providerEditorDrawerSpy } = vi.hoisted(() => ({
-  providerEditorDrawerSpy: vi.fn()
+const { providerEditorDrawerSpy, providerEditorModuleState } = vi.hoisted(() => ({
+  providerEditorDrawerSpy: vi.fn(),
+  providerEditorModuleState: { loaded: false }
 }))
 let providerItemRects: Record<string, { bottom: number; top: number }> = {}
 let scrollerRect = { bottom: 100, top: 0 }
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
-  const actual = await importOriginal<any>()
+  const actual = await importOriginal<typeof CherryUiModule>()
 
   return {
     ...actual,
+    ScrollArea: ({ viewportProps, ...props }: ComponentProps<typeof CherryUiModule.ScrollArea>) => (
+      <actual.ScrollArea
+        {...props}
+        viewportProps={{
+          ...viewportProps,
+          'data-testid': 'provider-list-scrollbar',
+          ref: (element) => {
+            if (element) {
+              element.getBoundingClientRect = () =>
+                ({
+                  bottom: scrollerRect.bottom,
+                  top: scrollerRect.top
+                }) as DOMRect
+            }
+            if (typeof viewportProps?.ref === 'function') viewportProps.ref(element)
+          }
+        }}
+      />
+    ),
     ReorderableList: ({ visibleItems, renderItem, onReorder, onReorderError }: any) => (
       <div data-provider-list-scroller>
         {visibleItems.map((item: any, index: number) => (
@@ -50,29 +73,6 @@ vi.mock('@renderer/hooks/useProvider', () => ({
 
 vi.mock('@renderer/hooks/useModel', () => ({
   useModels: (...args: any[]) => useModelsMock(...args)
-}))
-
-vi.mock('@renderer/components/Scrollbar', () => ({
-  default: ({ children, className, ref: passedRef }: any) => (
-    <div
-      className={className}
-      data-testid="provider-list-scrollbar"
-      ref={(element) => {
-        if (element) {
-          element.getBoundingClientRect = () =>
-            ({
-              bottom: scrollerRect.bottom,
-              top: scrollerRect.top
-            }) as DOMRect
-        }
-
-        if (typeof passedRef === 'function') {
-          passedRef(element)
-        }
-      }}>
-      {children}
-    </div>
-  )
 }))
 
 vi.mock('@data/hooks/useReorder', () => ({
@@ -119,12 +119,22 @@ vi.mock('../ProviderList/ProviderListItemWithContextMenu', () => ({
   )
 }))
 
-vi.mock('../ProviderList/ProviderEditorDrawer', () => ({
-  default: (props: any) => {
-    providerEditorDrawerSpy(props)
-    return <div data-testid="provider-editor-drawer" data-open={props.open ? 'true' : 'false'} />
+vi.mock('../ProviderList/ProviderEditorDrawer', () => {
+  providerEditorModuleState.loaded = true
+
+  return {
+    default: (props: any) => {
+      providerEditorDrawerSpy(props)
+      return (
+        <div data-testid="provider-editor-drawer" data-open={props.open ? 'true' : 'false'}>
+          <button type="button" onClick={props.onClose}>
+            close-provider-editor
+          </button>
+        </div>
+      )
+    }
   }
-}))
+})
 
 // The confirm-and-run dialog itself is covered by its own unit test; here we just let it run
 // the gated action (as if the user confirmed) and assert the delete flow.
@@ -198,6 +208,23 @@ describe('ProviderList', () => {
     )
   })
 
+  it('loads the provider editor only when the user opens it', async () => {
+    const user = userEvent.setup()
+
+    render(<ProviderList selectedProviderId="openai" onSelectProvider={vi.fn()} />)
+
+    expect(providerEditorModuleState.loaded).toBe(false)
+
+    await user.click(screen.getByRole('button', { name: '添加服务商' }))
+
+    expect(await screen.findByTestId('provider-editor-drawer')).toHaveAttribute('data-open', 'true')
+    expect(providerEditorModuleState.loaded).toBe(true)
+
+    await user.click(screen.getByRole('button', { name: 'close-provider-editor' }))
+
+    expect(screen.getByTestId('provider-editor-drawer')).toHaveAttribute('data-open', 'false')
+  })
+
   it('filters providers by search text and forwards selection', () => {
     const onSelectProvider = vi.fn()
 
@@ -217,28 +244,8 @@ describe('ProviderList', () => {
     expect(onSelectProvider).toHaveBeenCalledWith('anthropic')
   })
 
-  it('hides CherryAI from the provider list', () => {
-    useProvidersMock.mockReturnValue({
-      providers: [
-        ...providers,
-        {
-          id: 'cherryai',
-          name: 'CherryAI',
-          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
-          isEnabled: true
-        }
-      ],
-      createProvider: vi.fn()
-    })
-
-    render(<ProviderList selectedProviderId="openai" onSelectProvider={vi.fn()} />)
-
-    expect(screen.getByText('OpenAI')).toBeInTheDocument()
-    expect(screen.queryByText('CherryAI')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('provider-list-item-cherryai')).not.toBeInTheDocument()
-  })
-
-  it('offers only safe canonical preset sources to the custom provider editor', () => {
+  it('offers only safe canonical preset sources to the custom provider editor', async () => {
+    const user = userEvent.setup()
     const canonicalOpenAI = {
       ...providers[0],
       presetProviderId: 'openai',
@@ -271,15 +278,19 @@ describe('ProviderList', () => {
 
     render(<ProviderList selectedProviderId="openai" onSelectProvider={vi.fn()} />)
 
-    expect(providerEditorDrawerSpy).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        presetSources: [canonicalOpenAI, canonicalNewApi],
-        onSelectPreset: expect.any(Function)
-      })
-    )
+    await user.click(screen.getByRole('button', { name: '添加服务商' }))
+
+    await waitFor(() => {
+      expect(providerEditorDrawerSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          presetSources: [canonicalOpenAI, canonicalNewApi],
+          onSelectPreset: expect.any(Function)
+        })
+      )
+    })
   })
 
-  it('triggers add and reorder actions', () => {
+  it('triggers add and reorder actions', async () => {
     const reorderableProviders = [
       { ...providers[0], isEnabled: true },
       { ...providers[1], isEnabled: true }
@@ -292,10 +303,9 @@ describe('ProviderList', () => {
 
     render(<ProviderList selectedProviderId="openai" onSelectProvider={vi.fn()} />)
 
-    expect(useReorderMock).toHaveBeenCalledWith('/providers', { revalidateOnSuccess: false })
-    expect(screen.getByTestId('provider-editor-drawer')).toHaveAttribute('data-open', 'false')
+    expect(screen.queryByTestId('provider-editor-drawer')).not.toBeInTheDocument()
     fireEvent.click(screen.getAllByRole('button', { name: /添加/i })[0])
-    expect(screen.getByTestId('provider-editor-drawer')).toHaveAttribute('data-open', 'true')
+    expect(await screen.findByTestId('provider-editor-drawer')).toHaveAttribute('data-open', 'true')
 
     fireEvent.click(screen.getByRole('button', { name: 'trigger-reorder' }))
     expect(reorderSpy).toHaveBeenCalledWith([reorderableProviders[1], reorderableProviders[0]])
@@ -373,17 +383,18 @@ describe('ProviderList', () => {
     expect(scrollIntoViewMock).toHaveBeenCalledTimes(1)
   })
 
-  it('labels the provider filter icon button for assistive technology', () => {
-    render(<ProviderList selectedProviderId="openai" onSelectProvider={vi.fn()} />)
-
-    expect(screen.getByRole('button', { name: '筛选服务商' })).toBeInTheDocument()
-  })
-
-  it('restores the provider filter after leaving and returning to the page', () => {
+  it('applies a provider filter by keyboard and restores it when returning to the page', async () => {
+    const user = userEvent.setup()
     const first = render(<ProviderList selectedProviderId="openai" onSelectProvider={vi.fn()} />)
 
-    fireEvent.click(screen.getByRole('button', { name: '筛选服务商' }))
-    fireEvent.click(screen.getByRole('button', { name: '仅已禁用' }))
+    const trigger = screen.getByRole('button', { name: '筛选服务商' })
+    trigger.focus()
+    await user.keyboard('{Enter}{End}{ArrowUp}')
+    expect(screen.getByRole('menuitemradio', { name: '仅已启用' })).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getByRole('menuitemradio', { name: '仅已禁用' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(trigger).toHaveFocus())
 
     expect(MockUseCacheUtils.getPersistCacheValue('settings.provider.filter_mode')).toBe('disabled')
 
@@ -392,20 +403,9 @@ describe('ProviderList', () => {
 
     expect(screen.queryByText('OpenAI')).not.toBeInTheDocument()
     expect(screen.queryByText('Anthropic')).not.toBeInTheDocument()
-  })
 
-  it('keeps a single add action below the scrollable provider list', () => {
-    render(<ProviderList selectedProviderId="openai" onSelectProvider={vi.fn()} />)
-
-    const addButton = screen.getByRole('button', { name: '添加服务商' })
-    const scrollbar = screen.getByTestId('provider-list-scrollbar')
-    const filterButton = screen.getByRole('button', { name: '筛选服务商' })
-    const searchInput = screen.getByPlaceholderText('搜索模型平台...')
-    const searchWrap = searchInput.closest('div')
-
-    expect(scrollbar).not.toContainElement(addButton)
-    expect(scrollbar.compareDocumentPosition(addButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(searchWrap).toContainElement(filterButton)
+    await user.click(screen.getByRole('button', { name: '筛选服务商' }))
+    expect(screen.getByRole('menuitemradio', { name: '仅已禁用', checked: true })).toBeVisible()
   })
 
   it('surfaces reorder persistence errors', async () => {

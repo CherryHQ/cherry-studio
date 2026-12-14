@@ -1,27 +1,7 @@
-import { Button } from '@cherrystudio/ui/components/primitives/button'
-import { cn } from '@cherrystudio/ui/lib/utils'
 import type { ComponentType } from 'react'
 
-/**
- * @deprecated Presets no longer affect rendering — every preset renders the
- * same unified empty illustration, so all modules read as one product. Kept
- * for call-site compatibility only; existing `preset` usages are slated for
- * removal in a follow-up.
- */
-export type EmptyStatePreset =
-  | 'no-model'
-  | 'no-assistant'
-  | 'no-agent'
-  | 'no-knowledge'
-  | 'no-file'
-  | 'no-note'
-  | 'no-miniapp'
-  | 'no-code-tool'
-  | 'no-resource'
-  | 'no-translate'
-  | 'no-result'
-  | 'no-topic'
-  | 'no-session'
+import { Button } from '@cherrystudio/ui/components/primitives/button'
+import { cn } from '@cherrystudio/ui/lib/utils'
 
 type EmptyStateIcon = ComponentType<{ size?: number; className?: string; strokeWidth?: number }>
 
@@ -83,8 +63,6 @@ function EmptyIllustration({
 }
 
 export interface EmptyStateProps {
-  /** @deprecated No-op — the unified illustration renders regardless. Slated for removal. */
-  preset?: EmptyStatePreset
   /** Which unified illustration to render (ignored when `icon` is set). */
   illustration?: EmptyStateIllustration
   icon?: EmptyStateIcon

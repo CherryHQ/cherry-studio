@@ -1,15 +1,27 @@
 export const DEFAULT_TIMEOUT = 30 * 1000 * 60
 
+/**
+ * Idle-chunk bound for chat stream turns. Separate from `DEFAULT_TIMEOUT` on purpose: during a long
+ * silent reasoning phase the provider's only sign of life is an SSE comment, which never becomes a chunk.
+ */
+export const CHAT_STREAM_IDLE_TIMEOUT_MS = 120 * 1000 * 60
+
 export const DEFAULT_MAX_TOKENS = 8192
 
 /**
- * Context-compaction budget ratios, shared by both altitudes so their triggers
- * stay in lockstep: turn-start durable compaction (PersistentChatContextProvider)
- * and the in-loop prepareStep hook (inLoopCompaction). Recompact when the served
- * prompt exceeds TRIGGER×window; keep KEEP_BUDGET×window as recent verbatim turns.
+ * Keep budget for context compaction, shared by both altitudes so they stay in
+ * lockstep: turn-start durable compaction (PersistentChatContextProvider) and
+ * the in-loop prepareStep hook (inLoopCompaction) keep this fraction of the
+ * TRIGGER as recent verbatim turns.
+ *
+ * A fraction of the trigger, not of the window: the trigger is configurable
+ * (`contextSettings.compress.thresholdPercent`), and a window-relative keep
+ * budget would exceed the trigger below 30% — the turn-start lane would then
+ * never find a boundary (`planKeepBoundary` returns null) while the in-loop
+ * lane re-folded an already-folded prompt on every step. 0.375 keeps the
+ * default 80% trigger at exactly the 0.3×window budget this replaces.
  */
-export const CONTEXT_COMPACT_TRIGGER_RATIO = 0.8
-export const CONTEXT_COMPACT_KEEP_BUDGET_RATIO = 0.3
+export const CONTEXT_COMPACT_KEEP_BUDGET_OF_TRIGGER = 0.375
 
 /**
  * Budget for the compaction request itself. Compaction protects the window, but
@@ -66,5 +78,7 @@ export const MIN_INPUT_ROOM_RATIO = 0.2
 
 /** Internal Claude Agent SDK → Cherry API Gateway bridge for Codex priority requests. */
 export const CHERRY_FAST_MODE_HEADER = 'X-Cherry-Fast-Mode'
-/** Process-local credential proving that a gateway request originated inside Cherry. */
-export const CHERRY_INTERNAL_REQUEST_TOKEN_HEADER = 'X-Cherry-Internal-Request-Token'
+
+/** Internal Agent request selections, interpreted only after gateway authentication. */
+export const CHERRY_REASONING_EFFORT_HEADER = 'X-Cherry-Reasoning-Effort'
+export const CHERRY_SERVICE_TIER_HEADER = 'X-Cherry-Service-Tier'

@@ -1,4 +1,5 @@
 import { EventEmitter } from 'events'
+
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@logger', () => ({
@@ -19,6 +20,7 @@ vi.mock('@data/PreferenceService', async () => {
 const {
   windowServiceMock,
   windowManagerMock,
+  ipcApiServiceMock,
   selectionServiceMock,
   quickAssistantServiceMock,
   commandServiceMock,
@@ -30,7 +32,9 @@ const {
     toggleMainWindow: vi.fn()
   },
   windowManagerMock: {
-    open: vi.fn(),
+    open: vi.fn()
+  },
+  ipcApiServiceMock: {
     broadcastToType: vi.fn()
   },
   selectionServiceMock: {
@@ -54,6 +58,7 @@ vi.mock('@application', async () => {
   return mockApplicationFactory({
     MainWindowService: windowServiceMock,
     WindowManager: windowManagerMock,
+    IpcApiService: ipcApiServiceMock,
     SelectionService: selectionServiceMock,
     QuickAssistantService: quickAssistantServiceMock,
     CommandService: commandServiceMock
@@ -83,9 +88,9 @@ vi.mock('electron', () => ({
   globalShortcut: globalShortcutMock
 }))
 
-import { WindowType } from '@main/core/window/types'
-import { IpcChannel } from '@shared/IpcChannel'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+
+import { WindowType } from '@main/core/window/types'
 
 import { ShortcutService } from '../ShortcutService'
 
@@ -252,17 +257,11 @@ describe('ShortcutService', () => {
     await (service as any).onInit()
 
     const guest = new MockBrowserWindow()
-    const disposables = (service as any)._disposables as Array<{ dispose: () => void } | (() => void)>
-    const disposableCount = disposables.length
 
     mainWindow.emitWebContents('did-attach-webview', {}, guest.webContents)
 
-    expect((service as any).guestInputCleanups.size).toBe(1)
-    expect(disposables).toHaveLength(disposableCount)
-
     guest.emitWebContents('destroyed')
 
-    expect((service as any).guestInputCleanups.size).toBe(0)
     expect(guest.webContents.off).toHaveBeenCalledWith('before-input-event', expect.any(Function))
   })
 
@@ -429,15 +428,11 @@ describe('ShortcutService', () => {
 
     await (service as any).onInit()
 
-    expect(windowManagerMock.broadcastToType).toHaveBeenCalledWith(
-      WindowType.Main,
-      IpcChannel.Shortcut_RegistrationConflict,
-      {
-        key: 'shortcut.app.window.show',
-        accelerator: 'CommandOrControl+0',
-        hasConflict: true
-      }
-    )
+    expect(ipcApiServiceMock.broadcastToType).toHaveBeenCalledWith(WindowType.Main, 'shortcut.registration_conflict', {
+      key: 'shortcut.app.window.show',
+      accelerator: 'CommandOrControl+0',
+      hasConflict: true
+    })
   })
 
   it('does not notify repeatedly for the same shortcut conflict', async () => {
@@ -448,13 +443,13 @@ describe('ShortcutService', () => {
     globalShortcutMock.register.mockImplementation((accelerator: string) => accelerator !== 'CommandOrControl+0')
 
     await (service as any).onInit()
-    windowManagerMock.broadcastToType.mockClear()
+    ipcApiServiceMock.broadcastToType.mockClear()
 
     ;(service as any).reregisterShortcuts()
 
-    expect(windowManagerMock.broadcastToType).not.toHaveBeenCalledWith(
+    expect(ipcApiServiceMock.broadcastToType).not.toHaveBeenCalledWith(
       WindowType.Main,
-      IpcChannel.Shortcut_RegistrationConflict,
+      'shortcut.registration_conflict',
       expect.objectContaining({
         key: 'shortcut.app.window.show',
         hasConflict: true

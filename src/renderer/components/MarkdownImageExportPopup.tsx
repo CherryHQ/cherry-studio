@@ -1,5 +1,8 @@
+import React, { useEffect, useState } from 'react'
+
 import {
   Button,
+  ControlRow,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -12,7 +15,6 @@ import {
 import i18n from '@renderer/i18n/resolver'
 import type { ImageExportMode } from '@renderer/services/markdownImageExport'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
-import React, { useEffect, useState } from 'react'
 
 export interface MarkdownImageExportOptions {
   imageCount: number
@@ -67,12 +69,12 @@ const MarkdownImageExportContainer: React.FC<
             aria-label={i18n.t('chat.topics.export.image_mode.title')}
             className="gap-2">
             {options.map((option) => (
-              <label
+              <ControlRow
                 key={option.value}
-                className="flex h-9 cursor-pointer items-center gap-2 rounded-sm border px-3 text-sm hover:bg-accent">
-                <RadioGroupItem value={option.value} />
+                className="min-h-9 rounded-sm border px-3 py-2 hover:bg-accent"
+                control={<RadioGroupItem value={option.value} />}>
                 <span>{option.label}</span>
-              </label>
+              </ControlRow>
             ))}
           </RadioGroup>
           <p className="text-muted-foreground text-xs">{i18n.t('chat.topics.export.image_mode.cancel_hint')}</p>

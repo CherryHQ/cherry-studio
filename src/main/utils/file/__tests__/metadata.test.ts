@@ -2,10 +2,11 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import type { AbsoluteFilePath } from '@shared/types/file'
-import { KB } from '@shared/utils/constants'
 import iconv from 'iconv-lite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+import type { AbsoluteFilePath } from '@shared/types/file'
+import { KB } from '@shared/utils/constants'
 
 import { decodeTextBufferIfText, getFileType, isTextByContent, mimeToExt } from '../metadata'
 
@@ -103,6 +104,15 @@ describe('isTextByContent', () => {
   it('accepts an extensionless GBK text file', async () => {
     const f = path.join(tmp, 'gbk-no-ext')
     await writeFile(f, iconv.encode('这是一个没有扩展名的 GBK 文本文件，用于验证文件选择。', 'gbk'))
+    expect(await isTextByContent(f as AbsoluteFilePath)).toBe(true)
+  })
+
+  it('accepts UTF-8 Chinese text that made isbinaryfile throw while probing for protobuf', async () => {
+    const f = path.join(tmp, 'chinese-notes')
+    await writeFile(
+      f,
+      '题目  \n“755 年断裂论”：一次把中唐视为中国近代史开端的系统论证\n\n副标题  \n从象征秩序崩溃到晚期帝国拜占庭化的理论考古\n\n摘要  \n以“终极担保的脱落”为核心判准，本文提出：755 年安史之乱并非传统意义上的王朝危机，而是中国文明象征秩序的自杀点；宋—清 1100 余年乃一具制度仍运作、却已失生成力的“活死人帝国”。论文综合历史社会学、精神分析人类学、政治神学与新制'
+    )
     expect(await isTextByContent(f as AbsoluteFilePath)).toBe(true)
   })
 

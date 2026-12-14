@@ -1,17 +1,34 @@
-import { Input, PageSidePanelItem, Switch, Tooltip } from '@cherrystudio/ui'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import {
+  HelpTooltip,
+  InputNumber,
+  PageSidePanelItem,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch
+} from '@cherrystudio/ui'
 import { useProvider } from '@renderer/hooks/useProvider'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import {
   ANTHROPIC_CACHE_DEFAULT_LAST_N_MESSAGES,
-  ANTHROPIC_CACHE_DEFAULT_TOKEN_THRESHOLD
+  ANTHROPIC_CACHE_DEFAULT_TOKEN_THRESHOLD,
+  ANTHROPIC_CACHE_DEFAULT_TTL,
+  usesGatewayAutoCaching
 } from '@shared/ai/anthropicCache'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
-import type { EndpointDialect, Provider } from '@shared/data/types/provider'
+import {
+  ANTHROPIC_CACHE_TTL_OPTIONS,
+  type AnthropicCacheTtl,
+  type EndpointDialect,
+  type Provider
+} from '@shared/data/types/provider'
 import { isAnthropicSupportedProvider, resolveEndpointDialect } from '@shared/utils/provider'
-import { Info } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
 import ProviderSettingsDrawer from '../primitives/ProviderSettingsDrawer'
 import { drawerClasses } from '../primitives/ProviderSettingsPrimitives'
@@ -33,13 +50,16 @@ interface ApiOption {
 
 const CACHE_TOKEN_THRESHOLD_MAX = 100000
 const CACHE_LAST_N_MAX = 10
+const CACHE_TTL_LABELS = {
+  '5m': 'settings.provider.api.options.anthropic_cache.cache_ttl_5m',
+  '1h': 'settings.provider.api.options.anthropic_cache.cache_ttl_1h'
+} as const satisfies Record<AnthropicCacheTtl, string>
 
-function clampInteger(value: string, min: number, max: number): number {
-  const parsed = Number(value)
-  if (!Number.isFinite(parsed)) {
+function clampInteger(value: number | null, min: number, max: number): number {
+  if (value === null) {
     return min
   }
-  return Math.min(max, Math.max(min, Math.trunc(parsed)))
+  return Math.min(max, Math.max(min, Math.trunc(value)))
 }
 
 function apiOptionId(providerId: string, key: string): string {
@@ -52,13 +72,7 @@ function OptionTitle({ id, label, help }: { id: string; label: string; help: str
       <label htmlFor={id} className="min-w-0 cursor-pointer truncate">
         {label}
       </label>
-      <Tooltip content={help}>
-        <span
-          className="inline-flex size-4 shrink-0 items-center justify-center rounded-full text-foreground-tertiary"
-          aria-label={help}>
-          <Info className="size-3" aria-hidden />
-        </span>
-      </Tooltip>
+      <HelpTooltip content={help} />
     </span>
   )
 }
@@ -76,16 +90,21 @@ export default function ProviderApiOptionsDrawer({ providerId, open, onClose }: 
   const cacheTokenThreshold =
     cacheControl?.enabled === false ? 0 : (cacheControl?.tokenThreshold ?? ANTHROPIC_CACHE_DEFAULT_TOKEN_THRESHOLD)
   const cacheLastNMessages = cacheControl?.cacheLastNMessages ?? ANTHROPIC_CACHE_DEFAULT_LAST_N_MESSAGES
-  const [tokenThresholdDraft, setTokenThresholdDraft] = useState(String(cacheTokenThreshold))
-  const [cacheLastNDraft, setCacheLastNDraft] = useState(String(cacheLastNMessages))
+  const cacheTtl = cacheControl?.ttl ?? ANTHROPIC_CACHE_DEFAULT_TTL
+  // DO NOT DROP. The server merges `providerSettings` only at its top level, so a
+  // commit to either field replaces the whole nested `cacheControl` and has to carry
+  // the sibling's value. Reading that sibling from `provider` loses a just-saved one:
+  // the query is a round trip behind. See #19247.
+  const [tokenThresholdDraft, setTokenThresholdDraft] = useState(cacheTokenThreshold)
+  const [cacheLastNDraft, setCacheLastNDraft] = useState(cacheLastNMessages)
   const effectiveCacheTokenThreshold = clampInteger(tokenThresholdDraft, 0, CACHE_TOKEN_THRESHOLD_MAX)
 
   useEffect(() => {
     if (!open) {
       return
     }
-    setTokenThresholdDraft(String(cacheTokenThreshold))
-    setCacheLastNDraft(String(cacheLastNMessages))
+    setTokenThresholdDraft(cacheTokenThreshold)
+    setCacheLastNDraft(cacheLastNMessages)
   }, [cacheLastNMessages, cacheTokenThreshold, open])
 
   const openAIOptions = useMemo<ApiOption[]>(
@@ -182,30 +201,39 @@ export default function ProviderApiOptionsDrawer({ providerId, open, onClose }: 
     [handleSaveError, provider, updateProvider]
   )
 
-  const commitTokenThreshold = useCallback(() => {
-    const next = clampInteger(tokenThresholdDraft, 0, CACHE_TOKEN_THRESHOLD_MAX)
-    setTokenThresholdDraft(String(next))
-    updateCacheSettings({
-      enabled: next > 0,
-      tokenThreshold: next
-    })
-  }, [tokenThresholdDraft, updateCacheSettings])
+  const commitTokenThreshold = useCallback(
+    (value: number | null) => {
+      const next = clampInteger(value, 0, CACHE_TOKEN_THRESHOLD_MAX)
+      setTokenThresholdDraft(next)
+      updateCacheSettings({
+        enabled: next > 0,
+        tokenThreshold: next
+      })
+    },
+    [updateCacheSettings]
+  )
 
-  const commitCacheLastNMessages = useCallback(() => {
-    const next = clampInteger(cacheLastNDraft, 0, CACHE_LAST_N_MAX)
-    setCacheLastNDraft(String(next))
-    updateCacheSettings({
-      enabled: effectiveCacheTokenThreshold > 0,
-      tokenThreshold: effectiveCacheTokenThreshold,
-      cacheLastNMessages: next
-    })
-  }, [cacheLastNDraft, effectiveCacheTokenThreshold, updateCacheSettings])
+  const commitCacheLastNMessages = useCallback(
+    (value: number | null) => {
+      const next = clampInteger(value, 0, CACHE_LAST_N_MAX)
+      setCacheLastNDraft(next)
+      updateCacheSettings({
+        enabled: effectiveCacheTokenThreshold > 0,
+        tokenThreshold: effectiveCacheTokenThreshold,
+        cacheLastNMessages: next
+      })
+    },
+    [effectiveCacheTokenThreshold, updateCacheSettings]
+  )
 
   if (!provider) {
     return <ProviderSettingsDrawer open={open} onClose={onClose} title={t('settings.provider.api.options.label')} />
   }
 
-  const isSupportAnthropicPromptCache = isAnthropicSupportedProvider(provider)
+  const isSupportAnthropicPromptCache = isAnthropicSupportedProvider(provider) || usesGatewayAutoCaching(provider)
+  // The gateway owns cache placement (caching: 'auto'), so only the enable switch and the
+  // TTL hint apply there; threshold/placement controls are Anthropic-marker-path only.
+  const isGatewayAutoCache = usesGatewayAutoCaching(provider)
   const showCacheDetailOptions = effectiveCacheTokenThreshold > 0
   const cacheSystemMessage = cacheControl?.cacheSystemMessage ?? true
 
@@ -242,84 +270,134 @@ export default function ProviderApiOptionsDrawer({ providerId, open, onClose }: 
           <>
             {options.length > 0 ? <div className={drawerClasses.divider} /> : null}
             <div className="flex flex-col gap-4">
-              <PageSidePanelItem
-                title={
-                  <OptionTitle
-                    id={apiOptionId(providerId, 'cache-token-threshold')}
-                    label={t('settings.provider.api.options.anthropic_cache.token_threshold')}
-                    help={t('settings.provider.api.options.anthropic_cache.token_threshold_help')}
-                  />
-                }
-                action={
-                  <Input
-                    id={apiOptionId(providerId, 'cache-token-threshold')}
-                    type="number"
-                    min={0}
-                    max={CACHE_TOKEN_THRESHOLD_MAX}
-                    value={tokenThresholdDraft}
-                    onChange={(event) => setTokenThresholdDraft(event.target.value)}
-                    onBlur={commitTokenThreshold}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') {
-                        event.currentTarget.blur()
+              {isGatewayAutoCache ? (
+                <PageSidePanelItem
+                  title={
+                    <OptionTitle
+                      id={apiOptionId(providerId, 'cache-enable')}
+                      label={t('settings.provider.api.options.anthropic_cache.enable')}
+                      help={t('settings.provider.api.options.anthropic_cache.enable_help')}
+                    />
+                  }
+                  action={
+                    <Switch
+                      id={apiOptionId(providerId, 'cache-enable')}
+                      checked={effectiveCacheTokenThreshold > 0}
+                      onCheckedChange={(checked) =>
+                        updateCacheSettings({
+                          enabled: checked,
+                          tokenThreshold: checked ? ANTHROPIC_CACHE_DEFAULT_TOKEN_THRESHOLD : 0
+                        })
                       }
-                    }}
-                    className={cn(drawerClasses.input, 'h-9 w-24 shrink-0 text-center')}
-                  />
-                }
-              />
+                    />
+                  }
+                />
+              ) : (
+                <PageSidePanelItem
+                  title={
+                    <OptionTitle
+                      id={apiOptionId(providerId, 'cache-token-threshold')}
+                      label={t('settings.provider.api.options.anthropic_cache.token_threshold')}
+                      help={t('settings.provider.api.options.anthropic_cache.token_threshold_help')}
+                    />
+                  }
+                  action={
+                    <InputNumber
+                      id={apiOptionId(providerId, 'cache-token-threshold')}
+                      min={0}
+                      max={CACHE_TOKEN_THRESHOLD_MAX}
+                      step={1}
+                      value={tokenThresholdDraft}
+                      onBlur={commitTokenThreshold}
+                      className={cn(drawerClasses.input, 'h-9 w-24 shrink-0 text-center')}
+                    />
+                  }
+                />
+              )}
 
               {showCacheDetailOptions ? (
                 <>
                   <PageSidePanelItem
                     title={
                       <OptionTitle
-                        id={apiOptionId(providerId, 'cache-last-n')}
-                        label={t('settings.provider.api.options.anthropic_cache.cache_last_n')}
-                        help={t('settings.provider.api.options.anthropic_cache.cache_last_n_help')}
+                        id={apiOptionId(providerId, 'cache-ttl')}
+                        label={t('settings.provider.api.options.anthropic_cache.cache_ttl')}
+                        help={t('settings.provider.api.options.anthropic_cache.cache_ttl_help')}
                       />
                     }
                     action={
-                      <Input
-                        id={apiOptionId(providerId, 'cache-last-n')}
-                        type="number"
-                        min={0}
-                        max={CACHE_LAST_N_MAX}
-                        value={cacheLastNDraft}
-                        onChange={(event) => setCacheLastNDraft(event.target.value)}
-                        onBlur={commitCacheLastNMessages}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter') {
-                            event.currentTarget.blur()
-                          }
-                        }}
-                        className={cn(drawerClasses.input, 'h-9 w-24 shrink-0 text-center')}
-                      />
-                    }
-                  />
-
-                  <PageSidePanelItem
-                    title={
-                      <OptionTitle
-                        id={apiOptionId(providerId, 'cache-system-message')}
-                        label={t('settings.provider.api.options.anthropic_cache.cache_system')}
-                        help={t('settings.provider.api.options.anthropic_cache.cache_system_help')}
-                      />
-                    }
-                    action={
-                      <Switch
-                        id={apiOptionId(providerId, 'cache-system-message')}
-                        checked={cacheSystemMessage}
-                        onCheckedChange={(checked) =>
+                      <Select
+                        value={cacheTtl}
+                        onValueChange={(ttl) =>
                           updateCacheSettings({
                             enabled: effectiveCacheTokenThreshold > 0,
                             tokenThreshold: effectiveCacheTokenThreshold,
-                            cacheSystemMessage: checked
+                            ttl: ttl as AnthropicCacheTtl
                           })
-                        }
-                      />
+                        }>
+                        <SelectTrigger
+                          id={apiOptionId(providerId, 'cache-ttl')}
+                          className={cn(drawerClasses.selectTrigger, 'h-9 w-32 shrink-0 py-1')}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent align="end" className={drawerClasses.selectContent}>
+                          {ANTHROPIC_CACHE_TTL_OPTIONS.map((ttl) => (
+                            <SelectItem key={ttl} value={ttl}>
+                              {t(CACHE_TTL_LABELS[ttl])}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     }
                   />
+
+                  {!isGatewayAutoCache ? (
+                    <>
+                      <PageSidePanelItem
+                        title={
+                          <OptionTitle
+                            id={apiOptionId(providerId, 'cache-last-n')}
+                            label={t('settings.provider.api.options.anthropic_cache.cache_last_n')}
+                            help={t('settings.provider.api.options.anthropic_cache.cache_last_n_help')}
+                          />
+                        }
+                        action={
+                          <InputNumber
+                            id={apiOptionId(providerId, 'cache-last-n')}
+                            min={0}
+                            max={CACHE_LAST_N_MAX}
+                            step={1}
+                            value={cacheLastNDraft}
+                            onBlur={commitCacheLastNMessages}
+                            className={cn(drawerClasses.input, 'h-9 w-24 shrink-0 text-center')}
+                          />
+                        }
+                      />
+
+                      <PageSidePanelItem
+                        title={
+                          <OptionTitle
+                            id={apiOptionId(providerId, 'cache-system-message')}
+                            label={t('settings.provider.api.options.anthropic_cache.cache_system')}
+                            help={t('settings.provider.api.options.anthropic_cache.cache_system_help')}
+                          />
+                        }
+                        action={
+                          <Switch
+                            id={apiOptionId(providerId, 'cache-system-message')}
+                            checked={cacheSystemMessage}
+                            onCheckedChange={(checked) =>
+                              updateCacheSettings({
+                                enabled: effectiveCacheTokenThreshold > 0,
+                                tokenThreshold: effectiveCacheTokenThreshold,
+                                cacheSystemMessage: checked
+                              })
+                            }
+                          />
+                        }
+                      />
+                    </>
+                  ) : null}
                 </>
               ) : null}
             </div>

@@ -1,3 +1,8 @@
+import { sortBy } from 'es-toolkit/compat'
+import { AlertTriangle, ChevronRight } from 'lucide-react'
+import { useEffect, useId, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import {
   Alert,
   Avatar,
@@ -10,26 +15,21 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Input,
+  InputNumber,
   Label,
   SegmentedControl,
-  Switch
+  Switch,
+  HelpTooltip
 } from '@cherrystudio/ui'
 import { useIcon } from '@cherrystudio/ui/icons'
 import { showErrorDetailPopup } from '@renderer/components/ErrorDetailModal'
 import type { ModelCheckKeySelection } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
-import {
-  getModelHealthCheckSkipReason,
-  healthCheckErrorToDisplayString
-} from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
+import { getModelHealthCheckSkipReason } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
+import { healthCheckErrorToDisplayString } from '@renderer/services/modelHealthCheck'
 import { maskApiKey } from '@renderer/utils/api'
 import { getModelLogoRef } from '@renderer/utils/model'
 import type { Model } from '@shared/data/types/model'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
-import { sortBy } from 'es-toolkit/compat'
-import { AlertTriangle, ChevronRight } from 'lucide-react'
-import { useEffect, useId, useMemo, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
 import { drawerClasses } from '../primitives/ProviderSettingsPrimitives'
 import { useModelListHealthRun } from './modelListHealthContext'
@@ -190,7 +190,7 @@ function ApiKeyScopeField({
     return (
       <div className="space-y-2">
         <Label id={labelId}>{t('settings.models.check.key_scope')}</Label>
-        <p className="text-muted-foreground text-sm">{t('settings.models.check.no_api_keys')}</p>
+        <p className="text-muted-foreground text-sm">{t('message.error.enter.api.label')}</p>
       </div>
     )
   }
@@ -237,7 +237,15 @@ export default function ModelCheckDialog() {
   const [timeoutSeconds, setTimeoutSeconds] = useState(15)
   const [isStarting, setIsStarting] = useState(false)
   const effectiveAllKeySelection = getEffectiveKeySelection(allKeySelection, health.apiKeyEntries)
-  const sortedModels = useMemo(() => sortBy(health.models, 'name'), [health.models])
+  // Disabled models are never offered: the check only covers models the user enabled.
+  const sortedModels = useMemo(
+    () =>
+      sortBy(
+        health.models.filter((model) => model.isEnabled),
+        'name'
+      ),
+    [health.models]
+  )
   const checkableModels = useMemo(
     () => sortedModels.filter((model) => !getModelHealthCheckSkipReason(model)),
     [sortedModels]
@@ -343,7 +351,6 @@ export default function ModelCheckDialog() {
             {t(view === 'single' ? 'message.api.check.model.title' : 'settings.models.check.title')}
           </DialogTitle>
         </DialogHeader>
-
         {view === 'single' ? (
           <div className="space-y-4">
             <div className="space-y-3">
@@ -388,7 +395,6 @@ export default function ModelCheckDialog() {
                   <div className={drawerClasses.emptyInline}>{t('settings.provider.no_models_for_check')}</div>
                 )}
               </div>
-
               {health.canSelectApiKey ? (
                 <SingleApiKeyField
                   entries={enabledApiKeyEntries}
@@ -401,12 +407,11 @@ export default function ModelCheckDialog() {
                 />
               ) : null}
             </div>
-
             {singleErrorText ? (
               <button
                 type="button"
                 aria-label={`${t('message.api.connection.failed')}: ${singleErrorText}. ${t('common.detail')}`}
-                className="group w-full cursor-pointer rounded-lg border border-border border-l-[3px] border-l-error-border bg-transparent px-3.5 py-3 text-left text-[13px] transition-all duration-200 focus-visible:border-ring focus-visible:bg-accent/30 focus-visible:outline-none"
+                className="group w-full cursor-pointer rounded-lg border border-border border-l-[3px] border-l-error-border bg-transparent px-3.5 py-3 text-left text-[13px] transition-all duration-200 focus-visible:border-ring focus-visible:bg-accent/30"
                 onClick={handleShowConnectionErrorDetail}>
                 <div className="mb-1.5 flex items-center gap-2">
                   <div className="flex shrink-0 items-center justify-center text-error">
@@ -445,22 +450,21 @@ export default function ModelCheckDialog() {
               <div className="flex items-center justify-between gap-4">
                 <div>
                   <Label htmlFor="model-check-concurrent">{t('settings.models.check.enable_concurrent')}</Label>
-                  <p className="mt-1 text-muted-foreground text-xs">{t('settings.models.check.concurrent_hint')}</p>
+                  <HelpTooltip content={t('settings.models.check.concurrent_hint')} />
                 </div>
                 <Switch id="model-check-concurrent" checked={isConcurrent} onCheckedChange={setIsConcurrent} />
               </div>
               <div className="flex items-center justify-between gap-4">
                 <Label htmlFor="model-check-timeout">{t('settings.models.check.timeout')}</Label>
                 <div className="flex items-center gap-2">
-                  <Input
+                  <InputNumber
                     id="model-check-timeout"
-                    type="number"
                     min={5}
                     max={60}
+                    step={1}
                     value={timeoutSeconds}
                     className="w-24"
-                    onChange={(event) => setTimeoutSeconds(Number(event.target.value))}
-                    onBlur={() => setTimeoutSeconds(clampTimeout(timeoutSeconds))}
+                    onBlur={(value) => setTimeoutSeconds(value ?? 5)}
                   />
                   <span className="text-muted-foreground text-sm">{t('settings.models.check.timeout_unit')}</span>
                 </div>

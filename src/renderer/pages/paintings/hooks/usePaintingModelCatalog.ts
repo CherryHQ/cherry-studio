@@ -1,8 +1,9 @@
+import { useCallback, useMemo } from 'react'
+
 import { useModels } from '@renderer/hooks/useModel'
 import { getProviderDisplayName, useProviders } from '@renderer/hooks/useProvider'
 import { createUniqueModelId, type Model, MODEL_CAPABILITY, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { useCallback, useMemo } from 'react'
 
 import type { PaintingData } from '../model/types/paintingData'
 import type { ModelOption } from '../model/types/paintingModel'
@@ -23,6 +24,8 @@ export interface UsePaintingModelCatalogInput {
 
 export interface UsePaintingModelCatalogResult {
   selectorData: PaintingModelCatalogData
+  /** The selected provider's runtime row; carries the endpoint families the image call resolves through. */
+  currentProvider?: Provider
   currentModelOptions: ModelOption[]
   selectedModelOption?: ModelOption
   isLoading: boolean
@@ -181,6 +184,10 @@ export function usePaintingModelCatalog({
     () => optionsByProvider.get(currentProviderId) ?? [],
     [optionsByProvider, currentProviderId]
   )
+  const currentProvider = useMemo(
+    () => (currentProviderId ? providerMap.get(currentProviderId) : undefined),
+    [currentProviderId, providerMap]
+  )
   const selectedModelOption = useMemo(
     () => (normalizedApiModelId.length ? getModelOption(currentProviderId, normalizedApiModelId) : undefined),
     [normalizedApiModelId, currentProviderId, getModelOption]
@@ -188,6 +195,7 @@ export function usePaintingModelCatalog({
 
   return {
     selectorData,
+    currentProvider,
     currentModelOptions,
     selectedModelOption,
     isLoading,

@@ -1,6 +1,8 @@
+import { describe, expect, it } from 'vitest'
+
+import { wrapSteerReminder } from '@main/ai/steerReminder'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
-import { describe, expect, it } from 'vitest'
 
 import {
   hoistSystemMessages,
@@ -33,8 +35,11 @@ const ENDPOINT_CHAT_TARGETS: EndpointType[] = [
   ENDPOINT_TYPE.OPENAI_TEXT_COMPLETIONS
 ]
 
-const msg = (role: CherryUIMessage['role'], text: string, id: string = role): CherryUIMessage =>
-  ({ id, role, parts: [{ type: 'text', text }] }) as CherryUIMessage
+const msg = (role: CherryUIMessage['role'], text: string, id: string = role): CherryUIMessage => ({
+  id,
+  role,
+  parts: [{ type: 'text', text }]
+})
 
 describe('hoistSystemMessages', () => {
   it('merges non-leading system messages into the leading one, preserving order', () => {
@@ -60,17 +65,17 @@ describe('hoistSystemMessages', () => {
   it('returns the input untouched when only a leading system message is present', () => {
     const input = [msg('system', 'Base.'), msg('user', 'go'), msg('assistant', 'ok')]
 
-    expect(hoistSystemMessages(input)).toBe(input)
+    expect(hoistSystemMessages(input)).toEqual(input)
   })
 
   it('returns the input untouched when there is no system message at all', () => {
     const input = [msg('user', 'go'), msg('assistant', 'ok')]
 
-    expect(hoistSystemMessages(input)).toBe(input)
+    expect(hoistSystemMessages(input)).toEqual(input)
   })
 
   it('drops an empty system message rather than emitting a blank leading turn', () => {
-    const out = hoistSystemMessages([msg('user', 'go'), { id: 's', role: 'system', parts: [] } as CherryUIMessage])
+    const out = hoistSystemMessages([msg('user', 'go'), { id: 's', role: 'system', parts: [] }])
 
     expect(out.map((m) => m.role)).toEqual(['user'])
   })
@@ -78,7 +83,7 @@ describe('hoistSystemMessages', () => {
 
 describe('keepsSystemMessagesInPlace', () => {
   it('allows the chat endpoints whose converters were verified to pass a non-leading system through', () => {
-    expect(ENDPOINT_CHAT_TARGETS.filter(keepsSystemMessagesInPlace)).toEqual([
+    expect(ENDPOINT_CHAT_TARGETS.filter((endpoint) => keepsSystemMessagesInPlace(endpoint))).toEqual([
       ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
       ENDPOINT_TYPE.OPENAI_RESPONSES
     ])
@@ -98,10 +103,38 @@ describe('keepsSystemMessagesInPlace', () => {
 
 describe('positionInlineSystemMessages', () => {
   const inline = [msg('system', 'Base.', 's0'), msg('user', 'go'), msg('system', 'MCP connecting.', 's1')]
+  const history = [...inline, msg('assistant', 'Started.')]
+  const steer = wrapSteerReminder('Change the ending.')
+  const withSteer = [...history, msg('system', steer, 'steer')]
 
-  it('leaves them in place for a target that accepts them', () => {
-    expect(positionInlineSystemMessages(inline, ENDPOINT_TYPE.OPENAI_RESPONSES, betaHeaders(AGENT_SDK_BETAS))).toBe(
-      inline
+  it.each([
+    ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+    ENDPOINT_TYPE.OLLAMA_CHAT,
+    ENDPOINT_TYPE.OLLAMA_GENERATE,
+    ENDPOINT_TYPE.OPENAI_TEXT_COMPLETIONS,
+    undefined
+  ])('keeps authenticated Claude Code steers in place when %s needs the no-beta fallback', (endpoint) => {
+    const prefix = positionInlineSystemMessages(history, endpoint, undefined, true)
+    expect(positionInlineSystemMessages(withSteer, endpoint, undefined, true)).toEqual([
+      ...prefix,
+      msg('user', `Context from Claude Code runtime:\n${steer}`, 'steer')
+    ])
+  })
+
+  it.each([ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_RESPONSES])(
+    'preserves the steer as an inline system message when %s accepts it',
+    (endpoint) => {
+      expect(positionInlineSystemMessages(withSteer, endpoint, undefined, true)).toEqual(withSteer)
+    }
+  )
+
+  it('keeps Responses dialect behavior for external callers and negotiates the beta for Claude Code', () => {
+    const endpoint = ENDPOINT_TYPE.OPENAI_RESPONSES
+    const headers = betaHeaders(AGENT_SDK_BETAS)
+    expect(positionInlineSystemMessages(withSteer, endpoint, headers, false, 'open-responses')).toBe(withSteer)
+    expect(() => positionInlineSystemMessages(withSteer, endpoint, headers, true, 'open-responses')).toThrow(
+      expect.objectContaining({ status: 400, message: expect.stringContaining(MID_CONVERSATION_SYSTEM_BETA) })
     )
   })
 
@@ -131,7 +164,7 @@ describe('positionInlineSystemMessages', () => {
   it('rejects with a 400 the Agent SDK downgrades from when the client negotiated the beta', () => {
     let thrown: unknown
     try {
-      positionInlineSystemMessages(inline, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, betaHeaders(AGENT_SDK_BETAS))
+      positionInlineSystemMessages(withSteer, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, betaHeaders(AGENT_SDK_BETAS), true)
     } catch (error) {
       thrown = error
     }
@@ -175,6 +208,6 @@ describe('positionInlineSystemMessages', () => {
     const plain = [msg('system', 'Base.'), msg('user', 'go')]
     expect(
       positionInlineSystemMessages(plain, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, betaHeaders(AGENT_SDK_BETAS))
-    ).toBe(plain)
+    ).toEqual(plain)
   })
 })

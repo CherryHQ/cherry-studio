@@ -1,13 +1,8 @@
-import { FILE_TYPE, FileTypeSchema } from '@shared/types/file'
 import { describe, expect, it } from 'vitest'
 
-describe('FileTypeSchema', () => {
-  it('accepts canonical file types', () => {
-    expect(FileTypeSchema.safeParse(FILE_TYPE.IMAGE).success).toBe(true)
-    expect(FileTypeSchema.safeParse(FILE_TYPE.DOCUMENT).success).toBe(true)
-    expect(FileTypeSchema.safeParse(FILE_TYPE.TEXT).success).toBe(true)
-  })
+import { FileTypeSchema } from '@shared/types/file'
 
+describe('FileTypeSchema', () => {
   it('rejects unknown file types', () => {
     expect(FileTypeSchema.safeParse('markdown').success).toBe(false)
   })

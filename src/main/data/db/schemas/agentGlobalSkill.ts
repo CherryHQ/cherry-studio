@@ -12,17 +12,23 @@ export const agentGlobalSkillTable = sqliteTable(
     folderName: text().notNull(),
     source: text().notNull(),
     sourceUrl: text(),
+    sourcePluginId: text(),
     namespace: text(),
     author: text(),
     version: text(),
-    tags: text({ mode: 'json' }).$type<string[]>().notNull().default(sql`'[]'`),
+    tags: text({ mode: 'json' })
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'`),
     contentHash: text().notNull(),
     isEnabled: integer({ mode: 'boolean' }).notNull().default(false),
+    mirrorEnabled: integer({ mode: 'boolean' }).notNull().default(true),
     ...createUpdateTimestamps
   },
   (t) => [
     uniqueIndex('agent_global_skill_folder_name_unique').on(t.folderName),
     index('agent_global_skill_source_idx').on(t.source),
+    index('agent_global_skill_source_plugin_id_idx').on(t.sourcePluginId),
     index('agent_global_skill_is_enabled_idx').on(t.isEnabled)
   ]
 )

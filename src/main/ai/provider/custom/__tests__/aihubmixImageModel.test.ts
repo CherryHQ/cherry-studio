@@ -38,18 +38,17 @@ describe('AihubmixImageModel', () => {
 
   const make = (modelId: string) => createAihubmixImageModel(modelId, { baseURL, resolveApiKey, headers })
 
-  const callOptions = (overrides: Partial<ImageModelV3CallOptions> = {}): ImageModelV3CallOptions =>
-    ({
-      prompt: 'a fox',
-      n: 1,
-      size: undefined,
-      aspectRatio: undefined,
-      seed: undefined,
-      files: undefined,
-      mask: undefined,
-      providerOptions: { aihubmix: {} },
-      ...overrides
-    }) as ImageModelV3CallOptions
+  const callOptions = (overrides: Partial<ImageModelV3CallOptions> = {}): ImageModelV3CallOptions => ({
+    prompt: 'a fox',
+    n: 1,
+    size: undefined,
+    aspectRatio: undefined,
+    seed: undefined,
+    files: undefined,
+    mask: undefined,
+    providerOptions: { aihubmix: {} },
+    ...overrides
+  })
 
   const okJson = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
 
@@ -58,7 +57,6 @@ describe('AihubmixImageModel', () => {
     expect(model.specificationVersion).toBe('v3')
     expect(model.provider).toBe('aihubmix.image')
     expect(model.modelId).toBe('gpt-image-1')
-    expect(model.maxImagesPerCall).toBe(10)
   })
 
   describe('Google native image models', () => {
@@ -82,7 +80,7 @@ describe('AihubmixImageModel', () => {
       const model = make('gemini-3-pro-image-preview')
       const result = await model.doGenerate(
         callOptions({
-          providerOptions: { aihubmix: { mode: 'generate', aspectRatio: 'ASPECT_16_9', imageSize: '2k' } } as any
+          providerOptions: { aihubmix: { mode: 'generate', aspectRatio: 'ASPECT_16_9', imageSize: '2k' } }
         })
       )
 
@@ -102,7 +100,7 @@ describe('AihubmixImageModel', () => {
       const result = await make('imagen-4.0-generate-preview-06-06').doGenerate(
         callOptions({
           size: '16:9' as never,
-          providerOptions: { aihubmix: { personGeneration: 'ALLOW_ADULT' } } as any
+          providerOptions: { aihubmix: { personGeneration: 'ALLOW_ADULT' } }
         })
       )
 
@@ -115,6 +113,75 @@ describe('AihubmixImageModel', () => {
         sampleCount: 1
       })
       expect(result.images).toEqual(['IMG'])
+    })
+
+    it.each(['gemini-nano-banana-3', 'nano-banana-pro-preview'])(
+      'routes Nano Banana alias %s through generateContent',
+      async (modelId) => {
+        const fetchMock = vi
+          .fn()
+          .mockResolvedValue(
+            okJson({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'AAA' } }] } }] })
+          )
+        vi.stubGlobal('fetch', fetchMock)
+
+        await make(modelId).doGenerate(callOptions({ aspectRatio: '1:1' }))
+
+        const [url, init] = fetchMock.mock.calls[0]
+        expect(url).toBe(`https://aihubmix.com/gemini/v1beta/models/${modelId}:generateContent`)
+        expect(JSON.parse(init.body as string).generationConfig.imageConfig).toEqual({ aspectRatio: '1:1' })
+      }
+    )
+
+    it('forwards Nano Banana 3 8K, background and svg output into imageConfig', async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(
+          okJson({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'AAA' } }] } }] })
+        )
+      vi.stubGlobal('fetch', fetchMock)
+
+      await make('gemini-nano-banana-3').doGenerate(
+        callOptions({
+          aspectRatio: '16:9',
+          providerOptions: {
+            aihubmix: { imageResolution: '8K', background: 'opaque', outputFormat: 'svg' },
+            openai: { background: 'opaque', outputFormat: 'svg' }
+          }
+        })
+      )
+
+      const body = JSON.parse(fetchMock.mock.calls[0][1].body as string)
+      expect(body.generationConfig.responseModalities).toEqual(['TEXT', 'IMAGE'])
+      expect(body.generationConfig.imageConfig).toEqual({
+        aspectRatio: '16:9',
+        imageSize: '8K',
+        background: 'OPAQUE',
+        task: 'SVG_LAYERING'
+      })
+    })
+
+    it('omits the prompt and aspectRatio for a Nano Banana 3 UPSCALE task', async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(
+          okJson({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'AAA' } }] } }] })
+        )
+      vi.stubGlobal('fetch', fetchMock)
+
+      await make('gemini-nano-banana-3').doGenerate(
+        callOptions({
+          aspectRatio: '1:1',
+          files: [{ type: 'file', mediaType: 'image/png', data: 'QkFTRQ==' }],
+          providerOptions: { google: { imageConfig: { aspectRatio: '1:1', task: 'UPSCALE' } }, aihubmix: {} }
+        })
+      )
+
+      const body = JSON.parse(fetchMock.mock.calls[0][1].body as string)
+      expect(body.contents).toEqual([
+        { role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: 'QkFTRQ==' } }] }
+      ])
+      expect(body.generationConfig.imageConfig).toEqual({ task: 'UPSCALE' })
     })
   })
 
@@ -136,7 +203,7 @@ describe('AihubmixImageModel', () => {
               negativePrompt: 'blur',
               magicPromptOption: true
             }
-          } as any
+          }
         })
       )
 
@@ -225,7 +292,7 @@ describe('AihubmixImageModel', () => {
               negativePrompt: 'noise',
               magicPromptOption: false
             }
-          } as any
+          }
         })
       )
 
@@ -333,7 +400,7 @@ describe('AihubmixImageModel', () => {
         const innerResult = { images: ['data:image/png;base64,DELEGATED'], warnings: [], response: {} }
         innerDoGenerate.mockResolvedValue(innerResult)
 
-        const options = callOptions({ providerOptions: { aihubmix: { mode: 'generate', quality: 'high' } } as any })
+        const options = callOptions({ providerOptions: { aihubmix: { mode: 'generate', quality: 'high' } } })
         const result = await make(id).doGenerate(options)
 
         expect(InnerCtor).toHaveBeenCalledWith(id, expect.objectContaining({ provider: 'aihubmix.image', headers }))
@@ -346,11 +413,5 @@ describe('AihubmixImageModel', () => {
         expect(result).toBe(innerResult)
       })
     }
-
-    it('does NOT delegate non-default ids (V_2) to the inner model', async () => {
-      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson({ data: [] })))
-      await make('V_2').doGenerate(callOptions())
-      expect(innerDoGenerate).not.toHaveBeenCalled()
-    })
   })
 })

@@ -1,16 +1,21 @@
+import type { CallToolResult } from '@modelcontextprotocol/client'
+import { type JSONSchema7, type Tool } from 'ai'
+
 import { application } from '@application'
 import { loggerService } from '@logger'
-import type { McpCallToolResponse } from '@main/ai/mcp/types'
+import type { McpInteractionContext } from '@main/ai/mcp/connections/McpConnection'
+import { registerMcpToolResources } from '@main/ai/messages/mcpToolResources'
 import { mcpServerService } from '@main/data/services/McpServerService'
 import { isMcpToolForcePromptBySource } from '@shared/ai/tools/mcpSourcePolicy'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpTool } from '@shared/types/mcp'
-import { jsonSchema, type JSONSchema7, type Tool } from 'ai'
+import type { McpAppReference } from '@shared/types/mcpApp'
 
 import { getRequestContext } from '../context'
+import { createMcpInputSchema } from '../mcpSchema'
 import { registry, type ToolRegistry } from '../registry'
 import type { ToolEntry } from '../types'
-import { mcpResultToTextSummary } from './utils'
+import { mcpResultToModelOutput, mcpResultToTextSummary } from './utils'
 
 const logger = loggerService.withContext('mcpTools')
 
@@ -27,6 +32,18 @@ function resolveActiveServerById(serverId: string): McpServer | undefined {
   return server?.isActive ? server : undefined
 }
 
+function interactionContext(options: Parameters<NonNullable<Tool['execute']>>[1]): McpInteractionContext | undefined {
+  const request = getRequestContext(options)
+  if (!request?.windowId || !request.topicId) return undefined
+
+  return {
+    windowId: request.windowId,
+    topicId: request.topicId,
+    model: request.model,
+    roots: request.roots
+  }
+}
+
 /** Build the AI SDK Tool wrapper around a single McpTool. */
 function createMcpTool(mcpTool: McpTool, forcePrompt: boolean): Tool {
   const metadata = {
@@ -40,7 +57,7 @@ function createMcpTool(mcpTool: McpTool, forcePrompt: boolean): Tool {
     type: 'function',
     description: mcpTool.description || mcpTool.name,
     metadata: { cherry: { tool: metadata } },
-    inputSchema: jsonSchema(mcpTool.inputSchema as JSONSchema7),
+    inputSchema: createMcpInputSchema(mcpTool.inputSchema as JSONSchema7),
     needsApproval: async () => forcePrompt,
     execute: async (args: Record<string, unknown>, options) => {
       const { toolCallId, abortSignal } = options
@@ -48,31 +65,40 @@ function createMcpTool(mcpTool: McpTool, forcePrompt: boolean): Tool {
       if (!server) {
         throw new Error(`MCP server ${mcpTool.serverId} is not active or no longer registered`)
       }
-      const result: McpCallToolResponse = await application.get('McpRuntimeService').callTool({
+      let appReference: McpAppReference | undefined
+      const result: CallToolResult = await application.get('McpRuntimeService').callTool({
         serverId: server.id,
         name: mcpTool.name,
         args,
+        audience: 'model',
+        onAppResult: (reference) => {
+          appReference = reference
+        },
         callId: toolCallId,
         // Isolation scope for abort-by-id: provider call ids (e.g. "call_0") can collide
         // across topics, and the renderer's abort presents the same topicId.
         scope: getRequestContext(options)?.topicId,
-        signal: abortSignal
+        signal: abortSignal,
+        interactionContext: interactionContext(options)
       })
 
       if (result.isError) {
         throw new Error(mcpResultToTextSummary(result) || 'MCP tool call failed')
       }
 
-      // Full McpCallToolResponse for the renderer's ToolUIPart (multimodal
-      // parts intact); `toModelOutput` below produces the string view.
+      const resources = getRequestContext(options)?.mcpToolResources
+      if (resources) registerMcpToolResources(resources, result, metadata)
+
+      // Full CallToolResult for the renderer's ToolUIPart (multimodal
+      // parts intact); `toModelOutput` below produces the model's view.
       return {
         ...result,
-        metadata
+        metadata: appReference ? { ...metadata, app: appReference, appInput: args } : metadata
       }
     },
     toModelOutput({ output }) {
-      const result = output as McpCallToolResponse
-      return { type: 'text' as const, value: mcpResultToTextSummary(result) }
+      // Model and wire capabilities are applied by the request's media routing.
+      return mcpResultToModelOutput(output as CallToolResult, mcpTool.serverId)
     }
   }
 }
@@ -137,15 +163,21 @@ export async function syncMcpToolsToRegistry(
     if (selectedToolIds && freshNames.size === selectedToolIds.size) break
     const namespace = namespaceForServer(server.id)
     try {
-      const enabledTools = application.get('McpCatalogService').listTools(server.id, { includeDisabled: false })
+      const enabledTools = application.get('McpCatalogService').listTools(server.id, { audience: 'model' })
       const scopedTools = selectedToolIds ? enabledTools.filter((tool) => selectedToolIds.has(tool.id)) : enabledTools
       if (!selectedToolIds || scopedTools.length > 0) targetNamespaces.add(namespace)
+      const freshEntries: ToolEntry[] = []
+      const freshServerNames = new Set<string>()
       for (const mcpTool of scopedTools) {
         // A wire id encodes serverId + protocol tool name, so a repeat can only be the
         // same identity listed twice by one server. First wins.
-        if (freshNames.has(mcpTool.id)) continue
-        reg.register(toEntry(mcpTool, server))
-        freshNames.add(mcpTool.id)
+        if (freshNames.has(mcpTool.id) || freshServerNames.has(mcpTool.id)) continue
+        freshEntries.push(toEntry(mcpTool, server))
+        freshServerNames.add(mcpTool.id)
+      }
+      for (const entry of freshEntries) {
+        reg.register(entry)
+        freshNames.add(entry.name)
       }
       refreshedNamespaces.add(namespace)
     } catch (error) {

@@ -1,12 +1,14 @@
-import { ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { describe, expect, it } from 'vitest'
+
+import { MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { isAudioModel, isVideoModel, isVisionModel } from '@shared/utils/model'
 
 import {
   areModelClassificationsEqual,
   buildModelCapabilities,
   buildModelInputModalities,
+  getInitialAddModelFormState,
   getInitialModelClassification,
-  MODEL_ENDPOINT_OPTIONS,
   splitModelIds
 } from './helpers'
 
@@ -21,16 +23,6 @@ function makeModel(overrides: Partial<Model> = {}): Model {
 describe('model drawer classification helpers', () => {
   it('normalizes comma-separated model IDs without creating duplicates', () => {
     expect(splitModelIds(' alpha, beta, alpha, ,beta ')).toEqual(['alpha', 'beta'])
-  })
-
-  it('offers an endpoint for every editable non-text model consumer', () => {
-    expect(MODEL_ENDPOINT_OPTIONS.map((option) => option.id)).toEqual(
-      expect.arrayContaining([
-        ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION,
-        ENDPOINT_TYPE.OPENAI_EMBEDDINGS,
-        ENDPOINT_TYPE.JINA_RERANK
-      ])
-    )
   })
 
   it('separates model type, capabilities, and input modalities', () => {
@@ -63,6 +55,26 @@ describe('model drawer classification helpers', () => {
       MODALITY.IMAGE,
       MODALITY.AUDIO
     ])
+  })
+
+  describe.each([
+    [MODALITY.IMAGE, MODEL_CAPABILITY.IMAGE_RECOGNITION, isVisionModel],
+    [MODALITY.AUDIO, MODEL_CAPABILITY.AUDIO_RECOGNITION, isAudioModel],
+    [MODALITY.VIDEO, MODEL_CAPABILITY.VIDEO_RECOGNITION, isVideoModel]
+  ] as const)('%s editor/runtime parity', (modality, capability, isEnabled) => {
+    for (const inputModalities of [undefined, [], [MODALITY.TEXT], [MODALITY.TEXT, modality]]) {
+      it.each([false, true])(
+        `matches runtime with inputs=${JSON.stringify(inputModalities)}, recognition=%s`,
+        (recognition) => {
+          const model = makeModel({
+            capabilities: recognition ? [capability] : [],
+            inputModalities
+          })
+          const classification = getInitialModelClassification(model)
+          expect(classification.inputModalities.has(modality)).toBe(isEnabled(model))
+        }
+      )
+    }
   })
 
   it('switches between editable model types without disabling independent capabilities', () => {
@@ -110,5 +122,26 @@ describe('model drawer classification helpers', () => {
 
     expect(capabilities).toEqual([MODEL_CAPABILITY.IMAGE_GENERATION])
     expect(getInitialModelClassification(makeModel({ capabilities })).primaryType).toBe('image')
+  })
+})
+
+describe('getInitialAddModelFormState', () => {
+  it('keeps persisted token limits numeric and uses null for missing limits', () => {
+    const form = getInitialAddModelFormState({
+      model: makeModel({
+        id: 'openai::gpt-test',
+        name: 'GPT Test',
+        contextWindow: 128_000,
+        maxInputTokens: 64_000
+      })
+    })
+
+    expect(form).toEqual(
+      expect.objectContaining({
+        contextWindow: 128_000,
+        maxInputTokens: 64_000,
+        maxOutputTokens: null
+      })
+    )
   })
 })

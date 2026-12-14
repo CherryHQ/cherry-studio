@@ -1,5 +1,6 @@
+import DOMPurify, { type Config } from 'dompurify'
+
 import { makeSvgSizeAdaptive } from '@renderer/utils/image'
-import DOMPurify from 'dompurify'
 
 /**
  * Renders an SVG string inside a host element's Shadow DOM to ensure style encapsulation.
@@ -8,19 +9,29 @@ import DOMPurify from 'dompurify'
  *
  * @param svgContent The SVG string to render.
  * @param hostElement The container element that will host the Shadow DOM.
+ * @param options.fit `width` (default) scales to the host's width; `contain` also fits its height and centres the
+ *   SVG, never enlarging it past its intrinsic size.
+ * @param options.sanitize SVG sanitization policy when the renderer needs tighter restrictions.
  * @throws An error if the SVG content is invalid or cannot be parsed.
  */
-export function renderSvgInShadowHost(svgContent: string, hostElement: HTMLElement): void {
+export function renderSvgInShadowHost(
+  svgContent: string,
+  hostElement: HTMLElement,
+  { fit = 'width', sanitize }: { fit?: 'width' | 'contain'; sanitize?: Config } = {}
+): void {
   if (!hostElement) {
     throw new Error('Host element for SVG rendering is not available.')
   }
 
   // Sanitize the SVG content
-  const sanitizedContent = DOMPurify.sanitize(svgContent, {
-    ADD_TAGS: ['animate', 'foreignObject', 'use'],
-    ADD_ATTR: ['from', 'to'],
-    HTML_INTEGRATION_POINTS: { foreignobject: true }
-  })
+  const sanitizedContent = DOMPurify.sanitize(
+    svgContent,
+    sanitize ?? {
+      ADD_TAGS: ['animate', 'foreignObject', 'use'],
+      ADD_ATTR: ['from', 'to'],
+      HTML_INTEGRATION_POINTS: { foreignobject: true }
+    }
+  )
 
   const shadowRoot = hostElement.shadowRoot || hostElement.attachShadow({ mode: 'open' })
 
@@ -44,6 +55,12 @@ export function renderSvgInShadowHost(svgContent: string, hostElement: HTMLEleme
       height: 100%;
     }
   `
+  if (fit === 'contain') {
+    style.textContent += `
+      :host { display: flex; align-items: center; justify-content: center; box-sizing: border-box; }
+      svg { height: 100%; }
+    `
+  }
 
   // Clear previous content and append new style
   shadowRoot.innerHTML = ''
@@ -82,6 +99,15 @@ export function renderSvgInShadowHost(svgContent: string, hostElement: HTMLEleme
   if (svgElement instanceof SVGSVGElement) {
     // Standardize the SVG element for proper scaling
     makeSvgSizeAdaptive(svgElement)
+    if (fit === 'contain') {
+      const intrinsicHeight = Number(
+        svgElement
+          .getAttribute('viewBox')
+          ?.trim()
+          .split(/[\s,]+/)[3]
+      )
+      if (intrinsicHeight > 0) svgElement.style.setProperty('max-height', `${intrinsicHeight}px`)
+    }
 
     // Append the SVG element to the shadow root
     shadowRoot.appendChild(svgElement)

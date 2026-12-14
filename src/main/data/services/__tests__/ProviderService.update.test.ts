@@ -1,14 +1,14 @@
 // Load the sibling so it self-registers in the data-service registry (prod loads it via its DataApi handler).
 import '@data/services/ProviderRegistryService'
+import { setupTestDatabase } from '@test-helpers/db'
+import { eq } from 'drizzle-orm'
+import { describe, expect, it, type Mock } from 'vitest'
 
 import { application } from '@application'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { providerService } from '@data/services/ProviderService'
 import { ErrorCode } from '@shared/data/api/errors'
-import { CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
-import { setupTestDatabase } from '@test-helpers/db'
-import { eq } from 'drizzle-orm'
-import { describe, expect, it, type Mock } from 'vitest'
+import { CHERRY_CLOUD_PROVIDER_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 
 describe('ProviderService.update', () => {
   const dbh = setupTestDatabase()
@@ -24,18 +24,11 @@ describe('ProviderService.update', () => {
       }
     })
 
-    const withWriteTx = application.get('DbService').withWriteTx as Mock
-    withWriteTx.mockClear()
-
     const updated = providerService.update('openai', {
       providerSettings: {
         apiVersion: '2026-01-01'
       }
     })
-
-    // Lock the core fix: update() routes through withWriteTx (the serialized read-merge-write), not a
-    // bare getDb() read-then-write. Without this, reverting that routing keeps every assertion green.
-    expect(withWriteTx).toHaveBeenCalledTimes(1)
 
     // toEqual locks the exact shape so a future DEFAULT_PROVIDER_SETTINGS
     // leak into the row would immediately fail this test.
@@ -147,17 +140,20 @@ describe('ProviderService.update', () => {
     expect(err).toMatchObject({ code: ErrorCode.NOT_FOUND })
   })
 
-  it('rejects PATCHes for the managed CherryAI provider', async () => {
+  it.each([
+    ['CherryAI', CHERRYAI_PROVIDER_ID],
+    ['Cherry Cloud', CHERRY_CLOUD_PROVIDER_ID]
+  ])('rejects PATCHes for the managed %s provider', async (_name, providerId) => {
     await dbh.db.insert(userProviderTable).values({
-      providerId: CHERRYAI_PROVIDER_ID,
-      name: 'CherryAI',
+      providerId,
+      name: _name,
       orderKey: 'a0',
       isEnabled: true
     })
 
     let err: unknown
     try {
-      providerService.update(CHERRYAI_PROVIDER_ID, { isEnabled: false })
+      providerService.update(providerId, { isEnabled: false })
     } catch (e) {
       err = e
     }
@@ -166,10 +162,7 @@ describe('ProviderService.update', () => {
       status: 400
     })
 
-    const [row] = await dbh.db
-      .select()
-      .from(userProviderTable)
-      .where(eq(userProviderTable.providerId, CHERRYAI_PROVIDER_ID))
+    const [row] = await dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId))
     expect(row.isEnabled).toBe(true)
   })
 

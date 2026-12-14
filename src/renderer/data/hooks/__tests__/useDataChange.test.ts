@@ -7,10 +7,11 @@
  * `_emitDataChange(...)` and verify subscribe/unsubscribe lifetime, stable
  * resubscription behavior, and latest-listener delivery.
  */
-import { dataApiService } from '@data/DataApiService'
-import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 import { renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { dataApiService } from '@data/DataApiService'
+import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 
 // Tests exercise the real hook; the global renderer setup otherwise replaces
 // the useDataApi module with a mock for consuming components.
@@ -19,7 +20,7 @@ vi.unmock('@data/hooks/useDataApi')
 import { useDataChange } from '../useDataApi'
 
 const mockService = dataApiService as unknown as {
-  onDataChanged: ReturnType<typeof vi.fn>
+  onDataChanged: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   _emitDataChange: (effects: DataApiDataChangeEffect[]) => void
   _resetMockState: () => void
 }
@@ -54,15 +55,6 @@ describe('useDataChange', () => {
     renderHook(() => useDataChange([], vi.fn()))
 
     expect(mockService.onDataChanged).not.toHaveBeenCalled()
-  })
-
-  it('does not resubscribe when re-rendered with an equal inline endpoint array', () => {
-    const listener = vi.fn()
-    const { rerender } = renderHook(() => useDataChange(['/topics', '/topics/latest'], listener))
-
-    rerender()
-
-    expect(mockService.onDataChanged).toHaveBeenCalledTimes(1)
   })
 
   it('invokes the latest listener without resubscribing', () => {

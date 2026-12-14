@@ -1,10 +1,12 @@
+import type { BrowserWindow, WebContents } from 'electron'
+import { globalShortcut } from 'electron'
+
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isMac } from '@main/core/platform'
 import { WindowType } from '@main/core/window/types'
 import type { PreferenceKeyType, PreferenceShortcutType } from '@shared/data/preference/preferenceTypes'
-import { IpcChannel } from '@shared/IpcChannel'
 import type {
   CommandShortcutPreferenceKey,
   ContextReader,
@@ -22,8 +24,6 @@ import {
   resolveCommandKeybinding
 } from '@shared/utils/command'
 import { getShortcutBindingFromKeyboardEvent } from '@shared/utils/shortcut'
-import type { BrowserWindow, WebContents } from 'electron'
-import { globalShortcut } from 'electron'
 
 const logger = loggerService.withContext('ShortcutService')
 type ShortcutHandler = (window?: BrowserWindow) => void
@@ -38,6 +38,8 @@ const mainKeybindings = REGISTERED_KEYBINDINGS.filter((rule) => rule.scope !== '
 const relevantKeybindings = mainKeybindings.filter(
   (rule) =>
     !(isMac && rule.command === 'app.settings.open') &&
+    // The native app menu owns the window-close accelerator on macOS.
+    rule.command !== 'app.window.close' &&
     (!rule.supportedPlatforms || rule.supportedPlatforms.includes(process.platform as SupportedPlatform))
 )
 
@@ -329,6 +331,6 @@ export class ShortcutService extends BaseService {
     accelerator?: string
     hasConflict: boolean
   }): void {
-    application.get('WindowManager').broadcastToType(WindowType.Main, IpcChannel.Shortcut_RegistrationConflict, payload)
+    application.get('IpcApiService').broadcastToType(WindowType.Main, 'shortcut.registration_conflict', payload)
   }
 }

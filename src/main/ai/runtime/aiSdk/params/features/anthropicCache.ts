@@ -1,7 +1,7 @@
 /**
  * Anthropic Prompt Caching Middleware
  *
- * Adds `providerOptions.anthropic.cacheControl = { type: 'ephemeral' }` markers
+ * Adds `providerOptions.anthropic.cacheControl` markers
  * on qualifying system / tool / trailing-message breakpoints so Anthropic-compatible
  * providers re-use stable prompt prefixes.
  *
@@ -9,21 +9,24 @@
  */
 
 import type { LanguageModelV3CallOptions, LanguageModelV3FunctionTool, LanguageModelV3Message } from '@ai-sdk/provider'
-import { definePlugin } from '@cherrystudio/ai-core'
-import { resolveAnthropicCacheSettings } from '@shared/ai/anthropicCache'
-import type { Assistant } from '@shared/data/types/assistant'
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
-import type { Provider } from '@shared/data/types/provider'
+import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import type { LanguageModelMiddleware } from 'ai'
 import { estimateTokenCount } from 'tokenx'
 
-import { VOLATILE_PROMPT_VARIABLES } from '../../../../../utils/prompt'
+import { definePlugin } from '@cherrystudio/ai-core'
+import { resolveAnthropicCacheSettings } from '@shared/ai/anthropicCache'
+import { VOLATILE_PROMPT_VARIABLES } from '@shared/ai/promptVariables'
+import type { Assistant } from '@shared/data/types/assistant'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import type { AnthropicCacheTtl, Provider } from '@shared/data/types/provider'
+
 import type { RequestFeature } from '../feature'
 
 const MAX_CACHE_BREAKPOINTS = 4
-const cacheProviderOptions = {
-  anthropic: { cacheControl: { type: 'ephemeral' } }
-} as const
+
+function getCacheControl(ttl: AnthropicCacheTtl) {
+  return ttl === '1h' ? ({ type: 'ephemeral', ttl } as const) : ({ type: 'ephemeral' } as const)
+}
 
 function hasVolatilePromptVariables(assistant: Assistant | undefined): boolean {
   const prompt = assistant?.prompt
@@ -68,14 +71,17 @@ function isFunctionTool(
   return tool.type === 'function'
 }
 
-function withCacheProviderOptions<T extends { providerOptions?: unknown }>(value: T): T {
+function withCacheProviderOptions<T extends { providerOptions?: unknown }>(
+  value: T,
+  cacheControl: ReturnType<typeof getCacheControl>
+): T {
   return {
     ...value,
     providerOptions: {
       ...(value.providerOptions && typeof value.providerOptions === 'object' ? value.providerOptions : {}),
       anthropic: {
-        ...(value.providerOptions as { anthropic?: object } | undefined)?.anthropic,
-        cacheControl: cacheProviderOptions.anthropic.cacheControl
+        ...((value as Holder).providerOptions as { anthropic?: object } | undefined)?.anthropic,
+        cacheControl
       }
     }
   }
@@ -131,27 +137,150 @@ function applyToolCacheMarker(
   markerIndex: number,
   toolPrefixTokens: number,
   tokenThreshold: number,
-  budget: CacheBreakpointBudget
+  budget: CacheBreakpointBudget,
+  cacheControl: ReturnType<typeof getCacheControl>
 ): LanguageModelV3CallOptions['tools'] {
   if (!sortedTools?.length || markerIndex === -1 || toolPrefixTokens < tokenThreshold || !budget.use())
     return sortedTools
 
   const markedTools = [...sortedTools]
-  markedTools[markerIndex] = withCacheProviderOptions(markedTools[markerIndex] as LanguageModelV3FunctionTool)
+  markedTools[markerIndex] = withCacheProviderOptions(
+    markedTools[markerIndex] as LanguageModelV3FunctionTool,
+    cacheControl
+  )
   return markedTools
+}
+
+type Holder = { providerOptions?: unknown }
+type HolderPath = (string | number)[]
+
+function clampCacheMarkers(params: LanguageModelV3CallOptions, selected: Set<string>): LanguageModelV3CallOptions {
+  const holders: { path: HolderPath; key: string; rank: number }[] = []
+  const inspect = (value: unknown, path: HolderPath): boolean => {
+    const anthropic = (
+      (value as Holder).providerOptions as
+        | { anthropic?: { cacheControl?: { ttl?: string }; cache_control?: { ttl?: string } } }
+        | undefined
+    )?.anthropic
+    const marker = anthropic?.cacheControl ?? anthropic?.cache_control
+    if (!marker) return false
+    holders.push({ path, key: path.join('.'), rank: marker.ttl === '1h' ? 1 : 0 })
+    return true
+  }
+  const toolIndexes = (params.tools ?? [])
+    .map((_, i) => i)
+    .sort((a, b) => {
+      const left = params.tools![a]
+      const right = params.tools![b]
+      return compareCacheKeys(isFunctionTool(left) ? left.name : left.id, isFunctionTool(right) ? right.name : right.id)
+    })
+  for (const i of toolIndexes) inspect(params.tools![i], ['tools', i])
+  params.prompt.forEach((message, i) => {
+    const messagePath: HolderPath = ['prompt', i]
+    if (message.role === 'system') {
+      inspect(message, messagePath)
+      return
+    }
+    const contentIndexes: number[] = []
+    const toolCallIndexes: number[] = []
+    const useEmittedOrder =
+      message.role === 'assistant' &&
+      message.content.every((part) => part.type === 'text' || (part.type === 'tool-call' && !part.providerExecuted))
+    // The adapter moves tool_use blocks to the end of each thinking-delimited segment.
+    message.content.forEach((part, j) => {
+      if (useEmittedOrder && part.type === 'tool-call' && !part.providerExecuted) {
+        toolCallIndexes.push(j)
+        return
+      }
+      if (useEmittedOrder && part.type === 'reasoning') {
+        contentIndexes.push(...toolCallIndexes)
+        toolCallIndexes.length = 0
+      }
+      contentIndexes.push(j)
+    })
+    contentIndexes.push(...toolCallIndexes)
+    contentIndexes.forEach((j) => {
+      const part = message.content[j]
+      if (part.type === 'tool-approval-response') return
+      const path: HolderPath = [...messagePath, 'content', j]
+      if (inspect(part, path)) return
+      if (message.role === 'tool' && part.type === 'tool-result') {
+        const outputPath = [...path, 'output']
+        if ('providerOptions' in part.output) {
+          if (inspect(part.output, outputPath)) return
+        } else if (part.output.type === 'content') {
+          const index = part.output.value.findIndex((item) => item.providerOptions != null)
+          if (index !== -1 && inspect(part.output.value[index], [...outputPath, 'value', index])) return
+        }
+      }
+      if (j === message.content.length - 1) inspect(message, messagePath)
+    })
+  })
+  let remaining = MAX_CACHE_BREAKPOINTS - holders.filter(({ key }) => selected.has(key)).length
+  let rank = 1
+  const lastLongSelection = holders.findLastIndex((holder) => selected.has(holder.key) && holder.rank === 1)
+  let result: unknown = params
+  for (const [index, holder] of holders.entries()) {
+    const { path, key } = holder
+    const invalidOrder = !selected.has(key) && (holder.rank > rank || (holder.rank === 0 && index < lastLongSelection))
+    if (selected.has(key) || (!invalidOrder && remaining > 0)) {
+      if (!selected.has(key)) remaining--
+      rank = holder.rank
+      continue
+    }
+    const remove = (node: unknown, depth: number): unknown => {
+      if (depth === path.length) {
+        const holder = node as { providerOptions: { anthropic: Record<string, unknown> } }
+        const anthropic = { ...holder.providerOptions.anthropic }
+        delete anthropic.cacheControl
+        delete anthropic.cache_control
+        return { ...holder, providerOptions: { ...holder.providerOptions, anthropic } }
+      }
+      const copy = Array.isArray(node) ? [...node] : { ...(node as Record<string, unknown>) }
+      const index = path[depth]
+      ;(copy as Record<string | number, unknown>)[index] = remove(
+        (node as Record<string | number, unknown>)[index],
+        depth + 1
+      )
+      return copy
+    }
+    result = remove(result, 0)
+  }
+  // Removing a higher-precedence hint can expose a previously shadowed fallback.
+  return result === params ? params : clampCacheMarkers(result as LanguageModelV3CallOptions, selected)
+}
+
+function hasExplicitCacheControl(value: { providerOptions?: ProviderOptions }): boolean {
+  const options = value.providerOptions?.anthropic
+  return options?.cacheControl != null || options?.cache_control != null
 }
 
 export async function transformAnthropicCacheParams(
   params: LanguageModelV3CallOptions,
   provider: Provider,
-  assistant: Assistant | undefined
+  assistant: Assistant | undefined,
+  callerOwned = false
 ): Promise<LanguageModelV3CallOptions> {
+  if (
+    callerOwned &&
+    (hasExplicitCacheControl(params) ||
+      params.tools?.some((tool) => isFunctionTool(tool) && hasExplicitCacheControl(tool)) ||
+      params.prompt.some(
+        (message) =>
+          hasExplicitCacheControl(message) ||
+          (Array.isArray(message.content) && message.content.some(hasExplicitCacheControl))
+      ))
+  )
+    return params
   const settings = resolveAnthropicCacheSettings(provider)
   if (!settings.enabled) return params
-  if (!Array.isArray(params.prompt) || params.prompt.length === 0) return params
+  if (!Array.isArray(params.prompt)) return params
+  const selected = new Set<string>()
+  if (params.prompt.length === 0) return clampCacheMarkers(params, selected)
 
   const messages = [...params.prompt]
   const budget = createCacheBreakpointBudget()
+  const cacheControl = getCacheControl(settings.ttl)
   const volatileSystemPrompt = hasVolatilePromptVariables(assistant)
   const sortedTools = sortToolsForCache(params.tools)
   const toolPrefix = estimateToolsPrefix(sortedTools)
@@ -162,7 +291,8 @@ export async function transformAnthropicCacheParams(
       const msg = messages[i]
       systemPrefixTokens += estimateContentTokens(msg.content)
       if (msg.role === 'system' && systemPrefixTokens >= settings.tokenThreshold && budget.use()) {
-        messages[i] = withCacheProviderOptions(msg)
+        messages[i] = withCacheProviderOptions(msg, cacheControl)
+        selected.add(`prompt.${i}`)
         break
       }
     }
@@ -173,8 +303,11 @@ export async function transformAnthropicCacheParams(
     toolPrefix.markerIndex,
     toolPrefix.totalTokens,
     settings.tokenThreshold,
-    budget
+    budget,
+    cacheControl
   )
+
+  if (tools !== sortedTools) selected.add(`tools.${toolPrefix.markerIndex}`)
 
   if (settings.cacheLastNMessages > 0 && !volatileSystemPrompt) {
     const cumsumTokens: number[] = []
@@ -193,34 +326,44 @@ export async function transformAnthropicCacheParams(
       if (!budget.use()) break
 
       if (typeof msg.content === 'string') {
-        messages[i] = withCacheProviderOptions(msg)
+        messages[i] = withCacheProviderOptions(msg, cacheControl)
+        selected.add(`prompt.${i}`)
       } else {
         const newContent = [...msg.content]
         const lastIndex = newContent.length - 1
-        newContent[lastIndex] = withCacheProviderOptions(newContent[lastIndex])
+        newContent[lastIndex] = withCacheProviderOptions(newContent[lastIndex], cacheControl)
+        selected.add(`prompt.${i}.content.${lastIndex}`)
         messages[i] = { ...msg, content: newContent } as LanguageModelV3Message
       }
       cachedCount++
     }
   }
 
-  return { ...params, prompt: messages, tools }
+  const toolsReordered = tools?.some((tool, i) => tool !== params.tools?.[i])
+  return clampCacheMarkers(
+    selected.size === 0 && !toolsReordered ? params : { ...params, prompt: messages, tools },
+    selected
+  )
 }
 
-function anthropicCacheMiddleware(provider: Provider, assistant: Assistant | undefined): LanguageModelMiddleware {
+function anthropicCacheMiddleware(
+  provider: Provider,
+  assistant: Assistant | undefined,
+  callerOwned: boolean
+): LanguageModelMiddleware {
   return {
     specificationVersion: 'v3',
-    transformParams: async ({ params }) => transformAnthropicCacheParams(params, provider, assistant)
+    transformParams: async ({ params }) => transformAnthropicCacheParams(params, provider, assistant, callerOwned)
   }
 }
 
-function createAnthropicCachePlugin(provider: Provider, assistant: Assistant | undefined) {
+function createAnthropicCachePlugin(provider: Provider, assistant: Assistant | undefined, callerOwned: boolean) {
   return definePlugin({
     name: 'anthropic-cache',
     enforce: 'pre',
     configureContext: (context) => {
       context.middlewares = context.middlewares || []
-      context.middlewares.push(anthropicCacheMiddleware(provider, assistant))
+      context.middlewares.push(anthropicCacheMiddleware(provider, assistant, callerOwned))
     }
   })
 }
@@ -229,5 +372,7 @@ export const anthropicCacheFeature: RequestFeature = {
   name: 'anthropic-cache',
   applies: (scope) =>
     scope.endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES && resolveAnthropicCacheSettings(scope.provider).enabled,
-  contributeModelAdapters: (scope) => [createAnthropicCachePlugin(scope.provider, scope.assistant)]
+  contributeModelAdapters: (scope) => [
+    createAnthropicCachePlugin(scope.provider, scope.assistant, scope.request.contextOwner === 'caller')
+  ]
 }

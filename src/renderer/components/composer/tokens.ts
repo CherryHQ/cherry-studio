@@ -1,13 +1,10 @@
 import { normalizeQuoteTokenPromptText } from '@renderer/components/composer/quoteToken'
 import {
   COMPOSER_INPUT_TOKEN_KINDS,
-  COMPOSER_TOKEN_KINDS,
   type ComposerInputTokenKind,
   type ComposerTokenKind,
   isComposerTokenKind
 } from '@renderer/utils/composerTokenPolicy'
-
-export const COMPOSER_DRAFT_TOKEN_KINDS = COMPOSER_TOKEN_KINDS
 
 export type ComposerDraftTokenKind = ComposerTokenKind
 
@@ -21,6 +18,7 @@ export interface ComposerDraftToken {
   label: string
   icon?: string
   description?: string
+  sourceMessageId?: string
   promptText?: string
   payload?: unknown
 }
@@ -36,6 +34,32 @@ export interface ComposerSerializedToken extends ComposerDraftToken {
 export interface ComposerSerializedDraft {
   text: string
   tokens: ComposerSerializedToken[]
+}
+
+export function createComposerSkillCommandToken(command: string, description?: string): ComposerDraftToken {
+  return {
+    id: `skill:${command}`,
+    kind: 'skill',
+    label: command.replace(/^\/(?:skill:|\$)?/, ''),
+    description,
+    promptText: command
+  }
+}
+
+export function isSameComposerSerializedDraft(a: ComposerSerializedDraft, b: ComposerSerializedDraft) {
+  if (a.text !== b.text || a.tokens.length !== b.tokens.length) return false
+  return a.tokens.every((token, index) => {
+    const other = b.tokens[index]
+    return (
+      token.id === other.id &&
+      token.kind === other.kind &&
+      token.label === other.label &&
+      token.icon === other.icon &&
+      token.description === other.description &&
+      token.sourceMessageId === other.sourceMessageId &&
+      token.promptText === other.promptText
+    )
+  })
 }
 
 export function isComposerDraftTokenKind(value: unknown): value is ComposerDraftTokenKind {
@@ -63,6 +87,7 @@ export function normalizeComposerTokenAttrs(attrs: Record<string, unknown>): Com
   const label = readString(attrs.label) ?? ''
   const payload = readPayload(attrs.payload)
   const promptText = normalizePromptText(kind, attrs.promptText)
+  const sourceMessageId = kind === 'quote' ? readString(attrs.sourceMessageId) : undefined
 
   return {
     id: readString(attrs.id) ?? label,
@@ -71,6 +96,7 @@ export function normalizeComposerTokenAttrs(attrs: Record<string, unknown>): Com
     ...(readString(attrs.icon) && { icon: readString(attrs.icon) }),
     ...(readString(attrs.description) && { description: readString(attrs.description) }),
     ...(promptText && { promptText }),
+    ...(sourceMessageId && { sourceMessageId }),
     ...(payload !== undefined && { payload })
   }
 }

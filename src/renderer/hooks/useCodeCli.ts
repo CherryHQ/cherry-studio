@@ -1,3 +1,5 @@
+import { useCallback, useMemo, useRef } from 'react'
+
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import type {
@@ -6,8 +8,8 @@ import type {
   CodeCliId,
   CodeCliToolState
 } from '@shared/data/preference/preferenceTypes'
-import { CLI_OWN_LOGIN_PROVIDER_ID, CodeCli, isApiGatewayProviderId } from '@shared/types/codeCli'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { CodeCli } from '@shared/types/codeCli'
+import { Sequencer } from '@shared/utils/async'
 
 const logger = loggerService.withContext('useCodeCli')
 
@@ -30,7 +32,7 @@ function getToolState(toolId: CodeCliId, configs: CodeCliConfigs): CodeCliToolSt
   return { ...state, providers }
 }
 
-export const useCodeCli = (initialTool: CodeCli = DEFAULT_TOOL, onToolChange?: (tool: CodeCli) => void) => {
+export const useCodeCli = (selectedCliTool: CodeCli = DEFAULT_TOOL) => {
   const [configs, setConfigs] = usePreference(PREFERENCE_KEY)
 
   // Mirror configs in a ref so sequential writes read the freshest value.
@@ -38,19 +40,7 @@ export const useCodeCli = (initialTool: CodeCli = DEFAULT_TOOL, onToolChange?: (
   // never clobber each other (setConfigs takes a plain value, not an updater).
   const configsRef = useRef(configs)
   configsRef.current = configs
-  const writeQueueRef = useRef<Promise<void>>(Promise.resolve())
-
-  const [selectedCliTool, setSelectedCliTool] = useState<CodeCli>(initialTool)
-
-  useEffect(() => setSelectedCliTool(initialTool), [initialTool])
-
-  const selectTool = useCallback(
-    (tool: CodeCli) => {
-      setSelectedCliTool(tool)
-      onToolChange?.(tool)
-    },
-    [onToolChange]
-  )
+  const writeQueueRef = useRef(new Sequencer())
 
   const currentToolState = useMemo(() => getToolState(selectedCliTool, configs), [selectedCliTool, configs])
 
@@ -59,21 +49,17 @@ export const useCodeCli = (initialTool: CodeCli = DEFAULT_TOOL, onToolChange?: (
     () => (currentProviderId ? (currentToolState.providers[currentProviderId] ?? null) : null),
     [currentToolState, currentProviderId]
   )
-  const selectedTerminal = currentToolState.terminal
-  const directory = currentToolState.directory
   const providerConfigs = currentToolState.providers
 
   const patchToolState = useCallback(
     (toolId: CodeCliId, patch: (prev: CodeCliToolState) => CodeCliToolState): Promise<void> => {
-      const task = writeQueueRef.current.then(async () => {
+      return writeQueueRef.current.queue(async () => {
         const latest = configsRef.current
         const prev = getToolState(toolId, latest)
         const next = { ...latest, [toolId]: patch(prev) }
         configsRef.current = next
         await setConfigs(next)
       })
-      writeQueueRef.current = task.catch(() => {})
-      return task
     },
     [setConfigs]
   )
@@ -127,75 +113,14 @@ export const useCodeCli = (initialTool: CodeCli = DEFAULT_TOOL, onToolChange?: (
     [patchToolState, selectedCliTool]
   )
 
-  const reorderProviders = useCallback(
-    async (orderedIds: string[]) => {
-      const toolId = selectedCliTool as CodeCliId
-      await patchToolState(toolId, (prev) => {
-        const nextProviders = { ...prev.providers }
-        for (let i = 0; i < orderedIds.length; i++) {
-          const id = orderedIds[i]
-          const existing = nextProviders[id]
-          if (!existing) {
-            // The virtual own-login / Cherry-gateway entries have no real config; persist a
-            // placeholder so their drag position sticks. Real unconfigured providers are still
-            // skipped (no empty configs).
-            if (id === CLI_OWN_LOGIN_PROVIDER_ID || isApiGatewayProviderId(id)) {
-              nextProviders[id] = { modelId: null, sortIndex: i }
-            }
-            continue
-          }
-          nextProviders[id] = { ...existing, sortIndex: i }
-        }
-        return { ...prev, providers: nextProviders }
-      })
-    },
-    [patchToolState, selectedCliTool]
-  )
-
-  const setTerminal = useCallback(
-    async (terminal: string) => {
-      await patchToolState(selectedCliTool as CodeCliId, (prev) => ({ ...prev, terminal }))
-    },
-    [patchToolState, selectedCliTool]
-  )
-
-  const setDirectory = useCallback(
-    async (directory: string) => {
-      await patchToolState(selectedCliTool as CodeCliId, (prev) => ({ ...prev, directory }))
-    },
-    [patchToolState, selectedCliTool]
-  )
-
-  const selectFolder = useCallback(async (): Promise<string | null> => {
-    try {
-      const folderPath = await window.api.file.selectFolder()
-      if (folderPath) {
-        await setDirectory(folderPath)
-        return folderPath
-      }
-      return null
-    } catch (error) {
-      logger.error('Failed to select folder:', error as Error)
-      throw error
-    }
-  }, [setDirectory])
-
   return {
-    configs,
     selectedCliTool,
     currentToolState,
     currentProviderId,
     currentProviderConfig,
     providerConfigs,
-    directory,
-    selectedTerminal,
     upsertProviderConfig,
     deleteProviderConfig,
-    setCurrentProvider,
-    reorderProviders,
-    selectTool,
-    setTerminal,
-    setDirectory,
-    selectFolder
+    setCurrentProvider
   }
 }

@@ -1,7 +1,9 @@
 # Code Review Checklist
 
 Review in priority order: A (highest impact) → B → C. The reviewer prompt specifies
-which levels to check. Test code: only check for obvious implementation errors.
+which levels to check. Test code: check B6 (observable behavior, fault evidence,
+and anti-brittleness per `engineering-principles.md`) in addition to obvious
+implementation errors; skip Priority C style nits.
 
 Project rules loaded in context override this checklist.
 
@@ -20,6 +22,12 @@ For Cherry Studio modules, also apply `cherry-review-guidance.md`. It contains
 project-specific rules for DataApi scope, handler/service boundaries, service
 ownership, cross-table access, renderer data hooks, React Hooks, UI conventions,
 and type contracts. Treat it as project rules loaded in context.
+
+## Engineering Principles Deep Reference
+
+Apply `engineering-principles.md` for operational root-cause, domain-modeling,
+boundary/type-discipline, concurrency/idempotency, reader-load, subtraction,
+and test-behavior counterfactual tests.
 
 ---
 
@@ -99,6 +107,8 @@ Improvements to code quality, performance, and maintainability.
 - No full imports of large dependencies when only a small part is used (tree-shaking)
 
 ### B2. Code Simplification
+- Added or materially changed logic checked against existing repository modules
+  before accepting duplication (see cherry-review-guidance.md § Existing Module Reuse)
 - Clearly duplicated or similar logic extracted (judge by complexity and maintenance
   cost, not count threshold)
 - Deep nested if/else simplified with early return
@@ -143,6 +153,9 @@ Improvements to code quality, performance, and maintainability.
 - Changed logic paths have corresponding test cases
 - Boundary conditions have test coverage
 - Error paths have test coverage
+- New or materially changed business tests name the concrete contract violation they guard against: a plausible faulty implementation that still passes the old suite and fails the new assertion (fault evidence per the [testing reference](../../../../docs/dev/references/testing/README.md#fault-evidence-for-new-or-materially-changed-business-tests))
+- High-risk persistence, permission, and race scenarios have that evidence independently verified; a second opinion of "looks covered" without re-running the fault or inspecting the distinguishing assertion is not sufficient
+- Tests assert observable behavior, public contracts, and structured error types rather than private helpers, internal call order, or localized error text (two-edit test per `engineering-principles.md`)
 
 ### B7. Regression Risk
 > Flag only — report for awareness, do not auto-fix.
@@ -165,7 +178,7 @@ Improvements to code quality, performance, and maintainability.
 Coding standards and documentation consistency.
 
 ### C1. Project Conventions
-- Naming follows `docs/references/architecture/naming-conventions.md`, based on path zone and
+- Naming follows `docs/dev/references/architecture/naming-conventions.md`, based on path zone and
   primary export role rather than nearby legacy precedent
 - Variable names semantically clear, no unnecessary abbreviations
 - Names in new code consistent with style in the same file
@@ -215,7 +228,7 @@ Coding standards and documentation consistency.
 > for an excluded issue type, that type is **not excluded** — review per project rules.
 
 1. Pure style preferences within formatting tool scope (not required by project rules)
-2. Formatting already handled by Biome (indentation, whitespace, trailing commas, etc.)
+2. Formatting already handled by Oxfmt (indentation, whitespace, trailing commas, etc.)
 3. Suggestions based on assumed future requirements, not current code
 4. Code following project's existing style but not matching some external standard
 5. Priority C issues in test code (unless project rules require otherwise)

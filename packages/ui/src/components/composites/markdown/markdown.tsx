@@ -31,6 +31,12 @@ export interface MarkdownProps {
   className?: string
   /** Override the default 'Footnotes' label for i18n. */
   footnoteLabel?: string
+  /** Preserve local file hrefs for a custom anchor while retaining URL hardening. */
+  preserveFileLinkHrefs?: boolean
+  /** Extra href schemes permitted by the caller. */
+  additionalLinkProtocols?: readonly string[]
+  /** Preserve relative image destinations for a custom image renderer. */
+  preserveRelativeImageSrcs?: boolean
 }
 
 export function Markdown({
@@ -42,7 +48,10 @@ export function Markdown({
   remarkPlugins,
   disallowedElements,
   className,
-  footnoteLabel
+  footnoteLabel,
+  preserveFileLinkHrefs,
+  additionalLinkProtocols,
+  preserveRelativeImageSrcs
 }: MarkdownProps): ReactElement {
   return (
     <MarkdownCore
@@ -54,7 +63,10 @@ export function Markdown({
       extraRemarkPlugins={remarkPlugins}
       disallowedElements={disallowedElements}
       className={className}
-      footnoteLabel={footnoteLabel}>
+      footnoteLabel={footnoteLabel}
+      preserveFileLinkHrefs={preserveFileLinkHrefs}
+      additionalLinkProtocols={additionalLinkProtocols}
+      preserveRelativeImageSrcs={preserveRelativeImageSrcs}>
       {children}
     </MarkdownCore>
   )

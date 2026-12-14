@@ -7,11 +7,20 @@
  * single `persistAssistant` handles success / paused / error uniformly.
  */
 
+import type { RootProjectionCheckpoint } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
-import type { CherryUIMessage } from '@shared/data/types/message'
+import { agentSessionService } from '@data/services/AgentSessionService'
+import { loggerService } from '@logger'
+import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from '@main/ai/runtime/fork'
+import { MessagePartBody } from '@main/utils/MessagePartBody'
+import type { AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
+import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
+import type { CherryUIMessage, MessageSnapshot } from '@shared/data/types/message'
 import type { UniqueModelId } from '@shared/data/types/model'
 
-import type { PersistAssistantInput, PersistenceBackend } from '../../streamManager'
+import type { PersistAssistantInput, PersistedAssistant, PersistenceBackend } from '../../streamManager'
+
+const logger = loggerService.withContext('AgentSessionMessageBackend')
 
 export interface AgentSessionMessageBackendOptions {
   /** Cherry Studio agent-session id. */
@@ -20,13 +29,24 @@ export interface AgentSessionMessageBackendOptions {
   assistantMessageId: string
   /** Model id used for this assistant message. */
   modelId?: UniqueModelId
+  messageSnapshot?: () => MessageSnapshot | undefined
   /** Opaque runtime resume token persisted for future recovery; `undefined` when unknown. */
   runtimeResumeToken?: string | (() => string | undefined)
+  /** Executing harness context id when message attribution cannot come from dispatch alone. */
+  contextId?: () => string | undefined
+  localTurnUsage?: () => LocalAgentTurnUsage | undefined
+  localSessionCost?: () => AgentSessionCostSnapshot | undefined
+  forkAnchor?: () => RuntimeForkAnchor | undefined
+  projection?: () => RootProjectionCheckpoint | undefined
+  /** Identities aligned with the saved reply's parts, with their assigned timeline positions. */
+  partBody?: (messageId: string) => MessagePartBody | undefined
+  /** Runs at the synchronous commit boundary, before any terminal observer or post-save work. */
+  onPersisted?: () => void
   /** Post-success hook — typically session auto-rename. */
   afterPersist?: (finalMessage: CherryUIMessage) => Promise<void>
 }
 
-export class AgentSessionMessageBackend implements PersistenceBackend {
+export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db'> {
   readonly kind = 'agents-db'
   readonly canPersistEmptyTerminal = true
   readonly canPersistEmptySuccessTerminal = true
@@ -36,24 +56,62 @@ export class AgentSessionMessageBackend implements PersistenceBackend {
     this.afterPersist = opts.afterPersist
   }
 
-  persistAssistant(input: PersistAssistantInput): void {
+  persistAssistant(input: PersistAssistantInput): PersistedAssistant<'agents-db'> {
     const { finalMessage, status, runtimeStats } = input
     const runtimeResumeToken = this.getRuntimeResumeToken()
-    agentSessionMessageService.saveMessage(
-      {
-        sessionId: this.opts.sessionId,
-        ...(runtimeResumeToken ? { runtimeResumeToken } : {}),
-        ...(runtimeStats ? { runtimeStats } : {}),
-        message: {
-          id: finalMessage?.id ?? this.opts.assistantMessageId,
-          role: 'assistant',
-          status,
-          data: { parts: finalMessage?.parts ?? [] },
-          modelId: this.opts.modelId
+    let forkAnchor: RuntimeForkAnchor | undefined
+    if (status === 'success') {
+      try {
+        const candidate = this.opts.forkAnchor?.()
+        forkAnchor = candidate === undefined ? undefined : RuntimeForkAnchorSchema.parse(candidate)
+      } catch (error) {
+        logger.warn('Fork checkpoint capture failed; preserving completed answer', { error })
+      }
+    }
+    const projection = this.opts.projection?.()
+    const messageId = finalMessage?.id ?? this.opts.assistantMessageId
+    const partBody = this.opts.partBody?.(messageId) ?? MessagePartBody.fromFreshParts(finalMessage?.parts ?? [])
+    const save = (runtimeAnchor?: RuntimeForkAnchor) => {
+      const contextId = this.opts.contextId?.()
+      return agentSessionMessageService.saveMessage(
+        {
+          sessionId: this.opts.sessionId,
+          runtimeAnchor,
+          localSessionCost: this.opts.localSessionCost?.(),
+          localTurnUsage: this.opts.localTurnUsage?.(),
+          ...(contextId ? { contextId } : {}),
+          ...(runtimeResumeToken ? { nativeThreadId: runtimeResumeToken } : {}),
+          ...(runtimeStats ? { runtimeStats } : {}),
+          partBody,
+          message: {
+            id: messageId,
+            role: 'assistant',
+            status,
+            data: {},
+            modelId: this.opts.modelId,
+            messageSnapshot: this.opts.messageSnapshot?.()
+          }
+        },
+        {
+          publishDataChange: true,
+          projection
         }
-      },
-      { publishDataChange: true }
-    )
+      )
+    }
+    let saved
+    try {
+      saved = save(forkAnchor)
+    } catch (error) {
+      if (!forkAnchor) throw error
+      logger.warn('Fork checkpoint persistence failed; retrying completed answer without checkpoint', { error })
+      saved = save()
+    }
+    this.opts.onPersisted?.()
+    return {
+      messageId: saved.id,
+      messageRevision: String(Date.parse(saved.updatedAt)),
+      historyRevision: String(Date.parse(agentSessionService.getById(this.opts.sessionId).updatedAt))
+    }
   }
 
   markTerminalError(): void {

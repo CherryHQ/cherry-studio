@@ -1,28 +1,26 @@
-import { HoverCard, HoverCardContent, HoverCardTrigger } from '@cherrystudio/ui'
-import { useInfiniteFlatItems, useInfiniteQuery } from '@renderer/data/hooks/useDataApi'
-import type { MessageStats } from '@shared/data/types/message'
 import type { FC, MouseEvent } from 'react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@cherrystudio/ui'
+import { useInfiniteFlatItems, useInfiniteQuery } from '@renderer/data/hooks/useDataApi'
+
+import { isHiddenPart } from '../blocks/messagePartPresentation'
+import { useMessageParts } from '../blocks/MessagePartsContext'
 import { useMessageListActions, useMessageListMeta } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
-import { getMessageModelTokensPerSecond } from './messagePerformance'
+import { getMessageModelTokensPerSecond, getMessageTokenUsage } from './messagePerformance'
 import MessageTokenDetailsCard from './MessageTokenDetailsCard'
 
 interface MessageTokensProps {
   message: MessageListItem
 }
 
-function getTotalTokens(stats: MessageStats): number {
-  return stats.totalTokens ?? (stats.inputTokens ?? 0) + (stats.outputTokens ?? 0)
-}
-
 function UserMessageTokens({ label, onLocate }: { label: string; onLocate: () => void }) {
   return (
     <button
       type="button"
-      className="message-tokens cursor-pointer select-text text-right text-muted-foreground text-xs tabular-nums leading-5 transition-colors duration-150 hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
+      className="message-tokens cursor-pointer select-text text-right text-muted-foreground text-xs tabular-nums leading-5 transition-colors duration-150 hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:outline-hidden"
       onClick={onLocate}>
       {label}
     </button>
@@ -32,10 +30,12 @@ function UserMessageTokens({ label, onLocate }: { label: string; onLocate: () =>
 function AssistantMessageTokens({
   label,
   message,
+  showThroughput,
   onLocate
 }: {
   label: string
   message: MessageListItem
+  showThroughput: boolean
   onLocate: () => void
 }) {
   const [showMoreDetails, setShowMoreDetails] = useState(false)
@@ -44,10 +44,10 @@ function AssistantMessageTokens({
   const contentId = useId()
   const messageKind = useMessageListMeta().aiUsageMessageKind ?? 'chat'
   const { pages, isLoading, isRefreshing, hasNext, loadNext } = useInfiniteQuery('/ai-usage-records', {
-    enabled: showMoreDetails && isDetailsOpen && message.stats?.runtimeTiming !== undefined,
+    enabled: isDetailsOpen && message.stats?.runtimeTiming !== undefined,
     query: {
       messageKind,
-      messageId: message.id,
+      messageId: message.sourceMessageId ?? message.id,
       sortBy: 'createdAt',
       sortOrder: 'asc'
     },
@@ -110,7 +110,7 @@ function AssistantMessageTokens({
         <button
           type="button"
           aria-describedby={isDetailsVisible ? contentId : undefined}
-          className="message-tokens cursor-pointer select-text text-right text-muted-foreground text-xs tabular-nums leading-5 transition-colors duration-150 hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
+          className="message-tokens cursor-pointer select-text text-right text-muted-foreground text-xs tabular-nums leading-5 transition-colors duration-150 hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:outline-hidden"
           onBlur={handleBlur}
           onMouseDown={handleMouseDown}
           onMouseEnter={handleMouseBoundary}
@@ -128,6 +128,7 @@ function AssistantMessageTokens({
         className="w-[28rem] max-w-(--radix-hover-card-content-available-width) p-0">
         <MessageTokenDetailsCard
           message={message}
+          showThroughput={showThroughput}
           records={records}
           showMoreDetails={showMoreDetails}
           isLoadingDetails={isLoading || isRefreshing}
@@ -141,6 +142,8 @@ function AssistantMessageTokens({
 const MessageTokens: FC<MessageTokensProps> = ({ message }) => {
   const { t, i18n } = useTranslation()
   const actions = useMessageListActions()
+  const parts = useMessageParts(message.id)
+  const { aiUsageMessageKind } = useMessageListMeta()
   const stats = message.stats
   const compactFormatter = useMemo(
     () =>
@@ -155,12 +158,27 @@ const MessageTokens: FC<MessageTokensProps> = ({ message }) => {
     [i18n.resolvedLanguage]
   )
 
-  if (!stats) {
-    return null
-  }
+  const totalTokens =
+    (stats ? getMessageTokenUsage(stats).totalTokens : undefined) ?? message.localTurnUsage?.usage.totalTokens
+  const hasDetails =
+    message.role === 'assistant' &&
+    !!(
+      stats?.costs?.length ||
+      stats?.requestCount ||
+      stats?.estimatedRequestCount ||
+      stats?.unpricedRequestCount ||
+      stats?.providerPerformance ||
+      stats?.runtimeTiming ||
+      stats?.timeFirstTokenMs !== undefined ||
+      stats?.timeCompletionMs !== undefined ||
+      stats?.timeThinkingMs !== undefined
+    )
+  if (totalTokens === undefined && !hasDetails) return null
 
-  const totalTokens = getTotalTokens(stats)
-  const tokenLabel = t('chat.message.token_details.tokens', { value: compactFormatter.format(totalTokens) })
+  const tokenLabel =
+    totalTokens === undefined
+      ? t(stats?.costs?.length ? 'chat.message.token_details.cost' : 'chat.message.token_details.more_details')
+      : t('chat.message.token_details.tokens', { value: compactFormatter.format(totalTokens) })
   const locateMessage = () => actions.locateMessage?.(message.id, false)
 
   if (message.role === 'user') {
@@ -168,7 +186,17 @@ const MessageTokens: FC<MessageTokensProps> = ({ message }) => {
   }
 
   if (message.role === 'assistant') {
-    const tokensPerSecond = getMessageModelTokensPerSecond(stats)
+    const showThroughput =
+      aiUsageMessageKind === 'agent-session' ||
+      parts.some((part) =>
+        part.type === 'text'
+          ? !!part.text.trim()
+          : part.type !== 'reasoning' &&
+            !isHiddenPart(part) &&
+            part.type !== 'data-error' &&
+            part.type !== 'data-compaction-anchor'
+      )
+    const tokensPerSecond = stats && showThroughput ? getMessageModelTokensPerSecond(stats) : undefined
     const throughputLabel =
       tokensPerSecond === undefined
         ? undefined
@@ -177,7 +205,14 @@ const MessageTokens: FC<MessageTokensProps> = ({ message }) => {
           })
     const label = throughputLabel ? `${tokenLabel} · ${throughputLabel}` : tokenLabel
 
-    return <AssistantMessageTokens label={label} message={message} onLocate={locateMessage} />
+    return (
+      <AssistantMessageTokens
+        label={label}
+        message={message}
+        showThroughput={showThroughput}
+        onLocate={locateMessage}
+      />
+    )
   }
 
   return null

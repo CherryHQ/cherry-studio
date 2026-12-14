@@ -1,17 +1,18 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-
-import type * as CherryStudioUi from '@cherrystudio/ui'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@cherrystudio/ui'
+import type * as CherryStudioUi from '@cherrystudio/ui'
+
 const mocks = vi.hoisted(() => ({
-  ipcRequest: vi.fn(),
   language: 'en-US',
   openFeedback: vi.fn(),
   openReleaseNotes: vi.fn(),
-  openSmartMiniApp: vi.fn()
+  openSmartMiniApp: vi.fn(),
+  showDoctor: vi.fn()
 }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
@@ -28,14 +29,18 @@ vi.mock('@renderer/hooks/useMiniAppPopup', () => ({
   useMiniAppPopup: () => ({ openSmartMiniApp: mocks.openSmartMiniApp })
 }))
 
-vi.mock('@renderer/ipc', () => ({
-  ipcApi: { request: mocks.ipcRequest }
+vi.mock('@renderer/components/doctor', () => ({
+  DoctorPopup: { show: (...args: unknown[]) => mocks.showDoctor(...args) }
 }))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     i18n: { language: mocks.language, resolvedLanguage: mocks.language },
-    t: (key: string) => key
+    t: (key: string) => {
+      if (key === 'settings.about.feedback.diagnostics.title') return 'Report a problem'
+      if (key === 'settings.doctor.entry.title') return 'System diagnostics'
+      return key
+    }
   })
 }))
 
@@ -46,7 +51,7 @@ beforeAll(() => {
     observe() {}
     unobserve() {}
     disconnect() {}
-  } as any
+  }
 })
 
 afterEach(() => {
@@ -58,65 +63,84 @@ beforeEach(() => {
   mocks.language = 'en-US'
 })
 
-async function openMenu() {
+// The account menu closes before an action runs, so the host runs the queued action immediately.
+const runAfterClose = vi.fn((action: () => void | Promise<void>) => void action())
+
+function renderHelp() {
+  return render(
+    <DropdownMenu open modal={false}>
+      <DropdownMenuTrigger>Account</DropdownMenuTrigger>
+      <DropdownMenuContent aria-label="account menu">
+        <HelpMenu onFeedbackClick={mocks.openFeedback} runAfterClose={runAfterClose} />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+async function openSubmenu() {
   const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: 'help.title' }))
-  await screen.findByRole('button', { name: 'help.whats_new' })
-  return user
+  renderHelp()
+  const trigger = await screen.findByRole('menuitem', { name: 'help.title' })
+  trigger.focus()
+  await user.keyboard('{ArrowRight}')
+  await screen.findByRole('menuitem', { name: 'help.whats_new' })
+  return { user, trigger }
 }
 
 describe('HelpMenu', () => {
-  it.each([
-    ['icon', false],
-    ['full', true]
-  ] as const)('renders the help entry in %s sidebar layout', (layout, hasVisibleLabel) => {
-    render(<HelpMenu layout={layout} onFeedbackClick={mocks.openFeedback} />)
+  it('is a submenu item that opens with ArrowRight on the first action', async () => {
+    const { trigger } = await openSubmenu()
 
-    const trigger = screen.getByRole('button', { name: 'help.title' })
-    expect(trigger).toBeInTheDocument()
-    expect(trigger).toHaveTextContent(hasVisibleLabel ? 'help.title' : '')
-    if (layout === 'full') {
-      expect(trigger).toHaveClass('min-w-0', 'overflow-hidden')
-      expect(trigger.querySelector('span')).toHaveClass('min-w-0', 'truncate')
-    }
+    expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
+    expect(screen.getByRole('menuitem', { name: 'help.whats_new' })).toHaveFocus()
   })
 
-  it('shows four compact 32px actions and opens release notes', async () => {
-    render(<HelpMenu layout="icon" onFeedbackClick={mocks.openFeedback} />)
-    const user = await openMenu()
+  it('closes the submenu with ArrowLeft and returns focus to the trigger', async () => {
+    const { user, trigger } = await openSubmenu()
 
-    const actions = ['help.whats_new', 'help.guide', 'help.feedback', 'help.star'].map((name) =>
-      screen.getByRole('button', { name })
-    )
-    expect(actions).toHaveLength(4)
-    actions.forEach((action) => expect(action).toHaveClass('h-8'))
+    await user.keyboard('{ArrowLeft}')
 
-    await user.click(actions[0])
+    await waitFor(() => expect(screen.queryByRole('menuitem', { name: 'help.whats_new' })).not.toBeInTheDocument())
+    expect(trigger).toHaveFocus()
+  })
+
+  it('opens release notes', async () => {
+    const { user } = await openSubmenu()
+
+    await user.click(screen.getByRole('menuitem', { name: 'help.whats_new' }))
+
     await waitFor(() => expect(mocks.openReleaseNotes).toHaveBeenCalledOnce())
+    expect(runAfterClose).toHaveBeenCalledOnce()
   })
 
-  it('reports the help overlay lifecycle to its sidebar owner', async () => {
-    const onOverlayOpenChange = vi.fn()
-    render(<HelpMenu layout="full" onFeedbackClick={mocks.openFeedback} onOverlayOpenChange={onOverlayOpenChange} />)
-    const user = await openMenu()
+  it('queues the report panel through the close handler instead of opening it in place', async () => {
+    const { user } = await openSubmenu()
+    runAfterClose.mockImplementationOnce(() => {})
 
-    expect(onOverlayOpenChange).toHaveBeenLastCalledWith(true)
+    await user.click(screen.getByRole('menuitem', { name: 'Report a problem' }))
 
-    await user.click(screen.getByRole('button', { name: 'help.whats_new' }))
+    expect(runAfterClose).toHaveBeenCalledOnce()
+    expect(mocks.showDoctor).not.toHaveBeenCalled()
+    expect(mocks.openFeedback).not.toHaveBeenCalled()
+  })
 
-    expect(onOverlayOpenChange).toHaveBeenLastCalledWith(false)
+  it('runs the report panel once the queued action fires', async () => {
+    const { user } = await openSubmenu()
+
+    await user.click(screen.getByRole('menuitem', { name: 'Report a problem' }))
+
+    await waitFor(() => expect(mocks.showDoctor).toHaveBeenCalledWith({ initialPanel: 'report' }))
   })
 
   it.each([
-    ['zh-CN', 'https://docs.cherryai.com.cn/'],
-    ['zh-TW', 'https://docs.cherryai.com.cn/'],
-    ['en-US', 'https://docs.cherryai.com.cn/docs/en-us']
+    ['zh-CN', 'https://cherryai.com.cn/docs'],
+    ['zh-TW', 'https://cherryai.com.cn/docs'],
+    ['en-US', 'https://cherryai.com/docs']
   ])('opens the language-specific guide in app content for %s', async (language, expectedUrl) => {
     mocks.language = language
-    render(<HelpMenu layout="full" onFeedbackClick={mocks.openFeedback} />)
-    const user = await openMenu()
+    const { user } = await openSubmenu()
 
-    await user.click(screen.getByRole('button', { name: 'help.guide' }))
+    await user.click(screen.getByRole('menuitem', { name: 'help.guide' }))
 
     await waitFor(() =>
       expect(mocks.openSmartMiniApp).toHaveBeenCalledWith(
@@ -130,36 +154,25 @@ describe('HelpMenu', () => {
   })
 
   it('requests the feedback dialog from the secondary menu action', async () => {
-    render(<HelpMenu layout="full" onFeedbackClick={mocks.openFeedback} />)
-    const user = await openMenu()
+    const { user } = await openSubmenu()
 
-    await user.click(screen.getByRole('button', { name: 'help.feedback' }))
+    await user.click(screen.getByRole('menuitem', { name: 'help.feedback' }))
 
     await waitFor(() => expect(mocks.openFeedback).toHaveBeenCalledOnce())
   })
 
-  it('opens the repository in the system browser for the GitHub Star action', async () => {
-    render(<HelpMenu layout="icon" onFeedbackClick={mocks.openFeedback} />)
-    const user = await openMenu()
+  it('opens system diagnostics checks independently of the report action', async () => {
+    const { user } = await openSubmenu()
 
-    await user.click(screen.getByRole('button', { name: 'help.star' }))
+    await user.click(screen.getByRole('menuitem', { name: 'System diagnostics' }))
 
-    await waitFor(() =>
-      expect(mocks.ipcRequest).toHaveBeenCalledWith(
-        'system.shell.open_website',
-        'https://github.com/CherryHQ/cherry-studio'
-      )
-    )
-    expect(mocks.openSmartMiniApp).not.toHaveBeenCalled()
+    await waitFor(() => expect(mocks.showDoctor).toHaveBeenCalledWith({ initialPanel: 'checks' }))
   })
 
   it('supports keyboard activation from the focused first action', async () => {
-    render(<HelpMenu layout="icon" onFeedbackClick={mocks.openFeedback} />)
-    const user = await openMenu()
-    const firstAction = screen.getByRole('button', { name: 'help.whats_new' })
+    const { user } = await openSubmenu()
 
-    firstAction.focus()
-    expect(firstAction).toHaveFocus()
+    expect(screen.getByRole('menuitem', { name: 'help.whats_new' })).toHaveFocus()
     await user.keyboard('{Enter}')
 
     await waitFor(() => expect(mocks.openReleaseNotes).toHaveBeenCalledOnce())

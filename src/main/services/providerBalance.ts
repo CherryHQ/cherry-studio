@@ -1,3 +1,7 @@
+import { net } from 'electron'
+import { get } from 'es-toolkit/compat'
+import * as z from 'zod'
+
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import type { Provider } from '@shared/data/types/provider'
@@ -9,9 +13,6 @@ import {
 } from '@shared/data/types/providerBalance'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { ProviderBalanceErrorCode as Code } from '@shared/ipc/errors/providerBalance'
-import { net } from 'electron'
-import { get } from 'es-toolkit/compat'
-import * as z from 'zod'
 
 const logger = loggerService.withContext('ProviderBalance')
 const AmountSchema = z.union([

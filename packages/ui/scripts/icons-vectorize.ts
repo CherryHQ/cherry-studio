@@ -13,9 +13,10 @@
  *   tsx scripts/icons-vectorize.ts --dir=providers        # batch: all PNG/JPG in icons/providers/
  *   tsx scripts/icons-vectorize.ts --dir=models --size=48  # batch with custom size
  */
-import { vectorize } from '@neplex/vectorizer'
 import fs from 'fs/promises'
 import path from 'path'
+
+import { vectorize } from '@neplex/vectorizer'
 
 const DEFAULT_ICON_SIZE = 32
 

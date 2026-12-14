@@ -1,8 +1,10 @@
 import fs from 'fs/promises'
 import path from 'path'
+
+import type { CallToolResult } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 
-import { logger, validatePath } from '../types'
+import { expandHome, logger, validatePath } from '../types'
 
 // Schema definition
 export const DeleteToolSchema = z.object({
@@ -12,29 +14,31 @@ export const DeleteToolSchema = z.object({
 
 // Tool definition with detailed description
 export const deleteToolDefinition = {
-  name: 'delete',
-  description: `Deletes a file or directory from the filesystem.
-
-CAUTION: This operation cannot be undone!
-
-- For files: simply provide the path
-- For empty directories: provide the path
-- For non-empty directories: set recursive=true
-- The path must resolve within the configured workspace root
-- Always verify the path before deleting to avoid data loss`,
-  inputSchema: z.toJSONSchema(DeleteToolSchema)
+  description: `Delete a file or directory. Cannot be undone; verify the path, and set recursive for non-empty directories.`,
+  inputSchema: DeleteToolSchema
 }
 
 // Handler implementation
-export async function handleDeleteTool(args: unknown, baseDir: string) {
-  const parsed = DeleteToolSchema.safeParse(args)
-  if (!parsed.success) {
-    throw new Error(`Invalid arguments for delete: ${parsed.error}`)
-  }
-
-  const targetPath = parsed.data.path
+export async function handleDeleteTool(
+  args: z.infer<typeof DeleteToolSchema>,
+  baseDir: string
+): Promise<CallToolResult> {
+  const targetPath = args.path
   const validPath = await validatePath(targetPath, baseDir)
-  const recursive = parsed.data.recursive || false
+  const recursive = args.recursive || false
+
+  // validatePath resolves symlinks to their target; deleting a link must remove only the link entry.
+  const requestedPath = path.resolve(baseDir, expandHome(targetPath))
+  if ((await fs.lstat(requestedPath).catch(() => undefined))?.isSymbolicLink()) {
+    const linkPath = path.join(await validatePath(path.dirname(requestedPath), baseDir), path.basename(requestedPath))
+    try {
+      await fs.unlink(linkPath)
+    } catch (error: any) {
+      throw new Error(`Failed to delete: ${error.message}`)
+    }
+    logger.info('Path deleted', { path: linkPath, type: 'symlink' })
+    return { content: [{ type: 'text', text: `Symlink deleted: ${path.relative(baseDir, requestedPath)}` }] }
+  }
 
   // Check if path exists and get stats
   let stats

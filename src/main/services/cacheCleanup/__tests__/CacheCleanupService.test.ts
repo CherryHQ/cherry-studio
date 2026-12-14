@@ -2,29 +2,32 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+import { MockMainFileManagerExport } from '@test-mocks/main/FileManager'
+import Database from 'better-sqlite3'
+import { app, type Session, session } from 'electron'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
 import { application } from '@application'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { inspectOrphanBaseArtifacts } from '@main/features/knowledge/base/orphanBaseArtifacts'
 import { cacheCleanupService } from '@main/services/cacheCleanup'
-import { MockMainFileManagerExport } from '@test-mocks/main/FileManager'
-import Database from 'better-sqlite3'
-import { app } from 'electron'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const bootConfigGet = vi.hoisted(() => vi.fn())
 const hasPendingRestoreMock = vi.hoisted(() => vi.fn(() => false))
 const removeOrphanBaseArtifacts = vi.hoisted(() => vi.fn())
-const { defaultSession, webviewSession, htmlArtifactPreviewSession } = vi.hoisted(() => {
+const { defaultSession, webviewSession, htmlArtifactPreviewSession, agentBrowserSession } = vi.hoisted(() => {
   const createSession = () => ({
     clearCodeCaches: vi.fn(),
     clearData: vi.fn(),
     clearStorageData: vi.fn(),
-    getCacheSize: vi.fn()
+    getCacheSize: vi.fn(),
+    getStoragePath: vi.fn()
   })
   return {
     defaultSession: createSession(),
     webviewSession: createSession(),
-    htmlArtifactPreviewSession: createSession()
+    htmlArtifactPreviewSession: createSession(),
+    agentBrowserSession: createSession()
   }
 })
 
@@ -32,7 +35,8 @@ vi.mock('@data/bootConfig', () => ({
   bootConfigService: { get: bootConfigGet }
 }))
 
-vi.mock('@data/db/restore/restoreJournal', () => ({
+vi.mock(import('@data/db/restore/restoreJournal'), async (importOriginal) => ({
+  ...(await importOriginal()),
   hasPendingRestore: hasPendingRestoreMock
 }))
 
@@ -47,9 +51,11 @@ vi.mock('electron', () => ({
   },
   session: {
     defaultSession,
-    fromPartition: vi.fn((partition: string) =>
-      partition === 'persist:webview' ? webviewSession : htmlArtifactPreviewSession
-    )
+    fromPartition: vi.fn((partition: string) => {
+      if (partition === 'persist:webview') return webviewSession
+      if (partition === 'persist:agent-browser') return agentBrowserSession
+      return htmlArtifactPreviewSession
+    })
   }
 }))
 
@@ -80,7 +86,10 @@ const emptyFileSweepReport = {
 describe('CacheCleanupService', () => {
   let root: string
   let tracePath: string
+  let logsPath: string
   let userDataPath: string
+  let toolchainBusy: boolean
+  let cleanTrace: () => Promise<void>
 
   const rootPath = (...segments: string[]) => path.join(root, ...segments)
 
@@ -103,6 +112,8 @@ describe('CacheCleanupService', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks()
+    toolchainBusy = false
+    cleanTrace = async () => {}
     bootConfigGet.mockReset()
     bootConfigGet.mockReturnValue(undefined)
     hasPendingRestoreMock.mockReturnValue(false)
@@ -113,6 +124,20 @@ describe('CacheCleanupService', () => {
       return true
     })
     vi.mocked(application.get).mockImplementation(((name: string) => {
+      if (name === 'BinaryManager') {
+        return { tryClearDownloadCaches: async (clear: () => Promise<unknown>) => (toolchainBusy ? null : clear()) }
+      }
+      if (name === 'BrowserSessionService') {
+        return {
+          clearData: async () => {
+            await fs.rm(rootPath('Session', 'Partitions', 'agent-browser', 'Service Worker', 'CacheStorage'), {
+              recursive: true,
+              force: true
+            })
+          }
+        }
+      }
+      if (name === 'TraceStorageService') return { cleanLocalData: cleanTrace }
       if (name === 'FileManager') return MockMainFileManagerExport.fileManager
       if (name === 'KnowledgeService') return { inspectOrphanBaseArtifacts, removeOrphanBaseArtifacts }
       throw new Error(`[MockApplication] Unknown service: ${name}`)
@@ -122,6 +147,8 @@ describe('CacheCleanupService', () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'cache-cleanup-test-'))
     userDataPath = root
     tracePath = rootPath('Trace')
+    // Mirrors macOS, where the logs directory sits outside userData.
+    logsPath = await fs.mkdtemp(path.join(os.tmpdir(), 'cache-cleanup-logs-'))
     vi.mocked(app.getPath).mockImplementation((name) => (name === 'exe' ? rootPath('CherryStudio') : '/mock/path'))
 
     vi.mocked(application.getPath).mockImplementation((key: string, filename?: string) => {
@@ -129,9 +156,22 @@ describe('CacheCleanupService', () => {
         'app.userdata': userDataPath,
         'app.userdata.data': path.join(userDataPath, 'Data'),
         'app.session': rootPath('Session'),
+        'app.session.partitions': rootPath('Session', 'Partitions'),
         'app.session.webview': rootPath('Session', 'Partitions', 'webview'),
         'app.temp': rootPath('Temp'),
+        'feature.binary.data.cache': rootPath('Toolchain', 'mise', 'cache'),
+        'feature.binary.data.npm_cache': rootPath('Toolchain', 'mise', 'home', '.npm', '_cacache'),
+        'feature.binary.data.aube_metadata_cache': rootPath(
+          'Toolchain',
+          'mise',
+          'xdg',
+          'cache',
+          'aube',
+          'packuments-full-v1'
+        ),
         'feature.trace': tracePath,
+        'app.logs': logsPath,
+        'feature.mini_app.logs': path.join(logsPath, 'mini-apps'),
         'v1.trace': rootPath('Home', 'trace'),
         'v1.cli.install': rootPath('Home', 'install'),
         'v1.database.file': path.join(userDataPath, 'cherrystudio.sqlite'),
@@ -147,7 +187,8 @@ describe('CacheCleanupService', () => {
       return filename ? path.join(base, filename) : base
     })
 
-    for (const mockedSession of [defaultSession, webviewSession, htmlArtifactPreviewSession]) {
+    agentBrowserSession.getStoragePath.mockReturnValue(rootPath('Session', 'Partitions', 'agent-browser'))
+    for (const mockedSession of [defaultSession, webviewSession, htmlArtifactPreviewSession, agentBrowserSession]) {
       mockedSession.getCacheSize.mockResolvedValue(0)
       mockedSession.clearData.mockResolvedValue(undefined)
       mockedSession.clearCodeCaches.mockResolvedValue(undefined)
@@ -160,6 +201,7 @@ describe('CacheCleanupService', () => {
   afterEach(async () => {
     vi.restoreAllMocks()
     await fs.rm(root, { recursive: true, force: true })
+    await fs.rm(logsPath, { recursive: true, force: true })
   })
 
   it('sums all Electron sessions, disk caches, and traces without counting shared temp data', async () => {
@@ -190,19 +232,128 @@ describe('CacheCleanupService', () => {
     })
   })
 
-  it('reports site-data inspection as partial when the preview partition cannot be measured', async () => {
-    await writeTestFile(rootPath('Session', 'Partitions', 'webview', 'Local Storage', 'data.bin'), Buffer.alloc(17))
+  it('counts and clears browser and toolchain caches while preserving site data and installed dependencies', async () => {
+    const browserRoot = rootPath('Session', 'Partitions', 'agent-browser')
+    const miseRoot = rootPath('Toolchain', 'mise')
+    const caches = [
+      path.join(browserRoot, 'Service Worker', 'CacheStorage', 'asset'),
+      path.join(miseRoot, 'cache', 'versions'),
+      path.join(miseRoot, 'home', '.npm', '_cacache', 'tarball'),
+      path.join(miseRoot, 'xdg', 'cache', 'aube', 'packuments-full-v1', 'metadata')
+    ]
+    const retained = [
+      path.join(browserRoot, 'Cookies'),
+      path.join(browserRoot, 'IndexedDB', 'data'),
+      path.join(browserRoot, 'Local Storage', 'data'),
+      path.join(miseRoot, 'installs', 'node', 'node'),
+      path.join(miseRoot, 'xdg', 'cache', 'aube', 'virtual-store', 'dependency'),
+      path.join(miseRoot, 'xdg', 'cache', 'uv', 'archive-v0', 'package')
+    ]
+    for (const file of caches) await writeTestFile(file, Buffer.alloc(5))
+    for (const file of retained) await writeTestFile(file, 'keep')
 
-    const result = await cacheCleanupService.inspect(['site_data'])
+    expect((await cacheCleanupService.inspect(['normal_cache'])).results[0]?.size.bytes).toBe(20)
+    expect((await cacheCleanupService.run(['normal_cache'])).results[0]?.status).toBe('cleared')
+    await expectMissing(...caches)
+    await expectExisting(...retained)
+  })
 
-    expect(result.results[0]).toMatchObject({
-      group: 'site_data',
-      size: {
-        bytes: 17,
-        accuracy: 'estimated',
-        completeness: 'partial'
-      }
+  it('cleans only cache data from existing legacy and mini-app partitions', async () => {
+    const known = [
+      { name: 'persist:default', root: rootPath('Session', 'Partitions', 'default') },
+      { name: 'persist:miniapp:com.example.app', root: rootPath('Session', 'Partitions', 'miniapp%3Acom.example.app') }
+    ]
+    for (const { root } of known) {
+      await writeTestFile(path.join(root, 'Service Worker', 'CacheStorage', 'cache'), Buffer.alloc(10))
+      await writeTestFile(path.join(root, 'Cookies'), 'keep')
+      await writeTestFile(path.join(root, 'IndexedDB', 'data'), 'keep')
+    }
+    const unexpected = rootPath('Session', 'Partitions', 'miniapp%3Acom%2Funsafe', 'Code Cache', 'resource')
+    await writeTestFile(unexpected, 'keep')
+    const partitionLookup = vi.mocked(session.fromPartition)
+    const lookup = partitionLookup.getMockImplementation()!
+    partitionLookup.mockImplementation((name) => {
+      const partition = known.find((entry) => entry.name === name)
+      if (!partition) return lookup(name)
+      return Object.assign({}, lookup(name), {
+        getCacheSize: async () => 0,
+        clearData: async (options) => {
+          expect(options?.dataTypes).toEqual(['cache'])
+        },
+        clearCodeCaches: async () => {},
+        clearStorageData: async (options) => {
+          expect(options?.storages).toEqual(['shadercache', 'cachestorage'])
+          await fs.rm(path.join(partition.root, 'Service Worker', 'CacheStorage'), { recursive: true })
+        }
+      } satisfies Partial<Session>)
     })
+
+    try {
+      expect((await cacheCleanupService.inspect(['normal_cache'])).results[0]?.size.bytes).toBe(20)
+      expect((await cacheCleanupService.run(['normal_cache'])).results[0]?.status).toBe('cleared')
+      for (const { root } of known) {
+        await expectMissing(path.join(root, 'Service Worker', 'CacheStorage'))
+        await expectExisting(path.join(root, 'Cookies'), path.join(root, 'IndexedDB', 'data'))
+      }
+      await expectExisting(unexpected)
+      expect(partitionLookup.mock.calls.map(([name]) => name)).not.toContain('persist:miniapp:com/unsafe')
+    } finally {
+      partitionLookup.mockImplementation(lookup)
+    }
+  })
+
+  it('leaves download caches untouched when an ancestor redirects outside the toolchain', async () => {
+    const external = rootPath('External')
+    const externalCache = path.join(external, '.npm', '_cacache', 'archive')
+    await writeTestFile(externalCache, 'keep')
+    await fs.mkdir(rootPath('Toolchain', 'mise'), { recursive: true })
+    await fs.symlink(external, rootPath('Toolchain', 'mise', 'home'), 'junction')
+
+    expect((await cacheCleanupService.inspect(['normal_cache'])).results[0]?.size.completeness).toBe('partial')
+    expect((await cacheCleanupService.run(['normal_cache'])).results[0]?.status).toBe('partial')
+    expect(await fs.readFile(externalCache, 'utf8')).toBe('keep')
+  })
+
+  it('reports partial cleanup and preserves download caches during tool installation', async () => {
+    toolchainBusy = true
+    const cache = rootPath('Toolchain', 'mise', 'cache', 'versions')
+    await writeTestFile(cache, 'keep')
+    expect((await cacheCleanupService.run(['normal_cache'])).results[0]?.status).toBe('partial')
+    await expectExisting(cache)
+  })
+
+  it('measures and clears independent mini-app site data without counting or clearing its cache', async () => {
+    const miniApp = 'persist:miniapp:com.example.app'
+    const root = rootPath('Session', 'Partitions', 'miniapp%3Acom.example.app')
+    const storage = path.join(root, 'Local Storage', 'data.bin')
+    const cache = path.join(root, 'Service Worker', 'CacheStorage', 'data.bin')
+    await writeTestFile(rootPath('Session', 'Partitions', 'webview', 'Local Storage', 'data.bin'), Buffer.alloc(17))
+    await writeTestFile(storage, Buffer.alloc(23))
+    await writeTestFile(cache, Buffer.alloc(31))
+
+    const partitionLookup = vi.mocked(session.fromPartition)
+    const lookup = partitionLookup.getMockImplementation()!
+    partitionLookup.mockImplementation((name) => {
+      if (name !== miniApp) return lookup(name)
+      return Object.assign({}, lookup(name), {
+        clearData: async (options) => {
+          if (options?.dataTypes?.includes('localStorage')) await fs.rm(storage)
+          if (options?.dataTypes?.includes('cache')) await fs.rm(cache)
+        }
+      } satisfies Partial<Session>)
+    })
+    try {
+      const result = await cacheCleanupService.inspect(['site_data'])
+      expect(result.results[0]).toEqual({
+        group: 'site_data',
+        size: { bytes: 40, accuracy: 'estimated', completeness: 'complete' }
+      })
+      expect((await cacheCleanupService.run(['site_data'])).results[0]?.status).toBe('cleared')
+      await expectMissing(storage)
+      await expectExisting(cache)
+    } finally {
+      partitionLookup.mockImplementation(lookup)
+    }
   })
 
   it('clears both the active and legacy trace directories', async () => {
@@ -211,9 +362,7 @@ describe('CacheCleanupService', () => {
     await writeTestFile(path.join(tracePath, 'active-trace'), 'active')
     await writeTestFile(path.join(legacyTracePath, 'legacy-trace'), 'legacy')
     await writeTestFile(activeTempPath, 'keep')
-    vi.mocked(application.get).mockReturnValueOnce({
-      cleanLocalData: () => fs.rm(tracePath, { recursive: true, force: true })
-    } as never)
+    cleanTrace = () => fs.rm(tracePath, { recursive: true, force: true })
 
     const cleanup = await cacheCleanupService.run(['normal_cache'])
 
@@ -299,13 +448,48 @@ describe('CacheCleanupService', () => {
     await expectExisting(knownBasePath, unknownDirectory)
   })
 
-  it('does not advertise bytes from an orphan-file plan that the safety threshold aborts', async () => {
+  it('counts and clears historical failed restore databases as orphaned data', async () => {
+    const failed = rootPath('work-failed-62f9b5ce-9f03-425e-8448-3a4cd55e971f.sqlite')
+    const live = rootPath('Data', 'cherrystudio.sqlite')
+    await writeTestFile(failed, Buffer.alloc(127))
+    await writeTestFile(live, 'keep')
+
+    const inspection = await cacheCleanupService.inspect(['orphaned_data'])
+    expect(inspection.results[0]?.size).toEqual({ bytes: 127, accuracy: 'exact', completeness: 'complete' })
+    const cleanup = await cacheCleanupService.run(['orphaned_data'])
+    expect(cleanup.results[0]?.status).toBe('cleared')
+    await expectMissing(failed)
+    expect(await fs.readFile(live, 'utf8')).toBe('keep')
+  })
+
+  it('reports the full reclaimable size of a large orphan-file plan', async () => {
+    const plan = { ...emptyFileSweepReport, plannedDeleteCount: 25, plannedDeleteBytes: 12 * 1024 * 1024 }
+    MockMainFileManagerExport.fileManager.inspectOrphanFiles.mockImplementation(async (options) =>
+      options?.bypassSafetyThreshold ? plan : { ...plan, outcome: 'aborted', abortReason: 'count-fraction' }
+    )
+    MockMainFileManagerExport.fileManager.cleanupOrphanFiles.mockImplementation(async (options) =>
+      options?.bypassSafetyThreshold
+        ? { ...plan, actualDeleteCount: 25, actualDeleteBytes: 12 * 1024 * 1024 }
+        : { ...plan, outcome: 'aborted', abortReason: 'count-fraction' }
+    )
+
+    const inspection = await cacheCleanupService.inspect(['orphaned_data'])
+
+    expect(inspection.results[0]?.size).toEqual({
+      bytes: 12 * 1024 * 1024,
+      accuracy: 'exact',
+      completeness: 'complete'
+    })
+    const cleanup = await cacheCleanupService.run(['orphaned_data'])
+    expect(cleanup.results[0]?.status).toBe('cleared')
+  })
+
+  it('does not advertise orphan-file bytes while a restore is pending', async () => {
+    hasPendingRestoreMock.mockReturnValue(true)
     MockMainFileManagerExport.fileManager.inspectOrphanFiles.mockResolvedValue({
       ...emptyFileSweepReport,
       outcome: 'aborted',
-      abortReason: 'count-fraction',
-      plannedDeleteCount: 25,
-      plannedDeleteBytes: 4096
+      abortReason: 'pending-restore'
     })
 
     const inspection = await cacheCleanupService.inspect(['orphaned_data'])
@@ -423,6 +607,66 @@ describe('CacheCleanupService', () => {
     expect(inspection.results[0]?.size).toMatchObject({ bytes: null, completeness: 'partial' })
     expect(cleanup.results[0]?.status).toBe('partial')
     await expectExisting(externalBase)
+  })
+
+  it('removes rotated log files while keeping the log files still being written to', async () => {
+    const now = new Date()
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    const activeLog = path.join(logsPath, `app.${today}.log`)
+    const activeMiniAppLog = path.join(logsPath, 'mini-apps', 'app-1', `activity.${today}.log`)
+    const activeShard = path.join(logsPath, `app.${today}.log.2`)
+    const oldLog = path.join(logsPath, 'app.2020-01-01.log')
+    const oldShard = path.join(logsPath, 'app.2020-01-01.log.1')
+    const oldMiniAppLog = path.join(logsPath, 'mini-apps', 'app-1', 'activity.2020-01-01.log')
+    const auditFile = path.join(logsPath, '.1234-audit.json')
+    const sizes = [
+      [activeLog, 3],
+      [activeShard, 2],
+      [activeMiniAppLog, 5],
+      [oldLog, 7],
+      [oldShard, 1],
+      [oldMiniAppLog, 11],
+      [auditFile, 13]
+    ] as const
+    for (const [filePath, size] of sizes) {
+      await writeTestFile(filePath, Buffer.alloc(size))
+    }
+
+    const inspection = await cacheCleanupService.inspect(['logs'])
+    const cleanup = await cacheCleanupService.run(['logs'])
+
+    expect(inspection.results[0]?.size).toMatchObject({ bytes: 19, accuracy: 'exact', completeness: 'complete' })
+    expect(cleanup.results[0]?.status).toBe('cleared')
+    await expectMissing(oldLog, oldShard, oldMiniAppLog)
+    await expectExisting(activeLog, activeShard, activeMiniAppLog, auditFile)
+  })
+
+  it('sweeps only logs past the retention window, keeping undated files', async () => {
+    const stamp = (daysAgo: number) => {
+      const day = new Date()
+      day.setDate(day.getDate() - daysAgo)
+      return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
+    }
+    const kept = [
+      path.join(logsPath, `app.${stamp(0)}.log`),
+      path.join(logsPath, `app.${stamp(7)}.log`),
+      path.join(logsPath, 'app.log'),
+      // Mini apps keep their newest activity days however old they are.
+      path.join(logsPath, 'mini-apps', 'app-1', `activity.${stamp(40)}.log`)
+    ]
+    const expired = [
+      path.join(logsPath, `app.${stamp(8)}.log`),
+      path.join(logsPath, `app.${stamp(8)}.log.1`),
+      path.join(logsPath, `app-error.${stamp(40)}.log`)
+    ]
+    for (const filePath of [...kept, ...expired]) {
+      await writeTestFile(filePath, 'entry')
+    }
+
+    await expect(cacheCleanupService.sweepLogs(7)).resolves.toBe(3)
+
+    await expectMissing(...expired)
+    await expectExisting(...kept)
   })
 
   it('removes exact owned files and directory trees without inspecting their contents', async () => {

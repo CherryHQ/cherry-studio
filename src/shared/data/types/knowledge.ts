@@ -1,6 +1,8 @@
+import * as z from 'zod'
+
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { PosixRelativeFilePathSchema, resolvePosixRelativeSegments, sanitizeFilename } from '@shared/utils/file'
-import * as z from 'zod'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { GroupIdSchema } from './group'
 
@@ -70,6 +72,9 @@ export type KnowledgeItemType = z.infer<typeof KnowledgeItemTypeSchema>
  *       +--------------------+-------------+-----------> failed
  *      \---------------------------------------------> deleting
  *
+ * file added through the async copy (before `processing`):
+ *   preparing -> processing -> ...   (preparing -> failed / deleting as above)
+ *
  * directory:
  *   idle -> preparing -> processing -> completed
  *      \        \             \          \
@@ -78,7 +83,9 @@ export type KnowledgeItemType = z.infer<typeof KnowledgeItemTypeSchema>
  * ```
  *
  * - `idle`: item row exists but indexing has not started.
- * - `preparing`: container expansion is running; only `directory` items may use it.
+ * - `preparing`: the item's source is being acquired into the base — a directory expanding its tree,
+ *   or a file whose bytes are still being copied in (its `raw/` file may not exist yet); only
+ *   `directory` and `file` items may use it.
  * - `processing`: work has been queued or is running before a more specific phase is known.
  * - `reading`: leaf source documents are being read; only `file` / `url` / `note` items may use it.
  * - `embedding`: leaf chunks are being embedded and written to the vector store; only `file` / `url` / `note`.
@@ -122,19 +129,25 @@ export const KNOWLEDGE_BASE_ERROR_MISSING_EMBEDDING_MODEL: KnowledgeBaseErrorCod
 export const KNOWLEDGE_BASE_ERROR_MISSING_VECTOR_STORE: KnowledgeBaseErrorCode = 'missing_vector_store'
 
 /**
- * Item-level error codes stored on `knowledge_item.error`. Two are set today:
+ * Item-level error codes stored on `knowledge_item.error`:
  * - `directory_not_migrated`: a v1-indexed `directory` whose container-level vectors could not
  *   be re-attributed to per-file children (unreadable legacy sources, or no migratable vectors).
+ * - `empty_indexable_text`: no indexable text was extracted, producing zero chunks.
  * - `indexing_interrupted`: an indexing job was abandoned by an app quit / restart, so the item
  *   was parked at `failed` instead of silently resumed (see KnowledgeIngestionService.recoverInterruptedItems).
  * Modeled as a zod enum (the same shape as the base error codes above) so the renderer's
  * code → i18n switch in `error.ts` stays exhaustive-checkable and the code ↔ translator-key
  * triple is tied together. Codes are localized by the UI; any other value is a free-form message.
  */
-export const KNOWLEDGE_ITEM_ERROR_CODES = ['directory_not_migrated', 'indexing_interrupted'] as const
+export const KNOWLEDGE_ITEM_ERROR_CODES = [
+  'directory_not_migrated',
+  'empty_indexable_text',
+  'indexing_interrupted'
+] as const
 export const KnowledgeItemErrorCodeSchema = z.enum(KNOWLEDGE_ITEM_ERROR_CODES)
 export type KnowledgeItemErrorCode = z.infer<typeof KnowledgeItemErrorCodeSchema>
 export const KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED: KnowledgeItemErrorCode = 'directory_not_migrated'
+export const KNOWLEDGE_ITEM_ERROR_EMPTY_INDEXABLE_TEXT: KnowledgeItemErrorCode = 'empty_indexable_text'
 export const KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED: KnowledgeItemErrorCode = 'indexing_interrupted'
 
 export const KnowledgeChunkSizeSchema = z.number().int().positive()
@@ -145,7 +158,7 @@ export type KnowledgeChunkStrategy = z.infer<typeof KnowledgeChunkStrategySchema
 // Raw, user-typed delimiter in escaped form (e.g. "\\n\\n"); unescaped by the splitter.
 export const KnowledgeChunkSeparatorSchema = z.string()
 export const KnowledgeThresholdSchema = z.number().min(0).max(1)
-export const KnowledgeDocumentCountSchema = z.number().int().positive()
+export const KnowledgeDocumentCountSchema = z.number().int().min(0)
 export const KnowledgeBaseIdSchema = z.uuidv4()
 export const KnowledgeItemIdSchema = z.uuidv7()
 export const KnowledgeBaseGroupIdInputSchema = z.string().trim().pipe(GroupIdSchema)
@@ -153,6 +166,7 @@ export const DEFAULT_KNOWLEDGE_BASE_CHUNK_SIZE = 1024
 export const DEFAULT_KNOWLEDGE_BASE_CHUNK_OVERLAP = 200
 export const DEFAULT_KNOWLEDGE_CHUNK_STRATEGY: KnowledgeChunkStrategy = 'structured'
 export const DEFAULT_KNOWLEDGE_CHUNK_SEPARATOR = '\\n\\n'
+export const DEFAULT_KNOWLEDGE_BASE_DOCUMENT_COUNT = 10
 export const KNOWLEDGE_RUNTIME_ITEMS_MAX = 100
 export const KNOWLEDGE_NOTE_CONTENT_MAX = 1_000_000
 
@@ -165,6 +179,7 @@ export const KNOWLEDGE_NOTE_CONTENT_MAX = 1_000_000
  */
 export const KnowledgeBaseEntitySchema = z.strictObject({
   id: KnowledgeBaseIdSchema,
+  orderKey: z.string().min(1),
   name: z.string().trim().min(1),
   groupId: GroupIdSchema.nullable(),
   dimensions: z.number().int().positive().nullable(),
@@ -188,7 +203,7 @@ export const KnowledgeBaseEntitySchema = z.strictObject({
  * schema and the pre-write candidate schema so a rule is defined exactly once.
  */
 function refineKnowledgeBaseInvariants(
-  value: Omit<z.infer<typeof KnowledgeBaseEntitySchema>, 'id' | 'createdAt' | 'updatedAt'>,
+  value: Omit<z.infer<typeof KnowledgeBaseEntitySchema>, 'id' | 'orderKey' | 'createdAt' | 'updatedAt'>,
   ctx: z.RefinementCtx
 ): void {
   if (value.status === 'completed') {
@@ -245,6 +260,7 @@ export type KnowledgeBase = z.infer<typeof KnowledgeBaseSchema>
  * constraints — `id`/`createdAt`/`updatedAt` don't exist yet at write time.
  */
 export const KnowledgeBaseWriteSchema = KnowledgeBaseEntitySchema.omit({
+  orderKey: true,
   id: true,
   createdAt: true,
   updatedAt: true
@@ -298,10 +314,16 @@ const KnowledgeItemSharedSchema = z.strictObject({
   source: z.string().trim().min(1).describe('Original user-facing source identifier for the knowledge item.')
 })
 
+const KnowledgeFilesystemSourceSchema = z
+  .string()
+  .refine((value) => value.trim().length > 0, 'must not be empty')
+  .describe('Original filesystem path for the knowledge item, preserving leading and trailing whitespace.')
+
 /**
  * File item data.
  */
-export const FileItemDataSchema = KnowledgeItemSharedSchema.extend({
+export const FileItemDataSchema = z.strictObject({
+  source: KnowledgeFilesystemSourceSchema,
   relativePath: KnowledgeRelativePathSchema.describe(
     'Knowledge-base-relative, POSIX-normalized path for the copied source file.'
   ),
@@ -340,7 +362,8 @@ export const NoteItemDataSchema = KnowledgeItemSharedSchema.extend({
  * every item type); `relativePath` is the deduped `raw/` directory the expanded files
  * are stored under, mirroring FileItemData's source/relativePath split.
  */
-export const DirectoryItemDataSchema = KnowledgeItemSharedSchema.extend({
+export const DirectoryItemDataSchema = z.strictObject({
+  source: KnowledgeFilesystemSourceSchema,
   // Written lazily by main on first expansion (add omits it): the deduped, base-relative
   // `raw/` directory prefix the container's files live under (e.g. `docs` or `docs_2`).
   relativePath: KnowledgeRelativePathSchema.optional().describe(
@@ -380,7 +403,9 @@ const IdleKnowledgeItemLifecycleSchema = {
 } as const
 
 const PreparingKnowledgeItemLifecycleSchema = {
-  status: z.literal('preparing').describe('Container expansion is running; only directory items use it.'),
+  status: z
+    .literal('preparing')
+    .describe('Source acquisition is running: a directory expanding, or a file still being copied in.'),
   error: z.null().describe('No error is stored for non-failed lifecycle states.')
 } as const
 
@@ -495,10 +520,15 @@ const createContainerKnowledgeItemEntitySchemas = <TType extends KnowledgeItemTy
     })
   ] as const
 
-const FileKnowledgeItemSchema = z.discriminatedUnion(
-  'status',
-  createLeafKnowledgeItemEntitySchemas('file', FileItemDataSchema)
-)
+const FileKnowledgeItemSchema = z.discriminatedUnion('status', [
+  ...createLeafKnowledgeItemEntitySchemas('file', FileItemDataSchema),
+  // Only files are copied in after their row exists (knowledge.copy-sources), so only files wait in `preparing`.
+  KnowledgeItemEntityBaseSchema.extend({
+    type: z.literal('file'),
+    data: FileItemDataSchema,
+    ...PreparingKnowledgeItemLifecycleSchema
+  })
+])
 const UrlKnowledgeItemSchema = z.discriminatedUnion(
   'status',
   createLeafKnowledgeItemEntitySchemas('url', UrlItemDataSchema)
@@ -531,7 +561,7 @@ export type KnowledgeItemOf<T extends KnowledgeItemType> = Extract<KnowledgeItem
 export const KnowledgeChunkMetadataSchema = z.strictObject({
   itemId: KnowledgeItemIdSchema,
   itemType: KnowledgeItemTypeSchema,
-  source: z.string().trim().min(1),
+  source: KnowledgeFilesystemSourceSchema,
   chunkIndex: z.number().int().min(0),
   tokenCount: z.number().int().min(0)
 })
@@ -675,7 +705,8 @@ export const CreateKnowledgeItemSchema = z.discriminatedUnion('type', [
 ])
 export type CreateKnowledgeItemDto = z.infer<typeof CreateKnowledgeItemSchema>
 
-const RuntimeFileItemDataSchema = KnowledgeItemSharedSchema.extend({
+const RuntimeFileItemDataSchema = z.strictObject({
+  source: KnowledgeFilesystemSourceSchema,
   path: AbsoluteFilePathSchema.describe('Absolute source path selected by the user before Knowledge copies it.'),
   // Restore-only: absolute path to an already-produced processor artifact (e.g. MinerU
   // Markdown) in the source base. When present, Knowledge copies it in alongside the
@@ -686,7 +717,7 @@ const RuntimeFileItemDataSchema = KnowledgeItemSharedSchema.extend({
 })
 
 const RuntimeUrlItemDataSchema = KnowledgeItemSharedSchema.extend({
-  url: z.string().trim().min(1).describe('URL to read and index.'),
+  url: z.string().trim().url().describe('URL to read and index.'),
   // Restore-only: absolute path to a captured snapshot markdown in the source base.
   // When present, Knowledge copies it in and pins the item to it so the first index
   // reads the snapshot offline instead of re-fetching the (possibly changed or dead)
@@ -699,6 +730,21 @@ const RuntimeUrlItemDataSchema = KnowledgeItemSharedSchema.extend({
 const RuntimeUrlItemMemberSchema = CreateKnowledgeItemBaseSchema.extend({
   type: z.literal('url'),
   data: RuntimeUrlItemDataSchema
+})
+
+// Restore-only: persisted URL records predate strict add-time validation and the
+// persisted schema (UrlItemDataSchema) accepts any non-empty string, so a base can
+// legitimately hold a value the add surface now rejects. Restore carries existing
+// records verbatim instead of re-imposing add-time rules on data the user already
+// saved - otherwise one malformed record aborts restoring the whole base, healthy
+// sources included.
+const RestoreRuntimeUrlItemDataSchema = RuntimeUrlItemDataSchema.extend({
+  url: z.string().trim().min(1).describe('URL to read and index.')
+})
+
+export const KnowledgeRestoreUrlItemInputSchema = CreateKnowledgeItemBaseSchema.extend({
+  type: z.literal('url'),
+  data: RestoreRuntimeUrlItemDataSchema
 })
 
 // Runtime note add carries only the caller-supplied content; `relativePath` is
@@ -824,7 +870,8 @@ const SNAPSHOT_TITLE_MAX = 80
 export function deriveNoteSnapshotSlug(source: string): string {
   // Trim after truncating: `sanitizeFilename` only strips *trailing* whitespace, and it turns a tab
   // landing on the cut into an `_` first, so an 80-char cut would otherwise keep a stray separator.
-  const sanitized = sanitizeFilename(getKnowledgeNoteFirstLine(source).slice(0, SNAPSHOT_TITLE_MAX).trim())
+  const title = getKnowledgeNoteFirstLine(source)
+  const sanitized = sanitizeFilename(title.slice(0, clampSurrogateBoundary(title, SNAPSHOT_TITLE_MAX)).trim())
   if (sanitized && sanitized !== 'untitled') {
     return sanitized
   }

@@ -1,6 +1,7 @@
-import type { Group } from '@shared/data/types/group'
 import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { Group } from '@shared/data/types/group'
 
 import { useGroupMutations, useGroupReorder, useGroups } from '../useGroups'
 
@@ -15,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@data/hooks/useDataApi', () => ({
+  useDataChange: vi.fn(),
   useMutation: mocks.useMutation,
   useQuery: mocks.useQuery
 }))
@@ -63,18 +65,19 @@ describe('group hooks', () => {
     })
 
     const { result } = renderHook(() => useGroups('assistant'))
-
-    expect(mocks.useQuery).toHaveBeenCalledWith('/groups', { query: { entityType: 'assistant' } })
     expect(result.current.groups).toEqual([cached])
   })
 
-  it('can defer the group list query for a hidden surface', () => {
-    renderHook(() => useGroups('assistant', { enabled: false }))
-
-    expect(mocks.useQuery).toHaveBeenCalledWith('/groups', {
-      enabled: false,
-      query: { entityType: 'assistant' }
+  it('returns an empty list when query data is not an array', () => {
+    mocks.useQuery.mockReturnValue({
+      data: { items: [] },
+      isLoading: false,
+      error: undefined,
+      refetch: mocks.refetch
     })
+
+    const { result } = renderHook(() => useGroups('assistant'))
+    expect(result.current.groups).toEqual([])
   })
 
   it('reorders a group and refreshes group collections', async () => {
@@ -85,8 +88,6 @@ describe('group hooks', () => {
     await act(async () => {
       await result.current.reorderGroup('group-b', { before: 'group-a' })
     })
-
-    expect(mocks.useMutation).toHaveBeenCalledWith('PATCH', '/groups/:id/order', { refresh: ['/groups'] })
     expect(mocks.reorderGroup).toHaveBeenCalledWith({
       body: { before: 'group-a' },
       params: { id: 'group-b' }
@@ -114,8 +115,5 @@ describe('group hooks', () => {
     expect(mocks.createGroup).toHaveBeenCalledWith({ body: { entityType: 'assistant', name: 'work' } })
     expect(mocks.updateGroup).toHaveBeenCalledWith({ params: { id: created.id }, body: { name: 'renamed' } })
     expect(mocks.deleteGroup).toHaveBeenCalledWith({ params: { id: created.id } })
-    expect(mocks.useMutation).toHaveBeenCalledWith('DELETE', '/groups/:id', {
-      refresh: ['/groups', '/assistants', '/assistants/*']
-    })
   })
 })

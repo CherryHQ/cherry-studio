@@ -1,11 +1,13 @@
-import { Markdown } from '@cherrystudio/ui'
 import { useTranslation } from 'react-i18next'
+
+import { StaticMarkdown } from '@renderer/components/markdown'
 
 import type { ExitPlanModeToolInput, ExitPlanModeToolOutput } from '../shared/agentToolTypes'
 import { AgentToolsType } from '../shared/agentToolTypes'
-import { ToolHeader, TruncatedIndicator } from '../shared/GenericTools'
+import { TruncatedIndicator } from '../shared/GenericTools'
 import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { truncateOutput } from '../shared/truncateOutput'
+import ToolHeader from '../ToolHeader'
 
 export function ExitPlanModeTool({
   input,
@@ -38,7 +40,7 @@ export function ExitPlanModeTool({
     ),
     children: (
       <div>
-        <Markdown id="exit-plan-mode">{truncatedContent}</Markdown>
+        <StaticMarkdown>{truncatedContent}</StaticMarkdown>
         {isTruncated && <TruncatedIndicator originalLength={originalLength} />}
       </div>
     )

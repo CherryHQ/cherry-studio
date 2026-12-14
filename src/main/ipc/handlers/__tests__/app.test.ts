@@ -1,3 +1,6 @@
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const {
@@ -8,7 +11,6 @@ const {
   cacheCleanupRunMock,
   inspectTargetMock,
   requestDataResetMock,
-  requestV1RemigrationMock,
   requestRelocationMock
 } = vi.hoisted(() => ({
   appGetMock: vi.fn(),
@@ -18,7 +20,6 @@ const {
   cacheCleanupRunMock: vi.fn(),
   inspectTargetMock: vi.fn(),
   requestDataResetMock: vi.fn(),
-  requestV1RemigrationMock: vi.fn(),
   requestRelocationMock: vi.fn()
 }))
 
@@ -30,8 +31,7 @@ vi.mock('@application', () => ({
   }
 }))
 vi.mock('@main/services/dataReset', () => ({
-  requestDataReset: requestDataResetMock,
-  requestV1Remigration: requestV1RemigrationMock
+  requestDataReset: requestDataResetMock
 }))
 vi.mock('@main/services/userDataRelocation', () => ({
   inspectUserDataRelocationTarget: inspectTargetMock,
@@ -74,6 +74,30 @@ beforeEach(() => {
 const ctx = { senderId: 'w1' }
 
 describe('appHandlers', () => {
+  it('path.resolve expands a leading tilde to the home directory and returns an absolute path', async () => {
+    appGetPathMock.mockReturnValue('/home/tester')
+
+    await expect(appHandlers['app.path.resolve']('~/backups', ctx)).resolves.toBe(path.resolve('/home/tester/backups'))
+    await expect(appHandlers['app.path.resolve']('relative/dir', ctx)).resolves.toBe(path.resolve('relative/dir'))
+  })
+
+  it('path.is_inside accepts the parent itself and nested paths but not a sibling sharing the prefix', async () => {
+    const isInside = (childPath: string) =>
+      appHandlers['app.path.is_inside']({ childPath, parentPath: '/data/app' }, ctx)
+
+    await expect(isInside('/data/app/backups')).resolves.toBe(true)
+    await expect(isInside('/data/app')).resolves.toBe(true)
+    await expect(isInside('/data/app-2/backups')).resolves.toBe(false)
+    await expect(isInside('/data')).resolves.toBe(false)
+  })
+
+  it('path.has_write_permission tells a writable directory from a missing one', async () => {
+    await expect(appHandlers['app.path.has_write_permission'](tmpdir(), ctx)).resolves.toBe(true)
+    await expect(
+      appHandlers['app.path.has_write_permission'](path.join(tmpdir(), 'cherry-missing-dir', 'nested'), ctx)
+    ).resolves.toBe(false)
+  })
+
   it('inspects relocation targets through the domain validation', async () => {
     const result = await appHandlers['app.user_data_relocation.inspect']({ path: '/new/data' }, ctx)
 
@@ -95,11 +119,6 @@ describe('appHandlers', () => {
       appHandlers['app.user_data_relocation.request']({ path: '/new/data', copy: true }, ctx)
     ).rejects.toMatchObject({ code: 'USER_DATA_RELOCATION_UNAVAILABLE' })
     expect(requestRelocationMock).not.toHaveBeenCalled()
-  })
-
-  it('relaunches through IpcApi', async () => {
-    await expect(appHandlers['app.relaunch'](undefined, ctx)).resolves.toBeUndefined()
-    expect(appRelaunchMock).toHaveBeenCalledOnce()
   })
 
   it('delegates cache cleanup inspection to the service', async () => {
@@ -129,49 +148,9 @@ describe('appHandlers', () => {
     expect(result).toEqual(expected)
   })
 
-  it('check_for_update triggers the AppUpdaterService check and resolves void', async () => {
-    appUpdaterService.checkForUpdates.mockResolvedValue({ currentVersion: '1.0.0', updateInfo: null })
-
-    const result = await appHandlers['app.updater.check_for_update'](undefined, ctx)
-
-    expect(appUpdaterService.checkForUpdates).toHaveBeenCalledTimes(1)
-    expect(result).toBeUndefined()
-  })
-
-  it('gets release notes through AppUpdaterService', async () => {
-    const releases = [{ releaseNotes: 'New features', version: '1.1.0' }]
-    appUpdaterService.getReleaseHistory.mockResolvedValue(releases)
-
-    const result = await appHandlers['app.updater.release_notes.get'](undefined, ctx)
-
-    expect(appUpdaterService.getReleaseHistory).toHaveBeenCalledOnce()
-    expect(result).toEqual(releases)
-  })
-
-  it('quit_and_install delegates to AppUpdaterService and resolves void', async () => {
-    const result = await appHandlers['app.updater.quit_and_install'](undefined, ctx)
-
-    expect(appUpdaterService.quitAndInstall).toHaveBeenCalledTimes(1)
-    expect(result).toBeUndefined()
-  })
-
-  it('delegates data reset requests to the owning domain module', async () => {
-    const result = await appHandlers['app.data_reset.request'](undefined, ctx)
-
-    expect(requestDataResetMock).toHaveBeenCalledTimes(1)
-    expect(result).toBeUndefined()
-  })
-
   it('propagates data reset rejections to the caller', async () => {
     requestDataResetMock.mockRejectedValueOnce(new Error('EACCES: permission denied'))
 
     await expect(appHandlers['app.data_reset.request'](undefined, ctx)).rejects.toThrow('EACCES')
-  })
-
-  it('delegates v1 remigration requests to the owning domain module', async () => {
-    const result = await appHandlers['app.migration_v2.rerun'](undefined, ctx)
-
-    expect(requestV1RemigrationMock).toHaveBeenCalledTimes(1)
-    expect(result).toBeUndefined()
   })
 })

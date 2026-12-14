@@ -2,13 +2,14 @@ import {
   isServerToolModelEligible as isRegistryServerToolModelEligible,
   isWebSearchEffortUnsupported,
   matchVendor,
+  normalizeModelId,
   SERVER_TOOL,
   SERVER_TOOL_MODEL_SCOPE,
   type ServerTool,
   type ServerToolConfig,
   supportsServerToolFunctionMixing
 } from '@cherrystudio/provider-registry'
-import { CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
+import { CHERRYAI_PROVIDER_ID, isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import type { EndpointDialect, Provider } from '@shared/data/types/provider'
 
@@ -91,7 +92,7 @@ export function isPerplexityProvider(provider: Provider): boolean {
 }
 
 export function isCherryAIProvider(provider: Provider): boolean {
-  return provider.id === CHERRYAI_PROVIDER_ID || provider.presetProviderId === CHERRYAI_PROVIDER_ID
+  return isManagedCherryProviderId(provider.id) || provider.presetProviderId === CHERRYAI_PROVIDER_ID
 }
 
 export function isNewApiProvider(provider: Provider): boolean {
@@ -143,7 +144,7 @@ export function canManageProvider(provider: Provider): boolean {
  * supplies one handler per id (a missing handler is a compile error there), and
  * `isProviderSupportAuth` gates whether the button renders.
  */
-export const API_KEY_OAUTH_PROVIDER_IDS = ['302ai', 'silicon', 'aihubmix', 'ppio', 'aionly'] as const
+export const API_KEY_OAUTH_PROVIDER_IDS = ['302ai', 'aihubmix', 'ppio', 'aionly', 'tokendance'] as const
 
 export function isProviderSupportAuth(provider: Pick<Provider, 'id'>): boolean {
   return (API_KEY_OAUTH_PROVIDER_IDS as readonly string[]).includes(provider.id)
@@ -172,6 +173,15 @@ export function isLoginBasedProvider(provider: Pick<Provider, 'authMethods'>): b
  */
 export function isExternalCliProvider(provider: Pick<Provider, 'authMethods'>): boolean {
   return provider.authMethods?.includes('external-cli') ?? false
+}
+
+/**
+ * Agent-only providers are surfaced only to Agent pickers / runtimes — never to
+ * general chat selectors or the public gateway catalog. External-CLI providers have
+ * no app-side credential, so their models cannot be used outside their Agent runtime.
+ */
+export function isAgentOnlyProvider(provider: Pick<Provider, 'authMethods'>): boolean {
+  return isExternalCliProvider(provider)
 }
 
 export function isAnthropicSupportedProvider(provider: Provider): boolean {
@@ -203,9 +213,12 @@ export function resolveEndpointDialect(
   }
 }
 
-function getServerTool(provider: Pick<Provider, 'serverTools'>, id: ServerTool) {
-  return provider.serverTools?.find((tool) => tool.id === id)
-}
+// These hosted SKUs search through Responses or Anthropic, never Chat enable_search.
+// Keep their vendor wire spellings when catalog normalization collapses aliases.
+export const DASHSCOPE_HOSTED_WEB_SEARCH_MODELS = [
+  { canonicalId: 'glm-5-2', wireIds: ['glm-5.2'] },
+  { canonicalId: 'kimi-k3', wireIds: ['kimi-k3', 'kimi/kimi-k3'] }
+] as const
 
 /** Whether the host serves this tool for the model's vendor family (declaration `vendors` narrowing). */
 function serverToolServesModelVendor(tool: ServerToolConfig, model: Model): boolean {
@@ -235,33 +248,85 @@ function resolveServerToolEndpoint(
 export function isServerToolModelEligible(
   model: Model,
   provider: Pick<Provider, 'id' | 'presetProviderId'>,
-  tool: ServerTool
+  tool: ServerTool,
+  endpointType?: EndpointType
 ): boolean {
   if (isNonChatModel(model)) return false
 
-  return isRegistryServerToolModelEligible(getRawModelId(model), provider.presetProviderId ?? provider.id, tool)
+  return isRegistryServerToolModelEligible(
+    getRawModelId(model),
+    provider.presetProviderId ?? provider.id,
+    tool,
+    endpointType
+  )
 }
 
-/** Effective built-in web-search availability for one provider-model pair. */
+/**
+ * Effective built-in web-search availability for one provider-model pair over one endpoint.
+ * A provider may declare the tool several times to split its serving scope by model line ×
+ * endpoint; eligibility then needs BOTH on the same declaration, so `undefined` (no such tool
+ * declaration) and "declared but not on this endpoint" both read as unavailable.
+ */
 export function isBuiltinWebSearchAvailable(
   model: Model,
   provider: Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'serverTools'>,
   endpointType?: EndpointType
 ): boolean {
-  const tool = getServerTool(provider, SERVER_TOOL.WEB_SEARCH)
+  return isBuiltinServerToolAvailable(model, provider, SERVER_TOOL.WEB_SEARCH, endpointType)
+}
+
+/** Effective provider-native URL-fetch availability for one provider-model pair. */
+export function isBuiltinWebFetchAvailable(
+  model: Model,
+  provider: Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'serverTools'>,
+  endpointType?: EndpointType
+): boolean {
+  return isBuiltinServerToolAvailable(model, provider, SERVER_TOOL.URL_CONTEXT, endpointType)
+}
+
+function isBuiltinServerToolAvailable(
+  model: Model,
+  provider: Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'serverTools'>,
+  toolId: ServerTool,
+  endpointType?: EndpointType
+): boolean {
+  const endpoint = resolveServerToolEndpoint(model, provider, endpointType)
+  const declarations =
+    provider.serverTools?.filter(
+      (tool) =>
+        tool.id === toolId && serverToolServesModelVendor(tool, model) && serverToolServesEndpoint(tool, endpoint)
+    ) ?? []
+  if (declarations.length === 0) return false
+  if (isNonChatModel(model)) return false
+
   if (
-    !tool ||
-    !serverToolServesModelVendor(tool, model) ||
-    !serverToolServesEndpoint(tool, resolveServerToolEndpoint(model, provider, endpointType))
+    endpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&
+    (matchesPreset(provider, 'dashscope') || matchesPreset(provider, 'qwencloud'))
   ) {
-    return false
+    const rawId = getRawModelId(model)
+    const canonicalId = normalizeModelId(rawId)
+    // Catalog normalization collapses dated aliases; these tools are documented only for the named SKUs.
+    if (canonicalId === 'deepseek-v4-1-flash' && rawId !== 'deepseek-v4.1-flash-1017') return false
+    if (canonicalId === 'deepseek-v4-flash' && rawId !== 'deepseek-v4-flash-0731') return false
   }
 
-  if (tool.modelScope === SERVER_TOOL_MODEL_SCOPE.ALL_CHAT_MODELS) {
-    return !isNonChatModel(model)
+  if (toolId === SERVER_TOOL.WEB_SEARCH && matchesPreset(provider, 'dashscope')) {
+    const rawId = getRawModelId(model)
+    const hostedModel = DASHSCOPE_HOSTED_WEB_SEARCH_MODELS.find((row) => row.canonicalId === normalizeModelId(rawId))
+    if (
+      hostedModel &&
+      ((endpoint !== ENDPOINT_TYPE.OPENAI_RESPONSES && endpoint !== ENDPOINT_TYPE.ANTHROPIC_MESSAGES) ||
+        !hostedModel.wireIds.some((wireId) => wireId === rawId))
+    ) {
+      return false
+    }
   }
 
-  return isServerToolModelEligible(model, provider, SERVER_TOOL.WEB_SEARCH)
+  if (declarations.some((d) => d.modelScope === SERVER_TOOL_MODEL_SCOPE.ALL_CHAT_MODELS)) {
+    return true
+  }
+
+  return isServerToolModelEligible(model, provider, toolId, endpoint)
 }
 
 export type WebToolRoute = 'client' | 'server' | 'none'
@@ -279,37 +344,10 @@ export interface WebToolRoutes {
   reasons?: Partial<Record<'webSearch' | 'webFetch', WebToolUnavailableReason>>
 }
 
-/** Effective provider-native URL-fetch availability for one provider-model pair. */
-export function isBuiltinWebFetchAvailable(
-  model: Model,
-  provider: Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'serverTools'>,
-  endpointType?: EndpointType
-): boolean {
-  const tool = getServerTool(provider, SERVER_TOOL.URL_CONTEXT)
-  if (
-    !tool ||
-    !serverToolServesModelVendor(tool, model) ||
-    !serverToolServesEndpoint(tool, resolveServerToolEndpoint(model, provider, endpointType))
-  ) {
-    return false
-  }
-
-  if (tool.modelScope === SERVER_TOOL_MODEL_SCOPE.ALL_CHAT_MODELS) {
-    return !isNonChatModel(model)
-  }
-
-  return isServerToolModelEligible(model, provider, SERVER_TOOL.URL_CONTEXT)
-}
-
 /**
- * Select one web-tool side for a request, then expose only the capabilities
- * available on that side.
- *
- * Provider/model conflicts (pre-3 Gemini native tools × function tools, OpenAI
- * GPT-5 minimal reasoning × native web_search) enter here as availability
- * inputs, so a conflicted server side falls back to the client tools instead
- * of being vetoed downstream. Each capability that lands on 'none' carries a
- * reason code for UI messaging.
+ * Route search and fetch independently through their preferred side and then
+ * the available fallback. Pre-3 Gemini is the exception: when that would mix
+ * Google-native and function tools, the side covering more capabilities wins.
  */
 export function resolveWebToolRoutes(
   model: Model,
@@ -318,7 +356,7 @@ export function resolveWebToolRoutes(
     webSearchEnabled: boolean
     clientSearchAvailable: boolean
     clientFetchAvailable: boolean
-    clientToolsPreferred: boolean
+    modelToolsPreferred: boolean
     /** Non-web function tools expected on the request (MCP/KB/attachments/…); predictive in the renderer. */
     hasFunctionToolSignals?: boolean
     /** Effective reasoning effort selection for the request. */
@@ -335,13 +373,13 @@ export function resolveWebToolRoutes(
   const serverFetchEligible =
     options.webSearchEnabled && provider ? isBuiltinWebFetchAvailable(model, provider, options.endpointType) : false
 
-  const googleToolConflict =
-    options.hasFunctionToolSignals === true &&
+  const googleFunctionToolMixingUnsupported =
     supportsClientTools &&
     provider !== undefined &&
     servesGeminiNativeWebTools(provider) &&
     isGeminiModel(model) &&
     !supportsServerToolFunctionMixing(getRawModelId(model))
+  const googleToolConflict = options.hasFunctionToolSignals === true && googleFunctionToolMixingUnsupported
   const openaiMinimalConflict =
     options.reasoningEffort !== undefined &&
     provider !== undefined &&
@@ -350,38 +388,56 @@ export function resolveWebToolRoutes(
 
   const serverSearchAvailable = serverSearchEligible && !googleToolConflict && !openaiMinimalConflict
   const serverFetchAvailable = serverFetchEligible && !googleToolConflict
-  const clientAvailable = clientSearchAvailable || clientFetchAvailable
-  const serverAvailable = serverSearchAvailable || serverFetchAvailable
 
-  const selectedSide: Exclude<WebToolRoute, 'none'> | undefined = options.clientToolsPreferred
-    ? clientAvailable
-      ? 'client'
-      : serverAvailable
-        ? 'server'
-        : undefined
-    : serverAvailable
-      ? 'server'
-      : clientAvailable
-        ? 'client'
-        : undefined
+  const selectRoute = (clientAvailable: boolean, serverAvailable: boolean): WebToolRoute => {
+    if (options.modelToolsPreferred) {
+      return serverAvailable ? 'server' : clientAvailable ? 'client' : 'none'
+    }
+    return clientAvailable ? 'client' : serverAvailable ? 'server' : 'none'
+  }
 
-  const webSearch: WebToolRoute =
-    selectedSide === 'client' && clientSearchAvailable
-      ? 'client'
-      : selectedSide === 'server' && serverSearchAvailable
-        ? 'server'
-        : 'none'
-  const webFetch: WebToolRoute =
-    selectedSide === 'client' && clientFetchAvailable
-      ? 'client'
-      : selectedSide === 'server' && serverFetchAvailable
-        ? 'server'
-        : 'none'
+  let webSearch = selectRoute(clientSearchAvailable, serverSearchAvailable)
+  let webFetch = selectRoute(clientFetchAvailable, serverFetchAvailable)
+  let coordinatedGoogleConflict = false
+
+  // Qwen's Anthropic web_fetch requires native web_search in the same request.
+  if (
+    webFetch === 'server' &&
+    provider &&
+    resolveServerToolEndpoint(model, provider, options.endpointType) === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&
+    (matchesPreset(provider, 'dashscope') || matchesPreset(provider, 'qwencloud'))
+  ) {
+    if (serverSearchAvailable) webSearch = 'server'
+    else webFetch = clientFetchAvailable ? 'client' : 'none'
+  }
+
+  if (
+    googleFunctionToolMixingUnsupported &&
+    ((webSearch === 'server' && webFetch === 'client') || (webSearch === 'client' && webFetch === 'server'))
+  ) {
+    coordinatedGoogleConflict = true
+    const clientCoverage = Number(clientSearchAvailable) + Number(clientFetchAvailable)
+    const serverCoverage = Number(serverSearchAvailable) + Number(serverFetchAvailable)
+    const selectedSide: Exclude<WebToolRoute, 'none'> =
+      clientCoverage === serverCoverage
+        ? options.modelToolsPreferred
+          ? 'server'
+          : 'client'
+        : clientCoverage > serverCoverage
+          ? 'client'
+          : 'server'
+
+    webSearch = selectedSide === 'client' ? (clientSearchAvailable ? 'client' : 'none') : 'server'
+    if (selectedSide === 'server' && !serverSearchAvailable) webSearch = 'none'
+    webFetch = selectedSide === 'client' ? (clientFetchAvailable ? 'client' : 'none') : 'server'
+    if (selectedSide === 'server' && !serverFetchAvailable) webFetch = 'none'
+  }
 
   const reasons: NonNullable<WebToolRoutes['reasons']> = {}
   if (webSearch === 'none') {
     reasons.webSearch =
-      serverSearchEligible && googleToolConflict
+      (serverSearchEligible && googleToolConflict) ||
+      (coordinatedGoogleConflict && (serverSearchAvailable || clientSearchAvailable))
         ? 'gemini-function-tool-conflict'
         : serverSearchEligible && openaiMinimalConflict
           ? 'openai-minimal-reasoning'
@@ -391,7 +447,8 @@ export function resolveWebToolRoutes(
   }
   if (webFetch === 'none') {
     reasons.webFetch =
-      serverFetchEligible && googleToolConflict
+      (serverFetchEligible && googleToolConflict) ||
+      (coordinatedGoogleConflict && (serverFetchAvailable || clientFetchAvailable))
         ? 'gemini-function-tool-conflict'
         : options.clientFetchAvailable && !supportsClientTools
           ? 'model-unsupported'
@@ -457,6 +514,7 @@ export function isSupportAnthropicPromptCacheProvider(provider: Provider): boole
   return (
     isAnthropicProvider(provider) ||
     isNewApiProvider(provider) ||
+    isAIGatewayProvider(provider) ||
     provider.id === 'aihubmix' ||
     provider.id === 'openrouter' ||
     isAzureOpenAIProvider(provider)

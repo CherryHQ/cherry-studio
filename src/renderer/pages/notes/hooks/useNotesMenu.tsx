@@ -1,3 +1,7 @@
+import { Edit3, FilePlus, FileSearch, Folder, FolderOpen, Sparkles, Star, StarOff, UploadIcon } from 'lucide-react'
+import { useCallback } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import { useMultiplePreferences } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import type { CommandContextMenuExtraItem } from '@renderer/components/command'
@@ -5,10 +9,8 @@ import DeleteIcon from '@renderer/components/icons/DeleteIcon'
 import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
-import type { NotesTreeNode } from '@renderer/types/note'
-import { Edit3, FilePlus, FileSearch, Folder, FolderOpen, Sparkles, Star, StarOff, UploadIcon } from 'lucide-react'
-import { useCallback } from 'react'
-import { useTranslation } from 'react-i18next'
+import type { NotesTreeNode, RenameNote } from '@renderer/types/note'
+import { readTextFile } from '@renderer/utils/file'
 
 const logger = loggerService.withContext('UseNotesMenu')
 
@@ -16,7 +18,7 @@ interface UseNotesMenuProps {
   renamingNodeIds: Set<string>
   onCreateNote: (name: string, targetFolderId?: string) => void
   onCreateFolder: (name: string, targetFolderId?: string) => void
-  onRenameNode: (nodeId: string, newName: string) => void
+  onRenameNode: RenameNote
   onToggleStar: (nodeId: string) => void
   onDeleteNode: (nodeId: string) => void
   onSelectNode: (node: NotesTreeNode) => void
@@ -100,7 +102,7 @@ export const useNotesMenu = ({
 
   const handleObsidianExport = useCallback(async (node: NotesTreeNode) => {
     const [content, { default: ObsidianExportPopup }] = await Promise.all([
-      window.api.file.readExternal(node.externalPath),
+      readTextFile(node.externalPath),
       import('@renderer/components/ObsidianExportPopup')
     ])
     await ObsidianExportPopup.show({ title: node.name, processingMethod: '1', rawContent: content })
@@ -168,7 +170,9 @@ export const useNotesMenu = ({
           id: 'notes.rename',
           label: t('notes.rename'),
           icon: <Edit3 size={14} />,
-          onSelect: () => handleStartEdit(node)
+          onSelect: () => {
+            window.requestAnimationFrame(() => handleStartEdit(node))
+          }
         },
         {
           type: 'item',

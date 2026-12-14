@@ -1,8 +1,10 @@
 import { loggerService } from '@logger'
 import type { FileMetadata } from '@renderer/types/file'
+import { getFileMetadataByPath } from '@renderer/utils/file'
 import { isMac, isWin } from '@renderer/utils/platform'
 import type { ComposerShortcut } from '@shared/data/preference/preferenceTypes'
 import {
+  canonicalTriggerToken,
   formatShortcutDisplay,
   getShortcutBindingFromKeyboardEvent,
   isShortcutBinding,
@@ -23,7 +25,7 @@ export const getFilesFromDropEvent = async (e: React.DragEvent<HTMLDivElement>):
         // 使用新的webUtils.getPathForFile API获取文件路径
         const filePath = window.api.file.getPathForFile(file)
         if (filePath) {
-          return window.api.file.get(filePath)
+          return getFileMetadataByPath(filePath)
         }
         return null
       } catch (error) {
@@ -50,7 +52,7 @@ export const getFilesFromDropEvent = async (e: React.DragEvent<HTMLDivElement>):
         if (type === 'codefiles') {
           item.getAsString(async (filePathListString) => {
             const filePathList: string[] = JSON.parse(filePathListString)
-            const filePathListPromises = filePathList.map((filePath) => window.api.file.get(filePath))
+            const filePathListPromises = filePathList.map((filePath) => getFileMetadataByPath(filePath))
             resolve(
               await Promise.allSettled(filePathListPromises).then((results) =>
                 results
@@ -136,6 +138,7 @@ export const resolveSteerShortcut = (
 
 /** Whether the pressed key combination is `shortcut`. Callers own the IME-composition check. */
 export const matchesComposerShortcut = (event: KeyboardEventLike, shortcut: ComposerShortcut): boolean =>
-  composerShortcutId(getShortcutBindingFromKeyboardEvent(event, shortcutPlatform)) === composerShortcutId(shortcut)
+  composerShortcutId(getShortcutBindingFromKeyboardEvent(event, shortcutPlatform).map(canonicalTriggerToken)) ===
+  composerShortcutId(shortcut)
 
 export const getComposerShortcutLabel = (shortcut: ComposerShortcut): string => formatShortcutDisplay(shortcut, isMac)

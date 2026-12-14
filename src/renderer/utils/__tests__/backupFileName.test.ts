@@ -1,5 +1,6 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
 import { ipcApi } from '@renderer/ipc'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createDefaultBackupFileName } from '../backupFileName'
 
@@ -8,10 +9,6 @@ vi.mock('@renderer/ipc', () => ({
 }))
 
 describe('createDefaultBackupFileName', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals()
-  })
-
   beforeEach(() => {
     vi.clearAllMocks()
   })
@@ -26,19 +23,13 @@ describe('createDefaultBackupFileName', () => {
       resolveHostname = resolve
     })
 
-    vi.mocked(ipcApi.request).mockReturnValue(deviceType as never)
-    vi.stubGlobal('window', {
-      ...window,
-      api: {
-        ...window.api,
-        system: { ...window.api.system, getHostname: vi.fn(() => hostname) }
-      }
-    })
+    vi.mocked(ipcApi.request).mockImplementation(((route: string) =>
+      route === 'system.get_hostname' ? hostname : deviceType) as never)
 
     const fileName = createDefaultBackupFileName()
 
     expect(ipcApi.request).toHaveBeenCalledWith('system.get_device_type')
-    expect(window.api.system.getHostname).toHaveBeenCalledOnce()
+    expect(ipcApi.request).toHaveBeenCalledWith('system.get_hostname')
 
     resolveHostname('macbook')
     resolveDeviceType('desktop')

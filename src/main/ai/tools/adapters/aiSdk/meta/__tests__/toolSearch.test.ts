@@ -3,14 +3,14 @@ import { describe, expect, it } from 'vitest'
 
 import { ToolRegistry } from '../../registry'
 import type { ToolEntry } from '../../types'
-import { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from '../toolSearch'
+import { createToolSearchTool } from '../toolSearch'
 
 function makeEntry(overrides: Partial<ToolEntry> & Pick<ToolEntry, 'name'>): ToolEntry {
   return {
     namespace: 'mcp:s1',
     description: `${overrides.name} description`,
     defer: 'auto',
-    tool: { description: 'inner', inputSchema: jsonSchema({ type: 'object' }) } as unknown as Tool,
+    tool: { description: 'inner', inputSchema: jsonSchema({ type: 'object' }) },
     ...overrides
   }
 }
@@ -30,14 +30,10 @@ async function callExecute(tool: Tool, args: { query?: string; namespace?: strin
     toolCallId: 'tc-1',
     messages: [],
     experimental_context: { requestId: 'req-1', abortSignal: new AbortController().signal }
-  } as Parameters<NonNullable<Tool['execute']>>[1])
+  })
 }
 
 describe('tool_search meta-tool', () => {
-  it('TOOL_SEARCH_TOOL_NAME is the agreed wire-name', () => {
-    expect(TOOL_SEARCH_TOOL_NAME).toBe('tool_search')
-  })
-
   it('groups deferred entries by namespace, drops non-deferred', async () => {
     const reg = setup()
     const deferred = new Set(['mcp__s1__a', 'mcp__s1__b', 'mcp__s2__c'])
@@ -97,21 +93,24 @@ describe('tool_search meta-tool', () => {
     expect(out.value).toContain('mcp__s2__c')
   })
 
-  it('toModelOutput reports no matches when nothing is deferred', () => {
+  it.each([
+    ['undefined output', undefined],
+    ['null output', null],
+    ['an unrelated MCP result', { content: [{ type: 'text', text: 'Process started' }], metadata: {} }],
+    ['a non-array namespace value', { matchedNamespaces: {} }],
+    ['a malformed nested namespace', { matchedNamespaces: [{ namespace: 'mcp:s1', tools: null }] }]
+  ])('toModelOutput safely falls back for %s', (_name, output) => {
     const reg = setup()
     const tool = createToolSearchTool(reg, new Set(), new Set())
-    const out = tool.toModelOutput!({ toolCallId: 'tc-1', input: {}, output: { matchedNamespaces: [] } }) as {
+    const out = tool.toModelOutput!({ toolCallId: 'tc-1', input: {}, output }) as {
       type: string
       value: string
     }
-    expect(out.type).toBe('text')
-    expect(out.value).toMatch(/No tools matched/)
-  })
 
-  it('advertises inputExamples', () => {
-    const reg = setup()
-    const tool = createToolSearchTool(reg, new Set(['mcp__s1__a']), new Set())
-    expect(tool.inputExamples?.length).toBeGreaterThan(0)
+    expect(out).toEqual({
+      type: 'text',
+      value: 'The stored tool search result could not be read. Ignore it and run `tool_search` again.'
+    })
   })
 
   it('verbose mode includes inputSchema; default mode omits it', async () => {

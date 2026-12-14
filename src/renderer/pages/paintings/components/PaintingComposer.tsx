@@ -1,6 +1,14 @@
-import { Button, Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui'
+import { BookOpen, Settings2 } from 'lucide-react'
+import { type FC, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { Button, Popover, PopoverContent, PopoverTrigger, SegmentedControl, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
-import ComposerSurface from '@renderer/components/composer/ComposerSurface'
+import { DIALOG_UNMOUNT_DELAY_MS } from '@cherrystudio/ui/utils'
+import ComposerSurface, {
+  type ComposerSurfaceActions,
+  type ComposerSurfaceProps
+} from '@renderer/components/composer/ComposerSurface'
 import {
   ComposerToolDerivedStateProvider,
   ComposerToolRuntimeHost,
@@ -14,31 +22,45 @@ import {
 import type { ComposerDraftToken } from '@renderer/components/composer/tokens'
 import { getComposerToolConfig } from '@renderer/components/composer/tools/registry'
 import {
+  COMPOSER_ICON_ONLY_LABEL_CLASS,
+  COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS,
   COMPOSER_SELECTOR_BUTTON_CLASS,
   ComposerToolbarControls
 } from '@renderer/components/composer/variants/shared/ComposerControlScaffolding'
+import { ComposerDictationButton } from '@renderer/components/composer/variants/shared/ComposerDictationButton'
 import { fileToComposerToken } from '@renderer/components/composer/variants/shared/composerTokens'
+import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useModels } from '@renderer/hooks/useModel'
-import { FILE_TYPE } from '@renderer/types/file'
+import {
+  isNanoBanana3ModelId,
+  isNanoBanana3Upscale8kTier,
+  meetsNanoBanana3Upscale8kInputSize
+} from '@shared/ai/nanoBanana3Upscale'
 import type { Model } from '@shared/data/types/model'
-import { imageExts } from '@shared/utils/file'
+import type { Provider } from '@shared/data/types/provider'
+import { FILE_TYPE } from '@shared/types/file'
+import { imageExts, toSafeFileUrl } from '@shared/utils/file'
 import { isEditImageModel } from '@shared/utils/model'
-import { Settings2 } from 'lucide-react'
-import { type FC, useCallback, useMemo } from 'react'
-import { useTranslation } from 'react-i18next'
 
-import type { BaseConfigItem } from '../form/baseConfigItem'
+import { type BaseConfigItem, isOptionsConfigItem } from '../form/baseConfigItem'
+import { controlValue, finiteParamNumberOr, optionalFiniteNumber } from '../form/fieldValue'
 import { imageGenerationToFields } from '../form/imageGenerationToFields'
 import { SIZE_PREVIEW_KEYS, sizeOptionLabel } from '../form/paintingSize'
-import { resolveOptions } from '../form/resolveOptions'
+import { resolveOptions, resolveOptionValue } from '../form/resolveOptions'
 import { useImageGenerationSupport } from '../hooks/useImageGenerationSupport'
 import { type InputCapability, usePaintingComposerInputFiles } from '../hooks/usePaintingComposerInputFiles'
 import type { MaterializeInputs } from '../hooks/usePaintingGenerationSubmit'
 import type { PaintingData } from '../model/types/paintingData'
+import { computeImageNaturalSize } from '../utils/computeImageNaturalSize'
+import { computeModeSwitchPatch } from '../utils/computeModelFieldReset'
+import { supportsImageRequestTimeout } from '../utils/imageGenerationTimeout'
+import { supportsMaskedEditing } from '../utils/paintingMask'
 import { tabToImageGenerationMode } from '../utils/paintingProviderMode'
 import { PaintingImageAddButton, PaintingImageGallery } from './PaintingImageGallery'
+import { PaintingMaskEditorDialog } from './PaintingMaskEditorDialog'
 import PaintingModelSelector from './PaintingModelSelector'
+import { PaintingPromptPresetsDialog } from './PaintingPromptPresetsDialog'
 import PaintingSettings from './PaintingSettings'
 
 const PAINTING_MANAGED_TOKEN_KINDS: readonly ComposerDraftToken['kind'][] = ['file']
@@ -48,6 +70,9 @@ const PAINTING_NO_MANAGED_TOKEN_KINDS: readonly ComposerDraftToken['kind'][] = [
 const EMPTY_TOKENS: readonly ComposerDraftToken[] = []
 const PAINTING_IMAGE_EXTS = imageExts.map((ext) => (ext.startsWith('.') ? ext : `.${ext}`))
 const PAINTING_SCOPE = 'painting' as const
+
+/** The composer's own mode switch: text/reference generation vs direct upscaling. */
+type ComposerMode = 'generate' | 'upscale'
 
 /** Field types worth surfacing in the compact button summary. */
 const SUMMARY_TYPES = new Set<BaseConfigItem['type']>([
@@ -59,8 +84,17 @@ const SUMMARY_TYPES = new Set<BaseConfigItem['type']>([
   'styleToggle'
 ])
 
+type SummaryConfigItem = Extract<
+  BaseConfigItem,
+  { type: 'select' | 'sizeChips' | 'slider' | 'radio' | 'iconRadio' | 'styleToggle' }
+>
+
+function isSummaryConfigItem(item: BaseConfigItem): item is SummaryConfigItem {
+  return SUMMARY_TYPES.has(item.type)
+}
+
 function formatSummaryValue(
-  item: BaseConfigItem,
+  item: SummaryConfigItem,
   value: unknown,
   params: PaintingData['params'],
   translate: (key: string) => string
@@ -68,18 +102,19 @@ function formatSummaryValue(
   // Size-bearing fields render as chip-style dimensions, matching the size chips.
   if ((SIZE_PREVIEW_KEYS as readonly string[]).includes(item.key ?? '')) {
     if (value === 'custom') {
-      const w = params?.customSize_width
-      const h = params?.customSize_height
-      return w && h ? `${String(w)}×${String(h)}` : undefined
+      const width = optionalFiniteNumber(params?.customSize_width)
+      const height = optionalFiniteNumber(params?.customSize_height)
+      return width !== null && height !== null && width > 0 && height > 0 ? `${width}×${height}` : undefined
     }
     // Localize the selected option (e.g. `auto` → `自动`) the same way the chips
     // and the artboard prompt bar do, instead of formatting the raw enum.
-    return sizeOptionLabel(item, String(value), params, translate)
+    return isOptionsConfigItem(item) ? sizeOptionLabel(item, controlValue(value), params, translate) : undefined
   }
-  if (item.type === 'slider') return String(value)
+  if (item.type === 'slider') return `${finiteParamNumberOr(item.key, value, item.initialValue)}`
   // Option-based: show the selected option's localized label.
-  const match = resolveOptions(item, params ?? {}, translate).find((opt) => String(opt.value) === String(value))
-  return match?.label ?? String(value)
+  const formattedValue = controlValue(value)
+  const match = resolveOptions(item, params ?? {}, translate).find((opt) => controlValue(opt.value) === formattedValue)
+  return match?.label ?? formattedValue
 }
 
 /**
@@ -95,9 +130,18 @@ function paramsSummary(
 ): string {
   const parts: string[] = []
   for (const item of items) {
-    if (!item.key || !SUMMARY_TYPES.has(item.type)) continue
+    if (!isSummaryConfigItem(item)) continue
     if (item.condition && !item.condition(params ?? {})) continue
-    const value = params?.[item.key] ?? item.initialValue
+    const storedValue = params?.[item.key]
+    // Preserve the custom-size sentinel even for older registry snapshots that
+    // did not yet append it to the option list. Its dimensions are validated in
+    // formatSummaryValue; every other option still goes through the typed
+    // catalog + declared-option boundary below.
+    const value = isOptionsConfigItem(item)
+      ? storedValue === 'custom' && (SIZE_PREVIEW_KEYS as readonly string[]).includes(item.key)
+        ? storedValue
+        : resolveOptionValue(item, storedValue, params ?? {}, translate)
+      : (params?.[item.key] ?? item.initialValue)
     if (value === undefined || value === null || value === '') continue
     const formatted = formatSummaryValue(item, value, params, translate)
     if (formatted) parts.push(formatted)
@@ -107,6 +151,13 @@ function paramsSummary(
 
 export interface PaintingComposerProps {
   painting: PaintingData
+  /**
+   * The selected provider's runtime row. Drives provider-scoped capabilities
+   * (endpoint families) the model id alone cannot answer.
+   */
+  provider?: Provider
+  disabled?: boolean
+  onFocusTargetChange?: ComposerSurfaceProps['onFocusTargetChange']
   /** Data-derived: a generation is running for this painting (possibly resumed). */
   generating: boolean
   /** Action-scoped: a send started here is in flight. Owned by usePaintingGenerationSubmit. */
@@ -127,18 +178,24 @@ export interface PaintingComposerProps {
 /** Bottom-toolbar popover hosting the image-generation parameter list. */
 const PaintingParamsButton: FC<{
   painting: PaintingData
+  iconOnly: boolean
+  upscale8kDisabled: boolean
   onConfigChange: (updates: Partial<PaintingData>) => void
   onGenerateRandomSeed?: (key: string) => void
-}> = ({ painting, onConfigChange, onGenerateRandomSeed }) => {
+}> = ({ painting, iconOnly, upscale8kDisabled, onConfigChange, onGenerateRandomSeed }) => {
   const { t } = useTranslation()
+  const { files } = useComposerToolState()
+  const imageCount = files.filter((file) => file.type === FILE_TYPE.IMAGE).length
   const registrySupport = useImageGenerationSupport(painting.providerId, painting.model)
   const configItems = useMemo(
-    () => imageGenerationToFields(registrySupport, { mode: tabToImageGenerationMode(painting.mode) }),
-    [registrySupport, painting.mode]
+    () => imageGenerationToFields(registrySupport, { mode: tabToImageGenerationMode(painting.mode, imageCount) }),
+    [registrySupport, painting.mode, imageCount]
   )
   const summary = useMemo(() => paramsSummary(painting.params, configItems, t), [painting.params, configItems, t])
 
-  if (configItems.length === 0) return null
+  // A model without registry fields can still have the timeout control; hiding the entry
+  // point would make that setting unreachable.
+  if (configItems.length === 0 && !supportsImageRequestTimeout(painting.providerId)) return null
 
   return (
     <Popover>
@@ -147,20 +204,26 @@ const PaintingParamsButton: FC<{
           type="button"
           variant="ghost"
           size="sm"
-          className={cn(COMPOSER_SELECTOR_BUTTON_CLASS, 'text-muted-foreground')}
+          className={cn(
+            COMPOSER_SELECTOR_BUTTON_CLASS,
+            'text-muted-foreground',
+            iconOnly && COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS
+          )}
           aria-label={summary ? `${t('common.settings')}: ${summary}` : t('common.settings')}>
           <Settings2 className="size-4" />
-          {summary && (
+          {summary && !iconOnly && (
             <span className="max-w-55 truncate" title={summary}>
               {summary}
             </span>
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" side="top" className="w-[min(300px,calc(100vw-2rem))] rounded-[8px] p-3">
+      <PopoverContent align="start" side="top" className="w-[min(300px,calc(100vw-2rem))] p-3">
         <div className="flex max-h-[60vh] flex-col gap-4 overflow-y-auto pr-1">
           <PaintingSettings
             painting={painting}
+            inputImageCount={imageCount}
+            upscale8kDisabled={upscale8kDisabled}
             onConfigChange={onConfigChange}
             onGenerateRandomSeed={onGenerateRandomSeed}
           />
@@ -177,6 +240,9 @@ interface PaintingComposerInnerProps extends PaintingComposerProps {
 
 const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   painting,
+  provider,
+  disabled,
+  onFocusTargetChange,
   generating,
   submitting,
   onPromptChange,
@@ -190,6 +256,25 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
 }) => {
   const { t } = useTranslation()
   const { files, isExpanded } = useComposerToolState()
+  const [presetsOpen, setPresetsOpen] = useState(false)
+  const presetInputAdapter = useRef<QuickPanelInputAdapter | undefined>(undefined)
+  const surfaceActions = useRef<ComposerSurfaceActions | null>(null)
+  const restorePresetFocus = useRef(false)
+  useEffect(() => {
+    if (presetsOpen || !restorePresetFocus.current) return
+    // Radix restores modal focus when the close animation finishes.
+    const timer = window.setTimeout(() => {
+      frame = window.requestAnimationFrame(() => {
+        surfaceActions.current?.focus()
+        restorePresetFocus.current = false
+      })
+    }, DIALOG_UNMOUNT_DELAY_MS)
+    let frame = 0
+    return () => {
+      window.clearTimeout(timer)
+      window.cancelAnimationFrame(frame)
+    }
+  }, [presetsOpen])
   const { setFiles, setIsExpanded } = useComposerToolDispatch()
   const { getLaunchers, dispatchLauncher } = useComposerToolLauncherActions()
   const toolLaunchersVersion = useComposerToolLauncherVersion()
@@ -205,6 +290,10 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   const support = useImageGenerationSupport(painting.providerId, painting.model)
   const imageRequired =
     couldAddImageFile && !!support?.modes && !support.modes.generate && Object.keys(support.modes).length > 0
+  // Models declaring both modes get a Generate / Upscale switch. Upscaling enlarges the
+  // input image directly, so it needs an image but no prompt.
+  const canToggleUpscale = !!support?.modes?.generate && !!support.modes.upscale
+  const upscaleActive = painting.mode === 'upscale' && !!support?.modes?.upscale
   // Gate on the composer's own `files` — the chips the user sees in the image tray.
   // `painting.inputFiles` is NOT usable here: inputs are materialized at generate time
   // (usePaintingComposerInputFiles), so during the draft it still holds the *previous*
@@ -212,14 +301,83 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   // (edit-only send stuck disabled forever) and would keep the gate open after the last
   // chip is removed. `canonicalGenerate` re-checks `EDIT_IMAGE_REQUIRED` on the
   // materialized entries, so this gate only has to match what the user can see.
-  const draftImageCount = files.filter((file) => file.type === FILE_TYPE.IMAGE).length
-  const missingRequiredImage = imageRequired && draftImageCount === 0
+  const draftImages = useMemo(() => files.filter((file) => file.type === FILE_TYPE.IMAGE), [files])
+  const draftImageCount = draftImages.length
+  const missingRequiredImage = (imageRequired || upscaleActive) && draftImageCount === 0
+  const imageSources =
+    upscaleActive && isNanoBanana3ModelId(painting.model)
+      ? draftImages.flatMap((file) =>
+          file.path ? [toSafeFileUrl(file.path, file.ext.replace(/^\./, '').toLowerCase() || null)] : []
+        )
+      : []
+  const imageSourcesKey = imageSources.join('\n')
+  const [upscale8kInputTooSmall, setUpscale8kInputTooSmall] = useState(false)
+  useEffect(() => {
+    setUpscale8kInputTooSmall(false)
+    if (!imageSourcesKey) return
 
-  const placeholder = !couldAddImageFile
-    ? t('paintings.prompt_placeholder')
-    : imageRequired
-      ? t('paintings.prompt_placeholder_upload_required')
-      : t('paintings.prompt_placeholder_upload')
+    let cancelled = false
+    void Promise.all(imageSourcesKey.split('\n').map((source) => computeImageNaturalSize(source))).then((sizes) => {
+      if (cancelled) return
+      setUpscale8kInputTooSmall(
+        sizes.some(
+          (size) => size !== null && !meetsNanoBanana3Upscale8kInputSize(size.naturalWidth, size.naturalHeight)
+        )
+      )
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [imageSourcesKey])
+  const upscale8kBlocked = upscale8kInputTooSmall && isNanoBanana3Upscale8kTier(painting.params?.imageResolution)
+
+  const placeholder = upscaleActive
+    ? t('paintings.upscale.prompt_placeholder')
+    : !couldAddImageFile
+      ? t('paintings.prompt_placeholder')
+      : imageRequired
+        ? t('paintings.prompt_placeholder_upload_required')
+        : t('paintings.prompt_placeholder_upload')
+
+  const handleModeChange = useCallback(
+    (next: ComposerMode) => {
+      if (next === (upscaleActive ? 'upscale' : 'generate')) return
+      const targetMode =
+        next === 'upscale' ? 'upscale' : (tabToImageGenerationMode('generate', draftImageCount) ?? 'generate')
+      const paramsPatch = computeModeSwitchPatch(support, targetMode, painting.params ?? {})
+      onConfigChange({
+        mode: next,
+        ...(Object.keys(paramsPatch).length > 0 && { params: { ...painting.params, ...paramsPatch } }),
+        // Upscaling never takes a mask; drop it rather than send it silently later.
+        ...(next === 'upscale' && painting.maskDataUrl && { maskDataUrl: undefined })
+      })
+    },
+    [draftImageCount, onConfigChange, painting.maskDataUrl, painting.params, support, upscaleActive]
+  )
+
+  // The mask is drawn over the first reference image, so it is only valid for that image.
+  const firstImage = draftImages[0]
+  const firstImageId = firstImage?.fileTokenSourceId
+  const maskBaseUrl = firstImage?.path
+    ? toSafeFileUrl(firstImage.path, firstImage.ext.replace(/^\./, '').toLowerCase() || null)
+    : undefined
+  const maskEditable = !upscaleActive && !!maskBaseUrl && supportsMaskedEditing(painting.model, provider)
+  const hasMask = !!painting.maskDataUrl
+  const isSvgOutput =
+    typeof painting.params?.outputFormat === 'string' && painting.params.outputFormat.toLowerCase() === 'svg'
+  const maskSvgConflict = maskEditable && hasMask && isSvgOutput
+  const [maskEditorOpen, setMaskEditorOpen] = useState(false)
+  const previousFirstImageIdRef = useRef(firstImageId)
+  useEffect(() => {
+    const previous = previousFirstImageIdRef.current
+    previousFirstImageIdRef.current = firstImageId
+    // Removing or replacing the base image orphans its mask. An initial seed
+    // (undefined → id) after a remount keeps it: that is the same image.
+    if (hasMask && previous !== undefined && previous !== firstImageId) onConfigChange({ maskDataUrl: undefined })
+  }, [firstImageId, hasMask, onConfigChange])
+  useEffect(() => {
+    if (!maskEditable) setMaskEditorOpen(false)
+  }, [maskEditable])
 
   // `unknown` while the model is still resolving from the async catalog; `accept`
   // once it resolves to an edit-capable model, `reject` otherwise. Drives the
@@ -253,20 +411,48 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
 
   return (
     <ComposerToolDerivedStateProvider couldAddImageFile={couldAddImageFile} extensions={PAINTING_IMAGE_EXTS}>
-      {model && <ComposerToolRuntimeHost scope={PAINTING_SCOPE} model={model} />}
+      <ComposerToolRuntimeHost scope={PAINTING_SCOPE} model={model} />
       <ComposerSurface
+        editable={!disabled}
+        onFocusTargetChange={onFocusTargetChange}
+        onActionsChange={(actions) => {
+          surfaceActions.current = actions
+        }}
+        voiceTarget={{ targetId: `composer:painting:${painting.id}`, sourceEntityId: painting.id }}
         text={text}
         onTextChange={handleTextChange}
         tokens={tokens}
         managedTokenKinds={couldAddImageFile ? PAINTING_NO_MANAGED_TOKEN_KINDS : PAINTING_MANAGED_TOKEN_KINDS}
         onTokensChange={handleTokensChange}
-        topContent={couldAddImageFile ? <PaintingImageGallery /> : undefined}
-        leadingContent={couldAddImageFile ? <PaintingImageAddButton /> : undefined}
+        topContent={
+          couldAddImageFile ? (
+            <PaintingImageGallery
+              maskEditable={maskEditable}
+              hasMask={hasMask}
+              onEditMask={() => setMaskEditorOpen(true)}
+              onClearMask={() => onConfigChange({ maskDataUrl: undefined })}
+            />
+          ) : undefined
+        }
         placeholder={placeholder}
         sendDisabled={
-          generating || submitting || !model || (text.trim().length === 0 && files.length === 0) || missingRequiredImage
+          generating ||
+          submitting ||
+          !model ||
+          (text.trim().length === 0 && files.length === 0) ||
+          missingRequiredImage ||
+          maskSvgConflict ||
+          upscale8kBlocked
         }
-        sendBlockedReason={missingRequiredImage ? t('paintings.edit.image_required') : undefined}
+        sendBlockedReason={
+          missingRequiredImage
+            ? t(upscaleActive ? 'paintings.upscale.image_required' : 'paintings.edit.image_required')
+            : maskSvgConflict
+              ? t('paintings.mask.svg_conflict')
+              : upscale8kBlocked
+                ? t('paintings.upscale.requires_2k_for_8k')
+                : undefined
+        }
         isLoading={generating}
         onSendDraft={handleSendDraft}
         onPause={onCancel}
@@ -283,11 +469,14 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
         getToolLaunchers={() => getLaunchers()}
         toolLaunchersVersion={toolLaunchersVersion}
         onToolLauncherSelect={(launcher, options) => dispatchLauncher(launcher, options)}
+        sendAccessory={(inputAdapter) => <ComposerDictationButton inputAdapter={inputAdapter} />}
         renderLeftControls={(inputAdapter, unifiedPanelControl) => (
           <ComposerToolbarControls
             inputAdapter={inputAdapter}
             unifiedPanelControl={unifiedPanelControl}
-            renderContextControls={() => (
+            leading={couldAddImageFile ? <PaintingImageAddButton /> : undefined}
+            showToolMenu={!couldAddImageFile}
+            renderContextControls={({ iconOnly }) => (
               <>
                 <PaintingModelSelector
                   hideTitle
@@ -295,16 +484,78 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
                   onSelect={onModelSelect}
                   className={cn(COMPOSER_SELECTOR_BUTTON_CLASS, 'w-auto max-w-[200px] border border-border-subtle')}
                 />
+                {canToggleUpscale && (
+                  <SegmentedControl<ComposerMode>
+                    size="sm"
+                    aria-label={t('paintings.mode.label')}
+                    value={upscaleActive ? 'upscale' : 'generate'}
+                    onValueChange={handleModeChange}
+                    options={[
+                      { value: 'generate', label: t('paintings.mode.generate') },
+                      { value: 'upscale', label: t('paintings.mode.upscale') }
+                    ]}
+                  />
+                )}
                 <PaintingParamsButton
                   painting={painting}
+                  iconOnly={iconOnly}
+                  upscale8kDisabled={upscale8kInputTooSmall}
                   onConfigChange={onConfigChange}
                   onGenerateRandomSeed={onGenerateRandomSeed}
                 />
+                <Tooltip content={t('settings.prompts.title')}>
+                  <Button
+                    ref={(element) => {
+                      if (element) presetInputAdapter.current = inputAdapter
+                    }}
+                    data-ui="paintings.prompt-presets.action.open"
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className={cn(COMPOSER_SELECTOR_BUTTON_CLASS, iconOnly && COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS)}
+                    aria-label={t('settings.prompts.title')}
+                    aria-haspopup="dialog"
+                    aria-expanded={presetsOpen}
+                    onClick={() => {
+                      restorePresetFocus.current = false
+                      setPresetsOpen(true)
+                    }}>
+                    <BookOpen className="size-4" />
+                    <span
+                      data-ui="part:prompt-presets-label"
+                      className={cn(iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)}>
+                      {t('settings.prompts.title')}
+                    </span>
+                  </Button>
+                </Tooltip>
               </>
             )}
           />
         )}
       />
+      <PaintingPromptPresetsDialog
+        open={presetsOpen}
+        onOpenChange={setPresetsOpen}
+        onApply={(content) => {
+          restorePresetFocus.current = true
+          const adapter = presetInputAdapter.current
+          if (adapter) {
+            adapter.insertText(content)
+            adapter.focus()
+          } else {
+            onPromptChange(`${painting.prompt ?? ''}${content}`)
+          }
+        }}
+      />
+      {maskEditable && maskBaseUrl && (
+        <PaintingMaskEditorDialog
+          open={maskEditorOpen}
+          onOpenChange={setMaskEditorOpen}
+          imageUrl={maskBaseUrl}
+          initialMaskDataUrl={painting.maskDataUrl}
+          onApply={(maskDataUrl) => onConfigChange({ maskDataUrl })}
+        />
+      )}
     </ComposerToolDerivedStateProvider>
   )
 }

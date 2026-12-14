@@ -1,10 +1,11 @@
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import { Button, Input, Label, Switch } from '@cherrystudio/ui'
 import { useProvider } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
 import { type ProviderBalance, ProviderBalanceConfigSchema } from '@shared/data/types/providerBalance'
 import { IpcError } from '@shared/ipc/errors/IpcError'
-import { useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
 import ProviderSettingsDrawer from '../primitives/ProviderSettingsDrawer'
 import { balanceErrorKeys } from '../utils/providerBalance'

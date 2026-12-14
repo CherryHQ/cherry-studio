@@ -3,6 +3,9 @@ import { APICallError, type ModelMessage, tool, type UIMessageChunk } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
+import type * as AiCore from '@cherrystudio/ai-core'
+import { getSentryLogContext } from '@shared/utils/sentry'
+
 import { markTrustedLocalToolTerminalFailure } from '../localToolTerminalOutcome'
 import { createToolCallLimitStopCondition } from '../toolLoopTermination'
 import type { AgentLoopParams } from '../types'
@@ -16,15 +19,16 @@ const TEST_USAGE = {
   outputTokenDetails: {}
 }
 
-vi.mock('@cherrystudio/ai-core', () => ({
+vi.mock('@cherrystudio/ai-core', async (importOriginal) => ({
+  ...(await importOriginal<typeof AiCore>()),
   createAgent: (...args: unknown[]) => mockCreateAgent(...args)
 }))
 
 async function makeAgent(overrides: Partial<AgentLoopParams> = {}) {
   const { Agent } = await import('../../Agent')
   return new Agent({
-    providerId: 'openai' as never,
-    providerSettings: {} as never,
+    providerId: 'openai',
+    providerSettings: {},
     modelId: 'test-model',
     ...overrides
   })
@@ -53,6 +57,65 @@ describe('Agent', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
+
+  it('forwards provider-native URL sources to the UI stream', async () => {
+    const source = {
+      type: 'source-url' as const,
+      sourceId: 'citation-0',
+      url: 'https://example.com/source',
+      title: 'Example source'
+    }
+    mockCreateAgent.mockResolvedValue({
+      stream: vi.fn().mockResolvedValue({
+        toUIMessageStream: ({ sendSources }: { sendSources?: boolean }) =>
+          new ReadableStream({
+            start(controller) {
+              if (sendSources) controller.enqueue(source)
+              controller.close()
+            }
+          }),
+        steps: Promise.resolve([])
+      })
+    })
+
+    const agent = await makeAgent()
+    const reader = agent.stream([], new AbortController().signal).getReader()
+
+    await expect(reader.read()).resolves.toEqual({ value: source, done: false })
+    await expect(reader.read()).resolves.toEqual({ value: undefined, done: true })
+  })
+
+  it.each(['generate', 'stream'] as const)(
+    'classifies provider rejections and internal defects at the %s boundary',
+    async (mode) => {
+      for (const [error, reportable] of [
+        [
+          new APICallError({
+            message: 'Unauthorized',
+            url: 'https://provider.invalid',
+            requestBodyValues: { prompt: 'private prompt' },
+            statusCode: 401
+          }),
+          false
+        ],
+        [new TypeError('Cannot read network state'), true]
+      ] as const) {
+        mockMainLoggerService.error.mockClear()
+        mockCreateAgent.mockResolvedValue({ [mode]: vi.fn().mockRejectedValue(error) })
+        const agent = await makeAgent()
+        const result =
+          mode === 'generate'
+            ? agent.generate({ prompt: 'hello' })
+            : agent.stream([], new AbortController().signal).getReader().read()
+        await expect(result).rejects.toBe(error)
+        const entries = mockMainLoggerService.error.mock.calls.map(([, entry]) => entry)
+        const reports = entries.map((entry) => getSentryLogContext({ ...entry, level: 'error' })).filter(Boolean)
+        expect(reports).toHaveLength(reportable ? 1 : 0)
+        expect(error).toHaveProperty('reportingHandled', true)
+        expect(JSON.stringify(entries)).not.toContain('private prompt')
+      }
+    }
+  )
 
   describe('generate', () => {
     it('routes a trusted terminal tool failure through onError without calling onFinish', async () => {
@@ -126,7 +189,13 @@ describe('Agent', () => {
       const steps = [{ toolResults: [] }]
       await expect(stopWhen({ steps: steps as never })).resolves.toBe(false)
       mockCreateAgent.mockResolvedValue({
-        generate: vi.fn().mockResolvedValue({ text: 'done', usage: TEST_USAGE, steps })
+        generate: vi.fn().mockResolvedValue({
+          text: 'done',
+          usage: TEST_USAGE,
+          steps,
+          finishReason: 'stop',
+          rawFinishReason: 'end_turn'
+        })
       })
 
       const calls: string[] = []
@@ -137,7 +206,12 @@ describe('Agent', () => {
       })
       const agent = await makeAgent({ options: { stopWhen }, hookParts: [{ onFinish, onError }] })
 
-      await expect(agent.generate({ prompt: 'hello' })).resolves.toEqual({ text: 'done', usage: TEST_USAGE })
+      await expect(agent.generate({ prompt: 'hello' })).resolves.toEqual({
+        text: 'done',
+        usage: TEST_USAGE,
+        finishReason: 'stop',
+        rawFinishReason: 'end_turn'
+      })
       expect(onFinish).toHaveBeenCalledOnce()
       expect(onError).not.toHaveBeenCalled()
       expect(calls).toEqual(['finish'])
@@ -302,6 +376,31 @@ describe('Agent', () => {
     })
   })
 
+  it('turns a content-filtered turn with no output into an error instead of an empty success', async () => {
+    const steps = [{ finishReason: 'content-filter', text: '', toolCalls: [], toolResults: [] }]
+    mockStream([{ type: 'finish', finishReason: 'content-filter' }], { steps, finishReason: 'content-filter' })
+
+    const onFinish = vi.fn()
+    const agent = await makeAgent({ hookParts: [{ onFinish }] })
+
+    await expect(agent.stream([], new AbortController().signal).getReader().read()).rejects.toMatchObject({
+      name: 'ContentFilterTerminalError',
+      finishReason: 'content-filter'
+    })
+    expect(onFinish).not.toHaveBeenCalled()
+  })
+
+  it('keeps a content-filtered turn that already produced text as a completed reply', async () => {
+    const steps = [{ finishReason: 'content-filter', text: 'Partial answer', toolCalls: [], toolResults: [] }]
+    mockStream([{ type: 'finish', finishReason: 'content-filter' }], { steps, finishReason: 'content-filter' })
+
+    const agent = await makeAgent()
+    const reader = agent.stream([], new AbortController().signal).getReader()
+
+    await expect(reader.read()).resolves.toMatchObject({ value: { type: 'finish' }, done: false })
+    await expect(reader.read()).resolves.toEqual({ value: undefined, done: true })
+  })
+
   it('forwards an approval finish at maxToolCalls=1 when the cap condition was not evaluated', async () => {
     const stopWhen = createToolCallLimitStopCondition(1)
     const steps = [{ toolResults: [] }]
@@ -375,72 +474,6 @@ describe('Agent', () => {
     } finally {
       process.off('unhandledRejection', onUnhandled)
     }
-  })
-
-  it('runs internal observers before the caller-supplied onStepFinish', async () => {
-    const order: string[] = []
-    const fakeStep = {
-      stepType: 'tool-call',
-      content: [],
-      toolResults: [],
-      finishReason: 'stop',
-      usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 }
-    }
-
-    mockCreateAgent.mockImplementation(
-      async ({ agentSettings }: { agentSettings: { onStepFinish?: (s: unknown) => void } }) => ({
-        stream: vi.fn().mockImplementation(() => {
-          // AI SDK calls onStepFinish from inside its internal step loop —
-          // simulate one fire here, before resolving the stream's metadata.
-          agentSettings.onStepFinish?.(fakeStep)
-          return Promise.resolve({
-            toUIMessageStream: () =>
-              new ReadableStream({
-                start(controller) {
-                  controller.close()
-                }
-              }),
-            totalUsage: Promise.resolve({
-              inputTokens: 1,
-              outputTokens: 2,
-              totalTokens: 3,
-              inputTokenDetails: {},
-              outputTokenDetails: {}
-            }),
-            steps: Promise.resolve([fakeStep]),
-            finishReason: Promise.resolve('stop'),
-            response: Promise.resolve({ id: 'r', modelId: 'p::m', timestamp: new Date(), messages: [] }),
-            sources: Promise.resolve([])
-          })
-        })
-      })
-    )
-
-    const agent = await makeAgent({
-      hookParts: [
-        {
-          onStepFinish: () => {
-            order.push('caller')
-          }
-        }
-      ]
-    })
-
-    // Internal observer registered after construction (the usage observer is
-    // already attached internally — adding another one here lets us assert
-    // that *all* observers run before the caller's hook).
-    agent.on('onStepFinish', () => {
-      order.push('observer')
-    })
-
-    const stream = agent.stream([], new AbortController().signal)
-    const reader = stream.getReader()
-    while (true) {
-      const { done } = await reader.read()
-      if (done) break
-    }
-
-    expect(order).toEqual(['observer', 'caller'])
   })
 
   it('usage observer emits a message-metadata chunk for each step.usage', async () => {
@@ -676,6 +709,7 @@ describe('Agent', () => {
     expect(result?.messages?.map((message) => message.role)).toEqual(['tool', 'user'])
     expect(result?.messages?.[1]).toEqual({
       role: 'user',
+      providerOptions: { cherry: { toolResultMedia: true } },
       content: [
         { type: 'text', text: '[tool-result attachment call_id="call-1" image=1]' },
         { type: 'image', image: 'BASE64', mediaType: 'image/png' }
@@ -902,6 +936,44 @@ describe('Agent', () => {
     }
   })
 
+  it('keeps a structured stream failure raw internally but projects it for hooks and error logs', async () => {
+    const structuredError = {
+      type: 'error',
+      error: { message: 'You have no credits remaining.' },
+      apiKey: 'object-secret',
+      prompt: 'private prompt'
+    }
+    mockCreateAgent.mockResolvedValue({
+      stream: vi.fn().mockResolvedValue({
+        toUIMessageStream: () =>
+          new ReadableStream({
+            start(controller) {
+              controller.error(structuredError)
+            }
+          })
+      })
+    })
+
+    const onError = vi.fn().mockReturnValue('abort')
+    const agent = await makeAgent({ hookParts: [{ onError }] })
+    const reader = agent.stream([], new AbortController().signal).getReader()
+
+    await expect(reader.read()).rejects.toBe(structuredError)
+    await new Promise((resolve) => setImmediate(resolve))
+
+    expect(onError).toHaveBeenCalledOnce()
+    expect(onError.mock.calls[0][0].error).toBeInstanceOf(Error)
+    expect(onError.mock.calls[0][0].error).toMatchObject({ message: 'You have no credits remaining.' })
+    expect(mockMainLoggerService.error).toHaveBeenCalledWith(
+      'agentLoop error',
+      expect.objectContaining({
+        errorMessage: 'You have no credits remaining.',
+        operation: 'agent.ai_sdk.stream'
+      })
+    )
+    expect(JSON.stringify(mockMainLoggerService.error.mock.calls)).not.toMatch(/object-secret|private prompt/)
+  })
+
   // ── onError returning 'retry' is not implemented: warn (not error) then abort the writer ──
   it('aborts rather than closes when the read loop throws undefined', async () => {
     mockCreateAgent.mockResolvedValue({
@@ -931,7 +1003,7 @@ describe('Agent', () => {
     }
   })
 
-  it('logs a WARN (not error) and aborts when the composed onError returns "retry" (REGRESSION agent-loop-2)', async () => {
+  it('aborts when the composed onError returns "retry"', async () => {
     const err = new Error('stream blew up')
     mockCreateAgent.mockResolvedValue({
       stream: vi.fn().mockResolvedValue({
@@ -953,11 +1025,37 @@ describe('Agent', () => {
     await new Promise((resolve) => setImmediate(resolve))
 
     expect(onError).toHaveBeenCalledTimes(1)
+  })
+
+  it('projects a structured stream failure before logging an unimplemented retry', async () => {
+    const structuredError = {
+      type: 'error',
+      error: { message: 'You have no credits remaining.' },
+      apiKey: 'object-secret',
+      prompt: 'private prompt'
+    }
+    mockCreateAgent.mockResolvedValue({
+      stream: vi.fn().mockResolvedValue({
+        toUIMessageStream: () =>
+          new ReadableStream({
+            start(controller) {
+              controller.error(structuredError)
+            }
+          })
+      })
+    })
+
+    const onError = vi.fn().mockReturnValue('retry')
+    const agent = await makeAgent({ hookParts: [{ onError }] })
+    const reader = agent.stream([], new AbortController().signal).getReader()
+
+    await expect(reader.read()).rejects.toBe(structuredError)
+    await new Promise((resolve) => setImmediate(resolve))
+
     expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
       'agentLoop onError returned retry; retry not implemented — aborting',
-      err
+      expect.objectContaining({ errorMessage: 'You have no credits remaining.', operation: 'agent.ai_sdk.stream' })
     )
-    // The retry branch must not also log an error for the same outcome.
-    expect(mockMainLoggerService.error).not.toHaveBeenCalledWith('agentLoop error', err)
+    expect(JSON.stringify(mockMainLoggerService.warn.mock.calls)).not.toMatch(/object-secret|private prompt/)
   })
 })

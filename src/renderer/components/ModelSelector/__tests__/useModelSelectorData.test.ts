@@ -1,9 +1,9 @@
-import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
-import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
+import { act, renderHook } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
 import { type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { renderHook } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ModelSelectorModelItem } from '../types'
 import { useModelSelectorData } from '../useModelSelectorData'
@@ -11,7 +11,6 @@ import { useModelSelectorData } from '../useModelSelectorData'
 const mockUseModels = vi.fn()
 const mockUseProviders = vi.fn()
 const mockUsePins = vi.fn()
-
 vi.mock('@renderer/hooks/useModel', () => ({
   useModels: (...args: unknown[]) => mockUseModels(...args)
 }))
@@ -23,7 +22,6 @@ vi.mock('@renderer/hooks/useProvider', () => ({
 vi.mock('@renderer/hooks/usePins', () => ({
   usePins: (...args: unknown[]) => mockUsePins(...args)
 }))
-
 vi.mock('@renderer/i18n/label', () => ({
   getProviderLabelKey: (id: string) => `label(${id})`
 }))
@@ -51,7 +49,7 @@ function makeModel(id: string, providerId: string, overrides: Partial<Model> = {
     isEnabled: true,
     isHidden: false,
     ...overrides
-  } as Model
+  }
 }
 
 function wireDeps({
@@ -96,32 +94,46 @@ function wireDeps({
 }
 
 beforeEach(() => {
+  MockUseCacheUtils.resetMocks()
   mockUseModels.mockReset()
   mockUseProviders.mockReset()
   mockUsePins.mockReset()
 })
 
 describe('useModelSelectorData', () => {
-  it('passes the selector activation state to every catalog query', () => {
-    wireDeps({
-      providers: [makeProvider('openai')],
-      models: [makeModel('gpt-4', 'openai')]
-    })
-
-    const { rerender } = renderHook(
-      ({ enabled }: { enabled: boolean }) => useModelSelectorData({ enabled, searchText: '' }),
-      { initialProps: { enabled: false } }
+  it('uses projected tags for available filters and tag matching', () => {
+    const model = makeModel('gpt-5', 'provider')
+    wireDeps({ providers: [makeProvider('provider')], models: [model] })
+    const { result } = renderHook(() =>
+      useModelSelectorData({ searchText: '', composition: { getModelPresentation: () => ({ tags: ['free'] }) } })
     )
+    expect(result.current.availableTags).toContain('free')
+    act(() => result.current.toggleTag('free'))
+    expect(result.current.modelItems.map((item) => item.modelId)).toEqual([model.id])
+  })
 
-    expect(mockUseProviders).toHaveBeenLastCalledWith({ enabled: true }, { enabled: false })
-    expect(mockUseModels).toHaveBeenLastCalledWith({ enabled: true }, { fetchEnabled: false })
-    expect(mockUsePins).toHaveBeenLastCalledWith('model', { enabled: false })
-
-    rerender({ enabled: true })
-
-    expect(mockUseProviders).toHaveBeenLastCalledWith({ enabled: true }, { enabled: true })
-    expect(mockUseModels).toHaveBeenLastCalledWith({ enabled: true }, { fetchEnabled: true })
-    expect(mockUsePins).toHaveBeenLastCalledWith('model', { enabled: true })
+  it('keeps command rows searchable and keyboard-navigable without making them selectable models', () => {
+    wireDeps({ providers: [makeProvider('provider')], models: [], pinnedIds: ['provider::unavailable'] })
+    const action = {
+      type: 'action' as const,
+      key: 'open-command',
+      providerId: 'provider',
+      label: 'Open premium',
+      searchId: 'premium',
+      tags: ['reasoning' as const],
+      onAction: vi.fn()
+    }
+    const { result, rerender } = renderHook(
+      ({ searchText }) => useModelSelectorData({ searchText, composition: { actions: [action] } }),
+      { initialProps: { searchText: '' } }
+    )
+    expect(result.current.navigableItems).toEqual([action])
+    expect(result.current.modelItems).toEqual([])
+    expect(result.current.selectableModelsById.size).toBe(0)
+    act(() => result.current.toggleTag('reasoning'))
+    expect(result.current.navigableItems).toEqual([action])
+    rerender({ searchText: 'unrelated' })
+    expect(result.current.navigableItems).toEqual([])
   })
 
   it('groups models under known providers and drops orphan models', () => {
@@ -138,20 +150,6 @@ describe('useModelSelectorData', () => {
     ])
     expect(result.current.modelItems.map((item) => item.modelId)).toEqual(['openai::gpt-4', 'anthropic::claude-3'])
     expect(result.current.selectableModelsById.has('google::gemini-pro')).toBe(false)
-  })
-
-  it.each(['cherryai', LOCAL_EMBEDDING_PROVIDER_ID])('hides the provider settings action for %s', (providerId) => {
-    wireDeps({
-      providers: [makeProvider(providerId)],
-      models: [makeModel('qwen', providerId)]
-    })
-
-    const { result } = renderHook(() => useModelSelectorData({ searchText: '' }))
-
-    expect(result.current.listItems.find((item) => item.type === 'group')).toMatchObject({
-      key: `provider-${providerId}`,
-      canNavigateToSettings: false
-    })
   })
 
   it('places prioritized providers first and preserves the remaining order', () => {
@@ -195,6 +193,28 @@ describe('useModelSelectorData', () => {
     expect(result.current.listItems[0].key).toBe('pinned-group')
     expect(pinnedRows.map((item) => item.modelId)).toEqual(['anthropic::claude-3', 'openai::gpt-4'])
     expect(providerRows.map((item) => item.modelId)).toEqual(['openai::gpt-3.5'])
+  })
+
+  it('disambiguates duplicates separately within pinned favorites and combined display groups', () => {
+    wireDeps({
+      providers: [makeProvider('vendor-two'), makeProvider('vendor-one')],
+      models: [
+        makeModel('qwen', 'vendor-one', { name: 'Shared name' }),
+        makeModel('second-model', 'vendor-two', { name: 'Shared name' })
+      ],
+      pinnedIds: [`${'vendor-one'}::qwen`]
+    })
+
+    const { result } = renderHook(() =>
+      useModelSelectorData({
+        searchText: '',
+        composition: { providerGroups: [{ id: 'combined', providerIds: ['vendor-one', 'vendor-two'] }] }
+      })
+    )
+
+    // Pinned pulls vendor-one::qwen out of 'combined', leaving one model in each section.
+    expect(result.current.modelItems.find((item) => item.isPinned)?.showIdentifier).toBe(false)
+    expect(result.current.modelItems.find((item) => !item.isPinned)?.showIdentifier).toBe(false)
   })
 
   it('keeps loading and pin-action readiness as separate states', () => {
@@ -275,7 +295,30 @@ describe('useModelSelectorData', () => {
     expect([...result.current.visibleSelectedModelIdSet]).toEqual(['openai::gpt-4'])
   })
 
-  it('hides agent-only providers generally and includes them for a marked agent filter', () => {
+  it('limits recovery rows, pins and tags without losing unrelated valid selections', () => {
+    const first = makeModel('gpt-4', 'openai')
+    const other = makeModel('claude', 'anthropic', { capabilities: [MODEL_CAPABILITY.REASONING] })
+    const embedding = makeModel('embed', 'openai', { capabilities: [MODEL_CAPABILITY.EMBEDDING] })
+    wireDeps({
+      providers: [makeProvider('openai'), makeProvider('anthropic')],
+      models: [first, other, embedding],
+      pinnedIds: [other.id, first.id]
+    })
+    const { result } = renderHook(() =>
+      useModelSelectorData({
+        searchText: '',
+        selectedModelIds: [first.id, other.id, embedding.id, 'anthropic::missing'],
+        filter: (model) => !model.capabilities.includes(MODEL_CAPABILITY.EMBEDDING),
+        visibilityFilter: (model) => model.providerId === 'openai'
+      })
+    )
+
+    expect(result.current.modelItems.map((item) => item.modelId)).toEqual([first.id])
+    expect(result.current.availableTags).not.toContain(MODEL_CAPABILITY.REASONING)
+    expect(result.current.resolvedSelectedModelIds).toEqual([first.id, other.id])
+  })
+
+  it('hides Agent-only providers generally and includes them when explicitly requested', () => {
     wireDeps({
       providers: [makeProvider('openai'), makeProvider('claude-code', { authMethods: ['external-cli'] })],
       models: [makeModel('gpt-4', 'openai'), makeModel('claude-sonnet', 'claude-code')]
@@ -285,13 +328,13 @@ describe('useModelSelectorData', () => {
     expect(general.result.current.modelItems.map((item) => item.modelId)).toEqual(['openai::gpt-4'])
     general.unmount()
 
-    const agentFilter = renderHook(() => useAgentModelFilter('claude-code'))
-    const agent = renderHook(() => useModelSelectorData({ searchText: '', filter: agentFilter.result.current }))
+    const agent = renderHook(() => useModelSelectorData({ searchText: '', includeAgentOnlyModels: true }))
 
     expect(agent.result.current.modelItems.map((item) => item.modelId).sort()).toEqual([
       'claude-code::claude-sonnet',
       'openai::gpt-4'
     ])
+    expect(mockUseModels).toHaveBeenLastCalledWith({ enabled: true }, { fetchEnabled: true })
   })
 
   it('applies the caller filter before deriving available tags', () => {
@@ -335,12 +378,12 @@ describe('useModelSelectorData', () => {
     expect(byModelId.get('openai::unique')?.showIdentifier).toBe(false)
   })
 
-  it('uses provider groups to disambiguate matching names from different providers', () => {
+  it('keeps matching names in separate provider groups free of cross-provider disambiguation while disambiguating shared names inside pinned favorites', () => {
     wireDeps({
       providers: [makeProvider('openai'), makeProvider('anthropic')],
       models: [
-        makeModel('gpt-4', 'openai', { name: 'Shared model' }),
-        makeModel('claude-alias', 'anthropic', { name: 'Shared model' })
+        makeModel('gpt-4', 'openai', { name: 'Shared model', apiModelId: 'gpt-4-openai' }),
+        makeModel('claude-alias', 'anthropic', { name: 'Shared model', apiModelId: 'claude-anthropic' })
       ]
     })
 
@@ -351,5 +394,22 @@ describe('useModelSelectorData', () => {
 
     expect(byModelId.get('openai::gpt-4')?.showIdentifier).toBe(false)
     expect(byModelId.get('anthropic::claude-alias')?.showIdentifier).toBe(false)
+
+    wireDeps({
+      providers: [makeProvider('gemini'), makeProvider('aggregator')],
+      models: [
+        makeModel('gemini-2.5-flash-image', 'gemini', { name: 'Gemini Flash Image' }),
+        makeModel('gemini-2.5-flash-image', 'aggregator', { name: 'Gemini Flash Image' })
+      ],
+      pinnedIds: ['gemini::gemini-2.5-flash-image', 'aggregator::gemini-2.5-flash-image']
+    })
+
+    const { result: pinnedResult } = renderHook(() => useModelSelectorData({ searchText: '' }))
+    const pinnedByModelId = new Map<string, ModelSelectorModelItem>(
+      pinnedResult.current.modelItems.map((item) => [item.modelId, item])
+    )
+
+    expect(pinnedByModelId.get('gemini::gemini-2.5-flash-image')?.showIdentifier).toBe(true)
+    expect(pinnedByModelId.get('aggregator::gemini-2.5-flash-image')?.showIdentifier).toBe(true)
   })
 })

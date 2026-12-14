@@ -1,4 +1,5 @@
 import { sanitizeFilename } from '@shared/utils/file'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { reserveImportedFileRelativePath, writeFileIntoKnowledgeBaseAt } from '../../pathStorage'
 import { serializeOkfFrontmatter } from './okfFrontmatter'
@@ -16,7 +17,7 @@ export function deriveUrlSnapshotSlug(markdown: string, url: string, pageTitle?:
   if (fromTitle && fromTitle !== 'untitled') {
     return fromTitle
   }
-  const fromUrl = sanitizeFilename(urlStem(url).slice(0, SNAPSHOT_TITLE_MAX).trim())
+  const fromUrl = sanitizeFilename(truncateSnapshotTitle(urlStem(url)))
   if (fromUrl && fromUrl !== 'untitled') {
     return fromUrl
   }
@@ -34,11 +35,15 @@ export function deriveUrlSnapshotTitle(markdown: string, url: string, pageTitle?
   if (fromTitle) {
     return fromTitle
   }
-  return urlStem(url).slice(0, SNAPSHOT_TITLE_MAX).trim() || url
+  return truncateSnapshotTitle(urlStem(url)) || url
 }
 
 function preferredTitle(pageTitle: string | undefined, markdown: string): string {
-  return (pageTitle?.trim() || firstHeadingOrLine(markdown)).slice(0, SNAPSHOT_TITLE_MAX).trim()
+  return truncateSnapshotTitle(pageTitle?.trim() || firstHeadingOrLine(markdown))
+}
+
+function truncateSnapshotTitle(title: string): string {
+  return title.slice(0, clampSurrogateBoundary(title, SNAPSHOT_TITLE_MAX)).trim()
 }
 
 function firstHeadingOrLine(markdown: string): string {
@@ -53,10 +58,23 @@ function firstHeadingOrLine(markdown: string): string {
 function urlStem(url: string): string {
   try {
     const parsed = new URL(url)
-    const lastSegment = parsed.pathname.split('/').filter(Boolean).pop()
+    // `pathname` is still percent-encoded, and this stem ends up as a file name, so an
+    // undecoded title was written out as `docs.example.com-%E4%BD%BF...` — unrecognisable in
+    // the knowledge base listing and impossible to search for.
+    const lastSegment = decodePathSegment(parsed.pathname.split('/').filter(Boolean).pop())
     return [parsed.hostname, lastSegment].filter(Boolean).join('-')
   } catch {
     return ''
+  }
+}
+
+/** `decodeURIComponent` throws on a malformed escape; keep the raw text rather than the stem. */
+function decodePathSegment(segment: string | undefined): string | undefined {
+  if (!segment) return segment
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
   }
 }
 

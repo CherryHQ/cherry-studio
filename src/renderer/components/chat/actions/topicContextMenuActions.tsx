@@ -1,27 +1,33 @@
-import { createActionRegistry } from '@renderer/components/chat/actions/actionRegistry'
-import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
-import { OpenInNewWindowIcon } from '@renderer/components/icons/WindowIcons'
-import type { Topic } from '@renderer/types/topic'
-import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
 import type { TFunction } from 'i18next'
 import {
+  Archive,
   BrushCleaning,
+  Check,
   Copy,
   Database,
   Edit3,
   ExternalLink,
   FileText,
   Image,
+  Layers,
   MoveRight,
   NotebookPen,
   PanelLeft,
   PinIcon,
   PinOffIcon,
+  Plus,
   Sparkles,
   Trash2,
   UploadIcon
 } from 'lucide-react'
 import type { ReactNode } from 'react'
+
+import { createActionRegistry } from '@renderer/components/chat/actions/actionRegistry'
+import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
+import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
+import { OpenInNewWindowIcon } from '@renderer/components/icons/WindowIcons'
+import type { Topic } from '@renderer/types/topic'
+import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
 
 export type TopicExportMenuOptions = Record<
   | 'docx'
@@ -46,8 +52,18 @@ export interface TopicMoveAssistantTarget {
   icon?: ReactNode
 }
 
+export interface TopicCustomGroupTarget {
+  id: string
+  name: string
+}
+
+type TopicMoveToCustomGroupHandler = (topic: Topic, groupId: string | null) => void | Promise<void>
+
+type TopicDeleteHandler = (topic: Topic) => void | Promise<void>
+
 export interface TopicActionContext {
   exportMenuOptions: TopicExportMenuOptions
+  isArchiveBlocked: boolean
   isActiveInCurrentTab: boolean
   isRenaming: boolean
   onAutoRename: TopicMenuHandler
@@ -55,7 +71,11 @@ export interface TopicActionContext {
   onCopyImage: TopicMenuHandler
   onCopyMarkdown: TopicMenuHandler
   onCopyPlainText: TopicMenuHandler
-  onDelete: TopicMenuHandler
+  onDelete: TopicDeleteHandler
+  /** Irreversible delete. Absent means the menu has no permanent-delete entry. */
+  onDeletePermanently?: TopicDeleteHandler
+  /** Configured `resource.delete_permanently` label. Empty omits the hint. */
+  permanentDeleteShortcut?: string
   onExportImage: TopicMenuHandler
   onExportJoplin: TopicMenuHandler
   onExportMarkdown: TopicMenuHandler
@@ -66,15 +86,20 @@ export interface TopicActionContext {
   onExportWord: TopicMenuHandler
   onExportYuque: TopicMenuHandler
   assistantMoveTargets: readonly TopicMoveAssistantTarget[]
+  customGroupTargets?: readonly TopicCustomGroupTarget[]
+  onCreateCustomGroup?: TopicMenuHandler
   onMoveToAssistant?: TopicMoveToAssistantHandler
+  onMoveToCustomGroup?: TopicMoveToCustomGroupHandler
   onOpenInNewTab?: TopicMenuHandler
   onOpenInNewWindow?: TopicMenuHandler
   onPinTopic: TopicMenuHandler
+  onToggleSidebar?: TopicMenuHandler
   onSaveToKnowledge: TopicMenuHandler
   onSaveToNotes: TopicMenuHandler
   onSetPanePosition?: (position: TopicTabPosition) => void | Promise<void>
   onStartRename: TopicMenuHandler
   panePosition?: TopicTabPosition
+  sidebarPinned?: boolean
   t: TFunction
   topic: Topic
   topicsLength: number
@@ -82,6 +107,9 @@ export interface TopicActionContext {
 
 const topicActionRegistry = createActionRegistry<TopicActionContext>()
 const MOVE_TO_ASSISTANT_ACTION_PREFIX = 'topic.move-to-assistant.'
+const MOVE_TO_CUSTOM_GROUP_ACTION_PREFIX = 'topic.move-to-custom-group.'
+const MOVE_TO_CUSTOM_GROUP_REMOVE_ID = 'topic.move-to-group.remove'
+const MOVE_TO_CUSTOM_GROUP_CREATE_ID = 'topic.move-to-group.create'
 
 function buildMoveToAssistantActionId(assistantId: string) {
   return `${MOVE_TO_ASSISTANT_ACTION_PREFIX}${encodeURIComponent(assistantId)}`
@@ -92,6 +120,20 @@ function getMoveToAssistantTargetId(actionId: string) {
 
   try {
     return decodeURIComponent(actionId.slice(MOVE_TO_ASSISTANT_ACTION_PREFIX.length))
+  } catch {
+    return undefined
+  }
+}
+
+function buildMoveToCustomGroupActionId(groupId: string) {
+  return `${MOVE_TO_CUSTOM_GROUP_ACTION_PREFIX}${encodeURIComponent(groupId)}`
+}
+
+function getMoveToCustomGroupTargetId(actionId: string) {
+  if (!actionId.startsWith(MOVE_TO_CUSTOM_GROUP_ACTION_PREFIX)) return undefined
+
+  try {
+    return decodeURIComponent(actionId.slice(MOVE_TO_CUSTOM_GROUP_ACTION_PREFIX.length))
   } catch {
     return undefined
   }
@@ -129,6 +171,12 @@ topicActionRegistry.registerCommand({
 topicActionRegistry.registerCommand({
   id: 'topic.pin',
   run: ({ onPinTopic, topic }) => onPinTopic(topic)
+})
+
+topicActionRegistry.registerCommand({
+  id: 'topic.toggle-sidebar',
+  availability: ({ onToggleSidebar }) => ({ visible: !!onToggleSidebar, enabled: !!onToggleSidebar }),
+  run: ({ onToggleSidebar, topic }) => onToggleSidebar?.(topic)
 })
 
 topicActionRegistry.registerCommand({
@@ -255,6 +303,11 @@ topicActionRegistry.registerCommand({
   run: ({ onDelete, topic }) => onDelete(topic)
 })
 
+topicActionRegistry.registerCommand({
+  id: 'topic.delete-permanently',
+  run: ({ onDeletePermanently, topic }) => onDeletePermanently?.(topic)
+})
+
 topicActionRegistry.registerAction({
   id: 'topic.auto-rename',
   commandId: 'topic.auto-rename',
@@ -282,6 +335,63 @@ topicActionRegistry.registerAction({
   icon: ({ topic }) => (topic.pinned ? <PinOffIcon size={14} /> : <PinIcon size={14} />),
   order: 30,
   surface: 'menu'
+})
+
+topicActionRegistry.registerAction({
+  id: 'topic.toggle-sidebar',
+  commandId: 'topic.toggle-sidebar',
+  label: ({ sidebarPinned, t }) => (sidebarPinned ? t('launchpad.unpin_from_sidebar') : t('launchpad.pin_to_sidebar')),
+  icon: ({ sidebarPinned }) => <SidebarShortcutIcon pinned={sidebarPinned} size={14} />,
+  order: 32,
+  surface: 'menu'
+})
+
+topicActionRegistry.registerAction({
+  id: 'topic.move-to-group',
+  label: ({ t }) => t('chat.list.custom_groups.move_to'),
+  icon: () => <Layers size={14} />,
+  order: 33,
+  surface: 'menu',
+  availability: ({ customGroupTargets, onCreateCustomGroup, onMoveToCustomGroup }) => ({
+    visible: !!onMoveToCustomGroup && ((customGroupTargets?.length ?? 0) > 0 || !!onCreateCustomGroup),
+    enabled: !!onMoveToCustomGroup
+  }),
+  children: ({ customGroupTargets = [], onCreateCustomGroup, topic }) => [
+    ...customGroupTargets.map((target, index) => ({
+      id: buildMoveToCustomGroupActionId(target.id),
+      label: target.name,
+      icon: topic.groupId === target.id ? <Check size={14} /> : undefined,
+      order: index,
+      surface: 'menu' as const,
+      availability: () => ({
+        visible: true,
+        enabled: topic.groupId !== target.id
+      })
+    })),
+    ...(topic.groupId
+      ? [
+          {
+            id: MOVE_TO_CUSTOM_GROUP_REMOVE_ID,
+            label: ({ t }: TopicActionContext) => t('chat.list.custom_groups.remove_from_group'),
+            group: 'manage',
+            order: 1000,
+            surface: 'menu' as const
+          }
+        ]
+      : []),
+    ...(onCreateCustomGroup
+      ? [
+          {
+            id: MOVE_TO_CUSTOM_GROUP_CREATE_ID,
+            label: ({ t }: TopicActionContext) => t('common.group.create'),
+            icon: () => <Plus size={14} />,
+            group: 'create',
+            order: 1001,
+            surface: 'menu' as const
+          }
+        ]
+      : [])
+  ]
 })
 
 topicActionRegistry.registerAction({
@@ -503,21 +613,35 @@ topicActionRegistry.registerAction({
 topicActionRegistry.registerAction({
   id: 'topic.delete',
   commandId: 'topic.delete',
-  label: ({ t }) => t('common.delete'),
-  icon: () => <Trash2 size={14} />,
+  label: ({ t }) => t('common.archive'),
+  icon: () => <Archive size={14} />,
   group: 'danger',
   order: 90,
   surface: 'menu',
+  // Deleting the last topic is allowed: the handler selects a neighbour when one exists and
+  // otherwise clears the active topic. Pinned topics must be unpinned before they can be deleted.
+  availability: ({ isArchiveBlocked, t, topic }) => ({
+    visible: !topic.pinned,
+    enabled: !isArchiveBlocked,
+    reason: isArchiveBlocked ? t('recycle_bin.move.blocked_generation') : undefined
+  })
+})
+
+topicActionRegistry.registerAction({
+  id: 'topic.delete-permanently',
+  commandId: 'topic.delete-permanently',
+  label: ({ t }) => t('common.delete_permanently'),
+  icon: () => <Trash2 size={14} />,
+  group: 'danger',
+  order: 100,
+  surface: 'menu',
   danger: true,
-  // Deleting the last topic is allowed — the delete handler opens a fresh empty one afterwards, so
-  // the view is never stranded. Pinned topics must be unpinned before they can be deleted.
-  availability: ({ topic }) => ({ visible: !topic.pinned }),
-  confirm: ({ t }) => ({
-    title: t('chat.topics.manage.delete.confirm.title'),
-    description: t('chat.topics.manage.delete.confirm.content', { count: 1 }),
-    confirmText: t('common.delete'),
-    cancelText: t('common.cancel'),
-    destructive: true
+  shortcut: ({ permanentDeleteShortcut }) => permanentDeleteShortcut ?? '',
+  // Same pin/busy gate as Archive. Callers mark an in-flight delete with isArchiveBlocked.
+  availability: ({ isArchiveBlocked, onDeletePermanently, t, topic }) => ({
+    visible: Boolean(onDeletePermanently) && !topic.pinned,
+    enabled: !isArchiveBlocked,
+    reason: isArchiveBlocked ? t('recycle_bin.move.blocked_generation') : undefined
   })
 })
 
@@ -529,6 +653,27 @@ export async function executeTopicMenuAction(
   action: ResolvedAction<TopicActionContext>,
   context: TopicActionContext
 ): Promise<boolean> {
+  if (action.id === MOVE_TO_CUSTOM_GROUP_REMOVE_ID) {
+    if (!context.onMoveToCustomGroup || !context.topic.groupId) return false
+    await context.onMoveToCustomGroup(context.topic, null)
+    return true
+  }
+
+  if (action.id === MOVE_TO_CUSTOM_GROUP_CREATE_ID) {
+    if (!context.onCreateCustomGroup) return false
+    void context.onCreateCustomGroup(context.topic)
+    return true
+  }
+
+  const targetCustomGroupId = getMoveToCustomGroupTargetId(action.id)
+  if (targetCustomGroupId) {
+    if (!context.onMoveToCustomGroup) return false
+    if (context.topic.groupId === targetCustomGroupId) return false
+    if (!context.customGroupTargets?.some((target) => target.id === targetCustomGroupId)) return false
+    await context.onMoveToCustomGroup(context.topic, targetCustomGroupId)
+    return true
+  }
+
   const targetAssistantId = getMoveToAssistantTargetId(action.id)
   if (targetAssistantId) {
     if (!context.onMoveToAssistant) return false

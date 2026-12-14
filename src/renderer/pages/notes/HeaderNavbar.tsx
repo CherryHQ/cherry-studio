@@ -1,15 +1,23 @@
+import { t } from 'i18next'
+import { Check, ChevronRight, MoreHorizontal, PanelLeftClose, PanelRightClose, Star } from 'lucide-react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+
 import {
   Breadcrumb,
   BreadcrumbItem,
   BreadcrumbList,
   BreadcrumbSeparator,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
   Input,
-  MenuDivider,
-  MenuItem,
-  MenuList,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
   RowFlex,
   Tooltip
 } from '@cherrystudio/ui'
@@ -26,10 +34,7 @@ import { useShowWorkspace } from '@renderer/hooks/useShowWorkspace'
 import { ipcApi } from '@renderer/ipc'
 import { findNode } from '@renderer/services/NotesTreeService'
 import { toast } from '@renderer/services/toast'
-import type { NotesTreeNode } from '@renderer/types/note'
-import { t } from 'i18next'
-import { Check, ChevronRight, MoreHorizontal, PanelLeftClose, PanelRightClose, Star } from 'lucide-react'
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import type { NotesTreeNode, RenameNote } from '@renderer/types/note'
 
 import type { MenuItem as NotesMenuItem } from './MenuConfig'
 import { menuItems } from './MenuConfig'
@@ -42,7 +47,7 @@ interface HeaderNavbarProps {
   getCurrentNoteContent?: () => string
   onToggleStar?: (nodeId: string) => void
   onExpandPath?: (treePath: string) => void
-  onRenameNode?: (nodeId: string, newName: string) => void
+  onRenameNode?: RenameNote
 }
 
 const HeaderNavbar = ({
@@ -60,7 +65,7 @@ const HeaderNavbar = ({
   >([])
   const [titleValue, setTitleValue] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
-  const titleInputRef = useRef<HTMLInputElement>(null)
+  const cancelTitleEditRef = useRef(false)
   const { settings, updateSettings } = useNotesSettings()
   const isActiveTab = useIsActiveTab()
   const printCommand = useResolvedCommand('app.print')
@@ -184,34 +189,34 @@ const HeaderNavbar = ({
     setTitleValue(e.target.value)
   }, [])
 
-  const handleTitleBlur = useCallback(() => {
-    if (activeNode && titleValue.trim() && titleValue.trim() !== activeNode.name.replace('.md', '')) {
-      onRenameNode?.(activeNode.id, titleValue.trim())
-    } else if (activeNode) {
-      // 如果没有更改或为空，恢复原始值
-      setTitleValue(activeNode.name.replace('.md', ''))
+  const handleTitleBlur = useCallback(async () => {
+    const cancelled = cancelTitleEditRef.current
+    cancelTitleEditRef.current = false
+
+    if (!activeNode) return
+    const originalTitle = activeNode.name.replace('.md', '')
+    const nextTitle = titleValue.trim()
+    if (!cancelled && nextTitle && nextTitle !== originalTitle) {
+      await onRenameNode?.(activeNode.id, nextTitle)
+    } else {
+      setTitleValue(originalTitle)
     }
   }, [activeNode, titleValue, onRenameNode])
 
-  const handleTitleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (e.key === 'Enter') {
-        e.preventDefault()
-        titleInputRef.current?.blur()
-      } else if (e.key === 'Escape') {
-        e.preventDefault()
-        if (activeNode) {
-          setTitleValue(activeNode.name.replace('.md', ''))
-        }
-        titleInputRef.current?.blur()
-      }
-    },
-    [activeNode]
-  )
+  const handleTitleKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
+    // Some browsers only identify IME keydowns by key code 229.
+    // oxlint-disable-next-line no-deprecated
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+    if (e.key !== 'Enter' && e.key !== 'Escape') return
+
+    e.preventDefault()
+    cancelTitleEditRef.current = e.key === 'Escape'
+    e.currentTarget.blur()
+  }, [])
 
   const renderMenuItem = (item: NotesMenuItem) => {
     if (item.type === 'divider') {
-      return <MenuDivider key={item.key} />
+      return <DropdownMenuSeparator key={item.key} />
     }
 
     if (item.type === 'component') {
@@ -222,32 +227,24 @@ const HeaderNavbar = ({
 
     if (item.children) {
       return (
-        <div key={item.key} className="space-y-1">
-          <div className="flex items-center gap-2.5 px-2.5 py-1 font-medium text-muted-foreground text-xs">
-            {IconComponent && <IconComponent size={14} />}
+        <DropdownMenuSub key={item.key}>
+          <DropdownMenuSubTrigger>
+            {IconComponent && <IconComponent />}
             <span>{t(item.labelKey)}</span>
-          </div>
-          <div className="pl-3">{item.children.map(renderMenuItem)}</div>
-        </div>
+          </DropdownMenuSubTrigger>
+          <DropdownMenuPortal>
+            <DropdownMenuSubContent>{item.children.map(renderMenuItem)}</DropdownMenuSubContent>
+          </DropdownMenuPortal>
+        </DropdownMenuSub>
       )
     }
 
     const isActive = item.isActive?.(settings)
-    const suffix =
-      item.printAction && printCommand.shortcutLabel ? (
-        <span className="text-muted-foreground text-xs">{printCommand.shortcutLabel}</span>
-      ) : isActive ? (
-        <Check size={14} />
-      ) : undefined
 
     return (
-      <MenuItem
+      <DropdownMenuItem
         key={item.key}
-        label={t(item.labelKey)}
-        icon={IconComponent ? <IconComponent size={16} /> : undefined}
-        active={isActive}
-        suffix={suffix}
-        onClick={() => {
+        onSelect={() => {
           if (item.copyAction) {
             void handleCopyContent()
           } else if (item.exportToWordAction) {
@@ -262,8 +259,15 @@ const HeaderNavbar = ({
             item.action(settings, updateSettings)
           }
           setMenuOpen(false)
-        }}
-      />
+        }}>
+        {IconComponent && <IconComponent />}
+        <span className="min-w-0 flex-1 truncate">{t(item.labelKey)}</span>
+        {item.printAction && printCommand.shortcutLabel ? (
+          <DropdownMenuShortcut>{printCommand.shortcutLabel}</DropdownMenuShortcut>
+        ) : isActive ? (
+          <Check className="ms-auto size-3.5 shrink-0" aria-hidden />
+        ) : null}
+      </DropdownMenuItem>
     )
   }
 
@@ -304,7 +308,9 @@ const HeaderNavbar = ({
         {showWorkspace && (
           <Tooltip title={t('navbar.hide_sidebar')} delay={800}>
             <BaseNavbarIcon
-              className="[&_svg]:size-4.5 [&_svg]:text-muted-foreground"
+              className="[&_svg]:size-4.5"
+              aria-label={t('navbar.hide_sidebar')}
+              aria-pressed={showWorkspace}
               onClick={handleToggleShowWorkspace}>
               <PanelLeftClose size={18} />
             </BaseNavbarIcon>
@@ -313,7 +319,9 @@ const HeaderNavbar = ({
         {!showWorkspace && (
           <Tooltip title={t('navbar.show_sidebar')} delay={800} placement="right">
             <BaseNavbarIcon
-              className="[&_svg]:size-4.5 [&_svg]:text-muted-foreground"
+              className="[&_svg]:size-4.5"
+              aria-label={t('navbar.show_sidebar')}
+              aria-pressed={showWorkspace}
               onClick={handleToggleShowWorkspace}>
               <PanelRightClose size={18} />
             </BaseNavbarIcon>
@@ -332,20 +340,19 @@ const HeaderNavbar = ({
                   <Fragment key={item.key}>
                     <BreadcrumbItem className={cn('min-w-0 shrink', isLastItem && 'min-w-0 flex-1')}>
                       {isCurrentNote ? (
-                        <div className="flex w-full min-w-0 max-w-none flex-1 items-center">
+                        <div className="flex w-full max-w-none min-w-0 flex-1 items-center">
                           <Input
-                            ref={titleInputRef}
                             value={titleValue}
                             onChange={handleTitleChange}
                             onBlur={handleTitleBlur}
                             onKeyDown={handleTitleKeyDown}
-                            className="h-auto min-w-0 flex-1 border-0! bg-transparent! p-0 font-[inherit] text-inherit leading-[inherit] shadow-none outline-none focus-visible:border-transparent! focus-visible:ring-0! dark:bg-transparent!"
+                            className="h-auto min-w-0 flex-1 border-0! bg-transparent! p-0 font-[inherit] leading-[inherit] text-inherit shadow-none outline-none focus-visible:border-transparent! focus-visible:ring-0! dark:bg-transparent!"
                           />
                         </div>
                       ) : (
                         <span
                           className={cn(
-                            'inline-block min-w-0 max-w-37.5 shrink overflow-hidden text-ellipsis whitespace-nowrap',
+                            'inline-block max-w-37.5 min-w-0 shrink overflow-hidden text-ellipsis whitespace-nowrap',
                             item.isFolder && !isLastItem && 'cursor-pointer text-link hover:underline'
                           )}
                           onClick={() => handleBreadcrumbClick(item)}>
@@ -368,27 +375,26 @@ const HeaderNavbar = ({
       <NavbarRight className="pr-0">
         {canShowStarButton && (
           <Tooltip title={activeNode.isStarred ? t('notes.unstar') : t('notes.star')} delay={800}>
-            <div
-              className="flex h-7.5 cursor-pointer flex-row items-center justify-center rounded-lg px-1.75 transition-all duration-200 ease-in-out [-webkit-app-region:none] hover:bg-muted [&_svg]:text-muted-foreground"
+            <BaseNavbarIcon
+              aria-label={activeNode.isStarred ? t('notes.unstar') : t('notes.star')}
+              aria-pressed={activeNode.isStarred}
               onClick={handleToggleStarred}>
               {activeNode.isStarred ? <Star size={18} className="fill-amber-400 text-amber-400" /> : <Star size={18} />}
-            </div>
+            </BaseNavbarIcon>
           </Tooltip>
         )}
-        <Popover open={menuOpen} onOpenChange={setMenuOpen}>
-          <PopoverTrigger asChild>
-            <div>
-              <Tooltip title={t('notes.settings.title')} delay={800}>
-                <BaseNavbarIcon className="[&_svg]:size-4.5 [&_svg]:text-muted-foreground">
-                  <MoreHorizontal size={18} />
-                </BaseNavbarIcon>
-              </Tooltip>
-            </div>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="w-64 p-1.5">
-            <MenuList>{menuItems.map(renderMenuItem)}</MenuList>
-          </PopoverContent>
-        </Popover>
+        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+          <Tooltip title={t('common.more')} delay={800}>
+            <DropdownMenuTrigger asChild>
+              <BaseNavbarIcon className="[&_svg]:size-4.5" aria-label={t('common.more')}>
+                <MoreHorizontal size={18} />
+              </BaseNavbarIcon>
+            </DropdownMenuTrigger>
+          </Tooltip>
+          <DropdownMenuContent align="end" className="w-56">
+            {menuItems.map(renderMenuItem)}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </NavbarRight>
     </NavbarHeader>
   )

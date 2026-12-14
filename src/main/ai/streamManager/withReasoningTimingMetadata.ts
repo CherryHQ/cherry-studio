@@ -17,9 +17,10 @@
  *    convertToAnthropicMessages silently drop the whole thinking block from follow-up requests.
  */
 
+import type { ProviderMetadata, UIMessageChunk } from 'ai'
+
 import { loggerService } from '@logger'
 import { type CherryReasoningMeta, CherryReasoningMetaSchema } from '@shared/data/types/uiParts'
-import type { ProviderMetadata, UIMessageChunk } from 'ai'
 
 const logger = loggerService.withContext('withReasoningTimingMetadata')
 
@@ -53,7 +54,7 @@ export function withReasoningTimingMetadata(stream: ReadableStream<UIMessageChun
           if (deltaMetadata) {
             const reasoning = reasoningById.get(chunk.id)
             if (reasoning) {
-              reasoning.providerMetadata = { ...reasoning.providerMetadata, ...deltaMetadata }
+              reasoning.providerMetadata = mergeProviderMetadata(reasoning.providerMetadata, deltaMetadata)
             }
           }
           controller.enqueue(chunk)
@@ -101,21 +102,47 @@ function withChunkCherryMeta<C extends UIMessageChunk>(
   const cleanPatch = parsed.success ? parsed.data : {}
 
   const endMeta = 'providerMetadata' in chunk ? toProviderMetadata(chunk.providerMetadata) : undefined
-  const startCherry = isRecord(startProviderMetadata?.cherry) ? startProviderMetadata.cherry : {}
-  const endCherry = isRecord(endMeta?.cherry) ? endMeta.cherry : {}
+  const merged = mergeProviderMetadata(startProviderMetadata, endMeta)
+  const mergedCherry = isRecord(merged?.cherry) ? merged.cherry : {}
 
   return {
     ...chunk,
     providerMetadata: {
-      ...startProviderMetadata,
-      ...endMeta,
+      ...merged,
       cherry: {
-        ...startCherry,
-        ...endCherry,
+        ...mergedCherry,
         ...cleanPatch
       }
     }
   }
+}
+
+function mergeProviderMetadata(
+  base: ProviderMetadata | undefined,
+  incoming: ProviderMetadata | undefined
+): ProviderMetadata | undefined {
+  if (!base) return incoming
+  if (!incoming) return base
+
+  const merged: ProviderMetadata = {}
+  for (const [provider, fields] of Object.entries(base)) {
+    merged[provider] = isRecord(fields) ? { ...fields } : fields
+  }
+  for (const [provider, fields] of Object.entries(incoming)) {
+    if (!isRecord(fields)) {
+      if (fields !== undefined) merged[provider] = fields
+      continue
+    }
+    const existing = merged[provider]
+    const nextFields: Record<string, unknown> = isRecord(existing) ? { ...existing } : {}
+    for (const [key, value] of Object.entries(fields)) {
+      if (value !== undefined) {
+        nextFields[key] = value
+      }
+    }
+    merged[provider] = nextFields as ProviderMetadata[string]
+  }
+  return merged
 }
 
 function toProviderMetadata(value: unknown): ProviderMetadata | undefined {

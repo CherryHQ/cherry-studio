@@ -1,6 +1,9 @@
-import { application } from '@application'
-import { isWin } from '@main/core/platform'
 import path from 'path'
+
+import { application } from '@application'
+import { isMac, isWin } from '@main/core/platform'
+
+import { getBundledGitDir } from './bundledGit'
 
 /**
  * Layout and environment primitives for Cherry-managed binaries — where the
@@ -28,9 +31,10 @@ export function dedupePathSegments(segments: string[]): string[] {
   const seen = new Set<string>()
   const unique: string[] = []
   for (const segment of segments) {
-    const trimmed = segment.trim()
+    // NUL bytes make child_process.spawn throw on `env.Path`; strip them.
+    const trimmed = segment.replaceAll('\u0000', '').trim()
     if (!trimmed) continue
-    const canonical = isWin ? path.normalize(trimmed).toLowerCase() : path.normalize(trimmed)
+    const canonical = canonicalPathSegment(trimmed)
     if (seen.has(canonical)) continue
     seen.add(canonical)
     unique.push(trimmed)
@@ -38,7 +42,27 @@ export function dedupePathSegments(segments: string[]): string[] {
   return unique
 }
 
-/** Root dir for all Cherry-managed binary state (mise data, shims, isolated home). */
+/**
+ * Canonical form used only for duplicate detection. `path.normalize` preserves a
+ * trailing separator, so `C:\Tools\` and `C:\Tools` compare unequal although
+ * they name one directory; dropping it collapses such spellings. A bare root
+ * keeps its separator — on Windows `C:` is drive-relative while `C:\` is the
+ * drive root, and on POSIX an empty result would mean `/`.
+ */
+function canonicalPathSegment(segment: string): string {
+  const unquoted = isWin ? segment.trim().replace(/^"(.*)"$/u, '$1') : segment.trim()
+  const normalized = isWin ? path.normalize(unquoted).toLowerCase() : path.normalize(unquoted)
+  // Strip only the platform's own trailing separator. On POSIX a backslash is an
+  // ordinary filename character, so `/usr/bin\` must stay distinct from `/usr/bin`
+  // rather than being collapsed into it by the trailing-separator rule.
+  const trailingSep = isWin ? /\\+$/ : /\/+$/
+  const stripped = normalized.replace(trailingSep, '')
+  if (stripped.length === 0) return normalized
+  if (isWin && /^[a-z]:$/i.test(stripped)) return normalized
+  return stripped
+}
+
+/** Root dir for Cherry-managed mise data, shims, and the isolated home. */
 function binaryDataDir(): string {
   return application.getPath('feature.binary.data')
 }
@@ -46,18 +70,6 @@ function binaryDataDir(): string {
 /** The mise shims dir — where installed-tool shim executables land. */
 export function getBinaryShimsDir(): string {
   return path.join(binaryDataDir(), 'shims')
-}
-
-/**
- * Whether `candidate` resolves inside `root` — the containment test for
- * "is this binary one of ours". Case-insensitive on Windows, matching the
- * filesystem, so a drive-letter or casing difference cannot smuggle a path
- * past the check.
- */
-export function isPathWithin(root: string, candidate: string): boolean {
-  const normalize = (value: string) => (isWin ? path.resolve(value).toLowerCase() : path.resolve(value))
-  const relative = path.relative(normalize(root), normalize(candidate))
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))
 }
 
 /**
@@ -87,7 +99,7 @@ export function getBinaryExecutionEnv(): Record<string, string> {
   return {
     MISE_DATA_DIR: dataDir,
     MISE_CONFIG_DIR: path.join(dataDir, 'config'),
-    MISE_CACHE_DIR: path.join(dataDir, 'cache'),
+    MISE_CACHE_DIR: application.getPath('feature.binary.data.cache'),
     MISE_STATE_DIR: path.join(dataDir, 'state'),
     MISE_SHIMS_DIR: getBinaryShimsDir(),
     // rustup owns rust's binaries, so they live outside MISE_DATA_DIR. Both the
@@ -117,6 +129,10 @@ export function getBinaryIsolatedHomeEnv(): Record<string, string> {
     XDG_CACHE_HOME: path.join(dataDir, 'xdg', 'cache'),
     XDG_STATE_HOME: path.join(dataDir, 'xdg', 'state')
   }
+  if (isMac && /\s/u.test(env.XDG_CACHE_HOME)) {
+    const uvCacheDir = application.getPath('feature.binary.data.uv_cache')
+    if (!/\s/u.test(uvCacheDir)) env.UV_CACHE_DIR = uvCacheDir
+  }
   // On Windows, mise's aqua backend runs Sigstore/TUF verification, which resolves
   // its cache/config dirs from %LOCALAPPDATA%/%APPDATA%. The install subprocess
   // strips the user's real values (they aren't in MISE_PASSTHROUGH_ENV), so without
@@ -129,34 +145,60 @@ export function getBinaryIsolatedHomeEnv(): Record<string, string> {
   return env
 }
 
-function mergePathEntries(
-  env: Record<string, string>,
-  prefixes: string[],
-  suffixes: string[],
-  excludedEntries: string[] = []
-): Record<string, string> {
+/** Return true when a Windows PATH segment points into a Store `Microsoft\WindowsApps` alias directory. */
+export function isWindowsAppsPathSegment(segment: string): boolean {
+  const unquoted = segment.trim().replace(/^"(.*)"$/u, '$1')
+  if (!unquoted) return false
+  const parts = path
+    .normalize(unquoted.replaceAll('\\', '/'))
+    .split(/[/\\]+/)
+    .filter(Boolean)
+    .map((part) => part.toLowerCase())
+  return parts.some((part, index) => index > 0 && part === 'windowsapps' && parts[index - 1] === 'microsoft')
+}
+
+export interface PathTiers {
+  override?: string[]
+  beforeWindowsApps?: string[]
+  fallback?: string[]
+  exclude?: string[]
+}
+
+export interface BinaryExecutionEnvOptions {
+  beforeWindowsApps?: string[]
+  fallback?: string[]
+}
+
+/**
+ * Merge PATH segments in strict precedence order:
+ * `override` -> user entries before `WindowsApps` -> `beforeWindowsApps` ->
+ * remaining user entries starting at `WindowsApps` -> `fallback`, excluding `exclude`.
+ */
+export function mergeTieredPath(env: Record<string, string>, tiers: PathTiers): Record<string, string> {
   const pathSeparator = isWin ? ';' : path.delimiter
-  // Windows env keys are case-insensitive, so the input can carry several PATH
-  // casings (`Path`, `PATH`). Gather segments from every one of them and collapse
-  // the output to a single key — otherwise a stale casing left untouched can
-  // shadow the merged value when the child process spawns.
+  // Windows env keys are case-insensitive, so gather all PATH casings and collapse
+  // them to a single key to avoid stale duplicates shadowing the child PATH.
   const pathLikeKeys = Object.keys(env).filter((key) => key.toLowerCase() === 'path')
   const pathKey = pathLikeKeys[0] || (isWin ? 'Path' : 'PATH')
-  const normalize = (value: string) => {
-    const normalized = path.normalize(value)
-    return isWin ? normalized.toLowerCase() : normalized
-  }
-  const excluded = new Set(excludedEntries.map(normalize))
-  // Prefixes, retained caller PATH, then suffixes — deduped with first occurrence
-  // winning. Explicit exclusions are removed from the caller PATH as well as from
-  // either injected side.
+  const callerSegments = pathLikeKeys.flatMap((key) => (env[key] || '').split(pathSeparator))
+  const override = tiers.override ?? []
+  const beforeWindowsApps = tiers.beforeWindowsApps ?? []
+  const fallback = tiers.fallback ?? []
+  const windowsAppsIndex = isWin ? callerSegments.findIndex(isWindowsAppsPathSegment) : -1
+  const callerBefore = windowsAppsIndex >= 0 ? callerSegments.slice(0, windowsAppsIndex) : callerSegments
+  const callerFromWindowsApps = windowsAppsIndex >= 0 ? callerSegments.slice(windowsAppsIndex) : []
+  const excluded = new Set((tiers.exclude ?? []).map(canonicalPathSegment))
+
   const pathValue = dedupePathSegments([
-    ...prefixes,
-    ...pathLikeKeys.flatMap((key) => (env[key] || '').split(pathSeparator)),
-    ...suffixes
+    ...override,
+    ...callerBefore,
+    ...beforeWindowsApps,
+    ...callerFromWindowsApps,
+    ...fallback
   ])
-    .filter((entry) => !excluded.has(normalize(entry)))
+    .filter((entry) => !excluded.has(canonicalPathSegment(entry)))
     .join(pathSeparator)
+
   const merged = { ...env }
   for (const key of pathLikeKeys) delete merged[key]
   merged[pathKey] = pathValue
@@ -166,7 +208,7 @@ function mergePathEntries(
 
 /** Prepend PATH entries without changing the caller's other environment variables. */
 export function mergePathPrefixes(env: Record<string, string>, prefixes: string[]): Record<string, string> {
-  return mergePathEntries(env, prefixes, [])
+  return mergeTieredPath(env, { override: prefixes })
 }
 
 /** Append fallback PATH entries without changing the caller's other environment variables. */
@@ -175,7 +217,7 @@ export function mergePathSuffixes(
   suffixes: string[],
   excludedEntries: string[] = []
 ): Record<string, string> {
-  return mergePathEntries(env, [], suffixes, excludedEntries)
+  return mergeTieredPath(env, { fallback: suffixes, exclude: excludedEntries })
 }
 
 // `extraPathPrefixes` are prepended after the mise shims dir but before the
@@ -183,11 +225,31 @@ export function mergePathSuffixes(
 // dir on PATH so a re-exec'd child mise resolves.
 export function mergeBinaryExecutionEnv(
   env: Record<string, string>,
-  extraPathPrefixes: string[] = []
+  extraPathPrefixes: string[] = [],
+  options: BinaryExecutionEnvOptions = {}
 ): Record<string, string> {
   const binaryEnv = getBinaryExecutionEnv()
   return {
-    ...mergePathPrefixes(env, [binaryEnv.MISE_SHIMS_DIR, ...extraPathPrefixes]),
+    ...mergeTieredPath(env, {
+      override: [binaryEnv.MISE_SHIMS_DIR, ...extraPathPrefixes],
+      beforeWindowsApps: options.beforeWindowsApps,
+      fallback: options.fallback
+    }),
     ...binaryEnv
   }
+}
+
+/**
+ * Append the bundled MinGit dir (Windows-only; null elsewhere) to the tail of
+ * every PATH-cased key so a launched CLI resolves a bare `git` as a last resort
+ * while any git already on PATH keeps winning (#16402).
+ */
+export function appendBundledGitPathTail(env: Record<string, string>): void {
+  const gitDir = getBundledGitDir()
+  if (!gitDir) return
+  const merged = mergeTieredPath(env, { fallback: [gitDir] })
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === 'path') delete env[key]
+  }
+  Object.assign(env, merged)
 }

@@ -1,12 +1,12 @@
 import '@renderer/assets/styles/index.css'
 import '@renderer/assets/styles/tailwind.css'
+import { createRoot } from 'react-dom/client'
 
 import { prepareWindow } from '@renderer/windows/prepareWindow'
-import { createRoot } from 'react-dom/client'
 
 import SubWindowApp from './SubWindowApp'
 
-await prepareWindow({ preference: 'all' })
+await prepareWindow({ preference: 'all', appEdition: true })
 
 const root = createRoot(document.getElementById('root') as HTMLElement)
 root.render(<SubWindowApp />)

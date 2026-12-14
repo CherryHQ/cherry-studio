@@ -1,9 +1,13 @@
-import { application } from '@application'
-import { loggerService } from '@logger'
-import { mergeHeaders } from '@main/utils/http'
-import { net, safeStorage } from 'electron'
 import fs from 'fs'
 import path from 'path'
+
+import { net, safeStorage } from 'electron'
+
+import { application } from '@application'
+import { loggerService } from '@logger'
+import { atomicWriteFile } from '@main/utils/file'
+import { mergeHeaders } from '@main/utils/http'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 const logger = loggerService.withContext('CopilotService')
 
@@ -127,7 +131,7 @@ class CopilotService {
   /**
    * 获取GitHub登录信息
    */
-  public getUser = async (_: Electron.IpcMainInvokeEvent, token: string): Promise<UserResponse> => {
+  public getUser = async (token: string): Promise<UserResponse> => {
     try {
       const response = await net.fetch(CONFIG.API_URLS.GITHUB_USER, {
         method: 'GET',
@@ -160,10 +164,7 @@ class CopilotService {
   /**
    * 获取GitHub设备授权信息
    */
-  public getAuthMessage = async (
-    _: Electron.IpcMainInvokeEvent,
-    headers?: Record<string, string>
-  ): Promise<AuthResponse> => {
+  public getAuthMessage = async (headers?: Record<string, string>): Promise<AuthResponse> => {
     try {
       const requestHeaders = authHeaders(headers)
 
@@ -190,11 +191,7 @@ class CopilotService {
   /**
    * 使用设备码获取访问令牌 - 优化轮询逻辑
    */
-  public getCopilotToken = async (
-    _: Electron.IpcMainInvokeEvent,
-    device_code: string,
-    headers?: Record<string, string>
-  ): Promise<TokenResponse> => {
+  public getCopilotToken = async (device_code: string, headers?: Record<string, string>): Promise<TokenResponse> => {
     const requestHeaders = authHeaders(headers)
 
     let currentDelay = CONFIG.POLLING.INITIAL_DELAY_MS
@@ -240,7 +237,7 @@ class CopilotService {
   /**
    * 保存Copilot令牌到本地文件
    */
-  public saveCopilotToken = async (_: Electron.IpcMainInvokeEvent, token: string): Promise<void> => {
+  public saveCopilotToken = async (token: string): Promise<void> => {
     try {
       const encryptedToken = safeStorage.encryptString(token)
       // 确保目录存在
@@ -249,7 +246,9 @@ class CopilotService {
         await fs.promises.mkdir(dir, { recursive: true })
       }
 
-      await fs.promises.writeFile(this.tokenFilePath, encryptedToken)
+      // A plain writeFile truncates first: a crash in between leaves an empty
+      // token file and forces the user through device authorization again.
+      await atomicWriteFile(AbsoluteFilePathSchema.parse(this.tokenFilePath), encryptedToken, { mode: 0o600 })
     } catch (error) {
       logger.error('Failed to save token:', error as Error)
       throw new CopilotServiceError('无法保存访问令牌', error)
@@ -259,10 +258,7 @@ class CopilotService {
   /**
    * 从本地文件读取令牌并获取Copilot令牌
    */
-  public getToken = async (
-    _: Electron.IpcMainInvokeEvent,
-    headers?: Record<string, string>
-  ): Promise<CopilotTokenResponse> => {
+  public getToken = async (headers?: Record<string, string>): Promise<CopilotTokenResponse> => {
     try {
       const requestHeaders = authHeaders(headers)
 

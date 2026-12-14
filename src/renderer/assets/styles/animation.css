@@ -259,6 +259,27 @@
   will-change: background-position;
 }
 
+/* 呼吸动画：轻微放大缩小，表示正在处理 */
+@keyframes animation-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.04);
+  }
+}
+
+.animation-breathe {
+  animation: animation-breathe 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animation-breathe {
+    animation: none;
+  }
+}
+
 /* Reveal 动画 */
 @keyframes animation-reveal {
   from {
@@ -307,5 +328,30 @@
   .animation-migration-confetti-piece {
     opacity: 0;
     animation: none;
+  }
+}
+
+/* 设置搜索跳转高亮：目标行闪烁 1.6s 后恢复 */
+@keyframes search-hit-flash {
+  0%,
+  60% {
+    background-color: color-mix(in srgb, var(--primary) 18%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.search-hit-highlight {
+  animation: search-hit-flash 1.6s ease-out;
+  border-radius: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .search-hit-highlight {
+    animation: none;
+    /* No flashing under reduced motion — hold a steady tint instead so the
+       jump target stays visibly marked until the class is removed */
+    background-color: color-mix(in srgb, var(--primary) 18%, transparent);
   }
 }

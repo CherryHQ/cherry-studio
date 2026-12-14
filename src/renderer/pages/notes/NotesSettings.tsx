@@ -1,3 +1,8 @@
+import { FolderOpen } from 'lucide-react'
+import type { FC } from 'react'
+import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import { Button, Input, Slider, Switch } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import Selector from '@renderer/components/Selector'
@@ -15,10 +20,7 @@ import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { EditorView } from '@renderer/types/app'
-import { FolderOpen } from 'lucide-react'
-import type { FC } from 'react'
-import { useEffect, useState } from 'react'
-import { useTranslation } from 'react-i18next'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 const logger = loggerService.withContext('NotesSettings')
 
@@ -39,7 +41,7 @@ const NotesSettings: FC = () => {
   const handleSelectWorkDirectory = async () => {
     try {
       setIsSelecting(true)
-      const result = await window.api.file.selectFolder({
+      const result = await ipcApi.request('file.select_folder', {
         title: t('notes.settings.data.current_work_directory')
       })
 
@@ -61,8 +63,9 @@ const NotesSettings: FC = () => {
     }
 
     try {
-      // 验证目录是否可用
-      const isValidDir = await window.api.file.validateNotesDirectory(tempPath)
+      const absolutePath = AbsoluteFilePathSchema.safeParse(tempPath)
+      const isValidDir =
+        absolutePath.success && (await ipcApi.request('file.validate_notes_directory', absolutePath.data))
 
       if (!isValidDir) {
         toast.error(t('notes.settings.data.invalid_directory'))
@@ -179,7 +182,7 @@ const NotesSettings: FC = () => {
               onValueChange={(value) => updateSettings({ fontSize: value[0] ?? settings.fontSize })}
               className="mr-4 w-50"
             />
-            <span className="min-w-10 text-muted-foreground text-sm">{settings.fontSize}px</span>
+            <span className="min-w-10 text-sm text-muted-foreground">{settings.fontSize}px</span>
           </div>
         </SettingRow>
         <SettingHelpText>{t('notes.settings.display.font_size_description')}</SettingHelpText>

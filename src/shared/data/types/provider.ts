@@ -11,17 +11,20 @@
  * Zod schemas are the single source of truth — all types derived via z.infer<>
  */
 
-import type { EndpointType, ServerTool, ServerToolConfig } from '@cherrystudio/provider-registry'
+import * as z from 'zod'
+
+import type { ServerTool, ServerToolConfig } from '@cherrystudio/provider-registry'
 import {
   CURRENCY,
   ENDPOINT_TYPE,
   FastModeTransportSchema,
   objectValues,
+  ProviderEditionSchema,
   ServerToolConfigSchema
 } from '@cherrystudio/provider-registry'
-import * as z from 'zod'
 
 import { ProviderBalanceConfigSchema } from './providerBalance'
+import { ProviderBillingSchema } from './providerBilling'
 
 export type { ServerTool, ServerToolConfig }
 
@@ -48,6 +51,7 @@ export type EndpointDialect = z.infer<typeof EndpointDialectSchema>
 /** Provider website schema (type used for catalog ProviderWebsite type) */
 const ProviderWebsiteSchema = z.object({
   website: z.object({
+    billing: z.url().optional(),
     official: z.url().optional(),
     docs: z.url().optional(),
     apiKey: z.url().optional(),
@@ -142,6 +146,7 @@ export type ProviderWebsite = z.infer<typeof ProviderWebsiteSchema>
 
 /** Flat website links schema for runtime Provider (without the catalog wrapper) */
 export const ProviderWebsitesSchema = z.object({
+  billing: z.string().optional(),
   official: z.string().optional(),
   apiKey: z.string().optional(),
   docs: z.string().optional(),
@@ -150,8 +155,13 @@ export const ProviderWebsitesSchema = z.object({
 
 export type ProviderWebsites = z.infer<typeof ProviderWebsitesSchema>
 
+export const ANTHROPIC_CACHE_TTL_OPTIONS = ['5m', '1h'] as const
+const AnthropicCacheTtlSchema = z.enum(ANTHROPIC_CACHE_TTL_OPTIONS)
+export type AnthropicCacheTtl = z.infer<typeof AnthropicCacheTtlSchema>
+
 export const ProviderSettingsSchema = z.object({
   balanceQuery: ProviderBalanceConfigSchema.optional(),
+  billing: ProviderBillingSchema.optional(),
   streamOptions: z
     .object({
       includeUsage: z.boolean().optional()
@@ -167,7 +177,8 @@ export const ProviderSettingsSchema = z.object({
       enabled: z.boolean(),
       tokenThreshold: z.number().optional(),
       cacheSystemMessage: z.boolean().optional(),
-      cacheLastNMessages: z.number().optional()
+      cacheLastNMessages: z.number().optional(),
+      ttl: AnthropicCacheTtlSchema.optional()
     })
     .optional(),
 
@@ -255,12 +266,15 @@ export const ProviderSchema = z.object({
   logoSrc: z.string().optional(),
   /** Description */
   description: z.string().optional(),
+  /**
+   * App editions where this provider is available. Omitted means all editions.
+   * Other-edition rows remain persisted, but ordinary runtime reads and user mutations treat them as unavailable.
+   */
+  availableInEditions: z.array(ProviderEditionSchema).min(1).optional(),
   /** Preset provider website links */
   websites: ProviderWebsitesSchema.optional(),
   /** Per-endpoint-type connection configuration */
-  endpointConfigs: z.record(EndpointTypeSchema, EndpointConfigSchema).optional() as z.ZodOptional<
-    z.ZodType<Partial<Record<EndpointType, EndpointConfig>>>
-  >,
+  endpointConfigs: z.partialRecord(EndpointTypeSchema, EndpointConfigSchema).optional(),
   /** Default text generation endpoint type */
   defaultChatEndpoint: EndpointTypeSchema.optional(),
   /**
@@ -269,6 +283,8 @@ export const ProviderSchema = z.object({
    * the registry; absent/`'api'` for normal providers.
    */
   modelListSource: z.enum(['api', 'registry']).optional(),
+  /** Registry-owned opt-in to append models missing from the API list. Absent means API-only. */
+  supplementModelsFromRegistry: z.boolean().optional(),
   /** Provider-native (server-executed) built-in tools resolved from the registry. */
   serverTools: z.array(ServerToolConfigSchema).optional(),
   /**

@@ -1,8 +1,7 @@
-import { loggerService } from '@logger'
-import type { WebDavConfig } from '@shared/types/backup'
 import https from 'https'
 import path from 'path'
 import type Stream from 'stream'
+
 import type {
   BufferLike,
   CreateDirectoryOptions,
@@ -13,6 +12,12 @@ import type {
 } from 'webdav'
 import { createClient } from 'webdav'
 
+import { loggerService } from '@logger'
+import { logFailure } from '@main/core/logger/logFailure'
+import { classifyStorageFailure } from '@main/services/remoteStorage/failureFacts'
+import { BACKUP_WEBDAV_TOO_LARGE_ERROR_CODE, type WebDavConfig } from '@shared/types/backup'
+import { markReportingHandled } from '@shared/utils/errorReporting'
+
 const logger = loggerService.withContext('WebDav')
 
 export default class WebDav {
@@ -22,14 +27,16 @@ export default class WebDav {
   constructor(params: WebDavConfig) {
     this.webdavPath = params.webdavPath || '/'
 
+    // Fail-closed: TLS certificates are verified unless the user explicitly opts in.
+    // The agent only serves https:// requests — plain-http hosts are unaffected.
     this.instance = createClient(params.webdavHost, {
       username: params.webdavUser,
       password: params.webdavPass,
       maxBodyLength: Infinity,
       maxContentLength: Infinity,
-      httpsAgent: new https.Agent({
-        rejectUnauthorized: false
-      })
+      // Opt-in skips ALL certificate checks (expired/hostname too) — Node agents
+      // cannot selectively allow self-signed certs; copy must state the full scope.
+      ...(params.allowSelfSignedTls === true ? { httpsAgent: new https.Agent({ rejectUnauthorized: false }) } : {})
     })
 
     this.putFileContents = this.putFileContents.bind(this)
@@ -56,7 +63,7 @@ export default class WebDav {
         })
       }
     } catch (error) {
-      logger.error('Error creating directory on WebDAV:', error as Error)
+      logFailure(logger, 'Error creating directory on WebDAV:', error, 'storage.webdav', classifyStorageFailure(error))
       throw error
     }
 
@@ -73,7 +80,18 @@ export default class WebDav {
     try {
       return await this.instance.putFileContents(remoteFilePath, data, requestOptions)
     } catch (error) {
-      logger.error('Error putting file contents on WebDAV:', error as Error)
+      logFailure(
+        logger,
+        'Error putting file contents on WebDAV:',
+        error,
+        'storage.webdav',
+        classifyStorageFailure(error)
+      )
+      if (typeof error === 'object' && error !== null && 'status' in error && error.status === 413) {
+        const reported = new Error(`${BACKUP_WEBDAV_TOO_LARGE_ERROR_CODE}: HTTP 413`, { cause: error })
+        markReportingHandled(reported)
+        throw reported
+      }
       throw error
     }
   }
@@ -88,7 +106,13 @@ export default class WebDav {
     try {
       return await this.instance.getFileContents(remoteFilePath, options)
     } catch (error) {
-      logger.error('Error getting file contents on WebDAV:', error as Error)
+      logFailure(
+        logger,
+        'Error getting file contents on WebDAV:',
+        error,
+        'storage.webdav',
+        classifyStorageFailure(error)
+      )
       throw error
     }
   }
@@ -109,7 +133,13 @@ export default class WebDav {
     try {
       return await this.instance.getDirectoryContents(this.webdavPath, { signal })
     } catch (error) {
-      logger.error('Error getting directory contents on WebDAV:', error as Error)
+      logFailure(
+        logger,
+        'Error getting directory contents on WebDAV:',
+        error,
+        'storage.webdav',
+        classifyStorageFailure(error)
+      )
       throw error
     }
   }
@@ -122,7 +152,7 @@ export default class WebDav {
     try {
       return await this.instance.exists('/')
     } catch (error) {
-      logger.error('Error checking connection:', error as Error)
+      logFailure(logger, 'Error checking connection:', error, 'storage.webdav', classifyStorageFailure(error))
       throw error
     }
   }
@@ -135,7 +165,7 @@ export default class WebDav {
     try {
       return await this.instance.createDirectory(path, options)
     } catch (error) {
-      logger.error('Error creating directory on WebDAV:', error as Error)
+      logFailure(logger, 'Error creating directory on WebDAV:', error, 'storage.webdav', classifyStorageFailure(error))
       throw error
     }
   }
@@ -150,7 +180,7 @@ export default class WebDav {
     try {
       return await this.instance.deleteFile(remoteFilePath, { signal })
     } catch (error) {
-      logger.error('Error deleting file on WebDAV:', error as Error)
+      logFailure(logger, 'Error deleting file on WebDAV:', error, 'storage.webdav', classifyStorageFailure(error))
       throw error
     }
   }

@@ -11,14 +11,21 @@ const claudeWebSearchModels = [
 const geminiWebToolModels = [
   'gemini-2',
   'gemini-3',
+  'gemini-4-argon',
   'gemini-flash-latest',
   'gemini-pro-latest',
-  'gemini-flash-lite-latest'
+  'gemini-flash-lite-latest',
+  'gemini-4-hydrogen',
+  'gemini-4-neon',
+  'gemini-4-carbon'
 ]
 
 export default defineProvider({
   id: 'vertexai',
   name: 'VertexAI',
+  // Publisher discovery excludes Claude models served through the Anthropic adapter.
+  supplementModelsFromRegistry: true,
+  availableInEditions: ['global'],
   defaultChatEndpoint: 'google-generate-content',
   endpointConfigs: {
     'anthropic-messages': {
@@ -33,7 +40,8 @@ export default defineProvider({
       id: 'web-search',
       modelScope: 'model-dependent',
       modelIdPrefixes: [...claudeWebSearchModels, ...geminiWebToolModels],
-      imageModelIds: ['gemini-3-pro-image', 'gemini-3-pro-image-preview']
+      modelIds: ['gemini-nano-banana-3'],
+      imageModelIds: ['gemini-3-pro-image', 'gemini-3-pro-image-preview', 'gemini-nano-banana-3']
     },
     // Gemini-only: @ai-sdk/google-vertex/anthropic exposes no webFetch tool,
     // so Claude-on-Vertex cannot serve url-context.

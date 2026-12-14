@@ -1,5 +1,6 @@
-import { PosixRelativeFilePathSchema } from '@shared/utils/file'
 import { describe, expect, it } from 'vitest'
+
+import { PosixRelativeFilePathSchema } from '@shared/utils/file'
 
 import {
   DirectoryItemDataSchema,
@@ -67,6 +68,12 @@ describe('KnowledgeRelativePathSchema', () => {
     ).toBe(false)
     expect(DirectoryItemDataSchema.safeParse({ source: '/a/docs', relativePath: 'docs_2' }).success).toBe(true)
     expect(DirectoryItemDataSchema.safeParse({ source: '/a/docs', relativePath: '.' }).success).toBe(false)
+    expect(DirectoryItemDataSchema.parse({ source: '/docs/Nested ' }).source).toBe('/docs/Nested ')
+    expect(FileItemDataSchema.parse({ source: '/docs/Nested /a.md ', relativePath: 'Nested /a.md ' }).source).toBe(
+      '/docs/Nested /a.md '
+    )
+    expect(DirectoryItemDataSchema.safeParse({ source: '   ' }).success).toBe(false)
+    expect(FileItemDataSchema.safeParse({ source: '   ', relativePath: 'a.md' }).success).toBe(false)
   })
 })
 

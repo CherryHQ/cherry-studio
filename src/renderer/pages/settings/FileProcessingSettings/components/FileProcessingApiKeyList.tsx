@@ -1,15 +1,16 @@
-import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, Input } from '@cherrystudio/ui'
-import { loggerService } from '@logger'
-import EditIcon from '@renderer/components/icons/EditIcon'
-import Scrollbar from '@renderer/components/Scrollbar'
-import { createPopup, popup, type PopupInjectedProps } from '@renderer/services/popup'
-import { toast } from '@renderer/services/toast'
-import { cn } from '@renderer/utils/style'
-import type { FileProcessorId } from '@shared/data/preference/preferenceTypes'
 import { Check, Copy, Minus, Plus, X } from 'lucide-react'
 import type { FC } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+
+import { ScrollArea, HelpTooltip } from '@cherrystudio/ui'
+import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, Input } from '@cherrystudio/ui'
+import { loggerService } from '@logger'
+import EditIcon from '@renderer/components/icons/EditIcon'
+import { createPopup, popup, type PopupInjectedProps } from '@renderer/services/popup'
+import { toast } from '@renderer/services/toast'
+import { cn } from '@renderer/utils/style'
+import type { FileProcessorId } from '@shared/data/preference/preferenceTypes'
 
 import {
   type FileProcessingApiKeyListItem as ApiKeyListItem,
@@ -123,7 +124,7 @@ const FileProcessingApiKeyItem: FC<FileProcessingApiKeyItemProps> = ({ item, onU
   }
 
   return (
-    <div className="flex min-h-10 items-center justify-between gap-2 border-border-subtle border-b px-3 py-2 last:border-b-0">
+    <div className="flex min-h-10 items-center justify-between gap-2 border-b border-border-subtle px-3 py-2 last:border-b-0">
       {isEditing ? (
         <>
           <Input
@@ -165,12 +166,18 @@ const FileProcessingApiKeyItem: FC<FileProcessingApiKeyItemProps> = ({ item, onU
             type="button"
             variant="ghost"
             size="sm"
-            className="h-auto min-w-0 flex-1 justify-start rounded-none px-0 py-0 text-left text-muted-foreground text-sm leading-tight shadow-none hover:bg-transparent hover:text-foreground"
+            className="h-auto min-w-0 flex-1 justify-start rounded-none px-0 py-0 text-left text-sm leading-tight text-muted-foreground shadow-none hover:bg-transparent hover:text-foreground"
             onClick={handleCopy}>
             <span className="min-w-0 truncate">{maskFileProcessingApiKey(item.key)}</span>
           </Button>
           <div className="flex shrink-0 items-center gap-0.5">
-            <Button type="button" variant="ghost" size="icon-sm" aria-label={t('common.copy')} onClick={handleCopy}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t('common.copy')}
+              onClick={handleCopy}
+              className="text-muted-foreground">
               <Copy className="size-3.5" />
             </Button>
             <Button
@@ -178,7 +185,8 @@ const FileProcessingApiKeyItem: FC<FileProcessingApiKeyItemProps> = ({ item, onU
               variant="ghost"
               size="icon-sm"
               aria-label={t('common.edit')}
-              onClick={() => setIsEditing(true)}>
+              onClick={() => setIsEditing(true)}
+              className="text-muted-foreground">
               <EditIcon size={14} />
             </Button>
             <Button
@@ -186,7 +194,8 @@ const FileProcessingApiKeyItem: FC<FileProcessingApiKeyItemProps> = ({ item, onU
               variant="ghost"
               size="icon-sm"
               aria-label={t('common.delete')}
-              onClick={() => void handleRemove()}>
+              onClick={() => void handleRemove()}
+              className="text-muted-foreground">
               <Minus className="size-3.5" />
             </Button>
           </div>
@@ -209,9 +218,9 @@ export const FileProcessingApiKeyList: FC<FileProcessingApiKeyListProps> = ({ pr
     <div className="py-3">
       <div className="overflow-hidden rounded-xl border border-border-subtle bg-foreground/2">
         {displayItems.length === 0 ? (
-          <div className="px-3 py-2 text-muted-foreground text-xs leading-tight">{t('error.no_api_key')}</div>
+          <div className="px-3 py-2 text-xs leading-tight text-muted-foreground">{t('error.no_api_key')}</div>
         ) : (
-          <Scrollbar className="max-h-[60vh] overflow-x-hidden">
+          <ScrollArea viewportProps={{ className: 'overflow-x-hidden' }} className="max-h-[60vh]">
             <div>
               {displayItems.map((item) => (
                 <FileProcessingApiKeyItem
@@ -222,14 +231,12 @@ export const FileProcessingApiKeyList: FC<FileProcessingApiKeyListProps> = ({ pr
                 />
               ))}
             </div>
-          </Scrollbar>
+          </ScrollArea>
         )}
       </div>
 
       <div className="mt-3.5 flex items-center justify-between gap-3">
-        <span className="min-w-0 text-muted-foreground text-xs leading-tight">
-          {t('settings.provider.api_key.tip')}
-        </span>
+        <HelpTooltip content={t('settings.provider.api_key.tip')} />
         <Button
           type="button"
           size="sm"

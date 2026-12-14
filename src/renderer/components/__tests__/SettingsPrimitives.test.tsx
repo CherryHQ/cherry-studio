@@ -2,56 +2,88 @@ import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
 import {
-  SettingDescription,
+  SettingDivider,
   SettingGroup,
-  SettingHelpText,
-  SettingsContentBody,
-  SettingsContentColumn
-} from '../SettingsPrimitives'
+  SettingRow,
+  SettingRowTitle,
+  SettingTitle
+} from '@renderer/components/SettingsPrimitives'
 
-describe('settings page containers', () => {
-  it.each([
-    ['scrolling column', SettingsContentColumn],
-    ['scroll body', SettingsContentBody]
-  ])('keeps 24px padding around the %s', (_, Component) => {
-    render(<Component data-testid="settings-content">Content</Component>)
-
-    expect(screen.getByTestId('settings-content')).toHaveClass('p-6')
-    expect(screen.getByTestId('settings-content')).not.toHaveClass('pt-3', 'py-4')
-  })
-})
-
-describe('SettingGroup', () => {
-  it('renders settings sections as bordered cards by default', () => {
-    render(<SettingGroup data-testid="setting-group">Content</SettingGroup>)
-
-    expect(screen.getByTestId('setting-group')).toHaveClass('rounded-xl', 'border', 'border-border', 'bg-card', 'p-4')
-    expect(screen.getByTestId('setting-group')).toHaveStyle({
-      backgroundColor: 'var(--settings-group-background, var(--card))'
-    })
-  })
-
-  it('keeps the legacy divider layout for plain groups', () => {
-    render(
-      <SettingGroup data-testid="setting-group" variant="plain">
-        Content
+describe('SettingGroup card header extraction', () => {
+  it('lifts a leading SettingTitle outside the card and drops its trailing SettingDivider while keeping row dividers', () => {
+    const { container } = render(
+      <SettingGroup>
+        <SettingTitle>Notification Center</SettingTitle>
+        <SettingDivider />
+        <SettingRow>
+          <SettingRowTitle>System</SettingRowTitle>
+        </SettingRow>
+        <SettingDivider />
+        <SettingRow>
+          <SettingRowTitle>Usage</SettingRowTitle>
+        </SettingRow>
       </SettingGroup>
     )
 
-    expect(screen.getByTestId('setting-group')).toHaveClass('border-t', 'pt-3')
-    expect(screen.getByTestId('setting-group')).not.toHaveClass('rounded-xl', 'bg-card', 'p-4')
-    expect(screen.getByTestId('setting-group').style.backgroundColor).toBe('')
+    const section = container.querySelector('section')
+    expect(section).not.toBeNull()
+
+    const title = screen.getByText('Notification Center')
+    const card = section!.children[1]
+    expect(card).toBeDefined()
+    expect(card.contains(title)).toBe(false)
+    expect(card.contains(screen.getByText('System'))).toBe(true)
+    expect(card.contains(screen.getByText('Usage'))).toBe(true)
+    expect(card.querySelectorAll('[role="separator"]')).toHaveLength(1)
   })
-})
 
-describe('settings copy', () => {
-  it.each([
-    ['description', SettingDescription],
-    ['help text', SettingHelpText]
-  ])('uses the readable secondary foreground for %s', (_, Component) => {
-    render(<Component data-testid="settings-copy">Content</Component>)
+  it('lifts a leading SettingTitle even when wrapped in a Fragment', () => {
+    const { container } = render(
+      <SettingGroup>
+        <>
+          <SettingTitle>Default Model</SettingTitle>
+          <SettingDivider />
+        </>
+        <SettingRow>
+          <SettingRowTitle>Assistant Model</SettingRowTitle>
+        </SettingRow>
+      </SettingGroup>
+    )
 
-    expect(screen.getByTestId('settings-copy')).toHaveClass('text-muted-foreground')
-    expect(screen.getByTestId('settings-copy')).not.toHaveClass('text-foreground-tertiary')
+    const section = container.querySelector('section')
+    expect(section).not.toBeNull()
+
+    const card = section!.children[1]
+    expect(card.contains(screen.getByText('Default Model'))).toBe(false)
+    expect(card.contains(screen.getByText('Assistant Model'))).toBe(true)
+    expect(card.querySelectorAll('[role="separator"]')).toHaveLength(0)
+  })
+
+  it('renders a plain card without external header wrapper when no leading SettingTitle exists', () => {
+    const { container } = render(
+      <SettingGroup>
+        <SettingRow>
+          <SettingRowTitle>Enable Feature</SettingRowTitle>
+        </SettingRow>
+      </SettingGroup>
+    )
+
+    expect(container.querySelector('section')).toBeNull()
+    expect(screen.getByText('Enable Feature')).toBeInTheDocument()
+  })
+
+  it('does not lift SettingTitle when variant is plain', () => {
+    const { container } = render(
+      <SettingGroup variant="plain">
+        <SettingTitle>Inline Section</SettingTitle>
+        <SettingDivider />
+        <SettingRow>
+          <SettingRowTitle>Item</SettingRowTitle>
+        </SettingRow>
+      </SettingGroup>
+    )
+
+    expect(container.querySelector('section')).toBeNull()
+    expect(container.querySelectorAll('[role="separator"]')).toHaveLength(1)
   })
 })

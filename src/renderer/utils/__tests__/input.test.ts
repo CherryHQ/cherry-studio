@@ -1,5 +1,6 @@
-import type { ComposerShortcut } from '@shared/data/preference/preferenceTypes'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { ComposerShortcut } from '@shared/data/preference/preferenceTypes'
 
 import {
   getComposerShortcutLabel,
@@ -22,7 +23,19 @@ vi.mock('@renderer/utils/platform', () => ({
 
 // Mock window.api
 const mockGetPathForFile = vi.fn()
-const mockFileGet = vi.fn()
+const mockGetMetadata = vi.fn()
+const fileOnDisk = { kind: 'file', type: 'text', size: 8, createdAt: 0, modifiedAt: 0, mime: 'text/plain' }
+const describedFile = (name: string) => ({
+  id: expect.any(String),
+  name,
+  origin_name: name,
+  path: `/path/${name}`,
+  created_at: '1970-01-01T00:00:00.000Z',
+  size: 8,
+  ext: '.txt',
+  type: 'text',
+  count: 1
+})
 
 describe('input', () => {
   beforeEach(() => {
@@ -31,8 +44,13 @@ describe('input', () => {
     global.window = {
       api: {
         file: {
-          getPathForFile: mockGetPathForFile,
-          get: mockFileGet
+          getPathForFile: mockGetPathForFile
+        },
+        ipcApi: {
+          request: async (route: string, handle: { path: string }) => {
+            if (route !== 'file.get_metadata') throw new Error(`Unexpected request: ${route}`)
+            return { ok: true, data: await mockGetMetadata(handle.path) }
+          }
         }
       }
     } as any
@@ -47,8 +65,6 @@ describe('input', () => {
     it('should handle file drop with File objects', async () => {
       const mockFile1 = new File(['content1'], 'file1.txt')
       const mockFile2 = new File(['content2'], 'file2.txt')
-      const mockMetadata1 = { id: '1', name: 'file1.txt', path: '/path/file1.txt' }
-      const mockMetadata2 = { id: '2', name: 'file2.txt', path: '/path/file2.txt' }
 
       mockGetPathForFile.mockImplementation((file) => {
         if (file === mockFile1) return '/path/file1.txt'
@@ -56,11 +72,9 @@ describe('input', () => {
         return null
       })
 
-      mockFileGet.mockImplementation((path) => {
-        if (path === '/path/file1.txt') return mockMetadata1
-        if (path === '/path/file2.txt') return mockMetadata2
-        return null
-      })
+      mockGetMetadata.mockImplementation((path) =>
+        path === '/path/file1.txt' || path === '/path/file2.txt' ? fileOnDisk : null
+      )
 
       const event = {
         dataTransfer: {
@@ -70,15 +84,13 @@ describe('input', () => {
       } as any
 
       const result = await getFilesFromDropEvent(event)
-      expect(result).toEqual([mockMetadata1, mockMetadata2])
+      expect(result).toEqual([describedFile('file1.txt'), describedFile('file2.txt')])
       expect(mockGetPathForFile).toHaveBeenCalledTimes(2)
-      expect(mockFileGet).toHaveBeenCalledTimes(2)
     })
 
     // 处理 codefiles 格式
     it('should handle codefiles format from drag event', async () => {
-      const mockMetadata = { id: '1', name: 'file.txt', path: '/path/file.txt' }
-      mockFileGet.mockResolvedValue(mockMetadata)
+      mockGetMetadata.mockResolvedValue(fileOnDisk)
 
       const mockGetAsString = vi.fn((callback) => {
         callback(JSON.stringify(['/path/file.txt']))
@@ -97,7 +109,7 @@ describe('input', () => {
       } as any
 
       const result = await getFilesFromDropEvent(event)
-      expect(result).toEqual([mockMetadata])
+      expect(result).toEqual([describedFile('file.txt')])
       expect(mockGetAsString).toHaveBeenCalled()
     })
 
@@ -147,6 +159,8 @@ describe('input', () => {
       expect(matchesComposerShortcut({ key: 'Enter' }, ['Enter'])).toBe(true)
       expect(matchesComposerShortcut({ key: 'Enter', ctrlKey: true }, ['CommandOrControl', 'Enter'])).toBe(true)
       expect(matchesComposerShortcut({ key: 'Enter', shiftKey: true }, ['Shift', 'Enter'])).toBe(true)
+      // The keypad key normalizes to its own token; matching treats it as Enter.
+      expect(matchesComposerShortcut({ key: 'Enter', code: 'NumpadEnter' }, ['Enter'])).toBe(true)
     })
 
     it('requires the exact combination', () => {

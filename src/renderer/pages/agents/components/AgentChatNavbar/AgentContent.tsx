@@ -1,8 +1,9 @@
+import type { ReactNode } from 'react'
+
 import { usePreference } from '@data/hooks/usePreference'
 import { ConversationSidebarToggleButton } from '@renderer/components/chat/shell/ConversationSidebarToggleButton'
 import { ConversationTopBarPortalHost } from '@renderer/components/chat/shell/ConversationTopBarPortal'
 import type { AgentEntity } from '@shared/data/types/agent'
-import type { ReactNode } from 'react'
 
 import Tools from './Tools'
 
@@ -28,7 +29,7 @@ const AgentContent = ({
 
   return (
     <div className="flex w-full justify-between">
-      <div data-navbar-left-occupant className="flex min-w-0 flex-1 items-center overflow-hidden">
+      <div data-navbar-left-occupant className="flex min-w-0 flex-1 items-center">
         {showSidebarControls && (
           <ConversationSidebarToggleButton
             sidebarOpen={showSidebar}

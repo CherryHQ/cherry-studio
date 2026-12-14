@@ -1,7 +1,4 @@
 import './EmojiPicker.css'
-
-import { loggerService } from '@logger'
-import type { LanguageVarious } from '@shared/data/preference/preferenceTypes'
 import EmojiPickerReact, {
   Categories,
   type EmojiClickData,
@@ -14,6 +11,9 @@ import type { CSSProperties, FC, ReactNode } from 'react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { loggerService } from '@logger'
+import type { LanguageVarious } from '@shared/data/preference/preferenceTypes'
+
 import { type EmojiData, loadEmojiData } from './emojiData'
 import type { EmojiPickerProps } from './EmojiPicker'
 import { detectEmojiSupportLevel, detectUnsupportedZwjEmojiIds } from './emojiSupport'
@@ -25,23 +25,28 @@ const CHERRY_PICKER_STYLE = {
   '--epr-bg-color': 'var(--popover)',
   '--epr-picker-border-color': 'transparent',
   '--epr-picker-border-radius': 'var(--radius-lg)',
-  '--epr-highlight-color': 'var(--primary)',
+  '--epr-horizontal-padding': '12px',
+  '--epr-highlight-color': 'var(--foreground)',
   '--epr-hover-bg-color': 'var(--accent)',
   '--epr-hover-bg-color-reduced-opacity': 'var(--accent)',
   '--epr-focus-bg-color': 'var(--accent)',
   '--epr-text-color': 'var(--popover-foreground)',
+  '--epr-emoji-size': '24px',
+  '--epr-emoji-padding': '6px',
   '--epr-category-label-bg-color': 'var(--popover)',
-  '--epr-category-label-text-color': 'var(--popover-foreground)',
-  '--epr-category-label-height': '32px',
-  '--epr-category-icon-active-color': 'var(--primary)',
-  '--epr-search-input-bg-color': 'var(--background)',
-  '--epr-search-input-bg-color-active': 'var(--background)',
+  '--epr-category-label-text-color': 'var(--muted-foreground)',
+  '--epr-category-label-height': '28px',
+  '--epr-category-navigation-button-size': '28px',
+  '--epr-category-icon-active-color': 'var(--foreground)',
+  '--epr-search-input-bg-color': 'var(--muted)',
+  '--epr-search-input-bg-color-active': 'var(--muted)',
   '--epr-search-input-height': '32px',
+  '--epr-search-input-border-radius': 'var(--radius-md)',
   '--epr-search-input-text-color': 'var(--foreground)',
-  '--epr-search-input-placeholder-color': 'var(--foreground-tertiary)',
-  '--epr-search-border-color': 'var(--input)',
-  '--epr-search-border-color-active': 'var(--primary)',
-  '--epr-header-padding': 'var(--epr-horizontal-padding) var(--epr-horizontal-padding) 2px',
+  '--epr-search-input-placeholder-color': 'var(--muted-foreground)',
+  '--epr-search-border-color': 'transparent',
+  '--epr-search-border-color-active': 'transparent',
+  '--epr-header-padding': '12px 12px 4px',
   '--epr-emoji-hover-color': 'var(--accent)',
   '--epr-emoji-variation-indicator-color': 'var(--border)',
   '--epr-emoji-variation-indicator-color-hover': 'var(--foreground)'
@@ -71,7 +76,7 @@ const CATEGORY_LABEL_KEYS: Record<(typeof CATEGORY_ORDER)[number], string> = {
   [Categories.FLAGS]: 'emoji_picker.categories.flags'
 }
 
-const CATEGORY_ICON_CLASS = 'size-4.5'
+const CATEGORY_ICON_CLASS = 'size-4'
 
 const CATEGORY_ICONS: Record<(typeof CATEGORY_ORDER)[number], ReactNode> = {
   [Categories.SUGGESTED]: <Clock3 className={CATEGORY_ICON_CLASS} />,

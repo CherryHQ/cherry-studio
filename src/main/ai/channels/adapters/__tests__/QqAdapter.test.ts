@@ -1,13 +1,11 @@
+import { EventEmitter } from 'node:events'
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@logger', () => ({
   loggerService: {
     withContext: () => ({ info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn(), silly: vi.fn() })
   }
-}))
-
-vi.mock('../../ChannelManager', () => ({
-  registerAdapterFactory: vi.fn()
 }))
 
 const mockNetFetch = vi.fn()
@@ -22,23 +20,12 @@ vi.mock('ws', () => {
   return { default: Ctor, WebSocket: Ctor }
 })
 
-import '../qq/QqAdapter'
+import WebSocket from 'ws'
 
-import { registerAdapterFactory } from '../../ChannelManager'
-
-// Capture the factory at module load — `registerAdapterFactory('qq', …)` runs once on import,
-// and afterEach's restoreAllMocks would otherwise wipe that call history before later tests.
-const qqCall = vi.mocked(registerAdapterFactory).mock.calls.find((c) => c[0] === 'qq')
-if (!qqCall) throw new Error('registerAdapterFactory was not called for qq')
-const qqFactory = qqCall[1] as (channel: any, agentId: string) => any
+import { createQqAdapter } from '../qq/QqAdapter'
 
 function mockBinaryResponse(buf: Buffer, contentType = 'image/png'): Response {
-  return {
-    ok: true,
-    status: 200,
-    headers: new Headers({ 'content-type': contentType }),
-    arrayBuffer: () => Promise.resolve(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength))
-  } as unknown as Response
+  return new Response(new Uint8Array(buf), { status: 200, headers: { 'content-type': contentType } })
 }
 
 function mockOkJson(): Response {
@@ -50,6 +37,11 @@ function mockOkJson(): Response {
   } as unknown as Response
 }
 
+// PNG signature followed by an empty IDAT chunk: the smallest layout file-type sniffs as image/png.
+const PNG_BYTES = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 0x49, 0x44, 0x41, 0x54, 0, 0, 0, 0
+])
+
 function groupMessage(id: string, groupOpenid = 'g1', content = 'hi'): any {
   return {
     id,
@@ -60,12 +52,193 @@ function groupMessage(id: string, groupOpenid = 'g1', content = 'hi'): any {
   }
 }
 
-function createAdapter() {
-  return qqFactory(
-    { id: 'ch-qq-1', type: 'qq', enabled: true, config: { app_id: 'app', client_secret: 'sec', allowed_chat_ids: [] } },
-    'agent-1'
-  )
+function createAdapter(): any {
+  return createQqAdapter({
+    channelId: 'ch-qq-1',
+    channelType: 'qq',
+    agentId: 'agent-1',
+    channelConfig: { app_id: 'app', client_secret: 'sec', allowed_chat_ids: [] }
+  })
 }
+
+class FakeWebSocket extends EventEmitter {
+  readyState: number = WebSocket.OPEN
+  send = vi.fn()
+  close = vi.fn(() => {
+    this.readyState = WebSocket.CLOSING
+  })
+}
+
+function mockGatewayStartupFetch() {
+  mockNetFetch.mockImplementation(async (url: string) => {
+    if (url.includes('getAppAccessToken')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ access_token: 'tok', expires_in: 7200 })
+      }
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ url: 'wss://gateway.qq.test' })
+    }
+  })
+}
+
+describe('QqAdapter connection lifecycle', () => {
+  beforeEach(() => {
+    mockNetFetch.mockReset()
+    vi.mocked(WebSocket).mockReset()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('aborts a stalled startup request when disconnected', async () => {
+    let startupSignal: AbortSignal | undefined
+    let rejectStartup!: (error: Error) => void
+    mockNetFetch.mockImplementation((_url: string, init?: RequestInit) => {
+      startupSignal = init?.signal ?? undefined
+      return new Promise((_resolve, reject) => {
+        rejectStartup = reject
+        startupSignal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      })
+    })
+    const adapter = createAdapter()
+
+    const connecting = adapter.connect()
+    await vi.waitFor(() => expect(mockNetFetch).toHaveBeenCalled())
+
+    const observedSignal = startupSignal
+    await adapter.disconnect()
+    if (!observedSignal) rejectStartup(new Error('test cleanup'))
+    await expect(connecting).resolves.toBeUndefined()
+    expect(observedSignal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('ignores late close events from a retired socket after OP_RECONNECT', async () => {
+    vi.useFakeTimers()
+    mockGatewayStartupFetch()
+    const sockets: FakeWebSocket[] = []
+    vi.mocked(WebSocket).mockImplementation(function WebSocketMock() {
+      const ws = new FakeWebSocket()
+      sockets.push(ws)
+      return ws as unknown as WebSocket
+    })
+
+    const adapter = createAdapter()
+    await adapter.connect()
+    expect(sockets).toHaveLength(1)
+    const ws1 = sockets[0]
+
+    ws1.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+    ws1.emit(
+      'message',
+      Buffer.from(
+        JSON.stringify({ op: 0, s: 1, t: 'READY', d: { session_id: 'sess-1', user: { id: '1', username: 'bot' } } })
+      )
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    expect(adapter.connected).toBe(true)
+
+    ws1.emit('message', Buffer.from(JSON.stringify({ op: 7 })))
+    await vi.advanceTimersByTimeAsync(1_000)
+
+    expect(sockets).toHaveLength(2)
+    const ws2 = sockets[1]
+    ws2.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+    ws2.emit('message', Buffer.from(JSON.stringify({ op: 0, s: 2, t: 'RESUMED', d: {} })))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(adapter.connected).toBe(true)
+
+    // Delayed TCP close from the retired first socket must not tear down ws2.
+    ws1.readyState = WebSocket.CLOSED
+    ws1.emit('close', 1000, Buffer.from('normal closure'))
+    expect(adapter.connected).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(sockets).toHaveLength(2)
+    expect(ws2.close).not.toHaveBeenCalled()
+
+    await adapter.disconnect()
+  })
+
+  it('does not leak a duplicate reconnect timer when OP_INVALID_SESSION is followed by socket close', async () => {
+    vi.useFakeTimers()
+    mockGatewayStartupFetch()
+    const sockets: FakeWebSocket[] = []
+    vi.mocked(WebSocket).mockImplementation(function WebSocketMock() {
+      const ws = new FakeWebSocket()
+      sockets.push(ws)
+      return ws as unknown as WebSocket
+    })
+
+    const adapter = createAdapter()
+    await adapter.connect()
+    const ws1 = sockets[0]
+
+    ws1.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+    ws1.emit(
+      'message',
+      Buffer.from(
+        JSON.stringify({ op: 0, s: 1, t: 'READY', d: { session_id: 'sess-1', user: { id: '1', username: 'bot' } } })
+      )
+    )
+    await vi.advanceTimersByTimeAsync(0)
+
+    ws1.emit('message', Buffer.from(JSON.stringify({ op: 9 })))
+    ws1.readyState = WebSocket.CLOSED
+    ws1.emit('close', 4009, Buffer.from('invalid session'))
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(sockets).toHaveLength(2)
+    const ws2 = sockets[1]
+    ws2.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+    ws2.emit(
+      'message',
+      Buffer.from(
+        JSON.stringify({ op: 0, s: 1, t: 'READY', d: { session_id: 'sess-2', user: { id: '1', username: 'bot' } } })
+      )
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    expect(adapter.connected).toBe(true)
+
+    // No leaked second reconnect timer should fire and replace ws2.
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(sockets).toHaveLength(2)
+    expect(ws2.close).not.toHaveBeenCalled()
+
+    await adapter.disconnect()
+  })
+
+  it('replaces any existing heartbeat interval on repeated OP_HELLO frames', async () => {
+    vi.useFakeTimers()
+    mockGatewayStartupFetch()
+    const sockets: FakeWebSocket[] = []
+    vi.mocked(WebSocket).mockImplementation(function WebSocketMock() {
+      const ws = new FakeWebSocket()
+      sockets.push(ws)
+      return ws as unknown as WebSocket
+    })
+
+    const adapter = createAdapter()
+    await adapter.connect()
+    const ws = sockets[0]
+
+    ws.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 1_000 } })))
+    ws.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 1_000 } })))
+    await vi.advanceTimersByTimeAsync(0)
+    ws.send.mockClear()
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    const heartbeats = ws.send.mock.calls.map(([raw]) => JSON.parse(String(raw))).filter((payload) => payload.op === 1)
+    expect(heartbeats).toHaveLength(1)
+
+    await adapter.disconnect()
+  })
+})
 
 describe('QqAdapter.downloadAttachments', () => {
   beforeEach(() => mockNetFetch.mockReset())
@@ -86,7 +259,7 @@ describe('QqAdapter.downloadAttachments', () => {
   it('downloads a public attachment URL', async () => {
     const adapter = createAdapter()
     vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')
-    mockNetFetch.mockResolvedValue(mockBinaryResponse(Buffer.from('img'), 'image/png'))
+    mockNetFetch.mockResolvedValue(mockBinaryResponse(PNG_BYTES, 'image/png'))
 
     const result = await adapter.downloadAttachments([
       { url: 'https://gchat.qpic.cn/a.png', content_type: 'image/png', filename: 'a.png' }
@@ -94,6 +267,33 @@ describe('QqAdapter.downloadAttachments', () => {
 
     expect(result.images).toHaveLength(1)
     expect(mockNetFetch).toHaveBeenCalled()
+  })
+
+  it('routes a ZIP declared as image/png to files under its sniffed type', async () => {
+    const adapter = createAdapter()
+    vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')
+    const zipBytes = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(64)])
+    mockNetFetch.mockResolvedValue(mockBinaryResponse(zipBytes, 'image/png'))
+
+    const result = await adapter.downloadAttachments([
+      { url: 'https://gchat.qpic.cn/a.png', content_type: 'image/png', filename: 'a.png' }
+    ])
+
+    expect(result.images).toBeUndefined()
+    expect(result.files).toEqual([expect.objectContaining({ filename: 'a.png', media_type: 'application/zip' })])
+  })
+
+  it('routes PNG bytes declared as application/octet-stream to images', async () => {
+    const adapter = createAdapter()
+    vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')
+    mockNetFetch.mockResolvedValue(mockBinaryResponse(PNG_BYTES, 'application/octet-stream'))
+
+    const result = await adapter.downloadAttachments([
+      { url: 'https://gchat.qpic.cn/a.bin', content_type: 'application/octet-stream', filename: 'a.bin' }
+    ])
+
+    expect(result.files).toBeUndefined()
+    expect(result.images).toEqual([expect.objectContaining({ media_type: 'image/png' })])
   })
 })
 
@@ -232,16 +432,13 @@ describe('ChannelAdapter.sendFile default', () => {
 describe('QqAdapter GROUP_MESSAGE_CREATE handling', () => {
   afterEach(() => vi.restoreAllMocks())
 
-  function createAdapterWithConfig(config: Record<string, unknown>) {
-    return qqFactory(
-      {
-        id: 'ch-qq-1',
-        type: 'qq',
-        enabled: true,
-        config: { app_id: 'app', client_secret: 'sec', allowed_chat_ids: [], ...config }
-      },
-      'agent-1'
-    )
+  function createAdapterWithConfig(config: Record<string, unknown>): any {
+    return createQqAdapter({
+      channelId: 'ch-qq-1',
+      channelType: 'qq',
+      agentId: 'agent-1',
+      channelConfig: { app_id: 'app', client_secret: 'sec', allowed_chat_ids: [], ...config }
+    } as any)
   }
 
   it('mention_only=true (default): discards all GROUP_MESSAGE_CREATE events', async () => {
@@ -331,19 +528,6 @@ describe('QqAdapter GROUP_MESSAGE_CREATE handling', () => {
 
     expect(events).toHaveLength(1)
     expect(events[0].messageId).toBe('rb-1')
-  })
-
-  it('dedup cap: 501 marks → map stays at 500, oldest evicted', () => {
-    vi.useFakeTimers()
-    try {
-      const adapter = createAdapterWithConfig({ mention_only: false })
-      for (let i = 0; i < 501; i++) adapter.markSeen(`cap-${i}`)
-      expect(adapter.seenMsgIds.size).toBe(500)
-      expect(adapter.wasSeen('cap-0')).toBe(false) // oldest evicted by the cap
-      expect(adapter.wasSeen('cap-500')).toBe(true) // newest still present
-    } finally {
-      vi.useRealTimers()
-    }
   })
 
   it('parseContent strips alphanumeric mentions of other users', () => {

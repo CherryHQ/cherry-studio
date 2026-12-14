@@ -1,8 +1,9 @@
+import { createContext, type ReactNode, use, useCallback, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
+
 import { useActiveComposerOverride } from '@renderer/components/composer/ComposerContext'
 import { useOverflowIconOnly } from '@renderer/hooks/useOverflowIconOnly'
 import { cn } from '@renderer/utils/style'
-import { createContext, type ReactNode, use, useCallback, useMemo, useState } from 'react'
-import { createPortal } from 'react-dom'
 
 type ConversationTopBarPortalContextValue = {
   iconOnly: boolean
@@ -35,7 +36,7 @@ export function ConversationTopBarPortalHost({ children, className }: { children
       ref={context?.setTarget}
       data-conversation-topbar-controls
       className={cn(
-        'ml-2 flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden [-webkit-app-region:no-drag] [&_button]:h-7 [&_button]:px-1.5',
+        'ml-2 flex min-w-0 flex-1 items-center gap-1.5 [-webkit-app-region:no-drag] [&_button]:h-7 [&_button]:px-1.5',
         className
       )}>
       {children}

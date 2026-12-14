@@ -1,11 +1,17 @@
-import type * as I18nLabelModule from '@renderer/i18n/label'
-import type { Model, UniqueModelId } from '@shared/data/types/model'
-import type { Provider } from '@shared/data/types/provider'
-import { act, render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ReactNode, Ref } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ModelSelectorDetailCard } from '../ModelSelectorDetailCard'
+import type * as I18nLabelModule from '@renderer/i18n/label'
+import type { Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
+
+import {
+  ModelSelectorDetailCard,
+  ModelSelectorDetailCardContent,
+  ModelSelectorDetailSidePanel
+} from '../ModelSelectorDetailCard'
 import type { ModelSelectorModelItem } from '../types'
 
 const { mockHoverCardContentProps, mockHoverCardProps, mockHoverCardOpenChange } = vi.hoisted(() => ({
@@ -36,8 +42,11 @@ vi.mock('react-i18next', () => ({
     t: (key: string) => {
       const labels: Record<string, string> = {
         'assistants.settings.reasoning_effort.default': 'Default',
+        'assistants.settings.reasoning_effort.high': 'High',
         'assistants.settings.reasoning_effort.label': 'Reasoning Effort',
+        'assistants.settings.reasoning_effort.low': 'Low',
         'assistants.settings.reasoning_effort.max': 'Max',
+        'assistants.settings.reasoning_effort.ultra': 'Ultra',
         'assistants.settings.reasoning_effort.xhigh': 'Extra High',
         'models.detail.context_window': 'Context window',
         'models.detail.max_input_tokens': 'Max input tokens',
@@ -103,6 +112,12 @@ vi.mock('@cherrystudio/ui', () => ({
   },
   HoverCardTrigger: ({ children, ref }: { children: ReactNode; ref?: Ref<HTMLSpanElement> }) => (
     <span ref={ref}>{children}</span>
+  ),
+  FloatingSurface: ({ children, className }: { children: ReactNode; className?: string }) => (
+    <div className={className}>{children}</div>
+  ),
+  ScrollArea: ({ children, className }: { children: ReactNode; className?: string }) => (
+    <div className={className}>{children}</div>
   )
 }))
 
@@ -112,13 +127,13 @@ const provider: Provider = {
   apiKeys: [],
   authType: 'api-key',
   reportsActualCost: false,
-  settings: {} as Provider['settings'],
+  settings: {},
   isEnabled: true
-} as Provider
+}
 
 function makeModel(overrides: Partial<Model> = {}): Model {
   return {
-    id: 'openai::gpt-4o-mini' as UniqueModelId,
+    id: 'openai::gpt-4o-mini',
     providerId: provider.id,
     apiModelId: 'gpt-4o-mini',
     name: 'GPT-4o mini',
@@ -127,7 +142,7 @@ function makeModel(overrides: Partial<Model> = {}): Model {
     isEnabled: true,
     isHidden: false,
     ...overrides
-  } as Model
+  }
 }
 
 function makeItem(model: Model): ModelSelectorModelItem {
@@ -155,131 +170,36 @@ describe('ModelSelectorDetailCard', () => {
     mockHoverCardOpenChange.current = undefined
   })
 
-  it('renders provider and model id as separate detail rows', () => {
+  it('renders a caller-provided model description', () => {
     const model = makeModel()
 
     render(
-      <ModelSelectorDetailCard item={makeItem(model)} provider={provider}>
+      <ModelSelectorDetailCard
+        item={makeItem(model)}
+        provider={provider}
+        description="Limited-time free, available only in the Work module">
         <button type="button">GPT-4o mini</button>
       </ModelSelectorDetailCard>
     )
 
-    expect(screen.getByText('Provider')).toBeInTheDocument()
-    expect(screen.getByText('OpenAI')).toBeInTheDocument()
-    expect(screen.getByText('Model ID')).toBeInTheDocument()
-    expect(screen.getByText('gpt-4o-mini')).toBeInTheDocument()
-    expect(screen.queryByText('/')).not.toBeInTheDocument()
+    expect(screen.getByText('Limited-time free, available only in the Work module')).toBeInTheDocument()
   })
 
-  it('constrains the hover card to Radix available space', () => {
+  it('renders numeric zero descriptions', () => {
     const model = makeModel()
 
     render(
-      <ModelSelectorDetailCard item={makeItem(model)} provider={provider}>
+      <ModelSelectorDetailCard item={makeItem(model)} provider={provider} description={0}>
         <button type="button">GPT-4o mini</button>
       </ModelSelectorDetailCard>
     )
 
-    expect(mockHoverCardContentProps.at(-1)).toMatchObject({
-      side: 'right',
-      align: 'start',
-      collisionPadding: 12
-    })
-    expect(mockHoverCardContentProps.at(-1)?.avoidCollisions).toBeUndefined()
-    expect(mockHoverCardContentProps.at(-1)?.className).toContain('max-w-(--radix-hover-card-content-available-width)')
-    expect(mockHoverCardProps.at(-1)).toMatchObject({
-      openDelay: 1500,
-      closeDelay: 100
-    })
-  })
-
-  it('keeps the hover card on the wider horizontal side when neither side fully fits', () => {
-    const model = makeModel()
-
-    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(280)
-    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(700)
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
-      x: 100,
-      y: 100,
-      width: 100,
-      height: 36,
-      top: 100,
-      right: 200,
-      bottom: 136,
-      left: 100,
-      toJSON: () => {}
-    })
-
-    render(
-      <ModelSelectorDetailCard item={makeItem(model)} provider={provider}>
-        <button type="button">GPT-4o mini</button>
-      </ModelSelectorDetailCard>
-    )
-
-    act(() => mockHoverCardOpenChange.current?.(true))
-
-    expect(mockHoverCardContentProps.at(-1)).toMatchObject({
-      side: 'left',
-      align: 'start'
-    })
-    expect(mockHoverCardContentProps.at(-1)?.avoidCollisions).toBeUndefined()
-  })
-
-  it('keeps a narrow portal container for ownership without using it as the collision boundary', () => {
-    const model = makeModel()
-    const portalContainer = document.createElement('div')
-    portalContainer.dataset.testPortal = 'true'
-
-    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1200)
-    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(700)
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement): DOMRect {
-      if (this.dataset.testPortal === 'true') {
-        return {
-          x: 180,
-          y: 120,
-          width: 280,
-          height: 420,
-          top: 120,
-          right: 460,
-          bottom: 540,
-          left: 180,
-          toJSON: () => {}
-        } as DOMRect
-      }
-
-      return {
-        x: 320,
-        y: 180,
-        width: 120,
-        height: 36,
-        top: 180,
-        right: 440,
-        bottom: 216,
-        left: 320,
-        toJSON: () => {}
-      } as DOMRect
-    })
-
-    render(
-      <ModelSelectorDetailCard item={makeItem(model)} provider={provider} portalContainer={portalContainer}>
-        <button type="button">GPT-4o mini</button>
-      </ModelSelectorDetailCard>
-    )
-
-    act(() => mockHoverCardOpenChange.current?.(true))
-
-    expect(mockHoverCardContentProps.at(-1)).toMatchObject({
-      side: 'right',
-      align: 'start',
-      portalContainer
-    })
-    expect(mockHoverCardContentProps.at(-1)?.collisionBoundary).toBeUndefined()
-    expect(mockHoverCardContentProps.at(-1)?.avoidCollisions).toBeUndefined()
+    expect(screen.getByText('0')).toBeInTheDocument()
   })
 
   it('renders reasoning options derived from the descriptor', () => {
     const model = makeModel({
-      id: 'openai::gpt-5-codex-max' as UniqueModelId,
+      id: 'openai::gpt-5-codex-max',
       apiModelId: 'gpt-5-codex-max',
       name: 'GPT-5 Codex Max',
       reasoning: {
@@ -297,5 +217,220 @@ describe('ModelSelectorDetailCard', () => {
     // filtered out of the display; 'max' renders its i18n label).
     expect(screen.getByText('Reasoning Effort')).toBeInTheDocument()
     expect(screen.getByText('Max')).toBeInTheDocument()
+  })
+
+  it('renders the localized Ultra effort for GPT-6 Astra', () => {
+    const model = makeModel({
+      id: 'openai-codex::gpt-6-astra',
+      providerId: 'openai-codex',
+      apiModelId: 'gpt-6-astra',
+      name: 'GPT-6 Astra',
+      reasoning: { selectableEfforts: ['ultra'] }
+    })
+
+    render(
+      <ModelSelectorDetailCard item={makeItem(model)} provider={provider}>
+        <button type="button">GPT-6 Astra</button>
+      </ModelSelectorDetailCard>
+    )
+
+    expect(screen.getByText('Ultra')).toBeInTheDocument()
+  })
+
+  it('renders interactive reasoning effort options in panel layout and selects an option on click', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    const model = makeModel({
+      id: 'openai::o3',
+      apiModelId: 'o3',
+      name: 'o3',
+      reasoning: { selectableEfforts: ['low', 'high'] }
+    })
+
+    render(
+      <ModelSelectorDetailCardContent
+        name={model.name}
+        modelIdentifier="o3"
+        providerName="OpenAI"
+        tags={[]}
+        model={model}
+        layout="panel"
+        reasoningSelection={{
+          options: ['default', 'low', 'high'],
+          currentValue: 'low',
+          isModelSelected: true,
+          onSelect
+        }}
+      />
+    )
+
+    const reasoningGroup = screen.getByTestId('model-selector-detail-reasoning')
+    expect(within(reasoningGroup).getByRole('radio', { name: 'Low' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.queryByText('Low, High')).not.toBeInTheDocument()
+
+    await user.click(within(reasoningGroup).getByRole('radio', { name: 'High' }))
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('high')
+  })
+
+  it('aligns the detail side panel vertically with the hovered row and clamps at the bottom edge', () => {
+    Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 1440 })
+    Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, value: 900 })
+
+    const anchorEl = document.createElement('div')
+    anchorEl.getBoundingClientRect = () => ({
+      left: 400,
+      right: 856,
+      top: 100,
+      bottom: 580,
+      width: 456,
+      height: 480,
+      x: 400,
+      y: 100,
+      toJSON: () => {}
+    })
+
+    const midRowEl = document.createElement('div')
+    midRowEl.getBoundingClientRect = () => ({
+      left: 450,
+      right: 850,
+      top: 220,
+      bottom: 256,
+      width: 400,
+      height: 36,
+      x: 450,
+      y: 220,
+      toJSON: () => {}
+    })
+
+    const bottomRowEl = document.createElement('div')
+    bottomRowEl.getBoundingClientRect = () => ({
+      left: 450,
+      right: 850,
+      top: 460,
+      bottom: 496,
+      width: 400,
+      height: 36,
+      x: 450,
+      y: 460,
+      toJSON: () => {}
+    })
+
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.testid === 'model-selector-detail-panel') {
+        return {
+          left: 864,
+          right: 1168,
+          top: 220,
+          bottom: 420,
+          width: 304,
+          height: 200,
+          x: 864,
+          y: 220,
+          toJSON: () => {}
+        }
+      }
+      return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => {} }
+    })
+
+    const { rerender } = render(
+      <ModelSelectorDetailSidePanel anchorElement={anchorEl} targetElement={midRowEl} open>
+        <div>panel content</div>
+      </ModelSelectorDetailSidePanel>
+    )
+
+    expect(screen.getByTestId('model-selector-detail-panel').style.transform).toBe('translateY(120px)')
+
+    rerender(
+      <ModelSelectorDetailSidePanel anchorElement={anchorEl} targetElement={bottomRowEl} open>
+        <div>panel content</div>
+      </ModelSelectorDetailSidePanel>
+    )
+
+    expect(screen.getByTestId('model-selector-detail-panel').style.transform).toBe('translateY(280px)')
+  })
+
+  it('displays read-only service tier and fast mode capability metadata on the detail card', () => {
+    const model = makeModel({
+      supportsFastMode: true,
+      requestControls: {
+        serviceTier: { default: 'standard', options: ['standard', 'fast', 'flex'] }
+      }
+    })
+
+    render(
+      <ModelSelectorDetailCardContent
+        name={model.name}
+        modelIdentifier="gpt-4o"
+        providerName="OpenAI"
+        tags={[]}
+        model={model}
+        layout="panel"
+      />
+    )
+
+    expect(screen.getByText('agent.speed.service_tier.label')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'agent.speed.service_tier.standard, agent.speed.service_tier.fast, agent.speed.service_tier.flex'
+      )
+    ).toBeInTheDocument()
+    expect(screen.getByText('agent.speed.label')).toBeInTheDocument()
+    expect(screen.getByText('agent.speed.fast')).toBeInTheDocument()
+  })
+
+  it('falls back to viewport-clamped inset placement on narrow 1024px windows so dialog details and effort controls remain reachable', () => {
+    Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 1024 })
+    Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, value: 768 })
+
+    // A centered 608px dialog leaves 188px per side (< SIDE_PANEL_MIN_WIDTH 240px).
+    const anchorEl = document.createElement('div')
+    anchorEl.getBoundingClientRect = () => ({
+      left: 208,
+      right: 816,
+      top: 120,
+      bottom: 600,
+      width: 608,
+      height: 480,
+      x: 208,
+      y: 120,
+      toJSON: () => {}
+    })
+
+    const model = makeModel({
+      id: 'openai::o3',
+      apiModelId: 'o3',
+      name: 'o3',
+      reasoning: { selectableEfforts: ['low', 'high'] }
+    })
+
+    render(
+      <ModelSelectorDetailSidePanel anchorElement={anchorEl} open>
+        <ModelSelectorDetailCardContent
+          name={model.name}
+          modelIdentifier="o3"
+          providerName="OpenAI"
+          tags={[]}
+          model={model}
+          layout="panel"
+          reasoningSelection={{
+            options: ['default', 'low', 'high'],
+            currentValue: 'low',
+            isModelSelected: true,
+            onSelect: vi.fn()
+          }}
+        />
+      </ModelSelectorDetailSidePanel>
+    )
+
+    const panel = screen.getByTestId('model-selector-detail-panel')
+    const wrapper = panel.parentElement!
+    expect(wrapper).toHaveAttribute('data-placement-mode', 'inset')
+    expect(screen.getByTestId('model-selector-detail-reasoning')).toBeInTheDocument()
+
+    const width = Number.parseInt(wrapper.style.width, 10)
+    const leftOffset = Number.parseInt(wrapper.style.left, 10)
+    const viewportLeft = 208 + leftOffset
+    expect(viewportLeft).toBeGreaterThanOrEqual(12)
+    expect(viewportLeft + width).toBeLessThanOrEqual(1012)
   })
 })

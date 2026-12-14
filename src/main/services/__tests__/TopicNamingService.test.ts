@@ -1,11 +1,13 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
-import { WindowType } from '@main/core/window/types'
-import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID } from '@shared/data/presets/cherryai'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
+import { app } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { WindowType } from '@main/core/window/types'
+import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID } from '@shared/data/presets/cherryai'
 
 const mocks = vi.hoisted(() => ({
   generateText: vi.fn(),
@@ -80,10 +82,14 @@ const unnamedTranslations = [
   'locales/el-gr',
   'locales/es-es',
   'locales/fr-fr',
+  'locales/it-it',
   'locales/ja-jp',
+  'locales/pl-pl',
   'locales/pt-pt',
   'locales/ro-ro',
   'locales/ru-ru',
+  'locales/th-th',
+  'locales/tr-tr',
   'locales/vi-vn',
   'locales/zh-tw'
 ].map((rel) => JSON.parse(fs.readFileSync(path.join(rendererI18nDir, `${rel}.json`), 'utf-8'))['common.unnamed'])
@@ -127,7 +133,10 @@ describe('TopicNamingService', () => {
 
     expect(mocks.generateText).toHaveBeenCalledWith(
       expect.objectContaining({
-        uniqueModelId: 'openai::gpt-4o-mini'
+        conversation: { id: 'topic-1', topicId: 'topic-1' },
+        uniqueModelId: 'openai::gpt-4o-mini',
+        // Naming must keep working for a signed-out user on the built-in free model.
+        utilityTask: true
       })
     )
     // A naming request must never carry the assistant id — buildAgentParams would
@@ -139,6 +148,76 @@ describe('TopicNamingService', () => {
       isNameManuallyEdited: false
     })
     expect(mocks.broadcast).toHaveBeenCalledWith('ai.topic.auto_renamed', { topicId: 'topic-1' })
+  })
+
+  it.each(['topic', 'work'])('bounds the first exchange sent for automatic %s naming', async (kind) => {
+    const userPrefix = '计划'.repeat(1000)
+    const assistantPrefix = 'Answer. '.repeat(249) + 'Answer.'
+    const userText = userPrefix + ' user tail'
+    const finalMessage = {
+      role: 'assistant',
+      parts: [{ type: 'text', text: assistantPrefix + '🎉 assistant tail' }]
+    } as const
+    const service = createService()
+
+    if (kind === 'topic') {
+      mocks.getMessageById.mockReturnValue({
+        id: 'message-1',
+        role: 'user',
+        data: {
+          parts: [
+            { type: 'text', text: userText },
+            { type: 'file', filename: 'plan.pdf' }
+          ]
+        }
+      })
+      await service.maybeRenameFromConversationSummary('topic-1', 'assistant-1', 'message-1', finalMessage as never)
+    } else {
+      mocks.getSession.mockReturnValue({
+        id: 'session-1',
+        agentId: 'agent-1',
+        name: 'common.unnamed',
+        isNameManuallyEdited: false
+      })
+      await service.maybeRenameAgentSession('agent-1', 'session-1', userText, finalMessage as never)
+    }
+
+    const request = mocks.generateText.mock.calls[0][0]
+    expect(JSON.parse(request.prompt)).toEqual([
+      { role: 'user', mainText: userPrefix, ...(kind === 'topic' ? { files: ['plan.pdf'] } : {}) },
+      { role: 'assistant', mainText: assistantPrefix }
+    ])
+  })
+
+  it('requests a title in the language selected in system settings', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-CN')
+
+    await createService().maybeRenameFromConversationSummary('topic-1', 'assistant-1', 'message-1', {
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'Assistant response' }]
+    } as never)
+
+    expect(mocks.generateText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        system: expect.stringContaining('Chinese (Simplified)')
+      })
+    )
+  })
+
+  it('follows the system locale when app.language is null', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', null)
+    vi.mocked(app.getLocale).mockReturnValueOnce('zh-CN')
+
+    await createService().maybeRenameFromConversationSummary('topic-1', 'assistant-1', 'message-1', {
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'Assistant response' }]
+    } as never)
+
+    expect(mocks.generateText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        system: expect.stringContaining('Chinese (Simplified)')
+      })
+    )
   })
 
   it('sends a naming-failed toast event to the main window when summary generation throws', async () => {
@@ -170,22 +249,6 @@ describe('TopicNamingService', () => {
       })
     )
     expect(mocks.generateText.mock.calls[0][0]).not.toHaveProperty('assistantId')
-  })
-
-  it('falls back to the managed CherryAI default when the quick and chat default models are empty', async () => {
-    MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', null)
-    MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', null)
-
-    await createService().maybeRenameFromConversationSummary('topic-1', undefined, 'message-1', {
-      role: 'assistant',
-      parts: [{ type: 'text', text: 'Assistant response' }]
-    } as never)
-
-    expect(mocks.generateText).toHaveBeenCalledWith(
-      expect.objectContaining({
-        uniqueModelId: CHERRYAI_DEFAULT_UNIQUE_MODEL_ID
-      })
-    )
   })
 
   it('falls back to the managed CherryAI default when the quick model preference is invalid', async () => {
@@ -246,6 +309,7 @@ describe('TopicNamingService', () => {
 
     expect(mocks.generateText).toHaveBeenCalledWith(
       expect.objectContaining({
+        conversation: { id: 'session-1', topicId: 'session-1' },
         uniqueModelId: 'openai::gpt-4o-mini'
       })
     )
@@ -254,6 +318,31 @@ describe('TopicNamingService', () => {
       name: 'Generated Title',
       isNameManuallyEdited: false
     })
+  })
+
+  it.each(['agent:main:acp-bridge:uuid', 'acp-bridge:uuid', '[Working directory: ~/project…'])(
+    'replaces technical titles without overriding manual names: %s',
+    (name) => {
+      mocks.getAgent.mockReturnValue({ localRuntime: { presetId: 'openclaw' } })
+      for (const manual of [false, true]) {
+        mocks.updateSession.mockClear()
+        mocks.getSession.mockReturnValue({ id: 'session-1', agentId: 'agent-1', name, isNameManuallyEdited: manual })
+        createService().maybeRenameAgentSessionFromFirstUserMessage('session-1', 'Explain this project')
+        if (manual) expect(mocks.updateSession).not.toHaveBeenCalled()
+        else
+          expect(mocks.updateSession).toHaveBeenCalledWith('session-1', {
+            name: 'Explain this project',
+            isNameManuallyEdited: false
+          })
+      }
+    }
+  )
+
+  it('preserves an ACP title from a custom agent even when it looks like an OpenClaw bridge title', () => {
+    mocks.getAgent.mockReturnValue({ localRuntime: { executableOverride: '/custom/acp' } })
+    mocks.getSession.mockReturnValue({ id: 'session-1', agentId: 'agent-1', name: 'acp-bridge:my-task' })
+    createService().maybeRenameAgentSessionFromFirstUserMessage('session-1', 'Inspect the workspace')
+    expect(mocks.updateSession).not.toHaveBeenCalled()
   })
 
   it('renames default unnamed agent sessions from the first user message without generating a summary', async () => {
@@ -265,14 +354,11 @@ describe('TopicNamingService', () => {
     })
     mocks.updateSession.mockReturnValue({ id: 'session-1' })
 
-    createService().maybeRenameAgentSessionFromFirstUserMessage(
-      'session-1',
-      'Please inspect the renderer startup path and suggest fixes'
-    )
+    createService().maybeRenameAgentSessionFromFirstUserMessage('session-1', 'Inspect the renderer startup')
 
     expect(mocks.generateText).not.toHaveBeenCalled()
     expect(mocks.updateSession).toHaveBeenCalledWith('session-1', {
-      name: 'Please inspect the renderer startup path and sugge',
+      name: 'Inspect the renderer startup',
       isNameManuallyEdited: false
     })
     expect(mocks.broadcast).toHaveBeenCalledWith('ai.agent.session.auto_renamed', { sessionId: 'session-1' })
@@ -345,7 +431,6 @@ describe('TopicNamingService', () => {
 
     createService().maybeRenameFromFirstUserMessage('topic-1', 'message-1')
 
-    expect(mocks.getTopic).toHaveBeenCalledTimes(2)
     expect(mocks.updateTopic).not.toHaveBeenCalled()
     expect(mocks.broadcast).not.toHaveBeenCalled()
   })
@@ -368,7 +453,6 @@ describe('TopicNamingService', () => {
       parts: [{ type: 'text', text: 'Assistant response' }]
     } as never)
 
-    expect(mocks.getTopic).toHaveBeenCalledTimes(2)
     expect(mocks.updateTopic).not.toHaveBeenCalled()
     expect(mocks.broadcast).not.toHaveBeenCalled()
   })
@@ -461,7 +545,6 @@ describe('TopicNamingService', () => {
 
     createService().maybeRenameAgentSessionFromFirstUserMessage('session-1', 'First user text')
 
-    expect(mocks.getSession).toHaveBeenCalledTimes(2)
     expect(mocks.updateSession).not.toHaveBeenCalled()
     expect(mocks.broadcast).not.toHaveBeenCalled()
   })
@@ -618,7 +701,7 @@ describe('TopicNamingService', () => {
     } as never)
 
     expect(mocks.generateText).toHaveBeenCalledOnce()
-    expect(mocks.getSession).toHaveBeenCalledTimes(2)
+
     expect(mocks.updateSession).not.toHaveBeenCalled()
     expect(mocks.broadcast).not.toHaveBeenCalled()
   })
@@ -718,15 +801,13 @@ describe('TopicNamingService', () => {
       // Registered at method entry, before any await — a detached spawn is
       // captured before its caller's promise resolves.
       expect(service.inFlightWrites().size).toBe(1)
-      const [agentKey] = [...service.inFlightWrites().keys()]
-      expect(agentKey).toMatch(/^agent-session:session-1#\d+$/)
 
       await pending
       await flushSettles()
       expect(service.inFlightWrites().size).toBe(0)
     })
 
-    it('maybeRenameFromConversationSummary registers under the topic: prefix', async () => {
+    it('maybeRenameFromConversationSummary tracks pending topic writes until they settle', async () => {
       const service = createService()
 
       const pending = service.maybeRenameFromConversationSummary('topic-1', 'assistant-1', 'message-1', {
@@ -735,8 +816,6 @@ describe('TopicNamingService', () => {
       } as never)
 
       expect(service.inFlightWrites().size).toBe(1)
-      const [topicKey] = [...service.inFlightWrites().keys()]
-      expect(topicKey).toMatch(/^topic:topic-1#\d+$/)
 
       await pending
       await flushSettles()

@@ -6,10 +6,11 @@
  *
  * Flow: init -> begin (returns QR URL) -> poll (returns client_id + client_secret)
  */
-import { loggerService } from '@logger'
-import type { FeishuDomain } from '@shared/data/types/channel'
 import { net } from 'electron'
 import { delay } from 'es-toolkit'
+
+import { loggerService } from '@logger'
+import type { FeishuDomain } from '@shared/data/types/channel'
 
 const logger = loggerService.withContext('FeishuAppRegistration')
 

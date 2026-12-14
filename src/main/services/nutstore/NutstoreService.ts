@@ -1,11 +1,12 @@
 import path from 'node:path'
 
-import { loggerService } from '@logger'
-import { NUTSTORE_HOST } from '@shared/utils/nutstore'
 import { net } from 'electron'
 import { isNil, partial } from 'es-toolkit/compat'
 import { XMLParser } from 'fast-xml-parser'
 import { type FileStat } from 'webdav'
+
+import { loggerService } from '@logger'
+import { NUTSTORE_HOST } from '@shared/utils/nutstore'
 
 import { createOAuthUrl, decryptSecret } from './sso/lib/index.mjs'
 
@@ -92,7 +93,7 @@ export async function getDirectoryContents(token: string, target: string): Promi
     // 跳过第一个条目（当前目录）
     contents.push(...items.slice(1).map(partial(convertToFileStat, '/dav')))
 
-    const linkHeader = response.headers['link'] || response.headers['Link']
+    const linkHeader = response.headers.get('link')
     if (!linkHeader) {
       break
     }

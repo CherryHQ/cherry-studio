@@ -1,15 +1,15 @@
 import '@testing-library/jest-dom/vitest'
-
-import type { ToolLauncherApi } from '@renderer/components/composer/tools/types'
-import { popup } from '@renderer/services/popup'
-import { toast } from '@renderer/services/toast'
-import { type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as ReactI18next from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { ToolLauncherApi } from '@renderer/components/composer/tools/types'
+import { popup } from '@renderer/services/popup'
+import { toast } from '@renderer/services/toast'
+import { type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import WebSearchButton from '../WebSearchButton'
 
@@ -19,7 +19,8 @@ const mocks = vi.hoisted(() => ({
   assistant: undefined as any,
   model: undefined as Model | undefined,
   provider: undefined as any,
-  providerLookupId: undefined as string | undefined
+  providerLookupId: undefined as string | undefined,
+  getWebSearchProviderIconRef: vi.fn()
 }))
 
 const launcherApi: ToolLauncherApi = {
@@ -30,7 +31,17 @@ vi.mock('react-i18next', async (importOriginal) => {
 
   return {
     ...actual,
-    useTranslation: () => ({ t: (key: string) => key })
+    useTranslation: () => ({
+      t: (key: string, values?: { fallbackProvider?: string; provider?: string }) => {
+        if (key === 'chat.input.web_search.route.client_fallback_active') {
+          return `${values?.provider} is unavailable, so the query is sent to ${values?.fallbackProvider}.`
+        }
+        if (key === 'chat.input.web_search.route.client_with_fallback') {
+          return `Searches with ${values?.provider}. If unavailable, the query is automatically sent to ${values?.fallbackProvider}.`
+        }
+        return key
+      }
+    })
   }
 })
 
@@ -53,6 +64,25 @@ vi.mock('@renderer/components/ActionIconButton', () => ({
   }
 }))
 
+vi.mock('@renderer/components/ProviderAvatar', () => ({
+  ProviderAvatarPrimitive: ({
+    size,
+    artworkSize,
+    displayContext
+  }: {
+    size: number
+    artworkSize?: number
+    displayContext?: string
+  }) => (
+    <span
+      data-slot="provider-avatar"
+      data-size={size}
+      data-artwork-size={artworkSize}
+      data-display-context={displayContext}
+    />
+  )
+}))
+
 vi.mock('@cherrystudio/ui', () => ({
   Tooltip: ({ children, content }: React.HTMLAttributes<HTMLDivElement> & { content?: React.ReactNode }) => (
     <div data-testid="tooltip" data-content={String(content)}>
@@ -60,6 +90,14 @@ vi.mock('@cherrystudio/ui', () => ({
     </div>
   )
 }))
+
+vi.mock('@cherrystudio/ui/icons', () => {
+  const ProviderIcon = () => <svg data-testid="web-search-provider-icon" />
+
+  return {
+    useIcon: (iconRef: unknown) => (iconRef ? ProviderIcon : undefined)
+  }
+})
 
 vi.mock('@renderer/hooks/useAssistant', () => ({
   useAssistant: () => ({
@@ -78,6 +116,10 @@ vi.mock('@renderer/hooks/useProvider', () => ({
 
 vi.mock('@renderer/utils/api', () => ({
   splitApiKeyString: (value: string) => value.split(',').map((item) => item.trim())
+}))
+
+vi.mock('@renderer/utils/webSearchProviderMeta', () => ({
+  getWebSearchProviderIconRef: mocks.getWebSearchProviderIconRef
 }))
 
 vi.mock('@renderer/utils/model', () => {
@@ -100,13 +142,7 @@ vi.mock('@renderer/utils/model', () => {
   return {
     canModelUseAssistantWebSearch,
     hasModelBuiltinWebSearch,
-    isFunctionCallingModel,
-    isGemini3Model: () => false,
-    isGeminiModel: () => false,
-    isGPT5SeriesReasoningModel: () => false,
     isOpenAIWebSearchModel: () => false,
-    isSupportedReasoningEffortModel: () => false,
-    isSupportedThinkingTokenModel: () => false,
     isServerToolModelEligible
   }
 })
@@ -164,22 +200,15 @@ describe('WebSearchButton', () => {
     mocks.provider = undefined
     mocks.providerLookupId = undefined
     MockUsePreferenceUtils.resetMocks()
-    MockUsePreferenceUtils.setPreferenceValue('chat.web_search.client_tools_preferred', true)
+    MockUsePreferenceUtils.setPreferenceValue('chat.web_search.model_tools_preferred', false)
     MockUsePreferenceUtils.setPreferenceValue('chat.web_search.provider_overrides', {})
     MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_search_keywords_provider', null)
     MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_fetch_urls_provider', null)
-  })
-
-  it('reads only the current model provider', () => {
-    const view = render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
-
-    expect(mocks.providerLookupId).toBe('anthropic')
-
-    mocks.model = undefined
-    view.unmount()
-    render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
-
-    expect(mocks.providerLookupId).toBeUndefined()
+    mocks.getWebSearchProviderIconRef.mockReturnValue({
+      kind: 'provider',
+      key: 'exa',
+      meta: { id: 'exa', colorPrimary: '#1F40ED', colorScheme: 'color' }
+    })
   })
 
   it('opens web search settings and restores trigger focus when external providers are missing', () => {
@@ -214,6 +243,20 @@ describe('WebSearchButton', () => {
     confirmOptions.focusOnClose?.()
 
     expect(button).not.toHaveFocus()
+  })
+
+  it('enables model-native search when configured services are preferred but unavailable', async () => {
+    mocks.provider = {
+      id: 'anthropic',
+      serverTools: [{ id: 'web-search', modelScope: 'all-chat-models' }]
+    }
+
+    render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'chat.input.web_search.label' }))
+
+    await waitFor(() => expect(mocks.updateAssistant).toHaveBeenCalledWith({ settings: { enableWebSearch: true } }))
+    expect(popup.confirm).not.toHaveBeenCalled()
   })
 
   it('disables web search when the configured provider cannot be consumed by the current model', async () => {
@@ -270,9 +313,8 @@ describe('WebSearchButton', () => {
     expect(popup.confirm).not.toHaveBeenCalled()
   })
 
-  it('keeps the settings prompt when Zhipu has no enabled model provider API key', async () => {
+  it('enables web search through ExaMCP when Zhipu has no enabled model provider API key', async () => {
     const user = userEvent.setup()
-    vi.mocked(popup.confirm).mockResolvedValue(false)
     MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_search_keywords_provider', 'zhipu')
     MockUseDataApiUtils.mockQueryData('/providers/:providerId/api-keys', { keys: [] })
     mocks.model = {
@@ -284,10 +326,50 @@ describe('WebSearchButton', () => {
 
     await user.click(screen.getByRole('button', { name: 'chat.input.web_search.label' }))
 
-    expect(popup.confirm).toHaveBeenCalledWith(
-      expect.objectContaining({ title: 'settings.tool.websearch.search_provider' })
+    await waitFor(() => expect(mocks.updateAssistant).toHaveBeenCalledWith({ settings: { enableWebSearch: true } }))
+    expect(popup.confirm).not.toHaveBeenCalled()
+  })
+
+  it('renders the effective ExaMCP provider icon while a keyless primary is selected', () => {
+    MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_search_keywords_provider', 'zhipu')
+    mocks.assistant.settings.enableWebSearch = true
+    mocks.model = {
+      ...mocks.model!,
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    }
+    mocks.getWebSearchProviderIconRef.mockImplementation((providerId) =>
+      providerId === 'exa-mcp'
+        ? {
+            kind: 'provider',
+            key: 'exa',
+            meta: { id: 'exa', colorPrimary: '#1F40ED', colorScheme: 'color' }
+          }
+        : undefined
     )
-    expect(mocks.updateAssistant).not.toHaveBeenCalled()
+
+    render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
+
+    const button = screen.getByRole('button', { name: 'common.close' })
+    expect(button.querySelector('[data-slot="provider-avatar"]')).toBeInTheDocument()
+    expect(screen.getByTestId('tooltip')).toHaveAttribute(
+      'data-content',
+      'Zhipu is unavailable, so the query is sent to ExaMCP.'
+    )
+  })
+
+  it('discloses the automatic ExaMCP fallback while the selected provider is ready', () => {
+    MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_search_keywords_provider', 'tavily')
+    MockUsePreferenceUtils.setPreferenceValue('chat.web_search.provider_overrides', {
+      tavily: { apiKeys: ['tavily-key'] }
+    })
+    mocks.model = { ...mocks.model!, capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] }
+
+    render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
+
+    expect(screen.getByTestId('tooltip')).toHaveAttribute(
+      'data-content',
+      'Searches with Tavily. If unavailable, the query is automatically sent to ExaMCP.'
+    )
   })
 
   it('disables Zhipu web search while model provider API keys are loading', async () => {
@@ -308,45 +390,21 @@ describe('WebSearchButton', () => {
 
   // Both routes render the same globe, and the preference that picks between them lives in settings,
   // so the tooltip is the only place the user can see which side will serve the request.
-  it('names the serving side in the tooltip', () => {
-    MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_search_keywords_provider', 'exa-mcp')
-    mocks.model = { ...mocks.model!, capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] }
-
-    const { unmount } = render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
-    expect(screen.getByTestId('tooltip')).toHaveAttribute('data-content', 'chat.input.web_search.route.client')
-    unmount()
-
-    MockUsePreferenceUtils.setPreferenceValue('chat.web_search.client_tools_preferred', false)
-    mocks.provider = { id: 'gemini', serverTools: [{ id: 'web-search', modelScope: 'model-dependent' }] }
-    mocks.model = { ...mocks.model, providerId: 'gemini', apiModelId: 'gemini-2.5-pro' } as Model
-
-    render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
-    expect(screen.getByTestId('tooltip')).toHaveAttribute('data-content', 'chat.input.web_search.route.builtin')
-  })
 
   // The pinned toolbar renders the registered launcher, not the button, and falls back to `label`
   // when the launcher carries no tooltip — which is how the globe kept showing the plain label.
-  it('carries the serving side on the registered launcher too', async () => {
+
+  it('uses the shared provider presentation with a lighter toolbar footprint', async () => {
     MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_search_keywords_provider', 'exa-mcp')
     mocks.model = { ...mocks.model!, capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] }
+    mocks.assistant.settings.enableWebSearch = true
 
     render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
 
-    await waitFor(() => expect(launcherApi.registerLaunchers).toHaveBeenCalled())
-    const [webSearchLauncher] = vi.mocked(launcherApi.registerLaunchers).mock.calls.at(-1)![0]
-    expect(webSearchLauncher.tooltip).toBe('chat.input.web_search.route.client')
-  })
-
-  it('registers web search only for the plus menu', async () => {
-    render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
-
-    await waitFor(() => expect(launcherApi.registerLaunchers).toHaveBeenCalled())
-
-    const [webSearchLauncher] = vi.mocked(launcherApi.registerLaunchers).mock.calls[0][0]
-    expect(webSearchLauncher).toMatchObject({
-      id: 'web-search',
-      sources: ['popover']
-    })
+    const providerAvatar = document.querySelector('[data-slot="provider-avatar"]')
+    expect(providerAvatar).toHaveAttribute('data-size', '18')
+    expect(providerAvatar).toHaveAttribute('data-artwork-size', '14')
+    expect(providerAvatar).toHaveAttribute('data-display-context', 'toolbar')
   })
 
   it('restores composer focus after the missing-provider confirmation closes from the tool menu', async () => {

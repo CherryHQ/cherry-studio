@@ -1,11 +1,12 @@
 import '@testing-library/jest-dom/vitest'
-
-import type { Model } from '@shared/data/types/model'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type * as CherryStudioUi from '@cherrystudio/ui'
+import type { Model } from '@shared/data/types/model'
 
 import QuickAssistantSettings from '../QuickAssistantSettings'
 
@@ -29,7 +30,8 @@ const defaultModelFixture = {
   isHidden: false
 } satisfies Model
 
-vi.mock('@cherrystudio/ui', async () => {
+vi.mock('@cherrystudio/ui', async (importOriginal) => {
+  const actual = await importOriginal<typeof CherryStudioUi>()
   const React = await import('react')
   type PopoverContextValue = { open: boolean; onOpenChange: (open: boolean) => void }
   const PopoverContext = React.createContext<PopoverContextValue>({ open: false, onOpenChange: () => {} })
@@ -39,6 +41,7 @@ vi.mock('@cherrystudio/ui', async () => {
       React.createElement(tag, props, children)
 
   return {
+    ...actual,
     Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) =>
       React.createElement('button', { type: 'button', ...props }, children),
     Command: passthrough('div'),
@@ -71,11 +74,13 @@ vi.mock('@cherrystudio/ui', async () => {
     RowFlex: passthrough('div'),
     SegmentedControl: ({
       'aria-label': ariaLabel,
+      disabled,
       options,
       value,
       onValueChange
     }: {
       'aria-label'?: string
+      disabled?: boolean
       options: Array<{ disabled?: boolean; label: string; value: string }>
       value: string
       onValueChange?: (value: string) => void
@@ -88,7 +93,7 @@ vi.mock('@cherrystudio/ui', async () => {
             'button',
             {
               'aria-checked': value === option.value,
-              disabled: option.disabled,
+              disabled: disabled || option.disabled,
               key: option.value,
               onClick: () => option.value !== value && onValueChange?.(option.value),
               role: 'radio',
@@ -98,8 +103,8 @@ vi.mock('@cherrystudio/ui', async () => {
           )
         )
       ),
-    Switch: ({ checked }: { checked: boolean }) =>
-      React.createElement('input', { checked, readOnly: true, type: 'checkbox' })
+    Switch: ({ checked, disabled, 'aria-label': ariaLabel }: React.ComponentProps<typeof actual.Switch>) =>
+      React.createElement('input', { 'aria-label': ariaLabel, checked, disabled, readOnly: true, type: 'checkbox' })
   }
 })
 
@@ -134,7 +139,7 @@ vi.mock('@renderer/components/Avatar/ModelAvatar', () => ({
   default: () => null
 }))
 
-vi.mock('@renderer/windows/quickAssistant/home/HomeWindow', () => ({
+vi.mock('@renderer/components/quickAssistant/home/QuickAssistantView', () => ({
   default: () => <div data-testid="quick-assistant-preview" />
 }))
 
@@ -157,51 +162,29 @@ describe('QuickAssistantSettings', () => {
     navigateMock.mockClear()
   })
 
-  it('separates default-model mode from its model configuration', async () => {
+  it('keeps saved options visible and disables their controls when Quick Assistant is off', () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.quick_assistant.enabled', false)
+    MockUsePreferenceUtils.setPreferenceValue('feature.quick_assistant.read_clipboard_at_startup', true)
+    render(<QuickAssistantSettings />)
+
+    const clipboard = screen.getByRole('checkbox', { name: 'settings.quickAssistant.read_clipboard_at_startup' })
+    expect(clipboard).toBeChecked()
+    expect(clipboard).toBeDisabled()
+    expect(screen.getByRole('radio', { name: 'settings.models.use_model' })).toBeDisabled()
+    expect(screen.queryByTestId('quick-assistant-preview')).not.toBeInTheDocument()
+  })
+
+  it('opens the default model setting', async () => {
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('feature.quick_assistant.assistant_id', '')
     modelState.defaultModel = defaultModelFixture
 
     render(<QuickAssistantSettings />)
-
-    expect(screen.getByText('settings.models.quick_assistant_response_settings')).toBeInTheDocument()
-
-    const modeRow = screen.getByRole('group', { name: 'settings.models.quick_assistant_usage_method' })
     const modelRow = screen.getByRole('group', { name: 'settings.models.default_assistant_model' })
-
-    expect(within(modeRow).getByRole('radiogroup')).toBeInTheDocument()
-    expect(
-      within(modeRow).queryByRole('button', { name: 'selection.settings.user_modal.model.tooltip' })
-    ).not.toBeInTheDocument()
-    expect(modeRow).not.toHaveTextContent('GPT-4o')
-    expect(within(modelRow).getByText('GPT-4o')).toBeInTheDocument()
-    expect(
-      within(modelRow).queryByRole('button', { name: 'selection.settings.user_modal.model.tooltip' })
-    ).not.toBeInTheDocument()
 
     await user.click(within(modelRow).getByRole('button', { name: 'navigate.model_settings' }))
 
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/model', search: { focus: 'default' } })
-  })
-
-  it('separates assistant mode from the mode selector without global model navigation', () => {
-    MockUsePreferenceUtils.setPreferenceValue('feature.quick_assistant.assistant_id', 'assistant-1')
-    modelState.defaultModel = defaultModelFixture
-
-    render(<QuickAssistantSettings />)
-
-    const modeRow = screen.getByRole('group', { name: 'settings.models.quick_assistant_usage_method' })
-    const assistantRow = screen.getByRole('group', { name: 'settings.models.quick_assistant_selection' })
-
-    expect(within(modeRow).getByRole('radiogroup')).toBeInTheDocument()
-    expect(
-      within(modeRow).queryByRole('button', { name: 'selection.settings.user_modal.model.tooltip' })
-    ).not.toBeInTheDocument()
-    expect(
-      within(assistantRow).getByRole('button', { name: 'selection.settings.user_modal.model.tooltip' })
-    ).toBeInTheDocument()
-    expect(within(assistantRow).getByRole('button', { expanded: false })).toHaveTextContent('Assistant 1')
-    expect(screen.queryByRole('button', { name: 'navigate.model_settings' })).not.toBeInTheDocument()
   })
 
   it('clears the selected quick assistant after that assistant is deleted', async () => {

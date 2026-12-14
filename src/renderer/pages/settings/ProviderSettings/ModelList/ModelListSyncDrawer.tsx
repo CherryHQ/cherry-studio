@@ -1,9 +1,11 @@
+import { ListMinus, ListPlus, RefreshCw, Trash2 } from 'lucide-react'
+import { useCallback, useMemo, useRef } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import { Badge, Button, Tooltip } from '@cherrystudio/ui'
+import { popup } from '@renderer/services/popup'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { ListMinus, ListPlus, RefreshCw, Trash2 } from 'lucide-react'
-import { useCallback, useMemo } from 'react'
-import { useTranslation } from 'react-i18next'
 
 import ProviderSettingsDrawer from '../primitives/ProviderSettingsDrawer'
 import { modelSyncClasses } from '../primitives/ProviderSettingsPrimitives'
@@ -32,9 +34,9 @@ interface ModelListSyncDrawerProps {
 export default function ModelListSyncDrawer({
   open,
   provider,
-  allModels = [],
-  localModels = [],
-  removableModelIds = [],
+  allModels,
+  localModels,
+  removableModelIds,
   defaultModelIds = [],
   isLoading,
   isApplying,
@@ -48,6 +50,7 @@ export default function ModelListSyncDrawer({
   onClose
 }: ModelListSyncDrawerProps) {
   const { t } = useTranslation()
+  const bulkActionButtonRef = useRef<HTMLButtonElement>(null)
   const view = useModelListSyncView({ models: allModels, staleModelIds, resetKey: open })
   const localModelIds = useMemo(() => new Set(localModels.map((model) => model.id)), [localModels])
   const removableModelIdSet = useMemo(() => new Set(removableModelIds), [removableModelIds])
@@ -73,19 +76,31 @@ export default function ModelListSyncDrawer({
     : t('settings.models.manage.add_listed.label')
   const cleanStaleLabel = t('settings.models.manage.clean_stale_models')
 
-  const handleBulkAction = useCallback(() => {
+  const handleBulkAction = useCallback(async () => {
     if (isAllFilteredInProvider) {
       void onRemoveModels(removableFilteredModelIds)
       return
     }
 
-    void onAddModels(view.filteredModels.filter((model) => !localModelIds.has(model.id)))
+    const modelsToAdd = view.filteredModels.filter((model) => !localModelIds.has(model.id))
+    const confirmed = await popup.confirm({
+      title: t('settings.models.manage.add_listed.confirm_title'),
+      content: t('settings.models.manage.add_listed.confirm_content', { count: modelsToAdd.length }),
+      okText: t('settings.models.manage.add_listed.label')
+    })
+    requestAnimationFrame(() => bulkActionButtonRef.current?.focus())
+    if (!confirmed) {
+      return
+    }
+
+    void onAddModels(modelsToAdd)
   }, [
     isAllFilteredInProvider,
     localModelIds,
     onAddModels,
     onRemoveModels,
     removableFilteredModelIds,
+    t,
     view.filteredModels
   ])
 
@@ -136,6 +151,7 @@ export default function ModelListSyncDrawer({
           ) : null}
           <Tooltip content={bulkActionLabel} placement="top">
             <Button
+              ref={bulkActionButtonRef}
               type="button"
               variant="ghost"
               size="sm"

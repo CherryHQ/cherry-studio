@@ -1,7 +1,8 @@
-import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@cherrystudio/ui'
-import { PermissionChecklist } from '@renderer/components/MiniApp/PermissionChecklist'
 import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
+
+import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@cherrystudio/ui'
+import { PermissionChecklist } from '@renderer/components/MiniApp/PermissionChecklist'
 
 /**
  * Leaves a Cherry release added under a namespace the app declared (decision A): the
@@ -12,14 +13,15 @@ export const PendingPermissionsDialog: FC<{
   name: string
   leaves: readonly string[]
   busy: boolean
+  open?: boolean
   onGrant: () => void
   onSnooze: () => void
   onCancel: () => void
-}> = ({ name, leaves, busy, onGrant, onSnooze, onCancel }) => {
+}> = ({ name, leaves, busy, open = true, onGrant, onSnooze, onCancel }) => {
   const { t } = useTranslation()
   return (
     <Dialog
-      open
+      open={open}
       onOpenChange={(open) => {
         if (!open) onCancel()
       }}>

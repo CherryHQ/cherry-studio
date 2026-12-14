@@ -2,7 +2,8 @@ export { applyApprovalDecisions } from './applyApprovalDecisions'
 export {
   type DeferredToolOutput,
   type DeferredToolResultRef,
-  isDeferredToolOutput
+  isDeferredToolOutput,
+  toolResultValue
 } from './deferredToolResult'
 export {
   blobRefsOf,
@@ -18,8 +19,6 @@ export {
 } from './persistedToolOutput'
 export type {
   ActiveExecution,
-  AiAgentSessionWarmCloseRequest,
-  AiAgentSessionWarmRequest,
   AiChatRequestBody,
   AiStreamAbortRequest,
   AiStreamAdmissionReason,
@@ -30,10 +29,12 @@ export type {
   AiStreamOpenResponse,
   AiToolApprovalRespondRequest,
   AiToolApprovalRespondResponse,
+  AiToolResultReadOptions,
   AiToolResultRequest,
   AiToolResultResponse,
   ApprovalDecision,
   ComposerChatTarget,
+  ComposerQueuedAttachment,
   ComposerQueuedMessagePayload,
   StreamChunkPayload,
   StreamDonePayload,

@@ -8,10 +8,11 @@
  * separately in dataApiDataChange.container.test.ts — the unified mock also
  * mirrors them, but a mock cannot prove them.
  */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
 import { application } from '@application'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 import { IpcChannel } from '@shared/IpcChannel'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { notifyDataApiDataChange } from '../dataApiDataChange'
 
@@ -20,7 +21,9 @@ vi.mock('@application', async () => {
   return mockApplicationFactory()
 })
 
-const windowManager = application.get('WindowManager') as unknown as { broadcast: ReturnType<typeof vi.fn> }
+const windowManager = application.get('WindowManager') as unknown as {
+  broadcast: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+}
 
 const effects: DataApiDataChangeEffect[] = [
   { endpoint: '/topics', kind: 'membership', entityIds: ['topic_1'] },

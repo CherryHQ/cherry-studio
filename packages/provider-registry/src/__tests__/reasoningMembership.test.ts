@@ -14,6 +14,14 @@ import { inferReasoningMembership } from '../patterns/reasoning-heuristics'
  */
 describe('inferReasoningMembership', () => {
   it.each([
+    'step-5',
+    'step-5-preview',
+    'stepfun/step-5-preview',
+    'STEP-5-PREVIEW',
+    'StepFun/StEp-5-PrEvIeW',
+    // No inferred effort does not mean a model lacks reasoning membership.
+    'step-3-5-flash',
+    'step-3-7-flash',
     // Legacy matrix (verbatim behavior of inferReasoningFromModelId)
     'claude-3.7-sonnet',
     'claude-sonnet-4-5',
@@ -40,15 +48,33 @@ describe('inferReasoningMembership', () => {
     'glm-4-7-flash',
     'kimi-k2-5',
     'mimo-v2-5',
+    'mimo-v2-6-flash',
+    'mimo-v2-6-pro-ultraspeed',
     'llama-3-1-nemotron-ultra-253b-v1',
-    // Gemini image SKUs ship thinking budgets (catalog: gemini-2-5-flash-image, 3-1-flash-image).
-    'gemini-3-flash-image'
+    'gemini-3-flash-image',
+    'mistralai/mistral-large-4-0',
+    // Xunfei MaaS (讯飞星辰) ids omit hyphens/dots (iflytek creator): deepseek-v3.2,
+    // deepseek-v4-pro, kimi-k2.6, qwen3.5-397b / qwen3.6-v35b, glm-4.7-flash,
+    // glm-5.2, spark-x2 / spark-x2-flash.
+    'xopdeepseekv32',
+    'xopdeepseekv4pro',
+    'xopkimik26',
+    'xopqwen35397b',
+    'xopqwen36v35b',
+    'xopglmv47flash',
+    'xopglm52',
+    'xsparkx2',
+    'xsparkx2flash'
   ])('claims %s', (modelId) => {
     expect(inferReasoningMembership(modelId)).toBe(true)
   })
 
   it.each([
+    'step-5-preview-non-reasoning',
+    'step-router-v1',
     'gpt-5.1-chat',
+    'gemini-2-5-flash-image',
+    'google/gemini-2.5-flash-image',
     'text-embedding-3-small',
     'bge-reranker-v2',
     'qwen2.5-72b-instruct',
@@ -56,7 +82,11 @@ describe('inferReasoningMembership', () => {
     'grok-4-fast-non-reasoning',
     'claude-3-5-sonnet',
     'hunyuan-lite',
-    'gpt-4o'
+    'gpt-4o',
+    // Xunfei MaaS non-reasoning ids: pre-v3 deepseek, glm below 4.5, embedding/rerank.
+    'xopdeepseekv2pro',
+    'xopglmv42',
+    'xopbge-m3'
   ])('does not claim %s', (modelId) => {
     expect(inferReasoningMembership(modelId)).toBe(false)
   })

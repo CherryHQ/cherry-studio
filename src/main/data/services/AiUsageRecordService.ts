@@ -1,5 +1,23 @@
 import { isDeepStrictEqual } from 'node:util'
 
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  or,
+  type SQL,
+  sql,
+  type SQLWrapper
+} from 'drizzle-orm'
+import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
+
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
@@ -7,6 +25,13 @@ import { type AiUsageRecordRow, aiUsageRecordTable, type InsertAiUsageRecordRow 
 import { messageTable } from '@data/db/schemas/message'
 import type { DbOrTx } from '@data/db/types'
 import { loggerService } from '@logger'
+import { Emitter } from '@main/core/lifecycle'
+import { AgentSessionCostSnapshotSchema } from '@shared/ai/agentSessionCost'
+import {
+  LocalAgentTurnUsageSchema,
+  type LocalAgentUsageQuery,
+  type LocalAgentUsageResponse
+} from '@shared/ai/localAgentUsage'
 import type {
   AiUsageRecordGroupBy,
   AiUsageRecordGroupIdentity,
@@ -42,23 +67,8 @@ import type {
   MessageStats
 } from '@shared/data/types/message'
 import type { Currency } from '@shared/data/types/model'
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  gt,
-  gte,
-  isNotNull,
-  isNull,
-  lt,
-  lte,
-  or,
-  type SQL,
-  sql,
-  type SQLWrapper
-} from 'drizzle-orm'
-import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
+import { settleCherryInPricingSnapshot } from '@shared/utils/providerBilling'
+import { computeLanguageCost } from '@shared/utils/usagePricing'
 
 import { asNumericKey, decodeListCursor, encodeCursor, keysetOrdering } from './utils/keysetCursor'
 import { timestampToISO } from './utils/rowMappers'
@@ -116,8 +126,11 @@ export interface RecordAiInvocationInput {
     noCacheTokens?: number
     cacheReadTokens?: number
     cacheWriteTokens?: number
+    /** Duration-weighted writes for cost calculation only. */
+    cacheWriteBillableTokens?: number
   }
   imageCount?: number
+  localEstimate?: { amount: number; breakdown: AiUsageCostBreakdown } | null
   providerCost?: {
     amount: number
     currency: Currency
@@ -166,85 +179,6 @@ export type MessageUsageProjection = Pick<
   | 'providerPerformance'
 >
 
-const PER_MILLION = 1_000_000
-
-interface LanguageCostUsage {
-  inputTokens?: number
-  outputTokens?: number
-  inputTokenDetails?: {
-    noCacheTokens?: number
-    cacheReadTokens?: number
-    cacheWriteTokens?: number
-  }
-}
-
-interface LanguageCostResult {
-  cost: number
-  breakdown: AiUsageCostBreakdown
-}
-
-/**
- * Compute the usage-record domain's cache-aware language cost from the all-in
- * input count and any provider breakdown. Partial cache details are subtracted
- * from the total so no token can be priced as both regular input and cached
- * input. A cost is returned only when every non-zero usage bucket has a known
- * rate.
- */
-function computeLanguageCost(
-  usage: LanguageCostUsage,
-  pricing: AiUsagePricingSnapshot
-): LanguageCostResult | undefined {
-  const details = usage.inputTokenDetails
-  const inputTokens =
-    usage.inputTokens ??
-    (details?.noCacheTokens !== undefined
-      ? details.noCacheTokens + (details.cacheReadTokens ?? 0) + (details.cacheWriteTokens ?? 0)
-      : undefined)
-  let rates: Pick<
-    AiUsagePricingSnapshot,
-    'inputPerMillionTokens' | 'outputPerMillionTokens' | 'cacheReadPerMillionTokens' | 'cacheWritePerMillionTokens'
-  > = pricing
-  if (pricing.inputTokenTiers?.length) {
-    if (inputTokens === undefined) return undefined
-    for (const tier of pricing.inputTokenTiers) {
-      if (inputTokens < tier.minInputTokens) break
-      rates = tier
-    }
-  }
-
-  const cacheReadTokens = details?.cacheReadTokens
-  const cacheWriteTokens = details?.cacheWriteTokens
-  const hasCacheDetails = cacheReadTokens !== undefined || cacheWriteTokens !== undefined
-  const nonCacheInput =
-    details?.noCacheTokens ??
-    (inputTokens !== undefined
-      ? hasCacheDetails
-        ? Math.max(0, inputTokens - (cacheReadTokens ?? 0) - (cacheWriteTokens ?? 0))
-        : inputTokens
-      : undefined)
-
-  const buckets = [
-    ['input', nonCacheInput, rates.inputPerMillionTokens],
-    ['cacheRead', cacheReadTokens, rates.cacheReadPerMillionTokens ?? rates.inputPerMillionTokens],
-    ['cacheWrite', cacheWriteTokens, rates.cacheWritePerMillionTokens ?? rates.inputPerMillionTokens],
-    ['output', usage.outputTokens, rates.outputPerMillionTokens]
-  ] as const
-
-  if (!buckets.some(([, tokens]) => tokens !== undefined)) return undefined
-  if (buckets.some(([, tokens, rate]) => tokens !== undefined && tokens > 0 && rate === undefined)) return undefined
-
-  const breakdown: AiUsageCostBreakdown = {}
-  let cost = 0
-  for (const [key, tokens, rate] of buckets) {
-    if (tokens === undefined || rate === undefined) continue
-    const value = (tokens * rate) / PER_MILLION
-    breakdown[key] = value
-    cost += value
-  }
-
-  return Number.isFinite(cost) && cost >= 0 ? { cost, breakdown } : undefined
-}
-
 const cursorLogger = loggerService.withContext('DataApi:AiUsageRecordCursor')
 
 type AiUsageRecordListServiceQuery = Omit<AiUsageRecordListQuery, 'sortBy' | 'sortOrder'> &
@@ -276,14 +210,18 @@ function getTokensPerSecond(row: AiUsageRecordRow): number | null {
   return row.outputTokens / (generationMs / 1000)
 }
 
-function getListSortValue(row: AiUsageRecordRow, sortBy: AiUsageRecordListSortBy): number | null {
+function getListSortValue(
+  row: AiUsageRecordRow,
+  sortBy: AiUsageRecordListSortBy,
+  costCurrency?: Currency
+): number | null {
   switch (sortBy) {
     case 'createdAt':
       return row.createdAt
     case 'totalTokens':
       return getAiUsageRecordTotalTokens(row)
     case 'cost':
-      return row.cost
+      return costCurrency && row.costCurrency !== costCurrency ? null : row.cost
     case 'timeFirstTokenMs':
       return row.timeFirstTokenMs
     case 'tokensPerSecond':
@@ -501,7 +439,11 @@ function toStatsGroupIdentity(row: GroupIdentityRow, groupBy: AiUsageRecordGroup
 }
 
 function rangeConditions(query: { from: number; to: number }): SQL[] {
-  return [gte(aiUsageRecordTable.createdAt, query.from), lte(aiUsageRecordTable.createdAt, query.to)]
+  return [
+    sql`(${aiUsageRecordTable.providerId} IS NULL OR ${aiUsageRecordTable.providerId} NOT LIKE 'local-agent:%')`,
+    gte(aiUsageRecordTable.createdAt, query.from),
+    lte(aiUsageRecordTable.createdAt, query.to)
+  ]
 }
 
 function scopedCostSum(currency: Currency | undefined): SQL<number> {
@@ -599,13 +541,87 @@ function aggregateOrder(metric: AiUsageRecordMetric, currency: Currency | undefi
   }
 }
 
+/** Read bounded native observations without turning turn summaries into provider invocations. */
+function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageResponse {
+  const db = application.get('DbService').getDb()
+  const field = query.scope === 'turn' ? 'localTurnUsage' : 'localSessionCost'
+  // Literal paths: SQLite matches the local-usage expression indexes only against constants, never bound params.
+  const path = (suffix = '') => sql.raw(`'$.${field}${suffix}'`)
+  const cursor = decodeListCursor(query.cursor, asNumericKey, 'local-agent-usage')
+  const ordering = keysetOrdering(sql`reportedAt`, sql`scope || ':' || id`, { major: 'desc', tie: 'desc' })
+  const rows = db.all<{
+    id: string
+    sessionId: string | null
+    sessionName: string | null
+    agentName: string | null
+    model: string | null
+    reportedAt: number
+    payload: string
+    scope: 'turn' | 'legacy-turn' | 'session-cost'
+  }>(sql`
+    WITH native AS (
+      SELECT m.id, m.session_id AS sessionId, s.name AS sessionName, json_extract(m.message_snapshot, '$.name') AS agentName,
+        json_extract(m.data, ${path('.model')}) AS model,
+        m.data ->> ${path('.reportedAt')} AS reportedAt,
+        json_extract(m.data, ${path()}) AS payload,
+        ${query.scope} AS scope,
+        row_number() OVER (
+          PARTITION BY COALESCE(s.agent_id, s.id), json_extract(m.data, ${path('.nativeSessionId')}),
+            CASE WHEN ${query.scope} = 'turn' THEN m.id ELSE '' END
+          ORDER BY m.data ->> ${path('.reportedAt')} DESC, m.id DESC
+        ) AS rank
+      FROM agent_session_message m JOIN agent_session s ON s.id = m.session_id
+      WHERE m.data ->> ${path('.reportedAt')} BETWEEN ${query.from} AND ${query.to}
+        AND (${query.scope} = 'session-cost' OR m.role = 'assistant')
+        AND json_valid(m.data) AND json_type(m.data, ${path()}) = 'object'
+    ), observations AS (
+      SELECT id, sessionId, sessionName, agentName, model, reportedAt, payload, scope FROM native WHERE rank = 1
+      UNION ALL
+      SELECT id, NULL, NULL, source_name, model_name, created_at,
+        json_object('inputTokens', input_tokens, 'outputTokens', output_tokens, 'totalTokens', total_tokens),
+        'legacy-turn'
+      FROM ai_usage_record WHERE ${query.scope} = 'turn'
+        AND provider_id LIKE 'local-agent:%' AND created_at BETWEEN ${query.from} AND ${query.to}
+    )
+    SELECT * FROM observations WHERE ${cursor ? ordering.where(cursor) : sql`1 = 1`}
+    ORDER BY ${sql.join(ordering.orderBy, sql`, `)} LIMIT ${query.limit + 1}
+  `)
+  return {
+    nextCursor:
+      rows.length > query.limit
+        ? encodeCursor(rows[query.limit - 1].reportedAt, `${rows[query.limit - 1].scope}:${rows[query.limit - 1].id}`)
+        : undefined,
+    items: rows.slice(0, query.limit).map(({ payload, ...row }) => {
+      const value: unknown = JSON.parse(payload)
+      const summary = LocalAgentTurnUsageSchema.safeParse(value)
+      const cost = AgentSessionCostSnapshotSchema.safeParse(value)
+      if (row.scope === 'legacy-turn') {
+        const legacy = value as Record<string, unknown>
+        return {
+          ...row,
+          summary: null,
+          cost: null,
+          legacyTokens: typeof legacy.totalTokens === 'number' ? legacy.totalTokens : null
+        }
+      }
+      return { ...row, summary: summary.success ? summary.data : null, cost: cost.success ? cost.data.cost : null }
+    })
+  }
+}
+
+function nullableIdentity(column: AnySQLiteColumn, value: string | null): SQL {
+  return value === null ? isNull(column) : eq(column, value)
+}
+
 function listAiUsageRecords(query: AiUsageRecordListServiceQuery): AiUsageRecordListResponse {
   const db = application.get('DbService').getDb()
   const { limit } = query
   const sortBy = query.sortBy ?? 'createdAt'
   const sortOrder = query.sortOrder ?? 'desc'
 
-  const filterConditions: SQL[] = []
+  const filterConditions: SQL[] = [
+    sql`(${aiUsageRecordTable.providerId} IS NULL OR ${aiUsageRecordTable.providerId} NOT LIKE 'local-agent:%')`
+  ]
   if (query.from !== undefined) filterConditions.push(gte(aiUsageRecordTable.createdAt, query.from))
   if (query.to !== undefined) filterConditions.push(lte(aiUsageRecordTable.createdAt, query.to))
   if (query.messageKind !== undefined && query.messageId !== undefined) {
@@ -614,8 +630,26 @@ function listAiUsageRecords(query: AiUsageRecordListServiceQuery): AiUsageRecord
       eq(aiUsageRecordTable.messageId, query.messageId)
     )
   }
-  if (sortBy === 'cost' && query.costCurrency) {
-    filterConditions.push(eq(aiUsageRecordTable.costCurrency, query.costCurrency))
+  if (query.providerId !== undefined) {
+    filterConditions.push(nullableIdentity(aiUsageRecordTable.providerId, query.providerId))
+  }
+  if (query.modelId !== undefined) {
+    filterConditions.push(nullableIdentity(aiUsageRecordTable.modelId, query.modelId))
+  }
+  if (query.sourceType !== undefined) {
+    filterConditions.push(nullableIdentity(aiUsageRecordTable.sourceType, query.sourceType))
+  }
+  if (query.sourceId !== undefined) {
+    filterConditions.push(nullableIdentity(aiUsageRecordTable.sourceId, query.sourceId))
+  }
+  if (query.apiKeyId !== undefined) {
+    filterConditions.push(nullableIdentity(aiUsageRecordTable.apiKeyId, query.apiKeyId))
+  }
+  if (query.apiKeyAttribution !== undefined) {
+    filterConditions.push(eq(aiUsageRecordTable.apiKeyAttribution, query.apiKeyAttribution))
+  }
+  if (query.authMethod !== undefined) {
+    filterConditions.push(nullableIdentity(aiUsageRecordTable.authMethod, query.authMethod))
   }
   const filterWhere = filterConditions.length > 0 ? and(...filterConditions) : undefined
   const tokensPerSecond = sql<number>`CASE
@@ -634,11 +668,17 @@ function listAiUsageRecords(query: AiUsageRecordListServiceQuery): AiUsageRecord
     )
   END`
   const totalTokens = totalTokensValue()
+  // Sort non-matching currencies and unpriced rows as NULL so they sort after the selected currency instead of disappearing.
+  const scopedCost = query.costCurrency
+    ? sql<
+        number | null
+      >`CASE WHEN ${aiUsageRecordTable.costCurrency} = ${query.costCurrency} THEN ${aiUsageRecordTable.cost} ELSE NULL END`
+    : aiUsageRecordTable.cost
   const sortExpression =
     sortBy === 'totalTokens'
       ? totalTokens
       : sortBy === 'cost'
-        ? aiUsageRecordTable.cost
+        ? scopedCost
         : sortBy === 'timeFirstTokenMs'
           ? aiUsageRecordTable.timeFirstTokenMs
           : sortBy === 'tokensPerSecond'
@@ -671,7 +711,11 @@ function listAiUsageRecords(query: AiUsageRecordListServiceQuery): AiUsageRecord
     .limit(limit + 1)
     .all()
   const count =
-    db.select({ count: sql<number>`count(*)` }).from(aiUsageRecordTable).where(filterWhere).get()?.count ?? 0
+    db
+      .select({ count: sql<number>`count(*)` })
+      .from(aiUsageRecordTable)
+      .where(filterWhere)
+      .get()?.count ?? 0
   const pageRows = rows.slice(0, limit)
   const tail = pageRows.at(-1)
 
@@ -683,7 +727,7 @@ function listAiUsageRecords(query: AiUsageRecordListServiceQuery): AiUsageRecord
         ? sortsByCreatedAt
           ? encodeCursor(tail.createdAt, tail.id)
           : encodeMetricCursor({
-              value: getListSortValue(tail, sortBy),
+              value: getListSortValue(tail, sortBy, query.costCurrency),
               createdAt: tail.createdAt,
               id: tail.id
             })
@@ -719,10 +763,6 @@ function getAiUsageRecordStats(query: AiUsageRecordStatsQuery): AiUsageRecordSta
     totals,
     other: subtractMetrics(totals, buckets)
   }
-}
-
-function nullableIdentity(column: AnySQLiteColumn, value: string | null): SQL {
-  return value === null ? isNull(column) : eq(column, value)
 }
 
 function topGroupCondition(groupBy: AiUsageRecordGroupBy, buckets: AiUsageRecordStatsBucket[]): SQL | undefined {
@@ -959,7 +999,7 @@ function mergeRuntimeSpan(existing: MessageRuntimeSpan, incoming: MessageRuntime
     ...incoming,
     startedAt: Math.min(existing.startedAt, incoming.startedAt),
     ...(completedAt !== undefined ? { completedAt } : {})
-  } as MessageRuntimeSpan
+  }
 }
 
 function mergeMessageRuntimeTiming(
@@ -1218,7 +1258,7 @@ function validatedBreakdown(breakdown: AiUsageCostBreakdown | undefined, field: 
   for (const [bucket, value] of Object.entries(breakdown)) {
     requiredAmount(value, `${field}.${bucket}`)
   }
-  return structuredClone(breakdown)
+  return { ...breakdown }
 }
 
 function computedCost(
@@ -1227,6 +1267,7 @@ function computedCost(
 ): { amount: number; breakdown: AiUsageCostBreakdown } | undefined {
   if (!pricing) return undefined
 
+  if (input.localEstimate !== undefined) return input.localEstimate ?? undefined
   if (input.modality === 'image') {
     if (!pricing.perImage || pricing.perImage.unit !== 'image' || input.imageCount === undefined) return undefined
     const amount = input.imageCount * pricing.perImage.price
@@ -1236,6 +1277,14 @@ function computedCost(
 
   const usage = input.usage
   if (!usage) return undefined
+  const cacheWriteBillableTokens = pricing.billing?.source === 'cherryin' ? usage.cacheWriteBillableTokens : undefined
+  if (
+    pricing.billing?.source === 'cherryin' &&
+    (usage.cacheWriteTokens ?? 0) > 0 &&
+    cacheWriteBillableTokens === undefined
+  ) {
+    return undefined
+  }
   const computed = computeLanguageCost(
     {
       inputTokens: usage.inputTokens,
@@ -1243,7 +1292,8 @@ function computedCost(
       inputTokenDetails: {
         noCacheTokens: usage.noCacheTokens,
         cacheReadTokens: usage.cacheReadTokens,
-        cacheWriteTokens: usage.cacheWriteTokens
+        cacheWriteTokens: usage.cacheWriteTokens,
+        cacheWriteBillableTokens
       }
     },
     pricing
@@ -1259,11 +1309,13 @@ function completeProviderBreakdown(
   const values = Object.values(breakdown)
   if (values.length === 0 || values.some((value) => !Number.isFinite(value) || value < 0)) return null
   const sum = values.reduce((total, value) => total + value, 0)
-  return Math.abs(sum - amount) <= Math.max(1e-9, Math.abs(amount) * 1e-9) ? structuredClone(breakdown) : null
+  return Math.abs(sum - amount) <= Math.max(1e-9, Math.abs(amount) * 1e-9) ? { ...breakdown } : null
 }
 
 function invocationToRow(input: RecordAiInvocationInput): InsertAiUsageRecordRow {
   const { context, usage, metrics } = input
+  const completedAt = requiredTimestamp(input.completedAt, 'completedAt')
+  const pricingSnapshot = settleCherryInPricingSnapshot(context.pricingSnapshot, context.modelId, completedAt)
   const providerCost =
     context.trustProviderReportedCost &&
     input.providerCost &&
@@ -1271,7 +1323,7 @@ function invocationToRow(input: RecordAiInvocationInput): InsertAiUsageRecordRow
     input.providerCost.amount >= 0
       ? input.providerCost
       : undefined
-  const localCost = providerCost ? undefined : computedCost(input, context.pricingSnapshot)
+  const localCost = providerCost ? undefined : computedCost(input, pricingSnapshot)
   const cost = providerCost?.amount ?? localCost?.amount
   const credential = context.credentialReceipt
 
@@ -1306,16 +1358,16 @@ function invocationToRow(input: RecordAiInvocationInput): InsertAiUsageRecordRow
     cacheWriteTokens: optionalCount(usage?.cacheWriteTokens, 'cacheWriteTokens'),
     imageCount: input.modality === 'image' ? optionalCount(input.imageCount ?? 0, 'imageCount') : null,
     cost: cost ?? null,
-    costCurrency: providerCost?.currency ?? (localCost ? context.pricingSnapshot?.currency : null) ?? null,
+    costCurrency: providerCost?.currency ?? (localCost ? pricingSnapshot?.currency : null) ?? null,
     costSource: providerCost ? 'provider' : localCost ? 'computed' : null,
     costBreakdown: providerCost
       ? completeProviderBreakdown(providerCost.amount, providerCost.breakdown)
       : (localCost?.breakdown ?? null),
-    pricingSnapshot: context.pricingSnapshot,
+    pricingSnapshot,
     timeFirstTokenMs: optionalCount(metrics?.timeFirstTokenMs, 'timeFirstTokenMs'),
     timeCompletionMs: optionalCount(metrics?.timeCompletionMs, 'timeCompletionMs'),
     timeThinkingMs: optionalCount(metrics?.timeThinkingMs, 'timeThinkingMs'),
-    createdAt: requiredTimestamp(input.completedAt, 'completedAt')
+    createdAt: completedAt
   }
 }
 
@@ -1326,6 +1378,7 @@ function legacyToRow(input: LegacyAggregateInput): InsertAiUsageRecordRow {
         currency: input.cost.currency,
         source: input.cost.source,
         breakdown: validatedBreakdown(input.cost.breakdown, 'cost.breakdown'),
+        // oxlint-disable-next-line no-restricted-globals -- Persist one invocation pricing snapshot independently of caller-owned pricing tiers.
         pricingSnapshot: input.cost.pricingSnapshot ? structuredClone(input.cost.pricingSnapshot) : null
       }
     : null
@@ -1450,6 +1503,36 @@ function messageReadModelEffects(refs: readonly MessageReadModelTarget[]): DataA
 }
 
 export class AiUsageRecordService {
+  readonly listLocalUsage = listLocalAgentUsage
+  private readonly invocationsRecorded = new Emitter<void>()
+  readonly onInvocationsRecorded = this.invocationsRecorded.event
+
+  associateInvocation(requestId: string, messageId: string): void {
+    try {
+      const result = application.get('DbService').withWriteTx((tx) => {
+        const row = tx.select().from(aiUsageRecordTable).where(eq(aiUsageRecordTable.requestId, requestId)).get()
+        if (!row) return
+        if (row.messageId) {
+          if (row.messageKind !== 'agent-session' || row.messageId !== messageId)
+            throw new Error('Provider invocation already belongs to another message')
+          return
+        }
+        tx.update(aiUsageRecordTable)
+          .set({ messageKind: 'agent-session', messageId })
+          .where(eq(aiUsageRecordTable.id, row.id))
+          .run()
+        return { target: rebuildMessageUsageProjectionTx(tx, { kind: 'agent-session', id: messageId })?.target }
+      })
+      if (!result) return
+      notifyDataApiDataChange([
+        ...AI_USAGE_RECORD_READ_MODEL_CHANGES,
+        ...messageReadModelEffects(result.target ? [result.target] : [])
+      ])
+    } catch (error) {
+      logger.error('associateInvocation failed', error as Error, { requestId, messageId })
+    }
+  }
+
   recordInvocation(input: RecordAiInvocationInput): void {
     this.recordInvocations([input])
   }
@@ -1465,6 +1548,7 @@ export class AiUsageRecordService {
         ...AI_USAGE_RECORD_READ_MODEL_CHANGES,
         ...messageReadModelEffects(result.affectedMessages)
       ])
+      this.invocationsRecorded.fire()
     } catch (err) {
       logger.error('recordInvocations failed', err as Error, { requestIds: inputs.map((input) => input.requestId) })
     }
@@ -1474,10 +1558,10 @@ export class AiUsageRecordService {
     return getMessageUsageProjectionTx(application.get('DbService').getDb(), ref)
   }
 
-  refreshMessageProjection(ref: MessageRef): void {
+  refreshMessageProjection(ref: MessageRef, { publishDataChange = true } = {}): void {
     try {
       const rebuilt = application.get('DbService').withWriteTx((tx) => rebuildMessageUsageProjectionTx(tx, ref))
-      if (rebuilt?.changed) notifyDataApiDataChange(messageReadModelEffects([rebuilt.target]))
+      if (publishDataChange && rebuilt?.changed) notifyDataApiDataChange(messageReadModelEffects([rebuilt.target]))
     } catch (err) {
       logger.error('refreshMessageProjection failed', err as Error, ref)
     }
@@ -1493,6 +1577,21 @@ export class AiUsageRecordService {
 
   stats(query: AiUsageRecordStatsQuery): AiUsageRecordStatsResponse {
     return getAiUsageRecordStats(query)
+  }
+
+  /** Tokens used in `range`, optionally only those attributed to one Assistant / Agent / mini app. */
+  totalTokens(range: { from: number; to: number }, source?: { type: AiUsageRecordSourceType; id: string }): number {
+    const sourceConditions = source
+      ? [eq(aiUsageRecordTable.sourceType, source.type), eq(aiUsageRecordTable.sourceId, source.id)]
+      : []
+    const [row] = application
+      .get('DbService')
+      .getDb()
+      .select({ totalTokens: totalTokensSum() })
+      .from(aiUsageRecordTable)
+      .where(and(...sourceConditions, ...rangeConditions(range)))
+      .all()
+    return row.totalTokens
   }
 
   timeline(query: AiUsageRecordTimelineQuery): AiUsageRecordTimelineResponse {

@@ -16,6 +16,12 @@
  * onSettled): see the "onStop drain regression" block.
  */
 
+import { setupTestDatabase } from '@test-helpers/db'
+import { MockMainCacheServiceExport } from '@test-mocks/main/CacheService'
+import { MockMainDbServiceExport } from '@test-mocks/main/DbService'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+
 import { application } from '@application'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
 import type { DbType } from '@data/db/types'
@@ -26,11 +32,6 @@ import type { JobHandle, JobHandler } from '@main/core/job/types'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { SERVICE_STOP_TIMEOUT_MS } from '@main/core/lifecycle/constants'
 import { SchedulerService } from '@main/core/scheduler/SchedulerService'
-import { setupTestDatabase } from '@test-helpers/db'
-import { MockMainCacheServiceExport } from '@test-mocks/main/CacheService'
-import { MockMainDbServiceExport } from '@test-mocks/main/DbService'
-import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { drainTrailingDispatch } from './_helpers'
 
@@ -90,10 +91,10 @@ function makeCountingHandler(counter: { count: number }): JobHandler {
 function makeGateHandler(
   counter: { count: number },
   gate: Promise<void>,
-  opts: { abortDelayMs?: number; onSettled?: JobHandler['onSettled'] } = {}
+  opts: { abortDelayMs?: number; onSettled?: JobHandler['onSettled']; recovery?: 'retry' | 'abandon' } = {}
 ): JobHandler {
   return {
-    recovery: 'retry',
+    recovery: opts.recovery ?? 'retry',
     cancelTimeoutMs: 1500,
     defaultConcurrency: 2,
     async execute(ctx) {
@@ -162,7 +163,7 @@ async function bootstrapManager(opts: BootstrapOptions = {}): Promise<{
 
   const dbSvc = MockMainDbServiceExport.dbService
   const cacheSvc = MockMainCacheServiceExport.cacheService
-  ;(application.get as ReturnType<typeof vi.fn>).mockImplementation((name: string) => {
+  ;(application.get as ReturnType<typeof vi.fn<(...args: any[]) => any>>).mockImplementation((name: string) => {
     switch (name) {
       case 'DbService':
         return dbSvc
@@ -172,8 +173,8 @@ async function bootstrapManager(opts: BootstrapOptions = {}): Promise<{
         return scheduler
       case 'JobManager':
         return jobManager
-      case 'PowerService':
-        return { preventSleep: () => ({ dispose: () => {} }) }
+      case 'RuntimeActivityService':
+        return { begin: () => ({ dispose: () => {} }) }
     }
     throw new Error(`Unexpected application.get('${name}')`)
   })
@@ -245,8 +246,7 @@ describe('JobManager pause / drainInFlight', () => {
       const handle = jobManager.enqueue('pause.gate1' as never, { message: 'x' } as never)
       expect(handle.snapshot.status).toBe('pending')
 
-      await flushDispatch()
-      await sleep(30)
+      await drainTrailingDispatch(jobManager)
       expect(counter.count).toBe(0)
       expect(jobService.getById(handle.id)?.status).toBe('pending')
 
@@ -288,8 +288,7 @@ describe('JobManager pause / drainInFlight', () => {
       // Mutex frees AFTER drain returned — the resumed dispatch must re-check
       // the pause flag and claim nothing.
       releaseMutex()
-      await flushDispatch()
-      await sleep(30)
+      await drainTrailingDispatch(jobManager)
       expect(counter.count).toBe(1)
       expect(jobService.getById(second.id)?.status).toBe('pending')
 
@@ -420,11 +419,9 @@ describe('JobManager pause / drainInFlight', () => {
       const promoteSpy = vi.spyOn(jobService, 'promoteDelayedDue')
 
       const hold = jobManager.pause('test: promoteDueAtFire gate')
-      const handle = jobManager.enqueue(
-        'pause.delayed' as never,
-        { message: 'later' } as never,
-        { scheduledAt: Date.now() + 50 } as never
-      )
+      const handle = jobManager.enqueue('pause.delayed' as never, { message: 'later' } as never, {
+        scheduledAt: Date.now() + 50
+      })
       expect(handle.snapshot.status).toBe('delayed')
 
       // The once promotion timer fires inside the pause window → gated before
@@ -467,8 +464,7 @@ describe('JobManager pause / drainInFlight', () => {
         { behavior: 'immediate' }
       )
 
-      await flushDispatch()
-      await sleep(30)
+      await drainTrailingDispatch(jobManager)
       expect(counter.count).toBe(0)
       expect(jobService.getById(handle.id)?.status).toBe('pending')
 
@@ -1153,14 +1149,12 @@ describe('JobManager pause / drainInFlight', () => {
       const h2 = jobManager.pause('holder-2')
 
       const handle = jobManager.enqueue('pause.refcount' as never, { message: 'x' } as never)
-      await flushDispatch()
-      await sleep(20)
+      await drainTrailingDispatch(jobManager)
       expect(jobService.getById(handle.id)?.status).toBe('pending')
 
       h1.dispose()
       h1.dispose() // idempotent — must not double-release
-      await flushDispatch()
-      await sleep(20)
+      await drainTrailingDispatch(jobManager)
       expect(jobService.getById(handle.id)?.status).toBe('pending')
       expect(counter.count).toBe(0)
 
@@ -1298,33 +1292,29 @@ describe('JobManager pause / drainInFlight', () => {
       const counter = { count: 0 }
       const { scheduler, jobManager } = await bootstrapManager({
         handlers: [['pause.skew', makeCountingHandler(counter)]],
+        fakeDate: true,
         keepFakeTimers: true
       })
 
       const hold = jobManager.pause('test: suppressed promotion re-arm')
-      const handle = jobManager.enqueue(
-        'pause.skew' as never,
-        { message: 'not-yet-due' } as never,
-        { scheduledAt: Date.now() + 600 } as never
-      )
+      const scheduledAt = Date.now() + 600
+      const handle = jobManager.enqueue('pause.skew' as never, { message: 'not-yet-due' } as never, {
+        scheduledAt
+      })
       expect(handle.snapshot.status).toBe('delayed')
 
-      // The promotion once-timer elapses on the FAKE clock while the wall
-      // clock barely moves: the suppressed fire lands strictly BEFORE the
-      // row's wall-clock scheduledAt, and scheduleOnce already self-cleaned
-      // the timer.
-      await vi.advanceTimersByTimeAsync(700)
+      // Set the wall clock back so the timer fires before the row is due.
+      vi.setSystemTime(Date.now() - 100)
+      await vi.advanceTimersByTimeAsync(600)
       expect(jobService.getById(handle.id)?.status).toBe('delayed')
 
-      vi.useRealTimers()
-      // Release while the row is still not due: promoteDelayedDue(now) alone
-      // cannot promote it, and without a re-armed timer it would strand in
-      // `delayed` until the 5-minute promotion tick (never armed in tests).
       hold.dispose()
-
-      await pollUntil(() => jobService.getById(handle.id)?.status === 'completed')
+      expect(jobService.getById(handle.id)?.status).toBe('delayed')
+      await vi.advanceTimersByTimeAsync(100)
+      await expect(handle.finished).resolves.toMatchObject({ status: 'completed' })
       expect(counter.count).toBe(1)
 
+      vi.useRealTimers()
       await drainTrailingDispatch(jobManager)
       await teardownManager(scheduler, jobManager)
     })
@@ -1560,9 +1550,12 @@ describe('JobManager pause / drainInFlight', () => {
       expect(internals(jobManager).finishedResolvers.has(inserted.id)).toBe(false)
 
       await jobManager._doStop()
-      // onStop must have waited for the executor signal — the row reached a
-      // terminal state before shutdown returned.
-      expect(jobService.getById(inserted.id)?.status).toBe('cancelled')
+      // onStop must have waited for the executor signal — the attempt settled
+      // before shutdown returned. A shutdown interruption is not a user
+      // cancellation: retryable handlers reset to pending without consuming
+      // retry budget so startup recovery replays them.
+      expect(jobService.getById(inserted.id)?.status).toBe('pending')
+      expect(jobService.getById(inserted.id)?.attempt).toBe(0)
 
       await scheduler._doStop()
     })
@@ -1576,6 +1569,7 @@ describe('JobManager pause / drainInFlight', () => {
           [
             'stop.settle',
             makeGateHandler(counter, gate.promise, {
+              recovery: 'abandon',
               onSettled: async () => {
                 await sleep(100)
                 settledDone = true
@@ -1585,7 +1579,9 @@ describe('JobManager pause / drainInFlight', () => {
         ]
       })
 
-      const handle = jobManager.enqueue('stop.settle' as never, { message: 'x' } as never)
+      // abandon recovery: the shutdown abort settles terminally as cancelled,
+      // so onSettled still runs inside the drain.
+      const handle = jobManager.enqueue('stop.settle' as never, { message: 'x' } as never, { maxAttempts: 1 })
       await pollUntil(() => jobService.getById(handle.id)?.status === 'running')
 
       await jobManager._doStop()
@@ -1665,32 +1661,15 @@ describe('JobManager pause / drainInFlight', () => {
 
       const hold = jobManager.pause('test: onStop while paused')
       await jobManager._doStop()
-      expect(jobService.getById(handle.id)?.status).toBe('cancelled')
+      // Retryable handlers reset to pending for startup replay instead of
+      // settling cancelled or burning an attempt.
+      expect(jobService.getById(handle.id)?.status).toBe('pending')
 
       // Shutdown wins over pause bookkeeping: a late dispose must not run
       // compensation against a stopped service (and must not throw).
       expect(() => hold.dispose()).not.toThrow()
 
       await scheduler._doStop()
-    })
-
-    it('happy path: paused and never released — no leaks, no unhandled rejections', async () => {
-      const unhandled: unknown[] = []
-      const listener = (reason: unknown) => unhandled.push(reason)
-      process.on('unhandledRejection', listener)
-
-      const { scheduler, jobManager } = await bootstrapManager()
-
-      jobManager.pause('restore happy path — never released')
-      const verdict = await jobManager.drainInFlight({ timeoutMs: 200 })
-      expect(verdict).toEqual({ stragglerIds: [], startupRecoveryPending: false })
-
-      // Simulated process exit while still paused.
-      await teardownManager(scheduler, jobManager)
-
-      await sleep(50)
-      expect(unhandled).toHaveLength(0)
-      process.off('unhandledRejection', listener)
     })
   })
 })

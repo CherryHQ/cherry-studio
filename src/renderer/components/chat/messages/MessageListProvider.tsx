@@ -1,15 +1,28 @@
 import type { Context, ReactNode } from 'react'
-import { createContext, use, useCallback, useMemo, useSyncExternalStore } from 'react'
+import { createContext, use, useCallback, useMemo, useRef, useSyncExternalStore } from 'react'
+
+import { useStableStringArray } from '@renderer/hooks/useStableStringArray'
+import {
+  buildCitationPartsRegistry,
+  type CitationPartsRegistry,
+  EMPTY_CITATION_PARTS_REGISTRY,
+  getPriorCitationParts
+} from '@renderer/utils/message/citations'
+import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
+import type { ProjectionTarget } from '@shared/ai/messageProjection'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { PartsProvider } from './blocks/MessagePartsContext'
-import type {
-  MessageListActions,
-  MessageListItem,
-  MessageListMeta,
-  MessageListProviderValue,
-  MessageListSelectionState,
-  MessageListState,
-  MessageRenderConfig
+import { SubagentStatusProvider } from './blocks/SubagentStatusContext'
+import {
+  defaultMessageRenderConfig,
+  type MessageListActions,
+  type MessageListItem,
+  type MessageListMeta,
+  type MessageListProviderValue,
+  type MessageListSelectionState,
+  type MessageListState,
+  type MessageRenderConfig
 } from './types'
 
 /**
@@ -41,6 +54,8 @@ type MessageListDataValue = Pick<
   MessageListState,
   | 'topic'
   | 'beforeList'
+  | 'afterMessages'
+  | 'messageHead'
   | 'messageTail'
   | 'activeTurnStatus'
   | 'isInitialLoading'
@@ -89,14 +104,45 @@ const MessageListUiStaticContext = createContext<MessageListUiStaticValue | null
 const MessageListUiSelectorsContext = createContext<MessageListUiSelectorsValue | null>(null)
 const MessageListActivityContext = createContext<MessageListActivityValue | null>(null)
 const MessageListEditingContext = createContext<string | null>(null)
+const MessageListCitationRegistryContext = createContext<CitationPartsRegistry | null>(null)
 
-export const MessageListProvider = ({ value, children }: { value: MessageListProviderValue; children: ReactNode }) => {
+/**
+ * Cross-turn citation registry. Keyed on the stable id order and the history
+ * parts layer (never the streaming overlay), so a streaming chunk does not
+ * rebuild it; `previous` keeps the identity when nothing citable changed.
+ */
+function useCitationPartsRegistry(state: MessageListState, messageIds: readonly string[]): CitationPartsRegistry {
+  const partsSource = state.streamingLayers?.historyPartsByMessageId ?? state.partsByMessageId
+  const previousRef = useRef(EMPTY_CITATION_PARTS_REGISTRY)
+  return useMemo(() => {
+    const next = buildCitationPartsRegistry(messageIds, partsSource, previousRef.current)
+    previousRef.current = next
+    return next
+  }, [messageIds, partsSource])
+}
+
+export const MessageListProvider = ({
+  value,
+  taskRows,
+  taskTarget,
+  children
+}: {
+  value: MessageListProviderValue
+  taskRows?: MessagePartRows
+  taskTarget?: ProjectionTarget
+  children: ReactNode
+}) => {
   const { state, actions, meta } = value
+  const defaultTarget = useMemo(() => ({ kind: 'topic' as const, topicId: state.topic.id }), [state.topic.id])
+  const messageIds = useStableStringArray(useMemo(() => state.messages.map((message) => message.id), [state.messages]))
+  const citationRegistry = useCitationPartsRegistry(state, messageIds)
 
   const data = useMemo<MessageListDataValue>(
     () => ({
       topic: state.topic,
       beforeList: state.beforeList,
+      afterMessages: state.afterMessages,
+      messageHead: state.messageHead,
       messageTail: state.messageTail,
       activeTurnStatus: state.activeTurnStatus,
       isInitialLoading: state.isInitialLoading,
@@ -113,6 +159,8 @@ export const MessageListProvider = ({ value, children }: { value: MessageListPro
     [
       state.topic,
       state.beforeList,
+      state.afterMessages,
+      state.messageHead,
       state.messageTail,
       state.activeTurnStatus,
       state.isInitialLoading,
@@ -167,25 +215,32 @@ export const MessageListProvider = ({ value, children }: { value: MessageListPro
   return (
     <MessageListDataContext value={data}>
       <MessageListMessagesContext value={state.messages}>
-        <PartsProvider value={state.partsByMessageId}>
-          <MessageListActionsContext value={actions}>
-            <MessageListMetaContext value={meta}>
-              <MessageListRenderConfigContext value={state.renderConfig}>
-                <MessageListSelectionContext value={state.selection}>
-                  <MessageListUiStaticContext value={uiStatic}>
-                    <MessageListUiSelectorsContext value={uiSelectors}>
-                      <MessageListActivityContext value={activity}>
-                        <MessageListEditingContext value={state.editingMessageId ?? null}>
-                          {children}
-                        </MessageListEditingContext>
-                      </MessageListActivityContext>
-                    </MessageListUiSelectorsContext>
-                  </MessageListUiStaticContext>
-                </MessageListSelectionContext>
-              </MessageListRenderConfigContext>
-            </MessageListMetaContext>
-          </MessageListActionsContext>
-        </PartsProvider>
+        <SubagentStatusProvider
+          messageIds={messageIds}
+          rows={taskRows ?? state.partsByMessageId}
+          target={taskTarget ?? defaultTarget}>
+          <PartsProvider value={state.partsByMessageId}>
+            <MessageListCitationRegistryContext value={citationRegistry}>
+              <MessageListActionsContext value={actions}>
+                <MessageListMetaContext value={meta}>
+                  <MessageListRenderConfigContext value={state.renderConfig}>
+                    <MessageListSelectionContext value={state.selection}>
+                      <MessageListUiStaticContext value={uiStatic}>
+                        <MessageListUiSelectorsContext value={uiSelectors}>
+                          <MessageListActivityContext value={activity}>
+                            <MessageListEditingContext value={state.editingMessageId ?? null}>
+                              {children}
+                            </MessageListEditingContext>
+                          </MessageListActivityContext>
+                        </MessageListUiSelectorsContext>
+                      </MessageListUiStaticContext>
+                    </MessageListSelectionContext>
+                  </MessageListRenderConfigContext>
+                </MessageListMetaContext>
+              </MessageListActionsContext>
+            </MessageListCitationRegistryContext>
+          </PartsProvider>
+        </SubagentStatusProvider>
       </MessageListMessagesContext>
     </MessageListDataContext>
   )
@@ -236,15 +291,17 @@ export const useMessageListUiSelectors = (): MessageListUiSelectorsValue => {
 const INACTIVE_MESSAGE_ACTIVITY_STATE = Object.freeze({
   isProcessing: false,
   isStreamTarget: false,
-  isApprovalAnchor: false
+  isApprovalAnchor: false,
+  isActiveTurnProcessing: false,
+  isStreamLive: false
 })
 
 export const useMessageListItemActivityState = (message: MessageListItem) => {
   const activity = useRequiredContext(MessageListActivityContext, 'useMessageListItemActivityState')
   const store = activity.messageActivityStore
   const subscribe = useCallback(
-    (listener: () => void) => store?.subscribe(message.id, listener) ?? (() => {}),
-    [message.id, store]
+    (listener: () => void) => store?.subscribe(message, listener) ?? (() => {}),
+    [message, store]
   )
   const getSnapshot = useCallback(
     () => store?.getSnapshot(message) ?? INACTIVE_MESSAGE_ACTIVITY_STATE,
@@ -256,12 +313,22 @@ export const useMessageListItemActivityState = (message: MessageListItem) => {
 }
 
 export const useAnyMessageListItemProcessing = (messages: readonly MessageListItem[]) => {
-  const activity = useRequiredContext(MessageListActivityContext, 'useAnyMessageListItemProcessing')
-  const store = activity.messageActivityStore
+  return useAnyProcessing(useRequiredContext(MessageListActivityContext, 'useAnyMessageListItemProcessing'), messages)
+}
+
+const NO_MESSAGES: readonly MessageListItem[] = []
+
+/** Whether a reply in the surrounding list is still generating; false in embeds without a list. */
+export const useOptionalMessageListGenerating = (): boolean => {
+  return useAnyProcessing(use(MessageListActivityContext), use(MessageListMessagesContext) ?? NO_MESSAGES)
+}
+
+function useAnyProcessing(activity: MessageListActivityValue | null, messages: readonly MessageListItem[]) {
+  const store = activity?.messageActivityStore
   const subscribe = useCallback(
     (listener: () => void) => {
       if (!store) return () => {}
-      const unsubscribes = messages.map((message) => store.subscribe(message.id, listener))
+      const unsubscribes = messages.map((message) => store.subscribe(message, listener))
       return () => unsubscribes.forEach((unsubscribe) => unsubscribe())
     },
     [messages, store]
@@ -269,7 +336,7 @@ export const useAnyMessageListItemProcessing = (messages: readonly MessageListIt
   const getSnapshot = useCallback(
     () =>
       messages.some((message) => {
-        const state = store?.getSnapshot(message) ?? activity.getMessageActivityState?.(message)
+        const state = store?.getSnapshot(message) ?? activity?.getMessageActivityState?.(message)
         return state?.isProcessing ?? message.status === 'pending'
       }),
     [activity, messages, store]
@@ -315,6 +382,10 @@ export const useMessageRenderConfig = (): MessageRenderConfig => {
   return useRequiredContext(MessageListRenderConfigContext, 'useMessageRenderConfig')
 }
 
+export const useOptionalMessageRenderConfig = (): MessageRenderConfig => {
+  return use(MessageListRenderConfigContext) ?? defaultMessageRenderConfig
+}
+
 export const useMessageListSelection = (): MessageListSelectionState | undefined => {
   const value = use(MessageListSelectionContext)
   if (value === null) {
@@ -326,6 +397,12 @@ export const useMessageListSelection = (): MessageListSelectionState | undefined
 /** Id of the message currently being edited (null when none). Non-throwing: "not editing"
  * is a valid state, so embeds that never set it simply get null. */
 export const useMessageListEditingId = (): string | null => use(MessageListEditingContext)
+
+/** Citable tool parts of every message before `messageId` in list order; empty outside a provider. */
+export const useMessagePriorCitationParts = (messageId: string): readonly CherryMessagePart[] => {
+  const registry = use(MessageListCitationRegistryContext) ?? EMPTY_CITATION_PARTS_REGISTRY
+  return useMemo(() => getPriorCitationParts(registry, messageId), [registry, messageId])
+}
 
 /**
  * Back-compat hook: merged static + selectors UI value. Required variant

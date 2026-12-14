@@ -1,3 +1,7 @@
+import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
 import { useCache } from '@data/hooks/useCache'
 import { useDataChange, useInvalidateCache, useMutation, useQuery } from '@data/hooks/useDataApi'
@@ -6,47 +10,42 @@ import { useReorder } from '@data/hooks/useReorder'
 import { loggerService } from '@logger'
 import { computeMinimalMoves } from '@renderer/data/utils/reorder'
 import { useOptionalTabsContext } from '@renderer/hooks/tab'
-import { useSidebarFavorites } from '@renderer/hooks/useSidebarFavorites'
+import { useMiniAppRuntime } from '@renderer/hooks/useMiniAppRuntime'
+import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
-import { clearWebviewState, setWebviewLoaded } from '@renderer/utils/webviewStateManager'
+import { webviewRuntimeService } from '@renderer/services/WebviewRuntimeService'
+import { miniAppIdFromTabUrl, miniAppResourceKey } from '@renderer/utils/miniAppKeepAlive'
+import { createSidebarShortcutTarget, SIDEBAR_SHORTCUT_PROVIDER_IDS } from '@renderer/utils/sidebar'
 import { DataApiErrorFactory, isDataApiError, toDataApiError } from '@shared/data/api/errors'
 import type { CreateMiniAppDto, UpdateMiniAppDto } from '@shared/data/api/schemas/miniApps'
 import type { MiniApp, MiniAppRegion, MiniAppStatus } from '@shared/data/types/miniApp'
 import { resolveLocalizedText } from '@shared/types/miniAppManifest'
-import { useCallback, useEffect, useMemo, useRef } from 'react'
-import { useTranslation } from 'react-i18next'
+import { AsyncInitializer } from '@shared/utils/async'
 
 /**
  * Data Flow Design:
  *
- * PRINCIPLE: Region filtering is a VIEW concern, not a DATA concern.
+ * PRINCIPLE: Catalog filtering is a VIEW concern, not a DATA concern.
  *
- * - DataApi stores ALL apps (including region-restricted ones) to preserve user preferences
- * - ORIGIN_DEFAULT_MIN_APPS is the preset data source containing region definitions
- * - This hook applies region filtering only when READING for UI display
- * - Mutations target individual apps by appId, never touching region-hidden apps
+ * - DataApi stores ALL apps (including hidden catalog entries) to preserve user preferences
+ * - PRESETS_MINI_APPS is the preset data source containing region definitions
+ * - This hook applies region filtering only when reading for UI display
+ * - Mutations target individual apps by appId, never touching hidden apps
  */
 
 /**
  * Check if app should be visible for the given region.
  *
  * Region-based visibility rules:
- * 1. CN users see everything.
- * 2. Global users:
- *    - Preset apps with supportedRegions including 'Global' → visible.
- *    - Preset apps without supportedRegions → CN-only (preserves the existing
- *      curated catalog semantics: presets that omit the field are intentionally
- *      gated to CN by the catalog author).
- *    - Custom apps (`presetMiniAppId === null`) without supportedRegions →
- *      visible. Custom apps come from migrated v1 data (which had no region
- *      concept) or from the user's own form, neither of which has a curated
- *      region intent. Defaulting them to CN-only would silently hide a user's
- *      own app under Global.
+ * 1. CN users see the full catalog, with Kouzi replacing international Coze.
+ * 2. Global users see presets that support Global. Presets without a region
+ *    declaration retain the legacy CN-only default.
+ * 3. User-added sites and installed local apps remain visible everywhere.
  */
 const isVisibleForRegion = (app: MiniApp, region: MiniAppRegion): boolean => {
   if (app.kind === 'app') return true
-  if (region === 'CN') return true
+  if (region === 'CN') return app.presetMiniAppId !== 'coze'
 
   if (!app.supportedRegions || app.supportedRegions.length === 0) {
     return app.presetMiniAppId === null
@@ -67,57 +66,39 @@ const filterByRegion = (apps: MiniApp[], region: MiniAppRegion): MiniApp[] => {
   return apps.filter((app) => isVisibleForRegion(app, region))
 }
 
-// Module-level promise to ensure only one IP detection request is made
-let regionDetectionPromise: Promise<MiniAppRegion> | null = null
+const loadUserRegion = async (): Promise<MiniAppRegion> => {
+  try {
+    const country = await ipcApi.request('system.get_ip_country')
+    return country.toUpperCase() === 'CN' ? 'CN' : 'Global'
+  } catch (err) {
+    // Default to CN so mainland China users — the primary audience — never
+    // silently lose access to region-restricted apps they expect.
+    const error = err as Error
+    loggerService.withContext('detectUserRegion').error('Region detection failed, falling back to CN', {
+      error: error.message,
+      stack: error.stack,
+      fallback: 'CN'
+    })
+    return 'CN'
+  }
+}
+
+let regionDetection = new AsyncInitializer(loadUserRegion)
 
 /**
  * @only_for_testing - Reset module-level region detection state between tests
  */
 export const __resetRegionDetectionForTesting = () => {
-  regionDetectionPromise = null
+  regionDetection = new AsyncInitializer(loadUserRegion)
 }
 
-// Detect user region via IPC call to main process (cached at module level)
-const detectUserRegion = async (): Promise<MiniAppRegion> => {
-  // Return existing promise if detection is already in progress
-  if (regionDetectionPromise) {
-    return regionDetectionPromise
-  }
-
-  regionDetectionPromise = (async () => {
-    try {
-      const country = await ipcApi.request('system.get_ip_country')
-      return country.toUpperCase() === 'CN' ? 'CN' : 'Global'
-    } catch (err) {
-      // Default to CN so mainland China users — the primary audience — never
-      // silently lose access to region-restricted apps they expect.
-      const error = err as Error
-      loggerService.withContext('detectUserRegion').error('Region detection failed, falling back to CN', {
-        error: error.message,
-        stack: error.stack,
-        fallback: 'CN'
-      })
-      return 'CN'
-    }
-  })()
-
-  return regionDetectionPromise
-}
+const detectUserRegion = async (): Promise<MiniAppRegion> => regionDetection.get()
 
 /**
  * V2 useMiniApps hook — DataApi + Preference + Cache
  */
 // Module-level logger to avoid recreating on every render (rerender-defer-reads)
 const logger = loggerService.withContext('useMiniApps')
-const MINI_APP_ROUTE_PREFIX = '/app/mini-app/'
-
-/** Extract the appId from a `/app/mini-app/<id>` URL, or null otherwise. */
-function miniAppIdFromTabUrl(url: string): string | null {
-  if (!url.startsWith(MINI_APP_ROUTE_PREFIX)) return null
-  const id = url.slice(MINI_APP_ROUTE_PREFIX.length).split('/')[0]
-  return id ? id : null
-}
-
 /**
  * Process Promise.allSettled results: throw on partial failures so callers
  * can distinguish "all succeeded" from "partially failed", and invalidate
@@ -185,11 +166,7 @@ export const useMiniApps = (options: { enabled?: boolean } = {}) => {
   const [detectedRegion, setDetectedRegion] = useCache('mini_app.detected_region')
 
   const effectiveRegion: MiniAppRegion =
-    miniAppRegionSetting === 'auto'
-      ? (detectedRegion ?? 'CN')
-      : miniAppRegionSetting === 'CN' || miniAppRegionSetting === 'Global'
-        ? miniAppRegionSetting
-        : 'CN'
+    miniAppRegionSetting === 'auto' ? (detectedRegion ?? 'CN') : miniAppRegionSetting === 'Global' ? 'Global' : 'CN'
 
   // Auto-detect region once per session
   useEffect(() => {
@@ -219,25 +196,15 @@ export const useMiniApps = (options: { enabled?: boolean } = {}) => {
   const miniApps = useMemo(() => {
     const visibleApps = [...enabled, ...pinned]
     const regionFiltered = filterByRegion(visibleApps, effectiveRegion)
-    return regionFiltered.sort((a, b) => (a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0))
+    return regionFiltered.sort(compareOrderKey)
   }, [enabled, effectiveRegion, pinned])
   const disabledApps = useMemo(() => filterByRegion(disabled, effectiveRegion), [disabled, effectiveRegion])
-  // Pinned apps are always visible regardless of region
-  const pinnedApps = pinned
 
-  // === UI State Cache (unchanged) ===
-  const [openedKeepAliveMiniApps, setOpenedKeepAliveMiniApps] = useCache('mini_app.opened_keep_alive')
-  // Mirror the latest keep-alive list into a ref so callbacks that run after an
-  // await (syncOpenedCustomMiniApp) read fresh data, not the render-time snapshot.
-  const openedKeepAliveRef = useRef(openedKeepAliveMiniApps)
-  openedKeepAliveRef.current = openedKeepAliveMiniApps
-  const [currentMiniAppId, setCurrentMiniAppId] = useCache('mini_app.current_id')
-  const [splitOpen, setSplitOpen] = useCache('mini_app.split_open')
-  const [splitMiniAppId, setSplitMiniAppId] = useCache('mini_app.split_id')
-  const [miniAppShow, setMiniAppShow] = useCache('mini_app.show')
-  const [openedOneOffMiniApp, setOpenedOneOffMiniApp] = useCache('mini_app.opened_oneoff')
-  const { removeMiniApp: removeSidebarFavoriteMiniApp } = useSidebarFavorites()
+  const { openedKeepAliveMiniApps, currentMiniAppId, miniAppShow, splitOpen, splitMiniAppId } = useMiniAppRuntime()
+  const { remove: removeSidebarShortcut } = useSidebarShortcuts()
   const tabsContext = useOptionalTabsContext()
+  const tabsContextRef = useRef(tabsContext)
+  tabsContextRef.current = tabsContext
 
   // === Mutations (DataApi) ===
   const invalidate = useInvalidateCache()
@@ -300,6 +267,22 @@ export const useMiniApps = (options: { enabled?: boolean } = {}) => {
     [patchAppTrigger]
   )
 
+  const closeMiniAppTabs = useCallback((appId: string) => {
+    if (cacheService.get('mini_app.split')?.appId === appId) cacheService.set('mini_app.split', null)
+    const context = tabsContextRef.current
+    context?.closeTabs(context.tabs.filter((tab) => miniAppIdFromTabUrl(tab.url) === appId).map((tab) => tab.id))
+    webviewRuntimeService.release(miniAppResourceKey(appId))
+  }, [])
+
+  const hideMiniApp = useCallback(
+    async (appId: string) => {
+      const updated = await updateAppStatus(appId, 'disabled')
+      closeMiniAppTabs(appId)
+      return updated
+    },
+    [closeMiniAppTabs, updateAppStatus]
+  )
+
   /**
    * Batch status flip. Each entry is an explicit {appId, status} change.
    * Rows not present in `updates` are not touched — there is no diff against
@@ -334,87 +317,23 @@ export const useMiniApps = (options: { enabled?: boolean } = {}) => {
     [postMiniApp]
   )
 
-  const syncOpenedCustomMiniApp = useCallback(
-    (updated: MiniApp) => {
-      // Read the latest keep-alive list at call time (not the render-time snapshot)
-      // so an app opened concurrently during the edit's await is seen here and
-      // picks up the new url instead of being missed.
-      const openedKeepAliveApp = openedKeepAliveRef.current.find((app) => app.appId === updated.appId)
-      const openedOneOffApp = openedOneOffMiniApp?.appId === updated.appId ? openedOneOffMiniApp : null
-      const urlChanged =
-        (openedKeepAliveApp !== undefined && openedKeepAliveApp.url !== updated.url) ||
-        (openedOneOffApp !== null && openedOneOffApp.url !== updated.url)
-
-      if (openedKeepAliveApp) {
-        setOpenedKeepAliveMiniApps((prev) => prev.map((app) => (app.appId === updated.appId ? updated : app)))
+  const syncOpenedCustomMiniApp = useCallback((updated: MiniApp) => {
+    const title = updated.nameKey ? i18n.t(updated.nameKey) : updated.name
+    // Uploaded logo → main-resolved `logoSrc`; preset key → `logo`.
+    const icon = updated.logoSrc ?? updated.logo
+    for (const tab of tabsContextRef.current?.tabs ?? []) {
+      if (miniAppIdFromTabUrl(tab.url) === updated.appId) {
+        tabsContextRef.current?.updateTab(tab.id, { title, icon })
       }
-
-      if (openedOneOffApp) {
-        setOpenedOneOffMiniApp(updated)
-      }
-
-      if (urlChanged) {
-        setWebviewLoaded(updated.appId, false)
-      }
-
-      const title = updated.nameKey ? i18n.t(updated.nameKey) : updated.name
-      // Uploaded logo → main-resolved `logoSrc`; preset key → `logo`.
-      const icon = updated.logoSrc ?? updated.logo
-      for (const tab of tabsContext?.tabs ?? []) {
-        if (miniAppIdFromTabUrl(tab.url) === updated.appId) {
-          tabsContext?.updateTab(tab.id, { title, icon })
-        }
-      }
-    },
-    [openedOneOffMiniApp, setOpenedKeepAliveMiniApps, setOpenedOneOffMiniApp, tabsContext]
-  )
+    }
+  }, [])
 
   const cleanupOpenedCustomMiniApp = useCallback(
     (appId: string) => {
-      // Functional update resolves against the latest list, so the prior
-      // `.some(...)` presence guard is redundant: filtering an absent id is a
-      // no-op the cache short-circuits via isEqual.
-      setOpenedKeepAliveMiniApps((prev) => prev.filter((app) => app.appId !== appId))
-
-      if (openedOneOffMiniApp?.appId === appId) {
-        setOpenedOneOffMiniApp(null)
-      }
-
-      if (currentMiniAppId === appId) {
-        setCurrentMiniAppId('')
-        setMiniAppShow(false)
-      }
-
-      // The split pane's app is gone; leaving the pane open would replace it
-      // with a picker the user never asked for.
-      if (splitMiniAppId === appId) {
-        setSplitMiniAppId('')
-        setSplitOpen(false)
-      }
-
-      clearWebviewState(appId)
-
-      for (const tab of tabsContext?.tabs ?? []) {
-        if (miniAppIdFromTabUrl(tab.url) === appId) {
-          tabsContext?.closeTab(tab.id)
-        }
-      }
-
-      removeSidebarFavoriteMiniApp(appId)
+      closeMiniAppTabs(appId)
+      removeSidebarShortcut(createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.MINI_APP, appId))
     },
-    [
-      currentMiniAppId,
-      splitMiniAppId,
-      openedOneOffMiniApp,
-      setCurrentMiniAppId,
-      setSplitMiniAppId,
-      setSplitOpen,
-      setMiniAppShow,
-      setOpenedKeepAliveMiniApps,
-      setOpenedOneOffMiniApp,
-      removeSidebarFavoriteMiniApp,
-      tabsContext
-    ]
+    [closeMiniAppTabs, removeSidebarShortcut]
   )
 
   const updateCustomMiniApp = useCallback(
@@ -457,6 +376,8 @@ export const useMiniApps = (options: { enabled?: boolean } = {}) => {
     async (appId: string) => {
       try {
         const result = await deleteAppTrigger({ params: { appId } })
+        // The row is already gone; a cleanup failure must not report the
+        // delete itself as failed.
         try {
           cleanupOpenedCustomMiniApp(appId)
         } catch (syncError) {
@@ -523,23 +444,17 @@ export const useMiniApps = (options: { enabled?: boolean } = {}) => {
     allApps,
     miniApps,
     disabled: disabledApps,
-    pinned: pinnedApps,
+    pinned,
     openedKeepAliveMiniApps,
     currentMiniAppId,
+    miniAppShow,
     splitOpen,
     splitMiniAppId,
-    miniAppShow,
-    openedOneOffMiniApp,
-    setOpenedKeepAliveMiniApps,
-    setCurrentMiniAppId,
-    setSplitOpen,
-    setSplitMiniAppId,
-    setMiniAppShow,
-    setOpenedOneOffMiniApp,
     isLoading,
     error,
     refetch,
     updateAppStatus,
+    hideMiniApp,
     setAppStatusBulk,
     createCustomMiniApp,
     updateCustomMiniApp,

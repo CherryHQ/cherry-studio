@@ -1,3 +1,8 @@
+import type { LucideIcon } from 'lucide-react'
+import { BotMessageSquare, CalendarClock, FolderOpen, Loader2, MousePointerClick, TriangleAlert } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import {
   Button,
   Dialog,
@@ -14,15 +19,12 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import type { AgentWorkspaceEntity, AgentWorkspaceReferenceItem } from '@shared/data/api/schemas/agentWorkspaces'
-import type { LucideIcon } from 'lucide-react'
-import { BotMessageSquare, CalendarClock, FolderOpen, Loader2, MousePointerClick, TriangleAlert } from 'lucide-react'
-import { useRef, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
 const logger = loggerService.withContext('WorkspaceDeleteConfirmDialog')
 
 interface WorkspaceDeleteConfirmDialogProps {
   workspace: AgentWorkspaceEntity
+  open?: boolean
   onDeleted: (workspaceId: string) => void | Promise<void>
   onClose: () => void
 }
@@ -42,7 +44,8 @@ function ImpactSection({ title, countLabel, emptyLabel, items, total, icon: Icon
   const hiddenCount = total - items.length
 
   return (
-    <div className="overflow-hidden rounded-lg border border-border-subtle bg-background-subtle">
+    // The card clips its scrolling list, so it draws the list's focus border and halo.
+    <div className="overflow-hidden rounded-lg border border-border-subtle bg-background-subtle has-[[role=list]:focus-visible]:border-ring has-[[role=list]:focus-visible]:outline-3">
       <div className="flex h-9 items-center justify-between border-border-subtle border-b px-3">
         <span className="font-medium text-foreground text-xs">{title}</span>
         <span className="text-muted-foreground text-xs">{countLabel}</span>
@@ -52,7 +55,7 @@ function ImpactSection({ title, countLabel, emptyLabel, items, total, icon: Icon
           role="list"
           aria-label={title}
           tabIndex={0}
-          className="max-h-32 overflow-y-auto p-1 outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset">
+          className="max-h-32 overflow-y-auto p-1 focus-visible:outline-none">
           {items.map((item) => (
             <div key={item.id} role="listitem" className="flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-xs">
               <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
@@ -74,7 +77,12 @@ function ImpactSection({ title, countLabel, emptyLabel, items, total, icon: Icon
   )
 }
 
-export function WorkspaceDeleteConfirmDialog({ workspace, onDeleted, onClose }: WorkspaceDeleteConfirmDialogProps) {
+export function WorkspaceDeleteConfirmDialog({
+  workspace,
+  open = true,
+  onDeleted,
+  onClose
+}: WorkspaceDeleteConfirmDialogProps) {
   const { t } = useTranslation()
   const [isPending, setIsPending] = useState(false)
   const isPendingRef = useRef(false)
@@ -139,7 +147,8 @@ export function WorkspaceDeleteConfirmDialog({ workspace, onDeleted, onClose }: 
   }
 
   const content = references ? (
-    <div className="min-h-0 space-y-3 overflow-y-auto">
+    // Padding keeps the impact cards' halos inside the scroll clip; the margin cancels it.
+    <div className="-m-[3px] min-h-0 space-y-3 overflow-y-auto p-[3px]">
       {isPreviewPending ? (
         <div className="flex items-center gap-2 text-muted-foreground text-xs">
           <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
@@ -213,7 +222,7 @@ export function WorkspaceDeleteConfirmDialog({ workspace, onDeleted, onClose }: 
 
   return (
     <Dialog
-      open
+      open={open}
       onOpenChange={(open) => {
         if (!open && !isPendingRef.current) onClose()
       }}>
@@ -221,6 +230,7 @@ export function WorkspaceDeleteConfirmDialog({ workspace, onDeleted, onClose }: 
         motion="fade-scale"
         showCloseButton={false}
         closeOnOverlayClick={!isPending}
+        guardDismiss={isPending}
         className="max-h-[calc(100vh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t('agent.session.workdir.delete.title')}</DialogTitle>

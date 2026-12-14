@@ -1,8 +1,10 @@
-import type { AbsoluteFilePath } from '@shared/types/file'
-import { canonicalizeFilePath, createFilePathHandle } from '@shared/utils/file'
+import type { FileSourceLocation } from '@renderer/types/fileSourceLocation'
+import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
+import { canonicalizeFilePath, createFilePathHandle, parseWindowsPath } from '@shared/utils/file'
 
 export const FILE_PREVIEW_ROUTE = '/app/file-preview'
 export const FILE_PREVIEW_REFRESH_KEY = 'filePreviewRefreshKey'
+export const FILE_PREVIEW_SOURCE_LOCATION = 'filePreviewSourceLocation'
 
 export interface FilePreviewRouteSearch {
   path: AbsoluteFilePath | undefined
@@ -14,12 +16,42 @@ export interface FilePreviewTabTarget {
   url: string
 }
 
+function normalizeUncFilePreviewPath(filePath: string): AbsoluteFilePath {
+  const nativePath = filePath.startsWith('//') ? `\\\\${filePath.slice(2)}` : filePath
+  const parsed = parseWindowsPath(nativePath)
+  if (!parsed.isAbsolute || !parsed.root.startsWith('\\\\')) throw new Error('Invalid UNC file preview path')
+
+  const segments: string[] = []
+  for (const segment of parsed.segments) {
+    if (!segment || segment === '.') continue
+    if (segment === '..') {
+      segments.pop()
+      continue
+    }
+    segments.push(segment)
+  }
+
+  const suffix = segments.length > 0 ? `\\${segments.join('\\')}` : ''
+  return AbsoluteFilePathSchema.parse(`${parsed.root.replace(/\//g, '\\')}${suffix}`)
+}
+
 export function getFilePreviewRefreshKey(metadata: Record<string, unknown> | undefined): number {
   const value = metadata?.[FILE_PREVIEW_REFRESH_KEY]
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0
 }
 
+export function getFilePreviewSourceLocation(
+  metadata: Record<string, unknown> | undefined
+): FileSourceLocation | undefined {
+  const value = metadata?.[FILE_PREVIEW_SOURCE_LOCATION]
+  if (!value || typeof value !== 'object' || !('line' in value)) return undefined
+  return typeof value.line === 'number' && Number.isSafeInteger(value.line) && value.line > 0
+    ? (value as FileSourceLocation)
+    : undefined
+}
+
 export function normalizeFilePreviewPath(filePath: string): AbsoluteFilePath {
+  if (filePath.startsWith('\\\\') || filePath.startsWith('//')) return normalizeUncFilePreviewPath(filePath)
   const canonicalPath = canonicalizeFilePath(filePath)
   return createFilePathHandle(canonicalPath).path
 }

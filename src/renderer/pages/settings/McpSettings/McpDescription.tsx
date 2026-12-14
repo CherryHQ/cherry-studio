@@ -1,11 +1,15 @@
-import { Spinner } from '@cherrystudio/ui'
-import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
-import { useTheme } from '@renderer/hooks/useTheme'
 import DOMPurify from 'dompurify'
 import { npxFinder } from 'npx-scope-finder'
 import type { FC } from 'react'
 import { memo, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+
+import { Spinner } from '@cherrystudio/ui'
+import { loggerService } from '@logger'
+import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
+import { useTheme } from '@renderer/hooks/useTheme'
+
+const logger = loggerService.withContext('McpDescription')
 
 interface McpDescriptionProps {
   searchKey: string
@@ -14,7 +18,7 @@ interface McpDescriptionProps {
 const McpDescription: FC<McpDescriptionProps> = ({ searchKey }) => {
   const { t } = useTranslation()
   const { theme } = useTheme()
-  const { shikiMarkdownIt } = useCodeStyle()
+  const { renderMarkdown } = useCodeStyle()
   const [loading, setLoading] = useState(false)
   const [mcpInfo, setMcpInfo] = useState<string>('')
 
@@ -22,11 +26,13 @@ const McpDescription: FC<McpDescriptionProps> = ({ searchKey }) => {
     let isMounted = true
     setLoading(true)
     void npxFinder(searchKey)
-      .then((packages) => {
-        const readme = packages[0]?.original?.readme ?? t('settings.mcp.noDescriptionAvailable')
-        void shikiMarkdownIt(readme).then((result) => {
-          if (isMounted) setMcpInfo(DOMPurify.sanitize(result))
-        })
+      .then((packages) => renderMarkdown(packages[0]?.original?.readme ?? t('settings.mcp.noDescriptionAvailable')))
+      .then((result) => {
+        if (isMounted) setMcpInfo(DOMPurify.sanitize(result))
+      })
+      .catch((error) => {
+        logger.warn('Failed to load MCP description', { searchKey, error })
+        if (isMounted) setMcpInfo(DOMPurify.sanitize(t('settings.mcp.noDescriptionAvailable')))
       })
       .finally(() => {
         if (isMounted) setLoading(false)
@@ -34,7 +40,7 @@ const McpDescription: FC<McpDescriptionProps> = ({ searchKey }) => {
     return () => {
       isMounted = false
     }
-  }, [shikiMarkdownIt, searchKey, t])
+  }, [renderMarkdown, searchKey, t])
 
   return (
     <div className="w-full min-w-0 pt-2">

@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import LanguagePicker from '../LanguagePicker'
+import LanguagePicker from '@renderer/components/translate/LanguagePicker'
+
 import { createLanguagesHookResult } from './testUtils'
 
 const mockUseLanguages = vi.fn()
@@ -112,7 +113,7 @@ describe('LanguagePicker', () => {
   })
 
   it('falls back to UNKNOWN display when value is not in the language list', () => {
-    render(<LanguagePicker value={'xx-xx' as never} onChange={vi.fn()} />)
+    render(<LanguagePicker value={'xx-xx'} onChange={vi.fn()} />)
     const trigger = screen.getByRole('button', { expanded: false })
     expect(trigger.textContent).toContain('Unknown')
     expect(trigger.textContent).toContain('🏳️')

@@ -1,23 +1,24 @@
-import { MenuDivider, MenuItem, MenuList, PageHeader, RowFlex } from '@cherrystudio/ui'
-import { NutstoreIcon } from '@renderer/components/icons/NutstoreIcons'
-import { JoplinIcon, SiyuanIcon } from '@renderer/components/icons/SvgIcon'
-import Scrollbar from '@renderer/components/Scrollbar'
+import { getRouteApi, useNavigate } from '@tanstack/react-router'
+import { BookOpen, CloudUpload, FileText, FolderCog, FolderInput, Import, Server } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { type FC, lazy, Suspense } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { MenuDivider, RowFlex } from '@cherrystudio/ui'
 import { SettingsContentColumn } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
 import {
   settingsSubmenuDividerClassName,
-  settingsSubmenuItemClassName,
-  settingsSubmenuItemLabelClassName,
-  settingsSubmenuListClassName,
-  settingsSubmenuScrollClassName,
   settingsSubmenuSectionTitleClassName
 } from '@renderer/pages/settings/settingsStyles'
-import { BookOpen, CloudUpload, FileText, FolderCog, FolderInput, Import, Server } from 'lucide-react'
-import { type FC, lazy, Suspense } from 'react'
-import { useState } from 'react'
-import { useTranslation } from 'react-i18next'
+import type { AppRouter } from '@renderer/types/router'
 
+import { SettingsSubmenu, SettingsSubmenuItem } from '../SettingsSubmenu'
 import BasicDataSettings from './BasicDataSettings'
+import { JoplinIcon, NotionIcon, NutstoreIcon, ObsidianIcon, SiyuanIcon } from './DataIntegrationIcons'
+import { DATA_PANEL_KEYS, type DataPanelKey, DEFAULT_DATA_PANEL } from './dataPanels'
+
+const dataRouteApi = getRouteApi('/settings/data')
 
 const ExportMenuOptions = lazy(() => import('./ExportMenuSettings'))
 const JoplinSettings = lazy(() => import('./JoplinSettings'))
@@ -32,17 +33,28 @@ const WebDavSettings = lazy(() => import('./WebDavSettings'))
 const YuqueSettings = lazy(() => import('./YuqueSettings'))
 const ImportMenuOptions = lazy(() => import('./ImportMenuSettings'))
 
+type DataMenuItem =
+  | { key: DataPanelKey; title: string; icon: ReactNode; isDivider?: undefined }
+  | { key: string; isDivider: true; text: string; title?: undefined; icon?: undefined }
+
 const DataSettings: FC = () => {
   const { t } = useTranslation()
   const { theme } = useTheme()
-  const [menu, setMenu] = useState<string>('data')
+  const navigate = useNavigate()
+  // The URL is the single source of truth for the active panel (search jumps
+  // arrive as /settings/data?panel=<key>; menu clicks write it back with
+  // replace). Unknown values were already dropped by the route schema.
+  const search = dataRouteApi.useSearch<AppRouter>()
+  const rawPanel = typeof search.panel === 'string' ? search.panel : undefined
+  const panelParam = rawPanel && (DATA_PANEL_KEYS as readonly string[]).includes(rawPanel) ? rawPanel : undefined
+  const menu = panelParam ?? DEFAULT_DATA_PANEL
 
-  const menuItems = [
+  const menuItems: DataMenuItem[] = [
     { key: 'data', title: t('settings.data.data.title'), icon: <FolderCog size={16} /> },
     { key: 'divider_1', isDivider: true, text: t('settings.data.divider.cloud_storage') },
     { key: 'local_backup', title: t('settings.data.local.title'), icon: <FolderCog size={16} /> },
     { key: 'webdav', title: t('settings.data.webdav.title'), icon: <CloudUpload size={16} /> },
-    { key: 'nutstore', title: t('settings.data.nutstore.title'), icon: <NutstoreIcon /> },
+    { key: 'nutstore', title: t('settings.data.nutstore.title'), icon: <NutstoreIcon size={16} /> },
     { key: 's3', title: t('settings.data.s3.title.label'), icon: <Server size={16} /> },
     { key: 'divider_2', isDivider: true, text: t('settings.data.divider.import_settings') },
     {
@@ -62,41 +74,33 @@ const DataSettings: FC = () => {
       icon: <FileText size={16} />
     },
     { key: 'divider_note_export', isDivider: true, text: t('settings.data.divider.note_export') },
-    { key: 'notion', title: t('settings.data.notion.title'), icon: <i className="iconfont icon-notion" /> },
+    { key: 'notion', title: t('settings.data.notion.title'), icon: <NotionIcon size={16} /> },
     { key: 'yuque', title: t('settings.data.yuque.title'), icon: <BookOpen size={16} /> },
-    { key: 'joplin', title: t('settings.data.joplin.title'), icon: <JoplinIcon /> },
-    { key: 'obsidian', title: t('settings.data.obsidian.title'), icon: <i className="iconfont icon-obsidian" /> },
-    { key: 'siyuan', title: t('settings.data.siyuan.title'), icon: <SiyuanIcon /> }
+    { key: 'joplin', title: t('settings.data.joplin.title'), icon: <JoplinIcon size={16} /> },
+    { key: 'obsidian', title: t('settings.data.obsidian.title'), icon: <ObsidianIcon size={16} /> },
+    { key: 'siyuan', title: t('settings.data.siyuan.title'), icon: <SiyuanIcon size={16} /> }
   ]
 
   return (
     <RowFlex className="flex-1">
-      <div
-        className={`flex flex-col ${settingsSubmenuScrollClassName} [&_.iconfont]:text-current [&_.iconfont]:leading-4`}>
-        <PageHeader title={t('settings.data.title')} />
-        <Scrollbar className="min-h-0 flex-1">
-          <MenuList className={settingsSubmenuListClassName}>
-            {menuItems.map((item, index) =>
-              item.isDivider ? (
-                <div key={item.key}>
-                  {index > 0 && <MenuDivider className={settingsSubmenuDividerClassName} />}
-                  <div className={settingsSubmenuSectionTitleClassName}>{item.text || ''}</div>
-                </div>
-              ) : (
-                <MenuItem
-                  key={item.key}
-                  label={item.title || ''}
-                  active={menu === item.key}
-                  onClick={() => setMenu(item.key)}
-                  icon={item.icon}
-                  className={settingsSubmenuItemClassName}
-                  labelClassName={settingsSubmenuItemLabelClassName}
-                />
-              )
-            )}
-          </MenuList>
-        </Scrollbar>
-      </div>
+      <SettingsSubmenu label={t('settings.data.title')}>
+        {menuItems.map((item, index) =>
+          item.isDivider ? (
+            <div key={item.key}>
+              {index > 0 && <MenuDivider className={settingsSubmenuDividerClassName} />}
+              <div className={settingsSubmenuSectionTitleClassName}>{item.text}</div>
+            </div>
+          ) : (
+            <SettingsSubmenuItem
+              key={item.key}
+              label={item.title}
+              active={menu === item.key}
+              onClick={() => void navigate({ to: '/settings/data', search: { panel: item.key }, replace: true })}
+              icon={item.icon}
+            />
+          )
+        )}
+      </SettingsSubmenu>
       <SettingsContentColumn theme={theme}>
         {menu === 'data' ? (
           <BasicDataSettings />

@@ -12,22 +12,36 @@
  * Note: the primary's tools + system are kept (the agent loop is built around
  * them and ai-retry can't re-shape them mid-call); the capability gate ensures a
  * skipped fallback never receives a native request shape it can't handle.
+ * Exception: GPT-6.2+ Responses fallbacks carry the prompt in `input`, so their
+ * leading system turn is rewritten to the fallback's own assembled prompt.
  */
-import { resolveLanguageModel } from '@cherrystudio/ai-core'
+import type { LanguageModelV3, LanguageModelV3Prompt } from '@ai-sdk/provider'
+import { wrapLanguageModel } from 'ai'
+
+import { type AiPlugin, resolveLanguageModel } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
+import type { ServingCredentialReceipt } from '@main/ai/provider/credential'
+import { needsPlainToolReasoning } from '@main/ai/replay/routePolicy'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { isAbortError } from '@main/utils/error'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { Assistant } from '@shared/data/types/assistant'
-import { isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+import {
+  ENDPOINT_TYPE,
+  isUniqueModelId,
+  type Model,
+  parseUniqueModelId,
+  type UniqueModelId
+} from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 import { isAudioModel, isFunctionCallingModel, isVideoModel, isVisionModel } from '@shared/utils/model'
 
-import type { AiBaseRequest, AppProviderSettingsMap } from '../../../types'
+import type { AiChatRequest, AppProviderSettingsMap } from '../../../types'
 import type { AgentOptions } from '../loop/types'
 import { buildAgentParams } from '../params/buildAgentParams'
 import type { RequestFeature } from '../params/feature'
-import type { NativeFileSupport } from '../params/nativeFileSupport'
+import { supportsOpenAIResponsesMedia, type NativeFileSupport } from '../params/nativeFileSupport'
 import type { FallbackCallOptions, FallbackResolver, RetryFallback } from './createRetryableWrap'
 import type { RetryPolicy } from './retryPolicy'
 
@@ -36,7 +50,7 @@ const logger = loggerService.withContext('ModelRetry')
 export interface BuildFallbackModelsArgs {
   // Base request shape accepted by `buildAgentParams`; kept `messages`-agnostic so
   // both streamText (UIMessage[]) and generateText (ModelMessage[]) requests fit.
-  request: AiBaseRequest & { chatId?: string; messageId?: string }
+  request: AiChatRequest & { messageId?: string }
   assistant: Assistant | undefined
   signal: AbortSignal | undefined
   /** Primary model's stored UniqueModelId — fallbacks equal to it are dropped. */
@@ -47,6 +61,12 @@ export interface BuildFallbackModelsArgs {
   requiredNativeFileSupport: NativeFileSupport
   extraFeatures: readonly RequestFeature[]
   retryPolicy: RetryPolicy
+  createUsagePlugin: (input: {
+    provider: Provider
+    model: Model
+    sdkModelId: string
+    credentialReceipt: ServingCredentialReceipt
+  }) => AiPlugin
 }
 
 const FALLBACK_CALL_OPTION_KEYS = [
@@ -63,11 +83,30 @@ const FALLBACK_CALL_OPTION_KEYS = [
 ] as const satisfies readonly (keyof AgentOptions & keyof FallbackCallOptions)[]
 
 /** Lifts the per-fallback call-option overrides from a fallback's resolved `AgentOptions`. */
-function pickFallbackCallOptions(options: AgentOptions): FallbackCallOptions | undefined {
-  const entries = FALLBACK_CALL_OPTION_KEYS.flatMap((key) =>
-    options[key] === undefined ? [] : ([[key, options[key]]] as const)
-  )
-  return entries.length > 0 ? (Object.fromEntries(entries) as FallbackCallOptions) : undefined
+function pickFallbackCallOptions(options: AgentOptions): FallbackCallOptions {
+  return {
+    ...Object.fromEntries(FALLBACK_CALL_OPTION_KEYS.map((key) => [key, options[key]])),
+    providerOptions: options.providerOptions ?? {}
+  }
+}
+
+/** Replaces the primary's leading system turn with the fallback's assembled prompt when the fallback sends it in `input`. */
+function withFallbackSystemPrompt(model: LanguageModelV3, system: string, providerOptionsKey: string): LanguageModelV3 {
+  return wrapLanguageModel({
+    model,
+    middleware: {
+      specificationVersion: 'v3',
+      transformParams: async ({ params }) => {
+        if (params.providerOptions?.[providerOptionsKey]?.instructions != null) return params
+        const [first, ...rest] = params.prompt
+        const prompt: LanguageModelV3Prompt =
+          first?.role === 'system'
+            ? [{ role: 'system', content: system }, ...rest]
+            : [{ role: 'system', content: system }, ...params.prompt]
+        return { ...params, prompt }
+      }
+    }
+  })
 }
 
 export function buildFallbackModels(args: BuildFallbackModelsArgs): FallbackResolver[] {
@@ -118,6 +157,13 @@ async function resolveFallback(
   if (!configured) return null
   const { provider, model } = configured
 
+  // The API gateway refuses a disabled provider's models, so routing here only
+  // buys an opaque 404 instead of advancing to the next fallback (issue #20547).
+  if (!provider.isEnabled) {
+    logger.info('skipping fallback whose provider is disabled', { uniqueModelId })
+    return null
+  }
+
   const required = args.requiredNativeFileSupport
   if (required.image && !isVisionModel(model)) {
     logger.info('skipping fallback without vision for an image request', { uniqueModelId })
@@ -136,15 +182,18 @@ async function resolveFallback(
     return null
   }
 
-  const { sdkConfig, plugins, options, nativeFileSupport } = await buildAgentParams({
-    request: args.request,
-    signal: args.signal,
-    provider,
-    model,
-    assistant: args.assistant,
-    extraFeatures: args.extraFeatures
-  })
-  const unsupportedNativeType = (Object.keys(required) as Array<keyof NativeFileSupport>).find(
+  const repairUsagePlugins: { current?: AiPlugin[] } = {}
+  const { sdkConfig, replayRouteId, endpointType, credentialReceipt, plugins, system, options, nativeFileSupport } =
+    await buildAgentParams({
+      request: args.request,
+      signal: args.signal,
+      provider,
+      model,
+      assistant: args.assistant,
+      extraFeatures: args.extraFeatures,
+      getRepairUsagePlugins: () => repairUsagePlugins.current ?? []
+    })
+  const unsupportedNativeType = (['image', 'pdf', 'audio', 'video'] as const).find(
     (type) => required[type] && !nativeFileSupport[type]
   )
   if (unsupportedNativeType) {
@@ -155,11 +204,41 @@ async function resolveFallback(
     return null
   }
 
+  // Retry keeps primary tools, so it cannot install Astra's required hosted video tool.
+  if (
+    required.video &&
+    supportsOpenAIResponsesMedia(provider, model, {
+      aiSdkProviderId: sdkConfig.providerId,
+      runtimeProviderId: sdkConfig.providerId,
+      endpointType
+    })
+  ) {
+    logger.info('skipping Astra video fallback requiring different tools', { uniqueModelId })
+    return null
+  }
+
+  const usagePlugin = args.createUsagePlugin({ provider, model, sdkModelId: sdkConfig.modelId, credentialReceipt })
+  repairUsagePlugins.current = [usagePlugin]
   const resolved = await resolveLanguageModel<AppProviderSettingsMap>(
     sdkConfig.providerId,
     sdkConfig.providerSettings,
     sdkConfig.modelId,
-    plugins
+    [...plugins, usagePlugin]
   )
-  return { model: resolved, options: pickFallbackCallOptions(options) }
+  const responsesNamespace = options.providerOptions?.[sdkConfig.providerOptionsKey]
+  const fallbackModel =
+    args.request.contextOwner !== 'caller' &&
+    endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES &&
+    system &&
+    responsesNamespace?.systemMessageMode === 'developer' &&
+    responsesNamespace.instructions == null
+      ? withFallbackSystemPrompt(resolved, system, sdkConfig.providerOptionsKey)
+      : resolved
+  return {
+    model: fallbackModel,
+    replayRouteId,
+    requiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
+    options: pickFallbackCallOptions(options),
+    repairToolCall: options.repairToolCall
+  }
 }

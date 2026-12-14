@@ -1,6 +1,13 @@
+import { ArrowDown, ArrowUp, ArrowUpDown, CircleAlert, Info, X } from 'lucide-react'
+import { useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import {
   Button,
   EmptyState,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   Skeleton,
   Table,
   TableBody,
@@ -18,9 +25,8 @@ import {
   type AiUsageRecordModality,
   getAiUsageRecordTotalTokens
 } from '@shared/data/types/aiUsageRecord'
-import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react'
-import { useMemo } from 'react'
-import { useTranslation } from 'react-i18next'
+import type { UniqueModelId } from '@shared/data/types/model'
+import { isFreeUsageRecord } from '@shared/utils/usagePricing'
 
 import { displayModelId, getGenerationTokensPerSecond } from './usageAnalytics'
 import { formatCost } from './usageDisplay'
@@ -45,6 +51,7 @@ interface UsageEntriesTableProps {
   entryTotal: number
   isLoading: boolean
   isRefreshing: boolean
+  error?: Error
   hasNextPage: boolean
   sortBy: AiUsageRecordListSortBy
   sortOrder: AiUsageRecordSortOrder
@@ -53,6 +60,9 @@ interface UsageEntriesTableProps {
   getProviderInfo: (id: string, snapshotName?: string | null) => { id: string; name: string }
   dateFormatter: Intl.DateTimeFormat
   timeFormatter: Intl.DateTimeFormat
+  activeFilterLabel?: string
+  onClearFilter?: () => void
+  isCherryCloudModelFree?: (uniqueModelId: UniqueModelId) => boolean | undefined
 }
 
 export function UsageEntriesTable({
@@ -60,6 +70,7 @@ export function UsageEntriesTable({
   entryTotal,
   isLoading,
   isRefreshing,
+  error,
   hasNextPage,
   sortBy,
   sortOrder,
@@ -67,7 +78,10 @@ export function UsageEntriesTable({
   onLoadNext,
   getProviderInfo,
   dateFormatter,
-  timeFormatter
+  timeFormatter,
+  activeFilterLabel,
+  onClearFilter,
+  isCherryCloudModelFree
 }: UsageEntriesTableProps) {
   const { t, i18n } = useTranslation()
   const locale = i18n.resolvedLanguage
@@ -106,9 +120,25 @@ export function UsageEntriesTable({
 
   return (
     <UsagePanel>
-      <UsagePanelHeader className="flex min-w-0 items-center justify-between gap-3">
-        <UsagePanelTitle>{t('settings.usage.explore.entries')}</UsagePanelTitle>
-        <div className="text-foreground-tertiary text-xs">
+      <UsagePanelHeader className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <UsagePanelTitle>{t('settings.usage.explore.entries')}</UsagePanelTitle>
+          {activeFilterLabel && onClearFilter && (
+            <div className="inline-flex max-w-full items-center gap-1 rounded-md border border-border bg-muted px-2 py-0.5 text-foreground text-xs">
+              <span className="truncate">{activeFilterLabel}</span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-4 shrink-0 text-muted-foreground hover:text-foreground"
+                aria-label={t('common.clear')}
+                onClick={onClearFilter}>
+                <X className="size-3" />
+              </Button>
+            </div>
+          )}
+        </div>
+        <div className="text-xs text-foreground-tertiary">
           {t('settings.usage.explore.totalEntries', { count: entryTotal })}
         </div>
       </UsagePanelHeader>
@@ -118,6 +148,10 @@ export function UsageEntriesTable({
             {Array.from({ length: 6 }, (_, index) => (
               <Skeleton key={index} className="h-9 rounded-md" />
             ))}
+          </div>
+        ) : error && entries.length === 0 ? (
+          <div role="alert">
+            <EmptyState compact icon={CircleAlert} title={t('common.error')} />
           </div>
         ) : entries.length > 0 ? (
           <>
@@ -163,6 +197,9 @@ export function UsageEntriesTable({
                   const providerName = getProviderInfo(entry.providerId ?? '', entry.providerName).name || EMPTY_VALUE
                   const createdAt = new Date(entry.createdAt)
                   const createdAtLabel = `${dateFormatter.format(createdAt)} ${timeFormatter.format(createdAt)}`
+                  const isFree = isFreeUsageRecord(entry, { isCherryCloudModelFree })
+                  const formattedCost =
+                    entry.cost !== null && entry.cost !== undefined ? formatCost(entry.cost, entry.costCurrency) : null
 
                   return (
                     <TableRow key={entry.id}>
@@ -170,17 +207,17 @@ export function UsageEntriesTable({
                         <div className="flex min-w-0 items-center gap-2">
                           <UsageModelAvatar modelId={entry.modelId} providerId={entry.providerId ?? ''} size={18} />
                           <div className="min-w-0">
-                            <div className="truncate font-medium text-foreground text-sm leading-5" title={modelName}>
+                            <div className="truncate text-sm leading-5 font-medium text-foreground" title={modelName}>
                               {modelName}
                             </div>
-                            <div className="truncate text-muted-foreground text-xs leading-4" title={providerName}>
+                            <div className="truncate text-xs leading-4 text-muted-foreground" title={providerName}>
                               {providerName}
                             </div>
                           </div>
                         </div>
                       </TableCell>
                       <TableCell className="min-w-0">
-                        <div className="min-w-0 truncate text-foreground text-sm">
+                        <div className="min-w-0 truncate text-sm text-foreground">
                           {entry.sourceId ? (
                             <UsageSourceLabel
                               sourceType={entry.sourceType}
@@ -194,7 +231,7 @@ export function UsageEntriesTable({
                           )}
                         </div>
                       </TableCell>
-                      <TableCell className="min-w-0 text-muted-foreground text-xs">
+                      <TableCell className="min-w-0 text-xs text-muted-foreground">
                         <time
                           dateTime={entry.createdAt}
                           className="block truncate whitespace-nowrap tabular-nums"
@@ -202,18 +239,59 @@ export function UsageEntriesTable({
                           {createdAtLabel}
                         </time>
                       </TableCell>
-                      <TableCell className="whitespace-nowrap text-right font-medium tabular-nums">
+                      <TableCell className="text-right font-medium whitespace-nowrap tabular-nums">
                         {totalTokens === null ? EMPTY_VALUE : formatCompactNumber(totalTokens)}
                       </TableCell>
-                      <TableCell className="whitespace-nowrap text-right tabular-nums">
-                        {entry.cost !== null && entry.cost !== undefined
-                          ? formatCost(entry.cost, entry.costCurrency)
-                          : EMPTY_VALUE}
+                      <TableCell className="text-right whitespace-nowrap tabular-nums">
+                        {isFree ? (
+                          <span className="inline-flex items-center justify-end gap-1">
+                            <span>{t('settings.usage.table.free')}</span>
+                            {entry.costSource === 'computed' && formattedCost !== null ? (
+                              <Popover>
+                                <PopoverTrigger asChild>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="size-5 shrink-0 text-muted-foreground hover:text-foreground"
+                                    aria-label={t('settings.usage.table.freeEstimateDetails')}>
+                                    <Info className="size-3.5" />
+                                  </Button>
+                                </PopoverTrigger>
+                                <PopoverContent align="end" className="w-72 space-y-2 p-3 text-left whitespace-normal">
+                                  <div className="font-medium text-foreground text-xs leading-4">
+                                    {t('settings.usage.table.freeNotCharged')}
+                                  </div>
+                                  <div className="flex items-center justify-between gap-3 text-xs leading-5">
+                                    <span className="text-muted-foreground">
+                                      {t('settings.usage.table.localEstimate')}
+                                    </span>
+                                    <span className="font-medium text-foreground tabular-nums">{formattedCost}</span>
+                                  </div>
+                                  <p className="text-[11px] text-muted-foreground leading-4">
+                                    {t('settings.usage.table.freeEstimateBasis')}
+                                  </p>
+                                </PopoverContent>
+                              </Popover>
+                            ) : null}
+                          </span>
+                        ) : formattedCost !== null ? (
+                          <span className="inline-flex flex-wrap items-baseline justify-end gap-x-1.5">
+                            {entry.costSource === 'computed' ? (
+                              <span className="text-[11px] text-foreground-tertiary leading-5">
+                                {t('chat.message.token_details.cost_estimated')}
+                              </span>
+                            ) : null}
+                            <span>{formattedCost}</span>
+                          </span>
+                        ) : (
+                          t('settings.usage.table.unpriced')
+                        )}
                       </TableCell>
-                      <TableCell className="whitespace-nowrap text-right tabular-nums">
+                      <TableCell className="text-right whitespace-nowrap tabular-nums">
                         {formatMilliseconds(entry.timeFirstTokenMs)}
                       </TableCell>
-                      <TableCell className="whitespace-nowrap text-right tabular-nums">{formatTps(tps)}</TableCell>
+                      <TableCell className="text-right whitespace-nowrap tabular-nums">{formatTps(tps)}</TableCell>
                     </TableRow>
                   )
                 })}
@@ -230,7 +308,6 @@ export function UsageEntriesTable({
         ) : (
           <EmptyState
             compact
-            preset="no-result"
             title={t('settings.usage.explore.noEntries')}
             description={t('settings.usage.explore.noEntriesDescription')}
           />

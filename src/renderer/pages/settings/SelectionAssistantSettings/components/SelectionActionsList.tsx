@@ -1,15 +1,25 @@
-import { usePreference } from '@data/hooks/usePreference'
-import { DragDropContext } from '@hello-pangea/dnd'
-import SelectionToolbarView from '@renderer/components/selection/SelectionToolbarView'
-import { SettingDivider, SettingGroup } from '@renderer/components/SettingsPrimitives'
-import { useTheme } from '@renderer/hooks/useTheme'
-import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
-import type { SelectionActionItem } from '@shared/data/preference/preferenceTypes'
 import type { FC } from 'react'
 
-import { useActionItems } from '../hooks/useSettingsActionsList'
-import ActionsList from './ActionsList'
+import { ReorderableList } from '@cherrystudio/ui'
+import { usePreference } from '@data/hooks/usePreference'
+import SelectionToolbarView from '@renderer/components/selection/SelectionToolbarView'
+import { SettingDivider, SettingGroup } from '@renderer/components/SettingsPrimitives'
+import { useExitPresence } from '@renderer/hooks/useExitPresence'
+import { useTheme } from '@renderer/hooks/useTheme'
+import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/pages/settings/settingsStyles'
+import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
+import type { SelectionActionItem } from '@shared/data/preference/preferenceTypes'
+import {
+  type AskAgentSelectionAction,
+  SELECTION_BUILTIN_ACTION_ID,
+  type SearchSelectionAction,
+  type SelectionAction
+} from '@shared/types/selection'
+
+import { ACTIONS_DIVIDER, type ActionRow, useActionItems } from '../hooks/useSettingsActionsList'
 import ActionsListDivider from './ActionsListDivider'
+import ActionsListItem from './ActionsListItem'
+import SelectionActionAskAgentModal from './SelectionActionAskAgentModal'
 import SelectionActionModelSettings from './SelectionActionModelSettings'
 import SelectionActionSearchModal from './SelectionActionSearchModal'
 import SelectionActionUserModal from './SelectionActionUserModal'
@@ -20,89 +30,97 @@ import SettingsActionsListHeader from './SettingsActionsListHeader'
 
 // Props for the main component
 interface SelectionActionsListProps {
-  actionItems: SelectionActionItem[] | undefined // List of all available actions
+  actionItems: SelectionAction[] // List of all available actions
   setActionItems: (items: SelectionActionItem[]) => void // Function to update action items
+  disabled: boolean
 }
 
-const SelectionActionsList: FC<SelectionActionsListProps> = ({ actionItems, setActionItems }) => {
+const getActionRowId = (row: ActionRow) => (row === ACTIONS_DIVIDER ? ACTIONS_DIVIDER : row.id)
+
+const SelectionActionsList: FC<SelectionActionsListProps> = ({ actionItems, setActionItems, disabled }) => {
   const {
     enabledItems,
-    disabledItems,
     customItemsCount,
     isUserModalOpen,
     isSearchModalOpen,
+    isAskAgentModalOpen,
     userEditingAction,
     setIsUserModalOpen,
     setIsSearchModalOpen,
+    setIsAskAgentModalOpen,
     handleEditActionItem,
     handleAddNewAction,
     handleUserModalOk,
     handleSearchModalOk,
+    handleAskAgentModalOk,
     handleDeleteActionItem,
     handleReset,
-    onDragEnd,
+    actionRows,
+    handleReorderRows,
     getSearchEngineInfo,
+    getAgentInfo,
     MAX_CUSTOM_ITEMS,
     MAX_ENABLED_ITEMS
   } = useActionItems(actionItems, setActionItems)
 
   const { theme } = useTheme()
   const [isCompact] = usePreference('feature.selection.compact')
+  const userModal = useExitPresence(isUserModalOpen ? true : null)
 
-  if (!actionItems || actionItems.length === 0) {
+  if (!disabled && actionItems.length === 0) {
     setActionItems(DefaultPreferences.default['feature.selection.action_items'])
   }
 
   return (
-    <SettingGroup theme={theme}>
-      <SettingsActionsListHeader
-        customItemsCount={customItemsCount}
-        maxCustomItems={MAX_CUSTOM_ITEMS}
-        onReset={handleReset}
-        onAdd={handleAddNewAction}
-      />
-
-      <SettingDivider />
-
-      <SelectionActionModelSettings />
-
-      <div className="my-6 flex items-center justify-center">
-        <SelectionToolbarView
-          actionItems={actionItems?.filter((item) => item.enabled) ?? []}
-          isCompact={isCompact}
-          handleAction={() => {}}
-          copyIconStatus="normal"
-          copyIconAnimation="none"
+    <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+      <fieldset disabled={disabled} className="min-w-0 disabled:opacity-60">
+        <SettingsActionsListHeader
+          customItemsCount={customItemsCount}
+          maxCustomItems={MAX_CUSTOM_ITEMS}
+          onReset={handleReset}
+          onAdd={handleAddNewAction}
         />
-      </div>
-
-      <DragDropContext onDragEnd={onDragEnd}>
-        <div className="flex flex-col gap-4">
-          <div className="w-full">
-            <ActionsList
-              droppableId="enabled"
-              items={enabledItems}
-              isLastEnabledItem={enabledItems.length === 1}
-              onEdit={handleEditActionItem}
-              onDelete={handleDeleteActionItem}
-              getSearchEngineInfo={getSearchEngineInfo}
-            />
-
-            <ActionsListDivider enabledCount={enabledItems.length} maxEnabled={MAX_ENABLED_ITEMS} />
-
-            <ActionsList
-              droppableId="disabled"
-              items={disabledItems}
-              isLastEnabledItem={false}
-              onEdit={handleEditActionItem}
-              onDelete={handleDeleteActionItem}
-              getSearchEngineInfo={getSearchEngineInfo}
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SelectionActionModelSettings />
+        {!disabled && (
+          <div className="flex min-h-16 items-center justify-center py-2">
+            <SelectionToolbarView
+              actionItems={actionItems.filter((item) => item.enabled)}
+              isCompact={isCompact}
+              handleAction={() => {}}
+              copyIconStatus="normal"
+              copyIconAnimation="none"
             />
           </div>
-        </div>
-      </DragDropContext>
+        )}
+        <ReorderableList
+          items={actionRows}
+          getId={getActionRowId}
+          onReorder={handleReorderRows}
+          isItemDragDisabled={(row) =>
+            disabled || row === ACTIONS_DIVIDER || (row.enabled && enabledItems.length === 1)
+          }
+          gap={0}
+          // The row wrapper is the keyboard drag stop; the radius keeps its focus halo from being square.
+          itemStyle={{ cursor: 'default', borderRadius: 'var(--radius-md)' }}
+          renderItem={(row) =>
+            row === ACTIONS_DIVIDER ? (
+              <ActionsListDivider enabledCount={enabledItems.length} maxEnabled={MAX_ENABLED_ITEMS} />
+            ) : (
+              <ActionsListItem
+                item={row}
+                dragDisabled={disabled || (row.enabled && enabledItems.length === 1)}
+                onEdit={handleEditActionItem}
+                onDelete={handleDeleteActionItem}
+                getSearchEngineInfo={getSearchEngineInfo}
+                getAgentInfo={getAgentInfo}
+              />
+            )
+          }
+        />
+      </fieldset>
 
-      {isUserModalOpen && (
+      {userModal.isPresent && (
         <SelectionActionUserModal
           isModalOpen={isUserModalOpen}
           editingAction={userEditingAction}
@@ -115,7 +133,18 @@ const SelectionActionsList: FC<SelectionActionsListProps> = ({ actionItems, setA
         isModalOpen={isSearchModalOpen}
         onOk={handleSearchModalOk}
         onCancel={() => setIsSearchModalOpen(false)}
-        currentAction={actionItems?.find((item) => item.id === 'search')}
+        currentAction={actionItems.find(
+          (item): item is SearchSelectionAction => item.isBuiltIn && item.id === SELECTION_BUILTIN_ACTION_ID.SEARCH
+        )}
+      />
+
+      <SelectionActionAskAgentModal
+        isModalOpen={isAskAgentModalOpen}
+        onOk={handleAskAgentModalOk}
+        onCancel={() => setIsAskAgentModalOpen(false)}
+        currentAction={actionItems.find(
+          (item): item is AskAgentSelectionAction => item.isBuiltIn && item.id === SELECTION_BUILTIN_ACTION_ID.ASK_AGENT
+        )}
       />
     </SettingGroup>
   )

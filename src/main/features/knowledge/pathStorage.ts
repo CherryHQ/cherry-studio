@@ -3,7 +3,17 @@ import path from 'node:path'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { copy, ensureDir, type PathReadability, probeReadable, remove, removeDir, write } from '@main/utils/file'
+import {
+  copy,
+  ensureDir,
+  type PathReadability,
+  prepareAtomicCopy,
+  type PreparedAtomicWrite,
+  probeReadable,
+  remove,
+  removeDir,
+  write
+} from '@main/utils/file'
 import { nextFreeKnowledgeRelativePath } from '@main/utils/knowledge'
 import { getFileExt } from '@main/utils/legacyFile'
 import { KnowledgeRelativePathSchema } from '@shared/data/types/knowledge'
@@ -160,6 +170,23 @@ export function reserveImportedFileRelativePath(
   return chosen
 }
 
+/**
+ * Stream `sourcePath` into a temp file beside `raw/{relativePath}` without replacing the target, so
+ * the slow copy can run off the base mutation lock; the caller `commit()`s (a rename) under the lock
+ * or `abort()`s to discard the temp file.
+ */
+export async function prepareFileCopyIntoKnowledgeBaseAt(
+  baseId: string,
+  sourcePath: string,
+  relativePath: PosixRelativeFilePath,
+  signal?: AbortSignal
+): Promise<PreparedAtomicWrite> {
+  const destPath = getKnowledgeBaseFilePath(baseId, relativePath)
+  await assertTargetAvailable(destPath)
+  await ensureDir(AbsoluteFilePathSchema.parse(path.dirname(destPath)))
+  return await prepareAtomicCopy(AbsoluteFilePathSchema.parse(sourcePath), destPath, signal)
+}
+
 export async function copyFileIntoKnowledgeBaseAt(
   baseId: string,
   sourcePath: string,
@@ -178,14 +205,21 @@ export async function copyFileIntoKnowledgeBaseAt(
   return relativePath
 }
 
-/** Write in-memory content (e.g. a captured URL snapshot) to a base-relative file. */
+/**
+ * Write in-memory content (e.g. a captured URL snapshot) to a base-relative file. `overwrite` is for
+ * re-acquisition, which rewrites an item's own already-pinned snapshot in place; `write` commits via
+ * tmp+rename, so the replacement is atomic.
+ */
 export async function writeFileIntoKnowledgeBaseAt(
   baseId: string,
   relativePath: PosixRelativeFilePath,
-  content: string
+  content: string,
+  options: { overwrite?: boolean } = {}
 ): Promise<PosixRelativeFilePath> {
   const destPath = getKnowledgeBaseFilePath(baseId, relativePath)
-  await assertTargetAvailable(destPath)
+  if (!options.overwrite) {
+    await assertTargetAvailable(destPath)
+  }
   await ensureDir(AbsoluteFilePathSchema.parse(path.dirname(destPath)))
   await write(destPath, content)
   return relativePath

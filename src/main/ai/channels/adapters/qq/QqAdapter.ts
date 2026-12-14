@@ -1,10 +1,16 @@
-import { type FileAttachment, type ImageAttachment, MAX_FILE_SIZE_BYTES } from '@main/utils/downloadAsBase64'
-import { sanitizeRemoteUrl } from '@main/utils/remoteUrlSafety'
 import { net } from 'electron'
+import { fileTypeFromBuffer } from 'file-type'
 import WebSocket from 'ws'
 
+import {
+  type FileAttachment,
+  type ImageAttachment,
+  MAX_FILE_SIZE_BYTES,
+  readResponseBytes
+} from '@main/utils/downloadAsBase64'
+import { sanitizeRemoteUrl } from '@main/utils/remoteUrlSafety'
+
 import { ChannelAdapter, type ChannelAdapterConfig, type SendMessageOptions } from '../../ChannelAdapter'
-import { registerAdapterFactory } from '../../ChannelManager'
 import { isSlashCommand } from '../../constants'
 import { splitMessage } from '../../utils'
 
@@ -135,13 +141,13 @@ class QqAdapter extends ChannelAdapter {
     return !!(this.appId && this.clientSecret)
   }
 
-  protected override async performConnect(_signal: AbortSignal): Promise<void> {
+  protected override async performConnect(signal: AbortSignal): Promise<void> {
     if (!this.appId || !this.clientSecret) {
       throw new Error('QQ Bot AppID and ClientSecret are required')
     }
 
     this.shouldStop = false
-    await this.startGateway()
+    await this.startGateway(signal)
 
     this.log.info('QQ bot started')
   }
@@ -152,7 +158,7 @@ class QqAdapter extends ChannelAdapter {
     this.log.info('QQ bot stopped')
   }
 
-  private async getAccessToken(): Promise<string> {
+  private async getAccessToken(signal?: AbortSignal): Promise<string> {
     // Check cache
     if (this.tokenCache && Date.now() < this.tokenCache.expiresAt - 60000) {
       return this.tokenCache.accessToken
@@ -164,7 +170,8 @@ class QqAdapter extends ChannelAdapter {
       body: JSON.stringify({
         appId: this.appId,
         clientSecret: this.clientSecret
-      })
+      }),
+      signal
     })
 
     if (!response.ok) {
@@ -187,9 +194,10 @@ class QqAdapter extends ChannelAdapter {
 
   private async apiRequest(
     endpoint: string,
-    options?: { method?: string; body?: Record<string, unknown> }
+    options?: { method?: string; body?: Record<string, unknown> },
+    signal?: AbortSignal
   ): Promise<Response> {
-    const token = await this.getAccessToken()
+    const token = await this.getAccessToken(signal)
     const response = await net.fetch(endpoint, {
       method: options?.method ?? 'GET',
       headers: {
@@ -197,7 +205,8 @@ class QqAdapter extends ChannelAdapter {
         'Content-Type': 'application/json',
         'X-Union-Appid': this.appId
       },
-      ...(options?.body ? { body: JSON.stringify(options.body) } : {})
+      ...(options?.body ? { body: JSON.stringify(options.body) } : {}),
+      signal
     })
 
     if (!response.ok) {
@@ -208,30 +217,33 @@ class QqAdapter extends ChannelAdapter {
     return response
   }
 
-  private async getGatewayUrl(): Promise<string> {
-    const response = await this.apiRequest(`${QQ_API_BASE}/gateway`)
+  private async getGatewayUrl(signal?: AbortSignal): Promise<string> {
+    const response = await this.apiRequest(`${QQ_API_BASE}/gateway`, undefined, signal)
     const data = (await response.json()) as { url: string }
     return data.url
   }
 
-  private async startGateway(): Promise<void> {
+  private async startGateway(signal?: AbortSignal): Promise<void> {
     if (this.isConnecting || this.shouldStop) return
     this.isConnecting = true
 
     try {
       this.cleanup()
 
-      const gatewayUrl = await this.getGatewayUrl()
+      const gatewayUrl = await this.getGatewayUrl(signal)
+      if (signal?.aborted || this.shouldStop) return
       this.log.info('Connecting to QQ gateway', { url: gatewayUrl })
 
       const ws = new WebSocket(gatewayUrl)
       this.ws = ws
 
       ws.on('open', () => {
+        if (this.ws !== ws) return
         this.log.info('QQ WebSocket connected')
       })
 
       ws.on('message', (data: Buffer) => {
+        if (this.ws !== ws) return
         this.handleWsMessage(data).catch((err) => {
           this.log.error('Error handling WS message', {
             error: err instanceof Error ? err.message : String(err)
@@ -240,6 +252,9 @@ class QqAdapter extends ChannelAdapter {
       })
 
       ws.on('close', (code, reason) => {
+        if (this.ws !== ws) return
+        this.ws = null
+        this.clearHeartbeat()
         this.markDisconnected(`WebSocket closed: ${code}`)
         this.log.warn(`WebSocket closed (code=${code}, reason=${reason.toString()})`)
         this.log.info('QQ WebSocket closed', {
@@ -250,11 +265,13 @@ class QqAdapter extends ChannelAdapter {
       })
 
       ws.on('error', (err) => {
+        if (this.ws !== ws) return
         this.log.error('QQ WebSocket error', {
           error: err.message
         })
       })
     } catch (error) {
+      if (signal?.aborted) return
       this.log.error('Failed to start QQ gateway', {
         error: error instanceof Error ? error.message : String(error)
       })
@@ -291,12 +308,16 @@ class QqAdapter extends ChannelAdapter {
         break
       case OP_RECONNECT:
         this.log.info('QQ gateway requested reconnect')
+        this.closeActiveSocket()
+        this.markDisconnected('Gateway requested reconnect')
         this.scheduleReconnect()
         break
       case OP_INVALID_SESSION:
         this.log.warn('QQ invalid session')
         this.sessionId = null
         this.lastSeq = null
+        this.closeActiveSocket()
+        this.markDisconnected('Invalid session')
         this.scheduleReconnect()
         break
     }
@@ -304,6 +325,7 @@ class QqAdapter extends ChannelAdapter {
 
   private async handleHello(data: { heartbeat_interval: number }): Promise<void> {
     // Start heartbeat
+    this.clearHeartbeat()
     this.heartbeatInterval = setInterval(() => {
       this.sendHeartbeat()
     }, data.heartbeat_interval)
@@ -552,19 +574,13 @@ class QqAdapter extends ChannelAdapter {
             const response = await net.fetch(safeUrl, {
               headers: { Authorization: `QQBot ${token}`, 'X-Union-Appid': this.appId }
             })
-            if (!response.ok) {
-              // Retry without auth header (some CDN URLs are public)
-              const retry = await net.fetch(safeUrl)
-              if (!retry.ok) return
-              const buffer = Buffer.from(await retry.arrayBuffer())
-              // `att.size` is attacker-supplied metadata; cap on the real downloaded bytes.
-              if (buffer.length > MAX_FILE_SIZE_BYTES) return
-              this.pushAttachment(att, buffer, images, files)
-            } else {
-              const buffer = Buffer.from(await response.arrayBuffer())
-              if (buffer.length > MAX_FILE_SIZE_BYTES) return
-              this.pushAttachment(att, buffer, images, files)
-            }
+            // Retry without auth header (some CDN URLs are public)
+            const download = response.ok ? response : await net.fetch(safeUrl)
+            if (!download.ok) return
+            // `att.size` is attacker-supplied metadata; cap on the real downloaded bytes.
+            const buffer = await readResponseBytes(download, MAX_FILE_SIZE_BYTES)
+            if (!buffer) return
+            await this.pushAttachment(att, buffer, images, files)
           } catch {
             this.log.warn('Failed to download QQ attachment', { filename: att.filename, url: att.url })
           }
@@ -577,15 +593,21 @@ class QqAdapter extends ChannelAdapter {
     }
   }
 
-  private pushAttachment(att: QqAttachment, buffer: Buffer, images: ImageAttachment[], files: FileAttachment[]): void {
-    const mediaType = att.content_type || 'application/octet-stream'
-    if (mediaType.startsWith('image/')) {
-      images.push({ data: buffer.toString('base64'), media_type: mediaType })
+  private async pushAttachment(
+    att: QqAttachment,
+    buffer: Buffer,
+    images: ImageAttachment[],
+    files: FileAttachment[]
+  ): Promise<void> {
+    // `att.content_type` is attacker-supplied metadata; route on the sniffed bytes instead.
+    const sniffedType = (await fileTypeFromBuffer(buffer))?.mime
+    if (sniffedType?.startsWith('image/')) {
+      images.push({ data: buffer.toString('base64'), media_type: sniffedType })
     } else {
       files.push({
         filename: att.filename || 'file',
         data: buffer.toString('base64'),
-        media_type: mediaType,
+        media_type: sniffedType || att.content_type || 'application/octet-stream',
         size: buffer.length
       })
     }
@@ -721,26 +743,33 @@ class QqAdapter extends ChannelAdapter {
     // This is a no-op
   }
 
+  private clearHeartbeat(): void {
+    if (this.heartbeatInterval) {
+      clearInterval(this.heartbeatInterval)
+      this.heartbeatInterval = null
+    }
+  }
+
+  private closeActiveSocket(): void {
+    this.clearHeartbeat()
+    const ws = this.ws
+    this.ws = null
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      ws.close()
+    }
+  }
+
   private cleanup(): void {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
     }
-    if (this.heartbeatInterval) {
-      clearInterval(this.heartbeatInterval)
-      this.heartbeatInterval = null
-    }
-    if (this.ws) {
-      if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) {
-        this.ws.close()
-      }
-      this.ws = null
-    }
+    this.closeActiveSocket()
     this.tokenCache = null
   }
 
   private scheduleReconnect(): void {
-    if (this.shouldStop) return
+    if (this.shouldStop || this.reconnectTimer) return
 
     // Detect rapid disconnects: if the connection lasted less than the threshold, it's unstable
     const connectionDuration = this.connectedAt > 0 ? Date.now() - this.connectedAt : 0
@@ -789,12 +818,8 @@ class QqAdapter extends ChannelAdapter {
   }
 }
 
-// Self-registration
-registerAdapterFactory('qq', (channel, agentId) => {
+export function createQqAdapter(config: ChannelAdapterConfig<'qq'>) {
   return new QqAdapter({
-    channelId: channel.id,
-    channelType: channel.type,
-    agentId,
-    channelConfig: channel.config
+    ...config
   })
-})
+}

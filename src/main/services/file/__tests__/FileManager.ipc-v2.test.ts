@@ -1,24 +1,28 @@
 /**
- * IPC handler registration tests for Phase 2 File channels.
+ * File entry IpcApi routes exercised against a real FileManager.
  *
- * Verifies that `createInternalEntry`, `ensureExternalEntry`,
- * `getPhysicalPath`, and `permanentDelete` channels are registered on
- * `ipcMain.handle` and that each dispatches to the corresponding FileManager
- * method. `permanentDelete` covers both `FileEntryHandle` and `FilePathHandle`
- * branches via `dispatchHandle`.
+ * Verifies the route schemas reject unsafe renderer input before FileManager
+ * writes anything, and that FileManager registers no IPC channel of its own —
+ * its renderer surface is exclusively the sender-gated IpcApi routes.
  */
 
-import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { application } from '@application'
-import { BaseService } from '@main/core/lifecycle'
-import { IpcChannel } from '@shared/IpcChannel'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
 import { ipcMain } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import { fileEntryTable } from '@data/db/schemas/file'
+import { BaseService } from '@main/core/lifecycle'
+import { fileHandlers } from '@main/ipc/handlers/file'
+import { IpcRouter } from '@main/ipc/IpcRouter'
+import type { FileEntry } from '@shared/data/types/file'
+import { IpcErrorCode } from '@shared/ipc/errors/IpcError'
+import { fileRequestSchemas } from '@shared/ipc/schemas/file'
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
@@ -28,7 +32,12 @@ vi.mock('@application', async () => {
 const { FileManager } = await import('../FileManager')
 const { danglingCache } = await import('../danglingCache')
 
-describe('FileManager v2 IPC handler registration', () => {
+const getMockService = vi.mocked(application.get).getMockImplementation()!
+const router = new IpcRouter(fileRequestSchemas, fileHandlers)
+const request = <T>(route: keyof typeof fileRequestSchemas, input: unknown) =>
+  router.dispatch(route, input, { senderId: 'w1' }) as Promise<T>
+
+describe('file entry IpcApi routes', () => {
   const dbh = setupTestDatabase()
   let tmp: string
   let internalRoot: string
@@ -43,237 +52,126 @@ describe('FileManager v2 IPC handler registration', () => {
       if (key === 'feature.files.data') {
         return filename ? path.join(internalRoot, filename) : internalRoot
       }
-      return filename ? `/mock/${key}/${filename}` : `/mock/${key}`
+      if (key === 'feature.files.intakes') {
+        return path.join(tmp, 'intakes', filename ?? '')
+      }
+      return path.join(tmp, key, filename ?? '')
     })
     BaseService.resetInstances()
     danglingCache.clear()
     vi.mocked(ipcMain.handle).mockClear()
+    vi.mocked(ipcMain.on).mockClear()
     fm = new FileManager()
     // `onInit` is `protected` (lifecycle contract); bracket access is the
     // canonical test-only escape hatch to drive the init sequence without
     // requiring a public wrapper just for tests.
     await (fm as unknown as { onInit(): Promise<void> }).onInit()
+    vi.mocked(application.get).mockImplementation((name: string) =>
+      name === 'FileManager' ? fm : getMockService(name as never)
+    )
   })
 
   afterEach(async () => {
     await rm(tmp, { recursive: true, force: true })
   })
 
-  it('does not register files-page dangling handlers on legacy File_* channels', () => {
-    const registeredChannels = vi.mocked(ipcMain.handle).mock.calls.map(([channel]) => channel)
-    expect(registeredChannels).not.toContain('file:getDanglingState')
-    expect(registeredChannels).not.toContain('file:batchGetDanglingStates')
-  })
-
-  it('registers File:createInternalEntry IPC channel', () => {
-    const registeredChannels = vi.mocked(ipcMain.handle).mock.calls.map(([channel]) => channel)
-    expect(registeredChannels).toContain(IpcChannel.File_CreateInternalEntry)
-  })
-
-  it('registers File:ensureExternalEntry IPC channel', () => {
-    const registeredChannels = vi.mocked(ipcMain.handle).mock.calls.map(([channel]) => channel)
-    expect(registeredChannels).toContain(IpcChannel.File_EnsureExternalEntry)
-  })
-
-  it('registers File:getPhysicalPath IPC channel', () => {
-    const registeredChannels = vi.mocked(ipcMain.handle).mock.calls.map(([channel]) => channel)
-    expect(registeredChannels).toContain(IpcChannel.File_GetPhysicalPath)
-  })
-
-  it('createInternalEntry handler creates a file from bytes and returns a FileEntry', async () => {
-    const handler = vi.mocked(ipcMain.handle).mock.calls.find(([ch]) => ch === IpcChannel.File_CreateInternalEntry)?.[1]
-    expect(handler).toBeDefined()
-
-    const params = {
-      source: 'bytes' as const,
+  it('create_internal_entry creates a file from bytes and returns a FileEntry', async () => {
+    const result = await request<FileEntry>('file.create_internal_entry', {
+      source: 'bytes',
       data: new Uint8Array([104, 101, 108, 108, 111]),
       name: 'hello',
       ext: 'txt',
-      cleanupPolicy: 'manual' as const
-    }
-    const result = await handler!({} as never, params)
+      cleanupPolicy: 'manual'
+    })
 
-    expect(result.origin).toBe('internal')
-    expect(result.name).toBe('hello')
-    expect(result.ext).toBe('txt')
-    expect(result.size).toBe(5)
+    expect(result).toMatchObject({ origin: 'internal', name: 'hello', ext: 'txt', size: 5 })
   })
 
-  it('ensureExternalEntry handler upserts an external entry', async () => {
+  it('ensure_external_entry upserts an external entry', async () => {
     const extFile = path.join(tmp, 'external.pdf')
     await writeFile(extFile, '%PDF-1.4')
 
-    const handler = vi.mocked(ipcMain.handle).mock.calls.find(([ch]) => ch === IpcChannel.File_EnsureExternalEntry)?.[1]
-    expect(handler).toBeDefined()
-
-    const result = await handler!({} as never, { externalPath: extFile, cleanupPolicy: 'manual' })
-    expect(result.origin).toBe('external')
-    expect(result.externalPath).toBe(extFile)
-    expect(result.name).toBe('external')
-    expect(result.ext).toBe('pdf')
+    const result = await request<FileEntry>('file.ensure_external_entry', {
+      externalPath: extFile,
+      cleanupPolicy: 'manual'
+    })
+    expect(result).toMatchObject({ origin: 'external', externalPath: extFile, name: 'external', ext: 'pdf' })
 
     // Idempotent — second call returns the same entry
-    const result2 = await handler!({} as never, { externalPath: extFile, cleanupPolicy: 'manual' })
+    const result2 = await request<FileEntry>('file.ensure_external_entry', {
+      externalPath: extFile,
+      cleanupPolicy: 'manual'
+    })
     expect(result2.id).toBe(result.id)
   })
 
-  it('createInternalEntry rejects unsafe bytes.name at the schema boundary', async () => {
-    const handler = vi.mocked(ipcMain.handle).mock.calls.find(([ch]) => ch === IpcChannel.File_CreateInternalEntry)?.[1]
-    // path separator
+  it.each([
+    ['a path separator', '../etc/passwd'],
+    ['a null byte', 'a\0b'],
+    ['a whitespace-only name', '   ']
+  ])('create_internal_entry rejects bytes.name with %s at the schema boundary', async (_label, name) => {
     await expect(
-      handler!({} as never, {
-        source: 'bytes' as const,
+      request('file.create_internal_entry', {
+        source: 'bytes',
         data: new Uint8Array([1]),
-        name: '../etc/passwd',
+        name,
         ext: 'txt',
         cleanupPolicy: 'manual'
       })
-    ).rejects.toThrow()
-    // null byte
-    await expect(
-      handler!({} as never, {
-        source: 'bytes' as const,
-        data: new Uint8Array([1]),
-        name: 'a\0b',
-        ext: 'txt',
-        cleanupPolicy: 'manual'
-      })
-    ).rejects.toThrow()
-    // whitespace-only
-    await expect(
-      handler!({} as never, {
-        source: 'bytes' as const,
-        data: new Uint8Array([1]),
-        name: '   ',
-        ext: 'txt',
-        cleanupPolicy: 'manual'
-      })
-    ).rejects.toThrow()
+    ).rejects.toMatchObject({ code: IpcErrorCode.VALIDATION_FAILED })
   })
 
-  it('createInternalEntry rejects malformed url at the schema boundary', async () => {
-    const handler = vi.mocked(ipcMain.handle).mock.calls.find(([ch]) => ch === IpcChannel.File_CreateInternalEntry)?.[1]
+  it('create_internal_entry rejects malformed url at the schema boundary', async () => {
     await expect(
-      handler!({} as never, { source: 'url' as const, url: 'not-a-url', cleanupPolicy: 'manual' })
-    ).rejects.toThrow()
+      request('file.create_internal_entry', { source: 'url', url: 'not-a-url', cleanupPolicy: 'manual' })
+    ).rejects.toMatchObject({ code: IpcErrorCode.VALIDATION_FAILED })
   })
 
-  it('createInternalEntry rejects renderer-supplied contentHash at the schema boundary', async () => {
-    const handler = vi.mocked(ipcMain.handle).mock.calls.find(([ch]) => ch === IpcChannel.File_CreateInternalEntry)?.[1]
+  it('create_internal_entry rejects renderer-supplied contentHash at the schema boundary', async () => {
+    // Every other field is valid, so only the renderer-supplied contentHash can trip the rejection.
     await expect(
-      handler!({} as never, {
-        source: 'bytes' as const,
+      request('file.create_internal_entry', {
+        source: 'bytes',
         data: new Uint8Array([1]),
         name: 'payload',
         ext: 'bin',
+        cleanupPolicy: 'manual',
         contentHash: 'xxh3-64:deadbeefdeadbeef'
       })
-    ).rejects.toThrow()
+    ).rejects.toMatchObject({ code: IpcErrorCode.VALIDATION_FAILED })
+    // The rejection must happen at the schema boundary, before any DB row or file is written.
+    expect(await dbh.db.select().from(fileEntryTable)).toHaveLength(0)
+    expect(await readdir(internalRoot)).toHaveLength(0)
   })
 
-  it('createInternalEntry rejects relative path source at the schema boundary', async () => {
-    const handler = vi.mocked(ipcMain.handle).mock.calls.find(([ch]) => ch === IpcChannel.File_CreateInternalEntry)?.[1]
+  it('create_internal_entry rejects relative path source at the schema boundary', async () => {
     await expect(
-      handler!({} as never, { source: 'path' as const, path: 'relative/file.txt', cleanupPolicy: 'manual' })
-    ).rejects.toThrow()
+      request('file.create_internal_entry', { source: 'path', path: 'relative/file.txt', cleanupPolicy: 'manual' })
+    ).rejects.toMatchObject({ code: IpcErrorCode.VALIDATION_FAILED })
   })
 
-  it('ensureExternalEntry rejects relative externalPath at the schema boundary', async () => {
-    const handler = vi.mocked(ipcMain.handle).mock.calls.find(([ch]) => ch === IpcChannel.File_EnsureExternalEntry)?.[1]
-    await expect(handler!({} as never, { externalPath: 'relative.pdf', cleanupPolicy: 'manual' })).rejects.toThrow()
+  it('ensure_external_entry rejects relative externalPath at the schema boundary', async () => {
+    await expect(
+      request('file.ensure_external_entry', { externalPath: 'relative.pdf', cleanupPolicy: 'manual' })
+    ).rejects.toMatchObject({ code: IpcErrorCode.VALIDATION_FAILED })
   })
 
-  it('getPhysicalPath handler returns the filesystem path for an internal entry', async () => {
-    // First create an entry so we have a valid id
-    const createHandler = vi
-      .mocked(ipcMain.handle)
-      .mock.calls.find(([ch]) => ch === IpcChannel.File_CreateInternalEntry)?.[1]
-    const entry = await createHandler!({} as never, {
-      source: 'bytes' as const,
+  it('get_physical_path returns the filesystem path for an internal entry', async () => {
+    const entry = await request<FileEntry>('file.create_internal_entry', {
+      source: 'bytes',
       data: new Uint8Array([1, 2, 3]),
       name: 'data',
       ext: 'bin',
       cleanupPolicy: 'manual'
     })
 
-    const getPathHandler = vi
-      .mocked(ipcMain.handle)
-      .mock.calls.find(([ch]) => ch === IpcChannel.File_GetPhysicalPath)?.[1]
-    expect(getPathHandler).toBeDefined()
-
-    const physicalPath = await getPathHandler!({} as never, { id: entry.id })
+    const physicalPath = await request<string>('file.get_physical_path', { id: entry.id })
     expect(physicalPath).toContain(entry.id)
     expect(physicalPath).toContain('bin')
   })
 
-  it('registers File:permanentDelete IPC channel', () => {
-    const registeredChannels = vi.mocked(ipcMain.handle).mock.calls.map(([channel]) => channel)
-    expect(registeredChannels).toContain(IpcChannel.File_PermanentDelete)
-  })
-
-  it('permanentDelete entry-handle removes an internal entry row and physical file', async () => {
-    // Create an internal entry so we have a known id + physical path
-    const createHandler = vi
-      .mocked(ipcMain.handle)
-      .mock.calls.find(([ch]) => ch === IpcChannel.File_CreateInternalEntry)?.[1]
-    const entry = await createHandler!({} as never, {
-      source: 'bytes' as const,
-      data: new Uint8Array([72, 101, 108, 108, 111]),
-      name: 'todelete',
-      ext: 'txt',
-      cleanupPolicy: 'manual'
-    })
-
-    // Resolve the physical path before deletion so we can check it afterward
-    const getPathHandler = vi
-      .mocked(ipcMain.handle)
-      .mock.calls.find(([ch]) => ch === IpcChannel.File_GetPhysicalPath)?.[1]
-    const physicalPath = await getPathHandler!({} as never, { id: entry.id })
-
-    const deleteHandler = vi
-      .mocked(ipcMain.handle)
-      .mock.calls.find(([ch]) => ch === IpcChannel.File_PermanentDelete)?.[1]
-    expect(deleteHandler).toBeDefined()
-
-    // Entry-handle branch
-    await expect(deleteHandler!({} as never, { kind: 'entry', entryId: entry.id })).resolves.toBeUndefined()
-
-    // Physical file must be gone
-    await expect(access(physicalPath)).rejects.toThrow()
-  })
-
-  it('permanentDelete entry-handle throws when the id does not exist', async () => {
-    const deleteHandler = vi
-      .mocked(ipcMain.handle)
-      .mock.calls.find(([ch]) => ch === IpcChannel.File_PermanentDelete)?.[1]
-    expect(deleteHandler).toBeDefined()
-
-    // Use a valid UUID that was never inserted — DB lookup will reject it
-    const nonExistentId = '123e4567-e89b-4d3c-a456-426614174000'
-    await expect(deleteHandler!({} as never, { kind: 'entry', entryId: nonExistentId })).rejects.toThrow()
-  })
-
-  it('permanentDelete path-handle removes the file at the given path', async () => {
-    // Stage a real file outside the entry system
-    const orphan = path.join(tmp, 'orphan.txt')
-    await writeFile(orphan, 'bye')
-
-    const deleteHandler = vi
-      .mocked(ipcMain.handle)
-      .mock.calls.find(([ch]) => ch === IpcChannel.File_PermanentDelete)?.[1]
-    await expect(deleteHandler!({} as never, { kind: 'path', path: orphan })).resolves.toBeUndefined()
-    await expect(access(orphan)).rejects.toThrow()
-  })
-
-  it('permanentDelete rejects malformed handles at the schema boundary', async () => {
-    const deleteHandler = vi
-      .mocked(ipcMain.handle)
-      .mock.calls.find(([ch]) => ch === IpcChannel.File_PermanentDelete)?.[1]
-    // Missing discriminant
-    await expect(deleteHandler!({} as never, { entryId: 'x' })).rejects.toThrow()
-    // Unknown kind
-    await expect(deleteHandler!({} as never, { kind: 'virtual', path: '/tmp/x' })).rejects.toThrow()
-    // path-handle with a relative path
-    await expect(deleteHandler!({} as never, { kind: 'path', path: 'relative.txt' })).rejects.toThrow()
+  it('registers no IPC channel of its own, so every renderer call passes the IpcApi sender gate', () => {
+    expect(ipcMain.handle).not.toHaveBeenCalled()
+    expect(ipcMain.on).not.toHaveBeenCalled()
   })
 })

@@ -1,6 +1,7 @@
 import { loggerService } from '@logger'
 import i18n from '@renderer/i18n/resolver'
 
+import { importTimestamp } from '../importTimestamp'
 import type { ConversationImporter, ImportConversation, ImportMessageNode, ImportResult } from '../types'
 
 const logger = loggerService.withContext('ChatgptImporter')
@@ -27,6 +28,8 @@ const extractTextParts = (parts: unknown[] = []): string[] =>
  * ChatGPT Export Format Types
  */
 interface ChatGPTMessage {
+  create_time?: number | null
+  update_time?: number | null
   author: {
     role: 'user' | 'assistant' | 'system' | 'tool'
   }
@@ -45,6 +48,7 @@ interface ChatGPTNode {
 interface ChatGPTConversation {
   title: string
   create_time: number
+  update_time?: number | null
   mapping: Record<string, ChatGPTNode>
   current_node?: string
 }
@@ -64,6 +68,10 @@ export class ChatgptImporter implements ConversationImporter {
     try {
       const parsed = JSON.parse(fileContent)
       const conversations = Array.isArray(parsed) ? parsed : [parsed]
+
+      // An empty list is not a ChatGPT export; reject it up front instead of
+      // letting parse() throw `no_conversations` later (aligns with AnthropicImporter).
+      if (conversations.length === 0) return false
 
       // Check if it has the basic ChatGPT conversation structure
       return conversations.every(
@@ -144,6 +152,8 @@ export class ChatgptImporter implements ConversationImporter {
 
     return {
       sourceId,
+      createdAt: importTimestamp(chatgptMessage.create_time),
+      updatedAt: importTimestamp(chatgptMessage.update_time),
       ...(parentSourceId ? { parentSourceId } : {}),
       role,
       parts: [{ type: 'text', text: content }],
@@ -170,9 +180,16 @@ export class ChatgptImporter implements ConversationImporter {
         return extractTextParts(message.content?.parts).some((part) => part.trim().length > 0) ? [sourceId] : []
       })
     )
+    // Walk up the parent chain until an imported message is reached, so filtered-out
+    // messages (and the export's null-message root sentinel) never leak into the
+    // imported tree. The visited set keeps cyclic parent pointers in malformed exports
+    // from hanging (aligns with AnthropicImporter.resolveUsableSourceId).
     const resolveImportedNodeId = (sourceId?: string): string | undefined => {
+      const visited = new Set<string>()
       let candidate = sourceId
       while (candidate && !importedNodeIds.has(candidate)) {
+        if (visited.has(candidate)) return undefined
+        visited.add(candidate)
         candidate = conversation.mapping[candidate]?.parent
       }
       return candidate
@@ -184,6 +201,8 @@ export class ChatgptImporter implements ConversationImporter {
 
     return {
       name: conversation.title || i18n.t('import.chatgpt.untitled_conversation'),
+      createdAt: importTimestamp(conversation.create_time),
+      lastActivityAt: importTimestamp(conversation.update_time),
       messages,
       activeSourceId: resolveImportedNodeId(conversation.current_node) ?? messages.at(-1)?.sourceId
     }

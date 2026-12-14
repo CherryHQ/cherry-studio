@@ -1,17 +1,30 @@
-import { Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tooltip } from '@cherrystudio/ui'
-import type { Model } from '@shared/data/types/model'
+import { isEqual } from 'es-toolkit/compat'
 import type { TFunction } from 'i18next'
 import { Plus, Trash2 } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import {
+  Button,
+  InputNumber,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Tooltip
+} from '@cherrystudio/ui'
+import type { Model } from '@shared/data/types/model'
+
 import ProviderField from '../../primitives/ProviderField'
 import { drawerClasses } from '../../primitives/ProviderSettingsPrimitives'
 import {
   appendModelPricingTier,
+  buildModelImagePricing,
   buildModelPricingFromDraft,
   clearModelPricingDraftError,
   createModelPricingDraft,
+  getModelImagePriceDraft,
   getModelPricingCurrencySymbol,
   isModelPricingCurrencySymbol,
   MODEL_PRICING_CURRENCY_SYMBOLS,
@@ -26,14 +39,9 @@ import {
 } from './modelPricing'
 
 interface ModelPricingFieldsProps {
+  retrySave: boolean
   pricing: Model['pricing']
   onCommit: (pricing: NonNullable<Model['pricing']>) => void
-}
-
-/** Keeps digits and at most one decimal point, so the field never holds a non-numeric draft. */
-function sanitizePriceInput(value: string): string {
-  const [integerPart, ...fractionParts] = value.replace(/[^\d.]/g, '').split('.')
-  return fractionParts.length > 0 ? `${integerPart}.${fractionParts.join('')}` : integerPart
 }
 
 interface TierPriceFieldProps {
@@ -44,9 +52,8 @@ interface TierPriceFieldProps {
   value: string
   currencySymbol: ModelPricingCurrencySymbol
   error?: string
-  optional?: boolean
   onChange: (field: ModelPricingDraftField, value: string) => void
-  onBlur: () => void
+  onCommit: (field: ModelPricingDraftField, value: string) => void
 }
 
 function TierPriceField({
@@ -57,9 +64,8 @@ function TierPriceField({
   value,
   currencySymbol,
   error,
-  optional = false,
   onChange,
-  onBlur
+  onCommit
 }: TierPriceFieldProps) {
   const { t } = useTranslation()
   const errorId = `model-pricing-tier-${tierIndex}-${field}-error`
@@ -77,18 +83,18 @@ function TierPriceField({
         ) : null
       }>
       <div className={drawerClasses.responsiveValueRow}>
-        <Input
-          type="text"
-          inputMode="decimal"
-          required={!optional}
+        <InputNumber
+          min={0}
           aria-label={ariaLabel}
           aria-invalid={Boolean(error)}
           aria-describedby={error ? errorId : undefined}
-          value={value}
-          placeholder={optional ? t('models.price.use_input_price') : '0.00'}
+          value={value === '' ? null : Number(value)}
+          placeholder={t(
+            field === 'inputPrice' || field === 'outputPrice' ? 'common.unknown' : 'models.price.use_input_price'
+          )}
           className={drawerClasses.input}
-          onChange={(event) => onChange(field, sanitizePriceInput(event.target.value))}
-          onBlur={onBlur}
+          onValueChange={(next) => onChange(field, next === null ? '' : String(next))}
+          onBlur={(next) => onCommit(field, next === null ? '' : String(next))}
         />
         <span className={drawerClasses.valueSuffix}>
           {currencySymbol} / {t('models.price.million_tokens')}
@@ -104,7 +110,7 @@ interface ModelPricingTierFieldsProps {
   currencySymbol: ModelPricingCurrencySymbol
   errors: Partial<Record<ModelPricingDraftField, string>>
   onChange: (tierIndex: number, field: ModelPricingDraftField, value: string) => void
-  onBlur: () => void
+  onCommit: (tierIndex: number, field: ModelPricingDraftField, value: string) => void
   onRemove: (tierIndex: number) => void
 }
 
@@ -114,7 +120,7 @@ function ModelPricingTierFields({
   currencySymbol,
   errors,
   onChange,
-  onBlur,
+  onCommit,
   onRemove
 }: ModelPricingTierFieldsProps) {
   const { t } = useTranslation()
@@ -171,18 +177,19 @@ function ModelPricingTierFields({
               {errors.minInputTokens ?? t('models.price.min_input_tokens_help')}
             </div>
           }>
-          <Input
-            type="text"
-            inputMode="numeric"
+          {/* No `min`: the real floor is the previous tier's boundary, which the field cannot
+              know, so `buildModelPricingDraft` stays the only judge of what is valid here. */}
+          <InputNumber
+            step={1}
             required
             aria-label={minInputTokensAriaLabel}
             aria-invalid={Boolean(errors.minInputTokens)}
             aria-describedby={minInputTokensHelpId}
-            value={tier.minInputTokens}
+            value={tier.minInputTokens === '' ? null : Number(tier.minInputTokens)}
             placeholder="0"
             className={drawerClasses.input}
-            onChange={(event) => onChange(tierIndex, 'minInputTokens', event.target.value.replace(/[^\d]/g, ''))}
-            onBlur={onBlur}
+            onValueChange={(value) => onChange(tierIndex, 'minInputTokens', value === null ? '' : String(value))}
+            onBlur={(value) => onCommit(tierIndex, 'minInputTokens', value === null ? '' : String(value))}
           />
         </ProviderField>
       ) : null}
@@ -196,7 +203,7 @@ function ModelPricingTierFields({
         currencySymbol={currencySymbol}
         error={errors.inputPrice}
         onChange={(field, value) => onChange(tierIndex, field, value)}
-        onBlur={onBlur}
+        onCommit={(field, value) => onCommit(tierIndex, field, value)}
       />
       <TierPriceField
         tierIndex={tierIndex}
@@ -207,7 +214,7 @@ function ModelPricingTierFields({
         currencySymbol={currencySymbol}
         error={errors.outputPrice}
         onChange={(field, value) => onChange(tierIndex, field, value)}
-        onBlur={onBlur}
+        onCommit={(field, value) => onCommit(tierIndex, field, value)}
       />
       <TierPriceField
         tierIndex={tierIndex}
@@ -217,9 +224,8 @@ function ModelPricingTierFields({
         value={tier.cacheReadPrice}
         currencySymbol={currencySymbol}
         error={errors.cacheReadPrice}
-        optional
         onChange={(field, value) => onChange(tierIndex, field, value)}
-        onBlur={onBlur}
+        onCommit={(field, value) => onCommit(tierIndex, field, value)}
       />
       <TierPriceField
         tierIndex={tierIndex}
@@ -229,9 +235,8 @@ function ModelPricingTierFields({
         value={tier.cacheWritePrice}
         currencySymbol={currencySymbol}
         error={errors.cacheWritePrice}
-        optional
         onChange={(field, value) => onChange(tierIndex, field, value)}
-        onBlur={onBlur}
+        onCommit={(field, value) => onCommit(tierIndex, field, value)}
       />
     </div>
   )
@@ -259,29 +264,57 @@ function translateErrors(errors: ModelPricingDraftErrors, t: TFunction) {
   )
 }
 
-export function ModelPricingFields({ pricing, onCommit }: ModelPricingFieldsProps) {
+export function ModelPricingFields({ pricing, retrySave, onCommit }: ModelPricingFieldsProps) {
   const { t } = useTranslation()
+  const [unit, setUnit] = useState<'token' | 'image'>(() =>
+    getModelImagePriceDraft(pricing) === '' ? 'token' : 'image'
+  )
+  const [imagePrice, setImagePrice] = useState(() => getModelImagePriceDraft(pricing))
+  const [imageError, setImageError] = useState<ModelPricingDraftError>()
   const [currencySymbol, setCurrencySymbol] = useState<ModelPricingCurrencySymbol>(() =>
     getModelPricingCurrencySymbol(pricing)
   )
   const [draft, setDraft] = useState<ModelPricingDraft>(() => createModelPricingDraft(pricing))
   const [errors, setErrors] = useState<ModelPricingDraftErrors>([])
 
+  const commitImagePrice = (nextPrice?: string, nextCurrencySymbol = currencySymbol) => {
+    const result = buildModelImagePricing(pricing, nextCurrencySymbol, nextPrice)
+    if (nextPrice !== undefined) setImageError(result.error)
+    if (result.pricing) onCommit(result.pricing)
+  }
+
   const commitDraft = useCallback(
     (nextDraft: ModelPricingDraft, nextCurrencySymbol: ModelPricingCurrencySymbol = currencySymbol) => {
       const result = buildModelPricingFromDraft(pricing, nextDraft, nextCurrencySymbol)
       setErrors(result.errors)
-      if (result.pricing) {
+      if (
+        result.pricing &&
+        (retrySave ||
+          nextCurrencySymbol !== getModelPricingCurrencySymbol(pricing) ||
+          !isEqual(nextDraft, createModelPricingDraft(pricing)))
+      ) {
         onCommit(result.pricing)
       }
     },
-    [currencySymbol, onCommit, pricing]
+    [currencySymbol, onCommit, pricing, retrySave]
   )
 
   const handleTierChange = useCallback((tierIndex: number, field: ModelPricingDraftField, value: string) => {
     setDraft((current) => updateModelPricingTier(current, tierIndex, field, value))
     setErrors((current) => clearModelPricingDraftError(current, tierIndex, field))
   }, [])
+
+  const handleTierCommit = useCallback(
+    (tierIndex: number, field: ModelPricingDraftField, value: string) => {
+      // Commit the next draft rather than the rendered one: `setDraft` above has
+      // not taken effect yet in this tick.
+      const nextDraft = updateModelPricingTier(draft, tierIndex, field, value)
+      setDraft(nextDraft)
+      setErrors((current) => clearModelPricingDraftError(current, tierIndex, field))
+      commitDraft(nextDraft)
+    },
+    [commitDraft, draft]
+  )
 
   const handleAddTier = useCallback(() => {
     setDraft((current) => appendModelPricingTier(current))
@@ -312,7 +345,8 @@ export function ModelPricingFields({ pricing, onCommit }: ModelPricingFieldsProp
               }
 
               setCurrencySymbol(nextValue)
-              commitDraft(draft, nextValue)
+              if (unit === 'image') commitImagePrice(undefined, nextValue)
+              else commitDraft(draft, nextValue)
             }}>
             <SelectTrigger aria-label={t('models.price.currency')} className={drawerClasses.selectTrigger}>
               <SelectValue />
@@ -328,31 +362,84 @@ export function ModelPricingFields({ pricing, onCommit }: ModelPricingFieldsProp
         </div>
       </ProviderField>
 
-      <div className={drawerClasses.helpText}>{t('models.price.cache_fallback_help')}</div>
+      <ProviderField
+        title={t('models.price.unit')}
+        titleClassName={drawerClasses.fieldTitle}
+        help={<div className={drawerClasses.helpText}>{t('models.price.unit_help')}</div>}>
+        <Select value={unit} onValueChange={(value) => (value === 'token' || value === 'image') && setUnit(value)}>
+          <SelectTrigger aria-label={t('models.price.unit')} className={drawerClasses.selectTrigger}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className={drawerClasses.selectContent}>
+            <SelectItem value="token">{t('models.price.million_tokens')}</SelectItem>
+            <SelectItem value="image">{t('models.price.image')}</SelectItem>
+          </SelectContent>
+        </Select>
+      </ProviderField>
 
-      <div className="space-y-3.5">
-        {draft.tiers.map((tier, tierIndex) => (
-          <ModelPricingTierFields
-            key={tierIndex}
-            tier={tier}
-            tierIndex={tierIndex}
-            currencySymbol={currencySymbol}
-            errors={translatedErrors[tierIndex] ?? {}}
-            onChange={handleTierChange}
-            onBlur={() => commitDraft(draft)}
-            onRemove={handleRemoveTier}
-          />
-        ))}
-      </div>
+      {unit === 'image' ? (
+        <ProviderField
+          title={t('models.price.per_image')}
+          titleClassName={drawerClasses.fieldTitle}
+          help={
+            <div
+              id="model-image-price-help"
+              role={imageError ? 'alert' : undefined}
+              className={imageError ? drawerClasses.errorText : drawerClasses.helpText}>
+              {getPricingErrorMessage(imageError, t) ?? t('models.price.image_help')}
+            </div>
+          }>
+          <div className={drawerClasses.responsiveValueRow}>
+            <InputNumber
+              aria-label={t('models.price.per_image')}
+              aria-invalid={Boolean(imageError)}
+              aria-describedby="model-image-price-help"
+              value={imagePrice === '' ? null : Number(imagePrice)}
+              className={drawerClasses.input}
+              onValueChange={(value) => {
+                setImagePrice(value === null ? '' : String(value))
+                setImageError(undefined)
+              }}
+              onBlur={(value) => {
+                const nextPrice = value === null ? '' : String(value)
+                setImagePrice(nextPrice)
+                if (nextPrice !== getModelImagePriceDraft(pricing)) commitImagePrice(nextPrice)
+              }}
+            />
+            <span className={drawerClasses.valueSuffix}>
+              {currencySymbol} / {t('models.price.image')}
+            </span>
+          </div>
+        </ProviderField>
+      ) : (
+        <>
+          <div className={drawerClasses.helpText}>{t('models.price.cache_fallback_help')}</div>
 
-      <Button
-        type="button"
-        variant="outline"
-        className="h-auto w-full gap-1.5 rounded-md border-border-subtle border-dashed py-2 text-muted-foreground text-xs shadow-none hover:border-border-strong hover:bg-accent/40 hover:text-foreground"
-        onClick={handleAddTier}>
-        <Plus aria-hidden className="size-3.5" />
-        {t('models.price.add_tier')}
-      </Button>
+          <div className="space-y-3.5">
+            {draft.tiers.map((tier, tierIndex) => (
+              <ModelPricingTierFields
+                key={tierIndex}
+                tier={tier}
+                tierIndex={tierIndex}
+                currencySymbol={currencySymbol}
+                errors={translatedErrors[tierIndex] ?? {}}
+                onChange={handleTierChange}
+                onCommit={handleTierCommit}
+                onRemove={handleRemoveTier}
+              />
+            ))}
+          </div>
+
+          <Button
+            type="button"
+            variant="outline"
+            className="h-auto w-full gap-1.5 rounded-md border-border-subtle border-dashed py-2 text-muted-foreground text-xs shadow-none hover:border-border-strong hover:bg-accent/40 hover:text-foreground"
+            onClick={handleAddTier}>
+            <Plus aria-hidden className="size-3.5" />
+            {t('models.price.add_tier')}
+          </Button>
+        </>
+      )}
     </>
   )
 }

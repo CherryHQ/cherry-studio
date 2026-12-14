@@ -5,17 +5,22 @@ import {
   type BashToolInput as BashToolInputType,
   type BashToolOutput as BashToolOutputType
 } from '../shared/agentToolTypes'
-import { SkeletonValue, ToolHeader, TruncatedIndicator } from '../shared/GenericTools'
+import { SkeletonValue, TruncatedIndicator } from '../shared/GenericTools'
 import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { truncateOutput } from '../shared/truncateOutput'
-import { TerminalOutput } from './TerminalOutput'
+import ToolHeader from '../ToolHeader'
+import { TerminalMetadataBadges, TerminalOutput } from './TerminalOutput'
 
 export function BashTool({
   input,
-  output
+  output,
+  hasError,
+  terminal
 }: {
   input?: BashToolInputType
   output?: BashToolOutputType
+  hasError?: boolean
+  terminal?: { truncated?: boolean; exitCode?: number; signal?: string }
 }): ToolDisclosureItem {
   const { t } = useTranslation()
   const command = input?.command
@@ -37,12 +42,21 @@ export function BashTool({
         {/* Output 输出区域 */}
         {truncatedOutput ? (
           <div>
-            <div className="mb-1 font-medium text-muted-foreground text-xs">{t('message.tools.sections.output')}</div>
+            <div className="mb-1 font-medium text-muted-foreground text-xs">
+              {t(hasError ? 'message.tools.status.error' : 'message.tools.sections.output')}
+            </div>
             <TerminalOutput content={truncatedOutput} maxHeight="15rem" />
             {isTruncated && <TruncatedIndicator originalLength={originalLength} />}
           </div>
         ) : (
           <SkeletonValue value={null} width="100%" fallback={null} />
+        )}
+        {terminal && (
+          <TerminalMetadataBadges
+            exitCode={terminal.exitCode}
+            signal={terminal.signal}
+            truncated={terminal.truncated}
+          />
         )}
       </div>
     )

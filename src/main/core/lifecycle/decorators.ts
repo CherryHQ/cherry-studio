@@ -1,5 +1,4 @@
 import 'reflect-metadata'
-
 import { type ErrorStrategy, Phase, type ServiceCondition, type ServiceConstructor } from './types'
 
 /** Metadata keys for decorator storage */
@@ -66,14 +65,6 @@ export function ServicePhase(phase: Phase): ClassDecorator {
   return (target) => {
     Reflect.defineMetadata(METADATA_KEYS.PHASE, phase, target)
   }
-}
-
-/**
- * Get whether a class is marked as injectable
- * @param target - Class constructor
- */
-export function isInjectable(target: ServiceConstructor): boolean {
-  return Reflect.getMetadata(METADATA_KEYS.INJECTABLE, target) === true
 }
 
 /**

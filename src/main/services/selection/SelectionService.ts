@@ -1,11 +1,5 @@
-import { application } from '@application'
-import { loggerService } from '@logger'
-import { createLatestReconciler, type LatestReconciler } from '@main/core/concurrency/latestReconciler'
-import { type Activatable, BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import { isDev, isLinux, isMac, isWin } from '@main/core/platform'
-import { WindowType } from '@main/core/window/types'
-import type { SelectionActionItem } from '@shared/data/preference/preferenceTypes'
-import { SelectionTriggerMode } from '@shared/data/preference/preferenceTypes'
+import { randomUUID } from 'node:crypto'
+
 import type { BrowserWindow } from 'electron'
 import { app, clipboard, screen, systemPreferences } from 'electron'
 import type {
@@ -16,7 +10,20 @@ import type {
   TextSelectionData
 } from 'selection-hook'
 
+import { application } from '@application'
+import { loggerService } from '@logger'
+import { createLatestReconciler, type LatestReconciler } from '@main/core/concurrency/latestReconciler'
+import { type Activatable, BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { isDev, isLinux, isMac, isWin } from '@main/core/platform'
+import { WindowType } from '@main/core/window/types'
+import { getApplicationId } from '@main/utils/appEdition'
+import { SelectionTriggerMode } from '@shared/data/preference/preferenceTypes'
+import { isAgentSelectionAction, type SelectionAction, type SelectionActionSession } from '@shared/types/selection'
+
+import { decideMainLagHookAction, MAIN_LAG_HOOK_SAMPLE_INTERVAL_MS } from './mainLagHookPolicy'
 import { SELECTION_FINETUNED_LIST, SELECTION_PREDEFINED_BLACKLIST } from './selectionConfig'
+import { resolveWindowsBlacklist } from './selectionFilter'
+import { getSelectionToolbarSize, type SelectionToolbarSize } from './selectionToolbarSize'
 
 const logger = loggerService.withContext('SelectionService')
 
@@ -51,6 +58,14 @@ type RelativeOrientation =
 @ServicePhase(Phase.WhenReady)
 export class SelectionService extends BaseService implements Activatable {
   private selectionHook: SelectionHookInstance | null = null
+  private nativePanel?: {
+    configurePanel(handle: Buffer): void
+    moveToActiveSpace(handle: Buffer): void
+  }
+
+  private getNativePanel(): NonNullable<SelectionService['nativePanel']> {
+    return (this.nativePanel ??= require(application.getPath('feature.selection.native_panel_file')))
+  }
 
   /** Latest desired running state — mirrors the `feature.selection.enabled` preference. */
   private desiredEnabled = false
@@ -81,6 +96,11 @@ export class SelectionService extends BaseService implements Activatable {
   private isRemeberWinSize = false
   private filterMode = 'default'
   private filterList: string[] = []
+  private windowsBlacklist: ReturnType<typeof resolveWindowsBlacklist> = {
+    entries: [],
+    nativeEntries: [],
+    exactAliases: []
+  }
 
   private unsubscriberForChangeListeners: (() => void)[] = []
 
@@ -100,6 +120,13 @@ export class SelectionService extends BaseService implements Activatable {
    */
   private lastCtrlkeyDownTime: number = 0
 
+  /** Windows: true while OS hooks are stopped because main-thread lag exceeded budget. */
+  private hooksPausedForMainLag = false
+  private mainLagWatchdogTimer: ReturnType<typeof setInterval> | null = null
+  private mainLagSampleInFlight = false
+  /** Bumped when an activation ends so a queued lag sample cannot act on the next one. */
+  private mainLagWatchEpoch = 0
+
   //Linux wayland specific
   //isLinuxWaylandDisplay: true when running under Wayland
   //isLinuxXWaylandMode: true when running under XWayland
@@ -109,8 +136,6 @@ export class SelectionService extends BaseService implements Activatable {
   private isLinuxXWaylandMode: boolean = false
   private hasLinuxInputDeviceAccess: boolean = false
   private isLinuxCompositorCompatible: boolean = false
-
-  private zoomFactor: number = 1
 
   private TOOLBAR_WIDTH = 350
   private TOOLBAR_HEIGHT = 43
@@ -204,6 +229,7 @@ export class SelectionService extends BaseService implements Activatable {
       // so the first user-triggered action recycles instantly instead of going through
       // the fresh-path (create + load HTML + wait for React to mount).
       wm.resumePool(WindowType.SelectionAction)
+      wm.resumePool(WindowType.SelectionAgent)
 
       // Open the toolbar (singleton) — registry's show: false ensures no auto-show here,
       // showToolbarAtPosition controls positioning and visibility.
@@ -220,6 +246,7 @@ export class SelectionService extends BaseService implements Activatable {
 
       this.initConfig()
       this.processTriggerMode()
+      this.startMainLagHookWatchdog()
       this.logInfo('SelectionService activated', true)
     } catch (error) {
       // Clean up partial state before throwing (Activatable failure contract)
@@ -234,9 +261,13 @@ export class SelectionService extends BaseService implements Activatable {
   }
 
   protected async onInit(): Promise<void> {
-    this.initZoomFactor()
-
     const wm = application.get('WindowManager')
+
+    const actionWindowListeners = new Map<string, () => void>()
+    this.registerDisposable(() => {
+      for (const dispose of actionWindowListeners.values()) dispose()
+      actionWindowListeners.clear()
+    })
 
     // Inject behavior into newly-created Selection windows. onWindowCreatedByType fires
     // synchronously before content loads, so listeners here attach before the renderer
@@ -256,6 +287,21 @@ export class SelectionService extends BaseService implements Activatable {
     // or accumulate duplicates across reuses.
     this.registerDisposable(
       wm.onWindowCreatedByType(WindowType.SelectionAction, (mw) => {
+        if (isMac) this.getNativePanel().configurePanel(mw.window.getNativeWindowHandle())
+        const onHide = () => {
+          const session = wm.getInitData(mw.id) as SelectionActionSession | null
+          if (session) {
+            application.get('IpcApiService').send(mw.id, 'selection.action_dismissed', { sessionId: session.sessionId })
+          }
+        }
+        const dispose = () => {
+          mw.window.removeListener('hide', onHide)
+          mw.window.removeListener('closed', dispose)
+          actionWindowListeners.delete(mw.id)
+        }
+        actionWindowListeners.set(mw.id, dispose)
+        mw.window.on('hide', onHide)
+        mw.window.once('closed', dispose)
         mw.window.on('resized', () => {
           if (mw.window.isDestroyed()) return
           if (this.isRemeberWinSize) {
@@ -289,8 +335,10 @@ export class SelectionService extends BaseService implements Activatable {
         // Both calls are idempotent.
         if (!enabled) {
           wm.suspendPool(WindowType.SelectionAction)
+          wm.suspendPool(WindowType.SelectionAgent)
         } else if (this.isActivated) {
           wm.resumePool(WindowType.SelectionAction)
+          wm.resumePool(WindowType.SelectionAgent)
         }
         this.reconciler.request()
       })
@@ -300,6 +348,7 @@ export class SelectionService extends BaseService implements Activatable {
     // feature is off; onActivate()'s resumePool() re-enables it.
     if (!preferenceService.get('feature.selection.enabled')) {
       wm.suspendPool(WindowType.SelectionAction)
+      wm.suspendPool(WindowType.SelectionAgent)
     }
   }
 
@@ -351,31 +400,15 @@ export class SelectionService extends BaseService implements Activatable {
     hasLinuxInputDeviceAccess: boolean
     isLinuxCompositorCompatible: boolean
   } {
+    // The env is only read when the native module loads (normally on activation); load it now so
+    // the settings page sees the real env even while the feature is still disabled.
+    if (isLinux && !this.initStatus) this.loadModuleAndCreateInstance()
     return {
       isLinuxWaylandDisplay: this.isLinuxWaylandDisplay,
       isLinuxXWaylandMode: this.isLinuxXWaylandMode,
       hasLinuxInputDeviceAccess: this.hasLinuxInputDeviceAccess,
       isLinuxCompositorCompatible: this.isLinuxCompositorCompatible
     }
-  }
-
-  private initZoomFactor(): void {
-    const preferenceService = application.get('PreferenceService')
-    const zoomFactor = preferenceService.get('app.zoom_factor')
-
-    if (zoomFactor) {
-      this.setZoomFactor(zoomFactor)
-    }
-
-    this.registerDisposable({
-      dispose: preferenceService.subscribeChange('app.zoom_factor', (zoomFactor: number) => {
-        this.setZoomFactor(zoomFactor)
-      })
-    })
-  }
-
-  public setZoomFactor = (zoomFactor: number) => {
-    this.zoomFactor = zoomFactor
   }
 
   private initConfig(): void {
@@ -385,6 +418,7 @@ export class SelectionService extends BaseService implements Activatable {
     this.isRemeberWinSize = preferenceService.get('feature.selection.remember_win_size')
     this.filterMode = preferenceService.get('feature.selection.filter_mode')
     this.filterList = preferenceService.get('feature.selection.filter_list')
+    if (isWin) this.windowsBlacklist = resolveWindowsBlacklist(this.filterList)
 
     this.setHookGlobalFilterMode(this.filterMode, this.filterList)
     this.setHookFineTunedList()
@@ -428,6 +462,7 @@ export class SelectionService extends BaseService implements Activatable {
     this.unsubscriberForChangeListeners.push(
       preferenceService.subscribeChange('feature.selection.filter_list', (filterList: string[]) => {
         this.filterList = filterList
+        if (isWin) this.windowsBlacklist = resolveWindowsBlacklist(this.filterList)
         this.setHookGlobalFilterMode(this.filterMode, this.filterList)
       })
     )
@@ -449,7 +484,8 @@ export class SelectionService extends BaseService implements Activatable {
 
     const predefinedBlacklist = isWin ? SELECTION_PREDEFINED_BLACKLIST.WINDOWS : SELECTION_PREDEFINED_BLACKLIST.MAC
 
-    let combinedList: string[] = list
+    const userList = isWin && mode === 'blacklist' ? this.windowsBlacklist.nativeEntries : list
+    let combinedList: string[] = userList
     let combinedMode = mode
 
     //only the selected mode need to combine the predefined blacklist with the user-defined blacklist
@@ -457,7 +493,7 @@ export class SelectionService extends BaseService implements Activatable {
       switch (mode) {
         case 'blacklist':
           //combine the predefined blacklist with the user-defined blacklist
-          combinedList = [...new Set([...list, ...predefinedBlacklist])]
+          combinedList = [...new Set([...userList, ...predefinedBlacklist])]
           break
         case 'whitelist':
           combinedList = [...list]
@@ -501,7 +537,7 @@ export class SelectionService extends BaseService implements Activatable {
    * Toggle the enabled state of the selection service
    * Will sync the new enabled store to all renderer windows
    */
-  public toggleEnabled(enabled: boolean | undefined = undefined): void {
+  public toggleEnabled(enabled?: boolean): void {
     const preferenceService = application.get('PreferenceService')
     const newEnabled = enabled === undefined ? !preferenceService.get('feature.selection.enabled') : enabled
 
@@ -585,9 +621,10 @@ export class SelectionService extends BaseService implements Activatable {
       return
     }
 
-    const { x: posX, y: posY } = this.calculateToolbarPosition(point, orientation)
+    const size = this.getToolbarRealSize()
+    const { x: posX, y: posY } = this.calculateToolbarPosition(point, orientation, size)
 
-    const { toolbarWidth, toolbarHeight } = this.getToolbarRealSize()
+    const { toolbarWidth, toolbarHeight } = size
     this.toolbarWindow!.setPosition(posX, posY, false)
     // Prevent window resize
     this.toolbarWindow!.setBounds({
@@ -624,7 +661,7 @@ export class SelectionService extends BaseService implements Activatable {
     // [macOS] a hacky way
     // when set `skipTransformProcessType: true`, if the selection is in self app, it will make the selection canceled after toolbar showing
     // so we just don't set `skipTransformProcessType: true` when in self app
-    const isSelf = ['com.github.Electron', 'com.kangfenmao.CherryStudio'].includes(programName)
+    const isSelf = ['com.github.Electron', getApplicationId()].includes(programName)
 
     if (!isSelf) {
       // [macOS] an ugly hacky way
@@ -697,11 +734,10 @@ export class SelectionService extends BaseService implements Activatable {
    * Get actual toolbar dimensions accounting for zoom factor
    * @returns Object containing toolbar width and height
    */
-  private getToolbarRealSize(): { toolbarWidth: number; toolbarHeight: number } {
-    return {
-      toolbarWidth: this.TOOLBAR_WIDTH * this.zoomFactor,
-      toolbarHeight: this.TOOLBAR_HEIGHT * this.zoomFactor
-    }
+  private getToolbarRealSize(): SelectionToolbarSize {
+    const webContents = this.isToolbarAlive() ? this.toolbarWindow?.webContents : undefined
+    const zoomFactor = webContents && !webContents.isDestroyed() ? webContents.getZoomFactor() : 1
+    return getSelectionToolbarSize(this.TOOLBAR_WIDTH, this.TOOLBAR_HEIGHT, zoomFactor)
   }
 
   /**
@@ -711,11 +747,15 @@ export class SelectionService extends BaseService implements Activatable {
    * @param orientation Preferred position relative to reference point
    * @returns Calculated screen coordinates for toolbar, INTEGER
    */
-  private calculateToolbarPosition(refPoint: Point, orientation: RelativeOrientation): Point {
+  private calculateToolbarPosition(
+    refPoint: Point,
+    orientation: RelativeOrientation,
+    size: SelectionToolbarSize
+  ): Point {
     // Calculate initial position based on the specified anchor
     const posPoint: Point = { x: 0, y: 0 }
 
-    const { toolbarWidth, toolbarHeight } = this.getToolbarRealSize()
+    const { toolbarWidth, toolbarHeight } = size
 
     switch (orientation) {
       case 'topLeft':
@@ -820,6 +860,12 @@ export class SelectionService extends BaseService implements Activatable {
     }
 
     const programName = selectionData.programName.toLowerCase()
+    if (isWin && this.filterMode === 'blacklist') {
+      const { entries, exactAliases } = this.windowsBlacklist
+      const isFound = entries.some((item) => programName.includes(item)) || exactAliases.includes(programName)
+      return !isFound
+    }
+
     //items in filterList are already in lower case
     const isFound = this.filterList.some((item) => programName.includes(item))
 
@@ -1009,6 +1055,96 @@ export class SelectionService extends BaseService implements Activatable {
   /**
    * Global Mouse Event Handling
    */
+
+  /** Windows only: sample main-thread lag and pause/resume OS hooks around the budget. */
+  private startMainLagHookWatchdog(): void {
+    if (!isWin || this.mainLagWatchdogTimer) return
+
+    let nextExpectedAt = performance.now() + MAIN_LAG_HOOK_SAMPLE_INTERVAL_MS
+    this.mainLagWatchdogTimer = setInterval(() => {
+      const expectedAt = nextExpectedAt
+      const invokedAt = performance.now()
+      nextExpectedAt = invokedAt + MAIN_LAG_HOOK_SAMPLE_INTERVAL_MS
+      this.sampleMainLagForHooks(expectedAt)
+    }, MAIN_LAG_HOOK_SAMPLE_INTERVAL_MS)
+    this.mainLagWatchdogTimer.unref()
+  }
+
+  private stopMainLagHookWatchdog(): void {
+    if (!this.mainLagWatchdogTimer) return
+    clearInterval(this.mainLagWatchdogTimer)
+    this.mainLagWatchdogTimer = null
+  }
+
+  private sampleMainLagForHooks(expectedAt = performance.now()): void {
+    if (!isWin || !this.selectionHook || !this.isActivated || this.mainLagSampleInFlight) return
+
+    this.mainLagSampleInFlight = true
+    const watchEpoch = this.mainLagWatchEpoch
+    setImmediate(() => {
+      // A sample queued before releaseActivationResources must not pause the next session.
+      if (watchEpoch !== this.mainLagWatchEpoch) return
+      this.mainLagSampleInFlight = false
+      try {
+        if (!this.selectionHook || !this.isActivated) return
+
+        const action = decideMainLagHookAction({
+          paused: this.hooksPausedForMainLag,
+          lagMs: Math.max(0, performance.now() - expectedAt)
+        })
+        if (action === 'pause') {
+          this.pauseOsHooksForMainLag()
+        } else if (action === 'resume') {
+          this.resumeOsHooksAfterMainLag()
+        }
+      } catch (error) {
+        this.logError('Failed to sample main-thread lag for selection hooks:', error as Error)
+      }
+    })
+  }
+
+  private resetCtrlkeyGestureState(): void {
+    this.lastCtrlkeyDownTime = 0
+    if (!this.selectionHook) return
+
+    this.selectionHook.off('mouse-wheel', this.handleMouseWheelCtrlkeyMode)
+    this.selectionHook.off('mouse-down', this.handleMouseDownCtrlkeyMode)
+  }
+
+  private pauseOsHooksForMainLag(): void {
+    if (!this.selectionHook || this.hooksPausedForMainLag) return
+
+    try {
+      // A key-up event can be lost while hooks are stopped. Cancel the in-flight Ctrl gesture
+      // before stopping so stale state cannot block the first gesture after recovery.
+      this.resetCtrlkeyGestureState()
+      if (!this.selectionHook.stop()) {
+        throw new Error('Failed to stop text selection hook')
+      }
+      this.hooksPausedForMainLag = true
+      this.logInfo('Paused selection OS hooks due to main-thread lag', true)
+    } catch (error) {
+      this.logError('Failed to pause selection OS hooks for main-thread lag:', error as Error)
+    }
+  }
+
+  private resumeOsHooksAfterMainLag(): void {
+    if (!this.selectionHook || !this.hooksPausedForMainLag || !this.isActivated) return
+
+    try {
+      this.resetCtrlkeyGestureState()
+      if (!this.selectionHook.start({ debug: isDev })) {
+        throw new Error('Failed to restart text selection hook')
+      }
+      this.setHookGlobalFilterMode(this.filterMode, this.filterList)
+      this.setHookFineTunedList()
+      this.processTriggerMode()
+      this.hooksPausedForMainLag = false
+      this.logInfo('Resumed selection OS hooks after main-thread lag recovered', true)
+    } catch (error) {
+      this.logError('Failed to resume selection OS hooks after main-thread lag:', error as Error)
+    }
+  }
 
   // Start monitoring global mouse clicks
   private startHideByMouseKeyListener(): void {
@@ -1215,6 +1351,9 @@ export class SelectionService extends BaseService implements Activatable {
    * the user closes them (suspendPool only destroys idle, never managed).
    */
   private releaseActivationResources(): void {
+    this.mainLagWatchEpoch += 1
+    this.stopMainLagHookWatchdog()
+
     if (this.selectionHook) {
       try {
         this.selectionHook.stop()
@@ -1232,12 +1371,14 @@ export class SelectionService extends BaseService implements Activatable {
     this.isCtrlkeyListenerActive = false
     this.isHideByMouseKeyListenerActive = false
     this.lastCtrlkeyDownTime = 0
+    this.hooksPausedForMainLag = false
+    this.mainLagSampleInFlight = false
 
     const wm = application.get('WindowManager')
 
     // Destroy toolbar (singleton — not pooled)
     if (this.toolbarWindowId) {
-      wm.destroy(this.toolbarWindowId)
+      wm.close(this.toolbarWindowId)
       // toolbarWindow / toolbarWindowId are cleared by the onWindowDestroyed handler in onInit().
     }
 
@@ -1245,6 +1386,7 @@ export class SelectionService extends BaseService implements Activatable {
     // resumePool() is called on next activate. In-use windows are NOT destroyed here,
     // preserving user-visible results.
     wm.suspendPool(WindowType.SelectionAction)
+    wm.suspendPool(WindowType.SelectionAgent)
   }
 
   /**
@@ -1252,7 +1394,15 @@ export class SelectionService extends BaseService implements Activatable {
    * @param actionItem Action item to process
    * @param isFullScreen [macOS] only macOS has the available isFullscreen mode
    */
-  public processAction(actionItem: SelectionActionItem, isFullScreen: boolean = false): void {
+  public processAction(actionItem: SelectionAction, isFullScreen: boolean = false): void {
+    if (isAgentSelectionAction(actionItem)) {
+      application.get('SelectionAgentWindowService').open(actionItem, {
+        anchor: this.isFollowToolbar && this.toolbarWindow ? this.toolbarWindow.getBounds() : null,
+        isFullScreen
+      })
+      return
+    }
+
     const wm = application.get('WindowManager')
 
     // open({ initData }) atomically stores the action payload and, for the
@@ -1264,7 +1414,7 @@ export class SelectionService extends BaseService implements Activatable {
     // paints before the user notices. This mirrors the behavior of the
     // pre-WindowManager SelectionService: push data, then show immediately.
     const windowId = wm.open(WindowType.SelectionAction, {
-      initData: actionItem,
+      initData: { ...actionItem, sessionId: randomUUID() } satisfies SelectionActionSession,
       options: {
         width: this.isRemeberWinSize ? this.lastActionWindowSize.width : this.ACTION_WINDOW_WIDTH,
         height: this.isRemeberWinSize ? this.lastActionWindowSize.height : this.ACTION_WINDOW_HEIGHT
@@ -1369,16 +1519,16 @@ export class SelectionService extends BaseService implements Activatable {
 
     // act normally when the app is not in fullscreen mode
     if (!isFullScreen) {
+      // A pooled panel can be left at normal level by the renderer's unpin request, and an inactive
+      // app's normal-level panel can stay behind the active app's windows (#24622).
+      const pinned = actionWindow.isAlwaysOnTop()
+      actionWindow.setAlwaysOnTop(true)
+      // Move before showing: a recycled panel may still belong to another Space.
+      this.getNativePanel().moveToActiveSpace(actionWindow.getNativeWindowHandle())
       actionWindow.show()
+      if (!pinned) actionWindow.setAlwaysOnTop(false)
       return
     }
-
-    // [macOS] an UGLY HACKY way for fullscreen override settings
-
-    // FIXME sometimes the dock will be shown when the action window is shown
-    // FIXME if actionWindow show on the fullscreen app, switch to other space will cause the mainWindow to be shown
-    // FIXME When setVisibleOnAllWorkspaces is true, docker icon disappeared when the first action window is shown on the fullscreen app
-    //       use app.dock.show() to show the dock again will cause the action window to be closed when auto hide on blur is enabled
 
     // setFocusable(false) to prevent the action window hide when blur (if auto hide on blur is enabled)
     actionWindow.setFocusable(false)
@@ -1387,31 +1537,12 @@ export class SelectionService extends BaseService implements Activatable {
     // (the pin toggle and this show sequence use the same default path).
     actionWindow.setAlwaysOnTop(true)
 
-    // `setVisibleOnAllWorkspaces(true)` will cause the dock icon disappeared
-    // just store the dock icon status, and show it again
-    const isDockShown = app.dock?.isVisible()
-
-    // DO NOT set `skipTransformProcessType: true`,
-    // it will cause the action window to be shown on other space
-    actionWindow.setVisibleOnAllWorkspaces(true, {
-      visibleOnFullScreen: true
-    })
-
+    this.getNativePanel().moveToActiveSpace(actionWindow.getNativeWindowHandle())
     actionWindow.showInactive()
-
-    // show the dock again if last time it was shown
-    // do not put it after `actionWindow.focus()`, will cause the action window to be closed when auto hide on blur is enabled
-    if (!app.dock?.isVisible() && isDockShown) {
-      void app.dock?.show()
-    }
 
     // unset everything
     setTimeout(() => {
       if (actionWindow.isDestroyed()) return
-      actionWindow.setVisibleOnAllWorkspaces(false, {
-        visibleOnFullScreen: true,
-        skipTransformProcessType: true
-      })
       actionWindow.setAlwaysOnTop(false)
 
       actionWindow.setFocusable(true)
@@ -1464,10 +1595,10 @@ export class SelectionService extends BaseService implements Activatable {
     }
   }
 
-  public writeToClipboard(text: string): boolean {
+  public async writeToClipboard(text: string): Promise<boolean> {
     if (isLinux) {
       try {
-        clipboard.writeText(text)
+        await clipboard.writeText(text)
         return true
       } catch (error) {
         logger.error('Failed to write to clipboard on Linux:', error as Error)

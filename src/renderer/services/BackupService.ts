@@ -5,16 +5,17 @@
 //TODO Data Refactor
 // The code is messy, need to refactor all the backup related code
 
+import dayjs from 'dayjs'
+
 import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
-import { getLocalizedBackupErrorMessage } from '@renderer/utils/backup'
+import { getBackupErrorTitleKey, getLocalizedBackupErrorMessage } from '@renderer/utils/backup'
 import { uuid } from '@renderer/utils/uuid'
 import type { AutoBackupType } from '@shared/types/backup'
-import dayjs from 'dayjs'
 
 import { notificationService } from './notification'
 
@@ -61,7 +62,7 @@ type ManualBackupOptions = { customFileName?: string }
 
 export async function backup(skipBackupFile = false) {
   const filename = `cherry-studio.${dayjs().format('YYYYMMDDHHmm')}.zip`
-  const selectFolder = await window.api.file.selectFolder()
+  const selectFolder = await ipcApi.request('file.select_folder', {})
   if (selectFolder) {
     // Use the direct compatibility archive with the selected full or slim resource set.
     await window.api.backup.backup(filename, selectFolder, skipBackupFile)
@@ -91,7 +92,7 @@ export async function restore() {
     } catch (error) {
       logger.error('restore: Error restoring backup file:', error as Error)
       void popup.error({
-        title: i18n.t('error.backup.file_format'),
+        title: i18n.t(getBackupErrorTitleKey(error)),
         content: getLocalizedBackupErrorMessage(error, 'error.backup.file_format'),
         centered: true
       })
@@ -110,7 +111,8 @@ export async function backupToWebdav({ customFileName = '' }: ManualBackupOption
     webdavPath,
     webdavMaxBackups,
     webdavSkipBackupFile,
-    webdavDisableStream
+    webdavDisableStream,
+    webdavAllowSelfSignedTls
   } = await preferenceService.getMultiple({
     webdavHost: 'data.backup.webdav.host',
     webdavUser: 'data.backup.webdav.user',
@@ -118,7 +120,8 @@ export async function backupToWebdav({ customFileName = '' }: ManualBackupOption
     webdavPath: 'data.backup.webdav.path',
     webdavMaxBackups: 'data.backup.webdav.max_backups',
     webdavSkipBackupFile: 'data.backup.webdav.skip_backup_file',
-    webdavDisableStream: 'data.backup.webdav.disable_stream'
+    webdavDisableStream: 'data.backup.webdav.disable_stream',
+    webdavAllowSelfSignedTls: 'data.backup.webdav.allow_self_signed_tls'
   })
 
   const finalFileName = customFileName
@@ -137,7 +140,8 @@ export async function backupToWebdav({ customFileName = '' }: ManualBackupOption
       fileName: finalFileName,
       maxBackups: webdavMaxBackups,
       skipBackupFile: webdavSkipBackupFile,
-      disableStream: webdavDisableStream
+      disableStream: webdavDisableStream,
+      allowSelfSignedTls: webdavAllowSelfSignedTls
     })
     if (success) {
       await recordManualBackupCompletion('webdav')
@@ -147,15 +151,6 @@ export async function backupToWebdav({ customFileName = '' }: ManualBackupOption
         toast.warning(message)
       } else {
         setWebDAVSyncState({ lastSyncError: null })
-        void notificationService.send({
-          id: uuid(),
-          type: 'success',
-          title: i18n.t('common.success'),
-          message: i18n.t('message.backup.success'),
-          silent: false,
-          timestamp: Date.now(),
-          source: 'backup'
-        })
         toast.success(i18n.t('message.backup.success'))
       }
     } else {
@@ -164,16 +159,7 @@ export async function backupToWebdav({ customFileName = '' }: ManualBackupOption
       toast.error(message)
     }
   } catch (error: any) {
-    const message = getLocalizedBackupErrorMessage(error)
-    void notificationService.send({
-      id: uuid(),
-      type: 'error',
-      title: i18n.t('message.backup.failed'),
-      message,
-      silent: false,
-      timestamp: Date.now(),
-      source: 'backup'
-    })
+    const message = getLocalizedBackupErrorMessage(error, 'message.backup.failed', { tlsCertificateHint: true })
     setWebDAVSyncState({ lastSyncError: message })
     toast.error(message)
     logger.error('[Backup] backupToWebdav: Error uploading file to WebDAV:', error)
@@ -184,13 +170,22 @@ export async function backupToWebdav({ customFileName = '' }: ManualBackupOption
 
 // 从 webdav 恢复
 export async function restoreFromWebdav(fileName?: string) {
-  const { webdavHost, webdavUser, webdavPass, webdavPath } = await preferenceService.getMultiple({
-    webdavHost: 'data.backup.webdav.host',
-    webdavUser: 'data.backup.webdav.user',
-    webdavPass: 'data.backup.webdav.pass',
-    webdavPath: 'data.backup.webdav.path'
+  const { webdavHost, webdavUser, webdavPass, webdavPath, webdavAllowSelfSignedTls } =
+    await preferenceService.getMultiple({
+      webdavHost: 'data.backup.webdav.host',
+      webdavUser: 'data.backup.webdav.user',
+      webdavPass: 'data.backup.webdav.pass',
+      webdavPath: 'data.backup.webdav.path',
+      webdavAllowSelfSignedTls: 'data.backup.webdav.allow_self_signed_tls'
+    })
+  await window.api.backup.restoreFromWebdav({
+    webdavHost,
+    webdavUser,
+    webdavPass,
+    webdavPath,
+    allowSelfSignedTls: webdavAllowSelfSignedTls,
+    fileName
   })
-  await window.api.backup.restoreFromWebdav({ webdavHost, webdavUser, webdavPass, webdavPath, fileName })
   logger.info('[WebDAVBackup] Backup restore staged, app will restart')
 }
 
@@ -230,15 +225,6 @@ export async function backupToS3({ customFileName = '' }: ManualBackupOptions = 
         toast.warning(message)
       } else {
         setS3SyncState({ lastSyncError: null })
-        void notificationService.send({
-          id: uuid(),
-          type: 'success',
-          title: i18n.t('common.success'),
-          message: i18n.t('message.backup.success'),
-          silent: false,
-          timestamp: Date.now(),
-          source: 'backup'
-        })
         toast.success(i18n.t('message.backup.success'))
       }
     } else {
@@ -248,15 +234,6 @@ export async function backupToS3({ customFileName = '' }: ManualBackupOptions = 
     }
   } catch (error: any) {
     const message = getLocalizedBackupErrorMessage(error)
-    void notificationService.send({
-      id: uuid(),
-      type: 'error',
-      title: i18n.t('message.backup.failed'),
-      message,
-      silent: false,
-      timestamp: Date.now(),
-      source: 'backup'
-    })
     setS3SyncState({ lastSyncError: message })
     logger.error('backupToS3: Error uploading file to S3:', error)
     toast.error(message)
@@ -295,17 +272,6 @@ export async function restoreFromS3(fileName?: string) {
   }
 }
 
-// Data producer for the export-to-phone file flow, consumed by main's
-// LegacyBackupManager.createLanTransferBackup. The feature's UI is offline until
-// the mobile side ships; kept with the rest of the dormant lan-transfer plumbing.
-export async function getBackupData() {
-  return JSON.stringify({
-    time: new Date().getTime(),
-    version: 5,
-    localStorage
-  })
-}
-
 /**
  * Backup to local directory
  */
@@ -318,7 +284,7 @@ export async function backupToLocal({ customFileName = '' }: ManualBackupOptions
       localBackupMaxBackups: 'data.backup.local.max_backups',
       localBackupSkipBackupFile: 'data.backup.local.skip_backup_file'
     })
-  const localBackupDir = await window.api.resolvePath(localBackupDirSetting)
+  const localBackupDir = await ipcApi.request('app.path.resolve', localBackupDirSetting)
   const finalFileName = customFileName
     ? customFileName.endsWith('.zip')
       ? customFileName
@@ -341,15 +307,6 @@ export async function backupToLocal({ customFileName = '' }: ManualBackupOptions
         toast.warning(message)
       } else {
         setLocalBackupSyncState({ lastSyncError: null })
-        void notificationService.send({
-          id: uuid(),
-          type: 'success',
-          title: i18n.t('common.success'),
-          message: i18n.t('message.backup.success'),
-          silent: false,
-          timestamp: Date.now(),
-          source: 'backup'
-        })
       }
     } else {
       const message = i18n.t('message.backup.failed')
@@ -377,7 +334,7 @@ export async function backupToLocal({ customFileName = '' }: ManualBackupOptions
 
 export async function restoreFromLocal(fileName: string) {
   const localBackupDirSetting = await preferenceService.get('data.backup.local.dir')
-  const localBackupDir = await window.api.resolvePath(localBackupDirSetting)
+  const localBackupDir = await ipcApi.request('app.path.resolve', localBackupDirSetting)
   await window.api.backup.restoreFromLocalBackup(fileName, localBackupDir)
   logger.info('[LocalBackup] Backup restore staged, app will restart')
 

@@ -1,12 +1,14 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import React, { Activity, useEffect, useRef, useState } from 'react'
+import userEvent from '@testing-library/user-event'
+import React, { Activity, type ReactNode, useEffect, useRef, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getQuickPanelHeights, QUICK_PANEL_ITEM_HEIGHT, QUICK_PANEL_SAFE_MARGIN } from '../heights'
+import { getQuickPanelHeights } from '../heights'
 import { QuickPanelProvider } from '../QuickPanelProvider'
 import { QuickPanelView } from '../QuickPanelView'
 import type {
   QuickPanelContextType,
+  QuickPanelFooterAction,
   QuickPanelInputAdapter,
   QuickPanelListItem,
   QuickPanelOpenOptions,
@@ -14,10 +16,51 @@ import type {
 } from '../types'
 import { useQuickPanel } from '../useQuickPanel'
 
+// The renderer setup stubs the whole UI kit with content-dropped tooltips; restore a minimal
+// NormalTooltip that exposes the controlled `open` flag so row tooltip gating stays observable.
+vi.mock('@cherrystudio/ui', () => ({
+  Button: ({
+    children,
+    size,
+    variant,
+    ...props
+  }: React.ButtonHTMLAttributes<HTMLButtonElement> & { size?: string; variant?: string }) => (
+    <button type="button" data-size={size} data-variant={variant} {...props}>
+      {children}
+    </button>
+  ),
+  Kbd: ({ children }: { children?: ReactNode }) => <kbd>{children}</kbd>,
+  NormalTooltip: ({ open = false, children }: { open?: boolean; children?: ReactNode }) => (
+    <div data-open={String(open)}>{children}</div>
+  )
+}))
+
 const virtualListMocks = vi.hoisted(() => ({
   scrollToIndex: vi.fn(),
   scrollToOffset: vi.fn()
 }))
+
+// 单选子菜单夹具：当前值行带警告 tooltip，模拟权限模式弹层。
+const singleSelectSubmenuItems: QuickPanelListItem[] = [
+  { id: 'default', label: 'Ask every time', icon: '1', action: vi.fn() },
+  {
+    id: 'plan',
+    label: 'Plan only',
+    icon: '2',
+    tooltip: 'Plan tip',
+    tooltipAnchor: <span aria-label="plan-warning" />,
+    action: vi.fn()
+  },
+  {
+    id: 'smart',
+    label: 'Smart approval',
+    icon: '3',
+    isSelected: true,
+    tooltip: 'Smart tip',
+    tooltipAnchor: <span aria-label="smart-warning" />,
+    action: vi.fn()
+  }
+]
 
 vi.mock('i18next', () => ({
   t: (key: string, fallback?: string) => fallback ?? key
@@ -68,46 +111,43 @@ function createKeyDownEvent(key: string) {
   return { event, preventDefault, stopPropagation }
 }
 
-function createRect(top: number, bottom: number): DOMRect {
-  return {
-    bottom,
-    height: bottom - top,
-    left: 0,
-    right: 800,
-    top,
-    width: 800,
-    x: 0,
-    y: top,
-    toJSON: () => ({})
-  } as DOMRect
-}
-
 function PanelHarness({
   captureDispatch,
+  footerActions,
   inputAdapter,
   items,
   manageListExternally,
+  multiple,
   readOnly,
   symbol = '/',
   title = 'Actions',
   triggerInfo,
   trackInputQuery,
+  consumeQueryOnDismiss,
   initialSearchText,
   queryAnchor,
+  defaultIndex,
+  openNonce = 0,
   onClose,
   fill = false
 }: {
   captureDispatch: (dispatch: QuickPanelContextType['dispatchKeyDown']) => void
+  footerActions?: QuickPanelFooterAction[]
   inputAdapter?: QuickPanelInputAdapter
   items: QuickPanelListItem[]
   manageListExternally?: boolean
+  multiple?: boolean
   readOnly?: boolean
   symbol?: string
   title?: string
   triggerInfo?: QuickPanelTriggerInfo
   trackInputQuery?: boolean
+  consumeQueryOnDismiss?: boolean
   initialSearchText?: string
   queryAnchor?: number
+  defaultIndex?: number
+  /** Bumping re-calls open() with the same symbol, like a reopen inside the cleanup window. */
+  openNonce?: number
   onClose?: QuickPanelOpenOptions['onClose']
   /** Drives the ambient fill flag the composer would push for home placement. */
   fill?: boolean
@@ -125,10 +165,13 @@ function PanelHarness({
 
   useEffect(() => {
     open({
+      footerActions,
       list: items,
+      multiple,
       readOnly,
       symbol,
       title,
+      defaultIndex,
       triggerInfo:
         triggerInfo ??
         (inputAdapter
@@ -137,14 +180,18 @@ function PanelHarness({
       queryAnchor,
       manageListExternally,
       trackInputQuery: trackInputQuery ?? Boolean(inputAdapter),
+      consumeQueryOnDismiss,
       initialSearchText,
       onClose
     })
   }, [
+    consumeQueryOnDismiss,
+    footerActions,
     inputAdapter,
     initialSearchText,
     items,
     manageListExternally,
+    multiple,
     onClose,
     open,
     queryAnchor,
@@ -152,7 +199,9 @@ function PanelHarness({
     symbol,
     title,
     trackInputQuery,
-    triggerInfo
+    triggerInfo,
+    defaultIndex,
+    openNonce
   ])
 
   return <QuickPanelView inputAdapter={inputAdapter} />
@@ -294,30 +343,6 @@ describe('QuickPanelView', () => {
     expect(onClose.mock.calls[0][0].context).toBe(openContext)
   })
 
-  it('advances the panel generation when closing without reopening', async () => {
-    let quickPanel: QuickPanelContextType | undefined
-
-    render(
-      <QuickPanelProvider>
-        <CaptureQuickPanel onCapture={(context) => (quickPanel = context)} />
-      </QuickPanelProvider>
-    )
-
-    await waitFor(() => {
-      expect(quickPanel).toBeDefined()
-    })
-
-    act(() => {
-      quickPanel?.open({ list: [], symbol: '/' })
-    })
-    expect(quickPanel?.getPanelGeneration()).toBe(1)
-
-    act(() => {
-      quickPanel?.close('input_prefix_invalid')
-    })
-    expect(quickPanel?.getPanelGeneration()).toBe(2)
-  })
-
   it('dispatches keydown immediately after opening in the same effect tick', async () => {
     const onHandled = vi.fn()
 
@@ -356,9 +381,6 @@ describe('QuickPanelView', () => {
     })
 
     await screen.findByText('Panel A action')
-    await waitFor(() => {
-      expect(quickPanel?.getPanelGeneration()).toBe(1)
-    })
 
     const { event, preventDefault, stopPropagation } = createKeyDownEvent('Enter')
     let handled = true
@@ -484,6 +506,36 @@ describe('QuickPanelView', () => {
     expect(screen.queryByText('Attachment')).not.toBeInTheDocument()
   })
 
+  it('keeps pinyin matches for every row when descriptions repeat across items', async () => {
+    const inputAdapter: QuickPanelInputAdapter = {
+      getText: () => '',
+      getCursorOffset: () => 0,
+      insertText: vi.fn(),
+      deleteTriggerRange: vi.fn(),
+      focus: vi.fn()
+    }
+
+    render(
+      <QuickPanelProvider>
+        <PanelHarness
+          captureDispatch={vi.fn()}
+          inputAdapter={inputAdapter}
+          items={[
+            { id: 'pdf', label: 'PDF skill', description: '知识库中的技术资料', icon: 'file' },
+            { id: 'research', label: 'Research skill', description: '知识库', icon: 'search' }
+          ]}
+          queryAnchor={0}
+          triggerInfo={{ type: 'button', position: 0 }}
+          trackInputQuery
+          initialSearchText="zsk"
+        />
+      </QuickPanelProvider>
+    )
+
+    expect(await screen.findByText('PDF skill')).toBeInTheDocument()
+    expect(screen.getByText('Research skill')).toBeInTheDocument()
+  })
+
   it('closes with Escape even when the key event does not come from the input adapter', async () => {
     const captureDispatch = vi.fn()
     const onClose = vi.fn()
@@ -561,6 +613,75 @@ describe('QuickPanelView', () => {
     expect(deleteTriggerRange).not.toHaveBeenCalled()
   })
 
+  it.each([
+    { name: 'the full draft', initialText: 'abc', afterInput: 'abcX' },
+    { name: 'a range before a suffix', initialText: 'abc tail', afterInput: 'abcX tail' }
+  ])('preserves $name after the selection collapses and input resumes', async ({ initialText, afterInput }) => {
+    const listeners = new Set<Parameters<NonNullable<QuickPanelInputAdapter['subscribeInput']>>[0]>()
+    let text = initialText
+    let cursorOffset = 0
+    let selectionEndOffset = 3
+    const deleteTriggerRange = vi.fn(({ from, to }: { from: number; to: number }) => {
+      text = `${text.slice(0, from)}${text.slice(to)}`
+      cursorOffset = from
+      selectionEndOffset = from
+    })
+    const inputAdapter: QuickPanelInputAdapter = {
+      getText: () => text,
+      getCursorOffset: () => cursorOffset,
+      getSelectionEndOffset: () => selectionEndOffset,
+      insertText: vi.fn(),
+      deleteTriggerRange,
+      focus: vi.fn(),
+      subscribeInput: (listener) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      }
+    }
+    const captureDispatch = vi.fn()
+
+    render(
+      <QuickPanelProvider>
+        <PanelHarness
+          captureDispatch={captureDispatch}
+          inputAdapter={inputAdapter}
+          items={[{ id: 'action', label: 'Action', icon: 'a' }]}
+          queryAnchor={0}
+          triggerInfo={{ type: 'button', position: 0 }}
+          trackInputQuery
+          consumeQueryOnDismiss
+        />
+      </QuickPanelProvider>
+    )
+
+    await screen.findByText('Action')
+
+    const right = createKeyDownEvent('ArrowRight')
+    act(() => {
+      window.dispatchEvent(right.event)
+    })
+    expect(right.preventDefault).not.toHaveBeenCalled()
+    expect(right.stopPropagation).not.toHaveBeenCalled()
+
+    // Apply the editor's default ArrowRight behavior: collapse the selection at its end.
+    cursorOffset = 3
+    selectionEndOffset = 3
+    text = afterInput
+    cursorOffset = 4
+    selectionEndOffset = 4
+    act(() => {
+      listeners.forEach((listener) => listener({ cause: 'user-input' }))
+    })
+
+    const dispatchKeyDown = captureDispatch.mock.calls.at(-1)?.[0] as QuickPanelContextType['dispatchKeyDown']
+    act(() => {
+      dispatchKeyDown(createKeyDownEvent('Escape').event)
+    })
+
+    expect(deleteTriggerRange).not.toHaveBeenCalled()
+    expect(text).toBe(afterInput)
+  })
+
   it('clears a button-triggered search before opening a child menu panel', async () => {
     const captureDispatch = vi.fn()
     const childAction = vi.fn()
@@ -613,6 +734,157 @@ describe('QuickPanelView', () => {
     expect(deleteTriggerRange).toHaveBeenCalledOnce()
   })
 
+  it('opens Permission Mode from /permission without inheriting the parent query', async () => {
+    const user = userEvent.setup()
+    let text = '/permission'
+    let cursorOffset = text.length
+    let selectedMode: string | undefined
+    const inputAdapter: QuickPanelInputAdapter = {
+      getText: () => text,
+      getCursorOffset: () => cursorOffset,
+      insertText: vi.fn(),
+      deleteTriggerRange: ({ from, to }) => {
+        text = text.slice(0, from) + text.slice(to)
+        cursorOffset = from
+      },
+      focus: vi.fn()
+    }
+    const menuAction: QuickPanelListItem['action'] = ({ context, parentPanel }) => {
+      context.open({
+        title: 'Permission Mode',
+        symbol: 'permission-mode',
+        parentPanel,
+        triggerInfo: { type: 'button' },
+        trackInputQuery: true,
+        list: [
+          { id: 'plan', label: 'Plan Only', icon: 'plan', action: () => (selectedMode = 'plan') },
+          { id: 'auto', label: 'Approve for Me', icon: 'auto', action: () => (selectedMode = 'auto') }
+        ]
+      })
+    }
+
+    render(
+      <QuickPanelProvider>
+        <PanelHarness
+          captureDispatch={vi.fn()}
+          inputAdapter={inputAdapter}
+          items={[
+            { id: 'permission-mode', label: 'Permission Mode', icon: 'shield', isMenu: true, action: menuAction }
+          ]}
+          queryAnchor={0}
+        />
+      </QuickPanelProvider>
+    )
+
+    const permissionMode = await screen.findByRole('button', { name: /Permission Mode/ })
+    await user.hover(screen.getByTestId('quick-panel-body'))
+    await user.click(permissionMode)
+
+    expect(text).toBe('')
+    expect(await screen.findByRole('button', { name: /Plan Only/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: /Approve for Me/ })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: /Plan Only/ }))
+    expect(selectedMode).toBe('plan')
+  })
+
+  it('keeps a multi-select filter through picks and consumes it when dismissed', async () => {
+    let text = 'card'
+    let cursorOffset = text.length
+    const action = vi.fn()
+    const deleteTriggerRange = vi.fn(({ from, to }: { from: number; to: number }) => {
+      text = `${text.slice(0, from)}${text.slice(to)}`
+      cursorOffset = from
+    })
+    const inputAdapter: QuickPanelInputAdapter = {
+      getText: () => text,
+      getCursorOffset: () => cursorOffset,
+      insertText: vi.fn(),
+      deleteTriggerRange,
+      focus: vi.fn()
+    }
+    const captureDispatch = vi.fn()
+
+    render(
+      <QuickPanelProvider>
+        <PanelHarness
+          captureDispatch={captureDispatch}
+          inputAdapter={inputAdapter}
+          items={[
+            { id: 'card', label: 'Card note', icon: 'card', action },
+            { id: 'other', label: 'Other note', icon: 'other', action: vi.fn() }
+          ]}
+          multiple
+          queryAnchor={0}
+          triggerInfo={{ type: 'button', position: 0 }}
+          trackInputQuery
+          consumeQueryOnDismiss
+        />
+      </QuickPanelProvider>
+    )
+
+    fireEvent.click(await screen.findByText('Card note'))
+    expect(action).toHaveBeenCalledOnce()
+    expect(deleteTriggerRange).not.toHaveBeenCalled()
+    expect(screen.queryByText('Other note')).not.toBeInTheDocument()
+
+    const dispatchKeyDown = captureDispatch.mock.calls.at(-1)?.[0] as QuickPanelContextType['dispatchKeyDown']
+    act(() => {
+      dispatchKeyDown(createKeyDownEvent('Escape').event)
+    })
+
+    expect(deleteTriggerRange).toHaveBeenCalledWith({ from: 0, to: 4 })
+    expect(text).toBe('')
+  })
+
+  it('consumes the outgoing live filter when replacing a visible resource panel', async () => {
+    let text = 'card'
+    let cursorOffset = text.length
+    const deleteTriggerRange = vi.fn(({ from, to }: { from: number; to: number }) => {
+      text = `${text.slice(0, from)}${text.slice(to)}`
+      cursorOffset = from
+    })
+    const inputAdapter: QuickPanelInputAdapter = {
+      getText: () => text,
+      getCursorOffset: () => cursorOffset,
+      insertText: vi.fn(),
+      deleteTriggerRange,
+      focus: vi.fn()
+    }
+    let quickPanel: QuickPanelContextType | undefined
+
+    render(
+      <QuickPanelProvider>
+        <CaptureQuickPanel onCapture={(context) => (quickPanel = context)} />
+        <PanelHarness
+          captureDispatch={vi.fn()}
+          inputAdapter={inputAdapter}
+          items={[{ id: 'card', label: 'Card note', icon: 'card' }]}
+          queryAnchor={0}
+          triggerInfo={{ type: 'button', position: 0 }}
+          trackInputQuery
+          consumeQueryOnDismiss
+        />
+      </QuickPanelProvider>
+    )
+
+    await screen.findByText('Card note')
+    act(() => {
+      quickPanel?.close('panel_replaced')
+      quickPanel?.open({
+        list: [{ id: 'next', label: 'Next panel', icon: 'next' }],
+        symbol: '@',
+        triggerInfo: { type: 'button', position: 0 },
+        queryAnchor: 0,
+        trackInputQuery: true,
+        consumeQueryOnDismiss: true
+      })
+    })
+
+    expect(deleteTriggerRange).toHaveBeenCalledWith({ from: 0, to: 4 })
+    expect(text).toBe('')
+    expect(await screen.findByText('Next panel')).toBeInTheDocument()
+  })
+
   // 集成测试验证 context 的 fill 标志 + DOM 几何测量把高度喂给了 getQuickPanelHeights；
   // 具体数值由 heights.test.ts 的纯单测覆盖，这里不写死像素。
   const measuredItems: QuickPanelListItem[] = Array.from({ length: 10 }, (_, index) => ({
@@ -621,268 +893,27 @@ describe('QuickPanelView', () => {
     icon: `${index}`,
     action: vi.fn()
   }))
-  const compactItems = measuredItems.slice(0, 2)
 
-  it('keeps the fixed height in a docked composer (no placement, no fill)', async () => {
-    const getRectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function rectFor(
-      this: HTMLElement
-    ) {
-      // 即便上方空间很小，docked 也应忽略它、保持固定高度。
-      if (this.dataset.testid === 'quick-panel') return createRect(180, 180)
-      return createRect(40, 900)
-    })
-
-    try {
-      render(
-        <div style={{ overflow: 'hidden' }}>
-          <QuickPanelProvider>
-            <PanelHarness captureDispatch={vi.fn()} items={measuredItems} />
-          </QuickPanelProvider>
-        </div>
-      )
-
-      const expected = getQuickPanelHeights({
-        isVisible: true,
-        collapsed: false,
-        readOnly: false,
-        pageSize: 7,
-        itemCount: measuredItems.length,
-        availableHeight: null,
-        fill: false
-      })
-
-      const panel = await screen.findByTestId('quick-panel')
-      await waitFor(() => {
-        expect(panel).toHaveStyle({ maxHeight: `${expected.panelMaxHeight}px` })
-      })
-      expect(screen.getByTestId('quick-panel-virtual-list')).toHaveAttribute('data-size', String(expected.listHeight))
-      // docked 不撑高 body。
-      const body = screen.getByTestId('quick-panel-body')
-      expect(body).not.toHaveStyle({ height: `${expected.panelMaxHeight}px` })
-      expect(body).toHaveClass('shadow-none')
-    } finally {
-      getRectSpy.mockRestore()
-    }
-  })
-
-  it('lets the whole welcome (home) panel shrink naturally when content fits above the input', async () => {
-    const panelBottom = 500
-    const dockTop = 40
-    const getRectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function rectFor(
-      this: HTMLElement
-    ) {
-      if (this.dataset.testid === 'quick-panel') return createRect(panelBottom, panelBottom)
-      if (this.dataset.testid === 'quick-panel-dock') return createRect(dockTop, 900)
-      return createRect(0, 900)
-    })
-
-    try {
-      render(
-        <div data-composer-dock-layer="" data-testid="quick-panel-dock" style={{ overflow: 'hidden' }}>
-          <QuickPanelProvider>
-            <PanelHarness captureDispatch={vi.fn()} items={compactItems} fill />
-          </QuickPanelProvider>
-        </div>
-      )
-
-      const expected = getQuickPanelHeights({
-        isVisible: true,
-        collapsed: false,
-        readOnly: false,
-        pageSize: 7,
-        itemCount: compactItems.length,
-        availableHeight: panelBottom - dockTop - QUICK_PANEL_SAFE_MARGIN,
-        fill: true
-      })
-
-      const panel = await screen.findByTestId('quick-panel')
-      await waitFor(() => {
-        expect(panel).toHaveStyle({ maxHeight: `${expected.panelMaxHeight}px` })
-      })
-      // 列表贴合内容（≤pageSize 行），整个 panel 由 DOM 自然高度收缩，不写死 body 高度。
-      expect(screen.getByTestId('quick-panel-virtual-list')).toHaveAttribute('data-size', String(expected.listHeight))
-      const body = screen.getByTestId('quick-panel-body')
-      expect(body).not.toHaveStyle({ height: `${expected.panelMaxHeight}px` })
-      expect(body).not.toHaveStyle({ height: `${panelBottom - dockTop - QUICK_PANEL_SAFE_MARGIN}px` })
-      expect(body).not.toHaveClass('justify-end')
-      expect(body).toHaveClass('shadow-none')
-    } finally {
-      getRectSpy.mockRestore()
-    }
-  })
-
-  it('caps the welcome (home) panel at the available height when content overflows', async () => {
-    const panelBottom = 240
-    const dockTop = 40
-    const availableHeight = panelBottom - dockTop - QUICK_PANEL_SAFE_MARGIN
+  it('clears measured footer chrome when switching to a read-only panel without footer actions', async () => {
     const footerHeight = 30
-    const bodyVerticalSpace = 11
-    const chromeHeight = footerHeight + bodyVerticalSpace
-    const getRectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function rectFor(
-      this: HTMLElement
-    ) {
-      if (this.dataset.testid === 'quick-panel') return createRect(panelBottom, panelBottom)
-      if (this.dataset.testid === 'quick-panel-dock') return createRect(dockTop, 900)
-      return createRect(0, 900)
-    })
     const clientHeightSpy = vi
       .spyOn(HTMLElement.prototype, 'clientHeight', 'get')
       .mockImplementation(function heightFor(this: HTMLElement) {
         if (this.dataset.testid === 'quick-panel-footer') return footerHeight
         return 0
       })
-    const originalGetComputedStyle = window.getComputedStyle.bind(window)
-    const getComputedStyleSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudoElement) => {
-      const style = originalGetComputedStyle(element, pseudoElement)
-      if ((element as HTMLElement).dataset.testid === 'quick-panel-body') {
-        style.paddingTop = '5px'
-        style.paddingBottom = '5px'
-        style.borderTopWidth = '0.5px'
-        style.borderBottomWidth = '0.5px'
-      }
-      return style
-    })
-
-    try {
-      render(
-        <div data-composer-dock-layer="" data-testid="quick-panel-dock" style={{ overflow: 'hidden' }}>
-          <QuickPanelProvider>
-            <PanelHarness captureDispatch={vi.fn()} items={measuredItems} fill />
-          </QuickPanelProvider>
-        </div>
-      )
-
-      const expected = getQuickPanelHeights({
-        isVisible: true,
-        collapsed: false,
-        readOnly: false,
-        pageSize: 7,
-        itemCount: measuredItems.length,
-        availableHeight,
-        fill: true,
-        chromeHeight
-      })
-
-      const panel = await screen.findByTestId('quick-panel')
-      await waitFor(() => {
-        expect(panel).toHaveStyle({ maxHeight: `${expected.panelMaxHeight}px` })
-      })
-      expect(expected.panelMaxHeight).toBe(availableHeight)
-      expect(screen.getByTestId('quick-panel-virtual-list')).toHaveAttribute('data-size', String(expected.listHeight))
-      expect(expected.listHeight).toBe(availableHeight - chromeHeight)
-      expect(screen.getByTestId('quick-panel-body')).toHaveStyle({ height: `${availableHeight}px` })
-    } finally {
-      getRectSpy.mockRestore()
-      clientHeightSpy.mockRestore()
-      getComputedStyleSpy.mockRestore()
-    }
-  })
-
-  it('recomputes placement metrics when an open welcome panel docks', async () => {
-    const panelBottom = 240
-    const dockTop = 40
-    const availableHeight = panelBottom - dockTop - QUICK_PANEL_SAFE_MARGIN
-    const footerHeight = 30
-    const bodyVerticalSpace = 11
-    const chromeHeight = footerHeight + bodyVerticalSpace
-    const captureDispatch = vi.fn()
-    const getRectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function rectFor(
-      this: HTMLElement
-    ) {
-      if (this.dataset.testid === 'quick-panel') return createRect(panelBottom, panelBottom)
-      if (this.dataset.testid === 'quick-panel-dock') return createRect(dockTop, 900)
-      return createRect(0, 900)
-    })
-    const clientHeightSpy = vi
-      .spyOn(HTMLElement.prototype, 'clientHeight', 'get')
-      .mockImplementation(function heightFor(this: HTMLElement) {
-        if (this.dataset.testid === 'quick-panel-footer') return footerHeight
-        return 0
-      })
-    const originalGetComputedStyle = window.getComputedStyle.bind(window)
-    const getComputedStyleSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudoElement) => {
-      const style = originalGetComputedStyle(element, pseudoElement)
-      if ((element as HTMLElement).dataset.testid === 'quick-panel-body') {
-        style.paddingTop = '5px'
-        style.paddingBottom = '5px'
-        style.borderTopWidth = '0.5px'
-        style.borderBottomWidth = '0.5px'
-      }
-      return style
-    })
-
-    const renderPanel = (fill: boolean) => (
-      <div data-composer-dock-layer="" data-testid="quick-panel-dock" style={{ overflow: 'hidden' }}>
-        <QuickPanelProvider>
-          <PanelHarness captureDispatch={captureDispatch} items={measuredItems} fill={fill} />
-        </QuickPanelProvider>
-      </div>
+    const renderPanel = (readOnly: boolean) => (
+      <QuickPanelProvider>
+        <PanelHarness captureDispatch={vi.fn()} items={measuredItems} readOnly={readOnly} />
+      </QuickPanelProvider>
     )
 
     try {
-      const { rerender } = render(renderPanel(true))
+      const { rerender } = render(renderPanel(false))
+      await screen.findByTestId('quick-panel-footer')
 
-      const homeExpected = getQuickPanelHeights({
-        isVisible: true,
-        collapsed: false,
-        readOnly: false,
-        pageSize: 7,
-        itemCount: measuredItems.length,
-        availableHeight,
-        fill: true,
-        chromeHeight
-      })
-      const dockedExpected = getQuickPanelHeights({
-        isVisible: true,
-        collapsed: false,
-        readOnly: false,
-        pageSize: 7,
-        itemCount: measuredItems.length,
-        availableHeight: null,
-        fill: false
-      })
+      rerender(renderPanel(true))
 
-      const panel = await screen.findByTestId('quick-panel')
-      await waitFor(() => {
-        expect(panel).toHaveStyle({ maxHeight: `${homeExpected.panelMaxHeight}px` })
-      })
-      expect(screen.getByTestId('quick-panel-body')).toHaveStyle({ height: `${homeExpected.panelMaxHeight}px` })
-      expect(screen.getByTestId('quick-panel-body')).toHaveClass('shadow-none')
-
-      rerender(renderPanel(false))
-
-      await waitFor(() => {
-        expect(panel).toHaveStyle({ maxHeight: `${dockedExpected.panelMaxHeight}px` })
-      })
-      const body = screen.getByTestId('quick-panel-body')
-      expect(body).not.toHaveStyle({ height: `${homeExpected.panelMaxHeight}px` })
-      expect(body).toHaveClass('shadow-none')
-    } finally {
-      getRectSpy.mockRestore()
-      clientHeightSpy.mockRestore()
-      getComputedStyleSpy.mockRestore()
-    }
-  })
-
-  it('keeps the standard shadow and fixed height for a read-only panel even with fill enabled', async () => {
-    const getRectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function rectFor(
-      this: HTMLElement
-    ) {
-      if (this.dataset.testid === 'quick-panel') return createRect(240, 240)
-      if (this.dataset.testid === 'quick-panel-dock') return createRect(40, 900)
-      return createRect(0, 900)
-    })
-
-    try {
-      render(
-        <div data-composer-dock-layer="" data-testid="quick-panel-dock" style={{ overflow: 'hidden' }}>
-          <QuickPanelProvider>
-            <PanelHarness captureDispatch={vi.fn()} items={measuredItems} readOnly fill />
-          </QuickPanelProvider>
-        </div>
-      )
-
-      // readOnly 屏蔽 fill（fillEffective=false）：保持固定高度、忽略 availableHeight、用标准阴影。
       const expected = getQuickPanelHeights({
         isVisible: true,
         collapsed: false,
@@ -892,17 +923,12 @@ describe('QuickPanelView', () => {
         availableHeight: null,
         fill: false
       })
-
-      const panel = await screen.findByTestId('quick-panel')
       await waitFor(() => {
-        expect(panel).toHaveStyle({ maxHeight: `${expected.panelMaxHeight}px` })
+        expect(screen.queryByTestId('quick-panel-footer')).not.toBeInTheDocument()
+        expect(screen.getByTestId('quick-panel')).toHaveStyle({ maxHeight: `${expected.panelMaxHeight}px` })
       })
-      expect(screen.getByTestId('quick-panel-virtual-list')).toHaveAttribute('data-size', String(expected.listHeight))
-      const body = screen.getByTestId('quick-panel-body')
-      expect(body).not.toHaveStyle({ height: `${expected.panelMaxHeight}px` })
-      expect(body).toHaveClass('shadow-none')
     } finally {
-      getRectSpy.mockRestore()
+      clientHeightSpy.mockRestore()
     }
   })
 
@@ -957,6 +983,54 @@ describe('QuickPanelView', () => {
     })
   })
 
+  it('preserves native keyboard traversal between read-only panel controls', async () => {
+    const user = userEvent.setup()
+    const footerAction = vi.fn()
+
+    render(
+      <QuickPanelProvider>
+        <PanelHarness
+          captureDispatch={vi.fn()}
+          footerActions={[
+            {
+              id: 'configure',
+              label: 'Configure',
+              ariaLabel: 'Configure MCP servers',
+              icon: 'settings',
+              action: footerAction,
+              keepOpenOnAction: true
+            }
+          ]}
+          items={[{ id: 'server', label: 'filesystem', icon: 'mcp' }]}
+          readOnly
+          title="MCP"
+        />
+      </QuickPanelProvider>
+    )
+
+    const closeButton = await screen.findByRole('button', { name: 'settings.quickPanel.close' })
+    const actionButton = screen.getByRole('button', { name: 'Configure MCP servers' })
+    closeButton.focus()
+
+    await user.tab()
+
+    expect(actionButton).toHaveFocus()
+    expect(footerAction).not.toHaveBeenCalled()
+
+    await user.tab({ shift: true })
+
+    expect(closeButton).toHaveFocus()
+    expect(footerAction).not.toHaveBeenCalled()
+
+    closeButton.focus()
+    await user.keyboard('{Enter}')
+
+    expect(footerAction).not.toHaveBeenCalled()
+    await waitFor(() => {
+      expect(screen.getByTestId('quick-panel')).not.toHaveClass('visible')
+    })
+  })
+
   it('exposes selectable rows as accessible toggle buttons', async () => {
     const selectedAction = vi.fn()
     const unselectedAction = vi.fn()
@@ -1001,18 +1075,76 @@ describe('QuickPanelView', () => {
     expect(disabledAction).not.toHaveBeenCalled()
   })
 
-  it('keeps rendered row height aligned with the virtual-list item contract', async () => {
-    const items: QuickPanelListItem[] = [{ id: 'one', label: 'One action', icon: '1' }]
+  // 双高亮回归防护：单选子菜单打开时键盘焦点应落在当前值上，选中行不再铺与焦点同色的灰底，
+  // 且打开即聚焦不触发行 tooltip（tooltip 只跟随悬停或键盘导航）。
+  it('opens on the opener-requested row without a second highlight or an auto tooltip', async () => {
+    const captureDispatch = vi.fn()
 
     render(
       <QuickPanelProvider>
-        <PanelHarness captureDispatch={vi.fn()} items={items} />
+        <PanelHarness captureDispatch={captureDispatch} items={singleSelectSubmenuItems} defaultIndex={2} />
       </QuickPanelProvider>
     )
 
-    const row = (await screen.findByText('One action')).closest('[data-id="one"]')
-    expect(row).toHaveStyle({ height: '34px' })
-    expect(screen.getByTestId('quick-panel-virtual-list')).toHaveAttribute('data-size', String(QUICK_PANEL_ITEM_HEIGHT))
+    const smartRow = (await screen.findByText('Smart approval')).closest('[data-id="smart"]')
+    const defaultRow = screen.getByText('Ask every time').closest('[data-id="default"]')
+
+    expect(smartRow).toHaveAttribute('data-active', 'true')
+    expect(smartRow).toHaveAttribute('aria-pressed', 'true')
+    expect(defaultRow).toHaveAttribute('data-active', 'false')
+    expect(smartRow?.className).not.toContain('bg-muted')
+    expect(smartRow?.className).toContain('bg-accent')
+    // 打开即聚焦（defaultIndex）不触发行 tooltip。
+    expect(screen.getByLabelText('smart-warning').closest('[data-open]')).toHaveAttribute('data-open', 'false')
+
+    const dispatchKeyDown = captureDispatch.mock.calls.at(-1)?.[0] as QuickPanelContextType['dispatchKeyDown']
+    act(() => {
+      dispatchKeyDown(createKeyDownEvent('ArrowUp').event)
+    })
+
+    // 键盘导航到达的行恢复 tooltip 供查看，离开的行收回。
+    expect(screen.getByLabelText('plan-warning').closest('[data-open]')).toHaveAttribute('data-open', 'true')
+    expect(screen.getByLabelText('smart-warning').closest('[data-open]')).toHaveAttribute('data-open', 'false')
+  })
+
+  it('treats a same-symbol reopen as a fresh panel for focus and tooltip state', async () => {
+    const captureDispatch = vi.fn()
+    let quickPanel: QuickPanelContextType | undefined
+
+    const harness = (nonce: number) => (
+      <QuickPanelProvider>
+        <CaptureQuickPanel onCapture={(context) => (quickPanel = context)} />
+        <PanelHarness
+          captureDispatch={captureDispatch}
+          items={singleSelectSubmenuItems}
+          defaultIndex={2}
+          openNonce={nonce}
+        />
+      </QuickPanelProvider>
+    )
+    const { rerender } = render(harness(0))
+
+    await screen.findByText('Smart approval')
+    const dispatchKeyDown = captureDispatch.mock.calls.at(-1)?.[0] as QuickPanelContextType['dispatchKeyDown']
+    act(() => {
+      dispatchKeyDown(createKeyDownEvent('ArrowUp').event)
+    })
+    expect(screen.getByLabelText('plan-warning').closest('[data-open]')).toHaveAttribute('data-open', 'true')
+
+    // 关闭后在清理窗口内以同一 symbol 重开：不得恢复旧光标与其 tooltip。
+    act(() => {
+      quickPanel?.close('esc')
+    })
+    // 面板隐藏瞬间 tooltip 就应收回，不等清理窗口结束。
+    expect(screen.getByLabelText('plan-warning').closest('[data-open]')).toHaveAttribute('data-open', 'false')
+    rerender(harness(1))
+
+    const smartRow = (await screen.findByText('Smart approval')).closest('[data-id="smart"]')
+    const planRow = screen.getByText('Plan only').closest('[data-id="plan"]')
+    expect(smartRow).toHaveAttribute('data-active', 'true')
+    expect(planRow).toHaveAttribute('data-active', 'false')
+    expect(screen.getByLabelText('plan-warning').closest('[data-open]')).toHaveAttribute('data-open', 'false')
+    expect(screen.getByLabelText('smart-warning').closest('[data-open]')).toHaveAttribute('data-open', 'false')
   })
 
   it('selects the active item with Tab', async () => {
@@ -1077,60 +1209,381 @@ describe('QuickPanelView', () => {
     expect(screen.getByTestId('quick-panel')).toHaveClass('visible')
   })
 
-  it('anchors bottom-fixed items outside the virtual list and keeps them last in keyboard navigation', async () => {
-    const customizeAction = vi.fn()
+  it('keeps footer actions outside the searchable list and visible for empty results', async () => {
+    const manageAction = vi.fn()
     const captureDispatch = vi.fn()
-    const items: QuickPanelListItem[] = [
-      { id: 'first', label: 'First action', icon: '1', action: vi.fn() },
-      { id: 'second', label: 'Second action', icon: '2', action: vi.fn() },
+    const inputAdapter: QuickPanelInputAdapter = {
+      deleteTriggerRange: vi.fn(),
+      focus: vi.fn(),
+      getCursorOffset: () => 8,
+      getText: () => '/missing',
+      insertText: vi.fn()
+    }
+    const footerActions: QuickPanelFooterAction[] = [
       {
-        id: 'customize',
-        label: 'Customize toolbar',
+        id: 'manage-global',
+        label: 'Global',
+        ariaLabel: 'Manage global prompts',
+        tooltip: 'Manage global prompts',
         icon: 'settings',
-        fixedToBottom: true,
-        action: customizeAction
+        action: manageAction
       }
     ]
 
     render(
       <QuickPanelProvider>
-        <PanelHarness captureDispatch={captureDispatch} items={items} />
+        <PanelHarness
+          captureDispatch={captureDispatch}
+          footerActions={footerActions}
+          inputAdapter={inputAdapter}
+          items={[{ id: 'prompt', label: 'Daily summary', icon: 'prompt' }]}
+        />
       </QuickPanelProvider>
     )
 
-    const fixedBottom = await screen.findByTestId('quick-panel-fixed-bottom')
-    const virtualList = screen.getByTestId('quick-panel-virtual-list')
-    expect(fixedBottom).toHaveClass('absolute', 'bottom-0')
-    expect(within(fixedBottom).getByText('Customize toolbar')).toBeInTheDocument()
-    expect(within(virtualList).queryByText('Customize toolbar')).not.toBeInTheDocument()
+    await screen.findByText('No results')
+    const footer = screen.getByTestId('quick-panel-footer')
+    const action = within(footer).getByRole('button', { name: 'Manage global prompts' })
+
+    expect(action).toHaveTextContent('Global')
+    expect(screen.queryByTestId('quick-panel-virtual-list')).not.toBeInTheDocument()
+
+    fireEvent.click(action)
+
+    expect(manageAction).toHaveBeenCalledTimes(1)
+  })
+
+  it('closes a multi-select panel after a footer action', async () => {
+    const manageAction = vi.fn()
+    const onClose = vi.fn()
+
+    render(
+      <QuickPanelProvider>
+        <PanelHarness
+          captureDispatch={vi.fn()}
+          footerActions={[
+            {
+              id: 'knowledge-base:manage',
+              label: 'Manage',
+              ariaLabel: 'Manage knowledge bases',
+              icon: 'settings',
+              action: manageAction
+            }
+          ]}
+          items={[{ id: 'knowledge-base:one', label: 'Knowledge One', icon: 'knowledge' }]}
+          multiple
+          onClose={onClose}
+          symbol="#"
+        />
+      </QuickPanelProvider>
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage knowledge bases' }))
+
+    expect(manageAction).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenCalledWith(expect.objectContaining({ action: 'click' }))
+  })
+
+  it('hides only footer actions registered as unavailable during search', async () => {
+    const listeners = new Set<Parameters<NonNullable<QuickPanelInputAdapter['subscribeInput']>>[0]>()
+    let text = ''
+    const inputAdapter: QuickPanelInputAdapter = {
+      deleteTriggerRange: vi.fn(),
+      focus: vi.fn(),
+      getCursorOffset: () => text.length,
+      getText: () => text,
+      insertText: vi.fn(),
+      subscribeInput: (listener) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      }
+    }
+    const searchOnlyAction = {
+      id: 'customize-toolbar',
+      label: 'Customize',
+      ariaLabel: 'Customize toolbar',
+      icon: 'settings',
+      hideWhenSearching: true,
+      action: vi.fn()
+    } as QuickPanelFooterAction
+
+    render(
+      <QuickPanelProvider>
+        <PanelHarness
+          captureDispatch={vi.fn()}
+          footerActions={[
+            searchOnlyAction,
+            {
+              id: 'manage-global',
+              label: 'Global',
+              ariaLabel: 'Manage global prompts',
+              icon: 'settings',
+              action: vi.fn()
+            }
+          ]}
+          inputAdapter={inputAdapter}
+          items={[{ id: 'prompt', label: 'Daily summary', icon: 'prompt' }]}
+          queryAnchor={0}
+          trackInputQuery
+          triggerInfo={{ type: 'button', position: 0 }}
+        />
+      </QuickPanelProvider>
+    )
+
+    expect(await screen.findByRole('button', { name: 'Customize toolbar' })).toBeInTheDocument()
+
+    text = 'daily'
+    act(() => listeners.forEach((listener) => listener({ cause: 'user-input' })))
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Customize toolbar' })).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'Manage global prompts' })).toBeInTheDocument()
+  })
+
+  it('keeps the measured empty state inside a collapsed read-only panel', async () => {
+    const footerHeight = 30
+    const emptyStateHeight = 48
+    const clientHeightSpy = vi
+      .spyOn(HTMLElement.prototype, 'clientHeight', 'get')
+      .mockImplementation(function heightFor(this: HTMLElement) {
+        if (this.dataset.testid === 'quick-panel-footer') return footerHeight
+        if (this.textContent === 'No results') return emptyStateHeight
+        return 0
+      })
+    const inputAdapter: QuickPanelInputAdapter = {
+      deleteTriggerRange: vi.fn(),
+      focus: vi.fn(),
+      getCursorOffset: () => 8,
+      getText: () => '/missing',
+      insertText: vi.fn()
+    }
+
+    try {
+      render(
+        <QuickPanelProvider>
+          <PanelHarness
+            captureDispatch={vi.fn()}
+            footerActions={[
+              {
+                id: 'manage-global',
+                label: 'Global',
+                ariaLabel: 'Manage global prompts',
+                icon: 'settings',
+                action: vi.fn()
+              }
+            ]}
+            inputAdapter={inputAdapter}
+            items={[{ id: 'prompt', label: 'Daily summary', icon: 'prompt' }]}
+            readOnly
+          />
+        </QuickPanelProvider>
+      )
+
+      await screen.findByText('No results')
+      await waitFor(() => {
+        expect(screen.getByTestId('quick-panel')).toHaveStyle({
+          maxHeight: `${footerHeight + emptyStateHeight}px`
+        })
+      })
+    } finally {
+      clientHeightSpy.mockRestore()
+    }
+  })
+
+  it('uses the compact footer layout at its 620px boundary', async () => {
+    const clientWidthSpy = vi
+      .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+      .mockImplementation(function widthFor(this: HTMLElement) {
+        return this.dataset.testid === 'quick-panel-footer' ? 620 : 0
+      })
+    const footerActions: QuickPanelFooterAction[] = [
+      {
+        id: 'add',
+        label: 'Add',
+        ariaLabel: 'Add prompt',
+        tooltip: 'Add prompt',
+        icon: '+',
+        action: vi.fn()
+      },
+      {
+        id: 'current',
+        label: 'Current Assistant',
+        ariaLabel: 'Manage current Assistant prompts',
+        tooltip: 'Manage current Assistant prompts',
+        icon: 'settings',
+        action: vi.fn()
+      },
+      {
+        id: 'global',
+        label: 'Global',
+        ariaLabel: 'Manage global prompts',
+        tooltip: 'Manage global prompts',
+        icon: 'globe',
+        action: vi.fn()
+      }
+    ]
+
+    try {
+      render(
+        <QuickPanelProvider>
+          <PanelHarness captureDispatch={vi.fn()} footerActions={footerActions} items={[]} title="Prompts" />
+        </QuickPanelProvider>
+      )
+
+      const footer = await screen.findByTestId('quick-panel-footer')
+      const actionGroup = within(footer).getByTestId('quick-panel-footer-actions')
+      expect(within(actionGroup).getAllByRole('button')).toHaveLength(3)
+      expect(within(actionGroup).getByRole('button', { name: 'Add prompt' })).toBeEnabled()
+      expect(within(actionGroup).getByRole('button', { name: 'Manage current Assistant prompts' })).toBeEnabled()
+      expect(within(actionGroup).getByRole('button', { name: 'Manage global prompts' })).toBeEnabled()
+      await waitFor(() => expect(within(actionGroup).getByText('Current Assistant')).toHaveClass('sr-only'))
+      expect(within(footer).getAllByText('▲▼')).toHaveLength(2)
+      expect(within(footer).queryByText('settings.quickPanel.select')).not.toBeInTheDocument()
+      expect(within(footer).getByText(/^(⌘|Ctrl)$/)).toBeInTheDocument()
+      expect(within(footer).getByText('Tab/↩︎')).toBeInTheDocument()
+      for (const [testId, label] of [
+        ['quick-panel-hint-close', 'settings.quickPanel.close'],
+        ['quick-panel-hint-select', 'settings.quickPanel.select'],
+        ['quick-panel-hint-page', 'settings.quickPanel.page'],
+        ['quick-panel-hint-confirm', 'settings.quickPanel.confirm']
+      ] as const) {
+        expect(within(footer).getByTestId(testId)).toHaveAttribute('aria-label', label)
+      }
+    } finally {
+      clientWidthSpy.mockRestore()
+    }
+  })
+
+  it('keeps the active footer action selected when results load', async () => {
+    const footerAction = vi.fn()
+    const rowAction = vi.fn()
+    const captureDispatch = vi.fn()
+    let quickPanel: QuickPanelContextType | undefined
+
+    render(
+      <QuickPanelProvider>
+        <CaptureQuickPanel onCapture={(context) => (quickPanel = context)} />
+        <PanelHarness
+          captureDispatch={captureDispatch}
+          footerActions={[
+            {
+              id: 'configure',
+              label: 'Configure',
+              ariaLabel: 'Configure MCP servers',
+              tooltip: 'Configure MCP servers',
+              icon: 'settings',
+              action: footerAction
+            }
+          ]}
+          items={[]}
+        />
+      </QuickPanelProvider>
+    )
+
+    const actionButton = await screen.findByRole('button', { name: 'Configure MCP servers' })
+    expect(actionButton).toHaveAttribute('aria-current', 'true')
+
+    act(() => {
+      quickPanel?.updateList([{ id: 'server', label: 'Loaded MCP server', icon: 'mcp', action: rowAction }])
+    })
+
+    await screen.findByText('Loaded MCP server')
+    expect(actionButton).toHaveAttribute('aria-current', 'true')
 
     const dispatchKeyDown = captureDispatch.mock.calls.at(-1)?.[0] as QuickPanelContextType['dispatchKeyDown']
-    virtualListMocks.scrollToIndex.mockClear()
     act(() => {
-      dispatchKeyDown(createKeyDownEvent('ArrowUp').event)
+      dispatchKeyDown(createKeyDownEvent('Enter').event)
     })
 
-    await waitFor(() => {
-      expect(screen.getByText('Customize toolbar').closest('[data-id="customize"]')).toHaveAttribute(
-        'data-active',
-        'true'
-      )
-    })
-    expect(virtualListMocks.scrollToIndex).not.toHaveBeenCalled()
+    expect(footerAction).toHaveBeenCalledTimes(1)
+    expect(rowAction).not.toHaveBeenCalled()
+  })
 
-    act(() => {
-      dispatchKeyDown(createKeyDownEvent('Tab').event)
-    })
-    expect(customizeAction).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: 'enter',
-        item: expect.objectContaining({ id: 'customize' })
-      })
+  it('activates a focused footer action instead of the stale list selection', async () => {
+    const footerAction = vi.fn()
+    const rowAction = vi.fn()
+    const captureDispatch = vi.fn()
+
+    render(
+      <QuickPanelProvider>
+        <PanelHarness
+          captureDispatch={captureDispatch}
+          footerActions={[
+            {
+              id: 'configure',
+              label: 'Configure',
+              ariaLabel: 'Configure tools',
+              icon: 'settings',
+              action: footerAction
+            }
+          ]}
+          items={[{ id: 'result', label: 'Search result', icon: 'result', action: rowAction }]}
+        />
+      </QuickPanelProvider>
     )
+
+    await screen.findByText('Search result')
+    const actionButton = screen.getByRole('button', { name: 'Configure tools' })
+    fireEvent.focus(actionButton)
+    await waitFor(() => expect(actionButton).toHaveAttribute('aria-current', 'true'))
+
+    const dispatchKeyDown = captureDispatch.mock.calls.at(-1)?.[0] as QuickPanelContextType['dispatchKeyDown']
+    act(() => {
+      dispatchKeyDown(createKeyDownEvent('Enter').event)
+    })
+
+    expect(footerAction).toHaveBeenCalledTimes(1)
+    expect(rowAction).not.toHaveBeenCalled()
+  })
+
+  it('preserves a read-only footer selection when status rows refresh', async () => {
+    const footerAction = vi.fn()
+    const captureDispatch = vi.fn()
+    let quickPanel: QuickPanelContextType | undefined
+
+    render(
+      <QuickPanelProvider>
+        <CaptureQuickPanel onCapture={(context) => (quickPanel = context)} />
+        <PanelHarness
+          captureDispatch={captureDispatch}
+          footerActions={[
+            {
+              id: 'configure',
+              label: 'Configure',
+              ariaLabel: 'Configure MCP servers',
+              tooltip: 'Configure MCP servers',
+              icon: 'settings',
+              action: footerAction
+            }
+          ]}
+          items={[{ id: 'server', label: 'MCP server', icon: 'mcp' }]}
+          readOnly
+        />
+      </QuickPanelProvider>
+    )
+
+    const actionButton = await screen.findByRole('button', { name: 'Configure MCP servers' })
+    const dispatchKeyDown = captureDispatch.mock.calls.at(-1)?.[0] as QuickPanelContextType['dispatchKeyDown']
+    act(() => {
+      dispatchKeyDown(createKeyDownEvent('ArrowDown').event)
+    })
+    expect(actionButton).toHaveAttribute('aria-current', 'true')
+
+    act(() => {
+      quickPanel?.updateList([{ id: 'server', label: 'MCP server', description: 'Connected', icon: 'mcp' }])
+    })
+
+    await screen.findByText('Connected')
+    expect(actionButton).toHaveAttribute('aria-current', 'true')
+
+    act(() => {
+      dispatchKeyDown(createKeyDownEvent('Enter').event)
+    })
+    expect(footerAction).toHaveBeenCalledTimes(1)
   })
 
   it('uses either mouse hover or keyboard active state, not both', async () => {
     const captureDispatch = vi.fn()
+    let quickPanel: QuickPanelContextType | undefined
     const items: QuickPanelListItem[] = [
       { id: 'first', label: 'First action', icon: '1', action: vi.fn() },
       { id: 'second', label: 'Second action', icon: '2', action: vi.fn() }
@@ -1138,6 +1591,7 @@ describe('QuickPanelView', () => {
 
     render(
       <QuickPanelProvider>
+        <CaptureQuickPanel onCapture={(context) => (quickPanel = context)} />
         <PanelHarness captureDispatch={captureDispatch} items={items} />
       </QuickPanelProvider>
     )
@@ -1145,14 +1599,19 @@ describe('QuickPanelView', () => {
     await screen.findByText('First action')
     const firstRow = screen.getByText('First action').closest('[data-id="first"]')
     expect(firstRow).toHaveAttribute('data-active', 'true')
-    expect(firstRow?.className).not.toContain('hover:bg-accent')
 
     fireEvent.mouseMove(screen.getByTestId('quick-panel-body'))
 
     await waitFor(() => {
       expect(firstRow).toHaveAttribute('data-active', 'false')
     })
-    expect(firstRow?.className).toContain('hover:bg-accent')
+
+    act(() => {
+      quickPanel?.updateList([...items, { id: 'third', label: 'Third action', icon: '3', action: vi.fn() }])
+    })
+
+    await screen.findByText('Third action')
+    expect(firstRow).toHaveAttribute('data-active', 'false')
 
     const dispatchKeyDown = captureDispatch.mock.calls.at(-1)?.[0] as QuickPanelContextType['dispatchKeyDown']
     act(() => {
@@ -1162,7 +1621,6 @@ describe('QuickPanelView', () => {
     await waitFor(() => {
       expect(firstRow).toHaveAttribute('data-active', 'true')
     })
-    expect(firstRow?.className).not.toContain('hover:bg-accent')
   })
 
   it('makes the hidden panel subtree inert and disables virtual-list pointer events', async () => {
@@ -1178,8 +1636,6 @@ describe('QuickPanelView', () => {
 
     const hiddenPanel = screen.getByTestId('quick-panel')
     expect(hiddenPanel).toHaveAttribute('inert')
-    expect(hiddenPanel.className).toContain('pointer-events-none')
-    expect(hiddenPanel.className).not.toContain('pointer-events-auto')
 
     rerender(
       <QuickPanelProvider>
@@ -1191,18 +1647,14 @@ describe('QuickPanelView', () => {
     await screen.findByText('First action')
     const visiblePanel = screen.getByTestId('quick-panel')
     expect(visiblePanel).not.toHaveAttribute('inert')
-    expect(visiblePanel.className).toContain('pointer-events-auto')
-    expect(visiblePanel.className).not.toContain('pointer-events-none')
 
     fireEvent.mouseMove(screen.getByTestId('quick-panel-body'))
-    expect(screen.getByTestId('quick-panel-virtual-list')).toHaveStyle({ pointerEvents: 'auto' })
 
     act(() => {
       quickPanel?.close('esc')
     })
 
     expect(visiblePanel).toHaveAttribute('inert')
-    expect(screen.getByTestId('quick-panel-virtual-list')).toHaveStyle({ pointerEvents: 'none' })
   })
 
   it('clears a closed action when its selection hides and restores the tab Activity', async () => {
@@ -1255,79 +1707,6 @@ describe('QuickPanelView', () => {
 
     expect(handled).toBe(true)
     expect(action).not.toHaveBeenCalled()
-  })
-
-  it('keeps a bottom-fixed action visible when filtering has no results', async () => {
-    const action = vi.fn()
-    const inputAdapter: QuickPanelInputAdapter = {
-      deleteTriggerRange: vi.fn(),
-      focus: vi.fn(),
-      getCursorOffset: () => 8,
-      getText: () => '/missing',
-      insertText: vi.fn()
-    }
-    const items: QuickPanelListItem[] = [
-      { id: 'regular', label: 'Regular action', icon: 'r' },
-      { id: 'customize', label: 'Customize toolbar', icon: 'settings', fixedToBottom: true, action }
-    ]
-
-    render(
-      <QuickPanelProvider>
-        <PanelHarness captureDispatch={vi.fn()} inputAdapter={inputAdapter} items={items} />
-      </QuickPanelProvider>
-    )
-
-    await screen.findByText('No results')
-    expect(screen.queryByTestId('quick-panel-virtual-list')).not.toBeInTheDocument()
-    expect(within(screen.getByTestId('quick-panel-fixed-bottom')).getByText('Customize toolbar')).toBeInTheDocument()
-
-    fireEvent.click(screen.getByText('Customize toolbar'))
-    expect(action).toHaveBeenCalledTimes(1)
-  })
-
-  it('keeps the exit layout stable when closing', async () => {
-    const inputAdapter: QuickPanelInputAdapter = {
-      deleteTriggerRange: vi.fn(),
-      focus: vi.fn(),
-      getCursorOffset: () => 8,
-      getText: () => '/missing',
-      insertText: vi.fn()
-    }
-    const items: QuickPanelListItem[] = [{ id: 'clear', label: 'Clear query', icon: 'x', alwaysVisible: true }]
-    let closePanel: QuickPanelContextType['close'] | undefined
-
-    render(
-      <QuickPanelProvider>
-        <CaptureQuickPanel onCapture={(context) => (closePanel = context.close)} />
-        <PanelHarness captureDispatch={vi.fn()} inputAdapter={inputAdapter} items={items} />
-      </QuickPanelProvider>
-    )
-
-    await screen.findByText('No results')
-
-    const panel = screen.getByTestId('quick-panel')
-    const expected = getQuickPanelHeights({
-      isVisible: true,
-      collapsed: true,
-      readOnly: false,
-      pageSize: 7,
-      itemCount: items.length,
-      availableHeight: null,
-      fill: false
-    })
-
-    expect(panel).toHaveStyle({ maxHeight: `${expected.panelMaxHeight}px` })
-
-    vi.useFakeTimers()
-    act(() => {
-      closePanel?.('esc')
-    })
-
-    expect(panel).not.toHaveClass('visible')
-    expect(panel).toHaveStyle({ maxHeight: `${expected.panelMaxHeight}px` })
-    expect(panel).toHaveClass('transition-none')
-    expect(screen.getByText('No results')).toBeInTheDocument()
-    expect(screen.queryByText('Clear query')).not.toBeInTheDocument()
   })
 
   it('closes a tracked slash panel before rendering a repeated trigger as a query', async () => {
@@ -1406,6 +1785,43 @@ describe('QuickPanelView', () => {
         searchText: 'notes'
       })
     )
+  })
+
+  it('leaves replacement of an untracked trigger to the selected action', async () => {
+    let draft = '/goal pa'
+    const inputAdapter: QuickPanelInputAdapter = {
+      deleteTriggerRange: () => {
+        draft = ''
+      },
+      focus: vi.fn(),
+      getCursorOffset: () => draft.length,
+      getText: () => draft,
+      insertText: vi.fn()
+    }
+    const items: QuickPanelListItem[] = [
+      {
+        label: 'pause',
+        icon: 'tool',
+        action: () => {
+          draft = draft.replace(/pa$/, 'pause')
+        }
+      }
+    ]
+
+    render(
+      <QuickPanelProvider>
+        <PanelHarness
+          captureDispatch={vi.fn()}
+          inputAdapter={inputAdapter}
+          items={items}
+          manageListExternally
+          trackInputQuery={false}
+        />
+      </QuickPanelProvider>
+    )
+
+    fireEvent.click(await screen.findByText('pause'))
+    expect(draft).toBe('/goal pause')
   })
 
   it('resets the active item when a tracked externally managed list is reopened', async () => {

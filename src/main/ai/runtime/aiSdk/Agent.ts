@@ -1,22 +1,44 @@
 /**
- * Streaming agent loop. See `docs/references/ai/agent-loop.md`.
+ * AI SDK execution and stream lifecycle. See `docs/dev/references/ai/agent-loop.md`.
  */
 
-import { createAgent } from '@cherrystudio/ai-core'
-import type { StringKeys } from '@cherrystudio/ai-core/provider'
-import { isAbortError } from '@main/utils/error'
-import type { LanguageModelUsage, ModelMessage, ToolSet, UIMessage, UIMessageChunk } from 'ai'
+import {
+  type FinishReason,
+  InvalidResponseDataError,
+  type LanguageModelUsage,
+  type ModelMessage,
+  stepCountIs,
+  type ToolSet,
+  type UIMessage,
+  type UIMessageChunk
+} from 'ai'
 
+import { createAgent, createExecutor } from '@cherrystudio/ai-core'
+import type { StringKeys } from '@cherrystudio/ai-core/provider'
+import { logAiFailure } from '@main/ai/errorReporting'
+import { isAbortError } from '@main/utils/error'
+
+import { usesAnthropicMessagesSdk } from '../../messages/anthropicThinking'
 import { ALL_MEDIA, routeToolResultMedia } from '../../messages/messageCapabilities'
 import { toModelMessages } from '../../messages/messageRules'
 import type { AppProviderSettingsMap } from '../../types'
+import { getTerminalModelError } from '../../utils/retryError'
+import { serializeError } from '../../utils/serializeError'
+import { classifyAiSdkFailure, isMissingFinishReason, MissingFinishReasonError } from './failureFacts'
 import { logger, safeCall, wrapForwardedHook, wrapToolsWithExecutionHooks } from './loop/hookRunner'
-import { resolveToolLoopTerminalError } from './loop/toolLoopTermination'
+import { resolveContentFilterTerminalError, resolveToolLoopTerminalError } from './loop/toolLoopTermination'
 import type { AgentLoopHooks, AgentLoopParams } from './loop/types'
 import { attachUsageObserver } from './observers/usage'
 import { composeHooks } from './params/composeHooks'
 
 type AppProviderKey = StringKeys<AppProviderSettingsMap>
+
+function normalizeStreamError(error: unknown, providerId: string, modelId: string): unknown {
+  if (isMissingFinishReason(error)) {
+    return new MissingFinishReasonError(error, providerId, modelId)
+  }
+  return error
+}
 
 type ObserverMap = {
   [K in keyof AgentLoopHooks]?: Array<NonNullable<AgentLoopHooks[K]>>
@@ -27,7 +49,7 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
   private currentWriter?: WritableStreamDefaultWriter<UIMessageChunk>
 
   constructor(public readonly params: AgentLoopParams<T>) {
-    attachUsageObserver(this as Agent)
+    attachUsageObserver(this)
   }
 
   /** Internal observer — composes ahead of caller hookParts via `composeHooks`. */
@@ -53,16 +75,63 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
       const list = this.observers[key]
       if (!list) continue
       for (const fn of list) {
-        parts.push({ [key]: fn } as Partial<AgentLoopHooks>)
+        parts.push({ [key]: fn })
       }
     }
     if (this.params.hookParts) parts.push(...this.params.hookParts)
     return composeHooks(parts)
   }
 
-  private async buildAiSdkAgent(hooks: AgentLoopHooks) {
+  private async buildExecution(hooks: AgentLoopHooks) {
     const params = this.params
     const opts = params.options ?? {}
+    const settings = {
+      toolChoice: opts.toolChoice,
+      activeTools: opts.activeTools,
+      maxOutputTokens: opts.maxOutputTokens,
+      temperature: opts.temperature,
+      topP: opts.topP,
+      topK: opts.topK,
+      presencePenalty: opts.presencePenalty,
+      frequencyPenalty: opts.frequencyPenalty,
+      stopSequences: opts.stopSequences,
+      seed: opts.seed,
+      maxRetries: opts.maxRetries,
+      timeout: opts.timeout,
+      headers: opts.headers,
+      providerOptions: opts.providerOptions,
+      experimental_telemetry: opts.telemetry,
+      experimental_context: opts.context,
+      experimental_download: opts.download,
+      onStepFinish: wrapForwardedHook('onStepFinish', hooks.onStepFinish)
+    }
+    if (params.contextOwner === 'caller') {
+      const executor = await createExecutor<AppProviderSettingsMap, T>(
+        params.providerId,
+        params.providerSettings,
+        params.plugins
+      )
+      const tools = params.tools
+        ? Object.fromEntries(
+            Object.entries(params.tools).map(([name, tool]) => [name, { ...tool, execute: undefined }])
+          )
+        : undefined
+      const singleStep = {
+        ...settings,
+        output: opts.output,
+        model: params.modelId,
+        system: params.system,
+        tools,
+        maxRetries: params.wrapModel ? 0 : (opts.maxRetries ?? 0),
+        stopWhen: stepCountIs(1)
+      }
+      return {
+        stream: (input: { messages: ModelMessage[]; abortSignal?: AbortSignal }) =>
+          executor.streamText({ ...singleStep, ...input }, params.wrapModel),
+        generate: (input: ({ prompt: string } | { messages: ModelMessage[] }) & { abortSignal?: AbortSignal }) =>
+          executor.generateText({ ...singleStep, ...input }, params.wrapModel)
+      }
+    }
     const toolsWithHooks = wrapToolsWithExecutionHooks(params.tools, hooks)
     const forwardedPrepareStep = wrapForwardedHook('prepareStep', hooks.prepareStep)
     const prepareStep: AgentLoopHooks['prepareStep'] = async (options) => {
@@ -90,48 +159,28 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
       plugins: params.plugins,
       wrapModel: params.wrapModel,
       agentSettings: {
-        // Tools
-        tools: toolsWithHooks as ToolSet,
-        toolChoice: opts.toolChoice,
-        activeTools: opts.activeTools as Array<keyof ToolSet>,
-        // System
+        ...settings,
+        tools: toolsWithHooks,
         instructions: params.system,
-        // CallSettings (model parameters)
-        maxOutputTokens: opts.maxOutputTokens,
-        temperature: opts.temperature,
-        topP: opts.topP,
-        topK: opts.topK,
-        presencePenalty: opts.presencePenalty,
-        frequencyPenalty: opts.frequencyPenalty,
-        stopSequences: opts.stopSequences,
-        seed: opts.seed,
-        maxRetries: opts.maxRetries,
-        timeout: opts.timeout,
-        headers: opts.headers,
-        // Provider-specific
-        providerOptions: opts.providerOptions,
-        // Loop control
         stopWhen: opts.stopWhen,
-        // Experimental
-        experimental_telemetry: opts.telemetry,
-        experimental_context: opts.context,
         experimental_repairToolCall: opts.repairToolCall,
-        experimental_download: opts.download,
-        prepareStep,
-        onStepFinish: wrapForwardedHook('onStepFinish', hooks.onStepFinish)
+        prepareStep
       }
     })
   }
 
   async generate(
     input: { prompt: string } | { messages: ModelMessage[] },
-    signal?: AbortSignal
-  ): Promise<{ text: string; usage: LanguageModelUsage }> {
+    signal?: AbortSignal,
+    mode: 'generate' | 'stream' = 'generate',
+    /** Stream mode only: each text delta as it arrives, before the result resolves. */
+    onTextDelta?: (delta: string) => void
+  ): Promise<{ text: string; usage: LanguageModelUsage; finishReason: FinishReason; rawFinishReason?: string }> {
     const hooks = this.composedHooks()
     try {
       await safeCall('onStart', hooks.onStart)
       signal?.throwIfAborted()
-      const aiAgent = await this.buildAiSdkAgent(hooks)
+      const execution = await this.buildExecution(hooks)
       const generateInput =
         'prompt' in input
           ? { prompt: input.prompt, ...(signal && { abortSignal: signal }) }
@@ -145,15 +194,51 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
               ),
               ...(signal && { abortSignal: signal })
             }
-      const result = await aiAgent.generate(generateInput)
+      const result = await (async () => {
+        if (mode === 'generate') return execution.generate(generateInput)
+
+        const stream = await execution.stream({
+          messages:
+            'prompt' in generateInput ? [{ role: 'user', content: generateInput.prompt }] : generateInput.messages,
+          ...(signal && { abortSignal: signal })
+        })
+        let finished = false
+        for await (const part of stream.fullStream) {
+          signal?.throwIfAborted()
+          if (part.type === 'error') throw part.error
+          if (part.type === 'abort') throw signal?.reason ?? new Error('Model check aborted')
+          if (part.type === 'finish') finished = true
+          if (part.type === 'text-delta') onTextDelta?.(part.text)
+        }
+        signal?.throwIfAborted()
+        const [text, usage, finishReason, rawFinishReason, steps] = await Promise.all([
+          stream.text,
+          stream.usage,
+          stream.finishReason,
+          stream.rawFinishReason,
+          stream.steps
+        ])
+        if (!finished || !text.trim() || (finishReason !== 'stop' && finishReason !== 'length')) {
+          throw new InvalidResponseDataError({ message: 'Invalid response from model check', data: undefined })
+        }
+        return { text, usage, finishReason, rawFinishReason, steps }
+      })()
       signal?.throwIfAborted()
-      const terminalError = resolveToolLoopTerminalError({
-        steps: result.steps,
-        stopWhen: this.params.options?.stopWhen
-      })
+      const terminalError =
+        this.params.contextOwner === 'caller'
+          ? undefined
+          : resolveToolLoopTerminalError({
+              steps: result.steps,
+              stopWhen: this.params.options?.stopWhen
+            })
       if (terminalError) throw terminalError
       await safeCall('onFinish', hooks.onFinish)
-      return { text: result.text, usage: result.usage }
+      return {
+        text: result.text,
+        usage: result.usage,
+        finishReason: result.finishReason,
+        ...(result.rawFinishReason === undefined ? {} : { rawFinishReason: result.rawFinishReason })
+      }
     } catch (err) {
       const isCancellation = signal?.aborted === true && (err === signal.reason || isAbortError(err))
       if (isCancellation) {
@@ -161,15 +246,24 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
         throw err
       }
 
-      logger.error('agent generate error', err as Error)
+      logAiFailure(logger, 'agent generate error', err, 'agent.ai_sdk.generate', classifyAiSdkFailure(err))
+      const terminalError = getTerminalModelError(err)
       if (hooks.onError) {
         try {
-          await hooks.onError({ error: err instanceof Error ? err : new Error(String(err)) })
+          await hooks.onError({
+            error: terminalError instanceof Error ? terminalError : new Error(String(terminalError))
+          })
         } catch (hookErr) {
-          logger.error('hooks.onError threw; rethrowing original', hookErr as Error)
+          logAiFailure(logger, 'hooks.onError threw; rethrowing original', hookErr, 'agent.ai_sdk.hook', {
+            source: 'application',
+            kind: 'defect',
+            reason: 'hook_failed',
+            outcome: 'failed',
+            runtime: 'ai-sdk'
+          })
         }
       }
-      throw err
+      throw terminalError
     }
   }
 
@@ -220,10 +314,16 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
       if (!hooks.onError) return undefined
       try {
         return await hooks.onError({
-          error: err instanceof Error ? err : new Error(String(err))
+          error: err instanceof Error ? err : new Error(serializeError(err).message ?? 'Unknown AI error')
         })
       } catch (hookErr) {
-        logger.error('hooks.onError threw; aborting run', hookErr as Error)
+        logAiFailure(logger, 'hooks.onError threw; aborting run', hookErr, 'agent.ai_sdk.hook', {
+          source: 'application',
+          kind: 'defect',
+          reason: 'hook_failed',
+          outcome: 'failed',
+          runtime: 'ai-sdk'
+        })
         return 'abort'
       }
     }
@@ -260,7 +360,7 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
     ;(async () => {
       await safeCall('onStart', hooks.onStart)
 
-      const aiAgent = await this.buildAiSdkAgent(hooks)
+      const execution = await this.buildExecution(hooks)
 
       const messages = initialMessages
       // Shape only the conversion input — keep `messages` (originalMessages for the
@@ -269,11 +369,18 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
         initialMessages,
         params.mediaCapabilities,
         params.tools,
-        params.toolResultMediaCapabilities
+        params.toolResultMediaCapabilities,
+        {
+          preserveSignedGeminiWhitespace: true,
+          preserveEmptyAnthropicThinking: usesAnthropicMessagesSdk(params.providerId, {
+            endpointType: params.endpointType,
+            sdkConfig: { modelId: params.modelId }
+          })
+        }
       )
       let hasUsedProvidedMessageId = false
 
-      const result = await aiAgent.stream({
+      const result = await execution.stream({
         messages: modelMessages,
         abortSignal: signal
       })
@@ -284,6 +391,11 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
       const capturedUiErrors: Array<{ error: unknown }> = []
       const uiStream = result.toUIMessageStream({
         originalMessages: messages,
+        sendSources: true,
+        messageMetadata: ({ part }) =>
+          params.contextOwner === 'caller' && part.type === 'finish-step'
+            ? { providerMetadata: part.providerMetadata, rawFinishReason: part.rawFinishReason }
+            : undefined,
         onError: (error) => {
           capturedUiErrors.push({ error })
           return error instanceof Error ? error.message : String(error)
@@ -343,10 +455,13 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
         await safeCall('onAbort', hooks.onAbort)
         return
       }
-      const terminalError = resolveToolLoopTerminalError({
-        steps: steps ?? [],
-        stopWhen: params.options?.stopWhen
-      })
+      const terminalError =
+        this.params.contextOwner === 'caller'
+          ? undefined
+          : (resolveToolLoopTerminalError({
+              steps: steps ?? [],
+              stopWhen: params.options?.stopWhen
+            }) ?? resolveContentFilterTerminalError(steps ?? []))
       if (terminalError) throw terminalError
       if (pendingFinish) {
         if (!(await commitFinish(pendingFinish))) {
@@ -375,15 +490,29 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
           return
         }
 
-        const action = await invokeOnError(err)
+        const streamError = normalizeStreamError(
+          getTerminalModelError(err),
+          params.errorContext?.providerId ?? params.providerId,
+          params.errorContext?.modelId ?? params.modelId
+        )
+        const action = await invokeOnError(streamError)
+        const failure = classifyAiSdkFailure(err)
         if (action === 'retry') {
           // TODO: retry logic
           // retry is reserved for a future implementation — today the loop logs and aborts.
-          logger.warn('agentLoop onError returned retry; retry not implemented — aborting', err)
+          logAiFailure(
+            logger,
+            'agentLoop onError returned retry; retry not implemented — aborting',
+            streamError,
+            'agent.ai_sdk.stream',
+            failure,
+            {},
+            'warn'
+          )
         } else {
-          logger.error('agentLoop error', err)
+          logAiFailure(logger, 'agentLoop error', streamError, 'agent.ai_sdk.stream', failure)
         }
-        await settleWriter({ error: err })
+        await settleWriter({ error: streamError })
       })
 
     return readable

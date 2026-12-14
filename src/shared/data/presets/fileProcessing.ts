@@ -1,7 +1,8 @@
-import { type LocalModelKind } from '@shared/data/presets/localModel'
+import * as z from 'zod'
+
+import { type LocalModelCapability } from '@shared/data/presets/localModel'
 import { FILE_TYPE, FileTypeSchema } from '@shared/types/file'
 import { GB, MB } from '@shared/utils/constants'
-import * as z from 'zod'
 
 import {
   FILE_PROCESSOR_FEATURES,
@@ -47,6 +48,8 @@ export const DocumentToMarkdownCapabilitySchema = z
     output: z.literal('markdown'),
     apiHost: z.string().optional(),
     modelId: z.string().min(1).optional(),
+    formulaLevel: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
+    mergeCrossPageForms: z.boolean().optional(),
     maxInputBytes: z.int().positive().optional(),
     maxInputPages: z.int().positive().optional()
   })
@@ -128,7 +131,9 @@ export const FileProcessorOptionsSchema: z.ZodType<FileProcessorOptions> = z
 export const FileProcessorCapabilityOverrideSchema: z.ZodType<FileProcessorCapabilityOverride> = z
   .object({
     apiHost: z.string().optional(),
-    modelId: z.string().min(1).optional()
+    modelId: z.string().min(1).optional(),
+    formulaLevel: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
+    mergeCrossPageForms: z.boolean().optional()
   })
   .strict()
 
@@ -247,6 +252,8 @@ export const FILE_PROCESSOR_PRESET_MAP = {
         output: 'markdown',
         apiHost: 'https://v2.doc2x.noedgeai.com',
         modelId: 'v3-2026',
+        formulaLevel: 0,
+        mergeCrossPageForms: false,
         maxInputBytes: GB,
         maxInputPages: 1000
       }
@@ -300,7 +307,7 @@ export const PRESETS_FILE_PROCESSORS: readonly FileProcessorPreset[] = FILE_PROC
  * two apart: main refuses the job with a message that says which one it is, and
  * the renderer keeps the processor selectable and offers the download.
  */
-export const FILE_PROCESSOR_LOCAL_MODEL: Partial<Record<FileProcessorId, LocalModelKind>> = {
+export const FILE_PROCESSOR_LOCAL_MODEL: Partial<Record<FileProcessorId, LocalModelCapability>> = {
   'local-paddleocr': 'ocr',
   'local-document': 'ocr'
 }

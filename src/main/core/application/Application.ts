@@ -1,6 +1,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { app, type BrowserWindow, dialog } from 'electron'
+import { v4 as uuidv4 } from 'uuid'
+
 import { loggerService } from '@logger'
 import {
   type Disposable,
@@ -13,11 +16,7 @@ import {
 } from '@main/core/lifecycle'
 import { buildPathRegistry, type PathKey, type PathMap, shouldAutoEnsure } from '@main/core/paths/pathRegistry'
 import { isDev, isLinux, isMac, isPortable, isWin } from '@main/core/platform'
-import { handleGuarded } from '@main/core/security/guardedIpc'
 import { bootConfigService } from '@main/data/bootConfig'
-import { IpcChannel } from '@shared/IpcChannel'
-import { app, dialog } from 'electron'
-import { v4 as uuidv4 } from 'uuid'
 
 import type { ServiceRegistry } from './serviceRegistry'
 
@@ -28,6 +27,10 @@ interface QuitPreventionHold extends Disposable {
   readonly id: string
 }
 
+type QuitGuard = () => boolean | Promise<boolean>
+
+export const STARTUP_FEEDBACK_DELAY_MS = 1000
+
 /**
  * Application
  * Main application class that orchestrates the entire application lifecycle
@@ -37,11 +40,15 @@ export class Application {
   private static instance: Application | null = null
   private container: ServiceContainer
   private lifecycleManager: LifecycleManager
+  private startupWindow?: BrowserWindow
+  private startupFeedbackDeadline = 0
   private isBootstrapped = false
   private isShuttingDown = false
   private _isQuitting = false
+  private quitGuardsPending = false
+  private quitGuardsPassed = false
+  private readonly quitGuards = new Set<QuitGuard>()
   private quitPreventionHolds = new Map<string, string>()
-  private ipcQuitHolds = new Map<string, QuitPreventionHold>()
 
   /**
    * Frozen path registry. `null` until `bootstrap()` is invoked, after
@@ -76,6 +83,26 @@ export class Application {
       Application.instance = new Application()
     }
     return Application.instance
+  }
+
+  public get startupPanel(): BrowserWindow | undefined {
+    const window = this.startupWindow
+    return window && !window.isDestroyed() ? window : undefined
+  }
+
+  public get remainingStartupFeedbackMs(): number {
+    return Math.max(0, this.startupFeedbackDeadline - performance.now())
+  }
+
+  public showStartupPanel(window: BrowserWindow): void {
+    this.startupWindow = window
+    window.show()
+  }
+
+  public dismissStartupPanel(): void {
+    const window = this.startupPanel
+    this.startupWindow = undefined
+    window?.destroy()
   }
 
   /**
@@ -149,7 +176,7 @@ export class Application {
    * Bootstrap the application
    * Initializes services in three phases with maximum parallelization:
    * 1. Background: fire-and-forget, independent services
-   * 2. BeforeReady: services that don't need Electron API (parallel with app.whenReady)
+   * 2. BeforeReady: database and other core services, in parallel with Electron readiness
    * 3. WhenReady: services that require Electron API
    *
    * Precondition: `initPathRegistry()` must have been called from the
@@ -159,7 +186,7 @@ export class Application {
    * `initPathRegistry()` fails fast with a clear error pointing at the
    * fix location.
    */
-  public async bootstrap(): Promise<void> {
+  public async bootstrap(watchStartupUpgrade?: () => Disposable): Promise<void> {
     if (this.isBootstrapped) {
       logger.warn('Already bootstrapped')
       return
@@ -196,35 +223,32 @@ export class Application {
     }
 
     const bootstrapStart = performance.now()
+    this.startupFeedbackDeadline = bootstrapStart + STARTUP_FEEDBACK_DELAY_MS
 
+    this.setupWindowCloseHandler()
     try {
-      // 1. Background phase - fire-and-forget, does not block BeforeReady/WhenReady
-      const backgroundPromise = this.lifecycleManager.startPhase(Phase.Background)
+      const background = this.lifecycleManager.startPhase(Phase.Background).catch((error: unknown) => {
+        if (error instanceof ServiceInitError) return error
+        logger.error('Background phase failed:', error as Error)
+        return undefined
+      })
 
-      // 2. BeforeReady phase and app.whenReady() in parallel
-      await Promise.all([this.lifecycleManager.startPhase(Phase.BeforeReady), app.whenReady()])
-
-      // Setup Electron event handlers after app is ready
-      this.setupElectronHandlers()
-
-      // 3. WhenReady phase - services requiring Electron API
+      const observer = watchStartupUpgrade?.()
+      try {
+        await Promise.all([this.lifecycleManager.startPhase(Phase.BeforeReady), app.whenReady()])
+      } finally {
+        observer?.dispose()
+      }
       await this.lifecycleManager.startPhase(Phase.WhenReady)
 
       this.isBootstrapped = true
 
-      // 4. Wait for Background to finish, then notify all services.
-      // ServiceInitError = fail-fast service failure → must propagate to
-      // handleFatalServiceError() via the outer catch block.
-      // Non-ServiceInitError = graceful/unexpected failure in a background
-      // service — log and continue, as background services are non-critical.
-      await backgroundPromise.catch((err) => {
-        if (err instanceof ServiceInitError) {
-          throw err
-        }
-        logger.error('Background phase failed:', err)
-      })
+      // A fail-fast background service uses the same startup error dialog as the other phases.
+      const failure = await background
+      if (failure) throw failure
       this.lifecycleManager.allReady()
     } catch (error) {
+      this.dismissStartupPanel()
       if (error instanceof ServiceInitError) {
         await this.handleFatalServiceError(error)
         return
@@ -399,13 +423,15 @@ export class Application {
   public relaunch(options?: Electron.RelaunchOptions): void {
     if (isDev || !app.isPackaged) {
       logger.warn('Relaunch is not supported in dev mode. Please restart manually.')
-      dialog.showMessageBoxSync({
-        type: 'info',
-        title: 'Manual Restart Required',
-        message: 'Auto-relaunch is not available in development mode.',
-        detail: 'The app will now exit. Please run `pnpm dev` again to restart.',
-        buttons: ['OK']
-      })
+      if (app.isReady()) {
+        dialog.showMessageBoxSync({
+          type: 'info',
+          title: 'Manual Restart Required',
+          message: 'Auto-relaunch is not available in development mode.',
+          detail: 'The app will now exit. Please run `pnpm dev` again to restart.',
+          buttons: ['OK']
+        })
+      }
       app.exit(0)
       return
     }
@@ -481,10 +507,37 @@ export class Application {
       if (!this.canQuit()) {
         event.preventDefault()
         this._isQuitting = false // Reset — quit was blocked, not actually quitting
+        this.quitGuardsPassed = false
         const reasons = [...this.quitPreventionHolds.values()].join(', ')
         logger.info(`Quit prevented: ${reasons}`)
         return
       }
+      if (!this._isQuitting && !this.quitGuardsPassed) {
+        if (this.quitGuardsPending) {
+          event.preventDefault()
+          return
+        }
+        this.quitGuardsPending = true
+        try {
+          const allowed = this.checkQuitGuards()
+          if (typeof allowed !== 'boolean') {
+            event.preventDefault()
+            void this.finishQuitGuards(allowed)
+            return
+          }
+          this.quitGuardsPending = false
+          if (!allowed) {
+            event.preventDefault()
+            return
+          }
+        } catch (error) {
+          this.quitGuardsPending = false
+          event.preventDefault()
+          logger.error('Failed to evaluate quit guards', error as Error)
+          return
+        }
+      }
+      this.quitGuardsPassed = false
       this._isQuitting = true
     })
 
@@ -509,41 +562,44 @@ export class Application {
     })
   }
 
-  /**
-   * Setup Electron app event handlers that require app.whenReady().
-   */
-  private setupElectronHandlers(): void {
-    // Non-macOS: quit through standard before-quit → will-quit flow when all windows close
-    app.on('window-all-closed', () => {
-      if (!isMac) {
-        this.quit()
+  private checkQuitGuards(guards = this.quitGuards.values()): boolean | Promise<boolean> {
+    for (const guard of guards) {
+      const allowed = guard()
+      if (typeof allowed !== 'boolean') {
+        return allowed.then(
+          (approved) =>
+            approved &&
+            this.quitGuards.has(guard) &&
+            !this._isQuitting &&
+            !this.isShuttingDown &&
+            this.checkQuitGuards(guards)
+        )
       }
-    })
-
-    // Register Application-scoped IPC handlers (quit, relaunch, preventQuit)
-    this.registerApplicationIpc()
+      if (!allowed) return false
+    }
+    return true
   }
 
-  /**
-   * Register IPC handlers for the Application_* scope.
-   * All application lifecycle operations exposed to renderer live here.
-   */
-  private registerApplicationIpc(): void {
-    handleGuarded(IpcChannel.Application_Relaunch, (_, options?: Electron.RelaunchOptions) => {
-      this.relaunch(options)
-    })
+  private async finishQuitGuards(decision: Promise<boolean>): Promise<void> {
+    let allowed = false
+    try {
+      allowed = await decision
+    } catch (error) {
+      logger.error('Failed to evaluate quit guards', error as Error)
+    } finally {
+      this.quitGuardsPending = false
+    }
+    if (allowed && !this._isQuitting && !this.isShuttingDown) {
+      this.quitGuardsPassed = true
+      this.quit()
+    }
+  }
 
-    handleGuarded(IpcChannel.Application_PreventQuit, (_, reason: string): string => {
-      const hold = this.preventQuit(reason)
-      this.ipcQuitHolds.set(hold.id, hold)
-      return hold.id
-    })
-
-    handleGuarded(IpcChannel.Application_AllowQuit, (_, holdId: string) => {
-      const hold = this.ipcQuitHolds.get(holdId)
-      if (hold) {
-        hold.dispose()
-        this.ipcQuitHolds.delete(holdId)
+  private setupWindowCloseHandler(): void {
+    // Losing the startup renderer must leave bootstrap free to open the main window or show a fatal error.
+    app.on('window-all-closed', () => {
+      if (this.isBootstrapped && !isMac) {
+        this.quit()
       }
     })
   }
@@ -565,6 +621,16 @@ export class Application {
    */
   public getOptional<K extends keyof ServiceRegistry>(name: K): ServiceRegistry[K] | undefined {
     return this.container.getOptional(name)
+  }
+
+  /**
+   * Resolve a service only if the container already created it — never
+   * registers, instantiates, or throws. For preboot-era callers that run before
+   * `bootstrap()` and must degrade gracefully; use `get()` everywhere else.
+   * @param name - Service name from ServiceRegistry
+   */
+  public getExisting<K extends keyof ServiceRegistry>(name: K): ServiceRegistry[K] | undefined {
+    return this.container.getInstance<ServiceRegistry[K]>(name)
   }
 
   /**
@@ -607,15 +673,27 @@ export class Application {
     }
   }
 
+  /**
+   * Register a user-quit guard. All guards must approve, in registration order.
+   * Async decisions share one pending quit attempt; errors cancel it. Hard holds take precedence.
+   * @returns A disposable that unregisters the guard and invalidates its pending approval.
+   */
+  public registerQuitGuard(guard: QuitGuard): Disposable {
+    const registeredGuard = () => guard()
+    this.quitGuards.add(registeredGuard)
+    return { dispose: () => this.quitGuards.delete(registeredGuard) }
+  }
+
   private canQuit(): boolean {
     return this.quitPreventionHolds.size === 0
   }
 
   /**
-   * Graceful quit: set flag then trigger the Electron quit event chain.
+   * Graceful quit through the Electron quit event chain.
    * before-quit checks preventQuit holds, then will-quit runs shutdown().
    */
-  public quit(): void {
+  public quit(reason: 'user' | 'system-shutdown' = 'user'): void {
+    if (reason === 'system-shutdown') this.quitGuardsPassed = true
     if (this._isQuitting) {
       // Re-kick app.quit(): if a prior quit stalled (e.g. a BrowserWindow close
       // handler preventDefault'd and broke the chain), this gives the user a
@@ -625,7 +703,6 @@ export class Application {
       return
     }
     logger.info('Quitting application...')
-    this._isQuitting = true
     app.quit()
   }
 

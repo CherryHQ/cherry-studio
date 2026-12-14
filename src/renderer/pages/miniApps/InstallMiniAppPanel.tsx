@@ -1,7 +1,13 @@
+import type { FC } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import {
   Alert,
   Button,
   DialogFooter,
+  Dropzone,
+  DropzoneEmptyState,
   Field,
   FieldLabel,
   InputGroup,
@@ -10,12 +16,12 @@ import {
   InputGroupInput
 } from '@cherrystudio/ui'
 import { InstallConsentDialog } from '@renderer/components/MiniApp/InstallConsentDialog'
+import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useMiniAppInstallPreview } from '@renderer/hooks/useMiniAppInstallPreview'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
-import type { FC } from 'react'
-import { useCallback, useEffect, useState } from 'react'
-import { useTranslation } from 'react-i18next'
+
+import { useMiniAppPackageDrop } from './useMiniAppPackageDrop'
 
 /** Enough shape to be worth a request: a scheme and a host. Main still decides https and the rest. */
 const looksLikeUrl = (value: string): boolean => {
@@ -31,10 +37,12 @@ const looksLikeUrl = (value: string): boolean => {
  * The "local mini app" tab of the add dialog: pick a package file, or load one by
  * address. Either opens the consent dialog on top; installing closes the add dialog.
  */
-export const InstallMiniAppPicker: FC<{ onClose: () => void }> = ({ onClose }) => {
+export const InstallMiniAppPicker: FC<{ open?: boolean; onClose: () => void }> = ({ open = true, onClose }) => {
   const { t } = useTranslation()
   const [manifestUrl, setManifestUrl] = useState('')
   const { preview, busy, error, settle, cancelPreview, confirm } = useMiniAppInstallPreview(onClose)
+  const previewDialog = useExitPresence(open ? preview : null)
+  const packageDropzone = useMiniAppPackageDrop(settle)
 
   const handlePick = () =>
     settle(() => ipcApi.request('mini_app.install.pick_and_preview'), 'miniApp.install.preview_error')
@@ -50,12 +58,20 @@ export const InstallMiniAppPicker: FC<{ onClose: () => void }> = ({ onClose }) =
   return (
     <>
       <div className="flex flex-col gap-4 py-4">
-        <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed px-4 py-5">
-          <p className="text-center text-muted-foreground text-sm">{t('miniApp.install.pick_hint')}</p>
-          <Button variant="outline" onClick={handlePick} disabled={busy}>
-            {t('miniApp.install.choose_file')}
-          </Button>
-        </div>
+        <Dropzone
+          aria-label={t('miniApp.install.choose_file')}
+          data-ui="mini-apps.install-dropzone"
+          className="gap-3 border-dashed px-4 py-5"
+          disabled={busy}
+          {...packageDropzone}
+          onClick={handlePick}>
+          <DropzoneEmptyState>
+            <div className="flex flex-col items-center gap-3 text-center">
+              <p className="text-muted-foreground text-sm">{t('miniApp.install.pick_hint')}</p>
+              <span className="font-medium text-foreground text-sm">{t('miniApp.install.choose_file')}</span>
+            </div>
+          </DropzoneEmptyState>
+        </Dropzone>
 
         <Field>
           <FieldLabel htmlFor="miniapp-install-url">{t('miniApp.install.url_section')}</FieldLabel>
@@ -86,7 +102,20 @@ export const InstallMiniAppPicker: FC<{ onClose: () => void }> = ({ onClose }) =
         </Button>
       </DialogFooter>
 
-      {preview && <InstallConsentDialog preview={preview} busy={busy} onCancel={cancelPreview} onConfirm={confirm} />}
+      {previewDialog.value && (
+        <InstallConsentDialog
+          key={
+            previewDialog.value.kind === 'upgrade'
+              ? previewDialog.value.update.updateToken
+              : previewDialog.value.installToken
+          }
+          open={open && preview !== null}
+          preview={previewDialog.value}
+          busy={busy}
+          onCancel={cancelPreview}
+          onConfirm={confirm}
+        />
+      )}
     </>
   )
 }
@@ -95,17 +124,26 @@ export const InstallMiniAppPicker: FC<{ onClose: () => void }> = ({ onClose }) =
  * A builtin tile's "install": previews that app on mount and shows nothing but the
  * consent dialog. A preview that fails has no picker to report into, so it toasts.
  */
-const InstallMiniAppPanel: FC<{ builtinAppId: string; onClose?: () => void }> = ({ builtinAppId, onClose }) => {
+const InstallMiniAppPanel: FC<{ builtinAppId: string; open?: boolean; onClose?: () => void }> = ({
+  builtinAppId,
+  open = true,
+  onClose
+}) => {
   const { t } = useTranslation()
   const done = useCallback(() => onClose?.(), [onClose])
   const { preview, busy, error, settle, cancelPreview, confirm } = useMiniAppInstallPreview(done)
+  const previewDialog = useExitPresence(open ? preview : null)
 
   useEffect(() => {
+    if (!open) {
+      cancelPreview()
+      return
+    }
     void settle(
       () => ipcApi.request('mini_app.install.preview_builtin', { appId: builtinAppId }),
       'miniApp.install.preview_error'
     )
-  }, [builtinAppId, settle])
+  }, [builtinAppId, cancelPreview, open, settle])
 
   useEffect(() => {
     if (!error) return
@@ -113,10 +151,16 @@ const InstallMiniAppPanel: FC<{ builtinAppId: string; onClose?: () => void }> = 
     done()
   }, [done, error, t])
 
-  if (!preview) return null
+  if (!previewDialog.value) return null
   return (
     <InstallConsentDialog
-      preview={preview}
+      key={
+        previewDialog.value.kind === 'upgrade'
+          ? previewDialog.value.update.updateToken
+          : previewDialog.value.installToken
+      }
+      open={open && preview !== null}
+      preview={previewDialog.value}
       busy={busy}
       onCancel={() => {
         cancelPreview()

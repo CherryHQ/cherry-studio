@@ -1,9 +1,12 @@
-import { CURRENCY, type Model } from '@shared/data/types/model'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { CURRENCY, ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { isAudioModel, isVideoModel, isVisionModel } from '@shared/utils/model'
+
 import EditModelDrawer from '../EditModelDrawer'
+import { buildModelImagePricing } from '../modelPricing'
 
 const useProviderMock = vi.fn()
 const updateModelMock = vi.fn()
@@ -171,11 +174,524 @@ function makeTieredPricingModel(): Model {
 
 const modelWithFullPricing = makePricingModel({ cacheReadPrice: 0.3 })
 
-describe('EditModelDrawer pricing', () => {
+describe('EditModelDrawer', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     ipcRequest.mockResolvedValue(undefined)
     useProviderMock.mockReturnValue({ provider: { id: 'openai', name: 'OpenAI' } })
+  })
+
+  it('writes custom parameters only to the model being edited', async () => {
+    const user = userEvent.setup()
+    const initial: Model = {
+      ...modelWithFullPricing,
+      customParameters: [{ name: 'temperature', type: 'number', value: 0.5 }]
+    }
+    const { rerender } = render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={initial} />)
+    const input = screen.getByRole('spinbutton', { name: 'library.config.basic.custom_params_value: temperature' })
+    await user.clear(input)
+    await user.type(input, '-')
+    await user.tab()
+    expect(input).toHaveValue('0.5')
+    await user.click(screen.getByRole('button', { name: 'common.delete' }))
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+    await waitFor(() =>
+      expect(updateModelMock).toHaveBeenLastCalledWith('openai', 'claude-4-sonnet', { customParameters: [] })
+    )
+
+    const next: Model = {
+      ...initial,
+      id: 'openai::model-b',
+      customParameters: [{ name: 'seed', type: 'number', value: 42 }]
+    }
+    rerender(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={next} />)
+    expect(screen.getByRole('spinbutton', { name: 'library.config.basic.custom_params_value: seed' })).toHaveValue('42')
+  })
+
+  it('saves a default reasoning tier through the existing autosave path', async () => {
+    const user = userEvent.setup()
+    const model: Model = {
+      ...modelWithFullPricing,
+      reasoning: { selectableEfforts: ['none', 'auto', 'low', 'medium', 'high'], defaultEffort: 'medium' }
+    }
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    await user.click(screen.getByRole('button', { name: 'currency-high' }))
+    await waitFor(() =>
+      expect(updateModelMock.mock.lastCall?.[2]).toMatchObject({ reasoning: { defaultEffort: 'high' } })
+    )
+    expect(screen.queryByRole('button', { name: 'currency-none' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'currency-auto' })).not.toBeInTheDocument()
+  })
+
+  it.each([undefined, { selectableEfforts: [] }, { selectableEfforts: ['none', 'auto'] }])(
+    'hides reasoning when no real tier is exposed (%j)',
+    (reasoning) => {
+      render(
+        <EditModelDrawer
+          providerId="openai"
+          open
+          onClose={vi.fn()}
+          model={{ ...modelWithFullPricing, reasoning: reasoning as Model['reasoning'] }}
+        />
+      )
+      expect(screen.queryByLabelText('settings.models.edit.default_reasoning_effort')).not.toBeInTheDocument()
+    }
+  )
+
+  it('retries the same token price after a rejected save', async () => {
+    const user = userEvent.setup()
+    updateModelMock.mockRejectedValueOnce(new Error('save failed'))
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={modelWithFullPricing} />)
+    const input = screen.getByLabelText('models.price.input')
+    await user.clear(input)
+    await user.type(input, '2')
+    await user.tab()
+    await user.click(input)
+    await user.tab()
+    expect(updateModelMock.mock.calls.map(([, , patch]) => patch.pricing.input.perMillionTokens)).toEqual([2, 2])
+  })
+
+  it('keeps unentered token rates unknown and saves an explicit zero', async () => {
+    const user = userEvent.setup()
+    render(
+      <EditModelDrawer
+        providerId="openai"
+        open
+        onClose={vi.fn()}
+        model={{ ...modelWithFullPricing, pricing: undefined }}
+      />
+    )
+    const input = screen.getByLabelText('models.price.input')
+    const output = screen.getByLabelText('models.price.output')
+
+    await user.click(input)
+    await user.tab()
+    expect(updateModelMock).not.toHaveBeenCalled()
+
+    await user.type(input, '2')
+    await user.tab()
+    expect(updateModelMock.mock.lastCall?.[2].pricing).toMatchObject({
+      input: { perMillionTokens: 2 },
+      output: { perMillionTokens: null }
+    })
+    await user.type(output, '0')
+    await user.tab()
+    expect(updateModelMock.mock.lastCall?.[2].pricing.output.perMillionTokens).toBe(0)
+    await user.clear(output)
+    await user.tab()
+    expect(updateModelMock.mock.lastCall?.[2].pricing.output.perMillionTokens).toBeNull()
+  })
+
+  it('saves an image rate without inventing token prices and retains it when editing tokens', async () => {
+    const user = userEvent.setup()
+    const model = { ...modelWithFullPricing, pricing: undefined }
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+
+    await user.click(screen.getByRole('button', { name: 'currency-image' }))
+    await user.type(screen.getByLabelText('models.price.per_image'), '0.04')
+    await user.tab()
+
+    await waitFor(() => {
+      expect(updateModelMock.mock.lastCall?.[2].pricing).toEqual({
+        input: { perMillionTokens: null, currency: CURRENCY.USD },
+        output: { perMillionTokens: null, currency: CURRENCY.USD },
+        perImage: { price: 0.04, unit: 'image' }
+      })
+    })
+
+    await user.click(screen.getByRole('button', { name: 'currency-token' }))
+    await user.clear(screen.getByLabelText('models.price.input'))
+    await user.type(screen.getByLabelText('models.price.input'), '2')
+    await user.tab()
+    await waitFor(() => {
+      expect(updateModelMock.mock.lastCall?.[2].pricing).toMatchObject({
+        input: { perMillionTokens: 2, currency: CURRENCY.USD },
+        perImage: { price: 0.04, unit: 'image' }
+      })
+    })
+  })
+
+  it('shows effective inherited Vision and saves its removal on the first click', async () => {
+    const user = userEvent.setup()
+    const model = {
+      ...makePricingModel(),
+      capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION],
+      inputModalities: [MODALITY.TEXT, MODALITY.IMAGE]
+    } as Model
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+
+    const vision = screen.getByRole('button', { name: 'models.type.vision' })
+    expect(vision).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(vision)
+
+    await waitFor(() => {
+      expect(updateModelMock.mock.lastCall?.[2].inputModalities).toEqual([MODALITY.TEXT])
+    })
+    expect(vision).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  describe.each([
+    ['vision', MODALITY.IMAGE, MODEL_CAPABILITY.IMAGE_RECOGNITION, isVisionModel],
+    ['audio', MODALITY.AUDIO, MODEL_CAPABILITY.AUDIO_RECOGNITION, isAudioModel],
+    ['video', MODALITY.VIDEO, MODEL_CAPABILITY.VIDEO_RECOGNITION, isVideoModel]
+  ] as const)('%s effective recognition', (label, modality, capability, isEnabled) => {
+    it.each([{ inputs: [] }, { inputs: [MODALITY.TEXT] }])(
+      'keeps an explicit $inputs list consistent with runtime across edits',
+      async ({ inputs }) => {
+        const user = userEvent.setup()
+        updateModelMock.mockResolvedValue(undefined)
+        const model = {
+          ...makePricingModel(),
+          capabilities: [capability],
+          inputModalities: inputs
+        } as Model
+        render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+        const control = screen.getByRole('button', { name: `models.type.${label}` })
+        expect(isEnabled(model)).toBe(true)
+        expect(control).toHaveAttribute('aria-pressed', String(isEnabled(model)))
+
+        await user.click(screen.getByRole('button', { name: 'models.type.reasoning' }))
+        await waitFor(() => expect(updateModelMock).toHaveBeenCalled())
+        const unrelatedPatch = updateModelMock.mock.lastCall?.[2]
+        expect(unrelatedPatch).not.toHaveProperty('inputModalities')
+        expect(unrelatedPatch.capabilities).toContain(capability)
+        expect(isEnabled({ ...model, ...unrelatedPatch })).toBe(true)
+        expect(control).toHaveAttribute('aria-pressed', 'true')
+
+        updateModelMock.mockClear()
+        await user.click(control)
+        await waitFor(() => expect(updateModelMock).toHaveBeenCalled())
+        const offPatch = updateModelMock.mock.lastCall?.[2]
+        expect(offPatch.inputModalities).toEqual(inputs)
+        expect(offPatch.capabilities).not.toContain(capability)
+        expect(isEnabled({ ...model, ...offPatch })).toBe(false)
+        expect(control).toHaveAttribute('aria-pressed', 'false')
+
+        updateModelMock.mockClear()
+        await user.click(control)
+        await waitFor(() => expect(updateModelMock).toHaveBeenCalled())
+        const onPatch = updateModelMock.mock.lastCall?.[2]
+        expect(onPatch.inputModalities).toContain(modality)
+        expect(isEnabled({ ...model, ...onPatch })).toBe(true)
+        expect(control).toHaveAttribute('aria-pressed', 'true')
+      }
+    )
+  })
+
+  describe.each([
+    ['vision', MODALITY.IMAGE, MODEL_CAPABILITY.IMAGE_RECOGNITION, isVisionModel],
+    ['audio', MODALITY.AUDIO, MODEL_CAPABILITY.AUDIO_RECOGNITION, isAudioModel],
+    ['video', MODALITY.VIDEO, MODEL_CAPABILITY.VIDEO_RECOGNITION, isVideoModel]
+  ] as const)('%s inherited preset recognition', (label, modality, capability, isEnabled) => {
+    it.each([
+      { providerId: 'custom-openai', presetProviderId: 'openai' },
+      { providerId: 'custom-new-api', presetProviderId: 'new-api' }
+    ])(
+      'keeps inherited support consistent for $presetProviderId across edits',
+      async ({ providerId, presetProviderId }) => {
+        const inputs = [MODALITY.TEXT, modality]
+        useProviderMock.mockReturnValue({ provider: { id: providerId, presetProviderId, name: presetProviderId } })
+        const user = userEvent.setup()
+        updateModelMock.mockResolvedValue(undefined)
+        const model = {
+          ...makePricingModel(),
+          id: `${providerId}::claude-4-sonnet`,
+          providerId,
+          capabilities: [capability],
+          inputModalities: inputs
+        } as Model
+        render(<EditModelDrawer providerId={providerId} open onClose={vi.fn()} model={model} />)
+        const control = screen.getByRole('button', { name: `models.type.${label}` })
+        expect(isEnabled(model)).toBe(true)
+        expect(control).toHaveAttribute('aria-pressed', String(isEnabled(model)))
+
+        await user.click(screen.getByRole('button', { name: 'models.type.reasoning' }))
+        await waitFor(() => expect(updateModelMock).toHaveBeenCalled())
+        const unrelatedPatch = updateModelMock.mock.lastCall?.[2]
+        expect(unrelatedPatch).not.toHaveProperty('inputModalities')
+        expect(unrelatedPatch.capabilities).toContain(capability)
+        expect(isEnabled({ ...model, ...unrelatedPatch })).toBe(true)
+        expect(control).toHaveAttribute('aria-pressed', 'true')
+
+        updateModelMock.mockClear()
+        await user.click(control)
+        await waitFor(() => expect(updateModelMock).toHaveBeenCalled())
+        const offPatch = updateModelMock.mock.lastCall?.[2]
+        expect(offPatch.inputModalities).toEqual([MODALITY.TEXT])
+        expect(offPatch.capabilities).not.toContain(capability)
+        expect(isEnabled({ ...model, ...offPatch })).toBe(false)
+        expect(control).toHaveAttribute('aria-pressed', 'false')
+
+        updateModelMock.mockClear()
+        await user.click(control)
+        await waitFor(() => expect(updateModelMock).toHaveBeenCalled())
+        const onPatch = updateModelMock.mock.lastCall?.[2]
+        expect(onPatch.inputModalities).toContain(modality)
+        expect(isEnabled({ ...model, ...onPatch })).toBe(true)
+        expect(control).toHaveAttribute('aria-pressed', 'true')
+      }
+    )
+  })
+
+  it('persists Vision off after enabling and saving it in the same drawer', async () => {
+    const user = userEvent.setup()
+    updateModelMock.mockResolvedValue(undefined)
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={makePricingModel()} />)
+    const vision = screen.getByRole('button', { name: 'models.type.vision' })
+    await user.click(vision)
+    await waitFor(() => expect(updateModelMock.mock.lastCall?.[2].inputModalities).toContain(MODALITY.IMAGE))
+    await user.click(vision)
+    await waitFor(() => {
+      expect(updateModelMock.mock.lastCall?.[2].inputModalities).toBeDefined()
+      expect(updateModelMock.mock.lastCall?.[2].inputModalities).not.toContain(MODALITY.IMAGE)
+    })
+  })
+
+  it('preserves inherited Vision when only the chat protocol changes', async () => {
+    const user = userEvent.setup()
+    updateModelMock.mockResolvedValue(undefined)
+    useProviderMock.mockReturnValue({
+      provider: {
+        id: 'custom-provider',
+        name: 'Custom',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: {} }
+      }
+    })
+    const model = {
+      ...makePricingModel(),
+      providerId: 'custom-provider',
+      capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION],
+      inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
+
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    } as Model
+    render(<EditModelDrawer providerId="custom-provider" open onClose={vi.fn()} model={model} />)
+    await user.click(screen.getByRole('button', { name: 'currency-openai-responses' }))
+    await waitFor(() => expect(updateModelMock).toHaveBeenCalled())
+    expect(updateModelMock.mock.lastCall?.[2]).not.toHaveProperty('inputModalities')
+    expect(updateModelMock.mock.lastCall?.[2].capabilities).toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+  })
+
+  it('preserves inherited Vision when only Reasoning is changed', async () => {
+    const user = userEvent.setup()
+    const model = {
+      ...makePricingModel(),
+      capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION],
+      inputModalities: [MODALITY.TEXT, MODALITY.IMAGE]
+    } as Model
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    expect(screen.getByRole('button', { name: 'models.type.vision' })).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByRole('button', { name: 'models.type.reasoning' }))
+    await waitFor(() => expect(updateModelMock).toHaveBeenCalled())
+    const patch = updateModelMock.mock.lastCall?.[2]
+    expect(patch.capabilities).toEqual(
+      expect.arrayContaining([MODEL_CAPABILITY.IMAGE_RECOGNITION, MODEL_CAPABILITY.REASONING])
+    )
+    expect(patch).not.toHaveProperty('inputModalities')
+  })
+
+  it('keeps a migrated saved Vision choice selected and effective during unrelated edits', async () => {
+    const user = userEvent.setup()
+    const model = {
+      ...makePricingModel(),
+      capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION],
+      inputModalities: undefined
+    } as Model
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    expect(screen.getByRole('button', { name: 'models.type.vision' })).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByRole('button', { name: 'models.type.reasoning' }))
+    await waitFor(() => expect(updateModelMock).toHaveBeenCalled())
+    const patch = updateModelMock.mock.lastCall?.[2]
+    expect(patch.capabilities).toEqual(
+      expect.arrayContaining([MODEL_CAPABILITY.IMAGE_RECOGNITION, MODEL_CAPABILITY.REASONING])
+    )
+    expect(patch).not.toHaveProperty('inputModalities')
+    await user.click(screen.getByRole('button', { name: 'models.type.vision' }))
+    await waitFor(() => expect(updateModelMock.mock.lastCall?.[2].inputModalities).toBeDefined())
+    expect(updateModelMock.mock.lastCall?.[2].inputModalities).not.toContain(MODALITY.IMAGE)
+    expect(updateModelMock.mock.lastCall?.[2].capabilities).not.toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+  })
+
+  it.each([
+    { scenario: 'new', initial: undefined, value: '0.08', expected: 0.08 },
+    { scenario: 'updated', initial: 0.02, value: '0.08', expected: 0.08 },
+    { scenario: 'free', initial: 0.02, value: '0', expected: 0 },
+    { scenario: 'cleared', initial: 0.02, value: '', expected: undefined }
+  ])('retains the $scenario image rate across More settings remounts', async ({ initial, value, expected }) => {
+    const user = userEvent.setup()
+    const model = makePricingModel()
+    if (initial !== undefined) model.pricing!.perImage = { price: initial, unit: 'image' }
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+
+    await user.click(screen.getByRole('button', { name: 'currency-image' }))
+    const imagePrice = screen.getByLabelText('models.price.per_image')
+    await user.clear(imagePrice)
+    if (value) await user.type(imagePrice, value)
+    await user.tab()
+    await waitFor(() => expect(updateModelMock.mock.lastCall?.[2].pricing.perImage?.price).toBe(expected))
+
+    await user.click(screen.getByRole('button', { name: 'settings.moresetting.label' }))
+    expect(screen.queryByLabelText('models.price.per_image')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'settings.moresetting.label' }))
+    await user.click(screen.getByRole('button', { name: 'currency-token' }))
+    await user.clear(screen.getByLabelText('models.price.input'))
+    await user.type(screen.getByLabelText('models.price.input'), '4')
+    await user.tab()
+
+    await waitFor(() => {
+      const saved = updateModelMock.mock.lastCall?.[2].pricing
+      expect(saved?.input.perMillionTokens).toBe(4)
+      expect(saved?.perImage).toEqual(expected === undefined ? undefined : { price: expected, unit: 'image' })
+    })
+  })
+
+  it('resets the retained price when selecting a different model', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(
+      <EditModelDrawer providerId="openai" open onClose={vi.fn()} model={makePricingModel()} />
+    )
+    await user.click(screen.getByRole('button', { name: 'currency-image' }))
+    await user.type(screen.getByLabelText('models.price.per_image'), '0.08')
+    await user.tab()
+    const nextModel = { ...makePricingModel(), id: 'openai::second-model' as Model['id'] }
+    rerender(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={nextModel} />)
+    expect(screen.getByLabelText('models.price.input')).toHaveValue('3')
+    await user.clear(screen.getByLabelText('models.price.input'))
+    await user.type(screen.getByLabelText('models.price.input'), '4')
+    await user.tab()
+    await waitFor(() => {
+      expect(updateModelMock.mock.lastCall?.slice(0, 2)).toEqual(['openai', 'second-model'])
+      expect(updateModelMock.mock.lastCall?.[2].pricing).not.toHaveProperty('perImage')
+    })
+  })
+
+  it('preserves token drafts and stored rates while saving and reopening an image price', async () => {
+    const user = userEvent.setup()
+    const model = makeTieredPricingModel()
+    const { unmount } = render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    expect(screen.getByLabelText('models.price.per_image')).toHaveValue('0.04')
+    await user.click(screen.getByRole('button', { name: 'currency-token' }))
+    await user.clear(screen.getByLabelText(/models\.price\.min_input_tokens/))
+    await user.type(screen.getByLabelText(/models\.price\.min_input_tokens/), '0')
+    await user.click(screen.getByRole('button', { name: 'currency-image' }))
+    await user.clear(screen.getByLabelText('models.price.per_image'))
+    await user.type(screen.getByLabelText('models.price.per_image'), '0.08')
+    await user.tab()
+    await waitFor(() => {
+      expect(updateModelMock.mock.lastCall?.[2].pricing).toEqual({
+        ...model.pricing,
+        perImage: { price: 0.08, unit: 'image' }
+      })
+    })
+    const savedPricing = updateModelMock.mock.lastCall?.[2].pricing
+    await user.click(screen.getByRole('button', { name: 'currency-token' }))
+    expect(screen.getByLabelText(/models\.price\.min_input_tokens/)).toHaveValue('0')
+    unmount()
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={{ ...model, pricing: savedPricing }} />)
+    expect(screen.getByLabelText('models.price.per_image')).toHaveValue('0.08')
+  })
+
+  it('rejects negative image prices and distinguishes free images from an unset rate', async () => {
+    const user = userEvent.setup()
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={makeTieredPricingModel()} />)
+    const field = screen.getByLabelText('models.price.per_image')
+    await user.clear(field)
+    await user.type(field, '-1')
+    await user.tab()
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('alert')).toHaveTextContent('models.price.validation_price')
+    expect(updateModelMock).not.toHaveBeenCalled()
+    await user.clear(field)
+    await user.type(field, '0')
+    await user.tab()
+    await waitFor(() =>
+      expect(updateModelMock.mock.lastCall?.[2].pricing.perImage).toEqual({ price: 0, unit: 'image' })
+    )
+    await user.clear(field)
+    await user.tab()
+    await waitFor(() => expect(updateModelMock.mock.lastCall?.[2].pricing).not.toHaveProperty('perImage'))
+    expect(field).toHaveValue('')
+  })
+
+  it('keeps pixel prices when changing currency until an image rate is explicitly entered', async () => {
+    const user = userEvent.setup()
+    const model = makeTieredPricingModel()
+    model.pricing!.perImage = { price: 0.000001, unit: 'pixel' }
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    await user.click(screen.getByRole('button', { name: 'currency-image' }))
+    const field = screen.getByLabelText('models.price.per_image')
+    expect(field).toHaveValue('')
+    await user.click(field)
+    await user.tab()
+    expect(updateModelMock).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'currency-¥' }))
+    await waitFor(() =>
+      expect(updateModelMock.mock.lastCall?.[2].pricing).toMatchObject({
+        perImage: { price: 0.000001, unit: 'pixel' },
+        input: { perMillionTokens: 3, currency: CURRENCY.CNY },
+        inputTokenTiers: [{ minInputTokens: 100_000, output: { perMillionTokens: 12, currency: CURRENCY.CNY } }]
+      })
+    )
+    await user.type(field, '0.05')
+    await user.tab()
+    await waitFor(() =>
+      expect(updateModelMock.mock.lastCall?.[2].pricing.perImage).toEqual({ price: 0.05, unit: 'image' })
+    )
+  })
+
+  it.each(['NaN', 'Infinity', '-0.01'])('rejects invalid image rate %s without changing stored prices', (value) => {
+    const pricing = makeTieredPricingModel().pricing
+    expect(buildModelImagePricing(pricing, '$', value)).toEqual({ error: 'invalidPrice' })
+    expect(pricing?.perImage).toEqual({ price: 0.04, unit: 'image' })
+  })
+
+  it('autosaves the settled positive minimum instead of an invalid zero', async () => {
+    const user = userEvent.setup()
+    const model = {
+      ...makePricingModel(),
+      contextWindow: 128_000,
+      maxInputTokens: 64_000,
+      maxOutputTokens: 8_000
+    }
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+
+    const contextWindow = screen.getByLabelText('settings.models.add.context_window.label')
+    expect(contextWindow).toHaveValue('128000')
+
+    await user.clear(contextWindow)
+    await user.type(contextWindow, '0')
+    await user.tab()
+
+    expect(updateModelMock).toHaveBeenCalledTimes(1)
+    expect(updateModelMock.mock.calls[0][2]).toEqual(expect.objectContaining({ contextWindow: 1 }))
+    expect(updateModelMock.mock.calls[0][2]).not.toHaveProperty('maxInputTokens')
+    expect(updateModelMock.mock.calls[0][2]).not.toHaveProperty('maxOutputTokens')
+  })
+
+  it('maps a cleared token limit to null without changing the other numeric limits', async () => {
+    const user = userEvent.setup()
+    const model = {
+      ...makePricingModel(),
+      contextWindow: 128_000,
+      maxInputTokens: 64_000,
+      maxOutputTokens: 8_000
+    }
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+
+    const maxOutputTokens = screen.getByLabelText('settings.models.add.max_output_tokens.label')
+    await user.clear(maxOutputTokens)
+    await user.tab()
+
+    expect(updateModelMock).toHaveBeenCalledTimes(1)
+    expect(updateModelMock.mock.calls[0][2]).toEqual(
+      expect.objectContaining({
+        maxOutputTokens: null
+      })
+    )
+    expect(updateModelMock.mock.calls[0][2]).not.toHaveProperty('contextWindow')
+    expect(updateModelMock.mock.calls[0][2]).not.toHaveProperty('maxInputTokens')
   })
 
   it('keeps every pricing tier untouched when an unrelated field is edited', async () => {
@@ -204,6 +720,7 @@ describe('EditModelDrawer pricing', () => {
       )
       .mockResolvedValue(undefined)
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={makeTieredPricingModel()} />)
+    await user.click(screen.getByRole('button', { name: 'currency-token' }))
 
     const modelName = screen.getByLabelText('settings.models.add.model_name.label')
     await user.clear(modelName)
@@ -232,6 +749,7 @@ describe('EditModelDrawer pricing', () => {
   it('rejects non-numeric characters and a second decimal point in price inputs', async () => {
     const user = userEvent.setup()
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={makeTieredPricingModel()} />)
+    await user.click(screen.getByRole('button', { name: 'currency-token' }))
 
     const cacheReadPrice = screen.getByLabelText('models.price.cache_read')
     await user.clear(cacheReadPrice)
@@ -240,21 +758,60 @@ describe('EditModelDrawer pricing', () => {
     expect(cacheReadPrice).toHaveValue('1.25')
   })
 
-  it('rejects non-digits in a tier boundary input', async () => {
+  it('keeps a tier boundary an integer', async () => {
     const user = userEvent.setup()
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={makeTieredPricingModel()} />)
+    await user.click(screen.getByRole('button', { name: 'currency-token' }))
 
     const minInputTokens = screen.getByLabelText(/models\.price\.min_input_tokens/)
     await user.clear(minInputTokens)
     await user.type(minInputTokens, '12a.8')
+    expect(minInputTokens).toHaveValue('12.8')
 
-    expect(minInputTokens).toHaveValue('128')
+    await user.tab()
+
+    expect(minInputTokens).toHaveValue('12')
+  })
+
+  // The drawer passes the committed value straight through, because its own state
+  // has not re-rendered yet — so what reaches the patch is the settled number, not
+  // the text that was typed.
+  it('saves the settled context window rather than what was typed', async () => {
+    const user = userEvent.setup()
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={makeTieredPricingModel()} />)
+
+    const field = screen.getByLabelText('settings.models.add.context_window.label')
+    await user.clear(field)
+    await user.type(field, '3.9')
+    await user.tab()
+
+    expect(field).toHaveValue('3')
+    await waitFor(() => {
+      expect(updateModelMock.mock.calls[0][2]).toEqual(expect.objectContaining({ contextWindow: 3 }))
+    })
+  })
+
+  it('reports a zero tier boundary instead of raising it to the nearest legal value', async () => {
+    const user = userEvent.setup()
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={makeTieredPricingModel()} />)
+    await user.click(screen.getByRole('button', { name: 'currency-token' }))
+
+    const minInputTokens = screen.getByLabelText(/models\.price\.min_input_tokens/)
+    await user.clear(minInputTokens)
+    await user.type(minInputTokens, '0')
+    await user.tab()
+
+    expect(minInputTokens).toHaveValue('0')
+    expect(minInputTokens).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('alert')).toHaveTextContent('models.price.validation_min_input_tokens')
+    expect(updateModelMock).not.toHaveBeenCalled()
   })
 
   it('preserves explicit zero cache rates and unedited pricing fields when a price is saved', async () => {
     const user = userEvent.setup()
     const model = makeTieredPricingModel()
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    await user.click(screen.getByRole('button', { name: 'currency-token' }))
 
     const cacheReadPrice = screen.getByLabelText('models.price.cache_read')
     await user.clear(cacheReadPrice)
@@ -283,6 +840,7 @@ describe('EditModelDrawer pricing', () => {
         model={makePricingModel({ cacheWritePrice: null, includeHiddenRates: true })}
       />
     )
+    await user.click(screen.getByRole('button', { name: 'currency-token' }))
 
     const inputPrice = screen.getByLabelText('models.price.input')
     await user.clear(inputPrice)
@@ -295,6 +853,28 @@ describe('EditModelDrawer pricing', () => {
       output: { perMillionTokens: 15, currency: CURRENCY.USD },
       perImage: { price: 0.04, unit: 'image' },
       perMinute: { price: 0.2 }
+    })
+  })
+
+  it('keeps the unknown output rate when explicitly setting a zero input rate', async () => {
+    const user = userEvent.setup()
+    const model = {
+      ...modelWithFullPricing,
+      pricing: {
+        input: { perMillionTokens: null, currency: CURRENCY.USD },
+        output: { perMillionTokens: null, currency: CURRENCY.USD }
+      }
+    }
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+
+    expect(screen.getByLabelText('models.price.input')).toHaveValue('')
+    expect(screen.getByLabelText('models.price.output')).toHaveValue('')
+    await user.type(screen.getByLabelText('models.price.input'), '0')
+    await user.tab()
+
+    expect(updateModelMock.mock.lastCall?.[2].pricing).toEqual({
+      input: { perMillionTokens: 0, currency: CURRENCY.USD },
+      output: { perMillionTokens: null, currency: CURRENCY.USD }
     })
   })
 
@@ -374,6 +954,7 @@ describe('EditModelDrawer pricing', () => {
   it('does not save an additional tier with a duplicate boundary', async () => {
     const user = userEvent.setup()
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={makeTieredPricingModel()} />)
+    await user.click(screen.getByRole('button', { name: 'currency-token' }))
 
     await user.click(screen.getByRole('button', { name: 'models.price.add_tier' }))
     await user.type(screen.getByLabelText('models.price.min_input_tokens, tier 3'), '100000')
@@ -386,6 +967,7 @@ describe('EditModelDrawer pricing', () => {
   it('saves a valid tier removal while preserving unedited pricing fields', async () => {
     const user = userEvent.setup()
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={makeTieredPricingModel()} />)
+    await user.click(screen.getByRole('button', { name: 'currency-token' }))
 
     await user.click(screen.getByRole('button', { name: 'Remove pricing tier 2' }))
 

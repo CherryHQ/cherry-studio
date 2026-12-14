@@ -5,18 +5,17 @@
  * `@shared/data/types/agent` — import them from there directly. This file
  * intentionally does not re-export them.
  */
-import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import * as z from 'zod'
+
 import type { Tool } from '@shared/ai/tool'
 import {
   AgentBaseSchema,
   type AgentConfiguration,
-  AgentEntitySchema,
   type AgentPermissionMode,
   type UpdateAgentDto
 } from '@shared/data/api/schemas/agents'
 import type { AgentBase, AgentEntity, AgentType } from '@shared/data/types/agent'
 import type { UniqueModelId } from '@shared/data/types/model'
-import * as z from 'zod'
 
 // ------------------ Permission mode ------------------
 // Alias, not a mirror: the renderer's UI cards/forms speak the exact same enum the
@@ -50,16 +49,7 @@ export type FeishuChannelConfig = {
   verification_token: string
   allowed_chat_ids: string[]
   domain: FeishuDomain
-}
-
-// ------------------ Type guards ------------------
-export const isAgentType = (type: unknown): type is AgentType => {
-  // Runtime keys live in the shared capability descriptor; no zod schema needed.
-  return typeof type === 'string' && type in AGENT_RUNTIME_CAPABILITIES
-}
-
-export const isAgentEntity = (value: unknown): value is AgentEntity => {
-  return AgentEntitySchema.safeParse(value).success
+  mention_only?: boolean
 }
 
 // ------------------ Form models (UI-only) --------------------------------

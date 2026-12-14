@@ -1,10 +1,11 @@
 import { readdir } from 'node:fs/promises'
 import path from 'node:path'
 
+import { compareLogFileNames, parseLogFileName } from '@main/core/logger/logFileName'
 import { openReadableFileSnapshot } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
-import { LOG_NAME, logMayOverlapRange, parseLogTimestampString, readRawLines } from '../sourceCollector'
+import { logMayOverlapRange, parseLogTimestampString, readRawLines } from '../sourceCollector'
 import type { DiagnosticTimeRange } from '../types'
 import type { ErrorLogScan, LogRecord, ScanLevel } from './types'
 
@@ -30,7 +31,7 @@ const PAYLOAD_KEYS = new Set(['requestBodyValues', 'response'])
  * (status codes, error codes) that a bundled `errors` array would otherwise push past the cap.
  * The result is a reordered, possibly-trimmed haystack — never parse it back.
  */
-function serializeDetail(rest: Record<string, unknown>): string | undefined {
+function serializeDetail(rest: Record<string, unknown>): { text: string; truncated: boolean } | undefined {
   const fields: string[] = []
   for (const [key, value] of Object.entries(rest)) {
     try {
@@ -42,7 +43,8 @@ function serializeDetail(rest: Record<string, unknown>): string | undefined {
   if (fields.length === 0) return undefined
 
   fields.sort((left, right) => left.length - right.length)
-  return `{${fields.join(',')}}`.slice(0, MAX_DETAIL_CHARS)
+  const text = `{${fields.join(',')}}`
+  return { text: text.slice(0, MAX_DETAIL_CHARS), truncated: text.length > MAX_DETAIL_CHARS }
 }
 
 /**
@@ -82,7 +84,10 @@ export function parseErrorLogLine(text: string): Omit<LogRecord, 'source'> | und
     ...((value.process === 'main' || value.process === 'renderer') && { process: value.process }),
     ...(typeof value.window === 'string' && { window: value.window }),
     ...(typeof value.stack === 'string' && { stack: value.stack.slice(0, MAX_TEXT_CHARS) }),
-    ...(detail !== undefined && { detail })
+    ...(detail !== undefined && { detail: detail.text }),
+    ...((value.message.length > MAX_TEXT_CHARS ||
+      (typeof value.stack === 'string' && value.stack.length > MAX_TEXT_CHARS) ||
+      detail?.truncated) && { truncated: true as const })
   }
 }
 
@@ -90,18 +95,17 @@ function isInRange(timestampMs: number, range: DiagnosticTimeRange): boolean {
   return timestampMs >= range.fromMs && timestampMs <= range.toMs
 }
 
-/** `app-error.2026-08-20.log.2` splits into its date-ordered base and its numeric shard index. */
-function shardKey(fileName: string): readonly [string, number] {
-  const match = /^(.*\.log)\.(\d+)$/.exec(fileName)
-  return match ? [match[1], Number(match[2])] : [fileName, 0]
-}
-
 /**
  * Reads every `app-error.*.log` file overlapping the range into LogRecords.
  * `logsDir` is injected (rather than resolved via `@application`) so tests can
  * point it at a temporary directory.
  */
-export async function collectErrorLogRecords(logsDir: string, range: DiagnosticTimeRange): Promise<ErrorLogScan> {
+export async function collectErrorLogRecords(
+  logsDir: string,
+  range: DiagnosticTimeRange,
+  signal?: AbortSignal
+): Promise<ErrorLogScan> {
+  signal?.throwIfAborted()
   // Ring buffer over the newest records: overflow must drop the oldest, because the errors
   // worth diagnosing are the ones the user just hit, not the ones that opened the window.
   const ring: LogRecord[] = []
@@ -123,25 +127,21 @@ export async function collectErrorLogRecords(logsDir: string, range: DiagnosticT
   // Deliberately not caught: an unreadable logs directory is a scan outage, and swallowing it
   // would ship a bundle whose manifest claims a clean scan with zero findings.
   const entries = await readdir(logsDir, { withFileTypes: true })
+  signal?.throwIfAborted()
 
   const fileNames = entries
-    .filter(
-      (entry) =>
-        entry.isFile() &&
-        entry.name.startsWith('app-error.') &&
-        LOG_NAME.test(entry.name) &&
-        logMayOverlapRange(entry.name, range)
-    )
-    .map((entry) => entry.name)
-    // Rotation creates each shard with the next index, so read them in numeric order: a plain
-    // sort puts `.log.10` before `.log.2` and lets older shards evict newer records from the ring.
-    .sort((a, b) => {
-      const [baseA, shardA] = shardKey(a)
-      const [baseB, shardB] = shardKey(b)
-      return baseA === baseB ? shardA - shardB : baseA < baseB ? -1 : 1
+    .flatMap((entry) => {
+      const logFile = entry.isFile() ? parseLogFileName(entry.name) : undefined
+      return logFile?.family === 'app-error' && logMayOverlapRange(entry.name, range)
+        ? [{ name: entry.name, logFile }]
+        : []
     })
+    // Read shards in write order, so older shards cannot evict newer records from the ring.
+    .sort((a, b) => compareLogFileNames(a.logFile, b.logFile))
+    .map(({ name }) => name)
 
   for (const fileName of fileNames) {
+    signal?.throwIfAborted()
     let snapshot
     try {
       snapshot = await openReadableFileSnapshot(AbsoluteFilePathSchema.parse(path.join(logsDir, fileName)))
@@ -151,7 +151,7 @@ export async function collectErrorLogRecords(logsDir: string, range: DiagnosticT
     }
     try {
       let lineNumber = 0
-      for await (const line of readRawLines(snapshot)) {
+      for await (const line of readRawLines(snapshot, snapshot.size, signal)) {
         lineNumber += 1
         if (line.tooLarge || !line.data) {
           unparsedLineCount += 1
@@ -165,9 +165,11 @@ export async function collectErrorLogRecords(logsDir: string, range: DiagnosticT
           continue
         }
         if (!isInRange(record.timestampMs, range)) continue
+        if (record.truncated) truncated = true
         keep({ ...record, source: { file: fileName, line: lineNumber } })
       }
     } catch {
+      signal?.throwIfAborted()
       skippedFileCount += 1
     } finally {
       await snapshot.close().catch(() => undefined)
@@ -175,5 +177,6 @@ export async function collectErrorLogRecords(logsDir: string, range: DiagnosticT
   }
 
   const records = truncated ? [...ring.slice(oldest), ...ring.slice(0, oldest)] : ring
+  signal?.throwIfAborted()
   return { records, unparsedLineCount, skippedFileCount, truncated }
 }

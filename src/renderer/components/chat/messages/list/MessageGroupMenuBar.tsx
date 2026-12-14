@@ -1,17 +1,20 @@
-import { Button, RowFlex, Tooltip } from '@cherrystudio/ui'
-import { loggerService } from '@logger'
-import { getMessageDeleteUnavailableText } from '@renderer/components/chat/messages/utils/messageDeleteAvailability'
-import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
-import { resolveUniqueModelId } from '@renderer/utils/message/modelIdentity'
-import type { MultiModelMessageStyle } from '@shared/data/preference/preferenceTypes'
-import { Columns2, Folder, Grid2X2, RotateCcw, Rows3, Trash2 } from 'lucide-react'
+import { Columns2, Expand, Folder, Grid2X2, RotateCcw, Rows3, Shrink, Trash2 } from 'lucide-react'
 import type { FC } from 'react'
 import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button, RowFlex, Tooltip } from '@cherrystudio/ui'
+import { loggerService } from '@logger'
+import { useChatBottomOverlayInset } from '@renderer/components/chat/layout/ChatViewportInsetContext'
+import { getMessageDeleteUnavailableText } from '@renderer/components/chat/messages/utils/messageDeleteAvailability'
+import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
+import { messagePartsAt } from '@renderer/utils/message/messagePartRows'
+import { resolveUniqueModelId } from '@renderer/utils/message/modelIdentity'
+import type { MultiModelMessageStyle } from '@shared/data/preference/preferenceTypes'
+
 import { usePartsMap } from '../blocks/MessagePartsContext'
-import { useMessageListActions } from '../MessageListProvider'
-import type { MessageListItem } from '../types'
+import { useMessageListActions, useMessageRenderConfig } from '../MessageListProvider'
+import { defaultMessageRenderConfig, type MessageListItem } from '../types'
 import MessageGroupModelList from './MessageGroupModelList'
 import MessageGroupSettings from './MessageGroupSettings'
 
@@ -44,6 +47,7 @@ function selectRetryCandidates(
 }
 
 interface Props {
+  sticky?: boolean
   multiModelMessageStyle: MultiModelMessageStyle
   setMultiModelMessageStyle: (style: MultiModelMessageStyle) => void
   messages: MessageListItem[]
@@ -52,6 +56,7 @@ interface Props {
 }
 
 const MessageGroupMenuBar: FC<Props> = ({
+  sticky = false,
   multiModelMessageStyle,
   setMultiModelMessageStyle,
   messages,
@@ -61,6 +66,15 @@ const MessageGroupMenuBar: FC<Props> = ({
   const { t } = useTranslation()
   const partsMap = usePartsMap()
   const actions = useMessageListActions()
+  const composerInsets = useChatBottomOverlayInset()
+  const renderConfig = useMessageRenderConfig() ?? defaultMessageRenderConfig
+  const foldDisplayMode = renderConfig.multiModelFoldDisplayMode
+  const isCompactFoldDisplay = foldDisplayMode === 'compact'
+  const foldToggleLabel = t(
+    isCompactFoldDisplay
+      ? 'message.message.multi_model_style.fold.expand'
+      : 'message.message.multi_model_style.fold.compress'
+  )
   const groupMessageIds = messages.map((message) => message.id)
 
   const deleteAvailability = groupMessageIds
@@ -78,12 +92,13 @@ const MessageGroupMenuBar: FC<Props> = ({
 
   const isFailedMessage = (m: MessageListItem) => {
     if (m.role !== 'assistant') return false
-    const parts = partsMap?.[m.id]
+    const parts = messagePartsAt(partsMap, m.id)
     return m.status === 'error' || m.status === 'paused' || parts?.length === 0
   }
 
   const hasFailedMessages =
-    !!actions.regenerateMessage && messages.some((m) => isFailedMessage(m) && m.status !== 'pending')
+    !!(actions.regenerateMessage || actions.regenerateMessageUsingModel) &&
+    messages.some((m) => isFailedMessage(m) && m.status !== 'pending')
 
   const handleRetryAll = async () => {
     const retryableMessages = messages.filter((m) => isFailedMessage(m) && m.status !== 'pending')
@@ -93,7 +108,15 @@ const MessageGroupMenuBar: FC<Props> = ({
 
     for (const msg of candidates) {
       try {
-        await actions.regenerateMessage?.(msg.id)
+        // Candidates are the newest failure of each model. Retry one with its own model so the
+        // attempt keeps that reply's identity instead of collapsing every model onto the
+        // composer's current selection.
+        const modelId = resolveUniqueModelId(msg.modelId, msg.model ?? msg.messageSnapshot?.model)
+        if (modelId && actions.regenerateMessageUsingModel) {
+          await actions.regenerateMessageUsingModel(msg.id, modelId)
+        } else {
+          await actions.regenerateMessage?.(msg.id)
+        }
       } catch (e) {
         failedCount++
         lastError = e
@@ -117,7 +140,10 @@ const MessageGroupMenuBar: FC<Props> = ({
   } as const
 
   return (
-    <GroupMenuBar $layout={multiModelMessageStyle} className="group-menu-bar">
+    <GroupMenuBar
+      $layout={multiModelMessageStyle}
+      className={sticky ? 'sticky z-10 bg-chat-message-well-solid' : undefined}
+      style={sticky ? { bottom: (composerInsets?.contentBottomPadding ?? 0) + 8 } : undefined}>
       <RowFlex className="min-w-0 flex-1 items-center gap-1 overflow-hidden">
         <LayoutContainer>
           {(['fold', 'vertical', 'horizontal', 'grid'] as const).map((layout) => (
@@ -144,11 +170,30 @@ const MessageGroupMenuBar: FC<Props> = ({
           ))}
         </LayoutContainer>
         {multiModelMessageStyle === 'fold' && (
-          <MessageGroupModelList
-            messages={messages}
-            selectMessageId={selectMessageId}
-            setSelectedMessage={setSelectedMessage}
-          />
+          <>
+            <MessageGroupModelList
+              messages={messages}
+              selectMessageId={selectMessageId}
+              setSelectedMessage={setSelectedMessage}
+              displayMode={foldDisplayMode}
+            />
+            {actions.updateRenderConfig && (
+              <Tooltip asChild delay={500} content={foldToggleLabel}>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  type="button"
+                  aria-label={foldToggleLabel}
+                  onClick={() =>
+                    actions.updateRenderConfig?.({
+                      multiModelFoldDisplayMode: isCompactFoldDisplay ? 'expanded' : 'compact'
+                    })
+                  }>
+                  {isCompactFoldDisplay ? <Expand size={14} /> : <Shrink size={14} />}
+                </Button>
+              </Tooltip>
+            )}
+          </>
         )}
         {multiModelMessageStyle === 'grid' && actions.updateRenderConfig && <MessageGroupSettings />}
       </RowFlex>

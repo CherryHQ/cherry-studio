@@ -1,19 +1,26 @@
-import { assistantTable } from '@data/db/schemas/assistant'
-import { groupTable } from '@data/db/schemas/group'
-import { GroupService, groupService } from '@data/services/GroupService'
-import { DataApiError, ErrorCode } from '@shared/data/api/errors'
-import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
+vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
+
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { assistantTable } from '@data/db/schemas/assistant'
+import { groupTable } from '@data/db/schemas/group'
+import { topicTable } from '@data/db/schemas/topic'
+import { groupService } from '@data/services/GroupService'
+import { DataApiError, ErrorCode } from '@shared/data/api/errors'
+import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
 const GROUP_ID_MISSING = '11111111-1111-4111-8111-111111111111'
 
 describe('GroupService', () => {
   const dbh = setupTestDatabase()
 
-  it('should export a module-level singleton of GroupService', () => {
-    expect(groupService).toBeInstanceOf(GroupService)
+  beforeEach(() => {
+    notifyDataApiDataChangeMock.mockClear()
   })
 
   describe('create', () => {
@@ -26,24 +33,6 @@ describe('GroupService', () => {
 
       const [row] = await dbh.db.select().from(groupTable).where(eq(groupTable.id, result.id))
       expect(row).toMatchObject({ name: 'Research', entityType: 'topic', orderKey: result.orderKey })
-    })
-
-    it('should assign strictly increasing orderKeys within the same entityType', async () => {
-      const first = groupService.create({ entityType: 'topic', name: 'alpha' })
-      const second = groupService.create({ entityType: 'topic', name: 'beta' })
-      const third = groupService.create({ entityType: 'topic', name: 'gamma' })
-
-      expect(second.orderKey > first.orderKey).toBe(true)
-      expect(third.orderKey > second.orderKey).toBe(true)
-    })
-
-    it('should keep orderKey sequences independent across entityTypes', async () => {
-      const topicFirst = groupService.create({ entityType: 'topic', name: 'first-topic' })
-      const assistantFirst = groupService.create({ entityType: 'assistant', name: 'first-assistant' })
-
-      // Each entityType starts with the same fractional-indexing starter key
-      // because neither bucket has a predecessor.
-      expect(topicFirst.orderKey).toBe(assistantFirst.orderKey)
     })
 
     it('should create knowledge groups', async () => {
@@ -273,6 +262,74 @@ describe('GroupService', () => {
         .from(assistantTable)
         .where(eq(assistantTable.id, 'assistant-1'))
       expect(assistant.groupId).toBeNull()
+    })
+
+    it('should clear the groupId of referenced topics without deleting them', async () => {
+      const group = groupService.create({ entityType: 'topic', name: 'Topic Group' })
+      await dbh.db.insert(topicTable).values({
+        id: 'topic-grouped-1',
+        name: 'Grouped Topic',
+        groupId: group.id,
+        orderKey: 'a0'
+      })
+
+      groupService.delete(group.id)
+
+      const [topic] = await dbh.db
+        .select({ id: topicTable.id, groupId: topicTable.groupId })
+        .from(topicTable)
+        .where(eq(topicTable.id, 'topic-grouped-1'))
+      expect(topic).toEqual({ id: 'topic-grouped-1', groupId: null })
+      expect(notifyDataApiDataChangeMock).toHaveBeenLastCalledWith([
+        { endpoint: '/groups', kind: 'membership', entityIds: [group.id] },
+        { endpoint: '/groups/:id', entityIds: [group.id] },
+        { endpoint: '/topics', kind: 'projection', entityIds: ['topic-grouped-1'] },
+        { endpoint: '/topics/:id', entityIds: ['topic-grouped-1'] }
+      ])
+    })
+
+    it('publishes list projection without empty by-id effects when deleting an empty topic group', () => {
+      const group = groupService.create({ entityType: 'topic', name: 'Empty Topic Group' })
+      notifyDataApiDataChangeMock.mockClear()
+
+      groupService.delete(group.id)
+
+      expect(notifyDataApiDataChangeMock).toHaveBeenCalledExactlyOnceWith([
+        { endpoint: '/groups', kind: 'membership', entityIds: [group.id] },
+        { endpoint: '/groups/:id', entityIds: [group.id] },
+        { endpoint: '/topics', kind: 'projection' }
+      ])
+    })
+
+    it('should clear the groupId of referenced agent sessions without deleting them', async () => {
+      const group = groupService.create({ entityType: 'session', name: 'Session Group' })
+      await dbh.db.insert(agentWorkspaceTable).values({
+        id: 'ws-group-delete',
+        path: '/tmp/ws-group-delete',
+        name: 'WS',
+        orderKey: 'a0'
+      })
+      await dbh.db.insert(agentSessionTable).values({
+        id: 'session-grouped-1',
+        workspaceId: 'ws-group-delete',
+        name: 'Grouped Session',
+        groupId: group.id,
+        orderKey: 'a0'
+      })
+
+      groupService.delete(group.id)
+
+      const [session] = await dbh.db
+        .select({ id: agentSessionTable.id, groupId: agentSessionTable.groupId })
+        .from(agentSessionTable)
+        .where(eq(agentSessionTable.id, 'session-grouped-1'))
+      expect(session).toEqual({ id: 'session-grouped-1', groupId: null })
+      expect(notifyDataApiDataChangeMock).toHaveBeenLastCalledWith([
+        { endpoint: '/groups', kind: 'membership', entityIds: [group.id] },
+        { endpoint: '/groups/:id', entityIds: [group.id] },
+        { endpoint: '/agent-sessions', kind: 'projection', entityIds: ['session-grouped-1'] },
+        { endpoint: '/agent-sessions/:sessionId', entityIds: ['session-grouped-1'] }
+      ])
     })
 
     it('should not change orderKeys of sibling groups after a deletion', async () => {

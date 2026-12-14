@@ -4,12 +4,21 @@ export const QUICK_PANEL_ROW_HEIGHT = 34
 /** Row height plus the one-pixel bottom gap used by the list. */
 export const QUICK_PANEL_ITEM_HEIGHT = QUICK_PANEL_ROW_HEIGHT + 1
 
+/** Space above the first row and below the last, so the active row's forced-colors outline isn't clipped. */
+export const QUICK_PANEL_LIST_PADDING = 2
+
 /** Safe gap between the panel top and frame top in pixels. */
 export const QUICK_PANEL_SAFE_MARGIN = 8
 
 /** Default non-list panel chrome height: footer, header, and padding. */
 const READONLY_CHROME_HEIGHT = 50
 const DEFAULT_CHROME_HEIGHT = 98
+
+/** Scroller content height for up to one page of rows, list padding included. */
+export function getQuickPanelListContentHeight(pageSize: number, itemCount: number): number {
+  const rows = Math.min(pageSize, itemCount)
+  return rows > 0 ? rows * QUICK_PANEL_ITEM_HEIGHT + 2 * QUICK_PANEL_LIST_PADDING : 0
+}
 
 /** Reads the rendered body padding and border instead of assuming a device-pixel rounding mode. */
 export function getQuickPanelBodyVerticalSpace(style: CSSStyleDeclaration): number {
@@ -24,8 +33,6 @@ export interface QuickPanelHeightOptions {
   collapsed: boolean
   readOnly: boolean
   pageSize: number
-  /** Rows anchored below the virtual list; they consume page slots but do not scroll. */
-  fixedItemCount?: number
   itemCount: number
   /** Available height cap above the input; only used for fill/home placement. */
   availableHeight: number | null
@@ -33,6 +40,8 @@ export interface QuickPanelHeightOptions {
   fill?: boolean
   /** Runtime-measured footer plus body chrome height for home/fill; docked/readOnly use defaults. */
   chromeHeight?: number
+  /** Runtime-measured empty-state height when the searchable list has no matches. */
+  emptyStateHeight?: number
 }
 
 export interface QuickPanelHeights {
@@ -53,33 +62,30 @@ export function getQuickPanelHeights({
   collapsed,
   readOnly,
   pageSize,
-  fixedItemCount = 0,
   itemCount,
   availableHeight,
   fill = false,
-  chromeHeight: measuredChromeHeight
+  chromeHeight: measuredChromeHeight,
+  emptyStateHeight = 0
 }: QuickPanelHeightOptions): QuickPanelHeights {
   const defaultChromeHeight = readOnly ? READONLY_CHROME_HEIGHT : DEFAULT_CHROME_HEIGHT
-  const chromeHeight = fill && !readOnly && measuredChromeHeight != null ? measuredChromeHeight : defaultChromeHeight
-  const fixedItemsHeight = fixedItemCount * QUICK_PANEL_ITEM_HEIGHT
-  const effectiveChromeHeight = chromeHeight + fixedItemsHeight
-  const scrollablePageSize = Math.max(0, pageSize - fixedItemCount)
+  const chromeHeight = (fill || readOnly) && measuredChromeHeight != null ? measuredChromeHeight : defaultChromeHeight
 
   if (!isVisible) return { panelMaxHeight: 0, listHeight: 0 }
-  if (collapsed) return { panelMaxHeight: defaultChromeHeight + fixedItemsHeight, listHeight: 0 }
+  if (collapsed) return { panelMaxHeight: chromeHeight + emptyStateHeight, listHeight: 0 }
 
-  const listContentHeight = Math.min(scrollablePageSize, itemCount) * QUICK_PANEL_ITEM_HEIGHT
-  const contentHeight = effectiveChromeHeight + listContentHeight
+  const listContentHeight = getQuickPanelListContentHeight(pageSize, itemCount)
+  const contentHeight = chromeHeight + listContentHeight
 
   if (fill && availableHeight != null) {
-    const minimumPanelHeight = effectiveChromeHeight + (itemCount > 0 ? QUICK_PANEL_ITEM_HEIGHT : 0)
+    const minimumPanelHeight = chromeHeight + getQuickPanelListContentHeight(1, itemCount)
     const panelMaxHeight = Math.max(minimumPanelHeight, Math.min(contentHeight, availableHeight))
-    const listHeight = Math.min(listContentHeight, Math.max(0, panelMaxHeight - effectiveChromeHeight))
+    const listHeight = Math.min(listContentHeight, Math.max(0, panelMaxHeight - chromeHeight))
     return { panelMaxHeight, listHeight }
   }
 
   return {
-    panelMaxHeight: scrollablePageSize * QUICK_PANEL_ITEM_HEIGHT + effectiveChromeHeight,
+    panelMaxHeight: getQuickPanelListContentHeight(pageSize, pageSize) + chromeHeight,
     listHeight: listContentHeight
   }
 }

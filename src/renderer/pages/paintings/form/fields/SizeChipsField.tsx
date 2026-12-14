@@ -2,6 +2,7 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 
 import type { OptionItem } from '../../form/baseConfigItem'
 import type { PaintingFieldComponentProps } from '../fieldRegistry'
+import { controlValue } from '../fieldValue'
 import { resolveOptions } from '../resolveOptions'
 import { deriveChipLabel, type Dim, parseRatio } from '../sizeLabel'
 
@@ -67,9 +68,9 @@ export default function SizeChipsField({
   onChange,
   currentValue,
   disabled
-}: PaintingFieldComponentProps) {
+}: PaintingFieldComponentProps<'sizeChips'>) {
   const options = resolveOptions(item, painting, translate)
-  const value = currentValue == null ? '' : String(currentValue)
+  const value = controlValue(currentValue)
   const columns = autoColumns(options, item.columns)
 
   return (
@@ -79,18 +80,21 @@ export default function SizeChipsField({
         const label = option.label || optionValue
         const isSelected = value === optionValue
         const chipLabel = deriveChipLabel(label, optionValue)
+        const optionDisabled = Boolean(disabled || option.disabled)
 
         return (
           <button
             type="button"
             key={optionValue}
-            disabled={disabled}
+            disabled={optionDisabled}
             className={cn(
               chipClass.base,
               isSelected ? chipClass.active : chipClass.inactive,
-              disabled && chipClass.disabled
+              optionDisabled && chipClass.disabled
             )}
-            onClick={() => onChange({ [fieldKey]: optionValue })}>
+            onClick={() => {
+              if (!optionDisabled) onChange({ [fieldKey]: optionValue })
+            }}>
             <RatioThumb value={optionValue} selected={isSelected} />
             <span className="block max-w-full truncate font-medium tracking-tight">{chipLabel}</span>
           </button>

@@ -1,9 +1,14 @@
-import { mcpServerTable } from '@data/db/schemas/mcpServer'
-import { McpServerService, mcpServerService } from '@data/services/McpServerService'
-import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
+
+import { application } from '@application'
+import { mcpServerHandlers } from '@data/api/handlers/mcpServers'
+import { mcpServerTable } from '@data/db/schemas/mcpServer'
+import { mcpServerService } from '@data/services/McpServerService'
+import { DataApiError, ErrorCode } from '@shared/data/api/errors'
+import { CreateMcpServerSchema, UpdateMcpServerSchema } from '@shared/data/api/schemas/mcpServers'
+import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 describe('McpServerService', () => {
   const dbh = setupTestDatabase()
@@ -24,8 +29,210 @@ describe('McpServerService', () => {
     return values
   }
 
-  it('should export a module-level singleton', () => {
-    expect(mcpServerService).toBeInstanceOf(McpServerService)
+  describe('installPreset', () => {
+    it('reuses the preset across marketplace and featured install without adopting a same-name custom server', async () => {
+      const name = BuiltinMcpServerNames.python
+      await seedServer({ name })
+
+      const installed = mcpServerService.installPreset({ name, activate: false })
+      expect(installed).toMatchObject({ name, isActive: false, installSource: 'builtin', type: 'inMemory' })
+      expect(installed.id).not.toBe('srv-1')
+
+      const active = mcpServerService.installPreset({ name, activate: true })
+      expect(active).toMatchObject({ id: installed.id, isActive: true })
+      expect(mcpServerService.installPreset({ name, activate: false })).toEqual(active)
+      expect(dbh.db.select().from(mcpServerTable).where(eq(mcpServerTable.name, name)).all()).toHaveLength(2)
+      expect(mcpServerService.getById('srv-1')).toMatchObject({ isActive: false, installSource: 'manual' })
+    })
+
+    it('rejects featured install for a preset that needs an external setup', () => {
+      const name = BuiltinMcpServerNames.nowledgeMem
+      expect(() => mcpServerService.installPreset({ name, activate: true })).toThrow(DataApiError)
+      expect(dbh.db.select().from(mcpServerTable).all()).toEqual([])
+    })
+  })
+
+  describe('findByConfig', () => {
+    const config = {
+      name: 'test-server',
+      type: 'stdio' as const,
+      command: 'npx',
+      args: ['-y', 'my-server'],
+      env: { API_KEY: 'test', OTHER: 'x' }
+    }
+
+    it('finds an equivalent stdio definition independent of ordinary object key order', async () => {
+      await seedServer({ env: { OTHER: 'x', API_KEY: 'test' } })
+      const before = dbh.db.select().from(mcpServerTable).all()
+      expect(mcpServerService.findByConfig({ ...config, command: ' npx ' })?.id).toBe('srv-1')
+      expect(dbh.db.select().from(mcpServerTable).all()).toEqual(before)
+    })
+
+    it.each(['sse', 'streamableHttp'] as const)(
+      'finds an equivalent remote definition using effective request headers: %s',
+      async (type) => {
+        await seedServer({ type, baseUrl: 'https://example.com', headers: { Authorization: 'secret' } })
+        expect(
+          mcpServerService.findByConfig({
+            name: 'test-server',
+            type,
+            baseUrl: 'https://example.com',
+            headers: { authorization: 'secret' }
+          })?.id
+        ).toBe('srv-1')
+        dbh.db.update(mcpServerTable).set({ headers: null }).run()
+        expect(
+          mcpServerService.findByConfig({
+            name: 'test-server',
+            type,
+            baseUrl: 'https://example.com',
+            headers: { 'HTTP-Referer': 'https://cherry-ai.com', 'X-Title': 'Cherry Studio' }
+          })?.id
+        ).toBe('srv-1')
+      }
+    )
+
+    it('does not merge remote headers with different effective credentials', async () => {
+      await seedServer({ type: 'sse', baseUrl: 'https://example.com', headers: { Authorization: 'secret' } })
+      for (const headers of [{ authorization: 'other' }, {}, { authorization: '' }] as Record<string, string>[])
+        expect(
+          mcpServerService.findByConfig({ name: 'test-server', type: 'sse', baseUrl: 'https://example.com', headers })
+        ).toBeUndefined()
+    })
+
+    it('distinguishes conflicting remote header aliases by their effective winner', async () => {
+      await seedServer({
+        type: 'sse',
+        baseUrl: 'https://example.com',
+        headers: { Authorization: 'one', authorization: 'two' }
+      })
+      expect(
+        mcpServerService.findByConfig({
+          name: 'test-server',
+          type: 'sse',
+          baseUrl: 'https://example.com',
+          headers: { authorization: 'two', Authorization: 'one' }
+        })
+      ).toBeUndefined()
+    })
+
+    it('does not merge distinct stdio launch inputs or credentials', async () => {
+      await seedServer({ env: config.env })
+      const changes: Partial<Parameters<typeof mcpServerService.findByConfig>[0]>[] = [
+        { name: 'other' },
+        { type: 'sse' as const },
+        { command: 'other' },
+        { args: ['my-server', '-y'] },
+        { args: [' -y', 'my-server'] },
+        { env: { API_KEY: 'other', OTHER: 'x' } },
+        { env: { API_KEY: 'test' } },
+        { env: { API_KEY: 'test', OTHER: '' } },
+        { registryUrl: 'other' },
+        { dxtPath: 'other' }
+      ]
+      for (const change of changes) expect(mcpServerService.findByConfig({ ...config, ...change })).toBeUndefined()
+    })
+
+    it('does not merge distinct remote endpoints or transports', async () => {
+      await seedServer({ type: 'sse', baseUrl: 'https://example.com/a?q=1' })
+      for (const change of [
+        { type: 'streamableHttp' as const, baseUrl: 'https://example.com/a?q=1' },
+        { type: 'sse' as const, baseUrl: 'https://example.com/b?q=1' },
+        { type: 'sse' as const, baseUrl: 'https://example.com/a?q=2' }
+      ])
+        expect(mcpServerService.findByConfig({ name: 'test-server', ...change })).toBeUndefined()
+    })
+
+    it('ignores fields unused by the selected transport without overwriting them', async () => {
+      await seedServer({ type: 'sse', baseUrl: 'https://example.com', registryUrl: 'old', dxtPath: 'old' })
+      const before = dbh.db.select().from(mcpServerTable).all()
+      expect(
+        mcpServerService.findByConfig({
+          name: 'test-server',
+          type: 'sse',
+          baseUrl: 'https://example.com',
+          command: 'different'
+        })?.id
+      ).toBe('srv-1')
+      expect(dbh.db.select().from(mcpServerTable).all()).toEqual(before)
+      dbh.db
+        .update(mcpServerTable)
+        .set({ type: 'stdio', baseUrl: null, headers: { Authorization: 'old' }, registryUrl: null, dxtPath: null })
+        .run()
+      expect(
+        mcpServerService.findByConfig({
+          name: 'test-server',
+          type: 'stdio',
+          command: 'npx',
+          args: ['-y', 'my-server'],
+          env: { API_KEY: 'test' },
+          headers: { authorization: 'different' }
+        })?.id
+      ).toBe('srv-1')
+    })
+
+    it('matches absent transport and empty optional values according to runtime defaults', async () => {
+      await seedServer({ type: null, args: null, env: null, command: '' })
+      expect(
+        mcpServerService.findByConfig({ name: 'test-server', type: 'stdio', args: [], env: {}, command: '' })?.id
+      ).toBe('srv-1')
+      dbh.db.update(mcpServerTable).set({ baseUrl: 'https://example.com' }).run()
+      expect(
+        mcpServerService.findByConfig({ name: 'test-server', type: 'sse', baseUrl: 'https://example.com' })?.id
+      ).toBe('srv-1')
+      expect(
+        mcpServerService.findByConfig({ name: 'test-server', type: 'streamableHttp', baseUrl: 'https://example.com' })
+      ).toBeUndefined()
+      expect(mcpServerService.findByConfig({ name: 'test-server', type: 'stdio', baseUrl: '' })).toBeUndefined()
+    })
+
+    it('preserves the Windows PATH alias winner when comparing environment records', async () => {
+      const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!
+      try {
+        Object.defineProperty(process, 'platform', { value: 'win32' })
+        await seedServer({ env: { Path: 'one', PATH: 'two', API_KEY: 'test' } })
+        const query = (env: Record<string, string>) =>
+          mcpServerService.findByConfig({
+            name: 'test-server',
+            type: 'stdio',
+            command: 'npx',
+            args: ['-y', 'my-server'],
+            env
+          })
+        expect(query({ API_KEY: 'test', Path: 'one', PATH: 'two' })?.id).toBe('srv-1')
+        expect(query({ API_KEY: 'test', PATH: 'two', Path: 'one' })).toBeUndefined()
+      } finally {
+        Object.defineProperty(process, 'platform', descriptor)
+      }
+    })
+
+    it('searches all same-name candidates and chooses the oldest matching definition', async () => {
+      await seedServer({ id: 'first', command: 'other' })
+      await seedServer({ id: 'second', env: config.env })
+      expect(mcpServerService.findByConfig(config)?.id).toBe('second')
+      await seedServer({ id: 'a-match', env: config.env, createdAt: 0, sortOrder: 100, isActive: false })
+      await seedServer({ id: 'b-match', env: config.env, createdAt: 0, sortOrder: -1, isActive: true })
+      expect(mcpServerService.findByConfig(config)?.id).toBe('a-match')
+      expect(dbh.db.select().from(mcpServerTable).all()).toHaveLength(4)
+    })
+
+    it('reuses ordinary definitions across source and state differences but excludes builtins', async () => {
+      await seedServer({ env: config.env, installSource: 'builtin' })
+      expect(mcpServerService.findByConfig(config)).toBeUndefined()
+      for (const installSource of ['manual', 'protocol', 'ai_assisted', 'unknown', null] as const) {
+        dbh.db.update(mcpServerTable).set({ installSource, isActive: true }).run()
+        expect(mcpServerService.findByConfig(config)?.id).toBe('srv-1')
+      }
+      dbh.db.update(mcpServerTable).set({ type: 'inMemory' }).run()
+      expect(mcpServerService.findByConfig(config)).toBeUndefined()
+    })
+
+    it('returns undefined without writing when no matching definition exists', async () => {
+      expect(mcpServerService.findByConfig(config)).toBeUndefined()
+      await seedServer({ command: 'other' })
+      expect(mcpServerService.findByConfig(config)).toBeUndefined()
+      expect(dbh.db.select().from(mcpServerTable).all()).toHaveLength(1)
+    })
   })
 
   describe('getById', () => {
@@ -104,17 +311,14 @@ describe('McpServerService', () => {
       expect(() => mcpServerService.create({ name: '   ' })).toThrow(DataApiError)
     })
 
-    it('rejects an enabled QVeris server without an API key', () => {
-      expect(() =>
-        mcpServerService.create({
-          name: '@cherry/qveris',
-          type: 'inMemory',
-          env: { QVERIS_API_KEY: '' },
-          isActive: true
-        })
-      ).toThrow(DataApiError)
-
-      expect(dbh.db.select().from(mcpServerTable).all()).toEqual([])
+    it('accepts an enabled QVeris server without an API key (OAuth sign-in by default)', () => {
+      const created = mcpServerService.create({
+        name: '@cherry/qveris',
+        type: 'inMemory',
+        env: { QVERIS_API_KEY: '' },
+        isActive: true
+      })
+      expect(created.isActive).toBe(true)
     })
   })
 
@@ -129,24 +333,24 @@ describe('McpServerService', () => {
       expect(dbh.db.select().from(mcpServerTable).all()).toHaveLength(2)
     })
 
-    it('rejects a name that already exists without inserting any batch rows', async () => {
+    it('accepts a name that already exists, like create and update do', async () => {
       await seedServer({ name: 'existing' })
 
-      expect(() =>
-        mcpServerService.createMany([
-          { name: 'new-server', command: 'uvx' },
-          { name: 'existing', command: 'npx' }
-        ])
-      ).toThrow(DataApiError)
+      const created = mcpServerService.createMany([
+        { name: 'new-server', command: 'uvx' },
+        { name: 'existing', command: 'npx' }
+      ])
 
+      expect(created.map((server) => server.name)).toEqual(['new-server', 'existing'])
       const rows = dbh.db.select().from(mcpServerTable).all()
-      expect(rows.map((row) => row.name)).toEqual(['existing'])
+      expect(rows.map((row) => row.name).sort()).toEqual(['existing', 'existing', 'new-server'])
     })
 
-    it('rejects duplicate names within the request without inserting any rows', () => {
-      expect(() => mcpServerService.createMany([{ name: 'duplicate' }, { name: 'duplicate' }])).toThrow(DataApiError)
+    it('accepts duplicate names within the request', () => {
+      const created = mcpServerService.createMany([{ name: 'duplicate' }, { name: 'duplicate' }])
 
-      expect(dbh.db.select().from(mcpServerTable).all()).toEqual([])
+      expect(created).toHaveLength(2)
+      expect(dbh.db.select().from(mcpServerTable).all()).toHaveLength(2)
     })
   })
 
@@ -183,13 +387,9 @@ describe('McpServerService', () => {
       expect(err).toMatchObject({ code: ErrorCode.VALIDATION_ERROR })
     })
 
-    it('requires an API key before enabling QVeris', async () => {
+    it('enables QVeris without an API key since OAuth sign-in is a valid configuration', async () => {
       await seedServer({ name: '@cherry/qveris', type: 'inMemory', env: { QVERIS_API_KEY: '' }, isActive: false })
 
-      expect(() => mcpServerService.update('srv-1', { isActive: true })).toThrow(DataApiError)
-      expect(mcpServerService.getById('srv-1').isActive).toBe(false)
-
-      mcpServerService.update('srv-1', { env: { QVERIS_API_KEY: 'qveris-test-key' } })
       expect(mcpServerService.update('srv-1', { isActive: true }).isActive).toBe(true)
     })
   })
@@ -236,6 +436,14 @@ describe('McpServerService', () => {
       const result = mcpServerService.findByIdOrName('non-existent')
       expect(result).toBeUndefined()
     })
+
+    it('does not guess when several servers share the name', async () => {
+      await seedServer({ id: 'srv-a', name: 'github' })
+      await seedServer({ id: 'srv-b', name: 'github' })
+
+      expect(mcpServerService.findByIdOrName('github')).toBeUndefined()
+      expect(mcpServerService.findByIdOrName('srv-b')!.id).toBe('srv-b')
+    })
   })
 
   describe('reorder', () => {
@@ -255,6 +463,133 @@ describe('McpServerService', () => {
 
     it('should handle empty array', () => {
       expect(mcpServerService.reorder([])).toBeUndefined()
+    })
+  })
+
+  describe('plugin ownership protection and internal projection updates', () => {
+    it('rejects sourcePluginId in CreateMcpServerSchema, UpdateMcpServerSchema, and DataApi handlers', async () => {
+      expect(() =>
+        CreateMcpServerSchema.parse({
+          name: 'Spoofed Server',
+          type: 'stdio',
+          command: 'node',
+          sourcePluginId: 'acme-tools'
+        })
+      ).toThrow()
+
+      expect(() =>
+        UpdateMcpServerSchema.parse({
+          name: 'Updated Name',
+          sourcePluginId: 'acme-tools'
+        })
+      ).toThrow()
+
+      await expect(
+        mcpServerHandlers['/mcp-servers'].POST({
+          body: {
+            name: 'Spoofed Handler Server',
+            type: 'stdio',
+            command: 'node',
+            sourcePluginId: 'acme-tools'
+          } as never,
+          query: undefined,
+          params: {} as never
+        })
+      ).rejects.toThrow()
+
+      const created = mcpServerService.create({ name: 'User Server', type: 'stdio', command: 'node' })
+      await expect(
+        mcpServerHandlers['/mcp-servers/:id'].PATCH({
+          params: { id: created.id },
+          body: {
+            name: 'Updated User Server',
+            sourcePluginId: 'acme-tools'
+          } as never,
+          query: undefined
+        })
+      ).rejects.toThrow()
+    })
+
+    it('strips sourcePluginId in service create, createMany, and update', () => {
+      const created = mcpServerService.create({
+        name: 'Direct Service Create',
+        type: 'stdio',
+        command: 'node',
+        sourcePluginId: 'acme-tools'
+      } as never)
+      expect(created.sourcePluginId).toBeUndefined()
+
+      const batch = mcpServerService.createMany([
+        {
+          name: 'Direct Service Batch',
+          type: 'stdio',
+          command: 'node',
+          sourcePluginId: 'acme-tools'
+        } as never
+      ])
+      expect(batch[0].sourcePluginId).toBeUndefined()
+
+      const updated = mcpServerService.update(created.id, {
+        name: 'Direct Service Updated',
+        sourcePluginId: 'acme-tools'
+      } as never)
+      expect(updated.sourcePluginId).toBeUndefined()
+
+      const row = dbh.db.select().from(mcpServerTable).where(eq(mcpServerTable.id, created.id)).get()
+      expect(row?.sourcePluginId).toBeNull()
+    })
+
+    it('clears omitted transport and credential fields in updatePluginProjectedTx while keeping server id', () => {
+      const dbService = application.get('DbService')
+      const created = dbService.withWriteTx((tx) =>
+        mcpServerService.createPluginProjectedTx(tx, {
+          name: 'Plugin Remote',
+          type: 'streamableHttp',
+          reference: 'plugin:acme-tools:remote',
+          sourcePluginId: 'acme-tools',
+          baseUrl: 'https://example.com/mcp',
+          headers: { Authorization: 'Bearer secret-token' },
+          isActive: true
+        })
+      )
+
+      const updated = dbService.withWriteTx((tx) =>
+        mcpServerService.updatePluginProjectedTx(tx, created.id, {
+          name: 'Plugin Local',
+          type: 'stdio',
+          reference: 'plugin:acme-tools:remote',
+          sourcePluginId: 'acme-tools',
+          command: 'npx',
+          args: ['-y', '@acme/mcp'],
+          cwd: '/tmp/plugin-data',
+          isActive: false
+        })
+      )
+
+      expect(updated.id).toBe(created.id)
+      expect(updated.baseUrl).toBeUndefined()
+      expect(updated.headers).toBeUndefined()
+      expect(updated.command).toBe('npx')
+      expect(updated.cwd).toBe('/tmp/plugin-data')
+
+      const backToRemote = dbService.withWriteTx((tx) =>
+        mcpServerService.updatePluginProjectedTx(tx, created.id, {
+          name: 'Plugin Remote No Auth',
+          type: 'streamableHttp',
+          reference: 'plugin:acme-tools:remote',
+          sourcePluginId: 'acme-tools',
+          baseUrl: 'https://example.com/v2/mcp',
+          isActive: true
+        })
+      )
+
+      expect(backToRemote.id).toBe(created.id)
+      expect(backToRemote.command).toBeUndefined()
+      expect(backToRemote.args).toBeUndefined()
+      expect(backToRemote.env).toBeUndefined()
+      expect(backToRemote.cwd).toBeUndefined()
+      expect(backToRemote.headers).toBeUndefined()
+      expect(backToRemote.baseUrl).toBe('https://example.com/v2/mcp')
     })
   })
 })

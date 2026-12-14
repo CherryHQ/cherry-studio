@@ -1,9 +1,24 @@
+import { setImmediate } from 'node:timers/promises'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
+
 import type { Span, Tracer } from '@opentelemetry/api'
 import { SpanStatusCode } from '@opentelemetry/api'
 import { describe, expect, it, vi } from 'vitest'
 
 import { HTTP_TRACE_FINAL_BODY_SLOT, type HttpTraceFinalBodySlot } from '../../utils/customFetch'
 import { createHttpTraceFetch } from '../httpTraceFetch'
+
+setFlagsFromString('--expose_gc')
+const collectGarbage = runInNewContext('gc') as () => void
+
+async function retainedHeap(): Promise<number> {
+  await setImmediate()
+  collectGarbage()
+  await setImmediate()
+  collectGarbage()
+  return process.memoryUsage().heapUsed
+}
 
 /** A fake tracer that records the single span's attributes, status, and end. */
 function fakeTracer() {
@@ -26,6 +41,61 @@ function fakeTracer() {
 }
 
 describe('createHttpTraceFetch', () => {
+  it('releases sent request bodies while diagnostic response streams remain open', async () => {
+    const controllers: ReadableStreamDefaultController<Uint8Array>[] = []
+    const responses: Response[] = []
+    const before = await retainedHeap()
+    try {
+      for (let index = 0; index < 20; index++) {
+        const { tracer } = fakeTracer()
+        const fetch = createHttpTraceFetch(
+          async () =>
+            new Response(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  controllers.push(controller)
+                }
+              })
+            ),
+          { tracer, maxBodyBytes: 32 * 1024 }
+        )
+        responses.push(
+          await fetch('https://api.example.com', {
+            method: 'POST',
+            body: JSON.stringify({ index, content: '漢'.repeat(2 * 1024 * 1024) })
+          })
+        )
+      }
+      expect((await retainedHeap()) - before).toBeLessThan(16 * 1024 * 1024)
+    } finally {
+      controllers.forEach((controller) => controller.close())
+      await Promise.all(responses.map((response) => response.text()))
+    }
+  })
+
+  it.each([false, true])('releases backing request strings (already bounded: %s)', async (alreadyBounded) => {
+    const previews: unknown[] = []
+    const before = await retainedHeap()
+    for (let index = 0; index < 20; index++) {
+      const { tracer, attributes } = fakeTracer()
+      const fetch = createHttpTraceFetch(async () => new Response(null, { status: 204 }), {
+        tracer,
+        maxBodyBytes: 32 * 1024
+      })
+      const body = JSON.stringify({ index, content: '漢'.repeat(2 * 1024 * 1024) })
+      await fetch('https://api.example.com', {
+        method: 'POST',
+        body: alreadyBounded ? body.slice(0, 16 * 1024) : body
+      })
+      previews.push(attributes.inputs)
+    }
+
+    const retained = (await retainedHeap()) - before
+    expect(previews).toHaveLength(20)
+    expect(previews.every((preview) => typeof preview === 'string' && preview.length < 33 * 1024)).toBe(true)
+    expect(retained).toBeLessThan(16 * 1024 * 1024)
+  })
+
   it('records url/method/status + redacted headers as dedicated attributes, body-only inputs/outputs', async () => {
     const { tracer, attributes, state } = fakeTracer()
     const innerFetch = vi.fn(
@@ -37,7 +107,7 @@ describe('createHttpTraceFetch', () => {
         })
     )
 
-    const f = createHttpTraceFetch(innerFetch as never, { topicId: 't1', modelName: 'gpt-x', tracer })
+    const f = createHttpTraceFetch(innerFetch, { topicId: 't1', modelName: 'gpt-x', tracer })
     const res = await f('https://api.example.com/v1/chat', {
       method: 'POST',
       headers: { authorization: 'Bearer sk-secret', 'content-type': 'application/json' },
@@ -84,7 +154,7 @@ describe('createHttpTraceFetch', () => {
       return new Response('{"ok":true}', { status: 200 })
     })
 
-    const f = createHttpTraceFetch(innerFetch as never, { topicId: 't1', tracer })
+    const f = createHttpTraceFetch(innerFetch, { topicId: 't1', tracer })
     await f('https://api.example.com/v1/responses', {
       method: 'POST',
       body: JSON.stringify({ tools: [{ type: 'web_search' }] })
@@ -108,7 +178,7 @@ describe('createHttpTraceFetch', () => {
       return new Response(null, { status: 204 })
     })
 
-    const f = createHttpTraceFetch(innerFetch as never, { topicId: 't1', tracer })
+    const f = createHttpTraceFetch(innerFetch, { topicId: 't1', tracer })
     await f('https://api.example.com/v1/responses', { method: 'POST', body: '{"before":true}' })
     await vi.waitFor(() => expect(state.ended).toBe(true))
 
@@ -120,11 +190,22 @@ describe('createHttpTraceFetch', () => {
     const innerFetch = vi.fn(async () => new Response(null, { status: 204 }))
     const big = 'x'.repeat(100)
 
-    const f = createHttpTraceFetch(innerFetch as never, { topicId: 't1', tracer, maxBodyBytes: 10 })
+    const f = createHttpTraceFetch(innerFetch, { topicId: 't1', tracer, maxBodyBytes: 10 })
     await f('https://api.example.com', { method: 'POST', body: big })
     await vi.waitFor(() => expect(state.ended).toBe(true))
 
     expect(attributes.inputs).toBe('xxxxxxxxxx…[truncated 90 chars]')
+  })
+
+  it('preserves UTF-16 code units when the capture limit splits a surrogate pair', async () => {
+    const { tracer, attributes } = fakeTracer()
+    const fetch = createHttpTraceFetch(async () => new Response(null, { status: 204 }), {
+      tracer,
+      maxBodyBytes: 10
+    })
+    await fetch('https://api.example.com', { method: 'POST', body: '123456789😀tail' })
+
+    expect(attributes.inputs).toBe('123456789\ud83d…[truncated 5 chars]')
   })
 
   it('truncates a response body larger than maxBodyBytes while keeping the SDK copy whole', async () => {
@@ -132,7 +213,7 @@ describe('createHttpTraceFetch', () => {
     const big = 'y'.repeat(100)
     const innerFetch = vi.fn(async () => new Response(big, { status: 200 }))
 
-    const f = createHttpTraceFetch(innerFetch as never, { topicId: 't1', tracer, maxBodyBytes: 10 })
+    const f = createHttpTraceFetch(innerFetch, { topicId: 't1', tracer, maxBodyBytes: 10 })
     const res = await f('https://api.example.com', {})
 
     expect(await res.text()).toBe(big)
@@ -146,7 +227,7 @@ describe('createHttpTraceFetch', () => {
       throw new Error('network down')
     })
 
-    const f = createHttpTraceFetch(innerFetch as never, { topicId: 't1', tracer })
+    const f = createHttpTraceFetch(innerFetch, { topicId: 't1', tracer })
     await expect(f('https://api.example.com', {})).rejects.toThrow('network down')
     expect(state.ended).toBe(true)
     expect(state.status?.code).toBe(SpanStatusCode.ERROR)
@@ -157,7 +238,7 @@ describe('createHttpTraceFetch', () => {
     const { tracer, attributes, state } = fakeTracer()
     const innerFetch = vi.fn(async () => new Response(null, { status: 204, statusText: 'No Content' }))
 
-    const f = createHttpTraceFetch(innerFetch as never, { topicId: 't1', tracer })
+    const f = createHttpTraceFetch(innerFetch, { topicId: 't1', tracer })
     await f('https://api.example.com', { method: 'GET' })
 
     expect(state.ended).toBe(true)
@@ -176,7 +257,7 @@ describe('createHttpTraceFetch', () => {
     const { tracer, attributes, state } = fakeTracer()
     const innerFetch = vi.fn(async () => new Response(null, { status: 204 }))
 
-    const f = createHttpTraceFetch(innerFetch as never, { topicId: 't1', tracer })
+    const f = createHttpTraceFetch(innerFetch, { topicId: 't1', tracer })
     await f('https://api.example.com', { method: 'POST', headers: headers as HeadersInit, body: '{}' })
     await vi.waitFor(() => expect(state.ended).toBe(true))
 
@@ -189,7 +270,7 @@ describe('createHttpTraceFetch', () => {
     const { tracer, attributes, state } = fakeTracer()
     const innerFetch = vi.fn(async () => new Response(null, { status: 204 }))
 
-    const f = createHttpTraceFetch(innerFetch as never, { topicId: 't1', tracer })
+    const f = createHttpTraceFetch(innerFetch, { topicId: 't1', tracer })
     await f('https://generativelanguage.googleapis.com/v1/models/gemini:generateContent?key=AIzaSECRET&alt=sse', {
       method: 'POST',
       body: '{}'
@@ -207,7 +288,7 @@ describe('createHttpTraceFetch', () => {
     const { tracer, attributes, state } = fakeTracer()
     const innerFetch = vi.fn(async () => new Response(null, { status: 204 }))
 
-    const f = createHttpTraceFetch(innerFetch as never, { topicId: 't1', tracer })
+    const f = createHttpTraceFetch(innerFetch, { topicId: 't1', tracer })
     await f('https://user:s3cret@proxy.internal/v1/chat?key=AIzaSECRET', { method: 'POST', body: '{}' })
     await vi.waitFor(() => expect(state.ended).toBe(true))
 
@@ -236,7 +317,7 @@ describe('createHttpTraceFetch', () => {
     } as unknown as Span
     const tracer = { startSpan: () => span } as unknown as Tracer
 
-    const f = createHttpTraceFetch(innerFetch as never, { topicId: 't1', tracer })
+    const f = createHttpTraceFetch(innerFetch, { topicId: 't1', tracer })
     const res = await f('https://api.example.com/v1', { method: 'POST', body: '{}' })
 
     expect(await res.text()).toBe('inner') // the untraced inner response, intact
@@ -257,7 +338,7 @@ describe('createHttpTraceFetch', () => {
     })
     const innerFetch = vi.fn(async () => real)
 
-    const f = createHttpTraceFetch(innerFetch as never, { topicId: 't1', tracer })
+    const f = createHttpTraceFetch(innerFetch, { topicId: 't1', tracer })
     const res = await f('https://api.example.com/v1', { method: 'POST', body: '{}' })
 
     expect(res).toBe(real) // original handed back untouched — real streaming path preserved
@@ -272,7 +353,7 @@ describe('createHttpTraceFetch', () => {
     Object.defineProperty(real, 'status', { get: () => 199 })
     const innerFetch = vi.fn(async () => real)
 
-    const f = createHttpTraceFetch(innerFetch as never, { topicId: 't1', tracer })
+    const f = createHttpTraceFetch(innerFetch, { topicId: 't1', tracer })
     const res = await f('https://api.example.com/v1', { method: 'POST', body: '{}' })
 
     expect(await res.text()).toBe('body-x') // SDK still gets the body via the minimal Response
@@ -292,7 +373,7 @@ describe('createHttpTraceFetch', () => {
       async () => new Response(body, { status: 200, headers: { 'content-type': 'application/json' } })
     )
 
-    const f = createHttpTraceFetch(innerFetch as never, { topicId: 't1', tracer })
+    const f = createHttpTraceFetch(innerFetch, { topicId: 't1', tracer })
     const res = await f('https://api.example.com/v1', { method: 'POST', body: '{}' })
     // The SDK branch reads the same tee'd source and also errors — we only assert the span.
     await res.text().catch(() => {})

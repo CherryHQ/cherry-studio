@@ -1,5 +1,6 @@
 import type { ReasoningSupport } from '../schemas/model'
 import type { ReasoningWireProfile } from '../schemas/reasoningWire'
+import { glmSamplingParameterSupport } from './parameterSupports'
 import { openaiCompatible } from './types'
 import { modeWire } from './wires'
 
@@ -37,6 +38,7 @@ const glm53Wire: ReasoningWireProfile = {
 export default openaiCompatible({
   id: 'zhipu',
   name: 'ZhiPu',
+  availableInEditions: ['global', 'cn'],
   baseUrl: 'https://open.bigmodel.cn/api/paas/v4/',
   reasoningFormat: {
     type: 'openai-chat',
@@ -61,9 +63,11 @@ export default openaiCompatible({
     official: 'https://open.bigmodel.cn/'
   },
   overrides: [
+    ...['glm-5', 'glm-5.1'].map((apiModelId) => ({ apiModelId, parameterSupport: glmSamplingParameterSupport })),
     // BigModel serves these with a dotted version; generation derives the canonical key + apiModelId.
-    ...['glm-5.2', 'glm-5.2-fast'].map((modelId) => ({
-      modelId,
+    ...['glm-5.2', 'glm-5.2-fast'].map((apiModelId) => ({
+      apiModelId,
+      parameterSupport: glmSamplingParameterSupport,
       reasoningContracts: {
         'openai-chat-completions': {
           support: glm52Support,
@@ -71,8 +75,9 @@ export default openaiCompatible({
         }
       }
     })),
-    ...['glm-5.3', 'glm-5.3-flash'].map((modelId) => ({
-      modelId,
+    ...['glm-5.3', 'glm-5.3-flash', 'glm-5.4'].map((apiModelId) => ({
+      apiModelId,
+      parameterSupport: glmSamplingParameterSupport,
       reasoningContracts: {
         'openai-chat-completions': {
           support: { defaultEffort: 'max' as const },
@@ -81,6 +86,7 @@ export default openaiCompatible({
       }
     })),
     {
+      endpointTypes: ['openai-image-generation'],
       imageGeneration: {
         modes: {
           generate: {
@@ -99,9 +105,10 @@ export default openaiCompatible({
           }
         }
       },
-      modelId: 'cogview-4'
+      apiModelId: 'cogview-4'
     },
     {
+      endpointTypes: ['openai-image-generation'],
       imageGeneration: {
         modes: {
           generate: {
@@ -120,7 +127,7 @@ export default openaiCompatible({
           }
         }
       },
-      modelId: 'glm-image'
+      apiModelId: 'glm-image'
     }
   ]
 })

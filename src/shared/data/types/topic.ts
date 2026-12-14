@@ -6,6 +6,7 @@
 
 import * as z from 'zod'
 
+import { GroupIdSchema } from './group'
 import { TraceIdSchema } from './trace'
 
 export const TopicIdSchema = z.uuidv4()
@@ -29,6 +30,8 @@ export const TopicSchema = z.strictObject({
   isNameManuallyEdited: z.boolean(),
   /** Last-used assistant ID (updated on message send) */
   assistantId: z.string().optional(),
+  /** Optional custom group ID */
+  groupId: GroupIdSchema.optional(),
   /** Active node ID in the message tree */
   activeNodeId: z.string().optional(),
   /** Container-level OTel trace id */
@@ -40,6 +43,12 @@ export const TopicSchema = z.strictObject({
   /** Creation timestamp (ISO string) */
   createdAt: z.iso.datetime(),
   /** Last update timestamp (ISO string) */
-  updatedAt: z.iso.datetime()
+  updatedAt: z.iso.datetime(),
+  /**
+   * Recycle Bin timestamp (ISO string) — present iff the topic is trashed.
+   * Read-only: set via Delete and cleared via the Restore endpoints,
+   * never writable through Create/Update DTOs.
+   */
+  deletedAt: z.iso.datetime().optional()
 })
 export type Topic = z.infer<typeof TopicSchema>

@@ -1,6 +1,9 @@
-import { dataApiService } from '@data/DataApiService'
-import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { dataApiService } from '@data/DataApiService'
+import { exportViewToUIMessage } from '@renderer/utils/message/exportView'
+import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
 vi.mock('@data/DataApiService', () => ({
   dataApiService: {
@@ -42,7 +45,6 @@ function createSessionMessage(
     role,
     data: { parts: [{ type: 'text', text: id }] },
     searchableText: id,
-    runtimeResumeToken: null,
     status: 'success',
     modelId: null,
     messageSnapshot: null,
@@ -50,12 +52,31 @@ function createSessionMessage(
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
     ...rest
-  } as AgentSessionMessageEntity
+  }
 }
 
 describe('agentSessionExport', () => {
   beforeEach(() => {
     vi.mocked(dataApiService.get).mockReset()
+  })
+
+  it('keeps import provenance through image-capture conversion without replacing stored author identity', async () => {
+    const row = createSessionMessage({
+      id: 'imported-answer',
+      role: 'assistant',
+      provenance: { source: 'codex', sourceOrder: 3 },
+      messageSnapshot: {
+        id: 'source-session',
+        name: 'Source title',
+        model: { id: 'gpt', name: 'GPT', provider: 'openai' }
+      }
+    })
+    vi.mocked(dataApiService.get).mockResolvedValueOnce({ items: [row] })
+    const messages = await getAgentSessionMessagesForExport({ id: 'session-a', agentId: 'agent-a', name: 'Session A' })
+    const captured = exportViewToUIMessage(messages[0])
+    expect(captured.metadata?.provenance).toEqual(row.provenance)
+    expect(captured.metadata?.messageSnapshot).toEqual(row.messageSnapshot)
+    expect(captured.parts).toEqual(row.data.parts)
   })
 
   it('resolves the export model from snapshot → row modelId → live agent fallback, in that order', async () => {
@@ -110,6 +131,34 @@ describe('agentSessionExport', () => {
       provider: 'stored-provider',
       group: ''
     })
+  })
+
+  it('lets a later message cite the tool results of an earlier one in the export', async () => {
+    const searchPart = {
+      type: 'tool-web_search',
+      toolCallId: 'search-1',
+      state: 'output-available',
+      input: { query: 'q' },
+      output: [{ id: '3f2a1b9c-1', title: 'First', url: 'https://a.com/x', content: 'alpha' }]
+    } as unknown as CherryMessagePart
+    // The API pages newest-first; the export reverses into chronological order.
+    vi.mocked(dataApiService.get).mockResolvedValueOnce({
+      items: [
+        createSessionMessage({
+          id: 'follow-up',
+          role: 'assistant',
+          data: { parts: [{ type: 'text', text: 'still [cite:3f2a1b9c-1]' }] }
+        }),
+        createSessionMessage({ id: 'searched', role: 'assistant', data: { parts: [searchPart] } })
+      ],
+      nextCursor: undefined
+    })
+
+    const messages = await getAgentSessionMessagesForExport({ id: 'session-a', agentId: 'agent-a', name: 'Session A' })
+
+    expect(messages.map((message) => message.id)).toEqual(['searched', 'follow-up'])
+    expect(messages[0].priorCitationParts).toBeUndefined()
+    expect(messages[1].priorCitationParts).toEqual([searchPart])
   })
 
   it('stops paging at maxMessages instead of walking the whole session', async () => {

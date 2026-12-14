@@ -1,10 +1,12 @@
 import { once } from 'node:events'
 import { readdir } from 'node:fs/promises'
 import path from 'node:path'
+import { addAbortSignal } from 'node:stream'
 import { finished } from 'node:stream/promises'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { logFileOverlaps, parseLogFileName } from '@main/core/logger/logFileName'
 import {
   createAtomicWriteStream,
   lstat,
@@ -27,7 +29,6 @@ import type {
 } from './types'
 
 const logger = loggerService.withContext('DiagnosticSourceCollector')
-export const LOG_NAME = /^app(?:-error)?\.(\d{4}-\d{2}-\d{2})\.log(?:\.\d+)?$/
 const MAX_JSON_LINE_BYTES = 16 * 1024 * 1024
 
 export interface RawLine {
@@ -44,6 +45,7 @@ interface ScanResult {
 interface SourceSelection {
   readonly includeLogs: boolean
   readonly includeTraces: boolean
+  readonly excludeVerboseLogs?: boolean
 }
 
 type ClassifiedLine = 'malformed' | { readonly data: Buffer; readonly timestamp: number } | undefined
@@ -82,20 +84,26 @@ function hasSameIdentity(snapshot: ReadableFileSnapshot, identity: SourceIdentit
 
 export async function* readRawLines(
   snapshot: ReadableFileSnapshot,
-  snapshotBytes = snapshot.size
+  snapshotBytes = snapshot.size,
+  signal?: AbortSignal
 ): AsyncGenerator<RawLine> {
+  signal?.throwIfAborted()
   const parts: Buffer[] = []
   let lineBytes = 0
   let bytesRead = 0
   let tooLarge = false
 
-  for await (const chunk of snapshot.createReadStream(snapshotBytes)) {
+  const stream = snapshot.createReadStream(snapshotBytes)
+  if (signal) addAbortSignal(signal, stream)
+  for await (const chunk of stream) {
+    signal?.throwIfAborted()
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
     bytesRead += buffer.length
     if (bytesRead > snapshotBytes) throw new SourceChangedError()
 
     let offset = 0
     while (offset < buffer.length) {
+      signal?.throwIfAborted()
       const newline = buffer.indexOf(0x0a, offset)
       const end = newline === -1 ? buffer.length : newline + 1
       const part = buffer.subarray(offset, end)
@@ -132,14 +140,21 @@ export function parseLogTimestampString(value: string): number | undefined {
   return Number.isFinite(timestamp) ? timestamp : undefined
 }
 
-function parseLineTimestamp(line: Buffer, kind: DiagnosticFileSourceKind): number | 'empty' | undefined {
+function parseLineTimestamp(
+  line: Buffer,
+  kind: DiagnosticFileSourceKind,
+  excludeVerboseLogs: boolean
+): number | 'skip' | undefined {
   const text = line.toString('utf8').trim()
-  if (!text) return 'empty'
+  if (!text) return 'skip'
 
   try {
     const value = JSON.parse(text) as Record<string, unknown>
     if (kind === 'traces') {
       return typeof value.startTime === 'number' && Number.isFinite(value.startTime) ? value.startTime : undefined
+    }
+    if (excludeVerboseLogs && (value.level === 'debug' || value.level === 'verbose' || value.level === 'silly')) {
+      return 'skip'
     }
     if (typeof value.timestamp !== 'string') return undefined
     return parseLogTimestampString(value.timestamp)
@@ -152,39 +167,37 @@ function isInRange(timestamp: number, range: DiagnosticTimeRange): boolean {
   return timestamp >= range.fromMs && timestamp <= range.toMs
 }
 
-function classifyLine(line: RawLine, kind: DiagnosticFileSourceKind, range: DiagnosticTimeRange): ClassifiedLine {
+function classifyLine(
+  line: RawLine,
+  kind: DiagnosticFileSourceKind,
+  range: DiagnosticTimeRange,
+  excludeVerboseLogs = false
+): ClassifiedLine {
   if (line.tooLarge || !line.data) return 'malformed'
-  const timestamp = parseLineTimestamp(line.data, kind)
-  if (timestamp === 'empty') return undefined
+  const timestamp = parseLineTimestamp(line.data, kind, excludeVerboseLogs)
+  if (timestamp === 'skip') return undefined
   if (timestamp === undefined) return 'malformed'
   if (!isInRange(timestamp, range)) return undefined
   return { data: line.data, timestamp }
 }
 
 export function logMayOverlapRange(fileName: string, range: DiagnosticTimeRange): boolean {
-  const match = LOG_NAME.exec(fileName)
-  if (!match) return false
-
-  const [year, month, day] = match[1].split('-').map(Number)
-  const dayStart = new Date(year, month - 1, day)
-  if (dayStart.getFullYear() !== year || dayStart.getMonth() !== month - 1 || dayStart.getDate() !== day) {
-    return false
-  }
-  const nextDay = new Date(year, month - 1, day + 1)
-  return dayStart.getTime() <= range.toMs && nextDay.getTime() > range.fromMs
+  const logFile = parseLogFileName(fileName)
+  return logFile !== undefined && logFileOverlaps(logFile, range.fromMs, range.toMs)
 }
 
 async function scanSnapshot(
   snapshot: ReadableFileSnapshot,
   kind: DiagnosticFileSourceKind,
-  range: DiagnosticTimeRange
+  range: DiagnosticTimeRange,
+  excludeVerboseLogs: boolean
 ): Promise<ScanResult> {
   let eligibleBytes = 0
   let latestAt = 0
   let malformedLineCount = 0
 
   for await (const line of readRawLines(snapshot)) {
-    const classified = classifyLine(line, kind, range)
+    const classified = classifyLine(line, kind, range, excludeVerboseLogs)
     if (classified === 'malformed') {
       malformedLineCount += 1
       continue
@@ -206,12 +219,13 @@ async function scanCandidate(
   archiveName: string,
   kind: DiagnosticFileSourceKind,
   range: DiagnosticTimeRange,
-  warnings: Set<DiagnosticWarning>
+  warnings: Set<DiagnosticWarning>,
+  excludeVerboseLogs = false
 ): Promise<SourceCandidate | undefined> {
   let snapshot: ReadableFileSnapshot | undefined
   try {
     snapshot = await openReadableFileSnapshot(sourcePath)
-    const scan = await scanSnapshot(snapshot, kind, range)
+    const scan = await scanSnapshot(snapshot, kind, range, excludeVerboseLogs)
     if (scan.malformedLineCount > 0) warnings.add('malformed_lines')
     if (scan.eligibleBytes === 0) return undefined
     return {
@@ -221,7 +235,8 @@ async function scanCandidate(
       kind,
       latestAt: scan.latestAt,
       malformedLineCount: scan.malformedLineCount,
-      sourcePath
+      sourcePath,
+      ...(excludeVerboseLogs && { excludeVerboseLogs })
     }
   } catch (error) {
     warnings.add(error instanceof SourceChangedError ? 'source_changed' : 'source_unreadable')
@@ -232,7 +247,11 @@ async function scanCandidate(
   }
 }
 
-async function discoverLogs(range: DiagnosticTimeRange, warnings: Set<DiagnosticWarning>): Promise<SourceCandidate[]> {
+async function discoverLogs(
+  range: DiagnosticTimeRange,
+  warnings: Set<DiagnosticWarning>,
+  excludeVerboseLogs?: boolean
+): Promise<SourceCandidate[]> {
   let entries
   try {
     entries = await readdir(application.getPath('app.logs'), { withFileTypes: true })
@@ -248,7 +267,7 @@ async function discoverLogs(range: DiagnosticTimeRange, warnings: Set<Diagnostic
   for (const entry of entries) {
     if (!entry.isFile() || !logMayOverlapRange(entry.name, range)) continue
     const sourcePath = AbsoluteFilePathSchema.parse(application.getPath('app.logs', entry.name))
-    const candidate = await scanCandidate(sourcePath, `logs/${entry.name}`, 'logs', range, warnings)
+    const candidate = await scanCandidate(sourcePath, `logs/${entry.name}`, 'logs', range, warnings, excludeVerboseLogs)
     if (candidate) candidates.push(candidate)
   }
   return candidates
@@ -307,7 +326,7 @@ export async function collectDiagnosticSources(
   selection: SourceSelection
 ): Promise<SourceCollection> {
   const warnings = new Set<DiagnosticWarning>()
-  const logs = selection.includeLogs ? await discoverLogs(range, warnings) : []
+  const logs = selection.includeLogs ? await discoverLogs(range, warnings, selection.excludeVerboseLogs) : []
   const traces = selection.includeTraces ? await discoverTraces(range, warnings) : []
   return { logs, traces, warnings }
 }
@@ -350,14 +369,14 @@ export async function stageSourceCandidate(
     if (!canStageSnapshot(candidate, snapshot)) throw new SourceChangedError()
 
     for await (const line of readRawLines(snapshot, candidate.identity.size)) {
-      const classified = classifyLine(line, candidate.kind, range)
+      const classified = classifyLine(line, candidate.kind, range, candidate.excludeVerboseLogs)
       if (classified === 'malformed') {
         malformedLineCount += 1
         continue
       }
       if (!classified) continue
       bytes += classified.data.length
-      if (!writer.write(classified.data)) await once(writer, 'drain')
+      if (!writer.write(classified.data)) await Promise.race([once(writer, 'drain'), completion])
     }
     if (bytes !== candidate.eligibleBytes || malformedLineCount !== candidate.malformedLineCount) {
       throw new SourceChangedError()

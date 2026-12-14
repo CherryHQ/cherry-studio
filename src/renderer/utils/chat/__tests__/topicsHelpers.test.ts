@@ -1,33 +1,21 @@
-import type { Topic } from '@renderer/types/topic'
 import { describe, expect, it } from 'vitest'
+
+import type { Topic } from '@renderer/types/topic'
 
 import {
   applyOptimisticTopicDisplayMove,
   buildAssistantGroupDropAnchor,
   buildTopicDropAnchor,
   createTopicDisplayGroupResolver,
+  getTopicCustomGroupId,
   getTopicTimeBucket,
-  groupTopicByPinned,
   moveAssistantGroupAfterDrop,
   moveTopicAfterDrop,
   normalizeTopicDropPayload,
   sortTopicsForDisplayGroups,
-  TOPIC_UNLINKED_ASSISTANT_GROUP_ID
+  TOPIC_PINNED_GROUP_ID
 } from '../topicsHelpers'
 import { createResourceListGroupReorderPayload, createResourceListItemReorderPayload } from './resourceListFixtures'
-
-const TOPIC_GROUP_LABELS = {
-  pinned: 'Pinned',
-  time: {
-    today: 'Today',
-    yesterday: 'Yesterday',
-    'this-week': 'This week',
-    earlier: 'Earlier'
-  },
-  assistant: {
-    unlinked: 'Unlinked Assistant'
-  }
-}
 
 function localIso(year: number, month: number, day: number, hour = 12) {
   return new Date(year, month - 1, day, hour).toISOString()
@@ -157,17 +145,6 @@ describe('Topics helpers', () => {
     ])
   })
 
-  it('groups pinned topics separately for ResourceList rendering', () => {
-    expect(groupTopicByPinned(createTopic({ pinned: true }), 'Pinned', 'Topics')).toEqual({
-      id: 'pinned',
-      label: 'Pinned'
-    })
-    expect(groupTopicByPinned(createTopic({ pinned: false }), 'Pinned', 'Topics')).toEqual({
-      id: 'topics',
-      label: 'Topics'
-    })
-  })
-
   it('classifies topic lastActivityAt values into reusable time buckets', () => {
     const now = new Date(2026, 4, 15, 12)
 
@@ -177,109 +154,18 @@ describe('Topics helpers', () => {
     expect(getTopicTimeBucket(localIso(2026, 5, 8, 23), now)).toBe('earlier')
   })
 
-  it('builds time display groups with pinned topics taking precedence', () => {
-    const now = new Date(2026, 4, 15, 12)
-    const groupTopic = createTopicDisplayGroupResolver({ mode: 'time', labels: TOPIC_GROUP_LABELS, now })
-
-    expect(groupTopic(createTopic({ id: 'pinned', pinned: true, lastActivityAt: localIso(2026, 5, 15, 9) }))).toEqual({
-      id: 'topic:pinned',
-      label: 'Pinned'
-    })
-    expect(groupTopic(createTopic({ id: 'today', lastActivityAt: localIso(2026, 5, 15, 9) }))).toEqual({
-      id: 'topic:time:today',
-      label: 'Today'
-    })
-    expect(groupTopic(createTopic({ id: 'yesterday', lastActivityAt: localIso(2026, 5, 14, 9) }))).toEqual({
-      id: 'topic:time:yesterday',
-      label: 'Yesterday'
-    })
-    expect(groupTopic(createTopic({ id: 'week', lastActivityAt: localIso(2026, 5, 13, 9) }))).toEqual({
-      id: 'topic:time:this-week',
-      label: 'This week'
-    })
-    expect(groupTopic(createTopic({ id: 'earlier', lastActivityAt: localIso(2026, 5, 8, 23) }))).toEqual({
-      id: 'topic:time:earlier',
-      label: 'Earlier'
-    })
-  })
-
-  it('keeps pinned topics stable and sorts time buckets by lastActivityAt descending', () => {
+  it('orders time-mode rows by orderKey inside each group when manual sorting is selected', () => {
     const now = new Date(2026, 4, 15, 12)
     const topics = [
-      createTopic({ id: 'today-old', lastActivityAt: localIso(2026, 5, 15, 8) }),
-      createTopic({ id: 'week', lastActivityAt: localIso(2026, 5, 13, 9) }),
-      createTopic({ id: 'pinned-old', pinned: true, lastActivityAt: localIso(2026, 5, 8, 23) }),
-      createTopic({ id: 'today-new', lastActivityAt: localIso(2026, 5, 15, 9) }),
-      createTopic({ id: 'pinned-new', pinned: true, lastActivityAt: localIso(2026, 5, 15, 9) })
-    ]
-
-    expect(sortTopicsForDisplayGroups(topics, { mode: 'time', now }).map((topic) => topic.id)).toEqual([
-      'pinned-old',
-      'pinned-new',
-      'today-new',
-      'today-old',
-      'week'
-    ])
-  })
-
-  it('keeps pinned topics inside their assistant display group', () => {
-    const groupTopic = createTopicDisplayGroupResolver({
-      assistantById: new Map([
-        ['assistant-1', { id: 'assistant-1', name: 'Research' }],
-        ['assistant-2', { id: 'assistant-2', name: 'Writing' }]
-      ]),
-      labels: TOPIC_GROUP_LABELS,
-      mode: 'assistant'
-    })
-
-    expect(groupTopic(createTopic({ id: 'pinned', pinned: true, assistantId: 'assistant-1' }))).toEqual({
-      id: 'topic:assistant:assistant-1',
-      label: 'Research'
-    })
-    expect(groupTopic(createTopic({ id: 'unlinked', assistantId: undefined }))).toEqual({
-      id: TOPIC_UNLINKED_ASSISTANT_GROUP_ID,
-      label: 'Unlinked Assistant'
-    })
-    expect(groupTopic(createTopic({ id: 'known', assistantId: 'assistant-2' }))).toEqual({
-      id: 'topic:assistant:assistant-2',
-      label: 'Writing'
-    })
-    expect(groupTopic(createTopic({ id: 'unknown', assistantId: 'missing-assistant' }))).toEqual({
-      id: TOPIC_UNLINKED_ASSISTANT_GROUP_ID,
-      label: 'Unlinked Assistant'
-    })
-  })
-
-  it('sorts assistant groups by rank with pinned topics first inside each assistant', () => {
-    const topics = [
-      createTopic({ id: 'assistant-b-1', assistantId: 'assistant-b' }),
-      createTopic({ id: 'unknown-1', assistantId: 'missing-assistant' }),
-      createTopic({ id: 'default-1', assistantId: undefined }),
-      createTopic({ id: 'assistant-a-1', assistantId: 'assistant-a' }),
-      createTopic({ id: 'pinned-a', assistantId: 'assistant-a', pinned: true }),
-      createTopic({ id: 'pinned-b', assistantId: 'assistant-b', pinned: true }),
-      createTopic({ id: 'pinned-unknown', assistantId: 'missing-assistant', pinned: true }),
-      createTopic({ id: 'assistant-b-2', assistantId: 'assistant-b' })
+      createTopic({ id: 'today-b', lastActivityAt: localIso(2026, 5, 15, 9), orderKey: 'b' }),
+      createTopic({ id: 'today-a', lastActivityAt: localIso(2026, 5, 15, 8), orderKey: 'a' }),
+      createTopic({ id: 'week', lastActivityAt: localIso(2026, 5, 13, 9), orderKey: '0' }),
+      createTopic({ id: 'pinned', pinned: true, lastActivityAt: localIso(2026, 5, 8, 23), orderKey: 'z' })
     ]
 
     expect(
-      sortTopicsForDisplayGroups(topics, {
-        assistantRankById: new Map([
-          ['assistant-a', 0],
-          ['assistant-b', 1]
-        ]),
-        mode: 'assistant'
-      }).map((topic) => topic.id)
-    ).toEqual([
-      'pinned-a',
-      'assistant-a-1',
-      'pinned-b',
-      'assistant-b-1',
-      'assistant-b-2',
-      'pinned-unknown',
-      'unknown-1',
-      'default-1'
-    ])
+      sortTopicsForDisplayGroups(topics, { sort: { by: 'orderKey' }, mode: 'time', now }).map((topic) => topic.id)
+    ).toEqual(['pinned', 'today-a', 'today-b', 'week'])
   })
 
   it('sorts assistant group topics by raw persisted orderKey ascending when available', () => {
@@ -295,5 +181,144 @@ describe('Topics helpers', () => {
         mode: 'assistant'
       }).map((topic) => topic.id)
     ).toEqual(['inserted-before-that', 'inserted-before-first', 'first-created'])
+  })
+
+  it('orders Pinned > Custom > Regular in time and assistant modes, with orderKey sorting in custom groups', () => {
+    const now = new Date(2026, 4, 15, 12)
+    const customGroups = [
+      { id: 'group-1', name: 'Focus' },
+      { id: 'group-2', name: 'Archive' }
+    ]
+    const customGroupById = new Map(customGroups.map((group) => [group.id, group] as const))
+    const customGroupRankById = new Map(customGroups.map((group, index) => [group.id, index] as const))
+    const assistantById = new Map([['assistant-1', { id: 'assistant-1', name: 'Alpha' }]])
+    const assistantRankById = new Map([['assistant-1', 0]])
+    const labels = {
+      pinned: 'Pinned',
+      time: { today: 'Today', yesterday: 'Yesterday', 'this-week': 'This week', earlier: 'Earlier' },
+      assistant: { unlinked: 'Unlinked' }
+    }
+
+    const topics = [
+      createTopic({
+        id: 'regular-topic',
+        assistantId: 'assistant-1',
+        lastActivityAt: localIso(2026, 5, 15, 11),
+        orderKey: 'a'
+      }),
+      createTopic({
+        id: 'custom-2-topic',
+        assistantId: 'assistant-1',
+        groupId: 'group-2',
+        lastActivityAt: localIso(2026, 5, 10, 9),
+        orderKey: 'a'
+      }),
+      createTopic({
+        id: 'custom-1-b',
+        assistantId: 'assistant-1',
+        groupId: 'group-1',
+        lastActivityAt: localIso(2026, 5, 15, 10),
+        orderKey: 'b'
+      }),
+      createTopic({
+        id: 'custom-1-a',
+        assistantId: 'assistant-1',
+        groupId: 'group-1',
+        lastActivityAt: localIso(2026, 5, 1, 9),
+        orderKey: 'a'
+      }),
+      createTopic({
+        id: 'pinned-topic',
+        assistantId: 'assistant-1',
+        groupId: 'group-2',
+        pinned: true,
+        lastActivityAt: localIso(2026, 5, 1, 8),
+        orderKey: 'z'
+      })
+    ]
+
+    for (const mode of ['time', 'assistant'] as const) {
+      const sorted = sortTopicsForDisplayGroups(topics, {
+        assistantRankById,
+        customGroupRankById,
+        sort: { by: 'lastActivityAt', direction: 'desc' },
+        mode,
+        now
+      })
+      expect(sorted.map((topic) => topic.id)).toEqual([
+        'pinned-topic',
+        'custom-1-a',
+        'custom-1-b',
+        'custom-2-topic',
+        'regular-topic'
+      ])
+
+      const resolveGroup = createTopicDisplayGroupResolver({
+        assistantById,
+        customGroupById,
+        labels,
+        mode,
+        now,
+        pinnedAsSection: mode === 'assistant'
+      })
+      expect(resolveGroup(sorted[0])?.id).toBe(TOPIC_PINNED_GROUP_ID)
+      expect(resolveGroup(sorted[1])?.id).toBe(getTopicCustomGroupId('group-1'))
+      expect(resolveGroup(sorted[3])?.id).toBe(getTopicCustomGroupId('group-2'))
+      expect(resolveGroup(sorted[4])?.id).toBe(mode === 'time' ? 'topic:time:today' : 'topic:assistant:assistant-1')
+    }
+  })
+
+  it('applies optimistic cross-group custom moves including clearing groupId', () => {
+    const customGroupById = new Map([
+      ['group-1', { id: 'group-1', name: 'Focus' }],
+      ['group-2', { id: 'group-2', name: 'Archive' }]
+    ])
+    const groupBy = createTopicDisplayGroupResolver({
+      customGroupById,
+      labels: {
+        pinned: 'Pinned',
+        time: { today: 'Today', yesterday: 'Yesterday', 'this-week': 'This week', earlier: 'Earlier' },
+        assistant: { unlinked: 'Unlinked' }
+      },
+      mode: 'time',
+      now: new Date(2026, 4, 15, 12)
+    })
+    const topics = [
+      createTopic({ id: 'a', groupId: 'group-1', lastActivityAt: localIso(2026, 5, 15, 9) }),
+      createTopic({ id: 'b', groupId: 'group-2', lastActivityAt: localIso(2026, 5, 15, 9) }),
+      createTopic({ id: 'r', lastActivityAt: localIso(2026, 5, 15, 9) })
+    ]
+
+    const movedToCustom = applyOptimisticTopicDisplayMove(
+      topics,
+      createResourceListItemReorderPayload({
+        activeId: 'a',
+        overId: getTopicCustomGroupId('group-2'),
+        overType: 'group',
+        sourceGroupId: getTopicCustomGroupId('group-1'),
+        targetGroupId: getTopicCustomGroupId('group-2')
+      }),
+      null,
+      groupBy,
+      'group-2'
+    )
+    expect(movedToCustom.find((topic) => topic.id === 'a')?.groupId).toBe('group-2')
+    expect(movedToCustom.map((topic) => topic.id)).toEqual(['b', 'a', 'r'])
+
+    const removedFromCustom = applyOptimisticTopicDisplayMove(
+      topics,
+      createResourceListItemReorderPayload({
+        activeId: 'a',
+        overId: 'r',
+        position: 'before',
+        sourceGroupId: getTopicCustomGroupId('group-1'),
+        targetGroupId: 'time:today'
+      }),
+      null,
+      groupBy,
+      null
+    )
+    expect(removedFromCustom.find((topic) => topic.id === 'a')?.groupId).toBeUndefined()
+    expect(removedFromCustom.map((topic) => topic.id)).toEqual(['b', 'a', 'r'])
   })
 })

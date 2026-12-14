@@ -1,6 +1,8 @@
 import { render, screen } from '@testing-library/react'
-import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+
+import type * as CherryStudioUi from '@cherrystudio/ui'
 
 import type { PaintingData } from '../../model/types/paintingData'
 
@@ -8,25 +10,7 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }))
 
-vi.mock('@cherrystudio/ui', () => ({
-  Button: ({
-    children,
-    size,
-    type = 'button',
-    variant,
-    ...props
-  }: ButtonHTMLAttributes<HTMLButtonElement> & { children?: ReactNode; size?: string; variant?: string }) => {
-    void size
-    void variant
-    return (
-      <button type={type} {...props}>
-        {children}
-      </button>
-    )
-  },
-  ConfirmDialog: () => null,
-  Tooltip: ({ children }: { children: ReactNode }) => children
-}))
+vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
 vi.mock('../PaintingSkeletonSurface', () => ({
   default: () => <div data-testid="painting-skeleton-surface" />
@@ -44,11 +28,42 @@ const painting: PaintingData = {
 }
 
 describe('PaintingStrip', () => {
-  it('uses the skeleton surface for a running painting without a preview yet', () => {
+  it('requests deletion of the selected painting', async () => {
+    const user = userEvent.setup()
+    const onDeletePainting = vi.fn().mockResolvedValue(undefined)
+
     render(
       <PaintingStrip
-        runningPaintingId={painting.id}
         items={[painting]}
+        hasMore={false}
+        loadMore={vi.fn()}
+        onDeletePainting={onDeletePainting}
+        onSelectPainting={vi.fn()}
+        onAddPainting={vi.fn()}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'paintings.button.delete.image.label' }))
+    expect(onDeletePainting).toHaveBeenCalledWith(painting)
+  })
+})
+
+describe('PaintingStrip layered SVG thumbnails', () => {
+  it('thumbnails the raster preview of an SVG + PNG output', () => {
+    const file = (id: string, ext: string) => ({
+      id,
+      name: `${id}${ext}`,
+      origin_name: `${id}${ext}`,
+      path: `/tmp/${id}${ext}`,
+      size: 1,
+      ext,
+      type: 'image' as const,
+      created_at: '2026-01-01T00:00:00.000Z',
+      count: 1
+    })
+    const { container } = render(
+      <PaintingStrip
+        items={[{ ...painting, files: [file('layers', '.svg'), file('preview', '.png')] }]}
         hasMore={false}
         loadMore={vi.fn()}
         onDeletePainting={vi.fn()}
@@ -57,6 +72,6 @@ describe('PaintingStrip', () => {
       />
     )
 
-    expect(screen.getByTestId('painting-skeleton-surface')).toBeInTheDocument()
+    expect(container.querySelector('img')).toHaveAttribute('src', 'file:///tmp/preview.png')
   })
 })
