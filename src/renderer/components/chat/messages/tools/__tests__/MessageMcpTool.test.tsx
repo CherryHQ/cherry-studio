@@ -3,25 +3,22 @@ import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { McpToolResponse } from '@renderer/types/mcpTool'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
+import { MessagePartsScopeProvider } from '../../blocks/MessagePartsContext'
 import MessageMcpTool from '../mcp/MessageMcpTool'
 import MessageTools from '../MessageTools'
 import { buildToolResponseFromPart } from '../toolResponse'
 
-const mockApproval = vi.hoisted(() => vi.fn())
 const mockActions = vi.hoisted(() => vi.fn(() => ({})))
 const mockIsToolAutoApproved = vi.hoisted(() => vi.fn(() => false))
 const mockHighlightCode = vi.hoisted(() => vi.fn(async (code: string) => `<pre>${code}</pre>`))
-
-// Control approval state directly so the test doesn't need the MCP-server data hooks.
-vi.mock('../hooks/useToolApproval', () => ({
-  useToolApproval: () => mockApproval()
-}))
 
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
   useOptionalMessageListActions: () => mockActions(),
   useOptionalMessageListTopicId: () => undefined,
   useOptionalMessageListUi: () => ({ isToolAutoApproved: mockIsToolAutoApproved }),
+  useOptionalMessageListUiSelectors: () => ({ isToolAutoApproved: mockIsToolAutoApproved }),
   useMessageRenderConfig: () => ({ messageFont: 'sans-serif', fontSize: 14 })
 }))
 
@@ -81,13 +78,6 @@ describe('MessageMcpTool', () => {
     // An abort handler is available, so the removed v1 ActionsBar *would* have
     // rendered its destructive abort button — making the absence assertion meaningful.
     mockActions.mockReturnValue({ abortTool: vi.fn() })
-    mockApproval.mockReturnValue({
-      isWaiting: false,
-      isExecuting: true,
-      isSubmitting: false,
-      confirm: vi.fn(),
-      cancel: vi.fn()
-    })
     mockIsToolAutoApproved.mockReturnValue(false)
   })
 
@@ -373,5 +363,24 @@ describe('MessageMcpTool', () => {
     expect(screen.getAllByRole('link')).toHaveLength(20)
     expect(screen.queryByRole('link', { name: 'Link 20' })).not.toBeInTheDocument()
     expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('hides the tool card while its scoped tool part is awaiting approval', () => {
+    const part: CherryMessagePart = {
+      type: 'dynamic-tool',
+      toolName: 'mcp__CherryBrowser__execute',
+      toolCallId: 'call-1',
+      state: 'approval-requested',
+      approval: { id: 'approval-1' },
+      input: { url: 'https://example.com' }
+    } as never
+
+    const { container } = render(
+      <MessagePartsScopeProvider messageId="message-1" parts={[part]}>
+        <MessageMcpTool toolResponse={createMcpToolResponse({ status: 'pending', toolCallId: 'call-1' })} />
+      </MessagePartsScopeProvider>
+    )
+
+    expect(container.firstChild).toBeNull()
   })
 })

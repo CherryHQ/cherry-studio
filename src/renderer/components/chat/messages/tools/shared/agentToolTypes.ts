@@ -611,10 +611,6 @@ export type ToolOutput =
   | ExitWorktreeToolOutput
   | WorkflowToolOutput
 
-export interface ToolRenderer {
-  render: (props: { input: ToolInput; output?: ToolOutput }) => React.ReactElement
-}
-
 export interface ToolInputMap {
   [AgentToolsType.Skill]: SkillToolInput
   [AgentToolsType.Agent]: AgentToolInput

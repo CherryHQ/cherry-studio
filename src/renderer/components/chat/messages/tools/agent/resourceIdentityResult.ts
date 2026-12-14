@@ -1,7 +1,8 @@
-import { isToolUIPart } from 'ai'
+import { getToolName, isToolUIPart } from 'ai'
 import * as z from 'zod'
 
 import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
+import { isAgentConfigToolNameCandidate } from '@shared/ai/agentConfigToolKind'
 import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -86,6 +87,7 @@ export function getResourceIdentityResult(
 /** Decided before the output loads, so a deferred result still lands in the inline result lane. */
 export function isResourceIdentityResultPart(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part) || part.state !== 'output-available') return false
+  if (!isAgentConfigToolNameCandidate(getToolName(part))) return false
 
   const toolResponse = buildToolResponseFromPart(part)
   if (!toolResponse || !getAgentConfigToolKind(toolResponse)) return false

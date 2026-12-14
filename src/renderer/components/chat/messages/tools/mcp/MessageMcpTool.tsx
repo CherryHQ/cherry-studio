@@ -14,12 +14,12 @@ import { ipcApi } from '@renderer/ipc'
 import type { McpToolResponse } from '@renderer/types/mcpTool'
 import type { DeferredToolOutput, DeferredToolResultRef } from '@shared/ai/transport'
 
+import { useScopedPartsMap } from '../../blocks/MessagePartsContext'
 import {
   useMessageRenderConfig,
   useOptionalMessageListActions,
-  useOptionalMessageListUi
+  useOptionalMessageListUiSelectors
 } from '../../MessageListProvider'
-import { useToolApproval } from '../hooks/useToolApproval'
 import { ArgKey, ArgsSection, ArgsSectionTitle, ArgsTable, ArgValue, ResponseSection } from '../shared/ArgsTable'
 import { DeferredToolDetails } from '../shared/DeferredToolDetails'
 import { getEffectiveStatus, SkeletonSpan, ToolStatusIndicator } from '../shared/GenericTools'
@@ -28,6 +28,7 @@ import { ToolDisclosure, type ToolDisclosureItem } from '../shared/ToolDisclosur
 import { ToolResultLinkList } from '../shared/ToolResultLinkList'
 import { getToolResultLinks, type ToolResultLinkData } from '../shared/toolResultLinks'
 import { truncateOutput } from '../shared/truncateOutput'
+import { isToolPartAwaitingApproval } from '../toolResponse'
 import { useToolOutputReference } from '../useToolResponsePreview'
 
 interface Props {
@@ -55,16 +56,19 @@ const MessageMcpTool: FC<Props> = ({ toolResponse }) => {
   const copyText = actions?.copyText
   const notifyError = actions?.notifyError
   const subscribeToolProgress = actions?.subscribeToolProgress
-  const { isToolAutoApproved } = useOptionalMessageListUi() ?? {}
+  const { isToolAutoApproved } = useOptionalMessageListUiSelectors() ?? {}
+  const partsMap = useScopedPartsMap()
 
-  // Use the unified approval hook
   const { id, tool, status, response, partialArguments } = toolResponse
-  const approval = useToolApproval(toolResponse, tool)
+  const isWaitingApproval = useMemo(
+    () => isToolPartAwaitingApproval(partsMap, toolResponse.toolCallId ?? id),
+    [id, partsMap, toolResponse.toolCallId]
+  )
   const autoApproved = isToolAutoApproved?.(tool) ?? false
   const isDone = status === 'done'
   const isError = status === 'error'
   const isStreaming = status === 'streaming'
-  const willAwaitApproval = approval.isWaiting || (!autoApproved && status === 'invoking')
+  const willAwaitApproval = isWaitingApproval || (!autoApproved && status === 'invoking')
 
   useEffect(() => {
     const unsubscribe = subscribeToolProgress?.(id, setProgress)
@@ -85,7 +89,7 @@ const MessageMcpTool: FC<Props> = ({ toolResponse }) => {
     }
   }, [isStreaming, isDone, isError, id])
 
-  if (approval.isWaiting) {
+  if (isWaitingApproval) {
     return null
   }
 

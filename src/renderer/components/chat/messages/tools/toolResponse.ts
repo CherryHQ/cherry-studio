@@ -218,8 +218,12 @@ export function getCanonicalToolName(part: CherryMessagePart): string | undefine
   return toolName || undefined
 }
 
-function normalizeToolName(part: ToolResponsePart): string {
-  return getCanonicalToolName(part) ?? 'unknown'
+function getDisplayToolName(part: ToolResponsePart, canonical?: CanonicalToolCall): string {
+  if (canonical) {
+    const coreDisplayName = canonicalCoreDisplayToolName(canonical)
+    if (coreDisplayName) return coreDisplayName
+  }
+  return getToolName(part).trim() || 'unknown'
 }
 
 function mapPartStateToStatus(state: string | undefined, approved?: boolean): McpToolResponseStatus {
@@ -298,7 +302,12 @@ function hasCherryTransport(metadata: ProviderMetadata | undefined): boolean {
   return typeof cherry?.transport === 'string' && cherry.transport.length > 0
 }
 
-function resolveToolType(part: ToolResponsePart, toolName: string, metadata?: ToolMetadata): ToolType {
+function resolveToolType(
+  part: ToolResponsePart,
+  toolName: string,
+  metadata?: ToolMetadata,
+  canonical?: CanonicalToolCall
+): ToolType {
   if (isMetaToolName(toolName)) return 'builtin'
   if (metadata?.type === 'mcp') return 'mcp'
   if (metadata?.type === 'provider') return 'provider'
@@ -311,7 +320,6 @@ function resolveToolType(part: ToolResponsePart, toolName: string, metadata?: To
   ) {
     return 'builtin'
   }
-  const canonical = extractCanonicalTool(part)
   if (canonical && canonical.kind !== 'custom') return 'provider'
   if (canonical) return 'builtin'
   if (hasProviderMetadata(part, 'claude-code') || hasCherryTransport(part.callProviderMetadata)) return 'provider'
@@ -373,7 +381,7 @@ export function buildToolResponseFromPart(part: CherryMessagePart, fallbackId?: 
   const cherryMeta = readCherryCallMeta(toolPart)
   const canonicalTool = cherryMeta?.canonicalTool
   const approvalPrompt = cherryMeta?.approval
-  const toolName = normalizeToolName(toolPart)
+  const toolName = getDisplayToolName(toolPart, canonicalTool)
   const approval =
     typeof toolPart.approval?.approved === 'boolean'
       ? {
@@ -389,7 +397,7 @@ export function buildToolResponseFromPart(part: CherryMessagePart, fallbackId?: 
   const { response: rawResponse, metadata: outputMetadata } = extractOutputMetadata(toolPart.output)
   const cherryMetadata = extractCherryToolMetadata(toolPart)
   const metadata = outputMetadata ?? cherryMetadata
-  const toolType = resolveToolType(toolPart, toolName, metadata)
+  const toolType = resolveToolType(toolPart, toolName, metadata, canonicalTool)
   const response = status === 'error' ? normalizeErrorOutput(toolPart) : (rawResponse ?? canonicalTool?.output)
   const parentToolUseId = extractParentToolUseId(toolPart)
 

@@ -224,6 +224,8 @@ export interface RemoveMessageErrorPartInput {
 export interface MessageListItem {
   /** Durable owner when this row is a segment of an execution. */
   sourceMessageId?: string
+  /** True only when the source message was split into multiple or non-content timeline rows. */
+  isFilteredSlice?: boolean
   isBeforeLatestRunInput?: boolean
   isRunBoundary?: boolean
   presentation?: 'content' | 'marker' | 'interrupted'
@@ -382,6 +384,7 @@ export interface MessageListState {
   translationLanguagesStatus?: 'loading' | 'error' | 'ready'
   getMessageUiState?: (messageId: string) => MessageUiState
   getMessageSiblings?: (messageId: string) => MessageSiblingInfo | null
+  isAgentToolFlowActive?: (toolCallId: string) => boolean
   messageActivityStore?: MessageActivityStore
   getMessageActivityState?: (message: MessageListItem) => MessageActivityState
   isMessageTranslating?: (messageId: string) => boolean

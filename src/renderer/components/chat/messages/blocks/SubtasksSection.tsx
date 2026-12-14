@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
+import { useOptionalIsAgentToolFlowActive } from '../MessageListProvider'
 import type { ToolResponseLike } from '../tools/toolResponse'
 import { MessageDisclosure } from './MessageDisclosure'
 import type { PartEntry } from './messagePartLayouts'
@@ -30,6 +31,8 @@ export function SubtasksSection({
   renderEntry
 }: SubtasksSectionProps) {
   const { t } = useTranslation()
+  const contextIsAgentToolFlowActive = useOptionalIsAgentToolFlowActive()
+  const resolvedIsAgentToolFlowActive = isAgentToolFlowActive ?? contextIsAgentToolFlowActive
   const taskStatus = entries.length ? React.use(SubagentStatusContext) : undefined
   const subagentStatuses = entries.map(({ part, partId, index }) => {
     const response = getToolResponse(part, partId ?? `${messageId}-part-${index}`)
@@ -41,7 +44,7 @@ export function SubtasksSection({
   const allSubagentsCompleted = entries.length > 0 && completedSubagents === entries.length
   const viewingSubagent = entries.some(({ part, partId, index }) => {
     const response = getToolResponse(part, partId ?? `${messageId}-part-${index}`)
-    return response?.toolCallId && isAgentToolFlowActive?.(response.toolCallId)
+    return response?.toolCallId && resolvedIsAgentToolFlowActive?.(response.toolCallId)
   })
   const [showSubagents, setSubagentsExpanded] = useMessageDisclosureState(
     'subtasks',

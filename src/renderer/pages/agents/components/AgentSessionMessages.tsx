@@ -65,6 +65,8 @@ type Props = {
   onLocalRestoreChecked?: (unavailable: boolean) => void
 }
 
+const EMPTY_OPTIMISTIC_ASK_USER_INPUTS: Readonly<Record<string, unknown>> = Object.freeze({})
+
 const AgentSessionMessages = ({
   agentId,
   sessionId,
@@ -74,7 +76,7 @@ const AgentSessionMessages = ({
   activeAgent,
   partsByMessageId,
   streamingLayers,
-  optimisticAskUserQuestionInputsByToolCallId = {},
+  optimisticAskUserQuestionInputsByToolCallId = EMPTY_OPTIMISTIC_ASK_USER_INPUTS,
   isLoading,
   hasOlder = false,
   loadOlder,

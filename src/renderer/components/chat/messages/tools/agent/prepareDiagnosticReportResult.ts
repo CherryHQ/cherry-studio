@@ -1,4 +1,4 @@
-import { isToolUIPart } from 'ai'
+import { getToolName, isToolUIPart } from 'ai'
 
 import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 import { isDeferredToolOutput } from '@shared/ai/transport'
@@ -85,6 +85,8 @@ export function getPrepareDiagnosticReportResult(
 
 export function isPrepareDiagnosticReportResultPart(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part) || part.state !== 'output-available') return false
+  const rawName = getToolName(part).trim()
+  if (rawName !== 'prepare_diagnostic_report' && !rawName.endsWith('__prepare_diagnostic_report')) return false
 
   const toolResponse = buildToolResponseFromPart(part)
   if (!toolResponse || !isPrepareDiagnosticReportToolResponse(toolResponse)) return false

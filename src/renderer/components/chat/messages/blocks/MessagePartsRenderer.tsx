@@ -1924,13 +1924,17 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
 }: MessagePartsRendererContentProps) {
   const { expandLiveToolSteps, expandToolSteps, subagentListTitle, thoughtAutoCollapse, userMessageDefaultExpanded } =
     useMessageRenderConfig()
-  const { openAgentToolFlow, isAgentToolFlowActive, openFile, previewFile, previewInputFile } = useMessageListActions()
+  const { openAgentToolFlow, openFile, previewFile, previewInputFile } = useMessageListActions()
   const hoistNonImageFiles = !!hoistAttachments && !!(previewInputFile || previewFile || openFile)
+  const isUserMessage = message.role === 'user'
   const subscribeDisclosures = React.useCallback(
-    (listener: () => void) => subscribeCachedMessageUiState(message.id, listener),
-    [message.id]
+    (listener: () => void) => (isUserMessage ? subscribeCachedMessageUiState(message.id, listener) : () => {}),
+    [isUserMessage, message.id]
   )
-  const getDisclosures = React.useCallback(() => getCachedMessageUiState(message.id).disclosures, [message.id])
+  const getDisclosures = React.useCallback(
+    () => (isUserMessage ? getCachedMessageUiState(message.id).disclosures : undefined),
+    [isUserMessage, message.id]
+  )
   const disclosures = React.useSyncExternalStore(subscribeDisclosures, getDisclosures, getDisclosures)
   const expandedTextPartIds = useMemo(() => {
     if (message.role !== 'user') return EMPTY_EXPANDED_TEXT_PART_IDS
@@ -2252,7 +2256,6 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
             title={subagentListTitle}
             isActiveTurnProcessing={isActiveTurnProcessing}
             getToolResponse={(part, partId) => getCachedToolProjection(part, partId).toolResponse ?? undefined}
-            isAgentToolFlowActive={isAgentToolFlowActive}
             renderEntry={({ part, partId, index }) =>
               renderToolPart(part, partId ?? `${message.id}-part-${index}`, !isActiveTurnProcessing)
             }
@@ -2686,12 +2689,10 @@ const MessagePartsRenderer: React.FC<Props> = ({ message, hoistAttachments }) =>
     isActiveTurnProcessing && message.role === 'assistant'
       ? layouts?.row(message.sourceMessageId ?? message.id)
       : undefined
+  const filteredPartIds = message.isFilteredSlice ? message.partIds : undefined
   const row = useMemo(
-    () =>
-      sourceRow && message.sourceMessageId && message.partIds
-        ? filterProjectionRow(sourceRow, message.partIds)
-        : sourceRow,
-    [sourceRow, message.sourceMessageId, message.partIds]
+    () => (sourceRow && filteredPartIds ? filterProjectionRow(sourceRow, filteredPartIds) : sourceRow),
+    [sourceRow, filteredPartIds]
   )
   const { layout, auxiliary, sideParts } = useAddressedMessageParts(
     row,

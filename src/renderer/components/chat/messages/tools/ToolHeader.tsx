@@ -28,7 +28,7 @@ import { SESSION_CREATE_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { PROVIDER_WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 
 import { PlaceholderShimmerText } from '../blocks/PlaceholderShimmerText'
-import { useOptionalMessageListUi } from '../MessageListProvider'
+import { useOptionalMessageListUiSelectors } from '../MessageListProvider'
 import { AgentToolsType, TO_MARKDOWN_RUNTIME_TOOL_NAME } from './shared/agentToolTypes'
 import { type ToolStatus, ToolStatusIndicator, useIsStreaming } from './shared/GenericTools'
 
@@ -614,7 +614,7 @@ const McpToolHeader: FC<McpToolHeaderProps> = ({
   variant
 }) => {
   const { t } = useTranslation()
-  const { isToolAutoApproved } = useOptionalMessageListUi() ?? {}
+  const { isToolAutoApproved } = useOptionalMessageListUiSelectors() ?? {}
   const autoApproved = isToolAutoApproved?.(tool) ?? false
   const isIconBreathing = variant === 'collapse-label' && isActiveStatus(status)
 

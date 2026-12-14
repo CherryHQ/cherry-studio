@@ -747,6 +747,7 @@ describe('MessagePartsRenderer', () => {
                     msg({
                       id: row.id,
                       sourceMessageId: row.sourceMessageId,
+                      isFilteredSlice: row.isFilteredSlice,
                       isBeforeLatestRunInput: row.isBeforeLatestRunInput,
                       partIds: row.partIds,
                       status: 'pending'

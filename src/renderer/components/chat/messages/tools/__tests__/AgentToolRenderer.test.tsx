@@ -50,6 +50,8 @@ vi.mock('@renderer/components/chat/messages/blocks/MessagePartsContext', async (
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
   useOptionalMessageListActions: () => mockMessageListActions(),
   useOptionalMessageListUi: () => ({}),
+  useOptionalMessageListUiSelectors: () => ({}),
+  useOptionalIsAgentToolFlowActive: () => undefined,
   useOptionalMessageListTopicId: () => undefined
 }))
 
@@ -583,7 +585,9 @@ describe('AgentExecutionTimeline', () => {
       render(<AgentExecutionTimeline toolResponse={toolResponse} />)
 
       expect(screen.getByText('Questions from Agent')).toBeInTheDocument()
-      expect(screen.getByText('Choose logger')).toBeInTheDocument()
+      expect(screen.queryByText('Choose logger')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button'))
+      expect(screen.getByText('Choose logger')).toBeVisible()
     })
 
     it('shows the denied outcome instead of an unanswered AskUserQuestion card', () => {
@@ -634,7 +638,7 @@ describe('AgentExecutionTimeline', () => {
 
       render(<AgentExecutionTimeline toolResponse={toolResponse} />)
 
-      expect(screen.getByText('Winston')).not.toBeVisible()
+      expect(screen.queryByText('Winston')).not.toBeInTheDocument()
       fireEvent.click(screen.getAllByRole('button')[0])
       expect(screen.getByText('Winston')).toBeInTheDocument()
       expect(screen.getByText('Winston')).toBeVisible()
@@ -682,7 +686,7 @@ describe('AgentExecutionTimeline', () => {
       )
 
       expect(screen.getByText('Questions from Agent')).toBeInTheDocument()
-      expect(screen.getByText('Winston')).not.toBeVisible()
+      expect(screen.queryByText('Winston')).not.toBeInTheDocument()
       fireEvent.click(screen.getAllByRole('button')[0])
       expect(screen.getByText('Winston')).toBeVisible()
     })
@@ -1335,7 +1339,9 @@ describe('AgentExecutionTimeline', () => {
       render(<AgentExecutionTimeline toolResponse={toolResponse} />)
 
       expect(screen.getByText('Installing')).toBeInTheDocument()
-      // Command should be visible in the dedicated renderer (ANSI colorizer splits tokens across spans)
+      expect(screen.getByTestId('collapse-content-Bash')).toBeEmptyDOMElement()
+      fireEvent.click(screen.getByRole('button'))
+      // Command should be visible in the dedicated renderer once expanded (ANSI colorizer splits tokens across spans)
       const container = screen.getByTestId('collapse-content-Bash')
       expect(container.textContent).toContain('npm install')
     })
@@ -1663,6 +1669,26 @@ describe('AgentExecutionTimeline', () => {
       render(<AgentExecutionTimeline toolResponse={emptyTool} />)
       expect(screen.getByText('Noop tool')).toBeInTheDocument()
       expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    })
+
+    it('keeps collapsed inline tool body unmounted until expanded and unmounts it on close', async () => {
+      const user = userEvent.setup()
+      const toolResponse = createToolResponse({
+        tool: { id: 'read-1', name: 'Read', description: '', type: 'provider' },
+        arguments: { file_path: '/src/example.ts' },
+        status: 'done',
+        response: '1→export const lazyMarker = true'
+      })
+
+      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+
+      expect(screen.queryByTestId('code-viewer')).not.toBeInTheDocument()
+      const trigger = screen.getByRole('button', { expanded: false })
+      await user.click(trigger)
+      expect(screen.getByTestId('code-viewer')).toHaveTextContent('export const lazyMarker = true')
+
+      await user.click(trigger)
+      expect(screen.queryByTestId('code-viewer')).not.toBeInTheDocument()
     })
   })
 })

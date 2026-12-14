@@ -125,7 +125,7 @@ function AgentToolCallCardContent({
       : undefined
   if (openToolFlow) {
     const title = getAgentToolFlowTitle(toolName, input, canonicalTool) ?? t('agent.right_pane.info.subagents')
-    const selected = actions?.isAgentToolFlowActive?.(toolCallId ?? '') ?? false
+    const selected = actions?.isAgentToolFlowActive ? actions.isAgentToolFlowActive(toolCallId ?? '') : undefined
     return (
       <SubagentTaskRow
         toolCallId={toolCallId}
@@ -199,7 +199,6 @@ function AgentToolCallCardContent({
       onOpenDetails={openToolFlow}
       stateId={toolCallId}
       showInlineDetails={canShowInlineDetails}
-      unmountOnClose={!!deferredOutput}
     />
   )
 }

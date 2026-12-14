@@ -77,7 +77,7 @@ export function AgentToolDisclosure({
   onOpenDetails,
   stateId,
   showInlineDetails = true,
-  unmountOnClose = false
+  unmountOnClose = true
 }: {
   className?: string
   defaultActiveKey?: string[]

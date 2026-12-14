@@ -1,4 +1,4 @@
-import { isToolUIPart } from 'ai'
+import { getToolName, isToolUIPart } from 'ai'
 
 import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -53,6 +53,8 @@ export function getAgentNavigateResult(
 
 export function isAgentNavigateResultPart(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part) || part.state !== 'output-available') return false
+  const rawName = getToolName(part).trim()
+  if (rawName !== 'navigate' && !rawName.endsWith('__navigate')) return false
   const response = buildToolResponseFromPart(part)
   return response !== null && getAgentNavigateResult(response) !== undefined
 }

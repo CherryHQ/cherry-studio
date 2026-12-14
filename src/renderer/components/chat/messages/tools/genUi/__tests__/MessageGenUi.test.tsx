@@ -19,10 +19,10 @@ vi.mock('../../../MessageListProvider', () => ({
   useOptionalMessageListActions: () => ({ sendMessage: list.sendMessage, resolvePath: list.resolvePath }),
   useOptionalMessageListGenerating: () => list.generating,
   useOptionalMessageListUi: () => ({}),
+  useOptionalMessageListUiSelectors: () => ({}),
   useOptionalMessageListTopicId: () => 'topic',
   useMessageRenderConfig: () => ({ messageFont: 'sans-serif', fontSize: 14 })
 }))
-vi.mock('../../hooks/useToolApproval', () => ({ useToolApproval: () => ({ isWaiting: false }) }))
 vi.mock('@renderer/hooks/useCodeStyle', () => ({ useCodeStyle: () => ({ highlightCode: vi.fn() }) }))
 
 const elements = [

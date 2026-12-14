@@ -1,4 +1,5 @@
 import { CallToolResultSchema } from '@modelcontextprotocol/core'
+import { getToolName, isToolUIPart } from 'ai'
 
 import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 import { isDeferredToolOutput } from '@shared/ai/transport'
@@ -61,6 +62,9 @@ export function isChannelAuthQrToolResponse(
 }
 
 export function isChannelAuthQrPart(part: CherryMessagePart): boolean {
+  if (!isToolUIPart(part)) return false
+  const rawName = getToolName(part).trim()
+  if (rawName !== 'config' && !rawName.endsWith('__config')) return false
   const toolResponse = buildToolResponseFromPart(part)
   if (!toolResponse || !isChannelAuthQrRequest(toolResponse)) return false
   return isDeferredToolOutput(toolResponse.response) || getChannelAuthQrResult(toolResponse) !== null

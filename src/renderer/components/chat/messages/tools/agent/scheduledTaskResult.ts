@@ -1,4 +1,4 @@
-import { isToolUIPart } from 'ai'
+import { getToolName, isToolUIPart } from 'ai'
 
 import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 import { CRON_TOOL_NAME } from '@shared/ai/builtinTools'
@@ -60,6 +60,8 @@ export function getScheduledTaskResult(
 /** Decided from the call input so a deferred (not yet loaded) output still lands in the result lane. */
 export function isScheduledTaskResultPart(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part) || part.state !== 'output-available') return false
+  const rawName = getToolName(part).trim()
+  if (rawName !== CRON_TOOL_NAME && !rawName.endsWith(`__${CRON_TOOL_NAME}`)) return false
 
   const toolResponse = buildToolResponseFromPart(part)
   return !!toolResponse && isTaskWriteToolResponse(toolResponse)

@@ -14,10 +14,10 @@ const { copyText, notifyError } = vi.hoisted(() => ({ copyText: vi.fn(), notifyE
 vi.mock('../../MessageListProvider', () => ({
   useOptionalMessageListActions: () => ({ copyText, notifyError }),
   useOptionalMessageListUi: () => ({}),
+  useOptionalMessageListUiSelectors: () => ({}),
   useOptionalMessageListTopicId: () => 'lazy-topic',
   useMessageRenderConfig: () => ({ messageFont: 'sans-serif', fontSize: 14 })
 }))
-vi.mock('../hooks/useToolApproval', () => ({ useToolApproval: () => ({ isWaiting: false }) }))
 vi.mock('@renderer/hooks/useCodeStyle', () => ({ useCodeStyle: () => ({ highlightCode: vi.fn() }) }))
 
 const ref = { topicId: 'lazy-topic', messageId: 'lazy-message', toolCallId: 'lazy-call' }
