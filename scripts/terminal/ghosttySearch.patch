@@ -1,0 +1,8 @@
+diff --git a/src/terminal/search/active.zig b/src/terminal/search/active.zig
+index b37f46d2..8e60b6f7 100644
+--- a/src/terminal/search/active.zig
++++ b/src/terminal/search/active.zig
+@@ -89,2 +89,3 @@ pub const ActiveSearch = struct {
+             const appended = try self.window.appendIfWrapped(node) orelse break;
++            last_node = node;
+             if (appended.content_len >= self.window.needle.len - 1) break;

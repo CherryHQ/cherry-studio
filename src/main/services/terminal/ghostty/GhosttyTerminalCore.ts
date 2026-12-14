@@ -985,21 +985,21 @@ export class GhosttyTerminalCore {
           if (range) selected = { index, range }
         }
       }
+      const projection: GhosttySearchProjection = {
+        status: status === 2 ? 'complete' : status === 1 ? 'feed-required' : 'running',
+        count,
+        selected,
+        matches: [],
+        highlightsLimited: true
+      }
       const bufferLayout = this.runtime.layout('GhosttySelectionBuffer')
+      if (bufferLayout.size > this.runtime.remainingBudget(budget)) return projection
       const buffer = this.runtime.allocBudget(budget, bufferLayout.size)
       try {
         const result = get('VIEWPORT_MATCHES', buffer)
         if (result !== GHOSTTY_OUT_OF_SPACE) this.searchResult(result, budget)
         const length = this.runtime.view(buffer, bufferLayout.size).getUint32(bufferLayout.fields.len.offset, true)
-        if (length > 2000)
-          return {
-            status: status === 2 ? 'complete' : status === 1 ? 'feed-required' : 'running',
-            count,
-            selected,
-            matches: [],
-            highlightsLimited: true
-          }
-        const matches: GhosttySearchProjection['matches'] = []
+        if (length > 2000 || length * selectionSize > this.runtime.remainingBudget(budget)) return projection
         if (length) {
           const storage = this.runtime.allocBudget(budget, length * selectionSize)
           try {
@@ -1008,19 +1008,14 @@ export class GhosttyTerminalCore {
             this.searchResult(get('VIEWPORT_MATCHES', buffer), budget)
             for (let index = 0; index < length; index++) {
               const range = this.selectionCoordinates(storage + index * selectionSize)
-              if (range) matches.push(range)
+              if (range) projection.matches.push(range)
             }
           } finally {
             this.runtime.freeBudget(budget, storage)
           }
         }
-        return {
-          status: status === 2 ? 'complete' : status === 1 ? 'feed-required' : 'running',
-          count,
-          selected,
-          matches,
-          highlightsLimited: false
-        }
+        projection.highlightsLimited = false
+        return projection
       } finally {
         this.runtime.freeBudget(budget, buffer)
       }
