@@ -48,6 +48,7 @@ import { useLocalAgentModelCatalog } from '@renderer/hooks/agent/useLocalAgentMo
 import { useLocalAgentModelSelection } from '@renderer/hooks/agent/useLocalAgentModelSelection'
 import { useLocalAgentVersion } from '@renderer/hooks/agent/useLocalAgentVersion'
 import { useCloseConversationTabs, useCurrentTabId, useOptionalTabsContext } from '@renderer/hooks/tab'
+import { useWindowFrame } from '@renderer/hooks/useWindowFrame'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { createAgentAndRefresh } from '@renderer/services/createAgent'
 import { loggerService } from '@renderer/services/LoggerService'
@@ -646,6 +647,7 @@ export function LocalAgentDetails({
   const closeConversationTabs = useCloseConversationTabs()
   const tabs = useOptionalTabsContext()
   const currentTabId = useCurrentTabId()
+  const isDetached = useWindowFrame().mode === 'window'
   const archived = !!agent?.deletedAt
   const displayName = preset ? presetDisplayName(preset, agent?.name) : (agent?.name ?? t('local_agents.custom'))
   const initial: LocalAgentConfiguration = agent?.localRuntime
@@ -822,6 +824,10 @@ export function LocalAgentDetails({
         ? app.conversationRoute!.urlForKey(sessionId)
         : `/app/agents?agentId=${encodeURIComponent(agent.id)}`
       const keepDirectory = tabs.tabs.some((tab) => tab.id === currentTabId && tab.isPinned)
+      if (keepDirectory && isDetached) {
+        openRoute(url)
+        return
+      }
       const target =
         (sessionId && findConversationTab(tabs.tabs, { conversationType: 'agent', conversationId: sessionId })) ||
         tabs.tabs

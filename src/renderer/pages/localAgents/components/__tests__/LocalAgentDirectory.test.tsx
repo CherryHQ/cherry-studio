@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { usePersistCache } from '@data/hooks/useCache'
 import { TabIdContext, TabsContext, type Tab, type TabsContextValue } from '@renderer/hooks/tab'
+import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -951,7 +952,8 @@ describe('local agent settings navigation', () => {
     ['none', false],
     ['matching', true],
     ['none', true],
-    ['pinned-other', true]
+    ['pinned-other', true],
+    ['detached', true]
   ] as const)('opens the agent conversation with Work tab %s and pinned directory %s', async (existing, pinned) => {
     const user = userEvent.setup()
     publishAgent(localAgent('Claude Code', { presetId: 'claude' }, 'local-claude'))
@@ -960,7 +962,8 @@ describe('local agent settings navigation', () => {
       ? { id: 'directory', type: 'route', title: 'Agents', url: '/app/local-agents', isPinned: true }
       : { id: 'settings', type: 'route', title: 'Settings', url: '/settings/local-agents' }
     let tabs: Tab[] = [source]
-    if (existing !== 'none')
+    const detached = existing === 'detached'
+    if (existing !== 'none' && !detached)
       tabs.push({
         id: 'agent-tab',
         type: 'route',
@@ -968,7 +971,7 @@ describe('local agent settings navigation', () => {
         isPinned: existing === 'pinned-other',
         url: `/app/agents?sessionId=${existing === 'matching' ? 'target-session' : 'other-session'}`
       })
-    tabs.push({ id: 'unrelated', type: 'route', title: 'Other', url: '/app/chat' })
+    if (!detached) tabs.push({ id: 'unrelated', type: 'route', title: 'Other', url: '/app/chat' })
     const pins = tabs.filter((tab) => tab.isPinned)
     let activeTabId = source.id
     const context: TabsContextValue = {
@@ -1002,11 +1005,23 @@ describe('local agent settings navigation', () => {
     render(
       <TabsContext value={context}>
         <TabIdContext value={source.id}>
-          <LocalAgentDirectory routePath={pinned ? '/app/local-agents' : undefined} />
+          <WindowFrameContext value={{ mode: detached ? 'window' : 'embedded' }}>
+            <LocalAgentDirectory routePath={pinned ? '/app/local-agents' : undefined} />
+          </WindowFrameContext>
         </TabIdContext>
       </TabsContext>
     )
     await user.click(await screen.findByRole('button', { name: '对话' }))
+    if (detached) {
+      await waitFor(() =>
+        expect(ipcApi.request).toHaveBeenCalledWith('navigation.open_route_in_main', {
+          path: '/app/agents?sessionId=target-session'
+        })
+      )
+      expect(tabs).toEqual([source])
+      expect(activeTabId).toBe(source.id)
+      return
+    }
     await waitFor(() =>
       expect(tabs.find((tab) => tab.id === activeTabId)?.url).toBe('/app/agents?sessionId=target-session')
     )
