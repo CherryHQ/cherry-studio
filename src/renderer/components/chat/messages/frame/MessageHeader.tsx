@@ -223,7 +223,7 @@ const MessageHeader: FC<Props> = memo(
     const avatarName = useMemo(() => firstLetter(authorName ?? username ?? '').toUpperCase(), [authorName, username])
 
     const hasBodySlot = !!contentSlot || !!footerSlot
-    const toggleAuthorProfile = isAssistantMessage ? actions.toggleAuthorProfile : undefined
+    const openProfile = isAssistantMessage ? actions.toggleAuthorProfile : actions.openUserProfile
 
     const isPresetAvatar = isAssistantMessage && isCherryIpAvatar(authorAvatar)
     const assistantAvatar = authorIcon ? (
@@ -257,28 +257,28 @@ const MessageHeader: FC<Props> = memo(
       />
     )
 
+    const avatar = isAssistantMessage ? assistantAvatar : <MessageAvatar avatar={meta.userProfile?.avatar} />
+
     return (
       <div
         className={`${showHeader ? 'message-header' : 'message-continuation'} group/header relative flex gap-2.5 ${hasBodySlot ? 'mb-0 items-start' : 'mb-2 items-center'}`}>
         {!showHeader ? (
-          isAssistantMessage || message.role === 'system' ? (
-            <span aria-hidden className="w-9 shrink-0" />
-          ) : null
+          <span aria-hidden className="w-9 shrink-0" />
         ) : message.role === 'system' ? (
           <MessageAvatarFrame className="bg-muted text-muted-foreground">
             <Terminal className={MESSAGE_MODEL_AVATAR_ICON_CLASS} aria-hidden="true" />
           </MessageAvatarFrame>
-        ) : toggleAuthorProfile ? (
+        ) : openProfile ? (
           <button
             type="button"
-            aria-label={t('chat.profile_pane.open', { name: authorName || username })}
-            onClick={toggleAuthorProfile}
+            aria-label={t('chat.profile_pane.open', { name: isAssistantMessage ? authorName || username : username })}
+            onClick={() => void openProfile()}
             className="shrink-0 cursor-pointer rounded-full transition-opacity hover:opacity-80">
-            {assistantAvatar}
+            {avatar}
           </button>
-        ) : isAssistantMessage ? (
-          assistantAvatar
-        ) : null}
+        ) : (
+          avatar
+        )}
         <div
           className={hasBodySlot ? 'message-body-column flex min-h-0 min-w-0 flex-1 flex-col' : 'flex min-w-0 flex-1'}>
           {showHeader && (

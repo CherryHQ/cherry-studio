@@ -1109,6 +1109,23 @@ describe('McpRuntimeService connect retry gate', () => {
     expect(connectionFactoryMocks.createExternal).toHaveBeenCalledTimes(2)
   })
 
+  it('restarts a server that needs sign-in without opening the browser unless the caller can sign in', async () => {
+    const service = new McpRuntimeService()
+    const connection = { era: 'modern', close: async () => {} }
+    connectionFactoryMocks.createExternal.mockImplementation(
+      async ({ allowInteractiveAuthorization }: { allowInteractiveAuthorization: boolean }) => {
+        if (!allowInteractiveAuthorization) throw new UnauthorizedError('sign-in required')
+        return connection
+      }
+    )
+
+    await expect(service.restartServer(server.id, null)).rejects.toBeInstanceOf(UnauthorizedError)
+    await expect(service.restartServer(server.id)).resolves.toBeUndefined()
+    expect(
+      connectionFactoryMocks.createExternal.mock.calls.map(([options]) => options.allowInteractiveAuthorization)
+    ).toEqual([false, true])
+  })
+
   it('reads a version passively without connecting or starting sign-in', async () => {
     const service = new McpRuntimeService()
     const create = vi.spyOn(service as any, 'createConnection').mockResolvedValue({
@@ -1519,5 +1536,24 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
 
     expect(mcpCatalogMock.clearSharedToolsCache).toHaveBeenCalledWith('server-1')
     expect(mcpCatalogMock.refreshTools).not.toHaveBeenCalled()
+  })
+
+  it('hides old tools during a slow shutdown and does not reconnect after a stop that supersedes it', async () => {
+    const service = new McpRuntimeService()
+    const exited = createDeferred<void>()
+    ;(service as any).connections.set(service.getServerKey(getByIdMock('server-1')), { close: () => exited.promise })
+    const connect = vi.spyOn(service as any, 'getOrCreateConnection').mockResolvedValue({})
+
+    const restarting = service.restartServer('server-1', null)
+    expect(mcpCatalogMock.clearSharedToolsCache).toHaveBeenCalledWith('server-1')
+
+    getByIdMock.mockReturnValue({ id: 'server-1', name: 'docs', isActive: false })
+    const stopping = service.stopServer('server-1')
+    exited.resolve()
+    await Promise.all([restarting, stopping])
+
+    expect(connect).not.toHaveBeenCalled()
+    expect(mcpCatalogMock.refreshTools).not.toHaveBeenCalled()
+    expect(MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1')).toMatchObject({ state: 'disabled' })
   })
 })

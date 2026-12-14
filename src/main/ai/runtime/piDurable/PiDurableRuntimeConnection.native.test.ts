@@ -54,6 +54,8 @@ import type {
   DurableObservation,
   PiDurableThreadHandle
 } from '@cherrystudio/agent-runtime-pi-durable'
+import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -93,6 +95,7 @@ import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards
 import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { ConversationImportService } from '@main/services/conversationImport/ConversationImportService'
+import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import * as commandResolver from '@main/utils/commandResolver'
 import { getShellEnv } from '@main/utils/shellEnv'
 // oxlint-disable-next-line no-restricted-imports -- Run the renderer reducer against real Main and native events in the integration test.
@@ -312,6 +315,28 @@ describe('desktop Pi Durable connection', () => {
     dbh.db.update(agentSessionTable).set({ type: 'background' }).where(eq(agentSessionTable.id, input.sessionId)).run()
     input.headless = true
     mocks.interaction.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+  }
+
+  async function registerBranchContextPlugin(getBranch: () => string | null) {
+    BaseService.resetInstances()
+    onTestFinished(() => BaseService.resetInstances())
+    const registry = new PluginRegistryService()
+    const provider = vi.fn(async () => {
+      const branch = getBranch()
+      return branch === null ? null : { id: 'git', content: `Current branch: ${branch}` }
+    })
+    await registry.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.git',
+        setup: (ctx) => {
+          ctx.hooks.tap(agentContextProviderHook, provider)
+        }
+      }),
+      { builtin: true }
+    )
+    MockApplicationUtils.setService('PluginRegistryService', registry)
+    onTestFinished(() => MockApplicationUtils.resetServices())
+    return provider
   }
 
   it('runs a headless Doctor turn with a real report tool and no native file or execution tools', async () => {
@@ -2751,6 +2776,106 @@ describe('desktop Pi Durable connection', () => {
     expect(agentService.getAgent(input.agentId)?.configuration?.permission_mode).toBe('bypassPermissions')
   })
 
+  it('refreshes plugin_context across idle turns and removal while preserving {{time}} and Inline UI', async () => {
+    const { buildAgentPrompt } = await vi.importActual<typeof AgentPrompt>('@main/ai/agents/prompt/buildAgentPrompt')
+    mocks.prompt.mockImplementation(buildAgentPrompt)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const initialTime = new Date(2026, 11, 14, 10, 0, 0)
+    const laterTime = new Date(2026, 11, 14, 10, 5, 0)
+    vi.setSystemTime(initialTime)
+
+    let branch: string | null = 'feat/branch-a'
+    await registerBranchContextPlugin(() => branch)
+    snapshot.agent.instructions = 'Session opened at {{time}}.'
+    expect(snapshot.linkedChannel).toBeNull()
+    expect(application.get('PreferenceService').get('chat.gen_ui.enabled')).toBe(true)
+    setScript([assistantReply('Turn 1 reply'), assistantReply('Turn 2 reply'), assistantReply('Turn 3 reply')])
+
+    const { connection, events } = await connect()
+    await connection.send({ message: message('Turn 1') })
+    await done(events)
+    expect(script.calls[0].systemPrompt).toContain('Current branch: feat/branch-a')
+    expect(script.calls[0].systemPrompt).toContain(initialTime.toLocaleTimeString())
+    expect(script.calls[0].systemPrompt).toContain('## Inline UI')
+    expect(script.calls[0].systemPrompt).toContain('`mcp__cherry_tools__render_ui`')
+    expect(script.calls[0].systemPrompt).not.toContain('<plugin_context>\n## Workspace Context from Plugins')
+
+    vi.setSystemTime(laterTime)
+    branch = 'feat/branch-b'
+    events.length = 0
+    expect(await connection.reconcile({ modelId: input.modelId })).toBe('current')
+    await connection.send({ message: message('Turn 2') })
+    await done(events)
+    expect(script.calls[1].systemPrompt).toContain('Current branch: feat/branch-b')
+    expect(script.calls[1].systemPrompt).not.toContain('Current branch: feat/branch-a')
+    expect(script.calls[1].systemPrompt).toContain(initialTime.toLocaleTimeString())
+    expect(script.calls[1].systemPrompt).not.toContain(laterTime.toLocaleTimeString())
+    expect(script.calls[1].systemPrompt).toContain('## Inline UI')
+    expect(script.calls[1].systemPrompt).toContain('`mcp__cherry_tools__render_ui`')
+
+    branch = null
+    events.length = 0
+    await connection.send({ message: message('Turn 3') })
+    await done(events)
+    expect(script.calls[2].systemPrompt).not.toContain('Current branch: feat/branch-b')
+    expect(script.calls[2].systemPrompt).not.toContain('## Workspace Context from Plugins')
+    expect(script.calls[2].systemPrompt).toContain(initialTime.toLocaleTimeString())
+    expect(script.calls[2].systemPrompt).toContain('## Inline UI')
+  })
+
+  it('patches only plugin_context when transitioning between absent and present without rewriting other sections', async () => {
+    const { buildAgentPrompt } = await vi.importActual<typeof AgentPrompt>('@main/ai/agents/prompt/buildAgentPrompt')
+    mocks.prompt.mockImplementation(buildAgentPrompt)
+
+    let branch: string | null = null
+    await registerBranchContextPlugin(() => branch)
+    setScript([
+      assistantReply('Turn 1 reply'),
+      assistantReply('Turn 2 reply'),
+      assistantReply('Turn 3 reply'),
+      assistantReply('Turn 4 reply')
+    ])
+
+    const { connection, events } = await connect()
+    await connection.send({ message: message('Turn 1') })
+    await done(events)
+    expect(script.calls[0].systemPrompt).not.toContain('## Workspace Context from Plugins')
+    expect(script.calls[0].systemPrompt).toContain('</cwd>\n\n<instructions>')
+    expect(script.calls[0].messages.filter((m) => m.role === 'system')).toHaveLength(1)
+
+    branch = 'feat/branch-b'
+    events.length = 0
+    await connection.send({ message: message('Turn 2') })
+    await done(events)
+    expect(script.calls[1].systemPrompt).toContain('Current branch: feat/branch-b')
+    const sys2 = script.calls[1].messages.filter((m) => m.role === 'system')
+    expect(sys2).toHaveLength(2)
+    expect(Object.keys(sys2[1].sections ?? {})).toEqual(['plugin_context'])
+
+    branch = null
+    events.length = 0
+    await connection.send({ message: message('Turn 3') })
+    await done(events)
+    expect(script.calls[2].systemPrompt).not.toContain('feat/branch-b')
+    expect(script.calls[2].systemPrompt).not.toContain('## Workspace Context from Plugins')
+    expect(script.calls[2].systemPrompt).toContain('</cwd>\n\n<instructions>')
+    const sys3 = script.calls[2].messages.filter((m) => m.role === 'system')
+    expect(sys3).toHaveLength(3)
+    expect(Object.keys(sys3[2].sections ?? {})).toEqual(['plugin_context'])
+
+    branch = 'feat/branch-c'
+    events.length = 0
+    await connection.send({ message: message('Turn 4') })
+    await done(events)
+    expect(script.calls[3].systemPrompt).toContain('Current branch: feat/branch-c')
+    const sys4 = script.calls[3].messages.filter((m) => m.role === 'system')
+    expect(sys4).toHaveLength(4)
+    expect(Object.keys(sys4[3].sections ?? {})).toEqual(['plugin_context'])
+  })
+
   // Catches a parked approval card outliving owner shutdown while reopen must still ask again.
   it('reports a pending approval as aborted on close and asks again after reopen', async () => {
     snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'default' }
@@ -4342,6 +4467,115 @@ describe('desktop Pi Durable connection', () => {
     expect(nativeInputs.some((state) => state.inputId === second.id && state.outcome === 'completed')).toBe(true)
     expect(events.filter((event) => event.type === 'turn-complete')).toHaveLength(1)
     expect(events.filter((event) => event.type === 'error')).toEqual([])
+  })
+
+  it('refreshes plugin_context for native queued follow-ups at the run boundary without reconcile', async () => {
+    const { buildAgentPrompt } = await vi.importActual<typeof AgentPrompt>('@main/ai/agents/prompt/buildAgentPrompt')
+    mocks.prompt.mockImplementation(buildAgentPrompt)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const initialTime = new Date(2026, 11, 14, 10, 0, 0)
+    const laterTime = new Date(2026, 11, 14, 10, 5, 0)
+    vi.setSystemTime(initialTime)
+
+    let branch: string | null = 'feat/branch-a'
+    await registerBranchContextPlugin(() => branch)
+    snapshot.agent.instructions = 'Session opened at {{time}}.'
+
+    const held = answerByInput()
+    const { connection, events, nativeInputs } = await connect()
+    await connection.send({ message: message('first') })
+    await held.reached
+    try {
+      branch = 'feat/branch-b'
+      vi.setSystemTime(laterTime)
+      const second = message('second')
+      await expect(submitBusy(connection, 'followUp', second)).resolves.toMatchObject({ status: 'acknowledged' })
+      await expect
+        .poll(() => nativeInputs.some((state) => state.nativeInput && state.facts.includes('queued')))
+        .toBe(true)
+    } finally {
+      held.open()
+    }
+    await done(events)
+
+    expect(script.calls).toHaveLength(2)
+    expect(script.calls[0].systemPrompt).toContain('Current branch: feat/branch-a')
+    expect(script.calls[0].systemPrompt).not.toContain('Current branch: feat/branch-b')
+    expect(script.calls[1].systemPrompt).toContain('Current branch: feat/branch-b')
+    expect(script.calls[1].systemPrompt).not.toContain('Current branch: feat/branch-a')
+    expect(script.calls[1].systemPrompt).toContain(initialTime.toLocaleTimeString())
+    expect(script.calls[1].systemPrompt).not.toContain(laterTime.toLocaleTimeString())
+    expect(script.calls[1].systemPrompt).toContain('## Inline UI')
+    expect(script.calls[1].systemPrompt).toContain('`mcp__cherry_tools__render_ui`')
+  })
+
+  it('never collects or delivers plugin_context for sealed Agents across tool continuations and queued follow-ups', async () => {
+    const { buildAgentPrompt } = await vi.importActual<typeof AgentPrompt>('@main/ai/agents/prompt/buildAgentPrompt')
+    mocks.prompt.mockImplementation(buildAgentPrompt)
+
+    const defaultGetPath = vi.mocked(application.getPath).getMockImplementation()!
+    vi.mocked(application.getPath).mockImplementation((key, file) =>
+      key === 'feature.agents.builtin'
+        ? join(process.cwd(), 'resources', 'builtin-agents', file ?? '')
+        : defaultGetPath(key, file)
+    )
+    const defaults = loadBuiltinAgentDefaults('support', 'en-US')
+    snapshot.agent = {
+      ...snapshot.agent,
+      ...defaults,
+      configuration: { ...defaults.configuration, permission_mode: 'bypassPermissions' },
+      disabledTools: [...(defaults.disabledTools ?? [])]
+    }
+
+    let branch: string | null = 'feat/branch-a'
+    const providerSpy = await registerBranchContextPlugin(() => branch)
+    MockApplicationUtils.setService('SandboxService', {
+      probe: vi.fn(async () => ({ status: 'unavailable', checks: [], requirements: [], backend: null })),
+      start: vi.fn()
+    })
+
+    writeFileSync(join(directory, 'note.txt'), 'support note')
+    const held = gate()
+    let modelCallIndex = 0
+    script = respondingModel(async () => {
+      modelCallIndex += 1
+      if (modelCallIndex === 1) {
+        return assistantReply([toolCallPart('read-1', 'read', { path: 'note.txt' })], 'toolUse')
+      }
+      if (modelCallIndex === 2) {
+        return held.wait(assistantReply('Support reply 1'))
+      }
+      return assistantReply('Support reply 2')
+    })
+
+    const { connection, events, nativeInputs } = await connect()
+    await connection.send({ message: message('first') })
+    await held.reached
+    try {
+      branch = 'feat/branch-b'
+      const second = message('second')
+      await expect(submitBusy(connection, 'followUp', second)).resolves.toMatchObject({ status: 'acknowledged' })
+      await expect
+        .poll(() => nativeInputs.some((state) => state.nativeInput && state.facts.includes('queued')))
+        .toBe(true)
+    } finally {
+      held.open()
+    }
+    await done(events)
+
+    expect(script.calls).toHaveLength(3)
+    expect(providerSpy).not.toHaveBeenCalled()
+    for (const call of script.calls) {
+      expect(call.systemPrompt).not.toContain('feat/branch-a')
+      expect(call.systemPrompt).not.toContain('feat/branch-b')
+      expect(call.systemPrompt).not.toContain('## Workspace Context from Plugins')
+      for (const sys of call.messages.filter((m) => m.role === 'system')) {
+        expect(Object.keys(sys.sections ?? {})).not.toContain('plugin_context')
+      }
+    }
   })
 
   it('edits a file-only queued input in place, retaining one attachment and replacing another', async () => {
