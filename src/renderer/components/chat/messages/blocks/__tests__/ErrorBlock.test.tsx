@@ -1244,6 +1244,55 @@ required service tier.`
     expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
   })
 
+  describe('DashScope Work errors', () => {
+    function renderRejection(detail: string) {
+      mocks.actions = { navigateErrorTarget: vi.fn() }
+      for (const key of [
+        'error.diagnosis.content',
+        'error.diagnosis.bad_request',
+        'error.diagnosis.go_to_settings'
+      ] as const) {
+        mocks.translations.set(key, enUS[key])
+      }
+      mocks.translations.set('HTTP 400', enUS['error.http.400'])
+      const model = { id: 'qwen4-max', name: 'Qwen4 Max', provider: 'dashscope' }
+      const rejection = `400: ${JSON.stringify({ message: detail, error: { message: detail, type: 'invalid_request_error', code: 'bad_request' } })}`
+      render(
+        <ErrorBlock
+          partId="message-1-part-0"
+          error={serializeError(new Error(rejection))}
+          message={{ ...message, model }}
+        />
+      )
+    }
+
+    it('shows the moderation explanation and edit guidance without settings recovery', () => {
+      const sentence = 'Input text data may contain inappropriate content.'
+      const code = 'data_inspection_failed'
+      const body = JSON.stringify({
+        error: { code, param: null, message: sentence, type: code },
+        id: 'chatcmpl-<redacted>'
+      })
+      const frame = `data: ${body}`
+      renderRejection(frame)
+
+      expect(screen.getByText(enUS['error.diagnosis.content'])).toBeVisible()
+      expect(screen.getByText(sentence)).toBeVisible()
+      expect(screen.queryByText(enUS['error.diagnosis.bad_request'])).not.toBeInTheDocument()
+      expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: enUS['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
+    })
+
+    it('keeps settings recovery for an ordinary validation error', () => {
+      const detail = 'Invalid parameter: temperature'
+      renderRejection(detail)
+
+      expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+      expect(screen.getByText(detail, { exact: false })).toBeVisible()
+      expect(screen.getByRole('button', { name: enUS['error.diagnosis.go_to_settings'] })).toBeVisible()
+    })
+  })
+
   it.each([
     ['openai', 'en-US', 'This request was blocked by our content filtering policy. Please revise your message.'],
     ['deepseek', 'en-US', 'Content Exists Risk (request_id: test-request)'],
