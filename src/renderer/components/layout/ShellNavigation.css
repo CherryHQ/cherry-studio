@@ -45,10 +45,6 @@
     background-color: var(--app-nav-active-surface);
   }
 
-  .shell-pinned-tabs {
-    background-color: color-mix(in srgb, var(--sidebar-foreground) 10%, transparent);
-  }
-
   .shell-navigation[data-ui~='app.tab-bar'] {
     --shell-tab-gap: var(--shell-tab-top);
     --shell-tab-radius: 12px;

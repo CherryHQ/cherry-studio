@@ -948,7 +948,7 @@ export const AppShellTabBar = ({
           className="-my-[3px] -mr-2 -ml-3 flex min-w-0 flex-1 items-center gap-x-(--shell-tab-gap) self-stretch overflow-x-auto px-3 py-[3px] [&::-webkit-scrollbar]:hidden">
           {/* Pinned tabs */}
           {pinnedTabs.length > 0 && (
-            <div className="shell-pinned-tabs flex h-7 shrink-0 items-center gap-0.5 rounded-full p-0 [-webkit-app-region:no-drag]">
+            <div className="flex h-7 shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
               {pinnedTabs.map((tab) => {
                 const caps = getTabCapabilities(tab, tabContext)
                 return (
