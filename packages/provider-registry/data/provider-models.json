@@ -2494,6 +2494,24 @@
         "maxOutputTokens": 384000
       },
       "modelId": "deepseek-v4-1-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
       "providerId": "amd-tokenlab"
     },
     {
@@ -2503,22 +2521,61 @@
         "maxOutputTokens": 384000
       },
       "modelId": "deepseek-v4-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
       "providerId": "amd-tokenlab"
     },
     {
       "apiModelId": "Gemma-4-31B-IT",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
       "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 262144,
         "maxOutputTokens": 32768
       },
       "modelId": "gemma-4-31b-it",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
       "providerId": "amd-tokenlab"
     },
     {
       "apiModelId": "MiniCPM-V-4.7-1B",
       "capabilities": {
-        "force": ["reasoning", "image-recognition"]
+        "force": ["reasoning", "image-recognition", "structured-output"]
       },
       "family": "minicpm",
       "inputModalities": ["text", "image"],
@@ -2530,12 +2587,30 @@
       "name": "MiniCPM-V 4.7 1B",
       "outputModalities": ["text"],
       "ownedBy": "openbmb",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
       "providerId": "amd-tokenlab"
     },
     {
       "apiModelId": "MiniCPM-V-4.7-35B-A3B",
       "capabilities": {
-        "force": ["function-call", "reasoning", "image-recognition"]
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
       },
       "family": "minicpm",
       "inputModalities": ["text", "image"],
@@ -2547,12 +2622,30 @@
       "name": "MiniCPM-V 4.7 35B A3B",
       "outputModalities": ["text"],
       "ownedBy": "openbmb",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
       "providerId": "amd-tokenlab"
     },
     {
       "apiModelId": "MiniCPM5-2B",
       "capabilities": {
-        "force": ["function-call", "reasoning"]
+        "force": ["function-call", "reasoning", "structured-output"]
       },
       "family": "minicpm",
       "inputModalities": ["text"],
@@ -2564,16 +2657,55 @@
       "name": "MiniCPM5 2B",
       "outputModalities": ["text"],
       "ownedBy": "openbmb",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
       "providerId": "amd-tokenlab"
     },
     {
       "apiModelId": "Qwen3.8-27B",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
       "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 262144,
         "maxOutputTokens": 32768
       },
       "modelId": "qwen3-8-27b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
       "providerId": "amd-tokenlab"
     },
     {
@@ -59496,5 +59628,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "4d57537ec65d62ae"
+  "version": "ddd6d540365276d5"
 }

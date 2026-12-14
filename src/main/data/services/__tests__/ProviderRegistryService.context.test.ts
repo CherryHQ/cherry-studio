@@ -7,7 +7,7 @@ import { application } from '@application'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { mergePresetModel, providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
-import { isAudioModel, isVisionModel } from '@shared/utils/model'
+import { isAudioModel, isVideoModel, isVisionModel } from '@shared/utils/model'
 
 describe('ProviderRegistryService explicit provider context', () => {
   const dbh = setupTestDatabase()
@@ -132,5 +132,56 @@ describe('ProviderRegistryService explicit provider context', () => {
     expect(miniCpm).toMatchObject({ name: 'MiniCPM-V 4.7 1B', contextWindow: 200000, maxOutputTokens: 32768 })
     expect(miniCpm.capabilities).toContain('function-call')
     expect(isVisionModel(miniCpm)).toBe(true)
+  })
+
+  it('resolves AMD Token Lab models with the inputs Token Lab accepts and no monetary price', () => {
+    const context = {
+      id: 'amd-tokenlab',
+      presetProviderId: 'amd-tokenlab',
+      defaultChatEndpoint: 'openai-chat-completions'
+    } as const
+    const resolveServed = (apiModelId: string) => {
+      const { presetModel, registryOverride, reasoningProfile } = providerRegistryService.resolveModel(
+        context,
+        apiModelId
+      )
+      if (!presetModel) throw new Error(`${apiModelId} did not match the registry`)
+      return mergePresetModel(
+        presetModel,
+        registryOverride,
+        context.id,
+        reasoningProfile.wire,
+        reasoningProfile.support
+      )
+    }
+
+    for (const apiModelId of ['Qwen3.8-27B', 'Gemma-4-31B-IT']) {
+      const model = resolveServed(apiModelId)
+      expect(isVideoModel(model)).toBe(false)
+      expect(isVisionModel(model)).toBe(true)
+      expect(model.inputModalities).toEqual(['text', 'image'])
+    }
+
+    for (const apiModelId of ['MiniCPM-V-4.7-35B-A3B', 'MiniCPM-V-4.7-1B', 'MiniCPM5-2B']) {
+      expect(resolveServed(apiModelId).capabilities).toContain('structured-output')
+    }
+
+    const free = { perMillionTokens: 0, currency: 'USD' }
+    for (const apiModelId of [
+      'DeepSeek-V4.1-Flash',
+      'DeepSeek-V4-Flash',
+      'Qwen3.8-27B',
+      'Gemma-4-31B-IT',
+      'MiniCPM-V-4.7-35B-A3B',
+      'MiniCPM-V-4.7-1B',
+      'MiniCPM5-2B'
+    ]) {
+      expect(resolveServed(apiModelId).pricing).toEqual({
+        input: free,
+        output: free,
+        cacheRead: free,
+        cacheWrite: free
+      })
+    }
   })
 })
