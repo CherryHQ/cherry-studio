@@ -39,6 +39,7 @@ import {
   tempDir,
   toolCallPart
 } from '@test-helpers/piTestSupport'
+import { createTestTerminalService } from '@test-helpers/terminal'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 // oxlint-disable-next-line no-restricted-imports -- The integration test connects the renderer subscriber over an in-process IPC fixture.
@@ -228,6 +229,7 @@ describe('desktop Pi Durable connection', () => {
   let snapshot: PiConnectionSnapshot
   let script: ReturnType<typeof scriptedModel>
   const connections: PiDurableRuntimeConnection[] = []
+  let terminalService: Awaited<ReturnType<typeof createTestTerminalService>>
   let driver: PiDurableRuntimeDriver
 
   beforeEach(async () => {
@@ -243,6 +245,7 @@ describe('desktop Pi Durable connection', () => {
         mkdirSync(dir, { recursive: true })
       return file ? join(dir, file) : dir
     })
+    terminalService = await createTestTerminalService()
     const agentId = uuid()
     const workspaceId = uuid()
     input = { sessionId: uuid(), agentId, modelId: modelId }
@@ -302,6 +305,7 @@ describe('desktop Pi Durable connection', () => {
   afterEach(async () => {
     runtimeDriverRegistry.clearForTest()
     for (const connection of connections.splice(0)) await connection.close()
+    await terminalService._doStop()
     vi.restoreAllMocks()
   })
 
@@ -338,7 +342,23 @@ describe('desktop Pi Durable connection', () => {
 
     const offeredTools = script.calls[0].tools.map(({ name }) => name)
     expect(offeredTools).toContain('tool_search')
-    for (const name of ['read', 'write', 'edit', 'bash', 'powershell', 'codemode']) {
+    for (const name of [
+      'read',
+      'write',
+      'edit',
+      'bash',
+      'powershell',
+      'codemode',
+      'terminal_open',
+      'terminal_send',
+      'terminal_signal',
+      'terminal_read',
+      'terminal_list',
+      'terminal_close',
+      'shell_task_list',
+      'shell_task_read',
+      'shell_task_stop'
+    ]) {
       expect(offeredTools).not.toContain(name)
     }
     expect(script.calls[1].tools.map(({ name }) => name)).toContain('mcp__doctor__report')

@@ -201,6 +201,12 @@ vi.mock('@application', () => ({
   application: {
     getPath: mocks.getPath,
     get: (name: string) => {
+      if (name === 'TerminalService')
+        return {
+          closeConversation: async () => [],
+          prepareReopenConversation: async () => {},
+          reopenConversation: async () => {}
+        }
       if (name === 'AgentSessionRuntimeService') return runtime
       if (name === 'AiStreamManager') return manager
       if (name === 'DbService') return dbService

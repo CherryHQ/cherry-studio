@@ -155,6 +155,12 @@ export const defaultServiceInstances = {
     drainInFlight: vi.fn(async () => ({ stragglerIds: [] })),
     listActiveWork: vi.fn(() => [])
   },
+  TerminalService: {
+    prepareReopenConversation: vi.fn(async () => {}),
+    reopenConversation: vi.fn(async () => {}),
+    closeConversation: vi.fn(async () => []),
+    hasActiveResources: vi.fn(() => false)
+  },
   PowerService: {
     preventSleep: vi.fn(() => ({ dispose: vi.fn() })),
     onResume: vi.fn(() => ({ dispose: vi.fn() }))

@@ -1,6 +1,12 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+
+import { terminalInputTarget } from '@shared/types/terminal'
+import { GHOSTTY_KEY_CODES } from '@shared/types/terminal'
+import type { GhosttySnapshot, TerminalViewFrame, GhosttyTheme, GhosttyRow } from '@shared/types/terminal'
+import { encodeTerminalRows } from '@shared/utils/terminalFrame'
 
 import type {
   UtilityProcessLogger,
@@ -9,6 +15,7 @@ import type {
 import type { UtilityProcessStreamFrame } from '../../../core/utilityProcess/types'
 import { ProcessRegistry } from '../../../utils/ProcessRegistry'
 import {
+  sameContext,
   terminalLaunch,
   type TerminalActor,
   type TerminalContext,
@@ -28,24 +35,40 @@ import { GhosttyRuntime } from '../ghostty/GhosttyRuntime'
 import { GhosttyTerminalCore } from '../ghostty/GhosttyTerminalCore'
 import { TerminalCapture } from '../TerminalCapture'
 import { ManagedProcess } from './ManagedProcess'
+import { ShellIntegration, type ShellIntegrationEvent } from './ShellIntegration'
 
 interface Resource {
   state: TerminalResourceState
   backend: ManagedProcess
   capture: TerminalCapture
   core?: GhosttyTerminalCore
+  themeSignature?: string
+  integration?: ShellIntegration
+  programRevision: number
+  views: Map<
+    string,
+    {
+      revision: number
+      resourceRevision: number
+      snapshot: GhosttySnapshot
+      geometryEpoch: number
+      baseRevision: number | null
+      offset: number
+      historyTotal: number
+    }
+  >
   deadline?: ReturnType<typeof setTimeout>
   writes: number
   writeBytes: number
   replies: string
+  sources: { start: number; end: number; source: 'stdout' | 'stderr' | 'terminal' }[]
 }
 interface Operation {
   signature: string
   promise: Promise<TerminalReceipt>
   receipt?: TerminalReceipt
 }
-const sameContext = (a: TerminalContext, b: TerminalContext) =>
-  a.contextId === b.contextId && a.bindingId === b.bindingId && a.revision === b.revision
+
 const rejected = (reason: Extract<TerminalReceipt, { kind: 'rejected' }>['reason']): TerminalReceipt => ({
   kind: 'rejected',
   reason
@@ -64,7 +87,9 @@ export class TerminalHost {
   constructor(
     readonly init: TerminalHostInit,
     private readonly logger: UtilityProcessLogger
-  ) {}
+  ) {
+    this.admissionRevision = init.admissionRevision ?? 0
+  }
 
   matches(host: TerminalHostIdentity): boolean {
     return host.conversationId === this.init.host.conversationId && host.generation === this.init.host.generation
@@ -78,7 +103,7 @@ export class TerminalHost {
     this.waiters.clear()
   }
 
-  private result(resource: Resource): TerminalReceipt {
+  private result(resource: Resource): Extract<TerminalReceipt, { kind: 'resource' }> {
     return { kind: 'resource', resource: snapshotTerminalResource(resource.state) }
   }
   private current(context: TerminalContext): boolean {
@@ -218,7 +243,19 @@ export class TerminalHost {
       this.changed(resource)
       return this.result(resource)
     }
-    if (!this.authorized(resource, command.actor, command.controlRevision)) return rejected('stale_control')
+    const unassigned =
+      command.actor.kind === 'agent' &&
+      this.current(command.actor.context) &&
+      sameContext(command.actor.context, resource.state.context) &&
+      resource.state.control.kind === 'unassigned' &&
+      resource.state.controlRevision === command.controlRevision
+    const retainedStop = unassigned && command.kind === 'stop'
+    if (
+      !retainedStop &&
+      !(unassigned && (command.kind === 'shell-command' || command.kind === 'input' || command.kind === 'interrupt')) &&
+      !this.authorized(resource, command.actor, command.controlRevision)
+    )
+      return rejected('stale_control')
     if (command.kind === 'stop') {
       if (command.actor.kind === 'agent') {
         if (command.cancelRevision !== resource.state.cancelRevision) return rejected('stale_control')
@@ -239,8 +276,53 @@ export class TerminalHost {
       this.changed(resource)
       return this.result(resource)
     }
+    if (
+      (command.kind === 'key' || command.kind === 'paste') &&
+      command.geometryEpoch !== undefined &&
+      command.geometryEpoch !== resource.state.geometryEpoch
+    )
+      return rejected('stale_control')
     if (resource.state.kind !== 'pty' || resource.state.process.kind !== 'running') return rejected('closing')
-    if (command.kind === 'resize') {
+    if (unassigned && resource.writes) return rejected('busy')
+    const claim = () => {
+      if (unassigned && command.actor.kind === 'agent') {
+        resource.state.control = { kind: 'agent', context: { ...command.actor.context } }
+        resource.state.controlRevision++
+      }
+    }
+    if (command.kind === 'shell-command') {
+      if (resource.state.shellFacts?.kind !== 'prompt') return rejected('busy')
+      if (resource.state.shellFacts.revision !== command.promptRevision) return rejected('stale_control')
+      if (Buffer.byteLength(command.data) > 32 * 1024 || !command.data || command.data.includes('\0'))
+        return rejected('unsupported')
+      const submitted = command.data
+      const quoted =
+        resource.state.shell === 'bash'
+          ? Array.from(Buffer.from(submitted), (byte) => {
+              if (byte < 0x20 || byte > 0x7e) return `\\x${byte.toString(16).padStart(2, '0')}`
+              const character = String.fromCharCode(byte)
+              return character === "'" || character === '\\' ? `\\${character}` : character
+            }).join('')
+          : submitted.replaceAll("'", "'\\''")
+      const powershellScript = `${submitted}\n; $global:__CherryCommandResult = if ($?) { 0 } elseif ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }`
+      const data =
+        resource.state.shell === 'powershell'
+          ? `Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(powershellScript).toString('base64')}')))\r`
+          : `builtin eval -- ${resource.state.shell === 'bash' ? '$' : ''}'${quoted}'\r`
+      if (Buffer.byteLength(data) > 64 * 1024) return rejected('capacity_exceeded')
+      if (resource.writes >= 2) return rejected('busy')
+      claim()
+      resource.state.command = { id: command.commandId, start: resource.capture.cursor, status: 'running' }
+      resource.state.shellFacts = { kind: 'unknown' }
+      this.changed(resource)
+      if (!(await this.write(resource, data))) {
+        resource.state.shellFacts = { kind: 'unknown' }
+        return rejected('busy')
+      }
+    } else if (command.kind === 'resize') {
+      if (command.actor.kind === 'user' && resource.state.control.kind !== 'user') return rejected('stale_control')
+      if (command.geometryEpoch !== undefined && command.geometryEpoch !== resource.state.geometryEpoch)
+        return rejected('stale_control')
       if (
         !Number.isInteger(command.cols) ||
         command.cols < 2 ||
@@ -251,15 +333,69 @@ export class TerminalHost {
       )
         return rejected('unsupported')
       resource.backend.resize(command.cols, command.rows)
-      resource.core?.resize(command.cols, command.rows, 8, 16)
+      resource.core?.resize(command.cols, command.rows, command.cellWidth ?? 8, command.cellHeight ?? 16)
+      resource.state.geometryEpoch = (resource.state.geometryEpoch ?? 0) + 1
     } else {
-      // Agent input requires a verified prompt; shell integration is a separate adapter.
-      if (command.actor.kind !== 'user') return rejected('unsupported')
-      if (resource.state.control.kind !== 'user') return rejected('stale_control')
-      if (!(await this.write(resource, command.data))) return rejected('busy')
+      let data: string | Buffer
+      if (command.actor.kind === 'agent') {
+        const facts = resource.state.shellFacts
+        if ((command.kind !== 'input' && command.kind !== 'interrupt') || facts?.kind !== 'program')
+          return rejected('unsupported')
+        if (command.commandId !== facts.commandId || command.programRevision !== facts.programRevision)
+          return rejected('stale_control')
+        // Shell markers identify the command, not successive foreground programs within it.
+        if (command.kind === 'input') return rejected('unsupported')
+        claim()
+        data = '\x03'
+      } else {
+        if (resource.state.control.kind !== 'user') return rejected('stale_control')
+        if (command.kind === 'key') {
+          if (command.recipient !== undefined && command.recipient !== terminalInputTarget(resource.state.shellFacts))
+            return rejected('stale_control')
+          data = resource.core!.encodeKey(command.event)
+        } else if (command.kind === 'paste') data = resource.core!.encodePaste(command.data)
+        else if (command.kind === 'wheel') {
+          if (
+            command.geometryEpoch !== resource.state.geometryEpoch ||
+            !Number.isInteger(command.rows) ||
+            Math.abs(command.rows) > 30
+          )
+            return rejected('stale_control')
+          data = resource.core!.encodeMouse({ ...command.event, action: 'press', button: command.rows < 0 ? 4 : 5 })
+          if (!data.length && resource.core!.isAlternateScreen())
+            data = resource.core!.encodeKey({
+              key: GHOSTTY_KEY_CODES.indexOf(command.rows < 0 ? 'ArrowUp' : 'ArrowDown'),
+              mods: 0,
+              consumedMods: 0,
+              composing: false,
+              unshiftedCodepoint: 0,
+              text: '',
+              repeat: false
+            })
+          if (!data.length) return { ...this.result(resource), inputHandled: false }
+          const count = Math.abs(command.rows)
+          data = typeof data === 'string' ? data.repeat(count) : Buffer.alloc(data.length * count, data)
+        } else if (command.kind === 'mouse') {
+          if (command.geometryEpoch !== resource.state.geometryEpoch) return rejected('stale_control')
+          data = resource.core!.encodeMouse(command.event)
+          if (!data.length) return { ...this.result(resource), inputHandled: false }
+        } else if (command.kind === 'input') data = command.data
+        else return rejected('unsupported')
+      }
+      if (
+        ((command.actor.kind === 'user' &&
+          (resource.state.shellFacts?.kind !== 'program' ||
+            [3, 4, 26].some((code) => data.includes(String.fromCharCode(code))))) ||
+          command.kind === 'interrupt') &&
+        data
+      )
+        resource.state.shellFacts = { kind: 'unknown' }
+      if (!(await this.write(resource, data))) return rejected('busy')
     }
     this.changed(resource)
-    return this.result(resource)
+    return command.kind === 'mouse' || command.kind === 'wheel'
+      ? { ...this.result(resource), inputHandled: true }
+      : this.result(resource)
   }
 
   private authorized(resource: Resource, actor: TerminalActor, revision: number): boolean {
@@ -291,7 +427,39 @@ export class TerminalHost {
   }
 
   private async start(command: Extract<TerminalMutation['command'], { kind: 'start' }>): Promise<TerminalReceipt> {
-    const { launch } = command
+    let { launch } = command
+    const token = randomUUID()
+    if (launch.kind === 'pty' && this.init.integrationDirectory && launch.shell !== 'other') {
+      const userShell = command.context.contextId === 'user-terminal' && command.context.bindingId === 'user-terminal'
+      const directory = this.init.integrationDirectory
+      launch = {
+        ...launch,
+        env: {
+          ...launch.env,
+          CHERRY_TERMINAL_TOKEN: token,
+          ...(launch.shell === 'bash' && { CHERRY_TERMINAL_USER_SHELL: userShell ? '1' : '0' }),
+          ...(launch.shell === 'zsh'
+            ? {
+                ...('ZDOTDIR' in launch.env ? { CHERRY_TERMINAL_ZDOTDIR: launch.env.ZDOTDIR } : {}),
+                CHERRY_TERMINAL_ZSH_INTEGRATION: path.join(directory, 'zsh'),
+                ZDOTDIR: path.join(directory, 'zsh')
+              }
+            : {})
+        },
+        args:
+          launch.shell === 'bash'
+            ? ['--noprofile', '--rcfile', path.join(directory, 'bash.bash'), '-i']
+            : launch.shell === 'zsh'
+              ? ['-il']
+              : [
+                  '-NoLogo',
+                  ...(userShell ? [] : ['-NoProfile']),
+                  '-NoExit',
+                  '-File',
+                  path.join(directory, 'powershell.ps1')
+                ]
+      }
+    }
     const capture = new TerminalCapture()
     const resource: Resource = {
       state: {
@@ -307,22 +475,52 @@ export class TerminalHost {
         control: { kind: 'agent', context: command.context },
         controlRevision: 0,
         revision: 0,
-        outputCursor: 0
+        outputCursor: 0,
+        geometryEpoch: 0,
+        shellFacts: { kind: 'unknown' }
       },
       capture,
+      programRevision: 0,
+      views: new Map(),
       writes: 0,
       writeBytes: 0,
       replies: '',
+      sources: [],
       backend: new ManagedProcess({
         id: command.id,
         helperFile: this.init.helperFile,
         launch,
-        onOutput: (data) => {
-          capture.append(data)
-          resource.core?.write(data)
+        onOutput: (data, source) => {
+          const output = (chunk: Uint8Array) => {
+            const start = capture.cursor
+            capture.append(chunk)
+            const last = resource.sources.at(-1)
+            if (last?.source === source) last.end = capture.cursor
+            else resource.sources.push({ start, end: capture.cursor, source })
+            while (
+              resource.sources.length > 4096 ||
+              (resource.sources.length > 1 && resource.sources[1].start <= capture.cursor - 2 * 1024 * 1024)
+            )
+              resource.sources.shift()
+            if (resource.core) {
+              const alternate = resource.core.isAlternateScreen()
+              resource.core.write(chunk)
+              if (alternate !== resource.core.isAlternateScreen())
+                resource.state.geometryEpoch = (resource.state.geometryEpoch ?? 0) + 1
+            }
+          }
+          if (resource.integration) resource.integration.push(data, output)
+          else output(data)
           this.changed(resource)
         },
         onExit: (exitCode, signal) => {
+          resource.integration?.finish((data) => {
+            capture.append(data)
+            resource.core?.write(data)
+          })
+          if (resource.state.command?.status === 'running')
+            resource.state.command = { ...resource.state.command, status: 'unknown' }
+          resource.state.shellFacts = { kind: 'unknown' }
           resource.state.process = { kind: 'exited', exitCode, signal }
           this.changed(resource)
           void this.stop(resource, 'root_exited')
@@ -335,7 +533,6 @@ export class TerminalHost {
           )
             resource.state.process = { kind: 'not_started' }
           if (resource.deadline) clearTimeout(resource.deadline)
-          resource.core?.dispose()
           this.changed(resource)
         },
         onFault: (error) => {
@@ -345,6 +542,8 @@ export class TerminalHost {
         }
       })
     }
+    if (launch.kind === 'pty' && this.init.integrationDirectory && launch.shell !== 'other')
+      resource.integration = new ShellIntegration(token, (event) => this.shellEvent(resource, event))
     this.resources.register(command.id, resource)
     this.changed(resource)
     try {
@@ -404,6 +603,174 @@ export class TerminalHost {
     return this.result(resource)
   }
 
+  private shellEvent(resource: Resource, event: ShellIntegrationEvent): void {
+    if (event.kind === 'unknown') resource.state.shellFacts = { kind: 'unknown' }
+    else if (event.kind === 'program') {
+      const id = resource.state.command?.status === 'running' ? resource.state.command.id : `user:${event.revision}`
+      resource.state.shellFacts = { kind: 'program', commandId: id, programRevision: ++resource.programRevision }
+    } else {
+      if (resource.state.command?.status === 'running')
+        resource.state.command = {
+          ...resource.state.command,
+          status: 'completed',
+          exitCode: event.exitCode,
+          end: resource.capture.cursor
+        }
+      resource.state.shellFacts = { kind: 'prompt', revision: event.revision, cwd: event.cwd }
+    }
+    this.changed(resource)
+  }
+
+  view(input: {
+    host: TerminalHostIdentity
+    id: TerminalResourceId
+    viewId: string
+    rowStart: number
+    offset: number
+    revision: number | null
+    theme?: GhosttyTheme
+  }): TerminalViewFrame {
+    if (!this.matches(input.host)) throw new Error('Stale terminal generation')
+    const resource = this.resources.get(input.id)
+    if (!resource?.core) throw new Error('Terminal screen unavailable')
+    if (input.theme && JSON.stringify(input.theme) !== resource.themeSignature) {
+      resource.core.setTheme(input.theme)
+      resource.themeSignature = JSON.stringify(input.theme)
+      this.changed(resource)
+    }
+    let view = resource.views.get(input.viewId)
+    if (input.rowStart === 0 || !view || input.revision !== view.revision) {
+      if (
+        !view &&
+        resource.views.size >= 4 &&
+        !(input.viewId === 'retained-final' && resource.state.cleanup === 'confirmed')
+      )
+        throw new Error('Terminal view capacity exceeded')
+      resource.core.scrollToBottom()
+      const historyTotal = resource.core.scrollbarState()?.total ?? 0
+      const scrollOffset = Math.min(
+        5000,
+        Math.max(
+          0,
+          input.offset +
+            (input.offset > 0 && view?.offset === input.offset ? Math.max(0, historyTotal - view.historyTotal) : 0)
+        )
+      )
+      if (scrollOffset) resource.core.scroll(-scrollOffset)
+      const snapshot = resource.core.snapshot()
+      const baseRevision =
+        view &&
+        input.revision === view.revision &&
+        view.geometryEpoch === resource.state.geometryEpoch &&
+        view.offset === input.offset
+          ? view.revision
+          : null
+      const dirtyRows = new Set<number>()
+      for (let i = 0; i < snapshot.rows; i++)
+        if (baseRevision === null || !isDeepStrictEqual(view!.snapshot.rowData[i], snapshot.rowData[i]))
+          dirtyRows.add(i)
+      view = {
+        revision:
+          (view?.revision ?? 0) +
+          (baseRevision === null ||
+          dirtyRows.size ||
+          view?.resourceRevision !== resource.state.revision ||
+          view?.offset !== scrollOffset
+            ? 1
+            : 0),
+        resourceRevision: resource.state.revision,
+        snapshot: { ...snapshot, dirtyRows, rowData: [...snapshot.rowData] },
+        geometryEpoch: resource.state.geometryEpoch ?? 0,
+        baseRevision,
+        offset: scrollOffset,
+        historyTotal
+      }
+      resource.core.scrollToBottom()
+      resource.views.set(input.viewId, view)
+    }
+    const rows: GhosttyRow[] = []
+    const indices = [...view.snapshot.dirtyRows]
+    for (let row = input.rowStart; row < indices.length; row++) {
+      const value = view.snapshot.rowData[indices[row]]
+      const candidate = [...rows, value]
+      if (Buffer.byteLength(JSON.stringify(encodeTerminalRows(candidate))) > 56 * 1024) {
+        if (!rows.length) throw new Error('Terminal row exceeds frame capacity')
+        break
+      }
+      rows.push(value)
+    }
+    const encoded = encodeTerminalRows(rows)
+    return {
+      controlling: false,
+      scrollOffset: view.offset,
+      viewId: input.viewId,
+      resource: snapshotTerminalResource(resource.state),
+      geometryEpoch: view.geometryEpoch,
+      revision: view.revision,
+      baseRevision: view.baseRevision,
+      rowStart: input.rowStart,
+      rowIndices: indices.slice(input.rowStart, input.rowStart + rows.length),
+      complete: input.rowStart + rows.length === indices.length,
+      styles: encoded.styles,
+      snapshot: { ...view.snapshot, rowData: encoded.rowData, dirtyRows: indices }
+    }
+  }
+
+  detachView(host: TerminalHostIdentity, id: TerminalResourceId, viewId: string): void {
+    if (this.matches(host)) this.resources.get(id)?.views.delete(viewId)
+  }
+
+  link(input: {
+    host: TerminalHostIdentity
+    id: TerminalResourceId
+    viewId: string
+    revision: number
+    geometryEpoch: number
+    x: number
+    y: number
+  }): string | null {
+    if (!this.matches(input.host)) return null
+    const resource = this.resources.get(input.id)
+    const view = resource?.views.get(input.viewId)
+    if (
+      !resource?.core ||
+      !view ||
+      view.revision !== input.revision ||
+      resource.state.revision !== view.resourceRevision ||
+      view.geometryEpoch !== input.geometryEpoch
+    )
+      return null
+    if (
+      !Number.isInteger(input.x) ||
+      !Number.isInteger(input.y) ||
+      input.x < 0 ||
+      input.y < 0 ||
+      input.x >= view.snapshot.cols ||
+      input.y >= view.snapshot.rows
+    )
+      return null
+    resource.core.scrollToBottom()
+    if (view.offset) resource.core.scroll(-view.offset)
+    let url = resource.core.hyperlinkAt(input.x, input.y)
+    resource.core.scrollToBottom()
+    if (!url) {
+      const row = view.snapshot.rowData[input.y]
+      const offset = row.cells
+        .slice(0, input.x)
+        .filter((cell) => cell.wide !== 2 && cell.wide !== 3)
+        .map((cell) => cell.text || ' ')
+        .join('').length
+      for (const match of row.text.matchAll(/https?:\/\/[^\s<>"']+/g))
+        if (offset >= match.index && offset < match.index + match[0].length) url = match[0].replace(/[),.;]+$/, '')
+    }
+    if (!url || url.length > 2048) return null
+    try {
+      return ['http:', 'https:'].includes(new URL(url).protocol) ? url : null
+    } catch {
+      return null
+    }
+  }
+
   private flushReplies(resource: Resource): void {
     if (!resource.replies || resource.writes >= 2 || resource.state.cleanup !== 'none') return
     const data = resource.replies
@@ -411,7 +778,7 @@ export class TerminalHost {
     void this.write(resource, data).catch(() => this.stop(resource, 'host_stopped'))
   }
 
-  private async write(resource: Resource, data: string): Promise<boolean> {
+  private async write(resource: Resource, data: string | Buffer): Promise<boolean> {
     const bytes = Buffer.byteLength(data)
     if (bytes > 64 * 1024 || resource.writes >= 2 || resource.writeBytes + bytes > 128 * 1024) return false
     resource.writes++
@@ -450,6 +817,7 @@ export class TerminalHost {
     if (!this.matches(host)) return false
     const resource = this.resources.get(id)
     if (!resource || resource.state.cleanup !== 'confirmed' || resource.writes) return false
+    resource.core?.dispose()
     this.resources.release(id, resource)
     this.version++
     return true
@@ -474,7 +842,13 @@ export class TerminalHost {
       for (const resource of this.resources.values()) {
         const previous = observed.get(resource.state.id) ?? { cursor: 0, revision: -1 }
         if (previous.cursor < resource.capture.cursor) {
-          const output = resource.capture.read(previous.cursor, 60 * 1024)
+          let output = resource.capture.read(previous.cursor, 60 * 1024)
+          const source = resource.sources.find((item) => item.end > output.start)
+          if (source) {
+            const start = Math.max(output.start, source.start)
+            output = resource.capture.read(start, Math.min(60 * 1024, source.end - start))
+            output.truncated ||= start > previous.cursor
+          }
           await context.write({
             metadata: {
               kind: 'output',
@@ -482,7 +856,8 @@ export class TerminalHost {
               start: output.start,
               next: output.next,
               end: output.end,
-              truncated: output.truncated
+              truncated: output.truncated,
+              source: source?.source ?? 'terminal'
             },
             payload: output.data
           })
