@@ -399,9 +399,9 @@ describe('PaintingComposer', () => {
     expect(paramsButton()).toHaveTextContent('1536×1024')
   })
 
-  it('previews registry defaults when nothing is stored', () => {
+  it('previews automatic size when nothing is stored', () => {
     renderComposer({ painting: makePainting({ params: {} }) })
-    expect(paramsButton()).toHaveTextContent('1024×1024')
+    expect(paramsButton()).toHaveTextContent('paintings.image_size_options.auto')
   })
 
   it('localizes the selected size through the shared option label instead of the raw enum', () => {
@@ -430,7 +430,7 @@ describe('PaintingComposer', () => {
     renderComposer({ painting: makePainting({ params: { numImages: 6, quality: 'low', background: 'auto' } }) })
     const button = paramsButton()
     expect(button).toHaveTextContent('6')
-    expect(button).toHaveTextContent('1024×1024')
+    expect(button).toHaveTextContent('paintings.image_size_options.auto')
     // i18next has no instance in tests, so option labels fall back to their keys.
     expect(button).toHaveTextContent('paintings.quality_options.low')
     expect(button).toHaveTextContent('paintings.background_options.auto')
@@ -447,7 +447,7 @@ describe('PaintingComposer', () => {
     renderComposer({ painting: makePainting({ params: { size: true, numImages: '2.5' } }) })
     const summaryParts = paramsButton().textContent?.split(' · ') ?? []
 
-    expect(summaryParts).toContain('1024×1024')
+    expect(summaryParts).toContain('paintings.image_size_options.auto')
     expect(summaryParts).toContain('1')
     expect(summaryParts).not.toContain('true')
     expect(summaryParts).not.toContain('2.5')
@@ -759,6 +759,31 @@ describe('PaintingComposer Nano Banana 3 controls', () => {
     expect(screen.queryByRole('button', { name: 'paintings.mask.edit' })).not.toBeInTheDocument()
 
     rerenderPainting(makePainting({ providerId: 'gemini', model: 'gemini-2.5-flash-image' }))
+    expect(screen.queryByRole('button', { name: 'paintings.mask.edit' })).not.toBeInTheDocument()
+  })
+
+  it('hides the mask entry where the provider adapter rejects masks', () => {
+    composerState.files = [imageAttachment('base')]
+    renderComposer({
+      painting: makePainting({ providerId: 'vertexai', model: 'gemini-nano-banana-3' }),
+      provider: {
+        id: 'vertexai',
+        name: 'VertexAI',
+        apiKeys: [],
+        authType: 'api-key',
+        reportsActualCost: false,
+        settings: {},
+        isEnabled: true,
+        defaultChatEndpoint: 'google-generate-content',
+        endpointConfigs: {
+          'google-generate-content': {
+            baseUrl: 'https://us-central1-aiplatform.googleapis.com',
+            adapterFamily: 'google-vertex'
+          }
+        }
+      }
+    })
+
     expect(screen.queryByRole('button', { name: 'paintings.mask.edit' })).not.toBeInTheDocument()
   })
 
