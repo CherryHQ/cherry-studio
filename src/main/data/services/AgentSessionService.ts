@@ -140,6 +140,14 @@ export type AgentSessionBatchDeletionOutcome = AgentSessionDeletionOutcome & {
   purgedSystemWorkspacePaths: string[]
 }
 
+/** What deleting sessions did to the system workspaces they referenced. */
+type SystemWorkspaceRelease = {
+  /** Paths of system workspaces whose last referencing session was deleted. */
+  purgedSystemWorkspacePaths: string[]
+  /** One archived root session per workspace a deleted live session had kept unpacked. */
+  releasedArchivedSessionIds: string[]
+}
+
 export type ReuseOrCreateAgentSessionOutcome = ReusableAgentSessionPlaceholdersResponse & {
   deliveryResults: AgentSessionMessageEntity[]
 }
@@ -782,21 +790,13 @@ export class AgentSessionService {
 
     if (options.deleteSessions) {
       const deliveryResults: AgentSessionMessageEntity[] = []
-      const purgedSystemWorkspacePaths = tx
-        .select({ path: agentWorkspaceTable.path })
-        .from(sessionsTable)
-        .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
-        .where(
-          and(
-            eq(sessionsTable.agentId, agentId),
-            isNull(sessionsTable.ownerSessionId),
-            eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.SYSTEM)
-          )
-        )
-        .all()
-        .map((row) => row.path)
+      const purgedSystemWorkspacePaths: string[] = []
       return {
-        sessionIds: this.deleteByAgentIdTx(tx, agentId, { validateAgent: false, deliveryResults }),
+        sessionIds: this.deleteByAgentIdTx(tx, agentId, {
+          validateAgent: false,
+          deliveryResults,
+          purgedSystemWorkspacePaths
+        }),
         taskScheduleIds,
         changeKind: 'membership',
         deliveryResults,
@@ -1441,8 +1441,9 @@ export class AgentSessionService {
         .set({ workspaceId: workspace.id, environmentId: null })
         .where(eq(sessionsTable.id, id))
         .run()
+      // Another session may still work in the old system workspace.
       if (current.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM) {
-        agentWorkspaceService.deleteByIdTx(tx, current.session.workspaceId)
+        this.deleteSystemWorkspaceIfUnreferencedTx(tx, current.session.workspaceId)
       }
       return
     }
@@ -1680,12 +1681,9 @@ export class AgentSessionService {
         }
       }
 
-      return {
-        ...this.cascadeDeleteSessionRowsTx(tx, rows),
-        purgedSystemWorkspacePaths: rows
-          .filter((row) => row.session.ownerSessionId === null && row.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM)
-          .map((row) => row.workspace.path)
-      }
+      const { releasedArchivedSessionIds, ...outcome } = this.cascadeDeleteSessionRowsTx(tx, rows)
+      if (releasedArchivedSessionIds.length > 0) options.onArchivedSystemWorkspacesTx?.(tx, releasedArchivedSessionIds)
+      return outcome
     })
 
     publishTaskReadModelChanges(result.taskScheduleIds)
@@ -1748,9 +1746,9 @@ export class AgentSessionService {
     }
     pinService.purgeForEntitiesTx(tx, 'session', trashedIds)
     if (options.onArchivedSystemWorkspacesTx) {
-      const archivedSystemWorkspaceSessionIds = chunk(trashedIds, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
+      const archivedRoots = chunk(trashedIds, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
         tx
-          .select({ id: sessionsTable.id })
+          .select({ id: sessionsTable.id, workspaceId: sessionsTable.workspaceId })
           .from(sessionsTable)
           .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
           .where(
@@ -1761,7 +1759,14 @@ export class AgentSessionService {
             )
           )
           .all()
-          .map((row) => row.id)
+      )
+      // A workspace a live session still references stays unpacked; a shared one is packed once.
+      const references = this.listWorkspaceRootReferencesTx(
+        tx,
+        archivedRoots.map((row) => row.workspaceId)
+      )
+      const archivedSystemWorkspaceSessionIds = [...references.values()].flatMap((roots) =>
+        roots.some((root) => root.deletedAt === null) ? [] : [roots[0].id]
       )
       if (archivedSystemWorkspaceSessionIds.length > 0) {
         options.onArchivedSystemWorkspacesTx(tx, archivedSystemWorkspaceSessionIds)
@@ -1860,7 +1865,16 @@ export class AgentSessionService {
     )
   }
 
-  purgeExpiredByIdsTx(tx: DbOrTx, ids: readonly string[], cutoffMs: number): string[] {
+  /**
+   * @param out.purgedSystemWorkspacePaths receives the paths of system workspaces
+   *   whose last referencing session was purged.
+   */
+  purgeExpiredByIdsTx(
+    tx: DbOrTx,
+    ids: readonly string[],
+    cutoffMs: number,
+    out: { purgedSystemWorkspacePaths?: string[] } = {}
+  ): string[] {
     const uniqueIds = [...new Set(ids)]
     if (uniqueIds.length === 0) return []
 
@@ -1887,16 +1901,13 @@ export class AgentSessionService {
     const purgedIds = rows.map((row) => row.session.id)
     const descendantIds = this.collectDescendantSessionIdsTx(tx, purgedIds)
     const allPurgedIds = Array.from(new Set([...purgedIds, ...descendantIds]))
-    const systemWorkspaceIds = rows
-      .filter((row) => row.session.ownerSessionId === null && row.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM)
-      .map((row) => row.workspace.id)
     for (const idChunk of chunk(purgedIds, SQLITE_INARRAY_CHUNK)) {
       tx.delete(sessionsTable).where(inArray(sessionsTable.id, idChunk)).run()
     }
     deleteImportedHistoryTx(tx, allPurgedIds)
     pinService.purgeForEntitiesTx(tx, 'session', allPurgedIds)
     pluginStorageService.purgeForEntitiesTx(tx, 'session', allPurgedIds)
-    for (const workspaceId of systemWorkspaceIds) agentWorkspaceService.deleteByIdTx(tx, workspaceId)
+    out.purgedSystemWorkspacePaths?.push(...this.releaseSystemWorkspacesTx(tx, rows).purgedSystemWorkspacePaths)
     return allPurgedIds
   }
 
@@ -2008,7 +2019,11 @@ export class AgentSessionService {
   deleteByAgentIdTx(
     tx: DbOrTx,
     agentId: string,
-    options: { validateAgent?: boolean; deliveryResults?: AgentSessionMessageEntity[] } = {}
+    options: {
+      validateAgent?: boolean
+      deliveryResults?: AgentSessionMessageEntity[]
+      purgedSystemWorkspacePaths?: string[]
+    } = {}
   ): string[] {
     if (options.validateAgent ?? true) {
       const [agent] = tx
@@ -2033,6 +2048,7 @@ export class AgentSessionService {
 
     const result = this.cascadeDeleteSessionRowsTx(tx, rows)
     options.deliveryResults?.push(...result.deliveryResults)
+    options.purgedSystemWorkspacePaths?.push(...result.purgedSystemWorkspacePaths)
     return result.deletedIds
   }
 
@@ -2050,6 +2066,11 @@ export class AgentSessionService {
     return this.listIdsByAgentTx(application.get('DbService').getDb(), agentId)
   }
 
+  /**
+   * Root sessions on a system workspace. `sharedWithLiveSession` is true when
+   * another live root session references the same workspace, which must then
+   * stay unpacked whatever this session's own state.
+   */
   listSystemWorkspaceSessions(ids?: readonly string[]) {
     if (ids?.length === 0) return []
     const db = application.get('DbService').getDb()
@@ -2057,6 +2078,7 @@ export class AgentSessionService {
       db
         .select({
           id: sessionsTable.id,
+          workspaceId: sessionsTable.workspaceId,
           path: agentWorkspaceTable.path,
           deletedAt: sessionsTable.deletedAt,
           agentDeletedAt: agentsTable.deletedAt
@@ -2072,7 +2094,17 @@ export class AgentSessionService {
           )
         )
         .all()
-    return ids ? chunk([...ids], SQLITE_INARRAY_CHUNK).flatMap(select) : select()
+    const rows = ids ? chunk([...ids], SQLITE_INARRAY_CHUNK).flatMap(select) : select()
+    const references = this.listWorkspaceRootReferencesTx(
+      db,
+      rows.map((row) => row.workspaceId)
+    )
+    return rows.map(({ workspaceId, ...row }) => ({
+      ...row,
+      sharedWithLiveSession: (references.get(workspaceId) ?? []).some(
+        (reference) => reference.id !== row.id && reference.deletedAt === null
+      )
+    }))
   }
 
   listIdsByWorkspace(workspaceId: string): string[] {
@@ -2117,7 +2149,10 @@ export class AgentSessionService {
       .map((row) => row.id)
   }
 
-  private cascadeDeleteSessionRowsTx(tx: DbOrTx, rows: JoinedSessionRow[]): AgentSessionDeletionOutcome {
+  private cascadeDeleteSessionRowsTx(
+    tx: DbOrTx,
+    rows: JoinedSessionRow[]
+  ): AgentSessionDeletionOutcome & SystemWorkspaceRelease {
     const deliveryResults = getDataService('AgentSessionMessageService').prepareSessionDeletionTx(
       tx,
       rows.map((row) => row.session.id)
@@ -2126,27 +2161,82 @@ export class AgentSessionService {
       tx,
       rows.map((row) => row.session.id)
     )
-    const normalSessionIds: string[] = []
-    const systemWorkspaceIds = new Set<string>()
+    // Deleting a root deletes the child archives it owns; the workspace itself waits for its last reference.
+    const deletedIds = this.deleteByIdsTx(
+      tx,
+      rows.map((row) => row.session.id)
+    )
+    return { deletedIds, taskScheduleIds, deliveryResults, ...this.releaseSystemWorkspacesTx(tx, rows) }
+  }
+
+  /**
+   * After `rows` were deleted, delete each root's system workspace that no
+   * session references any more. A workspace another session still references
+   * stays; if every remaining reference is archived and a deleted live session
+   * had kept it unpacked, one archived root is returned for packing.
+   */
+  private releaseSystemWorkspacesTx(
+    tx: DbOrTx,
+    rows: ReadonlyArray<Pick<JoinedSessionRow, 'session' | 'workspace'>>
+  ): SystemWorkspaceRelease {
+    const held = new Map<string, { path: string; keptLive: boolean }>()
     for (const row of rows) {
-      // Only the root owns a shared system workspace; child deletion must not remove it.
-      if (row.session.ownerSessionId === null && row.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM) {
-        systemWorkspaceIds.add(row.workspace.id)
-      } else {
-        normalSessionIds.push(row.session.id)
+      if (row.session.ownerSessionId !== null || row.workspace.type !== AGENT_WORKSPACE_TYPE.SYSTEM) continue
+      const current = held.get(row.workspace.id)
+      held.set(row.workspace.id, {
+        path: row.workspace.path,
+        keptLive: (current?.keptLive ?? false) || row.session.deletedAt === null
+      })
+    }
+    const remaining = this.listWorkspaceRootReferencesTx(tx, [...held.keys()])
+    const release: SystemWorkspaceRelease = { purgedSystemWorkspacePaths: [], releasedArchivedSessionIds: [] }
+    for (const [workspaceId, { path, keptLive }] of held) {
+      const references = remaining.get(workspaceId) ?? []
+      if (references.length === 0 && this.deleteSystemWorkspaceIfUnreferencedTx(tx, workspaceId)) {
+        release.purgedSystemWorkspacePaths.push(path)
+      } else if (keptLive && references.length > 0 && references.every((reference) => reference.deletedAt !== null)) {
+        release.releasedArchivedSessionIds.push(references[0].id)
       }
     }
+    return release
+  }
 
-    const deleted = new Set(this.deleteByIdsTx(tx, normalSessionIds))
-    for (const workspaceId of systemWorkspaceIds) {
-      const workspaceSessionIds = this.deleteByWorkspaceTx(tx, workspaceId)
-      for (const id of workspaceSessionIds) {
-        deleted.add(id)
+  /** Root sessions referencing each workspace, ordered by id. Child archives follow their root. */
+  private listWorkspaceRootReferencesTx(
+    tx: DbOrTx,
+    workspaceIds: readonly string[]
+  ): Map<string, Array<{ id: string; deletedAt: number | null }>> {
+    const references = new Map<string, Array<{ id: string; deletedAt: number | null }>>()
+    for (const idChunk of chunk([...new Set(workspaceIds)], SQLITE_INARRAY_CHUNK)) {
+      const rows = tx
+        .select({ id: sessionsTable.id, workspaceId: sessionsTable.workspaceId, deletedAt: sessionsTable.deletedAt })
+        .from(sessionsTable)
+        .where(and(inArray(sessionsTable.workspaceId, idChunk), isNull(sessionsTable.ownerSessionId)))
+        .orderBy(asc(sessionsTable.id))
+        .all()
+      for (const row of rows) {
+        const list = references.get(row.workspaceId) ?? []
+        list.push({ id: row.id, deletedAt: row.deletedAt })
+        references.set(row.workspaceId, list)
       }
-      agentWorkspaceService.deleteByIdTx(tx, workspaceId)
     }
+    return references
+  }
 
-    return { deletedIds: Array.from(deleted), taskScheduleIds, deliveryResults }
+  /**
+   * The workspace row cascades to every session on it, so it goes only once no
+   * session references it. Channels and tasks never reference a system workspace.
+   */
+  private deleteSystemWorkspaceIfUnreferencedTx(tx: DbOrTx, workspaceId: string): boolean {
+    const [session] = tx
+      .select({ id: sessionsTable.id })
+      .from(sessionsTable)
+      .where(eq(sessionsTable.workspaceId, workspaceId))
+      .limit(1)
+      .all()
+    if (session) return false
+    agentWorkspaceService.deleteByIdTx(tx, workspaceId)
+    return true
   }
 
   private getTaskScheduleIdsForSessionIdsTx(tx: DbOrTx, sessionIds: readonly string[]): string[] {
