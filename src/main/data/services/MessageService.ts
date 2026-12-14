@@ -595,27 +595,26 @@ export class MessageService {
       return { items: [], nextCursor: undefined, activeNodeId: null, assistantId: topic.assistantId, rootId }
     }
 
-    const pathIds = this.getPathIdsToNodeTx(db, nodeId, { topicId })
-
-    // Apply pagination on ids; only the returned page loads full rows.
-    let startIndex = 0
-    let endIndex = pathIds.length
-
+    // Paginate on ids; only the returned page loads full rows.
+    let pageIds: string[]
+    let nextCursor: string | undefined
     if (cursor) {
+      const pathIds = this.getPathIdsToNodeTx(db, nodeId, { topicId })
       const cursorIndex = pathIds.indexOf(cursor)
       if (cursorIndex === -1) {
         throw DataApiErrorFactory.notFound('Message (cursor)', cursor)
       }
-      startIndex = Math.max(0, cursorIndex - limit)
-      endIndex = cursorIndex
+      const startIndex = Math.max(0, cursorIndex - limit)
+      pageIds = pathIds.slice(startIndex, cursorIndex)
+      nextCursor = startIndex > 0 ? pathIds[startIndex] : undefined
     } else {
-      startIndex = Math.max(0, pathIds.length - limit)
+      // Every refresh reads the newest page, so it walks only `limit + 1` levels, not the whole path.
+      const tail = this.getPathTailIdsTx(db, nodeId, topicId, limit)
+      pageIds = tail.ids
+      nextCursor = tail.hasMore ? tail.ids[0] : undefined
     }
 
-    const paginatedPath = this.getRowsInOrderTx(db, pathIds.slice(startIndex, endIndex))
-
-    // Calculate nextCursor: if there are more historical messages
-    const nextCursor = startIndex > 0 ? pathIds[startIndex] : undefined
+    const paginatedPath = this.getRowsInOrderTx(db, pageIds)
 
     // Build result with optional siblings
     const result: BranchMessage[] = []
@@ -2258,6 +2257,34 @@ export class MessageService {
       if (ancestorRows[i].parent_id !== null) ids.push(ancestorRows[i].id)
     }
     return ids
+  }
+
+  /** The newest `count` content ids of the topic-scoped root -> node path, oldest first. */
+  private getPathTailIdsTx(
+    tx: DbOrTx,
+    nodeId: string,
+    topicId: string,
+    count: number
+  ): { ids: string[]; hasMore: boolean } {
+    // Rows come back in node → root order; one level past `count` tells whether older history exists.
+    const ancestorRows = tx.all<{ id: string; parent_id: string | null }>(sql`
+      WITH RECURSIVE ancestors(id, parent_id, depth) AS (
+        SELECT id, parent_id, 1 FROM message
+        WHERE id = ${nodeId} AND topic_id = ${topicId} AND deleted_at IS NULL
+        UNION ALL
+        SELECT m.id, m.parent_id, a.depth + 1 FROM message m
+        INNER JOIN ancestors a ON m.id = a.parent_id
+        WHERE m.topic_id = ${topicId} AND m.deleted_at IS NULL AND a.depth <= ${count}
+      )
+      SELECT id, parent_id FROM ancestors
+    `)
+
+    if (ancestorRows.length === 0) {
+      throw DataApiErrorFactory.notFound('Message', nodeId)
+    }
+
+    const contentIds = ancestorRows.filter((row) => row.parent_id !== null).map((row) => row.id)
+    return { ids: contentIds.slice(0, count).reverse(), hasMore: contentIds.length > count }
   }
 
   /** Full rows for `ids`, returned in `ids` order. */
