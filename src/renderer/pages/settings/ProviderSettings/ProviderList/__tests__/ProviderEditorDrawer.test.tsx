@@ -388,7 +388,7 @@ describe('ProviderEditorDrawer', () => {
         mode={{
           kind: 'edit',
           provider: {
-            id: 'modelrush',
+            id: 'b3e7f2a1-4c5d-4e6f-9a8b-123456789abc',
             name: 'ModelRush',
             presetProviderId: 'modelrush',
             defaultChatEndpoint: 'openai-chat-completions'
