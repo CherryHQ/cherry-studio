@@ -9,7 +9,11 @@ import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
-import { AgentSessionForkSourceError, agentSessionForkService } from '@data/services/AgentSessionForkService'
+import {
+  AgentSessionForkSourceError,
+  agentSessionForkService,
+  type AgentSessionTaskRunForkTarget
+} from '@data/services/AgentSessionForkService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { type AgentSessionMessageRecord, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
@@ -50,15 +54,16 @@ export class AgentSessionForkOperations {
     { sourceSessionId: string; operationId: string; promise: Promise<string>; controller: AbortController }
   >()
 
-  fork(sourceSessionId: string, messageId: string): Promise<string> {
-    const key = JSON.stringify([sourceSessionId, messageId])
+  fork(sourceSessionId: string, messageId: string, taskRun?: AgentSessionTaskRunForkTarget): Promise<string> {
+    const operationId = randomUUID()
+    // Each task run owns its fork; only user forks of one reply share an operation.
+    const key = JSON.stringify([sourceSessionId, messageId, taskRun ? operationId : null])
     const current = this.pending.get(key)
     if (current) return current.promise
     const controller = new AbortController()
-    const operationId = randomUUID()
     // Register before any asynchronous work can escape the host's backup/shutdown drain.
     const promise = Promise.resolve()
-      .then(() => this.run(sourceSessionId, messageId, operationId, controller.signal))
+      .then(() => this.run(sourceSessionId, messageId, operationId, controller.signal, taskRun))
       .finally(() => this.pending.delete(key))
     this.pending.set(key, { sourceSessionId, operationId, promise, controller })
     return promise
@@ -269,7 +274,8 @@ export class AgentSessionForkOperations {
     sourceSessionId: string,
     messageId: string,
     operationId: string,
-    signal: AbortSignal
+    signal: AbortSignal,
+    taskRun?: AgentSessionTaskRunForkTarget
   ): Promise<string> {
     signal.throwIfAborted()
     const preliminary = agentSessionForkService.read(sourceSessionId, messageId)
@@ -308,7 +314,8 @@ export class AgentSessionForkOperations {
     let targetCwd = source.environment?.path ?? source.workspace.path
     try {
       await this.prepareResources(resources)
-      if (source.workspace.type === 'system') {
+      // A task run works in the source's workspace, so only a user fork copies a system workspace.
+      if (source.workspace.type === 'system' && !taskRun) {
         targetCwd = agentWorkspaceService.buildSystemWorkspacePath(
           application.getPath('feature.agents.system_workspaces'),
           resources.targetSessionId,
@@ -381,7 +388,8 @@ export class AgentSessionForkOperations {
           messages,
           contexts,
           checkpoints: cloned.checkpoints,
-          messageId
+          messageId,
+          taskRun
         })
       })
       agentSessionService.notifyReadModelChange([resources.targetSessionId], 'membership')

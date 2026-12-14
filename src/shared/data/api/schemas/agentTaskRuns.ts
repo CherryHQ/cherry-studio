@@ -36,6 +36,16 @@ export const AGENT_TASK_RUN_CONTEXT_SOURCES = ['fork', 'fresh'] as const
 export const AgentTaskRunContextSourceSchema = z.enum(AGENT_TASK_RUN_CONTEXT_SOURCES)
 export type AgentTaskRunContextSource = z.infer<typeof AgentTaskRunContextSourceSchema>
 
+/** Why an existing-session run started from empty context instead of a fork of its conversation. */
+export const AGENT_TASK_RUN_FRESH_REASONS = ['runtime-unsupported', 'no-forkable-reply', 'fork-failed'] as const
+export type AgentTaskRunFreshReason = (typeof AGENT_TASK_RUN_FRESH_REASONS)[number]
+
+/** Where an existing-session run's context came from; a new-session run has none. */
+export type AgentTaskRunContext = { source: 'fork' } | { source: 'fresh'; reason: AgentTaskRunFreshReason }
+
+/** The skip reason a run of a task gets while another run of that task is running. */
+export const AGENT_TASK_RUN_COALESCED_REASON = 'run-in-progress'
+
 /**
  * Delivery state of the run's report: `pending` from acceptance until its relay turn settles,
  * `relay-failed` when that turn failed, and `undelivered` when the report could not be accepted,

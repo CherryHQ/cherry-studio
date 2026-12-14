@@ -29,8 +29,9 @@ Actions:
 - **`list`** — existing jobs owned by the current Agent.
 - **`remove`** — delete a job.
 
-`reuse_session` on `add` / `update` controls whether executions continue in the same
-session. It defaults to false on add; omission on update preserves the setting.
+`reuse_session` on `add` / `update` makes each run start from the context of one bound
+conversation instead of empty context. It defaults to false on add; omission on update
+preserves the setting.
 For delivery, omitting `channel_ids` on update preserves recipients; `[]` clears them.
 
 Names are unique across all Agents, including disabled jobs. If a name conflict is

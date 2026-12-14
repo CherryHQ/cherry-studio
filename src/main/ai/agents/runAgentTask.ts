@@ -1,38 +1,27 @@
 /**
  * Business logic for `agent.task` jobs — owned by `agentTaskJobHandler`.
  *
- * By default each fire creates a fresh agent session: scheduled tasks are
- * discrete background invocations (heartbeat, periodic summary, polling), not
- * conversations, so carrying context across fires would only stuff the model's
- * window with stale state. Persistent agent memory belongs in workspace files
- * (`heartbeat.md`, agent memory) instead of session history.
+ * Every fire runs in a new background session owned by its task, so a run's
+ * process never enters a conversation; `taskRunSession` decides where that
+ * session starts. A heartbeat or a new-session task starts from empty context.
+ * An existing-session task (`reuseSession`) forks its bound conversation, which
+ * the task finds through a constrained session→schedule relation, or starts
+ * fresh in the same workspace when it cannot fork.
  *
- * A task may opt into `reuseSession`, which binds one sticky session through a
- * constrained session→schedule relation and continues it on every
- * fire. Terminal context overflow on a reused session releases its binding so
- * the next fire can start fresh without replaying the failed job.
- *
- * Because a sticky session is reachable by the user (the run log links to it),
- * a reusing fire stands down when that session already has a turn in flight.
- * Admission is enforced under the stream manager's per-topic dispatch lock.
- *
- * Either way the session used by a fire is recorded in `job.metadata.sessionId`
- * before the run starts, so the run log keeps the link when the fire fails,
- * times out, or is cancelled; the reuse pointer is read from the constrained
- * relation, never from there (job rows are GC'd).
+ * The run session is recorded in `job.metadata.sessionId` before the run
+ * starts, so the run log keeps the link when the fire fails, times out, or is
+ * cancelled; the bound conversation is read from the constrained relation,
+ * never from there (job rows are GC'd).
  */
 
 import { application } from '@application'
-import type { AgentSessionType } from '@data/db/schemas/agentSession'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
-import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import {
   HEARTBEAT_PROMPT_SENTINEL,
   normalizeTaskSessionReuseRevision,
-  readTaskSessionReuse,
-  type TaskSessionReuse
+  readTaskSessionReuse
 } from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
@@ -42,13 +31,13 @@ import { readHeartbeat } from '@main/ai/agents/heartbeat'
 import { pauseHeartbeatSchedule } from '@main/ai/agents/heartbeatSchedule'
 import { frameScheduledTrigger } from '@main/ai/agents/scheduledTriggerFraming'
 import { readTaskRunResult } from '@main/ai/agents/taskRunResult'
-import { LocalAgentSessionRestoreError } from '@main/ai/runtime/LocalAgentSessionRestoreError'
+import { openTaskRunSession } from '@main/ai/agents/taskRunSession'
 import { ChannelAdapterListener, startAgentSessionRun, type StreamListener } from '@main/ai/streamManager'
 import type { JobContext } from '@main/core/job/types'
 import { isHeartbeatEnabled } from '@shared/ai/agentHeartbeat'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
-import { toExecutionFailure } from '@shared/ai/executionFailure'
+import type { AGENT_TASK_RUN_COALESCED_REASON, AgentTaskRunContext } from '@shared/data/api/schemas/agentTaskRuns'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 
 const logger = loggerService.withContext('runAgentTask')
@@ -69,7 +58,7 @@ export type AgentTaskSkipReason =
   | 'runtime-capability'
   | 'untrusted-data-path'
   | 'heartbeat-missing'
-  | 'session-busy'
+  | typeof AGENT_TASK_RUN_COALESCED_REASON
 
 export type AgentTaskOutput =
   | {
@@ -103,62 +92,6 @@ function makeRunSignal(
   )
   const signal = AbortSignal.any([outerSignal, timeoutController.signal])
   return { signal, dispose: () => clearTimeout(timer), timedOut: () => timeoutController.signal.aborted }
-}
-
-/**
- * Load the sticky session for a reusing task, or `null` when it can no longer
- * be used — deleted, or (defensively) re-owned by a different agent. Callers
- * treat `null` as "rebind a fresh one" rather than an error: a user deleting
- * the session must not break the schedule.
- */
-function loadReusableSession(taskScheduleId: string, agentId: string) {
-  const session = agentSessionService.getByTaskScheduleId(taskScheduleId)
-  if (!session) return null
-  if (session.agentId !== agentId) {
-    logger.warn('Reuse session belongs to another agent — rebinding', { taskScheduleId, agentId })
-    return null
-  }
-  return session
-}
-
-/**
- * Resolve the session this fire runs in. A reused session keeps its own
- * workspace, so the task's workspace source only applies when creating one.
- *
- * Admission is checked atomically under `startAgentSessionRun`'s topic lock, after this
- * read-side resolution step, so an interactive turn cannot slip through between check and start.
- */
-function resolveTaskSession(params: {
-  sessionType: AgentSessionType
-  scheduleId: string | null
-  reuse: TaskSessionReuse
-  reuseBinding: { scheduleId: string; reuseRevision: number } | null
-  agentId: string
-  name: string
-  workspace: AgentSessionWorkspaceSource
-}) {
-  const { reuse, reuseBinding, agentId, name, workspace, sessionType } = params
-
-  if (reuse.enabled && reuseBinding) {
-    const existing = loadReusableSession(reuseBinding.scheduleId, agentId)
-    if (existing) {
-      return { session: existing, reused: true }
-    }
-    logger.info('Reuse session unavailable — creating a new one', {
-      scheduleId: reuseBinding?.scheduleId
-    })
-  }
-
-  const session = agentSessionService.create({ agentId, name, workspace }, sessionType, params.scheduleId)
-  if (reuse.enabled && reuseBinding) {
-    application.get('AgentJobsService').bindTaskSessionReuse({
-      ...reuseBinding,
-      sessionId: session.id,
-      agentId,
-      workspace
-    })
-  }
-  return { session, reused: false }
 }
 
 export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<AgentTaskOutput> {
@@ -255,17 +188,17 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     currentReuse.enabled &&
     currentReuse.revision === expectedReuseRevision
   const reuseBinding = reuseIsCurrent && scheduleId ? { scheduleId, reuseRevision: expectedReuseRevision } : null
-  const sessionType = isHeartbeat ? 'background' : 'conversation'
-  const resolved = resolveTaskSession({
-    sessionType,
+  const { session, context } = await openTaskRunSession({
+    agent,
     scheduleId,
-    reuse: reuseIsCurrent ? currentReuse : { enabled: false, revision: expectedReuseRevision },
-    reuseBinding,
-    agentId,
     name: taskName ?? 'Scheduled task',
-    workspace
+    workspace,
+    reuseBinding,
+    signal: ctx.signal
   })
-  let session = resolved.session
+  // Link the session before honoring a cancellation, so retention still finds it.
+  recordRunSession(ctx.jobId, session.id, context)
+  ctx.signal.throwIfAborted()
   // Snapshot the task's configured recipients before starting the run. Adapter availability affects
   // delivery, not authority: a temporarily disconnected configured channel must not hide `notify`.
   const subscribedChannels = scheduleId
@@ -292,7 +225,7 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     resolveExecution = resolve
     rejectExecution = reject
   })
-  let topicId = buildAgentSessionTopicId(session.id)
+  const topicId = buildAgentSessionTopicId(session.id)
   let pausedStatus: 'cancelled' | 'interrupted' | undefined
   let completionActive = true
   const complete = (settle: () => void) => {
@@ -304,7 +237,6 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     application.get('AiStreamManager').removeListener(topicId, `agent-task:${scheduleId ?? ctx.jobId}`)
     settle()
   }
-  let cannotReuseSession = false
   const sentinel: StreamListener = {
     id: `agent-task:${scheduleId ?? ctx.jobId}`,
     ownsTaskResult: true,
@@ -335,14 +267,7 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
       }
     },
     onError(result) {
-      complete(() => {
-        const message = result.error.message ?? 'Execution failed'
-        const failure = result.failure ?? toExecutionFailure(result.error, result.modelId)
-        cannotReuseSession =
-          failure.failure.reasonCode === 'context_length' ||
-          result.error.name === LocalAgentSessionRestoreError.errorName
-        rejectExecution(new Error(message))
-      })
+      complete(() => rejectExecution(new Error(result.error.message ?? 'Execution failed')))
     },
     // Terminal dispatch calls this before every event. `complete()` is only reached by that
     // terminal callback, then removes the listener synchronously before a queued successor starts.
@@ -367,45 +292,29 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
   let runError: Error | null = null
   let replyParts: string[] = []
   try {
-    let rebound = false
-    while (true) {
-      await ctx.patchMetadata({ sessionId: session.id })
-      recordRunSession(ctx.jobId, session.id)
-      const started = await startAgentSessionRun({
-        sessionId: session.id,
-        userParts: [{ type: 'text', text: effectivePrompt }],
-        listeners: [sentinel, ...channelListeners],
-        headless: true,
-        autoApproveHeadlessTools: true,
-        trustedNotifyChannels,
-        requireIdle: { expectedAgentId: agentId }
+    await ctx.patchMetadata({
+      sessionId: session.id,
+      ...(context && {
+        contextSource: context.source,
+        contextReason: context.source === 'fresh' ? context.reason : null
       })
-      if (started.mode === 'started') break
+    })
+    const started = await startAgentSessionRun({
+      sessionId: session.id,
+      userParts: [{ type: 'text', text: effectivePrompt }],
+      listeners: [sentinel, ...channelListeners],
+      headless: true,
+      autoApproveHeadlessTools: true,
+      trustedNotifyChannels,
+      requireIdle: { expectedAgentId: agentId }
+    })
+    if (started.mode !== 'started') {
+      completionActive = false
       if (runSignal.aborted) {
-        completionActive = false
         const reason = runSignal.reason
         throw reason instanceof Error ? reason : new Error(String(reason ?? 'Task aborted'))
       }
-      if (started.reason === 'busy') {
-        completionActive = false
-        return { kind: 'skipped', result: 'Skipped (session busy)', reasonCode: 'session-busy' }
-      }
-      if (rebound) throw new Error(`Agent session ${session.id} became invalid while starting task`)
-      rebound = true
-      session = agentSessionService.create(
-        { agentId, name: taskName ?? 'Scheduled task', workspace },
-        sessionType,
-        scheduleId
-      )
-      topicId = buildAgentSessionTopicId(session.id)
-      if (reuseBinding) {
-        application.get('AgentJobsService').bindTaskSessionReuse({
-          ...reuseBinding,
-          sessionId: session.id,
-          agentId,
-          workspace
-        })
-      }
+      throw new Error(`Task run session ${session.id} could not start (${started.reason})`)
     }
 
     // Do not arm topic-level cancellation before admission. While this call waits for the
@@ -417,15 +326,6 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     replyParts = await executionDone
   } catch (err) {
     runError = err instanceof Error ? err : new Error(String(err))
-    if (
-      (cannotReuseSession || err instanceof LocalAgentSessionRestoreError) &&
-      reuseBinding &&
-      !runSignal.aborted &&
-      resolved.reused &&
-      resolved.session.id === session.id
-    ) {
-      application.get('AgentJobsService').releaseTaskSessionReuse(reuseBinding, session.id)
-    }
     if (pausedStatus) await ctx.patchMetadata({ taskResultStatus: pausedStatus })
     else if (timedOut()) await ctx.patchMetadata({ taskFailureReason: 'timeout' })
     if (!runSignal.aborted && !pausedStatus && subscribedChannels.length > 0) {
@@ -449,10 +349,12 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
   }
 }
 
-/** Best effort: the settled outcome links the session again from job metadata. */
-function recordRunSession(jobId: string, sessionId: string): void {
+/** Best effort: the settled outcome links the session and its context again from job metadata. */
+function recordRunSession(jobId: string, sessionId: string, context: AgentTaskRunContext | null): void {
   try {
-    application.get('DbService').withWriteTx((tx) => agentTaskRunService.recordRunSessionTx(tx, jobId, sessionId))
+    application
+      .get('DbService')
+      .withWriteTx((tx) => agentTaskRunService.recordRunSessionTx(tx, jobId, sessionId, context))
   } catch (error) {
     logger.warn('Failed to link the task run to its session', { jobId, sessionId, error })
   }
