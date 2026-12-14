@@ -40,9 +40,9 @@ Status: proposed
 
 ### 命令提交与交互输入
 
-`terminal_send` 使用两种不同的输入。`kind: command` 只在 shell integration 确认受管理 shell 位于提示符、没有活跃前台程序时，提交一条完整 shell 命令或多行脚本。它分配独立于 send 的 `operationId` 的 `commandId`。`kind: input` 将给定数据原样写入当前前台程序，不自动添加换行，例如 REPL 或密码提示；请求携带预期 `commandId`／程序 revision，不分配新的 shell 命令。这是单独授权的原始输入能力，不是可以应用 Bash 放行规则或改写的命令。
+`terminal_send` 使用两种不同的输入。`kind: command` 只在 shell integration 确认受管理 shell 位于提示符、没有活跃前台程序时，提交一条完整 shell 命令或多行脚本。它分配独立于 send 的 `operationId` 的 `commandId`。`kind: input` 将给定数据原样写入当前运行的 PTY 命令块，不自动添加换行。复合命令中先后运行的前台程序共享同一个输入目标。Host 在准入时校验命令块，无法保证由哪个进程读取数据。请求返回写入回执，携带预期 `commandId`／程序 revision，不分配新的 shell 命令。这是单独授权的原始输入能力，不是可以应用 Bash 放行规则或改写的命令。
 
-串行化短暂的写入准入，不锁住整个输出等待。一个终端最多有一个受管理 shell 命令处于活跃状态，但运行中的命令可以在先前 send 等待期间或 yield 后接收显式授权的输入。程序活跃时提交新命令返回 busy；向该已知程序写入输入则允许。如果程序 revision 变化、shell 已回到提示符、控制权已转移或无法确定程序身份，拒绝输入。未知状态不能隐式转成 shell 命令。`terminal_read` 提供有界屏幕文本或采集游标之后的输出，并区分两种表示。等待、进程执行、shell 就绪及真实命令退出分别返回。
+串行化短暂的写入准入，不锁住整个输出等待。一个终端最多有一个受管理 shell 命令处于活跃状态，但运行中的命令可以在先前 send 等待期间或 yield 后接收显式授权的输入。程序活跃时提交新命令返回 busy；允许向已确认的命令块写入。如果终端代次、命令 ID、程序版本或控制版本变化，shell 已回到提示符，或者无法确定活动命令块，则拒绝输入。未知状态不能隐式转成 shell 命令。`terminal_read` 提供有界屏幕文本或采集游标之后的输出，并区分两种表示。等待、进程执行、shell 就绪及真实命令退出分别返回。
 
 ### 2026-11-14 上游调研记录
 
@@ -140,7 +140,7 @@ TerminalHost 管理该对话的多个新 pipe 进程和持久 PTY。每个执行
 | 进程 generation | 一个归对话所有的存活 TerminalHost 实例，由其资源句柄共享 | UtilityProcessManager |
 | `executionId` | 一条获准执行的一次性命令及其输出视图 | TerminalService |
 | 终端操作身份 | 一次 send/read/signal 操作，与命令退出不同 | TerminalService |
-| `commandId` 与程序 revision | 受管理命令及其当前前台程序，用于隔离过期 stdin | TerminalHost |
+| `commandId` 与程序 revision | 运行中的命令块及其 shell 集成版本，用于隔离过期 stdin | TerminalHost |
 | 控制 token | 当前获授权的输入持有者，接管和显式归还时替换 | TerminalService |
 | 原生工具调用身份 | 现有运行时上下文及工具调用身份 | 智能体运行时 |
 | 订阅身份 | 一个获授权的观察者及其 revision 游标 | TerminalService |
@@ -163,7 +163,7 @@ TerminalHost 管理该对话的多个新 pipe 进程和持久 PTY。每个执行
 | 清理 | `none`、`pending`、`confirmed`、`unconfirmed` | `lost` 与 `unconfirmed` 可以同时存在；仅 shell 退出不证明其受管理后代已清理 |
 | 保留范围 | `turn`、`session`；取消 revision | 附着面板不改变保留范围；转后台使旧 turn 取消失效 |
 | 控制权 | `unassigned`、`agent(runtimeBinding)`、`user`；控制 revision | `unassigned` 允许授权读取，但不允许程序输入；替换运行时不隐式分配控制权 |
-| Shell 事实 | `prompt`、`program(commandId, programRevision)`、`unknown` | 只有已验证提示符允许 `command`；`input` 要求同一个已知程序及当前控制权 |
+| Shell 事实 | `prompt`、`program(commandId, programRevision)`、`unknown` | 只有已验证提示符允许 `command`；`input` 要求同一个已确认的命令块及当前控制权 |
 | 操作 | `pending`、`settled`；原因与回执 | 每个操作最多结算一次；进程／命令结果仍可单独读取 |
 
 用户视图断开后，逻辑控制权仍归用户，撤销该视图的 resize 权并保留最后几何尺寸。运行时释放会撤销其智能体控制权，使保留的终端进入 `unassigned`，但用户已经控制的终端保持用户控制。后续运行时 claim 是显式授权操作。回到提示符或附着面板都不授予控制权。停止请求及其原因与真实退出证据分开记录；退出与 Stop 竞争时，保留真实退出码及停止请求的结果，不虚构 kill 成功。
@@ -373,7 +373,7 @@ Pi Durable 将 `ExecutionEnv` 的 shell 部分桥接到新的命令执行，同�
 - AC14 — 在每个已接入运行时中，真实提供商触发的原生 shell 调用使用新的执行，显式终端调用复用所选 PTY；两者均显示实时输出、返回正确结果且不切换模式。证据与模拟事件和单元测试分开记录。（验证：真实提供商支持的 Electron 场景；负责人：运行时集成）
 - AC15 — Pi 与 Durable 的显式 Bash 后台启动和运行中转后台，为同一次执行返回有类型的运行回执，不重启、不伪造退出码、不重复工具结果；后台／Stop／退出竞争确定结算，并保留显式执行期限。（验证：原生 SDK 契约测试及真实进程身份／输出采集；负责人：shell 适配器）
 - AC16 — 停止智能体只终止其范围内归 turn 所有的命令，已转后台 pipe 任务和持久终端 dev server 继续运行；yield 和运行时连接替换后，任务读取／停止／列表仍可使用，不擅自启动模型轮次。（验证：原生运行时与 Electron 停止／后台场景；负责人：TerminalService）
-- AC17 — 终端忙碌时拒绝新命令，获授权的 stdin 即使在输出等待期间也能到达预期运行中的 REPL；程序／控制 revision 改变会拒绝过期输入，不将其解释成新 shell 命令。（验证：真实 REPL、并发准入及权限测试；负责人：终端输入协调）
+- AC17 — 终端忙碌时拒绝新命令，获授权的 stdin 即使在输出等待期间也能到达活动命令块内的 REPL；命令块或控制版本改变会拒绝过期输入，不将其解释成新 shell 命令。（验证：真实 REPL、并发准入及权限测试；负责人：终端输入协调）
 - AC18 — 用户接管不受旧运行时取消／释放影响，替换后的运行时未经显式归还不能写入；强制终止失败保持可见、保留注册且清理可重试，不报告虚假成功或按裸 PID 误发。（验证：generation 竞争、故障注入及 Windows/POSIX 打包进程测试；负责人：终端生命周期）
 - AC19 — 序列化单元格帧通过 Canvas 2D 正确处理脏行更新、几何／DPR／字体变化、各视图独立滚动、选择／复制及单次 IME 提交；关闭所有视图后 host 回复仍工作，重新附着恢复同一次执行。（验证：无界面 ABI 验证及真实 Electron 文本／TUI／多视图场景；负责人：终端 renderer）
 - AC20 — 运行时释放后，保留终端可以显式处于无人持有控制权的状态；视图解除附着不授予智能体控制权，进程、清理、控制、shell 事实和操作状态保持合法组合。（验证：状态转换及原生运行时生命周期场景；负责人：TerminalService）

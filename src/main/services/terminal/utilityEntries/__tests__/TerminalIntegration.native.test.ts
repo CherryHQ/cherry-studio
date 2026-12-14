@@ -83,7 +83,7 @@ describe.skipIf(process.platform === 'win32').each([
     await rm(home, { recursive: true, force: true })
     if (customZdotdir) await rm(profiles, { recursive: true, force: true })
   })
-  it('preserves shell state, records real command failure, refuses busy commands and requires user takeover for REPL stdin', async () => {
+  it('preserves shell state, records real command failure, refuses busy commands and rejects stale REPL stdin after takeover', async () => {
     const item = create()
     const id = terminalResourceId.parse(randomUUID())
     const actor = { kind: 'agent' as const, context }
@@ -180,18 +180,25 @@ describe.skipIf(process.platform === 'win32').each([
         controlRevision: state().controlRevision,
         commandId: 'repl',
         programRevision: facts.programRevision,
-        data: '你好\n'
+        data: '你'
       })
-      expect(await item.host.mutate(request)).toEqual({ kind: 'rejected', reason: 'unsupported' })
+      expect(
+        await item.host.mutate({
+          ...request,
+          host: { ...request.host, generation: terminalGeneration.parse(randomUUID()) }
+        })
+      ).toEqual({ kind: 'rejected', reason: 'stale_generation' })
+      expect(await item.host.mutate(request)).toMatchObject({ kind: 'resource' })
       const control = (target: typeof actor | { kind: 'user' }) =>
         item.run({ kind: 'control', target, id, actor: { kind: 'user' }, controlRevision: state().controlRevision })
       await control({ kind: 'user' })
+      expect(await item.run(request.command)).toEqual({ kind: 'rejected', reason: 'stale_control' })
       const userInput = item.mutation({
         kind: 'input',
         id,
         actor: { kind: 'user' },
         controlRevision: state().controlRevision,
-        data: '你好\n'
+        data: '好\n'
       })
       await Promise.all([item.host.mutate(userInput), item.host.mutate(userInput)])
       await vi.waitFor(() => expect(state().command).toMatchObject({ id: 'repl', status: 'completed', exitCode: 0 }))

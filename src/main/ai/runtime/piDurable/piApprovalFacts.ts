@@ -79,12 +79,17 @@ export async function readPiApprovalFacts(
       : undefined
   const terminalCommand =
     name === 'terminal_send' && input.kind === 'command' && typeof input.data === 'string' ? input.data : ''
+  const blockInput =
+    input.kind === 'input' &&
+    terminal?.shellFacts?.kind === 'program' &&
+    terminal.shellFacts.commandId === input.command_id &&
+    terminal.shellFacts.programRevision === input.program_revision
   const disabled =
     ctx.isDisabled(name) ||
     browser === 'deny' ||
     skillAccess?.enabled === false ||
     (name === 'terminal_send' &&
-      (!terminalCommand ||
+      ((!terminalCommand && !blockInput) ||
         !terminal ||
         terminal.control.kind === 'user' ||
         terminal.controlRevision !== input.control_revision))

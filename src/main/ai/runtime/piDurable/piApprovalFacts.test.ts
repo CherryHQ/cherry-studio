@@ -296,7 +296,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     expect(emitted).toEqual([])
   })
 
-  it('rejects raw stdin before requesting approval', async () => {
+  it('rejects unbound stdin and requests separate approval for matching block input', async () => {
     MockApplicationUtils.setService('TerminalService', {
       list: () => [
         {
@@ -317,6 +317,12 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     })
     await expect(handler(event, extCtx)).resolves.toMatchObject({ block: true })
     expect(emitted).toHaveLength(0)
+    const input = { ...event.input, command_id: 'repl', program_revision: 1 }
+    const pending = handler(toolEvent('terminal_send', input), extCtx)
+    await flush()
+    expect(emitted[0]?.request).toMatchObject({ toolName: 'terminal_send', input })
+    toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: true })
+    await pending
   })
 
   it('checks persistent PowerShell submissions with the PowerShell policy', async () => {

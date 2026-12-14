@@ -343,10 +343,10 @@ export class TerminalHost {
           return rejected('unsupported')
         if (command.commandId !== facts.commandId || command.programRevision !== facts.programRevision)
           return rejected('stale_control')
-        // Shell markers identify the command, not successive foreground programs within it.
-        if (command.kind === 'input') return rejected('unsupported')
+        // A compound command shares one input target across its foreground programs.
+        data = command.kind === 'interrupt' ? '\x03' : command.data
+        if (!data || data.includes('\0') || Buffer.byteLength(data) > 32 * 1024) return rejected('unsupported')
         claim()
-        data = '\x03'
       } else {
         if (resource.state.control.kind !== 'user') return rejected('stale_control')
         if (command.kind === 'key') {
@@ -383,10 +383,8 @@ export class TerminalHost {
         else return rejected('unsupported')
       }
       if (
-        ((command.actor.kind === 'user' &&
-          (resource.state.shellFacts?.kind !== 'program' ||
-            [3, 4, 26].some((code) => data.includes(String.fromCharCode(code))))) ||
-          command.kind === 'interrupt') &&
+        (resource.state.shellFacts?.kind !== 'program' ||
+          [3, 4, 26].some((code) => data.includes(String.fromCharCode(code)))) &&
         data
       )
         resource.state.shellFacts = { kind: 'unknown' }

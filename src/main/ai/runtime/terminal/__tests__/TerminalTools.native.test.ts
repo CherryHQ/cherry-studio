@@ -106,7 +106,7 @@ describe.skipIf(process.platform === 'win32')('native terminal tool adapters', {
         control_revision: terminal.controlRevision,
         prompt_revision: terminal.shellFacts.revision,
         kind: 'command',
-        data: 'printf from-%s server; sleep 30',
+        data: 'printf from-%s server; read -r first; read -r second; printf "pair:%s:%s" "$first" "$second"; sleep 30',
         yield_ms: 100
       },
       { thread: 'native-root', id: 'server' }
@@ -124,6 +124,23 @@ describe.skipIf(process.platform === 'win32')('native terminal tool adapters', {
     const state = service.list(tools.conversationId)[0]
     const facts = state.shellFacts
     if (facts?.kind !== 'program') throw new Error('No foreground program')
+    const input = {
+      kind: 'input',
+      terminal_id: state.id,
+      control_revision: state.controlRevision,
+      command_id: facts.commandId,
+      program_revision: facts.programRevision
+    }
+    const send = (data: string, id: string) =>
+      tools.execute('terminal_send', { ...input, data }, { thread: call.thread, id })
+    expect(await send('a', 'partial')).toMatchObject({ kind: 'resource' })
+    expect(await send('a', 'partial')).toMatchObject({ kind: 'resource' })
+    expect(await send('b\n', 'first')).toMatchObject({ kind: 'resource' })
+    expect(await send('c\n', 'second')).toMatchObject({ kind: 'resource' })
+    await vi.waitFor(async () => {
+      const read = await tools.execute('terminal_read', { terminal_id: state.id }, { ...call, id: 'verify' })
+      expect(read).toMatchObject({ output: expect.stringContaining('pair:ab:c') })
+    })
     await tools.execute(
       'terminal_signal',
       {
@@ -135,6 +152,7 @@ describe.skipIf(process.platform === 'win32')('native terminal tool adapters', {
       { thread: 'native-root', id: 'interrupt' }
     )
     await vi.waitFor(() => expect(service.list(tools.conversationId)[0]?.shellFacts?.kind).toBe('prompt'))
+    expect(await send('exit\n', 'late')).toMatchObject({ kind: 'rejected' })
     expect(service.list(tools.conversationId)[0]?.process.kind).toBe('running')
   })
 })
