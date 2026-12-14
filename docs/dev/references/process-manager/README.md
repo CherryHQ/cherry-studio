@@ -2,6 +2,7 @@
 description: Registry ownership, startup state, and bounded shutdown for app-owned external child processes
 sources:
   - src/main/services/process/
+  - src/main/utils/ProcessRegistry.ts
   - src/main/services/CodeBuddyWebUiService.ts
   - src/main/services/LocalAgentWebUiService.ts
   - src/main/services/OpenClawService.ts
@@ -18,7 +19,7 @@ Readiness probes, configuration rollback, diagnostics, and discovery of external
 
 ## Scope
 
-Each host owns a separate `ProcessRegistry`. The registry enforces unique IDs, releases only the matching entry, and closes admission before dispatching shutdown. It has no Electron or application-container dependencies. The owner supplies the stop operation and decides what confirms cleanup.
+Each host owns a separate instance of [`ProcessRegistry`](../../../../src/main/utils/ProcessRegistry.ts). The registry enforces unique IDs, releases only the matching entry, and closes admission before dispatching shutdown. It has no Electron or application-container dependencies. The owner supplies the stop operation and decides what confirms cleanup.
 
 Main uses the following layers:
 

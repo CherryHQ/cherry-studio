@@ -2,9 +2,9 @@ import type { ChildProcess, SpawnOptions } from 'node:child_process'
 
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { ProcessRegistry } from '@main/utils/ProcessRegistry'
 
 import { ChildProcessHandle } from './ChildProcessHandle'
-import { ProcessRegistry } from './ProcessRegistry'
 import type { ChildProcessOptions } from './types'
 import { ProcessState } from './types'
 
