@@ -22,7 +22,8 @@ import type { ChatPanePosition } from '@renderer/components/chat/shell/paneLayou
 import ConversationComposerSlot from '@renderer/components/composer/ConversationComposerSlot'
 import {
   AgentConversationControls,
-  type AgentConversationControlsProps
+  type AgentConversationControlsProps,
+  WorkspaceControl
 } from '@renderer/components/composer/variants/agent/AgentConversationControls'
 import {
   type AgentComposerLaunchOptions,
@@ -41,8 +42,9 @@ import { useAgentWorkspaceWarning } from '@renderer/hooks/agent/useAgentWorkspac
 import { useLocalAgentSessionInfo } from '@renderer/hooks/agent/useLocalAgentSessionInfo'
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useCurrentTabId, useIsActiveTab } from '@renderer/hooks/tab'
-import { ipcApi } from '@renderer/ipc'
+import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { toast } from '@renderer/services/toast'
 import type { GetAgentResponse } from '@renderer/types/agent'
 import type { ConversationCenterSlot, PaneManualToggleSignal } from '@renderer/types/conversationLayout'
 import type { Citation } from '@renderer/types/message'
@@ -54,9 +56,10 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { getLocalRuntimeCapabilities, isAcpLocalAgentProtocol } from '@shared/ai/localAgent'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
+import type { WorkspaceEnvironmentProgress } from '@shared/ipc/schemas/agent'
 
 import AgentChatMain from './AgentChatMain'
 import AgentComposerSlot from './AgentComposerSlot'
@@ -68,6 +71,14 @@ import {
   AgentTaskProgressCapsule,
   useAgentRightPaneActions
 } from './components/AgentRightPane'
+import {
+  getUserWorkspaceId,
+  type PendingEnvironmentProvision,
+  useWorkspaceEnvironmentBarData,
+  WORKSPACE_ENVIRONMENT_CANCELLED_CODE,
+  WorkspaceEnvironmentBadge,
+  WorkspaceEnvironmentComposerBar
+} from './components/WorkspaceEnvironmentAction'
 import { locateAgentMessageInList, scrollAgentMessageListToEnd } from './messages/agentMessageListAdapter'
 import type { CreateAgentSessionDefaults } from './types'
 import { type AgentChatRuntimeState, useAgentChatRuntimeState } from './useAgentChatRuntimeState'
@@ -153,6 +164,8 @@ interface AgentChatProps {
   onStartNewTaskConversation?: (agentId: string) => void
   onMissingAgentSelectionAgentChange?: (agentId: string | null) => void | Promise<void>
   onSessionWorkspaceChange?: (workspaceId: string | null) => void | Promise<void>
+  /** Activates or refreshes a Session after binding or provisioning a workspace environment. */
+  onEnvironmentSessionUpdated?: (session: AgentSessionEntity) => void
   onVisibleAgentChange?: (agentId: string) => void
   onVisibleWorkspaceChange?: (workspaceId: string) => void
   selectingMissingAgent?: boolean
@@ -224,6 +237,7 @@ const AgentChat = ({
   onStartNewTaskConversation,
   onMissingAgentSelectionAgentChange,
   onSessionWorkspaceChange,
+  onEnvironmentSessionUpdated,
   onVisibleAgentChange,
   onVisibleWorkspaceChange,
   selectingMissingAgent,
@@ -249,6 +263,7 @@ const AgentChat = ({
   const [modelSwitchConfirmOpen, setModelSwitchConfirmOpen] = useState(false)
   const [skipModelSwitchConfirmation, setSkipModelSwitchConfirmation] = useState(false)
   const [sessionAgentChanging, setSessionAgentChanging] = useState(false)
+  const [environmentBusy, setEnvironmentBusy] = useState(false)
 
   const sessionSnapshot = conversationBootstrap.session
   const visibleAgentId = sessionSnapshot?.agentId ?? null
@@ -280,7 +295,8 @@ const AgentChat = ({
   const { updateSession, reassignSessionAgent } = useUpdateSession()
   const { updateAgent } = useUpdateAgent()
   const agentModelFilter = useAgentModelFilter(activeAgent?.type)
-  const workspacePath = visibleWorkspace?.type === 'user' ? visibleWorkspace.path : undefined
+  const workspacePath =
+    sessionSnapshot && visibleWorkspace?.type === 'user' ? getSessionWorkingDirectory(sessionSnapshot) : undefined
   const workspaceWarning = useAgentWorkspaceWarning(workspacePath)
   const citationPanelCitations =
     citationPanelState && citationPanelState.sessionId === currentSessionId ? citationPanelState.citations : null
@@ -443,11 +459,12 @@ const AgentChat = ({
   )
   const handleSessionWorkspaceChange = useCallback(
     (workspaceId: string | null) => {
+      if (environmentBusy) return
       runAfterFileNavigation(() => {
         void onSessionWorkspaceChange?.(workspaceId)
       })
     },
-    [onSessionWorkspaceChange, runAfterFileNavigation]
+    [environmentBusy, onSessionWorkspaceChange, runAfterFileNavigation]
   )
   const handleCreateEmptySession = useCallback(() => {
     if (!sessionSnapshot || !onCreateEmptySession) return
@@ -570,28 +587,32 @@ const AgentChat = ({
         activeAgent={activeAgent ?? null}
         conversationControls={
           activeAgent ? (
-            <AgentTopBarControls
-              agent={activeAgent}
-              localSessionId={sessionSnapshot.id}
-              localView={localView}
-              model={activeModel}
-              workspace={sessionSnapshot.workspace}
-              workspaceId={sessionSnapshot.workspace?.type === 'system' ? null : sessionSnapshot.workspaceId}
-              workspaceChanging={replacingSessionWorkspace}
-              workspaceWarning={workspaceWarning}
-              selectAgentLabel={t('chat.alerts.select_agent')}
-              selectModelLabel={t('button.select_model')}
-              selectWorkspaceLabel={t('agent.session.workspace_selector.placeholder')}
-              shouldAutoSelectCreatedAgent
-              agentTriggerMode={isEmptyConversation ? 'selector' : 'edit'}
-              canChangeModel
-              showModelControl={false}
-              onAgentChange={handleSessionAgentChange}
-              onModelSelect={(model) => handleAgentModelChange(model, true)}
-              onWorkspaceChange={canChangeWorkspace ? handleSessionWorkspaceChange : undefined}
-              modelFilter={agentModelFilter}
-              onAgentDialogCloseAutoFocus={handleRestoreComposerFocus}
-            />
+            <div className="flex min-w-0 items-center gap-1">
+              <AgentTopBarControls
+                agent={activeAgent}
+                localSessionId={sessionSnapshot.id}
+                localView={localView}
+                model={activeModel}
+                workspace={sessionSnapshot.workspace}
+                workspaceId={sessionSnapshot.workspace?.type === 'system' ? null : sessionSnapshot.workspaceId}
+                workspaceChanging={replacingSessionWorkspace || environmentBusy}
+                workspaceWarning={workspaceWarning}
+                selectAgentLabel={t('chat.alerts.select_agent')}
+                selectModelLabel={t('button.select_model')}
+                selectWorkspaceLabel={t('agent.session.workspace_selector.placeholder')}
+                shouldAutoSelectCreatedAgent
+                agentTriggerMode={isEmptyConversation ? 'selector' : 'edit'}
+                canChangeModel
+                showModelControl={false}
+                hideWorkspace={canChangeWorkspace}
+                onAgentChange={handleSessionAgentChange}
+                onModelSelect={(model) => handleAgentModelChange(model, true)}
+                onWorkspaceChange={canChangeWorkspace ? handleSessionWorkspaceChange : undefined}
+                modelFilter={agentModelFilter}
+                onAgentDialogCloseAutoFocus={handleRestoreComposerFocus}
+              />
+              {!isEmptyConversation && Boolean(sessionSnapshot.environment) && <WorkspaceEnvironmentBadge />}
+            </div>
           ) : undefined
         }
         showSidebarControls={showResourceListControls}
@@ -632,6 +653,11 @@ const AgentChat = ({
         onStartNewTaskConversation={onStartNewTaskConversation}
         composerLaunchOptions={composerLaunchOptions}
         openDiagnosticReport={canReviewDiagnosticReport ? openDiagnosticReport : undefined}
+        canChangeWorkspace={canChangeWorkspace}
+        workspaceChanging={replacingSessionWorkspace}
+        onWorkspaceChange={canChangeWorkspace ? handleSessionWorkspaceChange : undefined}
+        onEnvironmentBusyChange={setEnvironmentBusy}
+        onEnvironmentSessionUpdated={onEnvironmentSessionUpdated}
       />
     )
   }
@@ -742,6 +768,11 @@ interface AgentChatSessionCenterProps {
   onStartNewTaskConversation?: (agentId: string) => void
   composerLaunchOptions?: AgentComposerLaunchOptions
   openDiagnosticReport?: (description?: string) => void
+  canChangeWorkspace?: boolean
+  workspaceChanging?: boolean
+  onWorkspaceChange?: (workspaceId: string | null) => void | Promise<void>
+  onEnvironmentBusyChange?: (busy: boolean) => void
+  onEnvironmentSessionUpdated?: (session: AgentSessionEntity) => void
 }
 
 const AgentChatSessionCenter = ({
@@ -764,10 +795,127 @@ const AgentChatSessionCenter = ({
   onCreateEmptySession,
   onStartNewTaskConversation,
   composerLaunchOptions,
-  openDiagnosticReport
+  openDiagnosticReport,
+  canChangeWorkspace = false,
+  workspaceChanging = false,
+  onWorkspaceChange,
+  onEnvironmentBusyChange,
+  onEnvironmentSessionUpdated
 }: AgentChatSessionCenterProps) => {
   const { t } = useTranslation()
   const [localRestoreUnavailable, setLocalRestoreUnavailable] = useState<boolean>()
+  const [pendingProvision, setPendingProvision] = useState<PendingEnvironmentProvision | null>(null)
+  const [operationId, setOperationId] = useState<string | null>(null)
+  const [environmentSwitching, setEnvironmentSwitching] = useState(false)
+  const [progress, setProgress] = useState<{ pluginId: string; value: WorkspaceEnvironmentProgress } | null>(null)
+  const userWorkspaceId = getUserWorkspaceId(session)
+  const environmentBarData = useWorkspaceEnvironmentBarData(isEmptyConversation ? userWorkspaceId : null)
+  const lastSessionContextRef = useRef({ sessionId: session.id, workspaceId: session.workspaceId })
+
+  // Keep deferred provision selection across React Activity hide/reveal; reset only on real session/workspace switches.
+  useEffect(() => {
+    const prev = lastSessionContextRef.current
+    if (prev.sessionId !== session.id || prev.workspaceId !== session.workspaceId) {
+      lastSessionContextRef.current = { sessionId: session.id, workspaceId: session.workspaceId }
+      setPendingProvision(null)
+    }
+  }, [session.id, session.workspaceId])
+
+  useEffect(() => {
+    if (
+      !pendingProvision ||
+      operationId !== null ||
+      !userWorkspaceId ||
+      environmentBarData.workspaceId !== userWorkspaceId
+    ) {
+      return
+    }
+    const stillAvailable = environmentBarData.provisioners.some(
+      (item) => item.pluginId === pendingProvision.pluginId && item.provisionerId === pendingProvision.provisionerId
+    )
+    if (!stillAvailable) {
+      setPendingProvision(null)
+    }
+  }, [environmentBarData.provisioners, environmentBarData.workspaceId, operationId, pendingProvision, userWorkspaceId])
+
+  const environmentBusy = operationId !== null || environmentSwitching
+  useEffect(() => {
+    onEnvironmentBusyChange?.(environmentBusy)
+    return () => onEnvironmentBusyChange?.(false)
+  }, [environmentBusy, onEnvironmentBusyChange])
+
+  useIpcOn('agent.workspace.environment.progress', (event) => {
+    if (event.operationId === operationId && pendingProvision) {
+      setProgress({ pluginId: pendingProvision.pluginId, value: event.progress })
+    }
+  })
+
+  const handleSelectEnvironment = useCallback(
+    async (environmentId: string | null) => {
+      if (!canChangeWorkspace || environmentSwitching) return
+      setEnvironmentSwitching(true)
+      try {
+        const updated = await ipcApi.request('agent.workspace.environment.set_session_environment', {
+          sessionId: session.id,
+          environmentId
+        })
+        onEnvironmentSessionUpdated?.(updated)
+      } catch (error) {
+        logger.error('Failed to update session workspace environment', error as Error)
+        toast.error({ title: t('agent.session.derived_workspace.create_failed') })
+      } finally {
+        setEnvironmentSwitching(false)
+      }
+    },
+    [canChangeWorkspace, environmentSwitching, onEnvironmentSessionUpdated, session.id, t]
+  )
+
+  const sendMessageWithProvision = useCallback<AgentChatRuntimeState['sendMessage']>(
+    async (message, options) => {
+      if (pendingProvision && isEmptyConversation && userWorkspaceId && session.agentId) {
+        const id = crypto.randomUUID()
+        setOperationId(id)
+        try {
+          const updated = await ipcApi.request('agent.workspace.environment.create_session', {
+            operationId: id,
+            sessionId: session.id,
+            agentId: session.agentId,
+            name: session.name,
+            model: session.model ?? null,
+            workspaceId: userWorkspaceId,
+            pluginId: pendingProvision.pluginId,
+            provisionerId: pendingProvision.provisionerId,
+            options: pendingProvision.options as never
+          })
+          setPendingProvision(null)
+          onEnvironmentSessionUpdated?.(updated)
+        } catch (error) {
+          if ((error as { code?: string }).code !== WORKSPACE_ENVIRONMENT_CANCELLED_CODE) {
+            logger.error('Failed to create workspace environment session', error as Error)
+            toast.error({ title: t('agent.session.derived_workspace.create_failed') })
+          }
+          return false
+        } finally {
+          setOperationId(null)
+          setProgress(null)
+        }
+      }
+      return runtime.sendMessage(message, options)
+    },
+    [
+      isEmptyConversation,
+      onEnvironmentSessionUpdated,
+      pendingProvision,
+      runtime,
+      session.agentId,
+      session.id,
+      session.model,
+      session.name,
+      t,
+      userWorkspaceId
+    ]
+  )
+
   const localRuntime = activeAgent?.type === 'local' ? activeAgent.localRuntime : undefined
   const localCapabilities = localRuntime ? getLocalRuntimeCapabilities(localPresetId) : undefined
   const checkLocalRestore = !!onStartNewTaskConversation && localCapabilities?.supportsSessionRestoreCheck === true
@@ -776,7 +924,7 @@ const AgentChatSessionCenter = ({
   const tabId = useCurrentTabId()
   const isActiveTab = useIsActiveTab()
   const sessionId = session.id
-  const workspacePath = session.workspace?.path
+  const workspacePath = getSessionWorkingDirectory(session)
   const { sendMessage } = runtime
   const sendText = useCallback((text: string) => sendMessage({ text }), [sendMessage])
   const usesSessionLease = localRuntime?.enabled === true && isAcpLocalAgentProtocol(localPresetId)
@@ -837,11 +985,11 @@ const AgentChatSessionCenter = ({
           isMultiSelectMode={isMultiSelectMode}
           session={session}
           sessionId={runtime.sessionId}
-          sendMessage={runtime.sendMessage}
+          sendMessage={sendMessageWithProvision}
           stop={runtime.stop}
           isStreaming={runtime.isPending}
           messages={runtime.uiMessages}
-          sendDisabled={composerPending}
+          sendDisabled={composerPending || operationId !== null || environmentSwitching}
           onAgentChange={onAgentChange}
           agentChanging={agentChanging}
           onModelSelect={onModelSelect}
@@ -852,6 +1000,43 @@ const AgentChatSessionCenter = ({
           cancelEditing={runtime.cancelEditing}
           resendEditedMessage={runtime.resendEditedMessage}
           providerQuotaExhausted={runtime.providerQuotaExhausted}
+          aboveControls={
+            canChangeWorkspace ? (
+              <WorkspaceEnvironmentComposerBar
+                session={session}
+                leadingControl={
+                  <WorkspaceControl
+                    workspace={
+                      session.workspace && session.environment
+                        ? {
+                            ...session.workspace,
+                            name: session.environment.name,
+                            path: session.environment.path
+                          }
+                        : session.workspace
+                    }
+                    workspaceId={session.workspace?.type === 'system' ? null : session.workspaceId}
+                    workspaceChanging={workspaceChanging || environmentBusy}
+                    workspaceWarning={workspaceWarning}
+                    selectWorkspaceLabel={t('agent.session.workspace_selector.placeholder')}
+                    side="top"
+                    compact
+                    onWorkspaceChange={onWorkspaceChange}
+                  />
+                }
+                pendingProvision={pendingProvision}
+                onPendingProvisionChange={setPendingProvision}
+                onSelectEnvironment={handleSelectEnvironment}
+                environmentChanging={workspaceChanging || environmentSwitching}
+                operationId={operationId}
+                progress={progress}
+                onCancelProvision={() => {
+                  if (operationId) void ipcApi.request('agent.workspace.environment.cancel', { operationId })
+                }}
+                data={environmentBarData}
+              />
+            ) : undefined
+          }
         />
       )}
     </div>
@@ -862,7 +1047,7 @@ const AgentChatSessionCenter = ({
       sessionMessagesEnabled={sessionMessagesEnabled}
       agentId={agentId}
       sessionId={runtime.sessionId}
-      workspacePath={session.workspace?.path}
+      workspacePath={workspacePath}
       messages={runtime.uiMessages}
       historyActions={runtime.historyActions}
       activeAgent={activeAgent}
@@ -953,8 +1138,8 @@ function AgentChatLayout({
       streamingLayers={streamingLayers}
       isMessageHistoryLoading={isMessageHistoryLoading}
       workspaceId={sessionSnapshot?.workspaceId}
-      workspacePath={sessionSnapshot?.workspace?.path}
-      workspaceName={sessionSnapshot?.workspace?.name}
+      workspacePath={sessionSnapshot ? getSessionWorkingDirectory(sessionSnapshot) : undefined}
+      workspaceName={sessionSnapshot?.environment?.name ?? sessionSnapshot?.workspace?.name}
       workspaceType={sessionSnapshot?.workspace?.type}
       messages={messages}
       partsByMessageId={partsByMessageId}
