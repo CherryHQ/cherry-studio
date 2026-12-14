@@ -7,6 +7,7 @@ import type {
   UtilityProcessStreamContext
 } from '../../../core/utilityProcess/runtime/serveUtilityProcess'
 import type { UtilityProcessStreamFrame } from '../../../core/utilityProcess/types'
+import { ProcessRegistry } from '../../process/ProcessRegistry'
 import {
   terminalLaunch,
   type TerminalActor,
@@ -51,13 +52,12 @@ const rejected = (reason: Extract<TerminalReceipt, { kind: 'rejected' }>['reason
 })
 
 export class TerminalHost {
-  private readonly resources = new Map<TerminalResourceId, Resource>()
+  private readonly resources = new ProcessRegistry<TerminalResourceId, Resource>()
   private readonly contexts = new Map<string, TerminalContext>()
   private readonly operations = new Map<TerminalOperationId, Operation>()
   private readonly waiters = new Set<() => void>()
   private sequence = 0
   private admissionRevision = 0
-  private sealed = false
   private version = 0
   private runtime?: Promise<GhosttyRuntime>
 
@@ -141,7 +141,7 @@ export class TerminalHost {
   private async apply(input: TerminalMutation): Promise<TerminalReceipt> {
     const command = input.command
     if (command.kind === 'bind') {
-      if (this.sealed || input.admissionRevision !== this.admissionRevision) return rejected('closing')
+      if (this.resources.sealed || input.admissionRevision !== this.admissionRevision) return rejected('closing')
       const previous = this.contexts.get(command.context.contextId)
       if (previous && command.context.revision <= previous.revision && !sameContext(previous, command.context))
         return rejected('stale_context')
@@ -194,9 +194,9 @@ export class TerminalHost {
       return { kind: 'context', context: { ...command.context, revision: command.nextRevision } }
     }
     if (command.kind === 'start') {
-      if (this.sealed || input.admissionRevision !== this.admissionRevision) return rejected('closing')
+      if (this.resources.sealed || input.admissionRevision !== this.admissionRevision) return rejected('closing')
       if (!this.current(command.context)) return rejected('stale_context')
-      if (this.resources.has(command.id)) return rejected('identity_conflict')
+      if (this.resources.get(command.id)) return rejected('identity_conflict')
       if ([...this.resources.values()].filter((item) => item.state.kind === command.launch.kind).length >= 4)
         return rejected('capacity_exceeded')
       if (command.launch.kind === 'pty' && command.retention.kind !== 'session') return rejected('unsupported')
@@ -345,12 +345,12 @@ export class TerminalHost {
         }
       })
     }
-    this.resources.set(command.id, resource)
+    this.resources.register(command.id, resource)
     this.changed(resource)
     try {
       if (launch.kind === 'pty') {
         const runtime = await this.engine()
-        if (resource.state.cleanup !== 'none' || this.sealed) {
+        if (resource.state.cleanup !== 'none' || this.resources.sealed) {
           await this.stop(resource, 'conversation_closed')
           return this.result(resource)
         }
@@ -450,16 +450,15 @@ export class TerminalHost {
     if (!this.matches(host)) return false
     const resource = this.resources.get(id)
     if (!resource || resource.state.cleanup !== 'confirmed' || resource.writes) return false
-    this.resources.delete(id)
+    this.resources.release(id, resource)
     this.version++
     return true
   }
 
   async seal(host: TerminalHostIdentity, admissionRevision: number): Promise<TerminalResourceState[]> {
     if (!this.matches(host)) throw new Error('Stale terminal generation')
-    this.sealed = true
     this.admissionRevision = Math.max(this.admissionRevision, admissionRevision)
-    await Promise.all([...this.resources.values()].map((resource) => this.stop(resource, 'conversation_closed')))
+    await this.resources.seal((resource) => this.stop(resource, 'conversation_closed'))
     return [...this.resources.values()].map((resource) => snapshotTerminalResource(resource.state))
   }
 
