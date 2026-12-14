@@ -35,6 +35,13 @@ import { McpLogo } from '@renderer/components/icons/SvgIcon'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import { isSettingsPath } from '@shared/data/types/settingsPath'
 
+// Saved recent visits can still point to settings pages without a menu entry.
+const nonMenuSectionTitles = new Map([
+  ['/settings/search', 'common.search'],
+  ['/settings/api-gateway', 'apiGateway.title'],
+  ['/settings/usage', 'settings.usage.title']
+])
+
 /** Resolve the section label without changing the default settings tab title. */
 export function getSettingsSectionTitleKey(url: string): string | undefined {
   if (!isSettingsPath(url)) return undefined
@@ -42,7 +49,7 @@ export function getSettingsSectionTitleKey(url: string): string | undefined {
   if (pathname === undefined) return undefined
   return (
     settingsMenu.find(({ route }) => pathname === route || pathname.startsWith(`${route}/`))?.titleKey ??
-    (pathname === '/settings/search' ? 'common.search' : undefined)
+    nonMenuSectionTitles.get(pathname)
   )
 }
 export interface SettingsMenuEntry {
