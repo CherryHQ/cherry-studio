@@ -9,7 +9,7 @@ import type { BatchMutationResult } from '@shared/types/file/ipc'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
-import { dismissOnboarding, resizeGlobalSidebar, selectSidebarApp } from '../helpers/navigation'
+import { dismissOnboarding, selectSidebarApp } from '../helpers/navigation'
 import { openSettingsSection } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
 
@@ -129,24 +129,18 @@ export async function ctrlWheelZoom(app: RegressionApp, mainWindow: Page, testIn
     return state
   }
   const detach = async () => {
-    const sidebarWidth = await resizeGlobalSidebar(page, 6)
-    try {
-      const strip = page.getByTestId('app-shell-tab-strip')
-      const tab = detachedTabId
-        ? strip.locator(`[data-tab-id="${detachedTabId}"]`)
-        : strip.getByRole('button', { name: 'Knowledge Base', exact: true })
-      if (!detachedTabId) {
-        const tabId = await tab.getAttribute('data-tab-id')
-        if (!tabId) throw new Error('Knowledge Base tab ID is missing')
-        detachedTabId = tabId
-        await screenshot(page, 'ZOOM-01 tab identity before detach')
-      }
-      await tab.click({ button: 'right' })
-      await page.getByRole('menuitem', { name: 'Open in New Window', exact: true }).click()
-    } finally {
-      await page.bringToFront()
-      await resizeGlobalSidebar(page, sidebarWidth)
+    const strip = page.getByTestId('app-shell-tab-strip')
+    const tab = detachedTabId
+      ? strip.locator(`[data-tab-id="${detachedTabId}"]`)
+      : strip.getByRole('button', { name: 'Knowledge Base', exact: true })
+    if (!detachedTabId) {
+      const tabId = await tab.getAttribute('data-tab-id')
+      if (!tabId) throw new Error('Knowledge Base tab ID is missing')
+      detachedTabId = tabId
+      await screenshot(page, 'ZOOM-01 tab identity before detach')
     }
+    await tab.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Open in New Window', exact: true }).click()
     child = await app.window('/windows/subWindow/', detachedTabId)
     await child.bringToFront()
     await child.locator('[data-ui~="knowledge.view"]:visible').waitFor({ state: 'visible' })
