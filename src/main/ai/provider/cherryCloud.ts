@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { t } from '@main/i18n'
 import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { ENDPOINT_TYPE, type EndpointType, type UniqueModelId } from '@shared/data/types/model'
 
@@ -26,6 +27,54 @@ const UNSAFE_FORWARD_HEADERS = new Set([
   'x-cherry-internal-request-token',
   'x-cherry-internal-usage-token'
 ])
+
+const RETRYABLE_TRANSPORT_CODES = new Set([
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ECONNABORTED',
+  'ETIMEDOUT',
+  'ENOTFOUND',
+  'ENETUNREACH',
+  'ENETDOWN',
+  'EHOSTUNREACH',
+  'EAI_AGAIN',
+  'EPIPE',
+  'UND_ERR_SOCKET',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT'
+])
+
+function hasHttpStatus(
+  error: Error & { status?: unknown; statusCode?: unknown; response?: { status?: unknown } }
+): boolean {
+  return (
+    typeof error.status === 'number' ||
+    typeof error.statusCode === 'number' ||
+    typeof error.response?.status === 'number'
+  )
+}
+
+function isSyncTransportError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  if (error.name === 'AbortError' || error.message === 'net::ERR_ABORTED' || hasHttpStatus(error)) return false
+  if (error.name === 'TimeoutError') return true
+  if (error.name === 'TypeError' && /^(?:fetch failed|failed to fetch)$/i.test(error.message)) return true
+
+  const isTransport = (candidate: Error) =>
+    (candidate.name === 'Error' && /^net::ERR_[A-Z0-9_]+$/.test(candidate.message)) ||
+    ('code' in candidate && typeof candidate.code === 'string' && RETRYABLE_TRANSPORT_CODES.has(candidate.code))
+
+  if (isTransport(error)) return true
+  const { cause } = error
+  return (
+    cause instanceof Error &&
+    cause.name !== 'AbortError' &&
+    cause.message !== 'net::ERR_ABORTED' &&
+    !hasHttpStatus(cause) &&
+    isTransport(cause)
+  )
+}
 
 export class ModelUnavailableError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -73,6 +122,12 @@ export function buildCherryCloudProviderConfig(
       try {
         availability = await service.syncEntitledModelsIfStale()
       } catch (error) {
+        if (isSyncTransportError(error)) {
+          throw Object.assign(new ModelUnavailableError(t('chat.cherry_cloud.unreachable'), { cause: error }), {
+            statusCode: 503,
+            providerErrorCategory: 'network' as const
+          })
+        }
         throw new ModelUnavailableError('Cherry Cloud model availability could not be refreshed', { cause: error })
       }
       // Quota is left to the server: its refusal carries the plan's wording and recovery time.

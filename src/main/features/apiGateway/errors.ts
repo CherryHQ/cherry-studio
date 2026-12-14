@@ -99,8 +99,12 @@ function detailsOf(error: unknown): ProviderDetails | undefined {
 export function objectGatewayError(error: unknown, fallback: SerializedError, format: OutputFormat): Error {
   error = getTerminalModelError(error)
   if (UnsupportedFunctionalityError.isInstance(error)) return error
-  const status = extractError(error).status
-  const retained = { ...internalGatewayError(error, fallback), ...(status !== undefined && { statusCode: status }) }
+  const extracted = extractError(error)
+  const status = extracted.status
+  const omitCause = extracted.name === 'ModelUnavailableError' && status === 503 && extracted.category === 'network'
+  const retained = omitCause
+    ? { ...fallback, statusCode: status, ...(extracted.message && { message: extracted.message }) }
+    : { ...internalGatewayError(error, fallback), ...(status !== undefined && { statusCode: status }) }
   const { statusCode, errorResponse } =
     format === 'anthropic'
       ? transformAnthropicError(retained)
