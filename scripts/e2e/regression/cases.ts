@@ -712,6 +712,13 @@ export const REGRESSION_CASES = [
     capabilities: ['desktopAutomation']
   },
   {
+    id: 'MP-124',
+    title: 'Open chat message links in built-in browser and return to conversation',
+    tasks: ['daily-20261214', 'browser'],
+    phase: 'browser',
+    capabilities: []
+  },
+  {
     id: 'MP-122',
     title: 'Open and navigate web pages in the built-in browser',
     tasks: ['browser'],

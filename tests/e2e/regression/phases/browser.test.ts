@@ -15,6 +15,11 @@ import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/scre
 import { expect, test } from '../fixture'
 import { selectSidebarApp } from '../helpers/navigation'
 import { openSettingsSection } from '../helpers/settings'
+import { chatLinkBuiltInBrowser } from '../scenarios/chatLinkBuiltInBrowser'
+
+test(...caseDefinition('MP-124'), async ({ app, mainWindow: page }, testInfo) => {
+  await chatLinkBuiltInBrowser(app, page, testInfo)
+})
 
 test(...caseDefinition('MP-122'), async ({ mainWindow: page }, testInfo) => {
   const attachScreenshot = async (name: string) => {
