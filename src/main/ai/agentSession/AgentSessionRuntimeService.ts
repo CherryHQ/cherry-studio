@@ -108,6 +108,7 @@ import {
   type AgentPermissionMode,
   type UpdateAgentDto
 } from '@shared/data/api/schemas/agents'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
 import type { CherryMessagePart, CherryUIMessage, MessageSnapshot } from '@shared/data/types/message'
 import {
@@ -2700,7 +2701,7 @@ export class AgentSessionRuntimeService extends BaseService {
     agent: AgentEntity | null = agentService.getAgent(entry.agentId)
   ): AgentSessionConnectionTarget {
     const localWorkingDirectory =
-      entry.agentType === 'local' ? agentSessionService.getById(entry.sessionId).workspace.path : undefined
+      entry.agentType === 'local' ? getSessionWorkingDirectory(agentSessionService.getById(entry.sessionId)) : undefined
     const turn = this.currentTurn(entry)
     const localPermissionMode =
       entry.agentType === 'local' && !entry.secondaryContextId ? agent?.configuration?.permission_mode : undefined
