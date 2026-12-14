@@ -1006,4 +1006,114 @@ describe('DeepSeekHarnessService', () => {
       expect(statusPayloads()).toEqual([{ status: 'stopped' }])
     })
   })
+
+  describe('plugin sync', () => {
+    let dshHome: string
+    const teams = '@nanmicoder/dsh-agent-teams'
+
+    beforeEach(async () => {
+      dshHome = await mkdtemp(path.join(tmpdir(), 'dsh-plugin-sync-'))
+      mocks.appGetPath.mockImplementation((key: string) => {
+        if (key === 'external.deepseek_harness.config') return dshHome
+        throw new Error(`Unexpected application.getPath(${key})`)
+      })
+      const web = path.join(dshHome, 'profiles', 'web')
+      await mkdir(web, { recursive: true })
+      await writeFile(
+        path.join(web, 'package.json'),
+        JSON.stringify({
+          dependencies: { [teams]: '0.1.33', 'dsh-plugin-other': '2.0.0' },
+          dsh: { profile: { bundles: [teams, 'dsh-plugin-other'] } }
+        })
+      )
+    })
+
+    afterEach(async () => {
+      await rm(dshHome, { recursive: true, force: true })
+    })
+
+    function spawnedArgs(call: number) {
+      const [command, args, options] = mocks.spawn.mock.calls[call] as [string, string[], { env: NodeJS.ProcessEnv }]
+      return { command, args, env: options.env }
+    }
+
+    it('installs an available plugin into the acp profile with the managed home and scrubbed credentials', async () => {
+      spawnChild((child) => child.close(0, null))
+
+      const results = await new DeepSeekHarnessService().syncPlugins([teams])
+
+      expect(results).toEqual([{ name: teams, success: true }])
+      const { command, args, env } = spawnedArgs(0)
+      expect(command).toBe('/usr/local/bin/dsh')
+      expect(args).toEqual(['plugin', '--profile', 'acp', 'add', '--save-exact', `${teams}@0.1.33`])
+      expect(env).toMatchObject({ DSH_HOME: dshHome, PATH: '/system/bin' })
+      expect(env).not.toHaveProperty('CHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY')
+      expect(env).not.toHaveProperty('CHERRY_STUDIO_CODEMATE_481BD06FDD6C_API_KEY')
+    })
+
+    it('refuses names that no other profile provides without running dsh', async () => {
+      const results = await new DeepSeekHarnessService().syncPlugins(['evil-package@latest'])
+
+      expect(results).toEqual([
+        {
+          name: 'evil-package@latest',
+          success: false,
+          message: t('deepseek_harness.plugin_not_available', { name: 'evil-package@latest' })
+        }
+      ])
+      expect(mocks.spawn).not.toHaveBeenCalled()
+    })
+
+    it('reports a failed install with dsh output and still installs the remaining plugins', async () => {
+      spawnChild((child) => {
+        child.stderr.write('dsh: pnpm was not found; install pnpm and make it available on PATH.\n')
+        child.stderr.end()
+        child.close(1, null)
+      })
+      spawnChild((child) => child.close(0, null))
+
+      const results = await new DeepSeekHarnessService().syncPlugins([teams, 'dsh-plugin-other'])
+
+      expect(results).toEqual([
+        {
+          name: teams,
+          success: false,
+          message: 'dsh: pnpm was not found; install pnpm and make it available on PATH.'
+        },
+        { name: 'dsh-plugin-other', success: true }
+      ])
+      expect(spawnedArgs(1).args).toEqual([
+        'plugin',
+        '--profile',
+        'acp',
+        'add',
+        '--save-exact',
+        'dsh-plugin-other@2.0.0'
+      ])
+    })
+
+    it('stops the whole install process group on timeout before a queued retry may start', async () => {
+      vi.useFakeTimers()
+      const hanging = spawnChild(() => undefined)
+      spawnChild((child) => child.close(0, null))
+      const service = new DeepSeekHarnessService()
+
+      const first = service.syncPlugins([teams])
+      const second = service.syncPlugins(['dsh-plugin-other'])
+      await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce())
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+
+      await expect(first).resolves.toEqual([
+        { name: teams, success: false, message: t('deepseek_harness.plugin_install_timeout', { minutes: 5 }) }
+      ])
+      expect(hanging.exitCode !== null || hanging.signalCode !== null).toBe(true)
+      expect(processKill).toHaveBeenCalledWith(-hanging.pid, 'SIGTERM')
+      expect(processKill).toHaveBeenCalledWith(-hanging.pid, 'SIGKILL')
+      await expect(second).resolves.toEqual([{ name: 'dsh-plugin-other', success: true }])
+      const groupKill = processKill.mock.calls.findIndex(
+        ([pid, signal]) => pid === -hanging.pid && signal === 'SIGKILL'
+      )
+      expect(processKill.mock.invocationCallOrder[groupKill]).toBeLessThan(mocks.spawn.mock.invocationCallOrder[1])
+    })
+  })
 })
