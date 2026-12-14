@@ -115,6 +115,12 @@ vi.mock('@renderer/components/LazyCodeEditor', () => ({
   LazyCodeEditor: ({ value }: { value: string }) => <textarea data-testid="mock-code-editor" value={value} readOnly />
 }))
 
+vi.mock('@renderer/components/icons/FallbackFavicon', () => ({
+  default: ({ hostname, alt }: { hostname: string; alt: string }) => (
+    <img data-testid={`favicon-${hostname}`} src={`https://favicon.test/${hostname}`} alt={alt} />
+  )
+}))
+
 import { AddCustomMcpDialog } from '@renderer/components/extensions/AddCustomMcpDialog'
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
 import { ExtensionsProvider } from '@renderer/components/extensions/ExtensionsContext'
@@ -480,6 +486,9 @@ describe('ExtensionsSourcesPage', () => {
     expect(screen.getByTestId('extensions-add-menu-trigger')).toHaveTextContent('Add subscription source')
     expect(screen.getByText('No custom sources added')).toBeVisible()
     expect(screen.getAllByRole('button', { name: 'Add subscription source' }).length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByTestId('favicon-skills.sh')).toBeVisible()
+    expect(screen.getByTestId('favicon-claude-plugins.dev')).toBeVisible()
+    expect(screen.getByTestId('favicon-clawhub.ai')).toBeVisible()
 
     const skillsRow = screen.getByText('skills.sh').closest('[role="button"]')
     expect(skillsRow).not.toBeNull()

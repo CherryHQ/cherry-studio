@@ -8,6 +8,7 @@ import { usePreference } from '@data/hooks/usePreference'
 import AppLogo from '@renderer/assets/images/logo.png'
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
 import { useExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
+import FallbackFavicon from '@renderer/components/icons/FallbackFavicon'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
 import {
   SettingDivider,
@@ -56,12 +57,21 @@ function BuiltinSourceLogo({ id }: { id: BuiltinSourceId }) {
     <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-background-subtle text-foreground">
       {id === 'curated' ? (
         <img src={AppLogo} alt="" className="size-5 rounded object-contain" aria-hidden />
-      ) : id === 'skills.sh' ? (
-        <Terminal className="size-4" aria-hidden />
-      ) : id === 'claude-plugins.dev' ? (
-        <Blocks className="size-4" aria-hidden />
       ) : (
-        <Sparkles className="size-4" aria-hidden />
+        <FallbackFavicon
+          hostname={id}
+          alt=""
+          className="size-5 rounded"
+          fallback={
+            id === 'skills.sh' ? (
+              <Terminal className="size-4" aria-hidden />
+            ) : id === 'claude-plugins.dev' ? (
+              <Blocks className="size-4" aria-hidden />
+            ) : (
+              <Sparkles className="size-4" aria-hidden />
+            )
+          }
+        />
       )}
     </div>
   )
