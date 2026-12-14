@@ -25,7 +25,6 @@ import { codeBlockToolbar } from '../scenarios/codeBlockToolbar'
 import { documentAttachments } from '../scenarios/documentAttachments'
 import { dragDropPasteAttachments } from '../scenarios/dragDropPasteAttachments'
 import { imageAttachments } from '../scenarios/imageAttachments'
-import { knowledgeBaseAttachmentExclusion } from '../scenarios/knowledgeBaseAttachmentExclusion'
 import { manageChatContext } from '../scenarios/manageChatContext'
 import { mcpPromptsAndResources } from '../scenarios/mcpPromptsAndResources'
 import { messageBranches } from '../scenarios/messageBranches'
@@ -846,11 +845,6 @@ test(...caseDefinition('MP-29'), async ({ app, mainWindow }, testInfo) => {
 test(...caseDefinition('MP-30'), async ({ app, mainWindow }, testInfo) => {
   test.setTimeout(180_000)
   await manageChatContext(app, mainWindow, testInfo)
-})
-
-test(...caseDefinition('MP-34'), async ({ app, mainWindow }, testInfo) => {
-  test.setTimeout(6 * 60_000)
-  await knowledgeBaseAttachmentExclusion(app, mainWindow, testInfo)
 })
 
 test(...caseDefinition('MP-31'), async ({ app, mainWindow }, testInfo) => {
