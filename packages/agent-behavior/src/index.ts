@@ -52,7 +52,7 @@ export type {
   HostSettingsSnapshot
 } from './core/hostFacts'
 export type { EncodedEntry, RawEntry } from './core/entryCodec'
-export { needsReopen } from './core/driver/lifecycle'
+export { abortedCallMessage, needsReopen } from './core/driver/lifecycle'
 export { decodeEntry, encodeEntry } from './core/entryCodec'
 export type {
   TurnInput,

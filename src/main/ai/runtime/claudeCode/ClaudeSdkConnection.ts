@@ -17,6 +17,7 @@ import type {
   ClaudeCodeRuntime,
   ClaudeControl,
   ClaudeObservation,
+  ClaudeResultFailure,
   ClaudeThreadHandle
 } from '@cherrystudio/agent-runtime-claude-code'
 import type { DbOrTx } from '@data/db/types'
@@ -101,6 +102,10 @@ function isFastSlashCommand(input: AgentRuntimeCommand): boolean {
   return /^\/fast(?:\s|$)/i.test(text)
 }
 
+function isAbortedResult(failure: ClaudeResultFailure): boolean {
+  return failure.terminalReason === 'aborted_streaming' || failure.terminalReason === 'aborted_tools'
+}
+
 type ClaudeChildResource = {
   relation?: Subagent
   handle: ClaudeThreadHandle
@@ -133,6 +138,8 @@ export abstract class ClaudeSdkConnection<
   >()
   private runActive = false
   private pendingSubmissions = 0
+  /** A retained Stop reports `stop-confirmed` only after its turn's terminal event. */
+  private stopAwaitsTerminal = false
   private hasPendingBackgroundResults = false
   private pendingAdmissionContextId?: string
   private slashCommand?: {
@@ -401,6 +408,11 @@ export abstract class ClaudeSdkConnection<
 
   private interruptEpoch = 0
 
+  /** Subclasses keep the subprocess on user Stop; the base retires it as before. */
+  get retainOnStop(): boolean {
+    return false
+  }
+
   async getContextUsage() {
     return this.handle
       ? this.handle.contextUsage()
@@ -445,26 +457,38 @@ export abstract class ClaudeSdkConnection<
   async interrupt(): Promise<void> {
     this.interruptEpoch++
     this.promptSuggestion.clear()
+    const retain = this.retainOnStop
+    if (retain) this.stopAwaitsTerminal = true
     const interrupt = this.handle?.interrupt
-    if (!interrupt) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      const result = await Promise.race([
-        interrupt(),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('Claude interruption timed out')), 3_000)
+    if (interrupt) {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        const result = await Promise.race([
+          interrupt(),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Claude interruption timed out')), 3_000)
+          })
+        ])
+        if (result.status !== 'confirmed') throw new Error(result.error.message)
+      } catch (error) {
+        logger.warn('Claude interruption unconfirmed; closing the native owner', {
+          sessionId: this.input.sessionId,
+          error
         })
-      ])
-      if (result.status !== 'confirmed') throw new Error(result.error.message)
-    } catch (error) {
-      logger.warn('Claude interruption unconfirmed; closing the native owner', {
-        sessionId: this.input.sessionId,
-        error
-      })
-      await this.close()
-    } finally {
-      clearTimeout(timer)
+        await this.close()
+      } finally {
+        clearTimeout(timer)
+      }
     }
+    if (!retain || this.closing) return
+    // Batches read before the receipt may still carry the stopped turn's terminal event.
+    await Promise.all(this.observations.map((observation) => observation.drain())).catch(() => undefined)
+    if (this.stopAwaitsTerminal && !this.isRunActive) this.confirmStop()
+  }
+
+  private confirmStop(): void {
+    this.stopAwaitsTerminal = false
+    this.eventQueue.push({ type: 'stop-confirmed' })
   }
 
   close(): Promise<void> {
@@ -625,6 +649,8 @@ export abstract class ClaudeSdkConnection<
             if (result) terminal.push(result)
           }
           for (const event of terminal) this.eventQueue.push(event)
+          if (this.stopAwaitsTerminal && terminal.some(({ type }) => type === 'turn-complete' || type === 'error'))
+            this.confirmStop()
           if (command && nativeResult?.type === 'result') {
             if (command.opened) this.eventQueue.push({ type: 'autonomous-turn-state', state: 'finished' })
             if (nativeResult.subtype !== 'success' || nativeResult.is_error) {
@@ -783,6 +809,9 @@ export abstract class ClaudeSdkConnection<
       if (control.terminal || control.failure) this.runActive = false
       if (control.failure) {
         this.pendingAdmissionContextId = undefined
+        // The turn a retained Stop interrupted ends paused, like a Pi Durable stop.
+        if (this.stopAwaitsTerminal && isAbortedResult(control.failure))
+          return { type: 'turn-complete', status: 'paused' }
         const error = new ClaudeCodeResultError(control.failure)
         logAiFailure(logger, 'Claude Code result failed', error, 'agent.claude.prompt', classifyClaudeFailure(error))
         return { type: 'error', error }

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { admitRound, decideAtIdle } from '../../../src/core/driver/idle'
 import {
+  abortedCallMessage,
   decideOnOpen,
   decidePermissionModeChanged,
   decideStopSubagent,
@@ -21,6 +22,7 @@ import {
   marker,
   run,
   runEntry,
+  turnStop,
   usage,
   user
 } from '../history'
@@ -155,6 +157,17 @@ describe('decideUserStop (R5)', () => {
   })
 })
 
+// Catches a model that cannot tell a person's Stop from another abort and redoes the stopped work, and a message that
+// blames the person for an abort they did not cause.
+describe('abortedCallMessage', () => {
+  it('names the person only when their stop ended the current turn', () => {
+    const stopped = [user('first'), assistant('x'), turnStop('user', true)]
+    expect(abortedCallMessage(stopped, 'subagent')).toBe('Tool subagent was stopped by the user')
+    expect(abortedCallMessage([user('first'), assistant('x'), turnStop('reopen')], 'bash')).toBeUndefined()
+    expect(abortedCallMessage([...stopped, user('second')], 'bash')).toBeUndefined()
+  })
+})
+
 describe('decideStopSubagent (D18, D27)', () => {
   const stop = (history: HistoryEntry[], options: FactsOptions = {}) =>
     decideStopSubagent(facts(history, options), inputs(), 'a' as never, 'req')
@@ -176,6 +189,17 @@ describe('decideStopSubagent (D18, D27)', () => {
     expect(again.result).toBe('stopped-turn')
     expect(again.effects).toEqual([{ type: 'stop-turn', thread: 'parent', cause: 'user', turn: first.id }])
     expect(apply(later, again)).toHaveLength(later.length)
+  })
+
+  // Catches a foreground child's interactive Stop recording a full stop of the parent's turn, which would keep
+  // background results from waking the agent afterwards.
+  it('records the parent turn stop a foreground child causes as foreground-only when asked', () => {
+    const history = [user('first'), assistant('x'), runEntry(run('a', { background: false }))]
+    const decided = decideStopSubagent(facts(history, running), inputs(), 'a' as never, 'req', { foregroundOnly: true })
+    expect(decided.result).toBe('stopped-turn')
+    expect(decided.ops).toMatchObject([
+      { record: { type: 'turn-stop', value: { cause: 'user', foregroundOnly: true } } }
+    ])
   })
 
   // Catches a repeat that stops the child's current run: the first request stopped run 1, so the repeat stops run 1
