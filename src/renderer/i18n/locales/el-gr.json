@@ -7190,6 +7190,7 @@
   "terminal.blocks.show_more": "Εμφάνιση περισσότερων",
   "terminal.blocks.unavailable": "Αυτό το μπλοκ εντολών δεν είναι πλέον διαθέσιμο.",
   "terminal.blocks.unknown": "Άγνωστο",
+  "terminal.cleanup.confirmed": "Οι διεργασίες έκλεισαν",
   "terminal.cleanup.protected": "Δεν επιβεβαιώθηκε η διακοπή της αρχικής εργασίας. Τα αρχεία του χώρου εργασίας θα διατηρηθούν.",
   "terminal.cleanup.unconfirmed": "Μη επιβεβαιωμένος καθαρισμός — δυνατότητα επανάληψης",
   "terminal.close": "Κλείσιμο τερματικού",

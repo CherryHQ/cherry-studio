@@ -7190,6 +7190,7 @@
   "terminal.blocks.show_more": "Hiển thị thêm",
   "terminal.blocks.unavailable": "Khối lệnh này không còn khả dụng.",
   "terminal.blocks.unknown": "Không rõ",
+  "terminal.cleanup.confirmed": "Đã đóng tiến trình",
   "terminal.cleanup.protected": "Không thể xác nhận tác vụ ban đầu đã dừng. Các tệp trong không gian làm việc sẽ được giữ lại.",
   "terminal.cleanup.unconfirmed": "Chưa xác nhận dọn dẹp — có thể thử lại",
   "terminal.close": "Đóng terminal",

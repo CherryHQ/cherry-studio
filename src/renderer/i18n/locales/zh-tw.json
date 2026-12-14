@@ -7190,6 +7190,7 @@
   "terminal.blocks.show_more": "顯示更多",
   "terminal.blocks.unavailable": "此命令區塊已無法使用。",
   "terminal.blocks.unknown": "未知",
+  "terminal.cleanup.confirmed": "程序已關閉",
   "terminal.cleanup.protected": "無法確認原任務已停止，工作區檔案將繼續保留。",
   "terminal.cleanup.unconfirmed": "清理尚未確認，可重試",
   "terminal.close": "關閉終端機",

@@ -7190,6 +7190,7 @@
   "terminal.blocks.show_more": "Mostra altro",
   "terminal.blocks.unavailable": "Questo blocco di comandi non è più disponibile.",
   "terminal.blocks.unknown": "Sconosciuto",
+  "terminal.cleanup.confirmed": "Processi chiusi",
   "terminal.cleanup.protected": "Impossibile confermare che l’attività originale sia stata arrestata. I file dello spazio di lavoro verranno conservati.",
   "terminal.cleanup.unconfirmed": "Pulizia non confermata: riprova",
   "terminal.close": "Chiudi terminale",

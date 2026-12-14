@@ -7190,6 +7190,7 @@
   "terminal.blocks.show_more": "더 보기",
   "terminal.blocks.unavailable": "이 명령어 블록은 더 이상 사용할 수 없습니다.",
   "terminal.blocks.unknown": "알 수 없음",
+  "terminal.cleanup.confirmed": "프로세스 종료됨",
   "terminal.cleanup.protected": "기존 작업의 중지 여부를 확인할 수 없습니다. 작업 공간 파일은 보존됩니다.",
   "terminal.cleanup.unconfirmed": "종료 여부 미확인 — 다시 시도 가능",
   "terminal.close": "터미널 닫기",

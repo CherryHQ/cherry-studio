@@ -7292,6 +7292,7 @@
   "terminal.blocks.show_more": "Pokaż więcej",
   "terminal.blocks.unavailable": "Ten blok poleceń nie jest już dostępny.",
   "terminal.blocks.unknown": "Nieznane",
+  "terminal.cleanup.confirmed": "Procesy zamknięte",
   "terminal.cleanup.protected": "Nie potwierdzono zatrzymania pierwotnego zadania. Pliki obszaru roboczego zostaną zachowane.",
   "terminal.cleanup.unconfirmed": "Czyszczenie niepotwierdzone — można ponowić",
   "terminal.close": "Zamknij terminal",

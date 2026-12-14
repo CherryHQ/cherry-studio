@@ -7190,6 +7190,7 @@
   "terminal.blocks.show_more": "Mostrar mais",
   "terminal.blocks.unavailable": "Este bloco de comandos já não está disponível.",
   "terminal.blocks.unknown": "Desconhecido",
+  "terminal.cleanup.confirmed": "Processos fechados",
   "terminal.cleanup.protected": "Não foi possível confirmar que a tarefa original parou. Os ficheiros do espaço de trabalho serão mantidos.",
   "terminal.cleanup.unconfirmed": "Limpeza não confirmada — pode tentar novamente",
   "terminal.close": "Fechar terminal",

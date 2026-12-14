@@ -275,6 +275,52 @@ describe.skipIf(process.platform === 'win32').each([
           )
         }
         expect(output()).toContain('STATE:persisted')
+        if (shell === 'bash' || shell === 'powershell') {
+          const send = (data: string) => {
+            const facts = state().shellFacts
+            if (facts?.kind !== 'program') throw new Error('No running block')
+            return item.run({
+              kind: 'input',
+              id,
+              actor,
+              controlRevision: state().controlRevision,
+              commandId: facts.commandId,
+              programRevision: facts.programRevision,
+              data
+            })
+          }
+          if (shell === 'powershell') {
+            await command(
+              '[Console]::Write("ready:reader"); $answer = [Console]::ReadLine(); [Console]::WriteLine("answer:$answer")',
+              'single'
+            )
+            await waitForHost(() => expect(output()).toContain('ready:reader'))
+            expect(await send("yes\r$env:CHERRY_LEFTOVER='unexpected'\r")).toMatchObject({ kind: 'resource' })
+            await waitForHost(() => expect(state().command?.status).toBe('completed'))
+            expect(output()).toContain('answer:yes')
+            await command('[Console]::WriteLine("leftover:" + [bool]$env:CHERRY_LEFTOVER)', 'check')
+            await waitForHost(() => expect(state().command?.status).toBe('completed'))
+            expect(output()).toContain('leftover:False')
+          } else {
+            await command('printf "ready:%s" reader; read -r answer', 'single')
+            await waitForHost(() => expect(output()).toContain('ready:reader'))
+            await send('yes\nexport CHERRY_LEFTOVER=unexpected\n')
+            await waitForHost(() => expect(state().command?.status).toBe('completed'))
+            await command('printf "leftover:%s" "${CHERRY_LEFTOVER-none}"', 'check')
+            await waitForHost(() => expect(state().command?.status).toBe('completed'))
+            expect(output()).toContain('leftover:none')
+            await command(
+              'printf "ready:%s" cat; cat; printf "ready:%s" second; read -r second; printf "got:%s" "$second"',
+              'compound'
+            )
+            await waitForHost(() => expect(output()).toContain('ready:cat'))
+            await send('\x04')
+            await waitForHost(() => expect(output()).toContain('ready:second'))
+            await send('still-active\n')
+            await waitForHost(() => expect(output()).toContain('got:still-active'))
+            await waitForHost(() => expect(state().command?.status).toBe('completed'))
+          }
+        }
         if (shell === 'bash') {
           const multiline = ["printf '%s\\n' '中文🙂' \"quote'kept\" 'back\\slash'", 'false', '', ''].join('\n')
           await command(multiline, 'multiline-unicode')
@@ -507,7 +553,17 @@ describe.skipIf(process.platform === 'win32').each([
             id,
             actor: { kind: 'user' },
             controlRevision: state().controlRevision,
-            data: 'sleep 1\nx'
+            data: "printf '\\033[5n'; sleep 0.4\r"
+          })
+          await waitForHost(() => expect(state().shellFacts?.kind).toBe('program'))
+          await waitForHost(() => expect(state().shellFacts?.kind).toBe('prompt'))
+          expect(state().editor?.kind).toBe('unknown')
+          await item.run({
+            kind: 'input',
+            id,
+            actor: { kind: 'user' },
+            controlRevision: state().controlRevision,
+            data: '\x15sleep 1\nx'
           })
           await waitForHost(() => expect(state().shellFacts?.kind).toBe('program'))
           await waitForHost(() => expect(state().shellFacts?.kind).toBe('prompt'))
@@ -517,6 +573,35 @@ describe.skipIf(process.platform === 'win32').each([
             await item.run({
               ...repeat.command,
               promptRevision: facts.revision,
+              draftRevision: state().editor!.revision
+            })
+          ).toEqual({ kind: 'rejected', reason: 'busy' })
+          const typeLine = async (data: string) => {
+            const before = state().shellFacts
+            if (before?.kind !== 'prompt') throw new Error('Missing Bash prompt')
+            await item.run({
+              kind: 'input',
+              id,
+              actor: { kind: 'user' },
+              controlRevision: state().controlRevision,
+              data
+            })
+            await waitForHost(() => {
+              const next = state().shellFacts
+              expect(next?.kind === 'prompt' && next.revision > before.revision).toBe(true)
+            })
+          }
+          await typeLine(
+            "\x15bind '\"\\C-m\": operate-and-get-next'; history -s 'echo FIRST'; history -s 'echo SECOND'\r"
+          )
+          await typeLine('\x1b[A\x1b[A\r')
+          const recalled = state().shellFacts
+          if (recalled?.kind !== 'prompt') throw new Error('Missing recalled prompt')
+          expect(output()).toContain('FIRST\r\n')
+          expect(
+            await item.run({
+              ...repeat.command,
+              promptRevision: recalled.revision,
               draftRevision: state().editor!.revision
             })
           ).toEqual({ kind: 'rejected', reason: 'busy' })

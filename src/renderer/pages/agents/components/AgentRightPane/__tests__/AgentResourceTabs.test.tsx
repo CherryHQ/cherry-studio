@@ -18,6 +18,7 @@ import {
 } from '@renderer/components/chat/panes/Shell'
 import { SessionBrowserView } from '@renderer/components/SessionBrowserView'
 import { ShellExecutionActions } from '@renderer/components/terminal/ShellExecutionActions'
+import { TerminalPane } from '@renderer/components/terminal/TerminalPane'
 import {
   TerminalResourcesProvider,
   useTerminalResources
@@ -54,6 +55,7 @@ const original: TerminalResourceView = {
 }
 let resources: TerminalResourceView[]
 let requests: string[]
+let recovered: boolean
 let bashRunning: boolean
 let creation: Promise<void> | undefined
 let limited: boolean
@@ -64,12 +66,20 @@ let stopCalls: number
 let stopCompleted: boolean
 let fileCloseWait: Promise<boolean> | undefined
 let fileCloseStarted: boolean
+const record = {
+  id: '33333333-3333-4333-8333-333333333333',
+  sessionId: 'purged-conversation',
+  cwd: '/retained/old-workspace',
+  owner: { kind: 'terminal', resourceId: original.id, generation: '44444444-4444-4444-8444-444444444444' },
+  createdAt: 1
+}
 beforeEach(() => {
   resetPopupMocks()
   browser.declare('resource-tabs-test', 'resource-tab-owner')
   resources = [{ ...original }]
   requests = []
   bashRunning = false
+  recovered = false
   creation = undefined
   limited = false
   rejectCreation = false
@@ -110,6 +120,13 @@ beforeEach(() => {
           )
         : resources
       return { ok: true, data: { resources: items, truncated: limited } }
+    }
+    if (route === 'terminal.cleanup.status')
+      return { ok: true, data: { count: recovered ? 1 : 0, recoveryFailed: false } }
+    if (route === 'terminal.cleanup.list') return { ok: true, data: recovered ? [record] : [] }
+    if (route === 'terminal.cleanup.retry') {
+      expect(payload).toEqual({ id: record.id })
+      return { ok: true, data: { status: 'unavailable' } }
     }
     if (route === 'terminal.create' && rejectCreation) {
       expect(payload).toEqual({
@@ -210,11 +227,13 @@ function Content({ attachment = false, emptyFiles = false }: { attachment?: bool
       />
       <ShellExecutionActions toolCallId="pending-bash" toolTaskId="1" running={bashRunning} />
       <output aria-label="Cleanup warning">{Number(terminal.cleanupWarning)}</output>
+      <output aria-label="Cleanup count">{terminal.cleanup.data?.count}</output>
       <ShellExecutionActions toolCallId="pending-bash" toolTaskId="2" />
       <output aria-label="Terminal error">{terminal.error}</output>
       <output aria-label="Terminal control revision">{terminal.resources[0]?.controlRevision}</output>
       <output aria-label="Selected terminal">{terminal.tabs.selectedTerminalId}</output>
       <output aria-label="Selected file mode">{selectedFile?.previewType ?? 'artifact'}</output>
+      {terminal.selectedCleanupId && <TerminalPane sessionId="resource-tabs-test" active />}
     </>
   )
 }
@@ -558,6 +577,21 @@ it('promotes a pending Bash call without opening a tab or re-executing the comma
   expect(requests).not.toContain('terminal.create')
 })
 
+it('keeps recovered cleanup discoverable after its conversation was purged and retry is unavailable', async () => {
+  resources = []
+  recovered = true
+  const user = userEvent.setup()
+  mount()
+  await user.click(screen.getByRole('button', { name: t('agent.resources.open_create') }))
+  await user.click(await screen.findByRole('menuitem', { name: record.cwd }))
+  expect(await screen.findByText(t('terminal.cleanup.protected'))).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: t('terminal.retry_close') }))
+  await waitFor(() => expect(screen.getByRole('button', { name: t('terminal.retry_close') })).toBeEnabled())
+  expect(screen.getByText(t('terminal.cleanup.protected'))).toBeInTheDocument()
+  expect(requests).toContain('terminal.cleanup.retry')
+  expect(requests).not.toContain('terminal.stop')
+})
+
 it('does not apply an old close receipt to another conversation', async () => {
   const stop = Promise.withResolvers<void>()
   stopWait = stop.promise
@@ -835,7 +869,7 @@ it.each([true, false])('refreshes hidden Bash results on settlement (initial mis
   resources = miss ? [] : [running]
   bashRunning = true
   const view = render(<App open={false} />)
-  await waitFor(() => expect(screen.getByLabelText('Cleanup warning')).toHaveTextContent('0'))
+  await waitFor(() => expect(screen.getByLabelText('Cleanup count')).toHaveTextContent('0'))
   if (!miss) expect(await screen.findByRole('button', { name: t('terminal.run_background') })).toBeInTheDocument()
   resources = [
     { ...running, revision: 2, cleanup: 'confirmed', process: { kind: 'exited', exitCode: 0, signal: null } }
@@ -874,4 +908,31 @@ it('does not look up nested file tools when the terminal list is truncated', asy
   requests = []
   await act(async () => view.rerender(<App open={false} settled={['read', 'write']} />))
   expect(requests).not.toContain('terminal.list')
+})
+
+it('refreshes a cached running command when its settled Bash card mounts with the pane hidden', async () => {
+  const running = {
+    ...original,
+    kind: 'pipe',
+    shell: 'bash',
+    toolCallId: 'late-0',
+    toolTaskId: '0',
+    retention: { kind: 'turn', turnId: '1' }
+  } as const
+  resources = [running]
+  const view = render(<App open={false} />)
+  await waitFor(() => expect(screen.getByLabelText('Terminal control revision')).toHaveTextContent('0'))
+  resources = [
+    {
+      ...running,
+      revision: 2,
+      controlRevision: 1,
+      cleanup: 'confirmed',
+      process: { kind: 'exited', exitCode: 0, signal: null }
+    }
+  ]
+  view.rerender(<App open={false} settled={['bash']} />)
+  expect(screen.queryByRole('button', { name: t('terminal.run_background') })).not.toBeInTheDocument()
+  await waitFor(() => expect(screen.getByLabelText('Terminal control revision')).toHaveTextContent('1'))
+  expect(screen.getByRole('button', { name: t('terminal.output') })).toBeInTheDocument()
 })

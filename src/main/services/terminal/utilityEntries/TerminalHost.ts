@@ -60,6 +60,7 @@ interface Resource {
   searchRevisions: Map<string, number>
   themeSignature?: string
   integration?: ShellIntegration
+  guardedInput: boolean
   programRevision: number
   views: Map<
     string,
@@ -346,7 +347,7 @@ export class TerminalHost {
     if (command.kind === 'focus') {
       if (command.actor.kind !== 'user' || resource.state.control.kind !== 'user') return rejected('stale_control')
       const report = resource.core!.encodeFocus(command.focused)
-      if (report && !(await this.write(resource, report))) return rejected('busy')
+      if (report && !(await this.write(resource, report, 'reply'))) return rejected('busy')
       return this.result(resource)
     }
     if (command.kind === 'shell-command' || command.kind === 'rerun') {
@@ -373,11 +374,12 @@ export class TerminalHost {
               return character === "'" || character === '\\' ? `\\${character}` : character
             }).join('')
           : submitted.replaceAll("'", "'\\''")
+      const guard = command.actor.kind === 'agent' && resource.state.shell !== 'other'
       const powershellScript = `${submitted}\n; $global:__CherryCommandResult = if ($?) { 0 } elseif ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }`
       const data =
         resource.state.shell === 'powershell'
-          ? `Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(powershellScript).toString('base64')}')))\r`
-          : `builtin eval -- ${resource.state.shell === 'bash' ? '$' : ''}'${quoted}'\r`
+          ? `${guard ? '$global:__CherryDrain = $true; ' : ''}Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(powershellScript).toString('base64')}')))\r`
+          : `${guard ? '__cherry_pending=1; ' : ''}builtin eval -- ${resource.state.shell === 'bash' ? '$' : ''}'${quoted}'\r`
       if (Buffer.byteLength(data) > 64 * 1024) return rejected('capacity_exceeded')
       if (resource.writes) return rejected('busy')
       resource.state.editor = { kind: 'dirty', revision: resource.state.editor.revision + 1 }
@@ -387,6 +389,7 @@ export class TerminalHost {
       }
       resource.blocks?.submitted(submitted)
       claim()
+      resource.guardedInput = guard
       resource.state.command = {
         id: command.kind === 'rerun' ? `repeat:${input.operation.id}` : command.commandId,
         start: resource.capture.cursor,
@@ -424,9 +427,16 @@ export class TerminalHost {
           return rejected('unsupported')
         if (command.commandId !== facts.commandId || command.programRevision !== facts.programRevision)
           return rejected('stale_control')
-        // A compound command shares one input target across its foreground programs.
+        if (
+          command.kind === 'input' &&
+          (!resource.guardedInput ||
+            resource.state.command?.status !== 'running' ||
+            resource.state.command.id !== facts.commandId)
+        )
+          return rejected('unsupported')
         data = command.kind === 'interrupt' ? '\x03' : command.data
         if (!data || data.includes('\0') || Buffer.byteLength(data) > 32 * 1024) return rejected('unsupported')
+        if (resource.writes >= 2) return rejected('busy')
         claim()
       } else {
         if (resource.state.control.kind !== 'user') return rejected('stale_control')
@@ -463,19 +473,22 @@ export class TerminalHost {
         } else if (command.kind === 'input') data = command.data
         else return rejected('unsupported')
       }
-      if (data && resource.state.shell === 'bash') {
+      // Guarded stdin is drained before the shell returns to its editor.
+      if (data && resource.state.shell === 'bash' && command.actor.kind === 'user') {
         // Bash 3.2 cannot inspect readline's pending buffer. Trust only one submitted line and its exact B → P pair.
         const line = data.toString()
         resource.bashReadyPrompt =
-          resource.bashEditingAt !== undefined && /^[^\r\n]*[\r\n]$/.test(line) ? resource.bashEditingAt + 2 : undefined
-        if (/[\r\n]/.test(line)) resource.bashEditingAt = undefined
+          resource.bashEditingAt !== undefined && /^[^\p{Cc}]*[\r\n]$/u.test(line)
+            ? resource.bashEditingAt + 2
+            : undefined
+        if (/\p{Cc}/u.test(line)) resource.bashEditingAt = undefined
       }
       if (data && command.actor.kind === 'user' && resource.state.editor) {
         resource.state.editor = { kind: 'dirty', revision: resource.state.editor.revision + 1 }
       }
       if (
         (resource.state.shellFacts?.kind !== 'program' ||
-          [3, 4, 26].some((code) => data.includes(String.fromCharCode(code)))) &&
+          (command.actor.kind === 'user' && [3, 4, 26].some((code) => data.includes(String.fromCharCode(code))))) &&
         data
       )
         resource.state.shellFacts = { kind: 'unknown' }
@@ -576,6 +589,7 @@ export class TerminalHost {
         shellFacts: { kind: 'unknown' }
       },
       capture,
+      guardedInput: false,
       programRevision: 0,
       mutationRevision: 0,
       boundary: 'initial',
@@ -641,7 +655,22 @@ export class TerminalHost {
       })
     }
     if (launch.kind === 'pty' && this.init.integrationDirectory && launch.shell !== 'other')
-      resource.integration = new ShellIntegration(token, (event) => this.shellEvent(resource, event))
+      resource.integration = new ShellIntegration(
+        token,
+        (event) => this.shellEvent(resource, event),
+        (challenge) => {
+          if (!resource.guardedInput || resource.state.cleanup !== 'none') return
+          resource.guardedInput = false
+          // Fence new Agent writes before appending the delimiter behind all accepted input.
+          resource.state.shellFacts = { kind: 'unknown' }
+          this.changed(resource)
+          void this.write(resource, '\r' + challenge + '\r')
+            .then((ok) => {
+              if (!ok) return this.stop(resource, 'host_stopped')
+            })
+            .catch(() => this.stop(resource, 'host_stopped'))
+        }
+      )
     this.resources.register(command.id, resource)
     this.changed(resource)
     try {
@@ -740,7 +769,8 @@ export class TerminalHost {
       return
     }
     resource.blocks?.boundary(event)
-    if (resource.state.shell === 'bash') resource.bashEditingAt = event.kind === 'prompt' ? event.revision : undefined
+    if (resource.state.shell === 'bash')
+      resource.bashEditingAt = event.kind === 'prompt' && event.acceptLine ? event.revision : undefined
     if (event.kind === 'unknown') {
       resource.state.shellFacts = { kind: 'unknown' }
       resource.state.editor = { kind: 'unknown', revision: (resource.state.editor?.revision ?? 0) + 1 }
@@ -765,9 +795,13 @@ export class TerminalHost {
         }
       if (resource.boundary === 'initial' || resource.boundary === 'program')
         resource.state.editor = {
-          kind: resource.state.shell === 'bash' && resource.bashReadyPrompt === event.revision ? 'empty' : 'unknown',
+          kind:
+            resource.state.shell === 'bash' && event.acceptLine && resource.bashReadyPrompt === event.revision
+              ? 'empty'
+              : 'unknown',
           revision: (resource.state.editor?.revision ?? 0) + 1
         }
+      resource.guardedInput = false
       resource.boundary = 'prompt'
       resource.state.shellFacts = { kind: 'prompt', revision: event.revision, cwd: event.cwd }
     }
@@ -1151,12 +1185,25 @@ export class TerminalHost {
     if (!resource.replies || resource.writes >= 2 || resource.state.cleanup !== 'none') return
     const data = resource.replies
     resource.replies = ''
-    void this.write(resource, data).catch(() => this.stop(resource, 'host_stopped'))
+    void this.write(resource, data, 'reply').catch(() => this.stop(resource, 'host_stopped'))
   }
 
-  private async write(resource: Resource, data: string | Buffer): Promise<boolean> {
+  private async write(
+    resource: Resource,
+    data: string | Buffer,
+    source: 'input' | 'reply' = 'input'
+  ): Promise<boolean> {
     const bytes = Buffer.byteLength(data)
     if (bytes > 64 * 1024 || resource.writes >= 2 || resource.writeBytes + bytes > 128 * 1024) return false
+    if (source === 'reply' && resource.state.shell === 'bash') {
+      // An unread terminal reply can reach readline before or after the next prompt marker.
+      resource.bashReadyPrompt = undefined
+      resource.bashEditingAt = undefined
+      if (resource.state.editor?.kind === 'empty') {
+        resource.state.editor = { kind: 'unknown', revision: resource.state.editor.revision + 1 }
+        this.changed(resource)
+      }
+    }
     resource.writes++
     resource.writeBytes += bytes
     try {
@@ -1175,7 +1222,7 @@ export class TerminalHost {
     if (resource.state.cleanup === 'confirmed') return
     for (const query of resource.searches.values()) query.close()
     resource.searches.clear()
-    resource.state.stopReason ??= reason
+    if (!resource.state.stopReason || reason === 'history_unavailable') resource.state.stopReason = reason
     resource.state.cleanup = 'pending'
     if (resource.state.process.kind === 'running' || resource.state.process.kind === 'starting')
       resource.state.process = { kind: 'closing' }

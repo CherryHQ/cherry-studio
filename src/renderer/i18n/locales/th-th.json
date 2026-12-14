@@ -7190,6 +7190,7 @@
   "terminal.blocks.show_more": "แสดงเพิ่มเติม",
   "terminal.blocks.unavailable": "บล็อกคำสั่งนี้ไม่พร้อมใช้งานแล้ว",
   "terminal.blocks.unknown": "ไม่ทราบ",
+  "terminal.cleanup.confirmed": "ปิดกระบวนการแล้ว",
   "terminal.cleanup.protected": "ไม่สามารถยืนยันได้ว่างานเดิมหยุดแล้ว ไฟล์ในพื้นที่ทำงานจะถูกเก็บไว้",
   "terminal.cleanup.unconfirmed": "ยังยืนยันการล้างไม่ได้ — ลองอีกครั้งได้",
   "terminal.close": "ปิดเทอร์มินัล",

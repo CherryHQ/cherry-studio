@@ -7190,6 +7190,7 @@
   "terminal.blocks.show_more": "Daha fazla göster",
   "terminal.blocks.unavailable": "Bu komut bloğu artık kullanılamıyor.",
   "terminal.blocks.unknown": "Bilinmiyor",
+  "terminal.cleanup.confirmed": "İşlemler kapatıldı",
   "terminal.cleanup.protected": "İlk görevin durdurulduğu doğrulanamadı. Çalışma alanı dosyaları korunacak.",
   "terminal.cleanup.unconfirmed": "Temizleme doğrulanmadı — yeniden denenebilir",
   "terminal.close": "Terminali kapat",

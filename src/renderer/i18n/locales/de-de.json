@@ -7190,6 +7190,7 @@
   "terminal.blocks.show_more": "Mehr anzeigen",
   "terminal.blocks.unavailable": "Dieser Befehlsblock ist nicht mehr verfügbar.",
   "terminal.blocks.unknown": "Unbekannt",
+  "terminal.cleanup.confirmed": "Prozesse beendet",
   "terminal.cleanup.protected": "Es konnte nicht bestätigt werden, dass die ursprüngliche Aufgabe beendet ist. Die Arbeitsbereichsdateien bleiben erhalten.",
   "terminal.cleanup.unconfirmed": "Bereinigung unbestätigt – erneuter Versuch möglich",
   "terminal.close": "Terminal schließen",

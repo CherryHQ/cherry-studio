@@ -7190,6 +7190,7 @@
   "terminal.blocks.show_more": "Show more",
   "terminal.blocks.unavailable": "This command block is no longer available.",
   "terminal.blocks.unknown": "Unknown",
+  "terminal.cleanup.confirmed": "Processes closed",
   "terminal.cleanup.protected": "The original task could not be confirmed stopped. Workspace files will be kept.",
   "terminal.cleanup.unconfirmed": "Cleanup unconfirmed — retry available",
   "terminal.close": "Close terminal",

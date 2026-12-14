@@ -7194,6 +7194,7 @@
   "terminal.blocks.show_more": "Zobrazit více",
   "terminal.blocks.unavailable": "Tento blok příkazu již není dostupný.",
   "terminal.blocks.unknown": "Neznámé",
+  "terminal.cleanup.confirmed": "Procesy ukončeny",
   "terminal.cleanup.protected": "Zastavení původní úlohy se nepodařilo potvrdit. Soubory pracovního prostoru budou zachovány.",
   "terminal.cleanup.unconfirmed": "Ukončení nepotvrzeno – lze opakovat",
   "terminal.close": "Zavřít terminál",

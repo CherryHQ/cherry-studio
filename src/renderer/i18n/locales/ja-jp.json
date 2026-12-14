@@ -7190,6 +7190,7 @@
   "terminal.blocks.show_more": "さらに表示",
   "terminal.blocks.unavailable": "このコマンドブロックは利用できません。",
   "terminal.blocks.unknown": "不明",
+  "terminal.cleanup.confirmed": "プロセス終了済み",
   "terminal.cleanup.protected": "元のタスクが停止したことを確認できません。ワークスペースのファイルは保持されます。",
   "terminal.cleanup.unconfirmed": "終了処理を確認できません。再試行できます",
   "terminal.close": "ターミナルを閉じる",

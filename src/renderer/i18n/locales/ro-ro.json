@@ -7194,6 +7194,7 @@
   "terminal.blocks.show_more": "Afișează mai mult",
   "terminal.blocks.unavailable": "Acest bloc de comenzi nu mai este disponibil.",
   "terminal.blocks.unknown": "Necunoscut",
+  "terminal.cleanup.confirmed": "Procese închise",
   "terminal.cleanup.protected": "Nu s-a putut confirma oprirea sarcinii inițiale. Fișierele spațiului de lucru vor fi păstrate.",
   "terminal.cleanup.unconfirmed": "Curățare neconfirmată — se poate reîncerca",
   "terminal.close": "Închide terminalul",

@@ -7,6 +7,7 @@ import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { TerminalResourceState, TerminalResourceView } from '@shared/types/terminal'
+import type { WorkspaceUsageRecord } from '@shared/types/workspaceUsage'
 
 import { useRightPanelActions, useRightPanelState } from '../chat/panes/Shell'
 import { newTerminalPresentation, type TerminalPresentation } from './terminalBlockLayout'
@@ -44,6 +45,8 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
   const visible = useRightPanelState().presentationOpen && active
   const [closeError, setCloseError] = useState<{ ref: TerminalRef; message: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [cleanupTabs, setCleanupTabs] = useState<WorkspaceUsageRecord[]>([])
+  const [selectedCleanupId, setSelectedCleanupId] = useState<string | null>(null)
   const [previousSessionId, setPreviousSessionId] = useState(sessionId)
   const currentSession = useRef(sessionId)
   currentSession.current = sessionId
@@ -64,6 +67,8 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
     setClosingIds([])
     setCloseError(null)
     setError(null)
+    setCleanupTabs([])
+    setSelectedCleanupId(null)
     observed.current = []
   }
   selectedId.current = tabs.selectedTerminalId
@@ -99,7 +104,13 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
     },
     { refreshInterval: visible || liveCalls || closeIntents.length ? 500 : 0, dedupingInterval: 200 }
   )
-  useIpcOn('agent.workspace.cleanup_changed', () => void mutate())
+  const cleanup = useSWR('terminal-cleanup-status', () => ipcApi.request('terminal.cleanup.status', {}), {
+    refreshInterval: visible ? 2000 : 0
+  })
+  useIpcOn('agent.workspace.cleanup_changed', () => {
+    void cleanup.mutate()
+    void mutate()
+  })
   const completeList = useRef(false)
   completeList.current = !!data && !data.truncated
   const queuedRefresh = useRef<string | null>(null)
@@ -116,10 +127,8 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
         })
       }
       if (!running) {
-        if (
-          completeList.current &&
-          !observed.current.some((item) => item.toolCallId === toolCallId && item.toolTaskId === toolTaskId)
-        )
+        const cached = observed.current.find((item) => item.toolCallId === toolCallId && item.toolTaskId === toolTaskId)
+        if (cached ? cached.process.kind === 'running' || cached.process.kind === 'starting' : completeList.current)
           refresh()
         return
       }
@@ -216,6 +225,7 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
               { id, generation, title: `${title ?? t('terminal.title')} ${current.terminals.length + 1}` }
             ]
       }))
+      setSelectedCleanupId(null)
       void mutate()
       panel.requestOpen('terminal', { userInitiated: true })
     },
@@ -348,10 +358,18 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
       }
     }
   }
+  const openCleanup = (record: WorkspaceUsageRecord) => {
+    setCleanupTabs((current) => (current.some((item) => item.id === record.id) ? current : [...current, record]))
+    setSelectedCleanupId(record.id)
+    panel.requestOpen('terminal', { userInitiated: true })
+  }
   return {
     sessionId,
     observeCall,
-    cleanupWarning: resources.some((item) => item.cleanup === 'unconfirmed' || item.process.kind === 'lost'),
+    cleanupWarning:
+      (cleanup.data?.count ?? 0) > 0 ||
+      !!cleanup.data?.recoveryFailed ||
+      resources.some((item) => item.cleanup === 'unconfirmed' || item.process.kind === 'lost'),
     visible,
     presentation,
     resources,
@@ -367,7 +385,15 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
     claimId,
     clearClaim: () => setClaimId(null),
     error: error ?? closeError?.message ?? (loadError ? String(loadError) : null),
-    truncated: data?.truncated ?? false
+    truncated: data?.truncated ?? false,
+    cleanup,
+    cleanupTabs,
+    selectedCleanupId,
+    openCleanup,
+    closeCleanup: (id: string) => {
+      setCleanupTabs((current) => current.filter((item) => item.id !== id))
+      setSelectedCleanupId((current) => (current === id ? null : current))
+    }
   }
 }
 

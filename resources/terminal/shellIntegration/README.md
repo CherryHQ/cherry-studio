@@ -8,7 +8,11 @@ Zsh reports editor readiness from a ZLE line-init hook only when the buffer, que
 
 When zsh prompt expansion is enabled, nonprinting OSC 133 markers surround the existing primary and continuation prompts. The primary prompt explicitly enables Ghostty's prompt redraw on resize; command start ends the input region. Powerlevel10k uses its native terminal-integration option, so its asynchronous prompt rebuilding retains those markers. Ghostty clears the active prompt and draft before zsh redraws them at the new width, preserving completed output. These public display markers do not authorize commands or replace the nonce-verified command facts. Existing shells load this integration when a new terminal starts.
 
-Agent terminals skip Bash startup files and PowerShell profiles. Agent commands require a verified prompt. Only users can type into running programs because successive programs can share a command identity.
+Agent terminals skip Bash startup files and PowerShell profiles. Agent commands require a verified prompt. Agent stdin requires separate approval and matching control revision, command ID and program revision. These identify a command block. Successive readers inside it can receive input, so the Host cannot identify an individual recipient.
+
+For Agent-submitted blocks, managed Bash, Zsh and PowerShell consume pending input before returning to the editor. The shell emits a fresh drain challenge and the Host ends input admission for that block before writing the delimiter. The shell discards through that delimiter and exits if the handshake fails. Without this integration, Agent raw input is unavailable. Users can take control and type directly.
+
+Bash reports whether Readline binds both Enter and Ctrl-J to `accept-line`. A custom binding such as `operate-and-get-next` can prefill history, so automatic submission stays unavailable when this check fails.
 
 In user terminals, Bash loads the user's `.bashrc` before adding its prompt and DEBUG hooks. PowerShell loads its profiles and retains its existing prompt and PSReadLine configuration. Other shells start with their own configuration and remain user-interactive; without a supported integration their shell state stays unknown, so Agent command submission is refused.
 

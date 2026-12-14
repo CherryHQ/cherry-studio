@@ -7292,6 +7292,7 @@
   "terminal.blocks.show_more": "Показать больше",
   "terminal.blocks.unavailable": "Этот блок команд больше недоступен.",
   "terminal.blocks.unknown": "Неизвестно",
+  "terminal.cleanup.confirmed": "Процессы закрыты",
   "terminal.cleanup.protected": "Не удалось подтвердить остановку исходной задачи. Файлы рабочего пространства будут сохранены.",
   "terminal.cleanup.unconfirmed": "Очистка не подтверждена — можно повторить",
   "terminal.close": "Закрыть терминал",

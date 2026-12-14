@@ -3,7 +3,7 @@ import { StringDecoder } from 'node:string_decoder'
 
 export type ShellIntegrationEvent =
   | { kind: 'program'; revision: number; command?: string }
-  | { kind: 'prompt'; revision: number; exitCode: number; cwd: string }
+  | { kind: 'prompt'; revision: number; exitCode: number; cwd: string; acceptLine?: boolean }
   | { kind: 'ready'; revision: number; promptRevision: number }
   | { kind: 'unknown' }
 
@@ -16,7 +16,8 @@ export class ShellIntegration {
 
   constructor(
     token: string,
-    private readonly event: (event: ShellIntegrationEvent) => void
+    private readonly event: (event: ShellIntegrationEvent) => void,
+    private readonly drain?: (challenge: string) => void
   ) {
     this.prefix = `\x1b]633;Cherry;${token};`
   }
@@ -46,6 +47,10 @@ export class ShellIntegration {
       const fields = this.pending.slice(this.prefix.length, end).split(';')
       this.pending = this.pending.slice(end + 1)
       const revision = Number(fields[0])
+      if (fields[1] === 'D' && fields.length === 3 && revision === this.revision && /^[a-f0-9]{32}$/.test(fields[2])) {
+        this.drain?.(fields[2])
+        continue
+      }
       if (!Number.isSafeInteger(revision) || revision <= this.revision) continue
       this.revision = revision
       if ((fields.length === 2 || fields.length === 3) && fields[1] === 'B') {
@@ -73,7 +78,7 @@ export class ShellIntegration {
       ) {
         this.event({ kind: 'ready', revision, promptRevision: Number(fields[2]) })
       } else if (
-        fields.length === 4 &&
+        (fields.length === 4 || (fields.length === 5 && fields[4] === 'accept-line')) &&
         fields[1] === 'P' &&
         /^-?\d{1,10}$/.test(fields[2]) &&
         Number.isSafeInteger(Number(fields[2])) &&
@@ -81,7 +86,13 @@ export class ShellIntegration {
       ) {
         const cwd = Buffer.from(fields[3], 'base64').toString('utf8')
         if (path.isAbsolute(cwd) && !cwd.includes('\0'))
-          this.event({ kind: 'prompt', revision, cwd, exitCode: Number(fields[2]) })
+          this.event({
+            kind: 'prompt',
+            revision,
+            cwd,
+            exitCode: Number(fields[2]),
+            ...(fields[4] && { acceptLine: true })
+          })
         else this.event({ kind: 'unknown' })
       } else this.event({ kind: 'unknown' })
     }

@@ -7190,6 +7190,7 @@
   "terminal.blocks.show_more": "Afficher plus",
   "terminal.blocks.unavailable": "Ce bloc de commande est indisponible.",
   "terminal.blocks.unknown": "Inconnu",
+  "terminal.cleanup.confirmed": "Processus fermés",
   "terminal.cleanup.protected": "Impossible de confirmer l’arrêt de la tâche initiale. Les fichiers de l’espace de travail seront conservés.",
   "terminal.cleanup.unconfirmed": "Nettoyage non confirmé — nouvelle tentative possible",
   "terminal.close": "Fermer le terminal",
