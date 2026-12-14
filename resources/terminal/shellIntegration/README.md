@@ -6,7 +6,7 @@ Zsh starts as an interactive login shell. The startup wrappers load the user's `
 
 Agent terminals skip Bash startup files and PowerShell profiles. Agent commands require a verified prompt. Agent stdin requires separate approval and matching control revision, command ID and program revision. These identify a command block. Successive readers inside it can receive input, so the Host cannot identify an individual recipient.
 
-Managed Bash and Zsh consume pending input before returning to the editor. The shell emits a fresh drain challenge and the Host ends input admission for that block before writing the delimiter. The shell discards through that delimiter and exits if the handshake fails. Without this integration, including PowerShell, Agent raw input is unavailable. Users can take control and type directly.
+For Agent-submitted blocks, managed Bash, Zsh and PowerShell consume pending input before returning to the editor. The shell emits a fresh drain challenge and the Host ends input admission for that block before writing the delimiter. The shell discards through that delimiter and exits if the handshake fails. Without this integration, Agent raw input is unavailable. Users can take control and type directly.
 
 In user terminals, Bash loads the user's `.bashrc` before adding its prompt and DEBUG hooks. PowerShell loads its profiles and retains its existing prompt and PSReadLine configuration. Other shells start with their own configuration and remain user-interactive; without a supported integration their shell state stays unknown, so Agent command submission is refused.
 

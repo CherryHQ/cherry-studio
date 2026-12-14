@@ -2,8 +2,6 @@
 typeset -gr __cherry_token=$CHERRY_TERMINAL_TOKEN
 unset CHERRY_TERMINAL_TOKEN CHERRY_TERMINAL_ZDOTDIR CHERRY_TERMINAL_ZSH_INTEGRATION
 typeset -g __cherry_sequence=0
-__cherry_drain=$CHERRY_TERMINAL_DRAIN
-unset CHERRY_TERMINAL_DRAIN
 __cherry_pending=0
 __cherry_zsh_prompt() {
   local result=$?
@@ -25,7 +23,6 @@ __cherry_zsh_prompt() {
 __cherry_zsh_before_command() {
   emulate -L zsh
   (( __cherry_sequence++ ))
-  __cherry_pending=$__cherry_drain
   builtin printf '\033]633;Cherry;%s;%s;B\007' "$__cherry_token" "$__cherry_sequence"
 }
 autoload -Uz add-zsh-hook

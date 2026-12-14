@@ -5,8 +5,6 @@ __cherry_token=$CHERRY_TERMINAL_TOKEN
 unset CHERRY_TERMINAL_TOKEN
 readonly __cherry_token
 __cherry_sequence=0
-__cherry_drain=$CHERRY_TERMINAL_DRAIN
-unset CHERRY_TERMINAL_DRAIN
 __cherry_pending=0
 __cherry_at_prompt=0
 __cherry_saved_prompt_commands=("${PROMPT_COMMAND[@]-}")
@@ -37,7 +35,6 @@ __cherry_before_command() {
   if [[ $__cherry_at_prompt == 1 && $BASH_COMMAND != __cherry_prompt ]]; then
     __cherry_at_prompt=0
     __cherry_sequence=$((__cherry_sequence + 1))
-    __cherry_pending=$__cherry_drain
     printf '\033]633;Cherry;%s;%s;B\007' "$__cherry_token" "$__cherry_sequence"
   fi
 }

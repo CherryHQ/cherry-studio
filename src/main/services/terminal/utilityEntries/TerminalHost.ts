@@ -305,14 +305,16 @@ export class TerminalHost {
               return character === "'" || character === '\\' ? `\\${character}` : character
             }).join('')
           : submitted.replaceAll("'", "'\\''")
+      const guard = command.actor.kind === 'agent' && resource.state.shell !== 'other'
       const powershellScript = `${submitted}\n; $global:__CherryCommandResult = if ($?) { 0 } elseif ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }`
       const data =
         resource.state.shell === 'powershell'
-          ? `Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(powershellScript).toString('base64')}')))\r`
-          : `builtin eval -- ${resource.state.shell === 'bash' ? '$' : ''}'${quoted}'\r`
+          ? `${guard ? '$global:__CherryDrain = $true; ' : ''}Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(powershellScript).toString('base64')}')))\r`
+          : `${guard ? '__cherry_pending=1; ' : ''}builtin eval -- ${resource.state.shell === 'bash' ? '$' : ''}'${quoted}'\r`
       if (Buffer.byteLength(data) > 64 * 1024) return rejected('capacity_exceeded')
       if (resource.writes >= 2) return rejected('busy')
       claim()
+      resource.guardedInput = guard
       resource.state.command = { id: command.commandId, start: resource.capture.cursor, status: 'running' }
       resource.state.shellFacts = { kind: 'unknown' }
       this.changed(resource)
@@ -429,17 +431,14 @@ export class TerminalHost {
   private async start(command: Extract<TerminalMutation['command'], { kind: 'start' }>): Promise<TerminalReceipt> {
     let { launch } = command
     const token = randomUUID()
-    let guardedInput = false
     if (launch.kind === 'pty' && this.init.integrationDirectory && launch.shell !== 'other') {
       const userShell = command.context.contextId === 'user-terminal' && command.context.bindingId === 'user-terminal'
-      guardedInput = !userShell && (launch.shell === 'bash' || launch.shell === 'zsh')
       const directory = this.init.integrationDirectory
       launch = {
         ...launch,
         env: {
           ...launch.env,
           CHERRY_TERMINAL_TOKEN: token,
-          ...(launch.shell !== 'powershell' && { CHERRY_TERMINAL_DRAIN: guardedInput ? '1' : '0' }),
           ...(launch.shell === 'bash' && { CHERRY_TERMINAL_USER_SHELL: userShell ? '1' : '0' }),
           ...(launch.shell === 'zsh'
             ? {
@@ -483,7 +482,7 @@ export class TerminalHost {
         shellFacts: { kind: 'unknown' }
       },
       capture,
-      guardedInput,
+      guardedInput: false,
       programRevision: 0,
       views: new Map(),
       writes: 0,
@@ -552,6 +551,7 @@ export class TerminalHost {
         (event) => this.shellEvent(resource, event),
         (challenge) => {
           if (!resource.guardedInput || resource.state.cleanup !== 'none') return
+          resource.guardedInput = false
           // Fence new Agent writes before appending the delimiter behind all accepted input.
           resource.state.shellFacts = { kind: 'unknown' }
           this.changed(resource)
@@ -634,6 +634,7 @@ export class TerminalHost {
           exitCode: event.exitCode,
           end: resource.capture.cursor
         }
+      resource.guardedInput = false
       resource.state.shellFacts = { kind: 'prompt', revision: event.revision, cwd: event.cwd }
     }
     this.changed(resource)
