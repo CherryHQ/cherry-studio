@@ -214,6 +214,33 @@ describe('ErrorBlock', () => {
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
   })
 
+  const piRefusal = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
+
+  it.each([
+    [`${piRefusal}: downstream rate limit exceeded`, 'error.diagnosis.bad_request'],
+    [`${piRefusal}: downstream invalid api key`, 'error.diagnosis.bad_request'],
+    ['rate_limit exceeded', 'error.diagnosis.rate_limit'],
+    ['Invalid API key', 'error.diagnosis.auth']
+  ] as const)('shows the appropriate heading and HTTP 400 guidance for %s', (detail, heading) => {
+    mocks.translations.set(heading, enUS[heading])
+    mocks.translations.set('HTTP 400', enUS['error.http.400'])
+    const error = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { type: 'invalid_request_error', message: detail } })
+      })
+    )
+
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+    expect(screen.getByText(enUS['error.http.400'], { exact: false })).toBeVisible()
+    expect(screen.getByText(detail, { exact: false })).toBeVisible()
+    expect(screen.getByText(enUS[heading])).toBeVisible()
+  })
+
   it.each([
     'HTTP 400: Provider "deepseek" cannot be routed through the internal gateway for pi agents',
     'HTTP 400: unsupported request parameter'
