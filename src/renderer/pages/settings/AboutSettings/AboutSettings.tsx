@@ -52,6 +52,7 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
+import { getEditionLabelKey } from '@shared/data/editionInfo'
 import { UpgradeChannel } from '@shared/data/preference/preferenceTypes'
 import { DOCTOR_OPEN_QUERY_PARAM, type DoctorPanel } from '@shared/utils/doctor'
 
@@ -376,7 +377,7 @@ const AboutSettings: FC = () => {
           <div className="flex min-w-0 flex-col gap-1">
             <SettingRowTitle>
               {t('settings.about.edition.current', {
-                edition: appEdition === 'cn' ? t('settings.about.edition.cn') : t('settings.about.edition.global')
+                edition: t(getEditionLabelKey(appEdition))
               })}
             </SettingRowTitle>
             <p className="text-[13px] leading-5 text-muted-foreground">{t('settings.about.edition.currentNote')}</p>

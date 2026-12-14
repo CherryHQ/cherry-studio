@@ -26,10 +26,10 @@ describe('EditionComparisonTable', () => {
     }
 
     expect(
-      screen.getByText('China-available providers, including CherryIN and China-accessible services')
+      screen.getByText('Providers reachable from mainland China, including CherryIN; stored providers are preserved')
     ).toBeInTheDocument()
     expect(
-      screen.getByText('Full provider catalog, including services unavailable in mainland China')
+      screen.getByText('Full provider catalog; reachability varies by network, stored providers are preserved')
     ).toBeInTheDocument()
   })
 })

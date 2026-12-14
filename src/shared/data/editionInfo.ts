@@ -1,30 +1,20 @@
 import type { AppEdition } from '../types/appEdition'
 
 /**
- * Single source of truth for China vs Global edition differences and switching
- * impact. Copy lives in the renderer i18n catalog under
- * `settings.about.edition.*` and `update.edition.*`; this module only carries
- * stable identifiers and official URLs so every surface (About, updater,
- * installer guidance, docs) uses the same terminology.
+ * Shared identifiers for China vs Global edition guidance.
+ *
+ * The installed package is unified (same installer identity and update
+ * channel); `DesktopRegionService` derives the current runtime region from
+ * the system region and Cherry Cloud account. Copy lives in the renderer i18n
+ * catalog under `settings.about.edition.*` and `update.edition.*`; this
+ * module only carries the download URLs, the comparison row IDs, and the i18n
+ * key builders actually consumed by `MainWindowService`,
+ * `EditionComparisonTable`, About, and the updater dialog so every surface
+ * uses the same terminology.
  */
 export const EDITION_DOWNLOAD_URLS = {
   cn: 'https://cherryai.com.cn/download',
   global: 'https://cherryai.com/download'
-} as const satisfies Record<AppEdition, string>
-
-export const EDITION_WEBSITE_URLS = {
-  cn: 'https://cherryai.com.cn',
-  global: 'https://cherryai.com'
-} as const satisfies Record<AppEdition, string>
-
-export const EDITION_CLOUD_ORIGINS = {
-  cn: 'https://cloud.cherryai.com.cn',
-  global: 'https://cloud.cherryai.com'
-} as const satisfies Record<AppEdition, string>
-
-export const EDITION_PRIVACY_URLS = {
-  cn: 'https://cherryai.com.cn/legal/cherrystudio/privacy',
-  global: 'https://cherryai.com/legal/cherrystudio/privacy'
 } as const satisfies Record<AppEdition, string>
 
 export type EditionComparisonRowId =
@@ -56,25 +46,4 @@ export function getEditionComparisonCellKey(row: EditionComparisonRowId, edition
 
 export function getEditionDownloadUrl(edition: AppEdition): string {
   return EDITION_DOWNLOAD_URLS[edition]
-}
-
-export function isSameEdition(current: AppEdition, target: AppEdition): boolean {
-  return current === target
-}
-
-export type EditionSwitchImpact =
-  | { readonly kind: 'same' }
-  | { readonly kind: 'cross'; readonly from: AppEdition; readonly to: AppEdition }
-
-/**
- * Same-edition updates preserve local data and configuration in place.
- * Cross-edition switches install over the existing app (same installer identity)
- * so local data stays on disk, but edition-scoped services change: providers
- * from the other edition stay stored yet unavailable, mini-app visibility
- * follows the region filter, and Cherry Cloud accounts are region-specific and
- * require signing in again.
- */
-export function getEditionSwitchImpact(current: AppEdition, target: AppEdition): EditionSwitchImpact {
-  if (current === target) return { kind: 'same' }
-  return { kind: 'cross', from: current, to: target }
 }

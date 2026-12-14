@@ -1,46 +1,14 @@
 import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { EditionComparisonRowId } from '@shared/data/editionInfo'
+import { EDITION_COMPARISON_ROW_IDS, getEditionComparisonCellKey } from '@shared/data/editionInfo'
 
-const ROWS: readonly { id: EditionComparisonRowId; labelKey: string; cnKey: string; globalKey: string }[] = [
-  {
-    id: 'providers',
-    labelKey: 'settings.about.edition.compare.providers.label',
-    cnKey: 'settings.about.edition.compare.providers.cn',
-    globalKey: 'settings.about.edition.compare.providers.global'
-  },
-  {
-    id: 'aiNotices',
-    labelKey: 'settings.about.edition.compare.aiNotices.label',
-    cnKey: 'settings.about.edition.compare.aiNotices.cn',
-    globalKey: 'settings.about.edition.compare.aiNotices.global'
-  },
-  {
-    id: 'miniApps',
-    labelKey: 'settings.about.edition.compare.miniApps.label',
-    cnKey: 'settings.about.edition.compare.miniApps.cn',
-    globalKey: 'settings.about.edition.compare.miniApps.global'
-  },
-  {
-    id: 'cherryCloud',
-    labelKey: 'settings.about.edition.compare.cherryCloud.label',
-    cnKey: 'settings.about.edition.compare.cherryCloud.cn',
-    globalKey: 'settings.about.edition.compare.cherryCloud.global'
-  },
-  {
-    id: 'downloadUpdate',
-    labelKey: 'settings.about.edition.compare.downloadUpdate.label',
-    cnKey: 'settings.about.edition.compare.downloadUpdate.cn',
-    globalKey: 'settings.about.edition.compare.downloadUpdate.global'
-  },
-  {
-    id: 'localData',
-    labelKey: 'settings.about.edition.compare.localData.label',
-    cnKey: 'settings.about.edition.compare.localData.cn',
-    globalKey: 'settings.about.edition.compare.localData.global'
-  }
-]
+const ROWS = EDITION_COMPARISON_ROW_IDS.map((id) => ({
+  id,
+  labelKey: `settings.about.edition.compare.${id}.label`,
+  cnKey: getEditionComparisonCellKey(id, 'cn'),
+  globalKey: getEditionComparisonCellKey(id, 'global')
+}))
 
 /**
  * Shared China vs Global comparison table. Used from the About settings

@@ -63,7 +63,10 @@ vi.mock('@renderer/components/UpdateDialogPopup', () => ({
 
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof ReactI18nextModule>()),
-  useTranslation: () => ({ i18n, t: (key: string) => key })
+  useTranslation: () => ({
+    i18n,
+    t: (key: string, opts?: Record<string, unknown>) => (opts?.edition ? `${key}:${String(opts.edition)}` : key)
+  })
 }))
 
 vi.mock('@renderer/components/icons/LogoAvatar', () => ({
@@ -104,11 +107,19 @@ describe('AboutSettings edition section', () => {
     await renderAboutSettings()
 
     expect(screen.getByRole('heading', { name: 'settings.about.edition.label' })).toBeInTheDocument()
-    expect(screen.getByText('settings.about.edition.current')).toBeInTheDocument()
+    // Interpolation is preserved: the runtime region edition flows into the label key.
+    expect(screen.getByText('settings.about.edition.current:settings.about.edition.global')).toBeInTheDocument()
     expect(screen.getByText('settings.about.edition.currentNote')).toBeInTheDocument()
     expect(screen.getByText('settings.about.edition.switchCrossWarning')).toBeInTheDocument()
     expect(screen.getByText('settings.about.edition.switchBackupHint')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'settings.about.edition.compare.action' })).toBeInTheDocument()
+  })
+
+  it('reflects the China runtime region edition in the current label', async () => {
+    vi.stubGlobal('__APP_EDITION__', 'cn')
+    await renderAboutSettings()
+
+    expect(screen.getByText('settings.about.edition.current:settings.about.edition.cn')).toBeInTheDocument()
   })
 
   it('navigates to backup settings from the edition section', async () => {
