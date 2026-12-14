@@ -81,7 +81,7 @@ Status: proposed
 
 ### 7. 运行审计：`agent_task_run` 表
 
-由智能体任务领域拥有的一张新业务表，记录每次运行，不受 `job` GC 影响。
+由智能体任务领域拥有的一张新业务表，记录任务的每次运行，不受 `job` GC 影响。心跳的运行不记录：心跳每个智能体每隔几分钟就触发一次，也不是用户管理的任务。
 
 | 列 | 含义 |
 |---|---|
@@ -100,7 +100,7 @@ Status: proposed
 | `reportSessionId`、`reportMessageId` | 承载报告的对话和投递消息，`ON DELETE SET NULL` |
 | `summary` | 写给用户的一句话概要（§3）；运行未完成或没有给出有效结果时为空 |
 
-- 写入点：在入队、开始、结束和转述时按 `jobId` upsert。`onMissed` 在每次启动补跑检测时写一行 `missed`，带上 `missedCount` 和 `lastFireAt`，且不执行任何运行。启动时，一次对账会用尚存的 job 行修复丢失了终态写入的行。
+- 写入点：在入队、开始、结束和转述时按 `jobId` upsert。`onMissed` 在每次启动补跑检测时写一行 `missed`，带上 `missedCount`（错过的触发时间个数）和 `lastFireAt`，且不执行任何运行。启动时，一次对账会用尚存的 job 行修复丢失了终态写入的行。
 - 保留期：审计行保留 180 天。已完成运行的会话在报告被接受投递、或运行以无报告结束后，立即通过现有的永久删除会话路径删除。投递位于接收方对话中，只以软引用记录发送方（[agentSessionMessage.ts](../../../../src/main/data/db/schemas/agentSessionMessage.ts) 的 `deliverySenderSessionId`），因此删除后仍然存在。失败运行的会话（包括超时和中断）保留 7 天，以便从运行记录排查失败，之后以同样方式删除。审计行保留并清空 `runSessionId`。删除运行会话从不删除仍被其他会话引用的工作区（§6），保留期清理也从不删除绑定对话或报告对话。由 `AgentJobsService` 拥有的周期清理以有界批次执行 7 天和 180 天的限制，并删除因崩溃而没能立即删除的已完成运行会话。这些数值是常量，#27567 可以调整。
 - 删除任务会删除其审计行，并永久删除其运行会话。报告对话属于用户，予以保留。绑定的对话沿用现在的归档行为，直到 #27567 另作决定。
 - 读模型的消费方改为读审计表：桌面端任务日志端点、远程 Task API 的运行列表（`agentTaskQueries.ts`）和运行通知（`agentTaskNotification.ts`）。新增状态不得破坏现有远程客户端；远程映射要保持已发布 schema 的兼容。
@@ -180,8 +180,8 @@ Status: proposed
 - AC8 — 运行在触发时间开始，只受智能体的并发上限限制；同一任务有运行正在进行时将要开始的运行记为合并且不开始；使用已有会话的运行 fork 的是它开始时绑定对话的样子；忙碌的绑定对话只会推迟投递。(verification: unit + Electron; owner: implementation author)
 - AC9 — 归档或永久删除会话从不打包或删除仍被其他存活会话引用的系统工作区，最后一个引用释放时的行为与现在相同。(verification: unit with setupTestDatabase; owner: implementation author)
 - AC10 — 绑定对话和报告对话出现在普通智能体列表和搜索中，而运行会话和历史上的逐次运行对话不出现。(verification: unit + renderer; owner: implementation author)
-- AC11 — 每次入队的运行恰好有一条审计行，其终态与 job 一致；因崩溃丢失的终态写入会在下次启动时用尚存的 job 行修复。(verification: unit with setupTestDatabase; owner: implementation author)
-- AC12 — 启动补跑会为每个逾期的调度记录一条带错过次数的 missed 审计行，且不执行运行。(verification: unit; owner: implementation author)
+- AC11 — 除心跳外，每次入队的任务运行恰好有一条审计行，其终态与 job 一致；因崩溃丢失的终态写入会在下次启动时用尚存的 job 行修复。(verification: unit with setupTestDatabase; owner: implementation author)
+- AC12 — 启动补跑会为每个逾期的任务记录一条 missed 审计行，带上错过的触发时间个数，心跳不记录；且不执行运行。(verification: unit; owner: implementation author)
 - AC13 — 审计行比 job GC 存活更久并保留 180 天；已完成运行的会话在报告被接受投递或以无报告结束后被永久删除，失败运行的会话在 7 天后被永久删除，其审计行保留且运行会话链接被清空；保留期清理从不删除绑定对话或报告对话；运行会话删除后报告标记仍可阅读。(verification: unit + renderer; owner: implementation author)
 - AC14 — cron 工具的 runs 动作只返回调用方智能体的审计行，包含原因、概要、上下文来源和报告状态，且智能体可以读取自己仍保留的运行会话。(verification: unit; owner: implementation author)
 - AC15 — 桌面端运行日志、远程 Task API 运行列表和运行通知都读取审计表，现有远程客户端仍能解析响应，频道订阅者收到的是转述回复，从不收到报告或运行的流式输出。(verification: unit + renderer; owner: implementation author)
