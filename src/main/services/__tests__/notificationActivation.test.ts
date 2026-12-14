@@ -7,8 +7,7 @@ const {
   knowledgeBaseService,
   notificationRecordService,
   openNotificationInMainWindow,
-  openRouteInMainWindow,
-  topicService
+  openRouteInMainWindow
 } = vi.hoisted(() => ({
   agentSessionService: { getById: vi.fn() },
   agentTaskService: { getTaskById: vi.fn() },
@@ -16,8 +15,7 @@ const {
   knowledgeBaseService: { getById: vi.fn() },
   notificationRecordService: { getById: vi.fn(), markRead: vi.fn() },
   openNotificationInMainWindow: vi.fn(),
-  openRouteInMainWindow: vi.fn(),
-  topicService: { getById: vi.fn() }
+  openRouteInMainWindow: vi.fn()
 }))
 
 vi.mock('@application', () => ({
@@ -32,7 +30,6 @@ vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService }))
 vi.mock('@data/services/AgentTaskService', () => ({ agentTaskService }))
 vi.mock('@data/services/KnowledgeBaseService', () => ({ knowledgeBaseService }))
 vi.mock('@data/services/NotificationRecordService', () => ({ notificationRecordService }))
-vi.mock('@data/services/TopicService', () => ({ topicService }))
 vi.mock('@main/i18n', () => ({
   t: (key: string) => key
 }))
@@ -49,32 +46,32 @@ describe('notificationActivation', () => {
     conversationNavigationService.focusOrOpen.mockResolvedValue(undefined)
   })
 
-  it('activates active legacy chat notifications via topicService', async () => {
+  it('activates active agent session notifications directly via agentSessionService', async () => {
     notificationRecordService.getById.mockReturnValue({
       id: 'notif-1',
       eventKey: 'evt-1',
       target: {
         kind: 'conversation',
-        conversationType: 'assistant',
-        conversationId: 'topic-1',
+        conversationType: 'agent',
+        conversationId: 'session-1',
         messageId: 'msg-1'
       }
     })
-    topicService.getById.mockReturnValue({ id: 'topic-1', name: 'Active Topic', deletedAt: null })
+    agentSessionService.getById.mockReturnValue({ id: 'session-1', name: 'Active Session', deletedAt: null })
 
     await activateNotification('notif-1')
 
     expect(notificationRecordService.markRead).toHaveBeenCalledWith('notif-1')
     expect(conversationNavigationService.focusOrOpen).toHaveBeenCalledWith(
-      { conversationType: 'assistant', conversationId: 'topic-1' },
-      'Active Topic',
+      { conversationType: 'agent', conversationId: 'session-1' },
+      'Active Session',
       null,
       undefined,
       'msg-1'
     )
   })
 
-  it('falls back to migrated unified agent sessions when historical chat topic is missing or deleted', async () => {
+  it('resolves historical assistant notification targets to unified agent sessions', async () => {
     notificationRecordService.getById.mockReturnValue({
       id: 'notif-2',
       eventKey: 'evt-2',
@@ -84,9 +81,6 @@ describe('notificationActivation', () => {
         conversationId: 'migrated-topic-1',
         messageId: 'msg-2'
       }
-    })
-    topicService.getById.mockImplementation(() => {
-      throw new Error('Not found')
     })
     agentSessionService.getById.mockReturnValue({ id: 'migrated-topic-1', name: 'Migrated Session', deletedAt: null })
 
@@ -107,29 +101,7 @@ describe('notificationActivation', () => {
     ).toBe('Migrated Session')
   })
 
-  it('does not fall back to agent sessions when legacy topic is explicitly soft-deleted', async () => {
-    notificationRecordService.getById.mockReturnValue({
-      id: 'notif-soft-deleted',
-      eventKey: 'evt-soft-deleted',
-      target: {
-        kind: 'conversation',
-        conversationType: 'assistant',
-        conversationId: 'soft-deleted-1'
-      }
-    })
-    topicService.getById.mockReturnValue({
-      id: 'soft-deleted-1',
-      name: 'Trashed Topic',
-      deletedAt: '2026-12-01T00:00:00Z'
-    })
-    agentSessionService.getById.mockReturnValue({ id: 'soft-deleted-1', name: 'Migrated Session', deletedAt: null })
-
-    await expect(activateNotification('notif-soft-deleted')).rejects.toThrow('notification.center.target_unavailable')
-    expect(agentSessionService.getById).not.toHaveBeenCalled()
-    expect(conversationNavigationService.focusOrOpen).not.toHaveBeenCalled()
-  })
-
-  it('rejects when both legacy topic and unified agent session are missing or deleted', async () => {
+  it('rejects when the unified agent session is soft-deleted or missing', async () => {
     notificationRecordService.getById.mockReturnValue({
       id: 'notif-3',
       eventKey: 'evt-3',
@@ -139,12 +111,14 @@ describe('notificationActivation', () => {
         conversationId: 'gone-1'
       }
     })
-    topicService.getById.mockImplementation(() => {
-      throw new Error('Missing topic')
-    })
     agentSessionService.getById.mockReturnValue({ id: 'gone-1', name: 'Deleted', deletedAt: '2026-12-01T00:00:00Z' })
 
     await expect(activateNotification('notif-3')).rejects.toThrow('notification.center.target_unavailable')
     expect(conversationNavigationService.focusOrOpen).not.toHaveBeenCalled()
+
+    agentSessionService.getById.mockImplementationOnce(() => {
+      throw new Error('Missing session')
+    })
+    await expect(activateNotification('notif-3')).rejects.toThrow('notification.center.target_unavailable')
   })
 })
