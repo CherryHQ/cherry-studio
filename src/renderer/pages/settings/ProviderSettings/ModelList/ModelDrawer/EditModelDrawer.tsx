@@ -40,6 +40,7 @@ import { ModelCustomParameters } from './ModelCustomParameters'
 import { ModelPricingFields } from './ModelPricingFields'
 import {
   applyModelPurpose,
+  canSelectChatEndpointType,
   getInitialChatEndpointType,
   getModelDrawerMode,
   getProviderChatEndpointTypes,
@@ -130,6 +131,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const defaultChatEndpoint = providerChatEndpointTypes[0]
   const modelPurpose = inferModelPurpose(purposeFields)
   const chatEndpointType = getInitialChatEndpointType(purposeFields, defaultChatEndpoint)
+  const canSelectChatProtocol = canSelectChatEndpointType(purposeFields, classification.primaryType)
   const apiModelId = useMemo(() => (model ? getModelApiId(model) : ''), [model])
   const savedClassification = useMemo(() => getInitialModelClassification(model), [model])
   const hasClassificationChanges = !areModelClassificationsEqual(classification, savedClassification)
@@ -440,7 +442,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
               <ModelPurposeFieldsControl
                 purpose={modelPurpose}
                 chatEndpointType={chatEndpointType}
-                chatEndpointTypes={providerChatEndpointTypes}
+                chatEndpointTypes={canSelectChatProtocol ? providerChatEndpointTypes : []}
                 onPurposeChange={(nextPurpose) => {
                   inputModalitiesEditedRef.current = true
                   const nextPurposeFields = applyModelPurpose(purposeFields, nextPurpose, {

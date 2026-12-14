@@ -1,5 +1,6 @@
 import {
   ENDPOINT_TYPE,
+  endpointImpliedCapability,
   type EndpointType,
   MODALITY,
   type Modality,
@@ -10,7 +11,7 @@ import type { Provider } from '@shared/data/types/provider'
 import { matchesPreset } from '@shared/utils/provider'
 import { isSystemProviderId } from '@shared/utils/systemProviderId'
 
-import type { ModelDrawerMode } from './types'
+import type { ModelDrawerMode, ModelPrimaryType } from './types'
 
 export type ModelPurpose = 'chat' | 'image-generation' | 'image-edit'
 
@@ -95,6 +96,13 @@ export function getProviderChatEndpointTypes(provider: ProviderChatEndpoints): M
   }
 
   return endpointTypes
+}
+
+export function canSelectChatEndpointType(fields: ModelPurposeFields, primaryType: ModelPrimaryType | null): boolean {
+  return (
+    primaryType === 'text' &&
+    !fields.endpointTypes?.some((endpointType) => endpointImpliedCapability(endpointType) != null)
+  )
 }
 
 export function inferModelPurpose(fields: ModelPurposeFields): ModelPurpose {

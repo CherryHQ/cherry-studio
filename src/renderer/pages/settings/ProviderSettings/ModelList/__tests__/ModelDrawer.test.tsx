@@ -241,6 +241,69 @@ describe('Model drawers', () => {
       }
     )
 
+    it.each([
+      { capabilities: [MODEL_CAPABILITY.EMBEDDING], endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] },
+      { capabilities: [MODEL_CAPABILITY.RERANK], endpointTypes: undefined },
+      { capabilities: [], endpointTypes: [ENDPOINT_TYPE.OPENAI_EMBEDDINGS] },
+      { capabilities: [], endpointTypes: [ENDPOINT_TYPE.JINA_RERANK] },
+      { capabilities: [], endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OPENAI_EMBEDDINGS] }
+    ])(
+      'hides chat protocol and preserves endpoints on rename for $capabilities with $endpointTypes',
+      async (fields) => {
+        const model = {
+          id: 'custom-provider::custom-model' as const,
+          providerId: 'custom-provider',
+          name: 'Custom Model',
+          supportsStreaming: true,
+          isEnabled: true,
+          isHidden: false,
+          ...fields
+        }
+        render(<EditModelDrawer providerId={model.providerId} open model={model} onClose={vi.fn()} />)
+
+        const name = screen.getByLabelText('settings.models.add.model_name.label')
+        expect(name).toHaveValue(model.name)
+        expect(screen.getByText('settings.models.add.purpose.label')).toBeInTheDocument()
+        expect(screen.queryByRole('combobox', protocol)).not.toBeInTheDocument()
+
+        await act(async () => {
+          fireEvent.change(name, { target: { value: 'Renamed Model' } })
+          fireEvent.blur(name)
+        })
+        expect(updateModelMock).toHaveBeenCalledWith(
+          model.providerId,
+          'custom-model',
+          expect.objectContaining({ name: 'Renamed Model' })
+        )
+        expect(updateModelMock.mock.calls[0][2]).not.toHaveProperty('endpointTypes')
+      }
+    )
+
+    it.each([
+      { type: 'models.type.embedding', capability: MODEL_CAPABILITY.EMBEDDING },
+      { type: 'models.type.rerank', capability: MODEL_CAPABILITY.RERANK }
+    ])('hides chat protocol and drops Responses when switching to $type in Add', async ({ type, capability }) => {
+      const user = userEvent.setup()
+      render(<AddModelDrawer providerId="custom-provider" open prefill={null} onClose={vi.fn()} />)
+
+      await user.click(screen.getByRole('combobox', protocol))
+      await user.click(await screen.findByRole('option', { name: responses }))
+      await user.click(screen.getByRole('button', { name: 'settings.moresetting.label' }))
+      await user.click(screen.getByRole('button', { name: type }))
+      const protocolVisible = screen.queryByRole('combobox', protocol) != null
+
+      await user.type(screen.getByLabelText('settings.models.add.model_id.label'), 'custom-model')
+      await user.click(screen.getByRole('button', { name: 'settings.models.add.add_model' }))
+
+      expect.soft(protocolVisible).toBe(false)
+      expect(createModelMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+          capabilities: [capability]
+        })
+      )
+    })
+
     it('saves Responses once and restores the selection when editing again', async () => {
       const user = userEvent.setup()
       const model = {

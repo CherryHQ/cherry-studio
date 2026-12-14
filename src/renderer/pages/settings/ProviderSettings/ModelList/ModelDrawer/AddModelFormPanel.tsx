@@ -24,6 +24,7 @@ import { ModelClassificationControls } from './ModelClassificationControls'
 import { ModelContextWindowFields } from './ModelContextWindowFields'
 import {
   applyModelPurpose,
+  canSelectChatEndpointType,
   getInitialChatEndpointType,
   getModelDrawerMode,
   getProviderChatEndpointTypes,
@@ -105,6 +106,7 @@ export default function AddModelFormPanel({
   const defaultChatEndpoint = providerChatEndpointTypes[0] ?? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
   const modelPurpose = inferModelPurpose(purposeFields)
   const chatEndpointType = getInitialChatEndpointType(purposeFields, defaultChatEndpoint)
+  const canSelectChatProtocol = canSelectChatEndpointType(purposeFields, classification.primaryType)
 
   useEffect(() => {
     setFormState(getInitialAddModelFormState(prefill, defaultChatEndpoint))
@@ -163,7 +165,7 @@ export default function AddModelFormPanel({
               modelPurpose,
               {
                 previousPurpose: 'chat',
-                chatEndpointType
+                chatEndpointType: canSelectChatProtocol ? chatEndpointType : defaultChatEndpoint
               }
             )
           : null
@@ -195,9 +197,11 @@ export default function AddModelFormPanel({
       return createUniqueModelId(providerId, modelId)
     },
     [
+      canSelectChatProtocol,
       chatEndpointType,
       classification,
       createModel,
+      defaultChatEndpoint,
       mode,
       modelPurpose,
       models,
@@ -377,7 +381,7 @@ export default function AddModelFormPanel({
             <ModelPurposeFieldsControl
               purpose={modelPurpose}
               chatEndpointType={chatEndpointType}
-              chatEndpointTypes={providerChatEndpointTypes}
+              chatEndpointTypes={canSelectChatProtocol ? providerChatEndpointTypes : []}
               onPurposeChange={(nextPurpose) => {
                 setClassification((current) => ({
                   ...current,
