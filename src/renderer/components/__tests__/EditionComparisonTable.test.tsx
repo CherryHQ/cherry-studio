@@ -1,0 +1,35 @@
+import { render, screen } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+
+import i18n from '@renderer/i18n/resolver'
+
+import { EditionComparisonTable } from '../EditionComparisonTable'
+
+describe('EditionComparisonTable', () => {
+  it('compares both editions without leaving the flow', async () => {
+    await i18n.changeLanguage('en-US')
+    render(<EditionComparisonTable />)
+
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'China edition' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Global edition' })).toBeInTheDocument()
+
+    for (const row of [
+      'Providers',
+      'AI-generated content notices',
+      'Mini apps',
+      'Cherry Cloud',
+      'Download and update',
+      'Local data when switching'
+    ]) {
+      expect(screen.getByRole('rowheader', { name: row })).toBeInTheDocument()
+    }
+
+    expect(
+      screen.getByText('China-available providers, including CherryIN and China-accessible services')
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('Full provider catalog, including services unavailable in mainland China')
+    ).toBeInTheDocument()
+  })
+})

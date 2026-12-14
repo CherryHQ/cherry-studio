@@ -55,7 +55,14 @@ export function resolveSentryBuildSettings(env: NodeJS.ProcessEnv) {
   return { sourceMapUploadEnabled }
 }
 
-const rendererEdition = 'global'
+export function resolveAppEdition(env: NodeJS.ProcessEnv): 'global' | 'cn' {
+  const raw = env.CHERRY_EDITION?.trim().toLowerCase()
+  if (!raw) return 'global'
+  if (raw === 'global' || raw === 'cn') return raw
+  throw new Error(`Invalid CHERRY_EDITION: ${env.CHERRY_EDITION}`)
+}
+
+const rendererEdition = resolveAppEdition(process.env)
 const { sourceMapUploadEnabled } = resolveSentryBuildSettings(process.env)
 const sentrySourceMap = sourceMapUploadEnabled ? ('hidden' as const) : isDev
 const STANDARD_OUTPUT_DIRS = new Set(['main', 'preload', 'renderer', 'utility-process'])
