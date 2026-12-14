@@ -21,16 +21,15 @@ function codexReasoning(
 
 /**
  * Login-based provider that drives the ChatGPT Plus/Pro Codex backend via an
- * app-managed OAuth session (`authMethods: ['oauth']`); model list served from
- * this registry (`modelListSource: 'registry'`). OAuth runtime lives in
- * `src/main/services/oauth/`.
+ * app-managed OAuth session (`authMethods: ['oauth']`). The backend's `/models`
+ * decides which models are listed; the overrides below supply their metadata.
+ * OAuth runtime lives in `src/main/services/oauth/`.
  */
 export default defineProvider({
   id: 'openai-codex',
   name: 'OpenAI Codex',
   availableInEditions: ['global'],
   defaultChatEndpoint: 'openai-responses',
-  modelListSource: 'registry',
   authMethods: ['oauth'],
   fastMode: { transport: 'openai-priority' },
   endpointConfigs: {

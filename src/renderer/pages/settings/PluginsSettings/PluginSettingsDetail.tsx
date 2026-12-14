@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowLeft, ExternalLink, Trash2 } from 'lucide-react'
+import { ArrowLeft, ChevronRight, ExternalLink, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -540,21 +540,43 @@ export function PluginSettingsDetail({
             <SettingGroup variant="plain" className="mt-8 border-t-0 px-4 pt-0 first:mt-6">
               <SettingTitle>{t('settings.plugins.skillsSection', { count: skills.length })}</SettingTitle>
               <SettingDivider className={settingsFlatDividerClassName} />
-              {visibleSkills.map((skill) => (
-                <div key={skill.id}>
-                  <SettingRow className="py-1.5">
-                    <div className="min-w-0 flex-1">
-                      <SettingRowTitle className="truncate font-medium">{skill.name}</SettingRowTitle>
-                      {skill.description && (
-                        <p className="mt-0.5 line-clamp-2 text-xs leading-4 text-muted-foreground">
-                          {skill.description}
-                        </p>
-                      )}
-                    </div>
-                  </SettingRow>
-                  <SettingDivider className={settingsFlatDividerClassName} />
-                </div>
-              ))}
+              {visibleSkills.map((skill) => {
+                const targetSkillId = skill.installedSkillId
+                return (
+                  <div key={skill.id}>
+                    <SettingRow
+                      role={targetSkillId ? 'button' : undefined}
+                      tabIndex={targetSkillId ? 0 : undefined}
+                      onClick={
+                        targetSkillId
+                          ? () => void navigate({ to: '/settings/skills/$skillId', params: { skillId: targetSkillId } })
+                          : undefined
+                      }
+                      onKeyDown={
+                        targetSkillId
+                          ? (event) => {
+                              if (event.key === 'Enter' || event.key === ' ') {
+                                event.preventDefault()
+                                void navigate({ to: '/settings/skills/$skillId', params: { skillId: targetSkillId } })
+                              }
+                            }
+                          : undefined
+                      }
+                      className={cn('py-1.5', targetSkillId && 'cursor-pointer rounded-md hover:bg-muted/40')}>
+                      <div className="min-w-0 flex-1">
+                        <SettingRowTitle className="truncate font-medium">{skill.name}</SettingRowTitle>
+                        {skill.description && (
+                          <p className="mt-0.5 line-clamp-2 text-xs leading-4 text-muted-foreground">
+                            {skill.description}
+                          </p>
+                        )}
+                      </div>
+                      {targetSkillId && <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+                    </SettingRow>
+                    <SettingDivider className={settingsFlatDividerClassName} />
+                  </div>
+                )
+              })}
               {skills.length > INITIAL_VISIBLE_SKILLS && (
                 <div className="pt-1">
                   <Button
@@ -575,27 +597,59 @@ export function PluginSettingsDetail({
             <SettingGroup variant="plain" className="mt-8 border-t-0 px-4 pt-0 first:mt-6">
               <SettingTitle>{t('settings.plugins.mcpServersSection', { count: mcpServers.length })}</SettingTitle>
               <SettingDivider className={settingsFlatDividerClassName} />
-              {mcpServers.map((server) => (
-                <div key={server.key}>
-                  <SettingRow className="flex-nowrap py-1.5">
-                    <div className="min-w-0 flex-1">
-                      <SettingRowTitle className="truncate font-medium">{server.name}</SettingRowTitle>
-                      <p className="mt-0.5 truncate font-mono text-xs leading-4 text-muted-foreground">
-                        {server.baseUrl ?? [server.command, ...(server.args ?? [])].filter(Boolean).join(' ')}
-                      </p>
-                    </div>
-                    <Badge
-                      variant="secondary"
+              {mcpServers.map((server) => {
+                const targetServerId = server.installedServerId
+                return (
+                  <div key={server.key}>
+                    <SettingRow
+                      role={targetServerId ? 'button' : undefined}
+                      tabIndex={targetServerId ? 0 : undefined}
+                      onClick={
+                        targetServerId
+                          ? () =>
+                              void navigate({
+                                to: '/settings/mcp/settings/$serverId',
+                                params: { serverId: targetServerId }
+                              })
+                          : undefined
+                      }
+                      onKeyDown={
+                        targetServerId
+                          ? (event) => {
+                              if (event.key === 'Enter' || event.key === ' ') {
+                                event.preventDefault()
+                                void navigate({
+                                  to: '/settings/mcp/settings/$serverId',
+                                  params: { serverId: targetServerId }
+                                })
+                              }
+                            }
+                          : undefined
+                      }
                       className={cn(
-                        'shrink-0 px-1.5 py-px text-[11px] font-normal',
-                        getTransportBadgeClass(server.type)
+                        'flex-nowrap py-1.5',
+                        targetServerId && 'cursor-pointer rounded-md hover:bg-muted/40'
                       )}>
-                      {getTransportLabel(server.type)}
-                    </Badge>
-                  </SettingRow>
-                  <SettingDivider className={settingsFlatDividerClassName} />
-                </div>
-              ))}
+                      <div className="min-w-0 flex-1">
+                        <SettingRowTitle className="truncate font-medium">{server.name}</SettingRowTitle>
+                        <p className="mt-0.5 truncate font-mono text-xs leading-4 text-muted-foreground">
+                          {server.baseUrl ?? [server.command, ...(server.args ?? [])].filter(Boolean).join(' ')}
+                        </p>
+                      </div>
+                      <Badge
+                        variant="secondary"
+                        className={cn(
+                          'shrink-0 px-1.5 py-px text-[11px] font-normal',
+                          getTransportBadgeClass(server.type)
+                        )}>
+                        {getTransportLabel(server.type)}
+                      </Badge>
+                      {targetServerId && <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+                    </SettingRow>
+                    <SettingDivider className={settingsFlatDividerClassName} />
+                  </div>
+                )
+              })}
             </SettingGroup>
           )}
 
