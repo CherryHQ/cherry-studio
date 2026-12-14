@@ -1,9 +1,8 @@
 {
-  "ghosttyRevision": "9f62873bf195e4d8a762d768a1405a5f2f7b1697",
-  "t3Revision": "0a8aaa3ccb944dadb70054ae4ef2e29897b0db03",
-  "zigVersion": "0.15.2",
+  "ghosttyRevision": "90c60853de95b1131cb560f443e429b22950bf1f",
+  "zigVersion": "0.17.1",
   "sha256": {
-    "ghostty-vt.wasm": "51b016a6aa3c29ead71c7c8acf8c01d43b064bae19957a9c9f9e2bf469267629",
-    "ghostty-write-pty.wasm": "3af5b1a5aaae88d5a67d50f9c8405f7206df75a547574efbf5a82981af053efc"
+    "ghostty-vt.wasm": "e332cc36a932e7ee3f806f88d9b21e66fdffc1c47335c0775b9ba25906fccc09",
+    "ghostty-write-pty.wasm": "9de9e1bf2d583f06a2a14bba69a7a9a91f729f2f2d7f7a0c3bd80ccd61e1f10e"
   }
 }

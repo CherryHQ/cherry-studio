@@ -14,7 +14,7 @@ export function encodeTerminalRows(rows: readonly GhosttyRow[]) {
         (Number(cell.overline) << 4) |
         (Number(cell.underline) << 5) |
         (Number(cell.selected) << 6)
-      const style: TerminalCellStyle = [
+      const base = [
         cell.foreground.r,
         cell.foreground.g,
         cell.foreground.b,
@@ -22,7 +22,9 @@ export function encodeTerminalRows(rows: readonly GhosttyRow[]) {
         cell.background.g,
         cell.background.b,
         flags
-      ]
+      ] as const
+      const color = cell.underlineColor
+      const style: TerminalCellStyle = color ? [...base, (color.r << 16) | (color.g << 8) | color.b] : base
       const key = style.join(',')
       let index = ids.get(key)
       if (index === undefined) {
@@ -45,7 +47,7 @@ export function decodeTerminalRows(
     cells: row.cells.map(([index, text, wide]): GhosttyCell => {
       const style = styles[index]
       if (!style) throw new Error('Invalid terminal cell style')
-      const [r, g, b, br, bg, bb, flags] = style
+      const [r, g, b, br, bg, bb, flags, color] = style
       return {
         text,
         wide,
@@ -57,6 +59,7 @@ export function decodeTerminalRows(
         strikethrough: Boolean(flags & 8),
         overline: Boolean(flags & 16),
         underline: Boolean(flags & 32),
+        ...(color !== undefined && { underlineColor: { r: color >> 16, g: (color >> 8) & 255, b: color & 255 } }),
         selected: Boolean(flags & 64)
       }
     })
