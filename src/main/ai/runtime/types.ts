@@ -321,6 +321,8 @@ export interface FollowupEditOwner {
 }
 
 export interface AgentRuntimeConnection {
+  /** A shared backend may retain recovery holds for other roots when its last connection fails to close. */
+  ownsRecoveryUsage?(id: string): boolean
   /** Bound product context for controls that precede the first native message. */
   readonly contextId?: string
 

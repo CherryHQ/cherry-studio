@@ -99,6 +99,10 @@ describe(`workspace storage protocol (${process.platform})`, () => {
     })
     const sweep = service.reclaimOrphanWorkspace(workspace.path, { now: Date.now() + 60_000, freshnessGateMs: 0 })
     await entered.promise
+    const recovery = service.acquireUsage(
+      { sessionId: workspace.id, cwd: root, owner: { kind: 'runtime', contextId: 'recovery' } },
+      { waitForReclaim: true }
+    )
     try {
       await expect(
         service.acquireUsage({ sessionId: workspace.id, cwd: root, owner: { kind: 'runtime', contextId: 'new' } })
@@ -108,7 +112,21 @@ describe(`workspace storage protocol (${process.platform})`, () => {
     }
     await sweep
     deletion.mockRestore()
+    await service.releaseUsage(await recovery)
     expect(existsSync(workspace.path)).toBe(false)
+  })
+
+  it('retries only the journal after confirmed cleanup and allows admission again', async () => {
+    const input = { sessionId: workspace.id, cwd: root, owner: { kind: 'runtime' as const, contextId: 'released' } }
+    const id = await service.acquireUsage(input)
+    vi.spyOn(storage, 'syncWorkspaceStorageDirectory').mockRejectedValueOnce(new Error('disk full'))
+    await expect(service.releaseUsage(id)).rejects.toThrow('disk full')
+    await expect(service.acquireUsage(input)).rejects.toThrow('verification')
+    expect(await service.retryUsageJournal(id)).toBe(true)
+    expect(await service.listUnconfirmedUsage()).toEqual([])
+    const live = await service.acquireUsage(input)
+    expect(await service.retryUsageJournal(live)).toBe(false)
+    await service.releaseUsage(live)
   })
 
   it('retains exclusion when persistence cannot confirm directory durability', async () => {
@@ -129,7 +147,7 @@ describe(`workspace storage protocol (${process.platform})`, () => {
     ).rejects.toThrow('disk full')
     const [record] = await service.listUnconfirmedUsage(workspace.id)
     expect(await service.cleanupStatus()).toEqual({ count: 1, recoveryFailed: true })
-    expect(await service.discardFailedAdmission(record.id)).toBe(true)
+    expect(await service.retryUsageJournal(record.id)).toBe(true)
     expect(await service.cleanupStatus()).toEqual({ count: 0, recoveryFailed: false })
     const admitted = await service.acquireUsage({
       sessionId: workspace.id,
