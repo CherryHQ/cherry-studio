@@ -63,7 +63,9 @@ describe('RuntimeQuitConfirmationService', () => {
     await LifecycleManager.getInstance().startPhase(Phase.WhenReady)
   })
 
-  afterEach(() => {
+  afterEach(async () => {
+    // Approval now defers the re-quit by one macrotask; drain it so it cannot leak into the next test.
+    await nextImmediate()
     vi.restoreAllMocks()
     resetApplication()
   })
@@ -122,6 +124,7 @@ describe('RuntimeQuitConfirmationService', () => {
     const critical = application.preventQuit('migration')
     prompt.resolve({ response: 1, checkboxChecked: false })
     await prompt.promise
+    await nextImmediate()
     await nextImmediate()
     expect(acceptedExits).toBe(0)
     expect(application.isQuitting).toBe(false)
@@ -195,6 +198,7 @@ describe('RuntimeQuitConfirmationService', () => {
     activity.begin('request')
     requestNativeQuit()
     prompt.resolve({ response: 1, checkboxChecked: false })
+    await nextImmediate()
     await nextImmediate()
     expect(acceptedExits).toBe(1)
     expect(dialog.showMessageBox).toHaveBeenCalledTimes(1)
