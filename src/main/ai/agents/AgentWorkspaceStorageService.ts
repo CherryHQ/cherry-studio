@@ -74,10 +74,11 @@ export class AgentWorkspaceStorageService extends BaseService {
   private readonly journalWrites = new KeyedMutex()
   private journalReady?: Promise<void>
   private journalFailure: 'recovery' | 'write' | null = null
-  private readonly failedAdmissions = new Set<string>()
+  // Only this process can prove that admission failed or the owner already closed.
+  private readonly journalOnlyRetries = new Set<string>()
   private readonly usageReleases = new Map<string, Promise<void>>()
   private pendingUsage = 0
-  private reclaiming = false
+  private reclaiming?: Promise<void>
 
   protected onInit(): Promise<void> {
     return this.loadUsageJournal()
@@ -131,10 +132,12 @@ export class AgentWorkspaceStorageService extends BaseService {
     })
   }
 
-  async acquireUsage(input: WorkspaceUsage): Promise<string> {
-    if (this.reclaiming) throw new Error('Workspace reclaim is in progress; retry admission')
+  async acquireUsage(input: WorkspaceUsage, options?: { waitForReclaim: boolean }): Promise<string> {
+    if (this.reclaiming && !options?.waitForReclaim)
+      throw new Error('Workspace reclaim is in progress; retry admission')
     this.pendingUsage++
     try {
+      if (this.reclaiming) await this.reclaiming
       await this.loadUsageJournal()
       if (this.journalFailure) throw new Error('Workspace usage recovery requires verification')
       if (this.usage.size >= 4096) throw new Error('Workspace usage capacity exceeded')
@@ -144,7 +147,7 @@ export class AgentWorkspaceStorageService extends BaseService {
         await this.persistUsage()
       } catch (error) {
         this.uncertainUsage.add(record.id)
-        this.failedAdmissions.add(record.id)
+        this.journalOnlyRetries.add(record.id)
         throw error
       }
       return record.id
@@ -164,10 +167,11 @@ export class AgentWorkspaceStorageService extends BaseService {
       this.uncertainUsage.delete(id)
       try {
         await this.persistUsage()
-        this.failedAdmissions.delete(id)
+        this.journalOnlyRetries.delete(id)
       } catch (error) {
         this.usage.set(id, record)
         this.uncertainUsage.add(id)
+        this.journalOnlyRetries.add(id)
         throw error
       }
     })().finally(() => this.usageReleases.delete(id))
@@ -175,8 +179,8 @@ export class AgentWorkspaceStorageService extends BaseService {
     return release
   }
 
-  async discardFailedAdmission(id: string): Promise<boolean> {
-    if (!this.failedAdmissions.has(id)) return false
+  async retryUsageJournal(id: string): Promise<boolean> {
+    if (!this.journalOnlyRetries.has(id)) return false
     await this.releaseUsage(id)
     return true
   }
@@ -517,7 +521,8 @@ export class AgentWorkspaceStorageService extends BaseService {
   async reclaimOrphanWorkspace(workspacePath: string, options: OrphanSessionReclaimOptions): Promise<string[]> {
     await this.loadUsageJournal()
     if (this.journalFailure || this.pendingUsage || this.usage.size || this.reclaiming) return []
-    this.reclaiming = true
+    const done = Promise.withResolvers<void>()
+    this.reclaiming = done.promise
     try {
       return (
         (await this.withSystemWorkspaceStorage(
@@ -537,7 +542,8 @@ export class AgentWorkspaceStorageService extends BaseService {
         )) ?? []
       )
     } finally {
-      this.reclaiming = false
+      this.reclaiming = undefined
+      done.resolve()
     }
   }
 

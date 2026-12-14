@@ -132,11 +132,14 @@ export class DurableBackend {
             : await DurableBackend.restoredInput(binding, root.storage)
         // connect() already protects its requested root. Recovery can also start other roots in this store.
         if (discovered || binding.id !== context.id) {
-          const usageId = await application.get('AgentWorkspaceStorageService').acquireUsage({
-            sessionId: binding.sessionId,
-            cwd: agentSessionService.getById(binding.sessionId).workspace.path,
-            owner: { kind: 'runtime', contextId: binding.id }
-          })
+          const usageId = await application.get('AgentWorkspaceStorageService').acquireUsage(
+            {
+              sessionId: binding.sessionId,
+              cwd: agentSessionService.getById(binding.sessionId).workspace.path,
+              owner: { kind: 'runtime', contextId: binding.id }
+            },
+            { waitForReclaim: true }
+          )
           owner.recoveryUsage.add(usageId)
         }
         const prepared = await owner.prepare(request, binding, recovery.modelRefs.get(nativeId))
@@ -643,11 +646,16 @@ export class DurableBackend {
     }
   }
 
+  ownsRecoveryUsage(id: string): boolean {
+    return this.stopping && this.recoveryUsage.has(id)
+  }
+
   shutdown(): Promise<void> {
     return (this.shutdownPromise ??= this.hostOperations
       .queue(() => this.stop())
       .catch((error) => {
         this.shutdownPromise = undefined
+        for (const id of this.recoveryUsage) application.get('AgentWorkspaceStorageService').markUsageUnconfirmed(id)
         throw error
       }))
   }
