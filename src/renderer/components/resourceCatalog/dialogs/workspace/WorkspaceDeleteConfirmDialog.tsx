@@ -44,7 +44,8 @@ function ImpactSection({ title, countLabel, emptyLabel, items, total, icon: Icon
   const hiddenCount = total - items.length
 
   return (
-    <div className="overflow-hidden rounded-lg border border-border-subtle bg-background-subtle">
+    // The card clips its scrolling list, so it draws the list's focus border and halo.
+    <div className="overflow-hidden rounded-lg border border-border-subtle bg-background-subtle has-[[role=list]:focus-visible]:border-ring has-[[role=list]:focus-visible]:outline-3">
       <div className="flex h-9 items-center justify-between border-border-subtle border-b px-3">
         <span className="font-medium text-foreground text-xs">{title}</span>
         <span className="text-muted-foreground text-xs">{countLabel}</span>
@@ -54,7 +55,7 @@ function ImpactSection({ title, countLabel, emptyLabel, items, total, icon: Icon
           role="list"
           aria-label={title}
           tabIndex={0}
-          className="max-h-32 overflow-y-auto p-1 outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset">
+          className="max-h-32 overflow-y-auto p-1 focus-visible:outline-none">
           {items.map((item) => (
             <div key={item.id} role="listitem" className="flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-xs">
               <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
@@ -146,7 +147,8 @@ export function WorkspaceDeleteConfirmDialog({
   }
 
   const content = references ? (
-    <div className="min-h-0 space-y-3 overflow-y-auto">
+    // Padding keeps the impact cards' halos inside the scroll clip; the margin cancels it.
+    <div className="-m-[3px] min-h-0 space-y-3 overflow-y-auto p-[3px]">
       {isPreviewPending ? (
         <div className="flex items-center gap-2 text-muted-foreground text-xs">
           <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />

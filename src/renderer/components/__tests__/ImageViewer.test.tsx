@@ -17,7 +17,6 @@ import ImageViewer from '../ImageViewer'
 
 const mocks = vi.hoisted(() => ({
   fetch: vi.fn(),
-  fsRead: vi.fn(),
   transformImageToPng: vi.fn(),
   clipboard: {
     write: vi.fn(),
@@ -64,13 +63,12 @@ describe('ImageViewer', () => {
     mocks.fetch.mockResolvedValue({
       blob: async () => new Blob(['remote'], { type: 'image/webp' })
     })
-    mocks.fsRead.mockResolvedValue(new Uint8Array([1, 2, 3]))
     mocks.save.mockResolvedValue('animation.gif')
     mocks.saveImage.mockResolvedValue(true)
     mocks.transformImageToPng.mockResolvedValue(new Blob(['transformed'], { type: 'image/png' }))
 
     Object.assign(window, {
-      api: { file: { saveImage: mocks.saveImage, save: mocks.save }, fs: { read: mocks.fsRead } }
+      api: { file: { saveImage: mocks.saveImage, save: mocks.save } }
     })
     vi.spyOn(navigator.clipboard, 'write').mockImplementation(mocks.clipboard.write)
     vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(mocks.clipboard.writeText)

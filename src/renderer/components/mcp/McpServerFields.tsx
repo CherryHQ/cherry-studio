@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
 import {
+  ControlRow,
   FormControl,
   FormField,
   FormItem,
@@ -503,15 +504,11 @@ export function McpTransportFields({
                   value={selectedRegistryType === 'custom' ? 'custom' : field.value || ''}
                   onValueChange={onSelectRegistry}
                   className="flex flex-row flex-wrap gap-x-4 gap-y-2">
-                  <label className="flex items-center gap-2 text-sm">
-                    <RadioGroupItem value="" />
-                    {t('settings.mcp.registryDefault')}
-                  </label>
+                  <ControlRow control={<RadioGroupItem value="" />}>{t('settings.mcp.registryDefault')}</ControlRow>
                   {registry.map((reg) => (
-                    <label key={reg.url} className="flex items-center gap-2 text-sm">
-                      <RadioGroupItem value={reg.url} />
+                    <ControlRow key={reg.url} control={<RadioGroupItem value={reg.url} />}>
                       {t(reg.nameKey)}
-                    </label>
+                    </ControlRow>
                   ))}
                 </RadioGroup>
               </FormControl>

@@ -209,8 +209,8 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
         .last()
     const openCleanup = async () => {
       await page
-        .locator('[data-ui~="settings.content"]')
-        .getByRole('button', { name: 'Clear Cache', exact: true })
+        .locator('[data-ui~="settings.content"] #setting-data-data-clear-cache')
+        .getByRole('button', { name: /^(Clear|Clear Cache)$/ })
         .click()
       await expect(dialog).toBeVisible()
       for (const name of [

@@ -1,26 +1,26 @@
-import { FolderOpen, Trash2 } from 'lucide-react'
+import { FolderOpen } from 'lucide-react'
 import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  Button,
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-  RowFlex,
-  Switch,
-  HelpTooltip
-} from '@cherrystudio/ui'
+import { Button, HelpTooltip, Input, RowFlex, Switch } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import {
   SettingDivider,
   SettingGroup,
   SettingRow,
   SettingRowTitle,
-  SettingTitle
+  SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
+import { ipcApi } from '@renderer/ipc'
+import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
+import { cn } from '@renderer/utils/style'
+
+import {
+  dataSettingsFieldActionsClassName,
+  dataSettingsFirstGroupClassName,
+  dataSettingsInlineInputClassName
+} from './dataSettingsStyles'
 
 const MarkdownExportSettings: FC = () => {
   const { t } = useTranslation()
@@ -45,7 +45,7 @@ const MarkdownExportSettings: FC = () => {
   )
 
   const handleSelectFolder = async () => {
-    const path = await window.api.file.selectFolder()
+    const path = await ipcApi.request('file.select_folder', {})
     if (path) {
       void setmarkdownExportPath(path)
     }
@@ -80,87 +80,104 @@ const MarkdownExportSettings: FC = () => {
   }
 
   return (
-    <SettingGroup theme={theme}>
-      <SettingTitle>{t('settings.data.markdown_export.title')}</SettingTitle>
-      <SettingDivider />
-      <SettingRow id="setting-data-markdown-export-path" className="scroll-mt-6">
-        <SettingRowTitle className="flex items-center gap-1.5">
-          {t('settings.data.markdown_export.path')} <HelpTooltip content={t('settings.data.markdown_export.help')} />
-        </SettingRowTitle>
-        <RowFlex className="w-78.75 items-center gap-1.25">
-          <InputGroup className="h-8 w-62.5">
-            <InputGroupInput
-              type="text"
+    <>
+      <SettingsPageHeader className="mb-5" title={t('settings.data.markdown_export.title')} />
+      <SettingGroup theme={theme} variant="plain" className={dataSettingsFirstGroupClassName}>
+        <SettingRow id="setting-data-markdown-export-path" className="scroll-mt-6">
+          <SettingRowTitle className="flex items-center gap-1.5">
+            {t('settings.data.markdown_export.path')} <HelpTooltip content={t('settings.data.markdown_export.help')} />
+          </SettingRowTitle>
+          <RowFlex className={dataSettingsFieldActionsClassName}>
+            <Input
+              aria-label={t('settings.data.markdown_export.path')}
               value={markdownExportPath || ''}
               readOnly
               placeholder={t('settings.data.markdown_export.path_placeholder')}
+              className={dataSettingsInlineInputClassName}
             />
-            {markdownExportPath && (
-              <InputGroupAddon align="inline-end">
-                <InputGroupButton
-                  onClick={handleClearPath}
-                  size="icon-sm"
-                  className="text-destructive hover:text-destructive">
-                  <Trash2 size={14} />
-                </InputGroupButton>
-              </InputGroupAddon>
-            )}
-          </InputGroup>
-          <Button onClick={handleSelectFolder} variant="outline" className="h-8">
-            <FolderOpen size={14} />
-            {t('settings.data.markdown_export.select')}
-          </Button>
-        </RowFlex>
-      </SettingRow>
-      <SettingDivider />
-      <SettingRow>
-        <SettingRowTitle className="flex items-center gap-1.5">
-          {t('settings.data.markdown_export.force_dollar_math.title')}{' '}
-          <HelpTooltip content={t('settings.data.markdown_export.force_dollar_math.help')} />
-        </SettingRowTitle>
-        <Switch checked={forceDollarMathInMarkdown} onCheckedChange={handleToggleForceDollarMath} />
-      </SettingRow>
-      <SettingDivider />
-      <SettingRow id="setting-data-markdown-export-topic-naming" className="scroll-mt-6">
-        <SettingRowTitle className="flex items-center gap-1.5">
-          {t('settings.data.message_title.use_topic_naming.title')}{' '}
-          <HelpTooltip content={t('settings.data.message_title.use_topic_naming.help')} />
-        </SettingRowTitle>
-        <Switch checked={useTopicNamingForMessageTitle} onCheckedChange={handleToggleTopicNaming} />
-      </SettingRow>
-      <SettingDivider />
-      <SettingRow id="setting-data-markdown-export-model-name" className="scroll-mt-6">
-        <SettingRowTitle className="flex items-center gap-1.5">
-          {t('settings.data.markdown_export.show_model_name.title')}{' '}
-          <HelpTooltip content={t('settings.data.markdown_export.show_model_name.help')} />
-        </SettingRowTitle>
-        <Switch checked={showModelNameInExport} onCheckedChange={handleToggleShowModelName} />
-      </SettingRow>
-      <SettingDivider />
-      <SettingRow id="setting-data-markdown-export-model-provider" className="scroll-mt-6">
-        <SettingRowTitle className="flex items-center gap-1.5">
-          {t('settings.data.markdown_export.show_model_provider.title')}{' '}
-          <HelpTooltip content={t('settings.data.markdown_export.show_model_provider.help')} />
-        </SettingRowTitle>
-        <Switch checked={showModelProviderInMarkdown} onCheckedChange={handleToggleShowModelProvider} />
-      </SettingRow>
-      <SettingDivider />
-      <SettingRow>
-        <SettingRowTitle className="flex items-center gap-1.5">
-          {t('settings.data.markdown_export.exclude_citations.title')}{' '}
-          <HelpTooltip content={t('settings.data.markdown_export.exclude_citations.help')} />
-        </SettingRowTitle>
-        <Switch checked={excludeCitationsInExport} onCheckedChange={handleToggleExcludeCitations} />
-      </SettingRow>
-      <SettingDivider />
-      <SettingRow id="setting-data-markdown-export-citations" className="scroll-mt-6">
-        <SettingRowTitle className="flex items-center gap-1.5">
-          {t('settings.data.markdown_export.standardize_citations.title')}{' '}
-          <HelpTooltip content={t('settings.data.markdown_export.standardize_citations.help')} />
-        </SettingRowTitle>
-        <Switch checked={standardizeCitationsInExport} onCheckedChange={handleToggleStandardizeCitations} />
-      </SettingRow>
-    </SettingGroup>
+            <Button onClick={handleSelectFolder} variant="outline" className="h-8">
+              <FolderOpen size={14} />
+              {t('settings.data.markdown_export.select')}
+            </Button>
+            <Button onClick={handleClearPath} disabled={!markdownExportPath} variant="outline" className="h-8">
+              {t('common.clear')}
+            </Button>
+          </RowFlex>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow>
+          <SettingRowTitle className="flex items-center gap-1.5">
+            {t('settings.data.markdown_export.force_dollar_math.title')}{' '}
+            <HelpTooltip content={t('settings.data.markdown_export.force_dollar_math.help')} />
+          </SettingRowTitle>
+          <Switch
+            className="ml-auto"
+            checked={forceDollarMathInMarkdown}
+            onCheckedChange={handleToggleForceDollarMath}
+          />
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-data-markdown-export-topic-naming" className="scroll-mt-6">
+          <SettingRowTitle className="flex-1 flex-nowrap">
+            <span>{t('settings.data.message_title.use_topic_naming.title')}</span>
+            <HelpTooltip content={t('settings.data.message_title.use_topic_naming.help')} />
+          </SettingRowTitle>
+          <Switch
+            className="ml-auto"
+            checked={useTopicNamingForMessageTitle}
+            onCheckedChange={handleToggleTopicNaming}
+          />
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-data-markdown-export-model-name" className="scroll-mt-6">
+          <SettingRowTitle className="flex items-center gap-1.5">
+            {t('settings.data.markdown_export.show_model_name.title')}{' '}
+            <HelpTooltip content={t('settings.data.markdown_export.show_model_name.help')} />
+          </SettingRowTitle>
+          <Switch className="ml-auto" checked={showModelNameInExport} onCheckedChange={handleToggleShowModelName} />
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-data-markdown-export-model-provider" className="scroll-mt-6">
+          <SettingRowTitle className="flex items-center gap-1.5">
+            {t('settings.data.markdown_export.show_model_provider.title')}{' '}
+            <HelpTooltip content={t('settings.data.markdown_export.show_model_provider.help')} />
+          </SettingRowTitle>
+          <Switch
+            className="ml-auto"
+            checked={showModelProviderInMarkdown}
+            onCheckedChange={handleToggleShowModelProvider}
+          />
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow>
+          <SettingRowTitle className="flex items-center gap-1.5">
+            {t('settings.data.markdown_export.exclude_citations.title')}{' '}
+            <HelpTooltip content={t('settings.data.markdown_export.exclude_citations.help')} />
+          </SettingRowTitle>
+          <Switch
+            className="ml-auto"
+            aria-label={t('settings.data.markdown_export.exclude_citations.title')}
+            checked={excludeCitationsInExport}
+            onCheckedChange={handleToggleExcludeCitations}
+          />
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-data-markdown-export-citations" className="scroll-mt-6">
+          <SettingRowTitle className={cn(excludeCitationsInExport && 'text-foreground-disabled')}>
+            {t('settings.data.markdown_export.standardize_citations.title')}{' '}
+            <HelpTooltip content={t('settings.data.markdown_export.standardize_citations.help')} />
+          </SettingRowTitle>
+          <Switch
+            className="ml-auto"
+            aria-label={t('settings.data.markdown_export.standardize_citations.title')}
+            checked={standardizeCitationsInExport}
+            disabled={excludeCitationsInExport}
+            onCheckedChange={handleToggleStandardizeCitations}
+          />
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+      </SettingGroup>
+    </>
   )
 }
 

@@ -10,8 +10,11 @@ import type {
 
 import { isLivePartInput, partEdits, type LivePartInput, type RuntimePartEdit } from '@cherrystudio/agent-runtime'
 import type { ClaudeObservation } from '@cherrystudio/agent-runtime-claude-code'
+import { projectClaudeToolCall } from '@cherrystudio/agent-runtime-claude-code/tools'
+import { stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
 import type { MessageDecorator } from '@main/ai/agentSession/ThreadMessageProjection'
 import { extractSystemReminderBodies, SystemReminderTextFilter } from '@main/ai/steerReminder'
+import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { stripClaudeCodeRejectionPrefix } from '@shared/ai/providerError'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
@@ -175,17 +178,23 @@ export class ClaudeMessageMetadata {
       })
     }
     this.mergeToolDisplayMetadata(state)
-    const metadata = this.buildToolProviderMetadata(state)
+    const output = part.state === 'output-available' ? this.buildToolOutput(part.output, state) : undefined
+    const rawCanonical =
+      projectBuiltinToolCall(part.toolName, part.input, output) ??
+      projectClaudeToolCall(part.toolName, part.input, output)
+    const canonicalTool = part.state === 'output-available' ? stripCanonicalToolOutput(rawCanonical) : rawCanonical
+    const metadata = this.buildToolProviderMetadata(state, canonicalTool)
+    const title = this.getToolTitle(state)
     const decoration = {
       providerExecuted: true,
-      title: this.getToolTitle(state),
+      ...(title !== undefined && { title }),
       callProviderMetadata: { ...part.callProviderMetadata, ...metadata }
     }
     if (part.state === 'output-available')
       return {
         ...part,
         ...decoration,
-        output: this.buildToolOutput(part.output, state),
+        output,
         resultProviderMetadata: { ...part.resultProviderMetadata, ...metadata }
       }
     return { ...part, ...decoration }
@@ -304,7 +313,7 @@ export class ClaudeMessageMetadata {
     return state.toolType === 'mcp' && state.serverName ? `${state.serverName}: ${toolName}` : undefined
   }
 
-  private buildToolProviderMetadata(state: ToolMetadata): Record<string, JSONObject> {
+  private buildToolProviderMetadata(state: ToolMetadata, canonicalTool?: unknown): Record<string, JSONObject> {
     const claudeCode: JSONObject = {
       parentToolCallId: state.parentToolCallId ?? null,
       ...(state.sdkBlockType ? { sdkBlockType: state.sdkBlockType } : {}),
@@ -317,6 +326,7 @@ export class ClaudeMessageMetadata {
       cherry: {
         transport: AGENT_RUNTIME_CAPABILITIES['claude-code'].transport,
         ...(this.localAgentProtocol && { localAgentProtocol: this.localAgentProtocol }),
+        ...(canonicalTool !== undefined && { canonicalTool: canonicalTool as JSONValue }),
         tool: {
           type: state.toolType ?? 'provider',
           ...(state.displayName ? { name: state.displayName } : {}),

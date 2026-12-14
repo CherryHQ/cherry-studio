@@ -6,12 +6,12 @@ import path from 'node:path'
 import { Document, isMap, isSeq, parseDocument, type YAMLError } from 'yaml'
 
 import { atomicWriteFile } from '@main/utils/file'
+import { CLI_CONFIG_FILE_SPECS } from '@shared/cliConfig'
 import { ENDPOINT_TYPE, type EndpointType, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { DeepSeekHarnessAgentPreset } from '@shared/types/codeCli'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import { formatApiHost, withoutTrailingApiVersion } from '@shared/utils/api'
-import { CLI_CONFIG_FILE_SPECS } from '@shared/utils/cliConfig'
 
 export type DeepSeekHarnessMode = 'direct' | 'gateway'
 export type DeepSeekHarnessProtocol = 'anthropic-messages' | 'openai-responses' | 'openai-completions'
@@ -238,7 +238,7 @@ function projectReasoningEfforts(model: Model): false | Record<string, string | 
   const efforts: Record<string, string | null> = {}
   for (const effort of selectable) {
     if (effort === 'none') efforts.off = null
-    else if (effort !== 'auto') efforts[effort] = effort
+    else if (effort !== 'auto' && effort !== 'ultra') efforts[effort] = effort
   }
   const thinkingLevels = Object.keys(efforts).filter((effort) => effort !== 'off')
   if (thinkingLevels.length > 0) return efforts
@@ -248,7 +248,7 @@ function projectReasoningEfforts(model: Model): false | Record<string, string | 
 
 function updateManagedModel(
   document: Document,
-  projection: DeepSeekHarnessProjection,
+  projection: Pick<DeepSeekHarnessProjection, 'model' | 'modelId' | 'route'>,
   modelsPath: (string | number)[]
 ): void {
   if (!document.hasIn(modelsPath)) document.setIn(modelsPath, document.createNode([]))
@@ -264,10 +264,12 @@ function updateManagedModel(
 
   model.set('id', projection.modelId)
   model.set('name', projection.model.name || projection.modelId)
-  if (projection.model.contextWindow === undefined) model.delete('contextWindow')
-  else model.set('contextWindow', projection.model.contextWindow)
-  if (projection.model.maxOutputTokens === undefined) model.delete('maxTokens')
-  else model.set('maxTokens', projection.model.maxOutputTokens)
+  const { contextWindow, maxOutputTokens } = projection.model
+  if (contextWindow && contextWindow > 0 && Number.isInteger(contextWindow)) model.set('contextWindow', contextWindow)
+  else model.delete('contextWindow')
+  if (maxOutputTokens && maxOutputTokens > 0 && Number.isInteger(maxOutputTokens))
+    model.set('maxTokens', maxOutputTokens)
+  else model.delete('maxTokens')
   model.set('input', projectModelInput(projection.model))
   const reasoningEfforts = projectReasoningEfforts(projection.model)
   if (reasoningEfforts === undefined) model.delete('reasoningEfforts')
@@ -381,9 +383,10 @@ function renderProfile(
 
 function renderGatewayPatch(
   sources: readonly (readonly [id: string, file: FileSnapshot & { written: string }])[],
-  route: string,
-  baseUrl: string,
-  credentialRef: string
+  projection: Pick<DeepSeekHarnessProjection, 'route' | 'baseUrl' | 'modelId' | 'model'>,
+  credentialRef: string,
+  catalog?: readonly { apiModel: { id: string }; model: Model }[],
+  options?: { replaceRouteModels?: boolean }
 ): string {
   const patch = new Document([])
   // Cordis replaces plugin configs wholesale; carry forward each effective config.
@@ -393,9 +396,16 @@ function renderGatewayPatch(
     if (!isMap(entry)) throw new Error(`Missing DeepSeek Harness ${id} configuration`)
     patch.add(patch.createNode({ id, config: entry.get('config', true)?.clone() }))
   }
-  const provider = [sources.length - 1, 'config', 'providers', route]
-  patch.setIn([...provider, 'baseURL'], baseUrl)
+  const provider = [sources.length - 1, 'config', 'providers', projection.route]
+  patch.setIn([...provider, 'baseURL'], projection.baseUrl)
   patch.setIn([...provider, 'apiKeyEnv'], credentialRef)
+  if (options?.replaceRouteModels) {
+    patch.setIn([...provider, 'models'], patch.createNode([]))
+    updateManagedModel(patch, projection, [...provider, 'models'])
+  }
+  for (const { apiModel, model } of catalog ?? []) {
+    updateManagedModel(patch, { route: projection.route, modelId: apiModel.id, model }, [...provider, 'models'])
+  }
   return patch.toString()
 }
 
@@ -407,7 +417,9 @@ export async function renderDeepSeekHarnessGatewayPatch(
   configDir: AbsoluteFilePath,
   projection: DeepSeekHarnessProjection,
   plugin: 'acp' | 'agent-default-model',
-  credentialRef: string
+  credentialRef: string,
+  catalog?: readonly { apiModel: { id: string }; model: Model }[],
+  options?: { replaceRouteModels?: boolean }
 ): Promise<string> {
   const files = configFiles(configDir)
   const [settings, profile, acp] = await Promise.all([
@@ -422,9 +434,10 @@ export async function renderDeepSeekHarnessGatewayPatch(
       [plugin, selection],
       ['llm-pi-ai', rendered]
     ],
-    projection.route,
-    projection.baseUrl,
-    credentialRef
+    projection,
+    credentialRef,
+    catalog?.filter(({ apiModel }) => apiModel.id !== projection.modelId),
+    options
   )
 }
 

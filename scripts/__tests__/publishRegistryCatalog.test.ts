@@ -141,6 +141,83 @@ describe('publishRegistryCatalog', () => {
     }
   })
 
+  it('publishes the CherryIN Qwen4 Max offer only to the compatible catalog stream', async () => {
+    const { destinationDirectory } = makeDirectories()
+    const sourceDirectory = path.resolve(COMPAT_DIRECTORY, '../data')
+    await publishRegistryCatalog({
+      ...publishOptions,
+      sourceDirectory,
+      destinationDirectory,
+      currentVersion: REGISTRY_SCHEMA_VERSION,
+      minAppVersion: REGISTRY_MIN_APP_VERSION,
+      sourceAppVersion: REGISTRY_MIN_APP_VERSION
+    })
+
+    function hasOffer(version: number) {
+      const { overrides } = JSON.parse(
+        fs.readFileSync(path.join(destinationDirectory, `v${version}`, 'provider-models.json'), 'utf8')
+      )
+      return overrides.some(
+        (offer: { providerId: string; apiModelId?: string }) =>
+          offer.providerId === 'cherryin' && offer.apiModelId === 'qwen/qwen4-max'
+      )
+    }
+
+    expect(JSON.parse(fs.readFileSync(path.join(destinationDirectory, 'v4', 'manifest.json'), 'utf8'))).toMatchObject({
+      minAppVersion: '2.1.11',
+      schemaVersion: 4
+    })
+    expect(hasOffer(4)).toBe(false)
+    expect(hasOffer(REGISTRY_SCHEMA_VERSION)).toBe(true)
+  })
+
+  it('gives legacy readers the paid canonical offer without losing callable alternatives', async () => {
+    const { destinationDirectory } = makeDirectories()
+    const sourceDirectory = path.resolve(COMPAT_DIRECTORY, '../data')
+    await publishRegistryCatalog({
+      ...publishOptions,
+      sourceDirectory,
+      destinationDirectory,
+      currentVersion: REGISTRY_SCHEMA_VERSION,
+      minAppVersion: REGISTRY_MIN_APP_VERSION
+    })
+
+    const read = await readFrozenCatalog(4)
+    const { overrides } = read(
+      'provider-models.json',
+      JSON.parse(fs.readFileSync(path.join(destinationDirectory, 'v4', 'provider-models.json'), 'utf8'))
+    )
+    const variants = overrides.filter(
+      (offer: { providerId: string; modelId: string }) =>
+        offer.providerId === 'gateway' && offer.modelId === 'nemotron-3-5-lightning'
+    )
+    expect(variants[0]).toMatchObject({
+      apiModelId: 'nvidia/nemotron-3.5-lightning',
+      pricing: { input: { perMillionTokens: 0.06 } }
+    })
+    expect(variants).toContainEqual(expect.objectContaining({ apiModelId: 'nvidia/nemotron-3.5-lightning-free' }))
+    const qwenId = 'qwen/qwen3.5-35b-a3b'
+    const qwen = overrides.filter(
+      (offer: { providerId: string; apiModelId?: string }) =>
+        offer.providerId === 'cherryin' && (offer.apiModelId === qwenId || offer.apiModelId === `${qwenId}(free)`)
+    )
+    expect(qwen).toMatchObject([
+      { apiModelId: qwenId },
+      {
+        apiModelId: `${qwenId}(free)`,
+        inputModalities: ['text', 'image'],
+        pricing: { input: { perMillionTokens: 0 } }
+      }
+    ])
+    expect(qwen[0].pricing.input.perMillionTokens).toBeGreaterThan(0)
+    expect(overrides).not.toContainEqual(
+      expect.objectContaining({ providerId: 'cherryin', apiModelId: 'qwen/qwen3.5-4b(free)' })
+    )
+    expect(overrides).toContainEqual(
+      expect.objectContaining({ providerId: 'cherryin', apiModelId: 'baai/bge-m3(free)' })
+    )
+  })
+
   it('keeps a model reaching an older schema by dropping only what it cannot represent', async () => {
     const { sourceDirectory, destinationDirectory } = makeDirectories()
     writeCatalog(sourceDirectory, OVERRIDE_WITH_UNKNOWN_EFFORT)

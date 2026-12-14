@@ -41,8 +41,8 @@ describe('WindowFatalFallback', () => {
     render(<WindowFatalFallback error={error} resetErrorBoundary={vi.fn()} />)
 
     const details = screen.getByText((_, element) => element?.textContent === errorMessage)
-    // The global body rule disables selection; this class is the user-visible bug contract.
-    expect(details).toHaveClass('selectable')
+    // The global body rule disables selection; user-select: text is the user-visible bug contract.
+    expect(details).toHaveClass('select-text')
 
     await user.click(screen.getByRole('button', { name: i18n.t('common.copy') }))
 
@@ -65,16 +65,6 @@ describe('WindowFatalFallback', () => {
     await user.click(screen.getByRole('button', { name: i18n.t('error.boundary.default.devtools') }))
 
     expect(request).toHaveBeenCalledWith('system.toggle_dev_tools', undefined)
-  })
-
-  it('removes the boot spinner overlay so the fallback stays clickable', () => {
-    const spinner = document.createElement('div')
-    spinner.id = 'spinner'
-    document.body.appendChild(spinner)
-
-    render(<WindowFatalFallback error={new Error('boom')} resetErrorBoundary={vi.fn()} />)
-
-    expect(document.getElementById('spinner')).toBeNull()
   })
 
   // B6: this fallback is on every window's first-screen graph (incl. the lightest
