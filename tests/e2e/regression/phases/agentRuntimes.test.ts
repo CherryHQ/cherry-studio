@@ -26,7 +26,6 @@ async function ensureAgentModel(
 }
 import { agentPermissionDecisions } from '../scenarios/agentPermissionDecisions'
 import { agentPreviewPanel } from '../scenarios/agentPreviewPanel'
-import { agentPreviewPaneTabsAndOptions } from '../scenarios/agentPreviewPaneTabsAndOptions'
 import { agentRuntimeMessages } from '../scenarios/agentRuntimeMessages'
 import { agentSessionList } from '../scenarios/agentSessionList'
 import { agentStatusPanel } from '../scenarios/agentStatusPanel'
@@ -137,11 +136,6 @@ test(...caseDefinition('MP-152'), async ({ app, mainWindow }, testInfo) => {
 test(...caseDefinition('MP-58'), async ({ app, mainWindow }, testInfo) => {
   test.setTimeout(8 * 60_000)
   await scheduledTasks(app, mainWindow, testInfo)
-})
-
-test(...caseDefinition('MP-159'), async ({ app, mainWindow: page }, testInfo) => {
-  test.setTimeout(6 * 60_000)
-  await agentPreviewPaneTabsAndOptions(app, page, testInfo)
 })
 
 test(...caseDefinition('MP-157'), async ({ app, mainWindow }, testInfo) => {

@@ -289,6 +289,7 @@ export async function knowledgeBaseAttachmentExclusion(
           await expect(preview).toContainText(snippet)
         }
         await page.mouse.move(0, 0)
+        await page.keyboard.press('Escape')
         await expect(preview).toBeHidden()
         await response.getByRole('button', { name: /\d+ citations?/i }).click()
         const references = page.getByRole('dialog', { name: 'References', exact: true })
@@ -378,6 +379,7 @@ export async function knowledgeBaseAttachmentExclusion(
     const reason = page.getByRole('tooltip').filter({ hasText: 'Remove attached files to use Knowledge Base' })
     await expect(reason).toBeVisible()
     await page.mouse.move(0, 0)
+    await page.keyboard.press('Escape')
     await expect(reason).toBeHidden()
     await composer.getByRole('button', { name: 'Input Quick Panel', exact: true }).click()
     const launcher = quickPanel

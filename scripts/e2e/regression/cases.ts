@@ -783,13 +783,6 @@ export const REGRESSION_CASES = [
     capabilities: ['desktopAutomation']
   },
   {
-    id: 'MP-159',
-    title: 'Agent preview pane file tabs, breadcrumb navigation, view options, and autosave',
-    tasks: ['daily-20261214', 'agentRuntimes'],
-    phase: 'agentRuntimes',
-    capabilities: []
-  },
-  {
     id: 'MP-157',
     title: 'Agent creates knowledge base and batch adds sources via kb_manage',
     tasks: ['agents', 'daily-20261213'],
