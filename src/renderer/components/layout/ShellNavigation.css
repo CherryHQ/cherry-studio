@@ -1,6 +1,10 @@
 @layer app {
   .shell-navigation-surface {
     background-color: color-mix(in srgb, var(--sidebar) 96%, var(--sidebar-foreground));
+
+    .dark & {
+      background-color: var(--sidebar);
+    }
   }
 
   [data-ui~='app.shell'][data-workspace-navigation] {
@@ -19,6 +23,10 @@
     /* Keep the tab and pane on one surface without adding an opaque layer over macOS vibrancy. */
     &.shell-navigation-surface {
       --shell-content-surface: color-mix(in srgb, var(--background) 60%, var(--card));
+    }
+
+    .dark &.shell-navigation-surface {
+      --shell-content-surface: var(--chat-message-well-solid);
     }
   }
 
