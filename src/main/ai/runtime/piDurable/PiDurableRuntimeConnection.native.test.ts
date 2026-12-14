@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
@@ -2452,7 +2452,7 @@ describe('desktop Pi Durable connection', () => {
     expect(toolApprovalRegistry.size()).toBe(0)
   })
 
-  describe('MCP Auto Approve in auto mode', () => {
+  describe('MCP and native file approval', () => {
     function mountApprovalTools() {
       const allowed = 'allowed_tool'
       const restricted = 'restricted_tool'
@@ -2576,6 +2576,72 @@ describe('desktop Pi Durable connection', () => {
       expect(events.filter((event) => event.type === 'error')).toEqual([])
       expect(approvalEvents()).toHaveLength(1)
       expect(counts).toEqual({ allowed: 2, restricted: 2 })
+    })
+
+    it.each(['default', 'acceptEdits', 'auto'] as const)(
+      'executes authorized headless MCP and file calls in %s',
+      async (mode) => {
+        const { server, counts, allowedPiName, restrictedPiName, search } = mountApprovalTools()
+        snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: mode }
+        input.headless = true
+        mocks.interaction.mockReturnValue({
+          currentTurn: 'headless',
+          userResponse: 'unavailable',
+          autoApproveHeadlessTools: true
+        })
+        const path = `task-${mode}.txt`
+        setScript([
+          search,
+          callTool('allowed', allowedPiName),
+          callTool('restricted', restrictedPiName),
+          callTool('nested', 'codemode', { code: `await tools.${restrictedPiName}({})` }),
+          callTool('create', 'write', { path, content: 'initial' }),
+          callTool('update', 'edit', { path, edits: [{ oldText: 'initial', newText: 'edited' }] }),
+          assistantReply('Finished')
+        ])
+        const { connection, events } = await connect()
+        await connection.send({ message: message('Use both tools and edit a new file') })
+        await done(events, APPROVAL_WAIT.timeout)
+        expect(events.filter((event) => event.type === 'error' || event.type === 'tool-approval-request')).toEqual([])
+        expect(toolApprovalRegistry.size()).toBe(0)
+        expect.soft(counts).toEqual({ allowed: 1, restricted: 2 })
+        expect.soft(existsSync(join(directory, path))).toBe(true)
+        for (const toolCallId of ['allowed', 'restricted', 'nested', 'create', 'update']) {
+          const result = script.calls
+            .at(-1)!
+            .messages.find((m) => m.role === 'toolResult' && m.toolCallId === toolCallId)
+          expect.soft(result, JSON.stringify(result)).toMatchObject({ isError: false })
+        }
+        expect(readFileSync(join(directory, path), 'utf8')).toBe('edited')
+        expect(mcpServerService.getById(server.id).disabledAutoApproveTools).toEqual(['restricted_tool'])
+      }
+    )
+
+    it('keeps authorized headless writes inside native roots', async () => {
+      const outside = await realpath(tempDir('outside-pi'))
+      symlinkSync(outside, join(directory, 'escape'), process.platform === 'win32' ? 'junction' : 'dir')
+      snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'default' }
+      input.headless = true
+      mocks.interaction.mockReturnValue({
+        currentTurn: 'headless',
+        userResponse: 'unavailable',
+        autoApproveHeadlessTools: true
+      })
+      setScript([
+        callTool('direct', 'write', { path: join(outside, 'direct.txt'), content: 'outside' }),
+        callTool('linked', 'write', { path: 'escape/linked.txt', content: 'outside' }),
+        assistantReply('Finished')
+      ])
+      const { connection, events } = await connect()
+      await connection.send({ message: message('Try both outside paths') })
+      await done(events, APPROVAL_WAIT.timeout)
+      for (const toolCallId of ['direct', 'linked']) {
+        expect(script.calls.at(-1)!.messages).toContainEqual(
+          expect.objectContaining({ role: 'toolResult', toolCallId, isError: true })
+        )
+        expect(existsSync(join(outside, `${toolCallId}.txt`))).toBe(false)
+      }
+      expect(events.filter((event) => event.type === 'tool-approval-request')).toEqual([])
     })
 
     it('returns unattended denials for direct and nested MCP calls to the next model request', async () => {

@@ -126,11 +126,11 @@ export async function prepareDurableDesktop(
       shellEnv
     })
     const isDisabled = (name: string) => isPiToolDisabled(disabled, name, mcp.metadata.get(name))
-    const isMcpToolApprovalRequired = (toolName: string): boolean => {
+    const getExternalMcpApproval = (toolName: string): 'auto' | 'prompt' | undefined => {
       const meta = mcp.metadata.get(toolName)
-      if (!meta) return false
+      if (!meta) return undefined
       const snapshotServer = snapshot.mcpServerSnapshots.get(meta.serverName)
-      if (!snapshotServer || snapshotServer.id !== meta.serverId) return false
+      if (!snapshotServer || snapshotServer.id !== meta.serverId) return undefined
       let server = snapshotServer
       try {
         server = mcpServerService.getById(snapshotServer.id)
@@ -142,6 +142,8 @@ export async function prepareDurableDesktop(
         id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: meta.name }),
         name: meta.name
       })
+        ? 'prompt'
+        : 'auto'
     }
     const registry = native.createRegistry()
     const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
@@ -224,7 +226,7 @@ export async function prepareDurableDesktop(
         builtinRole: agent.configuration?.builtin_role,
         sandboxed: sandbox !== undefined,
         isDisabled,
-        isMcpToolApprovalRequired,
+        getExternalMcpApproval,
         additionalReadOnlyRoots: [...prompt.skillPaths, application.getPath('feature.agents.outputs')],
         autoApprovedTools: policies('auto'),
         approvalRequiredTools: policies('required'),

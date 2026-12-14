@@ -299,6 +299,24 @@ and `dangerouslyDisableSandbox` runs the unwrapped tool on the host after `sandb
 `sandboxed`, which `decideApproval` allows outside plan mode unless a rule or the command policy
 requires approval.
 
+## Pi Durable headless tool approval
+
+Scheduled tasks (including Heartbeat) and validated cross-session deliveries grant
+`autoApproveHeadlessTools` for their active headless turn. With no responder, Pi
+can run native file tools within their allowed roots and mounted external MCP tools
+without a card. This includes enabled tools listed in `disabledAutoApproveTools`,
+whether called directly or through `codemode`. The saved MCP setting stays intact.
+An external `filesystem` server can write or delete within its own `baseDir` as
+checked by `validatePath`. Pi's native roots do not constrain that server. Use
+`disabledTools` to prevent the Agent from calling a tool.
+
+The grant stays in memory and expires with the turn. Interactive turns, channels
+with inherited or overridden permissions, autonomous or recovered runs, and stale
+contexts receive no such grant. Shell commands, built-in privileged tools and
+cross-session delegation retain their own checks. Plan restrictions, disabled tools,
+protected SQLite files and native path checks still apply. Claude Code keeps its
+existing SDK and workspace rules.
+
 ## Persistent decisions
 
 MCP tool auto-approve opt-outs (`disabledAutoApproveTools`) apply **only for MCP tools**.

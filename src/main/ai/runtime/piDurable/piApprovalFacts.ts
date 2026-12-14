@@ -32,7 +32,7 @@ export interface PiApprovalContext {
   nonBypassableApprovalTools: ReadonlySet<string>
   delegationTools: ReadonlySet<string>
   builtinRole?: string
-  isMcpToolApprovalRequired?(toolName: string): boolean
+  getExternalMcpApproval?(toolName: string): 'auto' | 'prompt' | undefined
   /** Contained `bash` calls run in the connection's shell sandbox. */
   sandboxed?: boolean
 }
@@ -68,7 +68,15 @@ export async function readPiApprovalFacts(
   const interaction = ctx.getInteractionState()
   const mode = ctx.getPermissionMode() ?? 'default'
   const skillAccess = resolveMcpSkillToolAccess(name, input)
-  const mcpApprovalRequired = ctx.isMcpToolApprovalRequired?.(name) === true
+  const headlessToolsAuthorized =
+    interaction.currentTurn === 'headless' &&
+    interaction.userResponse === 'unavailable' &&
+    interaction.autoApproveHeadlessTools === true
+  const externalMcpApproval = ctx.getExternalMcpApproval?.(name)
+  const isExternalMcp = externalMcpApproval !== undefined
+  const isNativeFileTool = category === 'read' || category === 'edit'
+  const mcpApprovalRequired = externalMcpApproval === 'prompt' && !headlessToolsAuthorized
+  const allowUnattended = headlessToolsAuthorized && (isExternalMcp || isNativeFileTool)
   const disabled = ctx.isDisabled(name) || browser === 'deny' || skillAccess?.enabled === false
   const sqlite = disabled
     ? undefined
@@ -120,6 +128,7 @@ export async function readPiApprovalFacts(
   const policyAsk = commandPolicy?.effect === 'ask'
   return {
     category,
+    ...(allowUnattended ? { allowUnattended: true } : {}),
     disabled,
     autoApproved:
       browser === 'allow' || (skillAccess ? skillAccess.approval === 'auto' : ctx.autoApprovedTools.has(name)),

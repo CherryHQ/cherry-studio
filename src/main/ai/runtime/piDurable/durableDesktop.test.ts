@@ -152,6 +152,29 @@ describe('Pi Durable desktop tools of a user Agent', () => {
         unattendedReason: MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL
       }
       expect(await facts(dangerousPiName)).toMatchObject(restrictedFacts)
+      const authorizedFacts = (name: string) =>
+        readPiApprovalFacts(
+          {
+            ...desktop.approval,
+            getInteractionState: () => ({
+              currentTurn: 'headless',
+              userResponse: 'unavailable',
+              autoApproveHeadlessTools: true
+            })
+          },
+          name,
+          {}
+        )
+      for (const name of [dangerousPiName, safePiName]) {
+        expect(await authorizedFacts(name)).toMatchObject({
+          allowUnattended: true,
+          approvalRequired: false,
+          autoApproved: false
+        })
+      }
+      for (const name of ['mcp__cherry_tools__kb_manage', 'mcp__cherry_tools__web_search', 'bash', 'x']) {
+        expect(await authorizedFacts(name)).not.toHaveProperty('allowUnattended')
+      }
       const initialSafe = await facts(safePiName)
       expect(initialSafe).toMatchObject({ approvalRequired: false })
       expect(initialSafe).not.toHaveProperty('unattendedReason')

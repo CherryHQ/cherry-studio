@@ -760,6 +760,19 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
   describe('support-diagnostic-draft', () => {
     const toolName = 'mcp__assistant__prepare_diagnostic_report'
 
+    it('keeps the diagnostic guard on a scheduled Support turn', async () => {
+      await expect(
+        evaluate(
+          makeCtx({
+            builtinRole: 'support',
+            toolName,
+            permissionMode: 'default',
+            interaction: { ...HEADLESS, autoApproveHeadlessTools: true }
+          })
+        )
+      ).resolves.toMatchObject({ effect: 'deny', ruleId: 'support-diagnostic-draft' })
+    })
+
     it('denies the UI-backed draft tool on headless Support turns in every mode', async () => {
       for (const permissionMode of ['default', 'bypassPermissions'] as const) {
         await expect(
