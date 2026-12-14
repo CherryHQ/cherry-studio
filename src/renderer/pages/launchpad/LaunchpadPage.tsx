@@ -16,6 +16,7 @@ import marketplaceIcon from '@renderer/assets/images/apps/launchpad-marketplace.
 import miniAppIcon from '@renderer/assets/images/apps/launchpad-mini-app.svg'
 import notesIcon from '@renderer/assets/images/apps/launchpad-notes.svg'
 import paintingsIcon from '@renderer/assets/images/apps/launchpad-paintings.svg'
+import phoneRemoteIcon from '@renderer/assets/images/apps/launchpad-phone-remote.svg'
 import scheduledTasksIcon from '@renderer/assets/images/apps/launchpad-scheduled-tasks.svg'
 import translateIcon from '@renderer/assets/images/apps/launchpad-translate.svg'
 import usageIcon from '@renderer/assets/images/apps/launchpad-usage.svg'
@@ -58,6 +59,7 @@ const APP_ICON_SOURCES: Record<SidebarAppId, string> = {
   code_tools: codeToolsIcon,
   notes: notesIcon,
   api_gateway: apiGatewayIcon,
+  phone_remote: phoneRemoteIcon,
   usage: usageIcon
 }
 

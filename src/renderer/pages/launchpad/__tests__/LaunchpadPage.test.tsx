@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import phoneRemoteIcon from '@renderer/assets/images/apps/launchpad-phone-remote.svg'
 import type { SidebarAppId } from '@renderer/utils/sidebar'
 import {
   createSidebarShortcutId,
@@ -144,6 +145,7 @@ vi.mock('react-i18next', () => ({
           'settings.scheduledTasks.title': 'Scheduled Tasks',
           'assistants.presets.title': 'Library',
           'code.title': 'Code',
+          'deviceConnections.title': 'Phone Remote',
           'launchpad.api_gateway': 'Unified Gateway',
           'files.title': 'Files',
           'knowledge.title': 'Knowledge',
@@ -210,6 +212,14 @@ describe('LaunchpadPage', () => {
     render(<LaunchpadPage />)
     await userEvent.click(screen.getByRole('button', { name: 'Unified Gateway' }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/api-gateway' })
+  })
+
+  it('opens phone remote from a tile with its own icon', async () => {
+    render(<LaunchpadPage />)
+    const tile = screen.getByRole('button', { name: 'Phone Remote' })
+    expect(tile.querySelector('img')).toHaveAttribute('src', phoneRemoteIcon)
+    await userEvent.click(tile)
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/phone-remote' })
   })
 
   it('opens the usage page from its launchpad tile', async () => {

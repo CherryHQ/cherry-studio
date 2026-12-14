@@ -36,6 +36,16 @@ it('uses the same glyph for the gateway tab and Launchpad tile', () => {
   expect(tabIcon.container.querySelector('svg path')).toHaveAttribute('d', tilePath)
 })
 
+it('uses the sidebar glyph for the phone remote tab', () => {
+  const tab: Tab = { id: 'phone-remote', type: 'route', url: '/app/phone-remote', title: 'Phone Remote' }
+  const tabIcon = render(<TabIcon tab={tab} size={16} />)
+  const sidebarIcon = render(<SidebarIcon icon="phone_remote" size={16} />)
+
+  const sidebarPath = sidebarIcon.container.querySelector('svg path')?.getAttribute('d')
+  expect(sidebarPath).toBeTruthy()
+  expect(tabIcon.container.querySelector('svg path')).toHaveAttribute('d', sidebarPath)
+})
+
 it('shows the website favicon and falls back to a globe when it is missing or fails to load', () => {
   vi.stubGlobal('Image', TestImage)
   const tab: Tab = { id: 'browser', type: 'route', url: '/app/browser?url=https://example.com', title: 'Example' }

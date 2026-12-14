@@ -39,6 +39,7 @@ describe('core sidebar shortcut providers', () => {
   it.each([
     ['core.app', 'files', 'workspace', '/app/files'],
     ['core.app', 'api_gateway', 'workspace', '/app/api-gateway'],
+    ['core.app', 'phone_remote', 'workspace', '/app/phone-remote'],
     ['core.app', 'usage', 'workspace', '/app/usage'],
     ['core.app', 'code_tools', 'workspace', '/settings/local-agents'],
     ['core.mini-app', 'mini app/one', 'workspace', '/app/mini-app/mini%20app%2Fone'],
@@ -68,6 +69,22 @@ describe('core sidebar shortcut providers', () => {
     expect(icon).toHaveAttribute('width', '16')
     expect(icon).toHaveAttribute('height', '16')
     expect(icon).toHaveAttribute('viewBox', '0 0 640 640')
+  })
+
+  it('resolves the phone remote shortcut label and active route', async () => {
+    const app = provider('core.app')
+    const target = createSidebarShortcutTarget('core.app', 'phone_remote')
+    expect(app.validate(target)).toBe(true)
+    const resolved = await app.resolveMany([target])
+    expect([...resolved.values()][0]?.label).toBe('deviceConnections.title')
+    expect(app.isActive?.(target, { url: '/app/phone-remote' })).toBe(true)
+  })
+
+  it('fills the active phone remote glyph without closing its open screen outline', () => {
+    const { container } = render(<SidebarIcon icon="phone_remote" active size={16} />)
+    const icon = container.querySelector('svg')!
+    expect(icon).toHaveAttribute('stroke', 'none')
+    expect(icon).toHaveAttribute('fill-rule', 'evenodd')
   })
 
   it('resolves the gateway shortcut label and active route', async () => {

@@ -15,11 +15,10 @@ export const settingsSubmenuSectionTitleClassName =
 
 export const settingsSubmenuDividerClassName = 'my-0 bg-transparent'
 
-export const settingsSelectContentClassName = 'w-(--radix-select-trigger-width) min-w-0'
-
 export {
   settingsControlClasses,
   settingsFlatDividerClassName,
   settingsFlatFieldClassName,
-  settingsFlatGroupClassName
+  settingsFlatGroupClassName,
+  settingsSelectContentClassName
 } from '@renderer/components/settingsLayoutStyles'

@@ -57,6 +57,10 @@
         "path": "/app/api-gateway"
       },
       {
+        "id": "phone_remote",
+        "path": "/app/phone-remote"
+      },
+      {
         "id": "usage",
         "path": "/app/usage"
       }
@@ -75,6 +79,7 @@
       "/app/launchpad",
       "/app/marketplace",
       "/app/notes",
+      "/app/phone-remote",
       "/app/release-notes",
       "/app/scheduled-tasks",
       "/app/translate",

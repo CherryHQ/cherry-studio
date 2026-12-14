@@ -13,6 +13,7 @@ import {
   LayoutGrid,
   MessageSquare,
   MessagesSquare,
+  MonitorSmartphone,
   MousePointerClick,
   NotepadText,
   Package,
@@ -49,6 +50,7 @@ export const SIDEBAR_ICON_COMPONENTS = {
   api_gateway: ({ size, ...props }: LucideProps) => (
     <GatewayIcon {...props} width={size} height={size} viewBox="0 0 640 640" />
   ),
+  phone_remote: MonitorSmartphone,
   usage: ChartColumn
 } satisfies Record<SidebarAppId, SidebarIconComponent>
 
@@ -75,6 +77,9 @@ const FILLED_PATHS: Partial<Record<SidebarGlyph, string>> = {
     'M6 2h7v5a2 2 0 0 0 2 2h5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-.897a5.2 5.2 0 0 0 2.776-.216l.668.669a2.2 2.2 0 0 0 3.112-3.112l-.669-.668A5.2 5.2 0 0 0 4 8.897V4a2 2 0 0 1 2-2Z M15 2l5 5h-5Z M8.192 16.061l1.374 1.373a.8.8 0 0 1-1.132 1.132l-1.373-1.374a3.8 3.8 0 1 1 1.131-1.131Z',
   notes:
     'M6 4h1V2h2v2h2V2h2v2h2V2h2v2h1a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z M8 9v2h6V9Z M8 13v2h8v-2Z M8 17v2h5v-2Z',
+  // MonitorSmartphone's open screen outline would fill as a wedge; the screen keeps a notch for the phone.
+  phone_remote:
+    'M4 4h12a2 2 0 0 1 2 2v4h-2a2 2 0 0 0-2 2v3H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z M9 15h2v3h1a1 1 0 0 1 0 2H8a1 1 0 0 1 0-2h1Z M18 11h2a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-2a3 3 0 0 1-3-3v-6a3 3 0 0 1 3-3Z M18 19.25h2v1.5h-2Z',
   // ChartColumn's open axis path would fill as a wedge; only the bars are filled.
   usage:
     'M4.5 20v-6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v6z M10 20V9a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v11z M15.5 20V4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v16z',

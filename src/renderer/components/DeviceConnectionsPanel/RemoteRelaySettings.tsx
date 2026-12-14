@@ -19,9 +19,9 @@ import {
   SelectValue
 } from '@cherrystudio/ui'
 import { useSharedCacheValue } from '@data/hooks/useCache'
+import { settingsSelectContentClassName } from '@renderer/components/settingsLayoutStyles'
 import { SettingTitleExternalLink } from '@renderer/components/SettingsPrimitives'
 import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
-import { settingsSelectContentClassName } from '@renderer/pages/settings/settingsStyles'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
 
 import type { PairingPath, useRelayPreferences } from './useRelayPreferences'

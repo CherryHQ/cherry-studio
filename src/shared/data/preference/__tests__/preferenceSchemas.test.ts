@@ -62,7 +62,8 @@ describe('DefaultPreferences', () => {
       'scheduled_tasks',
       'translate',
       'paintings',
-      'knowledge'
+      'knowledge',
+      'phone_remote'
     ].map((resourceId) => {
       const target: SidebarShortcutTarget = {
         kind: 'resource',

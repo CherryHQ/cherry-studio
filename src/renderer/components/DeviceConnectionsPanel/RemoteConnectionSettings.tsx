@@ -18,13 +18,13 @@ import {
   Switch
 } from '@cherrystudio/ui'
 import { useSharedCacheValue } from '@data/hooks/useCache'
-import { SettingDivider, SettingRow, SettingTitleExternalLink } from '@renderer/components/SettingsPrimitives'
-import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
 import {
   settingsControlClasses,
   settingsFlatDividerClassName,
   settingsSelectContentClassName
-} from '@renderer/pages/settings/settingsStyles'
+} from '@renderer/components/settingsLayoutStyles'
+import { SettingDivider, SettingRow, SettingTitleExternalLink } from '@renderer/components/SettingsPrimitives'
+import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
 
 import type { useRelayPreferences } from './useRelayPreferences'

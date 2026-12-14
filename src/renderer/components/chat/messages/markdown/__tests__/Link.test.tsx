@@ -145,16 +145,16 @@ describe('Link', () => {
     })
   })
 
-  it('navigates a gateway route instead of opening it as a file', async () => {
+  it.each(['/app/api-gateway', '/app/phone-remote'])('navigates %s instead of opening it as a file', async (path) => {
     const openFilePath = vi.fn()
-    expect(isKnownNavigationPath('/app/api-gateway')).toBe(true)
+    expect(isKnownNavigationPath(path)).toBe(true)
     render(
-      <Link href="/app/api-gateway" openFilePath={openFilePath}>
-        Gateway
+      <Link href={path} openFilePath={openFilePath}>
+        App
       </Link>
     )
     await userEvent.click(screen.getByRole('button'))
-    expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path: '/app/api-gateway' })
+    expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path })
     expect(openFilePath).not.toHaveBeenCalled()
   })
 

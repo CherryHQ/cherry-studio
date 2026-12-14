@@ -34,6 +34,12 @@ import { usePersistCache, useSharedCacheValue } from '@data/hooks/useCache'
 import { useDataChange, useMutation, useQuery } from '@data/hooks/useDataApi'
 import { usePreference } from '@data/hooks/usePreference'
 import {
+  settingsControlClasses,
+  settingsFlatDividerClassName,
+  settingsFlatGroupClassName,
+  settingsSelectContentClassName
+} from '@renderer/components/settingsLayoutStyles'
+import {
   SettingDivider,
   SettingGroup,
   SettingRow,
@@ -44,12 +50,6 @@ import {
 import { useApiGateway } from '@renderer/hooks/useApiGateway'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
-import {
-  settingsControlClasses,
-  settingsFlatDividerClassName,
-  settingsFlatGroupClassName,
-  settingsSelectContentClassName
-} from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { getErrorMessage } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
@@ -73,7 +73,7 @@ const CAPABILITY_LABEL = {
 type Invitation = OutputFor<'api_gateway.remote.create_invitation'>
 type PairingClaim = OutputFor<'api_gateway.remote.list_claims'>[number]
 
-const DeviceConnectionsSettings: FC = () => {
+export const DeviceConnectionsPanel: FC = () => {
   const { theme } = useTheme()
   const { t } = useTranslation()
   const lanDescriptionId = useId()
@@ -918,5 +918,3 @@ const DeviceConnectionsSettings: FC = () => {
     </SettingsContentColumn>
   )
 }
-
-export default DeviceConnectionsSettings

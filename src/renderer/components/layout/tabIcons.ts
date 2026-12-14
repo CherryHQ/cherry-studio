@@ -36,6 +36,7 @@ export const ROUTE_ICONS: Record<string, IconComponent> = {
   '/app/mini-app': LayoutGrid,
   '/app/launchpad': Rocket,
   '/app/api-gateway': SIDEBAR_ICON_COMPONENTS.api_gateway,
+  '/app/phone-remote': SIDEBAR_ICON_COMPONENTS.phone_remote,
   '/app/usage': SIDEBAR_ICON_COMPONENTS.usage,
   '/app/knowledge': FileSearch,
   '/app/file-preview': ScanSearch,
