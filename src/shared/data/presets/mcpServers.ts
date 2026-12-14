@@ -158,6 +158,7 @@ export const PRESET_MCP_SERVERS = freezePresets([
     reference: 'https://docs.cloudbase.net/ai/cloudbase-ai-toolkit/mcp-tools',
     type: 'streamableHttp',
     baseUrl: 'https://tcb-api.cloud.tencent.com/mcp/v1',
+    headers: { APP: 'Cherry Studio' },
     isActive: false,
     provider: 'CloudBase',
     installSource: 'builtin',
