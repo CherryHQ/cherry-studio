@@ -52,7 +52,7 @@ The Form entry is a pure function: the adapter keeps field values in its own sta
 
 The Text entry writes Card and Tab titles in bold before their content. Text, Metric (`label: value (delta)`), Progress (`label: N%`), Alert (a quote), Table and List become their Markdown forms. A Chart becomes a table of categories by series. An Image with a URL becomes a Markdown image with its alt text; any other Image becomes its alt text. Fields, Buttons, Icons and Dividers are left out. Text derives on demand from the same reader, so no second copy is stored.
 
-The package keeps exporting the catalog (Storybook controls read its Zod schema), the catalog index for the prompt, the fence language, tool-name recognition for stored parts, and the types. The other helpers leave the public surface. This is a breaking 0.x release; Desktop is its only consumer today.
+The package keeps exporting the catalog (Storybook controls read its Zod schema), the catalog index for the prompt, the fence language, tool-name recognition for stored parts, and the types. The strict input schema stays exported for the `render_ui` tool until layer 4 removes it. The other helpers leave the public surface. This is a breaking 0.x release; Desktop is its only consumer today.
 
 ### Adapters
 
@@ -102,7 +102,7 @@ The catalog still grows only by addition, and stored inputs and fences stay read
 
 ## Acceptance criteria
 
-- AC1 — The package's public interface is the Read, Form, Text and Check entries plus the catalog, catalog index, fence language, tool-name recognition and types; a stored `render_ui` input, a complete fence body and a partial fence body read through the Read entry into documents whose Tab labels, Image source kind and pending state, Table cells, Metric tone and Icon Lucide name are already decided (verification: unit)
+- AC1 — The package's public interface is the Read, Form, Text and Check entries plus the catalog, catalog index, fence language, tool-name recognition and types, and, until layer 4, the tool input schema; a stored `render_ui` input, a complete fence body and a partial fence body read through the Read entry into documents whose Tab labels, Image source kind and pending state, Table cells, Metric tone and Icon Lucide name are already decided (verification: unit)
 - AC2 — Every fixture renders every element as written through the Read entry, and an unknown prop, an unknown optional token, an unknown container and an unknown leaf each degrade only the affected element (verification: unit)
 - AC3 — A Button is enabled exactly when every required field its message references has a value, and a Button whose message references no field is enabled while another required field is empty (verification: unit)
 - AC4 — The Text entry turns each fixture into Markdown that carries every Text, Metric, Progress, Alert, Table, List and Chart value and leaves out fields, Buttons, Icons and Dividers (verification: unit)
