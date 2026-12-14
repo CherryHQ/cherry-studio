@@ -130,6 +130,7 @@ import {
   findProviderExchangeAttempt,
   finishProviderExchangeAttempt
 } from '../observability'
+import { isAgentSessionWorkspaceError } from '../runtime/agentSessionWorkspace'
 import { LocalAgentSessionRestoreError } from '../runtime/LocalAgentSessionRestoreError'
 import { buildLocalIdleSessionView } from '../runtime/LocalRuntimeDriver'
 import { recoverDurableReplies } from '../runtime/piDurable/recoverDurableReplies'
@@ -2968,8 +2969,14 @@ export class AgentSessionRuntimeService extends BaseService {
       owner: { kind: 'runtime', contextId: attemptId }
     })
     const connection = await driver.connect(request).catch(async (error: unknown) => {
-      if (error instanceof NativeContextUnavailableError) await storage.releaseUsage(usageId)
-      else storage.markUsageUnconfirmed(usageId)
+      if (
+        error instanceof NativeContextUnavailableError ||
+        (driver.type === 'local' && isAgentSessionWorkspaceError(error))
+      ) {
+        await storage.releaseUsage(usageId)
+      } else {
+        storage.markUsageUnconfirmed(usageId)
+      }
       if (error instanceof LocalAgentSessionRestoreError)
         this.publishLocalSessionInfo(entry, null, { restoreUnavailable: true })
       throw error
@@ -5664,7 +5671,7 @@ export class AgentSessionRuntimeService extends BaseService {
   async retryWorkspaceCleanup(usageId: string): Promise<boolean> {
     for (const [sessionId, connections] of this.failedClosures) {
       for (const connection of connections) {
-        if (this.workspaceUsage.get(connection) !== usageId) continue
+        if (this.workspaceUsage.get(connection) !== usageId && !connection.ownsRecoveryUsage?.(usageId)) continue
         await this.closeRuntimeConnection(connection, sessionId, true)
         return true
       }

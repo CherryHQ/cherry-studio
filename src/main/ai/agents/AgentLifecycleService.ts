@@ -255,10 +255,9 @@ export class AgentLifecycleService extends BaseService {
 
   async retryWorkspaceCleanup(id: string): Promise<{ status: 'confirmed' | 'unconfirmed' | 'unavailable' }> {
     const storage = application.get('AgentWorkspaceStorageService')
-    if (await storage.discardFailedAdmission(id)) return { status: 'confirmed' }
+    if (await storage.retryUsageJournal(id)) return { status: 'confirmed' }
     const record = (await storage.listUnconfirmedUsage()).find((item) => item.id === id)
     if (!record) {
-      await storage.releaseUsage(id)
       return { status: (await storage.cleanupStatus()).recoveryFailed ? 'unavailable' : 'confirmed' }
     }
     const owner = record.owner

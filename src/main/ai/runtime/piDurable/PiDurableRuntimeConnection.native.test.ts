@@ -1847,7 +1847,16 @@ describe('desktop Pi Durable connection', () => {
       expect(recovered).toHaveLength(2)
       await recovered[0].close()
       expect(await sweep()).toEqual([])
-      await recovered[1].close()
+      const last = recovered[1]
+      const owner = last['access']!.owner
+      vi.spyOn(owner.runtime, 'shutdown').mockRejectedValueOnce(new Error('shutdown interrupted'))
+      await expect(last.close()).rejects.toThrow('shutdown interrupted')
+      const pending = await storage.listUnconfirmedUsage()
+      expect(pending.every((record) => last.ownsRecoveryUsage(record.id))).toBe(true)
+      expect(pending.map((record) => record.sessionId).sort()).toEqual([primaryId, secondaryId].sort())
+      expect(await sweep()).toEqual([])
+      await last.close()
+      expect(await storage.listUnconfirmedUsage()).toEqual([])
       expect(await sweep()).toContain(orphan)
     } finally {
       transport.createAgentObjectTransports = routes
