@@ -1,9 +1,14 @@
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createInstance } from 'i18next'
 import type { ReactNode } from 'react'
+import * as ReactI18next from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import enUs from '@renderer/i18n/locales/en-us.json'
+import jaJp from '@renderer/i18n/locales/ja-jp.json'
+import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { toast } from '@renderer/services/toast'
 import { KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED } from '@shared/data/types/knowledge'
 
@@ -164,8 +169,9 @@ vi.mock('@renderer/components/command', async () => {
   }
 })
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...(await importOriginal<typeof ReactI18next>()),
+  useTranslation: vi.fn(() => ({
     i18n: {
       language: 'zh-CN'
     },
@@ -199,7 +205,7 @@ vi.mock('react-i18next', () => ({
       }
       return translations[key] ?? key
     }
-  })
+  }))
 }))
 
 const defaultHandlers = {
@@ -817,28 +823,96 @@ describe('KnowledgeItemRow', () => {
     })
   })
 
-  it('shows a blocked rebuild after the directory row is remounted', () => {
-    const reason = 'Move the individually added documents to the knowledge base root.'
-    const row = (
-      <KnowledgeItemRow item={createDirectoryItem({ id: 'folder-1', status: 'completed' })} {...defaultHandlers} />
-    )
-    const initial = render(row)
-    expect(screen.getByText('就绪')).toBeVisible()
-    initial.unmount()
+  describe('blocked directory rebuild', () => {
+    const chineseReason = '此文件夹包含单独添加的文档。请先将它们移动到知识库根目录，再重新索引。文档仍保留在原位置。'
+    let i18n: ReturnType<typeof createInstance>
 
-    mockUseSharedCacheValue.mockImplementation((key) =>
-      key === 'knowledge.item.reindex_blocked.folder-1' ? reason : undefined
-    )
-    const blocked = render(row)
-    expect(screen.getByText(reason)).toBeVisible()
-    expect(screen.getByText('失败')).toBeVisible()
-    expect(screen.queryByText('就绪')).not.toBeInTheDocument()
-    blocked.unmount()
+    beforeEach(async () => {
+      const actual = await vi.importActual<typeof ReactI18next>('react-i18next')
+      vi.mocked(ReactI18next.useTranslation).mockImplementation(actual.useTranslation)
+      i18n = createInstance()
+      await i18n.init({
+        lng: 'zh-CN',
+        fallbackLng: false,
+        keySeparator: false,
+        resources: {
+          'en-US': { translation: enUs },
+          'zh-CN': { translation: zhCn },
+          'ja-JP': { translation: jaJp }
+        }
+      })
+      return () => {
+        vi.mocked(ReactI18next.useTranslation).mockReset()
+      }
+    })
 
-    mockUseSharedCacheValue.mockReturnValue(undefined)
-    render(row)
-    expect(screen.getByText('就绪')).toBeVisible()
-    expect(screen.queryByText(reason)).not.toBeInTheDocument()
+    it('shows a blocked rebuild after the directory row is remounted', () => {
+      const row = (
+        <ReactI18next.I18nextProvider i18n={i18n}>
+          <KnowledgeItemRow item={createDirectoryItem({ id: 'folder-1', status: 'completed' })} {...defaultHandlers} />
+        </ReactI18next.I18nextProvider>
+      )
+      const initial = render(row)
+      expect(screen.getByText('就绪')).toBeVisible()
+      initial.unmount()
+
+      mockUseSharedCacheValue.mockImplementation((key) =>
+        key === 'knowledge.item.reindex_blocked.folder-1' ? true : undefined
+      )
+      const blocked = render(row)
+      expect(screen.getByText(chineseReason)).toBeVisible()
+      expect(screen.getByText('错误')).toBeVisible()
+      expect(screen.queryByText('就绪')).not.toBeInTheDocument()
+      blocked.unmount()
+
+      mockUseSharedCacheValue.mockReturnValue(undefined)
+      render(row)
+      expect(screen.getByText('就绪')).toBeVisible()
+      expect(screen.queryByText(chineseReason)).not.toBeInTheDocument()
+    })
+
+    it('retranslates the blocked reason on language changes and remount', async () => {
+      const englishReason =
+        'This folder contains individually added documents. Move them to the knowledge base root before reindexing. Your documents are still in place.'
+      const japaneseReason =
+        'このフォルダーには個別に追加したドキュメントが含まれています。再インデックスの前にナレッジベースのルートに移動してください。ドキュメントは元の場所に残っています。'
+      mockUseSharedCacheValue.mockImplementation((key) =>
+        key === 'knowledge.item.reindex_blocked.folder-1' ? true : undefined
+      )
+      const row = (
+        <ReactI18next.I18nextProvider i18n={i18n}>
+          <KnowledgeItemRow item={createDirectoryItem({ id: 'folder-1', status: 'completed' })} {...defaultHandlers} />
+        </ReactI18next.I18nextProvider>
+      )
+      function expectBlocked(type: string, error: string, reason: string) {
+        expect(screen.getByText(type)).toBeVisible()
+        expect.soft(screen.queryByText(error)).toBeVisible()
+        expect.soft(screen.queryByText(/^(Ready|就绪|準備完了)$/)).not.toBeInTheDocument()
+        expect.soft(screen.queryByText(reason)).toBeVisible()
+        expect.soft(screen.queryByText(reason)).toHaveAttribute('title', reason)
+        expect.soft(screen.queryByLabelText(reason)).toHaveAttribute('aria-label', reason)
+        expect.soft(screen.queryByLabelText(reason)).toHaveTextContent(error)
+      }
+
+      await i18n.changeLanguage('en-US')
+      const initial = render(row)
+      expectBlocked('Folders', 'Error', englishReason)
+      await act(async () => {
+        await i18n.changeLanguage('zh-CN')
+      })
+      expectBlocked('目录', '错误', chineseReason)
+      initial.unmount()
+      render(row)
+      expectBlocked('目录', '错误', chineseReason)
+      await act(async () => {
+        await i18n.changeLanguage('en-US')
+      })
+      expectBlocked('Folders', 'Error', englishReason)
+      await act(async () => {
+        await i18n.changeLanguage('ja-JP')
+      })
+      expectBlocked('フォルダー', 'エラー', japaneseReason)
+    })
   })
 
   it.each(['completed', 'failed'] as const)('shows reindex for %s items', (status) => {

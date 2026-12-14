@@ -2330,6 +2330,7 @@
   "knowledge.recall.searching": "検索中…",
   "knowledge.recall.submit": "検索",
   "knowledge.recall.top_score": "トップ: {{score}}",
+  "knowledge.reindex.directory_blocked": "このフォルダーには個別に追加したドキュメントが含まれています。再インデックスの前にナレッジベースのルートに移動してください。ドキュメントは元の場所に残っています。",
   "knowledge.rename_title": "ナレッジベースの名前を変更",
   "knowledge.restore.action": "ナレッジベースを再構築する",
   "knowledge.restore.default_name": "{{name}}_バックアップ",

@@ -2330,6 +2330,7 @@
   "knowledge.recall.searching": "กำลังค้นหา...",
   "knowledge.recall.submit": "ค้นหา",
   "knowledge.recall.top_score": "สูงสุด: {{score}}",
+  "knowledge.reindex.directory_blocked": "โฟลเดอร์นี้มีเอกสารที่เพิ่มแยกกัน โปรดย้ายเอกสารเหล่านั้นไปยังโฟลเดอร์หลักของฐานความรู้ก่อนจัดทำดัชนีใหม่ เอกสารของคุณยังอยู่ที่เดิม",
   "knowledge.rename_title": "เปลี่ยนชื่อฐานความรู้",
   "knowledge.restore.action": "สร้างฐานความรู้ใหม่",
   "knowledge.restore.default_name": "{{name}}_bak",

@@ -2333,6 +2333,7 @@
   "knowledge.recall.searching": "Vyhledávání...",
   "knowledge.recall.submit": "Hledat",
   "knowledge.recall.top_score": "Nejvyšší: {{score}}",
+  "knowledge.reindex.directory_blocked": "Tato složka obsahuje samostatně přidané dokumenty. Před přeindexováním je přesuňte do kořene znalostní báze. Dokumenty zůstaly na svém místě.",
   "knowledge.rename_title": "Přejmenovat znalostní bázi",
   "knowledge.restore.action": "Znovu vytvořit znalostní bázi",
   "knowledge.restore.default_name": "{{name}}_kopie",

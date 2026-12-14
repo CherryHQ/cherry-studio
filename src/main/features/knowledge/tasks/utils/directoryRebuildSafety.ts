@@ -1,7 +1,6 @@
 import path from 'node:path'
 
 import { application } from '@application'
-import { t } from '@main/i18n'
 import type { KnowledgeItem } from '@shared/data/types/knowledge'
 
 export class DirectoryRebuildBlockedError extends Error {}
@@ -61,13 +60,7 @@ export function assertReindexDirectorySafe(root: KnowledgeItem, descendants: Kno
     assertDirectoryRebuildSafe(root, descendants)
   } catch (error) {
     if (error instanceof DirectoryRebuildBlockedError) {
-      application
-        .get('CacheService')
-        .setShared(
-          `knowledge.item.reindex_blocked.${root.id}`,
-          t('knowledge.reindex.directory_blocked'),
-          10 * 60 * 1000
-        )
+      application.get('CacheService').setShared(`knowledge.item.reindex_blocked.${root.id}`, true, 10 * 60 * 1000)
     }
     throw error
   }
