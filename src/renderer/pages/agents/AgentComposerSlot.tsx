@@ -47,6 +47,7 @@ interface AgentComposerSlotProps {
   resendEditedMessage: AgentChatRuntimeState['sendMessage']
   steerWhileBusy?: boolean
   providerQuotaExhausted?: boolean
+  aboveControls?: ReactNode
   belowControls?: ReactNode
 }
 
@@ -75,6 +76,7 @@ function AgentComposerSlot({
   resendEditedMessage,
   steerWhileBusy,
   providerQuotaExhausted,
+  aboveControls,
   belowControls
 }: AgentComposerSlotProps) {
   const binary = useClaudeCodeBinary(activeAgent?.type === 'claude-code')
@@ -189,6 +191,7 @@ function AgentComposerSlot({
         onEditQueuedFollowup={editing ? undefined : startQueuedEdit}
         steerWhileBusy={steerWhileBusy}
         providerQuotaExhausted={!isEditing && providerQuotaExhausted}
+        aboveControls={isEditing ? undefined : aboveControls}
         belowControls={isEditing ? undefined : belowControls}
       />
     ) : (

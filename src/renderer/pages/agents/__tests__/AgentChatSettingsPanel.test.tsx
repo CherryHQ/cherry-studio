@@ -214,20 +214,36 @@ vi.mock('@renderer/components/composer/variants/agent/AgentConversationControls'
         data-testid="agent-conversation-controls"
         data-agent-trigger-mode={props.agentTriggerMode}
         data-can-change-workspace={String(Boolean(props.onWorkspaceChange))}
+        data-hide-workspace={String(Boolean(props.hideWorkspace))}
         data-workspace-changing={String(Boolean(props.workspaceChanging))}
         data-can-change-model={String(Boolean(props.canChangeModel))}>
-        <button
-          type="button"
-          disabled={Boolean(props.workspaceChanging)}
-          onClick={() => void props.onWorkspaceChange?.('workspace-next')}>
-          change topbar workspace
-        </button>
+        {!props.hideWorkspace ? (
+          <button
+            type="button"
+            disabled={Boolean(props.workspaceChanging)}
+            onClick={() => void props.onWorkspaceChange?.('workspace-next')}>
+            change topbar workspace
+          </button>
+        ) : null}
         <button type="button" onClick={() => void props.onModelSelect?.({ id: 'provider::model-2', name: 'Model 2' })}>
           change topbar model
         </button>
       </div>
     )
-  }
+  },
+  WorkspaceControl: (props: any) => (
+    <div
+      data-testid="composer-workspace-control"
+      data-can-change-workspace={String(Boolean(props.onWorkspaceChange))}
+      data-workspace-changing={String(Boolean(props.workspaceChanging))}>
+      <button
+        type="button"
+        disabled={!props.onWorkspaceChange || Boolean(props.workspaceChanging)}
+        onClick={() => void props.onWorkspaceChange?.('workspace-next')}>
+        change composer workspace
+      </button>
+    </div>
+  )
 }))
 
 vi.mock('@renderer/hooks/useAgentSessionParts', () => ({
@@ -312,7 +328,7 @@ vi.mock('@renderer/components/composer/variants/AgentComposer', () => ({
         <button type="button" onClick={() => void props.sendMessage?.({ text: 'hello' })}>
           send composer message
         </button>
-        {props.belowControls}
+        {props.aboveControls}
       </div>
     )
   },
@@ -557,7 +573,7 @@ describe('AgentChat settings panel', () => {
     expect(screen.queryByText('/tmp/session-1.md')).not.toBeInTheDocument()
   })
 
-  it('resolves session context above the composer and changes an empty session workspace from the top bar', () => {
+  it('resolves session context above the composer and changes an empty session workspace from the composer bar', () => {
     const onSessionWorkspaceChange = vi.fn()
     const session = {
       id: 'session-1',
@@ -571,7 +587,8 @@ describe('AgentChat settings panel', () => {
       onSessionWorkspaceChange
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'change topbar workspace' }))
+    expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-hide-workspace', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'change composer workspace' }))
 
     expect(onSessionWorkspaceChange).toHaveBeenCalledWith('workspace-next')
   })
@@ -914,8 +931,7 @@ describe('AgentChat workspace environment', () => {
       )
       const view = render(renderTree('visible'))
 
-      await user.click(await screen.findByTestId('derived-workspace-mode-trigger'))
-      await user.click(await screen.findByRole('button', { name: 'New copy' }))
+      await user.click(await screen.findByRole('checkbox', { name: 'New copy' }))
       await user.click(await screen.findByRole('button', { name: 'Base: HEAD' }))
       expect(screen.getByRole('button', { name: 'Base: origin/main' })).toBeInTheDocument()
 
@@ -974,16 +990,16 @@ describe('AgentChat workspace environment', () => {
     try {
       render(<AgentChat conversationBootstrap={makeBootstrap()} onSessionWorkspaceChange={vi.fn()} />)
 
-      await user.click(await screen.findByTestId('derived-workspace-mode-trigger'))
-      await user.click(await screen.findByRole('button', { name: 'New copy' }))
-      expect(screen.getByTestId('derived-workspace-mode-trigger')).toHaveTextContent('New copy')
+      const checkbox = await screen.findByRole('checkbox', { name: 'New copy' })
+      await user.click(checkbox)
+      expect(checkbox).toBeChecked()
 
       provisioners = []
       act(() => {
         uiPluginRegistry.disablePlugin('vcs')
       })
 
-      await waitFor(() => expect(screen.queryByTestId('derived-workspace-mode-trigger')).not.toBeInTheDocument())
+      await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'New copy' })).not.toBeInTheDocument())
       await user.click(screen.getByRole('button', { name: 'send composer message' }))
 
       await waitFor(() => expect(streamOpenCalls).toHaveLength(1))
@@ -1019,15 +1035,15 @@ describe('AgentChat workspace environment', () => {
 
     render(<AgentChat conversationBootstrap={makeBootstrap()} onSessionWorkspaceChange={onSessionWorkspaceChange} />)
 
-    await user.click(await screen.findByTestId('derived-workspace-mode-trigger'))
-    await user.click(await screen.findByRole('button', { name: 'New copy' }))
+    await user.click(await screen.findByRole('checkbox', { name: 'New copy' }))
     await user.click(screen.getByRole('button', { name: 'send composer message' }))
 
     await waitFor(() =>
       expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-workspace-changing', 'true')
     )
-    expect(screen.getByRole('button', { name: 'change topbar workspace' })).toBeDisabled()
-    fireEvent.click(screen.getByRole('button', { name: 'change topbar workspace' }))
+    expect(screen.getByTestId('composer-workspace-control')).toHaveAttribute('data-workspace-changing', 'true')
+    expect(screen.getByRole('button', { name: 'change composer workspace' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'change composer workspace' }))
     expect(onSessionWorkspaceChange).not.toHaveBeenCalled()
 
     await act(async () => {
@@ -1036,6 +1052,7 @@ describe('AgentChat workspace environment', () => {
     await waitFor(() =>
       expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-workspace-changing', 'false')
     )
+    expect(screen.getByTestId('composer-workspace-control')).toHaveAttribute('data-workspace-changing', 'false')
   })
 
   // Catches status-only plugins failing to mount agentWorkspaceInlineStatusSlot when mode lists are empty.
