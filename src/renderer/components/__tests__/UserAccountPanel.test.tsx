@@ -1,6 +1,6 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type PropsWithChildren, type ReactElement, useState } from 'react'
 import { SWRConfig } from 'swr'
@@ -108,6 +108,7 @@ function paidPlans(name: string): CherryCloudAccountPlans {
 }
 
 beforeEach(async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
   swrCache = new Map()
   vi.clearAllMocks()
   MockUsePreferenceUtils.resetMocks()
@@ -134,7 +135,13 @@ beforeEach(async () => {
   })
 })
 
-afterEach(() => vi.unstubAllEnvs())
+afterEach(async () => {
+  cleanup()
+  // Drain Radix HoverCard open/close timers before jsdom tears down `window`.
+  await act(() => vi.runOnlyPendingTimersAsync())
+  vi.useRealTimers()
+  vi.unstubAllEnvs()
+})
 
 describe('UserAccountPanel', () => {
   it('keeps the account entry label while loading and after signing out', async () => {

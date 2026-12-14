@@ -42,10 +42,12 @@ If **Prefer Configured Search Service** is enabled in [Settings] → [Web Search
 
 ## Relationship with the Anthropic Protocol
 
-OpenRouter wraps all upstream models using the OpenAI protocol format by default. This means:
+OpenRouter uses `OpenAI Chat Completions` by default for all upstream models. This means:
 
 * ✅ Standard chat, knowledge base, and quick assistants work normally
 * ⚠️ For [Cherry Agent](../../advanced-basic/agent.md), it is **recommended to use** Anthropic / CherryIN directly instead of OpenRouter (Agent requires the native Anthropic protocol)
+
+If a specific model or preset (`@preset/...`) requires `OpenAI Responses` or `Anthropic Messages` (for example, a preset that enables a Responses-only server tool), you can open that model's settings and set its **Preferred Endpoint Type** (or switch back to **Default** to restore automatic routing). Only change this when you know the model or preset requires it, as non-default protocols bypass OpenRouter's Chat Completions-specific features (such as native web search and URL reading).
 
 {% hint style="info" %}
 - OpenRouter adds a small markup (typically 5-10%) on top of original provider prices, in exchange for "one account for all"

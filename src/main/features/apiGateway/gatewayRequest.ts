@@ -172,8 +172,10 @@ export async function resolveGatewayRequest(
       (isInternalAnthropicAgentRequest ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES : undefined)
   )
   const model =
-    endpoint.endpointType && endpoint.endpointType !== resolvedAddress.model.endpointTypes?.[0]
-      ? { ...resolvedAddress.model, endpointTypes: [endpoint.endpointType] }
+    endpoint.endpointType &&
+    (endpoint.endpointType !== resolvedAddress.model.endpointTypes?.[0] ||
+      resolvedAddress.model.preferredEndpointType !== undefined)
+      ? { ...resolvedAddress.model, endpointTypes: [endpoint.endpointType], preferredEndpointType: undefined }
       : resolvedAddress.model
   const resolvedModel = { provider, model, replayRouteId: continuation?.routeId ?? config.agentContext?.replayRouteId }
   return {

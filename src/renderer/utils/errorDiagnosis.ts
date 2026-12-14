@@ -12,6 +12,7 @@ import {
   isMcpErrorMessage,
   isProxyErrorMessage,
   isQuotaErrorMessage,
+  isUnsupportedToolApiErrorMessage,
   parseInsufficientCreditMaxTokens
 } from '@shared/utils/errorCategory'
 
@@ -163,6 +164,10 @@ function buildContextHint(errorInfo: Record<string, unknown>, context?: Diagnosi
     msg.includes('blocked by safety')
   ) {
     return `## Context\nThe provider's safety system blocked this request or response due to content policy. Suggest rephrasing the prompt, removing sensitive content, or switching to a model with looser safety filters. DO NOT suggest checking the API key or billing.\n`
+  }
+
+  if (isUnsupportedToolApiErrorMessage(msg)) {
+    return `## Context\nThe provider rejected a tool enabled on this model or preset because it is not supported on the current chat API protocol. Suggest opening the model or preset settings in Provider Settings and switching its Chat protocol (for example, to OpenAI Responses or Anthropic Messages), or disabling the incompatible tool on the preset.\n`
   }
 
   if (isMcpErrorMessage(msg)) {

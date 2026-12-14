@@ -7,7 +7,8 @@ import {
   classifyErrorCategory,
   type ErrorCategory,
   extractProviderRequestStatus,
-  isErrorCategory
+  isErrorCategory,
+  isUnsupportedToolApiErrorMessage
 } from '@shared/utils/errorCategory'
 
 export type { ErrorCategory } from '@shared/utils/errorCategory'
@@ -363,6 +364,32 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     category === 'stream' && isProviderBadRequest(source) ? 'bad_request' : category
 
   const errorBag = error as Record<string, unknown>
+  const numStatus = getErrorHttpStatus(error)
+  const responseBodyText = typeof errorBag.responseBody === 'string' ? errorBag.responseBody : ''
+  let dataText = ''
+  if (errorBag.data !== undefined && errorBag.data !== null) {
+    try {
+      dataText = typeof errorBag.data === 'string' ? errorBag.data : JSON.stringify(errorBag.data)
+    } catch {
+      // Ignore non-serializable provider data.
+    }
+  }
+  const combinedText = [error.message ?? '', responseBodyText, dataText].filter(Boolean).join('\n')
+
+  if (
+    (numStatus === undefined || numStatus === 400) &&
+    (!isErrorCategory(errorBag.providerErrorCategory) ||
+      errorBag.providerErrorCategory === 'unknown' ||
+      errorBag.providerErrorCategory === 'bad_request') &&
+    isUnsupportedToolApiErrorMessage(combinedText)
+  ) {
+    return {
+      category: 'bad_request',
+      i18nKey: 'error.diagnosis.tool_api_unsupported',
+      navTarget: navTargetFor('bad_request', providerSuffix)
+    }
+  }
+
   if (isErrorCategory(errorBag.providerErrorCategory) && errorBag.providerErrorCategory !== 'unknown') {
     return classify(resolveProviderCategory(errorBag.providerErrorCategory))
   }
@@ -373,21 +400,10 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     const model = classify('model')
     return localFailure.providerId && !localFailure.modelId ? { ...model, navTarget: '/settings/provider' } : model
   }
-  const numStatus = getErrorHttpStatus(error)
-
-  const responseBodyText = typeof errorBag.responseBody === 'string' ? errorBag.responseBody : ''
-  let dataText = ''
-  if (errorBag.data !== undefined && errorBag.data !== null) {
-    try {
-      dataText = typeof errorBag.data === 'string' ? errorBag.data : JSON.stringify(errorBag.data)
-    } catch {
-      // Ignore non-serializable provider data.
-    }
-  }
 
   const category = resolveProviderCategory(
     classifyErrorCategory({
-      text: [error.message ?? '', responseBodyText, dataText].filter(Boolean).join('\n'),
+      text: combinedText,
       status: numStatus,
       finishReason: String(errorBag.finishReason ?? '')
     })

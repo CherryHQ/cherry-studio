@@ -260,6 +260,8 @@ Implemented in `normalizeModelId()` (`packages/provider-registry/src/utils/norma
 | `name` / `capabilities` / `supportsStreaming` | Required for custom rows; nullable preset deltas |
 | `inputModalities` / `outputModalities` | Complete custom config or nullable preset deltas |
 | `inputModalitiesExplicit` | Provenance flag for explicit input-modality values |
+| `endpointTypes` | Discovered or explicit supported endpoints; preserved when `preferredEndpointType` is set |
+| `preferredEndpointType` | Nullable per-model user chat endpoint preference; null defers to automatic resolution |
 | `contextWindow` / `maxOutputTokens` | Complete custom config or nullable preset deltas |
 | `reasoning` | Custom-model intrinsic controls/token limits and user `defaultEffort` overrides; preset controls resolve from the registry |
 | `pricing` | Complete custom config or nullable preset delta |

@@ -105,6 +105,14 @@ const GATEWAY_MODEL_ROUTERS: Partial<Record<string, (modelId: string) => Gateway
   [SystemProviderIds.dmxapi]: resolveDmxapiChatRoute
 }
 
+/** Whether a provider dispatches chat requests automatically by model ID across its gateway endpoints. */
+export function hasGatewayChatRouter(provider: Pick<Provider, 'id' | 'presetProviderId'>): boolean {
+  return (
+    GATEWAY_MODEL_ROUTERS[provider.id] !== undefined ||
+    (provider.presetProviderId != null && GATEWAY_MODEL_ROUTERS[provider.presetProviderId] !== undefined)
+  )
+}
+
 /** Resolve a gateway's per-model wire route from data available in both main and renderer. */
 export function resolveGatewayChatRoute(provider: Provider, model: Model): GatewayModelRoute | undefined {
   const router =

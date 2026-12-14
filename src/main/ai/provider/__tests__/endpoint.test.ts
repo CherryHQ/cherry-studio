@@ -344,7 +344,7 @@ describe('resolveProviderVariant', () => {
 })
 
 describe('resolveEffectiveEndpoint', () => {
-  it('prefers model.endpointTypes[0] over provider.defaultChatEndpoint', () => {
+  it('keeps the first model endpoint when the provider default is unsupported', () => {
     const provider = makeProvider({
       id: 'minimax',
       defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
@@ -357,6 +357,43 @@ describe('resolveEffectiveEndpoint', () => {
     const { endpointType, baseUrl } = resolveEffectiveEndpoint(provider, model)
     expect(endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
     expect(baseUrl).toBe('https://api.minimax.io/anthropic')
+  })
+
+  it('prefers a configured provider default when the model supports it', () => {
+    const provider = makeProvider({
+      id: 'deepseek',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://api.deepseek.com' },
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.deepseek.com' }
+      }
+    })
+    const model = {
+      id: 'deepseek-v4-flash',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    } as never
+    expect(resolveEffectiveEndpoint(provider, model)).toMatchObject({
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      baseUrl: 'https://api.deepseek.com'
+    })
+  })
+
+  it('keeps the first model endpoint when the provider default has no configured URL', () => {
+    const provider = makeProvider({
+      id: 'minimax',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.minimax.io/anthropic' }
+      }
+    })
+    const model = {
+      id: 'm',
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    } as never
+    expect(resolveEffectiveEndpoint(provider, model)).toMatchObject({
+      endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      baseUrl: 'https://api.minimax.io/anthropic'
+    })
   })
 
   it('falls back to provider.defaultChatEndpoint when model has no endpointTypes hint', () => {
@@ -406,7 +443,7 @@ describe('resolveEffectiveEndpoint', () => {
         endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
         baseUrl: 'https://api.deepseek.com/anthropic'
       })
-      expect(resolveEffectiveEndpoint(deepseek, flash).endpointType).toBe(ENDPOINT_TYPE.OPENAI_RESPONSES)
+      expect(resolveEffectiveEndpoint(deepseek, flash).endpointType).toBe(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
     })
 
     it('is declined when the model does not declare it', () => {
@@ -438,6 +475,38 @@ describe('resolveEffectiveEndpoint', () => {
       expect(resolveEffectiveEndpoint(deepseek, model, ENDPOINT_TYPE.ANTHROPIC_MESSAGES).endpointType).toBe(
         ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
       )
+    })
+
+    it('honors model.preferredEndpointType for in-app chat while still letting caller preferredEndpointType select discovered endpoints', () => {
+      const omlx = makeProvider({
+        id: 'omlx',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'http://localhost:8000/v1' },
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'http://localhost:8000/v1' },
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'http://localhost:8000' }
+        }
+      })
+      const model = {
+        id: 'omlx::qwen3',
+        preferredEndpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointTypes: [
+          ENDPOINT_TYPE.OPENAI_RESPONSES,
+          ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+        ]
+      } as never
+
+      // In-app chat follows the user's preferredEndpointType
+      expect(resolveEffectiveEndpoint(omlx, model)).toMatchObject({
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        baseUrl: 'http://localhost:8000/v1'
+      })
+      // Single-dialect callers (Pi / Claude Code) still resolve Anthropic Messages from preserved endpointTypes
+      expect(resolveEffectiveEndpoint(omlx, model, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)).toMatchObject({
+        endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        baseUrl: 'http://localhost:8000'
+      })
     })
   })
 
@@ -719,5 +788,47 @@ describe('resolveEmbeddingEndpoint', () => {
     })
     const model = makeModel({ endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] })
     expect(resolveEmbeddingEndpoint(provider, model)).toMatchObject(resolveEffectiveEndpoint(provider, model))
+  })
+})
+
+describe('OpenRouter effective routes', () => {
+  const provider = makeProvider({
+    id: 'openrouter',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        adapterFamily: 'openrouter',
+        baseUrl: 'https://openrouter.ai/api/v1/'
+      },
+      [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+        adapterFamily: 'open-responses',
+        baseUrl: 'https://openrouter.ai/api/v1/'
+      },
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+        adapterFamily: 'anthropic',
+        baseUrl: 'https://openrouter.ai/api'
+      }
+    }
+  })
+
+  it('keeps default models on openrouter chat completions', () => {
+    const model = makeModel({ apiModelId: 'openai/gpt-4o', endpointTypes: undefined })
+    const resolved = resolveEffectiveEndpoint(provider, model)
+
+    expect(resolved.endpointType).toBe(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    expect(resolved.baseUrl).toBe('https://openrouter.ai/api/v1/')
+    expect(resolveAiSdkProviderId(provider, resolved.endpointType)).toBe(appProviderIds.openrouter)
+  })
+
+  it('routes an explicitly overridden preset/model to open-responses', () => {
+    const model = makeModel({
+      apiModelId: '@preset/default',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+    })
+    const resolved = resolveEffectiveEndpoint(provider, model)
+
+    expect(resolved.endpointType).toBe(ENDPOINT_TYPE.OPENAI_RESPONSES)
+    expect(resolved.baseUrl).toBe('https://openrouter.ai/api/v1/')
+    expect(resolveAiSdkProviderId(provider, resolved.endpointType)).toBe(appProviderIds['open-responses'])
   })
 })

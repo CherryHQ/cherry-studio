@@ -16,7 +16,7 @@ settings, hitting which URL. Three pieces of state determine that:
 | Field | Lives on | Example |
 |---|---|---|
 | `provider.id` | `Provider` row | `minimax`, `silicon`, `my-relay` |
-| `endpointType` | Model endpoints, gateway route, or provider chat default | `openai-chat-completions`, `anthropic-messages` |
+| `endpointType` | `resolveEffectiveEndpoint`: validated runtime preference, `model.preferredEndpointType` (non-gateway providers), supported/configured provider default, first model endpoint, gateway route, provider fallback | `openai-chat-completions`, `anthropic-messages` |
 | `adapterFamily` | `provider.endpointConfigs[endpointType].adapterFamily` | `openai-compatible`, `anthropic`, `azure-responses` |
 
 `adapterFamily` is the actual SDK selector. `provider.id` is the user-facing
@@ -44,7 +44,12 @@ variant suffix if the endpoint type has one, falls back to
 
 `resolveEffectiveEndpoint` also resolves registered multi-backend gateway routes
 (AiHubMix and DMXAPI) once. The route supplies both the wire endpoint and the
-`providerOptions` namespace used by that gateway's concrete model. The result is
+`providerOptions` namespace used by that gateway's concrete model. Model-ID-routed
+gateways ignore `model.preferredEndpointType` so their custom wire adapters and
+request options stay aligned. For other providers, `model.preferredEndpointType`
+overrides in-app chat without overwriting discovered `model.endpointTypes`, so
+single-dialect callers (Pi, Claude Code) still resolve their required protocol
+via the runtime `preferredEndpointType` parameter. The result is
 carried through `SdkConfig`; reasoning encoders consume the resolved namespace
 and never inspect provider or model ids themselves.
 

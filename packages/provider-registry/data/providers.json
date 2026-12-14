@@ -694,6 +694,13 @@
         "openai-image-generation": {
           "adapterFamily": "openrouter",
           "baseUrl": "https://openrouter.ai/api/v1/"
+        },
+        "openai-responses": {
+          "adapterFamily": "open-responses",
+          "baseUrl": "https://openrouter.ai/api/v1/",
+          "reasoningFormat": {
+            "type": "openai-responses"
+          }
         }
       },
       "id": "openrouter",
@@ -710,10 +717,12 @@
       "reportsActualCost": true,
       "serverTools": [
         {
+          "endpointTypes": ["openai-chat-completions"],
           "id": "web-search",
           "modelScope": "all-chat-models"
         },
         {
+          "endpointTypes": ["openai-chat-completions"],
           "id": "url-context",
           "modelScope": "all-chat-models"
         }
@@ -3000,5 +3009,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "62fc3b9b203e6d18"
+  "version": "8ea21ce53bd9fab0"
 }

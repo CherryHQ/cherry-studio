@@ -57,6 +57,8 @@ export const CreateModelSchema = z.strictObject({
   outputModalities: z.array(z.enum(objectValues(MODALITY))).optional(),
   /** Endpoint types */
   endpointTypes: z.array(z.enum(objectValues(ENDPOINT_TYPE))).optional(),
+  /** User-selected preferred chat endpoint type */
+  preferredEndpointType: z.enum(objectValues(ENDPOINT_TYPE)).optional(),
   /** Context window size */
   contextWindow: PositiveModelTokenLimitSchema.optional(),
   /** Maximum input tokens */
@@ -100,6 +102,8 @@ export const UpdateModelSchema = CreateModelSchema.omit({
 })
   .partial()
   .extend({
+    /** `null` explicitly clears a stored preferred endpoint type; `undefined` leaves it unchanged. */
+    preferredEndpointType: z.enum(objectValues(ENDPOINT_TYPE)).nullable().optional(),
     /** `null` explicitly clears a stored limit; `undefined` or an absent key leaves it unchanged. */
     contextWindow: PositiveModelTokenLimitSchema.nullable().optional(),
     maxInputTokens: PositiveModelTokenLimitSchema.nullable().optional(),
