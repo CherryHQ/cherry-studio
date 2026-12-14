@@ -1208,6 +1208,70 @@ describe('buildAgentParams provider resolution', () => {
 })
 
 describe('buildAgentParams standard model parameters', () => {
+  async function deepSeekRequestBody(apiModelId: string, customParameters: Model['customParameters']) {
+    const requests: { url: string; body: unknown }[] = []
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      requests.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+      return Response.json({
+        id: 'test',
+        created: 0,
+        model: apiModelId,
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+      })
+    }
+    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+      config: {
+        providerId: 'deepseek',
+        providerSettings: { baseURL: 'https://api.deepseek.com/v1', apiKey: 'test-key', fetch }
+      },
+      credentialReceipt: { attribution: 'auth', method: 'api-key' }
+    })
+    const { sdkConfig, options } = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider: makeProvider({
+        id: 'deepseek',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'deepseek' } }
+      }),
+      model: makeModel({
+        id: `deepseek::${apiModelId}`,
+        providerId: 'deepseek',
+        apiModelId,
+        customParameters
+      })
+    })
+    await aiCoreGenerateText<AppProviderSettingsMap>(sdkConfig.providerId, sdkConfig.providerSettings, {
+      model: sdkConfig.modelId,
+      prompt: 'hello',
+      providerOptions: options.providerOptions
+    })
+    expect(requests[0].url).toBe('https://api.deepseek.com/v1/chat/completions')
+    return requests[0].body
+  }
+
+  it.each(['', '  ', 'high'])(
+    'serializes DeepSeek custom effort %j without sending a blank enum (#22527)',
+    async (value) => {
+      const body = await deepSeekRequestBody('deepseek-v4-flash', [{ name: 'reasoning_effort', type: 'string', value }])
+      if (value === 'high') expect(body).toHaveProperty('reasoning_effort', 'high')
+      else expect(body).not.toHaveProperty('reasoning_effort')
+    }
+  )
+
+  it.each(['{}', '{"budget_tokens":1024}'])(
+    'omits DeepSeek custom thinking without a type: %s (#23328)',
+    async (value) => {
+      const body = await deepSeekRequestBody('deepseek-flash', [{ name: 'thinking', type: 'json', value }])
+      expect(body).not.toHaveProperty('thinking')
+    }
+  )
+
+  it.each(['enabled', 'disabled'])('preserves DeepSeek custom thinking type %s', async (type) => {
+    const body = await deepSeekRequestBody('deepseek-flash', [{ name: 'thinking', type: 'json', value: { type } }])
+    expect(body).toHaveProperty('thinking', { type })
+  })
+
   it('keeps OpenAI store out of native Gemini requests while preserving custom Gemini fields', async () => {
     const baseURL = 'https://generativelanguage.googleapis.com/v1beta'
     const requests: { url: string; body: unknown }[] = []
