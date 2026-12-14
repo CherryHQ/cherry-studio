@@ -489,6 +489,8 @@ describe('aiHandlers', () => {
     [400, 'Bad Request', engineError, engineError],
     [400, '', engineError, engineError],
     [400, 'Bad Request', 'Engine startup timeout', 'Engine startup timeout'],
+    [401, 'Unauthorized', 'Rejected credential sk-proj-' + 'A'.repeat(32), 'Rejected credential <redacted>'],
+    [401, 'Unauthorized', 'x'.repeat(489) + ' sk-proj-' + 'A'.repeat(32), 'x'.repeat(489) + ' <redacted>'],
     [503, 'Service Unavailable', 'Engine unavailable', 'Engine unavailable'],
     [400, 'Bad Request', '<html><body>502</body></html>', 'Bad Request'],
     [400, 'Bad Request', '{"token":"secret"}', 'Bad Request'],

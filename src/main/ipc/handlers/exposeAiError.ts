@@ -21,7 +21,7 @@ function recoverPlainTextHttpError(error: unknown, serialized: SerializedError):
 
   const current = (serialized.message ?? '').trim()
   if (current && current.toLowerCase() !== STATUS_CODES[statusCode]?.toLowerCase()) return serialized
-  const message = getSafeProviderErrorMessage({ message: responseBody })
+  const message = getSafeProviderErrorMessage({ message: responseBody }, { redactTokens: true })
   return message ? { ...serialized, message } : serialized
 }
 

@@ -3485,7 +3485,10 @@ describe('AiService tool approval', () => {
     )
   })
 
-  async function setupWireProbe(supportsStreaming: boolean, respond?: (init?: RequestInit) => Promise<Response>) {
+  async function setupWireProbe(
+    supportsStreaming: boolean,
+    respond?: (init?: RequestInit) => Promise<Response | undefined>
+  ) {
     const { createRetryableWrap } = await vi.importActual<typeof RetryWrapModule>(
       '../runtime/aiSdk/retry/createRetryableWrap'
     )
@@ -3504,14 +3507,20 @@ describe('AiService tool approval', () => {
       const body = JSON.parse(init?.body as string)
       requested.push(body.model)
       expect(body.stream === true).toBe(supportsStreaming)
-      if (respond && body.model === 'gpt-4') return respond(init)
+      const response = body.model === 'gpt-4' && (await respond?.(init))
+      if (response) return response
       return new Response(
         supportsStreaming
           ? 'data: {"choices":[{"index":0,"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
           : '{"choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}'
       )
     })
-    const provider = createOpenAICompatible({ name: 'probe', baseURL: 'https://probe.invalid/v1', fetch })
+    const provider = createOpenAICompatible({
+      name: 'probe',
+      baseURL: 'https://probe.invalid/v1',
+      includeUsage: true,
+      fetch
+    })
     const primary = provider.chatModel('gpt-4')
     vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
       sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'gpt-4' },
@@ -3567,6 +3576,20 @@ describe('AiService tool approval', () => {
       )
     }
   )
+
+  it('repairs rejected stream_options on the selected model', async () => {
+    const { check, requested, fetch } = await setupWireProbe(true, async (init) => {
+      if (JSON.parse(init?.body as string).stream_options) {
+        return new Response('Unknown parameter: stream_options', { status: 400, statusText: 'Bad Request' })
+      }
+      return undefined
+    })
+
+    await expect(check()).resolves.toEqual({ latency: expect.any(Number) })
+    expect(requested).toEqual(['gpt-4', 'gpt-4'])
+    expect(JSON.parse(fetch.mock.calls[0][1]?.body as string).stream_options).toEqual({ include_usage: true })
+    expect(JSON.parse(fetch.mock.calls[1][1]?.body as string)).not.toHaveProperty('stream_options')
+  })
 
   it('reports a delayed 503 before retries can consume the check deadline', async () => {
     vi.useFakeTimers()
