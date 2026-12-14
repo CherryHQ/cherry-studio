@@ -28,6 +28,12 @@ vi.mock('../../hooks/providerSetting/useModelCheckCredentials', () => ({
   })
 }))
 
+vi.mock('../modelHealthStatusCache', () => ({
+  writeModelHealthStatus: vi.fn(),
+  readModelHealthStatus: vi.fn(() => undefined),
+  clearModelHealthStatus: vi.fn()
+}))
+
 vi.mock('../useHealthCheck', () => ({
   useHealthCheck: () => {
     const [isChecking, updateIsChecking] = useState(false)
@@ -35,6 +41,7 @@ vi.mock('../useHealthCheck', () => ({
 
     return {
       isChecking,
+      completedModelStatuses: [],
       startHealthCheck
     }
   }

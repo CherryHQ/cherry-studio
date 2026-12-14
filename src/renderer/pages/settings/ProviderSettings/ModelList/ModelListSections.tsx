@@ -10,6 +10,7 @@ import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 import { modelListClasses } from '../primitives/ProviderSettingsPrimitives'
+import { isModelCompletelyFailed } from '../utils/healthCheck'
 import { useModelHealthStatus } from './modelHealthStatusCache'
 import ModelListGroup from './ModelListGroup'
 import { useModelListHealthRun } from './modelListHealthContext'
@@ -21,11 +22,13 @@ const MODEL_LIST_MODEL_ROW_ESTIMATE = 44
 // A stable row keeps group spacing from moving between measured rows when a group collapses.
 const MODEL_LIST_GROUP_SEPARATOR_HEIGHT = 10
 
-type HealthAwareModelListItemProps = Omit<React.ComponentProps<typeof ModelListItem>, 'modelStatus'>
+type HealthAwareModelListItemProps = Omit<React.ComponentProps<typeof ModelListItem>, 'modelStatus'> & {
+  failedModelIds?: ReadonlySet<string>
+}
 
-const HealthAwareModelListItem: React.FC<HealthAwareModelListItemProps> = (props) => {
+const HealthAwareModelListItem: React.FC<HealthAwareModelListItemProps> = ({ failedModelIds, ...props }) => {
   const modelStatus = useModelHealthStatus(props.model.id)
-  return <ModelListItem {...props} modelStatus={modelStatus} />
+  return <ModelListItem {...props} modelStatus={modelStatus} failedModelIds={failedModelIds} />
 }
 
 interface ModelListSectionsProps {
@@ -88,8 +91,21 @@ const ModelListSections: React.FC<ModelListSectionsProps> = ({
   onOpenProviderDetails
 }) => {
   const { t } = useTranslation()
-  const { apiKeyEntries, savingKeyId, toggleApiKey } = useModelListHealthRun()
+  const { apiKeyEntries, savingKeyId, toggleApiKey, completedModelStatuses, singleModelResult } =
+    useModelListHealthRun()
   const [groupOpenOverrides, setGroupOpenOverrides] = useState<Record<string, boolean>>({})
+  // Current failure evidence for alternative suggestions: completely failed batch
+  // rows plus a completely failed single-model retry. Partial successes stay selectable.
+  const failedModelIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const status of completedModelStatuses) {
+      if (isModelCompletelyFailed(status)) ids.add(status.model.id)
+    }
+    if (singleModelResult && isModelCompletelyFailed(singleModelResult)) {
+      ids.add(singleModelResult.model.id)
+    }
+    return ids
+  }, [completedModelStatuses, singleModelResult])
 
   useEffect(() => {
     if (!expansionCommand) {
@@ -213,6 +229,7 @@ const ModelListSections: React.FC<ModelListSectionsProps> = ({
             <HealthAwareModelListItem
               provider={provider}
               model={row.model}
+              failedModelIds={failedModelIds}
               apiKeyEntries={apiKeyEntries}
               savingKeyId={savingKeyId}
               onToggleApiKey={toggleApiKey}

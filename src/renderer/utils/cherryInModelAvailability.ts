@@ -1,0 +1,165 @@
+import type { Model } from '@shared/data/types/model'
+import { classifyErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
+import {
+  isEmbeddingModel,
+  isFreeModel,
+  isGenerateAudioModel,
+  isGenerateImageModel,
+  isGenerateVideoModel,
+  isNonChatModel,
+  isRerankModel,
+  isSpeechToTextModel
+} from '@shared/utils/model'
+
+export const CHERRYIN_PROVIDER_ID = 'cherryin'
+
+export type CherryInUnavailableReason = 'retired' | 'free_tier_changed' | 'temporary' | 'unsupported' | 'unknown'
+
+export interface CherryInUnavailableInput {
+  errorText?: string
+  status?: number
+  providerErrorCategory?: string
+  isDelisted?: boolean
+  isDeprecated?: boolean
+  hasReplaceWith?: boolean
+  isSkippedUnsupported?: boolean
+}
+
+export function isCherryInProviderId(providerId: string): boolean {
+  return providerId === CHERRYIN_PROVIDER_ID
+}
+
+function hasRetiredSignal(text: string): boolean {
+  const msg = text.toLowerCase()
+  return (
+    msg.includes('retired') ||
+    msg.includes('sunset') ||
+    msg.includes('decommission') ||
+    msg.includes('deprecated') ||
+    msg.includes('has been removed') ||
+    msg.includes('no longer available') ||
+    msg.includes('no longer supported') ||
+    msg.includes('discontinued')
+  )
+}
+
+function hasFreeTierSignal(text: string): boolean {
+  const msg = text.toLowerCase()
+  return msg.includes('free') || msg.includes('trial')
+}
+
+/**
+ * Evidence-backed classification for an unavailable CherryIN model.
+ * Unknown provider states are returned as `unknown`, never guessed.
+ *
+ * Only explicit signals earn a specific reason:
+ * - retired: delisted/deprecated/replaced metadata, the deprecated taxonomy,
+ *   or an explicit retired/sunset/discontinued message.
+ * - free_tier_changed: quota taxonomy plus an explicit free/trial signal.
+ *   Paid balance exhaustion without a free signal stays unknown.
+ * - temporary: server (including 5xx) or rate-limit taxonomy, where the
+ *   provider demonstrably answered. Network/stream/proxy/auth failures stay
+ *   unknown because reachability or ownership cannot be proven from text alone.
+ * - unsupported: only deliberately skipped probes (e.g. TTS/STT) whose
+ *   probe cannot run. Auth/permission/region/bad-request stay unknown.
+ */
+export function classifyCherryInUnavailable(input: CherryInUnavailableInput): CherryInUnavailableReason {
+  if (input.isDelisted || input.isDeprecated || input.hasReplaceWith) return 'retired'
+  if (input.isSkippedUnsupported) return 'unsupported'
+
+  const text = input.errorText ?? ''
+  const category =
+    input.providerErrorCategory && isErrorCategory(input.providerErrorCategory)
+      ? input.providerErrorCategory
+      : classifyErrorCategory({ text, status: input.status })
+
+  if (category === 'deprecated') return 'retired'
+  if (hasRetiredSignal(text)) return 'retired'
+  if (category === 'quota') {
+    return hasFreeTierSignal(text) ? 'free_tier_changed' : 'unknown'
+  }
+  if (category === 'server' || category === 'rate_limit') {
+    return 'temporary'
+  }
+  return 'unknown'
+}
+
+/**
+ * Terminal error for a SerializedError tree. RetryError wraps every attempt in
+ * `errors` with the final failure in `lastError`; the terminal entry carries
+ * the structured status/category that the aggregate display text discards.
+ */
+export function getCherryInTerminalError(error: unknown): Record<string, unknown> | undefined {
+  if (!error || typeof error !== 'object' || Array.isArray(error)) return undefined
+  const record = error as Record<string, unknown>
+  const lastError = record.lastError
+  if (lastError && typeof lastError === 'object' && !Array.isArray(lastError)) {
+    return getCherryInTerminalError(lastError) ?? (lastError as Record<string, unknown>)
+  }
+  return record
+}
+
+export function getCherryInStructuredStatus(error: unknown): {
+  status?: number
+  providerErrorCategory?: string
+} {
+  const terminal = getCherryInTerminalError(error)
+  if (!terminal) return {}
+  const status = typeof terminal.statusCode === 'number' ? terminal.statusCode : undefined
+  const providerErrorCategory =
+    typeof terminal.providerErrorCategory === 'string' ? terminal.providerErrorCategory : undefined
+  return { status, providerErrorCategory }
+}
+
+export interface CherryInAlternativeInput {
+  unavailable: Pick<Model, 'id' | 'providerId' | 'capabilities' | 'endpointTypes'>
+  candidates: readonly Model[]
+  failedModelIds?: ReadonlySet<string>
+  limit?: number
+}
+
+function isSameCherryInOperation(a: Pick<Model, 'capabilities' | 'endpointTypes'>, b: Model): boolean {
+  // Chat models share no special operation; every non-chat operation (embedding,
+  // rerank, image/video/audio generation, speech-to-text) must match exactly so
+  // an embedding model is never offered a reranker as a replacement.
+  return (
+    isEmbeddingModel(a as Model) === isEmbeddingModel(b) &&
+    isRerankModel(a) === isRerankModel(b) &&
+    isGenerateImageModel(a as Model) === isGenerateImageModel(b) &&
+    isGenerateVideoModel(a as Model) === isGenerateVideoModel(b) &&
+    isGenerateAudioModel(a as Model) === isGenerateAudioModel(b) &&
+    isSpeechToTextModel(a as Model) === isSpeechToTextModel(b) &&
+    isNonChatModel(a as Model) === isNonChatModel(b)
+  )
+}
+
+/**
+ * Compatible available alternatives in the same provider.
+ * Never includes the unavailable model itself, hidden/disabled/deprecated rows,
+ * rows already known-failed, or rows with a different operation.
+ * Preserves caller config by only suggesting.
+ */
+export function findCompatibleCherryInAlternatives({
+  unavailable,
+  candidates,
+  failedModelIds,
+  limit = 3
+}: CherryInAlternativeInput): Model[] {
+  const scored = candidates.filter((candidate) => {
+    if (candidate.id === unavailable.id) return false
+    if (candidate.providerId !== unavailable.providerId) return false
+    if (!candidate.isEnabled || candidate.isHidden || candidate.isDeprecated) return false
+    if (failedModelIds?.has(candidate.id)) return false
+    if (!isSameCherryInOperation(unavailable, candidate)) return false
+    return true
+  })
+
+  scored.sort((a, b) => {
+    const aFree = isFreeModel(a) ? 0 : 1
+    const bFree = isFreeModel(b) ? 0 : 1
+    if (aFree !== bFree) return aFree - bFree
+    return a.name.localeCompare(b.name)
+  })
+
+  return scored.slice(0, limit)
+}

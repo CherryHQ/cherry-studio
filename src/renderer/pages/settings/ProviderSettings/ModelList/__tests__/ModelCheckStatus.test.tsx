@@ -31,6 +31,8 @@ const translations: Record<string, string> = {
   'settings.models.check.unavailable.free_disclaimer': 'Third-party free availability can change at any time.',
   'settings.models.check.unavailable.last_checked': 'Last checked {{time}}',
   'settings.models.check.unavailable.retired': 'Retired by the provider.',
+  'settings.models.check.unavailable.temporary': 'Temporary provider failure.',
+  'settings.models.check.unavailable.unknown': 'Unknown state.',
   'settings.models.check.unavailable.title': 'This model is currently unavailable',
   'settings.models.check.unavailable.view_alternatives': 'View alternatives',
   'settings.models.check.unavailable.details': 'Provider details'
@@ -219,7 +221,7 @@ describe('ModelCheckStatus', () => {
             model: cherryInModel,
             status: HealthStatus.FAILED,
             checking: false,
-            keyResults: [keyResult(apiKeyEntries[0], { kind: 'failed', error: error('model_not_found') })],
+            keyResults: [keyResult(apiKeyEntries[0], { kind: 'failed', error: error('model has been retired') })],
             checkedAt: new Date('2026-12-01T10:00:00Z').getTime()
           }}
           apiKeyEntries={apiKeyEntries}
@@ -239,6 +241,189 @@ describe('ModelCheckStatus', () => {
     expect(screen.getByText(/Last checked /)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Qwen Free' }))
     expect(onViewAlternatives).toHaveBeenCalledWith(alternative)
+    mockUseModels.models = []
+  })
+
+  it('uses structured status over misleading text for CherryIN failures', async () => {
+    const user = userEvent.setup()
+    const cherryInModel: Model = {
+      id: 'cherryin::stepfun-step-3-5-flash-free',
+      providerId: 'cherryin',
+      apiModelId: 'stepfun/step-3.5-flash:free',
+      name: 'Step 3.5 Flash (Free)',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    }
+    mockUseModels.models = [cherryInModel]
+    render(
+      <div data-testid="model-row">
+        <ModelCheckStatus
+          result={{
+            kind: 'failed',
+            model: cherryInModel,
+            status: HealthStatus.FAILED,
+            checking: false,
+            keyResults: [
+              keyResult(apiKeyEntries[0], {
+                kind: 'failed',
+                error: {
+                  name: 'AI_APICallError',
+                  message: 'model unavailable',
+                  stack: null,
+                  statusCode: 503,
+                  providerErrorCategory: 'server'
+                }
+              })
+            ],
+            checkedAt: Date.now()
+          }}
+          apiKeyEntries={apiKeyEntries}
+          savingKeyId={null}
+          onToggleKey={vi.fn(async () => undefined)}
+        />
+      </div>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Step 3.5 Flash (Free): Failed' }))
+    expect(await screen.findByText('This model is currently unavailable')).toBeInTheDocument()
+    expect(screen.getByText('Temporary provider failure.')).toBeInTheDocument()
+    mockUseModels.models = []
+  })
+
+  it('excludes already-failed alternatives from CherryIN suggestions', async () => {
+    const user = userEvent.setup()
+    const cherryInModel: Model = {
+      id: 'cherryin::stepfun-step-3-5-flash-free',
+      providerId: 'cherryin',
+      apiModelId: 'stepfun/step-3.5-flash:free',
+      name: 'Step 3.5 Flash (Free)',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    }
+    const failedAlt: Model = {
+      id: 'cherryin::aaa-failed',
+      providerId: 'cherryin',
+      apiModelId: 'aaa-failed',
+      name: 'AAA Failed',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    }
+    const workingAlt: Model = {
+      id: 'cherryin::zzz-working',
+      providerId: 'cherryin',
+      apiModelId: 'zzz-working',
+      name: 'ZZZ Working',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    }
+    mockUseModels.models = [cherryInModel, failedAlt, workingAlt]
+    render(
+      <div data-testid="model-row">
+        <ModelCheckStatus
+          result={{
+            kind: 'failed',
+            model: cherryInModel,
+            status: HealthStatus.FAILED,
+            checking: false,
+            keyResults: [keyResult(apiKeyEntries[0], { kind: 'failed', error: error('model has been retired') })],
+            checkedAt: Date.now()
+          }}
+          apiKeyEntries={apiKeyEntries}
+          savingKeyId={null}
+          onToggleKey={vi.fn(async () => undefined)}
+          failedModelIds={new Set([failedAlt.id])}
+        />
+      </div>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Step 3.5 Flash (Free): Failed' }))
+    expect(await screen.findByText('This model is currently unavailable')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'AAA Failed' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'ZZZ Working' })).toBeInTheDocument()
+    mockUseModels.models = []
+  })
+
+  it('does not mark partially successful CherryIN models as unavailable', async () => {
+    const user = userEvent.setup()
+    const cherryInModel: Model = {
+      id: 'cherryin::stepfun-step-3-5-flash-free',
+      providerId: 'cherryin',
+      apiModelId: 'stepfun/step-3.5-flash:free',
+      name: 'Step 3.5 Flash (Free)',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    }
+    mockUseModels.models = [cherryInModel]
+    render(
+      <div data-testid="model-row">
+        <ModelCheckStatus
+          result={{
+            kind: 'failed',
+            model: cherryInModel,
+            status: HealthStatus.FAILED,
+            checking: false,
+            keyResults: [
+              keyResult(apiKeyEntries[0], { kind: 'ok', latency: 42 }),
+              keyResult(apiKeyEntries[1], { kind: 'failed', error: error('secondary key failed') })
+            ],
+            error: error('secondary key failed'),
+            latency: 42
+          }}
+          apiKeyEntries={apiKeyEntries}
+          savingKeyId={null}
+          onToggleKey={vi.fn(async () => undefined)}
+        />
+      </div>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Step 3.5 Flash (Free): 1/2 keys failed' }))
+    expect(screen.queryByText('This model is currently unavailable')).not.toBeInTheDocument()
+    mockUseModels.models = []
+  })
+
+  it('does not mark skipped CherryIN models as unavailable', async () => {
+    const user = userEvent.setup()
+    const cherryInModel: Model = {
+      id: 'cherryin::image-model',
+      providerId: 'cherryin',
+      apiModelId: 'image-model',
+      name: 'Image Model',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    }
+    mockUseModels.models = [cherryInModel]
+    render(
+      <div data-testid="model-row">
+        <ModelCheckStatus
+          result={{
+            kind: 'skipped',
+            model: cherryInModel,
+            status: HealthStatus.NOT_CHECKED,
+            checking: false,
+            keyResults: [],
+            skipReason: { kind: 'generation_cost', output: 'image' }
+          }}
+          apiKeyEntries={[]}
+          savingKeyId={null}
+          onToggleKey={vi.fn(async () => undefined)}
+        />
+      </div>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Image Model: Skipped' }))
+    expect(screen.queryByText('This model is currently unavailable')).not.toBeInTheDocument()
     mockUseModels.models = []
   })
 })

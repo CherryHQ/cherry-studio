@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { createContext, use, useCallback, useMemo, useState } from 'react'
+import { createContext, use, useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
@@ -14,6 +14,7 @@ import { toast } from '@renderer/services/toast'
 import type { Model } from '@shared/data/types/model'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 
+import { writeModelHealthStatus } from './modelHealthStatusCache'
 import { useHealthCheck } from './useHealthCheck'
 
 const logger = loggerService.withContext('ProviderSettings:ModelCheckContext')
@@ -62,6 +63,16 @@ export function ModelListHealthProvider({ providerId, children }: { providerId: 
   const [modelCheckOpen, setModelCheckOpen] = useState(false)
   const [savingKeyId, setSavingKeyId] = useState<string | null>(null)
   const isModelChecking = isSingleModelChecking || isHealthChecking
+
+  // Reconcile single-model retries into the row cache: a successful retry must
+  // clear a stale batch failure (and vice versa) so the list never shows
+  // outdated evidence while the persistent selector summary is updated by the
+  // single-check hook itself.
+  useEffect(() => {
+    if (single.singleModelResult) {
+      writeModelHealthStatus(single.singleModelResult)
+    }
+  }, [single.singleModelResult])
 
   const openModelCheck = useCallback(() => {
     resetSingleModelResult()

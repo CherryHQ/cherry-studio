@@ -18,6 +18,7 @@ import { enableProviderWhenModelsAvailable } from '@renderer/pages/settings/Prov
 import { toast } from '@renderer/services/toast'
 import type { Model } from '@shared/data/types/model'
 
+import { syncCherryInAvailability } from '../../utils/cherryInAvailabilitySync'
 import { PROVIDER_SETTINGS_MODEL_SWR_OPTIONS } from './constants'
 import { ModelCheckCredentialsSaveError, type ModelCheckCredentialsState } from './useModelCheckCredentials'
 import { useProviderEndpoints } from './useProviderEndpoints'
@@ -99,6 +100,7 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
         if (runId !== runIdRef.current || controller.signal.aborted) return 'failed' as const
 
         const analysis = aggregateApiKeyResults(keyResults)
+        const checkedAt = Date.now()
         const result: ModelWithStatus =
           analysis.status === HealthStatus.SUCCESS
             ? {
@@ -107,7 +109,8 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
                 keyResults,
                 status: HealthStatus.SUCCESS,
                 checking: false,
-                latency: analysis.latency
+                latency: analysis.latency,
+                checkedAt
               }
             : {
                 kind: 'failed',
@@ -116,9 +119,14 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
                 status: HealthStatus.FAILED,
                 checking: false,
                 error: analysis.error,
-                latency: analysis.latency
+                latency: analysis.latency,
+                checkedAt
               }
         setSingleModelResult(result)
+        // Reconcile the shared persistent evidence: a successful retry clears a
+        // stale batch failure (and vice versa) for the selector. The list rows
+        // pick up the single result via the health-run context (volatile cache).
+        syncCherryInAvailability(result)
 
         if (keyResults.some((keyResult) => keyResult.status === HealthStatus.SUCCESS)) {
           try {

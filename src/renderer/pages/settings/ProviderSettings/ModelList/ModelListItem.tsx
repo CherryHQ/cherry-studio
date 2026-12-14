@@ -5,7 +5,10 @@ import { useTranslation } from 'react-i18next'
 import { Button, Tooltip } from '@cherrystudio/ui'
 import ModelListRow from '@renderer/components/ModelListRow'
 import type { ModelWithStatus } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
+import { HealthStatus } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
+import { isModelCompletelyFailed } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
 import { toast } from '@renderer/services/toast'
+import { isCherryInProviderId } from '@renderer/utils/cherryInModelAvailability'
 import type { Model } from '@shared/data/types/model'
 import type { ApiKeyEntry, Provider } from '@shared/data/types/provider'
 
@@ -22,6 +25,7 @@ interface ModelListItemProps {
   disabled?: boolean
   isDefaultModel?: boolean
   modelStatus?: ModelWithStatus
+  failedModelIds?: ReadonlySet<string>
   apiKeyEntries?: readonly ApiKeyEntry[]
   savingKeyId?: string | null
   onToggleApiKey?: (keyId: string, enabled: boolean) => Promise<void>
@@ -38,6 +42,7 @@ const ModelListItem: React.FC<ModelListItemProps> = ({
   disabled,
   isDefaultModel,
   modelStatus,
+  failedModelIds,
   apiKeyEntries = [],
   savingKeyId = null,
   onToggleApiKey,
@@ -67,9 +72,30 @@ const ModelListItem: React.FC<ModelListItemProps> = ({
     })
   }, [model, onDelete, t])
 
+  const isCherryInFailedStatus =
+    modelStatus != null &&
+    modelStatus.kind !== 'skipped' &&
+    modelStatus.kind !== 'checking' &&
+    modelStatus.kind === 'failed' &&
+    isModelCompletelyFailed(modelStatus)
+  // Skipped rows preserve their skipped state (no probe ran) and never earn the
+  // badge. Deprecated CherryIN rows are unavailable by metadata even before a
+  // probe; failed rows only when every credential failed.
   const isCherryInUnavailable =
-    model.providerId === 'cherryin' &&
-    (model.isDeprecated === true || modelStatus?.kind === 'failed' || modelStatus?.kind === 'skipped')
+    isCherryInProviderId(model.providerId) && (model.isDeprecated === true || isCherryInFailedStatus)
+  // Metadata-backed explanation before any probe: a deprecated row without a
+  // check result still mounts the popover (no timestamp) with reason + alternatives.
+  const effectiveModelStatus: ModelWithStatus | undefined =
+    modelStatus ??
+    (isCherryInProviderId(model.providerId) && model.isDeprecated === true
+      ? {
+          kind: 'failed',
+          model,
+          status: HealthStatus.FAILED,
+          keyResults: [],
+          checking: false
+        }
+      : undefined)
 
   return (
     <ModelListRow ref={ref} model={model}>
@@ -86,13 +112,14 @@ const ModelListItem: React.FC<ModelListItemProps> = ({
           ) : null}
         </div>
         <div className={modelListClasses.rowInlineActions}>
-          {modelStatus && onToggleApiKey ? (
+          {effectiveModelStatus && onToggleApiKey ? (
             <ModelCheckStatus
-              result={modelStatus}
+              result={effectiveModelStatus}
               apiKeyEntries={apiKeyEntries}
               savingKeyId={savingKeyId}
               onToggleKey={onToggleApiKey}
               provider={provider}
+              failedModelIds={failedModelIds}
               onViewAlternatives={onViewAlternatives}
               onOpenProviderDetails={provider ? () => onOpenProviderDetails?.(provider) : undefined}
             />

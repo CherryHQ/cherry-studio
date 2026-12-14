@@ -6,15 +6,18 @@ import { Button, Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/u
 import { useModels } from '@renderer/hooks/useModel'
 import type { ModelWithStatus } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
 import { HealthStatus } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
+import { isModelCompletelyFailed } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
 import { healthCheckErrorToDisplayString } from '@renderer/services/modelHealthCheck'
-import type { Model } from '@shared/data/types/model'
-import type { ApiKeyEntry, Provider } from '@shared/data/types/provider'
 import {
   classifyCherryInUnavailable,
   findCompatibleCherryInAlternatives,
+  getCherryInStructuredStatus,
+  getCherryInTerminalError,
   isCherryInProviderId,
   type CherryInUnavailableReason
-} from '@shared/utils/cherryInModelAvailability'
+} from '@renderer/utils/cherryInModelAvailability'
+import type { Model } from '@shared/data/types/model'
+import type { ApiKeyEntry, Provider } from '@shared/data/types/provider'
 
 import ApiKeyCheckResults from './ApiKeyCheckResults'
 
@@ -32,6 +35,7 @@ interface ModelCheckStatusProps {
   savingKeyId: string | null
   onToggleKey: (keyId: string, enabled: boolean) => Promise<void>
   provider?: Provider
+  failedModelIds?: ReadonlySet<string>
   onViewAlternatives?: (model: Model) => void
   onOpenProviderDetails?: () => void
 }
@@ -39,33 +43,43 @@ interface ModelCheckStatusProps {
 function CherryInUnavailableBlock({
   result,
   provider,
+  failedModelIds,
   onViewAlternatives,
   onOpenProviderDetails
 }: {
   result: ModelWithStatus
   provider?: Provider
+  failedModelIds?: ReadonlySet<string>
   onViewAlternatives?: (model: Model) => void
   onOpenProviderDetails?: () => void
 }) {
   const { t, i18n } = useTranslation()
   const { models: providerModels } = useModels({ providerId: result.model.providerId }, { fetchEnabled: true })
   const explanation = useMemo(() => {
-    const firstError = result.keyResults.find((key) => key.kind === 'failed')?.error
+    const firstFailed =
+      result.kind === 'failed'
+        ? (result.keyResults.find((key) => key.kind === 'failed')?.error ?? result.error)
+        : undefined
+    const terminal = getCherryInTerminalError(firstFailed) ?? firstFailed
+    const { status, providerErrorCategory } = getCherryInStructuredStatus(terminal ?? firstFailed)
     const rawText =
-      healthCheckErrorToDisplayString(firstError ?? (result.kind === 'failed' ? result.error : undefined)) ?? ''
+      healthCheckErrorToDisplayString(
+        (terminal as Parameters<typeof healthCheckErrorToDisplayString>[0]) ?? firstFailed
+      ) ?? ''
     const reason = classifyCherryInUnavailable({
       errorText: rawText,
+      status,
+      providerErrorCategory,
       isDeprecated: result.model.isDeprecated,
-      hasReplaceWith: Boolean(result.model.replaceWith),
-      providerReachable: true
+      hasReplaceWith: Boolean(result.model.replaceWith)
     })
     const alternatives = findCompatibleCherryInAlternatives({
       unavailable: result.model,
       candidates: providerModels,
-      failedModelIds: undefined
+      failedModelIds
     })
     return { rawText, reason, alternatives }
-  }, [providerModels, result])
+  }, [failedModelIds, providerModels, result])
   const lastCheckedLabel = useMemo(() => {
     if (!result.checkedAt) return null
     try {
@@ -132,6 +146,7 @@ export default function ModelCheckStatus({
   savingKeyId,
   onToggleKey,
   provider,
+  failedModelIds,
   onViewAlternatives,
   onOpenProviderDetails
 }: ModelCheckStatusProps) {
@@ -139,8 +154,13 @@ export default function ModelCheckStatus({
   const failedCount = result.keyResults.filter((key) => key.status === HealthStatus.FAILED).length
   const passedCount = result.keyResults.filter((key) => key.status === HealthStatus.SUCCESS).length
   const partial = failedCount > 0 && passedCount > 0
+  // Skipped rows never show unavailable guidance (no probe ran). Partial
+  // successes stay selectable; only completely failed or deprecated rows do.
   const isCherryInFailed =
-    isCherryInProviderId(result.model.providerId) && (result.kind === 'failed' || result.model.isDeprecated === true)
+    isCherryInProviderId(result.model.providerId) &&
+    result.kind !== 'skipped' &&
+    result.kind !== 'checking' &&
+    (result.model.isDeprecated === true || (result.kind === 'failed' && isModelCompletelyFailed(result)))
 
   if (result.kind === 'checking') {
     return (
@@ -190,6 +210,7 @@ export default function ModelCheckStatus({
           <CherryInUnavailableBlock
             result={result}
             provider={provider}
+            failedModelIds={failedModelIds}
             onViewAlternatives={onViewAlternatives}
             onOpenProviderDetails={onOpenProviderDetails}
           />

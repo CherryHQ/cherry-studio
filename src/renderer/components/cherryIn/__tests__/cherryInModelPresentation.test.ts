@@ -1,14 +1,15 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Model } from '@shared/data/types/model'
 
 import { getCherryInSelectorPresentation } from '../cherryInModelPresentation'
 
-vi.mock('@data/CacheService', () => ({
-  cacheService: { getCasual: vi.fn() }
-}))
+const readValidMock = vi.hoisted(() => vi.fn())
 
-import { cacheService } from '@data/CacheService'
+vi.mock('../cherryInAvailabilityCache', () => ({
+  readValidCherryInAvailability: readValidMock,
+  createCherryInModelFingerprint: vi.fn(() => 'fingerprint')
+}))
 
 const t = ((key: string) => key) as unknown as Parameters<typeof getCherryInSelectorPresentation>[2]
 
@@ -26,18 +27,26 @@ const baseModel = {
 const provider = { id: 'cherryin' } as unknown as Parameters<typeof getCherryInSelectorPresentation>[1]
 
 describe('getCherryInSelectorPresentation', () => {
+  beforeEach(() => {
+    readValidMock.mockReset()
+    readValidMock.mockReturnValue(undefined)
+  })
+
   it('ignores non-CherryIN models', () => {
     const model = { ...baseModel, id: 'openai::gpt', providerId: 'openai' } as unknown as Model
     expect(getCherryInSelectorPresentation(model, provider, t)).toBeUndefined()
   })
 
-  it('keeps enabled CherryIN models selectable without a failed check', () => {
-    vi.mocked(cacheService.getCasual).mockReturnValue(undefined)
+  it('keeps enabled CherryIN models selectable without a failed summary', () => {
+    expect(getCherryInSelectorPresentation(baseModel, provider, t)).toBeUndefined()
+  })
+
+  it('keeps partially recovered CherryIN models selectable', () => {
+    readValidMock.mockReturnValue({ kind: 'ok', checkedAt: Date.now(), fingerprint: 'fingerprint' })
     expect(getCherryInSelectorPresentation(baseModel, provider, t)).toBeUndefined()
   })
 
   it('disables deprecated CherryIN models with an evidence-backed reason', () => {
-    vi.mocked(cacheService.getCasual).mockReturnValue(undefined)
     const model = { ...baseModel, isDeprecated: true } as unknown as Model
     expect(getCherryInSelectorPresentation(model, provider, t)).toMatchObject({
       disabled: true,
@@ -45,8 +54,18 @@ describe('getCherryInSelectorPresentation', () => {
     })
   })
 
-  it('disables failed CherryIN models instead of hiding them', () => {
-    vi.mocked(cacheService.getCasual).mockReturnValue({ kind: 'failed', keyResults: [] })
-    expect(getCherryInSelectorPresentation(baseModel, provider, t)).toMatchObject({ disabled: true })
+  it('disables completely failed CherryIN models instead of hiding them', () => {
+    readValidMock.mockReturnValue({
+      kind: 'failed',
+      checkedAt: Date.now(),
+      fingerprint: 'fingerprint',
+      errorText: 'model has been retired',
+      status: 404,
+      providerErrorCategory: 'model'
+    })
+    expect(getCherryInSelectorPresentation(baseModel, provider, t)).toMatchObject({
+      disabled: true,
+      description: 'settings.models.check.unavailable.retired'
+    })
   })
 })

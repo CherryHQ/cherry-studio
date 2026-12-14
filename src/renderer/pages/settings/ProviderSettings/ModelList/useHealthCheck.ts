@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { loggerService } from '@logger'
+import {
+  clearCherryInAvailabilitiesForProvider,
+  createCherryInModelFingerprint
+} from '@renderer/components/cherryIn/cherryInAvailabilityCache'
 import { useModels } from '@renderer/hooks/useModel'
 import { useProviderById } from '@renderer/hooks/useProvider'
 import i18n from '@renderer/i18n/resolver'
@@ -24,20 +28,18 @@ import { toast } from '@renderer/services/toast'
 import type { Model } from '@shared/data/types/model'
 
 import { PROVIDER_SETTINGS_MODEL_SWR_OPTIONS } from '../hooks/providerSetting/constants'
+import { syncCherryInAvailability } from '../utils/cherryInAvailabilitySync'
 import { checkModelsHealth } from './checkModelsHealth'
 import { clearModelHealthStatus, writeModelHealthStatus } from './modelHealthStatusCache'
 
 const logger = loggerService.withContext('ProviderSettings:ModelCheck')
 
 function createModelCheckFingerprint(model: Model) {
-  return JSON.stringify({
-    providerId: model.providerId,
-    apiModelId: model.apiModelId ?? '',
-    capabilities: model.capabilities.toSorted(),
-    inputModalities: model.inputModalities?.toSorted() ?? [],
-    outputModalities: model.outputModalities?.toSorted() ?? [],
-    endpointTypes: model.endpointTypes ?? []
-  })
+  return createCherryInModelFingerprint(model)
+}
+
+function publishCherryInSummary(status: ModelWithStatus): void {
+  syncCherryInAvailability(status)
 }
 
 function reconcileModelStatuses(statuses: ModelWithStatus[], models: readonly Model[]) {
@@ -73,8 +75,7 @@ function createInitialStatuses(models: readonly Model[]) {
           checking: false,
           status: HealthStatus.NOT_CHECKED,
           keyResults: [],
-          skipReason,
-          checkedAt: Date.now()
+          skipReason
         }
       : {
           kind: 'checking',
@@ -107,6 +108,8 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
   /**
    * Publishes the run's rows and drops every other row's result — including results a
    * previous mount left in the cache. The cache itself skips writes whose value is unchanged.
+   * Also mirrors CherryIN rows into the persistent availability summary (newer checkedAt
+   * wins) so the selector survives Settings navigation; skipped rows clear it.
    */
   const publishStatuses = useCallback((statuses: ModelWithStatus[]) => {
     const nextIds = new Set(statuses.map((status) => status.model.id))
@@ -115,7 +118,10 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
       if (!nextIds.has(modelId)) clearModelHealthStatus(modelId)
     }
     statusesRef.current = statuses
-    statuses.forEach(writeModelHealthStatus)
+    statuses.forEach((status) => {
+      writeModelHealthStatus(status)
+      publishCherryInSummary(status)
+    })
   }, [])
 
   const abortInFlightCheck = useCallback(() => {
@@ -164,6 +170,7 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
 
             statusesRef.current = statusesRef.current.with(originalIndex, checkResult)
             writeModelHealthStatus(checkResult)
+            publishCherryInSummary(checkResult)
           }
         )
         if (runIdRef.current !== runId || controller.signal.aborted) return
@@ -284,6 +291,26 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
       publishStatuses([])
     }
   }, [abortInFlightCheck, anthropicApiHost, apiHost, credentialChangeVersion, providerId, publishStatuses])
+
+  // The persistent CherryIN summary survives provider switching (different model ids),
+  // but credential/endpoint edits for the same provider invalidate prior evidence.
+  // Track the last config so a fresh mount restores prior summaries instead of clearing them.
+  const lastInvalidationConfigRef = useRef({
+    apiHost,
+    anthropicApiHost,
+    credentialChangeVersion
+  })
+  useEffect(() => {
+    const last = lastInvalidationConfigRef.current
+    if (
+      last.apiHost !== apiHost ||
+      last.anthropicApiHost !== anthropicApiHost ||
+      last.credentialChangeVersion !== credentialChangeVersion
+    ) {
+      clearCherryInAvailabilitiesForProvider(providerId)
+    }
+    lastInvalidationConfigRef.current = { apiHost, anthropicApiHost, credentialChangeVersion }
+  }, [anthropicApiHost, apiHost, credentialChangeVersion, providerId])
 
   useEffect(() => {
     if (isChecking) return
