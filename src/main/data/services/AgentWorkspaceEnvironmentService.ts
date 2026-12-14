@@ -15,7 +15,7 @@ import type { DbOrTx } from '@data/db/types'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { timestampToISO } from '@data/services/utils/rowMappers'
-import { nearestExistingRealPathSync } from '@main/utils/file'
+import { createPathContainmentCheck } from '@main/utils/file'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentWorkspaceEnvironmentEntity } from '@shared/data/api/schemas/agentWorkspaceEnvironments'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
@@ -53,17 +53,38 @@ function defaultEnvironmentName(envPath: string): string {
   return path.basename(envPath) || envPath
 }
 
-function canonicalPathKeys(rawPath: string): string[] {
-  const resolved = path.resolve(rawPath)
-  try {
-    const real = nearestExistingRealPathSync(resolved)
-    return real === resolved ? [resolved] : [resolved, real]
-  } catch {
-    return [resolved]
-  }
-}
-
 export class AgentWorkspaceEnvironmentService {
+  private readonly releasingIds = new Set<string>()
+
+  acquireReleaseReservation(id: string): (() => void) | null {
+    if (this.releasingIds.has(id)) return null
+    this.releasingIds.add(id)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.releasingIds.delete(id)
+    }
+  }
+
+  isReleasing(id: string): boolean {
+    return this.releasingIds.has(id)
+  }
+
+  /** Verifies within an active write transaction that an environment exists, is active, and belongs to `workspaceId`. */
+  assertBindableTx(tx: DbOrTx, id: string, workspaceId: string, operation: string): AgentWorkspaceEnvironmentEntity {
+    const environment = this.getByIdTx(tx, id)
+    if (environment.releasedAt !== null) {
+      throw DataApiErrorFactory.invalidOperation(operation, 'workspace environment has already been released')
+    }
+    if (this.releasingIds.has(id)) {
+      throw DataApiErrorFactory.invalidOperation(operation, 'workspace environment is being released')
+    }
+    if (environment.workspaceId !== workspaceId) {
+      throw DataApiErrorFactory.invalidOperation(operation, 'workspace environment does not belong to target workspace')
+    }
+    return environment
+  }
   createTx(
     tx: DbOrTx,
     input: {
@@ -193,19 +214,29 @@ export class AgentWorkspaceEnvironmentService {
       .map(rowToAgentWorkspaceEnvironment)
   }
 
-  /** True when an existing `agent_workspace` row claims `targetPath` (exact or canonical symlink match). */
-  isClaimedByWorkspace(targetPath: string): boolean {
-    const db = application.get('DbService').getDb()
-    return this.isClaimedByWorkspaceTx(db, targetPath)
+  /** Paths of all unreleased environments across workspaces. */
+  listActivePaths(): string[] {
+    return application
+      .get('DbService')
+      .getDb()
+      .select({ path: agentWorkspaceEnvironmentTable.path })
+      .from(agentWorkspaceEnvironmentTable)
+      .where(isNull(agentWorkspaceEnvironmentTable.releasedAt))
+      .all()
+      .map((row) => row.path)
   }
 
-  isClaimedByWorkspaceTx(tx: DbOrTx, targetPath: string): boolean {
-    const targetKeys = new Set(canonicalPathKeys(targetPath))
-    return tx
+  /** True when an existing `agent_workspace` row equals or sits inside `targetPath` (canonical, segment-aware). */
+  isClaimedByWorkspace(targetPath: string): boolean {
+    const workspaces = application
+      .get('DbService')
+      .getDb()
       .select({ path: agentWorkspaceTable.path })
       .from(agentWorkspaceTable)
       .all()
-      .some((row) => canonicalPathKeys(row.path).some((key) => targetKeys.has(key)))
+    if (workspaces.length === 0) return false
+    const contains = createPathContainmentCheck([targetPath], new Map())
+    return workspaces.some((row) => contains(row.path))
   }
 
   /** Unreleased environments with no bound session rows (neither active nor trashed) and no ordinary workspace claim. */
@@ -234,15 +265,17 @@ export class AgentWorkspaceEnvironmentService {
       .orderBy(asc(agentWorkspaceEnvironmentTable.createdAt), asc(agentWorkspaceEnvironmentTable.id))
       .all()
     if (rows.length === 0) return []
-    const claimedKeys = new Set(
-      db
-        .select({ path: agentWorkspaceTable.path })
-        .from(agentWorkspaceTable)
-        .all()
-        .flatMap((row) => canonicalPathKeys(row.path))
-    )
+    const workspacePaths = db
+      .select({ path: agentWorkspaceTable.path })
+      .from(agentWorkspaceTable)
+      .all()
+      .map((row) => row.path)
     return rows
-      .filter((row) => !canonicalPathKeys(row.path).some((key) => claimedKeys.has(key)))
+      .filter((row) => {
+        if (workspacePaths.length === 0) return true
+        const contains = createPathContainmentCheck([row.path], new Map())
+        return !workspacePaths.some((wsPath) => contains(wsPath))
+      })
       .map(rowToAgentWorkspaceEnvironment)
   }
 

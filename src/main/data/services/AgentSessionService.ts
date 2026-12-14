@@ -487,16 +487,7 @@ export class AgentSessionService {
     }
 
     if (environmentId != null) {
-      const environment = agentWorkspaceEnvironmentService.getByIdTx(tx, environmentId)
-      if (environment.releasedAt !== null) {
-        throw DataApiErrorFactory.invalidOperation('create session', 'workspace environment has already been released')
-      }
-      if (environment.workspaceId !== workspaceId) {
-        throw DataApiErrorFactory.invalidOperation(
-          'create session',
-          'workspace environment does not belong to target workspace'
-        )
-      }
+      agentWorkspaceEnvironmentService.assertBindableTx(tx, environmentId, workspaceId, 'create session')
     }
 
     this.insertTx(tx, {
@@ -1487,19 +1478,12 @@ export class AgentSessionService {
         'workspace environment requires a user workspace'
       )
     }
-    const environment = agentWorkspaceEnvironmentService.getByIdTx(tx, environmentId)
-    if (environment.releasedAt !== null) {
-      throw DataApiErrorFactory.invalidOperation(
-        'update session environment',
-        'workspace environment has already been released'
-      )
-    }
-    if (environment.workspaceId !== current.session.workspaceId) {
-      throw DataApiErrorFactory.invalidOperation(
-        'update session environment',
-        'workspace environment does not belong to session workspace'
-      )
-    }
+    const environment = agentWorkspaceEnvironmentService.assertBindableTx(
+      tx,
+      environmentId,
+      current.session.workspaceId,
+      'update session environment'
+    )
     if (current.session.environmentId === environment.id) return
     tx.update(sessionsTable).set({ environmentId: environment.id }).where(eq(sessionsTable.id, id)).run()
   }

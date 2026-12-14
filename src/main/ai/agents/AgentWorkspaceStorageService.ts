@@ -3,6 +3,7 @@ import { closeSync, existsSync, lstatSync, openSync, realpathSync, unlinkSync } 
 import path from 'node:path'
 
 import { application } from '@application'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { loggerService } from '@logger'
 import { newestMtimeMs } from '@main/ai/runtime/orphanSessionReclaim'
@@ -68,10 +69,38 @@ class AgentWorkspaceStorageService {
   }>()
 
   registerWorkspace(workspacePath: string, options: { name?: string } = {}) {
-    if ([...this.reservations].some((reservation) => reservation.contains(workspacePath.trim()))) {
+    const trimmed = workspacePath.trim()
+    if ([...this.reservations].some((reservation) => reservation.contains(trimmed))) {
       throw new Error('Workspace storage is in use; retry after the operation completes')
     }
+    if (trimmed && path.isAbsolute(trimmed)) {
+      const activeEnvPaths = agentWorkspaceEnvironmentService.listActivePaths()
+      if (activeEnvPaths.length > 0 && createPathContainmentCheck(activeEnvPaths, new Map())(trimmed)) {
+        throw DataApiErrorFactory.conflict(
+          `Workspace path '${trimmed}' is in use by an active workspace environment`,
+          'Workspace'
+        )
+      }
+    }
     return agentWorkspaceService.findOrCreateByPathResult(workspacePath, options).workspace
+  }
+
+  /** Reserves an environment directory against concurrent workspace registration while releasing. */
+  reserveEnvironmentPath(envPath: string): () => void {
+    const paths = [envPath]
+    const behaviors = new Map<string, PathNameBehavior>()
+    const reservation = {
+      paths,
+      overlaps: createPathOverlapCheck(paths, behaviors),
+      contains: createPathContainmentCheck(paths, behaviors)
+    }
+    this.reservations.add(reservation)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.reservations.delete(reservation)
+    }
   }
 
   /**

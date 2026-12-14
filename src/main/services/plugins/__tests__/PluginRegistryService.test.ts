@@ -833,5 +833,51 @@ describe('PluginRegistryService', () => {
       })
       expect(service.getProvider(fixtureDemoProviderToken, 'p1')).toBeUndefined()
     })
+
+    // Catches two plugins registering identical local provider IDs colliding or disposing each other's registrations.
+    it('scopes provider registration and disposal to (pluginId, providerId)', async () => {
+      await service.registerPlugin(
+        defineServerPlugin({
+          id: 'plugin.alpha',
+          setup(ctx) {
+            ctx.registerProvider(fixtureDemoProviderToken, { id: 'copy', label: 'Alpha Copy' })
+          }
+        })
+      )
+      await service.registerPlugin(
+        defineServerPlugin({
+          id: 'plugin.beta',
+          setup(ctx) {
+            ctx.registerProvider(fixtureDemoProviderToken, { id: 'copy', label: 'Beta Copy' })
+          }
+        })
+      )
+
+      expect(service.getProviderEntries(fixtureDemoProviderToken)).toEqual([
+        { pluginId: 'plugin.alpha', provider: { id: 'copy', label: 'Alpha Copy' } },
+        { pluginId: 'plugin.beta', provider: { id: 'copy', label: 'Beta Copy' } }
+      ])
+      expect(service.getProvider(fixtureDemoProviderToken, 'copy', 'plugin.alpha')?.label).toBe('Alpha Copy')
+      expect(service.getProvider(fixtureDemoProviderToken, 'copy', 'plugin.beta')?.label).toBe('Beta Copy')
+
+      await service.disablePlugin('plugin.alpha')
+      expect(service.getProvider(fixtureDemoProviderToken, 'copy', 'plugin.alpha')).toBeUndefined()
+      expect(service.getProvider(fixtureDemoProviderToken, 'copy', 'plugin.beta')?.label).toBe('Beta Copy')
+      expect(service.getProviderEntries(fixtureDemoProviderToken)).toEqual([
+        { pluginId: 'plugin.beta', provider: { id: 'copy', label: 'Beta Copy' } }
+      ])
+
+      const duplicate = await service.registerPlugin(
+        defineServerPlugin({
+          id: 'plugin.dup',
+          setup(ctx) {
+            ctx.registerProvider(fixtureDemoProviderToken, { id: 'copy', label: 'First' })
+            ctx.registerProvider(fixtureDemoProviderToken, { id: 'copy', label: 'Second' })
+          }
+        })
+      )
+      expect(duplicate.runtimeState).toBe('faulted')
+      expect(duplicate.lastError).toMatch(/already registered/)
+    })
   })
 })

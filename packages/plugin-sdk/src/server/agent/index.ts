@@ -23,11 +23,13 @@ export interface WorkspaceEnvironmentProgress {
 /**
  * Provisions an isolated execution environment from a user workspace (for
  * example an isolated copy) and owns releasing its directory. The host owns the
- * `agent_workspace_environment` row, session binding, and confirmation UI;
- * `state` is stored as plugin entity state on the `workspace_environment`
- * entity, validated with `stateSchema`, and passed back on every call.
- * `entityWrites` commit in the same transaction as the new environment and
- * Session. `ctx.signal` cancels `provision`; the host calls `rollback` when
+ * `agent_workspace_environment` row (including `provisioner_state_json`),
+ * session binding, and confirmation UI; `state` is persisted on the host row,
+ * validated with `stateSchema`, survives plugin Clear Data until release, and is
+ * passed back on every call. Optional `entityWrites` (`'created-environment'` on
+ * `'workspace_environment'`) commit in `plugin_entity_state` in the same
+ * transaction as the new environment and Session and are purged on Clear Data or
+ * row deletion. `ctx.signal` cancels `provision`; the host calls `rollback` when
  * the provisioned directory cannot be committed.
  */
 export interface AgentWorkspaceProvisioner<TOptions = unknown, TState = unknown> {

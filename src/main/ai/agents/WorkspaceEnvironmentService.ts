@@ -19,6 +19,8 @@ import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { UniqueModelId } from '@shared/data/types/model'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 
+import { agentWorkspaceStorageService } from './AgentWorkspaceStorageService'
+
 const logger = loggerService.withContext('WorkspaceEnvironmentService')
 
 export const WorkspaceEnvironmentErrorCode = {
@@ -132,6 +134,7 @@ export class WorkspaceEnvironmentService {
   ): Promise<WorkspaceEnvironmentReleaseInspection> {
     const environment = this.getUnreleased(environmentId)
     const inUse =
+      agentWorkspaceEnvironmentService.isReleasing(environmentId) ||
       this.isInUse(environmentId, excludeSessionId) ||
       agentWorkspaceEnvironmentService.isClaimedByWorkspace(environment.path)
     const { pluginId, provisionerId } = environment
@@ -163,47 +166,60 @@ export class WorkspaceEnvironmentService {
       readonly options: Readonly<Record<string, boolean>>
     }
   ): Promise<void> {
-    const environment = this.getUnreleased(environmentId)
-    if (this.isInUse(environmentId)) {
-      throw new IpcError(WorkspaceEnvironmentErrorCode.IN_USE, 'Workspace environment still has active sessions')
+    const releaseReservation = agentWorkspaceEnvironmentService.acquireReleaseReservation(environmentId)
+    if (!releaseReservation) {
+      throw new IpcError(WorkspaceEnvironmentErrorCode.IN_USE, 'Workspace environment is currently being released')
     }
-    if (!input.keepFiles && agentWorkspaceEnvironmentService.isClaimedByWorkspace(environment.path)) {
-      throw new IpcError(
-        WorkspaceEnvironmentErrorCode.IN_USE,
-        'Workspace environment directory is claimed by an existing workspace'
-      )
-    }
-    const { pluginId, provisionerId } = environment
-    if (!input.keepFiles) {
-      const resolved = this.findProvisioner(pluginId, provisionerId)
-      if (!resolved) {
+    let pathReservation: (() => void) | undefined
+    try {
+      const environment = this.getUnreleased(environmentId)
+      if (!input.keepFiles) {
+        pathReservation = agentWorkspaceStorageService.reserveEnvironmentPath(environment.path)
+      }
+      if (this.isInUse(environmentId)) {
+        throw new IpcError(WorkspaceEnvironmentErrorCode.IN_USE, 'Workspace environment still has active sessions')
+      }
+      if (!input.keepFiles && agentWorkspaceEnvironmentService.isClaimedByWorkspace(environment.path)) {
         throw new IpcError(
-          WorkspaceEnvironmentErrorCode.PROVISIONER_NOT_FOUND,
-          `Provisioner "${pluginId}:${provisionerId}" is not available`
+          WorkspaceEnvironmentErrorCode.IN_USE,
+          'Workspace environment directory is claimed by an existing workspace'
         )
       }
-      const registry = application.get('PluginRegistryService')
-      const stored = await this.readState(environment.id, resolved)
-      if (!stored.ok) throw new IpcError(IpcErrorCode.VALIDATION_FAILED, stored.message)
-      const state = stored.value
-      if (!input.force) {
-        const { risks } = await resolved.provider.inspectRelease(
-          { path: environment.path, state },
+      const { pluginId, provisionerId } = environment
+      if (!input.keepFiles) {
+        const resolved = this.findProvisioner(pluginId, provisionerId)
+        if (!resolved) {
+          throw new IpcError(
+            WorkspaceEnvironmentErrorCode.PROVISIONER_NOT_FOUND,
+            `Provisioner "${pluginId}:${provisionerId}" is not available`
+          )
+        }
+        const registry = application.get('PluginRegistryService')
+        const stored = await this.readState(environment.id, resolved)
+        if (!stored.ok) throw new IpcError(IpcErrorCode.VALIDATION_FAILED, stored.message)
+        const state = stored.value
+        if (!input.force) {
+          const { risks } = await resolved.provider.inspectRelease(
+            { path: environment.path, state },
+            registry.makeCallContext(pluginId)
+          )
+          if (risks.length > 0) {
+            throw new IpcError(WorkspaceEnvironmentErrorCode.RELEASE_RISKS, 'Releasing would lose work', { risks })
+          }
+        }
+        await resolved.provider.release(
+          { path: environment.path, state, force: input.force, options: input.options },
           registry.makeCallContext(pluginId)
         )
-        if (risks.length > 0) {
-          throw new IpcError(WorkspaceEnvironmentErrorCode.RELEASE_RISKS, 'Releasing would lose work', { risks })
-        }
       }
-      await resolved.provider.release(
-        { path: environment.path, state, force: input.force, options: input.options },
-        registry.makeCallContext(pluginId)
-      )
+      const released = application
+        .get('DbService')
+        .withWriteTx((tx) => agentWorkspaceEnvironmentService.markReleasedTx(tx, environmentId))
+      if (released) this.notifyReleased(environmentId)
+    } finally {
+      pathReservation?.()
+      releaseReservation()
     }
-    const released = application
-      .get('DbService')
-      .withWriteTx((tx) => agentWorkspaceEnvironmentService.markReleasedTx(tx, environmentId))
-    if (released) this.notifyReleased(environmentId)
   }
 
   /**
