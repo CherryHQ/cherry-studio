@@ -20920,6 +20920,51 @@
       "capabilities": [
         "reasoning",
         "function-call",
+        "image-recognition"
+      ],
+      "contextWindow": 1000000,
+      "id": "minimax-deepseek-flash",
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "maxOutputTokens": 393216,
+      "metadata": {},
+      "name": "DeepSeek-Flash",
+      "outputModalities": [
+        "text"
+      ],
+      "ownedBy": "minimax",
+      "reasoning": {
+        "controls": [
+          {
+            "default": "max",
+            "kind": "effort",
+            "values": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        ],
+        "defaultEffort": "max",
+        "supportedEfforts": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      }
+    },
+    {
+      "capabilities": [
+        "reasoning",
+        "function-call",
         "image-recognition",
         "video-recognition"
       ],
@@ -38176,5 +38221,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "05449b9d2270179b"
+  "version": "0f5691d1334a9c0d"
 }
