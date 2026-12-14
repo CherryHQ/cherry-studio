@@ -52,6 +52,7 @@ interface DragRuntimeState {
   tabClosed: boolean
   originalRects: Map<string, HorizontalRect>
   strip: ReturnType<typeof measureTabStrip>
+  pinnedGap: number
   grabOffsetX: number
   grabOffsetY: number
 }
@@ -105,6 +106,7 @@ export function useTabDrag({
     tabClosed: false,
     originalRects: new Map<string, HorizontalRect>(),
     strip: null,
+    pinnedGap: 0,
     grabOffsetX: 0,
     grabOffsetY: 0
   })
@@ -174,7 +176,8 @@ export function useTabDrag({
 
       const draggedRect = dragRef.current.originalRects.get(dragState.tabId)
       if (!draggedRect) return 0
-      const draggedWidth = draggedRect.width + (tabType === 'pinned' ? 0 : (dragRef.current.strip?.gap ?? 0))
+      const { pinnedGap, strip } = dragRef.current
+      const draggedWidth = draggedRect.width + (tabType === 'pinned' ? pinnedGap : (strip?.gap ?? 0))
 
       if (draggedIndex < insertIndex) {
         if (currentIndex > draggedIndex && currentIndex < insertIndex) return -draggedWidth
@@ -197,6 +200,7 @@ export function useTabDrag({
       const index = list.findIndex((t) => t.id === tab.id)
 
       const target = e.currentTarget as HTMLElement
+      const pinnedGroup = tabType === 'pinned' ? target.parentElement : null
       target.setPointerCapture(e.pointerId)
 
       // Store original positions of all tabs
@@ -219,6 +223,7 @@ export function useTabDrag({
         tabClosed: false,
         originalRects,
         strip: measureTabStrip(tabListRef.current, rightInsetRef.current),
+        pinnedGap: pinnedGroup ? Number.parseFloat(window.getComputedStyle(pinnedGroup).columnGap) || 0 : 0,
         grabOffsetX: e.screenX - window.screenX,
         grabOffsetY: e.screenY - window.screenY
       }
