@@ -12,7 +12,7 @@ import { toFileUrl } from '@shared/utils/file'
 import { useMessagePartsScopeId } from '../../blocks/MessagePartsContext'
 import { useOptionalMessageListActions, useOptionalMessageListGenerating } from '../../MessageListProvider'
 import type { ToolCallView } from '../model/toolCallView'
-import { readGenUiInput } from './genUiToolParts'
+import { genUiSource } from './genUiToolParts'
 
 const logger = loggerService.withContext('MessageGenUi')
 
@@ -28,7 +28,7 @@ function isStreaming({ execution }: ToolCallView): boolean {
 export function MessageGenUi({ view }: Props) {
   const { t } = useTranslation()
   const deferredView = useDeferredValue(view)
-  const input = useMemo(() => readGenUiInput(deferredView), [deferredView])
+  const input = genUiSource(deferredView)
 
   const actions = useOptionalMessageListActions()
   const sendMessage = actions?.sendMessage

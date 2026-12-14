@@ -4,7 +4,7 @@ import type { GenUiIconName } from './catalog'
  * The Lucide icon, by its kebab-case name, that draws each icon name on Desktop and Mobile, so both
  * show the same glyph. A reader drawing with another icon set maps the names itself.
  */
-export const GEN_UI_LUCIDE_ICONS: Readonly<Record<GenUiIconName, string>> = {
+export const GEN_UI_LUCIDE_ICONS = {
   success: 'circle-check',
   warning: 'triangle-alert',
   error: 'circle-x',
@@ -64,4 +64,6 @@ export const GEN_UI_LUCIDE_ICONS: Readonly<Record<GenUiIconName, string>> = {
   lightning: 'zap',
   trophy: 'trophy',
   target: 'target'
-}
+} as const satisfies Readonly<Record<GenUiIconName, string>>
+
+export type GenUiLucideIcon = (typeof GEN_UI_LUCIDE_ICONS)[GenUiIconName]

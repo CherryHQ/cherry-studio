@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import * as z from 'zod'
 
-import { buildGenUiView, findGenUiIssues, genUiCatalog, type GenUiInput, genUiInputSchema } from '../src'
+import { checkGenUi, genUiCatalog, type GenUiInput, genUiInputSchema, genUiToMarkdown, readGenUi } from '../src'
 
 // Tool inputs as a shipped version stores them. Never edit one to fit a schema change: a fixture that
 // stops rendering means the same UI in users' conversations stops rendering too.
@@ -14,14 +14,14 @@ const fixtures = readdirSync(directory)
   .map((file) => [file, JSON.parse(readFileSync(join(directory, file), 'utf8')) as GenUiInput] as const)
 
 function reachable(input: GenUiInput): Set<string> {
-  const view = buildGenUiView(input)
+  const document = readGenUi(input)
   const reached = new Set<string>()
   const visit = (id: string) => {
     if (reached.has(id)) return
     reached.add(id)
-    view?.elements[id]?.children.forEach(visit)
+    document?.nodes[id]?.children.forEach(visit)
   }
-  if (view) visit(view.root)
+  if (document) visit(document.root)
   return reached
 }
 
@@ -49,17 +49,20 @@ function usedValues(type: string, value: unknown, path: string): string[] {
 
 describe('stored fixtures', () => {
   it.each(fixtures)('%s renders every element as written', (_, input) => {
-    const view = buildGenUiView(input)
+    const document = readGenUi(input)
     const reached = reachable(input)
     for (const element of input.elements) {
       expect(reached.has(element.id), element.id).toBe(true)
-      expect(view?.elements[element.id]?.props, element.id).toMatchObject(element.props)
+      const props: Record<string, unknown> = { ...element.props }
+      // These props reach readers already decided: Tab labels, ordered cells.
+      if (element.type === 'Tabs' || element.type === 'Table') continue
+      expect(document?.nodes[element.id]?.props, element.id).toMatchObject(props)
     }
   })
 
   it.each(fixtures)('%s is a valid tool input', (_, input) => {
     expect(genUiInputSchema.parse(input)).toEqual(input)
-    expect(findGenUiIssues(input)).toEqual([])
+    expect(checkGenUi(input, { localImages: true })).toEqual([])
   })
 
   // A component or token value with no fixture could be renamed or removed without any test noticing.
@@ -71,5 +74,51 @@ describe('stored fixtures', () => {
     )
     const shipped = Object.entries(genUiCatalog).flatMap(([type, { props }]) => [type, ...tokenValues(type, props, '')])
     expect(shipped.filter((entry) => !used.has(entry))).toEqual([])
+  })
+})
+
+// Strings a reader shows as content, which the Markdown form must keep.
+function shownValues(element: GenUiInput['elements'][number]): string[] {
+  switch (element.type) {
+    case 'Text':
+      return [element.props.text]
+    case 'Metric':
+      return [element.props.label, element.props.value, element.props.delta ?? ''].filter(Boolean)
+    case 'Progress':
+      return [`${element.props.value}%`, element.props.label ?? ''].filter(Boolean)
+    case 'Alert':
+      return [element.props.text, element.props.title ?? ''].filter(Boolean)
+    case 'Table':
+      return [
+        ...element.props.columns.map((column) => column.label),
+        ...element.props.rows.flatMap((row) => Object.values(row).map((value) => String(value ?? '')))
+      ].filter(Boolean)
+    case 'List':
+      return element.props.items
+    case 'Chart':
+      return [
+        ...element.props.categories,
+        ...element.props.series.flatMap(({ name, values }) => [name, ...values.map(String)])
+      ]
+    default:
+      return []
+  }
+}
+
+describe('Markdown form', () => {
+  // Catches a copy or export that silently drops what the UI showed.
+  it.each(fixtures)('%s keeps every value it shows', (_, input) => {
+    const markdown = genUiToMarkdown(readGenUi(input)!)
+    for (const element of input.elements) {
+      for (const value of shownValues(element)) expect(markdown, `${element.id}: ${value}`).toContain(value)
+    }
+  })
+
+  it.each(fixtures)('%s leaves out fields and Buttons', (_, input) => {
+    const markdown = genUiToMarkdown(readGenUi(input)!)
+    for (const element of input.elements) {
+      if (element.type === 'Button') expect(markdown).not.toContain(element.props.message)
+      if ('options' in element.props && element.props.label) expect(markdown).not.toContain(element.props.label)
+    }
   })
 })
