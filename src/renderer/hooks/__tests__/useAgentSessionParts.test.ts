@@ -289,6 +289,46 @@ describe('useAgentSessionParts', () => {
     expect(result.current.messages[0].metadata?.turnOrigin).toEqual({ kind: 'goal-round', round: 2 })
   })
 
+  it('labels a background result from the origin saved with its row and keeps it stable', () => {
+    // After a restart the live cache is empty; the saved origin keeps the label.
+    const saved = {
+      id: 'message-1',
+      sessionId: 'session-1',
+      role: 'assistant',
+      data: { parts: [{ type: 'text', text: 'Review finished' }], turnOrigin: { kind: 'background-work' } },
+      searchableText: '',
+      status: 'success',
+      modelId: null,
+      messageSnapshot: null,
+      stats: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z'
+    } as AgentSessionMessageEntity
+    const live: AgentSessionMessageEntity = {
+      ...saved,
+      id: 'message-2',
+      data: { parts: [{ type: 'text', text: 'Round work' }] }
+    }
+    mockAgentSessionPartsDataApi([{ items: [saved, live] }])
+
+    const { result, rerender } = renderHook(() => useAgentSessionParts('session-1'))
+    const first = result.current.messages.find((message) => message.id === 'message-1')
+    expect(first?.metadata?.turnOrigin).toEqual({ kind: 'background-work' })
+
+    MockUseCacheUtils.setSharedCacheValue('agent.session.turn_origin.session-1.message-2', {
+      kind: 'goal-round',
+      round: 1
+    })
+    rerender()
+
+    expect(result.current.messages.find((message) => message.id === 'message-2')?.metadata?.turnOrigin).toEqual({
+      kind: 'goal-round',
+      round: 1
+    })
+    // Another message's live origin must not rebuild the saved one.
+    expect(result.current.messages.find((message) => message.id === 'message-1')).toBe(first)
+  })
+
   it('replaces a settled message after source retraction without retaining its old body', () => {
     const row = sessionMessageRow('message-1')
     row.role = 'assistant'

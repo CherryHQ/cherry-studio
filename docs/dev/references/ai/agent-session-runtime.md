@@ -418,6 +418,9 @@ The runtime's `autonomous-turn-state: started` event names why it opened the tur
 cache under `agent.session.turn_origin.${sessionId}.${messageId}` — live session
 status like the api-retry state, not conversation content — so the transcript can
 label a turn that has no user message above it while the session is open.
+A fresh `background-work` row also saves its origin in the message's `data.turnOrigin`, so its label
+stays after a restart. Main keeps the saved value through later saves and renderer edits. This is an
+interim home until #27564 stores how each message is presented.
 If a user turn is live when the runtime starts its own — even an admitted one when runtime-owned work takes precedence — the user turn
 is deferred: its stream is suspended, the receive-only turn takes the connection, and
 the user turn is relaunched afterwards with its admission preserved (no re-send).

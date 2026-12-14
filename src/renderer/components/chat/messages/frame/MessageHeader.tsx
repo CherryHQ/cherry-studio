@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { ArrowUpRight, MousePointerClick, Sparkle, Target, Terminal } from 'lucide-react'
+import { ArrowUpRight, Inbox, MousePointerClick, Sparkle, Target, Terminal } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -39,13 +39,18 @@ interface Props {
   footerSlot?: ReactNode
 }
 
-const GoalRoundBadge: FC<{ round: number }> = ({ round }) => {
+const TurnOriginBadge: FC<{ origin: NonNullable<MessageListItem['turnOrigin']> }> = ({ origin }) => {
   const { t } = useTranslation()
-  const label = t('agent.session_turn_origin.goal_round', { round })
+  if (origin.kind === 'native-turn') return null
+  const goalRound = origin.kind === 'goal-round'
+  const label = goalRound
+    ? t('agent.session_turn_origin.goal_round', { round: origin.round })
+    : t('agent.session_turn_origin.background_work')
+  const Icon = goalRound ? Target : Inbox
   return (
     <Tooltip content={label}>
       <span className="text-foreground-tertiary flex h-5 max-w-[min(18rem,45vw)] min-w-0 items-center gap-1 text-xs">
-        <Target aria-hidden="true" className="size-3.5 shrink-0" />
+        <Icon aria-hidden="true" className="size-3.5 shrink-0" />
         <span className="min-w-0 truncate">{label}</span>
       </span>
     </Tooltip>
@@ -291,9 +296,7 @@ const MessageHeader: FC<Props> = memo(
                 {username}
               </span>
               {!isAssistantMessage && delivery && <AgentSessionDeliveryBadge delivery={delivery} />}
-              {isAssistantMessage && message.turnOrigin?.kind === 'goal-round' && (
-                <GoalRoundBadge round={message.turnOrigin.round} />
-              )}
+              {isAssistantMessage && message.turnOrigin && <TurnOriginBadge origin={message.turnOrigin} />}
               {isAssistantMessage && showModelIdentity && displayModelName && (
                 <span className="text-foreground-tertiary flex min-w-0 shrink items-center gap-1 text-xs leading-5">
                   <span aria-hidden="true" className="shrink-0">

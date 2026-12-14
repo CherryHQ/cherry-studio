@@ -41,6 +41,12 @@ describe('MessageDataSchema', () => {
     expect(MessageDataSchema.safeParse({ parts: [], turnOptions: { fastMode: 'true' } }).success).toBe(false)
     expect(MessageDataSchema.safeParse({ parts: [], turnOptions: { serviceTier: 'turbo' } }).success).toBe(false)
   })
+
+  it('accepts a known turn origin and rejects any other', () => {
+    expect(MessageDataSchema.safeParse({ turnOrigin: { kind: 'background-work' } }).success).toBe(true)
+    expect(MessageDataSchema.safeParse({ turnOrigin: { kind: 'scheduled' } }).success).toBe(false)
+    expect(MessageDataSchema.safeParse({ turnOrigin: { kind: 'goal-round', round: 0 } }).success).toBe(false)
+  })
 })
 
 describe('MessageSnapshotSchema avatar', () => {

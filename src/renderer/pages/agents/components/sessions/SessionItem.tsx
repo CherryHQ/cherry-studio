@@ -21,6 +21,7 @@ import {
   useResourceListRowState
 } from '@renderer/components/chat/resourceList/base'
 import { SessionHoverPreview } from '@renderer/components/chat/resourceList/SessionHoverPreview'
+import { useAgentSessionBackgroundTasks } from '@renderer/hooks/agent/useAgentSessionBackgroundTasks'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
@@ -119,6 +120,7 @@ const SessionItem = ({
     isPending: isStreamPending,
     markSeen
   } = useTopicStreamStatus(useAgentSessionStreamTopic(session.id))
+  const hasBackgroundTasks = useAgentSessionBackgroundTasks(session.id).length > 0
   const channelIcon = getChannelTypeIcon(channelType)
   const isActive = rowState.selected
   const canOpenInNewTab = Boolean(onOpenInNewTab && !active)
@@ -158,9 +160,10 @@ const SessionItem = ({
   // opened (`!isActive`). It yields to hover actions. While awaiting approval
   // the pill alone is shown — no spinner: a paused turn is blocked, not
   // running, so a spinner would send the opposite signal ("wait" vs "act").
+  // Background tasks outlive their settled reply, so they keep the spinner too.
   const conversationRowStatus = showAwaitingApprovalBadge
     ? 'approval'
-    : isStreamPending
+    : isStreamPending || hasBackgroundTasks
       ? 'pending'
       : isStreamErrored
         ? 'error'

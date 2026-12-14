@@ -2799,6 +2799,8 @@ export class AgentSessionMessageService {
       delete mergedData.localSessionCost
       if (existing.data.localSessionCost) mergedData.localSessionCost = existing.data.localSessionCost
       if (existing.data.deliveryReplyAnchor) mergedData.deliveryReplyAnchor = existing.data.deliveryReplyAnchor
+      delete mergedData.turnOrigin
+      if (existing.data.turnOrigin) mergedData.turnOrigin = existing.data.turnOrigin
       this.invalidateForkPrefixTx(tx, sessionId, messageId)
       const incomingBody = MessagePartBody.fromFreshParts(mergedData.parts ?? [])
       const { storedBody, offloaded, retainedArchiveKeys, hasDeferredInput } = this.extractMessageToolOutputs(
@@ -3326,6 +3328,7 @@ export class AgentSessionMessageService {
       if (existingRow.data.nativePlaced) data.nativePlaced = true
       if (existingRow.data.locallyHandled) data.locallyHandled = true
       if (existingRow.data.stagedFollowup) data.stagedFollowup = true
+      if (existingRow.data.turnOrigin) data.turnOrigin = existingRow.data.turnOrigin
       const { storedBody, offloaded, retainedArchiveKeys, hasDeferredInput } = this.extractMessageToolOutputs(
         sessionId,
         messageId,

@@ -5037,7 +5037,8 @@ export class AgentSessionRuntimeService extends BaseService {
           id: turn.runId,
           role: 'assistant',
           status: 'pending',
-          data: {},
+          // A fresh background result row keeps its origin, so its label survives a restart.
+          data: !turn.continuesRow && turn.origin?.kind === 'background-work' ? { turnOrigin: turn.origin } : {},
           modelId: getProviderModelId(turn.modelId),
           messageSnapshot: turn.messageSnapshot
         }

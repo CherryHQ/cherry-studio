@@ -91,6 +91,7 @@ vi.mock('react-i18next', () => ({
     t: (key: string, values?: { agent?: string; session?: string; round?: number }) => {
       if (key === 'agent.session_delivery.from') return `From ${values?.agent} / ${values?.session}`
       if (key === 'agent.session_turn_origin.goal_round') return `Goal round ${values?.round}`
+      if (key === 'agent.session_turn_origin.background_work') return 'Background task result'
       return key
     }
   })
@@ -264,12 +265,18 @@ describe('MessageHeader', () => {
     expect(getByText('Goal round 2')).toBeTruthy()
   })
 
-  it('renders no badge for a background continuation', () => {
-    const { queryByText } = render(
+  it('labels a reply opened by a background task result', () => {
+    const { getByText } = render(
       <MessageHeader message={createMessage('assistant', { turnOrigin: { kind: 'background-work' } })} />
     )
-    expect(queryByText(/Goal round/)).toBeNull()
-    expect(queryByText('agent.session_turn_origin.background_work')).toBeNull()
+    expect(getByText('Background task result')).toBeTruthy()
+  })
+
+  it('renders no badge for a native runtime turn', () => {
+    const { queryByText } = render(
+      <MessageHeader message={createMessage('assistant', { turnOrigin: { kind: 'native-turn' } })} />
+    )
+    expect(queryByText(/Goal round|Background task result/)).toBeNull()
   })
 
   it.each(['accepted', 'failed'] as const)('shows sender attribution for a %s delivery', (status) => {

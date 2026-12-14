@@ -229,6 +229,39 @@ describe('AgentSessionMessageService', () => {
     expect(agentSessionMessageService.getSessionCost(SESSION_ID)).toEqual(reset)
   })
 
+  it('keeps the turn origin Main saved with a reply through its final save and renderer edits', () => {
+    const origin = { kind: 'background-work' } as const
+    const read = (id: string) => agentSessionMessageService.getSessionMessage(SESSION_ID, id).data.turnOrigin
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: { id: ASSISTANT_MESSAGE_ID, role: 'assistant', status: 'pending', data: { turnOrigin: origin } }
+    })
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: ASSISTANT_MESSAGE_ID,
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Result' }] }
+      }
+    })
+    expect(read(ASSISTANT_MESSAGE_ID)).toEqual(origin)
+
+    agentSessionMessageService.updateSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID, {
+      data: { parts: [{ type: 'text', text: 'Edited' }], turnOrigin: { kind: 'goal-round', round: 2 } }
+    })
+    expect(read(ASSISTANT_MESSAGE_ID)).toEqual(origin)
+
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: { id: USER_MESSAGE_ID, role: 'user', status: 'success', data: { parts: [] } }
+    })
+    agentSessionMessageService.updateSessionMessage(SESSION_ID, USER_MESSAGE_ID, {
+      data: { parts: [{ type: 'text', text: 'Edited' }], turnOrigin: origin }
+    })
+    expect(read(USER_MESSAGE_ID)).toBeUndefined()
+  })
+
   it('keeps native turn summaries separate from provider calls and legacy aggregates, without rewriting history', async () => {
     const summary: LocalAgentTurnUsage = {
       nativeSessionId: 'native',

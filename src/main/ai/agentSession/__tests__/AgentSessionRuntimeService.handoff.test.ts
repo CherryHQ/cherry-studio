@@ -630,6 +630,11 @@ it('settles an interactive launching reply and opens one bottom row per backgrou
     [wakes[0], f.replyB.id],
     [wakes[1], wakes[0]]
   ])
+  expect(assistantRows().map((row) => row.data.turnOrigin)).toEqual([
+    undefined,
+    { kind: 'background-work' },
+    { kind: 'background-work' }
+  ])
   expect(dbh.db.select().from(agentSessionTable).get()?.activeNodeId).toBe(wakes[1])
   const charges = dbh.db.select().from(aiUsageRecordTable).all()
   expect(charges.map((charge) => [charge.requestId, charge.messageId]).sort()).toEqual([
@@ -1347,6 +1352,8 @@ it('restores a reply from its bound input before any projection checkpoint exist
   expect(messages.getSessionMessage('root', f.replyB.id).data.parts).toEqual(
     expect.arrayContaining([expect.objectContaining({ type: 'text', text: 'RECOVERED_OUTPUT' })])
   )
+  // The recovered reply answers its own input, so it is not a background result.
+  expect(messages.getSessionMessage('root', f.replyB.id).data.turnOrigin).toBeUndefined()
   expect(f.sent).toEqual([])
   expect(f.service.isSessionBusy('root')).toBe(false)
   const nextUser = messages.saveMessage({
