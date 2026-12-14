@@ -24,7 +24,7 @@ vi.mock('../runAgentTask', () => ({
 
 import { application } from '@application'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
-import { jobScheduleTable } from '@data/db/schemas/job'
+import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
@@ -189,7 +189,7 @@ describe('AgentTaskJobHandler', () => {
       vi.mocked(jobService.getById).mockReturnValue({
         ...makeTerminal('completed', 'j-skipped'),
         input: { agentId: 'a1' },
-        output: { kind: 'skipped', result: 'Skipped (session busy)', reasonCode: 'session-busy' }
+        output: { kind: 'skipped', result: 'Skipped (disabled)', reasonCode: 'owner-disabled' }
       })
       await agentTaskJobHandler.onSettled?.(makeSettled({ jobId: 'j-skipped', status: 'completed' }))
       vi.mocked(jobService.getById).mockReturnValue(null)
@@ -238,6 +238,56 @@ describe('AgentTaskJobHandler', () => {
       await agentTaskJobHandler.execute({ jobId: 'j1' } as JobContext<AgentTaskInput>)
 
       expect.assertions(1)
+    })
+
+    // AC8: catches a second run of a task starting while the first still runs.
+    it('coalesces a run of a task whose other run is still running', async () => {
+      const running = (id: string): JobSnapshot => ({
+        ...makeTerminal('completed', id),
+        status: 'running',
+        finishedAt: null,
+        input: { agentId: 'a1' }
+      })
+      for (const id of ['j-first', 'j-overlap']) {
+        dbh.db
+          .insert(jobTable)
+          .values({
+            id,
+            type: 'agent.task',
+            scheduleId: 's1',
+            queue: 'agent:a1',
+            status: 'running',
+            scheduledAt: 1,
+            input: { agentId: 'a1' }
+          })
+          .run()
+      }
+      vi.mocked(runAgentTask).mockResolvedValue({ kind: 'executed', result: 'ok', summary: null })
+      vi.mocked(jobService.getById).mockReturnValueOnce(running('j-first')).mockReturnValueOnce(running('j-overlap'))
+
+      await agentTaskJobHandler.execute({ jobId: 'j-first' } as JobContext<AgentTaskInput>)
+      const overlap = await agentTaskJobHandler.execute({ jobId: 'j-overlap' } as JobContext<AgentTaskInput>)
+
+      expect(overlap).toEqual({
+        kind: 'skipped',
+        result: 'Skipped (another run is running)',
+        reasonCode: 'run-in-progress'
+      })
+      expect(runAgentTask).toHaveBeenCalledTimes(1)
+      expect(
+        new Map(
+          dbh.db
+            .select()
+            .from(agentTaskRunTable)
+            .all()
+            .map((row) => [row.jobId, row.status])
+        )
+      ).toEqual(
+        new Map([
+          ['j-first', 'running'],
+          ['j-overlap', 'coalesced']
+        ])
+      )
     })
 
     it('does not publish for an ad-hoc job with no schedule', async () => {

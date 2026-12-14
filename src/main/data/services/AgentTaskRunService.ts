@@ -8,7 +8,21 @@
  * records against the job rows that survive GC.
  */
 
-import { and, count, desc, eq, inArray, isNotNull, isNull, notExists, notInArray, or, type SQL, sql } from 'drizzle-orm'
+import {
+  and,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  notExists,
+  notInArray,
+  or,
+  type SQL,
+  sql
+} from 'drizzle-orm'
 
 import { application } from '@application'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -19,6 +33,12 @@ import { HEARTBEAT_PROMPT_SENTINEL } from '@data/services/agentTaskDefaults'
 import { jobService } from '@data/services/JobService'
 import {
   ACTIVE_AGENT_TASK_RUN_STATUSES,
+  AGENT_TASK_RUN_COALESCED_REASON,
+  AGENT_TASK_RUN_CONTEXT_SOURCES,
+  AGENT_TASK_RUN_FRESH_REASONS,
+  type AgentTaskRunContext,
+  type AgentTaskRunContextSource,
+  type AgentTaskRunFreshReason,
   type AgentTaskRunStatus,
   type AgentTaskRunTrigger,
   isActiveAgentTaskRunStatus
@@ -60,6 +80,8 @@ export type AgentTaskRunOutcome = {
   startedAt: number | null
   finishedAt: number | null
   runSessionId: string | null
+  contextSource: AgentTaskRunContextSource | null
+  contextReason: AgentTaskRunFreshReason | null
   /** The completed run's summary for the user; null without a valid result. */
   summary: string | null
 }
@@ -117,10 +139,14 @@ export function agentTaskRunOutcomeFromJob(job: JobSnapshot): AgentTaskRunOutcom
   const metadata = isPlainRecord(job.metadata) ? job.metadata : null
   const startedAt = parseTime(job.startedAt)
   const runSessionId = stringField(metadata, 'sessionId') ?? stringField(output, 'sessionId')
+  const contextSource = stringField(metadata, 'contextSource')
+  const contextReason = stringField(metadata, 'contextReason')
   const base = {
     startedAt,
     finishedAt: parseTime(job.finishedAt),
     runSessionId,
+    contextSource: AGENT_TASK_RUN_CONTEXT_SOURCES.find((source) => source === contextSource) ?? null,
+    contextReason: AGENT_TASK_RUN_FRESH_REASONS.find((reason) => reason === contextReason) ?? null,
     reasonCode: null,
     reason: null,
     summary: null
@@ -133,18 +159,26 @@ export function agentTaskRunOutcomeFromJob(job: JobSnapshot): AgentTaskRunOutcom
     case 'running':
       return { ...base, status: 'running' }
     case 'completed':
-      return output?.kind === 'skipped'
+      if (output?.kind !== 'skipped') {
+        // Output from before result schemas has no summary key; its stored reply excerpt is what users saw.
+        const summary =
+          output && !('summary' in output) ? stringField(output, 'result') : stringField(output, 'summary')
+        return { ...base, status: 'completed', summary }
+      }
+      // Older readers see a coalesced run as skipped; the audit keeps it apart because it never started.
+      return stringField(output, 'reasonCode') === AGENT_TASK_RUN_COALESCED_REASON
         ? {
             ...base,
-            status: 'skipped',
-            reasonCode: stringField(output, 'reasonCode'),
+            status: 'coalesced',
+            startedAt: null,
+            reasonCode: AGENT_TASK_RUN_COALESCED_REASON,
             reason: stringField(output, 'result')
           }
         : {
             ...base,
-            status: 'completed',
-            // Output from before result schemas has no summary key; its stored reply excerpt is what users saw.
-            summary: output && !('summary' in output) ? stringField(output, 'result') : stringField(output, 'summary')
+            status: 'skipped',
+            reasonCode: stringField(output, 'reasonCode'),
+            reason: stringField(output, 'result')
           }
     case 'cancelled':
       // A cancelled run ends at the cancel request; recovery stamps finishedAt at sweep time.
@@ -186,16 +220,45 @@ export class AgentTaskRunService {
       .run()
   }
 
-  /** Mark a run as started, creating its record if the enqueue write was lost. Never reopens a settled run. */
-  recordStartedTx(tx: DbOrTx, facts: AgentTaskRunJobFacts, startedAt: number): void {
+  /**
+   * Mark a run as started, creating its record if the enqueue write was lost. Never reopens a settled run.
+   * A run of a task whose other run is still running is recorded as coalesced instead and must not start;
+   * the check and the mark share one write so two starts of a task cannot both pass.
+   */
+  recordStartedTx(tx: DbOrTx, facts: AgentTaskRunJobFacts, startedAt: number): 'started' | 'coalesced' {
+    const coalesced = this.hasOtherRunningRunTx(tx, facts)
+    const values = coalesced
+      ? { status: 'coalesced' as const, reasonCode: AGENT_TASK_RUN_COALESCED_REASON, finishedAt: startedAt }
+      : { status: 'running' as const, startedAt }
     tx.insert(agentTaskRunTable)
-      .values({ ...facts, id: facts.jobId, status: 'running', startedAt })
+      .values({ ...facts, id: facts.jobId, ...values })
       .onConflictDoUpdate({
         target: agentTaskRunTable.id,
-        set: { status: 'running', startedAt },
+        set: values,
         setWhere: inArray(agentTaskRunTable.status, [...ACTIVE_AGENT_TASK_RUN_STATUSES])
       })
       .run()
+    return coalesced ? 'coalesced' : 'started'
+  }
+
+  /** A record left `running` by a lost write does not count: its job must still be running too. */
+  private hasOtherRunningRunTx(tx: DbOrTx, facts: AgentTaskRunJobFacts): boolean {
+    return Boolean(
+      tx
+        .select({ id: agentTaskRunTable.id })
+        .from(agentTaskRunTable)
+        .innerJoin(jobTable, eq(jobTable.id, agentTaskRunTable.jobId))
+        .where(
+          and(
+            eq(agentTaskRunTable.taskId, facts.taskId),
+            eq(agentTaskRunTable.status, 'running'),
+            ne(agentTaskRunTable.id, facts.jobId),
+            eq(jobTable.status, 'running')
+          )
+        )
+        .limit(1)
+        .get()
+    )
   }
 
   /** Write the run's settled outcome, creating its record if earlier writes were lost. */
@@ -209,6 +272,8 @@ export class AgentTaskRunService {
       startedAt: outcome.startedAt,
       finishedAt: outcome.finishedAt,
       runSessionId: this.existingSessionIdTx(tx, outcome.runSessionId),
+      contextSource: outcome.contextSource,
+      contextReason: outcome.contextReason,
       summary: outcome.summary
     }
     tx.insert(agentTaskRunTable)
@@ -222,6 +287,8 @@ export class AgentTaskRunService {
           startedAt: values.startedAt,
           finishedAt: values.finishedAt,
           runSessionId: values.runSessionId,
+          contextSource: values.contextSource,
+          contextReason: values.contextReason,
           summary: values.summary
         }
       })
@@ -229,9 +296,13 @@ export class AgentTaskRunService {
   }
 
   /** Link a running run to the session it runs in, before its first turn connects. */
-  recordRunSessionTx(tx: DbOrTx, jobId: string, sessionId: string): void {
+  recordRunSessionTx(tx: DbOrTx, jobId: string, sessionId: string, context: AgentTaskRunContext | null): void {
     tx.update(agentTaskRunTable)
-      .set({ runSessionId: sessionId })
+      .set({
+        runSessionId: sessionId,
+        contextSource: context?.source ?? null,
+        contextReason: context?.source === 'fresh' ? context.reason : null
+      })
       .where(
         and(eq(agentTaskRunTable.id, jobId), inArray(agentTaskRunTable.status, [...ACTIVE_AGENT_TASK_RUN_STATUSES]))
       )

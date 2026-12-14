@@ -3,8 +3,8 @@
  * Claude Code subprocess (heartbeat skip + agent-not-found). The full
  * streaming path is exercised by integration tests / Phase 5 manual e2e.
  *
- * Each fire creates a fresh session unless the task opts into `reuseSession`,
- * whose sticky-pointer branches are covered in the 'session reuse' block.
+ * Where a run's session starts (fork or fresh) is covered by taskRunSession.test.ts;
+ * the 'run session' block covers what this module hands it and records.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -20,9 +20,7 @@ const {
   mockRemoveListener,
   mockGetAdapter,
   mockStartRun,
-  mockBindTaskSessionReuse,
-  mockReleaseTaskSessionReuse,
-  mockIsSessionBusy,
+  mockOpenRunSession,
   mockUpdateJobScheduleTx,
   mockSyncJobScheduleTimerById,
   mockAssertAgentStorageDirectory,
@@ -37,9 +35,7 @@ const {
       captured.listeners = opts.listeners
       return { mode: 'started' as const }
     }),
-    mockReleaseTaskSessionReuse: vi.fn(),
-    mockBindTaskSessionReuse: vi.fn(() => true),
-    mockIsSessionBusy: vi.fn(() => false),
+    mockOpenRunSession: vi.fn(),
     mockUpdateJobScheduleTx: vi.fn(),
     mockSyncJobScheduleTimerById: vi.fn(),
     mockAssertAgentStorageDirectory: vi.fn(),
@@ -54,13 +50,7 @@ vi.mock('@application', async () => {
     // streaming path (post heartbeat-skip) reads both, so wire minimal stubs here.
     ChannelManager: { getAdapter: mockGetAdapter },
     AiStreamManager: { abort: mockAbort, removeListener: mockRemoveListener },
-    AgentJobsService: {
-      releaseTaskSessionReuse: mockReleaseTaskSessionReuse,
-      bindTaskSessionReuse: mockBindTaskSessionReuse,
-      syncHeartbeat: syncHeartbeatScheduleMock
-    },
-    // Gate that keeps a reusing fire off a session with a live turn.
-    AgentSessionRuntimeService: { isSessionBusy: mockIsSessionBusy },
+    AgentJobsService: { syncHeartbeat: syncHeartbeatScheduleMock },
     // An untrusted agent directory pauses its heartbeat schedule.
     JobManager: {
       ...mod.defaultServiceInstances.JobManager,
@@ -81,9 +71,7 @@ vi.mock('@data/services/AgentChannelService', () => ({
 vi.mock('@data/services/AgentService', () => ({
   agentService: { getAgent: vi.fn() }
 }))
-vi.mock('@data/services/AgentSessionService', () => ({
-  agentSessionService: { create: vi.fn(), getByTaskScheduleId: vi.fn() }
-}))
+vi.mock('@main/ai/agents/taskRunSession', () => ({ openTaskRunSession: mockOpenRunSession }))
 vi.mock('@data/services/AgentTaskRunService', () => ({
   agentTaskRunService: { recordRunSessionTx: vi.fn() }
 }))
@@ -106,7 +94,6 @@ vi.mock('@main/ai/agents/agentDataDirectory', async (importOriginal) => ({
 import { application } from '@application'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
-import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
@@ -247,11 +234,8 @@ describe('runAgentTask', () => {
     vi.mocked(jobService.getById).mockReset()
     vi.mocked(jobScheduleService.getById).mockReset()
     vi.mocked(agentService.getAgent).mockReset()
-    vi.mocked(agentSessionService.create).mockReset()
-    vi.mocked(agentSessionService.getByTaskScheduleId).mockReset()
+    mockOpenRunSession.mockReset()
     vi.mocked(jobScheduleService.getByIdTx).mockReset()
-    mockBindTaskSessionReuse.mockReset().mockReturnValue(true)
-    mockIsSessionBusy.mockReset().mockReturnValue(false)
     vi.mocked(readHeartbeat).mockReset()
     mockAssertAgentStorageDirectory.mockReset().mockResolvedValue(undefined)
     vi.mocked(agentChannelService.getSubscribedChannels).mockReset().mockReturnValue([])
@@ -287,7 +271,7 @@ describe('runAgentTask', () => {
       const out = await runAgentTask(makeCtx())
 
       expect(out).toEqual({ kind: 'skipped', result: 'Skipped (disabled)', reasonCode: 'heartbeat-disabled' })
-      expect(agentSessionService.create).not.toHaveBeenCalled()
+      expect(mockOpenRunSession).not.toHaveBeenCalled()
       expect(readHeartbeat).not.toHaveBeenCalled()
     }
   )
@@ -302,7 +286,7 @@ describe('runAgentTask', () => {
     const out = await runAgentTask(makeCtx())
 
     expect(out).toEqual({ kind: 'skipped', result: 'Skipped (disabled)', reasonCode: 'heartbeat-disabled' })
-    expect(agentSessionService.create).not.toHaveBeenCalled()
+    expect(mockOpenRunSession).not.toHaveBeenCalled()
     expect(mockStartRun).not.toHaveBeenCalled()
   })
 
@@ -311,7 +295,7 @@ describe('runAgentTask', () => {
     vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('task_hb-2'))
     vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent({ heartbeat_enabled: true }))
     vi.mocked(readHeartbeat).mockResolvedValueOnce('check the inbox')
-    vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
+    mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null })
 
     const promise = runAgentTask(makeCtx())
     await vi.waitFor(() => expect(mockStartRun).toHaveBeenCalled())
@@ -344,7 +328,7 @@ describe('runAgentTask', () => {
       result: 'Skipped (untrusted agent data path)',
       reasonCode: 'untrusted-data-path'
     })
-    expect(agentSessionService.create).not.toHaveBeenCalled()
+    expect(mockOpenRunSession).not.toHaveBeenCalled()
     expect(readHeartbeat).not.toHaveBeenCalled()
     // Reconcile immediately so repairing the directory can re-arm the schedule.
     expect(mockUpdateJobScheduleTx).toHaveBeenCalledWith(expect.anything(), 's1', { enabled: false })
@@ -386,201 +370,111 @@ describe('runAgentTask', () => {
     const out = await runAgentTask(makeCtx())
 
     expect(out).toEqual({ kind: 'skipped', result: 'Skipped (no file)', reasonCode: 'heartbeat-missing' })
-    expect(agentSessionService.create).not.toHaveBeenCalled()
+    expect(mockOpenRunSession).not.toHaveBeenCalled()
   })
 
-  describe('session reuse', () => {
+  describe('run session', () => {
     const REUSE_ON = { reuse: { enabled: true, revision: 0 } }
+    const TASK_INPUT = { agentId: 'a1', prompt: 'hi', timeoutMinutes: 0, workspace: { type: 'system' } } as const
 
-    /** Drive one fire of a non-heartbeat task to completion. */
-    async function runToCompletion(scheduleMetadata: Record<string, unknown>) {
-      vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot('s1'))
-      vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary', scheduleMetadata))
+    async function runToCompletion(
+      scheduleMetadata: Record<string, unknown>,
+      input: Partial<TestAgentTaskInput> = {},
+      scheduleId: string | null = 's1'
+    ) {
+      vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot(scheduleId))
+      if (scheduleId) {
+        vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary', scheduleMetadata))
+      }
       vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-
-      const promise = runAgentTask(
-        makeCtx({ input: { agentId: 'a1', prompt: 'hi', timeoutMinutes: 0, workspace: { type: 'system' } } })
-      )
+      const ctx = makeCtx({ input: { ...TASK_INPUT, ...input } })
+      const promise = runAgentTask(ctx)
       await vi.waitFor(() => expect(mockStartRun).toHaveBeenCalled())
       captured.listeners[0].onDone({ status: 'completed' })
-      return await promise
+      return { output: await promise, ctx }
     }
 
-    it('creates a fresh session per fire and writes no pointer when reuse is off', async () => {
-      vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
-
-      await runToCompletion({})
-
-      expect(mockStartRun).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-new' }))
-      expect(agentSessionService.getByTaskScheduleId).not.toHaveBeenCalled()
-      expect(mockBindTaskSessionReuse).not.toHaveBeenCalled()
-    })
-
-    it('binds the created session onto the schedule on the first reusing fire', async () => {
-      vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
+    // AC1: catches an existing-session run executing in its bound conversation instead of its own session.
+    it('hands a current existing-session task its reuse binding and runs in the session it gets', async () => {
+      mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: { source: 'fork' } })
 
       await runToCompletion(REUSE_ON)
 
-      expect(mockStartRun).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-new' }))
-      expect(mockBindTaskSessionReuse).toHaveBeenCalledWith({
+      expect(mockOpenRunSession).toHaveBeenCalledWith({
+        agent: expect.objectContaining({ id: 'a1', type: 'claude-code' }),
         scheduleId: 's1',
-        sessionId: 'sess-new',
-        agentId: 'a1',
+        name: 'daily-summary',
         workspace: { type: 'system' },
-        reuseRevision: 0
+        reuseBinding: { scheduleId: 's1', reuseRevision: 0 },
+        signal: expect.any(AbortSignal)
       })
+      expect(mockStartRun).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 'sess-new', requireIdle: { expectedAgentId: 'a1' } })
+      )
     })
 
-    it('continues the bound session on a later fire without creating one', async () => {
-      const bound = { ...makeSession('/ws/a'), id: 'sess-sticky' }
-      vi.mocked(agentSessionService.getByTaskScheduleId).mockReturnValueOnce(bound)
-
-      await runToCompletion({ reuse: { enabled: true, revision: 0 } })
-
-      expect(mockStartRun).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-sticky' }))
-      expect(agentSessionService.create).not.toHaveBeenCalled()
-      // Already bound — no pointer rewrite.
-      expect(mockBindTaskSessionReuse).not.toHaveBeenCalled()
-    })
-
+    // A queued job captured its reuse epoch at enqueue; a newer configuration must not hand it a binding.
     it.each([
-      ['context_length_exceeded', undefined, undefined, 1],
-      ['Claude Code process exited with code 1', 'context_length', undefined, 1],
-      ['cannot restore the previous conversation', undefined, 'LocalAgentSessionRestoreError', 1],
-      ['network timeout', undefined, undefined, 0]
-    ] as const)(
-      'handles a terminal %s on a reused session',
-      async (message, claudeCodeExitCategory, name, releases) => {
-        vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot('s1'))
-        vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary', REUSE_ON))
-        vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-        vi.mocked(agentSessionService.getByTaskScheduleId).mockReturnValueOnce(makeSession('/ws/a'))
-        const run = runAgentTask(
-          makeCtx({ input: { agentId: 'a1', prompt: 'hi', timeoutMinutes: 0, workspace: { type: 'system' } } })
-        )
-        await vi.waitFor(() => expect(mockStartRun).toHaveBeenCalled())
-        captured.listeners[0].onError({ error: { message, claudeCodeExitCategory, name } })
-        await expect(run).rejects.toThrow(message)
-        expect(mockReleaseTaskSessionReuse).toHaveBeenCalledTimes(releases)
-      }
-    )
+      ['reuse is off', {}, {}, 's1'],
+      ['the queued revision is stale', { reuse: { enabled: true, revision: 1 } }, { reuseRevision: 0 }, 's1'],
+      ['the job has no schedule', REUSE_ON, {}, null]
+    ] as const)('opens a run without a reuse binding when %s', async (_case, metadata, input, scheduleId) => {
+      mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null })
 
-    it('runs one-off when a queued job has a stale reuse revision', async () => {
-      vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot('s1'))
-      vi.mocked(jobScheduleService.getById).mockReturnValueOnce(
-        makeSchedule('daily-summary', { reuse: { enabled: true, revision: 1 } })
-      )
-      vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-      vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
+      await runToCompletion(metadata, input, scheduleId)
 
-      const promise = runAgentTask(
-        makeCtx({
-          input: { agentId: 'a1', prompt: 'hi', timeoutMinutes: 0, workspace: { type: 'system' }, reuseRevision: 0 }
-        })
-      )
-      await vi.waitFor(() => expect(mockStartRun).toHaveBeenCalled())
-      captured.listeners[0].onDone({ status: 'completed' })
-
-      await expect(promise).resolves.toEqual({ kind: 'executed', result: 'Completed', summary: null })
-      expect(mockStartRun).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-new' }))
-      expect(agentSessionService.getByTaskScheduleId).not.toHaveBeenCalled()
-      expect(mockBindTaskSessionReuse).not.toHaveBeenCalled()
+      expect(mockOpenRunSession).toHaveBeenCalledWith(expect.objectContaining({ reuseBinding: null, scheduleId }))
     })
 
-    // Deleting the session must not break the schedule: the fire rebinds a new one.
-    it('rebinds when the constrained relation no longer has a session', async () => {
-      vi.mocked(agentSessionService.getByTaskScheduleId).mockReturnValueOnce(null)
-      vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
+    // AC3: catches a fallback that is not recorded, or recorded only after a run that may never settle.
+    it('records the run session and its context before the run starts', async () => {
+      const context = { source: 'fresh', reason: 'no-forkable-reply' } as const
+      mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context })
 
-      await runToCompletion(REUSE_ON)
+      const { ctx } = await runToCompletion(REUSE_ON)
 
-      expect(mockStartRun).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-new' }))
-      expect(mockBindTaskSessionReuse).toHaveBeenCalledTimes(1)
+      const patch = vi.mocked(ctx.patchMetadata)
+      expect(patch).toHaveBeenCalledWith({
+        sessionId: 'sess-new',
+        contextSource: 'fresh',
+        contextReason: 'no-forkable-reply'
+      })
+      expect(agentTaskRunService.recordRunSessionTx).toHaveBeenCalledWith(expect.anything(), 'j1', 'sess-new', context)
+      expect(patch.mock.invocationCallOrder[0]).toBeLessThan(mockStartRun.mock.invocationCallOrder[0])
     })
 
-    it('refuses to resume a session owned by another agent', async () => {
-      vi.mocked(agentSessionService.getByTaskScheduleId).mockReturnValueOnce({ ...makeSession('/ws/a'), agentId: 'a2' })
-      vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
-
-      await runToCompletion(REUSE_ON)
-
-      expect(mockStartRun).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-new' }))
-      expect(agentSessionService.create).toHaveBeenCalled()
-    })
-
-    it('delegates pointer admission to the command owner when reuse changes during the fire', async () => {
-      vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
-
-      await runToCompletion(REUSE_ON)
-
-      expect(mockStartRun).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-new' }))
-      expect(mockBindTaskSessionReuse).toHaveBeenCalledTimes(1)
-    })
-
-    // The sticky session is user-reachable (the run log links to it). Dispatching
-    // onto a live turn would attach this fire's sentinel to SOMEONE ELSE's stream:
-    // the job would settle on their onDone, and a task timeout would abort their turn.
-    it('stands down when the locked start reports a reused session busy', async () => {
-      const bound = { ...makeSession('/ws/a'), id: 'sess-sticky' }
-      vi.mocked(agentSessionService.getByTaskScheduleId).mockReturnValueOnce(bound)
-      mockStartRun.mockResolvedValueOnce({ mode: 'not-started', reason: 'busy' } as never)
-
+    // A run never shares a session, so a session that cannot start is a failure, not a busy skip.
+    it.each(['busy', 'session-invalid'])('fails a run whose session reports %s', async (reason) => {
       vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot('s1'))
       vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary', REUSE_ON))
       vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
+      mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: { source: 'fork' } })
+      mockStartRun.mockResolvedValueOnce({ mode: 'not-started', reason } as never)
 
-      const out = await runAgentTask(
-        makeCtx({ input: { agentId: 'a1', prompt: 'hi', timeoutMinutes: 0, workspace: { type: 'system' } } })
+      await expect(runAgentTask(makeCtx({ input: TASK_INPUT }))).rejects.toThrow(
+        `Task run session sess-new could not start (${reason})`
       )
-
-      expect(out).toEqual({ kind: 'skipped', result: 'Skipped (session busy)', reasonCode: 'session-busy' })
-      expect(mockStartRun).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-sticky' }))
-      expect(mockStartRun).toHaveBeenCalledWith(expect.objectContaining({ requireIdle: { expectedAgentId: 'a1' } }))
       expect(mockAbort).not.toHaveBeenCalled()
-      expect(agentSessionService.create).not.toHaveBeenCalled()
     })
 
-    // Skipping must not look like a failure: agentTaskJobHandler.onSettled pauses
-    // the schedule after three consecutive failed runs, so a user chatting in the
-    // sticky session could otherwise disable their own task.
-    it('reports a busy skip as a completed run, not a throw', async () => {
-      const bound = { ...makeSession('/ws/a'), id: 'sess-sticky' }
-      vi.mocked(agentSessionService.getByTaskScheduleId).mockReturnValueOnce(bound)
-      mockStartRun.mockResolvedValueOnce({ mode: 'not-started', reason: 'busy' } as never)
-
+    // Catches a session opened for a run cancelled meanwhile that never reaches its audit row, so retention misses it.
+    it('links but does not start a run cancelled while its session opens', async () => {
+      const controller = new AbortController()
       vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot('s1'))
       vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary', REUSE_ON))
       vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
+      mockOpenRunSession.mockImplementationOnce(async () => {
+        controller.abort(new Error('cancelled while forking'))
+        return { session: makeSession('/ws/a'), context: { source: 'fork' } }
+      })
 
-      await expect(
-        runAgentTask(
-          makeCtx({ input: { agentId: 'a1', prompt: 'hi', timeoutMinutes: 0, workspace: { type: 'system' } } })
-        )
-      ).resolves.toMatchObject({ kind: 'skipped', result: 'Skipped (session busy)' })
-    })
-
-    it('starts a freshly created session through the locked require-idle path', async () => {
-      vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
-      await runToCompletion(REUSE_ON)
-
-      expect(mockStartRun).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-new' }))
-      expect(mockStartRun).toHaveBeenCalledWith(expect.objectContaining({ requireIdle: { expectedAgentId: 'a1' } }))
-    })
-
-    // Ad-hoc enqueues carry no schedule, so there is nowhere to persist a pointer.
-    it('does not attempt a pointer bind for a schedule-less job', async () => {
-      vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot(null))
-      vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-      vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
-
-      const promise = runAgentTask(
-        makeCtx({ input: { agentId: 'a1', prompt: 'hi', timeoutMinutes: 0, workspace: { type: 'system' } } })
+      await expect(runAgentTask(makeCtx({ input: TASK_INPUT, signal: controller.signal }))).rejects.toThrow(
+        'cancelled while forking'
       )
-      await vi.waitFor(() => expect(mockStartRun).toHaveBeenCalled())
-      captured.listeners[0].onDone({ status: 'completed' })
-      await promise
-
-      expect(mockBindTaskSessionReuse).not.toHaveBeenCalled()
+      expect(mockStartRun).not.toHaveBeenCalled()
+      expect(agentTaskRunService.recordRunSessionTx).toHaveBeenCalledWith(expect.anything(), 'j1', 'sess-new', {
+        source: 'fork'
+      })
     })
   })
 
@@ -589,7 +483,7 @@ describe('runAgentTask', () => {
     vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
     vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
     vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-    vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
+    mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null })
 
     const promise = runAgentTask(makeCtx({ input: { agentId: 'a1', prompt: 'hi', timeoutMinutes: 0 } }))
 
@@ -616,7 +510,7 @@ describe('runAgentTask', () => {
     vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
     vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
     vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-    vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
+    mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null })
 
     const promise = runAgentTask(makeCtx({ input: { agentId: 'a1', prompt: 'hi', timeoutMinutes: 0 } }))
 
@@ -637,14 +531,14 @@ describe('runAgentTask', () => {
     const [{ userParts }] = mockStartRun.mock.calls[0] as unknown as [{ userParts: Array<{ text: string }> }]
     expect(userParts[0].text).toContain('only a JSON object with two fields')
     // The run is linked to its session before its first turn connects, so the runtime applies the schema.
-    expect(agentTaskRunService.recordRunSessionTx).toHaveBeenCalledWith(expect.anything(), 'j1', 'sess-new')
+    expect(agentTaskRunService.recordRunSessionTx).toHaveBeenCalledWith(expect.anything(), 'j1', 'sess-new', null)
   })
 
   it('builds listeners only for subscribed channels owned by the task agent', async () => {
     vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot('s1'))
     vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
     vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-    vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
+    mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null })
     vi.mocked(agentChannelService.getSubscribedChannels).mockReturnValueOnce([
       { id: 'ch-match', type: 'telegram', agentId: 'a1', isActive: true },
       { id: 'ch-foreign', type: 'telegram', agentId: 'a2', isActive: true }
@@ -676,7 +570,7 @@ describe('runAgentTask', () => {
     vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot('s1'))
     vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
     vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-    vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
+    mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null })
     vi.mocked(agentChannelService.getSubscribedChannels).mockReturnValueOnce([
       { id: 'ch1', type: 'telegram', agentId: 'a1', isActive: true }
     ] as never)
@@ -716,7 +610,7 @@ describe('runAgentTask', () => {
       vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot('s1'))
       vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
       vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-      vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
+      mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null })
       vi.mocked(agentChannelService.getSubscribedChannels).mockReturnValueOnce([
         { id: 'ch1', type: 'telegram', agentId: 'a1', isActive: true }
       ] as never)
@@ -775,7 +669,7 @@ describe('runAgentTask', () => {
     vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot('s1'))
     vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
     vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-    vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
+    mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null })
     vi.mocked(agentChannelService.getSubscribedChannels).mockReturnValueOnce(subscribedChannels as never)
     mockGetAdapter.mockReturnValue(undefined)
 
@@ -796,7 +690,7 @@ describe('runAgentTask', () => {
     vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot('s1'))
     vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
     vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-    vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
+    mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null })
     vi.mocked(agentChannelService.getSubscribedChannels).mockReturnValueOnce([
       { id: 'ch1', type: 'telegram', agentId: 'a1', isActive: true }
     ] as never)
@@ -834,7 +728,7 @@ describe('runAgentTask', () => {
     vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot('s1'))
     vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
     vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-    vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
+    mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null })
     vi.mocked(agentChannelService.getSubscribedChannels).mockReturnValueOnce([
       { id: 'ch1', type: 'telegram', agentId: 'a1', isActive: true }
     ] as never)
@@ -870,7 +764,7 @@ describe('runAgentTask', () => {
     vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
     vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
     vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-    vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
+    mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null })
     const controller = new AbortController()
     mockStartRun.mockImplementationOnce(async (opts) => {
       opts.listeners[0].onDone({ status: 'completed' })
@@ -892,7 +786,7 @@ describe('runAgentTask', () => {
     vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
     vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
     vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-    vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
+    mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null })
     const controller = new AbortController()
     let finishAdmission!: () => void
     mockStartRun.mockImplementationOnce(
@@ -913,40 +807,11 @@ describe('runAgentTask', () => {
     expect(mockAbort).not.toHaveBeenCalled()
   })
 
-  it('rebinds once after an ownership race and starts only the replacement session', async () => {
-    vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
-    vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
-    vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-    vi.mocked(agentSessionService.create)
-      .mockReturnValueOnce({ ...makeSession('/ws/a'), id: 'sess-stale', model: 'other::override' })
-      .mockReturnValueOnce({ ...makeSession('/ws/a'), id: 'sess-rebound' })
-    mockStartRun
-      .mockResolvedValueOnce({ mode: 'not-started', reason: 'session-invalid' } as never)
-      .mockImplementationOnce(async (opts) => {
-        captured.listeners = opts.listeners
-        return { mode: 'started' }
-      })
-
-    const ctx = makeCtx({ input: { agentId: 'a1', prompt: 'hi', timeoutMinutes: 0 } })
-    const promise = runAgentTask(ctx)
-    await vi.waitFor(() => expect(mockStartRun).toHaveBeenCalledTimes(2))
-    captured.listeners[0].onDone({ status: 'completed' })
-
-    await expect(promise).resolves.toEqual({ kind: 'executed', result: 'Completed', summary: null })
-    expect(agentSessionService.create).toHaveBeenCalledTimes(2)
-    // Headless runs follow the agent default: the rebound session must not
-    // inherit the stale session's override, or a later interactive open of
-    // this sticky session would run on the wrong model.
-    expect(vi.mocked(agentSessionService.create).mock.calls[1][0]).not.toHaveProperty('model')
-    expect(mockStartRun.mock.calls[1][0]).toMatchObject({ sessionId: 'sess-rebound' })
-    expect(vi.mocked(ctx.patchMetadata).mock.lastCall).toEqual([{ sessionId: 'sess-rebound' }])
-  })
-
   it('persists the run→session link before the run starts so a failed run keeps it', async () => {
     vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
     vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
     vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-    vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
+    mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null })
 
     const ctx = makeCtx({ input: { agentId: 'a1', prompt: 'hi', timeoutMinutes: 0 } })
     const promise = runAgentTask(ctx)
@@ -970,7 +835,7 @@ describe('runAgentTask', () => {
       vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
       vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
       vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-      vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
+      mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null })
 
       const promise = runAgentTask(makeCtx({ input: { agentId: 'a1', prompt: 'hi', timeoutMinutes: 1 } }))
       const assertion = expect(promise).rejects.toThrow('Task timed out after 1 minute(s)')

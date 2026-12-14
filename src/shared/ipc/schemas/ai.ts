@@ -149,9 +149,9 @@ const agentTaskFormSchema = z.strictObject({
   workspace: AgentSessionWorkspaceSourceSchema,
   timeoutMinutes: TimeoutMinutesAtomSchema,
   /**
-   * Continue one sticky session across fires instead of creating a fresh one.
-   * Defaults to off. To start a clean conversation, disable and save, then
-   * enable and save in a separate update.
+   * Start every run from a fork of one bound conversation instead of empty context.
+   * Defaults to off. To bind a new conversation, disable and save, then enable and
+   * save in a separate update.
    */
   reuseSession: z.boolean().optional(),
   channelIds: z.array(z.string()).optional()

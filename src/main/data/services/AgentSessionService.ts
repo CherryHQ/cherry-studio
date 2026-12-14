@@ -92,6 +92,10 @@ const ordinaryConversationFilter = isNull(sessionsTable.taskId)
 type SessionEntitySearchItem = Extract<EntitySearchItem, { type: 'session' }>
 // agentId is main-only: reassignment must go through AgentLifecycleService, which settles the live runtime first.
 type AgentSessionPatch = UpdateAgentSessionDto & { agentId?: string }
+/** Main-only: `shared` puts a task run session in a workspace another session owns, without a copy. */
+export type CreateAgentSessionInput = Omit<CreateAgentSessionDto, 'workspace'> & {
+  workspace: AgentSessionWorkspaceSource | { type: 'shared'; workspaceId: string }
+}
 export type SessionMetadataSearchMatch = {
   field: 'name' | 'description'
   snippet: string
@@ -414,7 +418,7 @@ export class AgentSessionService {
   }
 
   create(
-    dto: CreateAgentSessionDto,
+    dto: CreateAgentSessionInput,
     type: AgentSessionType = 'conversation',
     taskId: string | null = null
   ): AgentSessionEntity {
@@ -437,7 +441,7 @@ export class AgentSessionService {
   createTx(
     tx: DbOrTx,
     id: string,
-    dto: CreateAgentSessionDto,
+    dto: CreateAgentSessionInput,
     type: AgentSessionType = 'conversation',
     createdAt = Date.now(),
     taskId: string | null = null,
@@ -485,6 +489,10 @@ export class AgentSessionService {
       }
       case AGENT_WORKSPACE_TYPE.SYSTEM: {
         workspaceId = agentWorkspaceService.createSystemWorkspaceForSessionTx(tx, { sessionId: id, createdAt }).id
+        break
+      }
+      case 'shared': {
+        workspaceId = agentWorkspaceService.getByIdTx(tx, dto.workspace.workspaceId, { includeSystem: true }).id
         break
       }
       default: {

@@ -27,6 +27,7 @@ import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
 import type { JobHandler, JobMissEvent } from '@main/core/job/types'
+import { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
 import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
 
 import { publishScheduledTaskResult } from './agentTaskNotification'
@@ -82,10 +83,11 @@ function recordRunQueued(snapshot: JobSnapshot): void {
   writeRunAudit('enqueue', snapshot.id, (tx) => agentTaskRunService.recordQueuedTx(tx, facts))
 }
 
-function recordRunStarted(job: JobSnapshot): void {
+/** A failed audit write lets the run start: the audit observes runs and never blocks one. */
+function recordRunStarted(job: JobSnapshot): 'started' | 'coalesced' {
   const facts = agentTaskRunFactsFromJob(job)
-  if (!facts) return
-  writeRunAudit('start', job.id, (tx) => agentTaskRunService.recordStartedTx(tx, facts, Date.now()))
+  if (!facts) return 'started'
+  return writeRunAudit('start', job.id, (tx) => agentTaskRunService.recordStartedTx(tx, facts, Date.now())) ?? 'started'
 }
 
 function recordRunSettled(jobId: string): void {
@@ -144,10 +146,17 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput> = {
     // The row is already `running` here; publish so open task lists leave the
     // previous run's state. JobContext carries no scheduleId — resolve the row.
     const job = jobService.getById(ctx.jobId)
-    if (job) recordRunStarted(job)
+    const start = job ? recordRunStarted(job) : 'started'
     const scheduleId = job?.scheduleId
     if (scheduleId) {
       agentTaskService.notifyRunChange(scheduleId, ctx.jobId, 'projection')
+    }
+    if (start === 'coalesced') {
+      return {
+        kind: 'skipped',
+        result: 'Skipped (another run is running)',
+        reasonCode: AGENT_TASK_RUN_COALESCED_REASON
+      }
     }
     return await runAgentTask(ctx)
   },

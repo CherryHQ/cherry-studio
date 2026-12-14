@@ -120,9 +120,26 @@ describe('AgentTaskRunService', () => {
     expect(
       outcome({
         status: 'completed',
-        output: { kind: 'skipped', result: 'Skipped (session busy)', reasonCode: 'session-busy' }
+        output: { kind: 'skipped', result: 'Skipped (disabled)', reasonCode: 'owner-disabled' }
       })
-    ).toMatchObject({ status: 'skipped', reasonCode: 'session-busy', reason: 'Skipped (session busy)' })
+    ).toMatchObject({ status: 'skipped', reasonCode: 'owner-disabled', reason: 'Skipped (disabled)' })
+    // AC8: older readers see a coalesced run as skipped; the audit keeps it apart and never started.
+    expect(
+      outcome({
+        status: 'completed',
+        startedAt: 3000,
+        output: { kind: 'skipped', result: 'Skipped (another run is running)', reasonCode: 'run-in-progress' }
+      })
+    ).toMatchObject({ status: 'coalesced', reasonCode: 'run-in-progress', startedAt: null })
+    // AC3: the run's context survives a lost start write through job metadata.
+    expect(
+      outcome({
+        status: 'completed',
+        metadata: { sessionId: 'run', contextSource: 'fresh', contextReason: 'no-forkable-reply' },
+        output: { kind: 'executed', result: 'Done', summary: null }
+      })
+    ).toMatchObject({ contextSource: 'fresh', contextReason: 'no-forkable-reply' })
+    expect(outcome({ metadata: { contextSource: 'copied' } })).toMatchObject({ contextSource: null })
     expect(
       outcome({
         status: 'failed',
@@ -168,14 +185,51 @@ describe('AgentTaskRunService', () => {
     }
 
     dbh.db.transaction((tx) => {
-      agentTaskRunService.recordRunSessionTx(tx, 'job-1', 'run-session')
-      agentTaskRunService.recordRunSessionTx(tx, 'job-2', 'conversation')
+      agentTaskRunService.recordRunSessionTx(tx, 'job-1', 'run-session', { source: 'fresh', reason: 'fork-failed' })
+      agentTaskRunService.recordRunSessionTx(tx, 'job-2', 'conversation', null)
     })
 
-    expect(records(taskId).map((record) => record.runSessionId)).toEqual(['run-session', 'conversation'])
+    expect(
+      records(taskId).map(({ runSessionId, contextSource, contextReason }) => ({
+        runSessionId,
+        contextSource,
+        contextReason
+      }))
+    ).toEqual([
+      { runSessionId: 'run-session', contextSource: 'fresh', contextReason: 'fork-failed' },
+      { runSessionId: 'conversation', contextSource: null, contextReason: null }
+    ])
     expect(agentTaskRunService.isRunSession('run-session')).toBe(true)
     expect(agentTaskRunService.isRunSession('conversation')).toBe(false)
     expect(agentTaskRunService.isRunSession('heartbeat-session')).toBe(false)
+  })
+
+  // AC8: catches overlapping runs of one task both starting, and a stale record blocking every later run.
+  it('coalesces a start while another run of the task is running', () => {
+    const taskId = seedTask()
+    const otherTask = seedTask('other')
+    const start = (jobId: string, task: string, status: 'running' | 'completed' = 'running') =>
+      dbh.db.transaction((tx) =>
+        agentTaskRunService.recordStartedTx(tx, agentTaskRunFactsFromJob(seedJob(jobId, task, { status }))!, 2000)
+      )
+
+    expect(start('job-1', taskId)).toBe('started')
+    expect(start('job-other', otherTask)).toBe('started')
+    expect(start('job-2', taskId)).toBe('coalesced')
+    // A restarted job finds its own record running and still starts.
+    expect(
+      dbh.db.transaction((tx) =>
+        agentTaskRunService.recordStartedTx(tx, agentTaskRunFactsFromJob(jobService.getById('job-1')!)!, 3000)
+      )
+    ).toBe('started')
+    expect(records(taskId).map(({ id, status, reasonCode }) => ({ id, status, reasonCode }))).toEqual([
+      { id: 'job-1', status: 'running', reasonCode: null },
+      { id: 'job-2', status: 'coalesced', reasonCode: 'run-in-progress' }
+    ])
+
+    // A record whose settle write was lost stays running, but its job has ended.
+    dbh.db.update(jobTable).set({ status: 'completed' }).where(eq(jobTable.id, 'job-1')).run()
+    expect(start('job-3', taskId)).toBe('started')
   })
 
   // Catches a dangling session id failing the write through the run session FK.
@@ -210,11 +264,12 @@ describe('AgentTaskRunService', () => {
       output: null,
       createdAt: 900
     })
+    // One running run per task: a second running run of a task would be coalesced.
     const settled = seedJob('job-settled-late', taskId, { status: 'running', startedAt: 1500 })
-    const gone = seedJob('job-gone', taskId, { status: 'running', startedAt: 1500 })
-    seedJob('job-still-running', taskId, { status: 'running', startedAt: 1500 })
+    const gone = seedJob('job-gone', seedTask('gone'), { status: 'running', startedAt: 1500 })
+    seedJob('job-still-running', seedTask('running'), { status: 'running', startedAt: 1500 })
     // Stopped just before quitting: job recovery cancels it later without settling the run.
-    const stopped = seedJob('job-stop-requested', taskId, {
+    const stopped = seedJob('job-stop-requested', seedTask('stopped'), {
       status: 'running',
       startedAt: 1500,
       cancelRequested: true,
@@ -236,7 +291,13 @@ describe('AgentTaskRunService', () => {
     const changed = dbh.db.transaction((tx) => agentTaskRunService.reconcileWithJobsTx(tx))
 
     expect(changed).toBe(4)
-    const byJob = new Map(records(taskId).map((record) => [record.jobId, record]))
+    const byJob = new Map(
+      dbh.db
+        .select()
+        .from(agentTaskRunTable)
+        .all()
+        .map((record) => [record.jobId, record])
+    )
     expect(byJob.get('job-stop-requested')).toMatchObject({ status: 'cancelled', finishedAt: 1800 })
     expect(byJob.get('job-untracked')).toMatchObject({ status: 'completed', finishedAt: 2000, createdAt: 900 })
     expect(byJob.get('job-settled-late')).toMatchObject({ status: 'failed', reason: 'boom' })

@@ -15,3 +15,20 @@ export function readHistoryActions(sessionId: string, messageIds: readonly strin
       .map((row) => [row.id, { fork: inspectForkBoundary(reader, row).reason, edit: getEditFailure(reader, row.edit) }])
   )
 }
+
+/**
+ * The reply a task run forks: the newest successful reply on the session's
+ * active branch that carries a fork checkpoint of the Agent's runtime.
+ */
+export function findTaskRunForkPoint(
+  sessionId: string,
+  agentType: string
+): { messageId: string } | { reason: 'runtime-unsupported' | 'no-forkable-reply' } {
+  const reader = forkCheckpointReader(agentType)
+  if (!reader?.isForkCheckpoint) return { reason: 'runtime-unsupported' }
+  const reply = agentSessionForkService.findLatestHistoryBoundary(
+    sessionId,
+    (row) => inspectForkBoundary(reader, row).reason === null
+  )
+  return reply ? { messageId: reply.id } : { reason: 'no-forkable-reply' }
+}

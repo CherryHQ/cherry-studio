@@ -189,6 +189,16 @@ class AgentSessionRunHistory {
     }
   }
 
+  /** The newest placed row on the active branch that `accept` takes. */
+  findLatest(accept: (boundary: RunHistoryBoundary) => boolean): RunHistoryBoundary | undefined {
+    for (const row of this.rows.toReversed()) {
+      if (row.role === 'root' || this.unplaced.has(row.id)) continue
+      const candidate = boundary(row, this.checkpoints)
+      if (accept(candidate)) return candidate
+    }
+    return undefined
+  }
+
   fork(messageId: string, excludedIds: readonly string[]): RunForkPlan | undefined {
     const rows = this.rows.filter((row) => row.role !== 'root' && !this.unplaced.has(row.id))
     const selected = rows.findIndex((row) => row.id === messageId)

@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionContextCheckpointTable } from '@data/db/schemas/agentSessionContextCheckpoint'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
@@ -20,6 +21,7 @@ import { agentSessionContextService } from '@data/services/AgentSessionContextSe
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { jobScheduleService } from '@data/services/JobScheduleService'
 import type { RuntimeForkInput, RuntimeForkResult } from '@main/ai/runtime/fork'
 import { allocateDurableBackendTx } from '@main/ai/runtime/piDurable/durableContext'
 import { DurableForkCheckpointSchema } from '@main/ai/runtime/piDurable/forkCheckpoint'
@@ -27,6 +29,7 @@ import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import * as fileUtils from '@main/utils/file'
 
 import { AgentSessionForkOperations } from '../AgentSessionForkOperations'
+import { findTaskRunForkPoint } from '../readHistoryActions'
 import { readForkResources, writeForkResources } from '../resources'
 
 // Catch publication without durable file ownership, partial DB commits and cleanup of a live fork.
@@ -388,6 +391,105 @@ describe('Agent fork publication', () => {
     await new AgentSessionForkOperations().recover()
     expect(await readForkResources()).toEqual([])
     await expect(readFile(publishedFile)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  // AC2: catches a task run fork copying the workspace, sharing another fork's session, or surfacing as a conversation.
+  it('forks a task run into a background session of the task that works in the source workspace', async () => {
+    dbh.db.update(agentWorkspaceTable).set({ type: 'system' }).run()
+    const source = agentSessionService.getById(sessionId)
+    const taskId = jobScheduleService.create({
+      type: 'agent.task',
+      name: 'Daily digest',
+      trigger: { kind: 'interval', ms: 60_000 },
+      jobInputTemplate: {},
+      catchUpPolicy: { kind: 'skip-missed' }
+    }).id
+    const driver = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')!
+    const cwds = new Map<string, string>()
+    runtimeDriverRegistry.register({
+      ...driver,
+      async fork(input): Promise<RuntimeForkResult> {
+        cwds.set(input.targetSessionId, input.targetCwd)
+        return {
+          resumeToken: `native-${input.targetSessionId}`,
+          publish: [],
+          checkpoints: input.checkpoints.map((checkpoint) => ({ ...checkpoint, backendId: CHILD_BACKEND_ID }))
+        }
+      }
+    })
+    const operations = new AgentSessionForkOperations()
+
+    const [runId, otherRunId] = await Promise.all([
+      operations.fork(sessionId, messageId, { taskId, name: 'Daily digest' }),
+      operations.fork(sessionId, messageId, { taskId, name: 'Daily digest' })
+    ])
+
+    expect(runId).not.toBe(otherRunId)
+    expect(agentSessionService.getById(runId)).toMatchObject({
+      name: 'Daily digest',
+      workspaceId: source.workspaceId,
+      workspace: { path: directory }
+    })
+    expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, runId)).get()).toMatchObject({
+      type: 'background',
+      taskId,
+      isTaskReuseTarget: false
+    })
+    expect(agentSessionMessageService.listSessionMessages(runId).items[0].data.parts?.[0]).toEqual({
+      type: 'text',
+      text: 'Preserved answer'
+    })
+    expect([...cwds.values()]).toEqual([directory, directory])
+    expect(dbh.db.select().from(agentWorkspaceTable).all()).toHaveLength(1)
+  })
+
+  // AC2/AC3: catches a run forking an unsettled or checkpoint-less reply instead of the newest forkable one.
+  it('finds the newest forkable reply for a task run', () => {
+    const contextId = dbh.db
+      .select()
+      .from(agentSessionContextTable)
+      .where(eq(agentSessionContextTable.sessionId, sessionId))
+      .get()!.id
+    expect(findTaskRunForkPoint(sessionId, 'pi-durable')).toEqual({ messageId })
+
+    agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Again' }] } }
+    })
+    const later = agentSessionMessageService.saveMessage({
+      sessionId,
+      nativeContextId: contextId,
+      nativeThreadId: 'native-parent',
+      runtimeAnchor: { checkpoint: durableCheckpoint('2') },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Later' }] } }
+    })
+    agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Once more' }] } }
+    })
+    agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'assistant', status: 'error', data: { parts: [{ type: 'text', text: 'Failed' }] } }
+    })
+    expect(findTaskRunForkPoint(sessionId, 'pi-durable')).toEqual({ messageId: later.id })
+
+    const driver = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')!
+    runtimeDriverRegistry.register({ ...driver, fork: undefined })
+    expect(findTaskRunForkPoint(sessionId, 'pi-durable')).toEqual({ reason: 'runtime-unsupported' })
+    expect(findTaskRunForkPoint(sessionId, 'claude-code')).toEqual({ reason: 'runtime-unsupported' })
+  })
+
+  it('reports a conversation without a forkable reply', () => {
+    const empty = agentSessionService.create(
+      { agentId: agentSessionService.getById(sessionId).agentId!, name: 'Empty', workspace: { type: 'system' } },
+      'conversation'
+    )
+    agentSessionMessageService.saveMessage({
+      sessionId: empty.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Hi' }] } }
+    })
+
+    expect(findTaskRunForkPoint(empty.id, 'pi-durable')).toEqual({ reason: 'no-forkable-reply' })
   })
 
   it('cancels a prepared native fork without publishing a child or retaining owned resources', async () => {

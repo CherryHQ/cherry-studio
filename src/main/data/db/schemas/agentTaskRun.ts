@@ -3,6 +3,7 @@ import { check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-cor
 
 import {
   AGENT_TASK_RUN_CONTEXT_SOURCES,
+  AGENT_TASK_RUN_FRESH_REASONS,
   AGENT_TASK_RUN_REPORT_STATES,
   AGENT_TASK_RUN_STATUSES,
   AGENT_TASK_RUN_TRIGGERS
@@ -43,7 +44,7 @@ export const agentTaskRunTable = sqliteTable(
     finishedAt: integer(),
     runSessionId: text().references(() => agentSessionTable.id, { onDelete: 'set null' }),
     contextSource: text({ enum: AGENT_TASK_RUN_CONTEXT_SOURCES }),
-    contextReason: text(),
+    contextReason: text({ enum: AGENT_TASK_RUN_FRESH_REASONS }),
     report: text({ enum: AGENT_TASK_RUN_REPORT_STATES }).notNull().default('none'),
     reportSessionId: text().references(() => agentSessionTable.id, { onDelete: 'set null' }),
     reportMessageId: text().references(() => agentSessionMessageTable.id, { onDelete: 'set null' }),

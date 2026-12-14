@@ -11,6 +11,7 @@ import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as childContexts } from '@data/services/AgentSessionContextService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
+import type { AgentSessionTaskRunForkTarget } from '@data/services/AgentSessionForkService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { getAgentSessionHead, readAgentSessionAncestry } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
@@ -576,11 +577,12 @@ export class AgentSessionRuntimeService extends BaseService {
     return editing.finally(() => this.syncRuntimeActivity())
   }
 
-  forkSession(sourceSessionId: string, messageId: string): Promise<string> {
+  /** Fork a reply into a new conversation, or, for a task run, into the run's background session. */
+  forkSession(sourceSessionId: string, messageId: string, taskRun?: AgentSessionTaskRunForkTarget): Promise<string> {
     if (this.failedClosures.has(sourceSessionId)) throw new AgentSessionEditError('close_failed')
     this.assertSessionWritable(sourceSessionId)
     if (this.isShuttingDown || this.isWriteQuiesced) return Promise.reject(new Error('Session writes are paused'))
-    const forking = this.forks.fork(sourceSessionId, messageId)
+    const forking = this.forks.fork(sourceSessionId, messageId, taskRun)
     this.syncRuntimeActivity()
     return forking.finally(() => this.syncRuntimeActivity())
   }
