@@ -3369,6 +3369,8 @@
   "message.tools.workflow.started": "Workflow gestartet",
   "message.tools.workflow.summary": "Zusammenfassung",
   "message.tools.workflow.workflow": "workflow",
+  "message.video.error.local_file_missing": "Die lokale Videodatei fehlt.",
+  "message.video.error.unsupported_type": "Dieses Video kann nicht abgespielt werden.",
   "message.warn.export.exporting": "Anderer Export läuft. Bitte warten Sie, bis der vorherige Export abgeschlossen ist",
   "message.websearch.fetch_complete": "{{count}} Suchergebnisse",
   "message.websearch.fetch_empty": "Keine Suchergebnisse gefunden",

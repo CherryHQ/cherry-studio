@@ -3369,6 +3369,8 @@
   "message.tools.workflow.started": "Started workflow",
   "message.tools.workflow.summary": "Summary",
   "message.tools.workflow.workflow": "workflow",
+  "message.video.error.local_file_missing": "The local video file is missing.",
+  "message.video.error.unsupported_type": "This video cannot be played.",
   "message.warn.export.exporting": "Another export is in progress. Please wait for the previous export to complete and then try again.",
   "message.websearch.fetch_complete": "{{count}} search result(s)",
   "message.websearch.fetch_empty": "No search results found",
