@@ -57,7 +57,7 @@ renderer-side transport that connects to them.
 | [IPC Transport](./ipc-transport.md) | Commands, dispatch results, root/child projection subscriptions and topic-status mirror |
 | [Execution Overlay](./execution-overlay.md) | Shared message snapshots/patches, bounded reconnect recovery, independent child views and root DB handoff |
 | [Text Translation](./translation.md) | `translate.open` prompt streams, renderer-owned result handling, and Home `data-translation` persistence |
-| [Tool Approval](./tool-approval.md) | Approval registry, Main-as-writer model, persistent decisions, `useToolApproval` hook |
+| [Tool Approval](./tool-approval.md) | Approval registry, Main-as-writer model, MCP auto-approve decisions |
 
 ## Where the code lives
 

@@ -50,7 +50,7 @@ export function assertDirectoryRebuildSafe(root: KnowledgeItem, descendants: Kno
   if (independent) {
     throw new DirectoryRebuildBlockedError(
       `Cannot rebuild folder "${root.id}" while it contains independently added documents. ` +
-        'Move those documents to the knowledge base root before reindexing. No documents were removed.'
+        'Open the folder and select individual documents before reindexing. No documents were removed.'
     )
   }
 }

@@ -145,10 +145,9 @@ const joinSections = (a?: Runs<HistorySection>, b?: Runs<HistorySection>) =>
 export const EMPTY_LAYOUT: PartLayout = {}
 
 export function isUnsettledProcessPart(part: CherryMessagePart, tool?: ToolRenderItem): boolean {
-  const status = tool?.toolResponse.status
-  return part.type === 'reasoning'
-    ? part.state === 'streaming'
-    : status === 'pending' || status === 'invoking' || status === 'streaming'
+  if (part.type === 'reasoning') return part.state === 'streaming'
+  const phase = tool?.view.execution.phase
+  return phase === 'streaming-input' || phase === 'running' || phase === 'awaiting-approval'
 }
 
 export function joinPartLayout(left: PartLayout, right: PartLayout): PartLayout {

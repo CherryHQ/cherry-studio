@@ -213,4 +213,23 @@ describe('locked conversation workspace', () => {
     await user.click(screen.getByRole('radio', { name: /flex|弹性/i }))
     expect(onServiceTierChange).toHaveBeenCalledWith('flex')
   })
+
+  it('omits the agent avatar and edit trigger when hideAgentControl is true', () => {
+    renderControls(
+      workspace,
+      { id: 'agent-1', name: 'Helper', type: 'claude-code' } as NonNullable<AgentConversationControlsProps['agent']>,
+      vi.fn(),
+      {
+        selectAgentLabel: 'Select Agent',
+        selectModelLabel: 'Select Model',
+        selectWorkspaceLabel: 'Select Workspace',
+        canChangeModel: true,
+        hideAgentControl: true
+      }
+    )
+
+    expect(screen.queryByRole('button', { name: i18n.t('chat.profile_pane.open', { name: 'Helper' }) })).toBeNull()
+    expect(screen.queryByText('Helper')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Select Model' })).toBeInTheDocument()
+  })
 })
