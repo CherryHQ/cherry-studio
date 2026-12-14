@@ -80,9 +80,9 @@ describe('doctor data_api tool', () => {
     await client.close()
   })
 
-  it('refuses conversation data routes before they reach the Data API', async () => {
+  it('refuses conversation and legacy assistant data routes before they reach the Data API', async () => {
     const client = await connect()
-    for (const route of ['/topics/t1', '/messages', '/agent-sessions']) {
+    for (const route of ['/topics/t1', '/messages', '/agent-sessions', '/assistants/a1']) {
       const result = await client.callTool({ name: 'data_api', arguments: { method: 'GET', path: route } })
       expect(result.isError).toBe(true)
       expect(text(result)).toContain('GET is not allowed')
@@ -93,12 +93,14 @@ describe('doctor data_api tool', () => {
 
   it('refuses PATCH outside the entity allowlist and never reaches the API', async () => {
     const client = await connect()
-    const result = await client.callTool({
-      name: 'data_api',
-      arguments: { method: 'PATCH', path: '/topics/t1', body: { name: 'x' }, summary: 'rename' }
-    })
-    expect(result.isError).toBe(true)
-    expect(text(result)).toContain('PATCH is not allowed')
+    for (const path of ['/topics/t1', '/assistants/a1']) {
+      const result = await client.callTool({
+        name: 'data_api',
+        arguments: { method: 'PATCH', path, body: { name: 'x' }, summary: 'rename' }
+      })
+      expect(result.isError).toBe(true)
+      expect(text(result)).toContain('PATCH is not allowed')
+    }
     expect(mocks.handleRequest).not.toHaveBeenCalled()
     expect(mocks.requestWrite).not.toHaveBeenCalled()
     await client.close()

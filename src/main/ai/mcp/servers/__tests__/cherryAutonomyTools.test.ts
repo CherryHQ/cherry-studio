@@ -302,30 +302,28 @@ describe('cherry-tools autonomy tools', () => {
 
     it('reads a conversation through the unified session_read facade', async () => {
       mockReadConversation.mockReturnValue({
-        source: 'topic',
-        sessionId: 'topic-1',
-        messages: [{ message: { id: 'message-1', role: 'user', data: { parts: [] } } }],
+        source: 'agent',
+        sessionId: 'session-1',
+        messages: [{ id: 'message-1', role: 'user', data: { parts: [] } }],
         nextCursor: 'cursor-1'
       })
 
-      const result = await callTool(createServer(), { session_id: 'topic-1', limit: 10 }, 'session_read')
+      const result = await callTool(createServer(), { session_id: 'session-1', limit: 10 }, 'session_read')
 
       expect(mockReadConversation).toHaveBeenCalledWith({
-        sessionId: 'topic-1',
+        sessionId: 'session-1',
         cursor: undefined,
         limit: 10,
-        nodeId: undefined,
-        includeSiblings: undefined,
         messageId: undefined
       })
       expect(JSON.parse(result.content[0].text)).toMatchObject({
-        source: 'topic',
-        messages: [{ message: { id: 'message-1' } }],
+        source: 'agent',
+        messages: [{ id: 'message-1' }],
         nextCursor: 'cursor-1'
       })
     })
 
-    it.each(['topic', 'agent', 'temporary', 'exact-topic', 'exact-agent', 'tool-result'])(
+    it.each(['agent', 'temporary', 'exact-agent', 'tool-result'])(
       'does not expose attachment locators or runtime metadata through %s reads',
       async (mode) => {
         const privatePath = '/private/handoff-unselected.pdf'
@@ -375,7 +373,7 @@ describe('cherry-tools autonomy tools', () => {
           ...(exact
             ? { message }
             : {
-                messages: source === 'topic' ? [{ message, siblingsGroup: [message] }] : [message],
+                messages: [message],
                 nextCursor: 'next-page'
               })
         })

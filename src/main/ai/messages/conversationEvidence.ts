@@ -69,14 +69,5 @@ export function conversationEvidence(conversation: ReadConversationResult) {
   if ('message' in conversation) {
     return { ...conversation, message: messageEvidence(conversation.message) }
   }
-  if (conversation.source === 'topic') {
-    return {
-      ...conversation,
-      messages: conversation.messages.map((entry) => ({
-        message: messageEvidence(entry.message),
-        siblingsGroup: entry.siblingsGroup?.map(messageEvidence)
-      }))
-    }
-  }
   return { ...conversation, messages: conversation.messages.map(messageEvidence) }
 }

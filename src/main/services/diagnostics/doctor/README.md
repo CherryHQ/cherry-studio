@@ -181,7 +181,7 @@ Reads pass through `redactForModel`. Writes are bounded by `doctorWrites.ts`, no
 | Write | Path it reuses | Runs |
 |-------|----------------|------|
 | `doctor_fix` | `DoctorService.fix` (runId-bound, re-probed) | immediately when the fix is `reversible` and needs no relaunch, otherwise as a proposal |
-| `data_api_patch` | DataApi `PATCH` on providers / mcp-servers / assistants / agents | proposal |
+| `data_api_patch` | DataApi `PATCH` on providers / mcp-servers / agents | proposal |
 | `preference_set` | `PreferenceService.set`, keys in `PREFERENCE_WRITE_ALLOWLIST` | proposal |
 
 A proposal runs only when the user applies it from the panel, only while the report it was reasoned from is still

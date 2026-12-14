@@ -71,7 +71,6 @@ const READ_FILE_USERDATA_ALLOWLIST: readonly RegExp[] = [
 const DATA_API_GET_PATHS: readonly RegExp[] = [
   /^\/providers(?:\/[^/]+(?:\/api-keys)?)?$/,
   /^\/models(?:\/[^/]+\/[^/]+)?$/,
-  /^\/assistants(?:\/[^/]+)?$/,
   /^\/agents(?:\/[^/]+)?$/,
   /^\/mcp-servers(?:\/[^/]+)?$/
 ]
