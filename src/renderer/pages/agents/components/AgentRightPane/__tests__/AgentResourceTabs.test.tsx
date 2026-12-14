@@ -7,6 +7,8 @@ import { useState } from 'react'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { AgentExecutionTimeline } from '@renderer/components/chat/messages/tools/agent/AgentExecutionTimeline'
+import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
 import type { ArtifactPaneFileSelection } from '@renderer/components/chat/panes/ArtifactPane'
 import {
   RightPanelProvider,
@@ -230,6 +232,7 @@ function BrowserPanel() {
   )
 }
 function App({
+  settled = [],
   withBrowser = false,
   attachment = false,
   emptyFiles = false,
@@ -237,6 +240,7 @@ function App({
   open = true,
   active = true
 }: {
+  settled?: string[]
   withBrowser?: boolean
   open?: boolean
   attachment?: boolean
@@ -250,6 +254,20 @@ function App({
         <TerminalResourcesProvider sessionId={sessionId} active={active}>
           <AgentResourceHeaderProvider>
             {withBrowser && <BrowserPanel />}
+            {settled.map((toolName, index) => (
+              <AgentExecutionTimeline
+                key={index}
+                view={projectToolCall({
+                  type: 'dynamic-tool',
+                  toolName,
+                  toolCallId: 'late-' + index,
+                  state: 'output-available',
+                  input: {},
+                  output: 'ok',
+                  callProviderMetadata: { pi: { nested: true, toolTaskId: String(index) } }
+                })!}
+              />
+            ))}
             <Content attachment={attachment} emptyFiles={emptyFiles} />
           </AgentResourceHeaderProvider>
         </TerminalResourcesProvider>
@@ -828,4 +846,32 @@ it.each([true, false])('refreshes hidden Bash results on settlement (initial mis
   await waitFor(() =>
     expect(screen.queryByRole('button', { name: t('terminal.run_background') })).not.toBeInTheDocument()
   )
+})
+
+it('refreshes once when completed shell cards first mount after the hidden pane loaded', async () => {
+  const view = render(<App open={false} />)
+  await waitFor(() => expect(screen.getByLabelText('Terminal control revision')).toHaveTextContent('0'))
+  requests = []
+  resources = ['bash', 'powershell'].map((shell, index) => ({
+    ...original,
+    kind: 'pipe',
+    shell: shell as 'bash' | 'powershell',
+    toolCallId: 'late-' + index,
+    toolTaskId: String(index),
+    cleanup: 'confirmed',
+    process: { kind: 'exited', exitCode: 0, signal: null }
+  }))
+  view.rerender(<App open={false} settled={['bash', 'powershell']} />)
+  await waitFor(() => expect(screen.getAllByRole('button', { name: t('terminal.output') })).toHaveLength(2))
+  expect(requests.filter((route) => route === 'terminal.list')).toHaveLength(1)
+})
+
+it('does not look up nested file tools when the terminal list is truncated', async () => {
+  limited = true
+  resources = [{ ...original, toolCallId: 'pending-bash', toolTaskId: '1' }]
+  const view = render(<App open={false} />)
+  await screen.findByRole('button', { name: t('terminal.output') })
+  requests = []
+  await act(async () => view.rerender(<App open={false} settled={['read', 'write']} />))
+  expect(requests).not.toContain('terminal.list')
 })
