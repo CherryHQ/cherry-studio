@@ -2334,6 +2334,7 @@
   "knowledge.recall.searching": "Đang tìm kiếm...",
   "knowledge.recall.submit": "Tìm kiếm",
   "knowledge.recall.top_score": "Đầu: {{score}}",
+  "knowledge.reindex.directory_blocked": "Thư mục này chứa các tài liệu được thêm riêng lẻ. Mở thư mục và chọn từng tài liệu bạn muốn lập chỉ mục lại. Các tài liệu vẫn ở nguyên vị trí.",
   "knowledge.rename_title": "Đổi tên Cơ sở tri thức",
   "knowledge.restore.action": "Xây dựng lại cơ sở tri thức",
   "knowledge.restore.default_name": "{{name}}_bak",

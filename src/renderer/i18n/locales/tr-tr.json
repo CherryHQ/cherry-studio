@@ -2334,6 +2334,7 @@
   "knowledge.recall.searching": "Aranıyor...",
   "knowledge.recall.submit": "Ara",
   "knowledge.recall.top_score": "En yüksek: {{score}}",
+  "knowledge.reindex.directory_blocked": "Bu klasörde ayrı ayrı eklenmiş belgeler var. Klasörü açın ve yeniden indekslemek istediğiniz belgeleri seçin. Belgeleriniz olduğu yerde duruyor.",
   "knowledge.rename_title": "Bilgi Tabanını Yeniden Adlandır",
   "knowledge.restore.action": "Bilgi tabanını yeniden oluştur",
   "knowledge.restore.default_name": "{{name}}_bak",

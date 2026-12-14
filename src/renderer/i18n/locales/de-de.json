@@ -2334,6 +2334,7 @@
   "knowledge.recall.searching": "Suchen...",
   "knowledge.recall.submit": "Suchen",
   "knowledge.recall.top_score": "Oben: {{score}}",
+  "knowledge.reindex.directory_blocked": "Dieser Ordner enthält einzeln hinzugefügte Dokumente. Öffnen Sie den Ordner und wählen Sie die Dokumente aus, die Sie neu indizieren möchten. Ihre Dokumente befinden sich weiterhin am ursprünglichen Ort.",
   "knowledge.rename_title": "Wissensdatenbank umbenennen",
   "knowledge.restore.action": "Wissensdatenbank neu aufbauen",
   "knowledge.restore.default_name": "{{name}}_bak",

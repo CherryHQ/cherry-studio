@@ -2337,6 +2337,7 @@
   "knowledge.recall.searching": "Căutare...",
   "knowledge.recall.submit": "Căutare",
   "knowledge.recall.top_score": "Maxim: {{score}}",
+  "knowledge.reindex.directory_blocked": "Acest dosar conține documente adăugate individual. Deschideți dosarul și selectați documentele pe care doriți să le reindexați. Documentele sunt încă la locul lor.",
   "knowledge.rename_title": "Redenumește Baza de Cunoștințe",
   "knowledge.restore.action": "Reconstruiește baza de cunoștințe",
   "knowledge.restore.default_name": "{{name}}_bak",

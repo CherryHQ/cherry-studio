@@ -2334,6 +2334,7 @@
   "knowledge.recall.searching": "Ricerca...",
   "knowledge.recall.submit": "Cerca",
   "knowledge.recall.top_score": "Massimo: {{score}}",
+  "knowledge.reindex.directory_blocked": "Questa cartella contiene documenti aggiunti singolarmente. Apri la cartella e seleziona i documenti da reindicizzare. I documenti sono ancora al loro posto.",
   "knowledge.rename_title": "Rinomina base di conoscenza",
   "knowledge.restore.action": "Ricostruisci base di conoscenza",
   "knowledge.restore.default_name": "{{name}}_copia",
