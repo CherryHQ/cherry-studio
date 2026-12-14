@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "049d4d18-e29b-4b22-8a24-98900a001cbd",
+  "id": "33a0fbd9-fc8f-48f8-92c3-a04f4830b939",
   "prevId": "5fcdf398-bbc6-4788-bbd3-262e34481d7b",
   "tables": {
     "agent": {
@@ -6983,6 +6983,13 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'installed-enabled'"
+        },
+        "install_mode": {
+          "name": "install_mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         },
         "grants_json": {
           "name": "grants_json",

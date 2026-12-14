@@ -491,9 +491,9 @@ export default defineServerPlugin({
     }
     await stream.done
     expect(streamedChunks).toEqual([
-      { seq: 0, gen: 2 },
-      { seq: 1, gen: 2 },
-      { seq: 2, gen: 2 }
+      { __streamFrame: true, type: 'data', data: { seq: 0, gen: 2 } },
+      { __streamFrame: true, type: 'data', data: { seq: 1, gen: 2 } },
+      { __streamFrame: true, type: 'data', data: { seq: 2, gen: 2 } }
     ])
 
     // Hook invocation works.
@@ -999,8 +999,9 @@ export default defineServerPlugin({
     }
     await failStream.done
     expect(seen).toEqual([
-      { seq: 1 },
+      { __streamFrame: true, type: 'data', data: { seq: 1 } },
       {
+        __streamFrame: true,
         type: 'error',
         error: expect.objectContaining({
           code: 'INTERNAL',

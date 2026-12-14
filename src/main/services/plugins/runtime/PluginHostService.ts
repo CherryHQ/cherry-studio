@@ -25,6 +25,7 @@ import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { ProxyService } from '@main/services/proxy/ProxyService'
 import type { SandboxService } from '@main/services/SandboxService'
+import { type EntityType, EntityTypeSchema } from '@shared/data/types/entityType'
 
 import {
   isRpcStreamFrame,
@@ -82,6 +83,13 @@ export type PluginConnectionResolver = (
   pluginId: string,
   connectionId: string
 ) => Promise<PluginConnectionResolution | null> | PluginConnectionResolution | null
+
+export type PluginEntityScopeResolver = (
+  pluginId: string,
+  entityType: EntityType,
+  entityId: string,
+  generation?: number
+) => boolean
 
 export interface PluginConnectionSecretHeaderSpec {
   readonly secretKey: string
@@ -245,6 +253,8 @@ export class PluginHostService extends BaseService {
   private readonly pluginPoliciesByGen = new Map<string, PluginPolicySnapshot>()
   private readonly pluginConnections = new Map<string, Map<string, PluginConnectionRegistrationSpec>>()
   private readonly connectionResolvers = new Set<PluginConnectionResolver>()
+  private readonly entityScopeBindings = new Map<string, Map<EntityType, Map<string, number>>>()
+  private readonly entityScopeResolvers = new Set<PluginEntityScopeResolver>()
   private readonly internalLoopbackPortProviders = new Set<() => Iterable<number>>()
   private readonly activeWorkerKeys = new Set<string>()
   private readonly dedicatedLeases = new Map<string, DedicatedLease>()
@@ -299,6 +309,8 @@ export class PluginHostService extends BaseService {
       networkBroker: this.networkBroker,
       isGenerationActive: (pluginId, generation) => this.isGenerationActive(pluginId, generation),
       resolvePolicy: (pluginId, generation) => this.getPluginPolicy(pluginId, generation),
+      isEntityScopeAllowed: (caller, _policy, entityType, entityId) =>
+        this.isEntityScopeAllowed(caller.pluginId, caller.generation, entityType, entityId),
       persistCache: options.persistCache,
       eventBroadcaster: options.eventBroadcaster
     })
@@ -318,6 +330,7 @@ export class PluginHostService extends BaseService {
     this.stopping = true
     this.tlsPolicyProvider?.dispose()
     this.tlsPolicyProvider = null
+    this.entityScopeBindings.clear()
     this.capabilityRouter.abortAll()
 
     const stopTasks: Promise<unknown>[] = []
@@ -390,6 +403,79 @@ export class PluginHostService extends BaseService {
     this.capabilityRouter.purgePlugin(pluginId)
     this.removePluginPolicy(pluginId)
     this.pluginConnections.delete(pluginId)
+    this.entityScopeBindings.delete(pluginId)
+  }
+
+  /** Binds a trusted entity scope lease (`entityType:entityId`) for a plugin until disposed. */
+  bindEntityScope(pluginId: string, entityType: EntityType, entityId: string): Disposable {
+    assertValidPluginId(pluginId)
+    const validatedType = EntityTypeSchema.parse(entityType)
+    if (typeof entityId !== 'string' || entityId.length === 0) {
+      throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Entity ID must be a non-empty string', {
+        outcome: 'not-dispatched'
+      })
+    }
+
+    let byType = this.entityScopeBindings.get(pluginId)
+    if (!byType) {
+      byType = new Map()
+      this.entityScopeBindings.set(pluginId, byType)
+    }
+    let counts = byType.get(validatedType)
+    if (!counts) {
+      counts = new Map()
+      byType.set(validatedType, counts)
+    }
+    counts.set(entityId, (counts.get(entityId) ?? 0) + 1)
+
+    let disposed = false
+    return toDisposable(() => {
+      if (disposed) return
+      disposed = true
+      const currentByType = this.entityScopeBindings.get(pluginId)
+      const currentCounts = currentByType?.get(validatedType)
+      const prevCount = currentCounts?.get(entityId) ?? 0
+      if (!currentCounts || prevCount <= 0) return
+      if (prevCount === 1) {
+        currentCounts.delete(entityId)
+        if (currentCounts.size === 0) {
+          currentByType!.delete(validatedType)
+          if (currentByType!.size === 0) {
+            this.entityScopeBindings.delete(pluginId)
+          }
+        }
+      } else {
+        currentCounts.set(entityId, prevCount - 1)
+      }
+    })
+  }
+
+  /** Registers an IoC resolver supplying host-trusted entity scopes for sandboxed plugins. */
+  registerEntityScopeResolver(resolver: PluginEntityScopeResolver): Disposable {
+    this.entityScopeResolvers.add(resolver)
+    return toDisposable(() => {
+      this.entityScopeResolvers.delete(resolver)
+    })
+  }
+
+  isEntityScopeAllowed(
+    pluginId: string,
+    generation: number | undefined,
+    entityType: EntityType,
+    entityId: string
+  ): boolean {
+    if (this.getPluginPolicy(pluginId, generation).allowedEntityScopes?.[entityType]?.includes(entityId)) {
+      return true
+    }
+    if ((this.entityScopeBindings.get(pluginId)?.get(entityType)?.get(entityId) ?? 0) > 0) {
+      return true
+    }
+    for (const resolver of this.entityScopeResolvers) {
+      if (resolver(pluginId, entityType, entityId, generation)) {
+        return true
+      }
+    }
+    return false
   }
 
   /** Inspects and validates a user-selected PEM/CRT custom CA file before persisting its path. */
@@ -598,8 +684,11 @@ export class PluginHostService extends BaseService {
       const tlsPolicy = this.getTlsPolicy()
       let network: SandboxSpec['network'] = { mode: 'deny' }
       if (target.network?.mode === 'proxy') {
-        const resolveUpstream = this.getProxyService().resolveActiveUpstreamProxyUrl
-        const upstreamProxyUrl = resolveUpstream ? await awaitActivationStep(resolveUpstream(), signal) : undefined
+        const proxyService = this.getProxyService()
+        const upstreamProxyUrl =
+          typeof proxyService.resolveActiveUpstreamProxyUrl === 'function'
+            ? await awaitActivationStep(proxyService.resolveActiveUpstreamProxyUrl(), signal)
+            : undefined
         network = {
           mode: 'proxy',
           targets: target.network.targets,

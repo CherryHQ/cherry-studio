@@ -176,8 +176,49 @@ async function readBoundedReadableStream(
   return merged
 }
 
+function normalizeLineBreaks(value: string): string {
+  return value.replace(/\r\n|\r|\n/g, '\r\n')
+}
+
 function escapeMultipartValue(value: string): string {
   return value.replace(/\r/g, '%0D').replace(/\n/g, '%0A').replace(/"/g, '%22')
+}
+
+function escapeMultipartName(value: string): string {
+  return escapeMultipartValue(normalizeLineBreaks(value))
+}
+
+function assertNormalizedTextWithinCap(value: string, currentBytes: number): void {
+  // Fast-fail O(1) lower bound before scanning or encoding oversized strings.
+  assertUploadWithinCap(currentBytes + value.length)
+  let bytes = currentBytes
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i)
+    if (code === 13) {
+      if (i + 1 < value.length && value.charCodeAt(i + 1) === 10) {
+        i++
+      }
+      bytes += 2
+    } else if (code === 10) {
+      bytes += 2
+    } else if (code < 0x80) {
+      bytes += 1
+    } else if (code < 0x800) {
+      bytes += 2
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 < value.length && value.charCodeAt(i + 1) >= 0xdc00 && value.charCodeAt(i + 1) <= 0xdfff) {
+        i++
+        bytes += 4
+      } else {
+        bytes += 3
+      }
+    } else {
+      bytes += 3
+    }
+    if (bytes > MAX_FETCH_REQUEST_BODY_BYTES) {
+      assertUploadWithinCap(bytes)
+    }
+  }
 }
 
 async function serializeFormData(
@@ -207,18 +248,20 @@ async function serializeFormData(
     if (signal?.aborted) {
       throw new PluginError(PluginErrorCode.CANCELLED, 'Request upload aborted', { outcome: 'not-dispatched' })
     }
-    const safeName = escapeMultipartValue(name)
+    assertNormalizedTextWithinCap(name, totalBytes)
+    const safeName = escapeMultipartName(name)
     if (typeof value === 'string') {
       const partHeader = `--${boundary}\r\nContent-Disposition: form-data; name="${safeName}"\r\n\r\n`
       appendBytes(encoder.encode(partHeader))
-      appendBytes(encoder.encode(value))
+      assertNormalizedTextWithinCap(value, totalBytes)
+      appendBytes(encoder.encode(normalizeLineBreaks(value)))
       appendBytes(crlf)
       continue
     }
 
     const blob = value as Blob & { readonly name?: string }
     const filenameAttr = typeof blob.name === 'string' ? `; filename="${escapeMultipartValue(blob.name)}"` : ''
-    const typeHeader = blob.type ? `Content-Type: ${blob.type}\r\n` : ''
+    const typeHeader = `Content-Type: ${blob.type || 'application/octet-stream'}\r\n`
     const partHeader = `--${boundary}\r\nContent-Disposition: form-data; name="${safeName}"${filenameAttr}\r\n${typeHeader}\r\n`
     appendBytes(encoder.encode(partHeader))
     assertUploadWithinCap(totalBytes + blob.size)

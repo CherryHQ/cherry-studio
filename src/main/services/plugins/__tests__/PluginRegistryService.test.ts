@@ -1380,5 +1380,263 @@ describe('PluginRegistryService', () => {
       })
       await f5Service._doStop()
     })
+
+    it('reconciles same-revision additions and immediate revocations during suspended setup without cross-revision expansion', async () => {
+      await service._doStop()
+      BaseService.resetInstances()
+      const policiesByGen = new Map<string, any>()
+      let defaultPolicy: any = { capabilityGrants: [], networkGrants: [] }
+      const abortGenSpy = vi.fn()
+      let signalSetupStarted!: () => void
+      const setupStarted = new Promise<void>((r) => {
+        signalSetupStarted = r
+      })
+      let releaseSetup!: () => void
+      const setupGate = new Promise<void>((r) => {
+        releaseSetup = r
+      })
+      const deactivatedGens: number[] = []
+
+      const r4Host = {
+        activatePlugin: async (target: any, generation: number) => {
+          if (target.policy) {
+            policiesByGen.set(`${target.pluginId}:${generation}`, target.policy)
+          }
+          if (target.version === '1.0.0') {
+            signalSetupStarted()
+            await setupGate
+          }
+          return { hookTokenIds: [], hookTaps: [] }
+        },
+        deactivatePlugin: async (_pluginId: string, generation: number) => {
+          deactivatedGens.push(generation)
+        },
+        invokeRpc: async ({ pluginId, generation }: { pluginId: string; generation: number }) => {
+          const policy = policiesByGen.get(`${pluginId}:${generation}`) ?? defaultPolicy
+          return {
+            ok: true,
+            data: {
+              grants: [...policy.capabilityGrants],
+              hosts: policy.networkGrants.map((g: any) => g.host)
+            }
+          }
+        },
+        setPluginPolicy: (pluginId: string, policy: any, generation?: number) => {
+          if (generation !== undefined) policiesByGen.set(`${pluginId}:${generation}`, policy)
+          else defaultPolicy = policy
+        },
+        getPluginPolicy: (pluginId: string, generation?: number) => {
+          if (generation !== undefined && policiesByGen.has(`${pluginId}:${generation}`)) {
+            return policiesByGen.get(`${pluginId}:${generation}`)
+          }
+          return defaultPolicy
+        },
+        removePluginPolicy: (pluginId: string, generation?: number) => {
+          if (generation !== undefined) policiesByGen.delete(`${pluginId}:${generation}`)
+        },
+        clearPluginRuntimeData: () => undefined,
+        purgePluginData: () => undefined,
+        capabilityRouter: { abortGeneration: abortGenSpy, clearCaches: () => undefined },
+        setLifecycleBridge: () => undefined,
+        getSandboxStatus: () => ({ bucket1Running: true, bucket1WorkerCount: 1, dedicatedCount: 0 }),
+        reclaimIdleWorkers: async () => ({ stoppedBucket1: false }),
+        registerNetworkBroker: () => undefined
+      }
+
+      const r4Service = new PluginRegistryService({ hostService: r4Host as any })
+      await r4Service.registerSandboxedPlugin({
+        id: 'fixture.r4',
+        version: '1.0.0',
+        entryPath: 'index.mjs',
+        lazy: true,
+        policy: {
+          capabilityGrants: ['cap.cache.get'],
+          networkGrants: [{ kind: 'manifest-host', host: 'api.v1.com' }]
+        }
+      })
+
+      const callDuringSetup = r4Service.invokeRpc({ pluginId: 'fixture.r4', path: ['ping'], input: {} })
+      await setupStarted
+      const gen1 = r4Service.getPlugin('fixture.r4')!.generation
+
+      // 1. Same-revision grant approval during suspended setup takes effect on gen 1 immediately and after setup finishes.
+      await r4Service.updatePlugin('fixture.r4', {
+        policy: {
+          capabilityGrants: ['cap.cache.get', 'cap.cache.set'],
+          networkGrants: [
+            { kind: 'manifest-host', host: 'api.v1.com' },
+            { kind: 'manifest-host', host: 'api.added.com' }
+          ]
+        }
+      })
+      expect([...r4Host.getPluginPolicy('fixture.r4', gen1).capabilityGrants]).toEqual([
+        'cap.cache.get',
+        'cap.cache.set'
+      ])
+      expect(r4Host.getPluginPolicy('fixture.r4', gen1).networkGrants.map((g: any) => g.host)).toEqual([
+        'api.v1.com',
+        'api.added.com'
+      ])
+
+      // 2. Immediate revocation on same revision aborts traffic on gen 1 while allowing setup to complete.
+      await r4Service.updatePlugin('fixture.r4', {
+        revokeImmediate: true,
+        policy: {
+          capabilityGrants: ['cap.cache.get'],
+          networkGrants: [{ kind: 'manifest-host', host: 'api.added.com' }]
+        }
+      })
+      expect(abortGenSpy).toHaveBeenCalledWith('fixture.r4', gen1)
+
+      releaseSetup()
+      await expect(callDuringSetup).resolves.toEqual({
+        ok: true,
+        data: { grants: ['cap.cache.get'], hosts: ['api.added.com'] }
+      })
+      expect([...r4Host.getPluginPolicy('fixture.r4', gen1).capabilityGrants]).toEqual(['cap.cache.get'])
+
+      // 3. Cross-revision update during a subsequent suspended activation must NEVER expand gen 2 to v2 grants.
+      await r4Service.disablePlugin('fixture.r4', { persistPreference: false })
+      await r4Service.enablePlugin('fixture.r4', { persistPreference: false, activate: false })
+      let signalV1SecondStarted!: () => void
+      const v1SecondStarted = new Promise<void>((r) => {
+        signalV1SecondStarted = r
+      })
+      let releaseV1Second!: () => void
+      const v1SecondGate = new Promise<void>((r) => {
+        releaseV1Second = r
+      })
+      let failV2 = false
+      r4Host.activatePlugin = async (target: any, generation: number) => {
+        if (target.policy) {
+          policiesByGen.set(`${target.pluginId}:${generation}`, target.policy)
+        }
+        if (target.version === '1.0.0') {
+          signalV1SecondStarted()
+          await v1SecondGate
+        } else if (failV2) {
+          throw new Error('v2 replacement failed')
+        }
+        return { hookTokenIds: [], hookTaps: [] }
+      }
+
+      const secondCall = r4Service.invokeRpc({ pluginId: 'fixture.r4', path: ['ping'], input: {} })
+      await v1SecondStarted
+      const gen2 = r4Service.getPlugin('fixture.r4')!.generation
+
+      failV2 = true
+      await expect(
+        r4Service.updatePlugin('fixture.r4', {
+          version: '2.0.0',
+          throwOnFailure: true,
+          policy: {
+            capabilityGrants: ['cap.cache.get', 'cap.storage.kv.set'],
+            networkGrants: [
+              { kind: 'manifest-host', host: 'api.added.com' },
+              { kind: 'manifest-host', host: 'api.v2.com' }
+            ]
+          }
+        })
+      ).rejects.toThrow('v2 replacement failed')
+
+      // Gen 2 (v1) never received v2's unactivated `cap.storage.kv.set` or `api.v2.com`.
+      expect([...r4Host.getPluginPolicy('fixture.r4', gen2).capabilityGrants]).toEqual(['cap.cache.get'])
+      expect(r4Host.getPluginPolicy('fixture.r4', gen2).networkGrants.map((g: any) => g.host)).toEqual([
+        'api.added.com'
+      ])
+
+      // Releasing stale v1 activation later disposes its stale handle without publishing v1 over dormant rollback,
+      // and a subsequent RPC cleanly activates intact v1!
+      releaseV1Second()
+      await expect(secondCall).resolves.toMatchObject({ ok: false })
+      expect(deactivatedGens).toContain(gen2)
+      expect(r4Service.getPlugin('fixture.r4')?.version).toBe('1.0.0')
+      await r4Service._doStop()
+    })
+
+    it('rolls back broken v2 replacement during suspended v1 activation and disposes late stale v1 handle', async () => {
+      await service._doStop()
+      BaseService.resetInstances()
+      let signalV1Started!: () => void
+      const v1Started = new Promise<void>((r) => {
+        signalV1Started = r
+      })
+      let releaseV1!: () => void
+      const v1Gate = new Promise<void>((r) => {
+        releaseV1 = r
+      })
+      const disposedGens: number[] = []
+      const activatedVersions: string[] = []
+      let blockV1 = true
+
+      const r3Host = {
+        activatePlugin: async (target: any) => {
+          activatedVersions.push(target.version)
+          if (target.version === '1.0.0' && blockV1) {
+            signalV1Started()
+            await v1Gate
+          }
+          if (target.version === '2.0.0') {
+            throw new Error('broken v2 during suspended setup')
+          }
+          return { hookTokenIds: [], hookTaps: [] }
+        },
+        deactivatePlugin: async (_pluginId: string, generation: number) => {
+          disposedGens.push(generation)
+        },
+        invokeRpc: async ({ generation }: { generation: number }) => ({ ok: true, data: { generation } }),
+        setPluginPolicy: () => undefined,
+        getPluginPolicy: () => ({ capabilityGrants: [], networkGrants: [] }),
+        removePluginPolicy: () => undefined,
+        clearPluginRuntimeData: () => undefined,
+        purgePluginData: () => undefined,
+        capabilityRouter: { abortGeneration: () => undefined, clearCaches: () => undefined },
+        setLifecycleBridge: () => undefined,
+        getSandboxStatus: () => ({ bucket1Running: true, bucket1WorkerCount: 1, dedicatedCount: 0 }),
+        reclaimIdleWorkers: async () => ({ stoppedBucket1: false }),
+        registerNetworkBroker: () => undefined
+      }
+
+      const r3Service = new PluginRegistryService({ hostService: r3Host as any })
+      await r3Service.registerSandboxedPlugin({
+        id: 'fixture.r3',
+        version: '1.0.0',
+        entryPath: 'v1.mjs',
+        lazy: true
+      })
+
+      const firstCall = r3Service.invokeRpc({ pluginId: 'fixture.r3', path: ['ping'], input: {} })
+      await v1Started
+      const staleV1Gen = r3Service.getPlugin('fixture.r3')!.generation
+
+      await expect(
+        r3Service.updatePlugin('fixture.r3', {
+          version: '2.0.0',
+          throwOnFailure: true,
+          target: {
+            mode: 'sandbox-bucket-1',
+            pluginId: 'fixture.r3',
+            version: '2.0.0',
+            entryPath: 'v2.mjs'
+          }
+        })
+      ).rejects.toThrow('broken v2 during suspended setup')
+
+      expect(r3Service.getPlugin('fixture.r3')?.runtimeState).toBe('dormant')
+      expect(r3Service.getPlugin('fixture.r3')?.version).toBe('1.0.0')
+
+      // Late v1 completion must be disposed cleanly rather than corrupting lifecycle state.
+      releaseV1()
+      await expect(firstCall).resolves.toMatchObject({ ok: false })
+      expect(disposedGens).toContain(staleV1Gen)
+
+      // Subsequent RPC recovers v1 cleanly without needing manual retry.
+      blockV1 = false
+      const recovered = await r3Service.invokeRpc({ pluginId: 'fixture.r3', path: ['ping'], input: {} })
+      expect(recovered.ok).toBe(true)
+      expect(r3Service.getPlugin('fixture.r3')?.version).toBe('1.0.0')
+      expect(activatedVersions).toEqual(['1.0.0', '2.0.0', '1.0.0'])
+      await r3Service._doStop()
+    })
   })
 })

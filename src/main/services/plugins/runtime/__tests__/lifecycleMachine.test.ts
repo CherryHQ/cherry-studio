@@ -277,6 +277,62 @@ describe('lifecycleMachine', () => {
       { type: 'broadcast_state' }
     ])
   })
+
+  it('replaces activating generation with rollbackOnFailure -> dormant and disposes late stale v1 handles', () => {
+    const h1 = { id: 'v1' }
+    const h2 = { id: 'v2' }
+    const initial = createInitialLifecycleState<{ id: string }>()
+    const activatingV1 = transitionLifecycleState(initial, {
+      type: 'activate_start',
+      handlePromise: Promise.resolve(h1)
+    }).nextState
+
+    const replaced = transitionLifecycleState(activatingV1, {
+      type: 'replace_activating_start',
+      handlePromise: Promise.resolve(h2)
+    })
+    expect(replaced.nextState.kind).toBe('activating')
+    expect(replaced.nextState.generation).toBe(2)
+    expect(replaced.effects).toEqual([
+      { type: 'abort_in_flight', generation: 1 },
+      { type: 'begin_activation', generation: 2 }
+    ])
+
+    // Late v1 completion must be disposed as stale without replacing v2 or dormant rollback.
+    const staleV1 = transitionLifecycleState(replaced.nextState, {
+      type: 'activate_success',
+      generation: 1,
+      handle: h1
+    })
+    expect(staleV1.nextState).toBe(replaced.nextState)
+    expect(staleV1.effects).toEqual([{ type: 'dispose_handle', handle: h1, generation: 1, reason: 'stale' }])
+
+    // Failed replacement candidate rolls back to dormant instead of faulting v1.
+    const rolledBack = transitionLifecycleState(replaced.nextState, {
+      type: 'activate_failure',
+      generation: 2,
+      error: 'v2 broken'
+    })
+    expect(rolledBack.nextState).toEqual({
+      kind: 'dormant',
+      generation: 3,
+      crashTimestamps: []
+    })
+    expect(rolledBack.effects).toEqual([{ type: 'abort_in_flight', generation: 2 }, { type: 'broadcast_state' }])
+
+    // Successful replacement transitions cleanly to active.
+    const activatedV2 = transitionLifecycleState(replaced.nextState, {
+      type: 'activate_success',
+      generation: 2,
+      handle: h2
+    })
+    expect(activatedV2.nextState).toEqual({
+      kind: 'active',
+      generation: 2,
+      handle: h2,
+      crashTimestamps: []
+    })
+  })
 })
 
 describe('pathContainment', () => {

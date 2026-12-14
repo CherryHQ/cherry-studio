@@ -12,6 +12,7 @@ import type { HostRpcBinding, JsonValue, RpcPeer, SandboxSpec } from '@cherrystu
 import { BaseService, type ServiceConstructor } from '@main/core/lifecycle'
 import { getDependencies } from '@main/core/lifecycle/decorators'
 import { createScopedProxyDispatcher } from '@main/services/proxy/NodeProxyBackend'
+import { ProxyService } from '@main/services/proxy/ProxyService'
 import { SandboxService } from '@main/services/SandboxService'
 
 import { PluginRegistryService } from '../../PluginRegistryService'
@@ -393,7 +394,14 @@ describe('PluginHostService', () => {
       proxyService: {
         appliedProxyKey: 'fixed_servers|http://user:secretpass@127.0.0.1:8888|',
         createScopedDispatcher: vi.fn() as any,
-        resolveActiveUpstreamProxyUrl: vi.fn(async () => 'http://user:secretpass@127.0.0.1:8888')
+        ensureNodeRoutingReady: vi.fn(async () => ({
+          version: 1,
+          key: 'fixed_servers|http://user:secretpass@127.0.0.1:8888|',
+          endpoint: null,
+          bypassRules: [],
+          upstreamProxyUrl: 'http://user:secretpass@127.0.0.1:8888'
+        })),
+        resolveActiveUpstreamProxyUrl: ProxyService.prototype.resolveActiveUpstreamProxyUrl
       },
       storageDir,
       sandboxPluginDir: bundleDir,

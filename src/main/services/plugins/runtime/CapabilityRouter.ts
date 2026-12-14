@@ -116,6 +116,12 @@ export interface CapabilityRouterOptions {
   readonly networkBroker: PluginNetworkBroker
   readonly isGenerationActive: (pluginId: string, generation: number) => boolean
   readonly resolvePolicy: (pluginId: string, generation?: number) => PluginPolicySnapshot
+  readonly isEntityScopeAllowed?: (
+    caller: VerifiedCaller,
+    policy: PluginPolicySnapshot,
+    entityType: EntityType,
+    entityId: string
+  ) => boolean
   readonly persistCache?: CapabilityPersistCacheAdapter
   readonly eventBroadcaster?: CapabilityEventBroadcaster
   readonly defaultMaxConcurrent?: number
@@ -849,7 +855,7 @@ export class CapabilityRouter {
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_ENTITY_GET, (params, ctx) => {
       const entityType = assertValidEntityType(assertStringField(params, 'entityType'))
       const entityId = assertStringField(params, 'entityId')
-      assertEntityScope(ctx.policy, ctx.caller.pluginId, entityType, entityId)
+      this.assertEntityScope(ctx, entityType, entityId)
       const namespace = assertStringField(params, 'namespace')
       const key = assertStringField(params, 'key')
       ctx.assertActive()
@@ -860,7 +866,7 @@ export class CapabilityRouter {
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_ENTITY_SET, (params, ctx) => {
       const entityType = assertValidEntityType(assertStringField(params, 'entityType'))
       const entityId = assertStringField(params, 'entityId')
-      assertEntityScope(ctx.policy, ctx.caller.pluginId, entityType, entityId)
+      this.assertEntityScope(ctx, entityType, entityId)
       const namespace = assertStringField(params, 'namespace')
       const key = assertStringField(params, 'key')
       ctx.assertActive()
@@ -870,7 +876,7 @@ export class CapabilityRouter {
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_ENTITY_DELETE, (params, ctx) => {
       const entityType = assertValidEntityType(assertStringField(params, 'entityType'))
       const entityId = assertStringField(params, 'entityId')
-      assertEntityScope(ctx.policy, ctx.caller.pluginId, entityType, entityId)
+      this.assertEntityScope(ctx, entityType, entityId)
       const namespace = assertStringField(params, 'namespace')
       const key = assertStringField(params, 'key')
       ctx.assertActive()
@@ -881,7 +887,7 @@ export class CapabilityRouter {
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_ENTITY_LIST_BY_ENTITY, (params, ctx) => {
       const entityType = assertValidEntityType(assertStringField(params, 'entityType'))
       const entityId = assertStringField(params, 'entityId')
-      assertEntityScope(ctx.policy, ctx.caller.pluginId, entityType, entityId)
+      this.assertEntityScope(ctx, entityType, entityId)
       const namespace = params.namespace === undefined ? undefined : assertStringField(params, 'namespace')
       ctx.assertActive()
       return store.listByEntity(ctx.caller.pluginId, entityType, entityId, namespace) as unknown as JsonValue
@@ -896,7 +902,7 @@ export class CapabilityRouter {
         if (typeof id !== 'string') {
           throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Each entityId must be a string')
         }
-        assertEntityScope(ctx.policy, ctx.caller.pluginId, entityType, id)
+        this.assertEntityScope(ctx, entityType, id)
         return id
       })
       const namespace = assertStringField(params, 'namespace')
@@ -915,7 +921,7 @@ export class CapabilityRouter {
           if (op.op === 'assertEntityRevision' || op.op === 'setEntity' || op.op === 'deleteEntity') {
             const entityType = assertValidEntityType(assertStringField(op, 'entityType'))
             const entityId = assertStringField(op, 'entityId')
-            assertEntityScope(ctx.policy, ctx.caller.pluginId, entityType, entityId)
+            this.assertEntityScope(ctx, entityType, entityId)
           }
         }
       }
@@ -1013,6 +1019,19 @@ export class CapabilityRouter {
     all[pluginId] = bucket
     this.persistCache.setAll(all)
   }
+
+  private assertEntityScope(ctx: CapabilityCallContext, entityType: EntityType, entityId: string): void {
+    const allowed = this.options.isEntityScopeAllowed
+      ? this.options.isEntityScopeAllowed(ctx.caller, ctx.policy, entityType, entityId)
+      : Boolean(ctx.policy.allowedEntityScopes?.[entityType]?.includes(entityId))
+    if (!allowed) {
+      throw new PluginError(
+        PluginErrorCode.PERMISSION_DENIED,
+        `Plugin "${ctx.caller.pluginId}" lacks scope for ${entityType}:${entityId}`,
+        { outcome: 'not-dispatched' }
+      )
+    }
+  }
 }
 
 function assertCacheTier(tier: unknown): 'memory' | 'persist' {
@@ -1030,23 +1049,6 @@ function assertValidEntityType(entityType: string): EntityType {
     })
   }
   return parsed.data
-}
-
-function assertEntityScope(
-  policy: PluginPolicySnapshot,
-  pluginId: string,
-  entityType: EntityType,
-  entityId: string
-): void {
-  const scopes = policy.allowedEntityScopes
-  const allowed = scopes?.[entityType]
-  if (!allowed || !allowed.includes(entityId)) {
-    throw new PluginError(
-      PluginErrorCode.PERMISSION_DENIED,
-      `Plugin "${pluginId}" lacks scope for ${entityType}:${entityId}`,
-      { outcome: 'not-dispatched' }
-    )
-  }
 }
 
 function assertCacheKey(key: unknown): string {

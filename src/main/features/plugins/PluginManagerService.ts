@@ -74,7 +74,6 @@ const logger = loggerService.withContext('PluginManagerService')
 
 const PREVIEW_TTL_MS = 15 * 60 * 1000
 const PREVIEW_SWEEP_INTERVAL_MS = 60 * 1000
-const SKILLS_ONLY_MARKER_DIR = '.cherry-skills-only'
 
 export interface PluginInstallConfirmOptions {
   readonly approvePermissionExpansion?: boolean
@@ -866,6 +865,7 @@ export class PluginManagerService extends BaseService {
             version: finalParsed.version,
             digest: params.digest,
             installState: enabled ? 'installed-enabled' : 'installed-disabled',
+            installMode: params.parseMode === 'skills-only' ? 'skills-only' : 'auto',
             grantsJson: resolvedGrants.grants
           })
           pluginComponentService.syncKindTx(tx, pluginId, 'skill', preparedSkills!.componentEntries)
@@ -886,7 +886,7 @@ export class PluginManagerService extends BaseService {
         if (runtimeSynced || grantsNarrowed) {
           if (previousRow && (await this.pathExists(finalPackageDir))) {
             try {
-              const prevParsed = await this.parseInstalledPackage(pluginId, finalPackageDir, finalDataDir)
+              const prevParsed = await this.parseInstalledPackage(pluginId, finalPackageDir, finalDataDir, previousRow)
               await this.syncInstalledServerRuntime(
                 pluginId,
                 previousRow.version ?? prevParsed.version,
@@ -929,14 +929,6 @@ export class PluginManagerService extends BaseService {
 
       if (hasBackup) {
         await fs.promises.rm(backupDir, { recursive: true, force: true }).catch(() => {})
-      }
-
-      if (params.parseMode === 'skills-only') {
-        const markerPath = this.getSkillsOnlyMarkerPath(pluginId)
-        await fs.promises.mkdir(path.dirname(markerPath), { recursive: true })
-        await fs.promises.writeFile(markerPath, '1\n', 'utf8')
-      } else {
-        await this.removeSkillsOnlyMarker(pluginId)
       }
 
       const metadata = toCatalogMetadata(finalParsed)
@@ -1080,7 +1072,6 @@ export class PluginManagerService extends BaseService {
       this.purgePluginDir('feature.plugins.cache', pluginId)
       this.purgePluginDir('feature.plugins.data', pluginId)
       this.purgePluginDir('feature.plugins.packages', pluginId)
-      await this.removeSkillsOnlyMarker(pluginId)
 
       application.get('DbService').withWriteTx((tx) => {
         pluginInstallationService.deleteByIdTx(tx, pluginId)
@@ -1206,7 +1197,7 @@ export class PluginManagerService extends BaseService {
     let serverRuntime = cached && cached.digest === row.digest ? cached.metadata.serverRuntime : undefined
     if (!serverRuntime && (await this.pathExists(packageDir))) {
       const dataDir = application.getPath('feature.plugins.data', pluginId)
-      const parsed = await this.parseInstalledPackage(pluginId, packageDir, dataDir)
+      const parsed = await this.parseInstalledPackage(pluginId, packageDir, dataDir, row)
       this.metadataCache.set(pluginId, { digest: row.digest, metadata: toCatalogMetadata(parsed) })
       serverRuntime = parsed.serverRuntime
     }
@@ -1244,22 +1235,14 @@ export class PluginManagerService extends BaseService {
     }
   }
 
-  private getSkillsOnlyMarkerPath(pluginId: string): string {
-    return path.join(application.getPath('feature.plugins.packages'), SKILLS_ONLY_MARKER_DIR, `${pluginId}.marker`)
-  }
-
-  private async removeSkillsOnlyMarker(pluginId: string): Promise<void> {
-    const markerPath = this.getSkillsOnlyMarkerPath(pluginId)
-    await fs.promises.rm(markerPath, { force: true }).catch(() => {})
-    await fs.promises.rmdir(path.dirname(markerPath)).catch(() => {})
-  }
-
   private async parseInstalledPackage(
     pluginId: string,
     packageDir: string,
-    dataDir: string
+    dataDir: string,
+    row?: Pick<PluginInstallationRow, 'installMode' | 'grantsJson'> | null
   ): Promise<ParsedPluginPackage> {
-    if (await this.pathExists(this.getSkillsOnlyMarkerPath(pluginId))) {
+    const effectiveRow = row !== undefined ? row : pluginInstallationService.getById(pluginId)
+    if (effectiveRow?.installMode === 'skills-only') {
       return parsePluginPackage(packageDir, {
         pluginDataDir: dataDir,
         fallbackName: pluginId,
@@ -1268,9 +1251,31 @@ export class PluginManagerService extends BaseService {
       })
     }
 
+    const projectedSkillComponents = pluginComponentService.listByPluginAndKind(pluginId, 'skill')
     const hasProjectedSkills =
-      pluginComponentService.listByPluginAndKind(pluginId, 'skill').length > 0 ||
-      agentGlobalSkillService.listBySourcePluginId(pluginId).length > 0
+      projectedSkillComponents.length > 0 || agentGlobalSkillService.listBySourcePluginId(pluginId).length > 0
+    const projectedMcpCount =
+      pluginComponentService.listByPluginAndKind(pluginId, 'mcp').length +
+      mcpServerService.listBySourcePluginId(pluginId).length
+    // Legacy rows predating `install_mode` and `grants_json` must never silently activate a server runtime.
+    const isLegacyPreServerRow =
+      effectiveRow != null && effectiveRow.installMode == null && effectiveRow.grantsJson == null
+
+    if (
+      isLegacyPreServerRow &&
+      hasProjectedSkills &&
+      projectedMcpCount === 0 &&
+      (await this.pathExists(path.join(packageDir, 'SKILL.md')))
+    ) {
+      return parsePluginPackage(packageDir, {
+        pluginDataDir: dataDir,
+        fallbackName: pluginId,
+        pluginIdOverride: pluginId,
+        parseMode: 'skills-only'
+      })
+    }
+
+    const projectedSkillKeys = new Set(projectedSkillComponents.map((component) => component.componentKey))
 
     try {
       const parsed = await parsePluginPackage(packageDir, {
@@ -1278,11 +1283,23 @@ export class PluginManagerService extends BaseService {
         fallbackName: pluginId,
         pluginIdOverride: pluginId
       })
-      if (!hasProjectedSkills || (parsed.id === pluginId && parsed.skills.length > 0)) {
+      const parsedSkillIds = new Set(parsed.skills.map((skill) => skill.id))
+      const matchesProjectedSkills =
+        !hasProjectedSkills ||
+        (parsed.id === pluginId &&
+          parsed.skills.length > 0 &&
+          [...projectedSkillKeys].every((skillId) => parsedSkillIds.has(skillId)))
+
+      if (matchesProjectedSkills || effectiveRow?.installMode === 'auto') {
+        if (isLegacyPreServerRow && parsed.serverRuntime) {
+          const withoutServer = { ...parsed }
+          delete (withoutServer as { serverRuntime?: unknown }).serverRuntime
+          return withoutServer
+        }
         return parsed
       }
     } catch (error) {
-      if (!hasProjectedSkills) {
+      if (!hasProjectedSkills || effectiveRow?.installMode === 'auto') {
         throw error
       }
     }
@@ -1320,7 +1337,7 @@ export class PluginManagerService extends BaseService {
       const packageDir = application.getPath('feature.plugins.packages', current.id)
       const dataDir = application.getPath('feature.plugins.data', current.id)
       try {
-        const parsed = await this.parseInstalledPackage(current.id, packageDir, dataDir)
+        const parsed = await this.parseInstalledPackage(current.id, packageDir, dataDir, current)
         const metadata = toCatalogMetadata(parsed)
         this.metadataCache.set(current.id, { digest: current.digest, metadata })
         return buildCatalogItem(current, this.hydrateProjectedIds(current.id, metadata), currentLiveSummary)
@@ -1360,7 +1377,7 @@ export class PluginManagerService extends BaseService {
       if (!(await this.pathExists(packageDir))) continue
       const dataDir = application.getPath('feature.plugins.data', row.id)
       try {
-        const parsed = await this.parseInstalledPackage(row.id, packageDir, dataDir)
+        const parsed = await this.parseInstalledPackage(row.id, packageDir, dataDir, row)
         this.metadataCache.set(row.id, { digest: row.digest, metadata: toCatalogMetadata(parsed) })
         if (!parsed.serverRuntime) continue
         await this.syncInstalledServerRuntime(
@@ -1441,7 +1458,12 @@ export class PluginManagerService extends BaseService {
     const existingDataDir = application.getPath('feature.plugins.data', existingRow.id)
     let existingParsed: ParsedPluginPackage
     try {
-      existingParsed = await this.parseInstalledPackage(existingRow.id, existingPackageDir, existingDataDir)
+      existingParsed = await this.parseInstalledPackage(
+        existingRow.id,
+        existingPackageDir,
+        existingDataDir,
+        existingRow
+      )
     } catch {
       throw new IpcError(
         IpcErrorCode.VALIDATION_FAILED,

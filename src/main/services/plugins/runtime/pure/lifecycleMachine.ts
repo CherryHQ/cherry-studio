@@ -21,6 +21,7 @@ export type PluginLifecycleState<THandle = unknown> =
       readonly generation: number
       readonly handlePromise: Promise<THandle>
       readonly crashTimestamps?: readonly number[]
+      readonly rollbackOnFailure?: boolean
     }
   | {
       readonly kind: 'active'
@@ -59,6 +60,7 @@ export type PluginLifecycleState<THandle = unknown> =
 
 export type PluginLifecycleEvent<THandle = unknown> =
   | { readonly type: 'activate_start'; readonly handlePromise: Promise<THandle> }
+  | { readonly type: 'replace_activating_start'; readonly handlePromise: Promise<THandle> }
   | { readonly type: 'activate_success'; readonly generation: number; readonly handle: THandle }
   | { readonly type: 'activate_failure'; readonly generation: number; readonly error: string }
   | { readonly type: 'update_start'; readonly nextPromise: Promise<THandle> }
@@ -154,9 +156,19 @@ function handleCrashEvent<THandle>(
 ): LifecycleTransitionResult<THandle> {
   if (state.kind === 'activating' && state.generation === event.generation) {
     const gen = nextGeneration(state)
+    const effects: PluginLifecycleEffect<THandle>[] = [
+      { type: 'abort_in_flight', generation: event.generation },
+      { type: 'broadcast_state' }
+    ]
+    if (state.rollbackOnFailure) {
+      return {
+        nextState: { kind: 'dormant', generation: gen, crashTimestamps: state.crashTimestamps ?? [] },
+        effects
+      }
+    }
     return {
       nextState: { kind: 'faulted', generation: gen, lastError: event.error },
-      effects: [{ type: 'abort_in_flight', generation: event.generation }, { type: 'broadcast_state' }]
+      effects
     }
   }
 
@@ -280,6 +292,26 @@ export function transitionLifecycleState<THandle = unknown>(
       }
     }
 
+    case 'replace_activating_start': {
+      if (state.kind !== 'activating') {
+        return { nextState: state, effects: [] }
+      }
+      const generation = nextGeneration(state)
+      return {
+        nextState: {
+          kind: 'activating',
+          generation,
+          handlePromise: event.handlePromise,
+          crashTimestamps: state.crashTimestamps,
+          rollbackOnFailure: true
+        },
+        effects: [
+          { type: 'abort_in_flight', generation: state.generation },
+          { type: 'begin_activation', generation }
+        ]
+      }
+    }
+
     case 'activate_success': {
       if (state.kind !== 'activating' || state.generation !== event.generation) {
         return {
@@ -303,9 +335,19 @@ export function transitionLifecycleState<THandle = unknown>(
         return { nextState: state, effects: [] }
       }
       const generation = nextGeneration(state)
+      const effects: PluginLifecycleEffect<THandle>[] = [
+        { type: 'abort_in_flight', generation: state.generation },
+        { type: 'broadcast_state' }
+      ]
+      if (state.rollbackOnFailure) {
+        return {
+          nextState: { kind: 'dormant', generation, crashTimestamps: state.crashTimestamps ?? [] },
+          effects
+        }
+      }
       return {
         nextState: { kind: 'faulted', generation, lastError: event.error },
-        effects: [{ type: 'abort_in_flight', generation: state.generation }, { type: 'broadcast_state' }]
+        effects
       }
     }
 
