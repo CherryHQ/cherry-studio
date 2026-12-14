@@ -44,6 +44,7 @@ interface Resource {
   core?: GhosttyTerminalCore
   themeSignature?: string
   integration?: ShellIntegration
+  guardedInput: boolean
   programRevision: number
   views: Map<
     string,
@@ -343,9 +344,10 @@ export class TerminalHost {
           return rejected('unsupported')
         if (command.commandId !== facts.commandId || command.programRevision !== facts.programRevision)
           return rejected('stale_control')
-        // A compound command shares one input target across its foreground programs.
+        if (command.kind === 'input' && !resource.guardedInput) return rejected('unsupported')
         data = command.kind === 'interrupt' ? '\x03' : command.data
         if (!data || data.includes('\0') || Buffer.byteLength(data) > 32 * 1024) return rejected('unsupported')
+        if (resource.writes >= 2) return rejected('busy')
         claim()
       } else {
         if (resource.state.control.kind !== 'user') return rejected('stale_control')
@@ -384,7 +386,7 @@ export class TerminalHost {
       }
       if (
         (resource.state.shellFacts?.kind !== 'program' ||
-          [3, 4, 26].some((code) => data.includes(String.fromCharCode(code)))) &&
+          (command.actor.kind === 'user' && [3, 4, 26].some((code) => data.includes(String.fromCharCode(code))))) &&
         data
       )
         resource.state.shellFacts = { kind: 'unknown' }
@@ -427,14 +429,17 @@ export class TerminalHost {
   private async start(command: Extract<TerminalMutation['command'], { kind: 'start' }>): Promise<TerminalReceipt> {
     let { launch } = command
     const token = randomUUID()
+    let guardedInput = false
     if (launch.kind === 'pty' && this.init.integrationDirectory && launch.shell !== 'other') {
       const userShell = command.context.contextId === 'user-terminal' && command.context.bindingId === 'user-terminal'
+      guardedInput = !userShell && (launch.shell === 'bash' || launch.shell === 'zsh')
       const directory = this.init.integrationDirectory
       launch = {
         ...launch,
         env: {
           ...launch.env,
           CHERRY_TERMINAL_TOKEN: token,
+          ...(launch.shell !== 'powershell' && { CHERRY_TERMINAL_DRAIN: guardedInput ? '1' : '0' }),
           ...(launch.shell === 'bash' && { CHERRY_TERMINAL_USER_SHELL: userShell ? '1' : '0' }),
           ...(launch.shell === 'zsh'
             ? {
@@ -478,6 +483,7 @@ export class TerminalHost {
         shellFacts: { kind: 'unknown' }
       },
       capture,
+      guardedInput,
       programRevision: 0,
       views: new Map(),
       writes: 0,
@@ -541,7 +547,21 @@ export class TerminalHost {
       })
     }
     if (launch.kind === 'pty' && this.init.integrationDirectory && launch.shell !== 'other')
-      resource.integration = new ShellIntegration(token, (event) => this.shellEvent(resource, event))
+      resource.integration = new ShellIntegration(
+        token,
+        (event) => this.shellEvent(resource, event),
+        (challenge) => {
+          if (!resource.guardedInput || resource.state.cleanup !== 'none') return
+          // Fence new Agent writes before appending the delimiter behind all accepted input.
+          resource.state.shellFacts = { kind: 'unknown' }
+          this.changed(resource)
+          void this.write(resource, '\r' + challenge + '\r')
+            .then((ok) => {
+              if (!ok) return this.stop(resource, 'host_stopped')
+            })
+            .catch(() => this.stop(resource, 'host_stopped'))
+        }
+      )
     this.resources.register(command.id, resource)
     this.changed(resource)
     try {

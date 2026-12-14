@@ -133,6 +133,38 @@ describe.skipIf(process.platform === 'win32').each([
       await vi.waitFor(() => expect(state().command).toMatchObject({ id: 'second', status: 'completed', exitCode: 0 }))
       const output = () => Buffer.from(item.host.read(item.host.init.host, id, 0, 60 * 1024).data).toString()
       expect(output()).toContain('STATE:persisted')
+      if (shell === 'bash') {
+        const send = (data: string) => {
+          const facts = state().shellFacts
+          if (facts?.kind !== 'program') throw new Error('No running block')
+          return item.run({
+            kind: 'input',
+            id,
+            actor,
+            controlRevision: state().controlRevision,
+            commandId: facts.commandId,
+            programRevision: facts.programRevision,
+            data
+          })
+        }
+        await command('printf "ready:%s" reader; read -r answer', 'single')
+        await vi.waitFor(() => expect(output()).toContain('ready:reader'))
+        await send('yes\nexport CHERRY_LEFTOVER=unexpected\n')
+        await vi.waitFor(() => expect(state().command?.status).toBe('completed'))
+        await command('printf "leftover:%s" "${CHERRY_LEFTOVER-none}"', 'check')
+        await vi.waitFor(() => expect(state().command?.status).toBe('completed'))
+        expect(output()).toContain('leftover:none')
+        await command(
+          'printf "ready:%s" cat; cat; printf "ready:%s" second; read -r second; printf "got:%s" "$second"',
+          'compound'
+        )
+        await vi.waitFor(() => expect(output()).toContain('ready:cat'))
+        await send('\x04')
+        await vi.waitFor(() => expect(output()).toContain('ready:second'))
+        await send('still-active\n')
+        await vi.waitFor(() => expect(output()).toContain('got:still-active'))
+        await vi.waitFor(() => expect(state().command?.status).toBe('completed'))
+      }
       if (shell === 'zsh') {
         await command('printf "PROFILE:%s:%s\\n" "$CHERRY_PROFILE_ORDER" "${ZDOTDIR-unset}"', 'profile')
         await vi.waitFor(() =>
