@@ -2998,7 +2998,57 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "SinoGate - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://api.sinogate.ai"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.sinogate.ai/v1"
+        }
+      },
+      "id": "sinogate",
+      "metadata": {
+        "website": {
+          "apiKey": "https://sinogate.ai/app/keys",
+          "docs": "https://sinogate.ai/docs",
+          "models": "https://sinogate.ai/models",
+          "official": "https://sinogate.ai"
+        }
+      },
+      "name": "SinoGate"
+    },
+    {
+      "availableInEditions": ["global", "cn"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "深空渡 - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://api.shenkongdu.com"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.shenkongdu.com/v1"
+        }
+      },
+      "id": "shenkongdu",
+      "metadata": {
+        "website": {
+          "apiKey": "https://shenkongdu.com/app/keys",
+          "docs": "https://shenkongdu.com/docs",
+          "models": "https://shenkongdu.com/models",
+          "official": "https://shenkongdu.com"
+        }
+      },
+      "name": "深空渡"
     }
   ],
-  "version": "62fc3b9b203e6d18"
+  "version": "42ce2313332dfa0e"
 }

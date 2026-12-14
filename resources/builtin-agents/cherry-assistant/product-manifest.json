@@ -1183,6 +1183,14 @@
       {
         "id": "commandcode",
         "name": "Command Code"
+      },
+      {
+        "id": "sinogate",
+        "name": "SinoGate"
+      },
+      {
+        "id": "shenkongdu",
+        "name": "深空渡"
       }
     ]
   },
