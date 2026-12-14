@@ -12,7 +12,7 @@ import { PermissionDeniedError } from '../grants'
 import { installationOf } from '../install/installer'
 import { networkHiddenBudget, networkLimiter, QuotaExceededError } from './quota'
 
-export const MINI_APP_FETCH_MAX_BODY_BYTES = 5 * 1024 * 1024
+const MINI_APP_FETCH_MAX_BODY_BYTES = 5 * 1024 * 1024
 
 /**
  * Mirrors the browser's forbidden-header list, minus what does not apply here.
@@ -49,7 +49,7 @@ const forwardsHeader = (name: string) => !UNFORWARDED_HEADERS.has(name) && !name
 export const MINI_APP_FETCH_TIMEOUT_MS = 30_000
 /** Design §9 freezes the REQUEST body at 1 MB; these are the same limit either side of base64. */
 export const MINI_APP_FETCH_MAX_REQUEST_BYTES = 1024 * 1024
-export const MINI_APP_FETCH_MAX_REQUEST_CHARS = Math.ceil(MINI_APP_FETCH_MAX_REQUEST_BYTES / 3) * 4 + 4
+const MINI_APP_FETCH_MAX_REQUEST_CHARS = Math.ceil(MINI_APP_FETCH_MAX_REQUEST_BYTES / 3) * 4 + 4
 
 const FetchParams = z.object({
   url: z.string().max(2048),

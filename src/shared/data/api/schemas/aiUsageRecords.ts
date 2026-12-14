@@ -17,10 +17,10 @@ import {
 import { CURRENCY, type Currency, objectValues } from '../../types/model'
 import type { CursorPaginationParams, CursorPaginationResponse } from '../types'
 
-export const AI_USAGE_RECORD_DEFAULT_LIMIT = 50
-export const AI_USAGE_RECORD_MAX_LIMIT = 200
-export const AI_USAGE_RECORD_AGGREGATE_DEFAULT_LIMIT = 10
-export const AI_USAGE_RECORD_AGGREGATE_MAX_LIMIT = 50
+const AI_USAGE_RECORD_DEFAULT_LIMIT = 50
+const AI_USAGE_RECORD_MAX_LIMIT = 200
+const AI_USAGE_RECORD_AGGREGATE_DEFAULT_LIMIT = 10
+const AI_USAGE_RECORD_AGGREGATE_MAX_LIMIT = 50
 export const AI_USAGE_RECORD_MAX_RANGE_DAYS = 366
 
 const CurrencySchema = z.enum(objectValues(CURRENCY))
@@ -45,7 +45,7 @@ function validateTimeRange(value: { from: number; to: number }, ctx: z.Refinemen
   }
 }
 
-export const AiUsageRecordListSortBySchema = z.enum([
+const AiUsageRecordListSortBySchema = z.enum([
   'createdAt',
   'totalTokens',
   'cost',
@@ -53,7 +53,7 @@ export const AiUsageRecordListSortBySchema = z.enum([
   'tokensPerSecond'
 ])
 export type AiUsageRecordListSortBy = z.infer<typeof AiUsageRecordListSortBySchema>
-export const AiUsageRecordSortOrderSchema = z.enum(['asc', 'desc'])
+const AiUsageRecordSortOrderSchema = z.enum(['asc', 'desc'])
 export type AiUsageRecordSortOrder = z.infer<typeof AiUsageRecordSortOrderSchema>
 
 export const AiUsageRecordListQuerySchema = z
@@ -89,15 +89,15 @@ export const AiUsageRecordListQuerySchema = z
     }
   })
 export type AiUsageRecordListQuery = z.infer<typeof AiUsageRecordListQuerySchema>
-export type AiUsageRecordListQueryParams = z.input<typeof AiUsageRecordListQuerySchema> & CursorPaginationParams
+type AiUsageRecordListQueryParams = z.input<typeof AiUsageRecordListQuerySchema> & CursorPaginationParams
 export type AiUsageRecordGroupFilter = Pick<
   AiUsageRecordListQuery,
   'providerId' | 'modelId' | 'sourceType' | 'sourceId' | 'apiKeyId' | 'apiKeyAttribution' | 'authMethod'
 >
 
-export const AiUsageRecordGroupBySchema = z.enum(['provider', 'apiKey', 'model', 'source'])
+const AiUsageRecordGroupBySchema = z.enum(['provider', 'apiKey', 'model', 'source'])
 export type AiUsageRecordGroupBy = z.infer<typeof AiUsageRecordGroupBySchema>
-export const AiUsageRecordMetricSchema = z.enum(['tokens', 'requests', 'cost'])
+const AiUsageRecordMetricSchema = z.enum(['tokens', 'requests', 'cost'])
 export type AiUsageRecordMetric = z.infer<typeof AiUsageRecordMetricSchema>
 
 const AggregateQueryFields = {

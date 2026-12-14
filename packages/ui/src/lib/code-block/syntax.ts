@@ -1,7 +1,7 @@
 import { HighlightStyle } from '@codemirror/language'
 import { tags } from '@lezer/highlight'
 
-export const CODE_BLOCK_SYNTAX = [
+const CODE_BLOCK_SYNTAX = [
   { role: 'keyword', tag: tags.keyword },
   { role: 'comment', tag: tags.comment },
   { role: 'string', tag: [tags.string, tags.regexp, tags.escape] },

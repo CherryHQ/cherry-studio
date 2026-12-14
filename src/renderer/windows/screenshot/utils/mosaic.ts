@@ -15,7 +15,7 @@ import type { MosaicAnnotation, SelectionRect } from '../types'
  * `fillRect` calls — is in selection-local LOGICAL pixels. Only the sampling index
  * into `imageData` converts to physical.
  */
-export function drawMosaic(
+function drawMosaic(
   ctx: CanvasRenderingContext2D,
   annotation: MosaicAnnotation,
   imageData: ImageData,

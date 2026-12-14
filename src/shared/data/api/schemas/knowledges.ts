@@ -77,9 +77,9 @@ export const UpdateKnowledgeBaseSchema = KnowledgeBaseEntitySchema.pick(KNOWLEDG
   })
 export type UpdateKnowledgeBaseDto = z.input<typeof UpdateKnowledgeBaseSchema>
 
-export const KNOWLEDGE_ITEMS_DEFAULT_LIMIT = 20
+const KNOWLEDGE_ITEMS_DEFAULT_LIMIT = 20
 export const KNOWLEDGE_ITEMS_MAX_LIMIT = 100
-export const KNOWLEDGE_BASES_DEFAULT_LIMIT = 20
+const KNOWLEDGE_BASES_DEFAULT_LIMIT = 20
 export const KNOWLEDGE_BASES_MAX_LIMIT = 100
 
 export const ListKnowledgeBasesQuerySchema = z.strictObject({
@@ -92,7 +92,7 @@ export const ListKnowledgeBasesQuerySchema = z.strictObject({
   sortOrder: z.enum(['asc', 'desc']).optional()
 })
 
-export type ListKnowledgeBasesQueryParams = z.input<typeof ListKnowledgeBasesQuerySchema>
+type ListKnowledgeBasesQueryParams = z.input<typeof ListKnowledgeBasesQuerySchema>
 export type ListKnowledgeBasesQuery = z.output<typeof ListKnowledgeBasesQuerySchema>
 export type KnowledgeBaseListItem = KnowledgeBase & {
   itemCount: number
@@ -108,7 +108,7 @@ export interface KnowledgeBaseListResponse extends CursorPaginationResponse<Know
  * using cursor-based pagination (keyset on `directoryRank ASC` / `createdAt DESC` /
  * `id ASC`) so concurrent inserts during polling never duplicate or skip rows across pages.
  */
-export const KnowledgeItemSortBySchema = z.enum(['name', 'type', 'status', 'updatedAt'])
+const KnowledgeItemSortBySchema = z.enum(['name', 'type', 'status', 'updatedAt'])
 
 export const ListKnowledgeItemsQuerySchema = z.strictObject({
   /** Cursor returned by the previous page. Omitted for the first page. */
@@ -134,7 +134,7 @@ export type ReorderKnowledgeBaseDto = z.infer<typeof ReorderKnowledgeBaseSchema>
 
 // This schema declares `cursor` + `limit` inline (above), so `z.input` already covers the
 // cursor-pagination params and the `& CursorPaginationParams` intersection would be redundant.
-export type ListKnowledgeItemsQueryParams = z.input<typeof ListKnowledgeItemsQuerySchema>
+type ListKnowledgeItemsQueryParams = z.input<typeof ListKnowledgeItemsQuerySchema>
 export type ListKnowledgeItemsQuery = z.output<typeof ListKnowledgeItemsQuerySchema>
 
 export interface KnowledgeItemListResponse extends CursorPaginationResponse<KnowledgeItem> {

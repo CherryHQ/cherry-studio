@@ -1,4 +1,4 @@
-export type { CommandCheck, CommandCheckInput } from './checkCommand'
+export type { CommandCheck } from './checkCommand'
 export { checkCommand, commandContextChangedReason } from './checkCommand'
 export type { CommandDialect, CommandWord } from './commandParser'
 export type { CommandSemantics } from './commandSemantics'

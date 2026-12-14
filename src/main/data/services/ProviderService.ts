@@ -111,10 +111,10 @@ function rowToReasoningProviderContext(
  * through the `provider.set_logo` IpcApi command); the command orchestrator
  * passes a `LogoBindInput` here after creating the `file_entry`.
  */
-export type UpdateProviderInput = UpdateProviderDto & { logo?: LogoBindInput }
+type UpdateProviderInput = UpdateProviderDto & { logo?: LogoBindInput }
 
 /** Safe identity snapshot for the API key selected for one provider request. */
-export interface ProviderApiKeySnapshot {
+interface ProviderApiKeySnapshot {
   id: string
   label?: string
   masked: string
@@ -127,7 +127,7 @@ export interface ProviderApiKeySnapshot {
  * owns the final serving-credential receipt because a builder may replace this
  * selection with OAuth, IAM, or another provider-level credential.
  */
-export type ProviderApiKeySelection =
+type ProviderApiKeySelection =
   | ({ attribution: 'explicit' | 'matched' } & ProviderApiKeySnapshot)
   | { attribution: 'unknown' }
 

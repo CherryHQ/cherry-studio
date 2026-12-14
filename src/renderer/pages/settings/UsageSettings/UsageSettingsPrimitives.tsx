@@ -146,7 +146,7 @@ export function MetricStripSkeleton() {
   )
 }
 
-export function MetricSparkline({ values }: { values: number[] }) {
+function MetricSparkline({ values }: { values: number[] }) {
   const recentValues = values.slice(-64)
   const maxValue = Math.max(...recentValues, 0)
   const minValue = Math.min(...recentValues, maxValue)
@@ -180,7 +180,7 @@ export function MetricSparkline({ values }: { values: number[] }) {
   )
 }
 
-export function MetricDelta({
+function MetricDelta({
   change,
   label,
   formatDelta

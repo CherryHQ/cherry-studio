@@ -98,7 +98,7 @@ export const PromptBindingTargetParamsSchema = z.discriminatedUnion('targetType'
     targetId: PromptAgentBindingTargetSchema.shape.id
   })
 ])
-export type PromptBindingTargetParams = z.infer<typeof PromptBindingTargetParamsSchema>
+type PromptBindingTargetParams = z.infer<typeof PromptBindingTargetParamsSchema>
 
 // ============================================================================
 // API Schema Definitions

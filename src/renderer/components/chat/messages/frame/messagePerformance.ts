@@ -3,7 +3,7 @@ import type { MessageRuntimeSpan, MessageStats } from '@shared/data/types/messag
 
 export type MessagePerformanceLaneId = 'model' | 'tool' | 'approval' | 'other'
 
-export interface MessagePerformanceInterval {
+interface MessagePerformanceInterval {
   id: string
   lane: MessagePerformanceLaneId
   label?: string

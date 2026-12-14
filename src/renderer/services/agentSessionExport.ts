@@ -115,7 +115,7 @@ export async function agentSessionToMarkdown(
   return `# ${title}\n\n${await messagesToMarkdown(messages, exportReasoning, excludeCitations)}`
 }
 
-export async function agentSessionToPlainText(
+async function agentSessionToPlainText(
   session: AgentSessionExportTarget,
   options: AgentSessionExportOptions = {}
 ): Promise<string> {

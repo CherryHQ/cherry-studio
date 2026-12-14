@@ -21,7 +21,7 @@ export interface KnowledgeWebPage {
   markdown: string
 }
 
-export function sanitizeKnowledgeUrl(rawUrl: string): string {
+function sanitizeKnowledgeUrl(rawUrl: string): string {
   try {
     const sanitizedUrl = sanitizeUrl(rawUrl)
     const parsedRawUrl = new URL(rawUrl)

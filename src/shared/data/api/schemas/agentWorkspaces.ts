@@ -3,8 +3,8 @@ import * as z from 'zod'
 import type { OrderEndpoints } from './_endpointHelpers'
 
 export const AgentWorkspaceNameSchema = z.string().trim().min(1)
-export const AgentWorkspacePathSchema = z.string().min(1)
-export const AGENT_WORKSPACE_TYPES = ['user', 'system'] as const
+const AgentWorkspacePathSchema = z.string().min(1)
+const AGENT_WORKSPACE_TYPES = ['user', 'system'] as const
 export type AgentWorkspaceType = (typeof AGENT_WORKSPACE_TYPES)[number]
 export const AGENT_WORKSPACE_TYPE = {
   USER: 'user',

@@ -7,7 +7,7 @@ export const QUOTE_TOOLTIP_BODY_CLASS_NAME =
 const BLOCKQUOTE_TRAILING_NEWLINE_PATTERN = /(<\/blockquote>)\n$/
 const BLOCKQUOTE_PROMPT_PATTERN = /^<blockquote>\n\n([\s\S]*)\n<\/blockquote>$/
 
-export function formatQuoteTooltipContent(content: string | null | undefined): string | undefined {
+function formatQuoteTooltipContent(content: string | null | undefined): string | undefined {
   return content || undefined
 }
 

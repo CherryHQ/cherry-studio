@@ -124,5 +124,3 @@ export class StreamAdapterFactory {
     return Array.from(this.registry.keys())
   }
 }
-
-export default StreamAdapterFactory

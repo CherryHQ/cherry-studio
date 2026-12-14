@@ -70,12 +70,6 @@ export interface FileMetadata {
 export type PastedTextFileMetadata = FileMetadata & {
   composerFileKind: typeof COMPOSER_FILE_KIND.PASTED_TEXT
 }
-
-export type PdfFileMetadata = FileMetadata & {
-  ext: '.pdf'
-}
-
-export type { ImageFileMetadata } from '@shared/data/types/legacyFile'
 export { isImageFileMetadata } from '@shared/data/types/legacyFile'
 
 export const isPastedTextFileMetadata = (file: unknown): file is PastedTextFileMetadata => {

@@ -15,7 +15,7 @@ import {
   resolveAcpToolName
 } from '@cherrystudio/agent-runtime-acp/tools'
 
-export type GrokToolName =
+type GrokToolName =
   | 'bash'
   | 'shell'
   | 'run_command'

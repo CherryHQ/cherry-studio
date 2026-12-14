@@ -55,7 +55,7 @@ import {
 } from '@shared/ai/builtinTools'
 
 /** One live read of the agent's knowledge grant. */
-export interface KnowledgeAccess {
+interface KnowledgeAccess {
   /** Built-in Assistant can use every knowledge base without a configured binding. */
   allKnowledgeBases: boolean
   /** `resolveKnowledgeBaseScope(binding, composerSelection)`; empty means neither source granted access. */

@@ -6,7 +6,7 @@ import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 import { createImageGenerationModel, type ImageGenerationTransport } from '../imageGenerationModel'
 import { createModelscopeTransport, DEFAULT_MODELSCOPE_BASE_URL } from './modelscopeTransport'
 
-export const MODELSCOPE_PROVIDER_NAME = 'modelscope' as const
+const MODELSCOPE_PROVIDER_NAME = 'modelscope' as const
 
 export interface ModelscopeProviderSettings {
   apiKey?: string

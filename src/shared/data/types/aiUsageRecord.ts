@@ -25,7 +25,7 @@ export type AiUsageRecordMessageKind = z.infer<typeof AiUsageRecordMessageKindSc
 export const AiUsageRecordCostSourceSchema = z.enum(['provider', 'computed'])
 export type AiUsageRecordCostSource = z.infer<typeof AiUsageRecordCostSourceSchema>
 
-export const AiUsageCostBreakdownSchema = z.strictObject({
+const AiUsageCostBreakdownSchema = z.strictObject({
   input: FiniteNonnegativeNumberSchema.optional(),
   output: FiniteNonnegativeNumberSchema.optional(),
   cacheRead: FiniteNonnegativeNumberSchema.optional(),
@@ -115,7 +115,7 @@ export type AiUsageRecordModality = z.infer<typeof AiUsageRecordModalitySchema>
 export const AiUsageRecordSourceTypeSchema = z.enum(['assistant', 'agent', 'mini-app'])
 export type AiUsageRecordSourceType = z.infer<typeof AiUsageRecordSourceTypeSchema>
 
-export const AiUsageRecordEntrySchema = z.strictObject({
+const AiUsageRecordEntrySchema = z.strictObject({
   /** UUIDv7 (time-ordered), auto-generated */
   id: z.uuidv7(),
   /** Stable per-request idempotency key (plain snapshot, NOT a FK) */

@@ -14,7 +14,7 @@ import { ToolDisclosure } from '../shared/ToolDisclosure'
 import { useToolResponsePreview } from '../useToolResponsePreview'
 import type { MetaToolName } from './metaToolNames'
 
-export { isMetaToolName, META_TOOL_NAMES, type MetaToolName } from './metaToolNames'
+export { isMetaToolName } from './metaToolNames'
 
 interface Props {
   toolResponse: NormalToolResponse

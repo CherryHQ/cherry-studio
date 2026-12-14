@@ -82,7 +82,7 @@ function defaultIsFile(candidate: string): boolean {
 }
 
 /** Return true when an `os.release()` version string belongs to Windows 7/8/8.1 (NT major < 10). */
-export function isWindowsLegacyRelease(osRelease: string): boolean {
+function isWindowsLegacyRelease(osRelease: string): boolean {
   const match = /^(\d+)\./.exec(osRelease.trim())
   if (!match) return false
   return Number(match[1]) < 10

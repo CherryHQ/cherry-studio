@@ -13,7 +13,7 @@
  * registry-sourced model list (`modelListSource === 'registry'`) is returned by
  * the backend instead of an upstream API call.
  */
-export const CLAUDE_CODE_PROVIDER_ID = 'claude-code' as const
+const CLAUDE_CODE_PROVIDER_ID = 'claude-code' as const
 
 /** True for the canonical, undeletable Claude Code provider (agent-only, login-based). */
 export function isClaudeCodeProviderId(providerId: string): boolean {

@@ -16,16 +16,13 @@ const decisionSchema = z.union([
 ])
 type Decision = z.infer<typeof decisionSchema>
 
-export interface CodexApprovalRequest {
+interface CodexApprovalRequest {
   itemId: string
   title: string
   input: Record<string, unknown>
   options: ToolApprovalOption[]
 }
-export type Approve = (
-  request: CodexApprovalRequest,
-  signal: AbortSignal
-) => Promise<{ approved: boolean; optionId?: string }>
+type Approve = (request: CodexApprovalRequest, signal: AbortSignal) => Promise<{ approved: boolean; optionId?: string }>
 
 function option(decision: Decision): ToolApprovalOption {
   if (typeof decision === 'string') {

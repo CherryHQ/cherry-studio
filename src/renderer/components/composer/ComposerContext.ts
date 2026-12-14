@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { createContext, use } from 'react'
 
-export type ComposerOverrideRenderInput = {
+type ComposerOverrideRenderInput = {
   className?: string
 }
 

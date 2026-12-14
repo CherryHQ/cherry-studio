@@ -6,7 +6,7 @@ export interface ConversationNavigationTarget {
 }
 
 /** An attachment on its way to another window; IPC cannot carry a `Blob`, so in-memory content travels as bytes. */
-export interface ConversationDraftAttachment extends Omit<CacheComposerAttachment, 'blob'> {
+interface ConversationDraftAttachment extends Omit<CacheComposerAttachment, 'blob'> {
   bytes?: Uint8Array
   mimeType?: string
 }

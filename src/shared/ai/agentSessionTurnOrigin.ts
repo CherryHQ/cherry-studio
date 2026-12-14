@@ -5,7 +5,7 @@ import * as z from 'zod'
  * member names a current runtime event or historical metadata (`goal-round`: retired runtime;
  * `background-work`: Claude Code waking the main agent).
  */
-export const AutonomousTurnOriginSchema = z.discriminatedUnion('kind', [
+const AutonomousTurnOriginSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('goal-round'), round: z.number().int().positive() }),
   z.strictObject({ kind: z.literal('background-work') }),
   z.strictObject({ kind: z.literal('native-turn') })

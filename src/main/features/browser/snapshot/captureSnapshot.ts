@@ -4,7 +4,7 @@ import type { CommandOptions } from '../browserUse'
 import type { GuestSession } from '../session/GuestSession'
 import type { CdpAccessibilityNode } from './accessibilityTypes'
 
-export interface DomSnapshot {
+interface DomSnapshot {
   strings: Protocol.DOMSnapshot.CaptureSnapshotResponse['strings']
   documents: Array<{
     frameId: Protocol.DOMSnapshot.DocumentSnapshot['frameId']

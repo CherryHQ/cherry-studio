@@ -95,7 +95,7 @@ export interface BoundedTimeRange {
   to: number
 }
 
-export function endOfLocalDay(date: Date): Date {
+function endOfLocalDay(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999)
 }
 
@@ -156,7 +156,7 @@ export function getCacheUsageMetrics(
   }
 }
 
-export function getBucketKey(bucket: AiUsageRecordGroupIdentity & { isOther?: true }): string {
+function getBucketKey(bucket: AiUsageRecordGroupIdentity & { isOther?: true }): string {
   if (bucket.isOther) return 'other'
   return JSON.stringify([
     bucket.providerId,

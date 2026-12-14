@@ -1,10 +1,5 @@
-export {
-  getCodeBlockParser,
-  getExtensionByLanguage,
-  getNormalizedExtension,
-  loadCodeBlockLanguage
-} from './lib/code-block/language'
-export type { LanguageConfig, LanguageData } from './lib/code-block/language'
+export { getNormalizedExtension, loadCodeBlockLanguage } from './lib/code-block/language'
+export type { LanguageConfig } from './lib/code-block/language'
 export { codeBlockHighlightStyle, codeBlockSyntaxCss } from './lib/code-block/syntax'
 export { getCodeBlockPalette } from './lib/code-block/palette'
 export { createCodeBlockDocument, plainCodeBlockTokens, readCodeBlockState } from './lib/code-block/document'

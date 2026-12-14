@@ -6,7 +6,7 @@ import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 import { createImageGenerationModel, type ImageGenerationTransport } from '../imageGenerationModel'
 import { createPpioTransport, DEFAULT_PPIO_BASE_URL } from './ppioTransport'
 
-export const PPIO_PROVIDER_NAME = 'ppio' as const
+const PPIO_PROVIDER_NAME = 'ppio' as const
 
 export interface PpioProviderSettings {
   apiKey?: string

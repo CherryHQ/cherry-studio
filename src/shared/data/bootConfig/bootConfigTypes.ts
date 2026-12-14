@@ -14,10 +14,10 @@ export type BootConfigKey = keyof BootConfigSchema
  * Keep this in sync with the runtime whitelist derived in `preferenceUtils.ts`;
  * both key off the `temp.` prefix.
  */
-export type InternalBootConfigKey = Extract<BootConfigKey, `temp.${string}`>
+type InternalBootConfigKey = Extract<BootConfigKey, `temp.${string}`>
 
 /** Boot config keys exposed through the unified preference API. */
-export type PublicBootConfigKey = Exclude<BootConfigKey, InternalBootConfigKey>
+type PublicBootConfigKey = Exclude<BootConfigKey, InternalBootConfigKey>
 
 /** Auto-prefix PUBLIC boot config keys with 'BootConfig.' for PreferenceService type integration */
 export type BootConfigPreferenceKeys = {

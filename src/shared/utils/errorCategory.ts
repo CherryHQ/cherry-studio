@@ -153,7 +153,7 @@ export function isMcpErrorMessage(message: string): boolean {
   )
 }
 
-export function isDshErrorMessage(message: string): boolean {
+function isDshErrorMessage(message: string): boolean {
   const msg = message.toLowerCase()
   // The harness service has its own startup failure family; these are runtime-local, never network.
   // Config-class failures (not installed, model disabled, user-cancelled) are deliberately NOT

@@ -29,8 +29,6 @@ import {
 import { getToolCallContext } from '../context'
 import type { ToolEntry } from '../types'
 
-export { KB_LIST_TOOL_NAME }
-
 // Two modes: list the bases (array) or outline one base (tree object). An infra failure returns
 // `{ error }`, so the output is a three-way union.
 const knowledgeListResultSchema = z.union([kbListOutputSchema, kbTreeOutputSchema, knowledgeLookupErrorSchema])

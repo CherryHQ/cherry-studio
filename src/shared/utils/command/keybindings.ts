@@ -41,7 +41,7 @@ export interface ResolveCommandByKeybindingOptions {
   canExecuteCommand?: (command: CommandId) => boolean
 }
 
-export type KeybindingTriggerSource = 'primary' | 'additional'
+type KeybindingTriggerSource = 'primary' | 'additional'
 
 export interface KeybindingConflict {
   command: CommandId

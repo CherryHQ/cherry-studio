@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-export const NoteIdSchema = z.uuidv4()
+const NoteIdSchema = z.uuidv4()
 
 /**
  * Invariant: at least one of `isStarred` or `isExpanded` is true.

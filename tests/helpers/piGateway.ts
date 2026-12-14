@@ -29,7 +29,7 @@ import { createTestBehavior } from './piTestSupport'
 
 export type TestModel = Omit<Extract<ProviderModelConfig, { type?: 'chat' }>, 'id'> & { id: UniqueModelId }
 
-export const MODEL: TestModel = {
+const MODEL: TestModel = {
   id: 'cherry::bridged-model',
   name: 'Gateway model',
   reasoning: true,
@@ -56,7 +56,7 @@ export function gatewayModel(model: LanguageModel) {
 
 export type GatewayFixture = ReturnType<typeof gatewayModel>['upstream']
 
-export async function createTestBinding({ port, model = MODEL }: { port: GatewayFixture; model?: TestModel }) {
+async function createTestBinding({ port, model = MODEL }: { port: GatewayFixture; model?: TestModel }) {
   const server = createServer(async (request, response) => {
     const abort = new AbortController()
     response.on('close', () => abort.abort())

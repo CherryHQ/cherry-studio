@@ -26,7 +26,7 @@ const pluginDescriptorSummarySchema = z.object({
   lastError: z.string().optional()
 })
 
-export const pluginDisplayMetadataSchema = z.object({
+const pluginDisplayMetadataSchema = z.object({
   displayName: z.string(),
   shortDescription: z.string().optional(),
   longDescription: z.string().optional(),
@@ -45,7 +45,7 @@ export const pluginDisplayMetadataSchema = z.object({
   keywords: z.array(z.string()).optional()
 })
 
-export const pluginSkillSummarySchema = z.object({
+const pluginSkillSummarySchema = z.object({
   id: z.string(),
   name: z.string(),
   description: z.string().optional(),
@@ -53,7 +53,7 @@ export const pluginSkillSummarySchema = z.object({
   installedSkillId: z.string().optional()
 })
 
-export const pluginMcpServerSummarySchema = z.object({
+const pluginMcpServerSummarySchema = z.object({
   key: z.string(),
   name: z.string(),
   type: z.enum(['stdio', 'sse', 'streamableHttp']),
@@ -64,14 +64,14 @@ export const pluginMcpServerSummarySchema = z.object({
   installedServerId: z.string().optional()
 })
 
-export const pluginDiagnosticSchema = z.object({
+const pluginDiagnosticSchema = z.object({
   level: z.enum(['warning', 'error']),
   code: z.string(),
   message: z.string(),
   path: z.string().optional()
 })
 
-export const pluginCatalogItemSchema = pluginDescriptorSummarySchema.extend({
+const pluginCatalogItemSchema = pluginDescriptorSummarySchema.extend({
   source: z.enum(['builtin', 'remote', 'local', 'archive']),
   sourceUrl: z.string().nullable().optional(),
   manifestSource: z.string().optional(),
@@ -83,13 +83,13 @@ export const pluginCatalogItemSchema = pluginDescriptorSummarySchema.extend({
   updatedAt: z.number().optional()
 })
 
-export const pluginInstallSourceInputSchema = z.discriminatedUnion('kind', [
+const pluginInstallSourceInputSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('url'), target: z.string().min(1).max(2048) }).strict(),
   z.object({ kind: z.literal('local_dir'), target: z.string().min(1).max(4096) }).strict(),
   z.object({ kind: z.literal('zip'), target: z.string().min(1).max(4096) }).strict()
 ])
 
-export const pluginInstallPreviewSchema = z.object({
+const pluginInstallPreviewSchema = z.object({
   previewId: z.string(),
   pluginId: z.string(),
   name: z.string(),
@@ -194,7 +194,7 @@ export const pluginRequestSchemas = {
   })
 }
 
-export type PluginStorageClearedEvent = {
+type PluginStorageClearedEvent = {
   readonly pluginId: string
   readonly scope: 'cache' | 'data'
 }

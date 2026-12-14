@@ -5,7 +5,7 @@ import type { GateCall, ToolResultFact } from '../facts'
 const HEAD_CHARS = 500
 const TAIL_CHARS = 1000
 /** Twice the excerpts, so the marker (excerpts, note and path) is always shorter than the output. */
-export const MIN_OFFLOAD_CHARS = 2 * (HEAD_CHARS + TAIL_CHARS)
+const MIN_OFFLOAD_CHARS = 2 * (HEAD_CHARS + TAIL_CHARS)
 const READ_TOOL = 'read'
 
 /** The content-addressed file name of `text`, the same on every harness (P5, D31). */

@@ -27,18 +27,18 @@ export interface ModelBasicFormState {
   endpointTypes?: ModelDrawerEndpointType[]
 }
 
-export const MODEL_CAPABILITY_TOGGLE_VALUES = [
+const MODEL_CAPABILITY_TOGGLE_VALUES = [
   MODEL_CAPABILITY.REASONING,
   MODEL_CAPABILITY.FUNCTION_CALL
 ] as const satisfies readonly ModelCapability[]
 
 export type ModelCapabilityToggle = (typeof MODEL_CAPABILITY_TOGGLE_VALUES)[number]
 
-export const MODEL_PRIMARY_TYPE_VALUES = ['text', 'image', 'embedding', 'rerank'] as const
+const MODEL_PRIMARY_TYPE_VALUES = ['text', 'image', 'embedding', 'rerank'] as const
 
 export type ModelPrimaryType = (typeof MODEL_PRIMARY_TYPE_VALUES)[number]
 
-export const MODEL_INPUT_MODALITY_VALUES = [
+const MODEL_INPUT_MODALITY_VALUES = [
   MODALITY.IMAGE,
   MODALITY.AUDIO,
   MODALITY.VIDEO

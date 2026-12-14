@@ -18,7 +18,7 @@ import {
 
 const logger = loggerService.withContext('JobService')
 
-export interface JobListFilter {
+interface JobListFilter {
   status?: JobStatus[]
   queue?: string
   /** Single type (`eq`) or a set (`inArray`). An empty array means "no filter" (matches the `status` convention). */
@@ -31,7 +31,7 @@ export interface JobListFilter {
 
 type TerminalJobStatus = (typeof TERMINAL_JOB_STATUSES)[number]
 
-export type JobScheduleRunState =
+type JobScheduleRunState =
   | { kind: 'running' }
   | { kind: 'unfinished' }
   /**
@@ -74,7 +74,7 @@ function isTerminalJobStatus(status: JobStatus): status is TerminalJobStatus {
  * inside its dispatch transaction (Layer 0 + Layer 1 mutex protect the section).
  * Non-tx methods use the singleton db handle via `this.getDb()`.
  */
-export class JobService {
+class JobService {
   private getDb(): DbOrTx {
     return application.get('DbService').getDb()
   }

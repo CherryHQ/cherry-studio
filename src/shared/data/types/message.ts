@@ -1,11 +1,8 @@
 import type {
-  DataUIPart,
   DynamicToolUIPart,
   FileUIPart,
   InferUIMessageChunk,
   ReasoningUIPart,
-  TextUIPart,
-  UIDataTypes,
   UIMessage,
   UIMessagePart,
   UITools
@@ -34,8 +31,6 @@ import type { CherryDataPartTypes } from './uiParts'
  * incoming IDs with `MessageIdSchema.parse()` to reject non-UUID strings.
  */
 export const MessageIdSchema = z.uuid()
-export type MessageId = z.infer<typeof MessageIdSchema>
-
 /**
  * Materialized statistics for one assistant message.
  *
@@ -49,8 +44,6 @@ const MessageProviderPerformanceSchema = z.strictObject({
   measuredOutputTokens: z.number().nonnegative(),
   generationDurationMs: z.number().nonnegative()
 })
-export type MessageProviderPerformance = z.infer<typeof MessageProviderPerformanceSchema>
-
 const MessageRuntimeToolExecutionSpanSchema = z.strictObject({
   id: z.string().min(1),
   kind: z.literal('tool-execution'),
@@ -70,7 +63,7 @@ const MessageRuntimeApprovalWaitSpanSchema = z.strictObject({
   completedAt: z.number().optional()
 })
 
-export const MessageRuntimeTimingSchema = z.strictObject({
+const MessageRuntimeTimingSchema = z.strictObject({
   startedAt: z.number(),
   completedAt: z.number().optional(),
   spans: z.array(
@@ -255,17 +248,7 @@ export type CherryUIMessage = UIMessage<CherryUIMessageMetadata, CherryDataPartT
 export type CherryUIMessageChunk = InferUIMessageChunk<CherryUIMessage>
 
 // Re-export AI SDK part types for convenience
-export type {
-  DataUIPart,
-  DynamicToolUIPart,
-  FileUIPart,
-  ReasoningUIPart,
-  TextUIPart,
-  UIDataTypes,
-  UIMessage,
-  UIMessagePart,
-  UITools
-}
+export type { DynamicToolUIPart, FileUIPart, ReasoningUIPart, UIMessage }
 
 //FIXME [v2] 注意，以下类型只是占位，接口未稳定，随时会变
 
@@ -293,7 +276,7 @@ export enum CitationType {
 /**
  * Base reference structure for inline content references
  */
-export interface BaseReference {
+interface BaseReference {
   category: ReferenceCategory
   /** Text marker in content, e.g., "[1]", "@user" */
   marker?: string
@@ -364,7 +347,7 @@ export type CitationReference = WebCitationReference | KnowledgeCitationReferenc
  * Mention reference for @mentions in content
  * References a Model entity
  */
-export interface MentionReference extends BaseReference {
+interface MentionReference extends BaseReference {
   category: ReferenceCategory.MENTION
   /** Model ID being mentioned */
   modelId: string //FIXME 未定接口，model的数据结构还未确定，先占位
@@ -380,15 +363,8 @@ export type ContentReference = CitationReference | MentionReference
 /**
  * Type guard: check if reference is a citation
  */
-export function isCitation(ref: ContentReference): ref is CitationReference {
+function isCitation(ref: ContentReference): ref is CitationReference {
   return ref.category === ReferenceCategory.CITATION
-}
-
-/**
- * Type guard: check if reference is a mention
- */
-export function isMention(ref: ContentReference): ref is MentionReference {
-  return ref.category === ReferenceCategory.MENTION
 }
 
 /**
@@ -410,17 +386,6 @@ export function isKnowledgeCitation(ref: ContentReference): ref is KnowledgeCita
  */
 export function isMemoryCitation(ref: ContentReference): ref is MemoryCitationReference {
   return isCitation(ref) && ref.citationType === CitationType.MEMORY
-}
-
-/**
- * Serialized error for storage
- */
-export interface SerializedErrorData {
-  name?: string
-  message: string
-  code?: string
-  stack?: string
-  cause?: unknown
 }
 
 /**
@@ -464,7 +429,7 @@ export const MessageDataSchema = z.custom<MessageData>((value) => {
  * Model identity captured at message creation time.
  * Preserves model identity even if the model is later removed from provider.
  */
-export const ModelSnapshotSchema = z.strictObject({
+const ModelSnapshotSchema = z.strictObject({
   id: z.string(),
   name: z.string(),
   provider: z.string(),
@@ -502,7 +467,7 @@ export type MessageSnapshot = z.infer<typeof MessageSnapshotSchema>
  *   (`WHERE role = 'system'`) exclude it for free; never rendered or sent to a
  *   model. See `docs/dev/references/chat/message-tree.md`.
  */
-export const MessageRoleSchema = z.enum(['user', 'assistant', 'system', 'root'])
+const MessageRoleSchema = z.enum(['user', 'assistant', 'system', 'root'])
 export type MessageRole = z.infer<typeof MessageRoleSchema>
 
 /**

@@ -10,7 +10,7 @@
  * bridge runs identical logic; this file is just the AI-SDK `tool()` wrapper.
  */
 
-import { type InferToolInput, type InferToolOutput, tool } from 'ai'
+import { tool } from 'ai'
 import * as z from 'zod'
 
 import { KB_SEARCH_TOOL_NAME, kbSearchInputSchema, kbSearchOutputSchema } from '@shared/ai/builtinTools'
@@ -24,8 +24,6 @@ import {
 import { makeEntitiesCodec } from '../../../outputCodec'
 import { getToolCallContext } from '../context'
 import type { ToolEntry } from '../types'
-
-export { KB_SEARCH_TOOL_NAME }
 
 // Mirror the web tool: an all-bases-failed lookup returns `{ error }`, so the output is a union.
 const knowledgeSearchResultSchema = z.union([kbSearchOutputSchema, knowledgeLookupErrorSchema])
@@ -56,6 +54,3 @@ export function createKbSearchToolEntry(): ToolEntry {
     applies: (scope) => scope.hasAnyKnowledgeBase === true && (scope.knowledgeBaseIds?.length ?? 0) > 0
   }
 }
-
-export type KnowledgeSearchToolInput = InferToolInput<typeof kbSearchTool>
-export type KnowledgeSearchToolOutput = InferToolOutput<typeof kbSearchTool>

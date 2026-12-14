@@ -53,7 +53,7 @@ export const CITATION_SNIPPET_MAX_CHARS = 300
 
 export const KB_LIST_TOOL_NAME = 'kb_list'
 export const KB_LIST_DEFAULT_LIMIT = 20
-export const KB_LIST_MAX_LIMIT = 50
+const KB_LIST_MAX_LIMIT = 50
 
 // kb_list has two modes, selected by `baseId`:
 //   - omit `baseId`  → list the user's knowledge bases (name / group / item count / sample sources),
@@ -110,7 +110,7 @@ export const kbListInputSchema = z.object({
     .describe('List mode only: continuation cursor returned by the previous kb_list call.')
 })
 
-export const kbListOutputItemSchema = z.object({
+const kbListOutputItemSchema = z.object({
   id: z.string(),
   name: z.string(),
   groupId: z.string().nullable(),
@@ -157,7 +157,7 @@ export const kbSearchInputSchema = z.object({
     )
 })
 
-export const kbSearchOutputItemSchema = z.object({
+const kbSearchOutputItemSchema = z.object({
   // Citation id the model echoes back as `[cite:id]`. New results use a per-call
   // random-prefixed string ("3f2a1b9c-2") so ids stay unique across multiple lookup
   // calls in one message; number is kept so older persisted results still parse.
@@ -177,8 +177,6 @@ export const kbSearchOutputItemSchema = z.object({
 })
 
 export const kbSearchOutputSchema = z.array(kbSearchOutputItemSchema)
-
-export type KbSearchInput = z.infer<typeof kbSearchInputSchema>
 export type KbSearchOutputItem = z.infer<typeof kbSearchOutputItemSchema>
 export type KbSearchOutput = z.infer<typeof kbSearchOutputSchema>
 
@@ -273,7 +271,7 @@ export type KbReadOutput = z.infer<typeof kbReadOutputSchema>
 // ── kb_read: grep mode ───────────────────────────────────────────
 // kb_read returns these shapes (instead of kbReadOutputSchema) when called with a `pattern`.
 
-export const kbGrepMatchSchema = z.object({
+const kbGrepMatchSchema = z.object({
   line: z.number().int().positive(),
   charStart: z.number().int().nonnegative(),
   charEnd: z.number().int().nonnegative(),
@@ -301,7 +299,7 @@ export type KbGrepOutput = z.infer<typeof kbGrepOutputSchema>
 //
 // Flat pre-order DFS list: `depth` carries the hierarchy (no recursive shape). A leaf with a
 // `conceptId` is readable — pass it to kb_read. Folders and pending items have none.
-export const kbTreeNodeSchema = z.object({
+const kbTreeNodeSchema = z.object({
   depth: z.number().int().nonnegative(),
   title: z.string(),
   type: z.string(),
@@ -320,16 +318,14 @@ export const kbTreeOutputSchema = z.object({
   truncated: z.boolean(),
   nodes: z.array(kbTreeNodeSchema)
 })
-
-export type KbTreeNode = z.infer<typeof kbTreeNodeSchema>
 export type KbTreeOutput = z.infer<typeof kbTreeOutputSchema>
 
 // ── kb_manage ────────────────────────────────────────────────────
 
 export const KB_MANAGE_TOOL_NAME = 'kb_manage'
 
-export const KB_MANAGE_ACTIONS = ['add', 'delete', 'refresh', 'create'] as const
-export const KB_MANAGE_ADD_TYPES = ['file', 'url', 'note'] as const
+const KB_MANAGE_ACTIONS = ['add', 'delete', 'refresh', 'create'] as const
+const KB_MANAGE_ADD_TYPES = ['file', 'url', 'note'] as const
 // Batch add shares the ingestion pipeline's batch bound (`knowledge.add_items` enforces the same
 // constant), so the tool can never advertise a size the service would reject.
 export const KB_MANAGE_ADD_MAX_ITEMS = KNOWLEDGE_RUNTIME_ITEMS_MAX
@@ -338,7 +334,7 @@ export const KB_MANAGE_ADD_MAX_ITEMS = KNOWLEDGE_RUNTIME_ITEMS_MAX
 // (and, for add, on `type` — or on the per-entry fields of `items`). The core validates the
 // combination and returns a steer string on a missing field, so the model gets a clear error
 // rather than a schema reject. Fields the chosen action does not use are simply omitted.
-export const kbManageAddItemSchema = z.object({
+const kbManageAddItemSchema = z.object({
   type: z
     .enum(KB_MANAGE_ADD_TYPES)
     .optional()
@@ -479,7 +475,7 @@ export const webSearchInputSchema = z.object({
     )
 })
 
-export const webSearchOutputItemSchema = z.object({
+const webSearchOutputItemSchema = z.object({
   // Citation id the model echoes back as `[cite:id]`. New results use a per-call
   // random-prefixed string ("3f2a1b9c-2") so ids stay unique across multiple lookup
   // calls in one message; number is kept so older persisted results still parse.
@@ -520,18 +516,13 @@ export const webFetchInputSchema = z.object({
 })
 
 export const webFetchOutputSchema = webSearchOutputSchema
-
-export type WebSearchInput = z.infer<typeof webSearchInputSchema>
 export type WebSearchOutputItem = z.infer<typeof webSearchOutputItemSchema>
 export type WebSearchOutput = z.infer<typeof webSearchOutputSchema>
-export type WebFetchInput = z.infer<typeof webFetchInputSchema>
-export type WebFetchOutput = z.infer<typeof webFetchOutputSchema>
-
 // ── to_markdown ──────────────────────────────────────────────────
 
 export const TO_MARKDOWN_TOOL_NAME = 'to_markdown'
 
-export const TO_MARKDOWN_SUPPORTED_EXTENSIONS =
+const TO_MARKDOWN_SUPPORTED_EXTENSIONS =
   '.doc, .docx, .docm, .ppt, .pps, .pot, .pptx, .pptm, .ppsx, .ppsm, .xls, .xlsx, .xlsm, .xlsb, .odt, .ods, .odp, .rtf, .epub, .csv, .pdf'
 
 export const toMarkdownInputSchema = z.object({
@@ -552,9 +543,6 @@ export const toMarkdownOutputSchema = z.object({
 
 export const TO_MARKDOWN_DESCRIPTION =
   'Convert a local document to Markdown in a temp file. Scanned PDFs use the default processor in Document processing settings. See path for supported formats.'
-
-export type ToMarkdownInput = z.infer<typeof toMarkdownInputSchema>
-export type ToMarkdownOutput = z.infer<typeof toMarkdownOutputSchema>
 
 // ── report_artifacts ─────────────────────────────────────────────
 
@@ -587,7 +575,7 @@ export type ReportArtifactsInput = z.infer<typeof reportArtifactsInputSchema>
 
 // ── generate_image ───────────────────────────────────────────────
 
-export type { GenerateImageOutput, GenerateImageOutputItem } from './generateImageTool'
+export type { GenerateImageOutput } from './generateImageTool'
 export { GENERATE_IMAGE_TOOL_NAME, generateImageOutputItemSchema, generateImageOutputSchema } from './generateImageTool'
 
 // ── agent autonomy tools (cron / notify / config) ────────────────
@@ -644,7 +632,7 @@ export const readFileInputSchema = z.object({
     .describe(`Max characters to return. Omit to default to ${READ_FILE_PAGE_SIZE}.`)
 })
 
-export const readFileOutputSchema = z.object({
+const readFileOutputSchema = z.object({
   text: z.string(),
   /** Total characters available in the extracted text (for paging). */
   totalChars: z.number().int().nonnegative(),
@@ -653,7 +641,7 @@ export const readFileOutputSchema = z.object({
 })
 
 /** Lookup failure shape — a sanitized, filename-level message; distinguishable from a successful read. */
-export const readFileErrorSchema = z.object({ error: z.string() })
+const readFileErrorSchema = z.object({ error: z.string() })
 
 /** Full `read_file` wire result: a successful (possibly paged) read, or an error. */
 export const readFileResultSchema = z.union([readFileOutputSchema, readFileErrorSchema])
@@ -679,7 +667,7 @@ export const MCP_RESOURCE_READ_CHAR_CAP = CONTEXT_PERSIST_THRESHOLD_CHARS
 /** No inputs: the reachable server set is request scope, not a model decision. */
 export const mcpResourceListInputSchema = z.object({})
 
-export const mcpResourceEntrySchema = z.object({
+const mcpResourceEntrySchema = z.object({
   /** Stable identity to pass back to `mcp_resource_read`; `serverName` is display only. */
   serverId: z.string(),
   serverName: z.string(),
@@ -714,7 +702,7 @@ export const mcpResourceReadInputSchema = z.object({
     .describe('0-based character offset to start from. Page through long resources with the returned nextOffset.')
 })
 
-export const mcpResourceSavedBlobSchema = z.object({
+const mcpResourceSavedBlobSchema = z.object({
   uri: z.string(),
   mimeType: z.string().optional(),
   /** Absolute path containing the decoded bytes; the base64 payload never enters model context. */
@@ -723,7 +711,7 @@ export const mcpResourceSavedBlobSchema = z.object({
   text: z.string()
 })
 
-export const mcpResourceReadOutputSchema = z.object({
+const mcpResourceReadOutputSchema = z.object({
   uri: z.string(),
   serverId: z.string(),
   serverName: z.string(),
@@ -738,7 +726,7 @@ export const mcpResourceReadOutputSchema = z.object({
 })
 
 /** Unknown uri / unreachable server — distinguishable from a successful read. */
-export const mcpResourceErrorSchema = z.object({ error: z.string() })
+const mcpResourceErrorSchema = z.object({ error: z.string() })
 
 export const mcpResourceReadResultSchema = z.union([mcpResourceReadOutputSchema, mcpResourceErrorSchema])
 

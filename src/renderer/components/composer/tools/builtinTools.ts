@@ -18,7 +18,7 @@ import type { ComposerToolScope, ToolContext, ToolDefinition } from './types'
  * tool set deterministic and tree-shake-safe: a tool exists iff it appears in this
  * array. Order is the display order surfaced by `getAllTools`.
  */
-export const BUILTIN_COMPOSER_TOOLS: ToolDefinition<any, any>[] = [
+const BUILTIN_COMPOSER_TOOLS: ToolDefinition<any, any>[] = [
   attachmentTool,
   dictationTool,
   quickPhrasesTool,

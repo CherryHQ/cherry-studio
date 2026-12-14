@@ -13,7 +13,7 @@ import { createCherryCloudModelAccess } from '@shared/utils/cherryCloudModelAvai
 
 import { useCherryCloudReceipt } from './useCherryCloudReceipt'
 
-export const CHERRY_CLOUD_AVAILABILITY_KEY = 'cherry-cloud/model-availability'
+const CHERRY_CLOUD_AVAILABILITY_KEY = 'cherry-cloud/model-availability'
 const CHERRY_CLOUD_AVAILABILITY_REFRESH_INTERVAL_MS = 60_000
 
 /**

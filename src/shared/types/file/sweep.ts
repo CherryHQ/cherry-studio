@@ -11,7 +11,7 @@
 import type { FileEntryOrigin, FileRefSourceType } from '@shared/data/types/file'
 
 /** Counts shared across every `OrphanReport` variant — the "what was seen" portion. */
-export interface OrphanReportCounts {
+interface OrphanReportCounts {
   readonly orphanEntriesByOrigin: Partial<Record<FileEntryOrigin, number>>
   readonly orphanEntriesTotal: number
   readonly entryCleanup: EntryCleanupSummary

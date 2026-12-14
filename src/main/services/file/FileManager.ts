@@ -418,7 +418,7 @@ export class ContentCommittedMetadataPendingError extends Error {
  * interface in the same PR; the `implements` clause will fail the build
  * otherwise.
  */
-export interface IFileManager {
+interface IFileManager {
   /**
    * Exclude an automatic internal entry from background cleanup until this reference is disposed.
    * References are independent, idempotent to dispose, and cleared on stop; explicit deletion still applies.

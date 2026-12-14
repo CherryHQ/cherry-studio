@@ -9,7 +9,7 @@ import { application } from '@application'
 /**
  * System information interface
  */
-export interface SystemInfo {
+interface SystemInfo {
   platform: NodeJS.Platform
   arch: string
   osRelease: string
@@ -19,23 +19,10 @@ export interface SystemInfo {
 }
 
 /**
- * Get basic system constants for quick access
- * @returns {Object} Basic system constants
- */
-export function getSystemConstants() {
-  return {
-    platform: process.platform,
-    arch: process.arch,
-    osRelease: os.release(),
-    appVersion: app.getVersion()
-  }
-}
-
-/**
  * Get system information
  * @returns {SystemInfo} Complete system information object
  */
-export function getSystemInfo(): SystemInfo {
+function getSystemInfo(): SystemInfo {
   const platform = process.platform
   const arch = process.arch
   const osRelease = os.release()

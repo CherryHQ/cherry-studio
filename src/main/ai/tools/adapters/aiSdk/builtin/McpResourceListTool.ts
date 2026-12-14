@@ -25,7 +25,7 @@ import type { ToolEntry } from '../types'
 
 const logger = loggerService.withContext('McpResourceListTool')
 
-export const MCP_RESOURCE_LIST_DESCRIPTION =
+const MCP_RESOURCE_LIST_DESCRIPTION =
   'List the resources exposed by the MCP servers available in this conversation (documents, files, ' +
   'database rows, anything the server publishes). Use it to discover a resource, then read the ' +
   'content with mcp_resource_read using the serverId and uri returned here, or a URI expanded from ' +

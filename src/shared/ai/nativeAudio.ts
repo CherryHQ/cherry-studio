@@ -3,7 +3,7 @@ import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 export const OPENAI_RESPONSES_AUDIO_EXTENSIONS = ['.mp3', '.wav', '.ogg'] as const
-export const OPENAI_RESPONSES_AUDIO_MAX_ENCODED_BYTES = 50 * 1024 * 1024
+const OPENAI_RESPONSES_AUDIO_MAX_ENCODED_BYTES = 50 * 1024 * 1024
 const AUDIO_MIME_TYPES = [
   'audio/wav',
   'audio/wave',

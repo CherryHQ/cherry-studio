@@ -48,7 +48,7 @@ const logger = loggerService.withContext('DataApi:MiniAppService')
  * through the `mini_app.settings.set_logo` IpcApi command); the command orchestrator
  * passes a `LogoBindInput` here after creating the `file_entry`.
  */
-export type UpdateMiniAppInput = UpdateMiniAppDto & { logo?: LogoBindInput }
+type UpdateMiniAppInput = UpdateMiniAppDto & { logo?: LogoBindInput }
 
 /** Preset id set, used for write-time collision rejection. */
 const presetMiniAppIdSet: ReadonlySet<string> = new Set(PRESETS_MINI_APPS.map((p) => p.id))
@@ -153,7 +153,7 @@ function rowToMiniApp(row: MiniAppRow & InstallationExtras): MiniApp {
   return app
 }
 
-export class MiniAppService {
+class MiniAppService {
   /** Get a miniapp by appId. Throws NOT_FOUND if absent. */
   getByAppId(appId: string): MiniApp {
     const [row] = joinedMiniApp().where(eq(miniAppTable.appId, appId)).limit(1).all()

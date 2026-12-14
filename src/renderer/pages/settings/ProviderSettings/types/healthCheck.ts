@@ -19,7 +19,7 @@ export type ModelCheckCredential =
   | { kind: 'api-key'; entry: ApiKeyEntry }
   | { kind: 'provider-auth'; id: 'provider-auth'; key: '' }
 
-export type ApiKeyConnectivity =
+type ApiKeyConnectivity =
   | {
       kind: 'failed'
       status: HealthStatus.FAILED

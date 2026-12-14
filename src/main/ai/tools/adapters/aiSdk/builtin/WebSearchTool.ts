@@ -7,7 +7,7 @@
  * exact same logic; this file is just the AI-SDK `tool()` wrapper.
  */
 
-import { type InferToolInput, type InferToolOutput, tool } from 'ai'
+import { tool } from 'ai'
 import * as z from 'zod'
 
 import { markTrustedLocalToolTerminalFailure } from '@main/ai/runtime/aiSdk'
@@ -57,6 +57,3 @@ export function createWebSearchToolEntry(): ToolEntry {
     applies: (scope) => scope.webToolRoutes?.webSearch === 'client'
   }
 }
-
-export type WebSearchToolInput = InferToolInput<typeof webSearchTool>
-export type WebSearchToolOutput = InferToolOutput<typeof webSearchTool>

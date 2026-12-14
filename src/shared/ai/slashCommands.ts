@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-export const SlashCommandSchema = z.strictObject({
+const SlashCommandSchema = z.strictObject({
   command: z.string(),
   description: z.string().optional(),
   skill: z.literal(true).optional(),

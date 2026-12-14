@@ -94,7 +94,7 @@ export const MINI_APP_NAMESPACES = [...new Set(MINI_APP_PERMISSIONS.map((p) => p
  * the host quietly widening a grant the user gave years ago, which is the same
  * failure as an update growing its permissions, only with us as the author.
  */
-export const PermissionDeclarationSchema = z
+const PermissionDeclarationSchema = z
   .string()
   .refine(
     (p) =>
@@ -104,7 +104,7 @@ export const PermissionDeclarationSchema = z
   )
 
 /** Wildcards → leaves. `sibling` and `none` methods are never included: they are not grantable. */
-export function expandPermissions(declared: readonly string[]): MiniAppPermission[] {
+function expandPermissions(declared: readonly string[]): MiniAppPermission[] {
   const out = new Set<MiniAppPermission>()
   for (const entry of declared) {
     if (entry.endsWith('.*')) {
@@ -238,7 +238,7 @@ export const LocalizedNameSchema = localizedText(64)
  * whole, without truncation logic that would hide the second half of a sentence
  * beginning "this app also…".
  */
-export const LocalizedDescriptionSchema = localizedText(200)
+const LocalizedDescriptionSchema = localizedText(200)
 /**
  * 500 characters — a handful of bullet points, not a blog post.
  *
@@ -248,7 +248,7 @@ export const LocalizedDescriptionSchema = localizedText(200)
  * the weakest of them: plain text only (no markdown links, no HTML), and the panel puts
  * it BELOW the permission diff so a long one can never push the list out of view.
  */
-export const LocalizedReleaseNotesSchema = localizedText(500)
+const LocalizedReleaseNotesSchema = localizedText(500)
 
 export type LocalizedText = z.infer<typeof LocalizedNameSchema>
 

@@ -85,7 +85,7 @@ type AssistantItem = Extract<HistoryEntry, { kind: 'assistant' }>
 type ToolResultItem = Extract<HistoryEntry, { kind: 'tool-result' }>
 type Usage = { -readonly [K in keyof UsageFact]: number }
 
-export const ZERO_USAGE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, costUsd: 0 }
+const ZERO_USAGE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, costUsd: 0 }
 
 function addUsage(total: Usage, usage: UsageFact) {
   total.input += usage.input
@@ -96,7 +96,7 @@ function addUsage(total: Usage, usage: UsageFact) {
   total.costUsd += usage.costUsd
 }
 
-export function taskRun(task: Task): TaskId {
+function taskRun(task: Task): TaskId {
   return (task.input as GenerationInput).runId ?? task.id
 }
 

@@ -5,25 +5,16 @@ import { DingTalkChannelConfigSchema, WeComChannelConfigSchema } from '@shared/d
 import { AgentPermissionModeSchema } from './agents'
 import { AgentSessionWorkspaceSourceSchema } from './agentWorkspaces'
 
-export const AgentChannelTypeSchema = z.enum([
-  'telegram',
-  'feishu',
-  'qq',
-  'wechat',
-  'wecom',
-  'dingtalk',
-  'discord',
-  'slack'
-])
+const AgentChannelTypeSchema = z.enum(['telegram', 'feishu', 'qq', 'wechat', 'wecom', 'dingtalk', 'discord', 'slack'])
 export type AgentChannelType = z.infer<typeof AgentChannelTypeSchema>
 
-export const TelegramAgentChannelConfigSchema = z.strictObject({
+const TelegramAgentChannelConfigSchema = z.strictObject({
   bot_token: z.string(),
   allowed_chat_ids: z.array(z.string()).optional()
 })
 
-export const FeishuDomainSchema = z.enum(['feishu', 'lark'])
-export const FeishuAgentChannelConfigSchema = z.strictObject({
+const FeishuDomainSchema = z.enum(['feishu', 'lark'])
+const FeishuAgentChannelConfigSchema = z.strictObject({
   app_id: z.string(),
   app_secret: z.string(),
   encrypt_key: z.string(),
@@ -33,28 +24,28 @@ export const FeishuAgentChannelConfigSchema = z.strictObject({
   mention_only: z.boolean().optional()
 })
 
-export const QQAgentChannelConfigSchema = z.strictObject({
+const QQAgentChannelConfigSchema = z.strictObject({
   app_id: z.string(),
   client_secret: z.string(),
   allowed_chat_ids: z.array(z.string()).optional(),
   mention_only: z.boolean().optional()
 })
 
-export const WeChatAgentChannelConfigSchema = z.strictObject({
+const WeChatAgentChannelConfigSchema = z.strictObject({
   token_path: z.string(),
   allowed_chat_ids: z.array(z.string()).optional()
 })
 
-export const WeComAgentChannelConfigSchema = WeComChannelConfigSchema.omit({ type: true })
+const WeComAgentChannelConfigSchema = WeComChannelConfigSchema.omit({ type: true })
 
-export const DingTalkAgentChannelConfigSchema = DingTalkChannelConfigSchema.omit({ type: true })
+const DingTalkAgentChannelConfigSchema = DingTalkChannelConfigSchema.omit({ type: true })
 
-export const DiscordAgentChannelConfigSchema = z.strictObject({
+const DiscordAgentChannelConfigSchema = z.strictObject({
   bot_token: z.string(),
   allowed_channel_ids: z.array(z.string()).optional()
 })
 
-export const SlackAgentChannelConfigSchema = z.strictObject({
+const SlackAgentChannelConfigSchema = z.strictObject({
   bot_token: z.string(),
   app_token: z.string(),
   allowed_channel_ids: z.array(z.string()).optional()
@@ -91,25 +82,6 @@ export const ActiveAgentChannelConfigSchemasByType = {
     app_token: z.string().min(1)
   })
 } as const satisfies Record<AgentChannelType, z.ZodType<Record<string, unknown>>>
-
-export type TelegramAgentChannelConfig = z.infer<typeof TelegramAgentChannelConfigSchema>
-export type FeishuAgentChannelConfig = z.infer<typeof FeishuAgentChannelConfigSchema>
-export type QQAgentChannelConfig = z.infer<typeof QQAgentChannelConfigSchema>
-export type WeChatAgentChannelConfig = z.infer<typeof WeChatAgentChannelConfigSchema>
-export type WeComAgentChannelConfig = z.infer<typeof WeComAgentChannelConfigSchema>
-export type DingTalkAgentChannelConfig = z.infer<typeof DingTalkAgentChannelConfigSchema>
-export type DiscordAgentChannelConfig = z.infer<typeof DiscordAgentChannelConfigSchema>
-export type SlackAgentChannelConfig = z.infer<typeof SlackAgentChannelConfigSchema>
-export type AgentChannelConfig =
-  | TelegramAgentChannelConfig
-  | FeishuAgentChannelConfig
-  | QQAgentChannelConfig
-  | WeChatAgentChannelConfig
-  | WeComAgentChannelConfig
-  | DingTalkAgentChannelConfig
-  | DiscordAgentChannelConfig
-  | SlackAgentChannelConfig
-
 const AgentChannelBaseFields = {
   id: z.string(),
   name: z.string(),
@@ -154,23 +126,14 @@ function createAgentChannelMutationSchema<
   })
 }
 
-export const TelegramAgentChannelEntitySchema = createAgentChannelEntitySchema(
-  'telegram',
-  TelegramAgentChannelConfigSchema
-)
-export const FeishuAgentChannelEntitySchema = createAgentChannelEntitySchema('feishu', FeishuAgentChannelConfigSchema)
-export const QQAgentChannelEntitySchema = createAgentChannelEntitySchema('qq', QQAgentChannelConfigSchema)
-export const WeChatAgentChannelEntitySchema = createAgentChannelEntitySchema('wechat', WeChatAgentChannelConfigSchema)
-export const WeComAgentChannelEntitySchema = createAgentChannelEntitySchema('wecom', WeComAgentChannelConfigSchema)
-export const DingTalkAgentChannelEntitySchema = createAgentChannelEntitySchema(
-  'dingtalk',
-  DingTalkAgentChannelConfigSchema
-)
-export const DiscordAgentChannelEntitySchema = createAgentChannelEntitySchema(
-  'discord',
-  DiscordAgentChannelConfigSchema
-)
-export const SlackAgentChannelEntitySchema = createAgentChannelEntitySchema('slack', SlackAgentChannelConfigSchema)
+const TelegramAgentChannelEntitySchema = createAgentChannelEntitySchema('telegram', TelegramAgentChannelConfigSchema)
+const FeishuAgentChannelEntitySchema = createAgentChannelEntitySchema('feishu', FeishuAgentChannelConfigSchema)
+const QQAgentChannelEntitySchema = createAgentChannelEntitySchema('qq', QQAgentChannelConfigSchema)
+const WeChatAgentChannelEntitySchema = createAgentChannelEntitySchema('wechat', WeChatAgentChannelConfigSchema)
+const WeComAgentChannelEntitySchema = createAgentChannelEntitySchema('wecom', WeComAgentChannelConfigSchema)
+const DingTalkAgentChannelEntitySchema = createAgentChannelEntitySchema('dingtalk', DingTalkAgentChannelConfigSchema)
+const DiscordAgentChannelEntitySchema = createAgentChannelEntitySchema('discord', DiscordAgentChannelConfigSchema)
+const SlackAgentChannelEntitySchema = createAgentChannelEntitySchema('slack', SlackAgentChannelConfigSchema)
 
 export const AgentChannelEntitySchema = z.discriminatedUnion('type', [
   TelegramAgentChannelEntitySchema,
@@ -184,23 +147,14 @@ export const AgentChannelEntitySchema = z.discriminatedUnion('type', [
 ])
 export type AgentChannelEntity = z.infer<typeof AgentChannelEntitySchema>
 
-export const TelegramCreateAgentChannelSchema = createAgentChannelMutationSchema(
-  'telegram',
-  TelegramAgentChannelConfigSchema
-)
-export const FeishuCreateAgentChannelSchema = createAgentChannelMutationSchema('feishu', FeishuAgentChannelConfigSchema)
-export const QQCreateAgentChannelSchema = createAgentChannelMutationSchema('qq', QQAgentChannelConfigSchema)
-export const WeChatCreateAgentChannelSchema = createAgentChannelMutationSchema('wechat', WeChatAgentChannelConfigSchema)
-export const WeComCreateAgentChannelSchema = createAgentChannelMutationSchema('wecom', WeComAgentChannelConfigSchema)
-export const DingTalkCreateAgentChannelSchema = createAgentChannelMutationSchema(
-  'dingtalk',
-  DingTalkAgentChannelConfigSchema
-)
-export const DiscordCreateAgentChannelSchema = createAgentChannelMutationSchema(
-  'discord',
-  DiscordAgentChannelConfigSchema
-)
-export const SlackCreateAgentChannelSchema = createAgentChannelMutationSchema('slack', SlackAgentChannelConfigSchema)
+const TelegramCreateAgentChannelSchema = createAgentChannelMutationSchema('telegram', TelegramAgentChannelConfigSchema)
+const FeishuCreateAgentChannelSchema = createAgentChannelMutationSchema('feishu', FeishuAgentChannelConfigSchema)
+const QQCreateAgentChannelSchema = createAgentChannelMutationSchema('qq', QQAgentChannelConfigSchema)
+const WeChatCreateAgentChannelSchema = createAgentChannelMutationSchema('wechat', WeChatAgentChannelConfigSchema)
+const WeComCreateAgentChannelSchema = createAgentChannelMutationSchema('wecom', WeComAgentChannelConfigSchema)
+const DingTalkCreateAgentChannelSchema = createAgentChannelMutationSchema('dingtalk', DingTalkAgentChannelConfigSchema)
+const DiscordCreateAgentChannelSchema = createAgentChannelMutationSchema('discord', DiscordAgentChannelConfigSchema)
+const SlackCreateAgentChannelSchema = createAgentChannelMutationSchema('slack', SlackAgentChannelConfigSchema)
 
 export const CreateAgentChannelSchema = z.discriminatedUnion('type', [
   TelegramCreateAgentChannelSchema,

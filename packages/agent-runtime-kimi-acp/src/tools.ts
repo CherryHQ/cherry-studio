@@ -16,7 +16,7 @@ import {
   resolveAcpToolName
 } from '@cherrystudio/agent-runtime-acp/tools'
 
-export type KimiToolName =
+type KimiToolName =
   | 'Read'
   | 'ReadFile'
   | 'ReadMediaFile'

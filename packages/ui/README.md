@@ -440,10 +440,6 @@ Tracks the active item's position and size along `x` or `y` using primitive effe
 
 Converts `null` to `undefined` at API boundaries.
 
-### toNullIfUndefined(value)
-
-Converts `undefined` to `null` at API boundaries.
-
 ### DIALOG_CLOSE_DURATION_MS
 
 Duration of the Dialog CSS close animation: 200 ms.

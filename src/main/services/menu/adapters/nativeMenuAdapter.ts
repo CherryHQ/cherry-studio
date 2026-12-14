@@ -3,7 +3,7 @@ import type { KeyboardEvent, MenuItem, MenuItemConstructorOptions } from 'electr
 import type { ResolvedMenuItem } from '@shared/types/command'
 import type { CommandId } from '@shared/utils/command'
 
-export interface NativeMenuCommandExecutionContext {
+interface NativeMenuCommandExecutionContext {
   menuItem: MenuItem
   browserWindow?: Parameters<NonNullable<MenuItemConstructorOptions['click']>>[1]
   event: KeyboardEvent

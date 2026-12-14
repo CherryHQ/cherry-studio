@@ -14,7 +14,7 @@ import type { ModelDrawerMode } from './types'
 
 export type ModelPurpose = 'chat' | 'image-generation' | 'image-edit'
 
-export const MODEL_CHAT_ENDPOINT_TYPES = [
+const MODEL_CHAT_ENDPOINT_TYPES = [
   ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
   ENDPOINT_TYPE.OPENAI_RESPONSES,
   ENDPOINT_TYPE.ANTHROPIC_MESSAGES,

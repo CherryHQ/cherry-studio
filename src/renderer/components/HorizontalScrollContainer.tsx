@@ -12,7 +12,7 @@ import { cn } from '@cherrystudio/ui/lib/utils'
  * @param gap 间距
  * @param expandable 是否可展开
  */
-export interface HorizontalScrollContainerProps {
+interface HorizontalScrollContainerProps {
   children: React.ReactNode
   dependencies?: readonly unknown[]
   scrollDistance?: number

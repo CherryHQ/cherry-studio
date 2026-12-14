@@ -94,11 +94,7 @@ import {
 // Re-exported from their home modules so existing imports of these from
 // `ArtifactPane` keep working.
 export type { ArtifactPaneFileSelection } from './artifactPanePath'
-export {
-  getArtifactPaneSelectionPath,
-  normalizeArtifactPaneFilePath,
-  resolveArtifactPaneFileSelection
-} from './artifactPanePath'
+export { getArtifactPaneSelectionPath, resolveArtifactPaneFileSelection } from './artifactPanePath'
 
 const logger = loggerService.withContext('ArtifactPane')
 const FileEditor = lazy(() => import('@renderer/components/FileEditor'))

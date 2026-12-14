@@ -19,7 +19,7 @@ import {
 } from '@cherrystudio/ui'
 import { useMultiplePreferences } from '@data/hooks/usePreference'
 
-export const FILE_PANE_SETTING_KEYS = {
+const FILE_PANE_SETTING_KEYS = {
   treePosition: 'feature.agent.file_pane.tree_position',
   autoSave: 'feature.agent.file_pane.auto_save',
   tabIndent: 'feature.agent.file_pane.tab_indent',

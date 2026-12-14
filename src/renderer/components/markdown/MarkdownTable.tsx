@@ -132,7 +132,7 @@ const MarkdownTable: React.FC<Props> = ({ children, node }) => {
  * @param markdownContent 原始 markdown 内容（来自 MarkdownBlockContext）
  * @returns 源代码
  */
-export function extractTableMarkdown(position: Position | null | undefined, markdownContent?: string): string {
+function extractTableMarkdown(position: Position | null | undefined, markdownContent?: string): string {
   if (!position || !markdownContent) return ''
 
   const { start, end } = position

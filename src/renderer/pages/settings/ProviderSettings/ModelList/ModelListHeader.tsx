@@ -11,7 +11,7 @@ import { modelListClasses } from '../primitives/ProviderSettingsPrimitives'
 import type { ModelListCapabilityCounts, ModelListFilter } from './modelListDerivedState'
 import { ModelTypeFilterTabs } from './ModelTypeFilterTabs'
 
-export interface ModelListHeaderProps {
+interface ModelListHeaderProps {
   providerId: string
   hasNoModels: boolean
   searchText: string

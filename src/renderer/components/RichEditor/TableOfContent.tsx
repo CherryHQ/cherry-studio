@@ -10,7 +10,7 @@ interface ToCItemProps {
   onItemClick: (e: React.MouseEvent, id: string) => void
 }
 
-export const ToCItem: React.FC<ToCItemProps> = ({ item, onItemClick }) => {
+const ToCItem: React.FC<ToCItemProps> = ({ item, onItemClick }) => {
   // Fix: Always show active state when selected by algorithm, regardless of scroll position
   const isActive = item.isActive
   const isScrolledOver = item.isScrolledOver
@@ -154,5 +154,3 @@ export const ToC: React.FC<ToCProps> = ({ items = [], editor, scrollContainerRef
     </ToCDock>
   )
 }
-
-export default React.memo(ToC)

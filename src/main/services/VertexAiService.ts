@@ -18,7 +18,7 @@ function loadGoogleAuth(): Promise<typeof GoogleAuth> {
   return (googleAuthPromise ??= import('google-auth-library').then(({ GoogleAuth }) => GoogleAuth))
 }
 
-export class VertexAiService {
+class VertexAiService {
   private authClients: Map<string, GoogleAuth> = new Map()
 
   /**

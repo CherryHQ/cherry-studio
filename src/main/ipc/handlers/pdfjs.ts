@@ -6,7 +6,7 @@ import type { pdfjsRequestSchemas } from '@shared/ipc/schemas/pdfjs'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 
 /** Maximum bytes one pdf.js built-in resource read may return. */
-export const PDFJS_RESOURCE_MAX_BYTES = 1024 * 1024
+const PDFJS_RESOURCE_MAX_BYTES = 1024 * 1024
 
 const PDFJS_RESOURCE_PATHS = {
   cmap: 'feature.pdfjs.cmaps',

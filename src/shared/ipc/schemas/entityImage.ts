@@ -15,7 +15,7 @@ import { LogoKeySchema } from '@shared/data/api/schemas/logoKey'
  * WebP (tens of KB) before sending, so this is a tight defense-in-depth bound on the
  * already-processed payload, not the original file size.
  */
-export const MAX_ENTITY_IMAGE_BYTES = 1024 * 1024
+const MAX_ENTITY_IMAGE_BYTES = 1024 * 1024
 
 /** Normalized image bytes — a non-empty `Uint8Array` within the size cap. */
 export const ImageBytesSchema = z

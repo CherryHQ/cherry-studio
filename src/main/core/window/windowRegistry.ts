@@ -4,21 +4,6 @@ import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH } from '@shared/utils/window'
 
 // Matches the renderer's sub-window title bar (TITLE_BAR_HEIGHT_PX = 37.5px), rounded down to whole DIPs.
 const SUB_WINDOW_TITLE_BAR_HEIGHT = 37
-
-/**
- * Default window configuration.
- * Base configuration applied to all windows unless overridden by the type-specific config.
- */
-export const DEFAULT_WINDOW_CONFIG: WindowOptions = {
-  width: 1100,
-  height: 720,
-  autoHideMenuBar: true,
-  webPreferences: {
-    nodeIntegration: false,
-    contextIsolation: true
-  }
-}
-
 /**
  * Window type registry.
  * Maps each window type to its metadata and default configuration.

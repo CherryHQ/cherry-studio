@@ -1,6 +1,6 @@
 import { type AgentPermissionMode, AgentPermissionModeSchema } from '@shared/data/api/schemas/agents'
 
-export const DEFAULT_PERMISSION_MODE = 'default' as const
+const DEFAULT_PERMISSION_MODE = 'default' as const
 
 const permissionModeParser = AgentPermissionModeSchema.catch(DEFAULT_PERMISSION_MODE)
 

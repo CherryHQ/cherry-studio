@@ -4,7 +4,7 @@ import { HISTORY_IMPORT_BATCH_SIZE, HistorySourceSchema } from '@shared/data/typ
 
 import { defineRoute } from '../define'
 
-export const ImportDiagnosticSchema = z.object({
+const ImportDiagnosticSchema = z.object({
   code: z.string(),
   severity: z.enum(['warning', 'error']),
   path: z.string(),
@@ -12,16 +12,16 @@ export const ImportDiagnosticSchema = z.object({
 })
 export type ImportDiagnostic = z.infer<typeof ImportDiagnosticSchema>
 
-export const ImportFilterReasonSchema = z.enum(['codex_guardian_review', 'claude_no_user_task', 'dsh_settings_only'])
+const ImportFilterReasonSchema = z.enum(['codex_guardian_review', 'claude_no_user_task', 'dsh_settings_only'])
 export type ImportFilterReason = z.infer<typeof ImportFilterReasonSchema>
-export const ImportFilterCountsSchema = z.object({
+const ImportFilterCountsSchema = z.object({
   codex_guardian_review: z.number().int().nonnegative(),
   dsh_settings_only: z.number().int().nonnegative(),
   claude_no_user_task: z.number().int().nonnegative()
 })
 export type ImportFilterCounts = z.infer<typeof ImportFilterCountsSchema>
 
-export const ImportCandidateSchema = z.object({
+const ImportCandidateSchema = z.object({
   ref: z.string(),
   title: z.string(),
   sourcePath: z.string()
@@ -31,7 +31,7 @@ const ImportSelectionSchema = z.strictObject({
   branchId: z.string().optional(),
   directory: z.string().optional()
 })
-export const ImportPreviewItemSchema = ImportCandidateSchema.extend({
+const ImportPreviewItemSchema = ImportCandidateSchema.extend({
   filteredReason: ImportFilterReasonSchema.optional(),
   originalSessionId: z.string(),
   branches: z.array(z.string()),

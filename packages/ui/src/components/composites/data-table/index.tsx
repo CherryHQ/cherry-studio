@@ -22,7 +22,7 @@ import {
 } from '@cherrystudio/ui/components/primitives/table'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
-export type DataTableKey = React.Key
+type DataTableKey = React.Key
 
 export type DataTableColumnMeta = {
   className?: string

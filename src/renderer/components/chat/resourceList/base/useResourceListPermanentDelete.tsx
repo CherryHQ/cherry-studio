@@ -33,7 +33,7 @@ export interface ResourceListPermanentDeleteProps<T extends ResourceListItemBase
  * or protected row does not consume CommandOrControl+Backspace. Confirm and delete in
  * `onDelete`. Menus should show `useResolvedCommand('resource.delete_permanently').shortcutLabel`.
  */
-export function useResourceListPermanentDelete<T extends ResourceListItemBase>({
+function useResourceListPermanentDelete<T extends ResourceListItemBase>({
   isItemEligible,
   onDelete
 }: ResourceListPermanentDeleteProps<T>) {

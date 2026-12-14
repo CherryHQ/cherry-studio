@@ -23,7 +23,7 @@ export type MessageDeleteAvailability = { enabled: true } | { enabled: false; re
 
 /** Chat write actions injected via React Context. Operations delegate to DataApi + useChat. */
 /** Options carried alongside a regenerate request. */
-export interface RegenerateOptions {
+interface RegenerateOptions {
   /**
    * Override the assistant model for this turn. Used by "mention model"
    * (`@`) on an assistant message — the regenerated response joins the
@@ -76,7 +76,7 @@ export interface ChatWriteActions {
   refresh: () => Promise<unknown>
 }
 
-export const ChatWriteContext = createContext<ChatWriteActions | null>(null)
+const ChatWriteContext = createContext<ChatWriteActions | null>(null)
 
 export const ChatWriteProvider = ChatWriteContext.Provider
 

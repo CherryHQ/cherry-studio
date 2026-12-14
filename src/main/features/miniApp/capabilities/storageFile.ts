@@ -10,7 +10,7 @@ const logger = loggerService.withContext('miniAppStorage')
 
 /** The whole save file, not one value: the backend rewrites it as a unit. */
 export const MINI_APP_STORAGE_MAX_BYTES = MINI_APP_QUOTAS.storage.bytes
-export const MINI_APP_STORAGE_MAX_KEYS = MINI_APP_QUOTAS.storage.count
+const MINI_APP_STORAGE_MAX_KEYS = MINI_APP_QUOTAS.storage.count
 
 function emptyStorage(): Record<string, string> {
   return Object.create(null) as Record<string, string>

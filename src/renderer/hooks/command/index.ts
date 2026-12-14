@@ -1,4 +1,4 @@
-export type { PluginCommandContextKey, RegisterContextKey, RendererCommandContextKey } from './useCommandContext'
+export type { PluginCommandContextKey, RendererCommandContextKey } from './useCommandContext'
 export {
   ContextKeyRegisterContext,
   ContextKeySnapshotContext,
@@ -9,7 +9,6 @@ export {
 } from './useCommandContext'
 export type {
   CommandHandler,
-  CommandHandlerSource,
   CommandHandlerOptions,
   CommandRuntime,
   CommandSharedPreferences
@@ -28,7 +27,6 @@ export {
 } from './useCommandRuntime'
 export {
   getAllShortcutDefaultPreferences,
-  type ShortcutListItem,
   type ShortcutSettingsGroup,
   useCommandShortcuts
 } from './useCommandShortcuts'

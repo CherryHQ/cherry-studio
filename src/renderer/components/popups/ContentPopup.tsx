@@ -10,7 +10,7 @@ interface ContentPopupStyles {
   header?: CSSProperties
 }
 
-export interface ContentPopupParams {
+interface ContentPopupParams {
   /** Arbitrary content rendered inside the modal body. */
   content: ReactNode
   title?: ReactNode

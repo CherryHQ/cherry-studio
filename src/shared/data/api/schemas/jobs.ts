@@ -3,8 +3,8 @@
  *
  * Entity schemas live here (Rule C/D in api/README.md). Field atoms,
  * discriminated unions for Trigger / CatchUpPolicy / RetryPolicy, and the
- * Job + JobSchedule snapshots that both the DataApi response and the renderer
- * useJob hook consume.
+ * Job + JobSchedule snapshots consumed by DataApi responses and renderer
+ * read-only cache subscriptions (`jobs.state.${id}`).
  *
  * NOTE: Handler runtime types (JobHandler / JobContext / JobMissEvent /
  * JobSettledEvent) are NOT in shared — they belong to main-process internals
@@ -17,7 +17,7 @@ import * as z from 'zod'
 // Field atoms
 // ============================================================================
 
-export const JobStatusAtomSchema = z.enum(['pending', 'delayed', 'running', 'completed', 'failed', 'cancelled'])
+const JobStatusAtomSchema = z.enum(['pending', 'delayed', 'running', 'completed', 'failed', 'cancelled'])
 export type JobStatus = z.infer<typeof JobStatusAtomSchema>
 
 /** Terminal states: jobs in these states are finished and never resume. */
@@ -50,7 +50,7 @@ export type JobError = z.infer<typeof JobErrorSchema>
 // Trigger (discriminated union: cron / interval / once)
 // ============================================================================
 
-export const CronTriggerSchema = z.strictObject({
+const CronTriggerSchema = z.strictObject({
   kind: z.literal('cron'),
   expr: z.string().min(1),
   timezone: z.string().optional(),
@@ -64,7 +64,7 @@ export const IntervalTriggerSchema = z.strictObject({
   anchor: z.enum(['createdAt', 'lastRun']).optional()
 })
 
-export const OnceTriggerSchema = z.strictObject({
+const OnceTriggerSchema = z.strictObject({
   kind: z.literal('once'),
   /** Unix ms timestamp at which to fire exactly once. */
   at: z.number().int().min(0)
@@ -107,7 +107,7 @@ export type CatchUpPolicy = z.infer<typeof CatchUpPolicySchema>
 // RetryPolicy
 // ============================================================================
 
-export const RetryPolicySchema = z.strictObject({
+const RetryPolicySchema = z.strictObject({
   maxAttempts: z.number().int().min(1),
   backoff: z.enum(['exponential', 'fixed', 'none']),
   baseDelayMs: z.number().int().min(0),
@@ -119,7 +119,7 @@ export type RetryPolicy = z.infer<typeof RetryPolicySchema>
 // Job entity (renderer-visible snapshot)
 // ============================================================================
 
-export const JobSnapshotSchema = z.strictObject({
+const JobSnapshotSchema = z.strictObject({
   id: z.string(),
   type: z.string(),
   status: JobStatusAtomSchema,
@@ -149,7 +149,7 @@ export type JobSnapshot = z.infer<typeof JobSnapshotSchema>
 // JobSchedule entity
 // ============================================================================
 
-export const JobScheduleSnapshotSchema = z.strictObject({
+const JobScheduleSnapshotSchema = z.strictObject({
   id: z.string(),
   type: z.string(),
   name: z.string().nullable(),
@@ -169,7 +169,7 @@ export type JobScheduleSnapshot = z.infer<typeof JobScheduleSnapshotSchema>
 // JobProgress (cache value at jobs.progress.${id}, never DB-persisted)
 // ============================================================================
 
-export const JobProgressSchema = z.strictObject({
+const JobProgressSchema = z.strictObject({
   progress: z.number().min(0).max(100),
   detail: z.unknown().optional()
 })
@@ -197,7 +197,7 @@ export const JobScheduleNameAtomSchema = z
   )
   .refine((s) => !s.startsWith('__'), { message: 'name cannot start with "__" (reserved)' })
 
-export const CreateJobScheduleInputSchema = z.strictObject({
+const CreateJobScheduleInputSchema = z.strictObject({
   type: z.string().min(1),
   name: JobScheduleNameAtomSchema.nullable().optional(),
   trigger: TriggerSchema,
@@ -208,7 +208,7 @@ export const CreateJobScheduleInputSchema = z.strictObject({
 })
 export type CreateJobScheduleDto = z.infer<typeof CreateJobScheduleInputSchema>
 
-export const UpdateJobScheduleInputSchema = z.strictObject({
+const UpdateJobScheduleInputSchema = z.strictObject({
   name: JobScheduleNameAtomSchema.nullable().optional(),
   trigger: TriggerSchema.optional(),
   jobInputTemplate: z.unknown().optional(),
@@ -236,8 +236,6 @@ export const JOB_ERROR_CODES = {
   HANDLER_THREW: 'JOB_HANDLER_THREW',
   CANCELLED: 'JOB_CANCELLED'
 } as const
-export type JobErrorCode = (typeof JOB_ERROR_CODES)[keyof typeof JOB_ERROR_CODES]
-
 // ============================================================================
 // API endpoint schemas
 // ============================================================================
@@ -279,7 +277,7 @@ export const ListJobsQuerySchema = z.strictObject({
   offset: z.coerce.number().int().min(0).optional()
 })
 /** Input shape (URL query strings). Use {@link ListJobsQuerySchema} to parse. */
-export type ListJobsQueryParams = z.input<typeof ListJobsQuerySchema>
+type ListJobsQueryParams = z.input<typeof ListJobsQuerySchema>
 
 export type JobSchemas = {
   '/jobs': {

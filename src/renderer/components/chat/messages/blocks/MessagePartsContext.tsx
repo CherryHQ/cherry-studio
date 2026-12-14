@@ -107,7 +107,7 @@ export function useMessagePartsScopeId(): string | undefined {
 // ============================================================================
 
 /** Parse a block/part ID into messageId and part index. */
-export function parseBlockId(blockId: string): { messageId: string; index: number } | null {
+function parseBlockId(blockId: string): { messageId: string; index: number } | null {
   const lastBlockDash = blockId.lastIndexOf('-block-')
   if (lastBlockDash === -1) return null
   const messageId = blockId.slice(0, lastBlockDash)

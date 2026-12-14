@@ -380,7 +380,7 @@ const NutstoreSettings: FC = () => {
   )
 }
 
-export interface StatModel {
+interface StatModel {
   path: string
   basename: string
   isDir: boolean

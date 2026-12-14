@@ -22,7 +22,7 @@ import {
 } from './utils/models'
 import { canReindexKnowledgeItem, toKnowledgeItemRowViewModel } from './utils/selectors'
 
-export interface KnowledgeItemRowProps {
+interface KnowledgeItemRowProps {
   item: KnowledgeItem
   selected: boolean
   onToggleSelect: (next: boolean) => void

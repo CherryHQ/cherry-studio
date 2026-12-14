@@ -10,9 +10,9 @@ export type AgentSessionTerminalOutcome =
   | { status: 'paused' }
   | { status: 'error'; error?: unknown }
 
-export type AgentSessionRuntimeAdmissionPhase = 'pending' | 'admitted'
+type AgentSessionRuntimeAdmissionPhase = 'pending' | 'admitted'
 export type AgentSessionRuntimeLaunchTarget<TTurn> = { kind: 'queued-turn' } | { kind: 'reply'; turn: TTurn }
-export type AgentSessionRuntimeLaunchState<TTurn> =
+type AgentSessionRuntimeLaunchState<TTurn> =
   | { kind: 'idle' }
   | { kind: 'scheduled' | 'running' | 'suppressed'; target: AgentSessionRuntimeLaunchTarget<TTurn> }
 
@@ -38,7 +38,7 @@ export interface AgentSessionRuntimeConnectionOccupancy {
   stopping?: true
 }
 
-export type AgentSessionRuntimeConnectionState =
+type AgentSessionRuntimeConnectionState =
   | { kind: 'disconnected' }
   | { kind: 'connecting'; attemptId: string }
   | {
@@ -49,7 +49,7 @@ export type AgentSessionRuntimeConnectionState =
       pendingRebuild?: AgentSessionRuntimeConnectionTarget
     }
 
-export type AgentSessionReplyDelivery =
+type AgentSessionReplyDelivery =
   | { kind: 'reserved' | 'unopened' | 'attaching' | 'open' | 'suspending' | 'awaiting-persistence' }
   | { kind: 'failed' }
   | { kind: 'settled'; status: AgentSessionTerminalStatus }
@@ -64,7 +64,7 @@ export interface AgentSessionRuntimeReply<TTurn> {
   deliveryFailure?: { error: SerializedError }
 }
 
-export type AgentSessionRuntimeExecution<TTurn> =
+type AgentSessionRuntimeExecution<TTurn> =
   | { kind: 'idle'; lastTurn?: TTurn }
   | { kind: 'turn'; reply: AgentSessionRuntimeReply<TTurn> }
   | { kind: 'run-handoff'; source: AgentSessionRuntimeReply<TTurn>; reply: AgentSessionRuntimeReply<TTurn> }
@@ -682,7 +682,7 @@ export function isAgentSessionRuntimeCompacting<TTurn, TPendingTurn>(
   return getAgentSessionRuntimeOccupancy(state)?.compaction === true
 }
 
-export function isAgentSessionRuntimeStopping<TTurn, TPendingTurn>(
+function isAgentSessionRuntimeStopping<TTurn, TPendingTurn>(
   state: AgentSessionRuntimeState<TTurn, TPendingTurn>
 ): boolean {
   return getAgentSessionRuntimeOccupancy(state)?.stopping === true

@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next'
 
-export const UNGROUPED_MODEL_GROUP_KEY = '__ungrouped__'
+const UNGROUPED_MODEL_GROUP_KEY = '__ungrouped__'
 
 export function normalizeModelGroupName(group: string | null | undefined, fallback?: string): string {
   const normalizedGroup = group?.trim()

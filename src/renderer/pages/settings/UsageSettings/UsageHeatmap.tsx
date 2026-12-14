@@ -11,7 +11,7 @@ import type { AiUsageRecordTimelineBucket } from '@shared/data/api/schemas/aiUsa
 import { formatCost, parseDateKey, startOfLocalDay, toDateKey } from './usageDisplay'
 import { UsagePanelTitle } from './UsageSettingsPrimitives'
 
-export type UsageHeatmapMetric = 'tokens' | 'cost'
+type UsageHeatmapMetric = 'tokens' | 'cost'
 
 const CELL_SIZE = 12
 const CELL_GAP = 3

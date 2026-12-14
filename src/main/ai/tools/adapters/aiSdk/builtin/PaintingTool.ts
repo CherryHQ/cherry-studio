@@ -26,8 +26,6 @@ import {
 import { getToolCallContext } from '../context'
 import type { ToolEntry } from '../types'
 
-export { GENERATE_IMAGE_TOOL_NAME }
-
 const logger = loggerService.withContext('PaintingTool')
 
 /** Index the images for the Assistant's Outputs; a failed index write never fails the generation. */
@@ -78,6 +76,3 @@ export function createGenerateImageToolEntry(): ToolEntry {
     applies: (scope) => Boolean(scope.paintingModel) && Boolean(scope.assistant?.settings?.enableGenerateImage)
   }
 }
-
-export type { GenerateImageToolInput }
-export type GenerateImageToolOutput = PaintingResult

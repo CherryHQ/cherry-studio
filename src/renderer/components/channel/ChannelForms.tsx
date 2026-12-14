@@ -179,7 +179,7 @@ const ChannelQrPendingNotice: FC<{ title: string }> = ({ title }) => {
 
 // --------------- Type-specific forms ---------------
 
-export const TelegramForm: FC<ChannelFormProps> = (props) => {
+const TelegramForm: FC<ChannelFormProps> = (props) => {
   const { t } = useTranslation()
   return (
     <ChannelFieldsForm
@@ -224,7 +224,7 @@ const FeishuDomainSelector: FC<ChannelFormProps> = ({ channel, onConfigChange })
 
 type FeishuStatus = 'idle' | 'pending' | 'confirmed' | 'expired' | 'disconnected' | 'error'
 
-export const FeishuForm: FC<ChannelFormProps> = (props) => {
+const FeishuForm: FC<ChannelFormProps> = (props) => {
   const { channel, onConfigChange, draft } = props
   const { t } = useTranslation()
   const cfg = channel.config as FeishuChannelConfig
@@ -378,7 +378,7 @@ export const FeishuForm: FC<ChannelFormProps> = (props) => {
   )
 }
 
-export const DiscordForm: FC<ChannelFormProps> = (props) => {
+const DiscordForm: FC<ChannelFormProps> = (props) => {
   const { t } = useTranslation()
   return (
     <ChannelFieldsForm
@@ -403,7 +403,7 @@ export const DiscordForm: FC<ChannelFormProps> = (props) => {
   )
 }
 
-export const QQForm: FC<ChannelFormProps> = (props) => {
+const QQForm: FC<ChannelFormProps> = (props) => {
   const { channel, onConfigChange, settingsLayout } = props
   const { t } = useTranslation()
   const cfg = channel.config
@@ -621,7 +621,7 @@ export const WeChatForm: FC<
   )
 }
 
-export const SlackForm: FC<ChannelFormProps> = (props) => {
+const SlackForm: FC<ChannelFormProps> = (props) => {
   const { t } = useTranslation()
   return (
     <ChannelFieldsForm

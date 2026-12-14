@@ -29,7 +29,7 @@ import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 
 import { createAihubmixImageModel } from './aihubmixImageModel'
 
-export const AIHUBMIX_PROVIDER_NAME = 'aihubmix' as const
+const AIHUBMIX_PROVIDER_NAME = 'aihubmix' as const
 const APP_CODE_HEADER = { 'APP-Code': 'MLTG2087' }
 
 export interface AihubmixProviderSettings {

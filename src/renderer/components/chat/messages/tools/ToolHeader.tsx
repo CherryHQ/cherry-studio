@@ -39,7 +39,7 @@ export interface ToolActivity {
   description?: string
 }
 
-export interface ToolHeaderProps {
+interface ToolHeaderProps {
   toolResponse?: McpToolResponse | NormalToolResponse
 
   label?: string
@@ -59,7 +59,7 @@ export interface ToolHeaderProps {
   variant?: 'standalone' | 'collapse-label'
 }
 
-export const TOOL_HEADER_UI: Record<string, { icon: ReactNode; labelKey?: string }> = {
+const TOOL_HEADER_UI: Record<string, { icon: ReactNode; labelKey?: string }> = {
   [AgentToolsType.Agent]: { icon: <Bot size={14} /> },
   [AgentToolsType.Read]: { icon: <FileText size={14} />, labelKey: 'message.tools.labels.readFile' },
   [AgentToolsType.Task]: { icon: <ListTodo size={14} />, labelKey: 'message.tools.labels.task' },
@@ -490,7 +490,7 @@ export function getReadableToolActivity(
   }
 }
 
-export function getReadableToolDescription(toolName: string, args: unknown, t: Translate): string | undefined {
+function getReadableToolDescription(toolName: string, args: unknown, t: Translate): string | undefined {
   return getReadableToolActivity(toolName, args, false, t)?.description
 }
 

@@ -1,9 +1,9 @@
 import * as z from 'zod'
 
-export const ToolApprovalSchema = z.enum(['auto', 'prompt'])
-export const ToolOriginSchema = z.enum(['builtin', 'mcp', 'internal'])
+const ToolApprovalSchema = z.enum(['auto', 'prompt'])
+const ToolOriginSchema = z.enum(['builtin', 'mcp', 'internal'])
 
-export const ToolSchema = z.strictObject({
+const ToolSchema = z.strictObject({
   /** UI key and write-back value. For Claude Code this is the runtime-native tool rule/name. */
   id: z.string(),
   name: z.string(),

@@ -15,20 +15,6 @@ import type { Provider } from '@shared/data/types/provider'
 import { isNewApiProvider } from '@shared/utils/provider'
 
 const logger = loggerService.withContext('ProviderModelSync')
-
-export type ModelSyncErrorCode = 'NO_ENABLED_API_KEY'
-
-export class ModelSyncError extends Error {
-  constructor(
-    message: string,
-    public readonly code: ModelSyncErrorCode,
-    public readonly meta?: Record<string, unknown>
-  ) {
-    super(message)
-    this.name = 'ModelSyncError'
-  }
-}
-
 type ProviderResolveModelsPath = Extract<ConcreteApiPaths, `/providers/${string}/models:resolve`>
 type ModelSyncProviderEndpointSource = Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint'>
 

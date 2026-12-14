@@ -18,13 +18,13 @@ export interface RecallResultItem {
   plainText: string
 }
 
-export interface RecallQueryState {
+interface RecallQueryState {
   query: string
   historyItems: RecallHistoryItem[]
   isHistoryOpen: boolean
 }
 
-export interface RecallResultState {
+interface RecallResultState {
   isSearching: boolean
   hasSearched: boolean
   results: RecallResultItem[]
@@ -33,7 +33,7 @@ export interface RecallResultState {
   scoreKind: KnowledgeSearchScoreKind | null
 }
 
-export interface RecallQueryActions {
+interface RecallQueryActions {
   setQuery: (query: string) => void
   setHistoryOpen: (open: boolean) => void
   runSearch: () => void
@@ -42,7 +42,7 @@ export interface RecallQueryActions {
   clearHistory: () => void
 }
 
-export interface RecallQueryMeta {
+interface RecallQueryMeta {
   baseId: string
 }
 

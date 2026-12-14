@@ -20,7 +20,7 @@ import remarkGfm from 'remark-gfm'
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
 
-export type AnnouncementElementProps = Record<string, unknown>
+type AnnouncementElementProps = Record<string, unknown>
 
 export type AnnouncementCreateElement<T> = (
   type: string,
@@ -40,7 +40,7 @@ export interface AnnouncementRenderOptions<T> {
 const LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
 const processor = unified().use(remarkParse).use(remarkGfm)
 
-export function parseAnnouncementMarkdown(content: string): Root {
+function parseAnnouncementMarkdown(content: string): Root {
   return processor.runSync(processor.parse(content.replace(/\r\n?/g, '\n'))) as Root
 }
 

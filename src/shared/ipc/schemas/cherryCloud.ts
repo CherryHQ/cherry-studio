@@ -4,7 +4,7 @@ import { UniqueModelIdSchema } from '@shared/data/types/model'
 
 import { defineRoute } from '../define'
 
-export const cherryCloudStatusSchema = z.strictObject({
+const cherryCloudStatusSchema = z.strictObject({
   scopeId: z.string(),
   revision: z.number().int().nonnegative(),
   phase: z.enum(['signed-out', 'authorizing', 'signed-in']),
@@ -16,8 +16,6 @@ export const cherryCloudStatusSchema = z.strictObject({
 export type CherryCloudStatus = z.infer<typeof cherryCloudStatusSchema>
 
 export const cherryCloudModelFeatureSchema = z.enum(['agent', 'chat', 'translate'])
-
-export type CherryCloudModelFeature = z.infer<typeof cherryCloudModelFeatureSchema>
 
 const cherryCloudPlanModelSchema = z.looseObject({
   id: z.string(),
@@ -161,16 +159,10 @@ function endpointFactSchema<TSchema extends z.ZodType>(value: TSchema) {
 
 export type CherryCloudEndpointFact<T> = z.infer<ReturnType<typeof endpointFactSchema<z.ZodType<T>>>>
 
-export const cherryCloudRefreshReasonSchema = z.enum([
-  'initial',
-  'focus_refresh',
-  'notification',
-  'models',
-  'quota_refusal'
-])
+const cherryCloudRefreshReasonSchema = z.enum(['initial', 'focus_refresh', 'notification', 'models', 'quota_refusal'])
 export type CherryCloudRefreshReason = z.infer<typeof cherryCloudRefreshReasonSchema>
 
-export const cherryCloudAccountReceiptSchema = z.strictObject({
+const cherryCloudAccountReceiptSchema = z.strictObject({
   status: cherryCloudStatusSchema,
   reason: cherryCloudRefreshReasonSchema,
   account: z.discriminatedUnion('freshness', [

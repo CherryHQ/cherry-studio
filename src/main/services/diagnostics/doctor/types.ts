@@ -27,7 +27,7 @@ type DoctorSubjectSlot<Id extends DoctorCheckId> =
   DoctorSubjectFor<Id> extends undefined ? { readonly subject?: undefined } : { readonly subject: DoctorSubjectFor<Id> }
 
 /** What a check's `run` sees: `subject` narrowed to the facts its catalog `scope` declared. */
-export type DoctorCheckContext<Id extends DoctorCheckId> = DoctorContextBase & DoctorSubjectSlot<Id>
+type DoctorCheckContext<Id extends DoctorCheckId> = DoctorContextBase & DoctorSubjectSlot<Id>
 
 export type DoctorProbeOutcome<Id extends DoctorCheckId> = DoctorCheckOutcome<Id> & {
   readonly devMessage?: string
@@ -38,10 +38,10 @@ export type DoctorFixOutcome =
   | { readonly status: 'fixed' | 'requires_relaunch' }
   | { readonly status: 'failed'; readonly message: string }
 
-export type DoctorFixContext<Id extends DoctorCheckId, Fix extends DoctorFixId<Id>> = DoctorContextBase &
+type DoctorFixContext<Id extends DoctorCheckId, Fix extends DoctorFixId<Id>> = DoctorContextBase &
   DoctorFixTarget<Id, Fix>
 
-export type DoctorFixHandler<Id extends DoctorCheckId, Fix extends DoctorFixId<Id>> = (
+type DoctorFixHandler<Id extends DoctorCheckId, Fix extends DoctorFixId<Id>> = (
   ctx: DoctorFixContext<Id, Fix>
 ) => Promise<DoctorFixOutcome>
 
@@ -59,7 +59,7 @@ type AutomaticDefinition<Id extends DoctorCheckId> = DoctorCheckBaseDefinition<I
 type ConfirmationDefinition<Id extends DoctorCheckId> = DoctorCheckBaseDefinition<Id> & {
   getConfirmation(ctx: DoctorCheckContext<Id>): Promise<DoctorPreparedConfirmation<Id> | DoctorProbeOutcome<Id>>
 }
-export type DoctorCheckDefinition<Id extends DoctorCheckId> = Id extends DoctorConfirmationCheckId
+type DoctorCheckDefinition<Id extends DoctorCheckId> = Id extends DoctorConfirmationCheckId
   ? ConfirmationDefinition<Id>
   : AutomaticDefinition<Id>
 

@@ -103,13 +103,13 @@ import { ImageBytesSchema } from './entityImage'
  * (see ipc-migration-guide.md).
  */
 
-export const HeartbeatDocumentSchema = z.strictObject({
+const HeartbeatDocumentSchema = z.strictObject({
   content: z.string(),
   version: FileVersionSchema,
   contentHash: ContentHashSchema
 })
 export type HeartbeatDocument = z.infer<typeof HeartbeatDocumentSchema>
-export const HeartbeatRunResultSchema = z.enum(['started', 'empty', 'disabled', 'busy', 'paused'])
+const HeartbeatRunResultSchema = z.enum(['started', 'empty', 'disabled', 'busy', 'paused'])
 export type HeartbeatRunResult = z.infer<typeof HeartbeatRunResultSchema>
 
 const localAgentRequestConfigSchema = LocalAgentConfigurationSchema.extend({ agentId: z.string().min(1).optional() })

@@ -44,7 +44,7 @@ export function messagePart(part: NativePart, state: 'streaming' | 'done'): Runt
   }
 }
 
-export function previewMessage(id: string, content: AssistantMessage['content']): RuntimeMessage {
+function previewMessage(id: string, content: AssistantMessage['content']): RuntimeMessage {
   return {
     id,
     role: 'assistant',

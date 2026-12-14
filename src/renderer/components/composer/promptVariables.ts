@@ -54,7 +54,7 @@ export function parsePromptVariableSegments(text: string): PromptVariableSegment
   return segments.length ? segments : [{ type: 'text', text }]
 }
 
-export function createPromptVariableToken(variableName: string, raw: string, index: number): ComposerDraftToken {
+function createPromptVariableToken(variableName: string, raw: string, index: number): ComposerDraftToken {
   return {
     id: `prompt-variable:${index}:${variableName}`,
     kind: 'promptVariable',

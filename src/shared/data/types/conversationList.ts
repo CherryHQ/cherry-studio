@@ -15,7 +15,7 @@ export const ConversationListSortLocaleSchema = z
     }
   }, 'Invalid locale')
 
-export const ConversationListSortSchema = z.discriminatedUnion('by', [
+const ConversationListSortSchema = z.discriminatedUnion('by', [
   z.object({ by: z.literal('orderKey') }),
   z.object({
     by: z.enum(['lastActivityAt', 'createdAt', 'name']),

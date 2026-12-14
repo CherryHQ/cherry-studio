@@ -71,7 +71,7 @@ export interface MessageGroupRuntime {
   locateMessage: (messageId: string) => void
 }
 
-export interface MessageSiblingInfo {
+interface MessageSiblingInfo {
   group: Array<{ id: string; preview?: string }>
   activeIndex: number
 }
@@ -89,7 +89,7 @@ export interface MessageActivityStore {
   subscribe: (message: MessageListItem, listener: () => void) => () => void
 }
 
-export interface MessageFileView {
+interface MessageFileView {
   displayName: string
   previewUrl?: FileUrlString
 }
@@ -100,7 +100,7 @@ export interface MessageFileView {
  * Carries a `FileHandle` rather than a path: Main owns path resolution, so no
  * renderer surface reconstructs one from the part's `file://` URL.
  */
-export interface MessageAttachmentTarget {
+interface MessageAttachmentTarget {
   handle: FileHandle
   name: string
   ext: string
@@ -153,25 +153,25 @@ export const defaultMessageMenuConfig: MessageMenuConfig = {
   exportMenuOptions: defaultMessageMenuExportOptions
 }
 
-export interface MessageModelPickerRenderOptions {
+interface MessageModelPickerRenderOptions {
   message: MessageListItem
   messageParts: CherryMessagePart[]
   trigger: ReactNode
   onOpenChange?: (open: boolean) => void
 }
 
-export interface MessageErrorDiagnosisStep {
+interface MessageErrorDiagnosisStep {
   text: string
 }
 
-export interface MessageErrorDiagnosisResult {
+interface MessageErrorDiagnosisResult {
   summary: string
   category: string
   explanation: string
   steps: MessageErrorDiagnosisStep[]
 }
 
-export interface MessageErrorDiagnosisInput {
+interface MessageErrorDiagnosisInput {
   message: MessageListItem
   partId: string
   error: SerializedError
@@ -201,14 +201,14 @@ export interface MessageToolApprovalInput {
   updatedInput?: Record<string, unknown>
 }
 
-export interface MessageErrorDetailInput {
+interface MessageErrorDetailInput {
   message: MessageListItem
   partId: string
   error?: SerializedError
   localizedErrorMessage?: string
 }
 
-export interface OpenAgentToolFlowInput {
+interface OpenAgentToolFlowInput {
   toolCallId: string
   toolName?: string
   title?: string
@@ -216,7 +216,7 @@ export interface OpenAgentToolFlowInput {
 
 export type MessageInputFilePreview = InputFilePreview
 
-export interface RemoveMessageErrorPartInput {
+interface RemoveMessageErrorPartInput {
   messageId: string
   partId: string
 }
@@ -342,7 +342,7 @@ export interface MessageStreamingLayers {
   liveMessageIds: readonly string[]
 }
 
-export interface MessageTailSlot {
+interface MessageTailSlot {
   messageId: string
   content: ReactNode
 }

@@ -52,7 +52,7 @@ interface ControlOwner {
   blockedApps: Map<string, AppInfo>
 }
 
-export class ComputerUseControlError extends Error {
+class ComputerUseControlError extends Error {
   constructor(
     readonly code:
       | 'CONTROL_DISABLED'

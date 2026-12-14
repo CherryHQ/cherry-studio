@@ -5,7 +5,13 @@ if (jobs.changes?.result !== 'success') throw new Error('Change classification d
 const plan = JSON.parse(jobs.changes.outputs.plan)
 const gate = process.argv[2]
 const mapping = {
-  basic: { repository: 'repository-result', lint: 'lint-checks', types: 'type-checks', i18n: 'i18n-checks' },
+  basic: {
+    repository: 'repository-result',
+    lint: 'lint-checks',
+    deadcode: 'deadcode-checks',
+    types: 'type-checks',
+    i18n: 'i18n-checks'
+  },
   general: { main: 'main-test-shard', packages: 'package-test', platform: 'platform-test' },
   renderer: { renderer: 'renderer-test-shard' }
 }[gate]

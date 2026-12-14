@@ -198,7 +198,7 @@ export const mockUseMutation = vi.fn(
  * Mock usePaginatedQuery hook
  * Matches actual signature: usePaginatedQuery(path, options?) => { items, total, page, isLoading, isRefreshing, error, hasNext, hasPrev, prevPage, nextPage, refresh, reset }
  */
-export const mockUsePaginatedQuery = vi.fn(
+const mockUsePaginatedQuery = vi.fn(
   <TPath extends ApiPath>(
     path: TPath,
     _options?: ParamsOption<TPath, 'GET'> & {
@@ -415,8 +415,7 @@ function defaultMockUseWriteInfinitePage<TPath extends ApiPath>(
   )
 }
 
-export const mockUseWriteInfinitePage = vi.fn(defaultMockUseWriteInfinitePage) as Mock &
-  typeof defaultMockUseWriteInfinitePage
+const mockUseWriteInfinitePage = vi.fn(defaultMockUseWriteInfinitePage) as Mock & typeof defaultMockUseWriteInfinitePage
 
 /**
  * Mock useInfiniteFlatItems helper.
@@ -480,7 +479,7 @@ export const mockUseInvalidateCache = vi.fn((): ((keys?: string | string[] | boo
  * Mock prefetch function
  * Matches actual signature: prefetch(path, options?) => Promise<ResponseForPath<TPath, 'GET'>>
  */
-export const mockPrefetch = vi.fn(
+const mockPrefetch = vi.fn(
   async <TPath extends ConcreteApiPaths>(
     path: TPath,
     _options?: {

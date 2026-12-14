@@ -15,7 +15,7 @@ import { cn } from '@renderer/utils/style'
 import { getRightPaneWidthPolicy, type RightPaneWidthPolicy, type RightPaneWidthPreset } from '../../shell/paneLayout'
 import { PersistentRightPaneHost, type RightPaneLayoutMode } from '../../shell/RightPaneHost'
 
-export type { RightPanelHeaderMode, RightPanelReadiness }
+export type { RightPanelReadiness }
 
 export interface RightPanelComponentProps<TScope> {
   /** Effective presentation state for this concrete instance. */

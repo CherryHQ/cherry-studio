@@ -1,6 +1,6 @@
 import { createContext, use } from 'react'
 
-export type AskUserQuestionOptimisticInputs = Record<string, unknown>
+type AskUserQuestionOptimisticInputs = Record<string, unknown>
 
 const AskUserQuestionOptimisticInputContext = createContext<AskUserQuestionOptimisticInputs>({})
 

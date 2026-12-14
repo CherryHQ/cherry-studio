@@ -6,7 +6,7 @@ import { withoutTrailingSlash } from '@ai-sdk/provider-utils'
 import { createImageGenerationModel } from '../imageGenerationModel'
 import { createOvmsTransport, DEFAULT_OVMS_BASE_URL } from './ovmsTransport'
 
-export const OVMS_PROVIDER_NAME = 'ovms' as const
+const OVMS_PROVIDER_NAME = 'ovms' as const
 
 export interface OvmsProviderSettings {
   /** OVMS is a local OpenVINO Model Server with no auth — `apiKey` is

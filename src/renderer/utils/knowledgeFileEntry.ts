@@ -23,7 +23,7 @@ export interface KnowledgeFileBatchResult {
 }
 
 /** Expected resolve failure (bad path or missing/non-file). IPC probe throws must not use this. */
-export class KnowledgeFileResolveError extends Error {
+class KnowledgeFileResolveError extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'KnowledgeFileResolveError'
@@ -58,7 +58,7 @@ const describeFailure = (index: number, source: string | undefined, error: unkno
 })
 
 /** Expected missing/bad-path/not-a-file, plus per-entry TypeError from malformed payloads. */
-export const isSkippableKnowledgeFileError = (error: unknown): boolean =>
+const isSkippableKnowledgeFileError = (error: unknown): boolean =>
   error instanceof KnowledgeFileResolveError || error instanceof TypeError
 
 export const resolveKnowledgeFileData = async (

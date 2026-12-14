@@ -195,8 +195,8 @@ The `*Tx` primitives validate up front (handler, name, trigger semantics → `JO
 
 The renderer never enqueues, cancels, or otherwise mutates jobs through the DataApi. It only observes job state read-only:
 
-- `useJob(jobId)` → current `JobSnapshot` (status / counters / error / ...). Source: shared cache `jobs.state.${id}` with GET `/jobs/:id` as a cold-start fallback.
-- `useJobProgress(jobId)` → fine-grained progress. Source: shared cache `jobs.progress.${id}` only.
+- Read-only cache subscription via `useSharedCacheValue(\`jobs.state.${id}\`)` (from `@renderer/data/hooks/useCache`) for current `JobSnapshot` (status / counters / error / ...), with GET `/jobs/:id` (`useDataApi`) as a cold-start fallback.
+- Read-only cache subscription via `useSharedCacheValue(\`jobs.progress.${id}\`)` for fine-grained `JobProgress`.
 
 Triggering a job is owned by the relevant business module in main:
 

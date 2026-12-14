@@ -7,7 +7,7 @@ import { toAvatarEmoji } from '@shared/utils/emoji'
 
 export type AutoConfigKind = 'assistant' | 'agent'
 
-export type AutoConfigCatalogItem = { id: string; name: string; description?: string | null }
+type AutoConfigCatalogItem = { id: string; name: string; description?: string | null }
 
 export type AutoConfigCatalogs = {
   /** Installed non-builtin skills; builtins are always enabled for new agents. */
@@ -76,7 +76,7 @@ function formatCatalog(items: AutoConfigCatalogItem[]): string {
 }
 
 /** Permission modes auto create may choose; `bypassPermissions` is never offered or accepted. */
-export function getAutoConfigPermissionModes(agentType: AgentType): AgentPermissionMode[] {
+function getAutoConfigPermissionModes(agentType: AgentType): AgentPermissionMode[] {
   return AGENT_RUNTIME_CAPABILITIES[agentType].permissionModes.filter((mode) => mode !== 'bypassPermissions')
 }
 

@@ -45,7 +45,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-export function decodeAntigravityArgValue(raw: unknown): unknown {
+function decodeAntigravityArgValue(raw: unknown): unknown {
   if (typeof raw !== 'string') return raw
   const trimmed = raw.trim()
   if (!trimmed) return raw

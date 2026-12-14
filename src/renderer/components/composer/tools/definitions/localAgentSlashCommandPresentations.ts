@@ -14,7 +14,7 @@ export type LocalAgentSlashCommandIcon =
   | 'workflow'
   | 'zap'
 
-export interface LocalAgentSlashCommandPresentation {
+interface LocalAgentSlashCommandPresentation {
   titleKey: string
   descriptionKey: string
   icon: LocalAgentSlashCommandIcon

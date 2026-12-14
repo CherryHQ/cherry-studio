@@ -42,7 +42,7 @@ export type UpdateGroupDto = z.infer<typeof UpdateGroupSchema>
 export const ListGroupsQuerySchema = z.strictObject({
   entityType: EntityTypeSchema
 })
-export type ListGroupsQuery = z.infer<typeof ListGroupsQuerySchema>
+type ListGroupsQuery = z.infer<typeof ListGroupsQuerySchema>
 
 // ============================================================================
 // API Schema Definitions

@@ -104,7 +104,7 @@ export function createSupportedFileReader(filePath: AbsoluteFilePath): VectorSto
  * Read a base-relative file with the extension's reader and tag every document
  * with `source`.
  */
-export async function loadDocumentsFromKnowledgeBaseFile(
+async function loadDocumentsFromKnowledgeBaseFile(
   baseId: string,
   relativePath: string,
   source: string

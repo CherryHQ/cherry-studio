@@ -13,7 +13,7 @@ import type { KnowledgeItem } from '@shared/data/types/knowledge'
 import KnowledgeItemRow from './KnowledgeItemRow'
 import { KNOWLEDGE_ITEM_ROW_GRID, knowledgeDataSourceCheckboxClassName } from './styles'
 
-export interface KnowledgeItemListProps {
+interface KnowledgeItemListProps {
   sort?: KnowledgeItemSort | null
   onSortChange?: (sortBy: KnowledgeItemSortBy) => void
   items: KnowledgeItem[]

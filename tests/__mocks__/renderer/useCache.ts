@@ -145,7 +145,7 @@ const getDefaultValue = <K extends UseCacheKey>(key: K): InferUseCacheValue<K> |
 /**
  * Mock useCache hook (memory cache)
  */
-export const mockUseCache = vi.fn(
+const mockUseCache = vi.fn(
   <K extends UseCacheKey>(
     key: K,
     initValue?: InferUseCacheValue<K>
@@ -178,7 +178,7 @@ export const mockUseCache = vi.fn(
 /**
  * Mock useSharedCache hook (shared cache)
  */
-export const mockUseSharedCache = vi.fn(
+const mockUseSharedCache = vi.fn(
   <K extends SharedCacheKey>(
     key: K,
     initValue?: InferSharedCacheValue<K>
@@ -218,23 +218,21 @@ export const mockUseSharedCache = vi.fn(
  * apply their own `?? fallback`). Template-key instances therefore return
  * undefined until a test seeds them via MockUseCacheUtils.setSharedCacheValue.
  */
-export const mockUseSharedCacheValue = vi.fn(
-  <K extends SharedCacheKey>(key: K): InferSharedCacheValue<K> | undefined => {
-    return useSyncExternalStore(
-      (onStoreChange) => {
-        let subscribers = mockSharedSubscribers.get(key)
-        if (!subscribers) {
-          subscribers = new Set()
-          mockSharedSubscribers.set(key, subscribers)
-        }
-        subscribers.add(onStoreChange)
-        return () => subscribers.delete(onStoreChange)
-      },
-      () => mockSharedCache.get(key),
-      () => mockSharedCache.get(key)
-    )
-  }
-)
+const mockUseSharedCacheValue = vi.fn(<K extends SharedCacheKey>(key: K): InferSharedCacheValue<K> | undefined => {
+  return useSyncExternalStore(
+    (onStoreChange) => {
+      let subscribers = mockSharedSubscribers.get(key)
+      if (!subscribers) {
+        subscribers = new Set()
+        mockSharedSubscribers.set(key, subscribers)
+      }
+      subscribers.add(onStoreChange)
+      return () => subscribers.delete(onStoreChange)
+    },
+    () => mockSharedCache.get(key),
+    () => mockSharedCache.get(key)
+  )
+})
 
 /**
  * Mock useSharedCacheSelector hook (multi-key read-only selector)
@@ -244,7 +242,7 @@ export const mockUseSharedCacheValue = vi.fn(
  * tuple and returns `selector(values)`. Like the other hook mocks it is not
  * reactive — it re-evaluates per render, not on store change.
  */
-export const mockUseSharedCacheSelector = vi.fn(
+const mockUseSharedCacheSelector = vi.fn(
   <Selection>(
     keys: readonly SharedCacheKey[],
     selector: (values: readonly any[]) => Selection,
@@ -257,7 +255,7 @@ export const mockUseSharedCacheSelector = vi.fn(
 /**
  * Mock usePersistCache hook (persistent cache)
  */
-export const mockUsePersistCache = vi.fn(
+const mockUsePersistCache = vi.fn(
   <K extends RendererPersistCacheKey>(
     key: K,
     initValue?: RendererPersistCacheSchema[K]
@@ -289,7 +287,7 @@ export const mockUsePersistCache = vi.fn(
 /**
  * Returns the current mock persist value, as rendered by mockUsePersistCache, or the schema default.
  */
-export const mockUsePersistCacheReader = vi.fn(
+const mockUsePersistCacheReader = vi.fn(
   <K extends RendererPersistCacheKey>(key: K): (() => RendererPersistCacheSchema[K]) =>
     () =>
       (mockPersistCache.get(key) ?? DefaultRendererPersistCache[key]) as RendererPersistCacheSchema[K]

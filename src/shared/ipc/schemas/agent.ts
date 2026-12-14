@@ -14,10 +14,10 @@ import { ImageBytesSchema } from './entityImage'
  * in the per-agent data directory (`Data/Agents/<agentId>/`). The renderer only
  * ever receives fixed, known files; the handler never accepts a path.
  */
-export const AgentMemoryFileKeySchema = z.enum(['soul', 'user', 'fact', 'journal'])
+const AgentMemoryFileKeySchema = z.enum(['soul', 'user', 'fact', 'journal'])
 export type AgentMemoryFileKey = z.infer<typeof AgentMemoryFileKeySchema>
 
-export const AgentMemoryFileSchema = z.object({
+const AgentMemoryFileSchema = z.object({
   key: AgentMemoryFileKeySchema,
   /** File name only, e.g. `FACT.md` — never a full path chosen by the caller. */
   name: z.string(),
@@ -34,7 +34,7 @@ export const AgentMemoryFileSchema = z.object({
 })
 export type AgentMemoryFile = z.infer<typeof AgentMemoryFileSchema>
 
-export const AgentMemorySnapshotSchema = z.object({
+const AgentMemorySnapshotSchema = z.object({
   directory: z.string(),
   files: z.array(AgentMemoryFileSchema)
 })
@@ -43,7 +43,7 @@ export type AgentMemorySnapshot = z.infer<typeof AgentMemorySnapshotSchema>
 const AgentIdInputSchema = z.strictObject({ agentId: z.string().min(1).max(200) })
 
 /** An Agent's prompt-relevant settings as currently edited; `agentId` is absent while creating one. */
-export const AgentSystemPromptDraftSchema = z.strictObject({
+const AgentSystemPromptDraftSchema = z.strictObject({
   agentId: z.string().min(1).max(200).optional(),
   sessionId: z.string().min(1).max(200).optional(),
   agentType: AgentTypeSchema.optional(),
@@ -65,7 +65,7 @@ const AgentPromptInstructionsDraftSchema = AgentSystemPromptDraftSchema.pick({
 export type AgentPromptInstructionsDraft = z.infer<typeof AgentPromptInstructionsDraftSchema>
 
 /** `guidance` blocks may be replaced per Agent; `live` and `setting` blocks follow data and settings. */
-export const AgentPromptBlockSchema = z.object({
+const AgentPromptBlockSchema = z.object({
   key: z.string(),
   kind: z.enum(['guidance', 'instructions', 'live', 'setting']),
   text: z.string()
@@ -73,7 +73,7 @@ export const AgentPromptBlockSchema = z.object({
 export type AgentPromptBlockPreview = z.infer<typeof AgentPromptBlockSchema>
 
 /** The full system prompt as generated blocks, in the order the runtime sends them. */
-export const AgentSystemPromptPreviewSchema = z.object({
+const AgentSystemPromptPreviewSchema = z.object({
   blocks: z.array(AgentPromptBlockSchema),
   /** A built-in Agent's own prompt, which applies while it has no instructions of its own. */
   builtinInstructions: z.string().optional()
@@ -93,12 +93,12 @@ const WorkspaceEnvironmentReleaseOptionSchema = z.object({
   defaultChecked: z.boolean()
 })
 
-export const WorkspaceEnvironmentProgressSchema = z.object({
+const WorkspaceEnvironmentProgressSchema = z.object({
   stageKey: z.string(),
   completed: z.number().optional(),
   total: z.number().optional()
 })
-export type WorkspaceEnvironmentProgress = z.infer<typeof WorkspaceEnvironmentProgressSchema>
+type WorkspaceEnvironmentProgress = z.infer<typeof WorkspaceEnvironmentProgressSchema>
 
 export const agentRequestSchemas = {
   'agent.set_avatar': defineRoute({

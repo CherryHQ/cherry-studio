@@ -27,7 +27,7 @@ export interface MarkdownCodeBlock {
 }
 
 /** The edited source window, in offsets of the previous and the next text. */
-export interface SourceChange {
+interface SourceChange {
   from: number
   toOld: number
   toNew: number

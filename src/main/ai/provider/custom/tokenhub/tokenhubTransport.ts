@@ -26,7 +26,7 @@ import { createAbortError, fileToDataUrl, isTerminalHttpStatus, waitWithSignal }
  * `input.modelDescriptor`; the body family is picked from the endpoint path, not a model-id table.
  */
 
-export const DEFAULT_TOKENHUB_BASE_URL = 'https://tokenhub.tencentmaas.com'
+const DEFAULT_TOKENHUB_BASE_URL = 'https://tokenhub.tencentmaas.com'
 
 const VIDU_TASKS_PATH = '/v1/wand/vidu-image/tasks'
 
@@ -47,7 +47,7 @@ export class TokenhubTaskFailedError extends Error {
   }
 }
 
-export type TokenhubTaskState = 'created' | 'queueing' | 'processing' | 'success' | 'failed'
+type TokenhubTaskState = 'created' | 'queueing' | 'processing' | 'success' | 'failed'
 
 interface TokenhubSyncImageResponse {
   data?: Array<{ url?: string; b64_json?: string }>
@@ -66,7 +66,7 @@ interface TokenhubViduTaskResponse {
 }
 
 /** Canonical camelCase params (the transport receives the vendorBag directly). */
-export interface TokenhubProviderParams {
+interface TokenhubProviderParams {
   /** hy-image-v3 `revise` (prompt rewriting). */
   promptEnhancement?: boolean
   /** seedream `size` tier (`1K` / `2K` / …) when no explicit `WxH` size is set. */

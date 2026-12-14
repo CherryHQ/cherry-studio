@@ -1,4 +1,4 @@
-export type ExternalOpenTargetKind = 'system_default' | 'application' | 'file_manager' | 'terminal'
+type ExternalOpenTargetKind = 'system_default' | 'application' | 'file_manager' | 'terminal'
 
 export interface ExternalOpenTarget {
   id: string

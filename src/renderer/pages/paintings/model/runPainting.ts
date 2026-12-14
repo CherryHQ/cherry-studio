@@ -25,7 +25,7 @@ export type GenerationResult =
   | { base64s: string[] }
   | { files: FileMetadata[] }
 
-export async function resolvePaintingFiles(result: GenerationResult): Promise<FileMetadata[]> {
+async function resolvePaintingFiles(result: GenerationResult): Promise<FileMetadata[]> {
   let files: FileMetadata[] = []
 
   if ('files' in result) {

@@ -12,14 +12,14 @@
  * Multiple rules may match the same record; each aggregates independently.
  */
 
-export const DIAGNOSTIC_DOMAINS = ['provider', 'network', 'agent', 'mcp', 'chat', 'environment'] as const
+const DIAGNOSTIC_DOMAINS = ['provider', 'network', 'agent', 'mcp', 'chat', 'environment'] as const
 export type DiagnosticDomain = (typeof DIAGNOSTIC_DOMAINS)[number]
 
 /**
  * Who can act on a finding: `user-fixable` ships remediation guidance, `app-bug` should be
  * reported back to us, `transient` is expected to clear itself (retry / wait).
  */
-export type ScanAttribution = 'user-fixable' | 'app-bug' | 'transient'
+type ScanAttribution = 'user-fixable' | 'app-bug' | 'transient'
 
 export type ScanLevel = 'error' | 'warn'
 

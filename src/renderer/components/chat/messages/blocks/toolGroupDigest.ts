@@ -20,7 +20,7 @@ import { isToolPartAwaitingApproval, type ToolRenderItem, type ToolResponseLike 
 
 export type ToolActivityBucket = 'edit' | 'shell' | 'read' | 'search' | 'web' | 'subagent' | 'extension' | 'silent'
 
-export type ToolActivityStatus = McpToolResponseStatus | 'waiting'
+type ToolActivityStatus = McpToolResponseStatus | 'waiting'
 
 export interface ToolGroupDigest {
   total: number
@@ -88,10 +88,7 @@ function getItemIsWaiting(item: ToolRenderItem, partsMap?: MessagePartRows | nul
   return isToolPartAwaitingApproval(partsMap, item.toolResponse.toolCallId)
 }
 
-export function getToolItemEffectiveStatus(
-  item: ToolRenderItem,
-  partsMap?: MessagePartRows | null
-): ToolActivityStatus {
+function getToolItemEffectiveStatus(item: ToolRenderItem, partsMap?: MessagePartRows | null): ToolActivityStatus {
   const status = item.toolResponse?.status
   if (status === 'pending') {
     return getItemIsWaiting(item, partsMap) ? 'waiting' : 'invoking'

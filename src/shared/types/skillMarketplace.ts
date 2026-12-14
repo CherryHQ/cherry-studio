@@ -4,7 +4,7 @@ import type { InstalledSkill } from './skill'
 
 const localizedTextSchema = z.object({ en: z.string(), zh: z.string().nullable() })
 
-export const CherrySkillSchema = z.object({
+const CherrySkillSchema = z.object({
   id: z.string().min(1),
   name: localizedTextSchema,
   description: localizedTextSchema,

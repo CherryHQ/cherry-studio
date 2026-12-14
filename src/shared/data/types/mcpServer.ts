@@ -32,9 +32,8 @@ export const McpServerInstallSourceSchema = z.enum([
   'plugin',
   'unknown'
 ])
-export type McpServerInstallSource = z.infer<typeof McpServerInstallSourceSchema>
 
-export const McpSkillPermissionSchema = z.enum(['auto', 'prompt', 'disabled'])
+const McpSkillPermissionSchema = z.enum(['auto', 'prompt', 'disabled'])
 export type McpSkillPermission = z.infer<typeof McpSkillPermissionSchema>
 
 // ============================================================================

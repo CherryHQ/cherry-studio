@@ -4,9 +4,9 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, expectTypeOf, it } from 'vitest'
 
-import { HARNESS_PORT_METHODS } from '../../src/contract/portMethods'
 import { keys } from '../../src/core/keys'
 import type { HostPorts } from '../../src/ports/host'
+import { HARNESS_PORT_METHODS } from '../contract/portMethods'
 
 const files = (dir: string): string[] =>
   readdirSync(dir).flatMap((name) => {

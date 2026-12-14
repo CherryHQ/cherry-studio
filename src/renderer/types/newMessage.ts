@@ -11,7 +11,7 @@ import type { GenerateImageResponse } from './image'
 import type { McpToolResponse, NormalToolResponse } from './mcpTool'
 import type { Metrics, Usage } from './message'
 import type { Model } from './model'
-import type { WebSearchResponse, WebSearchSource } from './webSearchProvider'
+import type { WebSearchSource } from './webSearchProvider'
 
 // MessageBlock 类型枚举 - 根据实际API返回特性优化
 export enum MessageBlockType {
@@ -39,7 +39,7 @@ export enum MessageBlockStatus {
 }
 
 // BaseMessageBlock 基础类型 - 更简洁，只包含必要通用属性
-export interface BaseMessageBlock {
+interface BaseMessageBlock {
   id: string // 块ID
   messageId: string // 所属消息ID
   type: MessageBlockType // 块类型
@@ -51,12 +51,12 @@ export interface BaseMessageBlock {
   error?: SerializedError // Serializable error object instead of AISDKError
 }
 
-export interface PlaceholderMessageBlock extends BaseMessageBlock {
+interface PlaceholderMessageBlock extends BaseMessageBlock {
   type: MessageBlockType.UNKNOWN
 }
 
 // 主文本块 - 核心内容
-export interface MainTextMessageBlock extends BaseMessageBlock {
+interface MainTextMessageBlock extends BaseMessageBlock {
   type: MessageBlockType.MAIN_TEXT
   content: string
   knowledgeBaseIds?: string[]
@@ -68,14 +68,14 @@ export interface MainTextMessageBlock extends BaseMessageBlock {
 }
 
 // 思考块 - 模型推理过程
-export interface ThinkingMessageBlock extends BaseMessageBlock {
+interface ThinkingMessageBlock extends BaseMessageBlock {
   type: MessageBlockType.THINKING
   content: string
   thinking_millsec: number
 }
 
 // 翻译块
-export interface TranslationMessageBlock extends BaseMessageBlock {
+interface TranslationMessageBlock extends BaseMessageBlock {
   type: MessageBlockType.TRANSLATION
   content: string
   sourceBlockId?: string // Optional: ID of the block that was translated
@@ -84,13 +84,13 @@ export interface TranslationMessageBlock extends BaseMessageBlock {
 }
 
 // 代码块 - 专门处理代码
-export interface CodeMessageBlock extends BaseMessageBlock {
+interface CodeMessageBlock extends BaseMessageBlock {
   type: MessageBlockType.CODE
   content: string
   language: string // 代码语言
 }
 
-export interface ImageMessageBlock extends BaseMessageBlock {
+interface ImageMessageBlock extends BaseMessageBlock {
   type: MessageBlockType.IMAGE
   url?: string // For generated images or direct links
   file?: FileMetadata // For user uploaded image files
@@ -102,7 +102,7 @@ export interface ImageMessageBlock extends BaseMessageBlock {
 }
 
 // Added unified ToolBlock
-export interface ToolMessageBlock extends BaseMessageBlock {
+interface ToolMessageBlock extends BaseMessageBlock {
   type: MessageBlockType.TOOL
   toolId: string
   toolName?: string
@@ -114,25 +114,25 @@ export interface ToolMessageBlock extends BaseMessageBlock {
 }
 
 // 文件块
-export interface FileMessageBlock extends BaseMessageBlock {
+interface FileMessageBlock extends BaseMessageBlock {
   type: MessageBlockType.FILE
   file: FileMetadata // 文件信息
 }
 
 // 视频块
-export interface VideoMessageBlock extends BaseMessageBlock {
+interface VideoMessageBlock extends BaseMessageBlock {
   type: MessageBlockType.VIDEO
   url?: string // For generated video or direct links
   filePath?: string // For user uploaded video files
 }
 
 // 错误块
-export interface ErrorMessageBlock extends BaseMessageBlock {
+interface ErrorMessageBlock extends BaseMessageBlock {
   type: MessageBlockType.ERROR
 }
 
 // Compact块 - 用于显示 /compact 命令的响应
-export interface CompactMessageBlock extends BaseMessageBlock {
+interface CompactMessageBlock extends BaseMessageBlock {
   type: MessageBlockType.COMPACT
   content: string // 总结消息
   compactedContent: string // 从 <local-command-stdout> 提取的内容
@@ -152,7 +152,7 @@ export type MessageBlock =
   | VideoMessageBlock
   | CompactMessageBlock
 
-export enum UserMessageStatus {
+enum UserMessageStatus {
   SUCCESS = 'success'
 }
 
@@ -209,17 +209,4 @@ export type Message = {
   // TODO: add this providerMetadata to MessageBlock to save raw provider data for each block
   providerMetadata?: ProviderMetadata
 }
-
-export interface Response {
-  text?: string
-  reasoning_content?: string
-  usage?: Usage
-  metrics?: Metrics
-  webSearch?: WebSearchResponse
-  mcpToolResponse?: McpToolResponse[]
-  generateImage?: GenerateImageResponse
-  error?: ResponseError
-}
-
 // FIXME: Weak type safety. It may be a specific class instance which inherits Error in runtime.
-export type ResponseError = Record<string, any>

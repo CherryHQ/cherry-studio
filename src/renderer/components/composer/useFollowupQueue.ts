@@ -37,7 +37,7 @@ export interface FollowupEditLease {
   id: string
 }
 
-export interface FollowupEditOptions {
+interface FollowupEditOptions {
   /** The composer holds a message edit rather than a queued draft, so nothing is swapped back. */
   editingMessage: boolean
   getDraft: () => ComposerSerializedDraft

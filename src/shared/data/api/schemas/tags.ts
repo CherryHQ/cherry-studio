@@ -10,7 +10,7 @@ import * as z from 'zod'
 import { EntityIdSchema, type EntityType, EntityTypeSchema } from '../../types/entityType'
 import { type Tag, TagIdSchema as SharedTagIdSchema, TagSchema } from '../../types/tag'
 
-export const TAG_ASSOCIATION_MAX_ITEMS = 100
+const TAG_ASSOCIATION_MAX_ITEMS = 100
 export const TagIdSchema = SharedTagIdSchema
 
 // ============================================================================
@@ -34,7 +34,7 @@ export type UpdateTagDto = z.infer<typeof UpdateTagSchema>
 /**
  * Body for syncing tags on an entity (replace all tag associations)
  */
-export const TagEntityRefSchema = z.object({
+const TagEntityRefSchema = z.object({
   entityType: EntityTypeSchema,
   entityId: EntityIdSchema
 })

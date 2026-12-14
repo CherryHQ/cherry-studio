@@ -46,5 +46,3 @@ export class OpenAiResponsesSseFormatter implements ISseFormatter<ResponseStream
     return 'data: [DONE]\n\n'
   }
 }
-
-export default OpenAiResponsesSseFormatter

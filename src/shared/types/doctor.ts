@@ -10,7 +10,7 @@ import type { AppEdition } from './appEdition'
  * fix or detail the check never declared.
  */
 
-export type DoctorDomain =
+type DoctorDomain =
   | 'install'
   | 'permission'
   | 'storage'
@@ -52,7 +52,7 @@ export interface DoctorSubject {
   readonly agentId?: string
   readonly mcpServerIds?: readonly string[]
 }
-export type DoctorSubjectKey = keyof DoctorSubject
+type DoctorSubjectKey = keyof DoctorSubject
 
 /**
  * What a caller names; main resolves it into a `DoctorSubject`. `kind` exists for the IPC
@@ -391,7 +391,7 @@ export const DOCTOR_CHECK_CATALOG = {
   }
 } as const satisfies { readonly [Id in DoctorCheckId]: DoctorCheckMeta<Id> }
 
-export type DoctorCheckCatalog = typeof DOCTOR_CHECK_CATALOG
+type DoctorCheckCatalog = typeof DOCTOR_CHECK_CATALOG
 export type DoctorFixId<Id extends DoctorCheckId> = DoctorCheckCatalog[Id]['fixes'][number]['id']
 export type DoctorFixTarget<Id extends DoctorCheckId, Fix extends DoctorFixId<Id>> =
   Extract<DoctorCheckCatalog[Id]['fixes'][number], { id: Fix }> extends { targeted: true }
@@ -460,7 +460,7 @@ export type DoctorCheckOutcome<Id extends DoctorCheckId = DoctorCheckId> =
 
 export type DoctorCheckStatus = DoctorCheckOutcome['status'] | 'skip' | 'error'
 
-export type DoctorCheckResultFor<Id extends DoctorCheckId> = {
+type DoctorCheckResultFor<Id extends DoctorCheckId> = {
   readonly id: Id
   readonly durationMs: number
   /** English, developer-facing; travels only inside diagnostic bundles. */

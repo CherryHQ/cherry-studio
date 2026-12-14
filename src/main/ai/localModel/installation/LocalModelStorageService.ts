@@ -37,7 +37,7 @@ interface ArtifactInstall {
  * user clears a directory behind the app's back — and "the database says installed, the
  * disk disagrees" is a worse failure than a scan.
  */
-export class LocalModelStorageService {
+class LocalModelStorageService {
   /** One in-flight install per artifact, so an embedding and an OCR download racing for
    * the same runtime await a single fetch instead of both writing the same files. */
   private readonly artifactInstalls = new Map<SharedArtifactId, ArtifactInstall>()

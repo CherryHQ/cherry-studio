@@ -59,7 +59,7 @@ export const SHELL_PLAN_DENIAL =
 export const CLAUDE_FILE_WRITE_TOOLS: ReadonlySet<string> = new Set(['Edit', 'MultiEdit', 'NotebookEdit', 'Write'])
 export const GLOBAL_INSTALL_UNATTENDED_DENIAL =
   'Global package installation requires approval and cannot run without a responder. Retry interactively or use Full Access.'
-export const WORKSPACE_PATH_FIELDS = {
+const WORKSPACE_PATH_FIELDS = {
   Edit: 'file_path',
   Glob: 'path',
   Grep: 'path',

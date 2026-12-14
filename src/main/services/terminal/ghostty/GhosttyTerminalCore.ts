@@ -188,12 +188,8 @@ function blend(foreground: GhosttyColor, background: GhosttyColor): GhosttyColor
   }
 }
 
-function sameColor(left: GhosttyColor, right: GhosttyColor): boolean {
-  return left.r === right.r && left.g === right.g && left.b === right.b
-}
-
 /** Bounds String.fromCodePoint arguments for cells with enormous combining-mark sequences. */
-export function ghosttyCellText(codepointView: DataView, graphemeLength: number, byteOffset = 0): string {
+function ghosttyCellText(codepointView: DataView, graphemeLength: number, byteOffset = 0): string {
   if (graphemeLength === 1) return String.fromCodePoint(codepointView.getUint32(byteOffset, true))
   const CHUNK_SIZE = 4_096
   let text = ''
@@ -1218,8 +1214,4 @@ export class GhosttyTerminalCore {
   private ensureActive(): void {
     if (this.disposed) throw new Error('libghostty-vt terminal has been disposed')
   }
-}
-
-export function ghosttyColorsEqual(left: GhosttyColor, right: GhosttyColor): boolean {
-  return sameColor(left, right)
 }

@@ -37,8 +37,8 @@ import { notificationText, statusMessage } from '../subagents/subagentText'
 import { runActive, stoppedTurn } from '../turns'
 
 type Facts = ConversationFacts
-export type WaitReason = 'user-first' | 'host-call' | 'busy'
-export type DoneReason = 'in-subagent' | 'no-goal' | 'not-active' | 'not-armed' | 'plan-mode' | 'background-running'
+type WaitReason = 'user-first' | 'host-call' | 'busy'
+type DoneReason = 'in-subagent' | 'no-goal' | 'not-active' | 'not-armed' | 'plan-mode' | 'background-running'
 /** One decision per wake of the idle driver (D38); `wait` and the acting kinds loop, `done` ends the job. */
 export type IdleDecision =
   | { readonly kind: 'wait'; readonly reason: WaitReason }

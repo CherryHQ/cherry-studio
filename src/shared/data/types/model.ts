@@ -21,12 +21,9 @@ import type {
   ImageModeDef,
   Modality,
   ModelCapability,
-  ReasoningEffort,
-  ServerTool,
   SupportSpec
 } from '@cherrystudio/provider-registry'
 import {
-  CANONICAL_PARAM_KEY,
   CURRENCY,
   ENDPOINT_TYPE,
   endpointImpliedCapability,
@@ -42,7 +39,6 @@ import {
 
 // Re-export const objects for consumers
 export {
-  CANONICAL_PARAM_KEY,
   CURRENCY,
   ENDPOINT_TYPE,
   endpointImpliedCapability,
@@ -50,7 +46,6 @@ export {
   MODALITY,
   MODEL_CAPABILITY,
   objectValues,
-  REASONING_EFFORT,
   SERVER_TOOL
 }
 
@@ -64,19 +59,17 @@ export type {
   ImageModeDef,
   Modality,
   ModelCapability,
-  ReasoningEffort,
-  ServerTool,
   SupportSpec
 }
 
 /** Price per token schema */
-export const PricePerTokenSchema = z.object({
+const PricePerTokenSchema = z.object({
   perMillionTokens: z.number().nonnegative().nullable(),
   currency: z.enum(objectValues(CURRENCY)).default(CURRENCY.USD).optional()
 })
 
 /** Thinking token limits */
-export const ThinkingTokenLimitsSchema = z
+const ThinkingTokenLimitsSchema = z
   .object({
     min: z.number().nonnegative().optional(),
     max: z.number().positive().optional(),
@@ -129,7 +122,7 @@ export const ParameterSupportDbSchema = z.object({
 })
 
 /** Separator used in UniqueModelId */
-export const UNIQUE_MODEL_ID_SEPARATOR = '::'
+const UNIQUE_MODEL_ID_SEPARATOR = '::'
 const RESERVED_UNIQUE_MODEL_ID_ROUTE_CHARS = ['?', '#'] as const
 
 /** UniqueModelId type: "providerId::modelId" */
@@ -223,7 +216,7 @@ export function parseUniqueModelId(uniqueId: UniqueModelId): {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 /** Capabilities surfaced as filter tags in the UI */
-export const UI_CAPABILITY_TAGS = [
+const UI_CAPABILITY_TAGS = [
   MODEL_CAPABILITY.IMAGE_RECOGNITION,
   MODEL_CAPABILITY.IMAGE_GENERATION,
   MODEL_CAPABILITY.AUDIO_RECOGNITION,
@@ -237,19 +230,13 @@ export const UI_CAPABILITY_TAGS = [
 ] as const
 
 /** Provider-native tools surfaced alongside model capability tags. */
-export const UI_SERVER_TOOL_TAGS = [SERVER_TOOL.WEB_SEARCH] as const
+const UI_SERVER_TOOL_TAGS = [SERVER_TOOL.WEB_SEARCH] as const
 
 /** A capability that is shown as a UI tag */
-export type ModelCapabilityTag = (typeof UI_CAPABILITY_TAGS)[number]
+type ModelCapabilityTag = (typeof UI_CAPABILITY_TAGS)[number]
 
 /** All UI-visible model tags: capability-derived + business tags */
 export type ModelTag = ModelCapabilityTag | (typeof UI_SERVER_TOOL_TAGS)[number] | 'free'
-
-/** All possible ModelTag values (for iteration) */
-export const ALL_MODEL_TAGS: readonly ModelTag[] = [...UI_CAPABILITY_TAGS, ...UI_SERVER_TOOL_TAGS, 'free'] as const
-
-export type ThinkingTokenLimits = z.infer<typeof ThinkingTokenLimitsSchema>
-
 /** Persistable intrinsic reasoning metadata. Provider wire details are excluded. */
 export const ReasoningConfigSchema = z.object({
   ...CommonReasoningFieldsSchema
@@ -257,14 +244,14 @@ export const ReasoningConfigSchema = z.object({
 export type ReasoningConfig = z.infer<typeof ReasoningConfigSchema>
 
 /** Runtime form: renderer choices are always materialized, even when empty. */
-export const RuntimeReasoningSchema = ReasoningConfigSchema.required({ selectableEfforts: true })
+const RuntimeReasoningSchema = ReasoningConfigSchema.required({ selectableEfforts: true })
 
 export type RuntimeReasoning = z.infer<typeof RuntimeReasoningSchema>
 
 export type ParameterSupport = z.infer<typeof ParameterSupportDbSchema>
 
 /** Runtime support retains catalog ranges and accepts legacy flat bounds. */
-export const RuntimeParameterSupportSchema = z.object({
+const RuntimeParameterSupportSchema = z.object({
   temperature: z
     .object({
       supported: z.boolean(),
@@ -298,20 +285,13 @@ export const RuntimeParameterSupportSchema = z.object({
   systemMessage: z.boolean()
 })
 export type RuntimeParameterSupport = z.infer<typeof RuntimeParameterSupportSchema>
-
-/** Pricing tier imported from catalog (source of truth) */
-export const PricingTierSchema = PricePerTokenSchema
-export type PricingTier = z.infer<typeof PricingTierSchema>
-
-export const InputTokenPricingTierSchema = z.object({
+const InputTokenPricingTierSchema = z.object({
   minInputTokens: z.number().int().positive().refine(Number.isSafeInteger),
   input: PricePerTokenSchema,
   output: PricePerTokenSchema,
   cacheRead: PricePerTokenSchema.optional(),
   cacheWrite: PricePerTokenSchema.optional()
 })
-export type InputTokenPricingTier = z.infer<typeof InputTokenPricingTierSchema>
-
 export const RuntimeModelPricingSchema = z
   .object({
     input: PricePerTokenSchema,

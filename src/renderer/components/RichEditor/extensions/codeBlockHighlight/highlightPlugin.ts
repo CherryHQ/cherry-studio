@@ -8,7 +8,7 @@ import { codeHighlightService } from '@renderer/services/CodeHighlightService'
 import { uuid } from '@renderer/utils/uuid'
 
 const logger = loggerService.withContext('RichEditor:CodeBlockHighlight')
-export const codeHighlightPluginKey = new PluginKey<DecorationSet>('codeHighlight')
+const codeHighlightPluginKey = new PluginKey<DecorationSet>('codeHighlight')
 interface Block {
   pos: number
   node: ProsemirrorNode

@@ -10,7 +10,7 @@ import { cn } from '@renderer/utils/style'
 import { type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
-export interface ModelSelectorTriggerProps extends Omit<ComponentProps<typeof Button>, 'children' | 'onSelect'> {
+interface ModelSelectorTriggerProps extends Omit<ComponentProps<typeof Button>, 'children' | 'onSelect'> {
   model?: Model
   providers: Provider[]
   placeholder: string
@@ -29,7 +29,7 @@ export interface DefaultModelSelectorProps extends ModelSelectorTriggerProps {
 
 const getModelInitial = (model: Model) => model.name.trim().charAt(0) || 'M'
 
-export const ModelSelectorTriggerButton: FC<ModelSelectorTriggerProps> = ({
+const ModelSelectorTriggerButton: FC<ModelSelectorTriggerProps> = ({
   model,
   providers,
   placeholder,

@@ -77,7 +77,7 @@ function bindingMembershipEffects(promptIds?: readonly string[], includePromptLi
   return effects
 }
 
-export class PromptService {
+class PromptService {
   private get db() {
     return application.get('DbService').getDb()
   }

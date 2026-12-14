@@ -76,7 +76,7 @@ export interface FileEntryRefCount {
 
 // ─── Pagination & batch caps ───
 
-export const LIST_FILES_DEFAULT_LIMIT = 50
+const LIST_FILES_DEFAULT_LIMIT = 50
 export const LIST_FILES_MAX_LIMIT = 100
 /**
  * Upper bound on `entryIds` per `GET /files/entries/ref-counts` request. The
@@ -103,17 +103,15 @@ export const ListFilesQuerySchema = z
     (q) => !(q.inTrash === true && q.origin === 'external'),
     'inTrash=true is incompatible with origin=external — external entries cannot be trashed (DB CHECK fe_external_no_delete)'
   )
-export type ListFilesQueryParams = z.input<typeof ListFilesQuerySchema> & CursorPaginationParams
-export type ListFilesQuery = z.output<typeof ListFilesQuerySchema>
-
+type ListFilesQueryParams = z.input<typeof ListFilesQuerySchema> & CursorPaginationParams
 export const ContentHashQuerySchema = z.strictObject({ contentHash: ContentHashSchema })
-export type ContentHashQueryParams = z.input<typeof ContentHashQuerySchema>
+type ContentHashQueryParams = z.input<typeof ContentHashQuerySchema>
 
 export interface FileEntryListResponse extends CursorPaginationResponse<FileEntry> {
   total: number
 }
 
-export interface FileEntryExtCount {
+interface FileEntryExtCount {
   ext: string | null
   count: number
 }
@@ -127,16 +125,12 @@ export interface FileEntryStats {
 export const RefCountsQuerySchema = z.strictObject({
   entryIds: z.array(FileEntryIdSchema).max(REF_COUNTS_MAX_ENTRY_IDS)
 })
-export type RefCountsQueryParams = z.input<typeof RefCountsQuerySchema>
-export type RefCountsQuery = z.output<typeof RefCountsQuerySchema>
-
+type RefCountsQueryParams = z.input<typeof RefCountsQuerySchema>
 export const RefsBySourceQuerySchema = z.strictObject({
   sourceType: FileRefSourceTypeSchema,
   sourceId: z.string().min(1)
 })
-export type RefsBySourceQueryParams = z.input<typeof RefsBySourceQuerySchema>
-export type RefsBySourceQuery = z.output<typeof RefsBySourceQuerySchema>
-
+type RefsBySourceQueryParams = z.input<typeof RefsBySourceQuerySchema>
 export type FileSchemas = {
   // ─── Entry Queries (pure SQL, fixed shape) ───
 

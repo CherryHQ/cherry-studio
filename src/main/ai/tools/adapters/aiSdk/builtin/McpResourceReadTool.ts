@@ -21,7 +21,7 @@ import { isMcpResourceReadForcePrompt, resolveMcpResourceServers } from '../mcp/
 import { readScopedMcpResource } from '../mcp/scopedResources'
 import type { ToolEntry } from '../types'
 
-export const MCP_RESOURCE_READ_DESCRIPTION =
+const MCP_RESOURCE_READ_DESCRIPTION =
   'Read the content of an MCP resource. Pass the serverId and uri exactly as returned by ' +
   'mcp_resource_list, expanded from that server’s uriTemplate, a resource the user attached, or an MCP tool result. Long resources come back one ' +
   'page at a time — continue with the returned nextOffset. Binary blobs are decoded to temporary ' +

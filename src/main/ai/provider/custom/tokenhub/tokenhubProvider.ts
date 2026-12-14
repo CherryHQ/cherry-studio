@@ -8,7 +8,7 @@ import { withoutTrailingApiVersion } from '@shared/utils/api'
 import { createImageGenerationModel, type ImageGenerationTransport } from '../imageGenerationModel'
 import { createTokenhubTransport } from './tokenhubTransport'
 
-export const TOKENHUB_PROVIDER_NAME = 'tokenhub' as const
+const TOKENHUB_PROVIDER_NAME = 'tokenhub' as const
 
 export interface TokenhubProviderSettings {
   apiKey?: string

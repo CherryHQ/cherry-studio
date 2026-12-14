@@ -31,7 +31,7 @@ export interface UiNode {
   widgets_values_named?: JsonObject
 }
 
-export interface UiLink {
+interface UiLink {
   id: number
   origin_id: number
   origin_slot: number
@@ -138,7 +138,7 @@ const FRONTEND_ONLY_CLASSES = new Set(['Reroute', 'Note', 'MarkdownNote'])
 /** The editor's value source: it carries a value, never a graph edge. */
 const PRIMITIVE_NODE = 'PrimitiveNode'
 
-export type Reference = [string, number]
+type Reference = [string, number]
 
 /** One hop of an alias resolution: the producer to keep following, or a final
  * value. Tagged so the invalid state — both fields, or neither — cannot be
@@ -246,7 +246,7 @@ function widgetInputNames(
   return acc
 }
 
-export const isReference = (value: unknown): value is Reference =>
+const isReference = (value: unknown): value is Reference =>
   Array.isArray(value) && value.length === 2 && typeof value[0] === 'string'
 
 /**

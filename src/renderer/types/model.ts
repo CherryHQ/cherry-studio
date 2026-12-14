@@ -1,11 +1,8 @@
 import * as z from 'zod'
 
-export type ModelType = 'text' | 'vision' | 'embedding' | 'reasoning' | 'function_calling' | 'web_search' | 'rerank'
-
-export type ModelTag = Exclude<ModelType, 'text'> | 'free'
-
+type ModelType = 'text' | 'vision' | 'embedding' | 'reasoning' | 'function_calling' | 'web_search' | 'rerank'
 // "image-generation" is also openai endpoint, but specifically for image generation.
-export const EndPointTypeSchema = z.enum([
+const EndPointTypeSchema = z.enum([
   'openai',
   'openai-response',
   'anthropic',
@@ -13,15 +10,15 @@ export const EndPointTypeSchema = z.enum([
   'image-generation',
   'jina-rerank'
 ])
-export type EndpointType = z.infer<typeof EndPointTypeSchema>
+type EndpointType = z.infer<typeof EndPointTypeSchema>
 
-export type ModelPricing = {
+type ModelPricing = {
   input_per_million_tokens: number
   output_per_million_tokens: number
   currencySymbol?: string
 }
 
-export type ModelCapability = {
+type ModelCapability = {
   type: ModelType
   /**
    * Whether the type is manually selected by the user. `true` = the user manually selected this

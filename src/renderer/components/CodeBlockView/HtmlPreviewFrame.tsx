@@ -2,7 +2,7 @@
 import { Parser } from 'htmlparser2'
 import { memo, type Ref } from 'react'
 
-export const HTML_PREVIEW_DEFAULT_BASE_URL = 'about:srcdoc'
+const HTML_PREVIEW_DEFAULT_BASE_URL = 'about:srcdoc'
 
 // Interactive artifact sandbox — scripts run same-origin with the app. Only for surfaces
 // where running scripts is explicitly consented; pass it explicitly, never rely on defaults.
@@ -92,9 +92,9 @@ export function injectHtmlPreviewCsp(html: string, csp: string): string {
   )
 }
 
-export const HTML_PREVIEW_SCROLLBAR_GUTTER_MARKER = 'data-cherry-html-preview-scrollbar'
+const HTML_PREVIEW_SCROLLBAR_GUTTER_MARKER = 'data-cherry-html-preview-scrollbar'
 const HTML_PREVIEW_SCROLLBAR_GUTTER_CSS = 'html{overflow-y:auto;scrollbar-gutter:stable}'
-export const HTML_PREVIEW_SCROLLBAR_GUTTER_STYLE = `<style ${HTML_PREVIEW_SCROLLBAR_GUTTER_MARKER}>${HTML_PREVIEW_SCROLLBAR_GUTTER_CSS}</style>`
+const HTML_PREVIEW_SCROLLBAR_GUTTER_STYLE = `<style ${HTML_PREVIEW_SCROLLBAR_GUTTER_MARKER}>${HTML_PREVIEW_SCROLLBAR_GUTTER_CSS}</style>`
 
 function isActiveOwnedScrollbarStyle(attributes: Record<string, string>): boolean {
   if (!(HTML_PREVIEW_SCROLLBAR_GUTTER_MARKER in attributes)) return false

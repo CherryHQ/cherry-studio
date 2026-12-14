@@ -161,7 +161,7 @@ interface FooterProps {
   confirm: () => void
 }
 
-export function NustorePathSelectorFooter(props: FooterProps) {
+function NustorePathSelectorFooter(props: FooterProps) {
   const { t } = useTranslation()
   return (
     <RowFlex className="mt-3 justify-between bg-transparent p-0">

@@ -25,7 +25,7 @@ export type LegacyInstallState =
   | { phase: 'idle' | 'preparing' | 'installing' | 'failed' | 'cancelling' }
   | { phase: 'downloading'; percent?: number }
 
-export interface LegacyInstallCopy {
+interface LegacyInstallCopy {
   enabled: boolean
   prerequisite: boolean
   action: string

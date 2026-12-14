@@ -7,7 +7,7 @@
  * file is just the AI-SDK `tool()` wrapper.
  */
 
-import { type InferToolInput, type InferToolOutput, tool } from 'ai'
+import { tool } from 'ai'
 import * as z from 'zod'
 
 import { markTrustedLocalToolTerminalFailure } from '@main/ai/runtime/aiSdk'
@@ -45,6 +45,3 @@ export function createWebFetchToolEntry(): ToolEntry {
     applies: (scope) => scope.webToolRoutes?.webFetch === 'client'
   }
 }
-
-export type WebFetchToolInput = InferToolInput<typeof webFetchTool>
-export type WebFetchToolOutput = InferToolOutput<typeof webFetchTool>

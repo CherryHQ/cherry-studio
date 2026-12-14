@@ -11,18 +11,15 @@ export function createSessionActionContext(context: SessionActionContext): Sessi
   return context
 }
 
-export function getSessionMenuActions(actionContext: SessionActionContext) {
+function getSessionMenuActions(actionContext: SessionActionContext) {
   return resolveSessionMenuActions(actionContext)
 }
 
-export async function runSessionMenuAction(
-  action: ResolvedAction<SessionActionContext>,
-  actionContext: SessionActionContext
-) {
+async function runSessionMenuAction(action: ResolvedAction<SessionActionContext>, actionContext: SessionActionContext) {
   await executeSessionMenuAction(action, actionContext)
 }
 
-export type SessionMenuActionContextOverride = Partial<
+type SessionMenuActionContextOverride = Partial<
   Pick<SessionActionContext, 'isDeleting' | 'onDeletePermanently' | 'permanentDeleteShortcut' | 'startEdit'>
 >
 

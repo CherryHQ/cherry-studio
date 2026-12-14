@@ -25,7 +25,7 @@ export const BuiltinMcpServerNames = {
 
 export type BuiltinMcpServerName = (typeof BuiltinMcpServerNames)[keyof typeof BuiltinMcpServerNames]
 
-export const BuiltinMcpServerNamesArray = Object.values(BuiltinMcpServerNames)
+const BuiltinMcpServerNamesArray = Object.values(BuiltinMcpServerNames)
 
 export const isBuiltinMcpServerName = (name: string): name is BuiltinMcpServerName => {
   return BuiltinMcpServerNamesArray.some((n) => n === name)

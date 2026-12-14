@@ -74,7 +74,7 @@ import { usePromptPolish } from '../components/PromptPolishActions'
 import { ReplyLanguageSelect } from '../components/ReplyLanguageSelect'
 import { countSummary, type EditPage, type EditSubPage, resolveInitialEditPage } from './editPages'
 
-export type AssistantEditDialogResource = Parameters<typeof initialAssistantFormState>[0]
+type AssistantEditDialogResource = Parameters<typeof initialAssistantFormState>[0]
 
 export type AssistantEditDialogProps = EditDialogBaseProps & {
   resource: AssistantEditDialogResource | null

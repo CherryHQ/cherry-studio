@@ -4,7 +4,7 @@ import { COMPOSER_TOKEN_NODE_NAME } from './ComposerTokenNode'
 import { findFencedCodeLines } from './markdownLivePreview/markdownSession'
 import type { ComposerDraftToken } from './tokens'
 
-export interface ComposerTokenMarkerMatch {
+interface ComposerTokenMarkerMatch {
   from: number
   to: number
   token: ComposerDraftToken

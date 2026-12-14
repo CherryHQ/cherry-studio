@@ -20,9 +20,7 @@ import { createImageGenerationModel, type ImageGenerationTransport } from '../im
 import { resolveDmxapiNativeImageFamily } from './dmxapiImageRouting'
 import { createDmxapiTransport, resolveDmxapiFamily } from './dmxapiTransport'
 
-export { dmxapiUsesCustomTransport } from './dmxapiImageRouting'
-
-export const DMXAPI_PROVIDER_NAME = 'dmxapi' as const
+const DMXAPI_PROVIDER_NAME = 'dmxapi' as const
 
 export interface DmxapiProviderSettings {
   apiKey?: string

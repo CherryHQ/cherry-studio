@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 
 import type { MessageParam, ToolResultBlockParam, ToolUseBlockParam } from '@anthropic-ai/sdk/resources/messages'
 
-export interface AnthropicToolBlockLocation {
+interface AnthropicToolBlockLocation {
   messageIndex: number
   contentIndex: number
 }

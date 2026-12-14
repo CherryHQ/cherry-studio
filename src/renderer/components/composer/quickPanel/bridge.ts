@@ -12,7 +12,7 @@ export function hasComposerQuickPanelTriggerBoundary(textBeforeTrigger: string) 
   return /\s/.test(textBeforeTrigger.slice(-1))
 }
 
-export function getComposerInputLeafText(node: ProseMirrorNode) {
+function getComposerInputLeafText(node: ProseMirrorNode) {
   if (node.type.name === 'hardBreak') return '\n'
   return ''
 }

@@ -26,7 +26,7 @@ function CollapsedPreview({ text }: { text?: string }) {
   return <span className="min-w-0 truncate text-xs text-muted-foreground/75">{text}</span>
 }
 
-export interface IncomingAgentMessageAction {
+interface IncomingAgentMessageAction {
   label: string
   ariaLabel?: string
   ariaDescription?: string

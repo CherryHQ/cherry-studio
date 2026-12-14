@@ -53,12 +53,7 @@ export function formatGatewayModelId(providerId: string, apiModelId: string): st
  * such ids and the route rejects them, so a listed model always round-trips to the
  * same address once the suffix is stripped.
  */
-export const GEMINI_GATEWAY_MODEL_SUFFIX = '@cherry'
-
-/** {@link formatGatewayModelId} plus the gemini-cli sentinel suffix (see above). */
-export function formatGeminiGatewayModelId(providerId: string, apiModelId: string): string {
-  return `${formatGatewayModelId(providerId, apiModelId)}${GEMINI_GATEWAY_MODEL_SUFFIX}`
-}
+const GEMINI_GATEWAY_MODEL_SUFFIX = '@cherry'
 
 /** Undo {@link formatGeminiGatewayModelId}: strip one trailing sentinel, if present. */
 export function stripGeminiGatewayModelSuffix(model: string): string {

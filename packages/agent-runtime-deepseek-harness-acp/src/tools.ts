@@ -15,7 +15,7 @@ import {
   resolveAcpToolName
 } from '@cherrystudio/agent-runtime-acp/tools'
 
-export type DeepSeekHarnessToolName =
+type DeepSeekHarnessToolName =
   | 'read'
   | 'write'
   | 'edit'

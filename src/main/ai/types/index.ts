@@ -1,7 +1,7 @@
 export type { ApprovalRequestedEvent } from './approval'
-export type { AppProviderId, AppProviderSettingsMap, AppRuntimeConfig } from './merged'
-export { appProviderIds, getAllProviderIds, isRegisteredProviderId } from './merged'
-export type { CompletionsResult, ProviderCapabilities, ProviderConfig } from './providerConfig'
+export type { AppProviderId, AppProviderSettingsMap } from './merged'
+export { appProviderIds } from './merged'
+export type { ProviderCapabilities, ProviderConfig } from './providerConfig'
 export type {
   AiChatRequest,
   AiRequest,

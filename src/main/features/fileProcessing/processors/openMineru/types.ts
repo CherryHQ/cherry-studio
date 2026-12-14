@@ -16,19 +16,3 @@ export type OpenMineruProbeResult =
   | { kind: 'invalid-response' }
   | { kind: 'not-found' }
   | { kind: 'unreachable' }
-
-export type OpenMineruTaskState =
-  | {
-      status: 'processing'
-      progress: number
-    }
-  | {
-      status: 'completed'
-      progress: 100
-      markdownPath: string
-    }
-  | {
-      status: 'failed'
-      progress: number
-      error?: string
-    }

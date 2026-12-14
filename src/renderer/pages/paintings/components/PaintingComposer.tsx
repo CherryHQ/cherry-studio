@@ -149,7 +149,7 @@ function paramsSummary(
   return parts.join(' · ')
 }
 
-export interface PaintingComposerProps {
+interface PaintingComposerProps {
   painting: PaintingData
   /**
    * The selected provider's runtime row. Drives provider-scoped capabilities

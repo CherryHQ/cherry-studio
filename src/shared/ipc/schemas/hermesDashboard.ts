@@ -3,10 +3,10 @@ import * as z from 'zod'
 import { defineRoute } from '../define'
 import { operationResultSchema } from './common'
 
-export const HERMES_DASHBOARD_STATUSES = ['stopped', 'starting', 'running', 'error'] as const
+const HERMES_DASHBOARD_STATUSES = ['stopped', 'starting', 'running', 'error'] as const
 export type HermesDashboardStatus = (typeof HERMES_DASHBOARD_STATUSES)[number]
 
-export const HERMES_DASHBOARD_START_FAILURE_REASONS = [
+const HERMES_DASHBOARD_START_FAILURE_REASONS = [
   'not_installed',
   'dashboard_dependencies_missing',
   'cancelled',

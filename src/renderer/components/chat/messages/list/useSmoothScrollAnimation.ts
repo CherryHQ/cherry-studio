@@ -12,7 +12,7 @@
 
 import { type RefObject, useCallback, useEffect, useMemo, useRef } from 'react'
 
-export interface SmoothScrollOptions {
+interface SmoothScrollOptions {
   /** Total frames for the animation. Default 50 (~830 ms at 60 fps). */
   frames?: number
   /**

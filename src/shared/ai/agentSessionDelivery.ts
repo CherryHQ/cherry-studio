@@ -3,32 +3,28 @@ import * as z from 'zod'
 export const AgentSessionDeliveryStatusSchema = z.enum(['accepted', 'delivering', 'consumed', 'failed'])
 export type AgentSessionDeliveryStatus = z.infer<typeof AgentSessionDeliveryStatusSchema>
 
-export const AgentSessionDeliveryIdentitySchema = z.strictObject({
+const AgentSessionDeliveryIdentitySchema = z.strictObject({
   agentId: z.string().min(1),
   sessionId: z.string().min(1)
 })
-export type AgentSessionDeliveryIdentity = z.infer<typeof AgentSessionDeliveryIdentitySchema>
-
-export const AgentSessionDeliverySnapshotSchema = z.strictObject({
+const AgentSessionDeliverySnapshotSchema = z.strictObject({
   agentName: z.string(),
   sessionName: z.string()
 })
-export type AgentSessionDeliverySnapshot = z.infer<typeof AgentSessionDeliverySnapshotSchema>
-
-export const AgentSessionDeliveryErrorSchema = z.strictObject({
+const AgentSessionDeliveryErrorSchema = z.strictObject({
   code: z.string().min(1),
   message: z.string().min(1)
 })
 export type AgentSessionDeliveryError = z.infer<typeof AgentSessionDeliveryErrorSchema>
 
-export const AgentSessionDeliveryReplyPolicySchema = z.enum(['none', 'completion'])
+const AgentSessionDeliveryReplyPolicySchema = z.enum(['none', 'completion'])
 export type AgentSessionDeliveryReplyPolicy = z.infer<typeof AgentSessionDeliveryReplyPolicySchema>
 
-export const AgentSessionDeliveryOutcomeSchema = z.enum(['success', 'failed', 'interrupted'])
+const AgentSessionDeliveryOutcomeSchema = z.enum(['success', 'failed', 'interrupted'])
 export type AgentSessionDeliveryOutcome = z.infer<typeof AgentSessionDeliveryOutcomeSchema>
 
 /** Main-authored immutable routing plus current single-row lifecycle details. */
-export const AgentSessionDeliveryEnvelopeSchema = z.strictObject({
+const AgentSessionDeliveryEnvelopeSchema = z.strictObject({
   version: z.literal(1),
   delegation: z.literal(true).optional(),
   sender: AgentSessionDeliveryIdentitySchema,

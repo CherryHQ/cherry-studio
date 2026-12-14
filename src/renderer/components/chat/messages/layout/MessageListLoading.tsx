@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 
 import { Skeleton } from '@cherrystudio/ui'
 
-export const MESSAGE_LIST_INITIAL_LOADING_DELAY_MS = 160
+const MESSAGE_LIST_INITIAL_LOADING_DELAY_MS = 160
 
 export function MessageListInitialLoading({ delayMs = MESSAGE_LIST_INITIAL_LOADING_DELAY_MS }: { delayMs?: number }) {
   const [visible, setVisible] = useState(() => delayMs <= 0)

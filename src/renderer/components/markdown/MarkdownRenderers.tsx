@@ -97,7 +97,7 @@ function isBareImageUrlLink(href: string | undefined, children: ReactNode): href
   return text !== null && text !== '' && isSameBareUrl(text, href)
 }
 
-export function shouldShowMarkdownLinkFavicon(node: ExtraProps['node']): boolean {
+function shouldShowMarkdownLinkFavicon(node: ExtraProps['node']): boolean {
   if (!node) return true
   if (node.children.some((child) => child.type === 'element')) return false
 
@@ -109,7 +109,7 @@ export function shouldShowMarkdownLinkFavicon(node: ExtraProps['node']): boolean
   )
 }
 
-export function scrollToMarkdownAnchor(event: ReactMouseEvent<HTMLAnchorElement>): void {
+function scrollToMarkdownAnchor(event: ReactMouseEvent<HTMLAnchorElement>): void {
   event.stopPropagation()
 
   const href = event.currentTarget.getAttribute('href')
@@ -283,7 +283,7 @@ function MarkdownCodeRenderer({ children: rawChildren, className, node: _node }:
   )
 }
 
-export function MarkdownImageRenderer(props: MarkdownRendererProps<'img'>) {
+function MarkdownImageRenderer(props: MarkdownRendererProps<'img'>) {
   const { alt, node: _node, onError, src, style, ...imageProps } = props
   const { resolveImageSrc } = useMarkdownHost()
   const [failedSource, setFailedSource] = useState<string | null>(null)

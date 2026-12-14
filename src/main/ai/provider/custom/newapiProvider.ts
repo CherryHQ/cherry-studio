@@ -27,9 +27,9 @@ import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
 import { applyReasoningModelMaxTokensConversion, OpenAICompatibleRerankingModel } from '@cherrystudio/ai-sdk-provider'
 
-export const NEWAPI_PROVIDER_NAME = 'newapi' as const
+const NEWAPI_PROVIDER_NAME = 'newapi' as const
 
-export type NewApiEndpointType =
+type NewApiEndpointType =
   | 'openai'
   | 'openai-response'
   | 'anthropic'

@@ -190,4 +190,3 @@ const DescriptionSwitch = ({
 Switch.displayName = 'Switch'
 
 export { DescriptionSwitch, Switch }
-export type { SwitchProps }

@@ -1,7 +1,7 @@
 import type { JobType } from '@main/core/job/jobRegistry'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 
-export type KnowledgeBaseDiscoveryScope =
+type KnowledgeBaseDiscoveryScope =
   | { kind: 'unrestricted' }
   | { kind: 'restricted'; baseIds: readonly [string, ...string[]] }
 

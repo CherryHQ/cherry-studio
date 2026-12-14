@@ -38,7 +38,7 @@ import type { OrderBatchRequest, OrderRequest } from '@shared/data/api/schemas/_
 const logger = loggerService.withContext('useReorder')
 
 type ItemList = Array<Record<string, unknown>>
-export type ReorderRequest = OrderRequest | ({ anchor: OrderRequest } & Record<string, unknown>)
+type ReorderRequest = OrderRequest | ({ anchor: OrderRequest } & Record<string, unknown>)
 
 /**
  * Extract the item list from a collection cache value.
@@ -48,14 +48,14 @@ export type ReorderRequest = OrderRequest | ({ anchor: OrderRequest } & Record<s
  * and naked `{ items }` wrappers. Return `undefined` when the shape is not
  * recognized so the optimistic path can degrade gracefully.
  */
-export type SelectItems = (cache: unknown) => ItemList | undefined
+type SelectItems = (cache: unknown) => ItemList | undefined
 
 /**
  * Rebuild a collection cache value after items have been reordered. Must be
  * the inverse of {@link SelectItems}: write back so a subsequent `selectItems`
  * call on the returned value yields the same list.
  */
-export type UpdateItems = (cache: unknown, items: ItemList) => unknown
+type UpdateItems = (cache: unknown, items: ItemList) => unknown
 
 function defaultSelectItems(cache: unknown): ItemList | undefined {
   if (cache === undefined || cache === null) return undefined

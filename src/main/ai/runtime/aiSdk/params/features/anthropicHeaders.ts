@@ -12,7 +12,7 @@ import { isAnthropicModel } from '@shared/utils/model'
 import { addAnthropicHeaders } from '../../../../utils/anthropicHeaders'
 import type { RequestFeature } from '../feature'
 
-export interface AnthropicHeadersPluginConfig {
+interface AnthropicHeadersPluginConfig {
   model: Model
   provider: Provider
   serverWebSearch: boolean

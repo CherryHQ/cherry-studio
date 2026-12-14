@@ -47,5 +47,3 @@ export function ConversationGreeting({ avatar, avatarIcon, fallbackEmoji, title 
     </div>
   )
 }
-
-export default ConversationGreeting

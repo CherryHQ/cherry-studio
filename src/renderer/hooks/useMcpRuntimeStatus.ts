@@ -5,14 +5,14 @@ import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
 
 type McpStatusCacheKey = `mcp.status.${string}`
 
-export const mcpStatusCacheKey = (serverId: string): McpStatusCacheKey => `mcp.status.${serverId}`
+const mcpStatusCacheKey = (serverId: string): McpStatusCacheKey => `mcp.status.${serverId}`
 
 // Module-level constants so cache-miss fallbacks stay reference-stable across
 // renders and selector runs (see useSharedCacheSelector's fallback discipline).
 const CONNECTING_MCP_RUNTIME_STATUS: McpRuntimeStatus = { state: 'connecting', lastCheckedAt: 0 }
 const DISABLED_MCP_RUNTIME_STATUS: McpRuntimeStatus = { state: 'disabled', lastCheckedAt: 0 }
 
-export function getDefaultMcpRuntimeStatus(isActive: boolean): McpRuntimeStatus {
+function getDefaultMcpRuntimeStatus(isActive: boolean): McpRuntimeStatus {
   return isActive ? CONNECTING_MCP_RUNTIME_STATUS : DISABLED_MCP_RUNTIME_STATUS
 }
 

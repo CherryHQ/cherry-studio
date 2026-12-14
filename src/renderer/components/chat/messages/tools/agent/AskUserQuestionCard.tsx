@@ -180,5 +180,3 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
     />
   )
 }
-
-export default AskUserQuestionCard

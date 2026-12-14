@@ -70,7 +70,7 @@ type CreateChannelInput =
       permissionMode?: AgentPermissionMode | null
     }
 
-export class AgentChannelService {
+class AgentChannelService {
   private rowToEntity(row: ChannelRow): AgentChannelEntity {
     const clean = nullsToUndefined(row)
     return {

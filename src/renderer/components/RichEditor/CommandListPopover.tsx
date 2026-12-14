@@ -11,10 +11,6 @@ import type { Command } from './command'
 const COMMAND_DESCRIPTION_COLOR = 'var(--muted-foreground)'
 const COMMAND_EMPTY_COLOR = '#999'
 
-export interface CommandListPopoverProps extends SuggestionProps<Command> {
-  ref?: React.RefObject<CommandListPopoverRef | null>
-}
-
 export interface CommandListPopoverRef extends SuggestionProps<Command> {
   updateSelectedIndex: (index: number) => void
   selectCurrent: () => void

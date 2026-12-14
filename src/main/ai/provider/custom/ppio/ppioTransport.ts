@@ -53,13 +53,9 @@ export class PpioTaskFailedError extends Error {
   }
 }
 
-export type PpioTaskStatus =
-  | 'TASK_STATUS_QUEUED'
-  | 'TASK_STATUS_PROCESSING'
-  | 'TASK_STATUS_SUCCEED'
-  | 'TASK_STATUS_FAILED'
+type PpioTaskStatus = 'TASK_STATUS_QUEUED' | 'TASK_STATUS_PROCESSING' | 'TASK_STATUS_SUCCEED' | 'TASK_STATUS_FAILED'
 
-export interface PpioTaskResult {
+interface PpioTaskResult {
   task: {
     task_id: string
     status: PpioTaskStatus
@@ -79,7 +75,7 @@ export interface PpioTaskResult {
   }
 }
 
-export interface PpioSyncResult {
+interface PpioSyncResult {
   images?: Array<string | { image_url?: string; url?: string }>
 }
 
@@ -89,7 +85,7 @@ export interface PpioSyncResult {
  * `mode` is the canonical PaintingMode ('draw' / 'edit' / 'generate' …);
  * `buildSeedreamParams` branches on `mode === 'edit'`.
  */
-export interface PpioModelDescriptor {
+interface PpioModelDescriptor {
   id: string
   endpoint: string
   isSync?: boolean
@@ -100,7 +96,7 @@ export interface PpioModelDescriptor {
  * Painting fields forwarded through `providerOptions['ppio']`. Mirrors the
  * `PpioPaintingData` subset the legacy `buildRequestParams` consumed.
  */
-export interface PpioProviderParams {
+interface PpioProviderParams {
   size?: string
   ppioSeed?: number
   usePreLlm?: boolean

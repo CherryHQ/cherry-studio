@@ -206,7 +206,7 @@ function taskReadModelEffects(
   ]
 }
 
-export class AgentTaskService {
+class AgentTaskService {
   getHeartbeatSchedule(agentId: string): JobScheduleSnapshot | null {
     return (
       jobScheduleService.listAll({ type: AGENT_TASK_TYPE }).find((schedule) => {

@@ -19,7 +19,7 @@ import {
 } from '../types/doctor'
 import type { DoctorAgentIncident, DoctorAgentKey } from '../types/doctorAgent'
 
-export function isDoctorCheckId(value: unknown): value is DoctorCheckId {
+function isDoctorCheckId(value: unknown): value is DoctorCheckId {
   return typeof value === 'string' && Object.hasOwn(DOCTOR_CHECK_CATALOG, value)
 }
 
@@ -82,7 +82,7 @@ export function isDoctorFixRequest(value: unknown): value is DoctorFixRequest {
   return meta.targeted ? typeof target === 'string' && target.length > 0 : !Object.hasOwn(value, 'target')
 }
 
-export const DOCTOR_BASICS_DATA_CLASS: Readonly<Record<keyof DoctorBasics, DoctorDataClass>> = {
+const DOCTOR_BASICS_DATA_CLASS: Readonly<Record<keyof DoctorBasics, DoctorDataClass>> = {
   version: 'public',
   edition: 'public',
   channel: 'public',
@@ -98,7 +98,7 @@ export const DOCTOR_BASICS_DATA_CLASS: Readonly<Record<keyof DoctorBasics, Docto
 export type DoctorReportView = 'display' | 'copy' | 'export' | 'upload'
 
 /** Which data classes each view carries by default; `consent_required` joins export/upload only on opt-in. */
-export const DOCTOR_VIEW_DATA_CLASSES: Readonly<Record<DoctorReportView, readonly DoctorDataClass[]>> = {
+const DOCTOR_VIEW_DATA_CLASSES: Readonly<Record<DoctorReportView, readonly DoctorDataClass[]>> = {
   display: ['public', 'local_only', 'consent_required'],
   copy: ['public'],
   export: ['public', 'local_only'],

@@ -13,7 +13,7 @@ const IMAGE_NT_OPTIONAL_HDR64_MAGIC = 0x20b
  * True when the PE file embeds an Authenticode certificate table (signed builds).
  * Does not validate the signature chain; unsigned nightlies have an empty table.
  */
-export function hasPeAuthenticodeSignature(filePath: string): boolean {
+function hasPeAuthenticodeSignature(filePath: string): boolean {
   const handle = fs.openSync(filePath, 'r')
   try {
     const header = Buffer.alloc(512)

@@ -2,7 +2,7 @@ import React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
 
-export interface BoxProps extends React.ComponentProps<'div'> {}
+interface BoxProps extends React.ComponentProps<'div'> {}
 
 export const Box = ({ children, className, ...props }: BoxProps & { children?: React.ReactNode }) => {
   return (
@@ -12,7 +12,7 @@ export const Box = ({ children, className, ...props }: BoxProps & { children?: R
   )
 }
 
-export interface FlexProps extends BoxProps {}
+interface FlexProps extends BoxProps {}
 
 export const Flex = ({ children, className, ...props }: FlexProps & { children?: React.ReactNode }) => {
   return (
@@ -51,13 +51,4 @@ export const Center = ({ children, className, ...props }: FlexProps & { children
       {children}
     </Flex>
   )
-}
-
-export default {
-  Box,
-  Flex,
-  RowFlex,
-  SpaceBetweenRowFlex,
-  ColFlex,
-  Center
 }

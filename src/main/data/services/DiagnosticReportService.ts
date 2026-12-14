@@ -5,7 +5,7 @@ import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { diagnosticReportTable } from '@data/db/schemas/diagnosticReport'
 import type { DiagnosticReportEntity } from '@shared/data/types/diagnosticReport'
 
-export class DiagnosticReportService {
+class DiagnosticReportService {
   private get db() {
     return application.get('DbService').getDb()
   }

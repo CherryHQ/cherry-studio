@@ -1,4 +1,4 @@
-export type ModelSettingsFocus = 'default' | 'translate'
+type ModelSettingsFocus = 'default' | 'translate'
 
 export type ModelSettingsSearch = {
   focus?: ModelSettingsFocus

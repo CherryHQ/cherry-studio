@@ -54,5 +54,3 @@ export class BrowserServer {
     }))
   }
 }
-
-export default BrowserServer

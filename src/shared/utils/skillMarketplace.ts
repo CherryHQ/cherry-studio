@@ -287,7 +287,7 @@ export function parseSkillSourceUrl(sourceUrl: string): ParsedSkillSourceUrl | n
   return null
 }
 
-export function isSkillDirectoryContentHash(contentHash: string): boolean {
+function isSkillDirectoryContentHash(contentHash: string): boolean {
   return new RegExp(`^${SKILL_DIRECTORY_CONTENT_HASH_PREFIX}[a-f0-9]{64}$`).test(contentHash)
 }
 

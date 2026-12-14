@@ -10,7 +10,6 @@ export const ImportedCookieSchema = z.object({
   secure: z.boolean().default(false),
   sameSite: z.enum(['Strict', 'Lax', 'None']).optional()
 })
-export type ImportedCookie = z.infer<typeof ImportedCookieSchema>
 export const ImportedOriginSchema = z.object({
   origin: z.string(),
   localStorage: z.array(z.object({ name: z.string(), value: z.string() })).max(10_000)

@@ -342,5 +342,3 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
     return mapReasoningEffortToProviderOptions(provider, model, params.reasoning_effort, maxOutputTokens)
   }
 }
-
-export default OpenAiMessageConverter

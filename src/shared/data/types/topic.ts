@@ -9,10 +9,10 @@ import * as z from 'zod'
 import { GroupIdSchema } from './group'
 import { TraceIdSchema } from './trace'
 
-export const TopicIdSchema = z.uuidv4()
+const TopicIdSchema = z.uuidv4()
 export const TopicNameSchema = z.string().min(1).max(255)
 /** Entity-side name validator: DB DEFAULT '' means a stored row may have an empty name. */
-export const TopicNameEntitySchema = z.string().max(255)
+const TopicNameEntitySchema = z.string().max(255)
 
 /**
  * Complete topic entity as stored in database.

@@ -19,7 +19,6 @@
  */
 
 import {
-  type CSSProperties,
   type ReactElement,
   type ReactNode,
   type Ref,
@@ -84,7 +83,7 @@ interface ScrollerEventHandlers {
 }
 
 /** Data item enriched with stable identity for virtua and DOM navigation. */
-export interface WrappedItem<T> {
+interface WrappedItem<T> {
   key: string
   value: T
   originalIndex: number
@@ -1227,8 +1226,3 @@ export function useChatVirtualizerRuntime<T>({
 // the wrapped renderItem path adds `data-message-index` via the item's own
 // children (renderItem caller). If selection-survival per-item attribute
 // becomes desirable again, re-introduce by wrapping wrappedRenderItem.
-export type ItemElement = (props: {
-  index: number
-  style: CSSProperties
-  children: React.ReactNode
-}) => React.ReactElement

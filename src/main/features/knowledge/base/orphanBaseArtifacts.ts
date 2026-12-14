@@ -10,7 +10,7 @@ import { KnowledgeBaseIdSchema } from '@shared/data/types/knowledge'
 const logger = loggerService.withContext('Knowledge:BaseArtifacts')
 const ORPHAN_FRESHNESS_GATE_MS = 5 * 60 * 1000
 
-export interface OrphanBaseArtifact {
+interface OrphanBaseArtifact {
   baseId: string
   path: string
 }

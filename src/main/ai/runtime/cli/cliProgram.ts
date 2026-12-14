@@ -45,7 +45,7 @@ export type CliLaunchPolicy = CliModelBinding & {
     ): Record<string, string>
   }
 }
-export type LaunchConfigFiles = Readonly<Partial<Record<CliConfigTarget, string | null>>>
+type LaunchConfigFiles = Readonly<Partial<Record<CliConfigTarget, string | null>>>
 
 function parseJsonRecord(content: string | null | undefined): Record<string, unknown> | undefined {
   if (!content) return undefined

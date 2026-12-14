@@ -89,7 +89,7 @@ const speechInput = sessionAdmission
     message: 'Speech requires an exact voice unless preference resolution is requested'
   })
 
-export const VOICE_SESSION_PHASES = [
+const VOICE_SESSION_PHASES = [
   'idle',
   'recording',
   'recorded',
@@ -102,7 +102,7 @@ export const VOICE_SESSION_PHASES = [
 ] as const
 export type VoiceSessionPhase = (typeof VOICE_SESSION_PHASES)[number]
 
-export const VOICE_SESSION_COMMANDS = ['pause', 'resume', 'retry', 'stop', 'interrupt'] as const
+const VOICE_SESSION_COMMANDS = ['pause', 'resume', 'retry', 'stop', 'interrupt'] as const
 export type VoiceSessionCommand = (typeof VOICE_SESSION_COMMANDS)[number]
 
 const revision = z.number().int().nonnegative()
@@ -110,7 +110,7 @@ const playbackControl = z.enum(['pause', 'resume', 'retry', 'stop'])
 const voiceReason = z.enum(
   Object.keys(voiceErrorCodes) as [keyof typeof voiceErrorCodes, ...Array<keyof typeof voiceErrorCodes>]
 )
-export const playbackStateSchema = z.strictObject({
+const playbackStateSchema = z.strictObject({
   attemptId: revision,
   commandRevision: revision,
   synthesis: z.enum(['idle', 'generating', 'completed', 'failed']),
@@ -129,7 +129,7 @@ const activePhase = z.enum(
     ...Array<Exclude<VoiceSessionPhase, 'idle'>>
   ]
 )
-export const voiceSessionStateSchema = z.union([
+const voiceSessionStateSchema = z.union([
   z.strictObject({ revision, phase: z.literal('idle') }),
   session.extend({
     revision,

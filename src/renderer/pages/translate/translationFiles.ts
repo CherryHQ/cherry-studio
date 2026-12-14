@@ -6,7 +6,7 @@ import type { AbsoluteFilePath } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 
 /** A file a `kind='file'` history row points at. `path` is `null` once the entry is gone. */
-export interface TranslationFile {
+interface TranslationFile {
   entryId: FileEntryId
   path: AbsoluteFilePath | null
 }

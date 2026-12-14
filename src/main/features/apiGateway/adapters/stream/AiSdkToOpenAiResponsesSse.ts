@@ -707,5 +707,3 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
     return partialResponse as Response
   }
 }
-
-export default AiSdkToOpenAiResponsesSse

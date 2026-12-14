@@ -27,7 +27,7 @@ import { isExternalCliProvider } from '@shared/utils/provider'
 
 const logger = loggerService.withContext('ClaudeCodeEnvironment')
 
-export class ClaudeCodeSessionBusUnavailableError extends Error {
+class ClaudeCodeSessionBusUnavailableError extends Error {
   readonly i18nKey = 'claude_code_session_bus_missing'
   readonly detailI18nKey = 'claude_code_session_bus_missing_detail'
 

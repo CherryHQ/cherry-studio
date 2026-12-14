@@ -9,7 +9,7 @@ import { visit } from 'unist-util-visit'
  * - 将空白与非字母数字字符合并为单个 '-'
  * - 多次出现的相同 slug 加上递增后缀（-1, -2...）
  */
-export interface HeadingSlugger {
+interface HeadingSlugger {
   slug: (text: string) => string
 }
 

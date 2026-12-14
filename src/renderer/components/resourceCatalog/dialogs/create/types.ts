@@ -11,7 +11,7 @@ export type ResourceCreateWizardKind = 'assistant' | 'agent'
  * An uploaded avatar held until the resource exists. An Agent sends the bytes with its create command;
  * an Assistant saves them right after create.
  */
-export type AvatarImageDraft = {
+type AvatarImageDraft = {
   /** Prepared by `prepareAvatarImage`. */
   data: Uint8Array<ArrayBuffer>
   previewUrl: string

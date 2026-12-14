@@ -8,7 +8,6 @@ import {
   type AgentSessionMessageRow,
   type AgentSessionMessageStoredData,
   agentSessionMessageTable as messages,
-  type InsertAgentSessionMessagePartRow,
   agentSessionToolOutputTable as toolOutputs
 } from '@data/db/schemas/agentSessionMessage'
 import type { DbOrTx } from '@data/db/types'
@@ -124,25 +123,6 @@ export function splitAgentSessionMessageData(data: AgentSessionMessageData): {
 } {
   const { parts = [], ...stored } = data
   return { data: stored, parts }
-}
-
-/** Bulk part rows for a fresh message; IDs come from the column default. */
-export function agentSessionMessagePartRows(input: {
-  sessionId: string
-  messageId: string
-  parts: readonly CherryMessagePart[]
-  timestampMs: number
-}): InsertAgentSessionMessagePartRow[] {
-  const { sessionId, messageId, parts, timestampMs } = input
-  return parts.map((part, seq) => ({
-    messageId,
-    sessionId,
-    seq,
-    type: part.type,
-    payload: part,
-    createdAt: timestampMs,
-    updatedAt: timestampMs
-  }))
 }
 
 /** Reads a message's part IDs in body order, parallel to its assembled `parts`. */

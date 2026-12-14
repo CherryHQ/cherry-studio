@@ -15,7 +15,6 @@ export const RESOURCE_LIST_PANE_DEFAULT_WIDTH = 240
 export const RESOURCE_LIST_PANE_MIN_WIDTH = 200
 export const RESOURCE_LIST_PANE_MAX_WIDTH = 360
 export const RESOURCE_LIST_PANE_COLLAPSE_DRAG_THRESHOLD = 200
-export const RESOURCE_LIST_PANE_AUTO_COLLAPSE_WIDTH = 540
 export const RESOURCE_LIST_PANE_CACHE_KEY = 'ui.chat.sidebar.width'
 export const RESOURCE_LIST_PANE_WINDOW_CACHE_KEY = 'ui.window.chat.sidebar.width'
 
@@ -28,12 +27,12 @@ export const ARTIFACT_RIGHT_PANE_CACHE_KEY = 'ui.chat.artifact_pane.width'
  * The topic/session list borrows the right pane but is a list, not an artifact: it keeps the left
  * list's width envelope and its own persisted width, so dragging one never resizes the other.
  */
-export const RESOURCE_LIST_RIGHT_PANE_CACHE_KEY = 'ui.chat.resource_pane.width'
+const RESOURCE_LIST_RIGHT_PANE_CACHE_KEY = 'ui.chat.resource_pane.width'
 
 /** The Assistant / Agent profile: wider floor than the inspector, capped so the chat keeps the room. */
-export const PROFILE_RIGHT_PANE_MIN_WIDTH = 300
-export const PROFILE_RIGHT_PANE_MAX_WIDTH = 440
-export const PROFILE_RIGHT_PANE_CACHE_KEY = 'ui.chat.profile_pane.width'
+const PROFILE_RIGHT_PANE_MIN_WIDTH = 300
+const PROFILE_RIGHT_PANE_MAX_WIDTH = 440
+const PROFILE_RIGHT_PANE_CACHE_KEY = 'ui.chat.profile_pane.width'
 
 export type RightPaneResizeCacheKey =
   | typeof ARTIFACT_RIGHT_PANE_CACHE_KEY
@@ -90,7 +89,7 @@ const RIGHT_PANE_WIDTH_PRESETS = {
   }
 } as const satisfies Record<RightPaneWidthPreset, RightPaneWidthPolicy>
 
-export const DEFAULT_RIGHT_PANE_WIDTH_PRESET: RightPaneWidthPreset = 'inspector'
+const DEFAULT_RIGHT_PANE_WIDTH_PRESET: RightPaneWidthPreset = 'inspector'
 
 export function getRightPaneWidthPolicy(preset: RightPaneWidthPreset = DEFAULT_RIGHT_PANE_WIDTH_PRESET) {
   return RIGHT_PANE_WIDTH_PRESETS[preset]

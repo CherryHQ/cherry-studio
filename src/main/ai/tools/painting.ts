@@ -43,12 +43,12 @@ export const GENERATE_IMAGE_DESCRIPTION = `Generate or edit an image with the us
  * success returns the file array (matching `generateImageOutputSchema`); failure
  * returns `{ error }` carrying a model-facing note.
  */
-export const paintingErrorSchema = z.object({ error: z.string() })
+const paintingErrorSchema = z.object({ error: z.string() })
 export type PaintingError = z.infer<typeof paintingErrorSchema>
 export type PaintingResult = GenerateImageOutput | PaintingError
 
 /** Transient failure (provider/network hiccup) — a retry can succeed. */
-export const PAINTING_ERROR_NOTE = 'Image generation failed (provider error); retry or inform the user.'
+const PAINTING_ERROR_NOTE = 'Image generation failed (provider error); retry or inform the user.'
 
 /**
  * Permanent failure: no painting model is configured. Retrying can never succeed until the user picks
@@ -57,13 +57,13 @@ export const PAINTING_ERROR_NOTE = 'Image generation failed (provider error); re
 export const PAINTING_MODEL_NOT_CONFIGURED_NOTE =
   'No painting model is configured. Tell the user to pick one in Settings > Default Model; do not retry — it cannot succeed until then.'
 
-export const PAINTING_EDIT_NOT_SUPPORTED_NOTE =
+const PAINTING_EDIT_NOT_SUPPORTED_NOTE =
   "The configured painting model can't edit images. Tell the user to choose an edit-capable painting model; do not retry with this model."
 
-export const PAINTING_GENERATE_NOT_SUPPORTED_NOTE =
+const PAINTING_GENERATE_NOT_SUPPORTED_NOTE =
   "The configured painting model can't generate a new image without input images. Ask for image references or tell the user to choose a generation-capable painting model."
 
-export const PAINTING_INPUT_IMAGE_ERROR_NOTE =
+const PAINTING_INPUT_IMAGE_ERROR_NOTE =
   'One or more image references could not be read as images. Ask the user for valid generated-image FileEntry ids.'
 
 export interface ConfiguredPaintingModel {

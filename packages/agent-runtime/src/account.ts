@@ -34,7 +34,7 @@ export interface SubscriptionUsageWindow {
   resetsAt?: number
 }
 
-export interface SubscriptionBalance {
+interface SubscriptionBalance {
   id: string
   label: string
   amount: number

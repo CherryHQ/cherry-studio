@@ -1,1 +1,1 @@
-export { type ConversationResourceKind, ConversationResourceView } from './ConversationResourceView'
+export { ConversationResourceView } from './ConversationResourceView'

@@ -1,7 +1,7 @@
 import * as z from 'zod'
 
 // Plugin Metadata Type
-export const PluginMetadataSchema = z.object({
+const PluginMetadataSchema = z.object({
   // Identification
   sourcePath: z.string(), // e.g., "agents/ai-specialists/ai-ethics-advisor.md" or "skills/my-skill"
   filename: z.string(), // IMPORTANT: Semantics vary by type:

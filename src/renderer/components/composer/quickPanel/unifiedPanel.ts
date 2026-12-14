@@ -14,7 +14,7 @@ import {
 import type { ComposerToolLauncher, ComposerToolLauncherSource } from '../toolLauncher'
 import { ComposerPanelSymbol } from './symbols'
 
-export type ComposerUnifiedPanelSection = 'primary-tools' | 'commands' | 'resources'
+type ComposerUnifiedPanelSection = 'primary-tools' | 'commands' | 'resources'
 
 interface ComposerUnifiedPanelSortMetadata {
   section: ComposerUnifiedPanelSection

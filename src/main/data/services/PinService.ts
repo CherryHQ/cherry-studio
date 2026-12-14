@@ -79,7 +79,7 @@ function notifyPinReadModelChange(pins: readonly Pin[], kind: 'membership' | 'or
   notifyDataApiDataChange(effects)
 }
 
-export class PinService {
+class PinService {
   private get db() {
     return application.get('DbService').getDb()
   }

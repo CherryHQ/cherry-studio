@@ -257,7 +257,7 @@ const CreateKnowledgeBaseDialogRoot = ({
   )
 }
 
-export const CreateKnowledgeBaseDialog = Object.assign(CreateKnowledgeBaseDialogRoot, {
+const CreateKnowledgeBaseDialog = Object.assign(CreateKnowledgeBaseDialogRoot, {
   Header: CreateKnowledgeBaseDialogHeader,
   Form: CreateKnowledgeBaseDialogForm,
   Actions: CreateKnowledgeBaseDialogActions

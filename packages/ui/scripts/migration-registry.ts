@@ -1,9 +1,9 @@
 const VARIABLE_NAME_PATTERN = /^--[a-z0-9-]+$/
 const MIGRATION_STRATEGIES = ['exact', 'contextual', 'review', 'preserve'] as const
 
-export type MigrationStrategy = (typeof MIGRATION_STRATEGIES)[number]
+type MigrationStrategy = (typeof MIGRATION_STRATEGIES)[number]
 
-export interface MigrationRule {
+interface MigrationRule {
   source: string
   target: string | null
   strategy: MigrationStrategy

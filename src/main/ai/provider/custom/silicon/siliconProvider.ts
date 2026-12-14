@@ -5,7 +5,7 @@ import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
 import { SiliconImageModel } from './SiliconImageModel'
 
-export const SILICON_PROVIDER_NAME = 'silicon' as const
+const SILICON_PROVIDER_NAME = 'silicon' as const
 
 export interface SiliconProviderSettings {
   apiKey?: string

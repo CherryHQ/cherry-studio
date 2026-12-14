@@ -17,7 +17,7 @@ export interface CodexCredentials {
  * the shape the ChatGPT codex backend requires: server-side `store` is rejected,
  * response length caps are not accepted, and encrypted reasoning must round-trip.
  */
-export function coerceCodexRequestJson(json: Record<string, any>): Record<string, any> {
+function coerceCodexRequestJson(json: Record<string, any>): Record<string, any> {
   json.store = false
   delete json.max_output_tokens
   const include = new Set<string>(Array.isArray(json.include) ? json.include : [])

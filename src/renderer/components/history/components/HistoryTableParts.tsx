@@ -14,23 +14,21 @@ import { cn } from '@renderer/utils/style'
 
 const historyTableClassName = 'rounded-none border-0 bg-card shadow-none'
 const historyTableContentClassName = 'w-full min-w-[784px] px-3 pt-3 pb-2'
-export const historyTableGridClassName =
-  'grid min-w-[760px] grid-cols-[44px_minmax(180px,1fr)_minmax(280px,2.5fr)_100px_84px]'
+const historyTableGridClassName = 'grid min-w-[760px] grid-cols-[44px_minmax(180px,1fr)_minmax(280px,2.5fr)_100px_84px]'
 const historyHeaderClassName =
   'sticky top-0 z-10 border-border-subtle border-b bg-card text-muted-foreground text-sm leading-5'
 const historyHeaderCellClassName = 'flex h-8 min-w-0 items-center px-3 py-1.5 font-semibold'
 // The row itself paints no hover/selection fill: each cell paints its own `muted` layer instead. This keeps
 // the fixed action column's fill from stacking on top of a row-level fill (which, with alpha `muted`, read
 // darker) and keeps the sticky action column in step with the rest of the row.
-export const historyBodyRowClassName =
-  'group border-border-subtle border-b bg-card text-muted-foreground text-sm leading-5'
-export const historyBodyCellClassName =
+const historyBodyRowClassName = 'group border-border-subtle border-b bg-card text-muted-foreground text-sm leading-5'
+const historyBodyCellClassName =
   'flex min-w-0 items-center px-3 py-1.5 group-hover:bg-muted group-data-[state=selected]:bg-muted'
 // Opaque `bg-card` base keeps horizontally-scrolled cells from bleeding through the pinned column; the shared
 // body-cell class above supplies the matching `muted` hover/selection fill.
-export const historyFixedActionCellClassName =
+const historyFixedActionCellClassName =
   'sticky right-0 z-2 justify-center bg-card px-2 [border-left:0.5px_solid_var(--border-subtle)]'
-export const historyFixedActionShadowClassName =
+const historyFixedActionShadowClassName =
   '[--history-fixed-action-shadow:color-mix(in_oklch,var(--foreground)_33.3333%,transparent)] [box-shadow:-8px_0_12px_-12px_var(--history-fixed-action-shadow)]'
 
 interface HistoryVirtualTableProps<TItem> {
@@ -174,12 +172,7 @@ interface HistorySelectionCellProps {
   onCheckedChange: (checked: boolean, selectRange?: boolean) => void
 }
 
-export const HistorySelectionCell = ({
-  checked,
-  disabled = false,
-  label,
-  onCheckedChange
-}: HistorySelectionCellProps) => (
+const HistorySelectionCell = ({ checked, disabled = false, label, onCheckedChange }: HistorySelectionCellProps) => (
   <div className={cn(historyBodyCellClassName, 'justify-center px-2')} role="cell">
     <Checkbox
       size="sm"
@@ -200,7 +193,7 @@ interface HistoryTitleButtonProps {
   onOpen?: () => void
 }
 
-export const HistoryTitleButton = ({ title, onOpen }: HistoryTitleButtonProps) => (
+const HistoryTitleButton = ({ title, onOpen }: HistoryTitleButtonProps) => (
   <span
     data-history-record-title
     role="button"
@@ -311,7 +304,7 @@ interface HistoryActionsCellProps<TContext = unknown> {
   onTogglePin?: () => void | Promise<void>
 }
 
-export function HistoryActionsCell<TContext = unknown>({
+function HistoryActionsCell<TContext = unknown>({
   actions,
   deleteLabel,
   isPinned,

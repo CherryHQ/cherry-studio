@@ -14,7 +14,7 @@ import {
   resolveAcpToolName
 } from '@cherrystudio/agent-runtime-acp/tools'
 
-export type ClineToolName =
+type ClineToolName =
   | 'read_file'
   | 'write_to_file'
   | 'replace_in_file'

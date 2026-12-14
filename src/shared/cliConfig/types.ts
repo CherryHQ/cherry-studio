@@ -3,7 +3,7 @@ import type { Provider } from '@shared/data/types/provider'
 
 import type { CliConfigLanguage, CliConfigTarget } from './targets'
 
-export type { CliConfigLanguage, CliConfigTarget }
+export type { CliConfigTarget }
 
 export interface CliConfigFileDraft {
   target: CliConfigTarget

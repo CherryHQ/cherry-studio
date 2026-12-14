@@ -392,4 +392,3 @@ class ImportService {
 export const importService = new ImportService()
 
 // Export for backward compatibility
-export const importChatGPTConversations = (fileContent: string) => importService.importChatGPTConversations(fileContent)

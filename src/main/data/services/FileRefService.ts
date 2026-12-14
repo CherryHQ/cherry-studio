@@ -46,7 +46,7 @@ import {
   translateHistorySourceType
 } from '@shared/data/types/file'
 
-export interface FileRefSourceKey {
+interface FileRefSourceKey {
   readonly sourceType: FileRefSourceType
   readonly sourceId: string
 }

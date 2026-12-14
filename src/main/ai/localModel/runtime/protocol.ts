@@ -3,11 +3,11 @@
  * Inference is offline, so nothing here may carry a credential or a network policy.
  */
 
-export type LocalInferenceProfileId = 'cpu' | 'directml' | 'coreml'
-export type LocalInferenceDevice = 'cpu' | 'dml' | 'coreml'
-export type LocalInferenceExecutionProvider = 'cpu' | 'dml' | 'coreml' | { name: 'coreml'; coreMlFlags: number }
+type LocalInferenceProfileId = 'cpu' | 'directml' | 'coreml'
+type LocalInferenceDevice = 'cpu' | 'dml' | 'coreml'
+type LocalInferenceExecutionProvider = 'cpu' | 'dml' | 'coreml' | { name: 'coreml'; coreMlFlags: number }
 
-export interface LocalInferenceSessionOptions {
+interface LocalInferenceSessionOptions {
   executionProviders: LocalInferenceExecutionProvider[]
   enableMemPattern?: boolean
   executionMode?: 'sequential'

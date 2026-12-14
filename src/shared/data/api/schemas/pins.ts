@@ -38,7 +38,7 @@ export type CreatePinDto = z.infer<typeof CreatePinSchema>
 export const ListPinsQuerySchema = z.strictObject({
   entityType: EntityTypeSchema
 })
-export type ListPinsQuery = z.infer<typeof ListPinsQuerySchema>
+type ListPinsQuery = z.infer<typeof ListPinsQuerySchema>
 
 // ============================================================================
 // API Schema Definitions

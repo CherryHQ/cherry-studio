@@ -19,7 +19,7 @@ import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
-export interface LocalModelDownloadParams {
+interface LocalModelDownloadParams {
   id: LocalModelBundleId
   /** What is being fetched, e.g. "PaddleOCR PP-OCRv6 · ~140 MB". */
   description: string

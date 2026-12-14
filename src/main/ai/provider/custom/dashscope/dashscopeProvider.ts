@@ -8,7 +8,7 @@ import { OpenAICompatibleRerankingModel } from '@cherrystudio/ai-sdk-provider'
 import { createImageGenerationModel, type ImageGenerationTransport } from '../imageGenerationModel'
 import { createDashScopeTransport, DEFAULT_DASHSCOPE_IMAGE_BASE_URL } from './dashscopeTransport'
 
-export const DASHSCOPE_PROVIDER_NAME = 'dashscope' as const
+const DASHSCOPE_PROVIDER_NAME = 'dashscope' as const
 
 const DASHSCOPE_CHAT_BASE_PATH = '/compatible-mode/v1'
 const DASHSCOPE_RERANK_BASE_PATH = '/compatible-api/v1'

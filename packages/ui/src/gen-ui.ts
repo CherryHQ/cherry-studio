@@ -1,1 +1,1 @@
-export { GenUiRenderer, type GenUiRendererProps } from './components/composites/gen-ui'
+export { GenUiRenderer } from './components/composites/gen-ui'

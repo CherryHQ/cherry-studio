@@ -11,7 +11,7 @@ import {
 } from '@renderer/components/knowledge/KnowledgeDialogLayout'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 
-export interface KnowledgeEntityNameDialogProps {
+interface KnowledgeEntityNameDialogProps {
   open: boolean
   title: string
   submitLabel: string

@@ -1,6 +1,6 @@
 import type { FileHandle } from '@shared/data/types/file'
 
-export function createMockFileObservationService() {
+function createMockFileObservationService() {
   const sessions = new Map<string, ReturnType<typeof createSession>>()
   function createSession() {
     let state = { version: 0, coverage: 'live' as const, error: null }

@@ -1,6 +1,6 @@
-export const SHORTCUT_MODIFIERS = ['CommandOrControl', 'Command', 'Ctrl', 'Alt', 'AltGr', 'Shift', 'Meta'] as const
+const SHORTCUT_MODIFIERS = ['CommandOrControl', 'Command', 'Ctrl', 'Alt', 'AltGr', 'Shift', 'Meta'] as const
 
-export const SHORTCUT_LETTERS = [
+const SHORTCUT_LETTERS = [
   'A',
   'B',
   'C',
@@ -29,9 +29,9 @@ export const SHORTCUT_LETTERS = [
   'Z'
 ] as const
 
-export const SHORTCUT_DIGITS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'] as const
+const SHORTCUT_DIGITS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'] as const
 
-export const SHORTCUT_FUNCTION_KEYS = [
+const SHORTCUT_FUNCTION_KEYS = [
   'F1',
   'F2',
   'F3',
@@ -58,9 +58,9 @@ export const SHORTCUT_FUNCTION_KEYS = [
   'F24'
 ] as const
 
-export const SHORTCUT_SYMBOLS = ['=', '-', '[', ']', ',', '.', '/', '\\', ';', "'", '`'] as const
+const SHORTCUT_SYMBOLS = ['=', '-', '[', ']', ',', '.', '/', '\\', ';', "'", '`'] as const
 
-export const SHORTCUT_NAMED_KEYS = [
+const SHORTCUT_NAMED_KEYS = [
   'Escape',
   'CapsLock',
   'Enter',
@@ -85,9 +85,9 @@ export const SHORTCUT_NAMED_KEYS = [
 export type ShortcutModifier = (typeof SHORTCUT_MODIFIERS)[number]
 export type ShortcutLetter = (typeof SHORTCUT_LETTERS)[number]
 export type ShortcutDigit = (typeof SHORTCUT_DIGITS)[number]
-export type ShortcutFunctionKey = (typeof SHORTCUT_FUNCTION_KEYS)[number]
+type ShortcutFunctionKey = (typeof SHORTCUT_FUNCTION_KEYS)[number]
 export type ShortcutSymbol = (typeof SHORTCUT_SYMBOLS)[number]
-export type ShortcutNamedKey = (typeof SHORTCUT_NAMED_KEYS)[number]
+type ShortcutNamedKey = (typeof SHORTCUT_NAMED_KEYS)[number]
 
 export type ShortcutToken =
   | ShortcutModifier
@@ -169,13 +169,13 @@ const domCodeToToken: Record<string, ShortcutToken> = {
   NumpadSubtract: 'numsub'
 }
 
-export const isShortcutToken = (value: unknown): value is ShortcutToken =>
+const isShortcutToken = (value: unknown): value is ShortcutToken =>
   typeof value === 'string' && shortcutTokenSet.has(value)
 
 export const isShortcutModifier = (value: unknown): value is ShortcutModifier =>
   typeof value === 'string' && shortcutModifierSet.has(value)
 
-export const isShortcutFunctionKey = (value: unknown): value is ShortcutFunctionKey =>
+const isShortcutFunctionKey = (value: unknown): value is ShortcutFunctionKey =>
   typeof value === 'string' && shortcutFunctionKeySet.has(value)
 
 export const isShortcutCharacterToken = (

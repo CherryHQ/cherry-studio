@@ -88,7 +88,7 @@ const PROCESSOR_DISPLAY_META: Record<FileProcessorId, ProcessorDisplayMeta> = {
   }
 } as const satisfies Record<FileProcessorId, ProcessorDisplayMeta>
 
-export function createMenuEntry(
+function createMenuEntry(
   processor: FileProcessorMerged,
   feature: FileProcessorFeature,
   availableProcessorIds: ReadonlySet<string>
@@ -111,7 +111,7 @@ export function createMenuEntry(
   }
 }
 
-export function sortEntriesByFeatureOrder(entries: FileProcessingMenuEntry[]): FileProcessingMenuEntry[] {
+function sortEntriesByFeatureOrder(entries: FileProcessingMenuEntry[]): FileProcessingMenuEntry[] {
   return [...entries].sort((a, b) => {
     const order = FILE_PROCESSING_FEATURE_SECTIONS.find((section) => section.feature === a.feature)?.processors ?? []
     const aIndex = order.indexOf(a.processor.id)
@@ -169,7 +169,7 @@ export function supportsLanguageConfig(processorId: FileProcessorId): processorI
   return processorId === 'system' || processorId === 'tesseract'
 }
 
-export function canConfigureLanguageOptions(processorId: Extract<FileProcessorId, 'system' | 'tesseract'>): boolean {
+function canConfigureLanguageOptions(processorId: Extract<FileProcessorId, 'system' | 'tesseract'>): boolean {
   return processorId === 'tesseract' || isWin
 }
 

@@ -43,10 +43,10 @@ export const goalRecord = (facts: Facts, next: GoalSnapshot, key: Key): TxOp => 
   record: { type: 'goal', value: withCounts(next, goalCounts(facts, next.id, next)) },
   key
 })
-export const viewText = (facts: Facts, goal: GoalSnapshot | undefined): string =>
+const viewText = (facts: Facts, goal: GoalSnapshot | undefined): string =>
   JSON.stringify(goalView(goal, goalCounts(facts, goal?.id ?? '', goal)))
 
-export function requireMainAgent(facts: Facts): void {
+function requireMainAgent(facts: Facts): void {
   if (facts.lineage.kind === 'subagent')
     throw new GoalError(
       'Goals belong to the main agent; a subagent cannot read or change them. Finish the task you were given and report back.'

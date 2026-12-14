@@ -83,7 +83,7 @@ type GroupBoundaryIndicatorTargets<TGroup, TItem, THeader, TFooter> = {
   before: DropIndicatorTarget<TGroup, TItem, THeader, TFooter>
 }
 
-export type GroupedSortableVirtualListItemDragPayload<TGroup, TItem> = {
+type GroupedSortableVirtualListItemDragPayload<TGroup, TItem> = {
   type: 'item'
   activeId: UniqueIdentifier
   activeItem: TItem
@@ -99,7 +99,7 @@ export type GroupedSortableVirtualListItemDragPayload<TGroup, TItem> = {
   targetIndex: number
 }
 
-export type GroupedSortableVirtualListGroupDragPayload<TGroup, TItem = unknown> = {
+type GroupedSortableVirtualListGroupDragPayload<TGroup, TItem = unknown> = {
   type: 'group'
   activeGroup: TGroup
   activeGroupId: UniqueIdentifier
@@ -115,7 +115,7 @@ export type GroupedSortableVirtualListDragPayload<TGroup, TItem> =
   | GroupedSortableVirtualListGroupDragPayload<TGroup, TItem>
   | GroupedSortableVirtualListItemDragPayload<TGroup, TItem>
 
-export type GroupedSortableVirtualListDragStartPayload<TGroup, TItem> =
+type GroupedSortableVirtualListDragStartPayload<TGroup, TItem> =
   | {
       type: 'group'
       activeGroup: TGroup
@@ -156,7 +156,7 @@ type CanDropItemArgs<TGroup, TItem> = {
   targetIndex: number
 }
 
-export type GroupedSortableVirtualListDragCapabilities = {
+type GroupedSortableVirtualListDragCapabilities = {
   groups?: boolean
   items?: boolean
   itemSameGroup?: boolean
@@ -165,7 +165,7 @@ export type GroupedSortableVirtualListDragCapabilities = {
   itemOwnGroupHeaderNoop?: boolean
 }
 
-export interface GroupedSortableVirtualListProps<
+interface GroupedSortableVirtualListProps<
   TGroup,
   TItem,
   THeader = TGroup,

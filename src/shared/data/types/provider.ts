@@ -13,7 +13,6 @@
 
 import * as z from 'zod'
 
-import type { ServerTool, ServerToolConfig } from '@cherrystudio/provider-registry'
 import {
   CURRENCY,
   ENDPOINT_TYPE,
@@ -25,8 +24,6 @@ import {
 
 import { ProviderBillingSchema } from './providerBilling'
 
-export type { ServerTool, ServerToolConfig }
-
 // ─── Schemas formerly from provider-registry/schemas ─────────────────────────
 
 const EndpointTypeSchema = z.enum(objectValues(ENDPOINT_TYPE))
@@ -36,7 +33,7 @@ const EndpointTypeSchema = z.enum(objectValues(ENDPOINT_TYPE))
  * provider serving both chat-completions and Responses may answer differently
  * for each.
  */
-export const EndpointDialectSchema = z.object({
+const EndpointDialectSchema = z.object({
   /** Accepts chat-completions `stream_options` for usage data. Absent ⇒ true. */
   streamOptions: z.boolean().optional(),
   /** Accepts messages with `role: "developer"`. Absent ⇒ false. */
@@ -46,18 +43,6 @@ export const EndpointDialectSchema = z.object({
 })
 
 export type EndpointDialect = z.infer<typeof EndpointDialectSchema>
-
-/** Provider website schema (type used for catalog ProviderWebsite type) */
-const ProviderWebsiteSchema = z.object({
-  website: z.object({
-    billing: z.url().optional(),
-    official: z.url().optional(),
-    docs: z.url().optional(),
-    apiKey: z.url().optional(),
-    models: z.url().optional()
-  })
-})
-
 export const ApiKeyEntrySchema = z.object({
   /** UUID for referencing this key */
   id: z.string().min(1),
@@ -70,10 +55,8 @@ export const ApiKeyEntrySchema = z.object({
 })
 
 export type ApiKeyEntry = z.infer<typeof ApiKeyEntrySchema>
-export const RuntimeApiKeySchema = ApiKeyEntrySchema.omit({ key: true })
-export type RuntimeApiKey = z.infer<typeof RuntimeApiKeySchema>
-
-export const AuthTypeSchema = z.enum(['api-key', 'oauth', 'iam-aws', 'api-key-aws', 'iam-gcp', 'iam-azure'])
+const RuntimeApiKeySchema = ApiKeyEntrySchema.omit({ key: true })
+const AuthTypeSchema = z.enum(['api-key', 'oauth', 'iam-aws', 'api-key-aws', 'iam-gcp', 'iam-azure'])
 export type AuthType = z.infer<typeof AuthTypeSchema>
 
 const AuthConfigApiKey = z.object({
@@ -140,11 +123,8 @@ export const AuthConfigSchema = z.discriminatedUnion('type', [
 export type AuthConfig = z.infer<typeof AuthConfigSchema>
 /** The OAuth variant of {@link AuthConfig}, narrowed for token-bearing providers. */
 export type OAuthAuthConfig = Extract<AuthConfig, { type: 'oauth' }>
-
-export type ProviderWebsite = z.infer<typeof ProviderWebsiteSchema>
-
 /** Flat website links schema for runtime Provider (without the catalog wrapper) */
-export const ProviderWebsitesSchema = z.object({
+const ProviderWebsitesSchema = z.object({
   billing: z.string().optional(),
   official: z.string().optional(),
   apiKey: z.string().optional(),
@@ -200,17 +180,14 @@ export const ProviderSettingsSchema = z.object({
 export type ProviderSettings = z.infer<typeof ProviderSettingsSchema>
 
 /** URLs for fetching available models, separated by model category */
-export const ModelsApiUrlsSchema = z.object({
+const ModelsApiUrlsSchema = z.object({
   default: z.string().optional(),
   embedding: z.string().optional(),
   image: z.string().optional(),
   reranker: z.string().optional()
 })
-
-export type ModelsApiUrls = z.infer<typeof ModelsApiUrlsSchema>
-
 /** Per-endpoint-type configuration */
-export const EndpointConfigSchema = z.object({
+const EndpointConfigSchema = z.object({
   /** Base URL for this endpoint type's API */
   baseUrl: z.string().optional(),
   /** URLs for fetching available models via this endpoint type */

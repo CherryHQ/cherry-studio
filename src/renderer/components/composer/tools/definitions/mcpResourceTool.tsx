@@ -18,13 +18,13 @@ import type { McpResource } from '@shared/types/mcp'
 
 import { mcpResourceToComposerToken } from '../../variants/shared/composerTokens'
 
-export const MCP_RESOURCES_LAUNCHER_ID = 'mcp-resources'
+const MCP_RESOURCES_LAUNCHER_ID = 'mcp-resources'
 
 /**
  * Above this, a picked resource becomes a chip pointing at `mcp_resource_read` instead of raw text —
  * the model reads it on demand rather than paying for it in every turn of the conversation.
  */
-export const MCP_RESOURCE_INLINE_MAX_CHARS = 4000
+const MCP_RESOURCE_INLINE_MAX_CHARS = 4000
 
 const logger = loggerService.withContext('mcpResourceTool')
 

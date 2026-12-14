@@ -22,7 +22,7 @@ function extractFirstTitleLine(text?: string): string | undefined {
  * Build the title and Markdown body for a Selection Assistant note containing
  * both the original selected text (as a blockquote when present) and the result.
  */
-export function buildSelectionNotePayload(
+function buildSelectionNotePayload(
   selectedText: string | undefined,
   resultText: string,
   untitledFallback: string

@@ -71,7 +71,7 @@ export const getProxyProtocol = (proxyRules?: string): string | null => {
   }
 }
 
-export const isSocksProxyProtocol = (protocol: string | null): boolean => {
+const isSocksProxyProtocol = (protocol: string | null): boolean => {
   return protocol !== null && protocol.startsWith('socks')
 }
 

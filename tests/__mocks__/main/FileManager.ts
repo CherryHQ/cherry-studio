@@ -3,7 +3,7 @@ import { vi } from 'vitest'
 import type { ContentHash, FileEntryId } from '@shared/data/types/file'
 import type { FileUrlString } from '@shared/types/file'
 
-export interface MockFileSweepStats {
+interface MockFileSweepStats {
   entriesInDb: number
   direntsScanned: number
   filesOnDisk: number
@@ -16,7 +16,7 @@ export interface MockFileSweepStats {
   scanDurationMs: number
 }
 
-export type MockFileSweepReport = MockFileSweepStats &
+type MockFileSweepReport = MockFileSweepStats &
   (
     | { outcome: 'completed' }
     | { outcome: 'partial'; failedDeleteCount: number; failedSamples: readonly string[] }

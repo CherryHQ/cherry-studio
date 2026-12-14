@@ -49,7 +49,7 @@ export function prepareCodeChanges(oldCode: string, newCode: string) {
   return changes
 }
 
-export { getExtensionByLanguage, getNormalizedExtension } from '../../../code-block'
+export { getNormalizedExtension } from '../../../code-block'
 
 /**
  * Get the list of CodeMirror theme names

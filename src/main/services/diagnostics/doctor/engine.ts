@@ -23,7 +23,7 @@ export type EngineResult<Id extends string, Outcome> = { readonly id: Id; readon
   | { readonly status: 'error'; readonly message: string }
 )
 
-export type EngineAdmission<Outcome> =
+type EngineAdmission<Outcome> =
   | { readonly status: 'run' | 'defer' }
   | { readonly status: 'settled'; readonly outcome: Outcome }
 

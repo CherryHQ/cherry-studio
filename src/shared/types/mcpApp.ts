@@ -2,7 +2,7 @@ import * as z from 'zod'
 
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 
-export const McpAppReferenceSchema = z.strictObject({
+const McpAppReferenceSchema = z.strictObject({
   serverId: z.string().min(1),
   toolName: z.string().min(1),
   serverKey: z.string().min(1),

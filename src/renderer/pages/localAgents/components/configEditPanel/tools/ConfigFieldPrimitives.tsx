@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
 
-export function Field({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+function Field({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   return (
     <div className={cn('min-w-0 flex-1', className)}>
       <span className="mb-1 block text-[10px] text-muted-foreground">{label}</span>

@@ -83,7 +83,7 @@ export function splitModelIds(rawModelId: string): string[] {
   ]
 }
 
-export function capsToToggleSet(capabilities: string[]): Set<ModelCapabilityToggle> {
+function capsToToggleSet(capabilities: string[]): Set<ModelCapabilityToggle> {
   const selected = new Set<ModelCapabilityToggle>()
 
   for (const capability of capabilities) {

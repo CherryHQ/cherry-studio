@@ -39,7 +39,7 @@ export interface SearchOptions {
 /**
  * Escape regex special characters
  */
-export function escapeRegex(str: string): string {
+function escapeRegex(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
@@ -49,7 +49,7 @@ export function escapeRegex(str: string): string {
  * - More matches increase score
  * - More recent updates increase score
  */
-export function calculateRelevanceScore(node: NotesTreeNode, keyword: string, matches: SearchMatch[]): number {
+function calculateRelevanceScore(node: NotesTreeNode, keyword: string, matches: SearchMatch[]): number {
   let score = 0
 
   // Exact filename match (highest weight)
@@ -173,7 +173,7 @@ export async function searchFileContent(
 /**
  * Check if filename matches keyword
  */
-export function matchFileName(node: NotesTreeNode, keyword: string, caseSensitive = false): boolean {
+function matchFileName(node: NotesTreeNode, keyword: string, caseSensitive = false): boolean {
   const name = caseSensitive ? node.name : node.name.toLowerCase()
   const key = caseSensitive ? keyword : keyword.toLowerCase()
   return name.includes(key)

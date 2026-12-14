@@ -21,7 +21,7 @@ export interface TopicMessageFlowNodeData extends Record<string, unknown> {
   siblingsGroupId?: number
 }
 
-export interface TopicMessageFlowEdgeData extends Record<string, unknown> {
+interface TopicMessageFlowEdgeData extends Record<string, unknown> {
   isActivePath: boolean
   isSiblingBranch: boolean
   isInactiveBranch: boolean
@@ -41,7 +41,7 @@ export interface TopicMessageFlowGraphEdge {
   data: TopicMessageFlowEdgeData
 }
 
-export interface TopicMessageFlowStats {
+interface TopicMessageFlowStats {
   nodeCount: number
   branchCount: number
   activePathLength: number

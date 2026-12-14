@@ -47,7 +47,7 @@ const CAPABILITY_FILTER_ICONS: Record<ModelTypeFilter, LucideIcon> = {
 }
 
 /** An extra tab rendered immediately after All (e.g. the manage drawer's "stale" tab). */
-export interface ModelTypeFilterExtraTab {
+interface ModelTypeFilterExtraTab {
   value: string
   label: string
   count: number

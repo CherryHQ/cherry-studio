@@ -15,7 +15,7 @@ const NoteIdentitySchema = NoteSchema.pick({ rootPath: true, path: true }).exten
 export const ListNoteQuerySchema = NoteSchema.pick({ rootPath: true }).extend({
   rootPath: NotePathSchema
 })
-export type ListNoteQuery = z.infer<typeof ListNoteQuerySchema>
+type ListNoteQuery = z.infer<typeof ListNoteQuerySchema>
 
 export const UpsertNoteSchema = z
   .strictObject({

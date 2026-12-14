@@ -51,7 +51,7 @@ export interface KnowledgeConceptContent {
 }
 
 /** One exact-pattern match within a concept's indexed text. */
-export interface KnowledgeConceptGrepMatch {
+interface KnowledgeConceptGrepMatch {
   /** 1-based line number of the match start within the document text. */
   line: number
   charStart: number
@@ -79,7 +79,7 @@ export interface KnowledgeConceptGrep {
  * `itemId` is the knowledge item id — for a directory it is the folder id a `kb_manage add`
  * passes as `groupId` to place new documents inside it.
  */
-export interface KnowledgeTreeNode {
+interface KnowledgeTreeNode {
   depth: number
   title: string
   itemType: KnowledgeItemType

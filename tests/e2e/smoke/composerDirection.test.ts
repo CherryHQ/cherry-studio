@@ -1,4 +1,4 @@
-import { uiSelector } from '../../../src/renderer/utils/uiContract'
+import { uiSelector } from '../../helpers/uiContract'
 import { expect, test } from './fixtures/electron.fixture'
 
 test('composer follows the first strong character when switching prompt languages', async ({

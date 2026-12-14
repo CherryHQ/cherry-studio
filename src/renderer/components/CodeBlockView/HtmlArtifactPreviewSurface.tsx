@@ -160,7 +160,7 @@ export function getMaxPreviewHeight(viewport: HTMLElement, scrollContainer: HTML
   return Math.max(1, Math.floor(availableHeight * MAX_PREVIEW_VIEWPORT_HEIGHT_RATIO))
 }
 
-export const StaticHtmlPreview = memo(function StaticHtmlPreview({
+const StaticHtmlPreview = memo(function StaticHtmlPreview({
   html,
   title,
   zoom,

@@ -89,7 +89,7 @@ export type ListMcpServersQuery = z.infer<typeof ListMcpServersQuerySchema>
 export const ReorderMcpServersSchema = z.object({
   orderedIds: z.array(z.string().min(1))
 })
-export type ReorderMcpServersBody = z.infer<typeof ReorderMcpServersSchema>
+type ReorderMcpServersBody = z.infer<typeof ReorderMcpServersSchema>
 
 // ============================================================================
 // API Schema Definitions

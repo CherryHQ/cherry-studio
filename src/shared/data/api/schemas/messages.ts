@@ -66,7 +66,7 @@ export const ReserveBranchSchema = z.strictObject({
   /** Whether the new reserved branch becomes the topic's selected node. */
   activate: z.boolean().optional()
 })
-export type ReserveBranchDto = z.infer<typeof ReserveBranchSchema>
+type ReserveBranchDto = z.infer<typeof ReserveBranchSchema>
 
 /**
  * DTO for updating an existing message
@@ -86,7 +86,7 @@ export type UpdateMessageDto = z.infer<typeof UpdateMessageSchema>
 /**
  * Strategy for updating activeNodeId when the active message is deleted
  */
-export const ActiveNodeStrategySchema = z.enum(['parent', 'clear'])
+const ActiveNodeStrategySchema = z.enum(['parent', 'clear'])
 export type ActiveNodeStrategy = z.infer<typeof ActiveNodeStrategySchema>
 
 /**
@@ -106,7 +106,7 @@ export interface DeleteMessageResponse {
  * (the virtual root's whole subtree) in one transaction, keeping the content-less
  * virtual root and clearing activeNodeId.
  */
-export interface ClearTopicMessagesResponse {
+interface ClearTopicMessagesResponse {
   /** IDs of the deleted (live) messages */
   deletedIds: string[]
 }
@@ -134,7 +134,7 @@ export const BranchMessagesQuerySchema = z.strictObject({
   /** Whether to include siblingsGroup in response */
   includeSiblings: z.boolean().optional()
 })
-export type BranchMessagesQueryParams = z.infer<typeof BranchMessagesQuerySchema> & CursorPaginationParams
+type BranchMessagesQueryParams = z.infer<typeof BranchMessagesQuerySchema> & CursorPaginationParams
 
 /**
  * Query parameters for DELETE /messages/:id
@@ -145,12 +145,12 @@ export const DeleteMessageQuerySchema = z.strictObject({
   /** Reject deletion unless the target is an awaiting-input user leaf. */
   awaitingInputOnly: z.boolean().optional()
 })
-export type DeleteMessageQuery = z.infer<typeof DeleteMessageQuerySchema>
+type DeleteMessageQuery = z.infer<typeof DeleteMessageQuerySchema>
 
 export const DeleteBranchQuerySchema = z.strictObject({
   topicId: z.string().min(1)
 })
-export type DeleteBranchQuery = z.infer<typeof DeleteBranchQuerySchema>
+type DeleteBranchQuery = z.infer<typeof DeleteBranchQuerySchema>
 
 /**
  * Query parameters for GET /topics/:topicId/path
@@ -159,7 +159,7 @@ export const PathThroughQuerySchema = z.strictObject({
   /** Node the returned path must pass through. */
   nodeId: z.string().min(1)
 })
-export type PathThroughQueryParams = z.infer<typeof PathThroughQuerySchema>
+type PathThroughQueryParams = z.infer<typeof PathThroughQuerySchema>
 
 // ============================================================================
 // API Schema Definitions

@@ -11,7 +11,7 @@ import type {
 import { evaluateContextExpr, parseContextExpr } from './contextExpr'
 import { type CommandId, findCommandDefinition } from './definitions'
 
-export interface CommandMenuState {
+interface CommandMenuState {
   label: string
   enabled: boolean
   checked?: boolean

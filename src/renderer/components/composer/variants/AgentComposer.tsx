@@ -203,7 +203,7 @@ type AgentComposerSessionSnapshot = {
   workspaceId?: string | null
 }
 
-export interface AgentComposerSendBody {
+interface AgentComposerSendBody {
   agentId: string
   sessionId: string
   userMessageParts: ComposerQueuedMessagePayload['userMessageParts']

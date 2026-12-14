@@ -165,9 +165,6 @@ export const SafeExtSchema = z
  * Use the raw `AbsoluteFilePath` from `getPhysicalPath` for those cases.
  */
 export type FileUrlString = `file://${string}`
-
-export type FileContent = AbsoluteFilePath | Base64String | UrlString | Uint8Array
-
 // ─── File Version ───
 
 /** Lightweight filesystem version used for optimistic concurrency control. */

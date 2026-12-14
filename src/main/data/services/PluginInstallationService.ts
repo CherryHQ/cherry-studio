@@ -14,7 +14,7 @@ import type { DbOrTx } from '@data/db/types'
  * Owns no filesystem or network work — `PluginManagerService` coordinates
  * staging, atomic package publishing, and component projections around it.
  */
-export class PluginInstallationService {
+class PluginInstallationService {
   private get db() {
     return application.get('DbService').getDb()
   }

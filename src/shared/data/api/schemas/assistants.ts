@@ -95,8 +95,8 @@ export const UpdateAssistantSchema = AssistantSchema.pick(ASSISTANT_MUTABLE_FIEL
   .extend({ settings: AssistantSettingsSchema.partial().optional() })
 export type UpdateAssistantDto = z.infer<typeof UpdateAssistantSchema>
 
-export const ASSISTANTS_DEFAULT_PAGE = 1
-export const ASSISTANTS_DEFAULT_LIMIT = 100
+const ASSISTANTS_DEFAULT_PAGE = 1
+const ASSISTANTS_DEFAULT_LIMIT = 100
 export const ASSISTANTS_MAX_LIMIT = 500
 
 /**
@@ -143,7 +143,7 @@ export const ListAssistantsQuerySchema = z.strictObject({
  * filled by `.parse()` at the handler boundary).
  * Follows the `{...QueryParams, ...Query}` split used by KnowledgeService.
  */
-export type ListAssistantsQueryParams = z.input<typeof ListAssistantsQuerySchema>
+type ListAssistantsQueryParams = z.input<typeof ListAssistantsQuerySchema>
 /**
  * Service-facing query (schema output — defaults guaranteed filled).
  */
@@ -157,7 +157,7 @@ export const DeleteAssistantQuerySchema = z.strictObject({
    */
   permanent: z.literal(true)
 })
-export type DeleteAssistantQueryParams = z.input<typeof DeleteAssistantQuerySchema>
+type DeleteAssistantQueryParams = z.input<typeof DeleteAssistantQuerySchema>
 
 export interface DeleteAssistantResult {
   deleted: boolean

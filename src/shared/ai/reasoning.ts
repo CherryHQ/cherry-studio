@@ -69,7 +69,7 @@ export function resolveReasoningEffortForModel(
   return supportedOptions[0]
 }
 
-export function computeBudgetTokens(
+function computeBudgetTokens(
   tokenLimit: { min: number; max: number },
   effortRatio: number,
   maxTokens?: number

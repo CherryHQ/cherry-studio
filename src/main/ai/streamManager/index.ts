@@ -17,24 +17,15 @@ export {
   stripTransientStatusParts
 } from './persistence/PersistenceBackend'
 export type {
-  ActiveStream,
   AiStreamSource,
   AgentPartChange,
   AgentMessageStreamSource,
   ExecutionPart,
   MessageStreamEvent,
-  AiStreamAttachRequest,
-  AiStreamAttachResponse,
-  AiStreamDetachRequest,
-  AiStreamManagerConfig,
-  AiStreamOpenRequest,
   CherryUIMessage,
   ConversationCompletedEvent,
   ConversationUnsuccessfulEvent,
-  StreamChunkPayload,
-  StreamDonePayload,
   StreamDoneResult,
-  StreamErrorPayload,
   StreamErrorResult,
   StreamListener,
   StreamPausedResult

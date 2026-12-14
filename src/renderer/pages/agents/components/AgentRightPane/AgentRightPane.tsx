@@ -2017,5 +2017,3 @@ export const AgentRightPane = {
   Shortcuts: AgentRightPaneShortcuts,
   DetailsLayout: AgentDetailsLayout
 } satisfies RightPanelComposition & { DetailsLayout: typeof AgentDetailsLayout }
-
-export type { AgentToolFlowOpenInput }

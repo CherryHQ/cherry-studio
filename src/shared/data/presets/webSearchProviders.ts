@@ -4,12 +4,9 @@ import { REMOTE_PROVIDER_IDS, type RemoteProviderId } from '@cherrystudio/web-se
 import { WEB_SEARCH_PROVIDER_CATALOG } from '@cherrystudio/web-search/catalog'
 
 import {
-  WEB_SEARCH_CAPABILITIES,
   WEB_SEARCH_PROVIDER_IDS,
   WEB_SEARCH_PROVIDER_TYPES,
   type WebSearchCapability,
-  type WebSearchProviderCapabilityOverride,
-  type WebSearchProviderCapabilityOverrides,
   type WebSearchProviderId,
   type WebSearchProviderOverride,
   type WebSearchProviderOverrides,
@@ -19,10 +16,7 @@ import {
 export const WebSearchProviderTypeSchema = z.enum(WEB_SEARCH_PROVIDER_TYPES)
 
 export const WebSearchProviderIdSchema = z.enum(WEB_SEARCH_PROVIDER_IDS)
-
-export const WebSearchCapabilitySchema = z.enum(WEB_SEARCH_CAPABILITIES)
-
-export const WebSearchSearchKeywordsCapabilitySchema = z
+const WebSearchSearchKeywordsCapabilitySchema = z
   .object({
     feature: z.literal('searchKeywords'),
     requiresApiHost: z.boolean(),
@@ -31,7 +25,7 @@ export const WebSearchSearchKeywordsCapabilitySchema = z
   })
   .strict()
 
-export const WebSearchFetchUrlsCapabilitySchema = z
+const WebSearchFetchUrlsCapabilitySchema = z
   .object({
     feature: z.literal('fetchUrls'),
     requiresApiHost: z.boolean(),
@@ -40,7 +34,7 @@ export const WebSearchFetchUrlsCapabilitySchema = z
   })
   .strict()
 
-export const WebSearchSearchImagesCapabilitySchema = z
+const WebSearchSearchImagesCapabilitySchema = z
   .object({
     feature: z.literal('searchImages'),
     requiresApiHost: z.boolean(),
@@ -49,13 +43,13 @@ export const WebSearchSearchImagesCapabilitySchema = z
   })
   .strict()
 
-export const WebSearchProviderFeatureCapabilitySchema = z.discriminatedUnion('feature', [
+const WebSearchProviderFeatureCapabilitySchema = z.discriminatedUnion('feature', [
   WebSearchSearchKeywordsCapabilitySchema,
   WebSearchFetchUrlsCapabilitySchema,
   WebSearchSearchImagesCapabilitySchema
 ])
 
-export type WebSearchProviderFeatureCapability = z.infer<typeof WebSearchProviderFeatureCapabilitySchema>
+type WebSearchProviderFeatureCapability = z.infer<typeof WebSearchProviderFeatureCapabilitySchema>
 
 export const WebSearchProviderPresetDefinitionSchema = z.object({
   id: WebSearchProviderIdSchema,
@@ -104,20 +98,6 @@ export const WebSearchProviderOverridesSchema = z.partialRecord(
   WebSearchProviderIdSchema,
   WebSearchProviderOverrideSchema
 ) satisfies z.ZodType<WebSearchProviderOverrides>
-
-export const WebSearchProviderCapabilityOverrideSchema: z.ZodType<WebSearchProviderCapabilityOverride> = z
-  .object({
-    apiHost: z.string().optional()
-  })
-  .strict()
-
-export const WebSearchProviderCapabilityOverridesSchema: z.ZodType<WebSearchProviderCapabilityOverrides> = z
-  .object({
-    searchKeywords: WebSearchProviderCapabilityOverrideSchema.optional(),
-    fetchUrls: WebSearchProviderCapabilityOverrideSchema.optional(),
-    searchImages: WebSearchProviderCapabilityOverrideSchema.optional()
-  })
-  .strict()
 
 export interface WebSearchProviderPreset extends WebSearchProviderPresetConfig {
   id: WebSearchProviderId

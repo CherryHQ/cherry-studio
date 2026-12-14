@@ -66,7 +66,7 @@ export interface ConsumedWarmQuery {
   processDiagnostics: ClaudeCodeProcessDiagnostics
 }
 
-export function stripWarmQueryOptions(options: Options): Options {
+function stripWarmQueryOptions(options: Options): Options {
   const {
     // oxlint-disable-next-line no-unused-vars
     abortController: _abortController,

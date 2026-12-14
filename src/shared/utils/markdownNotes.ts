@@ -27,7 +27,7 @@ export function isMarkdownNote(filename: string): boolean {
   return markdownNoteExtensions.some((extension) => lowerName.endsWith(extension))
 }
 
-export function isMarkdownNoteLegacyEncoding(encoding: string): encoding is MarkdownNoteLegacyEncoding {
+function isMarkdownNoteLegacyEncoding(encoding: string): encoding is MarkdownNoteLegacyEncoding {
   return (markdownNoteLegacyEncodings as readonly string[]).includes(encoding)
 }
 

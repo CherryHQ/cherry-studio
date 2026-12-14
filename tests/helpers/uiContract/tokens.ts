@@ -1,7 +1,7 @@
 const TOKEN_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:~-]*$/
 const SEMANTIC_ID = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/
 
-export type UiTokenValue = string | false | null | undefined
+type UiTokenValue = string | false | null | undefined
 
 export interface ParsedUiTokens {
   parts: string[]

@@ -38,7 +38,7 @@ function formatEmbeddedTextResource(resource: Record<string, unknown>): string |
 }
 
 /** Merge consecutive text content blocks into a single block before rendering or emission. */
-export function coalesceContentBlocks(blocks: readonly unknown[]): unknown[] {
+function coalesceContentBlocks(blocks: readonly unknown[]): unknown[] {
   const merged: unknown[] = []
   for (const block of blocks) {
     const previous = merged.at(-1)

@@ -40,7 +40,7 @@ export function knowledgeBaseToComposerToken(base: KnowledgeBase, retrievalLabel
 
 /** Keyed by server *id*, not name: server names carry no unique constraint, so two servers can
  *  publish the same uri under the same name and their chips would otherwise collide. */
-export const composerMcpResourceTokenId = (resource: Pick<McpResource, 'serverId' | 'uri'>) =>
+const composerMcpResourceTokenId = (resource: Pick<McpResource, 'serverId' | 'uri'>) =>
   `mcp-resource:${resource.serverId}:${resource.uri}`
 
 /**
@@ -72,8 +72,4 @@ export function mcpResourceToComposerToken(
 
 export function getComposerTokenIds(tokens: readonly ComposerSerializedToken[], kind?: ComposerDraftToken['kind']) {
   return new Set(tokens.filter((token) => !kind || token.kind === kind).map((token) => token.id))
-}
-
-export function hasComposerToken(tokens: readonly ComposerSerializedToken[], id: string) {
-  return tokens.some((token) => token.id === id)
 }

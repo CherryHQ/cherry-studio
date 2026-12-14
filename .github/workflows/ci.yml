@@ -28,6 +28,7 @@ jobs:
       plan: ${{ steps.plan.outputs.plan }}
       repository: ${{ steps.plan.outputs.repository }}
       lint: ${{ steps.plan.outputs.lint }}
+      deadcode: ${{ steps.plan.outputs.deadcode }}
       types: ${{ steps.plan.outputs.types }}
       i18n: ${{ steps.plan.outputs.i18n }}
       main: ${{ steps.plan.outputs.main }}
@@ -139,7 +140,7 @@ jobs:
 
       - uses: ./.github/actions/setup-validation
         id: dependencies
-        if: "!cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.repository == 'true' || needs.changes.outputs.types == 'true' || needs.changes.outputs.lint == 'true' || needs.changes.outputs.i18n == 'true')"
+        if: "!cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.repository == 'true' || needs.changes.outputs.types == 'true' || needs.changes.outputs.lint == 'true' || needs.changes.outputs.deadcode == 'true' || needs.changes.outputs.i18n == 'true')"
         with:
           save-cache: ${{ github.event_name != 'pull_request' }}
           build-workspace: ${{ join(fromJSON(needs.changes.outputs.plan).tasks, ',') != 'format,docs' }}
@@ -212,6 +213,11 @@ jobs:
         id: lint-checks
         if: "!cancelled() && steps.dependencies.outcome == 'success' && needs.changes.outputs.lint == 'true'"
         run: pnpm check --group lint
+
+      - name: Dead code checks
+        id: deadcode-checks
+        if: "!cancelled() && steps.dependencies.outcome == 'success' && needs.changes.outputs.deadcode == 'true'"
+        run: pnpm check --group deadcode
 
       - name: Check locale synchronization
         id: i18n-sync

@@ -11,7 +11,7 @@ import { CONVERSATION_ROUTES, conversationRouteUrl } from '@shared/utils/convers
  * Context passed to sidebar navigation handlers. Carries per-call state the
  * registry can't know on its own (preferences).
  */
-export interface SidebarNavContext {
+interface SidebarNavContext {
   defaultPaintingProvider: string
 }
 
@@ -22,7 +22,7 @@ export interface SidebarNavContext {
  * interceptors, not here. Apps without it (files / notes / paintings / …) are
  * plain route entries.
  */
-export interface SidebarConversationRoute {
+interface SidebarConversationRoute {
   /** Extract the conversation key (topicId / sessionId) from an existing tab URL. */
   keyFromUrl: (url: string) => string | undefined
   /** Build the tab URL for a conversation key (keeps dispatch app-agnostic). */
@@ -111,7 +111,7 @@ const SIDEBAR_APP_DEFINITIONS = [
 export type SidebarAppId = (typeof SIDEBAR_APP_DEFINITIONS)[number]['id']
 export type SidebarApp = SidebarAppDefinition<SidebarAppId>
 
-export const SIDEBAR_APPS: readonly SidebarApp[] = SIDEBAR_APP_DEFINITIONS
+const SIDEBAR_APPS: readonly SidebarApp[] = SIDEBAR_APP_DEFINITIONS
 
 const SIDEBAR_APP_BY_ID: Record<SidebarAppId, SidebarApp> = SIDEBAR_APPS.reduce(
   (acc, app) => {
@@ -138,7 +138,7 @@ export function tabBelongsToApp(app: SidebarApp, url: string): boolean {
  * 侧边栏支持的完整菜单顺序。
  * Preference 默认值可能不包含新菜单，管理态列表仍需要覆盖当前全部支持项。
  */
-export const SIDEBAR_FAVORITE_ORDER: SidebarAppId[] = SIDEBAR_APPS.map((app) => app.id)
+const SIDEBAR_FAVORITE_ORDER: SidebarAppId[] = SIDEBAR_APPS.map((app) => app.id)
 
 const sidebarFavoriteSet = new Set<SidebarAppId>(SIDEBAR_FAVORITE_ORDER)
 
@@ -197,7 +197,7 @@ function isRecord(value: unknown): value is StoredSidebarItem {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-export function isSidebarShortcutTarget(value: unknown): value is SidebarShortcutTarget {
+function isSidebarShortcutTarget(value: unknown): value is SidebarShortcutTarget {
   if (!isRecord(value) || value.kind !== 'resource' || !isRecord(value.locator)) return false
   const { providerId, resourceId } = value.locator
   return (
@@ -209,7 +209,7 @@ export function isSidebarShortcutTarget(value: unknown): value is SidebarShortcu
   )
 }
 
-export function isSidebarShortcutItem(value: unknown): value is SidebarShortcutItem {
+function isSidebarShortcutItem(value: unknown): value is SidebarShortcutItem {
   return isRecord(value) && value.type === 'shortcut' && isSidebarShortcutTarget(value.target)
 }
 
@@ -292,7 +292,7 @@ function isBuiltInAppShortcutTarget(target: SidebarShortcutTarget): target is Si
   )
 }
 
-export function getVisibleSidebarAppIds(values: readonly unknown[] | undefined): SidebarAppId[] {
+function getVisibleSidebarAppIds(values: readonly unknown[] | undefined): SidebarAppId[] {
   return getVisibleSidebarShortcutItems(values).flatMap((item) => {
     const { target } = item
     return isBuiltInAppShortcutTarget(target) ? [target.locator.resourceId] : []

@@ -9,7 +9,7 @@ export const DOCTOR_CONNECTIVITY_CHECK_IDS = [
   'provider-model-conversation'
 ] as const satisfies readonly DoctorCheckId[]
 
-export interface ModelConnectivityReport extends DoctorExecutionSnapshot {
+interface ModelConnectivityReport extends DoctorExecutionSnapshot {
   readonly uniqueModelId: UniqueModelId
   readonly expiresAt: string
 }

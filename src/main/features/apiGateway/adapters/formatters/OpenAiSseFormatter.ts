@@ -11,7 +11,6 @@ import type { OpenAiCompatibleChunk } from '../stream/AiSdkToOpenAiSse'
 /**
  * Re-export the OpenAI-compatible chunk type for convenience
  */
-export type { OpenAiCompatibleChunk as ChatCompletionChunk } from '../stream/AiSdkToOpenAiSse'
 
 /**
  * OpenAI Compatible SSE Formatter
@@ -38,5 +37,3 @@ export class OpenAiSseFormatter implements ISseFormatter<OpenAiCompatibleChunk> 
     return 'data: [DONE]\n\n'
   }
 }
-
-export default OpenAiSseFormatter

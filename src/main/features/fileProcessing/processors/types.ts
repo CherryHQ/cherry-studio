@@ -22,7 +22,7 @@ export type DocumentToMarkdownHandlerOutput =
       response: Response
     }
 
-export type FileProcessingHandlerOutputByFeature = {
+type FileProcessingHandlerOutputByFeature = {
   image_to_text: ImageToTextHandlerOutput
   document_to_markdown: DocumentToMarkdownHandlerOutput
 }
@@ -37,7 +37,7 @@ export interface FileProcessingExecutionContext {
 
 export type FileProcessingRemoteContext = object
 
-export interface FileProcessingPrepareContext {
+interface FileProcessingPrepareContext {
   /** Provider-owned recovery data, validated by the capability before use. */
   remoteState?: unknown
   /**
@@ -94,14 +94,12 @@ export type FileProcessingRemotePollResult<
       output: FileProcessingHandlerOutput<Feature>
     }
 
-export interface PreparedBackgroundJob<Feature extends FileProcessorFeature = FileProcessorFeature> {
+interface PreparedBackgroundJob<Feature extends FileProcessorFeature = FileProcessorFeature> {
   mode: 'background'
   execute(executionContext: FileProcessingExecutionContext): Promise<FileProcessingHandlerOutput<Feature>>
 }
 
-export type FileProcessingRemoteJobRef<
-  RemoteContext extends FileProcessingRemoteContext = FileProcessingRemoteContext
-> = {
+type FileProcessingRemoteJobRef<RemoteContext extends FileProcessingRemoteContext = FileProcessingRemoteContext> = {
   providerTaskId: string
   remoteContext: RemoteContext
 }
@@ -174,7 +172,7 @@ export type FileProcessingProcessorCapabilities = {
  *
  * Processor-level rather than per-capability: no processor mixes the two.
  */
-export type FileProcessorRuntime = 'local' | 'remote'
+type FileProcessorRuntime = 'local' | 'remote'
 
 export type FileProcessingProcessorRegistry = {
   [processorId in FileProcessorId]: {

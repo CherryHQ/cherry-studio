@@ -662,5 +662,3 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
     }
   }
 }
-
-export default AiSdkToAnthropicSse

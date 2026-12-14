@@ -15,7 +15,7 @@ import {
   resolveAcpToolName
 } from '@cherrystudio/agent-runtime-acp/tools'
 
-export type CodeBuddyToolName =
+type CodeBuddyToolName =
   | 'Read'
   | 'Write'
   | 'Edit'

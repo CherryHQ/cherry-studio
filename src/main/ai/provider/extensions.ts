@@ -45,7 +45,7 @@ import type { ZhipuProviderSettings } from './custom/zhipuProvider'
 let moonshotWebSearchToolFactory: typeof createKimiWebSearchToolFor | undefined
 let moonshotWebSearchToolName: typeof KIMI_WEB_SEARCH_TOOL_NAME | undefined
 
-export const GoogleVertexExtension = ProviderExtension.create({
+const GoogleVertexExtension = ProviderExtension.create({
   name: 'google-vertex',
   aliases: ['vertexai'] as const,
   supportsImageGeneration: true,
@@ -64,7 +64,7 @@ export const GoogleVertexExtension = ProviderExtension.create({
   }
 } as const satisfies ProviderExtensionConfig<GoogleVertexProviderSettings, GoogleVertexProvider, 'google-vertex'>)
 
-export const GoogleVertexAnthropicExtension = ProviderExtension.create({
+const GoogleVertexAnthropicExtension = ProviderExtension.create({
   name: 'google-vertex-anthropic',
   aliases: ['vertexai-anthropic'] as const,
   supportsImageGeneration: true,
@@ -89,7 +89,7 @@ export const GoogleVertexAnthropicExtension = ProviderExtension.create({
  * messages); the adapter mints the GCP bearer token itself from the same iam-gcp
  * service-account credentials.
  */
-export const GoogleVertexMaaSExtension = ProviderExtension.create({
+const GoogleVertexMaaSExtension = ProviderExtension.create({
   name: 'google-vertex-maas',
   aliases: ['vertexai-maas'] as const,
   supportsImageGeneration: false,
@@ -100,7 +100,7 @@ export const GoogleVertexMaaSExtension = ProviderExtension.create({
   'google-vertex-maas'
 >)
 
-export const GitHubCopilotExtension = ProviderExtension.create({
+const GitHubCopilotExtension = ProviderExtension.create({
   name: 'github-copilot-openai-compatible',
   aliases: ['copilot', 'github-copilot'] as const,
   supportsImageGeneration: false,
@@ -115,7 +115,7 @@ export const GitHubCopilotExtension = ProviderExtension.create({
   'github-copilot-openai-compatible'
 >)
 
-export const BedrockExtension = ProviderExtension.create({
+const BedrockExtension = ProviderExtension.create({
   name: 'bedrock',
   aliases: ['aws-bedrock'] as const,
   supportsImageGeneration: true,
@@ -136,13 +136,13 @@ export const BedrockExtension = ProviderExtension.create({
   }
 } as const satisfies ProviderExtensionConfig<AmazonBedrockProviderSettings, AmazonBedrockProvider, 'bedrock'>)
 
-export const PerplexityExtension = ProviderExtension.create({
+const PerplexityExtension = ProviderExtension.create({
   name: 'perplexity',
   supportsImageGeneration: false,
   create: async (settings) => (await import('@ai-sdk/perplexity')).createPerplexity(settings)
 } as const satisfies ProviderExtensionConfig<PerplexityProviderSettings, ProviderV3, 'perplexity'>)
 
-export const MistralExtension = ProviderExtension.create({
+const MistralExtension = ProviderExtension.create({
   name: 'mistral',
   supportsImageGeneration: false,
   create: async (settings) => (await import('@ai-sdk/mistral')).createMistral(settings)
@@ -172,33 +172,33 @@ export const OpenResponsesExtension = ProviderExtension.create({
     (await import('@ai-sdk/open-responses')).createOpenResponses(options!)
 } as const satisfies ProviderExtensionConfig<OpenResponsesProviderSettings, ProviderV3, 'open-responses'>)
 
-export const HuggingFaceExtension = ProviderExtension.create({
+const HuggingFaceExtension = ProviderExtension.create({
   name: 'huggingface',
   aliases: ['hf', 'hugging-face'] as const,
   supportsImageGeneration: true,
   create: async (settings) => (await import('@ai-sdk/huggingface')).createHuggingFace(settings)
 } as const satisfies ProviderExtensionConfig<HuggingFaceProviderSettings, ProviderV3, 'huggingface'>)
 
-export const GatewayExtension = ProviderExtension.create({
+const GatewayExtension = ProviderExtension.create({
   name: 'gateway',
   aliases: ['ai-gateway'] as const,
   supportsImageGeneration: true,
   create: async (settings) => (await import('./custom/gateway/gatewayProvider')).createGatewayWithImageModel(settings)
 } as const satisfies ProviderExtensionConfig<GatewayProviderSettings, ProviderV3, 'gateway'>)
 
-export const CerebrasExtension = ProviderExtension.create({
+const CerebrasExtension = ProviderExtension.create({
   name: 'cerebras',
   supportsImageGeneration: false,
   create: async (settings) => (await import('@ai-sdk/cerebras')).createCerebras(settings)
 } as const satisfies ProviderExtensionConfig<CerebrasProviderSettings, ProviderV3, 'cerebras'>)
 
-export const GroqExtension = ProviderExtension.create({
+const GroqExtension = ProviderExtension.create({
   name: 'groq',
   supportsImageGeneration: false,
   create: async (settings) => (await import('@ai-sdk/groq')).createGroq(settings)
 } as const satisfies ProviderExtensionConfig<GroqProviderSettings, ProviderV3, 'groq'>)
 
-export const OllamaExtension = ProviderExtension.create({
+const OllamaExtension = ProviderExtension.create({
   name: 'ollama',
   supportsImageGeneration: true,
   create: async (options?: OllamaProviderSettings) =>
@@ -212,14 +212,14 @@ export const OllamaExtension = ProviderExtension.create({
  * the bespoke provider rather than any OpenAI adapter. Image-only: `languageModel`
  * and `embeddingModel` throw by design.
  */
-export const ComfyuiExtension = ProviderExtension.create({
+const ComfyuiExtension = ProviderExtension.create({
   name: 'comfyui',
   supportsImageGeneration: true,
   create: async (settings?: ComfyuiProviderSettings) =>
     (await import('./custom/comfyui/comfyuiProvider')).createComfyuiProvider(settings)
 } as const satisfies ProviderExtensionConfig<ComfyuiProviderSettings, ComfyuiProvider, 'comfyui'>)
 
-export const MinimaxExtension = ProviderExtension.create({
+const MinimaxExtension = ProviderExtension.create({
   name: 'minimax',
   aliases: ['minimax-global'] as const,
   supportsImageGeneration: true,
@@ -231,7 +231,7 @@ export const MinimaxExtension = ProviderExtension.create({
  * a normal function tool whose `execute` POSTs the model's arguments to the formula's fiber endpoint
  * and returns the fiber output (see moonshotProvider.ts). One path for both the K2 and K3 lines.
  */
-export const MoonshotExtension = ProviderExtension.create({
+const MoonshotExtension = ProviderExtension.create({
   name: 'moonshot',
   aliases: ['moonshot-global'] as const,
   supportsImageGeneration: false,
@@ -262,21 +262,21 @@ export const MoonshotExtension = ProviderExtension.create({
 } as const satisfies ProviderExtensionConfig<MoonshotProviderSettings, MoonshotProvider, 'moonshot'>)
 
 /** AiHubMix — multi-backend gateway (claude→anthropic, gemini→google, gpt→openai-responses). */
-export const AiHubMixExtension = ProviderExtension.create({
+const AiHubMixExtension = ProviderExtension.create({
   name: 'aihubmix',
   supportsImageGeneration: true,
   create: async (settings) => (await import('./custom/aihubmix/aihubmixProvider')).createAihubmix(settings)
 } as const satisfies ProviderExtensionConfig<AihubmixProviderSettings, ProviderV3, 'aihubmix'>)
 
 /** NewAPI — multi-backend gateway routed by endpoint_type. */
-export const NewApiExtension = ProviderExtension.create({
+const NewApiExtension = ProviderExtension.create({
   name: 'newapi',
   aliases: ['new-api', 'o3'] as const,
   supportsImageGeneration: true,
   create: async (settings) => (await import('./custom/newapiProvider')).createNewApi(settings)
 } as const satisfies ProviderExtensionConfig<NewApiProviderSettings, ProviderV3, 'newapi'>)
 
-export const TogetherAIExtension = ProviderExtension.create({
+const TogetherAIExtension = ProviderExtension.create({
   name: 'togetherai',
   aliases: [SystemProviderIds.together] as const,
   supportsImageGeneration: true,
@@ -286,7 +286,7 @@ export const TogetherAIExtension = ProviderExtension.create({
 /**
  * PPIO Extension - unified chat + embedding + image (async submit/poll for painting)
  */
-export const PpioExtension = ProviderExtension.create({
+const PpioExtension = ProviderExtension.create({
   name: 'ppio',
   supportsImageGeneration: true,
   create: async (settings) => (await import('./custom/ppio/ppioProvider')).createPpioProvider(settings)
@@ -295,7 +295,7 @@ export const PpioExtension = ProviderExtension.create({
 /**
  * DMXAPI Extension - unified chat + embedding + image (single-shot for painting)
  */
-export const DmxapiExtension = ProviderExtension.create({
+const DmxapiExtension = ProviderExtension.create({
   name: 'dmxapi',
   supportsImageGeneration: true,
   create: async (settings) => (await import('./custom/dmxapi/dmxapiProvider')).createDmxapiProvider(settings)
@@ -304,7 +304,7 @@ export const DmxapiExtension = ProviderExtension.create({
 /**
  * SiliconFlow Extension - OpenAI-compatible chat + embedding, URL-returning sync image generation.
  */
-export const SiliconExtension = ProviderExtension.create({
+const SiliconExtension = ProviderExtension.create({
   name: 'silicon',
   supportsImageGeneration: true,
   create: async (settings) => (await import('./custom/silicon/siliconProvider')).createSiliconProvider(settings)
@@ -313,7 +313,7 @@ export const SiliconExtension = ProviderExtension.create({
 /**
  * Zhipu Extension - OpenAI-compatible chat + embedding, URL-returning sync image generation.
  */
-export const ZhipuExtension = ProviderExtension.create({
+const ZhipuExtension = ProviderExtension.create({
   name: 'zhipu',
   supportsImageGeneration: true,
   create: async (settings) => (await import('./custom/zhipuProvider')).createZhipuProvider(settings)
@@ -334,7 +334,7 @@ export const ZhipuExtension = ProviderExtension.create({
  * Pinned to 1.x: 2.x moves to the `ProviderV4` / `ImageModelV4` specs, which the rest of
  * the app is not on yet. It also ships Seedance video models we don't wire up yet.
  */
-export const DoubaoExtension = ProviderExtension.create({
+const DoubaoExtension = ProviderExtension.create({
   name: 'doubao',
   supportsImageGeneration: true,
   create: async (settings) => (await import('@ai-sdk/bytedance')).createByteDance(settings)
@@ -343,7 +343,7 @@ export const DoubaoExtension = ProviderExtension.create({
 /**
  * OVMS Extension - unified chat + embedding + image (local OpenVINO Model Server, no auth)
  */
-export const OvmsExtension = ProviderExtension.create({
+const OvmsExtension = ProviderExtension.create({
   name: 'ovms',
   supportsImageGeneration: true,
   create: async (settings) => (await import('./custom/ovms/ovmsProvider')).createOvmsProvider(settings)
@@ -353,7 +353,7 @@ export const OvmsExtension = ProviderExtension.create({
  * ModelScope Extension - OpenAI-compatible chat + embedding, async submit/poll image
  * generation via `X-ModelScope-Async-Mode`.
  */
-export const ModelscopeExtension = ProviderExtension.create({
+const ModelscopeExtension = ProviderExtension.create({
   name: 'modelscope',
   supportsImageGeneration: true,
   create: async (settings) =>
@@ -366,7 +366,7 @@ export const ModelscopeExtension = ProviderExtension.create({
  * `/api/v1/services/aigc/*`. Image requests use the transport's default
  * mainland origin unless `imageBaseURL` is supplied.
  */
-export const DashScopeExtension = ProviderExtension.create({
+const DashScopeExtension = ProviderExtension.create({
   name: 'dashscope',
   aliases: ['bailian'] as const,
   supportsImageGeneration: true,
@@ -378,7 +378,7 @@ export const DashScopeExtension = ProviderExtension.create({
  * image endpoints under the chat host), so it reuses the DashScope provider
  * factory; the intl origin travels via the config builder's `imageBaseURL`.
  */
-export const QwencloudExtension = ProviderExtension.create({
+const QwencloudExtension = ProviderExtension.create({
   name: 'qwencloud',
   supportsImageGeneration: true,
   create: async (settings) => (await import('./custom/dashscope/dashscopeProvider')).createDashScopeProvider(settings)
@@ -388,7 +388,7 @@ export const QwencloudExtension = ProviderExtension.create({
  * TokenHub (Tencent) Extension - OpenAI-compatible chat + embedding, image via the
  * `/v1/wand/*` endpoints (hunyuan / seedream sync, vidu submit+poll).
  */
-export const TokenhubExtension = ProviderExtension.create({
+const TokenhubExtension = ProviderExtension.create({
   name: 'tokenhub',
   supportsImageGeneration: true,
   create: async (settings) => (await import('./custom/tokenhub/tokenhubProvider')).createTokenhubProvider(settings)
@@ -397,7 +397,7 @@ export const TokenhubExtension = ProviderExtension.create({
 /**
  * Voyage AI Extension - embeddings and reranking
  */
-export const VoyageExtension = ProviderExtension.create({
+const VoyageExtension = ProviderExtension.create({
   name: 'voyage',
   aliases: [SystemProviderIds.voyageai] as const,
   supportsImageGeneration: false,
@@ -408,7 +408,7 @@ export const VoyageExtension = ProviderExtension.create({
  * Local Embedding Extension - optional in-process text embeddings via
  * transformers.js + onnxruntime-node (no auth, no network). Embedding-only.
  */
-export const LocalEmbeddingExtension = ProviderExtension.create({
+const LocalEmbeddingExtension = ProviderExtension.create({
   name: LOCAL_EMBEDDING_PROVIDER_ID,
   supportsImageGeneration: false,
   create: async (settings) =>

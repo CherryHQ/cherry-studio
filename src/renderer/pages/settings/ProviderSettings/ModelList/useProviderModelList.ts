@@ -25,7 +25,7 @@ export interface ModelListGroupSection {
   items: ModelListGroupItem[]
 }
 
-export interface ProviderModelListHeaderSurface {
+interface ProviderModelListHeaderSurface {
   modelCount: number
   hasVisibleModels: boolean
   hasNoModels: boolean
@@ -37,7 +37,7 @@ export interface ProviderModelListHeaderSurface {
   failedModelCount: number
 }
 
-export interface ProviderModelListSectionsSurface {
+interface ProviderModelListSectionsSurface {
   isLoading: boolean
   hasNoModels: boolean
   hasVisibleModels: boolean
@@ -321,5 +321,3 @@ export function useProviderModelList({ providerId, disabled = false }: UseProvid
     }
   }
 }
-
-export type ProviderModelListSurface = ReturnType<typeof useProviderModelList>

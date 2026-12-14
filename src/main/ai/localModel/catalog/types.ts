@@ -57,14 +57,14 @@ export interface ArtifactPlatformFiles {
 
 export type ModelSourceId = 'huggingface' | 'hf-mirror' | 'modelscope'
 
-export interface BundleFileSource {
+interface BundleFileSource {
   source: ModelSourceId
   repo: string
   revision: string
   remoteFile: string
 }
 
-export interface CatalogProvenance {
+interface CatalogProvenance {
   license: { spdx: string; url: string }
   upstream: { url: string; revision: string }
   conversion?: { url: string; revision: string; license: { spdx: string; url: string } }

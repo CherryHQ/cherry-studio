@@ -44,7 +44,7 @@ function normalizeFailure(error: unknown, signal?: AbortSignal): VoiceRuntimeErr
   return new VoiceRuntimeError('operation_failed')
 }
 
-export function getQwen3AsrStatus(signal?: AbortSignal): LocalVoiceStatus {
+function getQwen3AsrStatus(signal?: AbortSignal): LocalVoiceStatus {
   checkAbort(signal)
   const { status } = application.get('LocalModelService').refreshStatus(QWEN3_ASR_BUNDLE_ID)
   switch (status) {

@@ -101,7 +101,7 @@ function buildTurnHandle(rootSpan: Span, meta: AiTurnTraceMeta): AiTurnTraceHand
   }
 }
 
-export function startTraceRootSpan(
+function startTraceRootSpan(
   tracer: Tracer,
   name: string,
   options: SpanOptions,

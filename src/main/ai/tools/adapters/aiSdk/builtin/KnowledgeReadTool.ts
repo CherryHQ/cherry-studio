@@ -16,7 +16,7 @@
  * identical logic; this file is just the AI-SDK `tool()` wrapper.
  */
 
-import { type InferToolInput, type InferToolOutput, tool } from 'ai'
+import { tool } from 'ai'
 import * as z from 'zod'
 
 import { KB_READ_TOOL_NAME, kbGrepOutputSchema, kbReadInputSchema, kbReadOutputSchema } from '@shared/ai/builtinTools'
@@ -29,8 +29,6 @@ import {
 } from '../../../knowledgeLookup'
 import { getToolCallContext } from '../context'
 import type { ToolEntry } from '../types'
-
-export { KB_READ_TOOL_NAME }
 
 // Two modes: read the document text or grep it for `pattern`. An out-of-scope base / unknown concept
 // / invalid pattern / service error returns `{ error }`, so the output is a three-way union.
@@ -57,6 +55,3 @@ export function createKbReadToolEntry(): ToolEntry {
     applies: (scope) => scope.hasAnyKnowledgeBase === true && (scope.knowledgeBaseIds?.length ?? 0) > 0
   }
 }
-
-export type KnowledgeReadToolInput = InferToolInput<typeof kbReadTool>
-export type KnowledgeReadToolOutput = InferToolOutput<typeof kbReadTool>

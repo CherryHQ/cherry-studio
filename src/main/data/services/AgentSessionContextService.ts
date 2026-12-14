@@ -26,22 +26,22 @@ export interface RootProjectionCheckpoint {
   root: NonNullable<AgentSessionProjectionState['root']>
 }
 
-export interface BranchContextRow {
+interface BranchContextRow {
   readonly row: AgentSessionContextRow
   readonly durableStore?: AgentDurableStoreRow
 }
 
-export interface BranchContextResolution {
+interface BranchContextResolution {
   readonly branchContext: BranchContextRow | undefined
   readonly hasVisibleHistory: boolean
 }
 
-export interface ActivateContextResult {
+interface ActivateContextResult {
   readonly activated: AgentSessionContextRow
   readonly superseded: readonly AgentSessionContextRow[]
 }
 
-export type ReclaimableObserver = (contexts: readonly AgentSessionContextRow[]) => void
+type ReclaimableObserver = (contexts: readonly AgentSessionContextRow[]) => void
 
 class AgentSessionContextService {
   private reclaimableObserver?: ReclaimableObserver

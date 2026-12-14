@@ -21,7 +21,7 @@ export async function clearCliConfig(args: ClearCliConfigArgs): Promise<void> {
   }
 }
 
-export async function prepareCliConfigClear(cliTool: string, configBlob?: Record<string, unknown>) {
+async function prepareCliConfigClear(cliTool: string, configBlob?: Record<string, unknown>) {
   const adapter = getAdapter(cliTool)
   const files = (await adapter?.buildClearFiles(readConfigFiles)) ?? []
   if (configBlob && adapter?.buildOwnLoginDraft) {

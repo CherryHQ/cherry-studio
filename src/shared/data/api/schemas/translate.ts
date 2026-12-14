@@ -50,8 +50,8 @@ export const UpdateTranslateHistorySchema = TranslateHistorySchema.pick({
 export type UpdateTranslateHistoryDto = z.infer<typeof UpdateTranslateHistorySchema>
 
 export const TRANSLATE_HISTORY_DEFAULT_LIMIT = 20
-export const TRANSLATE_HISTORY_MAX_LIMIT = 100
-export const TRANSLATE_HISTORY_SEARCH_MAX_LENGTH = 200
+const TRANSLATE_HISTORY_MAX_LIMIT = 100
+const TRANSLATE_HISTORY_SEARCH_MAX_LENGTH = 200
 
 export const TranslateHistoryQuerySchema = z
   .object({
@@ -73,7 +73,7 @@ export const TranslateHistoryQuerySchema = z
 /** Parsed query parameters for listing translate histories. */
 export type TranslateHistoryQuery = z.infer<typeof TranslateHistoryQuerySchema>
 /** Input query parameters accepted by the API before schema defaults are applied. */
-export type TranslateHistoryQueryParams = z.input<typeof TranslateHistoryQuerySchema> & CursorPaginationParams
+type TranslateHistoryQueryParams = z.input<typeof TranslateHistoryQuerySchema> & CursorPaginationParams
 
 export interface TranslateHistoryListResponse extends CursorPaginationResponse<TranslateHistory> {
   items: TranslateHistory[]

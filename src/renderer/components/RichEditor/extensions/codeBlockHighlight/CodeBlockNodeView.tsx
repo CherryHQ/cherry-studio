@@ -170,5 +170,3 @@ const CodeBlockNodeView: FC<ReactNodeViewProps> = (props) => {
 export const CodeBlockNodeReactRenderer = ReactNodeViewRenderer(CodeBlockNodeView, {
   stopEvent: ({ event }) => event.target instanceof Element && event.target.closest('.code-block-header') !== null
 })
-
-export default CodeBlockNodeView

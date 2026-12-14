@@ -41,19 +41,11 @@ type ExcludedActionKeys = 'setIsExpanded' | 'toolsRegistry' | 'triggers' // è¿™ä
 type ToolStateKeys = Exclude<ReadableKeys<ComposerToolContextValue>, ExcludedStateKeys>
 type ToolActionKeys = Exclude<ActionKeys<ComposerToolContextValue>, ExcludedActionKeys>
 
-export type ToolStateMap = Pick<ComposerToolContextValue, ToolStateKeys>
+type ToolStateMap = Pick<ComposerToolContextValue, ToolStateKeys>
 export type ToolActionMap = Pick<ComposerToolContextValue, ToolActionKeys>
 
 export type ToolStateKey = keyof ToolStateMap
 export type ToolActionKey = keyof ToolActionMap
-
-/**
- * Tool dependencies configuration
- */
-export interface ToolDependencies {
-  state?: ToolStateKeys[]
-  actions?: ToolActionKeys[]
-}
 
 export interface ToolContext {
   scope: ComposerToolScope
@@ -97,7 +89,7 @@ export type ToolRenderContext<S extends readonly ToolStateKey[], A extends reado
   t: TFunction
 }
 
-export interface ToolComposerMenuContribution<
+interface ToolComposerMenuContribution<
   S extends readonly ToolStateKey[] = readonly ToolStateKey[],
   A extends readonly ToolActionKey[] = readonly ToolActionKey[]
 > {
@@ -117,7 +109,7 @@ export interface ToolComposerToolbarContribution {
   availableWithoutModel?: boolean
 }
 
-export interface ToolTokenContribution<
+interface ToolTokenContribution<
   S extends readonly ToolStateKey[] = readonly ToolStateKey[],
   A extends readonly ToolActionKey[] = readonly ToolActionKey[]
 > {
@@ -129,7 +121,7 @@ export interface ToolTokenContribution<
   reconcile: (draftTokens: readonly ComposerSerializedToken[], context: ToolRenderContext<S, A>) => void
 }
 
-export interface ToolComposerContribution<
+interface ToolComposerContribution<
   S extends readonly ToolStateKey[] = readonly ToolStateKey[],
   A extends readonly ToolActionKey[] = readonly ToolActionKey[]
 > {

@@ -113,7 +113,7 @@ export function renderAgentEntityIcon(
   )
 }
 
-export function buildResolvedIconTypeActions(
+function buildResolvedIconTypeActions(
   parentActionId: string,
   currentIconType: AssistantIconType,
   t: TFunction

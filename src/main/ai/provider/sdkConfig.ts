@@ -8,7 +8,7 @@ import { resolveProviderAiSdkConfig } from './config'
 import type { ServingCredentialReceipt } from './credential'
 import { type ResolvedEndpoint, resolveProviderOptionsKey, resolveWireModelId } from './endpoint'
 
-export type AppProviderKey = StringKeys<AppProviderSettingsMap>
+type AppProviderKey = StringKeys<AppProviderSettingsMap>
 
 /** Provider config plus the wire model id and providerOptions namespace a call needs. */
 export interface SdkConfig<T extends AppProviderKey = AppProviderKey> {

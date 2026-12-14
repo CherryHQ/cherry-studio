@@ -22,7 +22,7 @@ const EMPTY_ASSISTANT_TOPICS_VIEW: AssistantTopicsView = { rendererTopics: [], o
 type AssistantTopicsSnapshot = Pick<ReturnType<typeof useRawAssistantTopicsSource>, 'pages' | 'topics'>
 type AgentSessionsSnapshot = Pick<ReturnType<typeof useRawAgentSessionsSource>, 'pinIdBySessionId' | 'sessions'>
 
-export function shouldLoadResourceViewSource(
+function shouldLoadResourceViewSource(
   tabs: readonly Tab[],
   activeTabId: string | null | undefined,
   appId: SidebarAppId

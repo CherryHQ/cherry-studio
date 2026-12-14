@@ -608,7 +608,7 @@ export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
   )
 })
 
-export function ModelSelectorHoverCard({
+function ModelSelectorHoverCard({
   children,
   portalContainer,
   disabled = false,

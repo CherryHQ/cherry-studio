@@ -13,7 +13,7 @@ export const WORKFLOW_FILE_EXTENSION = '.json'
  * reserved route character is refused by the id contract, and listing it anyway would
  * produce a row no consumer can turn into an id.
  */
-export function isListableWorkflow(providerId: string, workflow: string): boolean {
+function isListableWorkflow(providerId: string, workflow: string): boolean {
   try {
     createUniqueModelId(providerId, workflow)
     return true

@@ -64,6 +64,7 @@ export const checkTasks = {
   migrations: { group: 'repository', args: ['db:migrations:check'] },
   theme: { group: 'repository', args: ['--filter', '@cherrystudio/ui', 'theme:check'] },
   lint: { group: 'lint', args: ['lint'] },
+  deadcode: { group: 'deadcode', args: ['knip:check'] },
   'types-sandbox': { group: 'types', args: ['--filter', '@cherrystudio/sandbox', 'typecheck'] },
   'types-node': { group: 'types', args: ['typecheck:node'] },
   'types-web': { group: 'types', args: ['typecheck:web'] },
@@ -222,6 +223,7 @@ export function createPlan(files, fullReason) {
       continue
     }
     add('lint', file)
+    add('deadcode', file)
     if (scope === 'e2e') {
       add('types-e2e', file)
       continue
@@ -290,6 +292,7 @@ export function selectedGroups(plan) {
   return {
     repository: plan.tasks.some((task) => checkTasks[task].group === 'repository'),
     lint: plan.tasks.includes('lint'),
+    deadcode: plan.tasks.includes('deadcode'),
     types: plan.tasks.some((task) => checkTasks[task].group === 'types'),
     i18n: plan.tasks.some((task) => checkTasks[task].group === 'i18n'),
     main: plan.projects.includes('main'),

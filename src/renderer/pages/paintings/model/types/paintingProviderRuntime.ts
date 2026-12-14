@@ -18,7 +18,7 @@ export interface PaintingProviderRuntime {
  */
 const OPENAI_COMPAT_IMAGE_PROVIDER_IDS = new Set(['new-api', 'cherryin', 'aionly'])
 
-export function isPaintingNewApiProvider(provider: Pick<Provider, 'id' | 'presetProviderId'>) {
+function isPaintingNewApiProvider(provider: Pick<Provider, 'id' | 'presetProviderId'>) {
   return (
     OPENAI_COMPAT_IMAGE_PROVIDER_IDS.has(provider.id) ||
     (provider.presetProviderId != null && OPENAI_COMPAT_IMAGE_PROVIDER_IDS.has(provider.presetProviderId))

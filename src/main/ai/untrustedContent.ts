@@ -3,7 +3,7 @@ export function sanitizeUntrustedText(text: string): string {
   return stripInvisibleCharacters(text.replace(/\uFF1C|\u3008/g, '<').replace(/\uFF1E|\u3009/g, '>'))
 }
 
-export function stripInvisibleCharacters(text: string): string {
+function stripInvisibleCharacters(text: string): string {
   return text.replace(
     // oxlint-disable-next-line no-misleading-character-class -- intentional invisible character detection
     // eslint-disable-next-line no-misleading-character-class

@@ -5,7 +5,7 @@ import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import { splitTextWithOffsets } from './splitter'
 
 /** Inserted between source documents when concatenating them into one canonical content text. */
-export const DOCUMENT_SEPARATOR = '\n\n'
+const DOCUMENT_SEPARATOR = '\n\n'
 
 /** One retrieval chunk with its offsets into the material's canonical `contentText`. */
 export interface KnowledgeContentChunk {

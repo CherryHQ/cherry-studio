@@ -9,7 +9,7 @@ import type { PaintingData } from '../model/types/paintingData'
 import type { ModelOption } from '../model/types/paintingModel'
 import { getPaintingModelOptions, loadPaintingModelOptions } from '../model/utils/paintingModelOptions'
 
-export interface PaintingModelCatalogData {
+interface PaintingModelCatalogData {
   providers: Provider[]
   models: Model[]
   selectedModelId?: UniqueModelId

@@ -43,7 +43,7 @@ export interface PdfTranslationHandle {
 
 export type BabelDocAvailability = 'checking' | 'available' | 'missing' | 'outdated'
 
-export interface PdfTextFallback {
+interface PdfTextFallback {
   content: ReactNode
   ocrRequired: boolean
 }

@@ -22,7 +22,7 @@ const logger = loggerService.withContext('miniAppProtocol')
  * `bypassCSP` stays false because CSP is one of the two network-containment
  * layers; service workers stay off because they survive navigation.
  */
-export const MINI_APP_PRIVILEGES = {
+const MINI_APP_PRIVILEGES = {
   standard: true,
   secure: true,
   supportFetchAPI: true,

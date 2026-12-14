@@ -4,7 +4,7 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { FILE_PROCESSOR_FEATURES, FILE_PROCESSOR_IDS } from '../preference/preferenceTypes'
 
-export const FileProcessingTextArtifactSchema = z
+const FileProcessingTextArtifactSchema = z
   .object({
     kind: z.literal('text'),
     format: z.literal('plain'),
@@ -12,7 +12,7 @@ export const FileProcessingTextArtifactSchema = z
   })
   .strict()
 
-export const FileProcessingFileArtifactSchema = z
+const FileProcessingFileArtifactSchema = z
   .object({
     kind: z.literal('file'),
     format: z.literal('markdown'),

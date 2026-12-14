@@ -8,7 +8,7 @@ import { uint8ArraySchema } from './common'
 
 export { FILE_EDIT_MAX_SIZE_BYTES } from '@shared/types/file'
 const editIdSchema = z.string().uuid()
-export const fileEditBaselineSchema = z.strictObject({ version: FileVersionSchema, contentHash: ContentHashSchema })
+const fileEditBaselineSchema = z.strictObject({ version: FileVersionSchema, contentHash: ContentHashSchema })
 const resourceSchema = z.strictObject({ editId: editIdSchema })
 const readSchema = z.strictObject({ data: uint8ArraySchema, baseline: fileEditBaselineSchema })
 const writeSchema = z.strictObject({

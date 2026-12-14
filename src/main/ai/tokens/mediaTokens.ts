@@ -14,7 +14,7 @@
 export type MediaKind = 'audio' | 'video'
 
 /** Tokens per second, per modality. */
-export interface MediaRates {
+interface MediaRates {
   audio: number
   video: number
 }

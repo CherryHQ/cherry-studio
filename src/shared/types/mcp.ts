@@ -46,5 +46,4 @@ export type McpTool = z.infer<typeof ToolSchema> & {
 }
 
 export type McpPrompt = z.infer<typeof McpPromptSchema>
-export type McpPromptArguments = NonNullable<McpPrompt['arguments']>[number]
 export type McpResource = z.infer<typeof McpResourceSchema>

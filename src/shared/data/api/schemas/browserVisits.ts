@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-export const BrowserVisitSchema = z.object({
+const BrowserVisitSchema = z.object({
   id: z.uuid(),
   url: z.string(),
   title: z.string(),

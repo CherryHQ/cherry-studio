@@ -31,7 +31,7 @@ class MockIpcAdapter {
 /**
  * Mock DataApiService class
  */
-export class MockMainDataApiService {
+class MockMainDataApiService {
   private static instance: MockMainDataApiService
   private initialized = false
   private apiServer: MockApiServer
@@ -98,77 +98,4 @@ const mockInstance = MockMainDataApiService.getInstance()
 export const MockMainDataApiServiceExport = {
   DataApiService: MockMainDataApiService,
   dataApiService: mockInstance
-}
-
-/**
- * Mock API components for advanced testing
- */
-export const MockApiComponents = {
-  ApiServer: MockApiServer,
-  IpcAdapter: MockIpcAdapter
-}
-
-/**
- * Utility functions for testing
- */
-export const MockMainDataApiServiceUtils = {
-  /**
-   * Reset all mock call counts and state
-   */
-  resetMocks: () => {
-    // Reset all method mocks
-    Object.values(mockInstance).forEach((method) => {
-      if (vi.isMockFunction(method)) {
-        method.mockClear()
-      }
-    })
-
-    // Reset initialized state
-    mockInstance['initialized'] = false
-  },
-
-  /**
-   * Set initialization state for testing
-   */
-  setInitialized: (initialized: boolean) => {
-    mockInstance['initialized'] = initialized
-  },
-
-  /**
-   * Get current initialization state
-   */
-  isInitialized: (): boolean => {
-    return mockInstance['initialized']
-  },
-
-  /**
-   * Mock system info for testing
-   */
-  mockSystemInfo: (info: { server: string; version: string; handlers: string[]; middlewares: string[] }) => {
-    mockInstance.getApiServer().getSystemInfo.mockReturnValue(info)
-  },
-
-  /**
-   * Simulate initialization error
-   */
-  simulateInitializationError: (error: Error) => {
-    mockInstance.initialize.mockRejectedValue(error)
-  },
-
-  /**
-   * Simulate shutdown error
-   */
-  simulateShutdownError: (error: Error) => {
-    mockInstance.shutdown.mockRejectedValue(error)
-  },
-
-  /**
-   * Get mock call counts for debugging
-   */
-  getMockCallCounts: () => ({
-    initialize: mockInstance.initialize.mock.calls.length,
-    shutdown: mockInstance.shutdown.mock.calls.length,
-    getSystemStatus: mockInstance.getSystemStatus.mock.calls.length,
-    getApiServer: mockInstance.getApiServer.mock.calls.length
-  })
 }

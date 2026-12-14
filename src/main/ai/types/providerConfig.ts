@@ -35,11 +35,3 @@ export interface ProviderCapabilities {
   /** Whether the model should generate images inline. */
   enableGenerateImage: boolean
 }
-
-/**
- * Result of completions operation
- */
-export type CompletionsResult = {
-  getText: () => string
-  usage?: any
-}

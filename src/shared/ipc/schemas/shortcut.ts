@@ -1,6 +1,6 @@
 import type { ShortcutPreferenceKey } from '@shared/types/shortcut'
 
-export type ShortcutRegistrationConflictPayload = {
+type ShortcutRegistrationConflictPayload = {
   key: ShortcutPreferenceKey
   accelerator?: string
   hasConflict: boolean

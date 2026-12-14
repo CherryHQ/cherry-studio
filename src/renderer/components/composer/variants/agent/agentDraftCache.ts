@@ -72,7 +72,7 @@ export function getAgentDraftTokens(tokens: readonly ComposerSerializedToken[]) 
   return tokens.filter((token) => isComposerInputTokenKind(token.kind))
 }
 
-export function getCacheableAgentDraft(draft: ComposerSerializedDraft): ComposerSerializedDraft {
+function getCacheableAgentDraft(draft: ComposerSerializedDraft): ComposerSerializedDraft {
   return {
     text: draft.text,
     tokens: getAgentDraftTokens(draft.tokens)

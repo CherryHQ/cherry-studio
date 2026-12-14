@@ -7,7 +7,7 @@ import { findSkillMdPath } from '@main/utils/markdownParser'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 export const MAX_SKILL_SIZE = 100 * 1024 * 1024 // 100MB
-export const MAX_SKILL_FILES = 20_000
+const MAX_SKILL_FILES = 20_000
 
 /** Export the complete package without following links outside the installed skill. */
 export async function exportSkillArchive(skillDir: string): Promise<Uint8Array> {

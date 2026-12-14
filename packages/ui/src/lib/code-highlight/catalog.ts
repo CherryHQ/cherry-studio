@@ -90,7 +90,6 @@ const aliases = new Map(
   Object.entries(CODE_LANGUAGES).flatMap(([name, values]) => [name, ...values].map((value) => [value, name]))
 )
 export const CODE_THEME_NAMES = Object.keys(themes)
-export const DEFAULT_LANGUAGES = ['text', 'javascript', 'typescript', 'python', 'java', 'markdown', 'json']
 export function normalizeCodeLanguage(language: string): string {
   const value = language.trim().toLowerCase()
   return aliases.get(value) ?? value

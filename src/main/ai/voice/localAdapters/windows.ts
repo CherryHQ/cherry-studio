@@ -28,7 +28,7 @@ function supportsWindows(): boolean {
   return windowsSupport(getVoiceEnvironment()) === VoiceModelSupport.Supported
 }
 
-export async function listWindowsAsrLocales(signal?: AbortSignal) {
+async function listWindowsAsrLocales(signal?: AbortSignal) {
   checkAbort(signal)
   if (!supportsWindows()) return { supported: [], installed: [] }
   try {
@@ -38,10 +38,7 @@ export async function listWindowsAsrLocales(signal?: AbortSignal) {
   }
 }
 
-export async function getWindowsAsrStatus(
-  options: { language?: string },
-  signal?: AbortSignal
-): Promise<LocalVoiceStatus> {
+async function getWindowsAsrStatus(options: { language?: string }, signal?: AbortSignal): Promise<LocalVoiceStatus> {
   checkAbort(signal)
   if (!supportsWindows()) return { status: 'unsupported', reason: 'unsupported' }
   try {
@@ -109,7 +106,7 @@ async function getDefaultWindowsVoice(language: string | undefined, signal?: Abo
   }
 }
 
-export async function listWindowsVoices(signal?: AbortSignal) {
+async function listWindowsVoices(signal?: AbortSignal) {
   checkAbort(signal)
   if (!supportsWindows()) return []
   try {
@@ -119,7 +116,7 @@ export async function listWindowsVoices(signal?: AbortSignal) {
   }
 }
 
-export async function getWindowsVoiceStatus(
+async function getWindowsVoiceStatus(
   options: { language?: string; voice?: string },
   signal?: AbortSignal
 ): Promise<LocalVoiceStatus> {

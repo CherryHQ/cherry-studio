@@ -42,7 +42,7 @@ const longRunningDispatcher = new Agent({
   bodyTimeout: REQUEST_DISPATCHER_TIMEOUT_MS
 })
 
-export class DashScopeApiError extends Error {
+class DashScopeApiError extends Error {
   constructor(
     message: string,
     public statusCode: number
@@ -52,14 +52,14 @@ export class DashScopeApiError extends Error {
   }
 }
 
-export class DashScopeTaskFailedError extends Error {
+class DashScopeTaskFailedError extends Error {
   constructor(reason: string) {
     super(reason)
     this.name = 'DashScopeTaskFailedError'
   }
 }
 
-export type DashScopeTaskStatus = 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELED' | 'UNKNOWN'
+type DashScopeTaskStatus = 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELED' | 'UNKNOWN'
 
 interface DashScopeTaskOutput {
   task_id?: string
@@ -71,7 +71,7 @@ interface DashScopeTaskOutput {
   image_url?: string
 }
 
-export interface DashScopeTaskResult {
+interface DashScopeTaskResult {
   output: DashScopeTaskOutput
   request_id?: string
   usage?: Record<string, unknown>
@@ -83,14 +83,14 @@ export interface DashScopeTaskResult {
  * full path under `imageBaseURL`. `isSync` toggles the `X-DashScope-Async`
  * header and the sync-vs-task-polling control flow.
  */
-export interface DashScopeModelDescriptor {
+interface DashScopeModelDescriptor {
   id: string
   endpoint: string
   isSync?: boolean
   mode?: string
 }
 
-export interface DashScopeProviderParams {
+interface DashScopeProviderParams {
   /** Canonical camelCase params (the transport receives the vendorBag directly;
    *  native `seed` comes from `input.seed`, routing from `input.modelDescriptor`). */
   negativePrompt?: string

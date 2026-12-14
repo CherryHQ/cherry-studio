@@ -14,7 +14,7 @@ import {
   resolveAcpToolName
 } from '@cherrystudio/agent-runtime-acp/tools'
 
-export type KiroToolName =
+type KiroToolName =
   | 'fs_read'
   | 'fs_write'
   | 'execute_bash'

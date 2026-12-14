@@ -5,7 +5,7 @@ import type {
   WebSearchProviderId
 } from '@shared/data/preference/preferenceTypes'
 
-export type WebSearchProviderCapability = WebSearchProvider['capabilities'][number]
+type WebSearchProviderCapability = WebSearchProvider['capabilities'][number]
 
 export type WebSearchProviderMenuEntry = {
   key: string

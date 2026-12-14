@@ -14,7 +14,7 @@
  */
 
 /** Where the compaction ran. */
-export type CompactionPhase =
+type CompactionPhase =
   /** Persistent chat, before the turn dispatches (writes `message.compaction_summary`). */
   | 'turn-start'
   /** Persistent chat, mid tool-loop (`prepareStep`); rewrites only that step's prompt. */

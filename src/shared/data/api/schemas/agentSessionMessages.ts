@@ -38,7 +38,7 @@ export const AgentSessionMessagesListQuerySchema = z.strictObject({
   limit: z.coerce.number().int().positive().max(AGENT_SESSION_MESSAGES_MAX_LIMIT).optional(),
   deferToolOutputs: z.boolean().optional()
 })
-export type AgentSessionMessagesListQuery = z.infer<typeof AgentSessionMessagesListQuerySchema>
+type AgentSessionMessagesListQuery = z.infer<typeof AgentSessionMessagesListQuerySchema>
 export const AgentSessionMessageReadQuerySchema = AgentSessionMessagesListQuerySchema.pick({ deferToolOutputs: true })
 export type AgentSessionMessageReadQuery = z.infer<typeof AgentSessionMessageReadQuerySchema>
 

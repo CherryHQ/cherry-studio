@@ -14,14 +14,14 @@ const MINUTE = 1000 * 60
  * Warn when free space on the user-data volume drops below this. Matches GNOME's
  * `free-size-gb-no-notify=1` default — below ~1 GiB, writes start risking failure.
  */
-export const STORAGE_LOW_THRESHOLD_BYTES = 1 * GB
+const STORAGE_LOW_THRESHOLD_BYTES = 1 * GB
 
 /**
  * Capacity-adaptive poll interval: the less free space, the more frequently we
  * check, so we both warn promptly as the disk fills and auto-dismiss promptly
  * once it is freed. Monotonic and bounded to [5min, 60min].
  */
-export function intervalForFree(freeBytes: number): number {
+function intervalForFree(freeBytes: number): number {
   if (freeBytes >= 20 * GB) return 60 * MINUTE
   if (freeBytes >= 10 * GB) return 30 * MINUTE
   if (freeBytes >= 5 * GB) return 15 * MINUTE

@@ -10,7 +10,7 @@ export type ComposerDraftTokenKind = ComposerTokenKind
 
 export const ACTIVE_COMPOSER_INPUT_TOKEN_KINDS = COMPOSER_INPUT_TOKEN_KINDS
 
-export type ActiveComposerInputTokenKind = ComposerInputTokenKind
+type ActiveComposerInputTokenKind = ComposerInputTokenKind
 
 export interface ComposerDraftToken {
   id: string

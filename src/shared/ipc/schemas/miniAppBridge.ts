@@ -6,7 +6,7 @@ export const MINI_APP_BRIDGE_CHANNEL = 'mini_app.bridge'
 export const MINI_APP_STREAM_CHANNEL = 'mini_app.bridge:stream'
 export const MINI_APP_EVENT_CHANNEL = 'mini_app.bridge:event'
 
-export const MINI_APP_EVENTS = ['app.localeChange', 'app.visibilityChange'] as const
+const MINI_APP_EVENTS = ['app.localeChange', 'app.visibilityChange'] as const
 
 export type MiniAppEvent = (typeof MINI_APP_EVENTS)[number]
 
@@ -17,7 +17,7 @@ export type MiniAppEvent = (typeof MINI_APP_EVENTS)[number]
  * exceptions. Declared in `@shared` because main writes it and preload reads it, and two
  * copies of a wire format is how they drift.
  */
-export type CherryErrorName =
+type CherryErrorName =
   | 'PermissionDenied'
   | 'QuotaExceeded'
   | 'RateLimited'

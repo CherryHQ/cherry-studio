@@ -32,12 +32,12 @@ export const ProtocolMcpServerConfigSchema = z.union([
   z.strictObject(protocolMcpStdioServer)
 ])
 
-export const ProtocolMcpServerInstallSchema = z.union([
+const ProtocolMcpServerInstallSchema = z.union([
   z.strictObject({ ...protocolMcpRemoteServer, ...protocolMcpInstallMetadata }),
   z.strictObject({ ...protocolMcpStdioServer, ...protocolMcpInstallMetadata })
 ])
 
-export const ProtocolMcpServersInstallSchema = ProtocolMcpServerInstallSchema.array().min(1)
+const ProtocolMcpServersInstallSchema = ProtocolMcpServerInstallSchema.array().min(1)
 
 export const ProtocolMcpInstallRequestSchema = z.object({
   requestId: z.uuid(),

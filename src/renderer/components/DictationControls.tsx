@@ -27,7 +27,7 @@ const PHASE_KEYS: Record<Exclude<DictationPhase, 'idle'>, string> = {
   recovery: 'settings.voice.dictation.phase.recovery'
 }
 
-export function DictationControls({
+function DictationControls({
   targetId,
   disabled,
   focusInput

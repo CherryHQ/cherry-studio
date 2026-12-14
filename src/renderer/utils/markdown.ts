@@ -10,13 +10,7 @@ import { remarkLatexMath } from './remarkLatexMath'
 
 // The lightweight Markdown chunk owns the transforms both runtimes need; this module adds only the
 // helpers that pull in remark/remove-markdown.
-export {
-  findCitationInChildren,
-  getCodeBlockId,
-  isHtmlCode,
-  purifyMarkdownImages,
-  removeTrailingDoubleSpaces
-} from './markdownLight'
+export { findCitationInChildren, isHtmlCode, purifyMarkdownImages, removeTrailingDoubleSpaces } from './markdownLight'
 
 /**
  * 更新Markdown字符串中的代码块内容。

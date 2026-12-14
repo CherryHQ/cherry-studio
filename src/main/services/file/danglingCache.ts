@@ -42,7 +42,7 @@ const logger = loggerService.withContext('file/danglingCache')
 export type ObservedPresence = 'present' | 'missing'
 
 /** Listener fired when an entry's `DanglingState` transitions. */
-export type DanglingListener = (entryId: FileEntryId, next: DanglingState) => void
+type DanglingListener = (entryId: FileEntryId, next: DanglingState) => void
 
 /**
  * Fired on every genuine state transition — same-state observations are

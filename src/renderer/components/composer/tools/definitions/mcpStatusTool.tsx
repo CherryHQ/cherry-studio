@@ -24,7 +24,7 @@ import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
 import { DEFAULT_MCP_MODE, type McpMode } from '@shared/data/types/assistant'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
-export const MCP_STATUS_LAUNCHER_ID = 'mcp-status'
+const MCP_STATUS_LAUNCHER_ID = 'mcp-status'
 
 const logger = loggerService.withContext('mcpStatusTool')
 

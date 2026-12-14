@@ -116,7 +116,7 @@ export const ListAgentSessionsQuerySchema = z.strictObject({
   /** `true` lists only trashed sessions; omitted/false lists active sessions. */
   inTrash: z.boolean().optional()
 })
-export type ListAgentSessionsQueryParams = z.input<typeof ListAgentSessionsQuerySchema>
+type ListAgentSessionsQueryParams = z.input<typeof ListAgentSessionsQuerySchema>
 export type ListAgentSessionsQuery = z.output<typeof ListAgentSessionsQuerySchema>
 
 /** Ordinary conversation entry can reject task-owned sessions without restricting task history reads. */

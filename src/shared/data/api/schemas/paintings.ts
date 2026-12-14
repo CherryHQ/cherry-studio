@@ -53,7 +53,7 @@ export const DeletePaintingQuerySchema = z.strictObject({
    */
   permanent: z.boolean().optional()
 })
-export type DeletePaintingQueryParams = z.input<typeof DeletePaintingQuerySchema>
+type DeletePaintingQueryParams = z.input<typeof DeletePaintingQuerySchema>
 
 export interface PaintingListResponse extends CursorPaginationResponse<Painting> {
   items: Painting[]

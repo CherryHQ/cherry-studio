@@ -13,7 +13,7 @@ export const terminalGeneration = z.uuid().brand<'TerminalGeneration'>()
 export const terminalOperationId = z.string().min(1).max(96).brand<'TerminalOperationId'>()
 export const terminalConversationId = z.string().min(1).max(512).brand<'TerminalConversationId'>()
 export type TerminalResourceId = z.infer<typeof terminalResourceId>
-export type TerminalGeneration = z.infer<typeof terminalGeneration>
+type TerminalGeneration = z.infer<typeof terminalGeneration>
 export type TerminalOperationId = z.infer<typeof terminalOperationId>
 export type TerminalConversationId = z.infer<typeof terminalConversationId>
 
@@ -73,7 +73,7 @@ export const terminalLaunch = z
 export type TerminalLaunch = z.infer<typeof terminalLaunch>
 
 export type TerminalControl = { kind: 'unassigned' } | { kind: 'agent'; context: TerminalContext } | { kind: 'user' }
-export type TerminalProcessState =
+type TerminalProcessState =
   | { kind: 'not_started' | 'starting' | 'running' | 'closing' }
   | { kind: 'exited'; exitCode: number | null; signal: number | null }
   | { kind: 'lost'; message: string }
@@ -145,7 +145,7 @@ export type TerminalCommand =
       rows: number
     }
 
-export type TerminalRejection =
+type TerminalRejection =
   | 'stale_context'
   | 'stale_generation'
   | 'stale_control'

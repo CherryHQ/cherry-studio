@@ -5,7 +5,7 @@ import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
 import { MinimaxImageModel } from './minimaxImageModel'
 
-export const MINIMAX_PROVIDER_NAME = 'minimax' as const
+const MINIMAX_PROVIDER_NAME = 'minimax' as const
 
 export interface MinimaxProviderSettings {
   apiKey?: string

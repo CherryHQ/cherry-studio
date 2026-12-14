@@ -6,7 +6,7 @@ export type AccessibilityStatus =
   | 'capture_failed'
   | 'budget_exceeded'
 
-export type AccessibilityStateName =
+type AccessibilityStateName =
   | 'disabled'
   | 'expanded'
   | 'checked'
@@ -43,7 +43,7 @@ export interface AccessibilityCaptureBudget {
   remaining: number
 }
 
-export interface CdpValue {
+interface CdpValue {
   value?: unknown
 }
 

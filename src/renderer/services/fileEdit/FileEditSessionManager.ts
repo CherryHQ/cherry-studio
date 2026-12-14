@@ -73,7 +73,7 @@ export interface SessionLease {
   release(): void
 }
 
-export interface FileMutationFinishOptions {
+interface FileMutationFinishOptions {
   /** Source paths confirmed displaced by a committed file operation. */
   displacedPaths: readonly string[]
 }

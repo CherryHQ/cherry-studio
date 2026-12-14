@@ -10,7 +10,7 @@ export interface ShellCommand {
   substitutions: string[]
 }
 
-export interface ShellPipeline {
+interface ShellPipeline {
   commands: ShellCommand[]
 }
 

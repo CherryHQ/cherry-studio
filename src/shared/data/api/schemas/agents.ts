@@ -27,17 +27,16 @@ import { type JobSnapshot, TriggerSchema } from './jobs'
 // Field atoms (shared validators reused across entity and DTO schemas)
 // ============================================================================
 
-export const AgentNameAtomSchema = z.string().min(1)
-export const ModelIdAtomSchema = z.string().min(1)
+const AgentNameAtomSchema = z.string().min(1)
 export const TimeoutMinutesAtomSchema = z.number().min(1).nullable().optional()
-export const AgentToolNameSetSchema = z.array(z.string()).transform((items) => Array.from(new Set(items)))
+const AgentToolNameSetSchema = z.array(z.string()).transform((items) => Array.from(new Set(items)))
 export const AgentSkillIdSetSchema = z.array(z.string().min(1)).transform((items) => Array.from(new Set(items)))
-export const AgentKnowledgeBaseIdSetSchema = z.array(z.string().min(1)).transform((items) => Array.from(new Set(items)))
-export const AgentSkillUpdateSchema = z.strictObject({
+const AgentKnowledgeBaseIdSetSchema = z.array(z.string().min(1)).transform((items) => Array.from(new Set(items)))
+const AgentSkillUpdateSchema = z.strictObject({
   skillId: z.string().min(1),
   isEnabled: z.boolean()
 })
-export const AgentSkillUpdateListSchema = z.array(AgentSkillUpdateSchema).transform((items) => {
+const AgentSkillUpdateListSchema = z.array(AgentSkillUpdateSchema).transform((items) => {
   const bySkillId = new Map<string, z.infer<typeof AgentSkillUpdateSchema>>()
   for (const item of items) bySkillId.set(item.skillId, item)
   return Array.from(bySkillId.values())
@@ -49,10 +48,9 @@ export type AgentPermissionMode = z.infer<typeof AgentPermissionModeSchema>
 export const AGENT_TYPES = ['claude-code', 'pi-durable', 'local'] as const
 export const AgentTypeSchema = z.enum(AGENT_TYPES)
 export type AgentType = z.infer<typeof AgentTypeSchema>
-export const AGENT_SUBAGENT_CONTEXTS = ['clean', 'inherit'] as const
-export const AgentSubagentContextSchema = z.enum(AGENT_SUBAGENT_CONTEXTS)
-export type AgentSubagentContext = z.infer<typeof AgentSubagentContextSchema>
-export const AgentSchedulerTypeSchema = z.enum(['cron', 'interval', 'one-time'])
+const AGENT_SUBAGENT_CONTEXTS = ['clean', 'inherit'] as const
+const AgentSubagentContextSchema = z.enum(AGENT_SUBAGENT_CONTEXTS)
+const AgentSchedulerTypeSchema = z.enum(['cron', 'interval', 'one-time'])
 
 const LocalAgentBindingInputSchema = LocalAgentConfigurationSchema.extend({
   enabled: LocalAgentConfigurationSchema.shape.enabled.removeDefault().optional(),
@@ -229,7 +227,7 @@ export type TaskRunSummary =
   | { status: 'completed' | 'failed' | 'cancelled' | 'skipped'; finishedAt: string }
 export type ScheduledTaskListItem = ScheduledTaskEntity & { runSummary: TaskRunSummary | null }
 
-export const TaskRunLogEntitySchema = z.strictObject({
+const TaskRunLogEntitySchema = z.strictObject({
   id: z.string(),
   scheduleId: z.string(),
   sessionId: z.string().nullable().optional(),
@@ -306,7 +304,7 @@ export const ListTasksQuerySchema = ListQuerySchema.extend({
 })
 export type ListTasksQuery = z.infer<typeof ListTasksQuerySchema>
 
-export const AGENTS_DEFAULT_PAGE = 1
+const AGENTS_DEFAULT_PAGE = 1
 export const AGENTS_DEFAULT_LIMIT = 100
 export const AGENTS_MAX_LIMIT = 500
 
@@ -330,8 +328,6 @@ export const ListAgentsQuerySchema = z.strictObject({
   limit: z.int().positive().max(AGENTS_MAX_LIMIT).default(AGENTS_DEFAULT_LIMIT)
 })
 export type ListAgentsQueryParams = z.input<typeof ListAgentsQuerySchema>
-export type ListAgentsQuery = z.output<typeof ListAgentsQuerySchema>
-
 // ============================================================================
 // API Schema definitions
 // ============================================================================

@@ -15,17 +15,17 @@ export type ProviderType =
   | 'gateway'
   | 'ollama'
 
-export type ModelType = 'text' | 'vision' | 'embedding' | 'reasoning' | 'function_calling' | 'web_search' | 'rerank'
+type ModelType = 'text' | 'vision' | 'embedding' | 'reasoning' | 'function_calling' | 'web_search' | 'rerank'
 
-export type EndpointType = 'openai' | 'openai-response' | 'anthropic' | 'gemini' | 'image-generation' | 'jina-rerank'
+type EndpointType = 'openai' | 'openai-response' | 'anthropic' | 'gemini' | 'image-generation' | 'jina-rerank'
 
-export type ModelPricing = {
+type ModelPricing = {
   input_per_million_tokens: number
   output_per_million_tokens: number
   currencySymbol?: string
 }
 
-export type ModelCapability = {
+type ModelCapability = {
   type: ModelType
   /**
    * 是否为用户手动选择，如果为true，则表示用户手动选择了该类型，否则表示用户手动禁止了该模型；如果为undefined，则表示使用默认值
@@ -52,7 +52,7 @@ export type Model = {
 }
 
 // undefined is treated as supported, enabled by default
-export type ProviderApiOptions = {
+type ProviderApiOptions = {
   /** Whether message content of array type is not supported */
   isNotSupportArrayContent?: boolean
   /** Whether the stream_options parameter is not supported */
@@ -77,13 +77,13 @@ export type ProviderApiOptions = {
   isNotSupportVerbosity?: boolean
 }
 
-export type OpenAIServiceTier = Exclude<OpenAI.Responses.ResponseCreateParams['service_tier'], 'scale'>
+type OpenAIServiceTier = Exclude<OpenAI.Responses.ResponseCreateParams['service_tier'], 'scale'>
 
-export type GroqServiceTier = 'auto' | 'on_demand' | 'flex' | undefined | null
+type GroqServiceTier = 'auto' | 'on_demand' | 'flex' | undefined | null
 
-export type ServiceTier = OpenAIServiceTier | GroqServiceTier
+type ServiceTier = OpenAIServiceTier | GroqServiceTier
 
-export type AnthropicCacheControlSettings = {
+type AnthropicCacheControlSettings = {
   tokenThreshold: number
   cacheSystemMessage: boolean
   cacheLastNMessages: number

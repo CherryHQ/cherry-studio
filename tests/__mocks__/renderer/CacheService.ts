@@ -28,7 +28,7 @@ type CacheSetStateAction<T> = T | ((prev: any) => T)
 /**
  * Create a mock CacheService with realistic behavior
  */
-export const createMockCacheService = (
+const createMockCacheService = (
   options: {
     initialMemoryCache?: Map<string, CacheEntry>
     initialSharedCache?: Map<string, CacheEntry>

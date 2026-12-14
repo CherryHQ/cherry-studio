@@ -60,6 +60,16 @@ describe('validation selection', () => {
     expect(plan.projects).not.toContain('ui')
     expect(selectedGroups(plan).packages).toBe(false)
   })
+  it('keeps ordinary documentation and skill changes out of deadcode checks while selecting it for source and knip config', () => {
+    expect(createPlan(['docs/dev/contrib/development.md']).tasks).not.toContain('deadcode')
+    expect(createPlan(['README.md']).tasks).not.toContain('deadcode')
+    expect(createPlan(['.agents/skills/example/SKILL.md']).tasks).not.toContain('deadcode')
+    for (const file of ['src/renderer/components/Thing.tsx', 'knip.json']) {
+      const plan = createPlan([file])
+      expect(plan.tasks).toContain('deadcode')
+      expect(selectedGroups(plan).deadcode).toBe(true)
+    }
+  })
   it('keeps a complete translation pair out of code tests', () => {
     const plan = createPlan(['CONTRIBUTING.md', 'CONTRIBUTING.zh.md', 'CONTRIBUTING.i18n.yaml'])
     expect(plan.tasks).toEqual(['format', 'docs'])
@@ -497,5 +507,38 @@ describe('validation execution', () => {
     expect(
       spawnSync(process.execPath, ['scripts/validation/run.mjs'], { env: { ...env, COMMAND_EXIT: '7' } }).status
     ).toBe(7)
+  })
+
+  it('executes knip:check without postinstall for the deadcode group and propagates exit code', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'cherry-validation-deadcode-'))
+    directories.push(cwd)
+    const log = join(cwd, 'commands.jsonl')
+    const pnpm = join(cwd, 'pnpm.cjs')
+    writeFileSync(
+      pnpm,
+      `require('node:fs').appendFileSync(process.env.COMMAND_LOG, JSON.stringify(process.argv.slice(2)) + '\\n'); process.exit(Number(process.env.COMMAND_EXIT || 0))`
+    )
+    const env = {
+      ...process.env,
+      npm_execpath: pnpm,
+      COMMAND_LOG: log,
+      VALIDATION_PLAN: JSON.stringify(createPlan(['knip.json']))
+    }
+    const ok = spawnSync(process.execPath, ['scripts/validation/run.mjs', '--group', 'deadcode'], {
+      env,
+      encoding: 'utf8'
+    })
+    expect(ok.status).toBe(0)
+    expect(
+      readFileSync(log, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+    ).toEqual([['knip:check']])
+    const fail = spawnSync(process.execPath, ['scripts/validation/run.mjs', '--group', 'deadcode'], {
+      env: { ...env, COMMAND_EXIT: '1' },
+      encoding: 'utf8'
+    })
+    expect(fail.status).toBe(1)
   })
 })

@@ -5,7 +5,7 @@ import type { ToolResultFact } from '../facts'
 
 const STATUSES = ['pending', 'in_progress', 'completed'] as const
 type TodoStatus = (typeof STATUSES)[number]
-export type TodoItem = { readonly content: string; readonly status: TodoStatus }
+type TodoItem = { readonly content: string; readonly status: TodoStatus }
 
 /**
  * `todo_write` (D30): each call carries the whole list, so nothing is stored; the latest list is the latest
