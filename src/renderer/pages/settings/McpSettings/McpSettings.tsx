@@ -102,7 +102,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
 
   const [serverVersion, setServerVersion] = useState<string | null>(null)
   const handledAutoEnableServerIdRef = useRef<string | null>(null)
-  const toggleSeqRef = useRef(0)
+  const toggleSeqRef = useRef({ issued: 0, applied: 0 })
   const loadedCapabilityTabsRef = useRef<{ serverId: string; tabs: Set<TabKey> } | null>(null)
 
   const { theme } = useTheme()
@@ -351,13 +351,16 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       serverForUpdate = trustedServer
     }
 
-    const toggleSeq = ++toggleSeqRef.current
-    const isStale = () => toggleSeqRef.current !== toggleSeq
+    const toggleSeq = ++toggleSeqRef.current.issued
+    const isStale = () => toggleSeq < toggleSeqRef.current.applied
     setLoadingServer(serverForUpdate.id)
 
     try {
+      await updateMcpServer({ body: { isActive: active } })
+      if (isStale()) return
+      toggleSeqRef.current.applied = toggleSeq
+
       if (active) {
-        await updateMcpServer({ body: { isActive: true } })
         try {
           await ipcApi.request('mcp.server.refresh_tools', { serverId: serverForUpdate.id })
           if (isStale()) return
@@ -387,7 +390,6 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
           })
         }
       } else {
-        await updateMcpServer({ body: { isActive: false } })
         await ipcApi.request('mcp.server.stop', { serverId: serverForUpdate.id })
         if (isStale()) return
         setPrompts([])

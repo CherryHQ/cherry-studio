@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import type { McpServerLogEntry } from '@shared/types/mcp'
+import type { McpResource, McpServerLogEntry } from '@shared/types/mcp'
 
 import McpSettings from '../McpSettings'
 import { formatMcpLogs } from '../utils'
@@ -230,7 +230,7 @@ describe('McpSettings', () => {
       await waitFor(() => expect(screen.queryByText('1.2.3')).not.toBeInTheDocument())
     }
 
-    return { resources, templates, disable }
+    return { resources, templates, disable, user }
   }
 
   it('keeps the version cleared when pending resource lists resolve after disabling', async () => {
@@ -268,6 +268,79 @@ describe('McpSettings', () => {
     expect(mocks.popupError).toHaveBeenCalledWith(
       expect.objectContaining({ title: 'settings.mcp.startError', content: 'Connection closed' })
     )
+  })
+
+  it('reports a pending resource failure when disabling fails to persist', async () => {
+    const { resources, templates, user } = await enableWithPendingResources()
+    mocks.updateMcpServer.mockRejectedValueOnce(new Error('DB write failed'))
+
+    await user.click(screen.getByRole('switch'))
+    await waitFor(() =>
+      expect(mocks.popupError).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'settings.mcp.updateError',
+          content: 'DB write failed'
+        })
+      )
+    )
+
+    expect(mocks.request).not.toHaveBeenCalledWith('mcp.server.stop', expect.anything())
+
+    await act(async () => {
+      resources.reject(new Error('Connection closed'))
+      templates.resolve([])
+    })
+
+    expect(mocks.popupError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'settings.mcp.startError',
+        content: 'Connection closed'
+      })
+    )
+  })
+
+  it('ignores a late disable mutation after a newer enable succeeds', async () => {
+    currentSearch = {}
+    currentServer = { id: 'server-a', name: 'Server A', type: 'stdio', command: 'server-a', isActive: true }
+    const disableMutation = Promise.withResolvers<void>()
+    const resources = Promise.withResolvers<McpResource[]>()
+    mocks.updateMcpServer.mockImplementationOnce(() => disableMutation.promise).mockResolvedValueOnce(undefined)
+    mocks.request.mockImplementation((channel: string) => {
+      if (channel === 'mcp.server.get_version') return Promise.resolve('2.0.0')
+      if (channel === 'mcp.server.list_resources') return resources.promise
+      return Promise.resolve([])
+    })
+
+    const user = userEvent.setup()
+    const { rerender } = render(<McpSettings />)
+    expect(await screen.findByText('2.0.0')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('switch'))
+    await waitFor(() => expect(mocks.updateMcpServer).toHaveBeenCalledWith({ body: { isActive: false } }))
+
+    currentServer = { ...currentServer, isActive: false }
+    rerender(<McpSettings />)
+    await waitFor(() => expect(screen.queryByText('2.0.0')).not.toBeInTheDocument())
+
+    await user.click(screen.getByRole('switch'))
+    await waitFor(() => {
+      expect(mocks.request).toHaveBeenCalledWith('mcp.server.refresh_tools', { serverId: currentServer.id })
+      expect(mocks.request).toHaveBeenCalledWith('mcp.server.list_resources', { serverId: currentServer.id })
+    })
+    currentServer = { ...currentServer, isActive: true }
+    rerender(<McpSettings />)
+
+    await act(async () => {
+      disableMutation.resolve()
+    })
+    expect(mocks.request).not.toHaveBeenCalledWith('mcp.server.stop', expect.anything())
+
+    await act(async () => {
+      resources.resolve([{ serverId: 'server-a', serverName: 'Server A', uri: 'file:///doc', name: 'doc' }])
+    })
+    expect(screen.getByRole('radio', { name: 'settings.mcp.tabs.resources (1)' })).toBeInTheDocument()
+    expect(mocks.request).not.toHaveBeenCalledWith('mcp.server.stop', expect.anything())
+    expect(mocks.popupError).not.toHaveBeenCalled()
   })
 
   it('renders selectable MCP logs and copies them to the clipboard', async () => {
