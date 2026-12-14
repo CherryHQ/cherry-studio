@@ -382,10 +382,22 @@ describe('ExtensionsAddMenu', () => {
     )
     await user.click(screen.getByTestId('extensions-add-menu-trigger'))
     expect(screen.getByTestId('extensions-add-create-skill')).toBeVisible()
-    expect(screen.getByTestId('extensions-add-package')).toBeVisible()
+    const skillsInstallItem = screen.getByTestId('extensions-add-package')
+    expect(skillsInstallItem).toBeVisible()
+    expect(skillsInstallItem).toHaveTextContent('Git, folder, .zip, or skill link')
+    expect(skillsInstallItem.textContent).not.toMatch(/\.dxt|\.mcpb|mcp\.json/)
     expect(screen.getByTestId('extensions-add-scan')).toBeVisible()
     expect(screen.queryByTestId('extensions-add-mcp')).not.toBeInTheDocument()
     expect(screen.queryByTestId('extensions-add-source')).not.toBeInTheDocument()
+
+    await user.click(skillsInstallItem)
+    const skillInstallDialog = await screen.findByTestId('install-extension-dialog')
+    expect(within(skillInstallDialog).getByRole('heading', { name: 'Install skill' })).toBeVisible()
+    expect(within(skillInstallDialog).queryByRole('tab', { name: 'Archive / JSON' })).not.toBeInTheDocument()
+    const zipTab = within(skillInstallDialog).getByRole('tab', { name: 'ZIP Archive' })
+    await user.click(zipTab)
+    expect(within(skillInstallDialog).getByText('Drop or choose a .zip skill archive')).toBeVisible()
+    expect(skillInstallDialog.textContent).not.toMatch(/\.dxt|\.mcpb|mcp\.json/)
 
     cleanup()
     render(
@@ -452,6 +464,34 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
       expect(onHandoffMcpJson).toHaveBeenCalledWith(jsonText)
     })
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('rejects mcp.json and omits MCP formats when InstallExtensionDialog is scoped to skill', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const onHandoffMcpJson = vi.fn()
+    render(
+      <InstallExtensionDialog open scope="skill" onOpenChange={onOpenChange} onHandoffMcpJson={onHandoffMcpJson} />
+    )
+
+    await user.click(screen.getByRole('tab', { name: 'ZIP Archive' }))
+    const jsonText = JSON.stringify({ mcpServers: { demo: { command: 'npx', args: ['-y', 'demo'] } } })
+    const file = Object.assign(new File([jsonText], 'mcp.json', { type: 'application/json' }), {
+      text: async () => jsonText
+    })
+    const dropzone = screen.getByRole('button', { name: /Drop or choose a \.zip skill archive/ })
+
+    fireEvent.drop(dropzone, {
+      dataTransfer: {
+        files: [file],
+        items: [{ kind: 'file', type: file.type, getAsFile: () => file }],
+        types: ['Files']
+      }
+    })
+
+    expect(await screen.findByText('Unsupported file type. Choose a folder or .zip archive.')).toBeVisible()
+    expect(onHandoffMcpJson).not.toHaveBeenCalled()
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
   })
 
   it('hands off .mcpb archives dropped in AddCustomMcpDialog to InstallExtensionDialog', async () => {

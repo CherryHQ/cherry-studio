@@ -16,9 +16,14 @@ import { isPluginManagedSkill, isTruePlugin } from '@shared/utils/pluginClassifi
 
 import { AddCustomMcpDialog, type CustomMcpDialogTab } from './AddCustomMcpDialog'
 import { AddSubscriptionDialog } from './AddSubscriptionDialog'
-import { InstallExtensionDialog, type InstallExtensionSourceTab } from './InstallExtensionDialog'
+import {
+  InstallExtensionDialog,
+  type InstallExtensionScope,
+  type InstallExtensionSourceTab
+} from './InstallExtensionDialog'
 
 export interface ExtensionsInstallPackageOptions {
+  scope?: InstallExtensionScope
   tab?: InstallExtensionSourceTab
   file?: File | null
   target?: string
@@ -245,6 +250,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
       <InstallExtensionDialog
         open={installDialogOpen}
         onOpenChange={setInstallDialogOpen}
+        scope={installDialogOpts.scope}
         initialTab={installDialogOpts.tab}
         initialFile={installDialogOpts.file}
         initialTarget={installDialogOpts.target}

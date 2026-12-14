@@ -66,11 +66,15 @@ export function ExtensionsAddMenu({ context }: { context?: ExtensionsAddMenuCont
                 <div className="text-xs text-muted-foreground">{t('extensions.add_menu.create_skill_desc')}</div>
               </div>
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => openInstallPackage()} data-testid="extensions-add-package">
+            <DropdownMenuItem
+              onSelect={() => openInstallPackage({ scope: 'skill' })}
+              data-testid="extensions-add-package">
               <Package className="mt-0.5 size-4 shrink-0 self-start text-muted-foreground" aria-hidden />
               <div className="min-w-0">
                 <div className="text-sm font-medium">{t('extensions.add_menu.install_package')}</div>
-                <div className="text-xs text-muted-foreground">{t('extensions.add_menu.install_package_desc')}</div>
+                <div className="text-xs text-muted-foreground">
+                  {t('extensions.add_menu.install_skill_package_desc')}
+                </div>
               </div>
             </DropdownMenuItem>
             <DropdownMenuSeparator />
@@ -110,11 +114,15 @@ export function ExtensionsAddMenu({ context }: { context?: ExtensionsAddMenuCont
           </>
         ) : (
           <>
-            <DropdownMenuItem onSelect={() => openInstallPackage()} data-testid="extensions-add-package">
+            <DropdownMenuItem
+              onSelect={() => openInstallPackage({ scope: 'skill' })}
+              data-testid="extensions-add-package">
               <Package className="mt-0.5 size-4 shrink-0 self-start text-muted-foreground" aria-hidden />
               <div className="min-w-0">
                 <div className="text-sm font-medium">{t('extensions.add_menu.install_package')}</div>
-                <div className="text-xs text-muted-foreground">{t('extensions.add_menu.install_package_desc')}</div>
+                <div className="text-xs text-muted-foreground">
+                  {t('extensions.add_menu.install_skill_package_desc')}
+                </div>
               </div>
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => openAddCustomMcp({ tab: 'form' })} data-testid="extensions-add-mcp">

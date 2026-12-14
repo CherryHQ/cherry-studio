@@ -33,10 +33,12 @@ import { createFilePathHandle } from '@shared/utils/file'
 import { parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
 
 export type InstallExtensionSourceTab = 'url' | 'local_dir' | 'zip'
+export type InstallExtensionScope = 'all' | 'skill'
 
 export interface InstallExtensionDialogProps {
   readonly open: boolean
   readonly onOpenChange: (open: boolean) => void
+  readonly scope?: InstallExtensionScope
   readonly initialTab?: InstallExtensionSourceTab
   readonly initialFile?: File | null
   readonly initialTarget?: string
@@ -60,6 +62,7 @@ function getTransportBadgeClass(type: 'stdio' | 'sse' | 'streamableHttp'): strin
 export function InstallExtensionDialog({
   open,
   onOpenChange,
+  scope = 'all',
   initialTab = 'url',
   initialFile = null,
   initialTarget = '',
@@ -67,6 +70,7 @@ export function InstallExtensionDialog({
   onHandoffMcpJson,
   onOpenSkillRegistries
 }: InstallExtensionDialogProps) {
+  const isSkillScope = scope === 'skill'
   const { t } = useTranslation()
   const invalidateCache = useInvalidateCache()
   const invalidateSkills = useInvalidateSkills()
@@ -120,7 +124,7 @@ export function InstallExtensionDialog({
   const previewArchiveFile = useCallback(
     async (file: File) => {
       const lowerName = file.name.toLowerCase()
-      if (lowerName.endsWith('.json')) {
+      if (lowerName.endsWith('.json') && !isSkillScope) {
         try {
           const text = await file.text()
           if (tryHandoffJsonContent(text)) return
@@ -131,7 +135,8 @@ export function InstallExtensionDialog({
         return
       }
 
-      if (!/\.(zip|dxt|mcpb)$/i.test(lowerName)) {
+      const archivePattern = isSkillScope ? /\.zip$/i : /\.(zip|dxt|mcpb)$/i
+      if (!archivePattern.test(lowerName)) {
         const nativePath = window.api?.file?.getPathForFile?.(file)
         if (nativePath) {
           try {
@@ -162,7 +167,9 @@ export function InstallExtensionDialog({
             // Fall through to unsupported format message
           }
         }
-        setErrorMessage(t('extensions.install.unsupported_file'))
+        setErrorMessage(
+          isSkillScope ? t('extensions.install.skill.unsupported_file') : t('extensions.install.unsupported_file')
+        )
         return
       }
 
@@ -184,7 +191,7 @@ export function InstallExtensionDialog({
         setLoading(false)
       }
     },
-    [t, tryHandoffJsonContent]
+    [isSkillScope, t, tryHandoffJsonContent]
   )
 
   const initOnOpen = useEffectEvent((file: File | null, tab: InstallExtensionSourceTab, initial: string) => {
@@ -235,11 +242,16 @@ export function InstallExtensionDialog({
   const handlePickFile = async () => {
     try {
       const selected = await window.api.file.select({
-        filters: [{ name: t('extensions.install.source_file'), extensions: ['zip', 'dxt', 'mcpb', 'json'] }]
+        filters: [
+          {
+            name: isSkillScope ? t('settings.plugins.sourceZip') : t('extensions.install.source_file'),
+            extensions: isSkillScope ? ['zip'] : ['zip', 'dxt', 'mcpb', 'json']
+          }
+        ]
       })
       const filePath = selected?.[0]?.path
       if (!filePath) return
-      if (filePath.toLowerCase().endsWith('.json')) {
+      if (filePath.toLowerCase().endsWith('.json') && !isSkillScope) {
         try {
           const content = await ipcApi.request('file.read_text', { path: AbsoluteFilePathSchema.parse(filePath) })
           if (tryHandoffJsonContent(content)) return
@@ -266,6 +278,10 @@ export function InstallExtensionDialog({
     if (!trimmed) return
 
     if (sourceTab === 'zip' && trimmed.toLowerCase().endsWith('.json')) {
+      if (isSkillScope) {
+        setErrorMessage(t('extensions.install.skill.unsupported_file'))
+        return
+      }
       setLoading(true)
       setErrorMessage(null)
       try {
@@ -356,10 +372,18 @@ export function InstallExtensionDialog({
         data-testid="install-extension-dialog">
         <DialogHeader>
           <DialogTitle>
-            {preview ? t('settings.plugins.installReviewTitle') : t('extensions.install.title')}
+            {preview
+              ? t('settings.plugins.installReviewTitle')
+              : isSkillScope
+                ? t('extensions.install.skill.title')
+                : t('extensions.install.title')}
           </DialogTitle>
           <DialogDescription>
-            {preview ? t('settings.plugins.installReviewDescription') : t('extensions.install.description')}
+            {preview
+              ? t('settings.plugins.installReviewDescription')
+              : isSkillScope
+                ? t('extensions.install.skill.description')
+                : t('extensions.install.description')}
           </DialogDescription>
         </DialogHeader>
 
@@ -377,7 +401,7 @@ export function InstallExtensionDialog({
                 </TabsTrigger>
                 <TabsTrigger value="zip" className="gap-1.5">
                   <Package className="size-3.5" />
-                  <span>{t('extensions.install.source_file')}</span>
+                  <span>{isSkillScope ? t('settings.plugins.sourceZip') : t('extensions.install.source_file')}</span>
                 </TabsTrigger>
               </TabsList>
 
@@ -426,7 +450,11 @@ export function InstallExtensionDialog({
                   <Input
                     aria-label={t('settings.plugins.sourceLocalFolder')}
                     className="h-8 text-sm"
-                    placeholder={t('settings.plugins.sourceLocalFolderPlaceholder')}
+                    placeholder={
+                      isSkillScope
+                        ? t('extensions.install.skill.local_folder_placeholder')
+                        : t('settings.plugins.sourceLocalFolderPlaceholder')
+                    }
                     value={target}
                     disabled={loading}
                     onChange={(event) => {
@@ -448,30 +476,52 @@ export function InstallExtensionDialog({
 
               <TabsContent value="zip" className="mt-3 flex flex-col gap-3">
                 <Dropzone
-                  accept={{
-                    'application/zip': ['.zip'],
-                    'application/octet-stream': ['.dxt', '.mcpb'],
-                    'application/json': ['.json']
-                  }}
+                  accept={
+                    isSkillScope
+                      ? { 'application/zip': ['.zip'] }
+                      : {
+                          'application/zip': ['.zip'],
+                          'application/octet-stream': ['.dxt', '.mcpb'],
+                          'application/json': ['.json']
+                        }
+                  }
                   maxFiles={1}
                   src={selectedArchive ? [selectedArchive] : undefined}
                   onDrop={(files) => {
                     const dropped = files[0]
                     if (dropped) void previewArchiveFile(dropped)
+                  }}
+                  onError={() => {
+                    setErrorMessage(
+                      isSkillScope
+                        ? t('extensions.install.skill.unsupported_file')
+                        : t('extensions.install.unsupported_file')
+                    )
                   }}>
                   <div className="flex flex-col items-center gap-1 text-center text-xs text-muted-foreground">
                     <Package className="size-5 text-muted-foreground" />
                     <span className="font-medium text-foreground">
-                      {selectedArchive?.name ?? t('extensions.install.dropzone_label')}
+                      {selectedArchive?.name ??
+                        (isSkillScope
+                          ? t('extensions.install.skill.dropzone_label')
+                          : t('extensions.install.dropzone_label'))}
                     </span>
-                    <span>{t('extensions.install.dropzone_hint')}</span>
+                    <span>
+                      {isSkillScope
+                        ? t('extensions.install.skill.dropzone_hint')
+                        : t('extensions.install.dropzone_hint')}
+                    </span>
                   </div>
                 </Dropzone>
                 <div className="flex items-center gap-2">
                   <Input
-                    aria-label={t('extensions.install.source_file')}
+                    aria-label={isSkillScope ? t('settings.plugins.sourceZip') : t('extensions.install.source_file')}
                     className="h-8 text-sm"
-                    placeholder={t('extensions.install.file_placeholder')}
+                    placeholder={
+                      isSkillScope
+                        ? t('settings.plugins.sourceZipPlaceholder')
+                        : t('extensions.install.file_placeholder')
+                    }
                     value={target}
                     disabled={loading}
                     onChange={(event) => {
