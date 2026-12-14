@@ -8,6 +8,7 @@ import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/scre
 import { expect, test } from '../fixture'
 import { selectVisibleModel } from '../helpers/models'
 import { selectSidebarApp } from '../helpers/navigation'
+import { paintingGenerationParams } from '../scenarios/paintingGenerationParams'
 
 test(...caseDefinition('MP-91'), async ({ mainWindow: page }, testInfo) => {
   // HTTP fixtures verify application requests and recovery, not image-model quality.
@@ -197,4 +198,9 @@ test(...caseDefinition('MP-91'), async ({ mainWindow: page }, testInfo) => {
       server.closeAllConnections()
     })
   }
+})
+
+test(...caseDefinition('MP-88'), async ({ mainWindow: page }, testInfo) => {
+  test.setTimeout(8 * 60_000)
+  await paintingGenerationParams(page, testInfo)
 })

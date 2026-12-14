@@ -19,6 +19,7 @@ import { sendChatMarker } from '../helpers/chat'
 import { ensureCustomChatProvider, selectVisibleModel } from '../helpers/models'
 import { dismissOnboarding, selectSidebarApp } from '../helpers/navigation'
 import { closeSettings, openMcpServers, openSettingsSection } from '../helpers/settings'
+import { mcpSettingsPage } from '../scenarios/mcpSettingsPage'
 import { skillChatTrigger } from '../scenarios/skillChatTrigger'
 import { toolSettings } from '../scenarios/toolSettings'
 
@@ -337,4 +338,10 @@ test(...caseDefinition('MP-139'), async ({ app, mainWindow: page }, testInfo) =>
 
 test(...caseDefinition('MP-138'), async ({ app, mainWindow: page }, testInfo) => {
   await skillChatTrigger(app, page, testInfo)
+})
+
+const mcpSettingsTest = test.extend({ profile: 'mcp-settings' })
+
+mcpSettingsTest(...caseDefinition('MP-180'), async ({ app, mainWindow: page }, testInfo) => {
+  await mcpSettingsPage(app, page, testInfo)
 })

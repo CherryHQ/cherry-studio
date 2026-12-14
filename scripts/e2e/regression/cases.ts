@@ -760,6 +760,41 @@ export const REGRESSION_CASES = [
     tasks: ['knowledge', 'daily-20261211'],
     phase: 'knowledge',
     capabilities: ['desktopAutomation']
+  },
+  {
+    id: 'MP-174',
+    title: 'Keyboard navigation and jumping on conversation anchor rail',
+    tasks: ['chat-core', 'daily-20261212'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-175',
+    title: 'Built-in browser start page modes (blank, last opened, custom URL)',
+    tasks: ['browser', 'daily-20261212'],
+    phase: 'browser',
+    capabilities: []
+  },
+  {
+    id: 'MP-88',
+    title: 'Painting generation parameters (seed, negative prompt, steps, count, size preset, custom size validation)',
+    tasks: ['images', 'daily-20261212'],
+    phase: 'images',
+    capabilities: []
+  },
+  {
+    id: 'MP-180',
+    title: 'MCP top-level settings page (server list, filtering, add menu, narrow dark layout)',
+    tasks: ['mcp-skills', 'daily-20261212'],
+    phase: 'integrations',
+    capabilities: []
+  },
+  {
+    id: 'MP-24',
+    title: 'Assistant group management (create, assign, collapse, delete, persist)',
+    tasks: ['assistants', 'daily-20261212'],
+    phase: 'modelsAndAssistants',
+    capabilities: []
   }
 ] as const
 
