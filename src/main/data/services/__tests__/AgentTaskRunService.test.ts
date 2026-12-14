@@ -46,14 +46,14 @@ describe('AgentTaskRunService', () => {
     return jobService.getById(id)!
   }
 
-  function seedSession(id: string): void {
+  function seedSession(id: string, type: 'conversation' | 'background' = 'conversation'): void {
     dbh.db
       .insert(agentWorkspaceTable)
       .values({ id: `ws-${id}`, name: 'ws', type: 'system', path: `/tmp/${id}`, orderKey: 'a0' })
       .run()
     dbh.db
       .insert(agentSessionTable)
-      .values({ id, workspaceId: `ws-${id}`, name: 'run', orderKey: 'a0' })
+      .values({ id, type, workspaceId: `ws-${id}`, name: 'run', orderKey: 'a0' })
       .run()
   }
 
@@ -75,14 +75,37 @@ describe('AgentTaskRunService', () => {
 
     dbh.db
       .update(jobTable)
-      .set({ status: 'completed', startedAt: 2000, finishedAt: 3000, output: { kind: 'executed', result: 'ok' } })
+      .set({
+        status: 'completed',
+        startedAt: 2000,
+        finishedAt: 3000,
+        output: { kind: 'executed', result: 'Checked 3 PRs.', summary: 'Checked 3 PRs.' }
+      })
       .where(eq(jobTable.id, 'job-1'))
       .run()
     dbh.db.transaction((tx) => {
       agentTaskRunService.recordOutcomeTx(tx, facts, agentTaskRunOutcomeFromJob(jobService.getById('job-1')!))
       agentTaskRunService.recordStartedTx(tx, facts, 4000)
     })
-    expect(records(taskId)).toMatchObject([{ status: 'completed', startedAt: 2000, finishedAt: 3000 }])
+    expect(records(taskId)).toMatchObject([
+      { status: 'completed', startedAt: 2000, finishedAt: 3000, summary: 'Checked 3 PRs.' }
+    ])
+  })
+
+  // AC6: only a completed run with a valid result has a summary; legacy and skipped output carry none.
+  it('stores a summary only for a completed run that returned one', () => {
+    const taskId = seedTask()
+    const outcome = (values: Partial<typeof jobTable.$inferInsert>) =>
+      agentTaskRunOutcomeFromJob(seedJob(`job-${Math.random()}`, taskId, values))
+
+    expect(outcome({ status: 'completed', output: { kind: 'executed', result: 'Hello', summary: null } }).summary).toBe(
+      null
+    )
+    expect(outcome({ status: 'completed', output: { kind: 'executed', result: 'legacy reply' } }).summary).toBe(null)
+    expect(
+      outcome({ status: 'completed', output: { kind: 'skipped', result: 'Skipped', summary: 'x' } }).summary
+    ).toBeNull()
+    expect(outcome({ status: 'failed', output: { summary: 'x' } }).summary).toBeNull()
   })
 
   // Catches an outcome mapping that loses why a run did not complete.
@@ -128,6 +151,28 @@ describe('AgentTaskRunService', () => {
       outcome({ metadata: { sessionId: 'replacement' }, output: { kind: 'executed', sessionId: 'old-session' } })
         .runSessionId
     ).toBe('replacement')
+  })
+
+  // Catches a run session left unlinked until settlement, and a conversation a run used getting the result schema.
+  it('links a running run to its session and recognizes only background run sessions', () => {
+    const taskId = seedTask()
+    seedSession('run-session', 'background')
+    seedSession('conversation')
+    seedSession('heartbeat-session', 'background')
+    for (const id of ['job-1', 'job-2']) {
+      const facts = agentTaskRunFactsFromJob(seedJob(id, taskId))!
+      dbh.db.transaction((tx) => agentTaskRunService.recordStartedTx(tx, facts, 2000))
+    }
+
+    dbh.db.transaction((tx) => {
+      agentTaskRunService.recordRunSessionTx(tx, 'job-1', 'run-session')
+      agentTaskRunService.recordRunSessionTx(tx, 'job-2', 'conversation')
+    })
+
+    expect(records(taskId).map((record) => record.runSessionId)).toEqual(['run-session', 'conversation'])
+    expect(agentTaskRunService.isRunSession('run-session')).toBe(true)
+    expect(agentTaskRunService.isRunSession('conversation')).toBe(false)
+    expect(agentTaskRunService.isRunSession('heartbeat-session')).toBe(false)
   })
 
   // Catches a dangling session id failing the write through the run session FK.

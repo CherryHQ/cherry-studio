@@ -60,6 +60,8 @@ export type AgentTaskRunOutcome = {
   startedAt: number | null
   finishedAt: number | null
   runSessionId: string | null
+  /** The completed run's summary for the user; null without a valid result. */
+  summary: string | null
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -115,7 +117,14 @@ export function agentTaskRunOutcomeFromJob(job: JobSnapshot): AgentTaskRunOutcom
   const metadata = isPlainRecord(job.metadata) ? job.metadata : null
   const startedAt = parseTime(job.startedAt)
   const runSessionId = stringField(metadata, 'sessionId') ?? stringField(output, 'sessionId')
-  const base = { startedAt, finishedAt: parseTime(job.finishedAt), runSessionId, reasonCode: null, reason: null }
+  const base = {
+    startedAt,
+    finishedAt: parseTime(job.finishedAt),
+    runSessionId,
+    reasonCode: null,
+    reason: null,
+    summary: null
+  }
 
   switch (job.status) {
     case 'pending':
@@ -131,7 +140,7 @@ export function agentTaskRunOutcomeFromJob(job: JobSnapshot): AgentTaskRunOutcom
             reasonCode: stringField(output, 'reasonCode'),
             reason: stringField(output, 'result')
           }
-        : { ...base, status: 'completed' }
+        : { ...base, status: 'completed', summary: stringField(output, 'summary') }
     case 'cancelled':
       // A cancelled run ends at the cancel request; recovery stamps finishedAt at sweep time.
       // Without a request the app ended it, which run notifications already report as interrupted.
@@ -194,7 +203,8 @@ export class AgentTaskRunService {
       reason: outcome.reason,
       startedAt: outcome.startedAt,
       finishedAt: outcome.finishedAt,
-      runSessionId: this.existingSessionIdTx(tx, outcome.runSessionId)
+      runSessionId: this.existingSessionIdTx(tx, outcome.runSessionId),
+      summary: outcome.summary
     }
     tx.insert(agentTaskRunTable)
       .values(values)
@@ -206,10 +216,39 @@ export class AgentTaskRunService {
           reason: values.reason,
           startedAt: values.startedAt,
           finishedAt: values.finishedAt,
-          runSessionId: values.runSessionId
+          runSessionId: values.runSessionId,
+          summary: values.summary
         }
       })
       .run()
+  }
+
+  /** Link a running run to the session it runs in, before its first turn connects. */
+  recordRunSessionTx(tx: DbOrTx, jobId: string, sessionId: string): void {
+    tx.update(agentTaskRunTable)
+      .set({ runSessionId: sessionId })
+      .where(
+        and(eq(agentTaskRunTable.id, jobId), inArray(agentTaskRunTable.status, [...ACTIVE_AGENT_TASK_RUN_STATUSES]))
+      )
+      .run()
+  }
+
+  /**
+   * Whether a session is a task run's own background session. Runtimes enforce
+   * the run result schema there; conversations a run once used are not run sessions.
+   */
+  isRunSession(sessionId: string): boolean {
+    return (
+      application
+        .get('DbService')
+        .getDb()
+        .select({ id: agentTaskRunTable.id })
+        .from(agentTaskRunTable)
+        .innerJoin(agentSessionTable, eq(agentSessionTable.id, agentTaskRunTable.runSessionId))
+        .where(and(eq(agentTaskRunTable.runSessionId, sessionId), eq(agentSessionTable.type, 'background')))
+        .limit(1)
+        .all().length > 0
+    )
   }
 
   /**
