@@ -31,6 +31,7 @@ export interface DiscoverLocalPluginsOptions {
 interface DiscoveredPluginDir {
   readonly sourceName: string
   readonly directoryPath: string
+  readonly fallbackName?: string
 }
 
 function resolveHomePath(rawPath: string | undefined, home: string): string | null {
@@ -73,7 +74,9 @@ async function collectInstalledPluginsIndexDirs(rootDir: string, sourceName: str
     if (!isRecord(parsed) || !isRecord(parsed.plugins)) return []
 
     const results: DiscoveredPluginDir[] = []
-    for (const rawValue of Object.values(parsed.plugins)) {
+    for (const [pluginKey, rawValue] of Object.entries(parsed.plugins)) {
+      const atIndex = pluginKey.indexOf('@')
+      const fallbackName = (atIndex > 0 ? pluginKey.slice(0, atIndex) : pluginKey).trim() || undefined
       const entries = Array.isArray(rawValue) ? rawValue : [rawValue]
       // Prefer user-scoped entries when multiple records exist for the same plugin key.
       const ordered = [...entries].filter(isRecord).sort((a, b) => {
@@ -84,7 +87,7 @@ async function collectInstalledPluginsIndexDirs(rootDir: string, sourceName: str
 
       for (const entry of ordered) {
         if (typeof entry.installPath !== 'string' || !entry.installPath.trim()) continue
-        results.push({ sourceName, directoryPath: entry.installPath.trim() })
+        results.push({ sourceName, directoryPath: entry.installPath.trim(), fallbackName })
       }
     }
     return results
@@ -169,7 +172,7 @@ export async function discoverLocalPlugins(options: DiscoverLocalPluginsOptions 
 
     let parsed
     try {
-      parsed = await parsePluginPackage(realDir)
+      parsed = await parsePluginPackage(realDir, dir.fallbackName ? { fallbackName: dir.fallbackName } : undefined)
     } catch {
       continue
     }

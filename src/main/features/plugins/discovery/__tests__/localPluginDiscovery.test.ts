@@ -150,4 +150,53 @@ describe('localPluginDiscovery', () => {
 
     expect(result).toEqual([])
   })
+
+  it('derives plugin fallback name from installed_plugins.json key when cache directory uses a commit hash without plugin.json', async () => {
+    const root = await makeTempDir()
+    const claudePluginsRoot = path.join(root, '.claude', 'plugins')
+    const hashCacheDir = path.join(
+      claudePluginsRoot,
+      'cache',
+      'anthropic-agent-skills',
+      'document-skills',
+      'c82f95bc9d46'
+    )
+
+    await fs.promises.mkdir(path.join(hashCacheDir, '.claude-plugin'), { recursive: true })
+    await fs.promises.writeFile(
+      path.join(hashCacheDir, '.claude-plugin', 'marketplace.json'),
+      JSON.stringify({ name: 'anthropic-agent-skills', plugins: [] })
+    )
+    for (const skillName of ['pdf', 'docx']) {
+      const skillDir = path.join(hashCacheDir, 'skills', skillName)
+      await fs.promises.mkdir(skillDir, { recursive: true })
+      await fs.promises.writeFile(
+        path.join(skillDir, 'SKILL.md'),
+        `---\nname: ${skillName}\ndescription: Handle ${skillName}\n---\nInstructions`
+      )
+    }
+    await fs.promises.writeFile(
+      path.join(claudePluginsRoot, 'installed_plugins.json'),
+      JSON.stringify({
+        version: 2,
+        plugins: {
+          'document-skills@anthropic-agent-skills': [{ scope: 'user', installPath: hashCacheDir }]
+        }
+      })
+    )
+
+    const result = await discoverLocalPlugins({
+      home: root,
+      managedPackagesDir: null,
+      installedPluginIds: new Set(),
+      sources: [{ id: 'claude-code', name: 'Claude Code', rootDir: claudePluginsRoot }]
+    })
+
+    expect(result).toHaveLength(1)
+    expect(result[0]).toMatchObject({
+      id: 'document-skills',
+      name: 'Document Skills',
+      skillCount: 2
+    })
+  })
 })
