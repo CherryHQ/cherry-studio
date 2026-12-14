@@ -163,32 +163,6 @@ export class LoggerService {
       }
     }
 
-    // Configure transports based on environment
-    const transports: winston.transport[] = []
-
-    // Daily rotate file transport for general logs
-    transports.push(
-      new DailyRotateFile({
-        filename: path.join(this.logsDir, 'app.%DATE%'),
-        extension: '.log',
-        datePattern: 'YYYY-MM-DD',
-        maxSize: '10m',
-        maxFiles: `${MAX_LOG_RETENTION_DAYS}d`
-      })
-    )
-
-    // Daily rotate file transport for error logs
-    transports.push(
-      new DailyRotateFile({
-        level: 'warn',
-        filename: path.join(this.logsDir, 'app-error.%DATE%'),
-        extension: '.log',
-        datePattern: 'YYYY-MM-DD',
-        maxSize: '10m',
-        maxFiles: `${MAX_LOG_RETENTION_DAYS}d`
-      })
-    )
-
     // Configure Winston logger
     this.logger = winston.createLogger({
       // Development: all levels, Production: info and above
@@ -201,7 +175,7 @@ export class LoggerService {
         winston.format.json()
       ),
       exitOnError: false,
-      transports
+      transports: this.createFileTransports()
     })
 
     // Handle transport events
@@ -211,6 +185,28 @@ export class LoggerService {
 
     //register ipc handler, for renderer process to log to main process
     this.registerIpcHandler()
+  }
+
+  private createFileTransports() {
+    const options = {
+      extension: '.log',
+      datePattern: 'YYYY-MM-DD',
+      maxSize: '10m',
+      maxFiles: `${MAX_LOG_RETENTION_DAYS}d`
+    }
+    return [
+      new DailyRotateFile({ filename: path.join(LOGS_DIR, 'app.%DATE%'), ...options }),
+      new DailyRotateFile({ level: 'warn', filename: path.join(LOGS_DIR, 'app-error.%DATE%'), ...options })
+    ]
+  }
+
+  /** Preboot contexts already hold this Winston instance when BootConfig selects a profile. */
+  public refreshLogsDir(): void {
+    if (this.logsDir === LOGS_DIR) return
+    const transports = this.createFileTransports()
+    this.logger.clear()
+    for (const transport of transports) this.logger.add(transport)
+    this.logsDir = LOGS_DIR
   }
 
   /**

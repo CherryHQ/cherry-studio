@@ -4,7 +4,7 @@ import path from 'node:path'
 import { app } from 'electron'
 
 import { loggerService } from '@logger'
-import { DEV_PROFILE_ROOT, resolveDevUserDataPath } from '@main/core/paths/constants'
+import { DEV_PROFILE_ROOT, resolveDevUserDataPath, setProfileLogsDir } from '@main/core/paths/constants'
 import { isLinux, isPortable, isWin } from '@main/core/platform'
 import { bootConfigService } from '@main/data/bootConfig'
 
@@ -32,6 +32,18 @@ export function canonicalizeUserDataPath(userDataPath: string): string {
     throw new Error(`userData path must be absolute: ${userDataPath}`)
   }
   return path.normalize(userDataPath)
+}
+
+function selectPackagedUserData(dir: string): void {
+  app.setPath('userData', dir)
+  if (!isWin && !isLinux) return
+  try {
+    setProfileLogsDir(dir)
+  } catch (error) {
+    logger.warn('Cannot use profile logs directory, keeping the startup log path', error as Error)
+    return
+  }
+  loggerService.refreshLogsDir()
 }
 
 /**
@@ -65,7 +77,7 @@ export function resolveUserDataLocation(): void {
   const exe = getNormalizedExecutablePath()
   const resolved = bootConfigService.get('app.user_data_path')?.[exe]
   if (resolved && isUsableDataDir(resolved)) {
-    app.setPath('userData', resolved)
+    selectPackagedUserData(resolved)
     logger.info('userData set from BootConfig', { exe, resolved })
     return
   }
@@ -73,7 +85,7 @@ export function resolveUserDataLocation(): void {
   if (isPortable) {
     const portableDir = process.env.PORTABLE_EXECUTABLE_DIR
     const portablePath = path.join(portableDir || app.getPath('exe'), 'data')
-    app.setPath('userData', portablePath)
+    selectPackagedUserData(portablePath)
     logger.info('userData set for portable build', { portablePath })
   }
 }

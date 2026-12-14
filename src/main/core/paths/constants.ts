@@ -13,6 +13,7 @@
 //   - src/main/core/paths/pathRegistry.ts            → re-exposes LOGS_DIR as 'app.logs'
 //   - src/main/core/preboot/userDataLocation.ts      → uses resolveDevUserDataPath
 
+import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -99,7 +100,7 @@ if (!app.isPackaged) {
 }
 
 /**
- * Logs directory. Resolves to Electron's platform-standard location:
+ * Initial logs directory. Packaged Windows and Linux follow userData after profile selection.
  *   - macOS:   ~/Library/Logs/<App>/
  *   - Windows: %APPDATA%/<App>/logs
  *   - Linux:   ~/.config/<App>/logs
@@ -108,4 +109,16 @@ if (!app.isPackaged) {
  * Single source of truth — referenced by LoggerService directly and exposed
  * via pathRegistry as the `app.logs` key for `application.getPath()` consumers.
  */
-export const LOGS_DIR = app.getPath('logs')
+export let LOGS_DIR = app.getPath('logs')
+
+/** Rebind the early Electron default before the path registry captures it. */
+export function setProfileLogsDir(userData: string): void {
+  const dir = path.join(userData, 'logs')
+  if (dir === LOGS_DIR) return
+  // Log retention sweeps this tree, so never redirect it through a profile's symlink.
+  fs.mkdirSync(dir, { recursive: true })
+  if (!fs.lstatSync(dir).isDirectory()) throw new Error('Expected a profile logs directory')
+  fs.accessSync(dir, fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK)
+  app.setAppLogsPath(dir)
+  LOGS_DIR = app.getPath('logs')
+}
