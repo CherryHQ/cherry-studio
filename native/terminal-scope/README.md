@@ -6,6 +6,8 @@ The command does not execute until the Host acknowledges `ready` with `S`. `T` r
 
 On POSIX the supervisor pins the root PID with `waitid(WNOWAIT)` and its own session identity until cleanup. Signals target the pinned root's process group. Separate job-control groups are not killed by stored PIDs: the supervisor checks the whole session and retains an unconfirmed scope while members remain. In a PTY the shell receives the foreground group before execution, so interactive job control remains available.
 
+On Linux with `hidepid=1`, the supervisor uses `getsid` to exclude unrelated processes whose `stat` is inaccessible. Uncertain membership prevents cleanup confirmation. To check release in a restricted Linux environment, run `python3 native/terminal-scope/testRestrictedProcfs.py <path-to-terminal-scope>` as a non-root user who can enumerate PID 1 but cannot read its `stat`.
+
 On Windows the supervisor creates a non-breakaway Job Object with kill-on-close, creates the root suspended, assigns it to the Job, then waits for `S` before resuming. `TerminateJobObject` and Job accounting use the retained handle. Root exit never substitutes for zero active Job processes.
 
 The helper is a cleanup mechanism for trusted local execution, not a sandbox. It cannot contain processes deliberately launched through an external daemon or OS service. Its presence and process/memory cost must be included in platform concurrency measurements.

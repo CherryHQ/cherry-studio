@@ -73,6 +73,11 @@ static int session_members(pid_t session, pid_t root) {
     FILE *file = fopen(filename, "r");
     if (!file) {
       if (errno == ENOENT || errno == ESRCH) continue;
+      // hidepid=1 can deny stat for an unrelated PID. Never assume an unknown session is empty.
+      if (errno == EACCES || errno == EPERM) {
+        pid_t sid = getsid((pid_t)pid);
+        if ((sid >= 0 && sid != session) || (sid == -1 && errno == ESRCH)) continue;
+      }
       count = -1;
       break;
     }

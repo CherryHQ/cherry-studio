@@ -7,7 +7,7 @@ import type {
   UtilityProcessStreamContext
 } from '../../../core/utilityProcess/runtime/serveUtilityProcess'
 import type { UtilityProcessStreamFrame } from '../../../core/utilityProcess/types'
-import { ProcessRegistry } from '../../process/ProcessRegistry'
+import { ProcessRegistry } from '../../../utils/ProcessRegistry'
 import {
   terminalLaunch,
   type TerminalActor,
