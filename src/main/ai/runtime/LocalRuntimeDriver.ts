@@ -1,13 +1,13 @@
 import type { RuntimeAccountAccess, RuntimeAccountResult } from '@cherrystudio/agent-runtime'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import type { CodeCliService } from '@main/services/cliHost'
 import {
   authenticateViaCli,
   type CliAuthCommandSpec,
-  type CodeCliService,
   readCliAccount,
   resolveCliAuthCommand
-} from '@main/services/codeCli'
+} from '@main/services/localRuntime'
 import { replacePromptVariables } from '@main/utils/prompt'
 import {
   getLocalAgentLaunchMode,
@@ -22,7 +22,7 @@ import {
   type LocalAgentSessionView
 } from '@shared/ai/localAgent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 
 import { resolveLocalLaunch, type LocalLaunchTarget } from '../agentSession/localContext'
 import { buildAcpIdleSessionView } from './acp/acpPermissionPolicy'
@@ -159,7 +159,7 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
           nativeSessionId: saved?.nativeThreadId ?? undefined
         },
         config,
-        session.workspace.path
+        getSessionWorkingDirectory(session)
       )
     }
     try {

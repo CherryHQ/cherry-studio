@@ -2,9 +2,14 @@ import { createContext, use } from 'react'
 
 import type { GenUiField } from '@cherrystudio/gen-ui-protocol'
 
+import type { GenUiImageComponent } from './image'
+
 export interface GenUiContextValue {
   /** False while the UI streams, a reply is generating, or the surface cannot send messages. */
   interactive: boolean
+  missingFieldHint?: string
+  imageComponent?: GenUiImageComponent
+  resolveImagePath?: (path: string) => string | undefined
   fields: ReadonlyMap<string, GenUiField>
   /** A field's current value; undefined until the user touches it. */
   valueOf: (name: string) => unknown

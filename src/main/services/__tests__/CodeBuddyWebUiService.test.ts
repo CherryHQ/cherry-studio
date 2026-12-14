@@ -3,6 +3,7 @@ import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -10,6 +11,7 @@ import { BaseService } from '@main/core/lifecycle'
 import type * as ProcessRunner from '@main/utils/processRunner'
 
 import { CodeBuddyWebUiService } from '../CodeBuddyWebUiService'
+import { ProcessManager } from '../process'
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
@@ -45,6 +47,7 @@ vi.mock('@main/utils/processRunner', async (importOriginal) => {
   }
 })
 
+let manager: ProcessManager
 let home: string
 let service: CodeBuddyWebUiService
 let server: Server | undefined
@@ -52,6 +55,8 @@ const config = { presetId: 'codebuddy-code', enabled: true, args: [], env: {} }
 
 beforeEach(async () => {
   BaseService.resetInstances()
+  manager = new ProcessManager()
+  MockApplicationUtils.setService('ProcessManager', manager)
   home = await mkdtemp(path.join(tmpdir(), 'codebuddy-web-'))
   vi.mocked(application.getPath).mockImplementation((key) =>
     key === 'sys.home' ? home : path.join(home, 'ports.json')
@@ -62,6 +67,8 @@ afterEach(async () => {
   await service.stop()
   if (server) await new Promise<void>((resolve) => server!.close(() => resolve()))
   server = undefined
+  await manager._doStop()
+  MockApplicationUtils.resetServices()
   await rm(home, { recursive: true, force: true })
 })
 
@@ -79,6 +86,7 @@ it('reuses a recorded CodeBuddy Web UI without stopping the external service', a
   expect(await service.getStatus()).toEqual({ status: 'running', owned: false, url })
   expect(await service.start(config)).toEqual({ status: 'running', owned: false, url })
   await service.stop()
+  await manager._doStop()
   expect((await fetch(url)).ok).toBe(true)
 })
 
@@ -107,4 +115,11 @@ it('cancels queued starts when stop is requested', async () => {
     { status: 'rejected', reason: expect.any(Error) }
   ])
   expect(await service.getStatus()).toEqual({ status: 'stopped', owned: false, url: undefined })
+})
+
+it('releases an owned CodeBuddy port on manager shutdown even before service stop', async () => {
+  const { url } = await service.start(config)
+  await manager._doStop()
+  await expect(fetch(url!)).rejects.toThrow()
+  expect(await service.getStatus()).toMatchObject({ status: 'stopped', owned: false })
 })

@@ -118,7 +118,13 @@ test(...caseDefinition('MP-131'), async ({ app, mainWindow: page }, testInfo) =>
     await pinned.click()
     await expect(chat).toBeVisible()
     await screenshot(child, 'MP-131 knowledge base in independent window')
-    await child.getByRole('button', { name: 'Back to Main Window', exact: true }).click()
+    // The click closes the child window, so the post-click wait can reject with a closed-target error.
+    await child
+      .getByRole('button', { name: 'Back to Main Window', exact: true })
+      .click({ noWaitAfter: true })
+      .catch((error) => {
+        if (!child!.isClosed()) throw error
+      })
     await expect.poll(() => child!.isClosed()).toBe(true)
     await page.bringToFront()
     await expect(knowledge).toBeVisible()

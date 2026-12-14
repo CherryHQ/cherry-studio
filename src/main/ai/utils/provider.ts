@@ -29,6 +29,12 @@ export function getBaseUrl(provider: Provider, preferredEndpoint?: EndpointType 
     return configs[preferredEndpoint].baseUrl
   }
 
+  // BigModel serves image generation on its OpenAI-compatible host even when chat uses Anthropic.
+  if (preferredEndpoint === ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION && matchesPreset(provider, SystemProviderIds.zhipu)) {
+    const imageHost = configs[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.baseUrl
+    if (imageHost) return imageHost
+  }
+
   const ep = provider.defaultChatEndpoint
   if (ep && configs[ep]?.baseUrl) {
     return configs[ep].baseUrl

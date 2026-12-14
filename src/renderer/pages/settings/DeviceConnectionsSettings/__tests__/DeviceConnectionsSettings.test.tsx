@@ -665,10 +665,11 @@ describe('DeviceConnectionsSettings', () => {
       MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', true)
       const user = userEvent.setup()
       const first = render(<DeviceConnectionsSettings />)
-      expect(screen.getByRole('button', { name: enUS['deviceConnections.download.ios'] })).toBeVisible()
+      expect(screen.getByRole('button', { name: enUS['deviceConnections.download.openAppStore'] })).toBeVisible()
+      expect(screen.getByRole('button', { name: enUS['deviceConnections.download.copyLink'] })).toBeVisible()
       expect(screen.queryByText(enUS['deviceConnections.pairing.title'])).not.toBeInTheDocument()
 
-      await user.click(screen.getByRole('button', { name: enUS['deviceConnections.download.ios'] }))
+      await user.click(screen.getByRole('button', { name: enUS['deviceConnections.download.openAppStore'] }))
       expect(requestMock).toHaveBeenCalledWith(
         'system.shell.open_external_website',
         'https://apps.apple.com/app/id6809783714'
@@ -677,20 +678,14 @@ describe('DeviceConnectionsSettings', () => {
         'data-value',
         'https://apps.apple.com/app/id6809783714'
       )
-      await user.click(screen.getByRole('button', { name: enUS['deviceConnections.download.testFlight'] }))
-      expect(requestMock).toHaveBeenLastCalledWith(
-        'system.shell.open_external_website',
-        'https://testflight.apple.com/join/2ryzjB66'
-      )
       expect(screen.queryByRole('img', { name: enUS['deviceConnections.download.android'] })).not.toBeInTheDocument()
       expect(requestMock).not.toHaveBeenCalledWith('app.mobile.get_android_download_url')
       await user.click(screen.getByRole('tab', { name: 'Android' }))
       expect(screen.getByRole('tab', { name: 'Android' })).toHaveAttribute('aria-selected', 'true')
-      expect(
-        screen.queryByRole('button', { name: enUS['deviceConnections.download.testFlight'] })
-      ).not.toBeInTheDocument()
       expect(screen.queryByRole('img', { name: enUS['deviceConnections.download.ios'] })).not.toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: enUS['deviceConnections.download.android'] })).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: enUS['deviceConnections.download.openAppStore'] })
+      ).not.toBeInTheDocument()
       if (edition === 'global') {
         const googlePlay = screen.getByRole('button', { name: enUS['deviceConnections.download.googlePlay'] })
         expect(googlePlay).toBeVisible()
@@ -708,12 +703,14 @@ describe('DeviceConnectionsSettings', () => {
         'data-value',
         androidDownloadUrl
       )
+      await user.click(screen.getByRole('button', { name: enUS['deviceConnections.download.downloadApk'] }))
+      expect(requestMock).toHaveBeenLastCalledWith('system.shell.open_external_website', androidDownloadUrl)
       await user.click(screen.getByRole('tab', { name: 'iOS' }))
       expect(screen.queryByRole('img', { name: enUS['deviceConnections.download.android'] })).not.toBeInTheDocument()
       expect(
         screen.queryByRole('button', { name: enUS['deviceConnections.download.googlePlay'] })
       ).not.toBeInTheDocument()
-      expect(screen.getByRole('button', { name: enUS['deviceConnections.download.ios'] })).toBeVisible()
+      expect(screen.getByRole('button', { name: enUS['deviceConnections.download.openAppStore'] })).toBeVisible()
       expect(requestMock).not.toHaveBeenCalledWith('api_gateway.remote.create_invitation')
       await user.click(screen.getByRole('button', { name: enUS['deviceConnections.guide.continue'] }))
       first.rerender(<DeviceConnectionsSettings />)
@@ -731,7 +728,7 @@ describe('DeviceConnectionsSettings', () => {
       second.unmount()
 
       render(<DeviceConnectionsSettings />)
-      expect(screen.getByRole('button', { name: enUS['deviceConnections.download.ios'] })).toBeVisible()
+      expect(screen.getByRole('button', { name: enUS['deviceConnections.download.openAppStore'] })).toBeVisible()
       expect(screen.queryByText(enUS['deviceConnections.pairing.title'])).not.toBeInTheDocument()
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     }
@@ -1006,10 +1003,23 @@ describe('DeviceConnectionsSettings', () => {
       apiGatewayConfig: { ...useApiGatewayMock().apiGatewayConfig, host: '127.0.0.1' }
     })
     MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', false)
-    render(<DeviceConnectionsSettings />)
-    await openCustomSettings(userEvent.setup())
-    expect(screen.getByText(enUS['deviceConnections.toggle.description'])).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Allow network access' })).toBeEnabled()
+    const user = userEvent.setup()
+    const description = enUS['deviceConnections.toggle.description']
+    const enableLabel = enUS['deviceConnections.lan.enable']
+    const { rerender } = render(<DeviceConnectionsSettings />)
+    await openCustomSettings(user)
+    expect(directSettings().getByText(description)).toBeVisible()
+    expect(directSettings().getByRole('button', { name: enableLabel })).toHaveAccessibleDescription(description)
+
+    MockUseCacheUtils.setPersistCacheValue('settings.device_connections.step', 'complete')
+    rerender(<DeviceConnectionsSettings />)
+    const lan = directSettings()
+    const toggle = lan.getByRole('switch', { name: enUS['deviceConnections.lan.title'] })
+    expect(lan.getByText(description)).not.toBeVisible()
+    expect(toggle).toBeEnabled()
+    expect(toggle).toHaveAccessibleDescription(description)
+    await user.hover(lan.getByRole('img', { name: description }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(description)
   })
 
   it.each([true, false])('opens LAN access only after the gateway starts (started=%s)', async (started) => {
@@ -1304,8 +1314,20 @@ describe('DeviceConnectionsSettings', () => {
     const user = userEvent.setup()
     const { rerender } = render(<DeviceConnectionsSettings />)
 
-    await user.click(screen.getByRole('button', { name: new RegExp(device.name) }))
-    await user.click(screen.getByRole('button', { name: enUS['deviceConnections.devices.revoke'] }))
+    const revokeLabel = enUS['deviceConnections.devices.revoke']
+    const row = screen.getByRole('listitem')
+    const revoke = within(row).getByRole('button', { name: revokeLabel })
+    await user.click(revoke)
+    let confirmation = await screen.findByRole('dialog', { name: revokeLabel })
+    expect(confirmation).toHaveTextContent(device.name)
+    expect(trigger).not.toHaveBeenCalled()
+
+    await user.click(within(confirmation).getByRole('button', { name: enUS['common.cancel'] }))
+    await waitFor(() => expect(confirmation).not.toBeInTheDocument())
+    expect(trigger).not.toHaveBeenCalled()
+    await user.click(revoke)
+    confirmation = await screen.findByRole('dialog', { name: revokeLabel })
+    await user.click(within(confirmation).getByRole('button', { name: revokeLabel }))
     rerender(<DeviceConnectionsSettings />)
 
     expect(trigger).toHaveBeenCalledWith({ params: { id: device.id } })
@@ -1313,9 +1335,9 @@ describe('DeviceConnectionsSettings', () => {
       expect(screen.queryByText(device.name)).not.toBeInTheDocument()
       expect(toast.success).toHaveBeenCalledWith(enUS['deviceConnections.devices.revoked'])
     } else {
-      expect(screen.getByText(device.name)).toBeInTheDocument()
+      expect(within(row).getByText(device.name)).toBeInTheDocument()
       expect(toast.error).toHaveBeenCalledWith(enUS['common.delete_failed'])
-      expect(screen.getByRole('button', { name: enUS['deviceConnections.devices.revoke'] })).toBeEnabled()
+      expect(within(confirmation).getByRole('button', { name: revokeLabel })).toBeEnabled()
     }
   })
 })

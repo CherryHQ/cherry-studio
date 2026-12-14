@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-07-agent-tool-presentation-and-cli-runtime-consolidation.md
+2026-12-07-agent-tool-presentation-and-cli-runtime-consolidation.md: 43fee1de165dfc4d32b3205f7bb9902c0ba6735b
+2026-12-07-agent-tool-presentation-and-cli-runtime-consolidation.zh.md: cf1b712b347e4a744321df3355f53c554996c1bc

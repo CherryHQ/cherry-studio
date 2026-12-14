@@ -1,44 +1,65 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { pathToFileURL } from 'node:url'
 
-import { createSdkMcpServer, startup, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
+import {
+  createSdkMcpServer,
+  startup,
+  tool,
+  type SDKUserMessage,
+  type SpawnOptions
+} from '@anthropic-ai/claude-agent-sdk'
 import { childTimeline } from '@test-helpers/childTimeline'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import sharp from 'sharp'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { runtimeId, type InputState } from '@cherrystudio/agent-runtime'
 import type { ClaudeThreadHandle } from '@cherrystudio/agent-runtime-claude-code'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
-import { agentSessionMessageTable as sessionMessagesTable } from '@data/db/schemas/agentSessionMessage'
+import {
+  agentSessionMessagePartTable,
+  agentSessionMessageTable as sessionMessagesTable,
+  agentSessionToolOutputTable
+} from '@data/db/schemas/agentSessionMessage'
+import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
+import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { savedChildView } from '@data/services/agentSessionChildArchive'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { readStoredAgentSessionPath } from '@data/services/agentSessionMessageTree'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
 import { bindNativeInput } from '@main/ai/agentSession/nativeSubmission'
+import { RootMessageProjection } from '@main/ai/agentSession/RootMessageProjection'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
 import { createAssistantFileAttachmentHandle } from '@main/ai/messages/assistantFileAttachments'
 import { prepareClaudeBranch, reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode/claudeContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
 import { createClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { isMac } from '@main/core/platform'
+import { aiHandlers } from '@main/ipc/handlers/ai'
 import { getSentryLogContext } from '@shared/utils/sentry'
 
 import { ClaudeFeed } from '../../../../../../packages/agent-runtime-claude-code/src/observation'
@@ -47,7 +68,9 @@ import { fixture, spawnChild } from '../../../../../../packages/agent-runtime-cl
 import { assistantMessage, wireProcess } from '../../../../../../packages/agent-runtime-claude-code/tests/wireFixture'
 import type { AgentRuntimeConnection, AgentRuntimeEvent, AgentRuntimeConnectInput } from '../../types'
 import type * as AgentSessionWarmup from '../agentSessionWarmup'
+import { ClaudeCodeProcessManager } from '../ClaudeCodeProcessManager'
 import { ClaudeCodeRuntimeDriver } from '../ClaudeCodeRuntimeDriver'
+import { buildMcpToolMetadata } from '../mcpCatalog'
 import type { ClaudeCodeProcessDiagnostics } from '../processExitDiagnostics'
 import { createClaudeCodeQueryOptions } from '../queryOptions'
 import type * as SettingsBuilder from '../settingsBuilder'
@@ -181,7 +204,7 @@ async function desktop(options: Parameters<typeof fixture>[0] = {}) {
   return { ...test, sessionId, input, connect, events, wait, nativeInputs }
 }
 
-function setupBackgroundReply(test: Awaited<ReturnType<typeof desktop>>) {
+function setupBackgroundReply(test: Awaited<ReturnType<typeof desktop>>, reconcile = false) {
   const agentId = randomUUID()
   const modelId = 'native-test::claude-sonnet-4-6'
   dbh.db.insert(userProviderTable).values({ providerId: 'native-test', name: 'Test', orderKey: 'a0' }).run()
@@ -209,7 +232,7 @@ function setupBackgroundReply(test: Awaited<ReturnType<typeof desktop>>) {
     validateSession: () => {},
     connect: async (input) => {
       const connection = await test.connect(undefined, undefined, false, input)
-      vi.spyOn(connection, 'reconcile').mockResolvedValue('current')
+      if (!reconcile) vi.spyOn(connection, 'reconcile').mockResolvedValue('current')
       return connection
     }
   })
@@ -231,6 +254,525 @@ function setupBackgroundReply(test: Awaited<ReturnType<typeof desktop>>) {
   })
   return { agentId, modelId, service, unexpected } as const
 }
+
+it.each(['A idle Stop', 'B MCP rebuild'])(
+  '%s with large Claude history',
+  async (scenario) => {
+    const reportScale = process.env.CHERRY_27170_SCALE === 'report'
+    const serverId = 'catalog'
+    const toolName = `mcp__${serverId}__lookup`
+    const toolCallId = 'toolu_historical'
+    const toolOutput = 'Historical tool output '.repeat(5000)
+    let toolOutputBytes = Buffer.byteLength(toolOutput)
+    const test = await desktop({
+      mcpServers: {
+        [serverId]: createSdkMcpServer({
+          name: serverId,
+          tools: [tool('lookup', 'Look up an entry', {}, async () => ({ content: [{ type: 'text', text: 'Found' }] }))]
+        })
+      }
+    })
+    const { agentId, modelId, service } = setupBackgroundReply(test, true)
+    MockApplicationUtils.setService('AiStreamManager', new AiStreamManager())
+    MockApplicationUtils.setService('McpCatalogService', {
+      listTools: () => [{ id: toolName, name: 'lookup', description: 'Look up an entry' }]
+    })
+    MockApplicationUtils.setService('McpRuntimeService', { getConnectedServerInstructions: () => undefined })
+    MockApplicationUtils.setService('ApiGatewayService', {
+      getInternalGatewayOrigin: () => test.options.env?.ANTHROPIC_BASE_URL
+    })
+    MockApplicationUtils.setService('ClaudeCodeTraceBridgeService', { prepareTrace: async () => undefined })
+    dbh.db.insert(mcpServerTable).values({ id: serverId, name: 'Original catalog', type: 'inMemory' }).run()
+    dbh.db.insert(agentMcpServerTable).values({ agentId, mcpServerId: serverId }).run()
+    dbh.db
+      .update(userProviderTable)
+      .set({
+        defaultChatEndpoint: 'anthropic-messages',
+        endpointConfigs: { 'anthropic-messages': { baseUrl: test.options.env?.ANTHROPIC_BASE_URL } }
+      })
+      .where(eq(userProviderTable.providerId, 'native-test'))
+      .run()
+    const request = await ports.build()
+    ports.build.mockImplementation(
+      async (
+        sessionId,
+        _resume,
+        model,
+        reasoningEffort,
+        fastMode,
+        knowledgeBaseIds,
+        serviceTier,
+        headless,
+        permissionMode
+      ) => {
+        const config = await ports.derive(
+          sessionId,
+          model,
+          reasoningEffort,
+          fastMode,
+          knowledgeBaseIds,
+          serviceTier,
+          headless,
+          permissionMode
+        )
+        if (!config.ok)
+          throw mockMainLoggerService.warn.mock.calls.at(-1)?.[1]?.error ?? new Error('Unroutable fixture')
+        return {
+          ...request,
+          connectionConfig: config.config,
+          settings: {
+            ...request.settings,
+            mcpToolMetadata: await buildMcpToolMetadata(agentService.getAgent(agentId)!)
+          }
+        }
+      }
+    )
+
+    const sessionId = test.sessionId
+    const topicId = `agent-session:${sessionId}`
+    const context = prepareClaudeBranch(sessionId, test.configDir)
+    const nativeId = context.nativeThreadId!
+    contexts.activateContext(context.id, nativeId, { supersedeSession: false })
+    const history: Array<{ id: string; sources: string[] }> = []
+    const native: Array<
+      | ReturnType<typeof assistantMessage>
+      | {
+          type: 'user'
+          uuid: string
+          message: SDKUserMessage['message']
+        }
+    > = []
+    for (let turn = 0; turn < 160; turn++) {
+      const user = test.input(`Historical prompt ${turn}`).message
+      bindNativeInput(sessionId, context.id, user)
+      native.push({
+        type: 'user',
+        uuid: user.id,
+        message: { role: 'user', content: `Historical prompt ${turn}` }
+      })
+      const reply = messages.saveMessage({
+        sessionId,
+        message: { role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      dbh.db.transaction((tx) => messages.stampMessageContextTx(tx, sessionId, [reply.id], context.id))
+      const answer = assistantMessage(
+        nativeId,
+        Array.from({ length: 50 }, (_, part) => ({
+          type: 'text' as const,
+          text: `Historical answer ${turn}.${part}`.padEnd(reportScale ? 1480 : 0, ' File content from the archive.'),
+          citations: null
+        }))
+      )
+      answer.message.id = `msg_history_${turn}`
+      const sources = [answer.uuid]
+      if (turn < 3 || reportScale) {
+        const callId = turn === 0 ? toolCallId : `toolu_history_${turn}`
+        const result = `Read result for turn ${turn}\n`
+        const output =
+          turn === 0
+            ? toolOutput
+            : reportScale
+              ? result.padEnd(turn % 4 === 0 ? 36000 : 2400, ' Archived file line.\n')
+              : result
+        if (turn !== 0) toolOutputBytes += Buffer.byteLength(output)
+        const first = assistantMessage(nativeId, [
+          ...(turn === 0
+            ? [{ type: 'thinking' as const, thinking: 'Historical reasoning', signature: 'fixture' }]
+            : []),
+          {
+            type: 'tool_use',
+            id: callId,
+            name: turn === 0 ? toolName : turn === 2 && !reportScale ? 'mcp__removed__legacy' : 'Read',
+            input: turn === 0 ? { lookup: 'history' } : { file_path: `/workspace/history-${turn}.txt` }
+          }
+        ])
+        first.message.id = turn === 0 ? 'msg_historical_tool' : `msg_history_tool_${turn}`
+        first.message.stop_reason = 'tool_use'
+        native.push(first, {
+          type: 'user',
+          uuid: randomUUID(),
+          message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: callId, content: output }] }
+        })
+        sources.unshift(first.uuid)
+      }
+      native.push(answer)
+      history.push({ id: user.id, sources: [] }, { id: reply.id, sources })
+    }
+    const archiveDir = path.join(
+      test.configDir,
+      'projects',
+      (await realpath(test.options.cwd)).replace(/[^a-zA-Z0-9]/g, '-')
+    )
+    await mkdir(archiveDir, { recursive: true })
+    await writeFile(
+      path.join(archiveDir, `${nativeId}.jsonl`),
+      native
+        .map((entry, index) =>
+          JSON.stringify({
+            ...entry,
+            isSidechain: false,
+            sessionId: nativeId,
+            cwd: test.options.cwd,
+            parentUuid: native[index - 1]?.uuid ?? null,
+            timestamp: new Date(1700000000000 + index).toISOString()
+          })
+        )
+        .join('\n') + '\n'
+    )
+
+    const seed = await test.connect(nativeId, undefined, true, { sessionId, agentId, modelId })
+    const initial = await test.wait('message-projection', (event) => event.projection.messages.length >= 320)
+    const sources = new Map(initial.projection.messages.map((message) => [message.id, message]))
+    const projection = new RootMessageProjection(context.id, { lastPos: messages.lastTimelinePosition(sessionId) })
+    for (const reply of history.filter(({ sources }) => sources.length)) {
+      const parts = reply.sources.map((id) => sources.get(id)!)
+      expect(parts.every(Boolean)).toBe(true)
+      projection.accept(
+        { contextId: context.id, messages: parts, live: reply.sources, removed: [], replaces: {} },
+        reply.id
+      )
+      messages.replaceMessageParts(sessionId, reply.id, projection.partBody(reply.id), projection.checkpoint())
+    }
+    await seed.close()
+    const entryConnection = () => service['ensureSessionConnection'](sessionId)
+    const connection = (await entryConnection())!
+    await connection.drainChildWrites!()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+
+    const reasoning = { startedAt: 1700000000000, thinkingMs: 270 }
+    const firstReply = history[1].id
+    const stored = () =>
+      readStoredAgentSessionPath(dbh.db, sessionId).map(
+        ({ id }) => [id, messages.getStoredMessageParts(sessionId, id)] as const
+      )
+    const ledger = new RootMessageProjection(context.id, { lastPos: messages.lastTimelinePosition(sessionId) })
+    const first = sources.get(history[1].sources[0])!
+    ledger.accept({
+      contextId: context.id,
+      live: [],
+      removed: [],
+      replaces: {},
+      refresh: [first.id],
+      messages: [
+        {
+          ...first,
+          parts: first.parts.map((part) =>
+            part.type === 'reasoning'
+              ? { ...part, providerMetadata: { ...part.providerMetadata, cherry: reasoning } }
+              : part
+          )
+        }
+      ]
+    })
+    messages.replaceMessageParts(sessionId, firstReply, ledger.partBody(firstReply), ledger.checkpoint())
+    const before = stored()
+    const storedToolOutputs = () =>
+      dbh.db
+        .select({
+          toolCallId: agentSessionToolOutputTable.toolCallId,
+          partId: agentSessionToolOutputTable.partId,
+          output: agentSessionToolOutputTable.output
+        })
+        .from(agentSessionToolOutputTable)
+        .where(eq(agentSessionToolOutputTable.sessionId, sessionId))
+        .orderBy(agentSessionToolOutputTable.toolCallId, agentSessionToolOutputTable.partId)
+        .all()
+        .filter((output) => output.toolCallId !== toolCallId)
+    const beforeToolOutputs = reportScale ? storedToolOutputs() : undefined
+    const partCount = before.reduce((sum, [, parts]) => sum + parts.length, 0)
+    const partPayloadBytes = reportScale
+      ? dbh.db
+          .select({ bytes: sql<number>`sum(length(cast(${agentSessionMessagePartTable.payload} as blob)))` })
+          .from(agentSessionMessagePartTable)
+          .where(eq(agentSessionMessagePartTable.sessionId, sessionId))
+          .get()!.bytes
+      : undefined
+    expect(before.map(([id]) => id)).toEqual(history.map(({ id }) => id))
+    expect(history.length).toBeGreaterThanOrEqual(300)
+    expect(partCount).toBeGreaterThanOrEqual(8000)
+    expect(JSON.stringify(before[1])).toContain('$deferredToolResult')
+    expect(JSON.stringify(before[1])).toContain('"thinkingMs":270')
+    const entry = service['entries'].get(sessionId)!
+    const prediction = new AbortController()
+    entry.prediction = { replyId: firstReply, modelId, controller: prediction, result: new Promise(() => {}) }
+
+    const runtimeEvents = service as unknown as {
+      handleRuntimeEvent(entry: unknown, event: AgentRuntimeEvent): void | Promise<void>
+    }
+    using observed = vi.spyOn(runtimeEvents, 'handleRuntimeEvent')
+    using interrupt = vi.spyOn(connection, 'interrupt')
+    using close = vi.spyOn(connection, 'close')
+    using closeForEdit = vi.spyOn(connection, 'closeForEdit')
+    using refresh = vi.spyOn(ClaudeOwner.prototype, 'refresh')
+    using replace = vi.spyOn(messages, 'replaceMessageParts')
+    using saveProjection = reportScale ? vi.spyOn(contexts, 'saveRootProjectionTx') : undefined
+    const lag = monitorEventLoopDelay({ resolution: 1 })
+    async function measure(label: string, action: () => Promise<void>) {
+      for (const spy of [observed, interrupt, close, closeForEdit, refresh, replace]) spy.mockClear()
+      saveProjection?.mockClear()
+      lag.enable()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      lag.reset()
+      const started = performance.now()
+      let elapsedMs: number
+      try {
+        await action()
+        elapsedMs = Math.round(performance.now() - started)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      } finally {
+        lag.disable()
+      }
+      const stats = {
+        elapsedMs,
+        maxEventLoopDelayMs: Math.round(lag.max / 1e6),
+        interrupt: interrupt.mock.calls.length,
+        close: close.mock.calls.length,
+        closeForEdit: closeForEdit.mock.calls.length,
+        refresh: refresh.mock.calls.length,
+        replaceMessageParts: replace.mock.calls.length,
+        fullRootProjections: observed.mock.calls.filter(
+          ([, event]) =>
+            event.type === 'message-projection' && !event.toolOwner && event.projection.messages.length >= 320
+        ).length
+      }
+      const rootCheckpointBytes = saveProjection?.mock.calls.map(([, , checkpoint]) =>
+        Buffer.byteLength(JSON.stringify(checkpoint.root))
+      )
+      console.info(
+        label,
+        JSON.stringify({
+          messages: history.length,
+          parts: partCount,
+          ...stats,
+          ...(reportScale && {
+            partPayloadBytes,
+            toolOutputBytes,
+            deferredNonMcpOutputs: beforeToolOutputs?.length,
+            saveRootProjectionTx: rootCheckpointBytes?.length,
+            rootCheckpointBytes
+          })
+        })
+      )
+      return stats
+    }
+    async function continueOn(current: AgentRuntimeConnection) {
+      observed.mockClear()
+      const input = test.input('Continue the session')
+      await current.send(input)
+      const continuation = await test.request()
+      expect(JSON.stringify(continuation.body.messages).match(/Historical prompt 159/g)).toHaveLength(1)
+      continuation.reply.block({ type: 'text', text: 'Continuation received' })
+      continuation.reply.finish()
+      await expect.poll(() => observed.mock.calls.some(([, event]) => event.type === 'turn-complete')).toBe(true)
+      expect(observed.mock.calls.filter(([, event]) => event.type === 'error')).toEqual([])
+    }
+    if (scenario === 'A idle Stop') {
+      const stats = await measure(scenario, async () => {
+        await aiHandlers['ai.stream.abort']({ topicId }, { senderId: null })
+      })
+      expect(prediction.signal.aborted).toBe(true)
+      if (reportScale) expect.soft(stats.elapsedMs).toBeLessThan(1000)
+      expect.soft(stats).toMatchObject({
+        interrupt: 0,
+        close: 0,
+        closeForEdit: 0,
+        refresh: 0,
+        replaceMessageParts: 0,
+        fullRootProjections: 0
+      })
+      expect.soft(stored()).toEqual(before)
+      const next = (await entryConnection())!
+      expect.soft(next).toBe(connection)
+      await continueOn(next)
+      return
+    }
+
+    using reconcile = vi.spyOn(connection, 'reconcile')
+    let rebuilt: AgentRuntimeConnection | undefined
+    const stats = await measure(scenario, async () => {
+      dbh.db.update(mcpServerTable).set({ name: 'Renamed catalog' }).where(eq(mcpServerTable.id, serverId)).run()
+      rebuilt = await entryConnection()
+      await rebuilt!.drainChildWrites!()
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    })
+    if (reportScale) expect(stats.maxEventLoopDelayMs).toBeLessThan(5000)
+    await expect(reconcile.mock.results[0].value).resolves.toBe('rebuild')
+    expect(rebuilt).not.toBe(connection)
+    const after = stored()
+    const ids = (snapshot: ReturnType<typeof stored>) =>
+      snapshot.map(([id, parts]) => [id, parts.map(({ partId }) => partId)])
+    expect(ids(after)).toEqual(ids(before))
+    expect(after.slice(2)).toEqual(before.slice(2))
+    expect(after[1][1].filter(({ payload }) => payload.type !== 'dynamic-tool')).toEqual(
+      before[1][1].filter(({ payload }) => payload.type !== 'dynamic-tool')
+    )
+    if (reportScale) expect(storedToolOutputs()).toEqual(beforeToolOutputs)
+    const rebuiltParts = messages.getSessionMessage(sessionId, firstReply).data.parts
+    expect(rebuiltParts?.find((part) => part.type === 'dynamic-tool')).toMatchObject({
+      title: 'Renamed catalog: lookup',
+      output: { content: toolOutput, metadata: { serverId, serverName: 'Renamed catalog' } }
+    })
+    expect
+      .soft(rebuiltParts?.find((part) => part.type === 'reasoning'))
+      .toMatchObject({ providerMetadata: { cherry: reasoning } })
+    if (!reportScale) {
+      const legacyParts = messages.getSessionMessage(sessionId, history[5].id).data.parts
+      expect(
+        legacyParts?.find((part) => part.type === 'dynamic-tool' && part.toolCallId === 'toolu_history_2')
+      ).toMatchObject({
+        title: 'removed: legacy',
+        output: { metadata: { type: 'mcp', name: 'legacy', serverName: 'removed', serverId: 'removed' } }
+      })
+      expect(stats).toMatchObject({
+        interrupt: 0,
+        close: 1,
+        closeForEdit: 1,
+        refresh: 2,
+        replaceMessageParts: 1,
+        fullRootProjections: 1
+      })
+    }
+
+    await continueOn(rebuilt!)
+  },
+  120000
+)
+
+it.each(['current Stop', 'baseline Stop'] as const)(
+  '%s retires a disconnected idle Claude owner before the next send',
+  async (scenario) => {
+    const test = await desktop()
+    const { service } = setupBackgroundReply(test, true)
+    const processManager = new ClaudeCodeProcessManager()
+    MockApplicationUtils.setService('ClaudeCodeProcessManager', processManager)
+    MockApplicationUtils.setService('AiStreamManager', new AiStreamManager())
+    MockApplicationUtils.setService('ClaudeCodeTraceBridgeService', { prepareTrace: async () => undefined })
+    using spawn = vi.spyOn(processManager, 'spawn')
+    let sourceLost = false
+    const deliverClose = Promise.withResolvers<void>()
+    const observe = ClaudeFeed.prototype.observe
+    // Hold the terminal batch so Stop runs after native loss and before Main retires the connection.
+    using feed = vi
+      .spyOn(ClaudeFeed.prototype, 'observe')
+      .mockImplementation(function (this: ClaudeFeed, sink, recover) {
+        return observe.call(
+          this,
+          async (batch) => {
+            if (batch.events.some((event) => event.type === 'closed' && event.reason === 'source-lost')) {
+              sourceLost = true
+              await deliverClose.promise
+            }
+            return sink(batch)
+          },
+          recover
+        )
+      })
+    const runtimeEvents = service as unknown as {
+      handleRuntimeEvent(entry: unknown, event: AgentRuntimeEvent): void | Promise<void>
+    }
+    using observed = vi.spyOn(runtimeEvents, 'handleRuntimeEvent')
+    const sessionId = test.sessionId
+    const first = test.input('First prompt')
+    const connection = (await service['ensureSessionConnection'](sessionId))!
+    await connection.send(first)
+    const request = await test.request()
+    request.reply.block({ type: 'text', text: 'First answer' })
+    request.reply.finish()
+    await connection.drainChildWrites!()
+    expect(connection.isIdleForStop?.()).toBe(true)
+    expect(service.isSessionBusy(sessionId)).toBe(false)
+    expect(spawn).toHaveBeenCalledOnce()
+    expect(feed).toHaveBeenCalled()
+
+    const interrupt = connection.interrupt!.bind(connection)
+    using retire = vi.spyOn(connection, 'interrupt').mockImplementation(() => {
+      deliverClose.resolve()
+      return interrupt()
+    })
+    using close = vi.spyOn(connection, 'closeForEdit')
+    using reconcile = vi.spyOn(connection, 'reconcile')
+    const { connectionConfig } = await ports.build()
+    try {
+      const child = spawn.mock.results[0].value
+      expect(child.kill('SIGTERM')).toBe(true)
+      await expect.poll(() => sourceLost).toBe(true)
+      expect(spawn.mock.calls[0][1]?.terminalReason).toBeDefined()
+      const idleAfterExit = connection.isIdleForStop?.()
+      if (scenario === 'baseline Stop') Object.defineProperty(connection, 'isIdleForStop', { value: undefined })
+      await aiHandlers['ai.stream.abort']({ topicId: `agent-session:${sessionId}` }, { senderId: null })
+      const retired = close.mock.calls.length
+
+      await ports.derive.withImplementation(
+        async () => ({ ok: true, config: connectionConfig }),
+        async () => {
+          const next = (await service['ensureSessionConnection'](sessionId))!
+          const outcome = await Promise.resolve(next.send(test.input('Next prompt'))).then(
+            () => 'acknowledged',
+            (error: Error) => error.message
+          )
+          console.info(scenario, {
+            idleAfterExit,
+            retired,
+            reusedConnection: next === connection,
+            reconcile: await reconcile.mock.results[0]?.value,
+            send: outcome
+          })
+          expect(outcome).toBe('acknowledged')
+          expect(retire).toHaveBeenCalledOnce()
+          expect(retired).toBe(1)
+          expect(next).not.toBe(connection)
+        }
+      )
+    } finally {
+      deliverClose.resolve()
+    }
+    const nextRequest = await test.request()
+    expect(JSON.stringify(nextRequest.body.messages)).toContain('Next prompt')
+    nextRequest.reply.block({ type: 'text', text: 'Next answer' })
+    nextRequest.reply.finish()
+    await expect.poll(() => observed.mock.calls.filter(([, event]) => event.type === 'turn-complete').length).toBe(2)
+    expect(spawn).toHaveBeenCalledTimes(2)
+  },
+  30000
+)
+
+it.each(['native active', 'run active', 'pending submission', 'exited before stderr drain'] as const)(
+  'interrupts and closes a host-idle Claude connection with %s',
+  async (condition) => {
+    const test = await desktop()
+    const { service } = setupBackgroundReply(test)
+    MockApplicationUtils.setService('ClaudeCodeTraceBridgeService', { prepareTrace: async () => undefined })
+    const connection = (await service['ensureSessionConnection'](test.sessionId))!
+    const state = connection as unknown as {
+      handle: ClaudeThreadHandle
+      runActive: boolean
+      pendingSubmissions: number
+      processDiagnostics: ClaudeCodeProcessDiagnostics
+    }
+    await connection.drainChildWrites!()
+    expect(connection.isIdleForStop?.()).toBe(true)
+    using nativeState = vi.spyOn(state.handle.claude, 'state')
+    if (condition === 'native active') {
+      const idle = state.handle.claude.state()
+      nativeState.mockReturnValue({ ...idle, active: true })
+    }
+    if (condition === 'run active') state.runActive = true
+    if (condition === 'pending submission') state.pendingSubmissions = 1
+    if (condition === 'exited before stderr drain') {
+      state.processDiagnostics.exitCode = 0
+      expect(state.processDiagnostics.terminalReason).toBeUndefined()
+      expect(connection.isIdleForStop?.()).toBe(false)
+    }
+    expect(service.isSessionBusy(test.sessionId)).toBe(false)
+    using interrupt = vi.spyOn(connection, 'interrupt')
+    using close = vi.spyOn(connection, 'closeForEdit')
+
+    await service.stopSession(test.sessionId, 'user-requested')
+
+    expect(interrupt).toHaveBeenCalledOnce()
+    expect(close).toHaveBeenCalledOnce()
+  }
+)
 
 it('continues product history and keeps SDK background notifications in one Main reply', async () => {
   const test = await desktop()
@@ -402,6 +944,268 @@ it('settles the original Main reply when the CLI background wake is rejected', a
   expect(service.isSessionBusy(test.sessionId)).toBe(false)
   expect(unexpected).toEqual([])
 }, 30000)
+
+it('expands explicit skill chips through Claude send and steer while model invocation stays restricted', async () => {
+  const target = 'ask-matt'
+  const ordinary = 'ordinary'
+  const promptText = 'Use the ask-matt skill.'
+  const prompt = `${promptText} Help with this type.`
+
+  async function skillDesktop(userOnly: boolean) {
+    const test = await desktop({
+      settingSources: ['project'],
+      tools: ['Skill'],
+      allowedTools: ['Skill'],
+      skills: [target, ordinary]
+    })
+    const workspace = test.options.cwd
+    for (const name of [target, ordinary]) {
+      const directory = path.join(workspace, '.claude', 'skills', name)
+      await mkdir(directory, { recursive: true })
+      await writeFile(
+        path.join(directory, 'SKILL.md'),
+        `---
+name: ${name}
+description: A native test skill.
+disable-model-invocation: ${name === target && userOnly}
+---
+Instructions for ${name}.
+`
+      )
+    }
+    const agentId = randomUUID()
+    dbh.db
+      .insert(agentTable)
+      .values({ id: agentId, type: 'claude-code', name: 'Agent', instructions: '', orderKey: 'a0' })
+      .run()
+    dbh.db.update(agentSessionTable).set({ agentId }).where(eq(agentSessionTable.id, test.sessionId)).run()
+    const connection = await test.connect(undefined, undefined, true, {
+      sessionId: test.sessionId,
+      agentId,
+      modelId: 'native-test::claude-sonnet-4-6'
+    })
+    const skillPath = path.join(workspace, '.claude', 'skills', target, 'SKILL.md')
+    return { ...test, connection, skillPath }
+  }
+
+  type Desktop = Awaited<ReturnType<typeof desktop>>
+  type Request = Awaited<ReturnType<Desktop['request']>>
+
+  function currentText(request: Request) {
+    const content = request.body.messages.findLast((message) => message.role === 'user')?.content
+    return typeof content === 'string'
+      ? content
+      : content?.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n')
+  }
+
+  async function invokeSkill(test: Desktop, request: Request, name: string) {
+    const id = `toolu_skill_${name}`
+    request.reply.block({ type: 'tool_use', name: 'Skill', id, input: { skill: name } })
+    request.reply.finish('tool_use')
+    const response = await test.request()
+    const result = response.body.messages
+      .flatMap(({ content }) => (typeof content === 'string' ? [] : content))
+      .find((block) => block.type === 'tool_result' && block.tool_use_id === id)
+    expect(result).toBeDefined()
+    return { response, result }
+  }
+
+  const test = await skillDesktop(true)
+  const selected = () =>
+    messages.saveMessage({
+      sessionId: test.sessionId,
+      message: {
+        role: 'user',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'text',
+              text: prompt,
+              providerMetadata: {
+                cherry: {
+                  composer: {
+                    version: 1,
+                    tokens: [
+                      { kind: 'skill', id: 'skill:ask-matt', label: 'ask-matt', promptText, index: 0, textOffset: 0 }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    })
+
+  const first = selected()
+  await test.connection.send({ message: first, context: [{ type: 'text', text: 'Historical requirement' }] })
+  const sent = await test.request()
+  expect(currentText(sent)).toContain('Historical requirement')
+  expect(currentText(sent)).toContain(JSON.stringify(test.skillPath))
+  expect(currentText(sent)).toContain('Help with this type.')
+  sent.reply.block({ type: 'text', text: 'Initial response' })
+  sent.reply.finish()
+  await test.wait('turn-complete')
+
+  const second = selected()
+  bindNativeInput(test.sessionId, test.connection.contextId!, second)
+  await expect(
+    test.connection.threadInput!.steer!.submit({
+      inputId: runtimeId(second.id),
+      message: second,
+      systemReminder: true
+    })
+  ).resolves.toMatchObject({ status: 'acknowledged' })
+  const steered = await test.request()
+  expect(currentText(steered)).toContain('The user sent the following message:')
+  expect(currentText(steered)).toContain(JSON.stringify(test.skillPath))
+  expect(currentText(steered)).toContain('Help with this type.')
+  steered.reply.block({ type: 'text', text: 'Steer response' })
+  steered.reply.finish()
+  await expect
+    .poll(() => test.events.filter((event) => event.type === 'turn-complete').length, { timeout: 15000 })
+    .toBe(2)
+  for (const { id, data } of [first, second]) {
+    expect(messages.getSessionMessage(test.sessionId, id).data.parts).toEqual(data.parts)
+  }
+
+  await test.connection.send(test.input(prompt))
+  const plain = await test.request()
+  expect(currentText(plain)).toContain(prompt)
+  expect(currentText(plain)).not.toContain(JSON.stringify(test.skillPath))
+  const rejected = await invokeSkill(test, plain, target)
+  expect(rejected.result).toMatchObject({ is_error: true })
+  const control = await invokeSkill(test, rejected.response, ordinary)
+  expect(control.result).not.toHaveProperty('is_error', true)
+  control.response.reply.block({ type: 'text', text: 'Tool checks complete' })
+  control.response.reply.finish()
+
+  if (!/disable-model-invocation|user.invocable|only.*(?:user|manual)/i.test(JSON.stringify(rejected.result))) {
+    const sameName = await skillDesktop(false)
+    await sameName.connection.send(sameName.input(prompt))
+    const enabled = await invokeSkill(sameName, await sameName.request(), target)
+    expect(enabled.result).not.toHaveProperty('is_error', true)
+    enabled.response.reply.block({ type: 'text', text: 'Same-name tool check complete' })
+    enabled.response.reply.finish()
+    await sameName.wait('turn-complete')
+  }
+  await expect
+    .poll(() => test.events.filter((event) => event.type === 'turn-complete').length, { timeout: 15000 })
+    .toBe(3)
+  expect(test.events.filter((event) => event.type === 'error')).toEqual([])
+}, 90000)
+
+it('expands an installed managed skill chip outside cwd while model invocation stays restricted', async () => {
+  const target = 'managed-ask-matt'
+  const managedRoot = await realpath(await mkdtemp(path.join(tmpdir(), 'cherry-managed-skills-')))
+  cleanups.push(() => rm(managedRoot, { recursive: true, force: true }))
+  const getPathSpy = vi.spyOn(application, 'getPath')
+  const defaultGetPath = getPathSpy.getMockImplementation()
+  getPathSpy.mockImplementation((key, file) => {
+    if (key === 'feature.agents.skills') return file ? path.join(managedRoot, file) : managedRoot
+    return defaultGetPath ? defaultGetPath(key, file) : path.resolve('/mock', key, file ?? '')
+  })
+  cleanups.push(async () => {
+    if (defaultGetPath) getPathSpy.mockImplementation(defaultGetPath)
+    else getPathSpy.mockRestore()
+  })
+
+  const test = await desktop({
+    settingSources: ['user'],
+    tools: ['Skill'],
+    allowedTools: ['Skill'],
+    skills: [target]
+  })
+  const skillContent = `---
+name: ${target}
+description: A managed user-only skill.
+disable-model-invocation: true
+---
+Managed instructions.
+`
+  const managedSkillDir = path.join(managedRoot, target)
+  const managedSkillPath = path.join(managedSkillDir, 'SKILL.md')
+  await mkdir(managedSkillDir, { recursive: true })
+  await writeFile(managedSkillPath, skillContent)
+  // Mirror into CLAUDE_CONFIG_DIR/skills so the real Claude SDK enforces disable-model-invocation from user settings.
+  const mirrorDir = path.join(test.configDir, 'skills', target)
+  await mkdir(mirrorDir, { recursive: true })
+  await writeFile(path.join(mirrorDir, 'SKILL.md'), skillContent)
+
+  const agentId = randomUUID()
+  dbh.db
+    .insert(agentTable)
+    .values({ id: agentId, type: 'claude-code', name: 'Agent', instructions: '', orderKey: 'a0' })
+    .run()
+  dbh.db
+    .insert(agentGlobalSkillTable)
+    .values({ id: target, folderName: target, name: target, source: 'local', isEnabled: true, contentHash: 'test' })
+    .run()
+  dbh.db.insert(agentSkillTable).values({ agentId, skillId: target, isEnabled: true }).run()
+  dbh.db.update(agentSessionTable).set({ agentId }).where(eq(agentSessionTable.id, test.sessionId)).run()
+
+  const connection = await test.connect(undefined, undefined, true, {
+    sessionId: test.sessionId,
+    agentId,
+    modelId: 'native-test::claude-sonnet-4-6'
+  })
+  const promptText = `Use the ${target} skill.`
+  const prompt = `${promptText} Help with this type.`
+  const selected = messages.saveMessage({
+    sessionId: test.sessionId,
+    message: {
+      role: 'user',
+      status: 'success',
+      data: {
+        parts: [
+          {
+            type: 'text',
+            text: prompt,
+            providerMetadata: {
+              cherry: {
+                composer: {
+                  version: 1,
+                  tokens: [{ kind: 'skill', id: `skill:${target}`, label: target, promptText, index: 0, textOffset: 0 }]
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  })
+
+  await connection.send({ message: selected })
+  const sent = await test.request()
+  const sentContent = sent.body.messages.findLast((message) => message.role === 'user')?.content
+  const sentText =
+    typeof sentContent === 'string'
+      ? sentContent
+      : sentContent?.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n')
+  expect(sentText).toContain(JSON.stringify(managedSkillPath))
+  expect(sentText).toContain('Help with this type.')
+  sent.reply.block({ type: 'text', text: 'Managed skill response' })
+  sent.reply.finish()
+  await test.wait('turn-complete')
+
+  await connection.send(test.input(prompt))
+  const plain = await test.request()
+  const toolCallId = `toolu_skill_${target}`
+  plain.reply.block({ type: 'tool_use', name: 'Skill', id: toolCallId, input: { skill: target } })
+  plain.reply.finish('tool_use')
+  const toolResponse = await test.request()
+  const toolResult = toolResponse.body.messages
+    .flatMap(({ content }) => (typeof content === 'string' ? [] : content))
+    .find((block) => block.type === 'tool_result' && block.tool_use_id === toolCallId)
+  expect(toolResult).toMatchObject({ is_error: true })
+  toolResponse.reply.block({ type: 'text', text: 'Tool rejected' })
+  toolResponse.reply.finish()
+  await expect
+    .poll(() => test.events.filter((event) => event.type === 'turn-complete').length, { timeout: 15000 })
+    .toBe(2)
+  expect(test.events.filter((event) => event.type === 'error')).toEqual([])
+}, 60000)
 
 it.runIf(hostCanSandbox)('re-checks sandbox settings before each turn on a live connection', async () => {
   const test = await desktop()
@@ -948,6 +1752,27 @@ it.each(['managed', 'external', 'failure', 'history'])(
     request.reply.block({ type: 'text', text: 'Image received' })
     request.reply.finish()
     await test.wait('turn-complete')
+
+    if (kind === 'external') {
+      const followUp = 'What color was the image?'
+      await connection.send(test.input(followUp))
+      const replay = await test.request()
+      const users = replay.body.messages.filter((message) => message.role === 'user')
+      const imagePrompt = users.findIndex(
+        ({ content }) =>
+          Array.isArray(content) && content.some((part) => part.type === 'text' && part.text === 'Describe this image')
+      )
+      expect(users[imagePrompt]?.content).toContainEqual({ type: 'image', source: image.source })
+      const followUpPrompt = users.findIndex(
+        ({ content }) =>
+          content === followUp ||
+          (Array.isArray(content) && content.some((part) => part.type === 'text' && part.text === followUp))
+      )
+      expect(followUpPrompt).toBeGreaterThan(imagePrompt)
+      replay.reply.block({ type: 'text', text: 'The image is blue' })
+      replay.reply.finish()
+      await expect.poll(() => test.events.filter((event) => event.type === 'turn-complete').length).toBe(2)
+    }
   },
   30000
 )

@@ -6,7 +6,8 @@ sources:
   - src/main/ai/agentSession/RootMessageProjection.ts
   - src/main/ipc/handlers/ai.ts
   - src/renderer/pages/home/hooks/useToolApprovalBridge.ts
-  - src/renderer/components/chat/messages/tools/hooks/useToolApproval.ts
+  - src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts
+  - src/renderer/pages/settings/McpSettings/McpSettings.tsx
   - src/main/ai/runtime/claudeCode/settingsBuilder.ts
   - src/main/ai/runtime/claudeCode/sandboxSettings.ts
   - src/main/ai/toolApproval/sandboxPolicy.ts
@@ -37,7 +38,7 @@ sources:
   - src/shared/ai/tools/mcpSourcePolicy.ts
   - src/shared/ai/claudecode/toolRules.ts
   - src/renderer/components/composer/variants/PermissionRequestComposer.tsx
-  - src/renderer/components/chat/messages/tools/toolResponse.ts
+  - src/renderer/components/chat/messages/tools/model/projectToolCall.ts
   - src/renderer/components/chat/messages/tools/shared/ArgsTable.tsx
   - src/shared/ipc/schemas/ai.ts
   - src/main/services/ComputerUseApproval.ts
@@ -74,6 +75,14 @@ through ordinary tool approval. Unconfigured entries ask each time; Full Access 
 prompts, and explicit disablement remains effective. Reading a skill adds no session
 activation or additional approval rules for later tools; see [MCP Skills Client](./mcp-skills-client.md).
 
+For open Claude Code Agents, each enabled, user-installed skill contributes its installed
+folder to the SDK and to Cherry's workspace-boundary check for file tools. The runtime
+points the model to that folder for file operations and script commands. A linked mirror
+resolves to the installed folder for Cherry's check; a detached discovery copy stays outside
+these working roots because reconciliation replaces it. Enabled built-in skills remain
+discoverable without adding working roots. Sealed Agents add no managed skill directories.
+The normal permission mode and hard tool denials still apply.
+
 The composer identifies the requesting Agent or subagent. Child requests carry the
 spawning tool-call ID in provider metadata; the card uses that identity to show the
 matching task name and background status, with a link to the task in Agent sessions.
@@ -87,6 +96,10 @@ matching task name and background status, with a link to the task in Agent sessi
 Shell commands are shown in full in a scrollable, copyable preview. The optional
 rejection reason expands on demand. Opening task details or expanding the reason
 with Enter never submits an approval decision.
+
+For knowledge base imports, the approval card shows each write destination in
+input order. A batch item inherits the request folder unless the item specifies
+its own folder. If no folder is specified, the destination is the knowledge base root.
 
 ## End-to-end flow
 
@@ -197,7 +210,8 @@ nodes before an input truncation can still establish a denial. Across all analyz
 `deny` wins over `ask`, and no constituent command starts before the final decision.
 
 The approval carries the full effective input, cwd, localized reasons and command evidence.
-Opening evidence with Enter does not grant consent. A grant permits this invocation only;
+The card names each matched rule by its localized label and shows the matched segment only when
+it differs from the full command. A grant permits this invocation only;
 mode, role, policy or input changes while waiting invalidate it. With a live background
 responder, child approvals remain answerable after the parent finishes. Without a responder,
 asks block rather than running or waiting indefinitely. Codemode itself remains automatic;
@@ -235,7 +249,11 @@ policy field and asserts nothing is left, so a new field fails type checking unt
 The Claude Code adapter turns the policy into the SDK `sandbox` option: writes stay in the workspace,
 Agent data and temp directories, the network allowlist is strict and empty, reads are denied under the
 home directory except the readable paths inside it (`denyRead` and `allowRead`), and sandboxed Bash
-runs without a card.
+runs without a card. Once `mergeRuntimeSettings` has added the provider credentials to the CLI's final
+environment, `withSandboxedEnvDenied` unsets every variable in it for sandboxed commands
+(`credentials.envVars`), except `PATH` and the names `isSandboxSafeEnvKey` allows, which Pi Durable
+uses too; the CLI's own sandbox proxy variables are unaffected, and an approved escape keeps the full
+environment.
 
 Before a sandboxed connection submits any input, a new turn or a steer into the running one, the
 driver reads the settings the running CLI loaded through `claude.settings()` (the CLI's
@@ -260,7 +278,10 @@ reports `deny network-outbound <host>`, a PostToolUse or PostToolUseFailure hook
 first for a zero exit code and the second otherwise) appends `sandboxEscapeGuidance`: rerun with
 `dangerouslyDisableSandbox` if the user's request needs the host, do not use `allowed_domains` or
 other tools, and tell the user if it does not. The CLI rejects `allowed_domains` under the strict
-allowlist before any hook runs, so the guidance must arrive with the first denial.
+allowlist before any hook runs, so the guidance must arrive with the first denial. A blocked file
+read or write reports no violation, only the command's own error such as `Operation not permitted`,
+so a sandboxed session's system prompt also ends with `SANDBOX_PROMPT_GUIDANCE`, which states the
+network, write and read limits and the escape.
 
 On Pi Durable, `prepareDurableSandbox` gives an Agent with an overlay the MXC sandbox from
 `@cherrystudio/sandbox` through `SandboxService`, after probing it with the session's command spec;
@@ -269,8 +290,8 @@ anything but `ready`, and native Windows, keeps per-call approval and logs the r
 `network: deny`, writes to the workspace, the Agent data directory, a temporary directory owned by
 the connection and the overlay's writable paths, and reads only to the policy's readable paths and
 the macOS developer tools that `xcode-select -p` selects (`toMxcGrants`). A path granted both ways
-would stay read-only, so writable paths are granted once. The instance gets only
-allowlisted variables of the session environment (no tokens), the trusted `PATH` and its own temporary
+would stay read-only, so writable paths are granted once. The instance gets only the variables of
+the session environment that `isSandboxSafeEnvKey` allows (no tokens), the trusted `PATH` and its own temporary
 directory; output streams as it arrives, past the tool's retention limit it also spills to a host
 temporary file the result names, and the tool timeout and abort stop the instance. The tool description states the limits,
 and `dangerouslyDisableSandbox` runs the unwrapped tool on the host after `sandbox-escape` asks.
@@ -280,14 +301,15 @@ requires approval.
 
 ## Persistent decisions
 
-`useToolApproval`
-(`src/renderer/components/chat/messages/tools/hooks/useToolApproval.ts`)
-exposes an `autoApprove` action **only for MCP tools** — when an `mcpTool`
-descriptor is passed. It persists the opt-out by PATCHing the server's
-`disabledAutoApproveTools`, so the MCP settings page reflects it and
-subsequent calls skip the approval card in chat (and in Agent sessions when
-the session's permission mode allows automatic execution). There is no
-generic per-tool default for non-MCP agent-runtime tools.
+MCP tool auto-approve opt-outs (`disabledAutoApproveTools`) apply **only for MCP tools**.
+Users toggle them in MCP Settings
+(`src/renderer/pages/settings/McpSettings/McpSettings.tsx`), which persists the server's
+`disabledAutoApproveTools` list, while chat message leaves read that setting through
+`useMessageLeafCapabilities`
+(`src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts`) so
+subsequent calls skip the approval card when auto-approved (and in Agent sessions when
+the session's permission mode allows automatic execution). There is no generic
+per-tool default for non-MCP agent-runtime tools.
 
 For what a single approval authorizes, see [External MCP per-call approval guarantees](#external-mcp-per-call-approval-guarantees).
 
@@ -334,19 +356,19 @@ does not set `updatedInput`, the decision adapter returns `originalInput`
 unchanged as the SDK's execution input
 (`src/main/ai/runtime/claudeCode/ToolApprovalRegistry.ts:16`).
 
-Pi file-tool cards adapt native `path`, `oldText` and `newText` fields to the
-shared renderer's `file_path`, `old_string` and `new_string` fields in
-`toolResponse.ts`. This presentation mapping preserves the original message
-and execution input; it does not rewrite the approved operation.
-Native Pi `edits` arrays use the shared MultiEdit card and map each hunk's
-`oldText` / `newText` independently, preserving all edit hunks.
+Pi file-tool cards preserve native `path`, `oldText` and `newText` fields or
+map them cleanly through canonical/fallback projection in
+`src/renderer/components/chat/messages/tools/model/projectToolCall.ts`. This presentation
+mapping preserves the original message and execution input; it does not rewrite the
+approved operation. Native Pi `edits` arrays use the shared MultiEdit card and map
+each hunk's `oldText` / `newText` independently, preserving all edit hunks.
 
 The rendered card is not byte-bound to that object: the stream approval chunk
 carries only IDs, the card uses earlier streamed tool input, and a configured
 `PreToolUse` hook may rewrite input before approval
 (`src/main/ai/agentSession/AgentSessionRuntimeService.ts:2582`,
 `src/main/ai/runtime/claudeCode/ClaudeCodeRuntimeDriver.ts`,
-`src/renderer/components/chat/messages/tools/toolResponse.ts:238`,
+`src/renderer/components/chat/messages/tools/model/projectToolCall.ts`,
 `src/main/ai/runtime/claudeCode/settingsBuilder.ts:335`). The pinned
 `@anthropic-ai/claude-agent-sdk` 0.3.311 (`package.json`) permits this through
 `PreToolUseHookSpecificOutput.updatedInput`. The renderer also
@@ -426,7 +448,7 @@ The complete `allowedTools` list also includes `TaskCreate`, `TaskGet`,
 |---|---|
 | `disabledAutoApproveTools` | Source policy forces listed tools to `approval: 'prompt'` before mode defaults, including `bypassPermissions` (`src/shared/ai/tools/mcpSourcePolicy.ts:35`, `src/main/ai/tools/adapters/claudeCode/agentTools.ts:76`, `src/shared/ai/claudecode/toolRules.ts:62`). That resolver result is not by itself a dialog: the callback must be reached and the background auto-allow must not apply; source-forced prompt alone does not set `requiresUserResponse` (`src/main/ai/runtime/claudeCode/settingsBuilder.ts:549`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:571`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:577`). |
 | `bypassPermissions` (Full Access) | Auto-approves unless source policy takes precedence in the resolver (`src/shared/ai/claudecode/toolRules.ts:76`). The SDK skips the callback on auto-approved paths, so the resolver alone does not guarantee per-call confirmation (`src/main/ai/runtime/claudeCode/hooks.ts:87`). |
-| `acceptEdits` | Auto-approves the built-in edit-tool set, not arbitrary external MCP tools (`src/shared/ai/claudecode/toolRules.ts:26`, `src/shared/ai/claudecode/toolRules.ts:80`). Bash stays on `prompt`: the SDK auto-approves its own path-checked filesystem commands before the callback, so a Bash call that reaches `canUseTool` is one the SDK escalated. |
+| `acceptEdits` | Auto-approves the built-in edit-tool set, not arbitrary external MCP tools (`src/shared/ai/claudecode/toolRules.ts:26`, `src/shared/ai/claudecode/toolRules.ts:80`). The SDK approves edits inside its working directories before the callback, so an edit callback that arrives in `acceptEdits` is an SDK escalation (outside those directories, or a sensitive file such as `.git/config`) and stays on the approval path; an out-of-workspace edit also holds through the `workspace-escape` guard (`src/main/ai/runtime/claudeCode/settingsBuilder.ts:607`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:807`). Bash stays on `prompt`: the SDK auto-approves its own path-checked filesystem commands before the callback, so a Bash call that reaches `canUseTool` is one the SDK escalated. |
 | No interactive responder | A call requiring a user response is denied when no responder is available; a missing approval emitter also denies. Ordinary background requests can auto-allow before these guards (`src/main/ai/runtime/claudeCode/settingsBuilder.ts:577`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:585`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:602`). |
 | `disabledTools` | Tools are omitted from exposure, and runtime calls are rejected; this is not an approval decision (`src/main/ai/tools/adapters/claudeCode/agentTools.ts:77`, `src/main/ai/mcp/McpRuntimeService.ts:728`). |
 | Explicit `updatedInput` from another caller | The decision adapter accepts replacement input; argument fidelity above describes this dialog, not every possible approval sender (`src/main/ai/runtime/claudeCode/ToolApprovalRegistry.ts:16`). |
@@ -449,5 +471,5 @@ The complete `allowedTools` list also includes `TaskCreate`, `TaskGet`,
 - IpcApi route: `src/main/ipc/handlers/ai.ts` (`ai.tool.respond_approval`)
 - Main decision owner: `src/main/ai/AiService.ts` (`respondToolApproval`)
 - Renderer bridge: `src/renderer/pages/home/hooks/useToolApprovalBridge.ts`
-- Persistent decisions: `src/renderer/components/chat/messages/tools/hooks/useToolApproval.ts`
+- Persistent decisions: `src/renderer/pages/settings/McpSettings/McpSettings.tsx` & `src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts`
 - Status broadcast: [Stream Manager](./stream-manager.md)

@@ -75,6 +75,10 @@ export class DurableBackend {
 
   private constructor(private readonly registry: Registry) {}
 
+  get isStopping(): boolean {
+    return this.stopping
+  }
+
   static async restoredInput(context: AgentSessionContextRow, storage: Storage): Promise<AgentRuntimeConnectInput> {
     const session = agentSessionService.getById(context.sessionId)
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
@@ -417,6 +421,32 @@ export class DurableBackend {
 
   registerChild(thread: ThreadId, rootContextId: string): void {
     this.nativeRoots.set(thread, rootContextId)
+  }
+
+  registerRootThread(thread: ThreadId, contextId: string): void {
+    this.nativeRoots.set(thread, contextId)
+  }
+
+  retireRoot(root: DurableRoot): Promise<void> {
+    return this.hostOperations.queue(async () => {
+      root.sink = undefined
+      if (this.roots.get(root.context.id) === root) this.roots.delete(root.context.id)
+      for (const [thread, contextId] of this.nativeRoots) {
+        if (contextId === root.context.id) this.nativeRoots.delete(thread)
+      }
+      for (const extension of root.desktop.registry.snapshot().installed()) {
+        this.registry.uninstall(extension)
+      }
+      try {
+        await root.desktop.close()
+      } catch (error) {
+        this.retired.add(root)
+        logger.warn('Failed to close retired durable desktop; retaining for shutdown', {
+          contextId: root.context.id,
+          error
+        })
+      }
+    })
   }
 
   private forThread(thread: ThreadId): DurableRoot {

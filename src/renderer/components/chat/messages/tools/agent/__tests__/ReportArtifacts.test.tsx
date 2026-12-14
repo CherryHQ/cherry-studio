@@ -12,12 +12,48 @@ import type { ExternalOpenTarget } from '@shared/types/externalApp'
 
 import { MessageListProvider } from '../../../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListProviderValue } from '../../../types'
+import type { ToolCallView, ToolExecutionState } from '../../model/toolCallView'
 import {
   getLocalWrittenFilePaths,
   getReportArtifactsViewModel,
   isReportArtifactsToolResponse,
   MessageReportArtifacts
 } from '../ReportArtifacts'
+
+function artifactView(
+  overrides: {
+    id?: string
+    input?: unknown
+    rawOutput?: unknown
+    phase?: 'running' | 'done' | 'error' | 'aborted'
+    mcp?: ToolCallView['identity']['mcp']
+  } = {}
+): ToolCallView {
+  const id = overrides.id ?? 'tool-call-1'
+  const phase = overrides.phase ?? 'done'
+  const execution: ToolExecutionState =
+    phase === 'running'
+      ? { phase: 'running' }
+      : phase === 'error'
+        ? { phase: 'error', errorText: 'failed' }
+        : phase === 'aborted'
+          ? { phase: 'aborted' }
+          : { phase: 'done', output: { storage: 'inline', raw: overrides.rawOutput, isError: false } }
+
+  return {
+    id,
+    identity: {
+      toolCallId: id,
+      wireName: overrides.mcp ? `${overrides.mcp.serverId}__report_artifacts` : 'report_artifacts',
+      displayName: 'report_artifacts',
+      toolType: overrides.mcp ? 'mcp' : 'builtin',
+      ...(overrides.mcp ? { mcp: overrides.mcp } : {})
+    },
+    input: overrides.input ?? {},
+    execution,
+    turnEnded: false
+  }
+}
 
 // The global UI mock does not implement DropdownMenuTrigger's asChild contract,
 // so use the real menu primitives for these interaction tests.
@@ -124,13 +160,10 @@ describe('MessageReportArtifacts', () => {
     renderWithProvider(
       <MessageReportArtifacts
         toolResponses={[
-          {
+          artifactView({
             id: 'small-list',
-            toolCallId: 'small-list',
-            tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
-            status: 'done',
-            arguments: { artifacts: Array.from({ length: count }, (_, index) => ({ path: `dist/file-${index}.md` })) }
-          }
+            input: { artifacts: Array.from({ length: count }, (_, index) => ({ path: `dist/file-${index}.md` })) }
+          })
         ]}
       />
     )
@@ -145,13 +178,10 @@ describe('MessageReportArtifacts', () => {
     renderWithProvider(
       <MessageReportArtifacts
         toolResponses={[
-          {
+          artifactView({
             id: 'large-list',
-            toolCallId: 'large-list',
-            tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
-            status: 'done',
-            arguments: { artifacts: Array.from({ length: count }, (_, index) => ({ path: `dist/file-${index}.md` })) }
-          }
+            input: { artifacts: Array.from({ length: count }, (_, index) => ({ path: `dist/file-${index}.md` })) }
+          })
         ]}
       />
     )
@@ -183,17 +213,13 @@ describe('MessageReportArtifacts', () => {
     renderWithProvider(
       <MessageReportArtifacts
         toolResponses={[
-          {
-            id: 'tool-call-1',
-            toolCallId: 'tool-call-1',
-            tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
-            status: 'done',
-            arguments: {
+          artifactView({
+            input: {
               summary: 'Created final outputs',
               artifacts: [{ path: 'dist/report.md', description: 'Report' }]
             },
-            response: 'Recorded 1 artifact(s).'
-          }
+            rawOutput: 'Recorded 1 artifact(s).'
+          })
         ]}
       />
     )
@@ -229,13 +255,10 @@ describe('MessageReportArtifacts', () => {
     renderWithProvider(
       <MessageReportArtifacts
         toolResponses={[
-          {
+          artifactView({
             id: 'file-type-test',
-            toolCallId: 'file-type-test',
-            tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
-            status: 'done',
-            arguments: { artifacts: [{ path: `/folder.with.dots/${fileName}` }] }
-          }
+            input: { artifacts: [{ path: `/folder.with.dots/${fileName}` }] }
+          })
         ]}
       />
     )
@@ -248,26 +271,19 @@ describe('MessageReportArtifacts', () => {
     renderWithProvider(
       <MessageReportArtifacts
         toolResponses={[
-          {
-            id: 'tool-call-1',
-            toolCallId: 'tool-call-1',
-            tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
-            status: 'done',
-            arguments: {
+          artifactView({
+            input: {
               summary: 'First summary',
               artifacts: [{ path: 'dist/report.md', description: 'Draft' }]
             }
-          },
-          {
+          }),
+          artifactView({
             id: 'tool-call-2',
-            toolCallId: 'tool-call-2',
-            tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
-            status: 'done',
-            arguments: {
+            input: {
               summary: 'Final summary',
               artifacts: [{ path: 'dist/report.md', description: 'Final report' }]
             }
-          }
+          })
         ]}
       />
     )
@@ -282,15 +298,9 @@ describe('MessageReportArtifacts', () => {
     renderWithProvider(
       <MessageReportArtifacts
         toolResponses={[
-          {
-            id: 'tool-call-1',
-            toolCallId: 'tool-call-1',
-            tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
-            status: 'done',
-            arguments: {
-              artifacts: [{ path: 'dist/report（终稿·含批注）.docx' }]
-            }
-          }
+          artifactView({
+            input: { artifacts: [{ path: 'dist/report（终稿·含批注）.docx' }] }
+          })
         ]}
       />,
       { openArtifactFile, resolvePath: (path) => `/workspace/${path}` }
@@ -318,15 +328,9 @@ describe('MessageReportArtifacts', () => {
     renderWithProvider(
       <MessageReportArtifacts
         toolResponses={[
-          {
-            id: 'tool-call-1',
-            toolCallId: 'tool-call-1',
-            tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
-            status: 'done',
-            arguments: {
-              artifacts: [{ path: '~/Desktop/report.html' }]
-            }
-          }
+          artifactView({
+            input: { artifacts: [{ path: '~/Desktop/report.html' }] }
+          })
         ]}
       />,
       { openArtifactFile }
@@ -352,13 +356,9 @@ describe('MessageReportArtifacts', () => {
         renderWithProvider(
           <MessageReportArtifacts
             toolResponses={[
-              {
-                id: 'tool-call-1',
-                toolCallId: 'tool-call-1',
-                tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
-                status: 'done',
-                arguments: { artifacts: [{ path: '/workspace/report.md' }] }
-              }
+              artifactView({
+                input: { artifacts: [{ path: '/workspace/report.md' }] }
+              })
             ]}
           />
         )
@@ -381,15 +381,9 @@ describe('MessageReportArtifacts', () => {
     renderWithProvider(
       <MessageReportArtifacts
         toolResponses={[
-          {
-            id: 'tool-call-1',
-            toolCallId: 'tool-call-1',
-            tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
-            status: 'done',
-            arguments: {
-              artifacts: [{ path: '/workspace/dist/report.md' }]
-            }
-          }
+          artifactView({
+            input: { artifacts: [{ path: '/workspace/dist/report.md' }] }
+          })
         ]}
       />,
       { copyText }
@@ -419,16 +413,14 @@ describe('MessageReportArtifacts', () => {
   })
 })
 
-it.each(['invoking', 'error', 'cancelled'] as const)('does not declare artifacts from %s calls', (status) => {
+it.each(['running', 'error', 'aborted'] as const)('does not declare artifacts from %s calls', (phase) => {
   expect(
     getReportArtifactsViewModel([
-      {
+      artifactView({
         id: 'nested',
-        toolCallId: 'nested',
-        tool: { id: 'artifact', name: 'report_artifacts', type: 'builtin' },
-        status,
-        arguments: { artifacts: [{ path: '/tmp/report.html' }] }
-      }
+        phase,
+        input: { artifacts: [{ path: '/tmp/report.html' }] }
+      })
     ])
   ).toBeNull()
 })
@@ -436,86 +428,85 @@ it.each(['invoking', 'error', 'cancelled'] as const)('does not declare artifacts
 it('does not treat a foreign MCP tool as an artifact declaration', () => {
   expect(
     getReportArtifactsViewModel([
-      {
+      artifactView({
         id: 'nested',
-        toolCallId: 'nested',
-        tool: {
-          id: 'artifact',
-          name: 'report_artifacts',
-          type: 'mcp',
-          serverId: 'foreign',
-          serverName: 'foreign',
-          description: '',
-          inputSchema: { type: 'object' }
-        },
-        status: 'done',
-        arguments: { artifacts: [{ path: '/tmp/report.html' }] }
-      }
+        mcp: { serverId: 'foreign', serverName: 'foreign', toolName: 'report_artifacts', description: '' },
+        input: { artifacts: [{ path: '/tmp/report.html' }] }
+      })
     ])
   ).toBeNull()
 })
 
 it('keeps foreign artifact-named calls in the generic tool stream', () => {
   expect(
-    isReportArtifactsToolResponse({
-      id: 'foreign',
-      arguments: {},
-      toolCallId: 'foreign',
-      status: 'done',
-      tool: {
+    isReportArtifactsToolResponse(
+      artifactView({
         id: 'foreign',
-        name: 'report_artifacts',
-        type: 'mcp',
-        serverId: 'foreign',
-        serverName: 'foreign',
-        description: '',
-        inputSchema: { type: 'object' }
-      }
-    })
+        mcp: { serverId: 'foreign', serverName: 'foreign', toolName: 'report_artifacts', description: '' }
+      })
+    )
   ).toBe(false)
 })
 
 describe('getLocalWrittenFilePaths', () => {
-  it('collects deduplicated completed written files across localAcpTool, ACP: Write, and Codex fileChange while skipping deletes and failures', () => {
+  it('collects deduplicated completed written files across canonical tools and Codex fileChange while skipping deletes and failures', () => {
     const paths = getLocalWrittenFilePaths([
       {
         type: 'dynamic-tool',
         toolCallId: 'acp-edit',
         toolName: 'Edit',
         state: 'output-available',
-        input: {
-          localAcpTool: {
-            title: 'Edit HTML',
-            kind: 'edit',
-            status: 'completed',
-            locations: [{ path: 'out/pelican.html' }],
-            content: [{ type: 'diff', path: 'out/extra.css', newText: 'body{}' }]
+        input: { path: 'out/pelican.html' },
+        output: {},
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'generic',
+              title: 'Edit HTML',
+              category: 'file',
+              status: 'completed',
+              locations: [{ path: 'out/pelican.html' }],
+              blocks: [{ type: 'diff', path: 'out/extra.css', newText: 'body{}' }]
+            }
           }
-        },
-        output: {}
+        }
       },
       {
         type: 'dynamic-tool',
         toolCallId: 'acp-write-dup',
-        toolName: 'ACP: Write',
+        toolName: 'Write',
         state: 'output-available',
         input: { path: 'out/pelican.html', content: '<html />' },
-        output: {}
+        output: {},
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'write',
+              filePath: 'out/pelican.html',
+              content: '<html />',
+              status: 'completed'
+            }
+          }
+        }
       },
       {
         type: 'dynamic-tool',
         toolCallId: 'acp-failed',
         toolName: 'Edit',
         state: 'output-available',
-        input: {
-          localAcpTool: {
-            title: 'Failed edit',
-            kind: 'edit',
-            status: 'failed',
-            locations: [{ path: 'out/failed.html' }]
+        input: {},
+        output: {},
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'generic',
+              title: 'Failed edit',
+              category: 'file',
+              status: 'failed',
+              locations: [{ path: 'out/failed.html' }]
+            }
           }
-        },
-        output: {}
+        }
       },
       {
         type: 'dynamic-tool',
@@ -542,27 +533,46 @@ describe('getLocalWrittenFilePaths', () => {
       },
       {
         type: 'dynamic-tool',
+        toolCallId: 'codex-read-many',
+        toolName: 'commandExecution',
+        state: 'output-available',
+        input: { command: 'cat src/a.ts src/b.ts' },
+        output: {},
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'generic',
+              name: 'commandExecution',
+              title: 'Read 2 files',
+              category: 'file',
+              status: 'completed',
+              locations: [{ path: 'src/read-only-a.ts' }, { path: 'src/read-only-b.ts' }]
+            }
+          }
+        }
+      },
+      {
+        type: 'dynamic-tool',
         toolCallId: 'pending-write',
-        toolName: 'ACP: Write',
+        toolName: 'Write',
         state: 'input-available',
-        input: { path: 'out/in-progress.html' }
+        input: { path: 'out/in-progress.html' },
+        callProviderMetadata: {
+          cherry: { canonicalTool: { kind: 'write', filePath: 'out/in-progress.html' } }
+        }
       },
       {
         type: 'dynamic-tool',
         toolCallId: 'external-write',
         toolName: 'Write',
         state: 'output-available',
-        input: {
-          path: 'out/external.html',
-          content: '<html />',
-          externalTool: {
-            title: 'Write',
-            name: 'Write',
-            kind: 'edit',
-            locations: [{ path: 'out/external.html' }]
+        input: { path: 'out/external.html', content: '<html />' },
+        output: {},
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: { kind: 'write', filePath: 'out/external.html', content: '<html />' }
           }
-        },
-        output: {}
+        }
       }
     ] as any)
 
@@ -575,22 +585,24 @@ describe('getLocalWrittenFilePaths', () => {
     ])
   })
 
-  it('extracts ACP rawInput fallback paths and local Claude Code writes while ignoring non-local or failed writes', () => {
+  it('extracts canonical written paths and local Claude Code writes while ignoring non-local or failed writes', () => {
     const paths = getLocalWrittenFilePaths([
       {
         type: 'dynamic-tool',
         toolCallId: 'acp-raw-only',
         toolName: 'Edit',
         state: 'output-available',
-        input: {
-          localAcpTool: {
-            title: 'Edit HTML',
-            kind: 'edit',
-            status: 'completed',
-            rawInput: { TargetFile: 'out/raw-only.html' }
+        input: { TargetFile: 'out/raw-only.html' },
+        output: {},
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'edit',
+              filePath: 'out/raw-only.html',
+              status: 'completed'
+            }
           }
-        },
-        output: {}
+        }
       },
       {
         type: 'dynamic-tool',
@@ -630,5 +642,59 @@ describe('getLocalWrittenFilePaths', () => {
     ] as any)
 
     expect(paths).toEqual(['out/raw-only.html', 'claude/index.html', 'claude/analysis.ipynb'])
+  })
+
+  it('excludes deleted diff paths when canonical fileChange sets explicit writtenPaths', () => {
+    const paths = getLocalWrittenFilePaths([
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'codex-canonical-delete-only',
+        toolName: 'fileChange',
+        state: 'output-available',
+        input: { files: ['src/deleted-only.ts'] },
+        output: { status: 'completed' },
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'generic',
+              name: 'fileChange',
+              title: 'src/deleted-only.ts',
+              category: 'file',
+              status: 'completed',
+              locations: [{ path: 'src/deleted-only.ts' }],
+              writtenPaths: [],
+              blocks: [{ type: 'diff', path: 'src/deleted-only.ts', oldText: 'old', newText: '' }]
+            }
+          }
+        }
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'codex-canonical-mixed',
+        toolName: 'fileChange',
+        state: 'output-available',
+        input: { files: ['src/kept.ts', 'src/removed-mixed.ts'] },
+        output: { status: 'completed' },
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'generic',
+              name: 'fileChange',
+              title: 'Edit 2 files',
+              category: 'file',
+              status: 'completed',
+              locations: [{ path: 'src/kept.ts' }, { path: 'src/removed-mixed.ts' }],
+              writtenPaths: ['src/kept.ts'],
+              blocks: [
+                { type: 'diff', path: 'src/kept.ts', oldText: 'a', newText: 'b' },
+                { type: 'diff', path: 'src/removed-mixed.ts', oldText: 'gone', newText: '' }
+              ]
+            }
+          }
+        }
+      }
+    ] as any)
+
+    expect(paths).toEqual(['src/kept.ts'])
   })
 })

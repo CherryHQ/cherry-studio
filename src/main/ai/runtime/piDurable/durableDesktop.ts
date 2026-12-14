@@ -8,10 +8,11 @@ import { resolveAgentCapabilities, resolveMountedMcpServers } from '@main/ai/age
 import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
-import { rtkRewrite } from '@main/utils/rtk'
+import { autoDiscoverGitBash } from '@main/utils/commandResolver'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { isMcpToolForcePromptBySource } from '@shared/ai/tools/mcpSourcePolicy'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { isUniqueModelId } from '@shared/data/types/model'
 
 import { buildAgentMcpServers, warmAgentMcpToolCatalogs } from '../agentMcpServers'
@@ -24,7 +25,7 @@ import { withDurableShellTimeout } from './durableShellTimeout'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
 import { buildPiMcpToolName, isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { loadPiSdk } from './piSdk'
-import { buildPiLoginPathPrefix, mergePiShellExecutionEnv, resolvePiShellPath } from './piShell'
+import { buildPiLoginPathPrefix, mergePiShellExecutionEnv } from './piShell'
 
 export async function prepareDurableDesktop(
   input: AgentRuntimeConnectInput,
@@ -47,7 +48,7 @@ export async function prepareDurableDesktop(
     input.knowledgeBaseIds
   )
   const { session, agent } = snapshot
-  const cwd = session.workspace.path
+  const cwd = getSessionWorkingDirectory(session)
   await prepareAgentSessionWorkspaceDirectory(session)
   let permissionMode = input.permissionModeOverride ?? agent.configuration?.permission_mode ?? 'default'
   let disabled = new Set((agent.disabledTools ?? []).map(normalizePiDisabledToolId))
@@ -179,7 +180,7 @@ export async function prepareDurableDesktop(
       .filter((tool) => isDisabled(tool.name))
     const environment = new NodeExecutionEnv({
       cwd,
-      shellPath: resolvePiShellPath(),
+      shellPath: process.platform === 'win32' ? (autoDiscoverGitBash() ?? undefined) : undefined,
       // Per-call PATH overrides the SDK's inherited environment. Merge the complete PATH here.
       shellEnv
     })
@@ -224,29 +225,6 @@ export async function prepareDurableDesktop(
         sandboxed: sandbox !== undefined,
         isDisabled,
         isMcpToolApprovalRequired,
-        async rewriteBashCommand(command: string): Promise<string | null> {
-          // The tool argument can replace PATH after Bash has started.
-          if (/(?:^|[\s;&|()'"])(?:PATH|'PATH'|"PATH")\+?=/.test(command)) return null
-          try {
-            const candidate = await rtkRewrite(command)
-            if (candidate === null) return null
-            // A startup hook can change what the approved Bash would resolve.
-            if (env.BASH_ENV ?? process.env.BASH_ENV) return null
-            // A relative lookup can stop resolving after the command changes directories.
-            const absolutePath =
-              process.platform === 'win32' ? '( "$rtk_path" == /* || "$rtk_path" == [a-zA-Z]:/* )' : '"$rtk_path" == /*'
-            const probe = `rtk_path=$(command -v rtk) && [[ ${absolutePath} && -f "$rtk_path" && -x "$rtk_path" ]]`
-            const lookup = commandPrefix ? `${commandPrefix}\n${probe}` : probe
-            const result = await environment.exec(
-              lookup,
-              { cwd, env: { BASH_ENV: '' }, inheritEnv: true, timeout: 2 },
-              BACKGROUND_CONTEXT
-            )
-            return result.ok && result.value.exitCode === 0 ? candidate : null
-          } catch {
-            return null
-          }
-        },
         additionalReadOnlyRoots: [...prompt.skillPaths, application.getPath('feature.agents.outputs')],
         autoApprovedTools: policies('auto'),
         approvalRequiredTools: policies('required'),
@@ -270,14 +248,20 @@ export async function prepareDurableDesktop(
         return { signature: current.signature, permissionChanged }
       },
       async close() {
-        await mcp.close()
-        await environment.cleanup(BACKGROUND_CONTEXT)
-        await sandbox?.close()
+        try {
+          await mcp.close()
+          await environment.cleanup(BACKGROUND_CONTEXT)
+        } finally {
+          await sandbox?.close()
+        }
       }
     }
   } catch (error) {
-    await mcp.close()
-    await sandbox?.close()
+    try {
+      await mcp.close()
+    } finally {
+      await sandbox?.close()
+    }
     throw error
   }
 }

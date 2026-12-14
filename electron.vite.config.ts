@@ -18,6 +18,11 @@ import { buildFlatContractCss } from './packages/ui/scripts/build-theme-css'
 import { chunkExportGuardPlugin } from './scripts/checkChunkExports'
 import { claudeCodeBinaryManifest } from './scripts/claudeCodeBinaryManifest'
 import { uiContractPlugin } from './scripts/uiContract/vitePlugin'
+import {
+  buildLocalAgentAvatarAssets,
+  listLocalAgentAvatarSourceFiles,
+  REMOTE_AGENT_AVATAR_ASSET_DIR
+} from './src/main/services/remoteAccess/localAgentAvatarAssets'
 
 const { buildSelectionPanel, sourcePath: selectionPanelSource } = createRequire(import.meta.url)(
   './native/selection-panel/build'
@@ -25,6 +30,9 @@ const { buildSelectionPanel, sourcePath: selectionPanelSource } = createRequire(
 
 const { buildExternalApp, sourceFiles: externalAppSources } = createRequire(import.meta.url)(
   './native/external-app/build.cjs'
+)
+const { buildTerminalScope, sourceFiles: terminalScopeSources } = createRequire(import.meta.url)(
+  './native/terminal-scope/build.cjs'
 )
 
 const visualizerPlugin = (type: 'renderer' | 'main') => {
@@ -124,6 +132,26 @@ const commandParserAssetsPlugin = (): Plugin => ({
   }
 })
 
+const remoteAgentAvatarsPlugin = (): Plugin => ({
+  name: 'cherry-remote-agent-avatars',
+  buildStart() {
+    for (const file of listLocalAgentAvatarSourceFiles(resolve('packages/ui/icons'))) {
+      this.addWatchFile(file)
+    }
+  },
+  async generateBundle() {
+    const { manifest, assets } = await buildLocalAgentAvatarAssets(resolve('packages/ui/icons'))
+    this.emitFile({
+      type: 'asset',
+      fileName: `${REMOTE_AGENT_AVATAR_ASSET_DIR}/manifest.json`,
+      source: JSON.stringify(manifest)
+    })
+    for (const [digest, source] of assets) {
+      this.emitFile({ type: 'asset', fileName: `${REMOTE_AGENT_AVATAR_ASSET_DIR}/${digest}.webp`, source })
+    }
+  }
+})
+
 /** Shared with the utility-process entries build, which must resolve identically. */
 export const mainResolveAlias = {
   '@main': resolve('src/main'),
@@ -135,6 +163,7 @@ export const mainResolveAlias = {
   '@cherrystudio/ai-core/built-in/plugins': resolve('packages/aiCore/src/core/plugins/built-in'),
   '@cherrystudio/ai-core': resolve('packages/aiCore/src'),
   '@cherrystudio/ai-sdk-provider': resolve('packages/ai-sdk-provider/src'),
+  '@cherrystudio/cherry-avatar': resolve('packages/cherry-avatar/src/index.ts'),
   '@cherrystudio/provider-registry/data': resolve('packages/provider-registry/src/bundled-catalog'),
   '@cherrystudio/provider-registry/node': resolve('packages/provider-registry/src/registry-loader'),
   '@cherrystudio/provider-registry': resolve('packages/provider-registry/src'),
@@ -161,8 +190,43 @@ export const mainResolveAlias = {
   '@cherrystudio/web-search/tools/url-filter': resolve('packages/web-search/src/tools/urlFilter.ts'),
   '@cherrystudio/web-search/tools/content': resolve('packages/web-search/src/tools/content.ts'),
   '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
+  '@cherrystudio/protocol/domain/agent-session': resolve('packages/protocol/src/domain/agentSession.ts'),
+  '@cherrystudio/protocol/domain/entity': resolve('packages/protocol/src/domain/entity.ts'),
+  '@cherrystudio/plugin-sdk/server/agent': resolve('packages/plugin-sdk/src/server/agent/index.ts'),
+  '@cherrystudio/plugin-sdk/server': resolve('packages/plugin-sdk/src/server/index.ts'),
+  '@cherrystudio/plugin-sdk': resolve('packages/plugin-sdk/src/shared/index.ts'),
   '@test-mocks': resolve('tests/__mocks__'),
   '@test-helpers': resolve('tests/helpers')
+}
+
+// Emit opted-in module workers as renderer entries so both can import the same grammars and WASM.
+export const rendererWorkerEntriesPlugin = (): Plugin => {
+  const prefix = '\0cherry-worker-url:'
+  const vitePreload = '\0vite/preload-helper.js'
+  const sharedPreload = '\0cherry-preload-helper'
+
+  return {
+    name: 'cherry-renderer-worker-entries',
+    apply: 'build',
+    enforce: 'pre',
+    async resolveId(source, importer) {
+      if (source === vitePreload && importer !== sharedPreload) return sharedPreload
+      if (!source.endsWith('.worker.ts?worker&url')) return
+      const worker = await this.resolve(source.slice(0, -'?worker&url'.length), importer)
+      return worker ? prefix + worker.id : null
+    },
+    load(id) {
+      // The same chunk can run in a page or a worker. Vite's helper needs document
+      // for preloading and window for reporting rejected imports, even with no deps.
+      if (id === sharedPreload) {
+        return `import { __vitePreload as preload } from ${JSON.stringify(vitePreload)}
+          export const __vitePreload = typeof document === 'undefined' ? load => load() : preload`
+      }
+      if (!id.startsWith(prefix)) return
+      const ref = this.emitFile({ type: 'chunk', id: id.slice(prefix.length) })
+      return `export default import.meta.ROLLUP_FILE_URL_${ref}`
+    }
+  }
 }
 
 const releaseMetadataPlugin = (): Plugin => {
@@ -202,65 +266,6 @@ const releaseMetadataPlugin = (): Plugin => {
   }
 }
 
-const externalMainDomainsPlugin = (): Plugin => {
-  const { MAIN_DOMAINS } = createRequire(import.meta.url)('./scripts/release/main-domains.js') as {
-    MAIN_DOMAINS: Array<{
-      name: string
-      dir: string
-      entry: string
-      specifier: string
-      fileName: string
-      exports: string[]
-    }>
-  }
-  const bySpecifier = new Map(MAIN_DOMAINS.map((domain) => [domain.specifier, domain]))
-  const byResolvedPath = new Map<string, (typeof MAIN_DOMAINS)[number]>()
-  const domainDirs: Array<{ name: string; prefix: string }> = []
-  for (const domain of MAIN_DOMAINS) {
-    const dirAbs = resolve(__dirname, domain.dir).replace(/\\/g, '/')
-    const entryAbs = resolve(__dirname, domain.entry).replace(/\\/g, '/')
-    byResolvedPath.set(dirAbs, domain)
-    byResolvedPath.set(entryAbs, domain)
-    byResolvedPath.set(entryAbs.replace(/\.ts$/, ''), domain)
-    domainDirs.push({ name: domain.name, prefix: `${dirAbs}/` })
-  }
-  const byVirtualId = new Map(MAIN_DOMAINS.map((domain) => [`\0cherry-main-domain:${domain.name}`, domain]))
-
-  return {
-    name: 'cherry-external-main-domains',
-    enforce: 'pre',
-    resolveId(source) {
-      const normalized = source.split('?')[0].replace(/\\/g, '/')
-      const domain = bySpecifier.get(source) ?? byResolvedPath.get(normalized)
-      return domain ? `\0cherry-main-domain:${domain.name}` : null
-    },
-    load(id) {
-      const domain = byVirtualId.get(id)
-      if (!domain) return null
-      const lines = [
-        "import { loadMainDomainModule } from '@main/core/application/domainHostBridge'",
-        `const mod = loadMainDomainModule(${JSON.stringify(domain.fileName)})`
-      ]
-      for (const exportName of domain.exports) {
-        lines.push(`export const ${exportName} = mod[${JSON.stringify(exportName)}]`)
-      }
-      return `${lines.join('\n')}\n`
-    },
-    generateBundle(_options, bundle) {
-      for (const item of Object.values(bundle)) {
-        if (item.type !== 'chunk') continue
-        for (const moduleId of Object.keys(item.modules)) {
-          const normalized = moduleId.split('?')[0].replace(/\\/g, '/')
-          const leaked = domainDirs.find((domain) => normalized.startsWith(domain.prefix))
-          if (leaked) {
-            this.error(`Main bundle must not inline externalized domain "${leaked.name}" module: ${moduleId}`)
-          }
-        }
-      }
-    }
-  }
-}
-
 const singleBuildTarget = process.env.CHERRY_BUILD_TARGETS?.trim()
 const mainOutDir =
   singleBuildTarget === 'main' && process.env.CHERRY_BUILD_OUT_DIR
@@ -275,15 +280,16 @@ const rendererOutDir =
     ? resolve(process.env.CHERRY_BUILD_OUT_DIR)
     : undefined
 
+// Build the windows that share document previews in the same module graph.
 const RENDERER_MAIN_INPUTS = {
   index: resolve(__dirname, 'src/renderer/windows/main/index.html'),
-  subWindow: resolve(__dirname, 'src/renderer/windows/subWindow/index.html')
+  subWindow: resolve(__dirname, 'src/renderer/windows/subWindow/index.html'),
+  quickAssistant: resolve(__dirname, 'src/renderer/windows/quickAssistant/index.html'),
+  selectionAction: resolve(__dirname, 'src/renderer/windows/selection/action/index.html'),
+  selectionAgent: resolve(__dirname, 'src/renderer/windows/selection/agent/index.html')
 }
 const RENDERER_AUX_INPUTS = {
-  quickAssistant: resolve(__dirname, 'src/renderer/windows/quickAssistant/index.html'),
   selectionToolbar: resolve(__dirname, 'src/renderer/windows/selection/toolbar/index.html'),
-  selectionAction: resolve(__dirname, 'src/renderer/windows/selection/action/index.html'),
-  selectionAgent: resolve(__dirname, 'src/renderer/windows/selection/agent/index.html'),
   selectionCapsule: resolve(__dirname, 'src/renderer/windows/selection/capsule/index.html'),
   databaseUpgrade: resolve(__dirname, 'src/renderer/windows/databaseUpgrade/index.html'),
   legacyUpgrade: resolve(__dirname, 'src/renderer/windows/legacyUpgrade/index.html'),
@@ -327,10 +333,17 @@ const allConfigs: UserConfig = {
     plugins: [
       selectionPanelPlugin(),
       externalAppPlugin(),
-      ...(process.env.CHERRY_EXTERNAL_MAIN_DOMAINS === 'true' ? [externalMainDomainsPlugin()] : []),
       chunkExportGuardPlugin(),
+      {
+        name: 'cherry-terminal-scope',
+        buildStart() {
+          for (const file of terminalScopeSources) this.addWatchFile(file)
+          if (process.env.CHERRY_RELEASE_JS_ONLY !== 'true') buildTerminalScope()
+        }
+      },
       miniAppThemeAssetPlugin(),
       commandParserAssetsPlugin(),
+      remoteAgentAvatarsPlugin(),
       ...visualizerPlugin('main'),
       ...sentrySourceMapPlugins(mainOutDir ?? 'main')
     ],
@@ -367,6 +380,7 @@ const allConfigs: UserConfig = {
           warn(warning)
         }
       },
+      minify: isProd ? 'oxc' : false,
       sourcemap: sentrySourceMap
     },
     optimizeDeps: {
@@ -386,6 +400,7 @@ const allConfigs: UserConfig = {
       ...(preloadOutDir ? { outDir: preloadOutDir, emptyOutDir: true } : {}),
       externalizeDeps: false,
       isolatedEntries: true,
+      minify: isProd ? 'oxc' : false,
       sourcemap: sentrySourceMap,
       rolldownOptions: {
         experimental: {
@@ -415,6 +430,7 @@ const allConfigs: UserConfig = {
       __CHERRY_EXTERNAL_UI_ICONS__: JSON.stringify(process.env.CHERRY_EXTERNAL_UI_ICONS === 'true')
     },
     plugins: [
+      rendererWorkerEntriesPlugin(),
       releaseMetadataPlugin(),
       uiContractPlugin(),
       ...(rendererGroup === 'aux'
@@ -469,8 +485,15 @@ const allConfigs: UserConfig = {
         '@cherrystudio/web-search/tools/url-filter': resolve('packages/web-search/src/tools/urlFilter.ts'),
         '@cherrystudio/web-search/tools/content': resolve('packages/web-search/src/tools/content.ts'),
         '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
+        '@cherrystudio/cherry-avatar': resolve('packages/cherry-avatar/src/index.ts'),
         '@cherrystudio/file-preview/core': resolve('packages/file-preview/src/core.ts'),
         '@cherrystudio/file-preview/react': resolve('packages/file-preview/src/react.ts'),
+        '@cherrystudio/protocol/domain/agent-session': resolve('packages/protocol/src/domain/agentSession.ts'),
+        '@cherrystudio/protocol/domain/entity': resolve('packages/protocol/src/domain/entity.ts'),
+        '@cherrystudio/protocol/ui/right-panel': resolve('packages/protocol/src/ui/rightPanel.ts'),
+        '@cherrystudio/plugin-sdk/ui/agent': resolve('packages/plugin-sdk/src/ui/agent/index.ts'),
+        '@cherrystudio/plugin-sdk/ui': resolve('packages/plugin-sdk/src/ui/index.ts'),
+        '@cherrystudio/plugin-sdk': resolve('packages/plugin-sdk/src/shared/index.ts'),
         '@cherrystudio/ui/icons/providers': resolve('packages/ui/src/components/icons/providers'),
         '@cherrystudio/ui/icons': resolve('packages/ui/src/components/icons'),
         '@cherrystudio/ui': resolve('packages/ui/src'),
@@ -491,6 +514,7 @@ const allConfigs: UserConfig = {
     },
     build: {
       ...(rendererOutDir ? { outDir: rendererOutDir, emptyOutDir: true } : {}),
+      minify: isProd ? 'oxc' : false,
       sourcemap: sentrySourceMap,
       target: 'esnext', // for build
       rolldownOptions: {
