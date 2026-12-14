@@ -3,7 +3,7 @@ import { ArrowLeft, ChevronRight, ExternalLink, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
+import { isValidPluginSettingKey, type PluginGrantPermission } from '@cherrystudio/plugin-sdk'
 import {
   getPluginI18nNamespace,
   PluginScopeProvider,
@@ -12,6 +12,7 @@ import {
   useUiPluginRegistrySnapshot
 } from '@cherrystudio/plugin-sdk/ui'
 import {
+  Alert,
   Badge,
   Button,
   ConfirmDialog,
@@ -47,7 +48,9 @@ import {
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
-import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
+import type { PluginCatalogGrants, PluginCatalogItem } from '@shared/ipc/schemas/plugin'
+
+import { getPluginPermissionLabelKey } from './pluginGrantLabels'
 
 const INITIAL_VISIBLE_SKILLS = 6
 
@@ -196,8 +199,10 @@ export function PluginSettingsDetail({
   const [retrying, setRetrying] = useState(false)
   const [uninstalling, setUninstalling] = useState(false)
   const [toggling, setToggling] = useState(false)
+  const [updatingGrants, setUpdatingGrants] = useState(false)
   const [confirmClearDataOpen, setConfirmClearDataOpen] = useState(false)
   const [confirmUninstallOpen, setConfirmUninstallOpen] = useState(false)
+  const [confirmRevokeAllOpen, setConfirmRevokeAllOpen] = useState(false)
   const [showAllSkills, setShowAllSkills] = useState(false)
   const [settingsValues, setSettingsValues] = useState<Record<string, unknown>>({})
 
@@ -404,13 +409,92 @@ export function PluginSettingsDetail({
     }
   }
 
+  const mutateGrants = async (
+    run: (grants: PluginCatalogGrants) => Promise<PluginCatalogGrants>,
+    errorTitle: string,
+    onSuccess?: () => void
+  ) => {
+    const grants = catalogItem?.grants
+    if (!grants) return
+    setUpdatingGrants(true)
+    try {
+      const updatedGrants = await run(grants)
+      setCatalogItem((prev) => (prev ? { ...prev, grants: updatedGrants } : prev))
+      onSuccess?.()
+    } catch {
+      toast.error({ title: errorTitle })
+    } finally {
+      setUpdatingGrants(false)
+    }
+  }
+
+  const handleTogglePermission = (permission: PluginGrantPermission, nextGranted: boolean) =>
+    mutateGrants(
+      (grants) =>
+        nextGranted
+          ? ipcApi.request('plugin.grants.set', {
+              pluginId,
+              permissions: [...grants.grantedPermissions, permission],
+              networkHosts: grants.grantedNetworkHosts
+            })
+          : ipcApi.request('plugin.grants.revoke', {
+              pluginId,
+              permissions: [permission]
+            }),
+      t('settings.plugins.grants.updateFailed', { name: title })
+    )
+
+  const handleToggleNetworkHost = (host: string, nextGranted: boolean) =>
+    mutateGrants(
+      (grants) =>
+        nextGranted
+          ? ipcApi.request('plugin.grants.set', {
+              pluginId,
+              permissions: grants.grantedPermissions,
+              networkHosts: [...grants.grantedNetworkHosts, host]
+            })
+          : ipcApi.request('plugin.grants.revoke', {
+              pluginId,
+              networkHosts: [host]
+            }),
+      t('settings.plugins.grants.updateFailed', { name: title })
+    )
+
+  const handleConfirmRevokeAll = () =>
+    mutateGrants(
+      (grants) =>
+        ipcApi.request('plugin.grants.revoke', {
+          pluginId,
+          permissions: grants.grantedPermissions,
+          networkHosts: grants.grantedNetworkHosts
+        }),
+      t('settings.plugins.grants.revokeAllFailed', { name: title }),
+      () => {
+        setConfirmRevokeAllOpen(false)
+        toast.success({ title: t('settings.plugins.grants.revokeAllSuccess', { name: title }) })
+      }
+    )
+
   const display = catalogItem?.display
   const skills = catalogItem?.skills ?? []
   const visibleSkills = showAllSkills ? skills : skills.slice(0, INITIAL_VISIBLE_SKILLS)
   const mcpServers = catalogItem?.mcpServers ?? []
+  const grants = catalogItem?.grants
   const isExternalPackage = Boolean(catalogItem && !catalogItem.builtin)
-  const isBusy = clearingCache || clearingData || retrying || uninstalling
+  const isBusy = clearingCache || clearingData || retrying || uninstalling || updatingGrants
   const isFaulted = catalogItem?.runtimeState === 'faulted'
+  const allPermissions = grants ? [...new Set([...grants.grantedPermissions, ...grants.pendingPermissions])].sort() : []
+  const grantedPermissionSet = new Set(grants?.grantedPermissions ?? [])
+  const allNetworkHosts = grants
+    ? [...new Set([...grants.grantedNetworkHosts, ...grants.pendingNetworkHosts])].sort()
+    : []
+  const grantedNetworkHostSet = new Set(grants?.grantedNetworkHosts ?? [])
+  const hasGrantedEntries = Boolean(
+    grants && (grants.grantedPermissions.length > 0 || grants.grantedNetworkHosts.length > 0)
+  )
+  const hasPendingEntries = Boolean(
+    grants && (grants.pendingPermissions.length > 0 || grants.pendingNetworkHosts.length > 0)
+  )
   const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
   const subtitleText = display?.longDescription ?? display?.shortDescription ?? description
 
@@ -678,6 +762,115 @@ export function PluginSettingsDetail({
             </SettingGroup>
           )}
 
+          {isExternalPackage && grants && (
+            <SettingGroup variant="plain" className="mt-8 border-t-0 px-4 pt-0 first:mt-6">
+              <div className="flex items-center justify-between gap-3">
+                <SettingTitle>{t('settings.plugins.grants.sectionTitle')}</SettingTitle>
+                {hasGrantedEntries && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8"
+                    disabled={updatingGrants || isBusy}
+                    onClick={() => setConfirmRevokeAllOpen(true)}>
+                    {t('settings.plugins.grants.revokeAll')}
+                  </Button>
+                )}
+              </div>
+              <SettingDivider className={settingsFlatDividerClassName} />
+              {hasPendingEntries && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  className="my-2"
+                  description={t('settings.plugins.grants.pendingAlert')}
+                />
+              )}
+              {allPermissions.length === 0 && allNetworkHosts.length === 0 ? (
+                <>
+                  <SettingRow className="py-1.5">
+                    <span className="text-xs text-muted-foreground">{t('settings.plugins.grants.noneRequested')}</span>
+                  </SettingRow>
+                  <SettingDivider className={settingsFlatDividerClassName} />
+                </>
+              ) : (
+                <>
+                  {allPermissions.map((permission) => {
+                    const label = t(getPluginPermissionLabelKey(permission))
+                    const isGranted = grantedPermissionSet.has(permission)
+                    return (
+                      <div key={permission}>
+                        <SettingRow className="flex-nowrap gap-4 py-1.5">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex min-w-0 flex-wrap items-center gap-2">
+                              <SettingRowTitle className="font-medium">{label}</SettingRowTitle>
+                              {!isGranted && (
+                                <Badge
+                                  variant="secondary"
+                                  className="shrink-0 border border-warning-border bg-warning-subtle px-1.5 py-px text-[11px] font-normal text-warning-subtle-foreground">
+                                  {t('settings.plugins.grants.pendingBadge')}
+                                </Badge>
+                              )}
+                            </div>
+                            <p className="mt-0.5 truncate font-mono text-xs leading-4 text-muted-foreground">
+                              {permission}
+                            </p>
+                          </div>
+                          <Switch
+                            size="sm"
+                            aria-label={label}
+                            checked={isGranted}
+                            disabled={updatingGrants || isBusy}
+                            onCheckedChange={(checked) => void handleTogglePermission(permission, checked)}
+                          />
+                        </SettingRow>
+                        <SettingDivider className={settingsFlatDividerClassName} />
+                      </div>
+                    )
+                  })}
+
+                  {allNetworkHosts.length > 0 && (
+                    <>
+                      <div className="pt-3 pb-1 text-xs font-medium text-muted-foreground">
+                        {t('settings.plugins.grants.networkHostsTitle')}
+                      </div>
+                      {allNetworkHosts.map((host) => {
+                        const isGranted = grantedNetworkHostSet.has(host)
+                        return (
+                          <div key={host}>
+                            <SettingRow className="flex-nowrap gap-4 py-1.5">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                  <span className="truncate font-mono text-xs font-medium text-foreground">{host}</span>
+                                  {!isGranted && (
+                                    <Badge
+                                      variant="secondary"
+                                      className="shrink-0 border border-warning-border bg-warning-subtle px-1.5 py-px text-[11px] font-normal text-warning-subtle-foreground">
+                                      {t('settings.plugins.grants.pendingBadge')}
+                                    </Badge>
+                                  )}
+                                </div>
+                              </div>
+                              <Switch
+                                size="sm"
+                                aria-label={host}
+                                checked={isGranted}
+                                disabled={updatingGrants || isBusy}
+                                onCheckedChange={(checked) => void handleToggleNetworkHost(host, checked)}
+                              />
+                            </SettingRow>
+                            <SettingDivider className={settingsFlatDividerClassName} />
+                          </div>
+                        )
+                      })}
+                    </>
+                  )}
+                </>
+              )}
+            </SettingGroup>
+          )}
+
           {infoRows.length > 0 && (
             <SettingGroup variant="plain" className="mt-8 border-t-0 px-4 pt-0 first:mt-6">
               <SettingTitle>{t('settings.plugins.informationSection')}</SettingTitle>
@@ -757,6 +950,19 @@ export function PluginSettingsDetail({
         confirmText={t('settings.plugins.uninstall')}
         confirmLoading={uninstalling}
         onConfirm={() => void handleConfirmUninstall()}
+      />
+
+      <ConfirmDialog
+        open={confirmRevokeAllOpen}
+        onOpenChange={(open) => {
+          if (!open && !updatingGrants) setConfirmRevokeAllOpen(false)
+        }}
+        destructive
+        title={t('settings.plugins.grants.revokeAllConfirmTitle', { name: title })}
+        description={t('settings.plugins.grants.revokeAllConfirmDescription', { name: title })}
+        confirmText={t('settings.plugins.grants.revokeAll')}
+        confirmLoading={updatingGrants}
+        onConfirm={() => void handleConfirmRevokeAll()}
       />
     </SettingsContentColumn>
   )

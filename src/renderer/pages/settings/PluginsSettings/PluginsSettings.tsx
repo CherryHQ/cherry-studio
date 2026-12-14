@@ -32,6 +32,7 @@ import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 
 import { InstallPluginDialog } from './InstallPluginDialog'
+import { getPendingGrantsCount } from './pluginGrantLabels'
 
 interface PluginsSettingsProps {
   readonly registry?: UiPluginRegistry
@@ -220,6 +221,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
                     const logoDataUrl = server.display?.logoDataUrl
                     const skillsCount = server.skills?.length ?? 0
                     const mcpCount = server.mcpServers?.length ?? 0
+                    const pendingGrantsCount = server.builtin ? 0 : getPendingGrantsCount(server.grants)
                     const hasSettingsPage = Boolean(
                       settingsEntry &&
                       ((settingsEntry.contribution.schema?.length ?? 0) > 0 || settingsEntry.contribution.component)
@@ -272,6 +274,13 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
                                       variant="secondary"
                                       className="shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground">
                                       {t('settings.plugins.mcpCountBadge', { count: mcpCount })}
+                                    </Badge>
+                                  )}
+                                  {pendingGrantsCount > 0 && (
+                                    <Badge
+                                      variant="secondary"
+                                      className="shrink-0 border border-warning-border bg-warning-subtle px-1.5 py-px text-xs font-normal text-warning-subtle-foreground">
+                                      {t('settings.plugins.grants.pendingCountBadge', { count: pendingGrantsCount })}
                                     </Badge>
                                   )}
                                 </div>
