@@ -29184,6 +29184,45 @@
       "providerId": "minimax"
     },
     {
+      "apiModelId": "DeepSeek-Flash",
+      "endpointTypes": [
+        "openai-chat-completions",
+        "anthropic-messages"
+      ],
+      "modelId": "minimax-deepseek-flash",
+      "providerId": "minimax",
+      "reasoningContracts": {
+        "anthropic-messages": {
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "effort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "openai-chat-completions": {
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "reasoningEffort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "MiniMax-H3-Image",
       "endpointTypes": [
         "openai-image-generation",
@@ -29517,6 +29556,45 @@
       },
       "modelId": "image-01-live",
       "providerId": "minimax-global"
+    },
+    {
+      "apiModelId": "DeepSeek-Flash",
+      "endpointTypes": [
+        "openai-chat-completions",
+        "anthropic-messages"
+      ],
+      "modelId": "minimax-deepseek-flash",
+      "providerId": "minimax-global",
+      "reasoningContracts": {
+        "anthropic-messages": {
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "effort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "openai-chat-completions": {
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "reasoningEffort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
     },
     {
       "apiModelId": "MiniMax-H3-Image",
@@ -65996,6 +66074,9 @@
       "providerId": "zai"
     },
     {
+      "endpointTypes": [
+        "openai-image-generation"
+      ],
       "imageGeneration": {
         "modes": {
           "generate": {
@@ -66374,6 +66455,9 @@
       }
     },
     {
+      "endpointTypes": [
+        "openai-image-generation"
+      ],
       "imageGeneration": {
         "modes": {
           "generate": {
@@ -66420,85 +66504,7 @@
       },
       "modelId": "glm-image",
       "providerId": "zhipu"
-    },
-    {
-      "apiModelId": "DeepSeek-Flash",
-      "endpointTypes": [
-        "openai-chat-completions",
-        "anthropic-messages"
-      ],
-      "modelId": "minimax-deepseek-flash",
-      "providerId": "minimax",
-      "reasoningContracts": {
-        "anthropic-messages": {
-          "wire": {
-            "effort": {
-              "operations": [
-                {
-                  "target": "effort",
-                  "value": {
-                    "source": "effort"
-                  }
-                }
-              ]
-            }
-          }
-        },
-        "openai-chat-completions": {
-          "wire": {
-            "effort": {
-              "operations": [
-                {
-                  "target": "reasoningEffort",
-                  "value": {
-                    "source": "effort"
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-    },
-    {
-      "apiModelId": "DeepSeek-Flash",
-      "endpointTypes": [
-        "openai-chat-completions",
-        "anthropic-messages"
-      ],
-      "modelId": "minimax-deepseek-flash",
-      "providerId": "minimax-global",
-      "reasoningContracts": {
-        "anthropic-messages": {
-          "wire": {
-            "effort": {
-              "operations": [
-                {
-                  "target": "effort",
-                  "value": {
-                    "source": "effort"
-                  }
-                }
-              ]
-            }
-          }
-        },
-        "openai-chat-completions": {
-          "wire": {
-            "effort": {
-              "operations": [
-                {
-                  "target": "reasoningEffort",
-                  "value": {
-                    "source": "effort"
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
     }
   ],
-  "version": "34f31fca11687abb"
+  "version": "df2fef7b4641292a"
 }
