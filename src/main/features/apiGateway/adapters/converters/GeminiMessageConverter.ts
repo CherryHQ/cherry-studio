@@ -278,6 +278,12 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
     const toolResponses: CollectedToolResponses = { byId: new Map(), queuesByName: new Map() }
     const responseConversions = new WeakMap<GeminiFunctionResponse, FunctionResponseConversion>()
     const responseSequenceByName = new Map<string, number>()
+    // Some clients id the response but not the id-less call it answers; pair those by name.
+    const callIds = new Set(
+      contents.flatMap((content) =>
+        Array.isArray(content.parts) ? content.parts.flatMap((part) => part.functionCall?.id ?? []) : []
+      )
+    )
     for (const content of contents) {
       if (!Array.isArray(content.parts)) continue
       for (const part of content.parts) {
@@ -292,7 +298,7 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
             : `call_name=${JSON.stringify(name)} response_index=${responseIndex}`
         const conversion = functionResponseToConversion(functionResponse, association)
         responseConversions.set(functionResponse, conversion)
-        if (functionResponse.id !== undefined) {
+        if (functionResponse.id !== undefined && callIds.has(functionResponse.id)) {
           toolResponses.byId.set(functionResponse.id, conversion)
         } else if (functionResponse.name !== undefined) {
           const queue = toolResponses.queuesByName.get(functionResponse.name)

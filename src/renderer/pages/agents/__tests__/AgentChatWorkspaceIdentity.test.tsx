@@ -24,7 +24,20 @@ const defaultQuery = mockUseQuery.getMockImplementation()!
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
 vi.mock('@renderer/components/chat/shell/ConversationShell', () => ({
-  default: ({ topBar }: { topBar?: ReactNode }) => <header>{topBar}</header>
+  default: ({ topBar, center }: { topBar?: ReactNode; center?: ReactNode }) => (
+    <>
+      <header>{topBar}</header>
+      <main>{center}</main>
+    </>
+  )
+}))
+
+vi.mock('../AgentChatMain', () => ({
+  default: () => null
+}))
+
+vi.mock('../AgentComposerSlot', () => ({
+  default: ({ aboveControls }: { aboveControls?: ReactNode }) => <>{aboveControls}</>
 }))
 
 vi.mock('../components/AgentRightPane', () => ({
@@ -136,9 +149,11 @@ describe('AgentChat top-bar controls', () => {
     vi.mocked(window.api.ipcApi.request).mockImplementation(async (route) => ({
       ok: true,
       data:
-        route === 'computer_use.get_approvals'
+        route === 'computer_use.get_approvals' || route === 'agent.workspace.environment.list_provisioners'
           ? []
-          : { pathKind: 'directory', targets: [{ id: 'file_manager', kind: 'file_manager' }] }
+          : route === 'agent.workspace.environment.list_by_workspace'
+            ? { workspacePath: workspace.path, environments: [] }
+            : { pathKind: 'directory', targets: [{ id: 'file_manager', kind: 'file_manager' }] }
     }))
   })
 
@@ -198,9 +213,12 @@ describe('AgentChat top-bar controls', () => {
     renderConversation(onSessionWorkspaceChange)
 
     const topBar = within(screen.getByRole('banner'))
-    const selectWorkspace = topBar.getByRole('button', { name: workspace.name })
+    expect(topBar.queryByRole('button', { name: workspace.name })).not.toBeInTheDocument()
+
+    const center = within(screen.getByRole('main'))
+    const selectWorkspace = center.getByRole('button', { name: workspace.name })
     expect(selectWorkspace).toBeEnabled()
-    expect(topBar.getByTestId('clear-workspace-button')).toBeInTheDocument()
+    expect(center.getByTestId('clear-workspace-button')).toBeInTheDocument()
     await user.click(selectWorkspace)
 
     const workspaces = await screen.findByRole('listbox')

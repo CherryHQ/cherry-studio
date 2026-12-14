@@ -1105,34 +1105,38 @@ export class McpRuntimeService extends BaseService {
     }))
   }
 
-  public async listResourceTemplates(serverId: string, cacheMode: CacheMode = 'use') {
+  private async listResourceEntries<T>(
+    serverId: string,
+    operation: string,
+    list: (connection: McpConnection) => Promise<T[]>
+  ) {
     const server = this.getServerById(serverId)
-    // A disabled server has no capabilities to read. Turning the server off cancels the
-    // startup work behind it, so answering with an empty list keeps that cancellation out
-    // of the error path the settings page reports as a startup failure.
     if (!server.isActive) return []
-    const templates = await this.runRequest(server, 'mcp.resources.templates', async () =>
-      (await this.getOrCreateConnection(server, null)).listResourceTemplates(cacheMode)
+    try {
+      const entries = await list(await this.getOrCreateConnection(server, null))
+      return entries.map((entry) => ({ ...entry, serverId: server.id, serverName: server.name }))
+    } catch (error) {
+      // Disabling a server closes the connection while capability reads can still be pending.
+      let current: McpServer | undefined
+      try {
+        current = this.getServerById(serverId)
+      } catch {
+        // Preserve the original request failure if the server can no longer be read.
+      }
+      if (current && !current.isActive) return []
+      this.logFailure(server, operation, error)
+      throw error
+    }
+  }
+
+  public async listResourceTemplates(serverId: string, cacheMode: CacheMode = 'use') {
+    return this.listResourceEntries(serverId, 'mcp.resources.templates', (connection) =>
+      connection.listResourceTemplates(cacheMode)
     )
-    return templates.map((template) => ({ ...template, serverId: server.id, serverName: server.name }))
   }
 
   public async listResources(serverId: string, cacheMode: CacheMode = 'use'): Promise<McpResource[]> {
-    const server = this.getServerById(serverId)
-    // Same cancellation rule as `listResourceTemplates`: a server the user just disabled
-    // answers with nothing instead of turning the aborted startup into a failure.
-    if (!server.isActive) return []
-    try {
-      const resources = await (await this.getOrCreateConnection(server, null)).listResources(cacheMode)
-      return resources.map((resource) => ({
-        ...resource,
-        serverId: server.id,
-        serverName: server.name
-      }))
-    } catch (error) {
-      this.logFailure(server, 'mcp.resources.list', error)
-      throw error
-    }
+    return this.listResourceEntries(serverId, 'mcp.resources.list', (connection) => connection.listResources(cacheMode))
   }
 
   @TraceMethod({ spanName: 'getResource', tag: 'mcp' })

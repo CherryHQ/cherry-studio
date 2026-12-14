@@ -238,6 +238,7 @@ function isPiGatewayRoutingRefusal(error: SerializedError): boolean {
   return (
     getErrorHttpStatus(error) === undefined &&
     typeof error.message === 'string' &&
+    extractProviderRequestStatus(error.message) === undefined &&
     /cannot be routed through the internal gateway for pi agents/i.test(error.message)
   )
 }
@@ -263,6 +264,40 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   })
 
   if (!error || error.errorSource === 'local' || isPiGatewayRoutingRefusal(error)) return classify('unknown')
+
+  const providerError = isSerializedAiSdkRetryError(error) ? unwrapNestedErrors(error)[0] : error
+  if (
+    providerError?.providerErrorCode === 'reasoning_off_unsupported' &&
+    readStructuredStatus(providerError) === 422 &&
+    (readStructuredStatus(error) === undefined || readStructuredStatus(error) === 422)
+  ) {
+    return {
+      category: 'bad_request',
+      i18nKey: 'error.diagnosis.reasoning_off_unsupported',
+      navTarget: navTargetFor('bad_request', providerSuffix)
+    }
+  }
+  if (
+    providerError &&
+    (readStructuredStatus(error) === undefined || readStructuredStatus(error) === 400) &&
+    isProviderBadRequest(providerError)
+  ) {
+    const detail = getSafeProviderErrorMessage(providerError)
+    if (/\bfile_data only accepts images;\s*upload documents and text files through the Files API\b/i.test(detail)) {
+      return {
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.document_input_rejected',
+        navTarget: navTargetFor('bad_request', providerSuffix)
+      }
+    }
+    if (/\bthe model is not a VLM \(Vision Language Model\)\. Please use text-only prompts\./i.test(detail)) {
+      return {
+        category: 'model',
+        i18nKey: 'error.diagnosis.image_input_rejected',
+        navTarget: navTargetFor('model', providerSuffix)
+      }
+    }
+  }
 
   if (
     getErrorHttpStatus(error) === undefined &&
@@ -307,6 +342,22 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
 
   const claudeCodeExitCategory = getClaudeCodeExitCategory(error)
   if (claudeCodeExitCategory) return classify(claudeCodeExitCategory)
+
+  const nativeProviderPayload = /^400:\s*(\{[\s\S]*\})$/.exec(error.message ?? '')
+  if (isProviderBadRequest(error) && nativeProviderPayload) {
+    try {
+      const payload = JSON.parse(nativeProviderPayload[1]) as { error?: { code?: unknown } } | null
+      if (payload?.error?.code === 'chat_completions_disabled') {
+        return {
+          category: 'bad_request',
+          i18nKey: 'error.diagnosis.chat_completions_disabled',
+          navTarget: `/settings/provider${providerSuffix}`
+        }
+      }
+    } catch {
+      // Only a provider's parsed error code establishes the endpoint mismatch.
+    }
+  }
 
   const resolveProviderCategory = (category: ErrorCategory, source: SerializedError = error): ErrorCategory =>
     category === 'stream' && isProviderBadRequest(source) ? 'bad_request' : category

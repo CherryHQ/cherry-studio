@@ -101,6 +101,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   const registryState = useMcpRegistryState(form, () => setIsFormChanged(true), server)
 
   const [serverVersion, setServerVersion] = useState<string | null>(null)
+  const removalSucceededRef = useRef<Promise<boolean> | null>(null)
   const handledAutoEnableServerIdRef = useRef<string | null>(null)
   const loadedCapabilityTabsRef = useRef<{ serverId: string; tabs: Set<TabKey> } | null>(null)
 
@@ -321,7 +322,12 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       })
       if (!confirmed) return
 
-      await removeMcpServer()
+      const removal = removeMcpServer()
+      removalSucceededRef.current = removal.then(
+        () => true,
+        () => false
+      )
+      await removal
       toast.success(t('settings.mcp.deleteSuccess'))
       void navigate({ to: '/settings/mcp' })
     } catch (error: any) {
@@ -374,6 +380,8 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
           markCapabilityLoaded('prompts')
           markCapabilityLoaded('resources')
         } catch (error: any) {
+          // Closing the connection can reject startup before the removal IPC settles.
+          if (removalSucceededRef.current && (await removalSucceededRef.current)) return
           void popup.error({
             title: t('settings.mcp.startError'),
             content: formatMcpError(error as { message: string }),
