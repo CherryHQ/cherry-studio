@@ -136,6 +136,8 @@ export class GhosttyRuntime {
         'ghostty_search_set',
         'ghostty_search_feed',
         'ghostty_search_tick',
+        'ghostty_search_select_next',
+        'ghostty_search_select_prev',
         'ghostty_search_get',
         'ghostty_search_free'
       ])
@@ -187,6 +189,10 @@ export class GhosttyRuntime {
     this.free(budget.pointer, budget.size)
   }
 
+  remainingBudget(budget: GhosttyAllocationBudget): number {
+    return Math.min(budget.limit - budget.used, 16 * 1024 * 1024 - this.budgetBytes)
+  }
+
   allocBudget(budget: GhosttyAllocationBudget, size: number): number {
     const pointer = this.budgetAlloc(budget.id, size, 4)
     if (!pointer) throw new GhosttySearchCapacityError()
@@ -203,7 +209,7 @@ export class GhosttyRuntime {
     if (!budget) throw new Error('Unknown terminal search allocator')
     const align = 2 ** alignment
     const size = length + Math.max(0, align - 16)
-    if (budget.exhausted || size > budget.limit - budget.used || size > 16 * 1024 * 1024 - this.budgetBytes) {
+    if (budget.exhausted || size > this.remainingBudget(budget)) {
       budget.exhausted = true
       return 0
     }
