@@ -6,10 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { AppMarkdown } from '@renderer/components/markdown'
-import { translation, writing } from '@renderer/components/StreamText/settings'
-import { StreamFollow } from '@renderer/components/StreamText/StreamFollow'
-import { StreamText } from '@renderer/components/StreamText/StreamText'
-import { StreamWait } from '@renderer/components/StreamText/StreamWait'
+import { translation, writing, StreamFollow, StreamText, StreamWait } from '@renderer/components/StreamText'
 import IconButton from '@renderer/components/translate/IconButton'
 import { toast } from '@renderer/services/toast'
 import { readTextAloud } from '@renderer/services/voice'
@@ -20,7 +17,7 @@ type Props = {
   ref?: Ref<HTMLDivElement>
   translatedContent: string
   enableMarkdown: boolean
-  received?: boolean
+  scrollGuard?: React.RefObject<boolean>
   translating: boolean
   copied: boolean
   onCopy: () => void
@@ -33,7 +30,7 @@ const TranslateOutputPane = ({
   translatedContent,
   enableMarkdown,
   translating,
-  received,
+  scrollGuard,
   copied,
   onCopy,
   onExportToNotes,
@@ -100,7 +97,7 @@ const TranslateOutputPane = ({
           ref={captureRef}
           data-ui="translate.output-content"
           className="flex min-h-full flex-col p-4 pr-12 text-foreground">
-          {translating && !received && !translatedContent && <StreamWait />}
+          {translating && !translatedContent.trim() && <StreamWait />}
           <StreamText
             source={translatedContent}
             live={translating}
@@ -117,7 +114,7 @@ const TranslateOutputPane = ({
           </StreamText>
         </div>
       </ScrollArea>
-      <StreamFollow viewport={viewport} active={translating} />
+      <StreamFollow viewport={viewport} active={translating} scrollGuard={scrollGuard} />
       <div className="absolute top-4 right-3 flex">
         <IconButton
           size="sm"
@@ -168,7 +165,7 @@ const TranslateOutputPane = ({
         <IconButton
           size="sm"
           onClick={onExportToNotes}
-          disabled={!translatedContent.trim()}
+          disabled={translating || !translatedContent.trim()}
           aria-label={t('notes.save')}
           className="ml-1">
           <NotebookPen size={14} />

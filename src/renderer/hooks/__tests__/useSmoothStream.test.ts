@@ -1,6 +1,8 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { graphemes } from '@renderer/utils/streamUnits'
+
 import { useSmoothStream } from '../useSmoothStream'
 
 /**
@@ -151,6 +153,23 @@ describe('useSmoothStream', () => {
     act(() => result.current.update('Part of it, then', true))
     act(() => tick(16, 19))
     expect(lastText(onUpdate)).toBe('Part of it, then')
+  })
+
+  it('defers segmentation of an unfinished phrase across small arrivals', () => {
+    const segments = vi.spyOn(graphemes, 'segment')
+    const onUpdate = vi.fn()
+    const { result } = renderHook(() => useSmoothStream({ onUpdate, unit: 'phrase' }))
+    const phrase = 'word '.repeat(700)
+    act(() => {
+      for (let i = 0; i < 700; i++) result.current.addChunk('word ')
+    })
+    expect(onUpdate).not.toHaveBeenCalled()
+    const work = segments.mock.calls.reduce((sum, [text]) => sum + text.length, 0)
+    segments.mockRestore()
+    expect(work).toBeLessThanOrEqual(phrase.length * 2)
+    act(() => result.current.update(phrase + 'end!', true))
+    act(() => tick(16, 20))
+    expect(lastText(onUpdate)).toBe(phrase + 'end!')
   })
 
   it('reset clears the queue and does not resurrect old text', () => {

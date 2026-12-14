@@ -359,13 +359,12 @@
 /* Keep answer actions out of the tab order until the final buffered unit is visible. */
 [data-stream-action]:disabled,
 [data-stream-result]:has([data-stream-text][aria-busy='true']) [data-stream-action],
-.message-assistant:has([data-stream-text][aria-busy='true']) .MessageFooter {
+.message-assistant:has([data-stream-text][aria-busy='true']) [data-stream-action] {
   visibility: hidden;
   opacity: 0;
 }
 @media (prefers-reduced-motion: no-preference) {
-  [data-stream-action],
-  .message-assistant .MessageFooter {
+  [data-stream-action] {
     transition: opacity 200ms ease-out;
   }
 }

@@ -6,8 +6,7 @@ import type { Components } from 'streamdown'
 import { Flex, type MarkdownSource } from '@cherrystudio/ui'
 import type { ChatInputTokenKind, ChatTokenView } from '@renderer/components/composer/chatTokenView'
 import { ComposerToken, type ReadOnlyComposerFileTokenPreview } from '@renderer/components/composer/tokenView'
-import { sourceCode } from '@renderer/components/StreamText/settings'
-import { StreamText } from '@renderer/components/StreamText/StreamText'
+import { sourceCode, StreamText } from '@renderer/components/StreamText'
 import { useProjectionPart } from '@renderer/hooks/agent/useProjectionPart'
 import type { Citation } from '@renderer/types/message'
 import type { Model } from '@renderer/types/model'
@@ -510,6 +509,7 @@ const MainTextBlock: React.FC<Props> = ({
         </CollapsibleUserMessageContent>
       ) : (
         <StreamText
+          wait={!!content}
           source={content}
           live={isStreaming}
           markdown={codeLanguage === undefined}

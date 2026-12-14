@@ -1,13 +1,11 @@
-// 通用工具组件 - 减少重复代码
-
 import { Ellipsis, TriangleAlert } from 'lucide-react'
+// 通用工具组件 - 减少重复代码
 import { createContext, type ReactNode, use } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Tooltip } from '@cherrystudio/ui'
 import { SkeletonSpan } from '@renderer/components/Skeleton/InlineSkeleton'
-import { technical } from '@renderer/components/StreamText/settings'
-import { StreamText } from '@renderer/components/StreamText/StreamText'
+import { technical, StreamText } from '@renderer/components/StreamText'
 import { formatFileSize } from '@renderer/utils/file'
 
 import type { ToolExecutionState } from '../model/toolCallView'

@@ -5,7 +5,9 @@ import { streamFrameService } from '@renderer/services/StreamFrameService'
 
 import { StreamPaint } from './paint'
 import { chat, type Settings } from './settings'
+import { StreamWait } from './StreamWait'
 
+export const StreamStartContext = createContext<(() => void) | null>(null)
 export const StreamStyleContext = createContext(chat)
 
 interface Props {
@@ -14,11 +16,21 @@ interface Props {
   settings?: Settings
   markdown?: boolean
   paced?: boolean
+  wait?: boolean
   onSettled?: (settled: boolean) => void
   children?: (shown: string, busy: boolean) => ReactNode
 }
 
-export function StreamText({ source, live, settings, markdown = false, paced = false, onSettled, children }: Props) {
+export function StreamText({
+  source,
+  live,
+  settings,
+  markdown = false,
+  paced = false,
+  wait = false,
+  onSettled,
+  children
+}: Props) {
   const inherited = use(StreamStyleContext)
   const config = settings ?? inherited
   const root = useRef<HTMLDivElement>(null)
@@ -43,6 +55,11 @@ export function StreamText({ source, live, settings, markdown = false, paced = f
     if (!live && !draining) playing.current = false
     if (!paced && (live || draining)) update(source, !live)
   }, [source, live, draining, update, paced])
+  const notifyStart = use(StreamStartContext)
+  const started = !!shown.trimStart()
+  useLayoutEffect(() => {
+    if (started) notifyStart?.()
+  }, [started, notifyStart])
   const [presenting, setPresenting] = useState(busy)
   useLayoutEffect(() => {
     if (busy) {
@@ -85,14 +102,17 @@ export function StreamText({ source, live, settings, markdown = false, paced = f
   }, [shown, busy, config])
   const Container = children ? 'div' : 'span'
   return (
-    <Container
-      ref={root}
-      className="contents"
-      data-stream-text=""
-      aria-busy={active}
-      aria-live="polite"
-      aria-atomic="true">
-      {children ? children(shown, busy) : shown}
-    </Container>
+    <>
+      {wait && !notifyStart && busy && !started && <StreamWait />}
+      <Container
+        ref={root}
+        className="contents"
+        data-stream-text=""
+        aria-busy={active}
+        aria-live="polite"
+        aria-atomic="true">
+        {children ? children(shown, busy) : shown}
+      </Container>
+    </>
   )
 }

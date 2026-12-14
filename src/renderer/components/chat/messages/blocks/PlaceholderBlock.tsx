@@ -1,7 +1,7 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { StreamWait } from '@renderer/components/StreamText/StreamWait'
+import { StreamWait } from '@renderer/components/StreamText'
 
 interface PlaceholderBlockProps {
   isProcessing: boolean

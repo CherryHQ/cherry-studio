@@ -1131,7 +1131,7 @@ describe('MessagePartsRenderer', () => {
       }
     )
 
-    it('replaces an empty addressed block’s placeholder on its first suffix without a whole-row refresh', async () => {
+    it('keeps the addressed placeholder until the first complete word is presented', async () => {
       const ipc = projectionIpc()
       const store = new MessageProjectionService()
       const target = { kind: 'topic', topicId: 't' } as const
@@ -1158,11 +1158,21 @@ describe('MessagePartsRenderer', () => {
           kind: 'topic',
           type: 'parts',
           revision: 1,
-          patches: [{ type: 'part-append', partId: 'answer', text: 'First words ' }]
+          patches: [{ type: 'part-append', partId: 'answer', text: 'Hello' }]
         })
       )
+      expect(screen.getByRole('status')).toBeVisible()
+      expect(screen.queryByText('Hello')).toBeNull()
+      act(() =>
+        ipc.emit(attachment.subscriptionId, {
+          kind: 'topic',
+          type: 'parts',
+          revision: 2,
+          patches: [{ type: 'part-append', partId: 'answer', text: ' world' }]
+        })
+      )
+      await waitFor(() => expect(screen.getByTestId('mock-markdown')).toHaveTextContent('Hello'))
       expect(screen.queryByRole('status')).toBeNull()
-      await waitFor(() => expect(screen.getByTestId('mock-markdown')).toHaveTextContent('First words'))
       tree.unmount()
       stop()
     })

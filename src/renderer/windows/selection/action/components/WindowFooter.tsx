@@ -101,6 +101,7 @@ const WindowFooter: FC<FooterProps> = ({ children, content = '', loading = false
   }
 
   const handleRegenerate = () => {
+    if (loading || !onRegenerate) return
     setIsRegenerateHovered(true)
     setTimeoutTimer(
       'handleRegenerate_1',
@@ -110,20 +111,7 @@ const WindowFooter: FC<FooterProps> = ({ children, content = '', loading = false
       200
     )
 
-    if (loading && onPause) {
-      onPause()
-    }
-
-    if (onRegenerate) {
-      //wait for a little time
-      setTimeoutTimer(
-        'handleRegenerate_2',
-        () => {
-          onRegenerate()
-        },
-        200
-      )
-    }
+    setTimeoutTimer('handleRegenerate_2', onRegenerate, 200)
   }
 
   const handleCopy = () => {

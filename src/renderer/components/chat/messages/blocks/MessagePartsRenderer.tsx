@@ -21,6 +21,7 @@ import { loggerService } from '@logger'
 import type { ChatTokenView } from '@renderer/components/composer/chatTokenView'
 import type { ReadOnlyComposerFileTokenPreview } from '@renderer/components/composer/tokenView'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { StreamStartContext } from '@renderer/components/StreamText'
 import { ProjectionLayoutContext } from '@renderer/hooks/agent/ProjectionReaderProvider'
 import { ProjectionPartContext, useProjectionPart } from '@renderer/hooks/agent/useProjectionPart'
 import { messageProjectionService } from '@renderer/services/aiTransport'
@@ -1880,6 +1881,8 @@ function PendingPartContent({
   children: React.ReactNode
 }) {
   const reader = React.use(ProjectionPartContext)
+  const [started, setStarted] = React.useState(false)
+  const notifyStart = useCallback(() => setStarted(true), [])
   const visible = React.useSyncExternalStore(
     useCallback(
       (listener) => {
@@ -1890,16 +1893,22 @@ function PendingPartContent({
       },
       [ids, reader]
     ),
-    useCallback(
-      () =>
-        ids.some((id) => {
-          const part = reader?.read(id)
-          return (part?.type === 'text' || part?.type === 'reasoning') && !!part.text.trim()
-        }),
-      [ids, reader]
-    )
+    useCallback(() => {
+      for (const id of ids) {
+        const part = reader?.read(id)
+        if ((part?.type === 'text' || part?.type === 'reasoning') && part.text.trimStart()) return part.type
+      }
+      return null
+    }, [ids, reader])
   )
-  return !ids.length || visible ? children : placeholder
+  // A raw text suffix may not yet contain a complete display unit.
+  const pendingText = !!placeholder && visible !== 'reasoning' && !started
+  return (
+    <StreamStartContext value={pendingText ? notifyStart : null}>
+      {pendingText && placeholder}
+      {(!ids.length || visible) && children}
+    </StreamStartContext>
+  )
 }
 
 const MessagePartsRendererContent = React.memo(function MessagePartsRendererContent({
@@ -2179,13 +2188,22 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
             ),
     [displayEntries, empty, isActiveTurnProcessing, liveLayout]
   )
-  const emptyPlaceholder = empty && isActiveTurnProcessing && (
+  const firstPart = displayEntries.length === 1 ? displayEntries[0].part : undefined
+  const awaitingText = liveLayout
+    ? !!liveLayout.openTail && !liveLayout.history && !liveLayout.side
+    : firstPart?.type === 'text' && firstPart.state === 'streaming'
+  const emptyPlaceholder = (empty || awaitingText) && isActiveTurnProcessing && (
     <AnimatePresence mode="sync">
       <MessageCompactionStatus messageId={message.id} fallback={<ActiveTurnStatusView fallback={placeholder} />} />
     </AnimatePresence>
   )
   if (empty && !pendingIds.length) {
-    if (isActiveTurnProcessing) return emptyPlaceholder
+    if (isActiveTurnProcessing)
+      return (
+        <PendingPartContent ids={pendingIds} placeholder={emptyPlaceholder}>
+          {null}
+        </PendingPartContent>
+      )
     return (
       <MessageCompactionStatus
         messageId={message.id}

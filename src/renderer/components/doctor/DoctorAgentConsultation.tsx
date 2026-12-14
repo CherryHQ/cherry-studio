@@ -17,10 +17,7 @@ import { useSharedCacheValue } from '@data/hooks/useCache'
 import { DefaultModelSelector } from '@renderer/components/DefaultModelSelector'
 import { AppMarkdown } from '@renderer/components/markdown'
 import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
-import { translation } from '@renderer/components/StreamText/settings'
-import { StreamFollow } from '@renderer/components/StreamText/StreamFollow'
-import { StreamText } from '@renderer/components/StreamText/StreamText'
-import { StreamWait } from '@renderer/components/StreamText/StreamWait'
+import { translation, StreamFollow, StreamText } from '@renderer/components/StreamText'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useDoctorAgent } from '@renderer/hooks/doctor'
 import { useModels } from '@renderer/hooks/useModel'
@@ -290,9 +287,7 @@ function Consultation({
         <div
           ref={viewport}
           className="max-h-[55vh] space-y-3 overflow-y-auto rounded-xl border border-border bg-background p-4 text-sm">
-          {running && !state.text && !state.toolCalls.length ? (
-            <StreamWait />
-          ) : running && state.toolCalls.length > 0 ? (
+          {running && state.toolCalls.length > 0 ? (
             <div className="flex items-center gap-2 text-xs text-muted-foreground" role="status" aria-live="polite">
               <BeatLoader color="currentColor" size={4} speedMultiplier={0.8} />
               <span>{t('settings.doctor.agent.running_tool', { tool: state.toolCalls.at(-1) })}</span>
@@ -302,7 +297,13 @@ function Consultation({
           {state.status === 'canceled' ? (
             <Alert type="warning" showIcon description={t('settings.doctor.agent.canceled')} />
           ) : null}
-          <StreamText key={state.runId} live={running} source={state.text} settings={translation} markdown>
+          <StreamText
+            wait={!state.toolCalls.length}
+            key={state.runId}
+            live={running}
+            source={state.text}
+            settings={translation}
+            markdown>
             {(shown, busy) =>
               shown ? (
                 <AppMarkdown id={`doctor-agent-${state.runId}`} className="static-markdown" isStreaming={busy}>

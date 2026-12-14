@@ -56,13 +56,37 @@ function movingLetters(root: HTMLElement, text: string, births: Map<number, numb
   return letters
 }
 
+// A body-level canvas does not inherit the scrollports that clip the real text.
+function visibleBounds(parent: Element) {
+  let left = 0,
+    top = 0,
+    right = innerWidth,
+    bottom = innerHeight
+  for (let el: Element | null = parent; el; el = el.parentElement) {
+    const style = getComputedStyle(el)
+    const clipX = style.overflowX && style.overflowX !== 'visible'
+    const clipY = style.overflowY && style.overflowY !== 'visible'
+    if (style.display === 'contents' || (!clipX && !clipY)) continue
+    const bounds = el.getBoundingClientRect()
+    if (clipX) {
+      left = Math.max(left, bounds.left)
+      right = Math.min(right, bounds.right)
+    }
+    if (clipY) {
+      top = Math.max(top, bounds.top)
+      bottom = Math.min(bottom, bounds.bottom)
+    }
+  }
+  return { left, top, right, bottom }
+}
+
 export class StreamPaint {
   private births = new Map<number, number>()
   private letters: Letter[] = []
   private style = document.createElement('style')
   private names: string[] = []
   private layer?: GlyphLayer
-  private finished?: number
+  private finished = false
   private observer: MutationObserver
   private dirty = true
   private source = ''
@@ -83,7 +107,7 @@ export class StreamPaint {
 
   update(text: string, done: boolean) {
     const now = performance.now()
-    if (done && this.finished !== undefined) {
+    if (done && this.finished) {
       this.source = text
       return
     }
@@ -94,7 +118,7 @@ export class StreamPaint {
       this.observer.observe(this.root, { childList: true, subtree: true, characterData: true })
       this.dirty = true
     }
-    this.finished = done ? (this.finished ?? now) : undefined
+    this.finished = done
     if (!this.births.size) return
     // Apply the first style before paint, including when React replaces an existing text node.
     if (this.observer.takeRecords().length || !this.letters.length) this.draw(now)
@@ -145,7 +169,7 @@ export class StreamPaint {
       this.dirty = false
     }
     const dark = document.documentElement.classList.contains('dark') || !!this.root.closest('.dark')
-    let needsFrame = this.finished !== undefined
+    const clips = new Map<Element, ReturnType<typeof visibleBounds>>()
     const standIns: {
       rect: DOMRect
       style: CSSStyleDeclaration
@@ -163,7 +187,8 @@ export class StreamPaint {
       if (!parent) continue
       const age = Math.max(0, now - birth)
       const s = code && this.settings.effect !== 'decode' ? sourceCode : this.settings
-      const d = distance + (this.finished === undefined ? 0 : ((now - this.finished) * s.speed) / 1000)
+      // Keep the front moving during provider stalls, even if the task itself remains live.
+      const d = Math.max(distance, (age * s.speed) / 1000)
       distance += letter.count
       const style = styles.get(parent) ?? getComputedStyle(parent)
       styles.set(parent, style)
@@ -177,7 +202,17 @@ export class StreamPaint {
       } else if (s.effect === 'decode') {
         if (d >= s.tail) continue
         const rect = range.getBoundingClientRect()
-        if (!rect.width || !rect.height || rect.bottom < 0 || rect.top > innerHeight) continue
+        const clip = clips.get(parent) ?? visibleBounds(parent)
+        clips.set(parent, clip)
+        if (
+          !rect.width ||
+          !rect.height ||
+          rect.left < clip.left ||
+          rect.right > clip.right ||
+          rect.top < clip.top ||
+          rect.bottom > clip.bottom
+        )
+          continue
         standIns.push({ rect, style, text, index, d })
         rule = 'color:transparent'
       } else {
@@ -192,7 +227,6 @@ export class StreamPaint {
             ? `color: transparent;text-shadow:0 ${rise ? (s.distance / 16) * (1 - progress) : 0}em ${blur}em ${ink}`
             : `color:${ink}`
       }
-      if (s.effect !== 'soft') needsFrame = true
       active.add(index)
       const ranges = groups.get(rule) ?? []
       ranges.push(range)
@@ -231,6 +265,6 @@ export class StreamPaint {
       layer.fit(standIns.map((p) => p.rect))
       for (const p of standIns) layer.draw(p.rect, p.style, p.text, p.index, p.d, now, this.settings, dark)
     }
-    if (needsFrame) streamFrameService.request(this.draw)
+    streamFrameService.request(this.draw)
   }
 }

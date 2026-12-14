@@ -35,6 +35,7 @@ export class GlyphLayer {
   }
 
   clear() {
+    this.context.resetTransform()
     this.context.clearRect(0, 0, this.canvas.width, this.canvas.height)
   }
 
@@ -91,6 +92,11 @@ export class GlyphLayer {
     const t = distance / settings.tail
     ctx.fillStyle = accent(300 + 120 * (0.5 - t), dark)
     ctx.globalAlpha = (settings.strength / 100) * (0.55 + 0.45 * t)
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(rect.left * ratio, rect.top * ratio, width, height)
+    ctx.clip()
     ctx.fillText(char, x + width / 2, y, width * 0.96)
+    ctx.restore()
   }
 }

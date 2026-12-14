@@ -237,7 +237,6 @@ const TranslatePage: FC = () => {
   const {
     reset: resetOutputStream,
     update: smoothUpdate,
-    received,
     pending: displayPending
   } = useSmoothStream({
     onUpdate: setTranslateOutput,
@@ -366,6 +365,7 @@ const TranslatePage: FC = () => {
   }, [setOutputCopied, t, translateOutput])
 
   const onExportOutputToNotes = useCallback(() => {
+    if (isTranslating || displayPending) return
     const translationResult = translateOutput.trim()
     if (!translationResult) return
 
@@ -374,7 +374,7 @@ const TranslatePage: FC = () => {
         logger.error('Failed to export output to notes:', error as Error)
       }
     )
-  }, [notesPath, translateOutput])
+  }, [notesPath, translateOutput, isTranslating, displayPending])
 
   const translate = useCallback(
     async (
@@ -1052,7 +1052,7 @@ const TranslatePage: FC = () => {
                       ocrRequired: pdfTextOcrRequired,
                       content: (
                         <TranslateOutputPane
-                          received={received}
+                          scrollGuard={isProgrammaticScroll}
                           key={outputRevision}
                           ref={outputTextRef}
                           translatedContent={translateOutput}
@@ -1101,7 +1101,7 @@ const TranslatePage: FC = () => {
             </section>
             <section className="flex min-h-0 min-w-0 flex-col border-border-subtle border-l">
               <TranslateOutputPane
-                received={received}
+                scrollGuard={isProgrammaticScroll}
                 key={outputRevision}
                 ref={outputTextRef}
                 translatedContent={translateOutput}

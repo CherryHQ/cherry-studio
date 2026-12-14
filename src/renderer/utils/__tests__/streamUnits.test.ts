@@ -38,10 +38,16 @@ describe('stream boundaries', () => {
       expect(splitStream(prefix, 'word', false, '', true).chunks).toEqual([])
     }
     const first = splitStream('```ts\nlet x = 1\na.b', 'phrase', false, '', true)
-    expect(first.chunks.map((c) => c.text)).toEqual(['```ts\nlet x = 1\n', 'a', '.', 'b'])
+    expect(first.chunks.map((c) => c.text)).toEqual(['```ts\n', ...Array.from('let x = 1\na.b')])
     const next = splitStream('\n```\nNext sentence. More', 'phrase', false, first.fence, true)
     expect(next.chunks.map((c) => c.text)).toEqual(['\n', '```\n', 'Next sentence.'])
     expect(next.rest).toBe(' More')
+  })
+  it('returns to prose after an empty fence', () => {
+    const split = splitStream('```ts\n```\nNext phrase. More', 'phrase', false, '', true)
+    expect(split.chunks.map((c) => c.text)).toEqual(['```ts\n', '```\n', 'Next phrase.'])
+    expect(split.rest).toBe(' More')
+    expect(split.fence).toBe('')
   })
   it.each([
     ['`call(', 'x.y)`'],

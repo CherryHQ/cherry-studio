@@ -4,8 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import type { GenericToolCall, ToolContentBlock } from '@cherrystudio/agent-runtime/tools'
 import { Button, ScrollArea } from '@cherrystudio/ui'
-import { technical } from '@renderer/components/StreamText/settings'
-import { StreamText } from '@renderer/components/StreamText/StreamText'
+import { technical, StreamText } from '@renderer/components/StreamText'
 import { tryFileUrlToPath } from '@shared/utils/file'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 

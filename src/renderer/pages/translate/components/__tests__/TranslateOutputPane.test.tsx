@@ -118,6 +118,18 @@ describe('TranslateOutputPane', () => {
     expect(await screen.findByText('stream.thinking')).toBeInTheDocument()
   })
 
+  it('prevents saving a prefix while the last translation units are draining', () => {
+    const props = baseProps()
+    const view = render(<TranslateOutputPane {...props} translating translatedContent="partial" />)
+    const save = screen.getByRole('button', { name: 'notes.save' })
+    expect(save).toBeDisabled()
+    fireEvent.click(save)
+    expect(props.onExportToNotes).not.toHaveBeenCalled()
+    view.rerender(<TranslateOutputPane {...props} translatedContent="partial and final" />)
+    fireEvent.click(screen.getByRole('button', { name: 'notes.save' }))
+    expect(props.onExportToNotes).toHaveBeenCalledOnce()
+  })
+
   it('shows translated content length and an enabled copy button', () => {
     const props = baseProps()
     props.translatedContent = 'partial output'

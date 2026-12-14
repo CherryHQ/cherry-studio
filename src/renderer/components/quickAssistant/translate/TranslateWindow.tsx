@@ -8,10 +8,7 @@ import { useTranslation } from 'react-i18next'
 import { ScrollArea } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import LanguageSelect from '@renderer/components/LanguageSelect'
-import { translation } from '@renderer/components/StreamText/settings'
-import { StreamFollow } from '@renderer/components/StreamText/StreamFollow'
-import { StreamText } from '@renderer/components/StreamText/StreamText'
-import { StreamWait } from '@renderer/components/StreamText/StreamWait'
+import { translation, StreamFollow, StreamText, StreamWait } from '@renderer/components/StreamText'
 import { useTranslate } from '@renderer/hooks/translate'
 import { useDefaultModel } from '@renderer/hooks/useModel'
 import { useSmoothStream } from '@renderer/hooks/useSmoothStream'
@@ -38,8 +35,7 @@ const Translate: FC<Props> = ({ text }) => {
   const {
     reset: resetSmoothStream,
     update: updateSmoothStream,
-    pending,
-    received
+    pending
   } = useSmoothStream({
     onUpdate: setResult,
     streamDone: !isTranslating,
@@ -85,9 +81,7 @@ const Translate: FC<Props> = ({ text }) => {
       <div className="relative flex w-full flex-1 overflow-hidden">
         {isEmpty(result) ? (
           isTranslating || pending ? (
-            received ? null : (
-              <StreamWait />
-            )
+            <StreamWait />
           ) : (
             <div className="text-foreground-tertiary italic">{t('translate.output.placeholder')}...</div>
           )

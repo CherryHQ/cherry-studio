@@ -6,10 +6,7 @@ import { useMessageListRenderConfig } from '@renderer/components/chat/messages/h
 import { useMessagePlatformActions } from '@renderer/components/chat/messages/hooks/useMessagePlatformActions'
 import { MessageContentProvider } from '@renderer/components/chat/messages/MessageContentProvider'
 import type { MessageListActions, MessageListItem } from '@renderer/components/chat/messages/types'
-import { chat, writing } from '@renderer/components/StreamText/settings'
-import { StreamFollow } from '@renderer/components/StreamText/StreamFollow'
-import { StreamStyleContext } from '@renderer/components/StreamText/StreamText'
-import { StreamWait } from '@renderer/components/StreamText/StreamWait'
+import { chat, writing, StreamFollow, StreamStyleContext, StreamWait } from '@renderer/components/StreamText'
 import type { Assistant } from '@renderer/types/assistant'
 import type { CherryMessagePart } from '@shared/data/types/message'
 

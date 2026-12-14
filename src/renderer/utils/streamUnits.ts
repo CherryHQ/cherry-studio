@@ -50,16 +50,9 @@ export function splitStream(
     const marker = markdown && /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1]
     if (marker && (!fence || marker.startsWith(fence))) {
       if (!done && (newline < 0 || (!fence && source.indexOf('\n', end) < 0))) break
-      if (!fence && newline >= 0) {
-        const next = source.indexOf('\n', end)
-        cursor = next < 0 ? source.length : next + 1
-        emit(cursor)
-        fence = marker
-      } else {
-        emit(end)
-        fence = ''
-        cursor = end
-      }
+      emit(end)
+      fence = fence ? '' : marker
+      cursor = end
       continue
     }
     if (fence) emit(end, true)

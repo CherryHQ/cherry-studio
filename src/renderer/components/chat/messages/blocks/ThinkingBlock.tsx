@@ -2,9 +2,7 @@ import { type CSSProperties, memo, useCallback, useEffect, useId, useMemo, useRe
 import { useTranslation } from 'react-i18next'
 
 import { type MarkdownSource, ScrollArea } from '@cherrystudio/ui'
-import { technical } from '@renderer/components/StreamText/settings'
-import { StreamFollow } from '@renderer/components/StreamText/StreamFollow'
-import { StreamText } from '@renderer/components/StreamText/StreamText'
+import { technical, StreamFollow, StreamText } from '@renderer/components/StreamText'
 import { useProjectionPart } from '@renderer/hooks/agent/useProjectionPart'
 import type { CherryMessagePart } from '@shared/data/types/message'
 

@@ -2,8 +2,7 @@ import { ListTodo } from 'lucide-react'
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { technical } from '@renderer/components/StreamText/settings'
-import { StreamText } from '@renderer/components/StreamText/StreamText'
+import { technical, StreamText } from '@renderer/components/StreamText'
 import { LocalAgentPlanSchema } from '@shared/ai/localAgent'
 
 import ChatMarkdown from '../markdown/ChatMarkdown'

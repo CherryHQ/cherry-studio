@@ -35,7 +35,6 @@ function createQueue(text: string) {
 }
 
 export function useSmoothStream(options: UseSmoothStreamOptions) {
-  const [received, setReceived] = useState(!!options.initialText)
   const [pending, setPending] = useState(false)
   const config = useRef(options)
   const state = useRef<ReturnType<typeof createQueue> | null>(null)
@@ -91,7 +90,6 @@ export function useSmoothStream(options: UseSmoothStreamOptions) {
     (text = '') => {
       streamFrameService.cancel(tick)
       setPending(false)
-      setReceived(!!text)
       state.current = createQueue(text)
       config.current.onUpdate(text)
     },
@@ -107,9 +105,23 @@ export function useSmoothStream(options: UseSmoothStreamOptions) {
         q = state.current = createQueue(q.shown)
       }
       const { unit = 'letter', markdown } = config.current
-      if (!q.source && source) setReceived(true)
+      const delta = source.slice(q.source.length)
+      // An unfinished phrase needs no segmentation until a boundary or technical token can appear.
+      if (
+        !done &&
+        unit === 'phrase' &&
+        !q.fence &&
+        !q.continuation &&
+        !/[,.;:!?，。；：！？、\n`]/u.test(delta) &&
+        !/[.,:]$/.test(q.rest)
+      ) {
+        q.done = false
+        q.rest += delta
+        q.source = source
+        return
+      }
       const { chunks, rest, fence, continuation } = splitStream(
-        q.rest + source.slice(q.source.length),
+        q.rest + delta,
         unit,
         done,
         q.fence,
@@ -145,5 +157,5 @@ export function useSmoothStream(options: UseSmoothStreamOptions) {
     if (q.backlog) streamFrameService.request(tick)
     return () => streamFrameService.cancel(tick)
   }, [options.streamDone, tick, update])
-  return { addChunk, update, reset, pending, received }
+  return { addChunk, update, reset, pending }
 }

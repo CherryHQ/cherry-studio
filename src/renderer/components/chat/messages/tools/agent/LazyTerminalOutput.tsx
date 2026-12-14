@@ -1,7 +1,6 @@
 import { lazy, Suspense } from 'react'
 
-import { technical } from '@renderer/components/StreamText/settings'
-import { StreamText } from '@renderer/components/StreamText/StreamText'
+import { technical, StreamText } from '@renderer/components/StreamText'
 
 import { useIsStreaming } from '../shared/GenericTools'
 
