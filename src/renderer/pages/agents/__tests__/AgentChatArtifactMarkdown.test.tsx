@@ -57,10 +57,15 @@ function ArtifactMessage({ onCommit }: { onCommit?: (disabled: string | null) =>
         toolResponses={[
           {
             id: 'report-brief',
-            toolCallId: 'report-brief',
-            tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
-            status: 'done',
-            arguments: { artifacts: [{ path: artifactPath }] }
+            identity: {
+              toolCallId: 'report-brief',
+              wireName: 'report_artifacts',
+              displayName: 'report_artifacts',
+              toolType: 'builtin'
+            },
+            input: { artifacts: [{ path: artifactPath }] },
+            execution: { phase: 'done', output: { storage: 'inline', raw: undefined, isError: false } },
+            turnEnded: false
           }
         ]}
       />
