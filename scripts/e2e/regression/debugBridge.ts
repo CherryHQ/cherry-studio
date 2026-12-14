@@ -20,13 +20,43 @@ const OWNED_APPLICATION_EXPRESSION = `(() => {
   const namedApplication = modules.map(module => module.exports?.application).find(isApplication)
   if (namedApplication) return namedApplication
 
-  // Production builds can rename the singleton's internal export.
+  // Production builds rename internal exports, and some launchers leave
+  // process.mainModule pointing outside the app's own module directory, so a
+  // directory match cannot be required. Collect every candidate instead.
+  const matches = []
   for (const module of modules) {
-    if (module.path !== process.mainModule.path) continue
-    const application = Object.values(module.exports ?? {}).find(isApplication)
-    if (application) return application
+    let values
+    try {
+      values = Object.values(module.exports ?? {})
+    } catch {
+      continue
+    }
+    const application = values.find(isApplication)
+    if (application) matches.push({ module, application })
   }
-  throw new Error('Owned Cherry Studio application singleton is unavailable')
+  if (matches.length > 0) {
+    const sameDirectory = matches.find(match => match.module.path === process.mainModule.path)
+    if (sameDirectory) return sameDirectory.application
+    const applicationChunk = matches.find(match => String(match.module.filename).includes('Application'))
+    if (applicationChunk) return applicationChunk.application
+    return matches[0].application
+  }
+
+  const applicationModule = modules.find(module => String(module.filename).includes('Application'))
+  throw new Error(
+    'Owned Cherry Studio application singleton is unavailable; ' +
+      JSON.stringify({
+        modules: modules.length,
+        mainModulePath: process.mainModule && process.mainModule.path,
+        applicationModule: applicationModule
+          ? {
+              path: applicationModule.path,
+              filename: String(applicationModule.filename).split('/').pop(),
+              exportKeys: Object.keys(applicationModule.exports ?? {})
+            }
+          : null
+      })
+  )
 })()`
 
 export const CHERRYIN_CALLBACK = 'http://127.0.0.1:29873/oauth/callback'
