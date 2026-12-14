@@ -210,6 +210,7 @@ describe('classifyError', () => {
   // #24565: Pi internal gateway routing refusals must not fall back to generic stream/network guidance.
   it.each([
     'Provider "deepseek" cannot be routed through the internal gateway for pi agents',
+    'Provider "deepseek" cannot be routed through the internal gateway for pi agents (last response: HTTP 400)',
     'Provider "network-proxy" cannot be routed through the internal gateway for pi agents',
     'Model "deepseek-flash" on provider "deepseek" cannot be routed through the internal gateway for pi agents'
   ])('keeps Pi internal gateway routing refusals out of stream guidance even without errorSource (%s)', (message) => {

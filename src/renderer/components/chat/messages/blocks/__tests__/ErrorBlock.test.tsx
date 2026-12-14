@@ -190,6 +190,21 @@ describe('ErrorBlock', () => {
   it.each([
     'Provider "deepseek" cannot be routed through the internal gateway for pi agents',
     'unsupported request parameter'
+  ])('keeps the provider settings link for a streamed HTTP 400: %s (#27624)', async (detail) => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    const error = { name: 'StreamError', message: `HTTP 400: ${detail}`, stack: null, streamStage: 'response-stream' }
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+    expect(screen.getByText('error.diagnosis.bad_request')).toBeVisible()
+    expect(screen.getByText(detail, { exact: false })).toBeVisible()
+    await userEvent.setup().click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
+  })
+
+  it.each([
+    'Provider "deepseek" cannot be routed through the internal gateway for pi agents',
+    'unsupported request parameter'
   ])('shows bad request guidance and provider settings for a serialized HTTP 400: %s', async (providerMessage) => {
     const user = userEvent.setup()
     const navigateErrorTarget = vi.fn()
