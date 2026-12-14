@@ -131,6 +131,48 @@ describe.skipIf(process.platform === 'win32')('TerminalHost real executions', { 
     }
   })
 
+  it('keeps long PTY output readable past five thousand rows through the ordinary view path', async () => {
+    const item = createHost()
+    const id = terminalResourceId.parse(randomUUID())
+    try {
+      await item.run({ kind: 'bind', context })
+      await item.run({
+        kind: 'start',
+        id,
+        context,
+        retention: { kind: 'session' },
+        launch: {
+          kind: 'pty',
+          shell: 'bash',
+          file: '/bin/bash',
+          args: ['--noprofile', '--norc', '-c', "printf 'LINE_%05d output\\n' {0..9999}"],
+          cwd: root,
+          env: { PATH: '/usr/bin:/bin' },
+          cols: 160,
+          rows: 24
+        }
+      })
+      await expect.poll(() => item.states.get(id)?.cleanup).toBe('confirmed')
+      const input = { host: item.host.init.host, id, viewId: randomUUID(), rowStart: 0, revision: null }
+      const first = item.host.view({ ...input, offset: 20000 })
+      expect(first.sourceTotal).toBeGreaterThanOrEqual(10000)
+      expect(first.scrollOffset).toBeGreaterThan(5000)
+      expect(first.snapshot.rowData[0].text).toBe('LINE_00000 output')
+      expect(first.scrollOffset).toBe(first.sourceTotal! - first.snapshot.rows)
+      let bottom = item.host.view({ ...input, offset: 0 })
+      const texts = bottom.snapshot.rowData.map((row) => row.text)
+      let rowStart = bottom.rowIndices.length
+      while (!bottom.complete) {
+        bottom = item.host.view({ ...input, offset: 0, revision: bottom.revision, rowStart })
+        texts.push(...bottom.snapshot.rowData.map((row) => row.text))
+        rowStart += bottom.rowIndices.length
+      }
+      expect(texts).toContain('LINE_09999 output')
+    } finally {
+      await item.dispose()
+    }
+  })
+
   it('answers a burst of terminal queries without closing the PTY', async () => {
     const item = createHost()
     const id = terminalResourceId.parse(randomUUID())
@@ -240,6 +282,48 @@ describe.skipIf(process.platform === 'win32')('TerminalHost real executions', { 
         reason: 'closing'
       })
       expect(item.states.get(id)?.process).toEqual({ kind: 'exited', exitCode: null, signal: 15 })
+    } finally {
+      await item.dispose()
+    }
+  })
+
+  it('forwards focus changes byte-for-byte only from the current user controller', async () => {
+    const item = createHost()
+    const id = terminalResourceId.parse(randomUUID())
+    try {
+      await item.run({ kind: 'bind', context })
+      await item.run({
+        kind: 'start',
+        id,
+        context,
+        retention: { kind: 'session' },
+        launch: {
+          kind: 'pty',
+          shell: 'bash',
+          file: '/bin/bash',
+          args: [
+            '--noprofile',
+            '--norc',
+            '-c',
+            "stty raw -echo; printf '\\033[?1004hREADY'; dd bs=1 count=6 2>/dev/null | od -An -tx1"
+          ],
+          cwd: root,
+          env: { PATH: '/usr/bin:/bin' },
+          cols: 80,
+          rows: 24
+        }
+      })
+      const output = () => Buffer.from(item.host.read(item.host.init.host, id, 0, 1024).data).toString()
+      await expect.poll(output).toContain('READY')
+      await item.run({ kind: 'control', id, actor: { kind: 'user' }, controlRevision: 0, target: { kind: 'user' } })
+      const focus = { kind: 'focus', id, actor: { kind: 'user' }, controlRevision: 1 } as const
+      expect(await item.run({ ...focus, controlRevision: 0, focused: true })).toMatchObject({
+        kind: 'rejected',
+        reason: 'stale_control'
+      })
+      await item.run({ ...focus, focused: false })
+      await item.run({ ...focus, focused: true })
+      await expect.poll(() => output().replace(/\s/g, '')).toContain('READY1b5b4f1b5b49')
     } finally {
       await item.dispose()
     }

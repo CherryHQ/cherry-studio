@@ -18,29 +18,37 @@ export function ghosttyKeyForCode(code: string): number {
 }
 
 export function ghosttyKeyForEvent(event: Pick<KeyboardEvent, 'code' | 'key'>): number {
-  // Android browsers can omit the physical code for keys such as Backspace.
-  return ghosttyKeyForCode(event.code) || ghosttyKeyForCode(event.key)
+  // Preserve the keypad identity even when Num Lock turns a digit into a navigation key.
+  if (event.code.startsWith('Numpad')) {
+    const key = event.key === 'Clear' ? 'Begin' : event.key
+    return ghosttyKeyForCode('Numpad' + key) || ghosttyKeyForCode(event.code)
+  }
+  return ghosttyKeyForCode(event.key) || ghosttyKeyForCode(event.code)
 }
 
 export interface GhosttyKeyboardLayoutMap {
   get(code: string): string | undefined
 }
 
-let keyboardLayoutMapPromise: Promise<GhosttyKeyboardLayoutMap | undefined> | undefined
-
-export function loadGhosttyKeyboardLayoutMap(): Promise<GhosttyKeyboardLayoutMap | undefined> {
-  if (keyboardLayoutMapPromise) return keyboardLayoutMapPromise
-  const browserNavigator = globalThis.navigator as
-    | (Navigator & {
-        readonly keyboard?: {
-          getLayoutMap(): Promise<GhosttyKeyboardLayoutMap>
-        }
-      })
-    | undefined
-  const keyboard = browserNavigator?.keyboard
-  const promise = keyboard?.getLayoutMap().catch(() => undefined) ?? Promise.resolve(undefined)
-  keyboardLayoutMapPromise = promise
-  return promise
+export function observeKeyboardLayout(update: (map?: GhosttyKeyboardLayoutMap) => void) {
+  const keyboard = (
+    navigator as Navigator & {
+      keyboard?: EventTarget & { getLayoutMap(): Promise<GhosttyKeyboardLayoutMap> }
+    }
+  ).keyboard
+  if (!keyboard?.getLayoutMap) return
+  let revision = 0
+  const refresh = async () => {
+    const current = ++revision
+    const map = await keyboard.getLayoutMap().catch(() => undefined)
+    if (revision === current) update(map)
+  }
+  void refresh()
+  keyboard.addEventListener('layoutchange', refresh)
+  return () => {
+    revision++
+    keyboard.removeEventListener('layoutchange', refresh)
+  }
 }
 
 // Browsers omit consumed modifiers; macOS Option composes layout characters too.

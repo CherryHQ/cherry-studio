@@ -16,7 +16,6 @@ import {
 } from '@renderer/components/chat/panes/Shell'
 import { SessionBrowserView } from '@renderer/components/SessionBrowserView'
 import { ShellExecutionActions } from '@renderer/components/terminal/ShellExecutionActions'
-import { TerminalPane } from '@renderer/components/terminal/TerminalPane'
 import {
   TerminalResourcesProvider,
   useTerminalResources
@@ -53,7 +52,6 @@ const original: TerminalResourceView = {
 }
 let resources: TerminalResourceView[]
 let requests: string[]
-let recovered: boolean
 let creation: Promise<void> | undefined
 let limited: boolean
 let rejectCreation: boolean
@@ -63,19 +61,11 @@ let stopCalls: number
 let stopCompleted: boolean
 let fileCloseWait: Promise<boolean> | undefined
 let fileCloseStarted: boolean
-const record = {
-  id: '33333333-3333-4333-8333-333333333333',
-  sessionId: 'purged-conversation',
-  cwd: '/retained/old-workspace',
-  owner: { kind: 'terminal', resourceId: original.id, generation: '44444444-4444-4444-8444-444444444444' },
-  createdAt: 1
-}
 beforeEach(() => {
   resetPopupMocks()
   browser.declare('resource-tabs-test', 'resource-tab-owner')
   resources = [{ ...original }]
   requests = []
-  recovered = false
   creation = undefined
   limited = false
   rejectCreation = false
@@ -116,13 +106,6 @@ beforeEach(() => {
           )
         : resources
       return { ok: true, data: { resources: items, truncated: limited } }
-    }
-    if (route === 'terminal.cleanup.status')
-      return { ok: true, data: { count: recovered ? 1 : 0, recoveryFailed: false } }
-    if (route === 'terminal.cleanup.list') return { ok: true, data: recovered ? [record] : [] }
-    if (route === 'terminal.cleanup.retry') {
-      expect(payload).toEqual({ id: record.id })
-      return { ok: true, data: { status: 'unavailable' } }
     }
     if (route === 'terminal.create' && rejectCreation) {
       expect(payload).toEqual({
@@ -227,7 +210,6 @@ function Content({ attachment = false, emptyFiles = false }: { attachment?: bool
       <output aria-label="Terminal control revision">{terminal.resources[0]?.controlRevision}</output>
       <output aria-label="Selected terminal">{terminal.tabs.selectedTerminalId}</output>
       <output aria-label="Selected file mode">{selectedFile?.previewType ?? 'artifact'}</output>
-      {terminal.selectedCleanupId && <TerminalPane sessionId="resource-tabs-test" active />}
     </>
   )
 }
@@ -553,21 +535,6 @@ it('promotes a pending Bash call without opening a tab or re-executing the comma
   expect(resources[0].retention).toEqual({ kind: 'session' })
   expect(requests.filter((route) => route === 'terminal.promote')).toEqual(['terminal.promote'])
   expect(requests).not.toContain('terminal.create')
-})
-
-it('keeps recovered cleanup discoverable after its conversation was purged and retry is unavailable', async () => {
-  resources = []
-  recovered = true
-  const user = userEvent.setup()
-  mount()
-  await user.click(screen.getByRole('button', { name: t('agent.resources.open_create') }))
-  await user.click(await screen.findByRole('menuitem', { name: record.cwd }))
-  expect(await screen.findByText(t('terminal.cleanup.protected'))).toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: t('terminal.retry_close') }))
-  await waitFor(() => expect(screen.getByRole('button', { name: t('terminal.retry_close') })).toBeEnabled())
-  expect(screen.getByText(t('terminal.cleanup.protected'))).toBeInTheDocument()
-  expect(requests).toContain('terminal.cleanup.retry')
-  expect(requests).not.toContain('terminal.stop')
 })
 
 it('does not apply an old close receipt to another conversation', async () => {

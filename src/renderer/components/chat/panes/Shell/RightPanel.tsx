@@ -518,16 +518,13 @@ function RightPanelEntry({
   entry: ResolvedRightPanelEntry
   scope: unknown
 }) {
-  const [renderFailed, setRenderFailed] = useState(false)
   const Panel = entry.component
-  const showFallbackHeader = renderFailed && entry.headerMode === 'content'
 
   return (
     // Hiding through Activity sets display:none, so the fade replays every time the panel is shown.
     <div className="flex h-full min-h-0 flex-col overflow-hidden animate-in fade-in-0 duration-150 motion-reduce:animate-none">
-      {showFallbackHeader ? <RightPanelHeader canMaximize={entry.canMaximize} title={entry.title} /> : null}
       <div className="min-h-0 flex-1 overflow-hidden">
-        <ErrorBoundary onError={() => setRenderFailed(true)}>
+        <ErrorBoundary>
           <Panel active={active} panelId={entry.id} scope={scope} />
         </ErrorBoundary>
       </div>
