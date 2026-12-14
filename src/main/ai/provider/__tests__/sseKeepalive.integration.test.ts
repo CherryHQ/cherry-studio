@@ -222,3 +222,52 @@ it.each([
   const trace = readFailedHttpTrace(attempt.topicId, attempt.messageId, attempt.reference)
   expect(trace?.spans.map((span) => span.response)).toStrictEqual([expected])
 })
+
+it.each([
+  [
+    'CR keepalive before error',
+    'data: {"choices":[]}\r\r' +
+      wrappedCr +
+      'event: error\r' +
+      'data: {"error":{"message":"failed","access_token":"TOKENVALUE_ABC123"}}\r\r' +
+      'data: [DONE]\r\r',
+    'data: {"choices":[]}\n\n: <omitted keepalive>\nevent: error\ndata: {"error":{"message":"failed","access_token":"<redacted>"}}\n\ndata: [DONE]\n\n'
+  ],
+  [
+    'CR leading keepalive before error',
+    wrappedCr +
+      'event: error\r' +
+      'data: {"error":{"message":"failed","access_token":"TOKENVALUE_ABC123"}}\r\r' +
+      'data: [DONE]\r\r',
+    ': <omitted keepalive>\nevent: error\ndata: {"error":{"message":"failed","access_token":"<redacted>"}}\n\ndata: [DONE]\n\n'
+  ],
+  [
+    'CR keepalive before multiline error',
+    wrappedCr +
+      'data: {"error":{"message":"failed","access_token":\r' +
+      'data: "TOKENVALUE_ABC123"\r' +
+      'data: }}\r\r' +
+      'data: [DONE]\r\r',
+    ': <omitted keepalive>\n' +
+      'data: {"error":{"message":"failed","access_token":"<redacted>"}}\n\n' +
+      'data: [DONE]\n\n'
+  ],
+  [
+    'CR keepalive before error with an unprefixed sensitive continuation',
+    wrappedCr +
+      'data: {"error":{"message":"failed",\r' +
+      '  "access_token":"TOKENVALUE_ABC123",\r' +
+      'data: "code":400}}\r\r' +
+      'data: [DONE]\r\r',
+    ': <omitted keepalive>\n' + 'data: <omitted incomplete or non-JSON event>\n\n' + 'data: [DONE]\n\n'
+  ]
+] as const)('redacts failed HTTP traces for %s', async (name, body, expectedBody) => {
+  const attempt = beginProviderExchangeAttempt('topic', 'assistant', 'execution')
+  const result = await run(name, [body], attempt)
+  expect(result.error).toMatchObject({ message: 'failed' })
+  expect(result.finish).toBeUndefined()
+  finishProviderExchangeAttempt(attempt, true)
+  const trace = readFailedHttpTrace(attempt.topicId, attempt.messageId, attempt.reference)
+  expect(trace?.spans).toHaveLength(1)
+  expect(trace?.spans[0]?.response.body).toBe(expectedBody)
+})

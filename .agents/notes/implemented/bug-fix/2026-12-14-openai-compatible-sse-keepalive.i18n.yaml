@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-14-openai-compatible-sse-keepalive.md
-2026-12-14-openai-compatible-sse-keepalive.md: 7375b3d465c2fc593ee6a554d99dda0ccd7c8ea6
-2026-12-14-openai-compatible-sse-keepalive.zh.md: 30eb6c07eb716a0670ec4a3f2375f459e851d6c3
+2026-12-14-openai-compatible-sse-keepalive.md: a5a984b27ac0ffec9423d0e79e7e47b525d158da
+2026-12-14-openai-compatible-sse-keepalive.zh.md: 9af0203a6b9b334a08f1a7e74966f2054ccc69fc
