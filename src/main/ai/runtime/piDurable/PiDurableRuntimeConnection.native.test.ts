@@ -94,7 +94,6 @@ import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards
 import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { ConversationImportService } from '@main/services/conversationImport/ConversationImportService'
-import { terminalConversationId } from '@main/services/terminal/contracts'
 import * as commandResolver from '@main/utils/commandResolver'
 import { getShellEnv } from '@main/utils/shellEnv'
 // oxlint-disable-next-line no-restricted-imports -- Run the renderer reducer against real Main and native events in the integration test.
@@ -1899,6 +1898,7 @@ describe('desktop Pi Durable connection', () => {
     'links retained Code Mode Bash to its native terminal execution',
     { tags: ['native/macos'] },
     async () => {
+      const { terminalConversationId } = await import('@main/services/terminal/contracts')
       setScript([
         assistantReply(
           [toolCallPart('script', 'codemode', { code: "await tools.bash({command:'printf nested-terminal'})" })],
