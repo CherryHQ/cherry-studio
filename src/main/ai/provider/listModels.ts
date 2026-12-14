@@ -673,6 +673,36 @@ function normalizeEndpointTypes(values: string[] | undefined): EndpointType[] | 
   return endpointTypes.length > 0 ? endpointTypes : undefined
 }
 
+function parseUrlOrigin(url: string): string | null {
+  try {
+    return new URL(url).origin
+  } catch {
+    return null
+  }
+}
+
+function restrictEndpointTypesToCatalogOrigin(
+  provider: Provider,
+  catalogUrl: string,
+  endpointTypes: EndpointType[] | undefined
+): EndpointType[] | undefined {
+  if (!endpointTypes?.length) {
+    return undefined
+  }
+
+  const catalogOrigin = parseUrlOrigin(catalogUrl)
+  if (!catalogOrigin) {
+    return undefined
+  }
+
+  const sameOriginEndpoints = endpointTypes.filter((endpointType) => {
+    const targetOrigin = parseUrlOrigin(getBaseUrl(provider, endpointType))
+    return targetOrigin !== null && targetOrigin === catalogOrigin
+  })
+
+  return sameOriginEndpoints.length > 0 ? sameOriginEndpoints : undefined
+}
+
 const newApiFetcher: ModelFetcher = {
   match: (p) =>
     p.id === SystemProviderIds['new-api'] ||
@@ -690,6 +720,40 @@ const newApiFetcher: ModelFetcher = {
     return listing(
       dedup(response.data, (m) => m.id).map((m: NewApiModelResponseItem) => {
         const endpointTypes = normalizeEndpointTypes(m.supported_endpoint_types)
+        const impliedCapability = endpointImpliedCapability(endpointTypes?.[0])
+
+        return toModel(m.id, provider, {
+          ownedBy: m.owned_by,
+          endpointTypes,
+          ...(impliedCapability ? { capabilities: [impliedCapability] } : {})
+        })
+      })
+    )
+  }
+}
+
+// XiuAI serves cross-protocol `supported_endpoint_types` on `/v1/models` regardless of
+// `defaultChatEndpoint`, so this fetcher runs ahead of `geminiFetcher`. It also keeps only
+// endpoint types that resolve to the fetched catalog origin so a clone with a custom relay
+// host never routes its API key and chat body to an inherited `router-api.xiu.ai` endpoint.
+const xiuaiFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.xiuai),
+  fetch: async (provider, signal) => {
+    const rawBaseUrl = withoutTrailingSlash(getBaseUrl(provider)).replace(/\/v1beta$/i, '')
+    const catalogUrl = `${formatApiHost(rawBaseUrl)}/models`
+    const response = await getFromApi({
+      url: catalogUrl,
+      headers: defaultHeaders(provider),
+      responseSchema: NewApiModelsResponseSchema,
+      abortSignal: signal
+    })
+    return listing(
+      dedup(response.data, (m) => m.id).map((m: NewApiModelResponseItem) => {
+        const endpointTypes = restrictEndpointTypesToCatalogOrigin(
+          provider,
+          catalogUrl,
+          normalizeEndpointTypes(m.supported_endpoint_types)
+        )
         const impliedCapability = endpointImpliedCapability(endpointTypes?.[0])
 
         return toModel(m.id, provider, {
@@ -1348,6 +1412,7 @@ const fetchers: ModelFetcher[] = [
   ollamaFetcher,
   lmStudioFetcher,
   omlxFetcher,
+  xiuaiFetcher,
   geminiFetcher,
   vertexFetcher,
   copilotFetcher,
