@@ -81,15 +81,54 @@ describe('headless Ghostty engine', () => {
     expect(core.encodePaste('中文🙂')).toBe('中文🙂')
   })
 
-  it('rejects an engine missing a required search entry before creating a terminal', async () => {
-    const wasm = Buffer.from(assets.wasm)
-    const symbol = Buffer.from('ghostty_search_tick')
-    const offset = wasm.indexOf(symbol)
-    expect(offset).toBeGreaterThan(0)
-    Buffer.from('ghostty_search_xxxx').copy(wasm, offset)
-    await expect(GhosttyRuntime.create({ ...assets, wasm: Uint8Array.from(wasm) })).rejects.toThrow(
-      'ghostty_search_tick'
-    )
+  it.each(['ghostty_search_tick', 'ghostty_search_select_next', 'ghostty_search_select_prev'])(
+    'rejects a missing %s before creating a terminal',
+    async (name) => {
+      const wasm = Buffer.from(assets.wasm)
+      const offset = wasm.indexOf(Buffer.from(name))
+      expect(offset).toBeGreaterThan(0)
+      wasm[offset] = 120
+      await expect(GhosttyRuntime.create({ ...assets, wasm: Uint8Array.from(wasm) })).rejects.toThrow(name)
+    }
+  )
+
+  function finishSearch(core: GhosttyTerminalCore) {
+    let result = core.advanceSearch('find', true)
+    for (let step = 0; result.status !== 'complete' && step < 100; step++)
+      result = core.advanceSearch('find', result.status === 'feed-required')
+    expect(result.status).toBe('complete')
+    return result
+  }
+
+  it('counts and visits a wrapped overlap match only once', () => {
+    const core = terminal()
+    core.resize(80, 24, 8, 16)
+    core.write('hit' + 'x'.repeat(47997))
+    core.openSearch('find', 'hit')
+    expect(finishSearch(core).count).toBe(1)
+    for (const direction of ['next', 'next', 'previous'] as const) {
+      expect(core.navigateSearch('find', direction).selected).toEqual({
+        index: 0,
+        range: { start: { x: 0, y: 0 }, end: { x: 2, y: 0 } }
+      })
+    }
+  })
+
+  it('keeps the count and selection when viewport highlights exceed the query budget', () => {
+    const core = terminal()
+    core.resize(80, 24, 8, 16)
+    core.write('a'.repeat(22500) + '\r\n' + 'x\r\n'.repeat(600))
+    core.openSearch('find', 'a')
+    expect(finishSearch(core).count).toBe(22500)
+    const selected = core.navigateSearch('find', 'next').selected
+    expect(selected).not.toBeNull()
+    core.write('a'.repeat(1600))
+    expect(finishSearch(core)).toMatchObject({
+      count: 24100,
+      highlightsLimited: true,
+      matches: [],
+      selected: { range: selected?.range }
+    })
   })
 
   it('searches retained history incrementally without changing viewport or interactive selection', () => {
@@ -117,6 +156,27 @@ describe('headless Ghostty engine', () => {
     expect(result).toMatchObject({ status: 'complete', count: 3 })
     core.closeSearch('find')
     core.closeSearch('find')
+  })
+
+  it('restores highlights once another query releases shared runtime capacity', () => {
+    const core = terminal()
+    core.write('a'.repeat(60))
+    core.openSearch('find', 'a')
+    expect(finishSearch(core).matches).toHaveLength(60)
+    const selected = core.navigateSearch('find', 'next').selected
+    const sibling = runtime.createBudget(16 * 1024 * 1024)
+    try {
+      runtime.allocBudget(sibling, runtime.remainingBudget(sibling) - 256)
+      expect(core.advanceSearch('find', false)).toMatchObject({
+        count: 60,
+        selected,
+        matches: [],
+        highlightsLimited: true
+      })
+    } finally {
+      runtime.releaseBudget(sibling)
+    }
+    expect(core.advanceSearch('find', false).matches).toHaveLength(60)
   })
 
   it('recovers from native search budget exhaustion without losing either terminal', () => {

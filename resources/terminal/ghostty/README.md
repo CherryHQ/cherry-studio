@@ -4,7 +4,7 @@
 
 The initial artifacts and bindings come from [T3 Code at the pinned revision](https://github.com/pingdotgg/t3code/tree/0a8aaa3ccb944dadb70054ae4ef2e29897b0db03/apps/web/src/terminal/ghostty). Its [VERSION](https://github.com/pingdotgg/t3code/blob/0a8aaa3ccb944dadb70054ae4ef2e29897b0db03/native/libghostty-vt/VERSION) identifies the Ghostty source used to build the WASM. The older revision cited in the architecture research is not this artifact's build identity.
 
-The current engine is rebuilt directly from Ghostty revision `90c60853de95b1131cb560f443e429b22950bf1f` with Zig `0.17.1`. The original T3 revision remains adaptation provenance, independently of this build identity. The callback trampoline also exposes Cherry's allocator callbacks for bounded native search allocations.
+The current engine is rebuilt from Ghostty revision `90c60853de95b1131cb560f443e429b22950bf1f` with Zig `0.17.1`. The build applies [ghosttySearch.patch](../../../scripts/terminal/ghosttySearch.patch) to a temporary source copy so the history search starts at the oldest page included by the active search, including wrapped overlap. Drop the patch when upgrading to a revision with this fix. The original T3 revision remains adaptation provenance, independently of this build identity. The callback trampoline also exposes Cherry's allocator callbacks for bounded native search allocations.
 
 Licenses shipped with these assets:
 
