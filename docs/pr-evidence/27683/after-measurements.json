@@ -1,0 +1,32 @@
+[
+  {
+    "stage": "T1-idle",
+    "formHeight": 136,
+    "continueOffsetFromFormTop": 106,
+    "hintHeight": 20,
+    "hintPresent": true,
+    "visitDisabled": true,
+    "continueDisabled": false,
+    "screenshot": "/Volumes/cherrydev/development/cherry-studio/worktrees/issue-27683/.context/verification/issue-27683/after/genui-1797244880723-T1-idle.png"
+  },
+  {
+    "stage": "T2-streaming",
+    "formHeight": 136,
+    "continueOffsetFromFormTop": 106,
+    "hintHeight": 20,
+    "hintPresent": true,
+    "visitDisabled": true,
+    "continueDisabled": true,
+    "screenshot": "/Volumes/cherrydev/development/cherry-studio/worktrees/issue-27683/.context/verification/issue-27683/after/genui-1797244880723-T2-streaming.png"
+  },
+  {
+    "stage": "T3-after",
+    "formHeight": 136,
+    "continueOffsetFromFormTop": 106,
+    "hintHeight": 20,
+    "hintPresent": true,
+    "visitDisabled": true,
+    "continueDisabled": false,
+    "screenshot": "/Volumes/cherrydev/development/cherry-studio/worktrees/issue-27683/.context/verification/issue-27683/after/genui-1797244880723-T3-after.png"
+  }
+]
