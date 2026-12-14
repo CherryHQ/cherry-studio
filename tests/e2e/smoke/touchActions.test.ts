@@ -2,6 +2,7 @@ import type { Locator } from '@playwright/test'
 
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
 import { expect, test } from './fixtures/electron.fixture'
+import { deleteSmokeAgentPermanently, openAgentSessionRow, seedAgentConversation } from './utils/agentConversation'
 
 // Playwright visibility alone accepts opacity: 0, including transparent ancestors.
 async function expectPainted(control: Locator) {
@@ -20,7 +21,7 @@ async function expectPainted(control: Locator) {
 }
 
 test('message and conversation actions remain usable without hover', async ({ mainWindow }) => {
-  const topicName = `Touch actions ${Date.now()}`
+  const sessionName = `Touch actions ${Date.now()}`
   const question = 'Touch action regression question'
   const historicalAnswer = 'Historical answer for touch actions'
   const preferences = await mainWindow.evaluate(async (policyVersion) => {
@@ -28,52 +29,38 @@ test('message and conversation actions remain usable without hover', async ({ ma
       'app.privacy.policy_version': await window.api.preference.get('app.privacy.policy_version'),
       'app.language': await window.api.preference.get('app.language'),
       'app.onboarding.provider_setup.status': await window.api.preference.get('app.onboarding.provider_setup.status'),
-      'chat.message.style': await window.api.preference.get('chat.message.style')
+      'chat.message.style': await window.api.preference.get('chat.message.style'),
+      'agent.session.display_mode': await window.api.preference.get('agent.session.display_mode')
     }
     await window.api.preference.setMultiple({
       'app.privacy.policy_version': policyVersion,
       'app.language': 'en-US',
       'app.onboarding.provider_setup.status': 'skipped',
-      'chat.message.style': 'plain'
+      'chat.message.style': 'plain',
+      'agent.session.display_mode': 'time'
     })
     return previous
   }, LATEST_PRIVACY_POLICY_VERSION)
-  const assistantId = await mainWindow.evaluate(
-    async ({ topicName, question, historicalAnswer }) => {
-      const assistantResponse = await window.api.dataApi.request({
-        id: crypto.randomUUID(),
-        method: 'POST',
-        path: '/assistants',
-        body: { name: topicName }
-      })
-      if (assistantResponse.error) throw new Error(assistantResponse.error.message)
-      const assistant = assistantResponse.data as { id: string }
-      const created = await window.api.dataApi.request({
-        id: crypto.randomUUID(),
-        method: 'POST',
-        path: '/topics',
-        body: { name: topicName, assistantId: assistant.id }
-      })
-      if (created.error) throw new Error(created.error.message)
-      const topic = created.data as { id: string }
-      for (const [role, text] of [
-        ['user', question],
-        ['assistant', historicalAnswer],
-        ['user', 'Follow-up question'],
-        ['assistant', 'Latest answer']
-      ]) {
-        const response = await window.api.dataApi.request({
-          id: crypto.randomUUID(),
-          method: 'POST',
-          path: `/topics/${topic.id}/messages`,
-          body: { role, data: { parts: [{ type: 'text', text }] }, status: 'success' }
-        })
-        if (response.error) throw new Error(response.error.message)
+  const { agentId } = await seedAgentConversation(mainWindow, {
+    agent: { name: sessionName },
+    conversations: [
+      {
+        name: sessionName,
+        activeSourceId: 'm3',
+        messages: [
+          { sourceId: 'm0', role: 'user', parts: [{ type: 'text', text: question }] },
+          {
+            sourceId: 'm1',
+            parentSourceId: 'm0',
+            role: 'assistant',
+            parts: [{ type: 'text', text: historicalAnswer }]
+          },
+          { sourceId: 'm2', parentSourceId: 'm1', role: 'user', parts: [{ type: 'text', text: 'Follow-up question' }] },
+          { sourceId: 'm3', parentSourceId: 'm2', role: 'assistant', parts: [{ type: 'text', text: 'Latest answer' }] }
+        ]
       }
-      return assistant.id
-    },
-    { topicName, question, historicalAnswer }
-  )
+    ]
+  })
   const cdp = await mainWindow.context().newCDPSession(mainWindow)
   const tap = async (control: Locator) => {
     await expectPainted(control)
@@ -89,12 +76,9 @@ test('message and conversation actions remain usable without hover', async ({ ma
 
   try {
     await mainWindow.reload()
-    await mainWindow.getByRole('button', { name: 'Chat', exact: true }).first().click()
-    const row = mainWindow.getByRole('option').filter({ hasText: topicName })
-    if (!(await row.isVisible())) {
-      await mainWindow.getByRole('listbox').getByRole('button', { name: topicName, exact: true }).click()
-    }
-    await row.click()
+    await mainWindow.getByRole('button', { name: 'Work', exact: true }).first().click()
+    await openAgentSessionRow(mainWindow, sessionName, sessionName)
+    const row = mainWindow.getByTestId('agent-session-row').filter({ hasText: sessionName }).first()
     await expect(mainWindow.getByRole('region', { name: 'Messages', exact: true })).toContainText(question)
 
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
@@ -115,18 +99,22 @@ test('message and conversation actions remain usable without hover', async ({ ma
       await mainWindow.keyboard.press('Escape')
     }
 
-    const pin = row.getByRole('button', { name: 'Pin Conversation', exact: true })
+    const pin = row.getByRole('button', { name: 'Pin task', exact: true })
     await expectPainted(pin)
     await expect(pin).toHaveCSS('pointer-events', 'auto')
     await tap(pin)
-    const unpin = row.getByRole('button', { name: 'Unpin Conversation', exact: true })
+    const unpin = row.getByRole('button', { name: 'Unpin task', exact: true })
     await tap(unpin)
     await expect(pin).toBeVisible()
 
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false })
     expect(await mainWindow.evaluate(() => matchMedia('(hover: hover)').matches)).toBe(true)
     await mainWindow.mouse.move(1, 1)
-    await mainWindow.getByRole('button', { name: 'Selected models', exact: true }).focus()
+    await mainWindow
+      .locator('[data-ui~="chat.composer"] [contenteditable="true"]')
+      .filter({ visible: true })
+      .first()
+      .focus()
     await expect(pin).toHaveCSS('opacity', '0')
     await row.hover()
     await expectPainted(pin)
@@ -140,19 +128,10 @@ test('message and conversation actions remain usable without hover', async ({ ma
   } finally {
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false })
     await cdp.detach()
-    await mainWindow.evaluate(
-      async ({ assistantId, preferences }) => {
-        try {
-          const response = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as { ok: boolean; error?: { message: string } }
-          if (!response.ok) throw new Error(response.error?.message)
-        } finally {
-          await window.api.preference.setMultiple(preferences)
-        }
-      },
-      { assistantId, preferences }
-    )
+    try {
+      await deleteSmokeAgentPermanently(mainWindow, agentId)
+    } finally {
+      await mainWindow.evaluate((values) => window.api.preference.setMultiple(values), preferences)
+    }
   }
 })

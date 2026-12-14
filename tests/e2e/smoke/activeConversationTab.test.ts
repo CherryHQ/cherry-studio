@@ -7,14 +7,15 @@ import en from '../../../src/renderer/i18n/locales/en-us.json'
 import { ThemeMode } from '../../../src/shared/data/preference/preferenceTypes'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
 import { closeElectronApp, expect, launchSmokeElectron, test as base } from './fixtures/electron.fixture'
+import { createSmokeAgent, createSmokeSession } from './utils/agentConversation'
 
 const ALPHA = 'Active tab Alpha'
 const BETA = 'Active tab Beta'
 const strip = (page: Page) => page.locator('[data-ui~="app.tab-bar"]')
 const tab = (page: Page, name: string) => page.locator(`[data-ui~="app.tab-bar"] [data-tab-id][aria-label="${name}"]`)
-const topicRow = (page: Page, name: string) =>
+const sessionRow = (page: Page, name: string) =>
   page
-    .getByTestId('topic-list-row')
+    .getByTestId('agent-session-row')
     .filter({ has: page.getByText(name, { exact: true }) })
     .filter({ visible: true })
 const composer = (page: Page) => {
@@ -178,37 +179,37 @@ async function capture(page: Page, testInfo: TestInfo, name: string) {
   await testInfo.attach(name, { path, contentType: 'image/png' })
 }
 
-async function enterChat(page: Page) {
+async function enterWork(page: Page) {
   const sidebar = page.locator('[data-ui~="app.sidebar"]')
-  const chatEntry = sidebar.getByRole('button', { name: en['title.chat'], exact: true }).and(page.locator('button'))
-  await expect(chatEntry).toHaveCount(1)
-  await chatEntry.click()
-  await expect(page.locator('[data-ui~="chat.view"]').filter({ visible: true })).toBeVisible()
+  const workEntry = sidebar.getByRole('button', { name: en['title.work'], exact: true }).and(page.locator('button'))
+  await expect(workEntry).toHaveCount(1)
+  await workEntry.click()
+  await expect(page.locator('[data-ui~="agent.view"]').filter({ visible: true })).toBeVisible()
 }
 
-async function revealTopics(page: Page) {
-  const row = topicRow(page, ALPHA)
+async function revealSessions(page: Page) {
+  const row = sessionRow(page, ALPHA)
   if ((await row.count()) > 0) return
-  const header = page.getByRole('button', { name: 'Active tab assistant', exact: true }).filter({ visible: true })
+  const header = page.getByRole('button', { name: 'Active tab agent', exact: true }).filter({ visible: true })
   await expect(header).toHaveCount(1)
   await header.click()
   await expect(row).toBeVisible({ timeout: 10_000 })
 }
 
 async function openSecondTab(page: Page, testInfo: TestInfo) {
-  let route = 'topic.open-in-new-tab'
+  let route = 'session.open-in-new-tab'
   try {
-    await topicRow(page, BETA).click({ button: 'right', timeout: 5000 })
+    await sessionRow(page, BETA).click({ button: 'right', timeout: 5000 })
     await page.getByRole('menuitem', { name: en['common.open_in_new_tab'], exact: true }).click({ timeout: 5000 })
   } catch (error) {
-    route = 'Launchpad → Chat → Beta'
+    route = 'Launchpad → Work → Beta'
     testInfo.annotations.push({ type: 'second-tab-fallback', description: String(error) })
     await page.keyboard.press('Escape')
     await strip(page).locator('[data-launchpad-button]').click()
     await expect(page.getByRole('heading', { name: en['launchpad.apps'], exact: true })).toBeVisible()
-    await page.getByRole('button', { name: en['title.chat'], exact: true }).and(page.locator('button')).last().click()
-    await revealTopics(page)
-    await topicRow(page, BETA).click()
+    await page.getByRole('button', { name: en['title.work'], exact: true }).and(page.locator('button')).last().click()
+    await revealSessions(page)
+    await sessionRow(page, BETA).click()
   }
   testInfo.annotations.push({ type: 'second-tab-route', description: route })
   await testInfo.attach('second-tab-route', { body: route, contentType: 'text/plain' })
@@ -250,39 +251,19 @@ for (const style of ['opaque', 'transparent'] as const) {
         'os',
         process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'windows' : 'linux'
       )
-      const seeded = await page.evaluate(
-        async ({ alphaName, betaName }) => {
-          const assistant = await window.api.dataApi.request({
-            id: crypto.randomUUID(),
-            method: 'POST',
-            path: '/assistants',
-            body: { name: 'Active tab assistant' }
-          })
-          const assistantId = (assistant.data as { id?: string } | undefined)?.id
-          if (assistant.status !== 201 || !assistantId) throw new Error(`Assistant seed: ${JSON.stringify(assistant)}`)
-          const topics: Array<{ id: string; name: string }> = []
-          for (const name of [alphaName, betaName]) {
-            const response = await window.api.dataApi.request({
-              id: crypto.randomUUID(),
-              method: 'POST',
-              path: '/topics',
-              body: { name, assistantId }
-            })
-            const id = (response.data as { id?: string } | undefined)?.id
-            if (response.status !== 201 || !id) throw new Error(`Topic seed: ${JSON.stringify(response)}`)
-            topics.push({ id, name })
-          }
-          return topics
-        },
-        { alphaName: ALPHA, betaName: BETA }
-      )
-      for (const topic of seeded) expect(topic.id).toMatch(/^[0-9a-f-]{36}$/i)
+      const agent = await createSmokeAgent(page, { name: 'Active tab agent' })
+      const seeded: Array<{ id: string; name: string }> = []
+      for (const name of [ALPHA, BETA]) {
+        const session = await createSmokeSession(page, { agentId: agent.id, name })
+        seeded.push({ id: session.id, name })
+      }
+      for (const session of seeded) expect(session.id).toMatch(/^[0-9a-f-]{36}$/i)
       expect(seeded[0].id).not.toBe(seeded[1].id)
       await page.reload()
       await expect(page.locator('[data-ui~="app.content"]').first()).toBeVisible({ timeout: 60_000 })
-      await enterChat(page)
-      await revealTopics(page)
-      await topicRow(page, ALPHA).click()
+      await enterWork(page)
+      await revealSessions(page)
+      await sessionRow(page, ALPHA).click()
       await expect(tab(page, ALPHA)).toBeVisible()
       await openSecondTab(page, testInfo)
       await expect(tab(page, BETA)).toBeVisible()
@@ -338,7 +319,7 @@ for (const style of ['opaque', 'transparent'] as const) {
         body: JSON.stringify(
           {
             profile: isolatedSession.profile,
-            topics: seeded,
+            sessions: seeded,
             alphaId,
             betaId,
             alpha: await navigationState(tab(page, ALPHA)),
