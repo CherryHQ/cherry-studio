@@ -57,9 +57,10 @@ export async function startAgentSessionRun(input: {
     }
 
     if (input.requireIdle) {
+      const runtime = application.get('AgentSessionRuntimeService')
       if (
         manager.hasLiveStream(topicId) ||
-        application.get('AgentSessionRuntimeService').isSessionBusy(input.sessionId)
+        (input.headless ? runtime.isSessionBusyForHeadless(input.sessionId) : runtime.isSessionBusy(input.sessionId))
       ) {
         result = { mode: 'not-started', reason: 'busy' }
         return

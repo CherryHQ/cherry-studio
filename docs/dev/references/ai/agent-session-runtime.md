@@ -383,15 +383,24 @@ the model continues to run. Native work with an assistant reply uses the receive
 runtime turn, while a confirmed context switch saves a boundary and its native binding together.
 Cherry skips the command text in conversation messages and composer input recall.
 
-Background notification generations whose native source calls belong to an unfinished reply resume
-that reply and keep its assistant message ID. Main records intermediate native success but holds
-product completion while that reply has undrained results. Empty display task lists and connection
-release do not settle it; confirmed result drainage, ordered content and final persistence do.
-Before terminal persistence begins, an error or pause replaces held intermediate success;
-later success cannot erase that failure or pause. Events after settlement cannot reopen the reply.
+An interactive reply settles when the main agent's native turn ends, even while background results
+are pending. A background notification generation that starts after it settled opens a new assistant
+row at the branch end with turn origin `background-work`; it never reopens the launching reply. A
+notification that arrives before that reply's stream opens still resumes it.
+
+A headless reply keeps the hold. A background notification generation whose native source calls
+belong to an unfinished headless reply resumes that reply and keeps its assistant message ID. Main
+records intermediate native success but holds product completion while that reply has undrained
+results. Empty display task lists and connection release do not settle it; confirmed result
+drainage, ordered content and final persistence do. Before terminal persistence begins, an error or
+pause replaces held intermediate success; later success cannot erase that failure or pause. Events
+after settlement cannot reopen the reply.
+
 The model still chooses foreground/background through the native tool arguments. A resident command
-can retain the connection without holding a reply open. A notification without proven ownership
-cannot reopen a settled reply.
+can retain the connection without holding a reply open. Channel, scheduled, delivery and doctor turns
+do not start while an interactive turn's background work runs and reports back
+(`isSessionBusyForHeadless`); its drain fires `onRuntimeIdle` so a waiting delivery retries. Detached
+commands that never wake the main agent (`awaitingReply: false`) do not hold them.
 
 An independent receive-only autonomous generation cannot be steered. Follow-ups
 remain in `runtimeState.queue` until terminal persistence releases runtime ownership,
