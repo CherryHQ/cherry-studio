@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as ReactI18next from 'react-i18next'
-import { describe, expect, it, vi } from 'vitest'
+import { SWRConfig } from 'swr'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
 import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
@@ -9,9 +10,10 @@ import type { ToolCallView } from '@renderer/components/chat/messages/tools/mode
 import { toast } from '@renderer/services/toast'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import PermissionRequestComposer, { type PermissionRequestComposerRequest } from '../PermissionRequestComposer'
-
-vi.unmock('@data/hooks/useDataApi')
+import PermissionRequestComposer, {
+  findNextPendingPermissionRequest,
+  type PermissionRequestComposerRequest
+} from '../PermissionRequestComposer'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 
@@ -491,7 +493,11 @@ describe('PermissionRequestComposer', () => {
     if (!toolCall) throw new Error('Expected a pending tool call')
 
     try {
-      render(<PermissionRequestComposer request={makeRequest({ toolCall })} onRespond={vi.fn()} />)
+      render(
+        <SWRConfig value={{ provider: () => new Map() }}>
+          <PermissionRequestComposer request={makeRequest({ toolCall })} onRespond={vi.fn()} />
+        </SWRConfig>
+      )
       const destinations = screen.getByRole('list', { name: 'agent.toolPermission.knowledge.destinations' })
       await waitFor(() => {
         expect(
@@ -503,6 +509,106 @@ describe('PermissionRequestComposer', () => {
     } finally {
       get.mockRestore()
     }
+  })
+
+  describe('knowledge write paths', () => {
+    const baseId = 'knowledge-base'
+    const weeklyA = '019a4000-0000-7000-8000-000000000011'
+    const weeklyB = '019a4000-0000-7000-8000-000000000012'
+    const plan = '019a4000-0000-7000-8000-000000000013'
+    const second = '019a4000-0000-7000-8000-000000000014'
+
+    function directory(id: string, source: string, groupId: string | null = null, relativePath?: string) {
+      return { id, baseId, type: 'directory', groupId, data: { source, ...(relativePath && { relativePath }) } }
+    }
+
+    function renderWrite(rows: { id: string }[], override?: string) {
+      const get = vi.spyOn(dataApiService, 'get').mockImplementation(async (path: string) => {
+        const row = rows.find(({ id }) => path === `/knowledge-items/${id}`)
+        if (!row) throw new Error(`Missing item: ${path}`)
+        return row
+      })
+      onTestFinished(() => {
+        get.mockRestore()
+      })
+      const input = {
+        action: 'add',
+        baseId,
+        groupId: weeklyA,
+        items: [
+          { type: 'note', content: 'First note' },
+          ...(override ? [{ type: 'note', content: 'Second note', groupId: override }] : [])
+        ]
+      }
+      const pending = {
+        type: 'tool-kb_manage',
+        toolCallId: 'call-kb',
+        state: 'approval-requested',
+        input,
+        approval: { id: 'approval-kb' }
+      } as const
+      const originalInput = { ...input, items: input.items.map((item) => ({ ...item })) }
+      const originalMatch = {
+        part: { ...pending, input: originalInput, approval: { ...pending.approval } },
+        state: pending.state,
+        messageId: 'message',
+        toolCallId: pending.toolCallId,
+        approvalId: pending.approval.id,
+        input: originalInput
+      }
+      const request = findNextPendingPermissionRequest({ message: [pending] })
+      if (!request) throw new Error('Expected a pending knowledge approval')
+      const onRespond = vi.fn().mockResolvedValue(undefined)
+      render(
+        <SWRConfig value={{ provider: () => new Map() }}>
+          <PermissionRequestComposer request={request} onRespond={onRespond} />
+        </SWRConfig>
+      )
+      const list = screen.getByRole('list', { name: 'agent.toolPermission.knowledge.destinations' })
+      const destinations = () =>
+        within(list)
+          .getAllByRole('listitem')
+          .map((item) => item.textContent)
+      return { destinations, onRespond, originalMatch }
+    }
+
+    it('distinguishes inherited and overridden same-name folders without changing approval input', async () => {
+      const { destinations, onRespond, originalMatch } = renderWrite(
+        [
+          directory(weeklyA, '/fixture/Plan Docs/Weekly', plan),
+          directory(weeklyB, '/fixture/Second Parent/Weekly', second),
+          directory(plan, '/fixture/Plan Docs', null, 'Plan Docs'),
+          directory(second, '/fixture/Second Parent', null, 'Second Parent')
+        ],
+        weeklyB
+      )
+      await waitFor(() => expect(destinations()).toEqual(['Plan Docs/Weekly', 'Second Parent/Weekly']))
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Allow' }))
+      expect(onRespond.mock.calls).toStrictEqual([[{ match: originalMatch, approved: true }]])
+    })
+
+    it('keeps duplicate destinations with every ancestor and the pinned root name', async () => {
+      const year = '019a4000-0000-7000-8000-000000000015'
+      const { destinations } = renderWrite(
+        [
+          directory(weeklyA, '/fixture/Plan Docs/2026/Weekly', year),
+          directory(year, '/fixture/Plan Docs/2026', plan),
+          directory(plan, '/fixture/Plan Docs', null, 'Plan Docs_1')
+        ],
+        weeklyA
+      )
+      await waitFor(() => expect(destinations()).toEqual(['Plan Docs_1/2026/Weekly', 'Plan Docs_1/2026/Weekly']))
+    })
+
+    it.each([
+      ['missing', []],
+      ['foreign', [{ ...directory(plan, '/fixture/Plan Docs'), baseId: 'other-base' }]],
+      ['file', [{ ...directory(plan, '/fixture/Plan Docs'), type: 'file' }]],
+      ['cyclic', [directory(plan, '/fixture/Plan Docs', weeklyA)]]
+    ] as const)('shows the original destination ID for a %s parent', async (_, parents) => {
+      const { destinations } = renderWrite([directory(weeklyA, '/fixture/Plan Docs/Weekly', plan), ...parents])
+      await waitFor(() => expect(destinations()).toEqual([weeklyA]))
+    })
   })
 
   it('renders the ExitPlanMode plan in the approval preview', () => {
