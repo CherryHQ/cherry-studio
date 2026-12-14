@@ -12,7 +12,13 @@ import { createPaddleClient, PADDLE_MAX_FILE_SIZE } from '../client'
  * not the plain OCR task (`ocr`). Kept in sync with `isDocumentParsingModel`
  * in `@paddleocr/api-sdk` (PP-StructureV3 + PaddleOCR-VL series).
  */
-const DOCUMENT_PARSING_MODELS = new Set(['PP-StructureV3', 'PaddleOCR-VL', 'PaddleOCR-VL-1.5', 'PaddleOCR-VL-1.6'])
+const DOCUMENT_PARSING_MODELS = new Set([
+  'PP-StructureV3',
+  'PaddleOCR-VL',
+  'PaddleOCR-VL-1.5',
+  'PaddleOCR-VL-1.6',
+  'PaddleOCR-VL-1.8'
+])
 
 /** Capability handler that extracts text from images via PaddleOCR. */
 export const paddleImageToTextHandler: FileProcessingCapabilityHandler<'image_to_text'> = {
