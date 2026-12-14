@@ -248,6 +248,69 @@ describe('getSafeProviderErrorMessage', () => {
   })
 })
 
+describe('Pi provider diagnostics', () => {
+  const diagnostic =
+    'Invalid JSON data: Failed to deserialize the JSON body into the target type: input: data did not match any variant of untagged enum ResponseInput at line 1 column 24177'
+  const gateway = `cherry-gateway/${'ab'.repeat(32)}`
+  const prefix = `${gateway} API error (400): `
+  const body = (message: string) => JSON.stringify({ error: { message } })
+  const envelope = (payload: unknown) => `litellm.BadRequestError: OpenAIException - ${JSON.stringify(payload)}`
+
+  it.each([
+    [gateway, '***'],
+    [gateway, 'litellm'],
+    ['cherry-gateway', '***'],
+    ['OpenAI', 'litellm']
+  ])('extracts only the diagnostic from %s with %s', (provider, wrapper) => {
+    const inner = JSON.stringify({
+      error: { message: diagnostic, type: 'invalid_request_error', code: 'json_parse_error' }
+    })
+    const message = `${provider} API error (400): ${body(`${wrapper}.BadRequestError: OpenAIException - ${inner}`)}`
+    expect(getSafeProviderErrorMessage({ message })).toBe(diagnostic)
+  })
+
+  it('accepts native Pi JSON only with a known provider prefix', () => {
+    expect(getSafeProviderErrorMessage({ message: prefix + body(diagnostic) })).toBe(diagnostic)
+    expect(getSafeProviderErrorMessage({ message: 'OPENAI API error (503): ' + body('Unavailable') })).toBe(
+      'Unavailable'
+    )
+    expect(getSafeProviderErrorMessage({ message: 'returned API error (400): ' + body('private') })).toBe('')
+  })
+
+  it.each([
+    'litellm.BadRequestError: ValidationException - {"error":{"message":"private text"}}',
+    envelope({ prompt: 'private' }),
+    envelope({ message: 'private' }),
+    envelope({ error: { type: 'invalid_request_error' }, message: 'private sibling' }),
+    envelope({ error: { message: '{"prompt":"private"}' } }),
+    envelope({ error: { message: '{"prompt":"private"' } }),
+    envelope({ error: { message: '<html>private</html>' } }),
+    envelope({ error: { message: '["private"]' } }),
+    'litellm.BadRequestError: OpenAIException - {"error": invalid}'
+  ])('suppresses unsafe nested payload %#', (candidate) => {
+    expect(getSafeProviderErrorMessage({ message: prefix + body(candidate) })).toBe('')
+  })
+
+  it('redacts nested credentials and preserves source priority', () => {
+    const responseBody = body(envelope({ error: { message: 'Rejected Bearer synthetic-token' } }))
+    const safe = getSafeProviderErrorMessage({
+      responseBody,
+      data: { message: 'fallback' },
+      message: prefix + body(diagnostic)
+    })
+    expect(safe).toContain('<redacted>')
+    expect(safe).not.toContain('synthetic-token')
+  })
+
+  it('counts both the exception and its JSON against the decode budget and enforces size limits', () => {
+    const outer = body(envelope({ error: { message: 'x'.repeat(501) } }))
+    const message = (prefix + outer).padEnd(16_384)
+    expect(getSafeProviderErrorMessage({ message })).toBe('x'.repeat(500) + '…')
+    expect(getSafeProviderErrorMessage({ message: message + ' ' })).toBe('')
+    expect(getSafeProviderErrorMessage({ responseBody: JSON.stringify(outer) })).toBe('')
+  })
+})
+
 describe('stripClaudeCodeRejectionPrefix', () => {
   it.each([
     ['API Error: Request rejected (429) · 套餐额度已耗尽。', '套餐额度已耗尽。'],

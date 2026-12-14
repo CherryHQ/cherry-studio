@@ -359,6 +359,7 @@ describe('classifyError', () => {
   const piRefusal = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
 
   it.each([
+    ['Error', 'cherry-gateway API error (400): Invalid JSON data: Failed to deserialize the JSON body: input'],
     [null, `HTTP 400: ${piRefusal}`],
     [null, `400: ${piRefusal}`],
     ['StreamError', `Error code: 400 - ${piRefusal}`],

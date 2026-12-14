@@ -214,6 +214,29 @@ describe('ErrorBlock', () => {
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
   })
 
+  it('shows the Work request field and opens settings for the rejecting provider', async () => {
+    const user = userEvent.setup()
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
+    mocks.translations.set('error.diagnosis.parse', enUS['error.diagnosis.parse'])
+    const diagnostic =
+      'Invalid JSON data: Failed to deserialize the JSON body into the target type: input: data did not match any variant of untagged enum ResponseInput at line 1 column 24177'
+    const inner = JSON.stringify({
+      error: { message: diagnostic, type: 'invalid_request_error', code: 'json_parse_error' }
+    })
+    const outer = JSON.stringify({ error: { message: `***.BadRequestError: OpenAIException - ${inner}` } })
+    const error = serializeError(new Error(`cherry-gateway/${'ab'.repeat(32)} API error (400): ${outer}`))
+
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+    expect(screen.queryByText(enUS['error.diagnosis.parse'])).not.toBeInTheDocument()
+    expect(screen.getByText(diagnostic)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=openai')
+  })
+
   it.each([
     'HTTP 400: Provider "deepseek" cannot be routed through the internal gateway for pi agents',
     'HTTP 400: unsupported request parameter'

@@ -46,6 +46,39 @@ describe('serializeError', () => {
     expect(serializeError(createLocalError('x'.repeat(16_385))).message).toBe('')
   })
 
+  it.each(['native', 'nested'])('serializes a %s Responses rejection without exposing SDK payloads', (kind) => {
+    const diagnostic =
+      'Invalid JSON data: Failed to deserialize the JSON body into the target type: input: data did not match any variant of untagged enum ResponseInput at line 1 column 24177'
+    const native = { error: { message: diagnostic, type: 'invalid_request_error', code: 'json_parse_error' } }
+    const data =
+      kind === 'native'
+        ? native
+        : { error: { message: `litellm.BadRequestError: OpenAIException - ${JSON.stringify(native)}` } }
+    const result = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://provider.invalid/v1/responses',
+        statusCode: 400,
+        requestBodyValues: { prompt: 'private' },
+        responseBody: JSON.stringify(data),
+        responseHeaders: { 'x-private': 'private' },
+        data,
+        cause: new Error('private')
+      })
+    )
+    expect(result).toMatchObject({
+      statusCode: 400,
+      providerErrorCategory: 'bad_request',
+      message: diagnostic,
+      requestBodyValues: null,
+      responseBody: null,
+      responseHeaders: null,
+      data: null,
+      stack: null,
+      cause: null
+    })
+  })
+
   it('preserves reporting ownership for API errors and structured stream events without leaking payloads', () => {
     for (const error of [
       new APICallError({

@@ -467,6 +467,48 @@ describe('classifyErrorCategory client refusals', () => {
   })
 })
 
+describe('provider request deserialization', () => {
+  const diagnostic =
+    'Invalid JSON data: Failed to deserialize the JSON body into the target type: input: data did not match any variant of untagged enum ResponseInput at line 1 column 24177'
+  const inner = JSON.stringify({
+    error: { message: diagnostic, type: 'invalid_request_error', code: 'json_parse_error' }
+  })
+
+  it.each([
+    [`cherry-gateway/${'ab'.repeat(32)}`, '***'],
+    ['cherry-gateway', '***'],
+    ['OpenAI', 'litellm']
+  ])('recognizes a nested %s rejection', (provider, wrapper) => {
+    const message = `${wrapper}.BadRequestError: OpenAIException - ${inner}`
+    const text = `${provider} API error (400): ${JSON.stringify({ error: { message } })}`
+    expect(extractProviderRequestStatus(text)).toBe(400)
+    expect(classifyErrorCategory({ text })).toBe('bad_request')
+  })
+
+  it('requires request rejection evidence before excluding invalid JSON from parse errors', () => {
+    expect(classifyErrorCategory({ text: diagnostic })).toBe('parse')
+    expect(classifyErrorCategory({ text: inner })).toBe('bad_request')
+    expect(classifyErrorCategory({ text: diagnostic, status: 400 })).toBe('bad_request')
+    expect(classifyErrorCategory({ text: `OPENAI API error (400): ${diagnostic}` })).toBe('bad_request')
+  })
+
+  it.each([
+    [429, 'rate_limit'],
+    [500, 'server']
+  ] as const)('prefers structured HTTP %i', (status, category) => {
+    expect(classifyErrorCategory({ status, text: `cherry-gateway API error (400): ${inner}` })).toBe(category)
+  })
+
+  it.each([
+    'The supplied image URL returned API error (400)',
+    'returned API error (400): rejected',
+    'cherry-gateway/abc API error (400): rejected'
+  ])('ignores an unrelated marker in %s', (text) => {
+    expect(extractProviderRequestStatus(text)).toBeUndefined()
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+  })
+})
+
 // Protocol failures need the existing parse diagnosis without swallowing request or transport failures.
 describe('classifyErrorCategory provider response protocol', () => {
   const phrases = [
@@ -484,8 +526,12 @@ describe('classifyErrorCategory provider response protocol', () => {
     expect(classifyErrorCategory({ text: `Provider: ${text.toUpperCase()} Details` })).toBe('parse')
   })
 
-  it('keeps an invalid JSON response in the parse diagnosis with HTTP 400', () => {
-    expect(classifyErrorCategory({ status: 400, text: 'Invalid JSON response' })).toBe('parse')
+  it.each([
+    'Invalid JSON response',
+    'Invalid JSON data. Retry or check the provider endpoint and model.',
+    'Unexpected token < in JSON'
+  ])('keeps %s in the parse diagnosis with HTTP 400', (text) => {
+    expect(classifyErrorCategory({ status: 400, text })).toBe('parse')
   })
 
   // "failed to parse" stays a response-side signal; only when the wording names the REQUEST
