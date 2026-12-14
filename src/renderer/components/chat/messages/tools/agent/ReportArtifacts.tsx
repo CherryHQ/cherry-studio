@@ -11,20 +11,20 @@ import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { getOpenTargetBadge, getOpenTargetLabel, OpenTargetIcon } from '@renderer/components/OpenTarget'
 import { useExternalOpenTargets } from '@renderer/hooks/useExternalOpenTargets'
 import { ipcApi } from '@renderer/ipc'
-import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 import { normalizeInlineFilePath, resolveInlineFilePath } from '@renderer/utils/filePath'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { readCherryCallMeta } from '@shared/data/types/uiParts'
 import type { ExternalOpenTarget } from '@shared/types/externalApp'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { archiveExts, createFilePathHandle, getFileTypeByExt } from '@shared/utils/file'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
+import { projectToolCall } from '../model/projectToolCall'
+import type { ToolCallView } from '../model/toolCallView'
 
 const FILE_MANAGER_TARGET = { id: 'file_manager', kind: 'file_manager' } satisfies ExternalOpenTarget
 
-export type ReportArtifactsToolResponse = McpToolResponse | NormalToolResponse
+export type ReportArtifactsToolResponse = ToolCallView
 
 interface ReportArtifactView {
   path: string
@@ -36,14 +36,12 @@ interface ReportArtifactsViewModel {
   summary?: string
 }
 
-export function isReportArtifactsToolResponse(toolResponse: ReportArtifactsToolResponse): boolean {
-  if (
-    toolResponse.tool.type === 'mcp' &&
-    (!('serverName' in toolResponse.tool) || toolResponse.tool.serverName !== 'cherry-tools')
-  )
+export function isReportArtifactsToolResponse(view: ToolCallView): boolean {
+  const { wireName, mcp } = view.identity
+  if (mcp && mcp.serverId !== 'cherry-tools' && mcp.serverId !== 'cherry_tools' && mcp.serverName !== 'cherry-tools') {
     return false
-  const toolName = toolResponse.tool.name
-  return toolName === REPORT_ARTIFACTS_TOOL_NAME || toolName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`)
+  }
+  return wireName === REPORT_ARTIFACTS_TOOL_NAME || wireName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`)
 }
 
 const LOCAL_CLAUDE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
@@ -86,7 +84,7 @@ export function getLocalWrittenFilePaths(parts: readonly CherryMessagePart[]): s
     const input = (part as { input?: unknown }).input
     const output = (part as { output?: unknown }).output
 
-    const canonical = readCherryCallMeta(part)?.canonicalTool
+    const canonical = projectToolCall(part, '__report_artifacts__')?.canonical
     if (canonical) {
       for (const written of extractCanonicalWrittenPaths(canonical)) addPath(written)
       continue
@@ -118,16 +116,14 @@ export function getLocalWrittenFilePaths(parts: readonly CherryMessagePart[]): s
   return paths
 }
 
-export function getReportArtifactsViewModel(
-  toolResponses: readonly ReportArtifactsToolResponse[]
-): ReportArtifactsViewModel | null {
+export function getReportArtifactsViewModel(toolCalls: readonly ToolCallView[]): ReportArtifactsViewModel | null {
   const artifactByPath = new Map<string, ReportArtifactView>()
   let summary: string | undefined
 
-  for (const toolResponse of toolResponses) {
-    if (!isReportArtifactsToolResponse(toolResponse) || toolResponse.status !== 'done') continue
+  for (const view of toolCalls) {
+    if (!isReportArtifactsToolResponse(view) || view.execution.phase !== 'done') continue
 
-    const parsed = reportArtifactsInputSchema.safeParse(toolResponse.arguments)
+    const parsed = reportArtifactsInputSchema.safeParse(view.input)
     if (!parsed.success) continue
 
     if (parsed.data.summary) summary = parsed.data.summary
@@ -384,7 +380,7 @@ export function MessageReportArtifacts({
   toolResponses,
   changedPaths = []
 }: {
-  toolResponses: readonly ReportArtifactsToolResponse[]
+  toolResponses: readonly ToolCallView[]
   changedPaths?: readonly string[]
 }) {
   const { t } = useTranslation()
