@@ -2,6 +2,7 @@ import { acpConfigRecord, type AcpJsonModelProfile } from '@cherrystudio/agent-r
 import type { AcpBackgroundTask, AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 
 import { codeBuddyCli } from './cli'
+import { projectCodeBuddyToolCall } from './tools'
 
 function isIdleCodeBuddyState(state: unknown): boolean {
   if (state === 'idle') return true
@@ -24,6 +25,7 @@ function parseSessionUpdateEnvelope(params: unknown): ParsedSessionUpdateEnvelop
 function createCodeBuddyProtocol(): AcpHarnessAdapter {
   const terminalsBySession = new Map<string, Map<string, AcpBackgroundTask>>()
   return {
+    projectToolCall: projectCodeBuddyToolCall,
     registerProtocol(host) {
       host.onSessionUpdate('session_end', { parse: parseSessionUpdateEnvelope }, (envelope) => {
         if (!envelope) return

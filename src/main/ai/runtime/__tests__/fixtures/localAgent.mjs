@@ -934,6 +934,16 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     ) {
       return emit({ id, error: { code: -32600, message: `no rollout found for thread id ${message.params.threadId}` } })
     }
+    if (
+      method === 'thread/resume' &&
+      scenario === 'codex-provider-mismatch' &&
+      message.params.modelProvider === 'cherry-studio'
+    ) {
+      return emit({
+        id,
+        error: { code: -32602, message: 'thread/resume: model_provider mismatch: thread uses a different provider' }
+      })
+    }
     cwd = message.params.cwd
     const threadMode =
       message.params.sandbox === 'read-only' && scenario !== 'codex-ignores-readonly'
@@ -2271,6 +2281,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       })
     } else if (
       scenario === 'permission' ||
+      scenario === 'slow-permission-close' ||
       scenario === 'standalone-permission' ||
       (scenario === 'codex-full-access' && turn === 1)
     ) {
@@ -2414,5 +2425,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   } else if (method === 'session/cancel' || method === 'turn/interrupt') {
     if (id) reply(id, {})
     finish()
+    // A peer may finish the prompt before reading the buffered permission response.
+    if (scenario === 'slow-permission-close') {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 75)
+    }
   } else if (id) reply(id, {})
 })

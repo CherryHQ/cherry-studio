@@ -14,7 +14,7 @@ export type ApprovalHostFacts = {
   readonly withinAllowedRoots: boolean
   /** Why the SQLite guard blocks this call, when it does. */
   readonly sqliteGuard?: string
-  /** Arguments after the host's rtk rewrite, when it rewrote them. */
+  /** Rewritten tool arguments supplied by the host, when it rewrote them. */
   readonly rewrittenArgs?: JsonValue
   /** A summary of the global-install command the host's detector found in the call; absent when it found none. */
   readonly globalInstall?: string

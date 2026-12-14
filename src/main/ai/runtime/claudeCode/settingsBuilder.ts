@@ -97,6 +97,7 @@ import { buildMcpServers, buildMcpToolMetadata, warmAgentMcpToolCaches } from '.
 import {
   checkClaudeCodeSandboxAvailability,
   claudeCodeSandboxTempRoots,
+  SANDBOX_PROMPT_GUIDANCE,
   toClaudeCodeSandboxSettings
 } from './sandboxSettings'
 import { buildPluginDirectoryIndex } from './skillDependencies'
@@ -288,7 +289,8 @@ export async function buildClaudeCodeSessionSettings(
     options?.effectiveLanguage,
     options?.promptModelName,
     linkedChannelSnapshot !== null,
-    skillRoots
+    skillRoots,
+    sandboxPolicy !== undefined
   )
 
   // 6. MCP servers (session + built-in)
@@ -498,9 +500,10 @@ export async function buildClaudeSkillScope(
     return valid
   })
   const allowedNames = new Set(skills)
-  // Keep built-ins discoverable without granting write access to their shared mirrors.
+  // Keep built-ins and plugin-managed skills discoverable without granting write access to their immutable roots.
   const writableSkills = managedSkills.filter(
-    ({ folderName, source }) => source !== 'builtin' && allowedNames.has(folderName)
+    ({ folderName, source, sourcePluginId }) =>
+      source !== 'builtin' && source !== 'plugin' && !sourcePluginId && allowedNames.has(folderName)
   )
   const skillRoots = await resolveWritableSkillRoots(writableSkills)
   return { skills, skillRoots }
@@ -652,18 +655,17 @@ async function buildToolPermissions(
         skillAccess && permissionMode === 'bypassPermissions'
           ? { approval: 'auto' }
           : (skillAccess ?? snapshot.resolve(toolName))
-      // PreToolUse allows guard-cleared Bash calls in `auto` mode even when snapshot.resolve('Bash')
-      // returns `prompt`; mirror that here so parked safe Bash calls settle on mode switch while
-      // preserving explicit approval holds.
-      const autoModeBashAllow =
-        toolName === 'Bash' && permissionMode === 'auto' && !shellGuard && opts.matchedAskRule === undefined
+      // Mirror PreToolUse's `auto` shell allow when snapshot.resolve() does not auto-allow shell
+      // tools, so safe Bash/PowerShell calls allow or settle on mode switch while keeping holds.
+      const autoModeShellAllow =
+        commandPolicy !== undefined && permissionMode === 'auto' && !shellGuard && opts.matchedAskRule === undefined
       // AskUserQuestion produces user-authored tool input; it is not an operation that a permission
       // mode can meaningfully approve on the user's behalf. Keep it on the response path even when
       // bypassPermissions marks every ordinary tool as auto-approved.
       if (
         toolName !== ASK_USER_QUESTION_TOOL_NAME &&
         !approvalHoldsInThisMode &&
-        (policy?.approval === 'auto' || access?.approval === 'auto' || autoModeBashAllow)
+        (policy?.approval === 'auto' || access?.approval === 'auto' || autoModeShellAllow)
       ) {
         return { kind: 'allow' as const, result: { behavior: 'allow', updatedInput: input } satisfies PermissionResult }
       }
@@ -935,7 +937,8 @@ export async function buildSystemPrompt(
   /** Effective turn model display name for `{{model_name}}`; defaults to `agent.modelName`. */
   promptModelName?: string | null,
   channelLinked = false,
-  skillRoots: readonly string[] = []
+  skillRoots: readonly string[] = [],
+  sandboxed = false
 ): Promise<ClaudeCodeSettings['systemPrompt']> {
   const prompt = await buildClaudeAgentPrompt({
     agent,
@@ -956,7 +959,7 @@ export async function buildSystemPrompt(
         ...skillRoots.map((root) => `- ${JSON.stringify(root)}`)
       ].join('\n')
     : ''
-  const append = [prompt.append, skillGuidance].filter(Boolean).join('\n\n')
+  const append = [prompt.append, skillGuidance, sandboxed ? SANDBOX_PROMPT_GUIDANCE : ''].filter(Boolean).join('\n\n')
 
   // Rebuilding and resuming must apply changed Cherry instructions without waiting for compaction.
   if (prompt.base.kind === 'native') {
@@ -1007,6 +1010,7 @@ export function buildClaudeAgentPrompt({
     workspacePath: cwd,
     agentDataPath,
     agent,
+    channelLinked,
     referenceTool(server, tool) {
       const name = toMcpRuntimeName({ serverName: server, toolName: tool })
       return allowsTool(server, tool) && !isToolDisallowed(name, disallowedTools) ? `\`${name}\`` : undefined

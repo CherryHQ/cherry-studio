@@ -49,13 +49,14 @@ export default function ProviderHeader({ providerId }: ProviderHeaderProps) {
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <div className="min-w-0 self-center">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <h1 className="truncate text-[15px] leading-tight font-semibold text-foreground">
+              {/* Truncates like `truncate`; the clip margin keeps the website link's halo visible. */}
+              <h1 className="overflow-clip text-ellipsis whitespace-nowrap text-[15px] leading-tight font-semibold text-foreground [overflow-clip-margin:3px]">
                 {meta.officialWebsite ? (
                   <a
                     href={meta.officialWebsite}
                     target="_blank"
                     rel="noreferrer"
-                    className="truncate"
+                    className="truncate rounded-sm"
                     aria-label={`${meta.fancyProviderName} · ${t('settings.provider.oauth.official_website')}`}>
                     {meta.fancyProviderName}
                   </a>

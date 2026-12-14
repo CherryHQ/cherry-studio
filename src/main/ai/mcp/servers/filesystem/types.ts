@@ -608,10 +608,13 @@ export interface RipgrepStream {
   result: Promise<RipgrepStreamResult>
 }
 
-export async function streamRipgrep(args: string[], options: { timeoutMs: number }): Promise<RipgrepStream> {
+export async function streamRipgrep(
+  args: string[],
+  options: { timeoutMs: number; cwd?: string }
+): Promise<RipgrepStream> {
   const ripgrepBinaryPath = await getRipgrepBinaryPath()
   const child = spawn(ripgrepBinaryPath, args, {
-    cwd: process.cwd(),
+    cwd: options.cwd ?? process.cwd(),
     env: { ...process.env, ...getBinaryExecutionEnv() },
     stdio: ['ignore', 'pipe', 'pipe']
   })

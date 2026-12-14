@@ -8,6 +8,8 @@ export interface GenUiView {
   elements: Readonly<Record<string, GenUiElement>>
   /** Form fields by name, for Buttons to fill messages and check required fields. */
   fields: ReadonlyMap<string, GenUiField>
+  /** The element written last. While the input streams, its values may be cut short, such as half an Image URL. */
+  last?: string
 }
 
 function storedElements(input: unknown): unknown[] {
@@ -22,13 +24,21 @@ function storedElements(input: unknown): unknown[] {
  */
 export function buildGenUiView(input: unknown): GenUiView | undefined {
   const read = new Map<string, ReadElement>()
+  let last: string | undefined
   for (const raw of storedElements(input)) {
     const element = readElement(raw)
+    last = element?.id
     if (element && !read.has(element.id)) read.set(element.id, element)
   }
   const listed = new Set([...read.values()].flatMap((element) => element.children))
   const elements = new Map<string, GenUiElement>()
   const placed = new Set<string>()
+  const removeSubtree = (id: string): void => {
+    const removed = elements.get(id)
+    if (!removed) return
+    elements.delete(id)
+    for (const child of removed.children) removeSubtree(child)
+  }
   // The IDs that take a reference's place. Each element renders once, which also breaks cycles.
   const place = (id: string): string[] => {
     const entry = read.get(id)
@@ -36,8 +46,14 @@ export function buildGenUiView(input: unknown): GenUiView | undefined {
     placed.add(id)
     const children = entry.children.flatMap(place)
     if (!entry.element) return children
-    const own =
-      entry.element.type === 'Tabs' ? children.filter((child) => elements.get(child)?.type === 'Tab') : children
+    let own = children
+    if (entry.element.type === 'Tabs') {
+      own = []
+      for (const child of children) {
+        if (elements.get(child)?.type === 'Tab') own.push(child)
+        else removeSubtree(child)
+      }
+    }
     elements.set(id, { ...entry.element, children: own })
     return [id]
   }
@@ -51,11 +67,11 @@ export function buildGenUiView(input: unknown): GenUiView | undefined {
   // A form the model left loose still reads as one unit; any Card means it grouped things itself.
   const hasCard = [...elements.values()].some((element) => element.type === 'Card')
   const wrapper = fields.size > 0 && !hasCard ? 'Card' : topLevel.length > 1 ? 'Stack' : undefined
-  if (!wrapper) return { root: topLevel[0], elements: Object.fromEntries(elements), fields }
+  if (!wrapper) return { root: topLevel[0], elements: Object.fromEntries(elements), fields, last }
 
   let root = '$root'
   while (read.has(root)) root = `$${root}`
   const synthetic = readElement({ id: root, type: wrapper, props: {}, children: topLevel })?.element
   if (synthetic) elements.set(root, synthetic)
-  return { root, elements: Object.fromEntries(elements), fields }
+  return { root, elements: Object.fromEntries(elements), fields, last }
 }

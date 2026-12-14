@@ -25,7 +25,6 @@ Overview of common tools:
 | **Bun** | JavaScript runtime used by MCP services and related toolchains |
 | **fd** | Fast file search tool, a replacement for `find` |
 | **ripgrep (rg)** | Fast text search tool, a replacement for `grep` |
-| **RTK** | CLI proxy tool that compresses terminal output to reduce LLM token consumption |
 
 The page also lists tools such as `gh` (GitHub CLI), `ntn` (Notion CLI), and `pi` in cards, which can be installed with one click as needed. (Coding CLIs like Claude Code / Codex are managed on the [Agent services](../../advanced-basic/developer-tools/code-cli.md) page, not here.)
 
