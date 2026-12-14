@@ -979,7 +979,6 @@
     const state = {
       agent: false,
       taken: false,
-      busy: false,
       resource: 'terminal',
       search: null,
       match: 0,
@@ -1008,8 +1007,11 @@
     function notify(message) {
       $('#toast').innerHTML = icon('check') + `<span>${escapeHtml(message)}</span>`
     }
+    function isBusy() {
+      return blocks.some((block) => block.running)
+    }
     function canRun() {
-      return !state.agent && !state.busy && !$('#shell-input').value
+      return !isBusy() && !$('#shell-input').value
     }
     function renderBlocks() {
       $('#blocks').innerHTML = blocks
@@ -1037,7 +1039,7 @@
     }
     function updateRunning() {
       $('#tab-agent').hidden = !state.agent
-      $('#live-prompt').hidden = state.busy
+      $('#live-prompt').hidden = isBusy()
       $('#agent-notice').hidden = !state.agent
       $('#agent-toggle').setAttribute('aria-pressed', String(state.agent))
       $('#agent-notice-text').textContent = state.taken ? '你已接管 · 程序仍在运行' : 'Agent 正在使用此终端 · 只读'
@@ -1113,14 +1115,12 @@
           output: '正在运行…'
         }
         blocks.push(next)
-        state.busy = true
         renderBlocks()
         notify('模拟新一次执行：原命令块保留，使用当前终端目录。')
         setTimeout(() => {
           next.running = false
           next.duration = '1.1s'
           next.output = b.output
-          state.busy = false
           renderBlocks()
           notify('布局演示已完成，未执行真实命令。')
         }, 1100)
@@ -1291,7 +1291,6 @@
       closeMenu()
       state.agent = !state.agent
       state.taken = false
-      state.busy = state.agent
       const existing = blocks.findIndex((b) => b.id === 'dev')
       if (state.agent && existing < 0)
         blocks.push({
@@ -1303,7 +1302,8 @@
         })
       if (!state.agent && existing >= 0) blocks.splice(existing, 1)
       $('#shell-input').value = ''
-      renderBlocks()
+      if (!state.agent && state.search === 'dev') closeSearch()
+      else renderBlocks()
       notify(
         state.agent
           ? 'Agent 执行时，复制、Attach 和搜索仍可用；输入需先接管。'
