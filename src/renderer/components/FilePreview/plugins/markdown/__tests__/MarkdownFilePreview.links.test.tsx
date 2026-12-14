@@ -1,6 +1,6 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import '@testing-library/jest-dom/vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -109,6 +109,26 @@ describe('MarkdownFilePreview links', () => {
 
     expect(openFile).toHaveBeenCalledWith('/tmp/workspace/packages/ui/docs/design-token-system.md')
     expect(screen.queryByText('Open external link?')).not.toBeInTheDocument()
+  })
+
+  it.each(['{Enter}', ' '])('previews a linked image with %s without navigating the artifact', async (key) => {
+    mocks.readText.mockResolvedValue('[![diagram](images/diagram.png)](./guide.md)')
+    const openFile = vi.fn()
+    const user = userEvent.setup()
+    renderArtifactPreview(openFile)
+
+    const image = await screen.findByRole('button', { name: 'diagram' })
+    image.focus()
+    await user.keyboard(key)
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(openFile).not.toHaveBeenCalled()
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(image).toHaveFocus())
+    const link = screen.getByRole('link')
+    link.focus()
+    await user.keyboard('{Enter}')
+    expect(openFile).toHaveBeenCalledWith('/tmp/workspace/guide.md')
   })
 
   it('uses the document directory for images while links keep the workspace root', async () => {

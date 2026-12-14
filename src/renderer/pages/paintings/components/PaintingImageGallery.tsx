@@ -256,12 +256,12 @@ export const PaintingImageGallery: FC<PaintingImageGalleryProps> = ({
           return (
             <span
               key={item.id}
-              className="group/tile relative inline-flex size-14 shrink-0 overflow-hidden rounded-lg border border-border-subtle">
+              className="group/tile relative inline-flex size-14 shrink-0 rounded-lg border border-border-subtle">
               <ImageViewer
                 src={item.src}
                 alt={item.alt}
                 draggable={false}
-                className="size-full cursor-pointer object-cover"
+                className="size-full cursor-pointer rounded-[inherit] object-cover"
                 preview={{
                   items: previewItems,
                   toolbarActions: isMaskBase ? baseMaskToolbarActions : undefined

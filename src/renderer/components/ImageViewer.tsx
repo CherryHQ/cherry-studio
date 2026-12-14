@@ -268,6 +268,12 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     })
   )
 
+  const openPreview = (image: HTMLImageElement) => {
+    previewOpenerRef.current = image
+    setActiveIndex(initialIndex)
+    setOpen(true)
+  }
+
   const image = (
     <img
       alt={previewEnabled ? alt?.trim() || t('preview.label') : alt}
@@ -275,14 +281,10 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
       aria-haspopup={previewEnabled ? 'dialog' : undefined}
       aria-keyshortcuts={previewEnabled ? 'Shift+F10' : undefined}
       tabIndex={previewEnabled ? 0 : undefined}
-      className={cn(previewEnabled && 'cursor-zoom-in focus-visible:outline-2 focus-visible:outline-ring', className)}
+      className={cn(previewEnabled && 'cursor-zoom-in', className)}
       onClick={(event) => {
         onClick?.(event)
-        if (!event.defaultPrevented && previewEnabled) {
-          previewOpenerRef.current = event.currentTarget
-          setActiveIndex(initialIndex)
-          setOpen(true)
-        }
+        if (!event.defaultPrevented && previewEnabled) openPreview(event.currentTarget)
       }}
       onKeyDown={(event) => {
         onKeyDown?.(event)
@@ -308,7 +310,8 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
 
         if (!previewEnabled || (event.key !== 'Enter' && event.key !== ' ')) return
         event.preventDefault()
-        if (!event.repeat) event.currentTarget.click()
+        event.stopPropagation()
+        if (!event.repeat) openPreview(event.currentTarget)
       }}
       onContextMenu={onContextMenu}
       src={src}

@@ -12,7 +12,8 @@ it.each([
   { key: ' ', alt: undefined }
 ])('opens the preview with $key and restores focus on close', async ({ key, alt }) => {
   const user = userEvent.setup()
-  render(<ImageViewer alt={alt} src="https://example.com/chart.png" />)
+  // Artboard suppresses pointer clicks after a drag until the next pointer-down.
+  render(<ImageViewer alt={alt} src="https://example.com/chart.png" onClick={(event) => event.preventDefault()} />)
 
   const trigger = screen.getByRole('button', { name: alt ?? t('preview.label') })
   await user.tab()
@@ -21,6 +22,25 @@ it.each([
   expect(await screen.findByRole('dialog')).toBeInTheDocument()
   await user.keyboard('{Escape}')
   await waitFor(() => expect(trigger).toHaveFocus())
+})
+
+it('respects caller cancellation of keyboard and pointer activation', async () => {
+  const user = userEvent.setup()
+  render(
+    <ImageViewer
+      alt="Example chart"
+      src="https://example.com/chart.png"
+      onKeyDown={(event) => event.preventDefault()}
+      onClick={(event) => event.preventDefault()}
+    />
+  )
+
+  const trigger = screen.getByRole('button', { name: 'Example chart' })
+  trigger.focus()
+  await user.keyboard('{Enter}')
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  await user.click(trigger)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
 
 it.each([
