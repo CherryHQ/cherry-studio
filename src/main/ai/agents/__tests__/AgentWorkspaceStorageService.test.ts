@@ -27,6 +27,23 @@ describe(`workspace storage protocol (${process.platform})`, () => {
   const record = () => readFile(`${workspace.path}.storage.json`, 'utf8').then(JSON.parse)
   const output = (suffix = '') => readFile(path.join(`${workspace.path}${suffix}`, 'result.txt'), 'utf8')
 
+  it('invalidates cleanup status on loss and confirmed release only once per transition', async () => {
+    const id = await service.acquireUsage({
+      sessionId: workspace.id,
+      cwd: root,
+      owner: { kind: 'terminal', resourceId: crypto.randomUUID(), generation: crypto.randomUUID() }
+    })
+    const broadcast = vi.mocked(application.get('IpcApiService').broadcast)
+    broadcast.mockClear()
+    service.markUsageUnconfirmed(id)
+    service.markUsageUnconfirmed(id)
+    expect(broadcast).toHaveBeenCalledExactlyOnceWith('agent.workspace.cleanup_changed', undefined)
+    expect(await service.cleanupStatus()).toMatchObject({ count: 1 })
+    await service.releaseUsage(id)
+    expect(broadcast).toHaveBeenCalledTimes(2)
+    expect(await service.cleanupStatus()).toMatchObject({ count: 0 })
+  })
+
   it('keeps the reservation during shutdown and rechecks eligibility before packing', async () => {
     let archived = true
     const result = await service.archiveWorkspace(

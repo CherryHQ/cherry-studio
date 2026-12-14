@@ -1,4 +1,5 @@
 import { ExternalLink } from 'lucide-react'
+import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
@@ -19,12 +20,16 @@ export function ShellExecutionActions({
   const { t } = useTranslation()
   const terminal = useOptionalTerminalResources()
   const sessionId = terminal?.sessionId
+  const observeCall = terminal?.observeCall
+  useEffect(() => {
+    return running && toolCallId && toolTaskId ? observeCall?.() : undefined
+  }, [running, toolCallId, toolTaskId, observeCall])
   const listed = terminal?.resources.find(
     (item) => toolCallId && toolTaskId && item.toolCallId === toolCallId && item.toolTaskId === toolTaskId
   )
   const { data } = useSWR(
-    sessionId && toolCallId && toolTaskId && (!terminal?.visible || (!listed && terminal.truncated))
-      ? (['terminal-call', sessionId, toolCallId, toolTaskId] as const)
+    sessionId && toolCallId && toolTaskId && !listed && terminal?.truncated
+      ? (['terminal-call', sessionId, toolCallId, toolTaskId, running] as const)
       : null,
     async ([, sessionId, toolCallId, toolTaskId]) => {
       const result = await ipcApi.request('terminal.list', { sessionId, call: { toolCallId, toolTaskId } })

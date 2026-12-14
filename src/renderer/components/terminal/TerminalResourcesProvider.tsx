@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
 import { useCache } from '@renderer/data/hooks/useCache'
-import { ipcApi } from '@renderer/ipc'
+import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { TerminalResourceState, TerminalResourceView } from '@shared/types/terminal'
@@ -26,6 +26,7 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
   const panel = useRightPanelActions()
   const [tabs, setTabs] = useCache(`agent.resource_tabs.${sessionId || 'unbound'}`)
   const [claimId, setClaimId] = useState<string | null>(null)
+  const [liveCalls, setLiveCalls] = useState(0)
   const [creating, setCreating] = useState(false)
   const [closingIds, setClosingIds] = useState<string[]>([])
   const closes = useRef(new Map<string, Promise<TerminalCloseResult>>())
@@ -90,11 +91,19 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
         })
       }
     },
-    { refreshInterval: visible || closeIntents.length ? 500 : 0, dedupingInterval: 200 }
+    { refreshInterval: visible || liveCalls || closeIntents.length ? 500 : 0, dedupingInterval: 200 }
   )
   const cleanup = useSWR('terminal-cleanup-status', () => ipcApi.request('terminal.cleanup.status', {}), {
     refreshInterval: visible ? 2000 : 0
   })
+  useIpcOn('agent.workspace.cleanup_changed', () => void cleanup.mutate())
+  const observeCall = useCallback(() => {
+    setLiveCalls((count) => count + 1)
+    return () => {
+      setLiveCalls((count) => count - 1)
+      if (currentSession.current === sessionId && present.current) void mutate()
+    }
+  }, [sessionId, mutate])
   const resources = data?.resources ?? []
   observed.current = resources
   useEffect(() => {
@@ -319,6 +328,7 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
   }
   return {
     sessionId,
+    observeCall,
     visible,
     resources,
     tabs,

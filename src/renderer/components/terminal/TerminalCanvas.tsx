@@ -210,6 +210,7 @@ export function TerminalCanvas({
       }
       const viewId = view.current
       const controlRevision = current.current.controlRevision
+      const geometry = measuredGeometry.current
       if (action.kind === 'key' || action.kind === 'paste') {
         offset.current = 0
         selection.current = null
@@ -232,12 +233,27 @@ export function TerminalCanvas({
             action.kind === 'resize'
               ? { ...action, geometryEpoch: current.current.geometryEpoch ?? epoch.current }
               : action
-          const receipt = await ipcApi.request('terminal.action', {
-            viewId,
-            operationId: ++sequence.current,
-            controlRevision,
-            action: submitted
-          })
+          const submit = () =>
+            ipcApi.request('terminal.action', {
+              viewId,
+              operationId: ++sequence.current,
+              controlRevision,
+              action: submitted
+            })
+          let receipt = await submit()
+          for (const delay of [100, 300]) {
+            if (action.kind !== 'resize' || receipt.kind !== 'rejected' || receipt.reason !== 'capacity_exceeded') break
+            await new Promise((resolve) => setTimeout(resolve, delay))
+            if (
+              !acceptsActions() ||
+              view.current !== viewId ||
+              current.current.controlRevision !== controlRevision ||
+              measuredGeometry.current !== geometry ||
+              current.current.control.kind !== 'user'
+            )
+              return
+            receipt = await submit()
+          }
           if (receipt.kind !== 'resource')
             throw new Error(
               t('terminal.error.rejected', { reason: receipt.kind === 'rejected' ? receipt.reason : 'unknown' })

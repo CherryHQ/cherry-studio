@@ -146,7 +146,7 @@ export class AgentWorkspaceStorageService extends BaseService {
       try {
         await this.persistUsage()
       } catch (error) {
-        this.uncertainUsage.add(record.id)
+        this.markUsageUnconfirmed(record.id)
         this.journalOnlyRetries.add(record.id)
         throw error
       }
@@ -164,13 +164,14 @@ export class AgentWorkspaceStorageService extends BaseService {
       const record = this.usage.get(id)
       if (!record || this.recoveredUsage.has(id)) return
       this.usage.delete(id)
-      this.uncertainUsage.delete(id)
+      const wasUnconfirmed = this.uncertainUsage.delete(id)
       try {
         await this.persistUsage()
         this.journalOnlyRetries.delete(id)
+        if (wasUnconfirmed) this.notifyCleanupChanged()
       } catch (error) {
         this.usage.set(id, record)
-        this.uncertainUsage.add(id)
+        this.markUsageUnconfirmed(id)
         this.journalOnlyRetries.add(id)
         throw error
       }
@@ -194,7 +195,17 @@ export class AgentWorkspaceStorageService extends BaseService {
   }
 
   markUsageUnconfirmed(id: string): void {
-    if (this.usage.has(id)) this.uncertainUsage.add(id)
+    if (!this.usage.has(id) || this.uncertainUsage.has(id)) return
+    this.uncertainUsage.add(id)
+    this.notifyCleanupChanged()
+  }
+
+  private notifyCleanupChanged(): void {
+    try {
+      application.get('IpcApiService').broadcast('agent.workspace.cleanup_changed', undefined)
+    } catch (error) {
+      logger.warn('Could not notify windows of workspace cleanup change', { error })
+    }
   }
 
   async listUnconfirmedUsage(sessionId?: string): Promise<UsageRecord[]> {
