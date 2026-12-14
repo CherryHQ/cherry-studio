@@ -84,7 +84,10 @@ For native Gemini, resolvable local pointers into nested schema locations are pr
 to root `$defs` entries accepted by the Google adapter. Original tool validators stay
 unchanged. A tool with an unresolved or external reference reached by the Google converter is omitted, and a localized
 notification names it while the request continues with the remaining tools. A forced
-choice of an omitted tool is reset to automatic selection.
+choice of an omitted tool is reset to automatic selection. The same omission rule
+applies when promotion would lose a nested resource scope or shared references
+exceed the local expansion limits. These limits do not reproduce the adapter's
+full serialized-size accounting.
 For native Gemini, the middleware also normalizes reachable `anyOf[*].required`
 constraints and reports the tool name and branch location before sending the
 request if a constraint cannot be safely normalized.

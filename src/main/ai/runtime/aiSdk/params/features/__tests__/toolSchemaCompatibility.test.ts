@@ -20,6 +20,7 @@ import { createToolSearchTool } from '@main/ai/tools/adapters/aiSdk/meta/toolSea
 import { ToolRegistry } from '@main/ai/tools/adapters/aiSdk/registry'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { isPortableSchemaPattern, stripIncompatibleSchemaPatterns } from '@main/ai/utils/toolSchema'
+import { t } from '@main/i18n'
 import { readFileInputSchema } from '@shared/ai/builtinTools'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 
@@ -1840,7 +1841,10 @@ describe('toolSchemaCompatibilityFeature', () => {
 
     async function captureGoogleTools() {
       type Declaration = { name: string; parameters?: JSONSchema7; parametersJsonSchema?: JSONSchema7 }
-      const requests: { tools: { functionDeclarations?: Declaration[] }[] }[] = []
+      const requests: {
+        tools: { functionDeclarations?: Declaration[] }[]
+        toolConfig?: { functionCallingConfig?: unknown }
+      }[] = []
       const fetch: typeof globalThis.fetch = async (input, init) => {
         requests.push(JSON.parse(String(init?.body)))
         const response = {
@@ -1875,7 +1879,11 @@ describe('toolSchemaCompatibilityFeature', () => {
         const notification = mockNotificationService.publish.mock.calls[0]?.[0]
         expect(notification?.message).toContain('broken_lookup')
         expect(notification?.message).not.toContain('working_lookup')
-        expect(notification?.title).toBe('Some tools are unavailable')
+        expect(notification).toMatchObject({
+          kind: 'tool-schema-warning',
+          category: 'system',
+          title: t('ai.tool_schema.skipped_title')
+        })
       }
     )
 
@@ -2045,6 +2053,172 @@ describe('toolSchemaCompatibilityFeature', () => {
       )
       expect(result.tools).toEqual([])
       expect(mockNotificationService.publish.mock.calls[0]?.[0].message).toContain('broken_lookup')
+    })
+
+    it('does not force an omitted tool when another declaration survives', async () => {
+      const { model, requests } = await captureGoogleTools()
+      await generateText({
+        model,
+        prompt: 'Use a tool',
+        toolChoice: { type: 'tool', toolName: 'broken_lookup' },
+        tools: {
+          broken_lookup: tool({
+            inputSchema: jsonSchema({ type: 'object', properties: { x: { $ref: '#/$defs/missing' } } })
+          }),
+          working_lookup: tool({ inputSchema: jsonSchema({ type: 'object', properties: { x: string } }) })
+        }
+      })
+      expect(requests[0].tools[0].functionDeclarations?.map(({ name }) => name)).toEqual(['working_lookup'])
+      expect(requests[0].toolConfig?.functionCallingConfig).toEqual({ mode: 'AUTO' })
+    })
+
+    it('ignores a condition pointing at a definition with an invalid Gemini union', async () => {
+      const { model, requests } = await captureGoogleTools()
+      const schema: JSONSchema7 = {
+        type: 'object',
+        properties: { x: string },
+        if: { $ref: '#/$defs/a/$defs/b' },
+        $defs: { a: { $defs: { b: { type: 'object', anyOf: [{ required: ['missing'] }] } } } }
+      }
+      await generateText({ model, prompt: 'Use a tool', tools: { lookup: tool({ inputSchema: jsonSchema(schema) }) } })
+      expect(requests[0].tools[0].functionDeclarations?.[0]?.parameters?.properties).toEqual({ x: string })
+    })
+
+    it('preserves a pointer into an object before its nullable type array is expanded', async () => {
+      const { model, requests } = await captureGoogleTools()
+      const schema: JSONSchema7 = {
+        type: 'object',
+        properties: {
+          container: { type: ['object', 'null'], properties: { value: string } },
+          selected: { $ref: '#/properties/container/properties/value' }
+        }
+      }
+      await generateText({ model, prompt: 'Use a tool', tools: { lookup: tool({ inputSchema: jsonSchema(schema) }) } })
+      expect(requests[0].tools[0].functionDeclarations?.[0]?.parameters?.properties?.selected).toEqual(string)
+    })
+
+    it('omits a tool when inheriting a required property exposes an external reference', async () => {
+      const { model, requests } = await captureGoogleTools()
+      const schema: JSONSchema7 = {
+        type: 'object',
+        properties: { x: string },
+        anyOf: [{ type: 'object', required: ['x'], allOf: [{ $ref: 'https://example.test/schema' }] }]
+      }
+      const result = await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: {
+          incompatible: tool({ inputSchema: jsonSchema(schema) }),
+          working: tool({ inputSchema: jsonSchema({ type: 'object', properties: { x: number } }) })
+        }
+      })
+      expect(result.text).toBe('ok')
+      expect(requests[0].tools[0].functionDeclarations?.map(({ name }) => name)).toEqual(['working'])
+    })
+
+    it('does not advertise the outer type for a pointer scoped to a nested resource', async () => {
+      const schema: JSONSchema7 = {
+        type: 'object',
+        properties: {
+          value: number,
+          nested: {
+            $id: 'https://example.test/inner',
+            type: 'object',
+            properties: { value: string, selected: { $ref: '#/properties/value' } }
+          }
+        }
+      }
+      const validator = createMcpInputSchema(schema)
+      expect(await validator.validate!({ nested: { selected: 'text' } })).toMatchObject({ success: true })
+      expect(await validator.validate!({ nested: { selected: 5 } })).toMatchObject({ success: false })
+      const result = await transform(
+        { prompt: [], tools: [{ type: 'function', name: 'scoped', inputSchema: schema }] },
+        googleScope
+      )
+      expect(result.tools).toEqual([])
+    })
+
+    it('does not promote a reference out of its enclosing resource', async () => {
+      const schema: JSONSchema7 = {
+        type: 'object',
+        properties: { value: number, selected: { $ref: '#/$defs/inner/properties/selected' } },
+        $defs: {
+          inner: {
+            $id: 'https://example.test/inner',
+            type: 'object',
+            properties: { value: string, selected: { $ref: '#/properties/value' } }
+          }
+        }
+      }
+      const result = await transform(
+        { prompt: [], tools: [{ type: 'function', name: 'scoped', inputSchema: schema }] },
+        googleScope
+      )
+      expect(result.tools).toEqual([])
+    })
+
+    it('keeps the root resource when resolving a root reference with an id', async () => {
+      const { model, requests } = await captureGoogleTools()
+      const schema: JSONSchema7 = {
+        $id: 'https://example.test/root',
+        $ref: '#/$defs/Input',
+        $defs: { Input: { type: 'object', properties: { x: { $ref: '#/$defs/Text' } } }, Text: string }
+      }
+      await generateText({ model, prompt: 'Use a tool', tools: { lookup: tool({ inputSchema: jsonSchema(schema) }) } })
+      expect(requests[0].tools?.[0]?.functionDeclarations?.[0]?.parameters?.properties).toEqual({ x: string })
+    })
+
+    it('rejects a root pointer crossing a nested resource before root normalization', async () => {
+      const schema: JSONSchema7 = {
+        $ref: '#/$defs/inner/properties/object',
+        $defs: {
+          inner: {
+            $id: 'https://example.test/inner',
+            properties: { value: string, object: { type: 'object', properties: { x: { $ref: '#/properties/value' } } } }
+          }
+        },
+        properties: { value: number }
+      }
+      const result = await transform(
+        { prompt: [], tools: [{ type: 'function', name: 'scoped', inputSchema: schema }] },
+        googleScope
+      )
+      expect(result.tools).toEqual([])
+    })
+
+    it('checks the second use of a shared definition with different sibling overrides', async () => {
+      const schema: JSONSchema7 = {
+        type: 'object',
+        properties: {
+          first: { $ref: '#/$defs/shared' },
+          second: { $ref: '#/$defs/shared', properties: { x: { $ref: 'https://example.test/external' } } }
+        },
+        $defs: { shared: { type: 'object', properties: { x: string } } }
+      }
+      const result = await transform(
+        { prompt: [], tools: [{ type: 'function', name: 'lookup', inputSchema: schema }] },
+        googleScope
+      )
+      expect(result.tools).toEqual([])
+    })
+
+    it('omits a shared schema that exceeds the Google expansion budget', async () => {
+      const definitions: Record<string, JSONSchema7> = { N0: string }
+      for (let i = 1; i <= 10; i++) {
+        const child = { $ref: `#/$defs/N${i - 1}` }
+        definitions[`N${i}`] = { type: 'object', properties: { left: child, right: child } }
+      }
+      const schema: JSONSchema7 = { type: 'object', properties: { tree: { $ref: '#/$defs/N10' } }, $defs: definitions }
+      const { model, requests } = await captureGoogleTools()
+      await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: {
+          tree: tool({ inputSchema: jsonSchema(schema) }),
+          working: tool({ inputSchema: jsonSchema({ type: 'object', properties: { x: number } }) })
+        }
+      })
+      expect(requests[0].tools[0].functionDeclarations?.map(({ name }) => name)).toEqual(['working'])
     })
 
     it.each(['required', 'broken_lookup'])(

@@ -12,6 +12,8 @@ The Google adapter accepts references to direct children of root `$defs` or `def
 
 Promote resolvable local targets to named root definitions in the outgoing declaration. Keep the original tool validator. If the converter would encounter an unsupported reference, omit that tool for the request and publish a warning naming it. Keep declarations whose unsupported references appear only in fields the converter ignores.
 
+Resolve pointers before restructuring nullable types. Skip tools when promotion would lose a nested resource scope or repeated expansion exceeds the local traversal limits. Recheck references exposed by inherited properties.
+
 ## Alternatives considered
 
 Inlining can duplicate shared schemas and recurse indefinitely. Silently discarding tools would leave users unable to tell which capabilities are missing.

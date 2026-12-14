@@ -30,11 +30,19 @@ function decodePointerSegment(segment: string): string {
   return decoded.replace(/~1/g, '/').replace(/~0/g, '~')
 }
 
-export function resolveLocalPointer(root: unknown, ref: string): unknown {
+export function resolveLocalPointer(root: unknown, ref: string, options?: { stopAtNestedResource?: boolean }): unknown {
   if (!ref.startsWith('#/')) return undefined
   const segments = ref.slice(2).split('/').map(decodePointerSegment)
   let current: unknown = root
   for (const segment of segments) {
+    if (
+      options?.stopAtNestedResource &&
+      current !== root &&
+      isPlainObject(current) &&
+      typeof current.$id === 'string'
+    ) {
+      return undefined
+    }
     if (Array.isArray(current)) {
       const index = Number(segment)
       if (!Number.isInteger(index) || index < 0 || index >= current.length) return undefined
