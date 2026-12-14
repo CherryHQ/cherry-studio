@@ -232,6 +232,47 @@ vi.mock('../../tools/MessageTools', () => {
   }
 })
 
+vi.mock('../../tools/registry/resolveToolRoute', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, any>>()
+  return {
+    ...actual,
+    canRenderToolCall: (view: any) =>
+      view?.identity?.displayName !== 'unknown_provider_tool' && actual.canRenderToolCall(view)
+  }
+})
+
+vi.mock('../../tools/frame/ToolPartRenderer', async () => {
+  const { toLegacyToolResponse } = await import('../../tools/model/projectToolCall')
+  return {
+    __esModule: true,
+    default: ({ view }: any) => {
+      const toolResponse = toLegacyToolResponse(view)
+      mockMessageToolsRender(toolResponse)
+      const name = view?.identity?.displayName ?? ''
+      const canRender =
+        name !== 'report_artifacts' && !name.endsWith('__report_artifacts') && name !== 'unknown_provider_tool'
+      const answers =
+        (toolResponse?.arguments as Record<string, unknown> | undefined)?.answers ??
+        (toolResponse?.response as Record<string, unknown> | undefined)?.answers
+      const isTransientUnansweredAskUserQuestion =
+        name === 'AskUserQuestion' &&
+        ['pending', 'invoking', 'streaming'].includes(toolResponse.status) &&
+        Object.keys((answers as Record<string, unknown>) ?? {}).length === 0
+
+      return canRender && !isTransientUnansweredAskUserQuestion ? (
+        <div
+          data-testid="mock-message-tools"
+          data-status={toolResponse.status}
+          data-tool-type={toolResponse.tool.type}
+          data-tool-name={toolResponse.tool.name}
+          data-description={(toolResponse.arguments as Record<string, unknown> | undefined)?.description}
+          data-server-name={'serverName' in toolResponse.tool ? (toolResponse.tool.serverName ?? '') : ''}
+        />
+      ) : null
+    }
+  }
+})
+
 vi.mock('../../frame/MessageVideo', () => ({
   __esModule: true,
   default: ({ url, filePath }: any) => (

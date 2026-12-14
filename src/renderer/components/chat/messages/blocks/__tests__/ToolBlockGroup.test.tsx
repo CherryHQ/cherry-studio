@@ -71,6 +71,11 @@ vi.mock('../../tools/MessageTools', () => ({
   default: ({ toolResponse }: any) => <div data-testid="mock-message-tools">{toolResponse?.tool?.name}</div>
 }))
 
+vi.mock('../../tools/frame/ToolPartRenderer', () => ({
+  __esModule: true,
+  default: ({ view }: any) => <div data-testid="mock-message-tools">{view?.identity?.displayName}</div>
+}))
+
 vi.mock('../BlockErrorFallback', () => ({ __esModule: true, default: () => null }))
 
 const items = [

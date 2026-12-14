@@ -14,6 +14,8 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryCallMeta } from '@shared/data/types/uiParts'
 
 import { isMetaToolName } from './meta/metaToolNames'
+import { getCanonicalCoreDisplayToolName } from './model/projectToolCall'
+import type { ToolCallView } from './model/toolCallView'
 import { AgentToolsType } from './shared/agentToolTypes'
 
 export function isSubagentCanonicalTool(canonical: CanonicalToolCall | undefined): boolean {
@@ -125,59 +127,6 @@ export function shouldAbsorbSubagentControlInStream(
   return candidateIds.length > 0 && candidateIds.every((id) => ownSubagentIds.has(id))
 }
 
-function canonicalCoreDisplayToolName(canonical: CanonicalToolCall): AgentToolsType | undefined {
-  switch (canonical.kind) {
-    case 'read':
-      return AgentToolsType.Read
-    case 'write':
-      return AgentToolsType.Write
-    case 'edit':
-      return AgentToolsType.Edit
-    case 'multi_edit':
-      return AgentToolsType.MultiEdit
-    case 'grep':
-      return AgentToolsType.Grep
-    case 'glob':
-      return AgentToolsType.Glob
-    case 'shell':
-      return AgentToolsType.Bash
-    case 'shell_output':
-      return AgentToolsType.BashOutput
-    case 'web_search':
-      return AgentToolsType.WebSearch
-    case 'web_fetch':
-      return AgentToolsType.WebFetch
-    case 'ask_user_question':
-      return AgentToolsType.AskUserQuestion
-    case 'todo_write':
-      return AgentToolsType.TodoWrite
-    case 'exit_plan_mode':
-      return AgentToolsType.ExitPlanMode
-    case 'subagent':
-      return AgentToolsType.Task
-    case 'skill':
-      return AgentToolsType.Skill
-    case 'task_control':
-      switch (canonical.action) {
-        case 'create':
-          return AgentToolsType.TaskCreate
-        case 'get':
-          return AgentToolsType.TaskGet
-        case 'update':
-          return AgentToolsType.TaskUpdate
-        case 'list':
-          return AgentToolsType.TaskList
-        case 'output':
-          return AgentToolsType.TaskOutput
-        case 'stop':
-          return AgentToolsType.TaskStop
-      }
-      return undefined
-    default:
-      return undefined
-  }
-}
-
 /** AI-SDK-v6 ToolUIPart approval-state string literals. */
 export const APPROVAL_REQUESTED = 'approval-requested'
 export const APPROVAL_RESPONDED = 'approval-responded'
@@ -192,6 +141,7 @@ export interface ToolRenderItem {
   part?: CherryMessagePart
   id: string
   toolResponse: ToolResponseLike
+  view?: ToolCallView
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -211,7 +161,7 @@ export function getCanonicalToolName(part: CherryMessagePart): string | undefine
   const toolPart = part as unknown as ToolResponsePart
   const canonical = extractCanonicalTool(toolPart)
   if (canonical) {
-    const coreDisplayName = canonicalCoreDisplayToolName(canonical)
+    const coreDisplayName = getCanonicalCoreDisplayToolName(canonical)
     if (coreDisplayName) return coreDisplayName
   }
   const toolName = getToolName(toolPart).trim()
@@ -220,7 +170,7 @@ export function getCanonicalToolName(part: CherryMessagePart): string | undefine
 
 function getDisplayToolName(part: ToolResponsePart, canonical?: CanonicalToolCall): string {
   if (canonical) {
-    const coreDisplayName = canonicalCoreDisplayToolName(canonical)
+    const coreDisplayName = getCanonicalCoreDisplayToolName(canonical)
     if (coreDisplayName) return coreDisplayName
   }
   return getToolName(part).trim() || 'unknown'

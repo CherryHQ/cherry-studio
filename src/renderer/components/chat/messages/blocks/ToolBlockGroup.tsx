@@ -30,7 +30,9 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
 import { genericCategoryIcon, getSubagentControlActionIcon, getSubagentControlActionLabelKey } from '../tools/agent'
+import ToolPartRenderer from '../tools/frame/ToolPartRenderer'
 import MessageTools from '../tools/MessageTools'
+import { projectToolCall } from '../tools/model/projectToolCall'
 import { AgentToolsType } from '../tools/shared/agentToolTypes'
 import { getEffectiveStatus, type ToolStatus } from '../tools/shared/GenericTools'
 import ToolHeader, { getReadableToolActivity } from '../tools/ToolHeader'
@@ -907,6 +909,17 @@ ToolBlockGroupContent.displayName = 'ToolBlockGroupContent'
 const ScopedToolItem = React.memo(function ScopedToolItem({ item }: { item: ToolRenderItem }) {
   const messageId = useMessagePartsScopeId()
   const part = useProjectionPart(item.id, item.part)
+  const view =
+    part && part !== item.part
+      ? projectToolCall(part, item.id)
+      : (item.view ?? (item.part ? projectToolCall(item.part, item.id) : null))
+  if (view) {
+    return (
+      <ToolPartScopeProvider messageId={messageId} part={part}>
+        <ToolPartRenderer view={view} />
+      </ToolPartScopeProvider>
+    )
+  }
   const response = part && part !== item.part ? buildToolResponseFromPart(part, item.id) : item.toolResponse
   return (
     <ToolPartScopeProvider messageId={messageId} part={part}>

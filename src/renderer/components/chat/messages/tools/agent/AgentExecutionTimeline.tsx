@@ -1,11 +1,11 @@
-import { parse as parsePartialJson } from 'partial-json'
 import { use, useDeferredValue, useMemo } from 'react'
 
 import { useScopedPartsMap } from '@renderer/components/chat/messages/blocks/MessagePartsContext'
 import type { NormalToolResponse } from '@renderer/types/mcpTool'
+import { isPlainRecord } from '@shared/utils/type'
 
 import { SubagentStatusContext } from '../../blocks/SubagentStatusContext'
-import { NavigateToolInline } from '../NavigateTool'
+import { parsePartialToolInput } from '../model/textBudget'
 import { AgentToolsType, isAskUserQuestionToolName } from '../shared/agentToolTypes'
 import { getEffectiveStatus, StreamingContext } from '../shared/GenericTools'
 import { ToolApprovalOutcome } from '../shared/ToolApprovalOutcome'
@@ -24,7 +24,6 @@ export function AgentExecutionTimeline({ toolResponse: originalResponse }: { too
       name === AgentToolsType.WebSearch ||
       name === AgentToolsType.WebFetch ||
       name === AgentToolsType.ToolSearch ||
-      name === 'mcp__assistant__navigate' ||
       isCherrySessionToolResponse(originalResponse)
   )
   const { arguments: args, response, tool, status, partialArguments } = toolResponse
@@ -37,17 +36,9 @@ export function AgentExecutionTimeline({ toolResponse: originalResponse }: { too
 
   const deferredPartialArguments = useDeferredValue(partialArguments)
   const parsedPartialArgs = useMemo(() => {
-    if (!deferredPartialArguments) return undefined
-    try {
-      return parsePartialJson(deferredPartialArguments)
-    } catch {
-      return undefined
-    }
+    const parsed = parsePartialToolInput(deferredPartialArguments)
+    return isPlainRecord(parsed) ? parsed : undefined
   }, [deferredPartialArguments])
-
-  if (tool?.name === 'mcp__assistant__navigate') {
-    return <NavigateToolInline input={args ?? parsedPartialArgs} output={response} />
-  }
 
   if (isAskUserQuestionToolName(tool?.name)) {
     if (toolResponse.approval?.approved === false) {
@@ -68,6 +59,11 @@ export function AgentExecutionTimeline({ toolResponse: originalResponse }: { too
   }
 
   const isLoading = effectiveStatus === 'streaming' || effectiveStatus === 'invoking'
+  const hasError =
+    effectiveStatus === 'error' ||
+    toolResponse.canonicalTool?.status === 'failed' ||
+    (isPlainRecord(response) && response.isError === true)
+
   return (
     <>
       <AgentToolCallCard
@@ -78,7 +74,7 @@ export function AgentExecutionTimeline({ toolResponse: originalResponse }: { too
         canonicalTool={toolResponse.canonicalTool}
         isStreaming={isLoading}
         status={effectiveStatus}
-        hasError={effectiveStatus === 'error'}
+        hasError={hasError}
         isCherrySessionTool={isCherrySessionToolResponse(toolResponse)}
         openFlowOnClick={isSubagentTool}
         showInlineDetails={!isSubagentTool}

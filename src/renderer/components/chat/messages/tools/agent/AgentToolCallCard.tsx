@@ -24,8 +24,21 @@ import { ToMarkdownTool } from './ToMarkdownTool'
 import { isValidAgentToolsType, renderCanonicalTool, renderTool } from './toolRendererRegistry'
 import { UnknownToolRenderer } from './UnknownToolRenderer'
 
-function shouldShowHeaderErrorText(toolName: string | undefined, renderedItem: ToolDisclosureItem) {
-  return renderedItem.children === undefined || renderedItem.children === null || toolName === AgentToolsType.Write
+function shouldShowHeaderErrorText(
+  toolName: string | undefined,
+  canonicalTool: CanonicalToolCall | undefined,
+  renderedItem: ToolDisclosureItem
+) {
+  return (
+    renderedItem.children === undefined ||
+    renderedItem.children === null ||
+    toolName === AgentToolsType.Write ||
+    toolName === AgentToolsType.Edit ||
+    toolName === AgentToolsType.MultiEdit ||
+    canonicalTool?.kind === 'write' ||
+    canonicalTool?.kind === 'edit' ||
+    canonicalTool?.kind === 'multi_edit'
+  )
 }
 
 function getAgentToolFlowTitle(
@@ -90,8 +103,14 @@ type AgentToolCallCardProps = {
 
 export function AgentToolCallCard(props: AgentToolCallCardProps) {
   // Tool-specific renderers may use different hooks as a call gains metadata.
+  const canonicalKeySuffix =
+    props.canonicalTool?.kind === 'custom'
+      ? props.canonicalTool.customType
+      : props.canonicalTool?.kind === 'task_control'
+        ? props.canonicalTool.action
+        : ''
   const renderer = props.canonicalTool
-    ? `canonical:${props.canonicalTool.kind}:${props.canonicalTool.kind === 'custom' ? props.canonicalTool.customType : ''}:${Boolean(props.openFlowOnClick)}`
+    ? `canonical:${props.canonicalTool.kind}:${canonicalKeySuffix}:${Boolean(props.openFlowOnClick)}`
     : JSON.stringify([props.toolName, props.isCherrySessionTool, Boolean(props.openFlowOnClick)])
   return <AgentToolCallCardContent key={renderer} {...props} />
 }
@@ -161,11 +180,27 @@ function AgentToolCallCardContent({
               ? renderTool(toolName, input ?? {}, output, hasError)
               : UnknownToolRenderer({ toolName: toolName ?? 'Tool', input, output })
 
-  const errorText = shouldShowHeaderErrorText(toolName, renderedItem) ? extractToolErrorText(output) : undefined
+  const errorText = shouldShowHeaderErrorText(toolName, canonicalTool, renderedItem)
+    ? extractToolErrorText(output)
+    : undefined
+  const bodyContent = deferredOutput ? (
+    <DeferredToolDetails resultRef={deferredOutput.$deferredToolResult} />
+  ) : hasError && errorText && renderedItem.children !== undefined && renderedItem.children !== null ? (
+    <>
+      <div
+        role="alert"
+        className="mb-2 whitespace-pre-wrap break-words rounded-md bg-destructive/10 px-2.5 py-1.5 text-destructive text-xs">
+        {errorText}
+      </div>
+      {renderedItem.children}
+    </>
+  ) : (
+    renderedItem.children
+  )
 
   const toolContentItem: ToolDisclosureItem = {
     ...renderedItem,
-    ...(deferredOutput ? { children: <DeferredToolDetails resultRef={deferredOutput.$deferredToolResult} /> } : {}),
+    ...(bodyContent !== undefined ? { children: bodyContent } : {}),
     label: (
       <AgentToolDisclosureLabel
         label={

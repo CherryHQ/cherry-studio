@@ -13,8 +13,10 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 import { ToolBlockGroup } from '../../blocks/ToolBlockGroup'
 import { AgentExecutionTimeline, agentInlineResultPresentationRegistry, isValidAgentToolsType } from '../agent'
 import { AskUserQuestionOptimisticInputProvider } from '../agent/AskUserQuestionOptimisticContext'
+import ToolPartRenderer from '../frame/ToolPartRenderer'
 import MessageTool from '../MessageTool'
 import MessageTools from '../MessageTools'
+import { projectToolCall } from '../model/projectToolCall'
 import { buildToolResponseFromPart } from '../toolResponse'
 
 vi.mock('@renderer/services/AssistantService', () => ({
@@ -1003,22 +1005,19 @@ describe('AgentExecutionTimeline', () => {
     it('routes navigate tool clicks through message list action', () => {
       const navigateToRoute = vi.fn()
       mockMessageListActions.mockReturnValue({ navigateToRoute })
-      const toolResponse = createToolResponse({
-        tool: {
-          id: 'mcp__assistant__navigate',
-          name: 'mcp__assistant__navigate',
-          description: 'Navigate',
-          type: 'provider'
-        },
-        status: 'done',
-        arguments: {
+      const view = projectToolCall({
+        type: 'dynamic-tool',
+        toolName: 'mcp__assistant__navigate',
+        toolCallId: 'nav-call-1',
+        state: 'output-available',
+        input: {
           path: '/app/agents',
           query: { sessionId: 'session-1' }
         },
-        response: 'Navigate link created: /app/agents'
-      })
+        output: 'Navigate link created: /app/agents'
+      } as unknown as CherryMessagePart)!
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<ToolPartRenderer view={view} />)
 
       expect(screen.getByText(/Agents/)).toBeInTheDocument()
       fireEvent.click(screen.getByRole('button'))

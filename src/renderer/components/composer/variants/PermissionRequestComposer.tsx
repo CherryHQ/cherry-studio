@@ -22,15 +22,14 @@ import {
   TerminalOutput,
   UnknownToolRenderer
 } from '@renderer/components/chat/messages/tools/agent'
+import type { ToolCallView } from '@renderer/components/chat/messages/tools/model/toolCallView'
 import { AgentToolsType } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
 import { ToolArgsTable } from '@renderer/components/chat/messages/tools/shared/ArgsTable'
 import { ToolDisclosure, type ToolDisclosureItem } from '@renderer/components/chat/messages/tools/shared/ToolDisclosure'
-import type { ToolResponseLike } from '@renderer/components/chat/messages/tools/toolResponse'
 import type { MessageToolApprovalInput } from '@renderer/components/chat/messages/types'
 import CopyButton from '@renderer/components/CopyButton'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
-import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 import { cn } from '@renderer/utils/style'
 import type { AgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import type { AgentConfigChangePreview as ConfigPreview } from '@shared/ai/agentConfigToolOutput'
@@ -197,13 +196,14 @@ type PermissionRequestComposerOverrideOptions = {
   agentName?: string
 }
 
-function isMcpToolResponse(toolResponse: ToolResponseLike): toolResponse is McpToolResponse {
-  return toolResponse.tool.type === 'mcp'
+function isMcpToolCall(toolCall: ToolCallView): boolean {
+  return toolCall.identity.toolType === 'mcp' && toolCall.identity.mcp !== undefined
 }
 
-function normalizeArgs(args: ToolResponseLike['arguments']): Record<string, unknown> | unknown[] | null {
+function normalizeArgs(args: unknown): Record<string, unknown> | unknown[] | null {
   if (args === undefined || args === null) return null
-  if (typeof args === 'object') return args
+  if (Array.isArray(args)) return args
+  if (isPlainRecord(args)) return args
   return { value: args }
 }
 
@@ -246,23 +246,20 @@ export function createPermissionRequestComposerOverride({
   }
 }
 
-function BuiltinPermissionPreview({
-  toolResponse,
-  canonicalTool: canonicalOverride
-}: {
-  toolResponse: NormalToolResponse
-  canonicalTool?: CanonicalToolCall
-}) {
-  const toolName = toolResponse.tool.name
-  const input = toolResponse.arguments as Record<string, unknown> | string | undefined
-  const canonicalTool = canonicalOverride ?? toolResponse.canonicalTool
+function BuiltinPermissionPreview({ toolCall }: { toolCall: ToolCallView }) {
+  const toolName = toolCall.identity.displayName
+  const input = toolCall.input as Record<string, unknown> | string | undefined
+  const canonicalTool = toolCall.canonical
+  const canonicalSuffix = canonicalTool
+    ? canonicalTool.kind === 'custom'
+      ? canonicalTool.customType
+      : canonicalTool.kind === 'task_control'
+        ? canonicalTool.action
+        : ''
+    : ''
   return (
     <BuiltinPermissionToolDisclosure
-      key={
-        canonicalTool
-          ? `canonical:${canonicalTool.kind}:${canonicalTool.kind === 'custom' ? canonicalTool.customType : ''}`
-          : `tool:${toolName}`
-      }
+      key={canonicalTool ? `canonical:${canonicalTool.kind}:${canonicalSuffix}` : `tool:${toolName}`}
       canonicalTool={canonicalTool}
       input={input}
       toolName={toolName}
@@ -349,14 +346,14 @@ function KnowledgeWriteDestination({ baseId, groupId }: { baseId: string; groupI
 }
 
 function McpPermissionPreview({
-  toolResponse,
+  toolCall,
   configPreview
 }: {
-  toolResponse: McpToolResponse
+  toolCall: ToolCallView
   configPreview: ConfigPreviewProps | null
 }) {
   const { t } = useTranslation()
-  const args = normalizeArgs(toolResponse.arguments)
+  const args = normalizeArgs(toolCall.input)
   const argsPreview = args ? (
     <ScrollArea
       viewportProps={{ className: 'overflow-x-hidden', 'data-testid': 'permission-mcp-args-scroll' }}
@@ -374,7 +371,10 @@ function McpPermissionPreview({
         <AgentConfigChangePreview {...configPreview} args={argsPreview} />
       ) : (
         <>
-          <PermissionPreviewHeader toolName={toolResponse.tool.name} description={toolResponse.tool.description} />
+          <PermissionPreviewHeader
+            toolName={toolCall.identity.displayName}
+            description={toolCall.identity.mcp?.description}
+          />
           {argsPreview}
         </>
       )}
@@ -383,15 +383,15 @@ function McpPermissionPreview({
 }
 
 function getShellPreview(
-  toolResponse: ToolResponseLike,
-  canonicalTool?: CanonicalToolCall,
+  toolCall: ToolCallView,
   commandPolicy?: CommandApprovalDetails
 ): { command: string; cwd?: string } | undefined {
-  const isShellName = ['Bash', 'bash', 'pwsh', 'powershell'].includes(toolResponse.tool.name)
-  if (isMcpToolResponse(toolResponse) || (!isShellName && canonicalTool?.kind !== 'shell')) {
+  const canonicalTool = toolCall.canonical
+  const isShellName = ['Bash', 'bash', 'pwsh', 'powershell'].includes(toolCall.identity.displayName)
+  if (isMcpToolCall(toolCall) || (!isShellName && canonicalTool?.kind !== 'shell')) {
     return undefined
   }
-  const args = isPlainRecord(toolResponse.arguments) ? toolResponse.arguments : undefined
+  const args = isPlainRecord(toolCall.input) ? toolCall.input : undefined
   const rawCommand = nonEmptyString(args?.command)
   let command: string | undefined
   if (rawCommand) {
@@ -502,26 +502,27 @@ function CommandPolicySummary({
 }
 
 function PermissionPreview({
-  toolResponse,
-  canonicalTool,
+  toolCall,
   configPreview
 }: {
-  toolResponse: ToolResponseLike
-  canonicalTool?: CanonicalToolCall
+  toolCall: ToolCallView
   configPreview: ConfigPreviewProps | null
 }) {
   const { t } = useTranslation()
-  const tool = toolResponse.tool
+  const { identity, canonical, input } = toolCall
   const isKnowledgeTool =
-    tool.name === KB_MANAGE_TOOL_NAME &&
-    (tool.type === 'builtin' ||
-      (tool.type === 'mcp' && 'serverId' in tool && ['cherry-tools', 'cherry_tools'].includes(tool.serverId)))
-  const knowledgeInput = isKnowledgeTool ? kbManageInputSchema.safeParse(toolResponse.arguments).data : undefined
+    identity.displayName === KB_MANAGE_TOOL_NAME &&
+    (identity.toolType === 'builtin' ||
+      (identity.mcp !== undefined && ['cherry-tools', 'cherry_tools'].includes(identity.mcp.serverId)))
+  const knowledgeInput = isKnowledgeTool ? kbManageInputSchema.safeParse(input).data : undefined
   const baseId = knowledgeInput?.action === 'add' ? knowledgeInput.baseId : undefined
   const groupIds = knowledgeInput?.items?.map((item) => item.groupId ?? knowledgeInput.groupId) ?? [
     knowledgeInput?.groupId
   ]
   const destinationsLabel = t('agent.toolPermission.knowledge.destinations')
+  const showMcpPreview =
+    isMcpToolCall(toolCall) &&
+    (!canonical || canonical.kind === 'generic' || canonical.kind === 'custom' || configPreview !== null)
 
   return (
     <>
@@ -535,10 +536,10 @@ function PermissionPreview({
           </ol>
         </ScrollArea>
       ) : null}
-      {isMcpToolResponse(toolResponse) ? (
-        <McpPermissionPreview toolResponse={toolResponse} configPreview={configPreview} />
+      {showMcpPreview ? (
+        <McpPermissionPreview toolCall={toolCall} configPreview={configPreview} />
       ) : (
-        <BuiltinPermissionPreview toolResponse={toolResponse} canonicalTool={canonicalTool} />
+        <BuiltinPermissionPreview toolCall={toolCall} />
       )}
     </>
   )
@@ -546,7 +547,7 @@ function PermissionPreview({
 
 function getPermissionRequestSubtitle(request: PermissionRequestComposerRequest): string | null {
   const title = request.title.trim()
-  const toolName = request.toolResponse.tool.name.trim()
+  const toolName = request.toolCall.identity.displayName.trim()
 
   if (!title || title === toolName) return null
   return title
@@ -629,7 +630,7 @@ export default function PermissionRequestComposer({
   const rejectionReason = rejectionDraft.approvalId === request.approvalId ? rejectionDraft.value : ''
   // A typed reason means the user is denying — Enter must not approve behind their back.
   const hasRejectionReason = rejectionReason.trim().length > 0
-  const localOptions = request.approvalOptions ?? request.toolResponse.approvalPrompt?.options
+  const localOptions = request.approvalOptions ?? request.toolCall.approvalPrompt?.options
   const optionWarnings = localOptions
     ? [...new Set(localOptions.flatMap((option) => (option.warning?.trim() ? [option.warning.trim()] : [])))]
     : []
@@ -666,7 +667,7 @@ export default function PermissionRequestComposer({
         (option) => resolvedLocalOptions!.find((entry) => entry.option === option)!
       )
     : undefined
-  const configKind = getAgentConfigToolKind(request.toolResponse)
+  const configKind = getAgentConfigToolKind(request.toolCall)
   const { data: configPreview, error: configPreviewError } = useSWRImmutable(
     configKind ? ['ai.agent.preview_config_change', request.approvalId] : null,
     ([, approvalId]) => ipcApi.request('ai.agent.preview_config_change', { approvalId })
@@ -674,7 +675,7 @@ export default function PermissionRequestComposer({
   const cannotApprove = isSubmitting || (requiresAgentConfigPreview && !!configKind && !configPreview?.ok)
   // The preview already shows the description, so an Agent config call needs no subtitle.
   const subtitle = configKind ? null : getPermissionRequestSubtitle(request)
-  const shellPreview = getShellPreview(request.toolResponse, request.canonicalTool, request.commandPolicy)
+  const shellPreview = getShellPreview(request.toolCall, request.commandPolicy)
 
   const respond = useCallback(
     async (input: MessageToolApprovalInput, action: 'approve' | 'deny') => {
@@ -821,14 +822,14 @@ export default function PermissionRequestComposer({
         </div>
         {request.commandPolicy ? null : (
           <PermissionRiskSummary
-            toolName={request.toolResponse.tool.name}
+            toolName={request.toolCall.identity.displayName}
             args={
               shellPreview
                 ? {
-                    ...(isPlainRecord(request.toolResponse.arguments) ? request.toolResponse.arguments : {}),
+                    ...(isPlainRecord(request.toolCall.input) ? request.toolCall.input : {}),
                     command: shellPreview.command
                   }
-                : request.toolResponse.arguments
+                : request.toolCall.input
             }
           />
         )}
@@ -839,8 +840,7 @@ export default function PermissionRequestComposer({
             className="mt-2 overflow-hidden rounded-[12px] bg-muted dark:bg-muted/30"
             data-testid="permission-preview">
             <PermissionPreview
-              toolResponse={request.toolResponse}
-              canonicalTool={request.canonicalTool}
+              toolCall={request.toolCall}
               configPreview={configKind ? { data: configPreview, failed: Boolean(configPreviewError) } : null}
             />
           </div>

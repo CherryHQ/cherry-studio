@@ -74,13 +74,15 @@ import {
   isReportArtifactsToolResponse,
   MessageReportArtifacts
 } from '../tools/agent'
+import ToolPartRenderer from '../tools/frame/ToolPartRenderer'
 import { McpAppResultCards } from '../tools/mcp/McpAppResultCards'
-import MessageTools, { canRenderMessageTool } from '../tools/MessageTools'
+import { projectToolCall, toLegacyToolResponse } from '../tools/model/projectToolCall'
+import { settleToolCallView, type ToolCallView } from '../tools/model/toolCallView'
+import { canRenderToolCall, resolveToolRoute } from '../tools/registry/resolveToolRoute'
 import { SessionResultCards } from '../tools/SessionResultCards'
 import { isAskUserQuestionToolName } from '../tools/shared/agentToolTypes'
 import { hasPartParentToolCallId } from '../tools/toolParentMetadata'
 import {
-  buildToolResponseFromPart,
   collectSubagentIdentifiersFromPart,
   getCanonicalToolName,
   isSubagentToolResponse,
@@ -756,8 +758,9 @@ function visiblePart(part: CherryMessagePart, id: string): boolean {
     return isSubstantiveAnswerPart(part)
   }
   if (isToolUIPart(part)) {
-    const toolResponse = getCachedToolProjection(part, id).toolResponse
-    return !!toolResponse && (canRenderMessageTool(toolResponse) || isReportArtifactsToolResponse(toolResponse))
+    const cached = getCachedToolProjection(part, id)
+    if (!cached.view) return false
+    return canRenderToolCall(cached.view) || resolveToolRoute(cached.view).kind === 'report-artifacts'
   }
   if (partType === 'file') return Boolean((part as { url?: string }).url || fileHandleFromPart(part))
   if (partType === 'data-video' || partType === 'data-error') return 'data' in part && !!part.data
@@ -1101,6 +1104,7 @@ function renderPart(
 }
 
 interface CachedToolProjection {
+  view: ToolCallView | null
   renderItem?: ToolRenderItem
   toolResponse: ToolResponseLike | null
 }
@@ -1118,10 +1122,11 @@ function getCachedToolProjection(part: CherryMessagePart, partId: string): Cache
   const cached = projectionsById.get(partId)
   if (cached) return cached
 
-  const toolResponse = buildToolResponseFromPart(part, partId)
-  const projection: CachedToolProjection = { toolResponse }
-  if (toolResponse && canRenderMessageTool(toolResponse)) {
-    projection.renderItem = { id: partId, part, toolResponse }
+  const view = projectToolCall(part, partId)
+  const toolResponse = view ? toLegacyToolResponse(view) : null
+  const projection: CachedToolProjection = { view, toolResponse }
+  if (view && toolResponse && canRenderToolCall(view)) {
+    projection.renderItem = { id: partId, part, toolResponse, view }
   }
   projectionsById.set(partId, projection)
   return projection
@@ -1143,11 +1148,11 @@ const ToolPartView = React.memo(function ToolPartView({
 }) {
   const messageId = useMessagePartsScopeId()
   const part = useProjectionPart(partId, fallback) ?? fallback
-  const toolResponse = getCachedToolProjection(part, partId).toolResponse
-  if (!toolResponse) return null
+  const view = getCachedToolProjection(part, partId).view
+  if (!view) return null
   return (
     <ToolPartScopeProvider messageId={messageId} part={part}>
-      <MessageTools toolResponse={settleActiveTools ? settleToolResponse(toolResponse) : toolResponse} />
+      <ToolPartRenderer view={settleActiveTools ? settleToolCallView(view) : view} />
     </ToolPartScopeProvider>
   )
 })
@@ -1158,7 +1163,9 @@ function renderToolPart(part: CherryMessagePart, partId: string, settleActiveToo
 
 function settleToolRenderItem(item: ToolRenderItem): ToolRenderItem {
   const toolResponse = settleToolResponse(item.toolResponse)
-  return toolResponse === item.toolResponse ? item : { ...item, toolResponse }
+  const view = item.view ? settleToolCallView(item.view) : undefined
+  if (toolResponse === item.toolResponse && view === item.view) return item
+  return { ...item, toolResponse, ...(view ? { view } : {}) }
 }
 
 function buildToolRenderItems(

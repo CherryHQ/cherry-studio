@@ -1,6 +1,7 @@
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import { isPlainRecord } from '@shared/utils/type'
 
+import { getCanonicalCoreDisplayToolName } from '../model/projectToolCall'
 import { AgentToolsType, type ToolInputMap, type ToolOutputMap, type ToolRenderersMap } from '../shared/agentToolTypes'
 import type { ToolStatus } from '../shared/GenericTools'
 import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
@@ -73,58 +74,7 @@ export function isValidAgentToolsType(toolName: unknown): toolName is AgentTools
   return typeof toolName === 'string' && AGENT_TOOL_VALUES.has(toolName)
 }
 
-export function getCanonicalCoreDisplayToolName(canonical: CanonicalToolCall): AgentToolsType | undefined {
-  switch (canonical.kind) {
-    case 'read':
-      return AgentToolsType.Read
-    case 'write':
-      return AgentToolsType.Write
-    case 'edit':
-      return AgentToolsType.Edit
-    case 'multi_edit':
-      return AgentToolsType.MultiEdit
-    case 'grep':
-      return AgentToolsType.Grep
-    case 'glob':
-      return AgentToolsType.Glob
-    case 'shell':
-      return AgentToolsType.Bash
-    case 'shell_output':
-      return AgentToolsType.BashOutput
-    case 'web_search':
-      return AgentToolsType.WebSearch
-    case 'web_fetch':
-      return AgentToolsType.WebFetch
-    case 'ask_user_question':
-      return AgentToolsType.AskUserQuestion
-    case 'todo_write':
-      return AgentToolsType.TodoWrite
-    case 'exit_plan_mode':
-      return AgentToolsType.ExitPlanMode
-    case 'subagent':
-      return AgentToolsType.Task
-    case 'skill':
-      return AgentToolsType.Skill
-    case 'task_control':
-      switch (canonical.action) {
-        case 'create':
-          return AgentToolsType.TaskCreate
-        case 'get':
-          return AgentToolsType.TaskGet
-        case 'update':
-          return AgentToolsType.TaskUpdate
-        case 'list':
-          return AgentToolsType.TaskList
-        case 'output':
-          return AgentToolsType.TaskOutput
-        case 'stop':
-          return AgentToolsType.TaskStop
-      }
-      return undefined
-    default:
-      return undefined
-  }
-}
+export { getCanonicalCoreDisplayToolName }
 
 function isTerminalReferenceItem(value: unknown): boolean {
   return isPlainRecord(value) && value.type === 'terminal' && typeof value.terminalId === 'string'

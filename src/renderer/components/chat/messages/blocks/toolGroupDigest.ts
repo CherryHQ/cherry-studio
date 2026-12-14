@@ -15,6 +15,7 @@ import {
 } from '@shared/ai/builtinTools'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+import { isToolCallError } from '../tools/model/toolCallView'
 import { AgentToolsType } from '../tools/shared/agentToolTypes'
 import { isToolPartAwaitingApproval, type ToolRenderItem, type ToolResponseLike } from '../tools/toolResponse'
 
@@ -83,6 +84,7 @@ export function hasToolIntent(item: ToolRenderItem): boolean {
 }
 
 function getItemIsWaiting(item: ToolRenderItem, partsMap?: MessagePartRows | null): boolean {
+  if (item.view) return item.view.execution.phase === 'awaiting-approval'
   if (item.toolResponse.status !== 'pending') return false
   if (item.part && 'state' in item.part) return item.part.state === 'approval-requested'
   return isToolPartAwaitingApproval(partsMap, item.toolResponse.toolCallId)
@@ -92,6 +94,23 @@ export function getToolItemEffectiveStatus(
   item: ToolRenderItem,
   partsMap?: MessagePartRows | null
 ): ToolActivityStatus {
+  if (item.view) {
+    switch (item.view.execution.phase) {
+      case 'streaming-input':
+        return 'streaming'
+      case 'running':
+        return 'invoking'
+      case 'awaiting-approval':
+        return 'waiting'
+      case 'done':
+        return isToolCallError(item.view) ? 'error' : 'done'
+      case 'error':
+        return 'error'
+      case 'denied':
+      case 'aborted':
+        return 'cancelled'
+    }
+  }
   const status = item.toolResponse?.status
   if (status === 'pending') {
     return getItemIsWaiting(item, partsMap) ? 'waiting' : 'invoking'
@@ -312,7 +331,7 @@ export function digestToolItem(item: ToolRenderItem, partsMap?: MessagePartRows 
   const response = item.toolResponse
   const { bucket, paths } = classifyToolActivity(response)
   const effectiveStatus = getToolItemEffectiveStatus(item, partsMap)
-  const isError = isToolItemError(response)
+  const isError = item.view ? isToolCallError(item.view) : isToolItemError(response)
   const isCancelled = effectiveStatus === 'cancelled'
   const isWaiting = effectiveStatus === 'waiting'
   const isRunning = effectiveStatus === 'invoking' || effectiveStatus === 'streaming'
@@ -519,8 +538,8 @@ export function isExploreFoldableTool(
   hasIntentFn: (item: ToolRenderItem) => boolean = hasToolIntent
 ): boolean {
   if (hasIntentFn(item)) return false
-  if (item.toolResponse.status !== 'done') return false
-  if (isToolItemError(item.toolResponse)) return false
+  if (item.view ? item.view.execution.phase !== 'done' : item.toolResponse.status !== 'done') return false
+  if (item.view ? isToolCallError(item.view) : isToolItemError(item.toolResponse)) return false
   const { bucket } = classifyToolActivity(item.toolResponse)
   return bucket === 'read' || bucket === 'search'
 }
