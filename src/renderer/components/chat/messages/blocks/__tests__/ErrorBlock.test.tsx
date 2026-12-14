@@ -1189,7 +1189,7 @@ required service tier.`
     expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/profile')
   })
 
-  it('shows a neutral diagnosis for a sign-in refusal that carries no identity', () => {
+  it('shows a neutral diagnosis and the provider message when a sign-in refusal carries no identity', () => {
     mocks.actions = { navigateErrorTarget: vi.fn() }
     mocks.translations.set('error.diagnosis.unknown', enUS['error.diagnosis.unknown'])
     mocks.translations.set('error.diagnosis.stream', enUS['error.diagnosis.stream'])

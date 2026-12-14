@@ -1630,7 +1630,8 @@ export function AgentTaskProgressCapsule() {
   const { t } = useTranslation()
   const status = useAgentRightPaneStatus()
 
-  if (!status.isTaskPlanActive || status.totalTaskCount === 0 || status.completedTaskCount === status.totalTaskCount) {
+  const hasOpenTasks = status.tasks.some((task) => task.status === 'pending' || task.status === 'in_progress')
+  if (!status.isTaskPlanActive || status.totalTaskCount === 0 || !hasOpenTasks) {
     return null
   }
   const explicitActiveTaskIndex = status.tasks.findIndex((task) => task.status === 'in_progress')
