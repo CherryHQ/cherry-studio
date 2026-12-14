@@ -8,6 +8,7 @@ import type {
 import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
 import { ElicitationFormSchema, type ElicitationForm } from '@shared/ai/elicitation'
 import { InterviewActionSchema, type InterviewAction, NativeInteractionInputSchema } from '@shared/ai/nativeInteraction'
+import { buildCherryBuiltinMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 
 export interface AgentInput {
   description: string
@@ -335,6 +336,12 @@ export const AgentToolsType = {
 
 export type AgentToolsType = (typeof AgentToolsType)[keyof typeof AgentToolsType]
 
+export const AGENT_TOOL_NAME_SET = new Set<string>(Object.values(AgentToolsType))
+
+export function isValidAgentToolsType(toolName: unknown): toolName is AgentToolsType {
+  return typeof toolName === 'string' && AGENT_TOOL_NAME_SET.has(toolName)
+}
+
 export type TextOutput = {
   type: 'text'
   text: string
@@ -488,7 +495,7 @@ export function isAskUserQuestionToolName(toolName: unknown): boolean {
 }
 
 /** cherry-tools document converter — an MCP tool, so it is keyed by its runtime wire name. */
-export const TO_MARKDOWN_RUNTIME_TOOL_NAME = `mcp__cherry-tools__${TO_MARKDOWN_TOOL_NAME}`
+export const TO_MARKDOWN_RUNTIME_TOOL_NAME = buildCherryBuiltinMcpToolName(TO_MARKDOWN_TOOL_NAME)
 
 /**
  * Whether an `Agent`/`Task` result is a launch receipt for a subagent that is still running. A

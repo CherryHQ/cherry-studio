@@ -2,6 +2,12 @@ import { useTranslation } from 'react-i18next'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
+import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
+import {
+  CHERRY_CUSTOM_TOOL_TYPE,
+  isFileMutationToolName,
+  stripCherryBuiltinPrefixes
+} from '@shared/ai/tools/cherryToolIdentity'
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
@@ -10,7 +16,6 @@ import type { ToolExecutionState } from '../model/toolCallView'
 import {
   AgentToolsType,
   type ResolvedAgentToolPresentation,
-  TO_MARKDOWN_RUNTIME_TOOL_NAME,
   type ToolInput,
   type ToolOutput
 } from '../shared/agentToolTypes'
@@ -36,9 +41,7 @@ function shouldShowHeaderErrorText(
 ) {
   return (
     !hasBody ||
-    toolName === AgentToolsType.Write ||
-    toolName === AgentToolsType.Edit ||
-    toolName === AgentToolsType.MultiEdit ||
+    isFileMutationToolName(toolName) ||
     canonicalTool?.kind === 'write' ||
     canonicalTool?.kind === 'edit' ||
     canonicalTool?.kind === 'multi_edit'
@@ -161,20 +164,20 @@ export function AgentToolCallCard({
     )
   }
 
-  const isCustomSessionCreate = canonicalTool?.kind === 'custom' && canonicalTool.customType === 'cherry:session_create'
-  const isCustomSessionSend = canonicalTool?.kind === 'custom' && canonicalTool.customType === 'cherry:session_send'
-  const isCustomToMarkdown = canonicalTool?.kind === 'custom' && canonicalTool.customType === 'cherry:to_markdown'
+  const isCustomSessionCreate =
+    canonicalTool?.kind === 'custom' && canonicalTool.customType === CHERRY_CUSTOM_TOOL_TYPE.SESSION_CREATE
+  const isCustomSessionSend =
+    canonicalTool?.kind === 'custom' && canonicalTool.customType === CHERRY_CUSTOM_TOOL_TYPE.SESSION_SEND
+  const isCustomToMarkdown =
+    canonicalTool?.kind === 'custom' && canonicalTool.customType === CHERRY_CUSTOM_TOOL_TYPE.TO_MARKDOWN
+  const baseToolName = toolName ? stripCherryBuiltinPrefixes(toolName) : undefined
 
   const presentation: ResolvedAgentToolPresentation =
-    isCustomSessionCreate ||
-    (isCherrySessionTool &&
-      (toolName === SESSION_CREATE_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_CREATE_TOOL_NAME}`))
+    isCustomSessionCreate || (isCherrySessionTool && baseToolName === SESSION_CREATE_TOOL_NAME)
       ? SessionCreateTool({ input, output, hasError, isStreaming, status })
-      : isCustomSessionSend ||
-          (isCherrySessionTool &&
-            (toolName === SESSION_SEND_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_SEND_TOOL_NAME}`))
+      : isCustomSessionSend || (isCherrySessionTool && baseToolName === SESSION_SEND_TOOL_NAME)
         ? SessionSendTool({ input, output, hasError, isStreaming, status })
-        : isCustomToMarkdown || toolName === TO_MARKDOWN_RUNTIME_TOOL_NAME
+        : isCustomToMarkdown || baseToolName === TO_MARKDOWN_TOOL_NAME
           ? ToMarkdownTool({ input, output })
           : canonicalTool
             ? resolveCanonicalToolPresentation(canonicalTool, {

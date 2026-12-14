@@ -79,6 +79,20 @@ describe('ToMarkdownTool', () => {
     expect(screen.queryByText(/message\.tools\.units\.char/)).not.toBeInTheDocument()
   })
 
+  it('parses unwrapped MCP content-array receipts', () => {
+    render(
+      <Harness
+        input={{ path: '/Users/me/Data/Files/report.pdf' }}
+        output={[{ type: 'text', text: JSON.stringify({ path: '/tmp/to-markdown/unwrapped.md', chars: 1280 }) }]}
+      />
+    )
+
+    const paths = screen.getAllByTestId('file-path')
+    expect(paths[0]).toHaveAttribute('data-path', '/Users/me/Data/Files/report.pdf')
+    expect(paths[1]).toHaveAttribute('data-path', '/tmp/to-markdown/unwrapped.md')
+    expect(screen.getByText('message.tools.units.char:1280')).toBeInTheDocument()
+  })
+
   it('survives a partial streaming input with no path yet', () => {
     render(<Harness input={{}} />)
     expect(screen.queryByTestId('file-path')).toBeNull()

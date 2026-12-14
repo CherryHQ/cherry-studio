@@ -5,6 +5,7 @@ import { getCanonicalCoreDisplayToolName } from '../model/projectToolCall'
 import {
   type AgentToolPresentersMap,
   AgentToolsType,
+  isValidAgentToolsType,
   type ResolvedAgentToolPresentation,
   type ToolInputMap,
   type ToolOutputMap
@@ -29,8 +30,6 @@ import { ToolSearchTool } from './ToolSearchTool'
 import { WebFetchTool } from './WebFetchTool'
 import { WorkflowTool } from './WorkflowTool'
 import { WriteTool } from './WriteTool'
-
-const AGENT_TOOL_VALUES = new Set<string>(Object.values(AgentToolsType))
 
 export const agentToolPresenters: AgentToolPresentersMap = {
   [AgentToolsType.Agent]: AgentTool,
@@ -80,11 +79,7 @@ export function resolveAgentToolPresentation<T extends AgentToolsType>(
   return presenter({ input, output, hasError })
 }
 
-export function isValidAgentToolsType(toolName: unknown): toolName is AgentToolsType {
-  return typeof toolName === 'string' && AGENT_TOOL_VALUES.has(toolName)
-}
-
-export { getCanonicalCoreDisplayToolName }
+export { getCanonicalCoreDisplayToolName, isValidAgentToolsType }
 
 function isTerminalReferenceItem(value: unknown): boolean {
   return isPlainRecord(value) && value.type === 'terminal' && typeof value.terminalId === 'string'
@@ -122,17 +117,16 @@ export function resolveCanonicalToolPresentation(
         options.hasError
       )
     case 'edit':
-      return resolveAgentToolPresentation(
-        AgentToolsType.Edit,
-        {
+      return EditTool({
+        input: {
           file_path: canonical.filePath ?? '',
           old_string: canonical.oldString ?? '',
           new_string: canonical.newString ?? '',
           replace_all: canonical.replaceAll
         },
-        effectiveOutput as ToolOutputMap['Edit'],
-        options.hasError
-      )
+        output: effectiveOutput as ToolOutputMap['Edit'],
+        hunks: canonical.hunks
+      })
     case 'multi_edit':
       return resolveAgentToolPresentation(
         AgentToolsType.MultiEdit,

@@ -10,7 +10,7 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 import { isPlainRecord } from '@shared/utils/type'
 
 import { isMetaToolName } from '../meta/metaToolNames'
-import { AgentToolsType } from '../shared/agentToolTypes'
+import { AGENT_TOOL_NAME_SET, AgentToolsType } from '../shared/agentToolTypes'
 import { getPartParentToolCallId } from '../toolParentMetadata'
 import { readCachedCherryCallMeta } from './cherryMetaCache'
 import { extractNormalizedErrorText, normalizeToolOutput } from './normalizeToolOutput'
@@ -24,7 +24,6 @@ import {
 type ToolResponsePart = ToolUIPart<UITools> | DynamicToolUIPart
 
 const AGENT_MCP_TOOLS_PREFIX = 'mcp__'
-const AGENT_TOOL_NAMES = new Set<string>(Object.values(AgentToolsType))
 const TASK_PLAN_LEGACY_TOOL_NAMES = new Set<string>([
   AgentToolsType.TodoWrite,
   'todo_write',
@@ -125,7 +124,7 @@ function extractCherryToolMetadata(part: ToolResponsePart): ToolMetadata | undef
 }
 
 function isLegacyAgentToolName(toolName: string): boolean {
-  return AGENT_TOOL_NAMES.has(toolName) || toolName.startsWith(AGENT_MCP_TOOLS_PREFIX)
+  return AGENT_TOOL_NAME_SET.has(toolName) || toolName.startsWith(AGENT_MCP_TOOLS_PREFIX)
 }
 
 function resolveToolType(

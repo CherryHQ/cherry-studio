@@ -2,6 +2,7 @@ import { getToolName, isToolUIPart } from 'ai'
 
 import { getDisplayComposerTokens } from '@renderer/utils/message/composerTokens'
 import { REPORT_ARTIFACTS_TOOL_NAME } from '@shared/ai/builtinTools'
+import { CHERRY_CUSTOM_TOOL_TYPE, stripCherryBuiltinPrefixes } from '@shared/ai/tools/cherryToolIdentity'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { agentInlineResultPresentationRegistry } from '../tools/agent/agentInlineResultPresentationRegistry'
@@ -123,12 +124,22 @@ function getPartToolName(part: CherryMessagePart): string {
 
 function isReportToolPart(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part)) return false
+  const canonical = readCachedCherryMeta(part)?.canonicalTool
+  if (canonical?.kind === 'custom' && canonical.customType === CHERRY_CUSTOM_TOOL_TYPE.REPORT_ARTIFACTS) {
+    return true
+  }
   const toolName = getPartToolName(part)
-  return toolName === REPORT_ARTIFACTS_TOOL_NAME || toolName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`)
+  return (
+    stripCherryBuiltinPrefixes(toolName) === REPORT_ARTIFACTS_TOOL_NAME ||
+    toolName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`)
+  )
 }
 
 function isAskUserQuestionPart(part: CherryMessagePart): boolean {
-  return isToolUIPart(part) && isAskUserQuestionToolName(getCanonicalToolName(part))
+  if (!isToolUIPart(part)) return false
+  const canonical = readCachedCherryMeta(part)?.canonicalTool
+  if (canonical?.kind === 'ask_user_question') return true
+  return isAskUserQuestionToolName(getCanonicalToolName(part))
 }
 
 function isInlineResultToolPart(part: CherryMessagePart): boolean {

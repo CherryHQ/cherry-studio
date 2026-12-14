@@ -21,7 +21,6 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
     isAskUserQuestionToolName(wireName) ||
     isAskUserQuestionToolName(displayName) ||
     isSubagentToolCall(originalView) ||
-    displayName === 'WebSearch' ||
     displayName === 'WebFetch' ||
     displayName === 'ToolSearch' ||
     wireName === 'mcp__assistant__navigate' ||

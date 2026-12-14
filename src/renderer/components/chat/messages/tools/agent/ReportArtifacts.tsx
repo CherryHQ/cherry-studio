@@ -13,6 +13,12 @@ import { useExternalOpenTargets } from '@renderer/hooks/useExternalOpenTargets'
 import { ipcApi } from '@renderer/ipc'
 import { normalizeInlineFilePath, resolveInlineFilePath } from '@renderer/utils/filePath'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
+import {
+  CHERRY_MCP_SERVER,
+  isFileMutationToolName,
+  normalizeCherryMcpServerId,
+  stripCherryBuiltinPrefixes
+} from '@shared/ai/tools/cherryToolIdentity'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { ExternalOpenTarget } from '@shared/types/externalApp'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -38,13 +44,18 @@ interface ReportArtifactsViewModel {
 
 export function isReportArtifactsToolResponse(view: ToolCallView): boolean {
   const { wireName, mcp } = view.identity
-  if (mcp && mcp.serverId !== 'cherry-tools' && mcp.serverId !== 'cherry_tools' && mcp.serverName !== 'cherry-tools') {
+  if (
+    mcp &&
+    normalizeCherryMcpServerId(mcp.serverId) !== CHERRY_MCP_SERVER.CHERRY_TOOLS &&
+    normalizeCherryMcpServerId(mcp.serverName) !== CHERRY_MCP_SERVER.CHERRY_TOOLS
+  ) {
     return false
   }
-  return wireName === REPORT_ARTIFACTS_TOOL_NAME || wireName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`)
+  return (
+    stripCherryBuiltinPrefixes(wireName) === REPORT_ARTIFACTS_TOOL_NAME ||
+    wireName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`)
+  )
 }
-
-const LOCAL_CLAUDE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -90,7 +101,7 @@ export function getLocalWrittenFilePaths(parts: readonly CherryMessagePart[]): s
       continue
     }
 
-    if (LOCAL_CLAUDE_WRITE_TOOLS.has(toolName) && isLocalClaudeToolPart(part) && isRecord(input)) {
+    if (isFileMutationToolName(toolName) && isLocalClaudeToolPart(part) && isRecord(input)) {
       if (isRecord(output) && output.isError === true) continue
       addPath(toolName === 'NotebookEdit' ? input.notebook_path : input.file_path)
       continue
