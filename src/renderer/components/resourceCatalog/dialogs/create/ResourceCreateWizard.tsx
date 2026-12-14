@@ -26,9 +26,9 @@ import {
 } from '@shared/ai/agentHeartbeat'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { DEFAULT_ASSISTANT_CREATE_AVATAR } from '@shared/ai/assistantCreateDto'
-import { DEFAULT_CHERRY_IP_OUTFIT, tagCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { UniqueModelId } from '@shared/data/types/model'
+import { DEFAULT_CHERRY_IP_OUTFIT, tagCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
 import {
   resourceDialogCloseButtonClassName,

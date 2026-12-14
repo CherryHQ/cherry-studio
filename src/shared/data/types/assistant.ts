@@ -7,8 +7,8 @@
 
 import * as z from 'zod'
 
-import { isCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
+import { isCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
 import { AgentLanguageSchema } from './agentLanguage'
 import { ContextSettingsOverrideSchema } from './contextSettings'

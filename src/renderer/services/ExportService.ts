@@ -41,10 +41,10 @@ import {
   getToolCitationExport
 } from '@renderer/utils/message/find'
 import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
-import { isCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 import type { ContentHash } from '@shared/data/types/file'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema, type FileVersion } from '@shared/types/file'
+import { isCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 import { createFilePathHandle, FILE_NAME_MAX_LENGTH } from '@shared/utils/file'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
