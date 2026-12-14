@@ -218,11 +218,14 @@ export class ProxyService extends BaseService {
    * Builds an isolated `SelectiveDispatcher` honoring the active proxy, bypass rules,
    * optional `connect.lookup` on direct sockets, and strict TLS custom CA trust policy.
    */
-  createScopedDispatcher(options?: ScopedDispatcherOptions): Dispatcher {
-    const snapshot = this.nodeRoutingSnapshot
+  createScopedDispatcher(
+    options?: ScopedDispatcherOptions,
+    snapshot?: Pick<NodeRoutingSnapshot, 'endpoint' | 'bypassRules'>
+  ): Dispatcher {
+    const resolved = snapshot ?? this.nodeRoutingSnapshot
     return createScopedProxyDispatcher({
-      endpoint: snapshot.endpoint,
-      bypassRules: snapshot.bypassRules,
+      endpoint: resolved.endpoint,
+      bypassRules: resolved.bypassRules,
       options,
       logger
     })

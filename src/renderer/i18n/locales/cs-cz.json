@@ -5691,6 +5691,7 @@
   "settings.mcp.addServer.importFrom.noDxtFile": "Vyberte prosím soubor DXT",
   "settings.mcp.addServer.importFrom.noMcpbFile": "Vyberte prosím soubor MCPB",
   "settings.mcp.addServer.importFrom.placeholder": "Vložte konfiguraci JSON serveru MCP",
+  "settings.mcp.addServer.importFrom.pluginGrantsNotSupported": "Tento balíček pluginu požaduje oprávnění serveru. Nainstalujte jej v Nastavení → Pluginy, kde můžete zkontrolovat a schválit oprávnění.",
   "settings.mcp.addServer.importFrom.selectDxtFile": "Vybrat soubor DXT",
   "settings.mcp.addServer.importFrom.selectMcpbFile": "Vybrat soubor MCPB",
   "settings.mcp.addServer.importFrom.tooltip": "Zkopírujte konfigurační JSON (přednostně konfigurace NPX nebo UVX) ze stránky s úvodem k MCP Servers a vložte jej do vstupního pole.",

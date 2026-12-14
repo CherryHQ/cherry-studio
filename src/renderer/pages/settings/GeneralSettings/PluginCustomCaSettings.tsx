@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, HelpTooltip, Switch } from '@cherrystudio/ui'
-import { usePreference } from '@data/hooks/usePreference'
+import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
 import { SettingDivider, SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
 import { ipcApi } from '@renderer/ipc'
 import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
@@ -20,13 +20,21 @@ interface InspectedEntryState {
 export function PluginCustomCaSettings() {
   const { t } = useTranslation()
   const [rawEnabled, setEnabled] = usePreference('feature.plugins.custom_ca.enabled')
-  const [rawCertPaths, setCertPaths] = usePreference('feature.plugins.custom_ca.cert_paths')
-  const [rawPinnedFingerprints, setPinnedFingerprints] = usePreference('feature.plugins.custom_ca.pinned_fingerprints')
+  const [customCaPrefs, setCustomCaPrefs] = useMultiplePreferences(
+    {
+      certPaths: 'feature.plugins.custom_ca.cert_paths',
+      pinnedFingerprints: 'feature.plugins.custom_ca.pinned_fingerprints'
+    },
+    { optimistic: false }
+  )
   const enabled = rawEnabled === true
-  const certPaths = useMemo(() => (Array.isArray(rawCertPaths) ? rawCertPaths : []), [rawCertPaths])
+  const certPaths = useMemo(
+    () => (Array.isArray(customCaPrefs.certPaths) ? customCaPrefs.certPaths : []),
+    [customCaPrefs.certPaths]
+  )
   const pinnedFingerprints = useMemo(
-    () => (Array.isArray(rawPinnedFingerprints) ? rawPinnedFingerprints : []),
-    [rawPinnedFingerprints]
+    () => (Array.isArray(customCaPrefs.pinnedFingerprints) ? customCaPrefs.pinnedFingerprints : []),
+    [customCaPrefs.pinnedFingerprints]
   )
   const certPathsRef = useRef<readonly string[]>(certPaths)
   const pinnedFingerprintsRef = useRef<readonly string[]>(pinnedFingerprints)
@@ -60,18 +68,24 @@ export function PluginCustomCaSettings() {
       certPathsRef.current = next.paths
       pinnedFingerprintsRef.current = next.pinned
       try {
-        await setPinnedFingerprints([...next.pinned])
-        await setCertPaths([...next.paths])
+        await setCustomCaPrefs({
+          pinnedFingerprints: [...next.pinned],
+          certPaths: [...next.paths]
+        })
       } catch (err) {
         certPathsRef.current = prevPaths
         pinnedFingerprintsRef.current = prevPinned
+        const reason = err instanceof Error ? err.message : String(err)
+        toast.error({ title: reason })
         throw err
       }
     }
     const nextPromise = mutationQueueRef.current.then(run, run)
-    mutationQueueRef.current = nextPromise.finally(() => {
-      pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1)
-    })
+    mutationQueueRef.current = nextPromise
+      .catch(() => undefined)
+      .finally(() => {
+        pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1)
+      })
     return nextPromise
   }
 
@@ -145,7 +159,7 @@ export function PluginCustomCaSettings() {
       const nextPaths = paths.includes(filePath) ? paths : [...paths, filePath]
       const nextPinned = Array.from(new Set([...pinned, ...certificates.map((cert) => cert.fingerprint256)]))
       return { paths: nextPaths, pinned: nextPinned }
-    })
+    }).catch(() => undefined)
 
     if (limitExceeded) {
       toast.error({
@@ -174,7 +188,7 @@ export function PluginCustomCaSettings() {
       const nextPinned =
         nextPaths.length === 0 ? [] : pinned.filter((fp) => !removedFps.has(fp) || keptOtherFps.has(fp))
       return { paths: nextPaths, pinned: nextPinned }
-    })
+    }).catch(() => undefined)
   }
 
   const handleClearCertificates = async () => {
@@ -182,7 +196,7 @@ export function PluginCustomCaSettings() {
     await enqueueMutation(({ paths, pinned }) => {
       if (paths.length === 0 && pinned.length === 0) return null
       return { paths: [], pinned: [] }
-    })
+    }).catch(() => undefined)
   }
 
   return (

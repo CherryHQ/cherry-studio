@@ -52,7 +52,7 @@ export class SandboxedPluginRuntime implements PluginExecutionRuntime {
     let disposed = false
     let hooksRetired = false
 
-    const activation = await this.hostService.activatePlugin(target, generation)
+    const activation = await this.hostService.activatePlugin(target, generation, hostCtx.activationAbortSignal)
     const hookTokenIds = activation.hookTokenIds
     const hookTaps = activation.hookTaps
 

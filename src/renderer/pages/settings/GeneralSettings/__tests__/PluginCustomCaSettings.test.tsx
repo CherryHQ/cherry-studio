@@ -1,4 +1,8 @@
-import { mockUsePreference, MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
+import {
+  mockUseMultiplePreferences,
+  mockUsePreference,
+  MockUsePreferenceUtils
+} from '@test-mocks/renderer/usePreference'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -27,6 +31,7 @@ vi.mock('@renderer/ipc', () => ({
 }))
 
 const defaultPreferenceImplementation = mockUsePreference.getMockImplementation()!
+const defaultMultiPreferenceImplementation = mockUseMultiplePreferences.getMockImplementation()!
 
 describe('PluginCustomCaSettings', () => {
   beforeEach(() => {
@@ -48,6 +53,22 @@ describe('PluginCustomCaSettings', () => {
         }
       ]
     }) as typeof defaultPreferenceImplementation)
+    mockUseMultiplePreferences.mockImplementation((keys: Record<string, PreferenceKeyType>) => {
+      const [initial] = defaultMultiPreferenceImplementation(keys)
+      const [values, setValues] = useState(initial)
+      return [
+        values,
+        async (updates: Record<string, unknown>) => {
+          const prefUpdates: Record<string, unknown> = {}
+          for (const [alias, value] of Object.entries(updates)) {
+            const prefKey = keys[alias]
+            if (prefKey) prefUpdates[prefKey] = value
+          }
+          MockUsePreferenceUtils.setMultiplePreferenceValues(prefUpdates)
+          setValues((prev) => ({ ...prev, ...updates }))
+        }
+      ]
+    })
     Object.defineProperty(window, 'api', {
       configurable: true,
       writable: true,
@@ -224,21 +245,26 @@ describe('PluginCustomCaSettings', () => {
       releaseFirstWrite = resolve
     })
     let firstWrite = true
-    mockUsePreference.mockImplementation(((key: PreferenceKeyType) => {
-      const [initial] = defaultPreferenceImplementation(key)
-      const [value, setValue] = useState(initial)
+    mockUseMultiplePreferences.mockImplementation((keys: Record<string, PreferenceKeyType>) => {
+      const [initial] = defaultMultiPreferenceImplementation(keys)
+      const [values, setValues] = useState(initial)
       return [
-        value,
-        async (next: unknown) => {
+        values,
+        async (updates: Record<string, unknown>) => {
           if (firstWrite) {
             firstWrite = false
             await firstWriteBlocked
           }
-          MockUsePreferenceUtils.setPreferenceValue(key, next)
-          setValue(next)
+          const prefUpdates: Record<string, unknown> = {}
+          for (const [alias, value] of Object.entries(updates)) {
+            const prefKey = keys[alias]
+            if (prefKey) prefUpdates[prefKey] = value
+          }
+          MockUsePreferenceUtils.setMultiplePreferenceValues(prefUpdates)
+          setValues((prev) => ({ ...prev, ...updates }))
         }
       ]
-    }) as typeof defaultPreferenceImplementation)
+    })
 
     ipcRequestMock.mockImplementation(async (_channel: string, req: { filePath: string }) => ({
       filePath: req.filePath,
@@ -279,6 +305,60 @@ describe('PluginCustomCaSettings', () => {
     })
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.plugins.custom_ca.pinned_fingerprints')).toEqual([
       'BB:22'
+    ])
+  })
+
+  it('commits cert_paths and pinned_fingerprints in a single atomic batch and preserves both when removal fails', async () => {
+    MockUsePreferenceUtils.setMultiplePreferenceValues({
+      'feature.plugins.custom_ca.enabled': true,
+      'feature.plugins.custom_ca.cert_paths': ['/etc/ssl/ca-a.pem'],
+      'feature.plugins.custom_ca.pinned_fingerprints': ['AA:11']
+    })
+
+    const batchUpdates: Array<Record<string, unknown>> = []
+    mockUseMultiplePreferences.mockImplementation((keys: Record<string, PreferenceKeyType>) => {
+      const [initial] = defaultMultiPreferenceImplementation(keys)
+      const [values] = useState(initial)
+      return [
+        values,
+        async (updates: Record<string, unknown>) => {
+          batchUpdates.push(updates)
+          throw new Error('simulated atomic setMultiple failure')
+        }
+      ]
+    })
+
+    ipcRequestMock.mockResolvedValueOnce({
+      filePath: '/etc/ssl/ca-a.pem',
+      certificates: [
+        {
+          subject: 'CN=CA A',
+          issuer: 'CN=Root',
+          validTo: 'Dec 31 23:59:59 2030 GMT',
+          fingerprint256: 'AA:11',
+          isCa: true
+        }
+      ]
+    })
+
+    render(<PluginCustomCaSettings />)
+    await waitFor(() => {
+      expect(screen.getByText(/CN=CA A/)).toBeInTheDocument()
+    })
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'settings.plugins.custom_ca.remove:{"path":"/etc/ssl/ca-a.pem"}' })
+    )
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith({ title: 'simulated atomic setMultiple failure' })
+    })
+    expect(batchUpdates).toEqual([{ pinnedFingerprints: [], certPaths: [] }])
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.plugins.custom_ca.cert_paths')).toEqual([
+      '/etc/ssl/ca-a.pem'
+    ])
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.plugins.custom_ca.pinned_fingerprints')).toEqual([
+      'AA:11'
     ])
   })
 })

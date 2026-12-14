@@ -244,6 +244,16 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
             fileName: packageFile.name
           })
 
+          if (preview.serverGrants) {
+            await ipcApi.request('plugin.install.cancel', { previewId: preview.previewId }).catch(() => {})
+            setPendingUpgradePreview(null)
+            const grantsError = t('settings.mcp.addServer.importFrom.pluginGrantsNotSupported')
+            setPackageError(grantsError)
+            toast.error(grantsError)
+            setLoading(false)
+            return
+          }
+
           if (preview.isUpgrade) {
             setPendingUpgradePreview(preview)
             return

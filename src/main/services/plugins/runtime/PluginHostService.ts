@@ -27,6 +27,7 @@ import type { ProxyService } from '@main/services/proxy/ProxyService'
 import type { SandboxService } from '@main/services/SandboxService'
 
 import {
+  isRpcStreamFrame,
   isStreamErrorFrame,
   type PluginDeactivateReason,
   type RegisteredHookTap,
@@ -46,6 +47,7 @@ import {
   type TlsPolicyProvider
 } from './hostBoundaryResolvers'
 import {
+  type PluginBrokerRoutingSnapshot,
   type PluginConnectionResolution,
   PluginNetworkBroker,
   type PluginNetworkBrokerOptions
@@ -94,10 +96,16 @@ export interface PluginConnectionRegistrationSpec {
 
 export interface PluginHostServiceOptions {
   readonly sandboxService?: Pick<SandboxService, 'getHostSupport' | 'createNodeSpec' | 'start'>
-  readonly proxyService?: Pick<
-    ProxyService,
-    'appliedProxyKey' | 'createScopedDispatcher' | 'resolveActiveUpstreamProxyUrl'
-  > & { readonly getNodeRoutingSnapshot?: () => { readonly key: string } }
+  readonly proxyService?: {
+    readonly appliedProxyKey: ProxyService['appliedProxyKey']
+    readonly createScopedDispatcher: (
+      options?: Parameters<ProxyService['createScopedDispatcher']>[0],
+      snapshot?: PluginBrokerRoutingSnapshot
+    ) => ReturnType<ProxyService['createScopedDispatcher']>
+    readonly resolveActiveUpstreamProxyUrl?: ProxyService['resolveActiveUpstreamProxyUrl']
+    readonly getNodeRoutingSnapshot?: () => PluginBrokerRoutingSnapshot | undefined
+    readonly ensureNodeRoutingReady?: () => Promise<PluginBrokerRoutingSnapshot>
+  }
   readonly pluginsRoot?: string
   readonly sandboxPluginDir?: string
   readonly storageDir?: string
@@ -178,6 +186,32 @@ function stripCallerParam(params: JsonObject): JsonObject {
   return copy
 }
 
+function throwIfActivationAborted(signal?: AbortSignal): void {
+  if (!signal?.aborted) return
+  throw new PluginError(PluginErrorCode.CANCELLED, 'Plugin activation aborted', { outcome: 'not-dispatched' })
+}
+
+async function awaitActivationStep<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  throwIfActivationAborted(signal)
+  if (!signal) return await promise
+  return await new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(new PluginError(PluginErrorCode.CANCELLED, 'Plugin activation aborted', { outcome: 'not-dispatched' }))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(err)
+      }
+    )
+  })
+}
+
 function isPolicyUnsupportedError(err: unknown): err is Error & { readonly code: string } {
   return err instanceof Error && (err as { code?: unknown }).code === 'POLICY_UNSUPPORTED'
 }
@@ -230,7 +264,23 @@ export class PluginHostService extends BaseService {
       get appliedProxyKey() {
         return options.proxyService?.appliedProxyKey ?? application.get('ProxyService').appliedProxyKey
       },
-      createScopedDispatcher: (opts) => this.getProxyService().createScopedDispatcher(opts)
+      getNodeRoutingSnapshot: () =>
+        options.proxyService
+          ? options.proxyService.getNodeRoutingSnapshot?.()
+          : application.get('ProxyService').getNodeRoutingSnapshot(),
+      ensureNodeRoutingReady: () =>
+        options.proxyService
+          ? (options.proxyService.ensureNodeRoutingReady?.() ??
+            Promise.resolve(
+              options.proxyService.getNodeRoutingSnapshot?.() ?? {
+                version: 0,
+                key: options.proxyService.appliedProxyKey ?? 'uninitialized',
+                endpoint: null,
+                bypassRules: []
+              }
+            ))
+          : application.get('ProxyService').ensureNodeRoutingReady(),
+      createScopedDispatcher: (opts, snapshot) => this.getProxyService().createScopedDispatcher(opts, snapshot)
     }
 
     this.networkBroker = new PluginNetworkBroker({
@@ -410,7 +460,8 @@ export class PluginHostService extends BaseService {
 
   async activatePlugin(
     target: Exclude<PluginActivationTarget, { mode: 'in-process' }>,
-    generation: number
+    generation: number,
+    signal?: AbortSignal
   ): Promise<{
     readonly hookTokenIds: readonly string[]
     readonly hookTaps: readonly RegisteredHookTap[]
@@ -422,13 +473,14 @@ export class PluginHostService extends BaseService {
         outcome: 'not-dispatched'
       })
     }
+    throwIfActivationAborted(signal)
     if (target.policy) {
       this.setPluginPolicy(target.pluginId, target.policy, generation)
     }
 
     if (target.mode === 'sandbox-dedicated') {
       try {
-        const launched = await this.launchDedicatedPlugin(target, generation)
+        const launched = await this.launchDedicatedPlugin(target, generation, signal)
         return {
           hookTokenIds: launched.hookTokenIds,
           hookTaps: launched.hookTaps,
@@ -440,7 +492,13 @@ export class PluginHostService extends BaseService {
       }
     }
 
-    const lease = await this.ensureBucket1Sandbox()
+    let lease: Bucket1Lease
+    try {
+      lease = await awaitActivationStep(this.ensureBucket1Sandbox(), signal)
+    } catch (err) {
+      this.removePluginPolicy(target.pluginId, generation)
+      throw err
+    }
     this.clearBucket1IdleTimer(lease)
     lease.idleSince = null
 
@@ -461,16 +519,21 @@ export class PluginHostService extends BaseService {
     this.activeWorkerKeys.add(key)
 
     try {
-      const raw = (await lease.instance.rpc.request(STDIO_RPC_METHODS.PLUGIN_ACTIVATE, {
-        pluginId: target.pluginId,
-        generation,
-        version: target.version,
-        entryPath: target.entryPath,
-        ...(target.pluginRoot !== undefined ? { pluginRoot: target.pluginRoot } : {}),
-        ...(target.resourceLimits !== undefined
-          ? { resourceLimits: target.resourceLimits as unknown as JsonObject }
-          : {})
-      })) as { hookTokenIds?: unknown; hookTaps?: unknown } | null
+      const raw = (await lease.instance.rpc.request(
+        STDIO_RPC_METHODS.PLUGIN_ACTIVATE,
+        {
+          pluginId: target.pluginId,
+          generation,
+          version: target.version,
+          entryPath: target.entryPath,
+          ...(target.pluginRoot !== undefined ? { pluginRoot: target.pluginRoot } : {}),
+          ...(target.resourceLimits !== undefined
+            ? { resourceLimits: target.resourceLimits as unknown as JsonObject }
+            : {})
+        },
+        ...(signal ? [{ signal }] : [])
+      )) as { hookTokenIds?: unknown; hookTaps?: unknown } | null
+      throwIfActivationAborted(signal)
 
       const { hookTokenIds, hookTaps } = parseHookTaps(raw)
       return {
@@ -487,13 +550,14 @@ export class PluginHostService extends BaseService {
         lease.idleSince = Date.now()
         this.scheduleBucket1IdleTimer(lease)
       }
-      throw toSanitizedPluginError(err)
+      throw toSanitizedPluginError(err, signal)
     }
   }
 
   async launchDedicatedPlugin(
     target: Extract<PluginActivationTarget, { mode: 'sandbox-dedicated' }>,
-    generation: number
+    generation: number,
+    signal?: AbortSignal
   ): Promise<{
     readonly instance: SandboxInstance
     readonly effectivePolicy: EffectivePolicy
@@ -529,185 +593,201 @@ export class PluginHostService extends BaseService {
       this.setPluginPolicy(target.pluginId, target.policy, generation)
     }
 
-    const tlsPolicy = this.getTlsPolicy()
-    let network: SandboxSpec['network'] = { mode: 'deny' }
-    if (target.network?.mode === 'proxy') {
-      const upstreamProxyUrl = await this.getProxyService().resolveActiveUpstreamProxyUrl()
-      network = {
-        mode: 'proxy',
-        targets: target.network.targets,
-        ...(upstreamProxyUrl !== undefined ? { upstreamProxyUrl } : {}),
-        ...(upstreamProxyUrl !== undefined && tlsPolicy.mode === 'append-custom-ca'
-          ? { upstreamProxyCa: tlsPolicy.rootCAs }
-          : {})
-      }
-    }
-
-    const sandboxPluginDir = this.resolveSandboxPluginDir()
-    const supervisorEntryPath = path.join(sandboxPluginDir, 'extHostSupervisor.mjs')
-    const pluginsParentRoot = path.dirname(target.pluginRoot)
-    const cwd = target.cwd ?? target.pluginRoot
-
-    const readSet = new Set<string>([sandboxPluginDir, target.pluginRoot, ...(target.read ?? [])])
-    const env: Record<string, string> = { ...target.env }
-
-    if (tlsPolicy.mode === 'append-custom-ca' && tlsPolicy.bundleFilePath) {
-      readSet.add(tlsPolicy.bundleFilePath)
-      env.NODE_EXTRA_CA_CERTS = tlsPolicy.bundleFilePath
-      env.SSL_CERT_FILE = tlsPolicy.bundleFilePath
-      env.REQUESTS_CA_BUNDLE = tlsPolicy.bundleFilePath
-    }
-
-    const channel = target.channel ?? 'stdio'
-    const ownerId = `plugin-host:dedicated:${target.pluginId}:${generation}`
-    const limits = {
-      startupTimeoutMs: DEFAULT_STARTUP_TIMEOUT_MS,
-      stopGraceMs: DEFAULT_STOP_GRACE_MS,
-      stopTimeoutMs: DEFAULT_STOP_TIMEOUT_MS,
-      ...target.limits
-    }
-
-    let spec: SandboxSpec
-    if (target.executable) {
-      spec = {
-        ownerId,
-        environmentId: 'native',
-        runtimeProfileId: 'mxc-command-v1',
-        command: {
-          executable: target.executable,
-          args: [...(target.args ?? [])],
-          cwd,
-          env
-        },
-        filesystem: {
-          read: [...readSet],
-          write: target.write ? [...target.write] : [],
-          denyRead: target.denyRead ? [...target.denyRead] : [],
-          denyWrite: target.denyWrite ? [...target.denyWrite] : []
-        },
-        network,
-        channel,
-        limits: {
-          cleanupTimeoutMs: 5000,
-          ioDrainTimeoutMs: 1000,
-          ioBufferBytes: 65536,
-          ...limits
+    try {
+      throwIfActivationAborted(signal)
+      const tlsPolicy = this.getTlsPolicy()
+      let network: SandboxSpec['network'] = { mode: 'deny' }
+      if (target.network?.mode === 'proxy') {
+        const resolveUpstream = this.getProxyService().resolveActiveUpstreamProxyUrl
+        const upstreamProxyUrl = resolveUpstream ? await awaitActivationStep(resolveUpstream(), signal) : undefined
+        network = {
+          mode: 'proxy',
+          targets: target.network.targets,
+          ...(upstreamProxyUrl !== undefined ? { upstreamProxyUrl } : {}),
+          ...(upstreamProxyUrl !== undefined && tlsPolicy.mode === 'append-custom-ca'
+            ? { upstreamProxyCa: tlsPolicy.rootCAs }
+            : {})
         }
       }
-    } else {
-      spec = await sandboxService.createNodeSpec({
-        ownerId,
-        channel,
-        cwd,
-        args: target.args ? [...target.args] : [supervisorEntryPath, '--plugins-root', pluginsParentRoot],
-        read: [...readSet],
-        write: target.write ? [...target.write] : [],
-        denyRead: target.denyRead,
-        denyWrite: target.denyWrite,
-        env,
-        network,
-        limits
-      })
-    }
 
-    const key = workerKey(target.pluginId, generation)
-    const boundCallers = new Map<string, VerifiedCaller>()
-    const onUnexpectedExit = (completion: SandboxCompletion) => {
-      if (this.dedicatedLeases.get(key)?.instance !== instance) return
-      this.dedicatedLeases.delete(key)
-      this.activeWorkerKeys.delete(key)
-      boundCallers.clear()
-      if (!this.stopping && completion.reason !== 'stopped') {
-        this.lifecycleBridge?.onPluginCrashed(
-          target.pluginId,
-          generation,
-          `Dedicated sandbox exited (${completion.reason})`,
-          completion.target.exitCode
+      const sandboxPluginDir = this.resolveSandboxPluginDir()
+      const supervisorEntryPath = path.join(sandboxPluginDir, 'extHostSupervisor.mjs')
+      const pluginsParentRoot = path.dirname(target.pluginRoot)
+      const cwd = target.cwd ?? target.pluginRoot
+
+      const readSet = new Set<string>([sandboxPluginDir, target.pluginRoot, ...(target.read ?? [])])
+      const env: Record<string, string> = { ...target.env }
+
+      if (tlsPolicy.mode === 'append-custom-ca' && tlsPolicy.bundleFilePath) {
+        readSet.add(tlsPolicy.bundleFilePath)
+        env.NODE_EXTRA_CA_CERTS = tlsPolicy.bundleFilePath
+        env.SSL_CERT_FILE = tlsPolicy.bundleFilePath
+        env.REQUESTS_CA_BUNDLE = tlsPolicy.bundleFilePath
+      }
+
+      const channel = target.channel ?? 'stdio'
+      const ownerId = `plugin-host:dedicated:${target.pluginId}:${generation}`
+      const limits = {
+        startupTimeoutMs: DEFAULT_STARTUP_TIMEOUT_MS,
+        stopGraceMs: DEFAULT_STOP_GRACE_MS,
+        stopTimeoutMs: DEFAULT_STOP_TIMEOUT_MS,
+        ...target.limits
+      }
+
+      let spec: SandboxSpec
+      if (target.executable) {
+        spec = {
+          ownerId,
+          environmentId: 'native',
+          runtimeProfileId: 'mxc-command-v1',
+          command: {
+            executable: target.executable,
+            args: [...(target.args ?? [])],
+            cwd,
+            env
+          },
+          filesystem: {
+            read: [...readSet],
+            write: target.write ? [...target.write] : [],
+            denyRead: target.denyRead ? [...target.denyRead] : [],
+            denyWrite: target.denyWrite ? [...target.denyWrite] : []
+          },
+          network,
+          channel,
+          limits: {
+            cleanupTimeoutMs: 5000,
+            ioDrainTimeoutMs: 1000,
+            ioBufferBytes: 65536,
+            ...limits
+          }
+        }
+      } else {
+        spec = await awaitActivationStep(
+          sandboxService.createNodeSpec({
+            ownerId,
+            channel,
+            cwd,
+            args: target.args ? [...target.args] : [supervisorEntryPath, '--plugins-root', pluginsParentRoot],
+            read: [...readSet],
+            write: target.write ? [...target.write] : [],
+            denyRead: target.denyRead,
+            denyWrite: target.denyWrite,
+            env,
+            network,
+            limits
+          }),
+          signal
         )
       }
-    }
 
-    let instance: SandboxInstance
-    let cleanupRpcBinding: (() => void) | undefined
-    try {
-      if (spec.channel === 'stdio') {
-        const rpcBinding = this.createHostRpcBindingWithCleanup(ownerId, boundCallers, () => instance.id)
-        cleanupRpcBinding = rpcBinding.dispose
-        instance = sandboxService.start(spec as SandboxSpec & { channel: 'stdio' }, {
-          rpc: rpcBinding.binding
-        })
-      } else {
-        instance = sandboxService.start(spec as SandboxSpec & { channel: 'none' })
-      }
-    } catch (err) {
-      cleanupRpcBinding?.()
-      this.removePluginPolicy(target.pluginId, generation)
-      throw normalizeHostSandboxError(err, `Failed to start dedicated sandbox for "${target.pluginId}"`)
-    }
+      throwIfActivationAborted(signal)
 
-    const caller = mintVerifiedCaller({
-      pluginId: target.pluginId,
-      generation,
-      instanceId: instance.id,
-      ownerId
-    })
-    boundCallers.set(key, caller)
-    this.activeWorkerKeys.add(key)
-
-    const lease: DedicatedLease = {
-      key,
-      pluginId: target.pluginId,
-      generation,
-      instance,
-      boundCallers,
-      lastActiveAt: Date.now()
-    }
-    this.dedicatedLeases.set(key, lease)
-    void instance.completion
-      .then((completion) => {
-        cleanupRpcBinding?.()
-        onUnexpectedExit(completion)
-      })
-      .catch(() => {
-        cleanupRpcBinding?.()
-      })
-
-    try {
-      const ready = await instance.ready
-      lease.effectivePolicy = ready.effectivePolicy
-
-      let hookTokenIds: readonly string[] = []
-      let hookTaps: readonly RegisteredHookTap[] = []
-      if (instance.channel === 'stdio' && target.entryPath) {
-        const raw = (await instance.rpc.request(STDIO_RPC_METHODS.PLUGIN_ACTIVATE, {
-          pluginId: target.pluginId,
-          generation,
-          version: target.version,
-          entryPath: target.entryPath,
-          pluginRoot: target.pluginRoot,
-          ...(target.resourceLimits !== undefined
-            ? { resourceLimits: target.resourceLimits as unknown as JsonObject }
-            : {})
-        })) as { hookTokenIds?: unknown; hookTaps?: unknown } | null
-        const parsed = parseHookTaps(raw)
-        hookTokenIds = parsed.hookTokenIds
-        hookTaps = parsed.hookTaps
+      const key = workerKey(target.pluginId, generation)
+      const boundCallers = new Map<string, VerifiedCaller>()
+      const onUnexpectedExit = (completion: SandboxCompletion) => {
+        if (this.dedicatedLeases.get(key)?.instance !== instance) return
+        this.dedicatedLeases.delete(key)
+        this.activeWorkerKeys.delete(key)
+        boundCallers.clear()
+        if (!this.stopping && completion.reason !== 'stopped') {
+          this.lifecycleBridge?.onPluginCrashed(
+            target.pluginId,
+            generation,
+            `Dedicated sandbox exited (${completion.reason})`,
+            completion.target.exitCode
+          )
+        }
       }
 
-      return {
+      let instance: SandboxInstance
+      let cleanupRpcBinding: (() => void) | undefined
+      try {
+        if (spec.channel === 'stdio') {
+          const rpcBinding = this.createHostRpcBindingWithCleanup(ownerId, boundCallers, () => instance.id)
+          cleanupRpcBinding = rpcBinding.dispose
+          instance = sandboxService.start(spec as SandboxSpec & { channel: 'stdio' }, {
+            rpc: rpcBinding.binding,
+            ...(signal ? { signal } : {})
+          })
+        } else {
+          instance = sandboxService.start(spec as SandboxSpec & { channel: 'none' }, signal ? { signal } : undefined)
+        }
+      } catch (err) {
+        cleanupRpcBinding?.()
+        throw normalizeHostSandboxError(err, `Failed to start dedicated sandbox for "${target.pluginId}"`)
+      }
+
+      const caller = mintVerifiedCaller({
+        pluginId: target.pluginId,
+        generation,
+        instanceId: instance.id,
+        ownerId
+      })
+      boundCallers.set(key, caller)
+      this.activeWorkerKeys.add(key)
+
+      const lease: DedicatedLease = {
+        key,
+        pluginId: target.pluginId,
+        generation,
         instance,
-        effectivePolicy: ready.effectivePolicy,
-        hookTokenIds,
-        hookTaps
+        boundCallers,
+        lastActiveAt: Date.now()
+      }
+      this.dedicatedLeases.set(key, lease)
+      void instance.completion
+        .then((completion) => {
+          cleanupRpcBinding?.()
+          onUnexpectedExit(completion)
+        })
+        .catch(() => {
+          cleanupRpcBinding?.()
+        })
+
+      try {
+        const ready = await awaitActivationStep(instance.ready, signal)
+        lease.effectivePolicy = ready.effectivePolicy
+
+        let hookTokenIds: readonly string[] = []
+        let hookTaps: readonly RegisteredHookTap[] = []
+        if (instance.channel === 'stdio' && target.entryPath) {
+          const raw = (await instance.rpc.request(
+            STDIO_RPC_METHODS.PLUGIN_ACTIVATE,
+            {
+              pluginId: target.pluginId,
+              generation,
+              version: target.version,
+              entryPath: target.entryPath,
+              pluginRoot: target.pluginRoot,
+              ...(target.resourceLimits !== undefined
+                ? { resourceLimits: target.resourceLimits as unknown as JsonObject }
+                : {})
+            },
+            ...(signal ? [{ signal }] : [])
+          )) as { hookTokenIds?: unknown; hookTaps?: unknown } | null
+          throwIfActivationAborted(signal)
+          const parsed = parseHookTaps(raw)
+          hookTokenIds = parsed.hookTokenIds
+          hookTaps = parsed.hookTaps
+        }
+
+        return {
+          instance,
+          effectivePolicy: ready.effectivePolicy,
+          hookTokenIds,
+          hookTaps
+        }
+      } catch (err) {
+        cleanupRpcBinding?.()
+        this.dedicatedLeases.delete(key)
+        this.activeWorkerKeys.delete(key)
+        boundCallers.clear()
+        await instance.stop().catch(() => undefined)
+        throw normalizeHostSandboxError(err, `Dedicated sandbox failed ready/activate for "${target.pluginId}"`)
       }
     } catch (err) {
-      cleanupRpcBinding?.()
-      this.dedicatedLeases.delete(key)
-      this.activeWorkerKeys.delete(key)
       this.removePluginPolicy(target.pluginId, generation)
-      boundCallers.clear()
-      await instance.stop().catch(() => undefined)
-      throw normalizeHostSandboxError(err, `Dedicated sandbox failed ready/activate for "${target.pluginId}"`)
+      throw err
     }
   }
 
@@ -826,6 +906,13 @@ export class PluginHostService extends BaseService {
 
     try {
       for await (const chunk of stream) {
+        if (isRpcStreamFrame(chunk)) {
+          if (chunk.type === 'error') {
+            throw PluginError.fromJSON(chunk.error)
+          }
+          yield chunk.data
+          continue
+        }
         if (isStreamErrorFrame(chunk)) {
           throw PluginError.fromJSON(chunk.error)
         }
@@ -1197,10 +1284,7 @@ export class PluginHostService extends BaseService {
     return this.options.sandboxService ?? application.get('SandboxService')
   }
 
-  private getProxyService(): Pick<
-    ProxyService,
-    'appliedProxyKey' | 'createScopedDispatcher' | 'resolveActiveUpstreamProxyUrl'
-  > & { readonly getNodeRoutingSnapshot?: () => { readonly key: string } } {
+  private getProxyService(): NonNullable<PluginHostServiceOptions['proxyService']> {
     return this.options.proxyService ?? application.get('ProxyService')
   }
 

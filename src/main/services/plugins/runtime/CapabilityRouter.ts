@@ -728,31 +728,31 @@ export class CapabilityRouter {
     })
 
     // 2. cap.cache.*
-    this.registerHandler(STDIO_RPC_METHODS.CAP_CACHE_GET, (params, ctx) => {
+    this.registerHandler(STDIO_RPC_METHODS.CAP_CACHE_GET, (params, ctx): JsonValue => {
       const tier = assertCacheTier(params.tier)
       const key = assertCacheKey(params.key)
       const pluginId = ctx.caller.pluginId
       if (tier === 'memory') {
         const bucket = this.memoryCaches.get(pluginId)
         const entry = bucket?.get(key)
-        if (!entry) return null
+        if (!entry) return { hit: false }
         if (entry.expiresAt !== undefined && entry.expiresAt <= Date.now()) {
           bucket?.delete(key)
-          return null
+          return { hit: false }
         }
-        return (entry.value ?? null) as JsonValue
+        return { hit: true, value: (entry.value === undefined ? null : entry.value) as JsonValue }
       }
 
       const bucket = this.readPersistCacheBucket(pluginId)
       const entry = bucket[key]
-      if (!entry) return null
+      if (!entry) return { hit: false }
       if (entry.expiresAt !== undefined && entry.expiresAt <= Date.now()) {
         ctx.assertActive()
         delete bucket[key]
         this.writePersistCacheBucket(pluginId, bucket)
-        return null
+        return { hit: false }
       }
-      return (entry.value ?? null) as JsonValue
+      return { hit: true, value: (entry.value === undefined ? null : entry.value) as JsonValue }
     })
 
     this.registerHandler(STDIO_RPC_METHODS.CAP_CACHE_SET, (params, ctx) => {
@@ -1039,8 +1039,7 @@ function assertEntityScope(
   entityId: string
 ): void {
   const scopes = policy.allowedEntityScopes
-  if (!scopes) return
-  const allowed = scopes[entityType]
+  const allowed = scopes?.[entityType]
   if (!allowed || !allowed.includes(entityId)) {
     throw new PluginError(
       PluginErrorCode.PERMISSION_DENIED,

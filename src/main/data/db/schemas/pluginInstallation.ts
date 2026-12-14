@@ -1,8 +1,27 @@
-import { index, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { customType, index, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 import type { PluginGrantsSnapshot } from '@cherrystudio/plugin-sdk'
 
 import { createUpdateTimestamps } from './_columnHelpers'
+
+const safePluginGrantsJson = customType<{ data: PluginGrantsSnapshot | null; driverData: string }>({
+  dataType() {
+    return 'text'
+  },
+  toDriver(value) {
+    if (value === null || value === undefined) return null as unknown as string
+    return JSON.stringify(value)
+  },
+  fromDriver(value) {
+    if (typeof value !== 'string') return value
+    try {
+      return JSON.parse(value) as PluginGrantsSnapshot
+    } catch {
+      // Return raw corrupt string so read callers fail closed via parseStoredPluginGrants instead of crashing queries.
+      return value as unknown as PluginGrantsSnapshot
+    }
+  }
+})
 
 /**
  * External plugin installation registry.
@@ -26,7 +45,7 @@ export const pluginInstallationTable = sqliteTable(
     digest: text().notNull(),
     installState: text().notNull().default('installed-enabled'),
     /** Host-approved runtime grants snapshot (`PluginGrantsSnapshot`), distinct from manifest declarations. */
-    grantsJson: text('grants_json', { mode: 'json' }).$type<PluginGrantsSnapshot | null>(),
+    grantsJson: safePluginGrantsJson('grants_json'),
     ...createUpdateTimestamps
   },
   (t) => [index('plugin_installation_install_state_idx').on(t.installState)]

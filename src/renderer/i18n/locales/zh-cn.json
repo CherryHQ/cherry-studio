@@ -5687,6 +5687,7 @@
   "settings.mcp.addServer.importFrom.noDxtFile": "请选择一个 DXT 文件",
   "settings.mcp.addServer.importFrom.noMcpbFile": "请选择一个 MCPB 文件",
   "settings.mcp.addServer.importFrom.placeholder": "粘贴 MCP 服务器 JSON 配置",
+  "settings.mcp.addServer.importFrom.pluginGrantsNotSupported": "此插件包请求了服务端权限，请前往「设置 → 插件」页面查看并审批权限后安装。",
   "settings.mcp.addServer.importFrom.selectDxtFile": "选择 DXT 文件",
   "settings.mcp.addServer.importFrom.selectMcpbFile": "选择 MCPB 文件",
   "settings.mcp.addServer.importFrom.tooltip": "请从 MCP Servers 的介绍页面复制配置 JSON（优先使用\n NPX 或 UVX 配置），并粘贴到输入框中",

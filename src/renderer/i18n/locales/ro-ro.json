@@ -5691,6 +5691,7 @@
   "settings.mcp.addServer.importFrom.noDxtFile": "Te rugăm să selectezi un fișier DXT",
   "settings.mcp.addServer.importFrom.noMcpbFile": "Selectează un fișier MCPB",
   "settings.mcp.addServer.importFrom.placeholder": "Lipește configurația JSON a serverului MCP",
+  "settings.mcp.addServer.importFrom.pluginGrantsNotSupported": "Acest pachet de plugin solicită permisiuni de server. Instalați-l din Setări → Pluginuri pentru a examina și aproba capabilitățile.",
   "settings.mcp.addServer.importFrom.selectDxtFile": "Selectează fișierul DXT",
   "settings.mcp.addServer.importFrom.selectMcpbFile": "Selectează fișierul MCPB",
   "settings.mcp.addServer.importFrom.tooltip": "Te rugăm să copiezi JSON-ul de configurare (prioritizând configurațiile\n NPX sau UVX) din pagina de introducere a serverelor MCP și să-l lipești în caseta de intrare.",

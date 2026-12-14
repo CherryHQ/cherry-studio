@@ -1,4 +1,5 @@
 import { lookup, promises as dnsPromises, type LookupAddress } from 'node:dns'
+import http from 'node:http'
 import https from 'node:https'
 import { BlockList, isIP } from 'node:net'
 import type { Duplex } from 'node:stream'
@@ -6,6 +7,8 @@ import tls from 'node:tls'
 
 import ipaddr from 'ipaddr.js'
 import { RequestError, Server } from 'proxy-chain'
+
+const BYPASS_GLOBAL_PROXY_AGENT_SYMBOL = Symbol.for('cherrystudio.proxy.bypassGlobalAgent')
 
 /**
  * 198.18.0.0/15 (RFC 2544 benchmarking) is the only non-unicast DNS exemption because
@@ -57,6 +60,8 @@ export interface SandboxProxyOptions {
 }
 
 class UpstreamHttpsProxyAgent extends https.Agent {
+  readonly [BYPASS_GLOBAL_PROXY_AGENT_SYMBOL] = true
+
   constructor(
     private readonly proxyHostname: string,
     agentOptions: https.AgentOptions
@@ -84,13 +89,17 @@ export async function createProxy(
   const allowed = new Set(targets.map(({ host, port }) => `${normalizeHost(host)}:${port}`))
   const upstreamProxyUrl = options?.upstreamProxyUrl
   const upstreamProxyHostname = upstreamProxyUrl ? normalizeHost(new URL(upstreamProxyUrl).hostname) : ''
-  const upstreamHttpsAgent =
-    upstreamProxyUrl?.startsWith('https:') && options?.upstreamProxyCa?.length
-      ? new UpstreamHttpsProxyAgent(upstreamProxyHostname, {
-          ca: Array.from(new Set([...tls.rootCertificates, ...options.upstreamProxyCa])),
-          rejectUnauthorized: true
-        })
-      : undefined
+  const upstreamHttpsAgent = upstreamProxyUrl?.startsWith('https:')
+    ? new UpstreamHttpsProxyAgent(upstreamProxyHostname, {
+        ...(options?.upstreamProxyCa?.length
+          ? { ca: Array.from(new Set([...tls.rootCertificates, ...options.upstreamProxyCa])) }
+          : {}),
+        rejectUnauthorized: true
+      })
+    : undefined
+  const upstreamHttpAgent = upstreamProxyUrl?.startsWith('http:')
+    ? Object.assign(new http.Agent(), { [BYPASS_GLOBAL_PROXY_AGENT_SYMBOL]: true as const })
+    : undefined
   const server = new Server({
     host: '127.0.0.1',
     port: 0,
@@ -112,6 +121,7 @@ export async function createProxy(
         }
         return {
           upstreamProxyUrl,
+          ...(upstreamHttpAgent ? { httpAgent: upstreamHttpAgent } : {}),
           ...(upstreamHttpsAgent ? { httpsAgent: upstreamHttpsAgent } : {})
         }
       }
@@ -149,6 +159,7 @@ export async function createProxy(
     url: `http://127.0.0.1:${server.port}`,
     close: () =>
       (closing ??= server.close(true).finally(() => {
+        upstreamHttpAgent?.destroy()
         upstreamHttpsAgent?.destroy()
       }))
   }

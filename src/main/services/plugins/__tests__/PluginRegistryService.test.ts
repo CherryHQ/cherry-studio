@@ -1198,5 +1198,187 @@ describe('PluginRegistryService', () => {
       expect(duplicate.runtimeState).toBe('faulted')
       expect(duplicate.lastError).toMatch(/already registered/)
     })
+
+    it('narrows an in-flight activating generation policy on revokeImmediate update and keeps it enforced after setup resolves', async () => {
+      await service._doStop()
+      BaseService.resetInstances()
+      const policiesByGen = new Map<string, any>()
+      let defaultPolicy: any = { capabilityGrants: [], networkGrants: [] }
+      const abortGenSpy = vi.fn()
+      let signalSetupStarted!: () => void
+      const setupStarted = new Promise<void>((r) => {
+        signalSetupStarted = r
+      })
+      let releaseSetup!: () => void
+      const setupGate = new Promise<void>((r) => {
+        releaseSetup = r
+      })
+
+      const f4Host = {
+        activatePlugin: async (target: any, generation: number) => {
+          if (target.policy) {
+            policiesByGen.set(`${target.pluginId}:${generation}`, target.policy)
+          }
+          signalSetupStarted()
+          await setupGate
+          return { hookTokenIds: [], hookTaps: [] }
+        },
+        deactivatePlugin: async () => undefined,
+        invokeRpc: async ({ pluginId, generation }: { pluginId: string; generation: number }) => {
+          const policy = policiesByGen.get(`${pluginId}:${generation}`) ?? defaultPolicy
+          return { ok: true, data: { grants: [...policy.capabilityGrants] } }
+        },
+        setPluginPolicy: (pluginId: string, policy: any, generation?: number) => {
+          if (generation !== undefined) policiesByGen.set(`${pluginId}:${generation}`, policy)
+          else defaultPolicy = policy
+        },
+        getPluginPolicy: (pluginId: string, generation?: number) => {
+          if (generation !== undefined && policiesByGen.has(`${pluginId}:${generation}`)) {
+            return policiesByGen.get(`${pluginId}:${generation}`)
+          }
+          return defaultPolicy
+        },
+        removePluginPolicy: (pluginId: string, generation?: number) => {
+          if (generation !== undefined) policiesByGen.delete(`${pluginId}:${generation}`)
+        },
+        clearPluginRuntimeData: () => undefined,
+        purgePluginData: () => undefined,
+        capabilityRouter: { abortGeneration: abortGenSpy, clearCaches: () => undefined },
+        setLifecycleBridge: () => undefined,
+        getSandboxStatus: () => ({ bucket1Running: true, bucket1WorkerCount: 1, dedicatedCount: 0 }),
+        reclaimIdleWorkers: async () => ({ stoppedBucket1: false }),
+        registerNetworkBroker: () => undefined
+      }
+
+      const f4Service = new PluginRegistryService({ hostService: f4Host as any })
+      await f4Service.registerSandboxedPlugin({
+        id: 'fixture.f4',
+        version: '1.0.0',
+        entryPath: 'index.mjs',
+        lazy: true,
+        policy: {
+          capabilityGrants: ['cap.cache.get', 'cap.cache.set'],
+          networkGrants: [{ kind: 'manifest-host', host: 'api.example.com' }]
+        }
+      })
+
+      const callDuringSetup = f4Service.invokeRpc({ pluginId: 'fixture.f4', path: ['ping'], input: {} })
+      await setupStarted
+      expect(f4Service.getPlugin('fixture.f4')?.runtimeState).toBe('activating')
+      const activeGen = f4Service.getPlugin('fixture.f4')!.generation
+
+      await f4Service.updatePlugin('fixture.f4', {
+        revokeImmediate: true,
+        policy: {
+          capabilityGrants: ['cap.cache.get'],
+          networkGrants: []
+        }
+      })
+
+      // During suspended setup: activating generation already narrowed and abortGeneration called.
+      expect(abortGenSpy).toHaveBeenCalledWith('fixture.f4', activeGen)
+      expect([...f4Host.getPluginPolicy('fixture.f4', activeGen).capabilityGrants]).toEqual(['cap.cache.get'])
+      expect(f4Host.getPluginPolicy('fixture.f4', activeGen).networkGrants).toEqual([])
+
+      releaseSetup()
+      await expect(callDuringSetup).resolves.toEqual({ ok: true, data: { grants: ['cap.cache.get'] } })
+      expect(f4Service.getPlugin('fixture.f4')?.runtimeState).toBe('active')
+      expect([...f4Host.getPluginPolicy('fixture.f4', activeGen).capabilityGrants]).toEqual(['cap.cache.get'])
+      await f4Service._doStop()
+    })
+
+    it('intersects active generation policy on mixed-grant revokeImmediate upgrade and preserves narrowing if replacement setup fails', async () => {
+      await service._doStop()
+      BaseService.resetInstances()
+      const policiesByGen = new Map<string, any>()
+      let defaultPolicy: any = { capabilityGrants: [], networkGrants: [] }
+      const failVersion: string | null = '2.0.0'
+      const abortGenSpy = vi.fn()
+
+      const f5Host = {
+        activatePlugin: async (target: any, generation: number) => {
+          if (target.policy) {
+            policiesByGen.set(`${target.pluginId}:${generation}`, target.policy)
+          }
+          if (target.version === failVersion) {
+            throw new Error('v2 setup exploded')
+          }
+          return { hookTokenIds: [], hookTaps: [] }
+        },
+        deactivatePlugin: async () => undefined,
+        invokeRpc: async ({ pluginId, generation }: { pluginId: string; generation: number }) => {
+          const policy = policiesByGen.get(`${pluginId}:${generation}`) ?? defaultPolicy
+          return {
+            ok: true,
+            data: {
+              grants: [...policy.capabilityGrants],
+              hosts: policy.networkGrants.map((g: any) => g.host)
+            }
+          }
+        },
+        setPluginPolicy: (pluginId: string, policy: any, generation?: number) => {
+          if (generation !== undefined) policiesByGen.set(`${pluginId}:${generation}`, policy)
+          else defaultPolicy = policy
+        },
+        getPluginPolicy: (pluginId: string, generation?: number) => {
+          if (generation !== undefined && policiesByGen.has(`${pluginId}:${generation}`)) {
+            return policiesByGen.get(`${pluginId}:${generation}`)
+          }
+          return defaultPolicy
+        },
+        removePluginPolicy: (pluginId: string, generation?: number) => {
+          if (generation !== undefined) policiesByGen.delete(`${pluginId}:${generation}`)
+        },
+        clearPluginRuntimeData: () => undefined,
+        purgePluginData: () => undefined,
+        capabilityRouter: { abortGeneration: abortGenSpy, clearCaches: () => undefined },
+        setLifecycleBridge: () => undefined,
+        getSandboxStatus: () => ({ bucket1Running: true, bucket1WorkerCount: 1, dedicatedCount: 0 }),
+        reclaimIdleWorkers: async () => ({ stoppedBucket1: false }),
+        registerNetworkBroker: () => undefined
+      }
+
+      const f5Service = new PluginRegistryService({ hostService: f5Host as any })
+      await f5Service.registerSandboxedPlugin({
+        id: 'fixture.f5',
+        version: '1.0.0',
+        entryPath: 'index.mjs',
+        lazy: false,
+        policy: {
+          capabilityGrants: ['cap.cache.get', 'cap.cache.set'],
+          networkGrants: [{ kind: 'manifest-host', host: 'api.old.com' }]
+        }
+      })
+      const gen1 = f5Service.getPlugin('fixture.f5')!.generation
+
+      await expect(
+        f5Service.updatePlugin('fixture.f5', {
+          version: '2.0.0',
+          revokeImmediate: true,
+          throwOnFailure: true,
+          policy: {
+            capabilityGrants: ['cap.cache.get', 'cap.storage.kv.set'],
+            networkGrants: [{ kind: 'manifest-host', host: 'api.new.com' }]
+          }
+        })
+      ).rejects.toThrow('v2 setup exploded')
+
+      // Old active worker gets ONLY the intersection (never unactivated cap.storage.kv.set or api.new.com,
+      // and never retains revoked cap.cache.set or api.old.com).
+      expect(abortGenSpy).toHaveBeenCalledWith('fixture.f5', gen1)
+      expect(await f5Service.invokeRpc({ pluginId: 'fixture.f5', path: ['ping'], input: {} })).toEqual({
+        ok: true,
+        data: { grants: ['cap.cache.get'], hosts: [] }
+      })
+
+      // Even after disable + re-enable reactivating the surviving v1 target, revoked permissions stay gone.
+      await f5Service.disablePlugin('fixture.f5', { persistPreference: false })
+      await f5Service.enablePlugin('fixture.f5', { persistPreference: false })
+      expect(await f5Service.invokeRpc({ pluginId: 'fixture.f5', path: ['ping'], input: {} })).toEqual({
+        ok: true,
+        data: { grants: ['cap.cache.get'], hosts: [] }
+      })
+      await f5Service._doStop()
+    })
   })
 })

@@ -5687,6 +5687,7 @@
   "settings.mcp.addServer.importFrom.noDxtFile": "Vui lòng chọn một tệp DXT",
   "settings.mcp.addServer.importFrom.noMcpbFile": "Vui lòng chọn một tệp MCPB",
   "settings.mcp.addServer.importFrom.placeholder": "Dán cấu hình JSON máy chủ MCP",
+  "settings.mcp.addServer.importFrom.pluginGrantsNotSupported": "Gói plugin này yêu cầu quyền máy chủ. Vui lòng cài đặt từ Cài đặt → Plugin để xem xét và phê duyệt quyền.",
   "settings.mcp.addServer.importFrom.selectDxtFile": "Chọn tệp DXT",
   "settings.mcp.addServer.importFrom.selectMcpbFile": "Chọn tệp MCPB",
   "settings.mcp.addServer.importFrom.tooltip": "Vui lòng sao chép cấu hình JSON (ưu tiên\n cấu hình NPX hoặc UVX) từ trang giới thiệu Máy chủ MCP và dán vào ô nhập.",

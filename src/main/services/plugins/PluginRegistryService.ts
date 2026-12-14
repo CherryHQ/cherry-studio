@@ -49,6 +49,7 @@ import {
   type PluginLifecycleState,
   transitionLifecycleState
 } from './runtime/pure/lifecycleMachine'
+import type { NetworkDestinationGrant } from './runtime/pure/networkPolicy'
 import { SandboxedPluginRuntime } from './runtime/SandboxedPluginRuntime'
 import type {
   ActivatedPluginHandle,
@@ -67,6 +68,69 @@ const DEFAULT_DEACTIVATE_GRACE_MS = 2000
 
 function toLogError(err: unknown): Error {
   return err instanceof Error ? err : new Error(String(err))
+}
+
+function networkGrantIdentity(grant: NetworkDestinationGrant): string {
+  return grant.kind === 'manifest-host'
+    ? `manifest:${grant.host.trim().toLowerCase()}`
+    : `connection:${grant.origin}:${grant.connectionId ?? ''}`
+}
+
+function intersectPluginPolicies(
+  prev: PluginPolicySnapshot | undefined,
+  next: PluginPolicySnapshot
+): PluginPolicySnapshot {
+  if (!prev) {
+    return {
+      ...next,
+      capabilityGrants: [],
+      networkGrants: [],
+      allowedEntityScopes: undefined
+    }
+  }
+  const nextCaps = new Set(next.capabilityGrants)
+  const capabilityGrants = [...new Set(prev.capabilityGrants)].filter((grant) => nextCaps.has(grant))
+
+  const nextNetKeys = new Set(next.networkGrants.map(networkGrantIdentity))
+  const seenNetKeys = new Set<string>()
+  const networkGrants: NetworkDestinationGrant[] = []
+  for (const grant of prev.networkGrants) {
+    const key = networkGrantIdentity(grant)
+    if (nextNetKeys.has(key) && !seenNetKeys.has(key)) {
+      seenNetKeys.add(key)
+      networkGrants.push(grant)
+    }
+  }
+
+  let allowedEntityScopes: Record<string, readonly string[]> | undefined
+  if (prev.allowedEntityScopes && next.allowedEntityScopes) {
+    allowedEntityScopes = {}
+    for (const [entityType, prevIds] of Object.entries(prev.allowedEntityScopes)) {
+      const nextIds = next.allowedEntityScopes[entityType]
+      if (!nextIds) continue
+      const nextIdSet = new Set(nextIds)
+      const shared = prevIds.filter((id) => nextIdSet.has(id))
+      if (shared.length > 0) {
+        allowedEntityScopes[entityType] = shared
+      }
+    }
+  }
+
+  return {
+    capabilityGrants,
+    networkGrants,
+    ...(allowedEntityScopes !== undefined ? { allowedEntityScopes } : {}),
+    ...(next.maxConcurrentCapabilities !== undefined
+      ? { maxConcurrentCapabilities: next.maxConcurrentCapabilities }
+      : prev.maxConcurrentCapabilities !== undefined
+        ? { maxConcurrentCapabilities: prev.maxConcurrentCapabilities }
+        : {}),
+    ...(next.maxAuditEntries !== undefined
+      ? { maxAuditEntries: next.maxAuditEntries }
+      : prev.maxAuditEntries !== undefined
+        ? { maxAuditEntries: prev.maxAuditEntries }
+        : {})
+  }
 }
 
 interface MemoryCacheEntry {
@@ -487,6 +551,7 @@ export class PluginRegistryService extends BaseService {
       readonly allowDisabled?: boolean
       readonly activateIfDormant?: boolean
       readonly revokeImmediate?: boolean
+      readonly throwOnFailure?: boolean
     }
   ): Promise<PluginDescriptorSummary> {
     const record = this.plugins.get(pluginId)
@@ -515,10 +580,38 @@ export class PluginRegistryService extends BaseService {
           }
 
     if (record.lifecycleState.kind !== 'active') {
-      record.target = nextTarget
-      record.version = nextVersion
+      const host = this.getHostService()
+      const state = record.lifecycleState
+      if (
+        (state.kind === 'activating' || state.kind === 'updating') &&
+        nextTarget.mode !== 'in-process' &&
+        nextTarget.policy
+      ) {
+        const inflightGen = state.generation
+        const basePolicy =
+          ('policy' in record.target ? record.target.policy : undefined) ?? host?.getPluginPolicy(pluginId, inflightGen)
+        const narrowed = intersectPluginPolicies(basePolicy, nextTarget.policy)
+        host?.setPluginPolicy(pluginId, narrowed, inflightGen)
+        if (state.kind === 'updating') {
+          const prevGen = state.previous.generation
+          const prevBase =
+            ('policy' in record.target ? record.target.policy : undefined) ?? host?.getPluginPolicy(pluginId, prevGen)
+          host?.setPluginPolicy(pluginId, intersectPluginPolicies(prevBase, nextTarget.policy), prevGen)
+          if (next?.revokeImmediate) {
+            this.abortInFlightGenerationTraffic(record, prevGen)
+          }
+        }
+        if (next?.revokeImmediate) {
+          this.abortInFlightGenerationTraffic(record, inflightGen)
+        }
+      }
+
+      if (state.kind !== 'updating') {
+        record.target = nextTarget
+        record.version = nextVersion
+      }
       if (nextTarget.mode !== 'in-process' && nextTarget.policy) {
-        this.getHostService()?.setPluginPolicy(pluginId, nextTarget.policy)
+        host?.setPluginPolicy(pluginId, nextTarget.policy)
       }
       if (
         record.installState === 'installed-enabled' &&
@@ -544,11 +637,23 @@ export class PluginRegistryService extends BaseService {
       nextTarget.mode !== 'in-process' &&
       nextTarget.policy
     ) {
-      // Security revocation always preempts graceful draining for active generations.
+      // Security revocation always preempts graceful draining for active generations without granting unactivated perms.
+      const host = this.getHostService()
       const prevGen = record.lifecycleState.generation
-      this.getHostService()?.setPluginPolicy(pluginId, nextTarget.policy, prevGen)
-      this.getHostService()?.setPluginPolicy(pluginId, nextTarget.policy)
+      const prevPolicy =
+        ('policy' in record.target ? record.target.policy : undefined) ?? host?.getPluginPolicy(pluginId, prevGen)
+      const narrowedPrevPolicy = intersectPluginPolicies(prevPolicy, nextTarget.policy)
+      host?.setPluginPolicy(pluginId, narrowedPrevPolicy, prevGen)
+      host?.setPluginPolicy(pluginId, narrowedPrevPolicy)
+      if (record.target.mode !== 'in-process') {
+        record.target = { ...record.target, policy: narrowedPrevPolicy }
+      }
       this.abortCallsForGeneration(record, prevGen)
+      if (record.lifecycleState.retiring) {
+        const retiringGen = record.lifecycleState.retiring.generation
+        host?.setPluginPolicy(pluginId, narrowedPrevPolicy, retiringGen)
+        this.abortCallsForGeneration(record, retiringGen)
+      }
     }
 
     let updateGen = 0
@@ -582,6 +687,9 @@ export class PluginRegistryService extends BaseService {
           { broadcast: true }
         )
       })
+      if (next?.throwOnFailure) {
+        throw err
+      }
       return this.toSummary(record)
     } finally {
       this.clearPendingActivationAbort(pluginId, updateGen, activationAbort)
@@ -1364,8 +1472,7 @@ export class PluginRegistryService extends BaseService {
     }
   }
 
-  private abortCallsForGeneration(record: PluginRecord, generation: number): void {
-    this.pendingActivationAborts.get(`${record.id}:${generation}`)?.abort()
+  private abortInFlightGenerationTraffic(record: PluginRecord, generation: number): void {
     const genMap = record.inFlightCallsByGen.get(generation)
     if (genMap) {
       for (const [callId, controller] of genMap.entries()) {
@@ -1375,6 +1482,11 @@ export class PluginRegistryService extends BaseService {
       record.inFlightCallsByGen.delete(generation)
     }
     this.getHostService()?.capabilityRouter?.abortGeneration(record.id, generation)
+  }
+
+  private abortCallsForGeneration(record: PluginRecord, generation: number): void {
+    this.pendingActivationAborts.get(`${record.id}:${generation}`)?.abort()
+    this.abortInFlightGenerationTraffic(record, generation)
   }
 
   private clearRetireTimer(record: PluginRecord): void {

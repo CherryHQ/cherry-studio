@@ -5687,6 +5687,7 @@
   "settings.mcp.addServer.importFrom.noDxtFile": "Veuillez sélectionner un fichier DXT",
   "settings.mcp.addServer.importFrom.noMcpbFile": "Veuillez sélectionner un fichier MCPB",
   "settings.mcp.addServer.importFrom.placeholder": "Collez la configuration JSON du serveur MCP",
+  "settings.mcp.addServer.importFrom.pluginGrantsNotSupported": "Ce paquet d’extension demande des autorisations serveur. Veuillez l’installer depuis Paramètres → Extensions pour examiner et approuver ses capacités.",
   "settings.mcp.addServer.importFrom.selectDxtFile": "Sélectionner le fichier DXT",
   "settings.mcp.addServer.importFrom.selectMcpbFile": "Sélectionner le fichier MCPB",
   "settings.mcp.addServer.importFrom.tooltip": "Copiez la configuration JSON (en privilégiant\n les configurations NPX ou UVX) depuis la page de présentation de MCP Servers, puis collez-la dans le champ de saisie.",

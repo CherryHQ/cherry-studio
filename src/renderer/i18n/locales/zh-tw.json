@@ -5687,6 +5687,7 @@
   "settings.mcp.addServer.importFrom.noDxtFile": "請選擇一個 DXT 檔案",
   "settings.mcp.addServer.importFrom.noMcpbFile": "請選擇一個 MCPB 檔案",
   "settings.mcp.addServer.importFrom.placeholder": "貼上 MCP 伺服器 JSON 設定",
+  "settings.mcp.addServer.importFrom.pluginGrantsNotSupported": "此擴充套件封裝請求了伺服器權限，請前往「設定 → 擴充套件」頁面檢視並核准權限後安裝。",
   "settings.mcp.addServer.importFrom.selectDxtFile": "選擇 DXT 檔案",
   "settings.mcp.addServer.importFrom.selectMcpbFile": "選擇 MCPB 檔案",
   "settings.mcp.addServer.importFrom.tooltip": "請從 MCP 伺服器介紹頁複製設定 JSON（優先採用 NPX 或 UVX 設定），\n再貼到輸入框。",

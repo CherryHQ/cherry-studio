@@ -5687,6 +5687,7 @@
   "settings.mcp.addServer.importFrom.noDxtFile": "DXT 파일을 선택하세요",
   "settings.mcp.addServer.importFrom.noMcpbFile": "MCPB 파일을 선택하세요",
   "settings.mcp.addServer.importFrom.placeholder": "MCP 서버 JSON 설정 붙여넣기",
+  "settings.mcp.addServer.importFrom.pluginGrantsNotSupported": "이 플러그인 패키지는 서버 권한을 요청합니다. 설정 → 플러그인에서 기능을 검토하고 승인한 후 설치하세요.",
   "settings.mcp.addServer.importFrom.selectDxtFile": "DXT 파일 선택",
   "settings.mcp.addServer.importFrom.selectMcpbFile": "MCPB 파일 선택",
   "settings.mcp.addServer.importFrom.tooltip": "MCP Servers 소개 페이지에서 설정 JSON(NPX 또는 UVX 설정 우선)을 복사하여\n입력란에 붙여넣으세요.",

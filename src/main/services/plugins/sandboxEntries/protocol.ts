@@ -105,6 +105,20 @@ export interface StreamErrorFrame {
   readonly error: SerializedPluginError
 }
 
+export interface RpcStreamDataFrame {
+  readonly __streamFrame: true
+  readonly type: 'data'
+  readonly data: unknown
+}
+
+export interface RpcStreamErrorFrame {
+  readonly __streamFrame: true
+  readonly type: 'error'
+  readonly error: SerializedPluginError
+}
+
+export type RpcStreamFrame = RpcStreamDataFrame | RpcStreamErrorFrame
+
 export function isCapabilityEnvelope(value: unknown): value is CapabilityResponseEnvelope {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
   const rec = value as Record<string, unknown>
@@ -115,6 +129,17 @@ export function isStreamErrorFrame(value: unknown): value is StreamErrorFrame {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
   const rec = value as Record<string, unknown>
   return rec.type === 'error' && typeof rec.error === 'object' && rec.error !== null && !Array.isArray(rec.error)
+}
+
+export function isRpcStreamFrame(value: unknown): value is RpcStreamFrame {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const rec = value as Record<string, unknown>
+  if (rec.__streamFrame !== true) return false
+  if (rec.type === 'data') return 'data' in rec
+  if (rec.type === 'error') {
+    return typeof rec.error === 'object' && rec.error !== null && !Array.isArray(rec.error)
+  }
+  return false
 }
 
 export type PluginDeactivateReason = 'disable' | 'update' | 'uninstall' | 'reclaim' | 'shutdown'

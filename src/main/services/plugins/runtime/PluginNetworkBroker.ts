@@ -6,7 +6,7 @@ import { type Dispatcher, fetch as undiciFetch, type Response as UndiciResponse 
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { RpcStreamSink } from '@cherrystudio/sandbox/types'
 import { loggerService } from '@logger'
-import type { ProxyService } from '@main/services/proxy/ProxyService'
+import type { NodeRoutingSnapshot, ProxyService } from '@main/services/proxy/ProxyService'
 
 import { DEFAULT_TLS_TRUST_POLICY, getTlsTrustPolicyKey, type TlsTrustPolicy } from './pure/certValidation'
 import { toSanitizedPluginError } from './pure/errorMapping'
@@ -60,9 +60,17 @@ export interface PluginNetworkFetchResponse {
   readonly body: Uint8Array
 }
 
+export type PluginBrokerRoutingSnapshot = Pick<NodeRoutingSnapshot, 'version' | 'key' | 'endpoint' | 'bypassRules'>
+
 export interface PluginNetworkBrokerOptions {
-  readonly proxyService: Pick<ProxyService, 'appliedProxyKey' | 'createScopedDispatcher'> & {
-    readonly getNodeRoutingSnapshot?: () => { readonly key: string }
+  readonly proxyService: {
+    readonly appliedProxyKey: ProxyService['appliedProxyKey']
+    readonly createScopedDispatcher: (
+      options?: Parameters<ProxyService['createScopedDispatcher']>[0],
+      snapshot?: PluginBrokerRoutingSnapshot
+    ) => Dispatcher
+    readonly getNodeRoutingSnapshot?: () => PluginBrokerRoutingSnapshot | undefined
+    readonly ensureNodeRoutingReady?: () => Promise<PluginBrokerRoutingSnapshot>
   }
   readonly getTlsPolicy?: () => TlsTrustPolicy
   readonly resolvePluginPolicy: (
@@ -429,8 +437,13 @@ export class PluginNetworkBroker {
     const initialOrigin = new URL(params.initialUrl).origin
 
     for (let hop = 0; hop <= this.maxRedirects; hop += 1) {
-      await this.precheckDestinationAndProxyDns(currentUrl, currentGrant, params.signal)
-      const dispatcher = this.getOrCreateDispatcher(this.resolveLookupProfile(currentGrant), params.signal)
+      const routingSnapshot = await this.resolveRoutingSnapshot(params.signal)
+      await this.precheckDestinationAndProxyDns(currentUrl, currentGrant, params.signal, routingSnapshot)
+      const dispatcher = this.getOrCreateDispatcher(
+        this.resolveLookupProfile(currentGrant),
+        params.signal,
+        routingSnapshot
+      )
       const combinedHeaders = { ...activeSanitizedHeaders, ...activeInjectedHeaders }
 
       let response: UndiciResponse
@@ -517,10 +530,26 @@ export class PluginNetworkBroker {
     }
   }
 
+  private async resolveRoutingSnapshot(signal: AbortSignal): Promise<PluginBrokerRoutingSnapshot | undefined> {
+    if (signal.aborted) {
+      throw signal.reason ?? new PluginError(PluginErrorCode.CANCELLED, 'Network request cancelled')
+    }
+    const current = this.options.proxyService.getNodeRoutingSnapshot?.()
+    if (current && current.version > 0) {
+      return current
+    }
+    const ensureReady = this.options.proxyService.ensureNodeRoutingReady
+    if (!ensureReady) {
+      return current
+    }
+    return await awaitWithAbort(ensureReady(), signal)
+  }
+
   private async precheckDestinationAndProxyDns(
     url: string,
     grant: NetworkDestinationGrant,
-    signal: AbortSignal
+    signal: AbortSignal,
+    routingSnapshot?: PluginBrokerRoutingSnapshot
   ): Promise<void> {
     const profile = this.resolveLookupProfile(grant)
     const policyOptions = {
@@ -543,11 +572,15 @@ export class PluginNetworkBroker {
       return
     }
 
-    const proxyKey =
-      this.options.proxyService.getNodeRoutingSnapshot?.().key ??
-      this.options.proxyService.appliedProxyKey ??
-      'uninitialized'
-    if (!proxyKey || proxyKey === 'uninitialized' || proxyKey.startsWith('direct|')) return
+    if (routingSnapshot) {
+      if (!routingSnapshot.endpoint) return
+    } else {
+      const proxyKey =
+        this.options.proxyService.getNodeRoutingSnapshot?.()?.key ??
+        this.options.proxyService.appliedProxyKey ??
+        'uninitialized'
+      if (!proxyKey || proxyKey === 'uninitialized' || proxyKey.startsWith('direct|')) return
+    }
 
     const lookup = this.options.dnsLookupFn ?? dns.lookup
     try {
@@ -586,7 +619,11 @@ export class PluginNetworkBroker {
     }
   }
 
-  private getOrCreateDispatcher(profile: LookupProfile, signal: AbortSignal): Dispatcher {
+  private getOrCreateDispatcher(
+    profile: LookupProfile,
+    signal: AbortSignal,
+    routingSnapshot?: PluginBrokerRoutingSnapshot
+  ): Dispatcher {
     if (this.disposed) {
       throw new PluginError(PluginErrorCode.UNAVAILABLE, 'PluginNetworkBroker has been disposed', {
         outcome: 'not-dispatched'
@@ -598,7 +635,8 @@ export class PluginNetworkBroker {
 
     const tlsPolicy = this.options.getTlsPolicy?.() ?? DEFAULT_TLS_TRUST_POLICY
     const proxyKey =
-      this.options.proxyService.getNodeRoutingSnapshot?.().key ??
+      routingSnapshot?.key ??
+      this.options.proxyService.getNodeRoutingSnapshot?.()?.key ??
       this.options.proxyService.appliedProxyKey ??
       'uninitialized'
     const versionKey = `${proxyKey}|${getTlsTrustPolicyKey(tlsPolicy)}`
@@ -614,10 +652,13 @@ export class PluginNetworkBroker {
       lookupFn: this.options.dnsLookupFn
     })
 
-    const nextDispatcher = this.options.proxyService.createScopedDispatcher({
-      lookup,
-      tlsPolicy
-    })
+    const nextDispatcher = this.options.proxyService.createScopedDispatcher(
+      {
+        lookup,
+        tlsPolicy
+      },
+      routingSnapshot
+    )
 
     if (this.disposed || signal.aborted) {
       void nextDispatcher.close().catch(() => undefined)
@@ -695,23 +736,23 @@ export class PluginNetworkBroker {
   }
 }
 
-function pushWithAbort(
-  sink: RpcStreamSink,
-  frame: { readonly [key: string]: string | number | Record<string, string> },
-  signal: AbortSignal
-): Promise<void> {
+function awaitWithAbort<T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+  cancelMessage = 'Network request cancelled'
+): Promise<T> {
   if (signal.aborted) {
-    return Promise.reject(signal.reason ?? new PluginError(PluginErrorCode.CANCELLED, 'Stream aborted'))
+    return Promise.reject(signal.reason ?? new PluginError(PluginErrorCode.CANCELLED, cancelMessage))
   }
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<T>((resolve, reject) => {
     const onAbort = () => {
-      reject(signal.reason ?? new PluginError(PluginErrorCode.CANCELLED, 'Stream aborted'))
+      reject(signal.reason ?? new PluginError(PluginErrorCode.CANCELLED, cancelMessage))
     }
     signal.addEventListener('abort', onAbort, { once: true })
-    sink.push(frame).then(
-      () => {
+    promise.then(
+      (value) => {
         signal.removeEventListener('abort', onAbort)
-        resolve()
+        resolve(value)
       },
       (err) => {
         signal.removeEventListener('abort', onAbort)
@@ -719,6 +760,14 @@ function pushWithAbort(
       }
     )
   })
+}
+
+function pushWithAbort(
+  sink: RpcStreamSink,
+  frame: { readonly [key: string]: string | number | Record<string, string> },
+  signal: AbortSignal
+): Promise<void> {
+  return awaitWithAbort(sink.push(frame), signal, 'Stream aborted')
 }
 
 function isRedirectRejectionError(err: unknown): boolean {

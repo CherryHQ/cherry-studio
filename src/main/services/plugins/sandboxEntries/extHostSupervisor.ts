@@ -487,6 +487,7 @@ function configureSupervisorPeer(
     const entry = activeWorkers.get(workerKey(pluginId, generation))
     if (!entry) {
       await sink.push({
+        __streamFrame: true,
         type: 'error',
         error: new PluginError(PluginErrorCode.UNAVAILABLE, `Plugin worker "${pluginId}:${generation}" is not active`, {
           outcome: 'not-dispatched'
@@ -509,13 +510,17 @@ function configureSupervisorPeer(
       const result = await pumpUpstreamWithFailureWake(
         stream,
         async (chunk) => {
-          await sink.push(chunk as JsonValue)
+          await sink.push({ __streamFrame: true, type: 'data', data: chunk ?? null } as unknown as JsonValue)
         },
         signal
       )
       return (result ?? null) as JsonValue
     } catch (err) {
-      await sink.push({ type: 'error', error: toSerializedStreamError(err, signal) } as unknown as JsonValue)
+      await sink.push({
+        __streamFrame: true,
+        type: 'error',
+        error: toSerializedStreamError(err, signal)
+      } as unknown as JsonValue)
       return null
     }
   })

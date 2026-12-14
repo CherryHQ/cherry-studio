@@ -827,4 +827,57 @@ describe('PluginNetworkBroker', () => {
       await server.close()
     }
   })
+
+  it('binds a single ready Node routing snapshot per hop even when appliedProxyKey is null after session apply failure', async () => {
+    const server = await startHttpServer((_req, res) => res.writeHead(200).end('ok'))
+    const proxySnapshot = {
+      version: 2,
+      key: 'fixed_servers|http://127.0.0.1:8888|#v2',
+      endpoint: normalizeProxyEndpoint('http://127.0.0.1:8888'),
+      bypassRules: ['127.0.0.1']
+    }
+    const ensureReadyMock = vi.fn(async () => proxySnapshot)
+    const createDispatcherMock = vi.fn((opts: any, snapshot?: any) =>
+      createScopedProxyDispatcher({
+        endpoint: snapshot?.endpoint ?? null,
+        bypassRules: snapshot?.bypassRules ?? [],
+        options: opts
+      })
+    )
+    const dnsLookupMock = vi.fn((_host: string, _opts: unknown, cb: any) => {
+      cb(null, [{ address: '127.0.0.1', family: 4 }])
+    }) as unknown as typeof dns.lookup
+
+    const broker = new PluginNetworkBroker({
+      proxyService: {
+        appliedProxyKey: null,
+        getNodeRoutingSnapshot: () => ({ version: 0, key: 'uninitialized', endpoint: null, bypassRules: [] }),
+        ensureNodeRoutingReady: ensureReadyMock,
+        createScopedDispatcher: createDispatcherMock
+      },
+      resolvePluginPolicy: () => ({
+        grants: [
+          { kind: 'manifest-host', host: 'blocked.example' },
+          { kind: 'connection-origin', origin: server.url }
+        ]
+      }),
+      dnsLookupFn: dnsLookupMock
+    })
+
+    try {
+      await expect(
+        broker.fetch({ pluginId: 'plugin.alpha', url: 'https://blocked.example/path' })
+      ).rejects.toMatchObject({ code: PluginErrorCode.PERMISSION_DENIED, outcome: 'not-dispatched' })
+      expect(ensureReadyMock).toHaveBeenCalledTimes(1)
+      expect(dnsLookupMock).toHaveBeenCalledTimes(1)
+      expect(createDispatcherMock).not.toHaveBeenCalled()
+
+      const res = await broker.fetch({ pluginId: 'plugin.alpha', url: `${server.url}/direct` })
+      expect(res.status).toBe(200)
+      expect(createDispatcherMock).toHaveBeenCalledWith(expect.anything(), proxySnapshot)
+    } finally {
+      await broker.dispose()
+      await server.close()
+    }
+  })
 })

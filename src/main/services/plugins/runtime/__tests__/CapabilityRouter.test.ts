@@ -156,14 +156,30 @@ describe('CapabilityRouter & SQLite PluginStorageBackend', () => {
 
     await router.invoke('cap.cache.set', { tier: 'memory', key: 'm1', value: 'alpha-mem' }, alpha)
     await router.invoke('cap.cache.set', { tier: 'persist', key: 'p1', value: 'alpha-persist' }, alpha)
-    expect(await router.invoke('cap.cache.get', { tier: 'memory', key: 'm1' }, alpha)).toBe('alpha-mem')
-    expect(await router.invoke('cap.cache.get', { tier: 'persist', key: 'p1' }, alpha)).toBe('alpha-persist')
+    await router.invoke('cap.cache.set', { tier: 'memory', key: 'm-null', value: null }, alpha)
+    await router.invoke('cap.cache.set', { tier: 'persist', key: 'p-null', value: null }, alpha)
+    expect(await router.invoke('cap.cache.get', { tier: 'memory', key: 'm1' }, alpha)).toEqual({
+      hit: true,
+      value: 'alpha-mem'
+    })
+    expect(await router.invoke('cap.cache.get', { tier: 'persist', key: 'p1' }, alpha)).toEqual({
+      hit: true,
+      value: 'alpha-persist'
+    })
+    expect(await router.invoke('cap.cache.get', { tier: 'memory', key: 'm-null' }, alpha)).toEqual({
+      hit: true,
+      value: null
+    })
+    expect(await router.invoke('cap.cache.get', { tier: 'persist', key: 'p-null' }, alpha)).toEqual({
+      hit: true,
+      value: null
+    })
 
     await router.invoke('cap.cache.delete', { tier: 'memory', key: 'm1' }, alpha)
-    expect(await router.invoke('cap.cache.get', { tier: 'memory', key: 'm1' }, alpha)).toBeNull()
+    expect(await router.invoke('cap.cache.get', { tier: 'memory', key: 'm1' }, alpha)).toEqual({ hit: false })
 
     await router.invoke('cap.cache.clear', { tier: 'persist' }, alpha)
-    expect(await router.invoke('cap.cache.get', { tier: 'persist', key: 'p1' }, alpha)).toBeNull()
+    expect(await router.invoke('cap.cache.get', { tier: 'persist', key: 'p1' }, alpha)).toEqual({ hit: false })
 
     await router.notify('plugin.event', { event: 'ready', payload: { ok: true }, scope: { id: 's1' } }, alpha)
     expect(emittedEvents).toEqual([
@@ -173,6 +189,63 @@ describe('CapabilityRouter & SQLite PluginStorageBackend', () => {
 
   it('persists KV and entity records atomically across reloads, enforces CAS CONFLICT rollback, limits, and purgePlugin', async () => {
     const alpha = makeCaller('plugin.alpha', 1)
+
+    // Entity storage fails closed when allowedEntityScopes is absent (production policy default).
+    await expect(
+      router.invoke(
+        'cap.storage.entity.set',
+        { entityType: 'session', entityId: 'sess-1', namespace: 'meta', key: 'title', value: 'Blocked' },
+        alpha
+      )
+    ).rejects.toMatchObject({ code: PluginErrorCode.PERMISSION_DENIED, outcome: 'not-dispatched' })
+    await expect(
+      router.invoke(
+        'cap.storage.entity.get',
+        { entityType: 'session', entityId: 'sess-1', namespace: 'meta', key: 'title' },
+        alpha
+      )
+    ).rejects.toMatchObject({ code: PluginErrorCode.PERMISSION_DENIED, outcome: 'not-dispatched' })
+    await expect(
+      router.invoke(
+        'cap.storage.entity.delete',
+        { entityType: 'session', entityId: 'sess-1', namespace: 'meta', key: 'title' },
+        alpha
+      )
+    ).rejects.toMatchObject({ code: PluginErrorCode.PERMISSION_DENIED, outcome: 'not-dispatched' })
+    await expect(
+      router.invoke('cap.storage.entity.listByEntity', { entityType: 'session', entityId: 'sess-1' }, alpha)
+    ).rejects.toMatchObject({ code: PluginErrorCode.PERMISSION_DENIED, outcome: 'not-dispatched' })
+    await expect(
+      router.invoke(
+        'cap.storage.entity.listByEntities',
+        { entityType: 'session', entityIds: ['sess-1'], namespace: 'meta' },
+        alpha
+      )
+    ).rejects.toMatchObject({ code: PluginErrorCode.PERMISSION_DENIED, outcome: 'not-dispatched' })
+    await expect(
+      router.invoke(
+        'cap.storage.batch',
+        {
+          ops: [
+            { op: 'setEntity', entityType: 'session', entityId: 'sess-1', namespace: 'meta', key: 'title', value: 1 }
+          ]
+        },
+        alpha
+      )
+    ).rejects.toMatchObject({ code: PluginErrorCode.PERMISSION_DENIED, outcome: 'not-dispatched' })
+
+    // Bind explicit host entity scopes for sess-1; out-of-scope sess-2 remains denied.
+    policies.set('plugin.alpha', {
+      ...policies.get('plugin.alpha')!,
+      allowedEntityScopes: { session: ['sess-1'] }
+    })
+    await expect(
+      router.invoke(
+        'cap.storage.entity.listByEntities',
+        { entityType: 'session', entityIds: ['sess-1', 'sess-2'], namespace: 'meta' },
+        alpha
+      )
+    ).rejects.toMatchObject({ code: PluginErrorCode.PERMISSION_DENIED, outcome: 'not-dispatched' })
 
     const set1 = (await router.invoke(
       'cap.storage.entity.set',
@@ -234,7 +307,7 @@ describe('CapabilityRouter & SQLite PluginStorageBackend', () => {
     // Verify persisted SQLite records directly via pluginStorageService.
     expect(pluginStorageService.getKv('plugin.alpha', 'cursor')?.value).toBe(42)
     expect(pluginStorageService.listByEntity('plugin.alpha', 'session', 'sess-1')).toHaveLength(1)
-    expect(pluginStorageService.listByEntities('plugin.alpha', 'session', ['sess-1', 'sess-2'], 'meta')).toEqual({
+    expect(pluginStorageService.listByEntities('plugin.alpha', 'session', ['sess-1'], 'meta')).toEqual({
       'sess-1': [{ key: 'title', record: expect.objectContaining({ value: 'Committed', revision: 3 }) }]
     })
 

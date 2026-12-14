@@ -14,9 +14,19 @@ import {
   setGlobalDispatcher
 } from 'undici'
 
-import type { TlsTrustPolicy } from '../plugins/runtime/pure/certValidation'
 import { type NodeProxyLogger, ProxyBypassRuleMatcher } from './bypassRules'
 import type { ProxyEndpoint } from './proxyRouting'
+
+export type ScopedTlsTrustPolicy =
+  | { readonly mode: 'default' }
+  | {
+      readonly mode: 'append-custom-ca'
+      readonly rootCAs: readonly string[]
+      readonly fingerprints?: readonly string[]
+      readonly bundleFilePath?: string
+    }
+
+const BYPASS_GLOBAL_PROXY_AGENT_SYMBOL = Symbol.for('cherrystudio.proxy.bypassGlobalAgent')
 
 const SOCKS_DISPATCHER_SYMBOL = Symbol.for('undici.globalDispatcher.1')
 const globalDispatcherRegistry = globalThis as typeof globalThis & Record<symbol, Dispatcher | undefined>
@@ -28,7 +38,7 @@ interface HttpProxyAgents {
 
 export interface ScopedDispatcherOptions {
   readonly lookup?: LookupFunction
-  readonly tlsPolicy?: TlsTrustPolicy
+  readonly tlsPolicy?: ScopedTlsTrustPolicy
 }
 
 interface SelectiveDispatcherOptions {
@@ -262,15 +272,25 @@ export class NodeProxyBackend {
       const port =
         targetOptions.port || targetOptions.defaultPort || (Reflect.get(targetAgent, 'defaultPort') as number) || 80
 
+      if (
+        options.agent &&
+        typeof options.agent === 'object' &&
+        Reflect.get(options.agent, BYPASS_GLOBAL_PROXY_AGENT_SYMBOL) === true
+      ) {
+        return url ? originalMethod(url, options, callback) : originalMethod(options, callback)
+      }
       if (this.proxyBypassRuleMatcher.isByPass(`${protocol}//${host}:${port}`, this.logger)) {
         return url ? originalMethod(url, options, callback) : originalMethod(options, callback)
       }
       if (options.agent instanceof https.Agent) {
         // Per-request TLS option — mutating the shared proxy agent would leak
-        // the caller's rejectUnauthorized to later unrelated requests.
+        // the caller's rejectUnauthorized or ca to later unrelated requests.
         const tlsStance = options.agent.options.rejectUnauthorized
         if (typeof tlsStance === 'boolean') {
           ;(options as https.RequestOptions).rejectUnauthorized = tlsStance
+        }
+        if (options.agent.options.ca !== undefined && (options as https.RequestOptions).ca === undefined) {
+          ;(options as https.RequestOptions).ca = options.agent.options.ca
         }
       }
       options.agent = agent

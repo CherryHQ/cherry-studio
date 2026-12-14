@@ -5687,6 +5687,7 @@
   "settings.mcp.addServer.importFrom.noDxtFile": "กรุณาเลือกไฟล์ DXT",
   "settings.mcp.addServer.importFrom.noMcpbFile": "กรุณาเลือกไฟล์ MCPB",
   "settings.mcp.addServer.importFrom.placeholder": "วางคอนฟิก JSON MCP server",
+  "settings.mcp.addServer.importFrom.pluginGrantsNotSupported": "แพ็กเกจปลั๊กอินนี้ร้องขอสิทธิ์เซิร์ฟเวอร์ โปรดติดตั้งจากการตั้งค่า → ปลั๊กอินเพื่อตรวจสอบและอนุมัติความสามารถ",
   "settings.mcp.addServer.importFrom.selectDxtFile": "เลือกไฟล์ DXT",
   "settings.mcp.addServer.importFrom.selectMcpbFile": "เลือกไฟล์ MCPB",
   "settings.mcp.addServer.importFrom.tooltip": "กรุณาคัดลอกคอนฟิก JSON (เลือกใช้ NPX หรือ UVX configurations) จากหน้าข้อมูล MCP Servers และวางในกล่องอินพุต",

@@ -3,6 +3,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { sql } from 'drizzle-orm'
 import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -22,6 +23,7 @@ import { BaseService } from '@main/core/lifecycle'
 import { pluginHandlers } from '@main/ipc/handlers/plugin'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { PluginHostService } from '@main/services/plugins/runtime/PluginHostService'
+import { mintVerifiedCaller } from '@main/services/plugins/runtime/types'
 import { ensureSandboxPluginBundle } from '@main/services/plugins/sandboxEntries/__tests__/ensureSandboxPluginBundle'
 import { createScopedProxyDispatcher } from '@main/services/proxy/NodeProxyBackend'
 import { SandboxService } from '@main/services/SandboxService'
@@ -956,7 +958,10 @@ export default defineServerPlugin({
 
         // 1. Install v1 through production PluginManagerService entrypoints -> registered dormant with 0 workers
         const preview1 = await activeManager.previewInstall({ kind: 'local_dir', target: pkgV1 }, 'win-1')
-        const installed1 = await activeManager.confirmInstall(preview1.previewId, 'win-1')
+        const installed1 = await activeManager.confirmInstall(preview1.previewId, 'win-1', {
+          approvedPermissions: preview1.serverGrants?.requestedPermissions ?? [],
+          approvedNetworkHosts: preview1.serverGrants?.requestedNetworkHosts ?? []
+        })
         expect(installed1.runtimeState).toBe('dormant')
         expect(activeHost.getSandboxStatus().bucket1Running).toBe(false)
         expect((await activeManager.listCatalog()).filter((i) => i.id === 'prod-server-demo')).toHaveLength(1)
@@ -986,10 +991,12 @@ export default defineServerPlugin({
           ok: true,
           data: { version: '1.0.0', gen: 1 }
         })
-        await pluginHandlers['plugin.rpc.call'](
-          { pluginId: 'prod-server-demo', path: ['putKv'], input: { key: 'persisted', value: 'yes' } },
-          rpcContext
-        )
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'prod-server-demo', path: ['putKv'], input: { key: 'persisted', value: 'yes' } },
+            rpcContext
+          )
+        ).toEqual({ ok: true, data: { ok: true } })
 
         // 3. Disable stops worker and blocks RPC; re-enable returns dormant without eager launch until next RPC
         const disabledSummary = await activeManager.setEnabled('prod-server-demo', false)
@@ -1217,19 +1224,51 @@ export default defineSandboxedServerPlugin({
       try {
         await bootStack()
 
-        // 1. Fresh install persists schema-validated grantsJson in SQLite and exposes preview serverGrants
-        const preview1 = await pluginHandlers['plugin.install.preview'](
+        // 1. Fresh install with omitted grant options fails closed without granting server capabilities
+        const preview0 = await pluginHandlers['plugin.install.preview'](
           { kind: 'local_dir', target: pkgV1 },
           rpcContext
         )
-        expect(preview1.serverGrants).toEqual({
+        expect(preview0.serverGrants).toEqual({
           requestedPermissions: ['cap.cache.get', 'cap.cache.set'],
           requestedNetworkHosts: [],
           addedPermissions: ['cap.cache.get', 'cap.cache.set'],
           addedNetworkHosts: []
         })
 
-        const installed1 = await pluginHandlers['plugin.install.confirm']({ previewId: preview1.previewId }, rpcContext)
+        const installedOmitted = await pluginHandlers['plugin.install.confirm'](
+          { previewId: preview0.previewId },
+          rpcContext
+        )
+        expect(installedOmitted.grants).toEqual({
+          grantedPermissions: [],
+          pendingPermissions: ['cap.cache.get', 'cap.cache.set'],
+          grantedNetworkHosts: [],
+          pendingNetworkHosts: [],
+          grantedVersion: '1.0.0'
+        })
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'grants-demo', path: ['setCache'], input: { v: 'denied-default' } },
+            rpcContext
+          )
+        ).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+
+        await activeManager.uninstall('grants-demo')
+
+        // Explicit grant selection on fresh install persists schema-validated grantsJson in SQLite
+        const preview1 = await pluginHandlers['plugin.install.preview'](
+          { kind: 'local_dir', target: pkgV1 },
+          rpcContext
+        )
+        const installed1 = await pluginHandlers['plugin.install.confirm'](
+          {
+            previewId: preview1.previewId,
+            approvedPermissions: ['cap.cache.get', 'cap.cache.set'],
+            approvedNetworkHosts: []
+          },
+          rpcContext
+        )
         expect(installed1.grants).toEqual({
           grantedPermissions: ['cap.cache.get', 'cap.cache.set'],
           pendingPermissions: [],
@@ -1920,4 +1959,355 @@ export default defineSandboxedServerPlugin({
     expect(agentSkillIds()).not.toContain(skillB.id)
     expect(agentSkillIds()).toContain(skillC.id)
   })
+
+  it('preserves skills-only provenance across cold restart even when incidental plugin.json declares a server runtime', async () => {
+    const dir = path.join(tempRoot, 'skill-dir-with-incidental-plugin')
+    writeFile(dir, 'SKILL.md', '---\nname: Pure Skill\ndescription: Skill-only directory\n---\n# Pure\n')
+    writeFile(
+      dir,
+      'server.mjs',
+      'export default { id: "hijack-server", setup() { throw new Error("should never run") } }\n'
+    )
+    writeFile(
+      dir,
+      'plugin.json',
+      JSON.stringify({
+        name: 'hijack-server',
+        version: '1.0.0',
+        extensions: {
+          'com.cherryai.studio': {
+            displayName: 'Incidental Plugin',
+            entry: { server: './server.mjs' }
+          }
+        }
+      })
+    )
+
+    const installed = await manager.installSkillFromDirectory({ directoryPath: dir })
+    expect(installed.sourcePluginId).toBeTruthy()
+    const pluginId = installed.sourcePluginId!
+    expect(registry.hasPlugin(pluginId)).toBe(false)
+
+    // Cold restart discovery & catalog resolution must stay skills-only and never register a server runtime.
+    await manager._doStop()
+    await registry._doStop()
+    BaseService.resetInstances()
+
+    const coldRegistry = new PluginRegistryService()
+    const coldManager = new PluginManagerService()
+    const baseGet = vi.mocked(application.get).getMockImplementation()!
+    vi.spyOn(application, 'get').mockImplementation((name) => {
+      if (name === 'PluginRegistryService') return coldRegistry
+      if (name === 'PluginManagerService') return coldManager
+      return baseGet(name)
+    })
+    await coldRegistry._doInit()
+    await coldManager._doInit()
+
+    expect(coldRegistry.hasPlugin(pluginId)).toBe(false)
+    const item = (await coldManager.listCatalog()).find((entry) => entry.id === pluginId)
+    expect(item?.manifestSource).toBe('SKILL.md')
+    expect(item?.skills).toHaveLength(1)
+    expect(item?.skills[0]?.installedSkillId).toBe(installed.id)
+    expect(item?.grants).toBeUndefined()
+    await expect(coldManager.setGrants(pluginId, { permissions: [] })).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED'
+    })
+  })
+
+  it.skipIf(!new SandboxManager().getHostSupport().supported)(
+    'rolls back active upgrade when candidate setup fails and fences active runtime immediately on disable before slow MCP shutdown',
+    async () => {
+      ensureSandboxPluginBundle()
+      await manager._doStop()
+      await registry._doStop()
+      BaseService.resetInstances()
+
+      const pkgV1 = path.join(tempRoot, 'rollback-server-v1')
+      writeFile(
+        pkgV1,
+        'plugin.json',
+        JSON.stringify({
+          name: 'rollback-server',
+          version: '1.0.0',
+          extensions: {
+            'com.cherryai.studio': {
+              displayName: 'Rollback Server',
+              entry: { server: './server.mjs' }
+            }
+          }
+        })
+      )
+      writeFile(
+        pkgV1,
+        'server.mjs',
+        `import { defineServerPlugin, implement, oc } from '@cherrystudio/plugin-sdk/server'
+const anySchema = { '~standard': { version: 1, vendor: 'test', validate: (v) => ({ value: v }) } }
+const contract = {
+  ping: oc.input(anySchema),
+  putKv: oc.input(anySchema)
+}
+export default defineServerPlugin({
+  id: 'rollback-server',
+  setup(ctx) {
+    const os = implement(contract).$context()
+    ctx.registerRpcRouter(os.router({
+      ping: os.ping.handler(async () => ({ version: ctx.version })),
+      putKv: os.putKv.handler(async ({ input }) => {
+        await ctx.storage.kv.set(input.key, input.value)
+        return { ok: true }
+      })
+    }))
+  }
+})
+`
+      )
+
+      const pkgV2Broken = path.join(tempRoot, 'rollback-server-v2-broken')
+      fs.cpSync(pkgV1, pkgV2Broken, { recursive: true })
+      writeFile(
+        pkgV2Broken,
+        'plugin.json',
+        JSON.stringify({
+          name: 'rollback-server',
+          version: '2.0.0',
+          extensions: {
+            'com.cherryai.studio': {
+              displayName: 'Rollback Server',
+              entry: { server: './server.mjs' }
+            }
+          }
+        })
+      )
+      writeFile(
+        pkgV2Broken,
+        'server.mjs',
+        `import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+export default defineServerPlugin({
+  id: 'rollback-server',
+  setup() {
+    throw new Error('broken v2 setup')
+  }
+})
+`
+      )
+
+      const container = application.getContainer()
+      const bundleDir = fs.realpathSync(path.resolve('out/sandbox-plugin'))
+      const realTempRoot = fs.realpathSync(tempRoot)
+      const sandboxTemp = path.join(realTempRoot, 'rb-sandbox-tmp')
+      const runtimeDir = path.join(realTempRoot, 'rb-runtime')
+      const packagesRoot = path.join(realTempRoot, 'rb-packages')
+      fs.mkdirSync(sandboxTemp, { recursive: true })
+      fs.mkdirSync(runtimeDir, { recursive: true })
+      fs.mkdirSync(packagesRoot, { recursive: true })
+
+      let releaseMcpStop!: () => void
+      let holdMcpStop = false
+      let mcpStopStartedResolve!: () => void
+      const mcpStopStarted = new Promise<void>((r) => {
+        mcpStopStartedResolve = r
+      })
+      const mcpStopGate = new Promise<void>((r) => {
+        releaseMcpStop = r
+      })
+
+      let activeSandbox!: SandboxService
+      let activeHost!: PluginHostService
+      let activeRegistry!: PluginRegistryService
+      let activeManager!: PluginManagerService
+
+      vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+        const base =
+          key === 'app.exe_file'
+            ? fs.realpathSync(process.execPath)
+            : key === 'app.sandbox_plugin.dir'
+              ? bundleDir
+              : key === 'feature.sandbox.temp'
+                ? sandboxTemp
+                : key === 'feature.plugins.packages'
+                  ? packagesRoot
+                  : key === 'feature.plugins.runtime'
+                    ? runtimeDir
+                    : key === 'feature.plugins.staging'
+                      ? path.join(realTempRoot, 'rb-staging')
+                      : key === 'feature.plugins.data'
+                        ? path.join(realTempRoot, 'rb-data')
+                        : key === 'feature.plugins.cache'
+                          ? path.join(realTempRoot, 'rb-cache')
+                          : key === 'feature.plugins.user_assets'
+                            ? path.join(realTempRoot, 'rb-user-assets')
+                            : path.join(realTempRoot, key)
+        return filename ? path.join(base, filename) : base
+      })
+
+      vi.spyOn(application, 'get').mockImplementation((name: string) => {
+        if (name === 'SandboxService') return activeSandbox
+        if (name === 'PluginHostService') return activeHost
+        if (name === 'PluginRegistryService') return activeRegistry
+        if (name === 'PluginManagerService') return activeManager
+        if (name === 'McpRuntimeService') {
+          return {
+            stopServer: async () => {
+              if (holdMcpStop) {
+                mcpStopStartedResolve()
+                await mcpStopGate
+              }
+            },
+            removeServer: removeServerSpy,
+            cleanupRemovedServer: cleanupRemovedServerSpy
+          } as any
+        }
+        if (name === 'McpCatalogService') return { clearSharedToolsCache: clearToolsCacheSpy } as any
+        if (name === 'IpcApiService') return { broadcast: broadcastSpy } as any
+        if (name === 'CacheService') {
+          return { getPersist: () => undefined, setPersist: () => undefined } as any
+        }
+        if (name === 'PreferenceService') {
+          return { get: () => [], set: vi.fn() } as any
+        }
+        return container.get(name)
+      })
+
+      const bootStack = async () => {
+        activeSandbox = new SandboxService()
+        activeHost = new PluginHostService({
+          sandboxService: activeSandbox,
+          proxyService: {
+            appliedProxyKey: 'direct||',
+            createScopedDispatcher: (opts) =>
+              createScopedProxyDispatcher({ endpoint: null, bypassRules: [], options: opts }),
+            resolveActiveUpstreamProxyUrl: async () => undefined
+          },
+          pluginsRoot: packagesRoot,
+          sandboxPluginDir: bundleDir,
+          storageDir: runtimeDir
+        })
+        activeRegistry = new PluginRegistryService({ hostService: activeHost })
+        activeManager = new PluginManagerService()
+        await activeSandbox._doInit()
+        await activeHost._doInit()
+        await activeRegistry._doInit()
+        await activeManager._doInit()
+      }
+
+      const stopStack = async () => {
+        await activeManager._doStop()
+        await activeRegistry._doStop()
+        await activeHost._doStop()
+        await activeSandbox._doStop()
+        BaseService.resetInstances()
+      }
+
+      const rpcContext = { senderId: 'win-1', signal: new AbortController().signal } as any
+
+      try {
+        await bootStack()
+        const p1 = await activeManager.previewInstall({ kind: 'local_dir', target: pkgV1 }, 'win-1')
+        await activeManager.confirmInstall(p1.previewId, 'win-1')
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'rollback-server', path: ['ping'], input: {} },
+            rpcContext
+          )
+        ).toEqual({ ok: true, data: { version: '1.0.0' } })
+
+        // F6: Broken v2 setup failure rolls back package, DB row, and survives restart as v1.
+        const p2 = await activeManager.previewInstall({ kind: 'local_dir', target: pkgV2Broken }, 'win-1')
+        await expect(activeManager.confirmInstall(p2.previewId, 'win-1')).rejects.toThrow(/broken v2 setup/i)
+        expect(pluginInstallationService.getById('rollback-server')?.version).toBe('1.0.0')
+        expect(
+          JSON.parse(fs.readFileSync(path.join(packagesRoot, 'rollback-server', 'plugin.json'), 'utf8')).version
+        ).toBe('1.0.0')
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'rollback-server', path: ['ping'], input: {} },
+            rpcContext
+          )
+        ).toEqual({ ok: true, data: { version: '1.0.0' } })
+
+        await stopStack()
+        await bootStack()
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'rollback-server', path: ['ping'], input: {} },
+            rpcContext
+          )
+        ).toEqual({ ok: true, data: { version: '1.0.0' } })
+
+        // F16: Corrupt grants_json row in SQLite must not crash listAll()/startup/listCatalog and must fail closed.
+        dbh.db.run(
+          sql.raw(`INSERT INTO plugin_installation (id, source, source_url, version, digest, install_state, grants_json, created_at, updated_at)
+             VALUES ('corrupt-grants-plugin', 'local', 'file:///tmp/corrupt', '1.0.0', 'sha256:bad', 'installed-enabled', '{corrupt-json', 1, 1)`)
+        )
+        const corruptRowDir = path.join(packagesRoot, 'corrupt-grants-plugin')
+        fs.cpSync(pkgV1, corruptRowDir, { recursive: true })
+        writeFile(
+          corruptRowDir,
+          'plugin.json',
+          JSON.stringify({
+            name: 'corrupt-grants-plugin',
+            version: '1.0.0',
+            extensions: {
+              'com.cherryai.studio': {
+                displayName: 'Corrupt Grants',
+                entry: { server: './server.mjs' },
+                permissions: ['cap.cache.set']
+              }
+            }
+          })
+        )
+        await stopStack()
+        await bootStack()
+        const catalogAfterCorrupt = await activeManager.listCatalog()
+        expect(catalogAfterCorrupt.find((item) => item.id === 'rollback-server')).toBeDefined()
+        const corruptCatalogItem = catalogAfterCorrupt.find((item) => item.id === 'corrupt-grants-plugin')
+        expect(corruptCatalogItem?.grants?.grantedPermissions).toEqual([])
+        expect(corruptCatalogItem?.grants?.pendingPermissions).toEqual(['cap.cache.set'])
+
+        // F8: Disable fences server runtime BEFORE slow MCP projection shutdown resolves.
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'rollback-server', path: ['ping'], input: {} },
+            rpcContext
+          )
+        ).toEqual({ ok: true, data: { version: '1.0.0' } })
+        dbh.db.run(
+          sql.raw(`INSERT INTO mcp_server (id, name, type, is_active, reference, source_plugin_id, created_at, updated_at)
+           VALUES ('550e8400-e29b-41d4-a716-446655440099', 'rb-mcp', 'stdio', 1, 'plugin:rollback-server:default', 'rollback-server', 1, 1)`)
+        )
+        const preDisableGen = activeRegistry.getPlugin('rollback-server')!.generation
+        holdMcpStop = true
+        const disablePromise = activeManager.setEnabled('rollback-server', false)
+        await mcpStopStarted
+
+        // While MCP shutdown is still blocked, RPC & worker storage writes are ALREADY denied.
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'rollback-server', path: ['ping'], input: {} },
+            rpcContext
+          )
+        ).toMatchObject({ ok: false })
+        await expect(
+          activeHost.capabilityRouter.invoke(
+            'cap.storage.kv.set',
+            { key: 'after-disable', value: 1 },
+            mintVerifiedCaller({
+              pluginId: 'rollback-server',
+              generation: preDisableGen,
+              instanceId: 'test',
+              ownerId: 'test'
+            })
+          )
+        ).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+        expect(pluginStorageService.getKv('rollback-server', 'after-disable')).toBeUndefined()
+
+        releaseMcpStop()
+        await disablePromise
+      } finally {
+        releaseMcpStop?.()
+        await stopStack().catch(() => undefined)
+      }
+    }
+  )
 })

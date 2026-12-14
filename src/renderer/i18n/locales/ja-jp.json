@@ -5687,6 +5687,7 @@
   "settings.mcp.addServer.importFrom.noDxtFile": "DXTファイルを選択してください",
   "settings.mcp.addServer.importFrom.noMcpbFile": "MCPBファイルを選択してください",
   "settings.mcp.addServer.importFrom.placeholder": "MCPサーバーJSON設定を貼り付け",
+  "settings.mcp.addServer.importFrom.pluginGrantsNotSupported": "このプラグインパッケージはサーバー権限を要求しています。「設定 → プラグイン」から機能を確認・承認してインストールしてください。",
   "settings.mcp.addServer.importFrom.selectDxtFile": "DXT ファイルを選択してください",
   "settings.mcp.addServer.importFrom.selectMcpbFile": "MCPBファイルを選択",
   "settings.mcp.addServer.importFrom.tooltip": "MCP サーバーの紹介ページから設定 JSON（\n NPX または UVX の設定を優先）をコピーし、入力欄に貼り付けてください。",

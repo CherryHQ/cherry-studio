@@ -1,15 +1,18 @@
-import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { SandboxManager } from '@cherrystudio/sandbox'
 import type { HostRpcBinding, JsonValue, RpcPeer, SandboxSpec } from '@cherrystudio/sandbox/types'
 import { BaseService, type ServiceConstructor } from '@main/core/lifecycle'
 import { getDependencies } from '@main/core/lifecycle/decorators'
+import { createScopedProxyDispatcher } from '@main/services/proxy/NodeProxyBackend'
+import { SandboxService } from '@main/services/SandboxService'
 
 import { PluginRegistryService } from '../../PluginRegistryService'
 import { STDIO_RPC_METHODS } from '../../sandboxEntries/protocol'
@@ -500,8 +503,241 @@ describe('PluginHostService', () => {
           ioBufferBytes: 65536
         }
       }
-      expect(() => manager.start(spec)).toThrow(/POLICY_UNSUPPORTED|proxy/i)
+      await expect(
+        Promise.resolve()
+          .then(() => manager.start(spec))
+          .then((instance) => instance.ready)
+      ).rejects.toMatchObject({ code: 'POLICY_UNSUPPORTED' })
       await manager.dispose()
+    }
+  )
+
+  it.skipIf(!hostSupport.supported || !hasBuiltBundle)(
+    'forwards activationAbortSignal through activatePlugin so disabling a stalling sandboxed plugin aborts setup and cleans up',
+    async () => {
+      const baseDir = makeTempDir('cherry-abort-setup-')
+      const pluginsRoot = path.join(baseDir, 'plugins')
+      const storageDir = path.join(baseDir, 'storage')
+      const tempRoot = path.join(baseDir, 'temp')
+      const pluginDir = path.join(pluginsRoot, 'plugin.stall')
+      mkdirSync(pluginDir, { recursive: true })
+      mkdirSync(storageDir, { recursive: true })
+      mkdirSync(tempRoot, { recursive: true })
+
+      writeFileSync(
+        path.join(pluginDir, 'index.mjs'),
+        `import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+export default defineServerPlugin({
+  id: 'plugin.stall',
+  version: '1.0.0',
+  async setup() {
+    await new Promise(() => {})
+  }
+})
+`,
+        'utf8'
+      )
+
+      vi.spyOn(application, 'getPath').mockImplementation((key: string) => {
+        if (key === 'app.exe_file') return realpathSync(process.execPath)
+        if (key === 'feature.sandbox.temp') return tempRoot
+        if (key === 'feature.plugins.packages') return pluginsRoot
+        if (key === 'feature.plugins.runtime') return storageDir
+        if (key === 'app.sandbox_plugin.dir') return realpathSync(bundleDir)
+        return path.join(baseDir, key)
+      })
+
+      let disabledIds: string[] = []
+      const sandboxService = new SandboxService()
+      const hostService = new PluginHostService({
+        sandboxService,
+        proxyService: {
+          appliedProxyKey: 'direct||',
+          createScopedDispatcher: (opts) =>
+            createScopedProxyDispatcher({ endpoint: null, bypassRules: [], options: opts }),
+          resolveActiveUpstreamProxyUrl: async () => undefined
+        },
+        pluginsRoot,
+        sandboxPluginDir: realpathSync(bundleDir),
+        storageDir
+      })
+      const registryService = new PluginRegistryService({ hostService })
+
+      const container = application.getContainer()
+      vi.spyOn(application, 'get').mockImplementation((name: string) => {
+        if (name === 'DbService') return container.get('DbService')
+        if (name === 'SandboxService') return sandboxService
+        if (name === 'PluginHostService') return hostService
+        if (name === 'PluginRegistryService') return registryService
+        if (name === 'PreferenceService') {
+          return {
+            get: () => disabledIds,
+            set: async (_k: string, v: string[]) => {
+              disabledIds = [...v]
+            }
+          } as any
+        }
+        if (name === 'IpcApiService') return { broadcast: vi.fn() } as any
+        throw new Error(`Unexpected service ${name}`)
+      })
+
+      await sandboxService._doInit()
+      await hostService._doInit()
+      await registryService._doInit()
+
+      try {
+        await registryService.registerSandboxedPlugin({
+          id: 'plugin.stall',
+          version: '1.0.0',
+          lazy: true,
+          entryPath: 'index.mjs'
+        })
+
+        const activationCall = registryService.invokeRpc({
+          pluginId: 'plugin.stall',
+          path: ['ping'],
+          input: {}
+        })
+        await vi.waitFor(() => {
+          expect(registryService.getPlugin('plugin.stall')?.runtimeState).toBe('activating')
+          expect(hostService.getSandboxStatus().bucket1Running).toBe(true)
+        })
+
+        const disabledSummary = await registryService.disablePlugin('plugin.stall', { persistPreference: false })
+        expect(disabledSummary.installState).toBe('installed-disabled')
+        expect(disabledSummary.runtimeState).toBe('disposed')
+        await expect(activationCall).resolves.toMatchObject({ ok: false })
+        await vi.waitFor(() => {
+          expect(hostService.getSandboxStatus().bucket1WorkerCount).toBe(0)
+        })
+      } finally {
+        vi.restoreAllMocks()
+        await registryService._doStop()
+        await hostService._doStop()
+        await sandboxService._doStop()
+      }
+    }
+  )
+
+  it.skipIf(!hostSupport.supported || !hasBuiltBundle)(
+    'streams error-shaped data objects verbatim without misclassifying them as fatal supervisor error frames',
+    async () => {
+      const baseDir = makeTempDir('cherry-stream-frame-')
+      const pluginsRoot = path.join(baseDir, 'plugins')
+      const storageDir = path.join(baseDir, 'storage')
+      const tempRoot = path.join(baseDir, 'temp')
+      const pluginDir = path.join(pluginsRoot, 'plugin.streamframe')
+      mkdirSync(pluginDir, { recursive: true })
+      mkdirSync(storageDir, { recursive: true })
+      mkdirSync(tempRoot, { recursive: true })
+
+      writeFileSync(
+        path.join(pluginDir, 'index.mjs'),
+        `import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { defineServerPlugin, implement, oc } from '@cherrystudio/plugin-sdk/server'
+
+const anySchema = {
+  '~standard': { version: 1, vendor: 'test', validate: (v) => ({ value: v }) }
+}
+const contract = {
+  emitErrorPayload: oc.input(anySchema),
+  throwErrorAfterChunk: oc.input(anySchema)
+}
+
+export default defineServerPlugin({
+  id: 'plugin.streamframe',
+  version: '1.0.0',
+  setup(ctx) {
+    const os = implement(contract).$context()
+    ctx.registerRpcRouter(
+      os.router({
+        emitErrorPayload: os.emitErrorPayload.handler(async function* () {
+          yield { type: 'error', error: { message: 'payload-not-fatal' } }
+          yield { ok: true, seq: 2 }
+        }),
+        throwErrorAfterChunk: os.throwErrorAfterChunk.handler(async function* () {
+          yield { seq: 1 }
+          throw new PluginError(PluginErrorCode.RATE_LIMITED, 'fatal stream error')
+        })
+      })
+    )
+  }
+})
+`,
+        'utf8'
+      )
+
+      vi.spyOn(application, 'getPath').mockImplementation((key: string) => {
+        if (key === 'app.exe_file') return realpathSync(process.execPath)
+        if (key === 'feature.sandbox.temp') return tempRoot
+        if (key === 'feature.plugins.packages') return pluginsRoot
+        if (key === 'feature.plugins.runtime') return storageDir
+        if (key === 'app.sandbox_plugin.dir') return realpathSync(bundleDir)
+        return path.join(baseDir, key)
+      })
+
+      const sandboxService = new SandboxService()
+      const hostService = new PluginHostService({
+        sandboxService,
+        proxyService: {
+          appliedProxyKey: 'direct||',
+          createScopedDispatcher: (opts) =>
+            createScopedProxyDispatcher({ endpoint: null, bypassRules: [], options: opts }),
+          resolveActiveUpstreamProxyUrl: async () => undefined
+        },
+        pluginsRoot,
+        sandboxPluginDir: realpathSync(bundleDir),
+        storageDir
+      })
+
+      await sandboxService._doInit()
+      await hostService._doInit()
+
+      try {
+        await hostService.activatePlugin(
+          {
+            mode: 'sandbox-bucket-1',
+            pluginId: 'plugin.streamframe',
+            version: '1.0.0',
+            pluginRoot: pluginDir,
+            entryPath: 'index.mjs'
+          },
+          1
+        )
+
+        const chunks: unknown[] = []
+        for await (const chunk of hostService.invokeRpcStream({
+          pluginId: 'plugin.streamframe',
+          generation: 1,
+          path: ['emitErrorPayload'],
+          input: {}
+        })) {
+          chunks.push(chunk)
+        }
+        expect(chunks).toEqual([
+          { type: 'error', error: { message: 'payload-not-fatal' } },
+          { ok: true, seq: 2 }
+        ])
+
+        const failedChunks: unknown[] = []
+        await expect(
+          (async () => {
+            for await (const chunk of hostService.invokeRpcStream({
+              pluginId: 'plugin.streamframe',
+              generation: 1,
+              path: ['throwErrorAfterChunk'],
+              input: {}
+            })) {
+              failedChunks.push(chunk)
+            }
+          })()
+        ).rejects.toMatchObject({ code: PluginErrorCode.RATE_LIMITED, message: 'fatal stream error' })
+        expect(failedChunks).toEqual([{ seq: 1 }])
+      } finally {
+        vi.restoreAllMocks()
+        await hostService._doStop()
+        await sandboxService._doStop()
+      }
     }
   )
 })

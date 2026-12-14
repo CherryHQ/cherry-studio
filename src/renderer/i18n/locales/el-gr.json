@@ -5687,6 +5687,7 @@
   "settings.mcp.addServer.importFrom.noDxtFile": "Παρακαλώ επιλέξτε ένα αρχείο DXT",
   "settings.mcp.addServer.importFrom.noMcpbFile": "Παρακαλώ επιλέξτε ένα αρχείο MCPB",
   "settings.mcp.addServer.importFrom.placeholder": "Επικολλήστε τη διαμόρφωση JSON του διακομιστή MCP",
+  "settings.mcp.addServer.importFrom.pluginGrantsNotSupported": "Αυτό το πακέτο προσθέτου ζητά δικαιώματα διακομιστή. Εγκαταστήστε το από Ρυθμίσεις → Πρόσθετα για να ελέγξετε και να εγκρίνετε τις δυνατότητες.",
   "settings.mcp.addServer.importFrom.selectDxtFile": "Επιλέξτε Αρχείο DXT",
   "settings.mcp.addServer.importFrom.selectMcpbFile": "Επιλέξτε αρχείο MCPB",
   "settings.mcp.addServer.importFrom.tooltip": "Αντιγράψτε το JSON διαμόρφωσης από τη σελίδα εισαγωγής του MCP Servers (προτιμήστε\n διαμορφώσεις NPX ή UVX) και επικολλήστε το στο πεδίο εισαγωγής",

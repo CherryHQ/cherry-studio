@@ -129,14 +129,20 @@ export default defineServerPlugin({
           let setErrorCode = null
           try {
             await ctx.memoryCache.set('mem-k', input.value)
+            await ctx.memoryCache.set('mem-null', null)
             await ctx.persistCache.set('persist-k', { v: input.value })
+            await ctx.persistCache.set('persist-null', null)
           } catch (err) {
             setErrorCode = err && err.code ? err.code : 'ERROR'
           }
+          const memNull = await ctx.memoryCache.get('mem-null')
+          const persistNull = await ctx.persistCache.get('persist-null')
           return {
             missMemIsUndefined: missMem === undefined,
             missMemIsNull: missMem === null,
             missPersistIsUndefined: missPersist === undefined,
+            memNullIsNull: memNull === null,
+            persistNullIsNull: persistNull === null,
             memVal: await ctx.memoryCache.get('mem-k'),
             persistVal: await ctx.persistCache.get('persist-k'),
             setErrorCode
@@ -625,6 +631,8 @@ describe.skipIf(!hostSupport.supported)('Bucket 0 vs Bucket 1 Sandboxed Parity (
         missMemIsUndefined: true,
         missMemIsNull: false,
         missPersistIsUndefined: true,
+        memNullIsNull: true,
+        persistNullIsNull: true,
         memVal: 'cached-v1',
         persistVal: { v: 'cached-v1' },
         setErrorCode: null
@@ -741,7 +749,11 @@ export default defineServerPlugin({
       id: 'fixture.parity',
       version: '1.0.0',
       entryPath: 'index.mjs',
-      policy: { capabilityGrants: PHASE1_CAPABILITY_METHODS, networkGrants: [] }
+      policy: {
+        capabilityGrants: PHASE1_CAPABILITY_METHODS,
+        networkGrants: [],
+        allowedEntityScopes: { session: ['sess-sand-1'] }
+      }
     })
     await harness.registryService.invokeRpc({
       pluginId: 'fixture.parity',
@@ -850,7 +862,11 @@ export default defineServerPlugin({
       id: 'fixture.parity',
       version: '1.0.0',
       entryPath: 'index.mjs',
-      policy: { capabilityGrants: PHASE1_CAPABILITY_METHODS, networkGrants: [] }
+      policy: {
+        capabilityGrants: PHASE1_CAPABILITY_METHODS,
+        networkGrants: [],
+        allowedEntityScopes: { session: ['sess-sand-1'] }
+      }
     })
 
     // 1. SQLite unification (inv_94d403d81dd41067#f1): settings IPC write -> sandbox read;

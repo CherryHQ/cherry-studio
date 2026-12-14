@@ -74,6 +74,7 @@ const logger = loggerService.withContext('PluginManagerService')
 
 const PREVIEW_TTL_MS = 15 * 60 * 1000
 const PREVIEW_SWEEP_INTERVAL_MS = 60 * 1000
+const SKILLS_ONLY_MARKER_DIR = '.cherry-skills-only'
 
 export interface PluginInstallConfirmOptions {
   readonly approvePermissionExpansion?: boolean
@@ -281,12 +282,9 @@ function resolveConfirmedGrants(
   const approvedHostSet = options?.approvedNetworkHosts ? new Set(options.approvedNetworkHosts) : null
 
   if (!previousRow) {
-    const permissions = approvedPermSet
-      ? requested.permissions.filter((p) => approvedPermSet.has(p))
-      : [...requested.permissions]
-    const networkHosts = approvedHostSet
-      ? requested.networkHosts.filter((h) => approvedHostSet.has(h))
-      : [...requested.networkHosts]
+    // Fail closed on fresh install unless an explicit approval selection is provided.
+    const permissions = approvedPermSet ? requested.permissions.filter((p) => approvedPermSet.has(p)) : []
+    const networkHosts = approvedHostSet ? requested.networkHosts.filter((h) => approvedHostSet.has(h)) : []
     return {
       grants: {
         schemaVersion: 1,
@@ -759,6 +757,7 @@ export class PluginManagerService extends BaseService {
       const enabled = previousRow ? previousRow.installState === 'installed-enabled' : true
       let swapped = false
       let hasBackup = false
+      let runtimeSynced = false
       let preparedSkills: PreparedPluginSkillsProjection | null = null
       let stagedMcp!: StagedPluginMcpProjection
       let savedRow!: ReturnType<typeof pluginInstallationService.upsertTx>
@@ -846,6 +845,18 @@ export class PluginManagerService extends BaseService {
         )
         grantsNarrowed = resolvedGrants.narrowed
 
+        // Validate/cutover candidate server runtime before DB commit so failed live activation rolls back cleanly.
+        await this.syncInstalledServerRuntime(
+          pluginId,
+          finalParsed.version,
+          finalPackageDir,
+          enabled,
+          finalParsed.serverRuntime,
+          resolvedGrants.grants,
+          { revokeImmediate: grantsNarrowed, throwOnFailure: Boolean(previousRow) }
+        )
+        runtimeSynced = true
+
         savedRow = application.get('DbService').withWriteTx((tx) => {
           const row = pluginInstallationService.upsertTx(tx, {
             id: pluginId,
@@ -872,6 +883,31 @@ export class PluginManagerService extends BaseService {
         if (hasBackup && !(await this.pathExists(finalPackageDir))) {
           await fs.promises.rename(backupDir, finalPackageDir).catch(() => {})
         }
+        if (runtimeSynced || grantsNarrowed) {
+          if (previousRow && (await this.pathExists(finalPackageDir))) {
+            try {
+              const prevParsed = await this.parseInstalledPackage(pluginId, finalPackageDir, finalDataDir)
+              await this.syncInstalledServerRuntime(
+                pluginId,
+                previousRow.version ?? prevParsed.version,
+                finalPackageDir,
+                previousRow.installState === 'installed-enabled',
+                prevParsed.serverRuntime,
+                previousRow.grantsJson,
+                { revokeImmediate: true }
+              )
+            } catch (revertError) {
+              logger.warn('Failed to restore previous server plugin runtime on rollback', {
+                pluginId,
+                error: revertError
+              })
+            }
+          } else if (!previousRow && runtimeSynced) {
+            await this.syncInstalledServerRuntime(pluginId, '0.0.0', finalPackageDir, false, undefined, null).catch(
+              () => {}
+            )
+          }
+        }
         if (preparedSkills) {
           await preparedSkills.rollback().catch((rollbackError) => {
             logger.warn('Failed to roll back plugin skill projections', { pluginId, error: rollbackError })
@@ -895,15 +931,13 @@ export class PluginManagerService extends BaseService {
         await fs.promises.rm(backupDir, { recursive: true, force: true }).catch(() => {})
       }
 
-      await this.syncInstalledServerRuntime(
-        pluginId,
-        finalParsed.version,
-        finalPackageDir,
-        enabled,
-        finalParsed.serverRuntime,
-        savedRow.grantsJson,
-        { revokeImmediate: grantsNarrowed }
-      )
+      if (params.parseMode === 'skills-only') {
+        const markerPath = this.getSkillsOnlyMarkerPath(pluginId)
+        await fs.promises.mkdir(path.dirname(markerPath), { recursive: true })
+        await fs.promises.writeFile(markerPath, '1\n', 'utf8')
+      } else {
+        await this.removeSkillsOnlyMarker(pluginId)
+      }
 
       const metadata = toCatalogMetadata(finalParsed)
       this.metadataCache.set(pluginId, { digest: savedRow.digest, metadata })
@@ -939,14 +973,21 @@ export class PluginManagerService extends BaseService {
         pluginInstallationService.setInstallStateTx(tx, pluginId, nextState)
       })
 
+      let liveSummary: PluginDescriptorSummary | undefined
+      if (!enabled && registry.hasPlugin(pluginId)) {
+        // Fence active server runtime before awaiting slow projection teardowns.
+        liveSummary = await registry.disablePlugin(pluginId, { persistPreference: false, broadcast: false })
+      }
+
       await setPluginSkillsProjectionEnabled(pluginId, enabled)
       await setPluginMcpProjectionEnabled(pluginId, enabled)
 
-      let liveSummary: PluginDescriptorSummary | undefined
-      if (registry.hasPlugin(pluginId)) {
-        liveSummary = enabled
-          ? await registry.enablePlugin(pluginId, { activate: false, persistPreference: false, broadcast: false })
-          : await registry.disablePlugin(pluginId, { persistPreference: false, broadcast: false })
+      if (enabled && registry.hasPlugin(pluginId)) {
+        liveSummary = await registry.enablePlugin(pluginId, {
+          activate: false,
+          persistPreference: false,
+          broadcast: false
+        })
       }
 
       const updated = pluginInstallationService.getById(pluginId) ?? { ...existing, installState: nextState }
@@ -1039,6 +1080,7 @@ export class PluginManagerService extends BaseService {
       this.purgePluginDir('feature.plugins.cache', pluginId)
       this.purgePluginDir('feature.plugins.data', pluginId)
       this.purgePluginDir('feature.plugins.packages', pluginId)
+      await this.removeSkillsOnlyMarker(pluginId)
 
       application.get('DbService').withWriteTx((tx) => {
         pluginInstallationService.deleteByIdTx(tx, pluginId)
@@ -1164,7 +1206,7 @@ export class PluginManagerService extends BaseService {
     let serverRuntime = cached && cached.digest === row.digest ? cached.metadata.serverRuntime : undefined
     if (!serverRuntime && (await this.pathExists(packageDir))) {
       const dataDir = application.getPath('feature.plugins.data', pluginId)
-      const parsed = await parsePluginPackage(packageDir, { pluginDataDir: dataDir, fallbackName: pluginId })
+      const parsed = await this.parseInstalledPackage(pluginId, packageDir, dataDir)
       this.metadataCache.set(pluginId, { digest: row.digest, metadata: toCatalogMetadata(parsed) })
       serverRuntime = parsed.serverRuntime
     }
@@ -1202,11 +1244,30 @@ export class PluginManagerService extends BaseService {
     }
   }
 
+  private getSkillsOnlyMarkerPath(pluginId: string): string {
+    return path.join(application.getPath('feature.plugins.packages'), SKILLS_ONLY_MARKER_DIR, `${pluginId}.marker`)
+  }
+
+  private async removeSkillsOnlyMarker(pluginId: string): Promise<void> {
+    const markerPath = this.getSkillsOnlyMarkerPath(pluginId)
+    await fs.promises.rm(markerPath, { force: true }).catch(() => {})
+    await fs.promises.rmdir(path.dirname(markerPath)).catch(() => {})
+  }
+
   private async parseInstalledPackage(
     pluginId: string,
     packageDir: string,
     dataDir: string
   ): Promise<ParsedPluginPackage> {
+    if (await this.pathExists(this.getSkillsOnlyMarkerPath(pluginId))) {
+      return parsePluginPackage(packageDir, {
+        pluginDataDir: dataDir,
+        fallbackName: pluginId,
+        pluginIdOverride: pluginId,
+        parseMode: 'skills-only'
+      })
+    }
+
     const hasProjectedSkills =
       pluginComponentService.listByPluginAndKind(pluginId, 'skill').length > 0 ||
       agentGlobalSkillService.listBySourcePluginId(pluginId).length > 0
@@ -1299,7 +1360,7 @@ export class PluginManagerService extends BaseService {
       if (!(await this.pathExists(packageDir))) continue
       const dataDir = application.getPath('feature.plugins.data', row.id)
       try {
-        const parsed = await parsePluginPackage(packageDir, { pluginDataDir: dataDir, fallbackName: row.id })
+        const parsed = await this.parseInstalledPackage(row.id, packageDir, dataDir)
         this.metadataCache.set(row.id, { digest: row.digest, metadata: toCatalogMetadata(parsed) })
         if (!parsed.serverRuntime) continue
         await this.syncInstalledServerRuntime(
@@ -1327,7 +1388,7 @@ export class PluginManagerService extends BaseService {
     enabled: boolean,
     serverRuntime: ParsedPluginServerRuntime | undefined,
     storedGrantsJson: unknown,
-    options?: { readonly revokeImmediate?: boolean }
+    options?: { readonly revokeImmediate?: boolean; readonly throwOnFailure?: boolean }
   ): Promise<void> {
     const registry = application.get('PluginRegistryService')
     if (!serverRuntime) {
@@ -1346,6 +1407,7 @@ export class PluginManagerService extends BaseService {
         allowDisabled: true,
         activateIfDormant: false,
         ...(options?.revokeImmediate ? { revokeImmediate: true } : {}),
+        ...(options?.throwOnFailure ? { throwOnFailure: true } : {}),
         target: {
           mode,
           pluginId,

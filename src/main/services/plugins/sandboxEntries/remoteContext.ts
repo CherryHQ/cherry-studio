@@ -21,7 +21,7 @@ import {
 import { type PortRpcClient, PortRpcError } from './portRpc'
 import { isCapabilityEnvelope, isStreamErrorFrame, type RegisteredHookTap, STDIO_RPC_METHODS } from './protocol'
 
-const MAX_FETCH_REQUEST_BODY_BYTES = 1024 * 1024 // 1 MiB matching PluginNetworkBroker
+export const MAX_FETCH_REQUEST_BODY_BYTES = 1024 * 1024 // 1 MiB matching PluginNetworkBroker
 
 export type { AsyncPluginCacheHandle }
 export type RemotePluginStoredRecord<T = unknown> = PluginStoredRecord<T>
@@ -114,15 +114,28 @@ function encodeBinaryBody(bytes: Uint8Array): EncodedBinaryBody {
 
 async function readBoundedReadableStream(
   stream: ReadableStream<Uint8Array>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  maxBytes = MAX_FETCH_REQUEST_BODY_BYTES
 ): Promise<Uint8Array> {
+  if (signal?.aborted) {
+    await stream.cancel().catch(() => undefined)
+    throw new PluginError(PluginErrorCode.CANCELLED, 'Request upload aborted', { outcome: 'not-dispatched' })
+  }
+
   const reader = stream.getReader()
   const chunks: Uint8Array[] = []
   let total = 0
-  const cancelReader = () => {
+  let rejectAbort: ((err: unknown) => void) | undefined
+  const abortPromise = signal
+    ? new Promise<never>((_resolve, reject) => {
+        rejectAbort = reject
+      })
+    : undefined
+  const onAbort = () => {
     void reader.cancel().catch(() => undefined)
+    rejectAbort?.(new PluginError(PluginErrorCode.CANCELLED, 'Request upload aborted', { outcome: 'not-dispatched' }))
   }
-  signal?.addEventListener('abort', cancelReader, { once: true })
+  signal?.addEventListener('abort', onAbort, { once: true })
 
   try {
     for (;;) {
@@ -130,11 +143,15 @@ async function readBoundedReadableStream(
         await reader.cancel().catch(() => undefined)
         throw new PluginError(PluginErrorCode.CANCELLED, 'Request upload aborted', { outcome: 'not-dispatched' })
       }
-      const { done, value } = await reader.read()
+      const next = abortPromise ? await Promise.race([reader.read(), abortPromise]) : await reader.read()
+      if (signal?.aborted) {
+        throw new PluginError(PluginErrorCode.CANCELLED, 'Request upload aborted', { outcome: 'not-dispatched' })
+      }
+      const { done, value } = next
       if (done) break
       if (value) {
         total += value.byteLength
-        if (total > MAX_FETCH_REQUEST_BODY_BYTES) {
+        if (total > maxBytes) {
           await reader.cancel().catch(() => undefined)
           throw new PluginError(
             PluginErrorCode.QUOTA_EXCEEDED,
@@ -146,7 +163,7 @@ async function readBoundedReadableStream(
       }
     }
   } finally {
-    signal?.removeEventListener('abort', cancelReader)
+    signal?.removeEventListener('abort', onAbort)
     reader.releaseLock()
   }
 
@@ -157,6 +174,69 @@ async function readBoundedReadableStream(
     offset += chunk.byteLength
   }
   return merged
+}
+
+function escapeMultipartValue(value: string): string {
+  return value.replace(/\r/g, '%0D').replace(/\n/g, '%0A').replace(/"/g, '%22')
+}
+
+async function serializeFormData(
+  formData: FormData,
+  headers: Record<string, string>,
+  signal?: AbortSignal
+): Promise<EncodedBinaryBody> {
+  const boundary = `----CherryFormBoundary${crypto.randomUUID().replace(/-/g, '')}`
+  for (const existingKey of Object.keys(headers)) {
+    if (existingKey.toLowerCase() === 'content-type') {
+      delete headers[existingKey]
+    }
+  }
+  headers['content-type'] = `multipart/form-data; boundary=${boundary}`
+
+  const encoder = new TextEncoder()
+  const parts: Uint8Array[] = []
+  let totalBytes = 0
+  const appendBytes = (bytes: Uint8Array) => {
+    totalBytes += bytes.byteLength
+    assertUploadWithinCap(totalBytes)
+    if (bytes.byteLength > 0) parts.push(bytes)
+  }
+
+  const crlf = encoder.encode('\r\n')
+  for (const [name, value] of formData.entries()) {
+    if (signal?.aborted) {
+      throw new PluginError(PluginErrorCode.CANCELLED, 'Request upload aborted', { outcome: 'not-dispatched' })
+    }
+    const safeName = escapeMultipartValue(name)
+    if (typeof value === 'string') {
+      const partHeader = `--${boundary}\r\nContent-Disposition: form-data; name="${safeName}"\r\n\r\n`
+      appendBytes(encoder.encode(partHeader))
+      appendBytes(encoder.encode(value))
+      appendBytes(crlf)
+      continue
+    }
+
+    const blob = value as Blob & { readonly name?: string }
+    const filenameAttr = typeof blob.name === 'string' ? `; filename="${escapeMultipartValue(blob.name)}"` : ''
+    const typeHeader = blob.type ? `Content-Type: ${blob.type}\r\n` : ''
+    const partHeader = `--${boundary}\r\nContent-Disposition: form-data; name="${safeName}"${filenameAttr}\r\n${typeHeader}\r\n`
+    appendBytes(encoder.encode(partHeader))
+    assertUploadWithinCap(totalBytes + blob.size)
+    const remaining = MAX_FETCH_REQUEST_BODY_BYTES - totalBytes
+    const fileBytes = await readBoundedReadableStream(blob.stream(), signal, remaining)
+    appendBytes(fileBytes)
+    appendBytes(crlf)
+  }
+
+  appendBytes(encoder.encode(`--${boundary}--\r\n`))
+
+  const merged = new Uint8Array(totalBytes)
+  let offset = 0
+  for (const part of parts) {
+    merged.set(part, offset)
+    offset += part.byteLength
+  }
+  return encodeBinaryBody(merged)
 }
 
 function serializeHeaders(input: HeadersInit | undefined, requestHeaders?: Headers): Record<string, string> {
@@ -201,19 +281,7 @@ async function serializeBody(
     return body
   }
   if (typeof FormData !== 'undefined' && body instanceof FormData) {
-    // Normalize multipart boundary headers without exposing internal host Request transport.
-    const formMethod = method === 'GET' || method === 'HEAD' ? 'POST' : method
-    const normalizedReq = new Request('http://plugin-local.invalid/', {
-      method: formMethod,
-      headers,
-      body
-    })
-    const contentType = normalizedReq.headers.get('content-type')
-    if (contentType) {
-      headers['content-type'] = contentType
-    }
-    const bytes = new Uint8Array(await normalizedReq.arrayBuffer())
-    return encodeBinaryBody(bytes)
+    return await serializeFormData(body, headers, signal)
   }
   if (body instanceof Uint8Array) {
     return encodeBinaryBody(body)
@@ -349,8 +417,12 @@ export function createRemotePluginContext(options: {
 
   const createCacheHandle = (tier: 'memory' | 'persist'): AsyncPluginCacheHandle => ({
     get: async <T = unknown>(key: string) => {
-      const res = await callCapability<T | null | undefined>(STDIO_RPC_METHODS.CAP_CACHE_GET, { tier, key })
-      return res ?? undefined
+      const res = await callCapability<{ readonly hit: boolean; readonly value?: T } | null | undefined>(
+        STDIO_RPC_METHODS.CAP_CACHE_GET,
+        { tier, key }
+      )
+      if (!res || !res.hit) return undefined
+      return res.value
     },
     set: <T>(key: string, value: T, opts?: { readonly ttlMs?: number }) =>
       callCapability<void>(STDIO_RPC_METHODS.CAP_CACHE_SET, {
