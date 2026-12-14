@@ -565,9 +565,7 @@ export class TerminalHost {
           resource.state.shellFacts = { kind: 'unknown' }
           this.changed(resource)
           void this.write(resource, '\r' + challenge + '\r')
-            .then((ok) => {
-              if (!ok) return this.stop(resource, 'host_stopped')
-            })
+            .then((ok) => (ok ? undefined : this.stop(resource, 'host_stopped')))
             .catch(() => this.stop(resource, 'host_stopped'))
         }
       )
