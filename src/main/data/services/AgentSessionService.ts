@@ -2069,6 +2069,18 @@ export class AgentSessionService {
       .map((row) => row.id)
   }
 
+  listIdsTrashedWithAgent(agentId: string): string[] {
+    return application
+      .get('DbService')
+      .getDb()
+      .select({ id: sessionsTable.id })
+      .from(sessionsTable)
+      .innerJoin(agentsTable, eq(sessionsTable.agentId, agentsTable.id))
+      .where(and(eq(sessionsTable.agentId, agentId), eq(sessionsTable.deletedAt, agentsTable.deletedAt)))
+      .all()
+      .map((row) => row.id)
+  }
+
   listActiveIdsByAgent(agentId: string, options: { sessionTypes?: readonly AgentSessionType[] } = {}): string[] {
     return application
       .get('DbService')

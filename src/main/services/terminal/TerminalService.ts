@@ -30,7 +30,6 @@ import {
   type TerminalMutation,
   type TerminalReceipt,
   type TerminalResourceId,
-  sameContext,
   snapshotTerminalResource,
   type TerminalResourceState,
   type TerminalRetention
@@ -54,7 +53,6 @@ export interface TerminalResourceRef {
 }
 class HostCapacityError extends Error {}
 interface Execution {
-  mutations?: Map<string, { signature: string; receipt: Promise<TerminalReceipt> }>
   reservation?: { context: TerminalLease['context']; turnId: string; cancelled: boolean }
   ref: TerminalResourceRef
   kind: TerminalLaunch['kind']
@@ -88,6 +86,8 @@ interface Conversation {
   preparations: number
   contexts: Map<string, TerminalContext>
   bindings: Map<string, Binding>
+  mutations: Map<string, { signature: string; receipt?: Promise<TerminalReceipt> }>
+  settledMutations: string[]
   executions: Map<TerminalResourceId, Execution>
   host?: Host
 }
@@ -190,6 +190,8 @@ export class TerminalService extends BaseService {
         preparations: 0,
         contexts: new Map(),
         bindings: new Map(),
+        mutations: new Map(),
+        settledMutations: [],
         executions: new Map()
       }
       this.conversations.set(id, conversation)
@@ -245,6 +247,7 @@ export class TerminalService extends BaseService {
   start(input: {
     lease: TerminalLease
     replayKey: string
+    toolCallId?: string
     turnId: string
     launch: TerminalLaunch
     background?: boolean
@@ -279,7 +282,7 @@ export class TerminalService extends BaseService {
       0
     )
     if (
-      conversation.bindings.size >= 1024 ||
+      conversation.bindings.size + conversation.mutations.size >= 1024 ||
       this.bindingCount >= 4096 ||
       active.filter((item) => item.kind === launch.kind).length >= 4 ||
       (launch.kind === 'pipe' && globalPipes >= 16) ||
@@ -376,24 +379,30 @@ export class TerminalService extends BaseService {
     replayKey?: string
   ): Promise<TerminalReceipt> {
     if (!replayKey || command.kind === 'stop') return this.performMutation(ref, command)
-    const execution = this.conversations.get(ref.host.conversationId)?.executions.get(ref.id)
-    if (!execution || execution.ref.host.generation !== ref.host.generation)
+    const conversation = this.conversations.get(ref.host.conversationId)
+    const execution = conversation?.executions.get(ref.id)
+    if (!conversation || !execution || execution.ref.host.generation !== ref.host.generation)
       return Promise.resolve({ kind: 'rejected', reason: 'stale_generation' })
-    const mutations = (execution.mutations ??= new Map<
-      string,
-      { signature: string; receipt: Promise<TerminalReceipt> }
-    >())
+    const { mutations, settledMutations } = conversation
     const key = JSON.stringify([ref.host.generation, ref.id, replayKey])
     const signature = createHash('sha256').update(JSON.stringify(command)).digest('hex')
     const known = mutations.get(key)
     if (known)
       return known.signature === signature
-        ? known.receipt
+        ? (known.receipt ?? Promise.resolve({ kind: 'rejected', reason: 'outcome_unknown' }))
         : Promise.resolve({ kind: 'rejected', reason: 'identity_conflict' })
-    if (mutations.size >= 4096) return Promise.resolve({ kind: 'rejected', reason: 'capacity_exceeded' })
+    if (mutations.size + conversation.bindings.size >= 1024 || this.bindingCount >= 4096)
+      return Promise.resolve({ kind: 'rejected', reason: 'capacity_exceeded' })
     const completion = Promise.withResolvers<TerminalReceipt>()
     mutations.set(key, { signature, receipt: completion.promise })
-    void this.performMutation(ref, command).then(completion.resolve, completion.reject)
+    this.bindingCount++
+    void this.performMutation(ref, command)
+      .then(completion.resolve, completion.reject)
+      .then(() => {
+        // Keep recent replies for transport retries. Older identities still fence duplicate execution.
+        settledMutations.push(key)
+        if (settledMutations.length > 32) delete mutations.get(settledMutations.shift()!)!.receipt
+      })
     return completion.promise
   }
 
@@ -461,12 +470,14 @@ export class TerminalService extends BaseService {
   listForLease(lease: TerminalLease) {
     const conversation = this.conversations.get(lease.conversationId)
     if (!conversation || conversation.sealed || !this.valid(conversation, lease)) return []
-    return this.list(lease.conversationId).filter((item) => sameContext(item.context, lease.context))
+    return this.list(lease.conversationId).filter((item) => item.context.contextId === lease.context.contextId)
   }
 
   list(conversationId: TerminalConversationId): TerminalResourceState[] {
     return [...(this.conversations.get(conversationId)?.executions.values() ?? [])].flatMap((execution) =>
-      execution.state ? [snapshotTerminalResource(execution.state)] : []
+      execution.state
+        ? [snapshotTerminalResource(execution.screen ? { ...execution.state, screenAvailable: true } : execution.state)]
+        : []
     )
   }
 
@@ -499,15 +510,15 @@ export class TerminalService extends BaseService {
     return { resources: all.filter((item) => retained.has(item.id)), truncated: retained.size < all.length }
   }
 
-  read(ref: TerminalResourceRef, cursor = 0, limit = 60 * 1024) {
+  read(ref: TerminalResourceRef, cursor = 0, limit = 60 * 1024, commandEnd?: number) {
     const execution = this.conversations.get(ref.host.conversationId)?.executions.get(ref.id)
     if (!execution || execution.ref.host.generation !== ref.host.generation)
       throw new Error('Unknown terminal resource')
-    return execution.output.read(cursor, limit)
+    return execution.output.read(cursor, limit, commandEnd)
   }
 
-  readText(ref: TerminalResourceRef, cursor = 0, limit = 60 * 1024) {
-    const read = this.read(ref, cursor, limit)
+  readText(ref: TerminalResourceRef, cursor = 0, limit = 60 * 1024, commandEnd?: number) {
+    const read = this.read(ref, cursor, limit, commandEnd)
     const state = this.conversations.get(ref.host.conversationId)?.executions.get(ref.id)?.state
     const final = state?.cleanup === 'confirmed' || state?.process.kind === 'lost'
     let length = read.data.length
@@ -897,7 +908,7 @@ export class TerminalService extends BaseService {
                         viewId: 'retained-final',
                         rowStart,
                         offset: 0,
-                        revision: null
+                        revision: frames[0]?.revision ?? null
                       })
                       bytes += Buffer.byteLength(JSON.stringify(frame))
                       if (bytes > 1024 * 1024 || this.screenBytes + bytes > 32 * 1024 * 1024)

@@ -246,7 +246,7 @@ export class TerminalHost {
     const unassigned =
       command.actor.kind === 'agent' &&
       this.current(command.actor.context) &&
-      sameContext(command.actor.context, resource.state.context) &&
+      command.actor.context.contextId === resource.state.context.contextId &&
       resource.state.control.kind === 'unassigned' &&
       resource.state.controlRevision === command.controlRevision
     const retainedStop = unassigned && command.kind === 'stop'

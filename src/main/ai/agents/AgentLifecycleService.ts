@@ -152,7 +152,7 @@ export class AgentLifecycleService extends BaseService {
           try {
             await this.settlePendingWorkspaceArchives(workspaces)
             const retained = agentSessionService.listActiveIdsByAgent(agentId, { sessionTypes: ['conversation'] })
-            for (const id of agentSessionService.listIdsByAgent(agentId))
+            for (const id of [...retained, ...agentSessionService.listIdsTrashedWithAgent(agentId)])
               await application.get('TerminalService').prepareReopenConversation(terminalConversationId.parse(id))
             const { agent, scheduleIds, restoredSessionIds } = await agentWorkspaceStorageService.restoreWorkspaces(
               workspaces,

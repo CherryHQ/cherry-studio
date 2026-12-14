@@ -152,6 +152,49 @@ describe.skipIf(process.platform === 'win32')('terminal IPC with native scopes',
     expect(service.list(terminalConversationId.parse(session.id))).toEqual([])
     expect(service.hasActiveResources(session.id)).toBe(false)
   })
+  it('reopens a multi-page final screen with one revision after Host retirement', async () => {
+    const lease = await service.attachRuntime({ conversationId: session.id, contextId: 'reader', bindingId: 'binding' })
+    const receipt = await service.start({
+      lease,
+      replayKey: 'screen',
+      turnId: 'turn',
+      launch: {
+        kind: 'pty',
+        shell: 'bash',
+        file: '/bin/bash',
+        args: [],
+        cwd: root,
+        env: { PATH: '/usr/bin:/bin' },
+        cols: 160,
+        rows: 48
+      }
+    })
+    if (receipt.kind !== 'resource') throw new Error('No terminal')
+    await vi.waitFor(() => expect(service.list(lease.conversationId)[0]?.shellFacts?.kind).toBe('prompt'), {
+      timeout: 5000
+    })
+    const { host, id, controlRevision, cancelRevision } = receipt.resource
+    const ref = { host, id }
+    await service.mutate(ref, {
+      kind: 'stop',
+      id,
+      actor: { kind: 'user' },
+      controlRevision,
+      cancelRevision,
+      reason: 'user'
+    })
+    await vi.waitFor(() => expect(service.list(lease.conversationId)[0]).toMatchObject({ screenAvailable: true }), {
+      timeout: 5000
+    })
+    const viewId = await terminalHandlers['terminal.attach'](ref, owner)
+    const first = await terminalHandlers['terminal.frame']({ viewId, rowStart: 0, offset: 0, revision: null }, owner)
+    expect(first.complete).toBe(false)
+    const second = await terminalHandlers['terminal.frame'](
+      { viewId, rowStart: first.rowIndices.length, offset: 0, revision: first.revision },
+      owner
+    )
+    expect(second.revision).toBe(first.revision)
+  })
   it('keeps cursor reads on UTF-8 boundaries across small chunks', async () => {
     const lease = await service.attachRuntime({ conversationId: session.id, contextId: 'reader', bindingId: 'binding' })
     const started = await service.start({

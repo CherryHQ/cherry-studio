@@ -68,6 +68,31 @@ describe.skipIf(process.platform === 'win32')('native terminal tool adapters', {
     expect(output.join('')).toBe('FULL-OUTPUT-TAIL')
     expect(readFileSync(result.value.spillPath, 'utf8')).toBe('FULL-OUTPUT-TAIL')
   })
+  it('allows only the replacement of the owning thread to read and stop a background task', async () => {
+    const call = { thread: 'durable-root', id: 'run' }
+    const result = await tools.durableExec('printf ready; sleep 30', { cwd: root }, BACKGROUND_CONTEXT, call, true)
+    if (!result.ok || !('executionId' in result.value)) throw new Error('No background task')
+    const execution_id = result.value.executionId
+    const previous = tools
+    await previous.close()
+    tools = new TerminalTools('product-conversation', root, previous.env)
+    const sibling = { thread: 'sibling', id: 'list' }
+    expect(await tools.execute('shell_task_list', {}, sibling)).toMatchObject({ tasks: [] })
+    await expect(tools.execute('shell_task_read', { execution_id }, sibling)).rejects.toThrow('unavailable')
+    const listed = await tools.execute('shell_task_list', {}, call)
+    if (!('tasks' in listed) || !listed.tasks?.length) throw new Error('Lost task on reconnect')
+    const task = listed.tasks[0]
+    expect(task.id).toBe(execution_id)
+    await vi.waitFor(async () =>
+      expect(await tools.execute('shell_task_read', { execution_id }, call)).toMatchObject({
+        output: expect.stringContaining('ready')
+      })
+    )
+    expect(
+      await tools.execute('shell_task_stop', { execution_id, control_revision: task.controlRevision }, call)
+    ).toMatchObject({ kind: 'resource' })
+  })
+
   it('keeps a yielded persistent program alive and interrupts it without closing its shell', async () => {
     const call = { thread: 'native-root', id: 'open' }
     const opened = await tools.execute('terminal_open', {}, call)
@@ -81,13 +106,16 @@ describe.skipIf(process.platform === 'win32')('native terminal tool adapters', {
         control_revision: terminal.controlRevision,
         prompt_revision: terminal.shellFacts.revision,
         kind: 'command',
-        data: 'printf from-server; sleep 30',
+        data: 'printf from-%s server; sleep 30',
         yield_ms: 100
       },
       { thread: 'native-root', id: 'server' }
     )
     expect(sent).toMatchObject({ status: 'running', resource: { process: { kind: 'running' } } })
     expect(sent).toMatchObject({ output: expect.stringContaining('from-server'), truncated: false })
+    if (!('output' in sent) || typeof sent.output !== 'string' || typeof sent.start !== 'number')
+      throw new Error('No command output')
+    expect(sent.next).toBe(sent.start + Buffer.byteLength(sent.output))
     const sibling = { thread: 'other', id: 'list' }
     expect(await tools.execute('terminal_list', {}, sibling)).toMatchObject({ terminals: [] })
     await expect(tools.execute('terminal_read', { terminal_id: terminal.id }, sibling)).rejects.toThrow('unavailable')

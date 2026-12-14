@@ -73,6 +73,7 @@ const descriptions: Record<keyof typeof terminalToolSchemas, string> = {
 }
 interface Call {
   thread: string
+  toolCallId?: string
   id: string
 }
 class ShellExecutableError extends Error {
@@ -181,6 +182,7 @@ export class TerminalTools {
       lease,
       signal: options.signal,
       replayKey: call.id,
+      toolCallId: call.toolCallId,
       turnId: call.id,
       background: options.background,
       onOutput: options.onData,
@@ -359,14 +361,13 @@ export class TerminalTools {
     const { resource: state, status } = result
     if (state.command?.id !== commandId) return { status, resource: state, output: '', truncated: true, next: start }
     const end = 'end' in state.command ? state.command.end : state.outputCursor
-    const read = this.service.readText(ref, start, Math.max(1, end - start))
-    const available = read.next <= end
+    const read = this.service.readText(ref, start, 60 * 1024, end)
     return {
       status,
       resource: state,
-      output: available ? read.output : '',
-      start: Math.min(read.start, end),
-      next: Math.min(read.next, end),
+      output: read.output,
+      start: read.start,
+      next: read.next,
       end,
       truncated: read.truncated || read.next < end
     }
@@ -407,38 +408,33 @@ export class TerminalTools {
   bindDurable<T extends ReturnType<typeof createBashTool>>(tool: T): T {
     return {
       ...tool,
-      execute: (args, api, context) =>
-        this.scope.run(
-          {
-            thread: String(api.conversationId),
-            id: createHash('sha256')
-              .update(JSON.stringify([api.taskId, api.callId]))
-              .digest('hex')
-          },
-          () => {
-            const environment = api.env
-            if (!environment) throw new Error('Shell execution environment is unavailable')
-            const env = new Proxy(environment, {
-              get: (target, key) => {
-                if (key === 'exec')
-                  return (command: string | readonly string[], options: ShellExecOptions | undefined, ctx: Context) =>
-                    this.durableExec(command, options, ctx, {
-                      thread: String(api.conversationId),
-                      id: createHash('sha256')
-                        .update(JSON.stringify([api.taskId, api.callId]))
-                        .digest('hex')
-                    }).then((result) => {
-                      if (!result.ok) return result
-                      if ('status' in result.value) throw new Error('Unexpected background shell result')
-                      return { ok: true as const, value: result.value }
-                    })
-                const value = Reflect.get(target, key)
-                return typeof value === 'function' ? value.bind(target) : value
-              }
-            })
-            return tool.execute(args, { ...api, env }, context)
-          }
-        )
+      execute: (args, api, context) => {
+        const call = {
+          thread: String(api.conversationId),
+          toolCallId: api.callId,
+          id: createHash('sha256')
+            .update(JSON.stringify([api.taskId, api.callId]))
+            .digest('hex')
+        }
+        return this.scope.run(call, () => {
+          const environment = api.env
+          if (!environment) throw new Error('Shell execution environment is unavailable')
+          const env = new Proxy(environment, {
+            get: (target, key) => {
+              if (key === 'exec')
+                return (command: string | readonly string[], options: ShellExecOptions | undefined, ctx: Context) =>
+                  this.durableExec(command, options, ctx, call).then((result) => {
+                    if (!result.ok) return result
+                    if ('status' in result.value) throw new Error('Unexpected background shell result')
+                    return { ok: true as const, value: result.value }
+                  })
+              const value = Reflect.get(target, key)
+              return typeof value === 'function' ? value.bind(target) : value
+            }
+          })
+          return tool.execute(args, { ...api, env }, context)
+        })
+      }
     }
   }
 

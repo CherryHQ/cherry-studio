@@ -630,7 +630,7 @@ export function TerminalCanvas({
         onPointerMove={(event) => {
           if (!event.buttons) return
           if (mousePress.current) void mouse(event, 'motion', mousePress.current)
-          else if (selection.current) {
+          if (selection.current) {
             selection.current.end = point(event)
             schedule()
           }
