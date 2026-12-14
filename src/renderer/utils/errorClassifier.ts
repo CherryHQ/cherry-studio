@@ -238,6 +238,7 @@ function isPiGatewayRoutingRefusal(error: SerializedError): boolean {
   return (
     getErrorHttpStatus(error) === undefined &&
     typeof error.message === 'string' &&
+    extractProviderRequestStatus(error.message) === undefined &&
     /cannot be routed through the internal gateway for pi agents/i.test(error.message)
   )
 }
