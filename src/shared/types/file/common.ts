@@ -239,7 +239,6 @@ export type PhysicalFileMetadata = z.infer<typeof PhysicalFileMetadataSchema>
 // ─── Directory Listing Options ───
 
 export interface DirectoryListOptions {
-  respectGitignore?: boolean
   recursive?: boolean
   maxDepth?: number
   includeHidden?: boolean

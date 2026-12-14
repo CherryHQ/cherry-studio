@@ -31,6 +31,7 @@ const logger = loggerService.withContext('Utils:File:Search')
 // stay literal-faithful to the legacy `FileStorage` implementation.
 interface DirectoryListOptionsInternal extends DirectoryListOptions {
   fuzzy?: boolean
+  respectGitignore?: boolean
 }
 
 type ResolvedOptions = Required<DirectoryListOptionsInternal>

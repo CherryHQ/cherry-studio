@@ -77,7 +77,7 @@ function relativePath(absolute: string, rootPath: string): string {
   return absolute
 }
 
-export function stripMarkdownExt(p: string): string {
+function stripMarkdownExt(p: string): string {
   return p.toLowerCase().endsWith(MARKDOWN_EXT) ? p.slice(0, -MARKDOWN_EXT.length) : p
 }
 
@@ -231,26 +231,21 @@ export async function renameNode(node: NotesTreeNode, newName: string): Promise<
   const isFile = node.type === 'file'
   const parentDir = normalizePath(getFileDirectory(node.externalPath))
   const title = isFile ? stripMarkdownExt(newName) || newName : newName
-  if (
-    isFile &&
-    (newName === node.name ||
-      newName === node.externalPath.slice(parentDir.length + 1) ||
-      `${parentDir}/${title}${MARKDOWN_EXT}` === node.externalPath)
-  ) {
+  if (isFile && (newName === node.name || joinPath(parentDir, newName) === node.externalPath)) {
+    return { path: node.externalPath, name: node.name }
+  }
+  if (isFile && title === node.name) {
+    // A suffix-only case change can name another entry on case-sensitive volumes.
+    const requestedPath = AbsoluteFilePathSchema.parse(joinPath(parentDir, newName))
+    if (await ipcApi.request('file.has_exact_entry', requestedPath)) {
+      throw new Error(`Target name already exists: ${newName}`)
+    }
     return { path: node.externalPath, name: node.name }
   }
   const { safeName, exists } = await window.api.file.checkFileName(parentDir, title, isFile)
 
   if (safeName.startsWith('.')) {
     throw new HiddenNoteNameError(`Notes hides names starting with a dot: ${safeName}`)
-  }
-  if (isFile && title === node.name) {
-    const entries = exists
-      ? await window.api.file.listDirectory(parentDir, { recursive: false, respectGitignore: false })
-      : []
-    if (!entries.includes(`${parentDir}/${title}${MARKDOWN_EXT}`)) {
-      return { path: node.externalPath, name: node.name }
-    }
   }
   if (exists) {
     throw new Error(`Target name already exists: ${safeName}`)
