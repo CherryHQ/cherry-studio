@@ -90,10 +90,11 @@ async function navigationState(button: Locator) {
         context.fillStyle = color
         context.fillRect(0, 0, 1, 1)
       }
-      return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3)
+      return [...context.getImageData(0, 0, 1, 1).data]
     }
     const luminance = (color: number[]) =>
       color
+        .slice(0, 3)
         .map((channel) => {
           const value = channel / 255
           return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
@@ -103,15 +104,19 @@ async function navigationState(button: Locator) {
       (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05)
     const surface = css.getPropertyValue('--sidebar').trim()
     const background = pixel(surface, css.backgroundColor)
-    const shadowColor = css.boxShadow.replace(/^inset\s+/, '').split(/\s-?[\d.]+px/)[0]
+    const outline = pixel(css.outlineColor)
     return {
       background,
       foreground: css.color,
-      shadow: css.boxShadow,
+      outlineStyle: css.outlineStyle,
+      outlineWidth: css.outlineWidth,
+      outlineAlpha: outline[3] / 255,
+      dark: document.body.classList.contains('dark'),
       focusVisible: element.matches(':focus-visible'),
       textContrast: contrast(pixel(css.color), background),
       surfaceContrast: contrast(background, pixel(surface)),
-      focusContrast: css.boxShadow === 'none' ? 0 : contrast(pixel(shadowColor), background)
+      focusContrast: contrast(outline, pixel(surface)),
+      haloContrast: contrast(pixel(surface, css.outlineColor), pixel(surface))
     }
   })
 }
@@ -124,10 +129,16 @@ async function expectTabState(button: Locator, selected: boolean, opaque: boolea
     if (selected) expect(state.surfaceContrast).toBeGreaterThan(1)
     if (opaque) expect(state.textContrast).toBeGreaterThanOrEqual(4.5)
     if (state.focusVisible) {
-      expect(state.shadow).toContain('inset')
-      if (opaque) expect(state.focusContrast).toBeGreaterThanOrEqual(3)
+      expect(state.outlineStyle).toBe('solid')
+      expect(state.outlineWidth).toBe('3px')
+      expect(state.outlineAlpha).toBeCloseTo(state.dark ? 0.7 : 0.4, 2)
+      if (opaque) {
+        // Check the ring color and the translucent halo separately against the surrounding surface.
+        expect(state.focusContrast).toBeGreaterThanOrEqual(3)
+        expect(state.haloContrast).toBeGreaterThan(1)
+      }
     } else {
-      expect(state.shadow).toBe('none')
+      expect(state.outlineWidth).toBe('0px')
     }
   }).toPass({ timeout: 10_000 })
 }
@@ -153,9 +164,9 @@ async function expectJoinedTabSurface(page: Page) {
   const active = strip(page).locator('button[data-tab-id][data-active="true"]')
   const center = await active.evaluate((el) => el.getBoundingClientRect().left + el.clientWidth / 2)
   const top = await contentPane(page).evaluate((el) => el.getBoundingClientRect().top)
-  // Sample the empty strip below the label and above the controls, including the window alpha.
+  // Sample 4px either side of the join, including window alpha. Translation controls start 7px below it.
   const sample = await page.screenshot({
-    clip: { x: Math.floor(center), y: Math.floor(top) - 4, width: 1, height: 12 },
+    clip: { x: Math.floor(center), y: Math.floor(top) - 4, width: 1, height: 8 },
     scale: 'css'
   })
   const { channels } = await sharp(sample).stats()

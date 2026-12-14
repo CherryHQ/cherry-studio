@@ -1,7 +1,7 @@
 import { once } from 'node:events'
 import { createServer, type AddressInfo } from 'node:net'
 
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 
 import uiLocale from '../../../src/renderer/i18n/locales/en-us.json'
 import esLocale from '../../../src/renderer/i18n/locales/es-es.json'
@@ -61,14 +61,16 @@ test('launchpad, sidebar and device connections reach the gateway', async ({ mai
   await page.getByRole('menuitem', { name: uiLocale['launchpad.pin_to_sidebar'], exact: true }).click()
   const sidebarEntry = sidebarGatewayEntry(page)
   await expect(sidebarEntry).toBeVisible()
-  const sidebarIcon = sidebarEntry.locator('svg')
-  const sidebarIconSize = () =>
-    sidebarIcon.evaluate((icon) => {
+  const sidebarIconSize = (entry: Locator) =>
+    entry.locator('svg').evaluate((icon) => {
       const { width, height } = icon.getBoundingClientRect()
       return [width, height]
     })
-  // SidebarList: ICON_ICON_PRESENTATION.glyphSize = 18; FULL_ICON_PRESENTATION.glyphSize = 16.
-  await expect.poll(sidebarIconSize).toEqual([18, 18])
+  // The custom gateway SVG must follow the platform's icon rail size and shrink with expanded rows.
+  const chatEntry = uiLocator(page, 'app.sidebar').getByLabel(uiLocale['title.chat'], { exact: true })
+  const railSize = await sidebarIconSize(chatEntry)
+  expect(railSize[0]).toBeGreaterThan(16)
+  await expect.poll(() => sidebarIconSize(sidebarEntry)).toEqual(railSize)
   const resizeHandle = uiLocator(page, 'app.sidebar').locator('.cursor-col-resize')
   await resizeHandle.hover()
   const grip = (await resizeHandle.boundingBox())!
@@ -76,10 +78,10 @@ test('launchpad, sidebar and device connections reach the gateway', async ({ mai
   const gripY = grip.y + grip.height / 2
   await page.mouse.move(gripX, gripY)
   await page.mouse.down()
-  // Clear SIDEBAR_FULL_THRESHOLD (120px) from the default 50px rail.
+  // Clear the 120px threshold for expanded rows on every platform.
   await page.mouse.move(gripX + 150, gripY, { steps: 10 })
   await page.mouse.up()
-  await expect.poll(sidebarIconSize).toEqual([16, 16])
+  await expect.poll(() => sidebarIconSize(sidebarEntry)).toEqual([16, 16])
   await sidebarEntry.click()
   await expect(uiLocator(page, 'api-gateway.view').filter({ visible: true })).toBeVisible()
   await openLaunchpad(page)
