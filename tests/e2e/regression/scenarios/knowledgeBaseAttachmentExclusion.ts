@@ -387,9 +387,12 @@ export async function knowledgeBaseAttachmentExclusion(
     await editor.click()
     await composer.getByRole('button', { name: 'Input Quick Panel', exact: true }).click()
     await expect(quickPanel, 'The quick panel opens while a file is attached').toBeVisible()
-    const launcher = quickPanel.locator('[role="button"]').filter({ hasText: 'Retrieve from Knowledge Base' })
+    // The launcher row is labelled with the toolbar title; the disabled reason is rendered as its description.
+    const launcher = quickPanel
+      .locator('[role="button"]')
+      .filter({ hasText: 'Remove attached files to use Knowledge Base' })
     await expect(launcher).toHaveAttribute('aria-disabled', 'true')
-    await expect(launcher).toContainText('Remove attached files to use Knowledge Base')
+    await expect(launcher).toContainText('Knowledge Base')
     await page.keyboard.press('Escape')
     await expect(quickPanel).toBeHidden()
     await attachScreenshot('MP-34 attachment disables the knowledge base')
