@@ -139,18 +139,41 @@ export class HookRegistry {
   async runCollector<TInput, TItem>(
     token: HookToken<TInput, TItem | null, 'collect'>,
     input: TInput,
-    makeContext: (pluginId: string, generation: number) => CallContext,
-    onError?: (pluginId: string, err: unknown) => void
+    makeContext: (pluginId: string, generation: number, signal?: AbortSignal) => CallContext,
+    onError?: (pluginId: string, err: unknown) => void,
+    options?: { readonly timeoutMs?: number; readonly onTimeout?: (pluginId: string) => void }
   ): Promise<TItem[]> {
     const entries = [...(this.handlers.get(token.id) ?? [])]
     const results: TItem[] = []
     await Promise.all(
       entries.map(async (entry) => {
+        const timeoutMs = options?.timeoutMs
+        const controller = timeoutMs !== undefined ? new AbortController() : undefined
+        let timer: ReturnType<typeof setTimeout> | undefined
         try {
-          const item = (await entry.handler(input, makeContext(entry.pluginId, entry.generation))) as TItem | null
-          if (item !== null && item !== undefined) results.push(item)
+          const invocation = Promise.resolve(
+            entry.handler(input, makeContext(entry.pluginId, entry.generation, controller?.signal))
+          )
+          let timedOut = false
+          const item =
+            timeoutMs !== undefined && controller
+              ? await Promise.race([
+                  invocation,
+                  new Promise<null>((resolve) => {
+                    timer = setTimeout(() => {
+                      timedOut = true
+                      controller.abort()
+                      options?.onTimeout?.(entry.pluginId)
+                      resolve(null)
+                    }, timeoutMs)
+                  })
+                ])
+              : await invocation
+          if (!timedOut && item !== null && item !== undefined) results.push(item as TItem)
         } catch (err) {
           onError?.(entry.pluginId, err)
+        } finally {
+          if (timer !== undefined) clearTimeout(timer)
         }
       })
     )

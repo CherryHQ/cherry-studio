@@ -109,7 +109,7 @@ describe('PluginManagerService (SQLite integration)', () => {
   let stopServerSpy: ReturnType<typeof vi.fn>
   let removeServerSpy: ReturnType<typeof vi.fn>
   let cleanupRemovedServerSpy: ReturnType<typeof vi.fn>
-  let clearToolsCacheSpy: ReturnType<typeof vi.fn>
+  let restartServerSpy: ReturnType<typeof vi.fn>
   let refreshToolsSpy: ReturnType<typeof vi.fn>
   let listToolsWithContextSpy: ReturnType<typeof vi.fn>
   let setServerStatusSpy: ReturnType<typeof vi.fn>
@@ -131,7 +131,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       mcpServerService.delete(id)
     })
     cleanupRemovedServerSpy = vi.fn().mockResolvedValue(undefined)
-    clearToolsCacheSpy = vi.fn()
+    restartServerSpy = vi.fn().mockResolvedValue(undefined)
     refreshToolsSpy = vi.fn().mockResolvedValue(undefined)
     listToolsWithContextSpy = vi.fn().mockResolvedValue([])
     setServerStatusSpy = vi.fn((serverId: string, state: string, error?: unknown) => {
@@ -153,6 +153,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       if (name === 'McpRuntimeService') {
         return {
           stopServer: stopServerSpy,
+          restartServer: restartServerSpy,
           removeServer: removeServerSpy,
           cleanupRemovedServer: cleanupRemovedServerSpy,
           listToolsWithContext: listToolsWithContextSpy,
@@ -160,7 +161,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         }
       }
       if (name === 'McpCatalogService') {
-        return catalogServiceOverride ?? { clearSharedToolsCache: clearToolsCacheSpy, refreshTools: refreshToolsSpy }
+        return catalogServiceOverride ?? { refreshTools: refreshToolsSpy }
       }
       if (name === 'IpcApiService') {
         return { broadcast: broadcastSpy }
@@ -322,6 +323,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const upgraded = await manager.confirmInstall(upgradePreview.previewId, 'win-1')
     expect(upgraded.version).toBe('1.1.0')
     expect(upgraded.installState).toBe('installed-disabled')
+    expect(restartServerSpy).not.toHaveBeenCalled()
     const upgradedSkills = agentGlobalSkillService.listBySourcePluginId('acme-tools')
     expect(upgradedSkills.map((s) => s.name)).toEqual(['acme-deploy'])
     expect(upgradedSkills[0].isGlobalEnabled).toBe(false)
@@ -1622,14 +1624,13 @@ export default defineSandboxedServerPlugin({
       expect(sharedCache.get(`mcp.status.${serverId1}`)).toMatchObject({ state: 'connected' })
     })
 
-    // Also transitions to error on initial connect failure (upgrade of same package clears cache and reconnects)
     const zipV2 = new JSZip()
     zipV2.file(
       'manifest.json',
       JSON.stringify({
         dxt_version: '0.1',
-        name: 'Auto Connect DXT',
-        version: '1.1.0',
+        name: 'Auto Connect Failing DXT',
+        version: '1.0.0',
         server: { type: 'node', entry_point: 'server.js', mcp_config: { command: 'node', args: ['server.js'] } }
       })
     )
@@ -1637,11 +1638,37 @@ export default defineSandboxedServerPlugin({
     const arrayBufferV2 = Uint8Array.from(await zipV2.generateAsync({ type: 'nodebuffer' })).buffer
 
     listToolsWithContextSpy.mockRejectedValueOnce(new Error('ECONNREFUSED'))
-    const p2 = await manager.previewInstallArchiveBuffer(arrayBufferV2, 'auto-connect-v2.dxt', 'win-1')
-    await manager.confirmInstall(p2.previewId, 'win-1')
+    const p2 = await manager.previewInstallArchiveBuffer(arrayBufferV2, 'auto-connect-failing.dxt', 'win-1')
+    const installed2 = await manager.confirmInstall(p2.previewId, 'win-1')
+    const serverId2 = installed2.mcpServers[0]?.installedServerId
+    expect(serverId2).toBeTruthy()
     await vi.waitFor(() => {
-      expect(sharedCache.get(`mcp.status.${serverId1}`)).toMatchObject({ state: 'error' })
+      expect(sharedCache.get(`mcp.status.${serverId2}`)).toMatchObject({ state: 'error' })
     })
+  })
+
+  it('restarts running MCP servers when an enabled plugin upgrades with an unchanged launch config', async () => {
+    const sourceV1 = path.join(tempRoot, 'source-restart-v1')
+    createSamplePackage(sourceV1, { version: '1.0.0' })
+    const p1 = await manager.previewInstall({ kind: 'local_dir', target: sourceV1 }, 'win-1')
+    await manager.confirmInstall(p1.previewId, 'win-1')
+    const before = mcpServerService.listBySourcePluginId('acme-tools')
+    expect(before).toHaveLength(2)
+    expect(restartServerSpy).not.toHaveBeenCalled()
+
+    const sourceV2 = path.join(tempRoot, 'source-restart-v2')
+    createSamplePackage(sourceV2, { version: '1.1.0' })
+    const p2 = await manager.previewInstall({ kind: 'local_dir', target: sourceV2 }, 'win-1')
+    const upgraded = await manager.confirmInstall(p2.previewId, 'win-1')
+    expect(upgraded.version).toBe('1.1.0')
+
+    const after = mcpServerService.listBySourcePluginId('acme-tools')
+    for (const server of before) {
+      const current = after.find((s) => s.id === server.id)!
+      expect(current).toMatchObject({ command: server.command, args: server.args, cwd: server.cwd, env: server.env })
+      expect(restartServerSpy).toHaveBeenCalledWith(server.id, null)
+    }
+    expect(restartServerSpy).toHaveBeenCalledTimes(before.length)
   })
 
   it('preserves MCP server ID and agent bindings across contained sibling arg upgrades and invalid replacement upgrades', async () => {

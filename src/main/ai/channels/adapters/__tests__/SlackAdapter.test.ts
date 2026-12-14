@@ -27,10 +27,12 @@ class MockWebSocket extends EventEmitter {
 }
 
 let mockWsInstance: MockWebSocket | null = null
+let mockWsInstances: MockWebSocket[] = []
 
 vi.mock('ws', () => {
   const Ctor = vi.fn().mockImplementation(function MockWebSocketConstructor() {
     mockWsInstance = new MockWebSocket()
+    mockWsInstances.push(mockWsInstance)
     return mockWsInstance
   })
   Object.assign(Ctor, { OPEN: 1, CONNECTING: 0, CLOSED: 3, CLOSING: 2 })
@@ -63,6 +65,7 @@ describe('SlackAdapter', () => {
   beforeEach(() => {
     mockNetFetch.mockReset()
     mockWsInstance = null
+    mockWsInstances = []
 
     // Default mock: auth.test returns bot user ID, apps.connections.open returns WS URL
     mockNetFetch.mockImplementation((url: string) => {
@@ -483,7 +486,7 @@ describe('SlackAdapter', () => {
   // ─── Disconnect Envelope ──────────────────────────────────
 
   it('closes WebSocket when disconnect envelope is received', async () => {
-    await connectAdapter()
+    const adapter = await connectAdapter()
     const wsRef = mockWsInstance!
 
     const envelope = { envelope_id: 'env-disc', type: 'disconnect' }
@@ -492,6 +495,7 @@ describe('SlackAdapter', () => {
     await vi.waitFor(() => {
       expect(wsRef.close).toHaveBeenCalledWith(1000, 'Server requested disconnect')
     })
+    await adapter.disconnect()
   })
 
   // ─── File Attachments ─────────────────────────────────────
@@ -680,5 +684,200 @@ describe('SlackAdapter', () => {
     // Both messages should have the resolved name
     expect(messageSpy.mock.calls[0][0].userName).toBe('Test User')
     expect(messageSpy.mock.calls[1][0].userName).toBe('Test User')
+  })
+
+  describe('Socket Mode reconnect lifecycle', () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+
+    it('ignores late close events from a retired socket after disconnect envelope', async () => {
+      const adapter = createAdapter()
+      try {
+        await adapter.connect()
+        const ws1 = mockWsInstances[0]
+        ws1.close.mockImplementation(() => {
+          ws1.readyState = 2
+        })
+        ws1.emit('open')
+        ws1.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-hello', type: 'hello' })))
+        expect(adapter.connected).toBe(true)
+
+        ws1.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-disc', type: 'disconnect' })))
+        await Promise.resolve()
+
+        expect(ws1.send).toHaveBeenCalledWith(JSON.stringify({ envelope_id: 'env-disc' }))
+        expect(ws1.close).toHaveBeenCalledWith(1000, 'Server requested disconnect')
+        expect(adapter.connected).toBe(false)
+
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(mockWsInstances).toHaveLength(2)
+        const ws2 = mockWsInstances[1]
+        ws2.emit('open')
+        ws2.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-hello-2', type: 'hello' })))
+        expect(adapter.connected).toBe(true)
+
+        ws1.readyState = 3
+        ws1.emit('close', 1000, Buffer.from('Server requested disconnect'))
+        expect(adapter.connected).toBe(true)
+
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect(mockWsInstances).toHaveLength(2)
+        expect(ws2.close).not.toHaveBeenCalled()
+      } finally {
+        await adapter.disconnect()
+      }
+    })
+
+    it('schedules only one reconnect when disconnect envelope closes the socket synchronously', async () => {
+      const adapter = createAdapter()
+      try {
+        await adapter.connect()
+        const ws1 = mockWsInstances[0]
+        ws1.close.mockImplementation((code?: number, reason?: string) => {
+          ws1.readyState = 3
+          ws1.emit('close', code ?? 1000, Buffer.from(reason ?? ''))
+        })
+        ws1.emit('open')
+        ws1.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-hello', type: 'hello' })))
+        expect(adapter.connected).toBe(true)
+
+        ws1.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-disc-sync', type: 'disconnect' })))
+        await Promise.resolve()
+        expect(adapter.connected).toBe(false)
+
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(mockWsInstances).toHaveLength(2)
+        const ws2 = mockWsInstances[1]
+        ws2.emit('open')
+        ws2.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-hello-2', type: 'hello' })))
+        expect(adapter.connected).toBe(true)
+
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect(mockWsInstances).toHaveLength(2)
+        expect(ws2.close).not.toHaveBeenCalled()
+      } finally {
+        await adapter.disconnect()
+      }
+    })
+
+    it('clears pingTimer on socket close and prevents duplicate ping intervals on repeated or stale open', async () => {
+      const adapter = createAdapter()
+      try {
+        await adapter.connect()
+        const ws1 = mockWsInstances[0]
+        ws1.emit('open')
+        ws1.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-hello', type: 'hello' })))
+
+        ws1.emit('open')
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(ws1.ping).toHaveBeenCalledTimes(1)
+
+        ws1.readyState = 3
+        ws1.emit('close', 1006, Buffer.from('abnormal'))
+        expect(vi.getTimerCount()).toBe(1)
+
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(mockWsInstances).toHaveLength(2)
+        const ws2 = mockWsInstances[1]
+        ws2.emit('open')
+        ws2.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-hello-2', type: 'hello' })))
+
+        ws1.readyState = 1
+        ws1.emit('open')
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(ws1.ping).toHaveBeenCalledTimes(1)
+        expect(ws2.ping).toHaveBeenCalledTimes(1)
+      } finally {
+        await adapter.disconnect()
+      }
+    })
+
+    it('ignores stale message and disconnect envelopes from a retired socket', async () => {
+      const adapter = createAdapter()
+      try {
+        await adapter.connect()
+        const ws1 = mockWsInstances[0]
+        ws1.emit('open')
+        ws1.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-hello', type: 'hello' })))
+
+        ws1.readyState = 3
+        ws1.emit('close', 1006, Buffer.from('abnormal'))
+        await vi.advanceTimersByTimeAsync(1_000)
+
+        expect(mockWsInstances).toHaveLength(2)
+        const ws2 = mockWsInstances[1]
+        ws2.emit('open')
+        ws2.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-hello-2', type: 'hello' })))
+        expect(adapter.connected).toBe(true)
+
+        const messageSpy = vi.fn()
+        adapter.on('message', messageSpy)
+        ws1.send.mockClear()
+        ws1.readyState = 1
+
+        ws1.emit(
+          'message',
+          Buffer.from(
+            JSON.stringify({
+              envelope_id: 'env-stale-msg',
+              type: 'events_api',
+              payload: {
+                event: { type: 'message', ts: '1234.5678', channel: 'C0ALLOWED', user: USER1_ID, text: 'stale' }
+              }
+            })
+          )
+        )
+        ws1.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-stale-disc', type: 'disconnect' })))
+        await vi.advanceTimersByTimeAsync(0)
+
+        expect(ws1.send).not.toHaveBeenCalled()
+        expect(messageSpy).not.toHaveBeenCalled()
+        expect(ws2.close).not.toHaveBeenCalled()
+        expect(adapter.connected).toBe(true)
+      } finally {
+        await adapter.disconnect()
+      }
+    })
+
+    it('deduplicates overlapping reconnects and cancels in-flight reconnect on disconnect()', async () => {
+      const adapter = createAdapter()
+      try {
+        await adapter.connect()
+        const ws1 = mockWsInstances[0]
+        ws1.emit('open')
+        ws1.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-hello', type: 'hello' })))
+
+        let rejectOpen!: (error: Error) => void
+        const baseFetch = mockNetFetch.getMockImplementation()!
+        mockNetFetch.mockImplementation((url: string, init?: RequestInit) => {
+          if (typeof url === 'string' && url.includes('apps.connections.open')) {
+            return new Promise((_resolve, reject) => {
+              rejectOpen = reject
+            })
+          }
+          return baseFetch(url, init)
+        })
+
+        ws1.readyState = 3
+        ws1.emit('close', 1006, Buffer.from('drop'))
+        ws1.emit('close', 1006, Buffer.from('drop'))
+
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(vi.getTimerCount()).toBe(0)
+
+        const logSpy = vi.fn()
+        adapter.on('log', logSpy)
+        await adapter.disconnect()
+        rejectOpen(new Error('network error'))
+        await vi.advanceTimersByTimeAsync(0)
+
+        expect(logSpy).not.toHaveBeenCalledWith(expect.objectContaining({ level: 'error' }))
+        expect(vi.getTimerCount()).toBe(0)
+        expect(mockWsInstances).toHaveLength(1)
+      } finally {
+        await adapter.disconnect()
+      }
+    })
   })
 })
