@@ -884,7 +884,7 @@ export class PluginRegistryService extends BaseService {
   makeCallContext(pluginId: string, signal?: AbortSignal): CallContext {
     const record = this.plugins.get(pluginId)
     if (!record) throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
-    return this.makeHookContext(pluginId, record.generation, signal)
+    return this.makeHookContext(pluginId, record.lifecycleState.generation, signal)
   }
 
   getProviders<TProvider>(token: ProviderToken<TProvider>): readonly TProvider[] {
@@ -1503,14 +1503,12 @@ export class PluginRegistryService extends BaseService {
         }
         bucket.set(entryKey, { pluginId, providerId, provider })
         this.providers.set(token.id, bucket)
-        return session.store.add(
-          toDisposable(() => {
-            const current = this.providers.get(token.id)
-            if (current?.get(entryKey)?.provider === provider) {
-              current.delete(entryKey)
-            }
-          })
-        )
+        return toDisposable(() => {
+          const current = this.providers.get(token.id)
+          if (current?.get(entryKey)?.provider === provider) {
+            current.delete(entryKey)
+          }
+        })
       },
       getProviders: <TProvider>(token: ProviderToken<TProvider>): readonly TProvider[] => {
         return this.getProviders(token)
