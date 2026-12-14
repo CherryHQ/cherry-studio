@@ -55,6 +55,8 @@ export const agentSessionTable = sqliteTable(
     check('agent_session_task_reuse_owner_check', sql`${t.isTaskReuseTarget} = 0 OR ${t.taskId} IS NOT NULL`),
     index('agent_session_owner_idx').on(t.ownerSessionId),
     index('agent_session_environment_idx').on(t.environmentId),
+    // Several root sessions can share one system workspace; deletion and archive look up its references.
+    index('agent_session_workspace_idx').on(t.workspaceId),
     index('agent_session_last_activity_at_idx').on(t.lastActivityAt),
     index('agent_session_updated_at_idx').on(t.updatedAt),
     index('agent_session_group_id_idx').on(t.groupId)

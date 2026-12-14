@@ -79,8 +79,11 @@ transaction. Cross-runtime reassignment only closes mismatched live connections 
 `agent_session.agentId` (clearing incompatible model overrides); it leaves existing
 `agent_session_context` rows, messages, and checkpoints intact until the next turn completes
 native admission (see [Agent Session Architecture](./agent-session-architecture.md#cross-harness-switching-and-scoped-autogc)).
-Only the root owns their shared system workspace, so storage operations
-process it once under the root's identity; deleting a child cannot remove that workspace.
+Only root Sessions reference a system workspace for themselves; a child archive uses
+its root's, and deleting a child cannot remove it. Several roots can reference one system
+workspace, such as a scheduled task's run Sessions sharing their bound conversation's.
+Storage operations process a shared workspace once, under one root's identity. Deletion
+removes the workspace row and its files only after the last Session that references it.
 Undo supplies explicit entity
 IDs; no temporary restore snapshot or archive-operation journal is stored in DB.
 Pins removed at archive time are not recreated. Session archive retains the
@@ -210,7 +213,8 @@ safety boundary outside the send hot path (see
 are never recursively deleted by this workflow.
 
 After a Session is archived and its runtime closes, its system workspace is
-compressed to a sibling `<sessionId>.tar.gz`. User workspace rows and directories
+compressed to a sibling `<sessionId>.tar.gz` once no live root Session references it;
+archive jobs and the lifecycle sweep leave a workspace another live Session uses unpacked. User workspace rows and directories
 are retained unchanged. Compression uses an `.archiving` directory and a temporary
 archive; the original contents are removed only after the archive is validated
 and published. Failures retain the files for a later lifecycle sweep to retry.

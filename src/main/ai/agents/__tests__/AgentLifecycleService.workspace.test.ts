@@ -954,6 +954,76 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     expect(await readFile(path.join(parent, 'output.txt'), 'utf8')).toBe('system output')
   })
 
+  describe('a system workspace shared with a task run session (AC9)', () => {
+    const addRunSession = () =>
+      dbh.db
+        .insert(agentSessionTable)
+        .values({ id: 'run', agentId: 'agent', workspaceId: 'system', name: 'run', orderKey: 'a2' })
+        .run()
+    const sessionRow = (id: string) => dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, id)).get()
+    const queuedArchives = () =>
+      mocks.enqueueTx.mock.calls.filter((call) => call[1] === 'agent.archive-system-workspace')
+    const expectUnpacked = async () => {
+      expect(await readFile(path.join(workspacePath(root, 'system'), 'output.txt'), 'utf8')).toBe('system output')
+      expect(existsSync(`${workspacePath(root, 'system')}.tar.gz`)).toBe(false)
+    }
+
+    // Catches the archive or the daily sweep packing a directory a live run is still working in.
+    it('stays unpacked through archive and sweep while either session is live', async () => {
+      addRunSession()
+      await lifecycle.archiveSessions(['system'])
+      await lifecycle.sweepOrphans()
+      expect(queuedArchives()).toEqual([])
+      await expectUnpacked()
+
+      await lifecycle.archiveSessions(['run'])
+      await flushArchiveJobs()
+      expect(existsSync(`${workspacePath(root, 'system')}.tar.gz`)).toBe(true)
+
+      await lifecycle.restoreSession('system')
+      await lifecycle.sweepOrphans()
+      await flushArchiveJobs()
+      await expectUnpacked()
+      expect(sessionRow('run')?.deletedAt).not.toBeNull()
+    })
+
+    // Catches the workspace row cascade deleting the bound conversation with a purged run.
+    it('keeps the other session and the directory when a run session is permanently deleted or expires', async () => {
+      addRunSession()
+      await lifecycle.deleteActiveSessionsPermanently(['run'])
+      expect(sessionRow('run')).toBeUndefined()
+      expect(sessionRow('system')?.deletedAt).toBeNull()
+      await expectUnpacked()
+
+      addRunSession()
+      await lifecycle.archiveSessions(['run'])
+      await expect(lifecycle.purgeExpiredSessions(Number.MAX_SAFE_INTEGER, 10)).resolves.toMatchObject({
+        purgedIds: ['run'],
+        deferredWorkspacePaths: []
+      })
+      expect(sessionRow('run')).toBeUndefined()
+      expect(sessionRow('system')?.deletedAt).toBeNull()
+      await expectUnpacked()
+
+      await lifecycle.deleteActiveSessionsPermanently(['system'])
+      expect(existsSync(workspacePath(root, 'system'))).toBe(false)
+    })
+
+    // Catches a restore that unpacks the same shared directory once per session.
+    it('restores a shared workspace once when its sessions come back together', async () => {
+      addRunSession()
+      await lifecycle.archiveAgent('agent', { archiveSessions: true })
+      await flushArchiveJobs()
+      expect(existsSync(`${workspacePath(root, 'system')}.tar.gz`)).toBe(true)
+
+      await lifecycle.restoreAgent('agent')
+
+      await expectUnpacked()
+      expect(sessionRow('system')?.deletedAt).toBeNull()
+      expect(sessionRow('run')?.deletedAt).toBeNull()
+    })
+  })
+
   it('keeps registration blocked through DB activation and final cleanup', async () => {
     const parent = workspacePath(root, 'system')
     await lifecycle.archiveSessions(['system'])
