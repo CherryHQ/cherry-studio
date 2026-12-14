@@ -93,6 +93,11 @@ export default defineProvider({
   ],
   modelTemplates: [
     {
+      modelId: 'gpt-6-3-astra',
+      capabilities: { remove: ['video-recognition'] },
+      inputModalities: ['text', 'image', 'audio']
+    },
+    {
       modelId: 'recraft-v2',
       limits: { contextWindow: 65_536 },
       pricing: {

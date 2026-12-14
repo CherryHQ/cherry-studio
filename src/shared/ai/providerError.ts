@@ -311,9 +311,11 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
             ].join('\n'),
             status: value.statusCode
           })
+    const code = (value.data as { error?: { code?: unknown } } | undefined)?.error?.code
     return {
       name: value.name,
       message,
+      ...(value.statusCode === 422 && code === 'reasoning_off_unsupported' ? { providerErrorCode: code } : {}),
       providerErrorCategory:
         diagnostic === INTERRUPTED_RESPONSE_MESSAGE
           ? 'network'

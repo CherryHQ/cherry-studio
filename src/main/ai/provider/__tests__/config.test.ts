@@ -1134,6 +1134,43 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
     })
   })
 
+  describe('ZhiPu image routing (#22533)', () => {
+    const loader = new RegistryLoader({
+      models: 'packages/provider-registry/data/models.json',
+      providers: 'packages/provider-registry/data/providers.json',
+      providerModels: 'packages/provider-registry/data/provider-models.json'
+    })
+    it.each([
+      ['glm-image', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+      ['glm-image', ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+      ['cogview-4', ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    ] as const)('sends %s to the image API when chat uses %s', async (modelId, defaultChatEndpoint) => {
+      const preset = loader.findProvider('zhipu')!
+      const provider = makeProvider({ id: preset.id, endpointConfigs: preset.endpointConfigs, defaultChatEndpoint })
+      const model = mergePresetModel(loader.findModel(modelId)!, loader.findOverride('zhipu', modelId), 'zhipu')
+      const { sdkConfig } = await resolveSdkConfig(provider, model, resolveEffectiveEndpoint(provider, model))
+      expect(sdkConfig.providerId).toBe('openai-compatible')
+      const url = 'https://example.com/generated.png'
+      vi.mocked(net.fetch).mockResolvedValue(Response.json({ created: 1779799425, data: [{ url }] }))
+      const result = await createOpenAICompatible(sdkConfig.providerSettings as OpenAICompatibleProviderSettings)
+        .imageModel(sdkConfig.modelId)
+        .doGenerate({
+          prompt: 'a red circle',
+          n: 1,
+          size: undefined,
+          aspectRatio: undefined,
+          seed: undefined,
+          files: undefined,
+          mask: undefined,
+          providerOptions: {}
+        })
+      const [target, request] = vi.mocked(net.fetch).mock.calls[0]
+      expect(String(target)).toBe('https://open.bigmodel.cn/api/paas/v4/images/generations')
+      expect(JSON.parse(String(request?.body))).toMatchObject({ model: modelId, prompt: 'a red circle' })
+      expect(result.images).toEqual([url])
+    })
+  })
+
   describe('QwenCloud wire IDs and native image routing', () => {
     const textEndpoints = [
       ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,

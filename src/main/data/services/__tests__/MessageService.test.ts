@@ -1237,6 +1237,28 @@ describe('MessageService', () => {
       expect(page('c2')).toEqual({ ids: ['c1'], nextCursor: undefined })
       expect(() => page('side')).toThrowError(expect.objectContaining({ code: ErrorCode.NOT_FOUND }))
     })
+
+    it('returns no nextCursor when the newest page already reaches the first turn', async () => {
+      await dbh.db.insert(topicTable).values({ id: 'topic-full', activeNodeId: 'f2', orderKey: 'full' })
+      await dbh.db.insert(messageTable).values(
+        withRoot('topic-full', [
+          { id: 'f1', parentId: null, topicId: 'topic-full', role: 'user', data: mainText('f1'), status: 'success' },
+          {
+            id: 'f2',
+            parentId: 'f1',
+            topicId: 'topic-full',
+            role: 'assistant',
+            data: mainText('f2'),
+            status: 'success'
+          }
+        ])
+      )
+
+      const result = messageService.getBranchMessages('topic-full', { limit: 2, includeSiblings: false })
+
+      expect(result.items.map((item) => item.message.id)).toEqual(['f1', 'f2'])
+      expect(result.nextCursor).toBeUndefined()
+    })
   })
 
   describe('search', () => {

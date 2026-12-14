@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "87780797-fae1-4989-abba-b25e73b48f9d",
+  "id": "5fcdf398-bbc6-4788-bbd3-262e34481d7b",
   "prevId": "734ab270-20ec-4f18-80f5-e85b6900177e",
   "tables": {
     "agent": {
@@ -957,6 +957,13 @@
           "notNull": true,
           "autoincrement": false
         },
+        "environment_id": {
+          "name": "environment_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "task_id": {
           "name": "task_id",
           "type": "text",
@@ -1060,6 +1067,13 @@
           ],
           "isUnique": false
         },
+        "agent_session_environment_idx": {
+          "name": "agent_session_environment_idx",
+          "columns": [
+            "environment_id"
+          ],
+          "isUnique": false
+        },
         "agent_session_last_activity_at_idx": {
           "name": "agent_session_last_activity_at_idx",
           "columns": [
@@ -1146,6 +1160,19 @@
             "id"
           ],
           "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "agent_session_environment_id_agent_workspace_environment_id_fk": {
+          "name": "agent_session_environment_id_agent_workspace_environment_id_fk",
+          "tableFrom": "agent_session",
+          "tableTo": "agent_workspace_environment",
+          "columnsFrom": [
+            "environment_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "agent_session_task_id_job_schedule_id_fk": {
@@ -2333,6 +2360,115 @@
           "value": "\"agent_workspace\".\"type\" IN ('user', 'system')"
         }
       }
+    },
+    "agent_workspace_environment": {
+      "name": "agent_workspace_environment",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "path": {
+          "name": "path",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "plugin_id": {
+          "name": "plugin_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "provisioner_id": {
+          "name": "provisioner_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "provisioner_state_json": {
+          "name": "provisioner_state_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "released_at": {
+          "name": "released_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "agent_workspace_environment_path_unique_idx": {
+          "name": "agent_workspace_environment_path_unique_idx",
+          "columns": [
+            "path"
+          ],
+          "isUnique": true
+        },
+        "agent_workspace_environment_workspace_idx": {
+          "name": "agent_workspace_environment_workspace_idx",
+          "columns": [
+            "workspace_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "agent_workspace_environment_workspace_id_agent_workspace_id_fk": {
+          "name": "agent_workspace_environment_workspace_id_agent_workspace_id_fk",
+          "tableFrom": "agent_workspace_environment",
+          "tableTo": "agent_workspace",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
     },
     "ai_usage_record": {
       "name": "ai_usage_record",
@@ -8001,13 +8137,6 @@
         },
         "endpoint_types": {
           "name": "endpoint_types",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "preferred_endpoint_type": {
-          "name": "preferred_endpoint_type",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
