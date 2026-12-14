@@ -1,0 +1,94 @@
+{
+  "issue": "CherryHQ/cherry-studio#27700",
+  "verified_at": "2026-12-14T12:30:23.682962+00:00",
+  "commit_base": "17c6bfdfad760e48117bf679cfe99a250cc2bf34",
+  "head_worktree_diff_stat": " 20 files changed, 198 insertions(+), 7 deletions(-)",
+  "fixed_file_sha256": "27e9f2eca7e0e5490a5a2a027834f216ec72c512255c81809720e1c0c67b21c5",
+  "electron_profile_root": "/Volumes/cherrydev/development/cherry-studio/worktrees/issue-27700/.context/verification/issue-27700/profile",
+  "cdp_port": 9223,
+  "fixture_state": {
+    "baseAId": "ab58aafe-f0db-49ff-a2ed-04a0e6a6106a",
+    "baseBId": "e0f5ddd6-fa44-4ab1-be32-86443f8e59d4",
+    "folderAId": "01a27486-1491-73ca-b6fb-421357739126",
+    "folderBId": "01a27486-1498-7016-999f-cb112b1369c4",
+    "folderForeignId": "01a27486-149c-735e-8e75-b30596a07257"
+  },
+  "backend_lookup_probe": {
+    "folderA": {
+      "id": "01a27486-1491-73ca-b6fb-421357739126",
+      "status": 200,
+      "baseId": "ab58aafe-f0db-49ff-a2ed-04a0e6a6106a",
+      "type": "directory"
+    },
+    "folderB": {
+      "id": "01a27486-1498-7016-999f-cb112b1369c4",
+      "status": 200,
+      "baseId": "ab58aafe-f0db-49ff-a2ed-04a0e6a6106a",
+      "type": "directory"
+    },
+    "foreign": {
+      "id": "01a27486-149c-735e-8e75-b30596a07257",
+      "status": 200,
+      "baseId": "e0f5ddd6-fa44-4ab1-be32-86443f8e59d4",
+      "type": "directory"
+    },
+    "missing": {
+      "id": "01a27486-9999-7000-8000-000000000099",
+      "status": 404
+    }
+  },
+  "baseline_destinations": [
+    "FolderA",
+    "01a27486-9999-7000-8000-000000000099",
+    "01a27486-149c-735e-8e75-b30596a07257",
+    "FolderB"
+  ],
+  "fixed_destinations": [
+    "FolderA",
+    "Unresolved target: folder does not exist",
+    "Unresolved target: folder does not belong to this knowledge base",
+    "FolderB"
+  ],
+  "fixed_restored_destinations": [
+    "FolderA",
+    "Unresolved target: folder does not exist",
+    "Unresolved target: folder does not belong to this knowledge base",
+    "FolderB"
+  ],
+  "uuid_in_target_list": {
+    "baseline": [
+      "01a27486-9999-7000-8000-000000000099",
+      "01a27486-149c-735e-8e75-b30596a07257"
+    ],
+    "fixed": []
+  },
+  "screenshots": {
+    "baseline-full.png": {
+      "path": "/Volumes/cherrydev/development/cherry-studio/worktrees/issue-27700/.context/verification/issue-27700/shots/baseline-full.png",
+      "bytes": 316421,
+      "sha256": "31a2bab1b1c2039ca66e8baf59739852389f8cdf3e8aa6ccb106d50a75438167"
+    },
+    "baseline-card.png": {
+      "path": "/Volumes/cherrydev/development/cherry-studio/worktrees/issue-27700/.context/verification/issue-27700/shots/baseline-card.png",
+      "bytes": 104759,
+      "sha256": "3a8c10b457920a60b81a34bb978cc431dab6eed36bdd1e0d6c017f6b1748bbbd"
+    },
+    "fixed-full.png": {
+      "path": "/Volumes/cherrydev/development/cherry-studio/worktrees/issue-27700/.context/verification/issue-27700/shots/fixed-full.png",
+      "bytes": 326749,
+      "sha256": "f80f13a1d129fdadbc355f4926cff094ce8bb45bc90c82cbfeae50c894726d87"
+    },
+    "fixed-card.png": {
+      "path": "/Volumes/cherrydev/development/cherry-studio/worktrees/issue-27700/.context/verification/issue-27700/shots/fixed-card.png",
+      "bytes": 109717,
+      "sha256": "a47307514fcfc3475428b725c5d1953f52bad46fccc7e4628159e4be03c9413e"
+    },
+    "fixed-restored-card.png": {
+      "path": "/Volumes/cherrydev/development/cherry-studio/worktrees/issue-27700/.context/verification/issue-27700/shots/fixed-restored-card.png",
+      "bytes": 109717,
+      "sha256": "a47307514fcfc3475428b725c5d1953f52bad46fccc7e4628159e4be03c9413e"
+    }
+  },
+  "disposable_profile_removed_after_shutdown": true,
+  "fixture_limitation": "Pending kb_manage approval message seeded directly into isolated-profile SQLite (agent/session/message/part rows) because no public message-create API exists; knowledge bases, directories and items were created via real knowledge.* IPC and lookups exercised real DataApi GET /knowledge-items/:id."
+}
