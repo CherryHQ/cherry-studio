@@ -221,7 +221,7 @@ function getObjectField(value: unknown, key: string): Record<string, unknown> | 
   return field && typeof field === 'object' ? (field as Record<string, unknown>) : undefined
 }
 
-function extractPreview(message: Message): string {
+function extractPreview(message: Pick<Message, 'data'>): string {
   const parts = message.data?.parts || []
   for (const part of parts) {
     const data = getObjectField(part, 'data')
@@ -244,6 +244,11 @@ function extractPreview(message: Message): string {
 
   return ''
 }
+
+type TreeMessage = Pick<
+  Message,
+  'id' | 'parentId' | 'role' | 'status' | 'siblingsGroupId' | 'modelId' | 'createdAt' | 'data'
+>
 
 type ChatMessageFileRefEntry = { fileEntryId: string; role: (typeof chatMessageRoles)[number] }
 
@@ -325,7 +330,7 @@ function replaceChatMessageFileRefsTx(
 /**
  * Convert Message to TreeNode
  */
-function messageToTreeNode(message: Message, hasChildren: boolean): TreeNode {
+function messageToTreeNode(message: TreeMessage, hasChildren: boolean): TreeNode {
   if (message.parentId === null) {
     // The virtual root is the only parentId-null row and is never a tree node — tree
     // queries descend from its children — so a content tree node always has a parent.
@@ -437,13 +442,22 @@ export class MessageService {
     const activeNodeId = topic.activeNodeId
 
     const rows = db
-      .select()
+      .select({
+        id: messageTable.id,
+        parentId: messageTable.parentId,
+        role: messageTable.role,
+        status: messageTable.status,
+        siblingsGroupId: messageTable.siblingsGroupId,
+        modelId: messageTable.modelId,
+        createdAt: messageTable.createdAt,
+        data: messageTable.data
+      })
       .from(messageTable)
       .where(and(eq(messageTable.topicId, topicId), isNull(messageTable.deletedAt)))
       .orderBy(asc(messageTable.createdAt), asc(messageTable.id))
       .all()
 
-    const messagesById = new Map<string, Message>()
+    const messagesById = new Map<string, TreeMessage>()
     const childrenMap = new Map<string, string[]>()
     let virtualRootId: string | null = null
 
@@ -454,7 +468,16 @@ export class MessageService {
         virtualRootId = row.id
         continue
       }
-      const message = rowToMessage(row)
+      const message: TreeMessage = {
+        id: row.id,
+        parentId: row.parentId,
+        role: row.role as Message['role'],
+        status: row.status as Message['status'],
+        siblingsGroupId: row.siblingsGroupId,
+        modelId: row.modelId ?? null,
+        createdAt: timestampToISO(row.createdAt),
+        data: row.data
+      }
       messagesById.set(message.id, message)
 
       const siblings = childrenMap.get(row.parentId)
