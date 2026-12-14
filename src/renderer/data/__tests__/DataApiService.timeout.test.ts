@@ -138,3 +138,71 @@ describe('DataApiService local read timeouts', () => {
     }
   )
 })
+
+describe('DataApiService POST completion', () => {
+  const path = '/ai-usage-records/cost-recalculation'
+
+  it('returns the original count even when a retry would report zero', async () => {
+    const service = await createService()
+    request
+      .mockImplementationOnce(
+        (req) =>
+          new Promise((resolve) =>
+            setTimeout(() => resolve({ id: req.id, status: 200, data: { affectedCount: 7 } }), 3500)
+          )
+      )
+      .mockImplementation(async (req) => ({ id: req.id, status: 200, data: { affectedCount: 0 } }))
+    const result = service.post(path, { waitForResult: true }).catch((error) => error.code)
+    await vi.advanceTimersByTimeAsync(4500)
+    expect([await result, request.mock.calls.length]).toEqual([{ affectedCount: 7 }, 1])
+    expect(JSON.stringify(request.mock.calls[0][0])).not.toContain('waitForResult')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('waits beyond the retry budget for a slow commit', async () => {
+    const service = await createService()
+    request
+      .mockImplementationOnce(
+        (req) =>
+          new Promise((resolve) =>
+            setTimeout(() => resolve({ id: req.id, status: 200, data: { affectedCount: 7 } }), 15000)
+          )
+      )
+      .mockImplementation(() => new Promise(() => {}))
+    const settled = vi.fn()
+    const result = service.post(path, { waitForResult: true }).then(settled, (error) => settled(error.code))
+    await vi.advanceTimersByTimeAsync(12500)
+    expect.soft(settled).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(2500)
+    await result
+    expect(vi.getTimerCount()).toBe(0)
+    expect([settled.mock.calls, request.mock.calls.length]).toEqual([[[{ affectedCount: 7 }]], 1])
+  })
+
+  it('surfaces a serialized retryable failure without resubmitting', async () => {
+    const service = await createService()
+    const error = DataApiErrorFactory.timeout(path, 3000)
+    request
+      .mockImplementationOnce(async (req) => ({ id: req.id, status: error.status, error: error.toJSON() }))
+      .mockImplementation(async (req) => ({ id: req.id, status: 200, data: { affectedCount: 0 } }))
+    const result = service.post(path, { waitForResult: true }).catch((error) => error.code)
+    await vi.advanceTimersByTimeAsync(4500)
+    expect([await result, request.mock.calls.length]).toEqual(['TIMEOUT', 1])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('still retries an ordinary POST after three seconds and one second of backoff', async () => {
+    const service = await createService()
+    request
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockImplementationOnce(async (req) => ({ id: req.id, status: 200, data: { id: 'topic' } }))
+    const result = service.post('/topics', { body: { name: 'New topic' } })
+    await vi.advanceTimersByTimeAsync(3999)
+    expect(request).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request.mock.calls[1][0].id).not.toBe(request.mock.calls[0][0].id)
+    await expect(result).resolves.toEqual({ id: 'topic' })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})

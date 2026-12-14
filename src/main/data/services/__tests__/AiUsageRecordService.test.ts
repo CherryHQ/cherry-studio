@@ -394,10 +394,14 @@ describe('AiUsageRecordService', () => {
       model('raw::model-1', { input: rate(30), output: rate(60) })
       model('models/foo')
       model('models/gemini-2.5-pro', prices, 'provider-1', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
-      const ids = ['model-1', 'provider-1::model-1', 'raw::model-1', 'other::model-1', 'foo', 'gemini-2.5-pro']
+      const legacy = { ...base, recordKind: 'legacy-aggregate', messageKind: 'chat', messageId } as const
+      const ids = ['model-1', 'raw::model-1', 'foo', 'gemini-2.5-pro']
       dbh.db
         .insert(aiUsageRecordTable)
         .values([
+          { ...legacy, modelId: 'provider-1::model-1', requestId: 'provider-1::model-1' },
+          { ...legacy, modelId: 'other::model-1', requestId: 'other::model-1' },
+          { ...base, modelId: 'provider-1::model-1', requestId: 'literal' },
           ...ids.map((modelId) => ({ ...base, modelId, requestId: modelId })),
           { ...base, providerId: 'other', requestId: 'other' }
         ])
@@ -408,9 +412,74 @@ describe('AiUsageRecordService', () => {
         'provider-1::model-1': 0.002,
         'raw::model-1': 0.006,
         'other::model-1': null,
+        literal: null,
         foo: null,
         'gemini-2.5-pro': 0.002,
         other: 0.004
+      })
+    })
+
+    it('keeps the original cost after deleting a literal provider-prefixed model', async () => {
+      provider('p')
+      model('p::foo', { input: rate(30), output: rate(60) }, 'p')
+      model('foo', prices, 'p')
+      dbh.db
+        .insert(aiUsageRecordTable)
+        .values({ ...base, providerId: 'p', modelId: 'p::foo' })
+        .run()
+      await api.POST({})
+      const before = rows()
+      expect(before[0].cost).toBe(0.006)
+      dbh.db.delete(userModelTable).where(eq(userModelTable.id, 'p::p::foo')).run()
+      notifyDataApiDataChangeMock.mockClear()
+
+      const preview = await api.GET({})
+      const result = await api.POST({})
+      expect({ preview, result, cost: rows()[0].cost }).toMatchObject({
+        preview: { affectedCount: 0 },
+        result: { data: { affectedCount: 0 } },
+        cost: 0.006
+      })
+      expect(rows()).toEqual(before)
+      expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
+    })
+
+    it('respects embedding endpoint priority only for Google fallback', async () => {
+      model('models/foo')
+      dbh.db
+        .update(userModelTable)
+        .set({
+          endpointTypes: [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, ENDPOINT_TYPE.OPENAI_EMBEDDINGS]
+        })
+        .where(eq(userModelTable.id, 'provider-1::models/foo'))
+        .run()
+      model('models/bar', prices, 'provider-1', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
+      const embedding = { ...base, modality: 'embedding', outputTokens: null, totalTokens: 120 } as const
+      dbh.db
+        .insert(aiUsageRecordTable)
+        .values([
+          { ...embedding, modelId: 'foo', requestId: 'mixed' },
+          { ...base, modelId: 'foo', requestId: 'language' },
+          { ...embedding, modelId: 'models/foo', requestId: 'exact' },
+          { ...embedding, modelId: 'bar', requestId: 'google' }
+        ])
+        .run()
+      const before = rows()
+      const preview = await api.GET({})
+      expect(rows()).toEqual(before)
+      const result = await api.POST({})
+      const after = rows()
+      expect
+        .soft({ preview, result })
+        .toMatchObject({ preview: { affectedCount: 3 }, result: { data: { affectedCount: 3 } } })
+      expect
+        .soft(after.find((row) => row.requestId === 'mixed'))
+        .toEqual(before.find((row) => row.requestId === 'mixed'))
+      expect(Object.fromEntries(after.map((row) => [row.requestId, row.cost]))).toEqual({
+        mixed: null,
+        language: 0.002,
+        exact: 0.0012,
+        google: 0.0012
       })
     })
 

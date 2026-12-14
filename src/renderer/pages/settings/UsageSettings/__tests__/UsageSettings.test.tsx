@@ -186,14 +186,24 @@ describe('UsageSettings', () => {
 
     it.each([1, 0])('reports the actual committed count of %i after a larger preview', async (affectedCount) => {
       mockDataApiService.get.mockResolvedValueOnce({ affectedCount: 3 })
-      mockDataApiService.post.mockResolvedValueOnce({ affectedCount })
+      const post = Promise.withResolvers<{ affectedCount: number }>()
+      mockDataApiService.post.mockReturnValueOnce(post.promise)
       render(<UsageSettings />)
       await userEvent.click(button())
       expect(mockDataApiService.post).not.toHaveBeenCalled()
-      await show.mock.calls[0][0].action()
-      expect(mockDataApiService.post).toHaveBeenCalledExactlyOnceWith(path, {})
-      if (affectedCount) expect(toast.success).toHaveBeenCalledWith('已重新计算 1 条用量记录的费用。')
-      else expect(toast.info).toHaveBeenCalledWith(i18n.t('settings.usage.recalculate.noChanges'))
+      const action = show.mock.calls[0][0].action()
+      expect(mockDataApiService.post).toHaveBeenCalledExactlyOnceWith(path, { waitForResult: true })
+      expect(toast.success).not.toHaveBeenCalled()
+      expect(toast.info).not.toHaveBeenCalled()
+      post.resolve({ affectedCount })
+      await action
+      if (affectedCount) {
+        expect(toast.success).toHaveBeenCalledExactlyOnceWith('已重新计算 1 条用量记录的费用。')
+        expect(toast.info).not.toHaveBeenCalled()
+      } else {
+        expect(toast.info).toHaveBeenCalledExactlyOnceWith(i18n.t('settings.usage.recalculate.noChanges'))
+        expect(toast.success).not.toHaveBeenCalled()
+      }
     })
 
     it('recovers from preview failure and offers only information when nothing changes', async () => {

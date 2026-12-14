@@ -1531,7 +1531,7 @@ function currentPricingModels() {
 }
 
 function resolveCurrentModel(
-  row: { providerId: string | null; modelId: string | null },
+  row: Pick<AiUsageRecordRow, 'providerId' | 'modelId' | 'recordKind' | 'modality'>,
   providerMap: ReadonlyMap<string, Provider>,
   modelsByProvider: ReadonlyMap<string, ReadonlyMap<string, Model>>
 ): { provider: Provider; model: Model } | null {
@@ -1544,7 +1544,10 @@ function resolveCurrentModel(
   if (direct) return { provider, model: direct }
 
   const legacyPrefix = `${row.providerId}::`
-  const candidate = row.modelId.startsWith(legacyPrefix) ? row.modelId.slice(legacyPrefix.length) : row.modelId
+  const candidate =
+    row.recordKind === 'legacy-aggregate' && row.modelId.startsWith(legacyPrefix)
+      ? row.modelId.slice(legacyPrefix.length)
+      : row.modelId
   if (candidate !== row.modelId) {
     const fromLegacyPrefix = exactModels.get(candidate)
     if (fromLegacyPrefix) return { provider, model: fromLegacyPrefix }
@@ -1553,6 +1556,8 @@ function resolveCurrentModel(
   if (!candidate.startsWith('models/')) {
     const googleCandidate = exactModels.get(`models/${candidate}`)
     if (googleCandidate) {
+      if (row.modality === 'embedding' && googleCandidate.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_EMBEDDINGS))
+        return null
       // Mirror resolveEffectiveEndpoint precedence without importing @main/ai.
       const effectiveEndpoint =
         googleCandidate.endpointTypes?.[0] ??
@@ -1603,16 +1608,22 @@ function recalculatedCost(
   const completedAt = new Date(row.createdAt)
   const defaultBilling = getDefaultProviderBilling(provider, model)
   const billing = provider.settings.billing ?? defaultBilling
+  const previousBilling = previous?.billing
+  const invocationStartUnknown =
+    previous?.invocationStartUnknown === true ||
+    (!previousBilling?.pricedAt &&
+      (previousBilling?.reason === 'peak_fallback' || previousBilling?.reason === 'unknown_start'))
   // Scheduled CherryIN settles at completion. Preserve an explicitly unknown start for peak fallback.
   const startedAt =
     billing?.source === 'cherryin' && billing.scheduleEnabled
       ? completedAt
-      : previous?.billing?.reason === 'peak_fallback' && !previous.billing.pricedAt
+      : invocationStartUnknown
         ? null
-        : (parseValidDate(previous?.billing?.pricedAt) ?? parseValidDate(previous?.capturedAt) ?? completedAt)
+        : (parseValidDate(previousBilling?.pricedAt) ?? parseValidDate(previous?.capturedAt) ?? completedAt)
   const resolved = resolveProviderBilling(model.pricing, billing, getRawModelId(model), startedAt, defaultBilling)
   const snapshot = createAiUsagePricingSnapshot(resolved.pricing, previous?.capturedAt ?? completedAt.toISOString())
   if (!snapshot) return
+  if (invocationStartUnknown) snapshot.invocationStartUnknown = true
   if (resolved.billing) snapshot.billing = resolved.billing
   if (previous?.isFreeQuota !== undefined) snapshot.isFreeQuota = previous.isFreeQuota
 

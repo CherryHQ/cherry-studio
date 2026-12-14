@@ -114,7 +114,12 @@ export class DataApiService implements ApiClient {
    * Send request via IPC with direct return and retry logic.
    * Uses DataApiError.isRetryable to determine if retry is appropriate.
    */
-  private async sendRequest<T>(request: DataRequest, retryCount = 0, readDeadline?: number): Promise<T> {
+  private async sendRequest<T>(
+    request: DataRequest,
+    retryCount = 0,
+    readDeadline?: number,
+    waitForResult = false
+  ): Promise<T> {
     if (!window.api.dataApi.request) {
       throw DataApiErrorFactory.create(ErrorCode.SERVICE_UNAVAILABLE, 'Data API not available')
     }
@@ -149,15 +154,18 @@ export class DataApiService implements ApiClient {
       // IPC invoke cannot be cancelled. Reads spend their recovery budget on the
       // original response instead of sending overlapping retries after three seconds.
       let timeoutId: ReturnType<typeof setTimeout> | undefined
-      const response = await Promise.race([
-        window.api.dataApi.request(request),
-        new Promise<never>((_, reject) => {
-          timeoutId = setTimeout(() => {
-            didTimeout = true
-            reject(DataApiErrorFactory.timeout(request.path, timeoutMs, requestContext))
-          }, timeoutMs)
-        })
-      ]).finally(() => clearTimeout(timeoutId))
+      const pending = window.api.dataApi.request(request)
+      const response = waitForResult
+        ? await pending
+        : await Promise.race([
+            pending,
+            new Promise<never>((_, reject) => {
+              timeoutId = setTimeout(() => {
+                didTimeout = true
+                reject(DataApiErrorFactory.timeout(request.path, timeoutMs, requestContext))
+              }, timeoutMs)
+            })
+          ]).finally(() => clearTimeout(timeoutId))
 
       if (response.error) {
         // Reconstruct DataApiError from serialized response
@@ -196,6 +204,7 @@ export class DataApiService implements ApiClient {
 
       // Check if should retry using the error's built-in isRetryable getter
       if (
+        !waitForResult &&
         retryCount < this.defaultRetryOptions.maxRetries &&
         apiError.isRetryable &&
         !(readDeadline !== undefined && didTimeout)
@@ -241,6 +250,7 @@ export class DataApiService implements ApiClient {
       body?: any
       headers?: Record<string, string>
       metadata?: Record<string, any>
+      waitForResult?: boolean
     } = {}
   ): Promise<T> {
     const { params, body, headers, metadata } = options
@@ -271,7 +281,7 @@ export class DataApiService implements ApiClient {
       readDeadline = Date.now() + budget
     }
 
-    return this.sendRequest<T>(request, 0, readDeadline).catch((error) => {
+    return this.sendRequest<T>(request, 0, readDeadline, options.waitForResult).catch((error) => {
       logger.error(`Request failed: ${method} ${path}`, error)
       throw toDataApiError(error, `${method} ${path}`)
     })
@@ -299,12 +309,15 @@ export class DataApiService implements ApiClient {
   async post<TPath extends ConcreteApiPaths>(
     path: TPath,
     options: {
+      /** Wait for the original IPC response without a local timeout or retries. */
+      waitForResult?: boolean
       body?: BodyForPath<TPath, 'POST'>
       query?: QueryParamsForPath<TPath, 'POST'>
       headers?: Record<string, string>
     }
   ): Promise<ResponseForPath<TPath, 'POST'>> {
     return this.makeRequest<ResponseForPath<TPath, 'POST'>>('POST', path, {
+      waitForResult: options.waitForResult,
       params: options.query,
       body: options.body,
       headers: options.headers

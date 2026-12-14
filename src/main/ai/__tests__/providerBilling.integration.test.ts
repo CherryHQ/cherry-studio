@@ -21,8 +21,10 @@ import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { createAiUsageCaptureContext } from '@main/ai/utils/usageCapture'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { AiUsagePricingSnapshotSchema } from '@shared/data/types/aiUsageRecord'
 import { ENDPOINT_TYPE, type EndpointType, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { ProviderBilling } from '@shared/data/types/providerBilling'
+import { getRawModelId } from '@shared/utils/model'
 
 import { AiService } from '../AiService'
 import type * as CustomFetchModule from '../utils/customFetch'
@@ -1071,13 +1073,16 @@ describe('provider billing through AiService and the real SDK', () => {
     }
   })
 
-  it('uses frozen peak pricing when invocation time is unknown while preserving trusted reported costs', () => {
+  it.each([
+    { mode: 'disabled', intermediate: { ...billing, scheduleEnabled: false, defaultMultiplier: 4 }, cost: 0.032 },
+    { mode: 'reset', intermediate: null, cost: 0.008 }
+  ])('preserves unknown starts and reported costs after billing is $mode and restored', ({ intermediate, cost }) => {
     vi.setSystemTime(new Date('2026-10-11T23:00:00+08:00'))
     const provider = providerService.getByProviderId('billing-group')
     const model = modelService.getByKey('billing-group', 'model')
     const context = createAiUsageCaptureContext({
       providerId: provider.id,
-      modelId: model.id,
+      modelId: getRawModelId(model),
       pricing: model.pricing,
       billing: provider.settings?.billing,
       invocationStartedAt: null,
@@ -1101,14 +1106,41 @@ describe('provider billing through AiService and the real SDK', () => {
     ])
     expect(context.pricingSnapshot?.billing?.pricedAt).toBeUndefined()
     providerService.update('billing-group', { providerSettings: { billing: { ...billing, defaultMultiplier: 3 } } })
-    expect(aiUsageRecordService.recalculateCosts()).toEqual({ affectedCount: 1 })
-    const updated = dbh.db
-      .select()
-      .from(aiUsageRecordTable)
-      .where(eq(aiUsageRecordTable.requestId, 'unknown-time:computed'))
-      .get()
+    const read = (kind: string) =>
+      dbh.db
+        .select()
+        .from(aiUsageRecordTable)
+        .where(eq(aiUsageRecordTable.requestId, `unknown-time:${kind}`))
+        .get()
+    const reported = read('reported')
+    function recalculate() {
+      expect(aiUsageRecordService.previewCostRecalculation()).toEqual({ affectedCount: 1 })
+      expect(aiUsageRecordService.recalculateCosts()).toEqual({ affectedCount: 1 })
+      expect(read('reported')).toEqual(reported)
+      return read('computed')
+    }
+    const updated = recalculate()
     expect(updated).toMatchObject({ cost: 0.024, pricingSnapshot: { billing: { reason: 'peak_fallback' } } })
     expect(updated?.pricingSnapshot?.billing?.pricedAt).toBeUndefined()
+    providerService.update('billing-group', { providerSettings: { billing: intermediate } })
+    const middle = recalculate()
+    expect(middle?.cost).toBe(cost)
+    providerService.update('billing-group', { providerSettings: { billing } })
+    const restored = recalculate()
+    expect(restored?.cost).toBe(0.016)
+    expect(restored?.pricingSnapshot).toMatchObject({
+      capturedAt: context.pricingSnapshot?.capturedAt,
+      invocationStartUnknown: true,
+      billing: { reason: 'peak_fallback', multiplier: 2 }
+    })
+    expect(restored?.pricingSnapshot?.billing?.pricedAt).toBeUndefined()
+    const snapshot = AiUsagePricingSnapshotSchema.parse(middle?.pricingSnapshot)
+    expect(snapshot.invocationStartUnknown).toBe(true)
+    expect(snapshot.capturedAt).toBe(context.pricingSnapshot?.capturedAt)
+    if (intermediate) expect(snapshot.billing).toMatchObject({ reason: 'default', multiplier: 4 })
+    else expect(snapshot.billing).toBeUndefined()
+    expect(snapshot.billing?.pricedAt).toBeUndefined()
+    expect(aiUsageRecordService.previewCostRecalculation()).toEqual({ affectedCount: 0 })
   })
 
   it('keeps request-start prices across midnight and configuration changes', async () => {

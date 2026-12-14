@@ -216,7 +216,7 @@ function UsageSettings() {
         content: `${t('settings.usage.recalculate.previewCount', { count })} ${t('settings.usage.recalculate.scopeNote')}`,
         okText: t('settings.usage.recalculate.confirm'),
         action: async () => {
-          const result = await dataApiService.post(path, {})
+          const result = await dataApiService.post(path, { waitForResult: true })
           if (result.affectedCount === 0) toast.info(noChanges)
           else toast.success(t('settings.usage.recalculate.success', { count: result.affectedCount }))
         }
