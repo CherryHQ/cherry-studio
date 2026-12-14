@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
@@ -72,7 +72,9 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx, readAgentSessionMessagePartIdsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskService } from '@data/services/AgentTaskService'
 import { mcpServerService } from '@data/services/McpServerService'
+import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
 import { runScopedAutoGc } from '@main/ai/agents/agentOrphanSweep'
 import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
@@ -93,7 +95,9 @@ import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
 import { serializeError } from '@main/ai/utils/serializeError'
+import { JobManager } from '@main/core/job/JobManager'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { SchedulerService } from '@main/core/scheduler/SchedulerService'
 import { ConversationImportService } from '@main/services/conversationImport/ConversationImportService'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import * as commandResolver from '@main/utils/commandResolver'
@@ -1471,7 +1475,7 @@ describe('desktop Pi Durable connection', () => {
     runtimeDriverRegistry.register(driver)
     const iterators = vi.spyOn(connection.events, Symbol.asyncIterator)
     service.adoptDurableConnection(input, root, connection)
-    return { user, root, connection, service, iterators }
+    return { user, sibling, root, connection, service, iterators }
   }
 
   it('keeps the active scoped topic, decision and stop target after selecting a recovered root', async () => {
@@ -2452,7 +2456,7 @@ describe('desktop Pi Durable connection', () => {
     expect(toolApprovalRegistry.size()).toBe(0)
   })
 
-  describe('MCP Auto Approve in auto mode', () => {
+  describe('MCP and native file approval', () => {
     function mountApprovalTools() {
       const allowed = 'allowed_tool'
       const restricted = 'restricted_tool'
@@ -2510,6 +2514,100 @@ describe('desktop Pi Durable connection', () => {
     })
 
     const callTool = (id: string, name: string, args = {}) => assistantReply([toolCallPart(id, name, args)], 'toolUse')
+
+    it('denies a cron update from an adopted secondary root without a grant while the foreground is interactive', async () => {
+      const { user, sibling, root, connection, service } = await recoveredSecondaryRoot()
+      const { sessionId, agentId } = input
+      const scheduler = new SchedulerService()
+      const jobs = new JobManager()
+      const tasks = new AgentJobsService()
+      MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+      MockApplicationUtils.setService('SchedulerService', scheduler)
+      MockApplicationUtils.setService('JobManager', jobs)
+      MockApplicationUtils.setService('AgentJobsService', tasks)
+      try {
+        await scheduler._doInit()
+        await jobs._doInit()
+        await tasks._doInit()
+        const task = tasks.createTask(agentId, {
+          name: 'report',
+          prompt: 'Original instructions',
+          timeoutMinutes: 10,
+          trigger: { kind: 'interval', ms: 3_600_000 },
+          workspace: { type: 'system' }
+        })
+        const cron = 'mcp__cherry_tools__cron'
+        const search = () => callTool('search', 'tool_search', { query: cron, limit: 1 })
+        const update = (message: string) => callTool('update', cron, { action: 'update', id: task.id, message })
+        const held = gate()
+        script = respondingModel(() => held.wait(search()))
+        const assistant = messages.saveMessage({
+          sessionId,
+          parentId: sibling.id,
+          message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+        })
+        const run = service.beginTurn({
+          ...input,
+          agentType: 'pi-durable',
+          topicId: `agent-session:${sessionId}`,
+          assistantMessageId: assistant.id,
+          userMessage: sibling
+        })
+        const signal = run.abortController.signal
+        const source = service.openTurnStream({ sessionId, turnId: run.turnId, signal })
+        const foreground = pipeMessageStream(
+          source,
+          signal,
+          { id: assistant.id, role: 'assistant' },
+          () => {},
+          () => {},
+          () => {}
+        )
+        try {
+          await held.reached
+          expect(service.getInteractionState(sessionId)).toMatchObject({
+            currentTurn: 'interactive',
+            userResponse: 'stream'
+          })
+          expect(service.getInteractionState(sessionId, root.id)).toMatchObject({
+            currentTurn: 'none',
+            userResponse: 'unavailable'
+          })
+          setScript([search(), update('Secondary instructions'), assistantReply('Secondary done')])
+          const secondary = script
+          await connection.send({ message: user })
+          await expect.poll(() => secondary.calls.length).toBe(3)
+          expect.soft(agentTaskService.getTask(agentId, task.id)?.prompt).toBe(task.prompt)
+          expect.soft(secondary.calls[2].messages).toContainEqual(
+            expect.objectContaining({
+              role: 'toolResult',
+              toolName: cron,
+              isError: true,
+              content: [
+                expect.objectContaining({
+                  text: expect.stringContaining('cannot create, update, or remove scheduled tasks')
+                })
+              ]
+            })
+          )
+        } finally {
+          setScript([update('Foreground instructions'), assistantReply('Foreground done')])
+          held.open()
+          await foreground
+        }
+        expect(script.calls.at(-1)?.messages).toContainEqual(
+          expect.objectContaining({ role: 'toolResult', toolName: cron, isError: false })
+        )
+        expect(agentTaskService.getTask(agentId, task.id)?.prompt).toBe('Foreground instructions')
+      } finally {
+        await service._doDestroy()
+        await tasks._doStop()
+        await jobs._doStop()
+        await scheduler._doStop()
+        MockApplicationUtils.resetServices()
+        BaseService.resetInstances()
+      }
+    })
 
     it('executes only approved MCP calls and applies saved policy changes on the same connection', async () => {
       const { server, allowed, counts, allowedPiName, restrictedPiName, search } = mountApprovalTools()
@@ -2576,6 +2674,81 @@ describe('desktop Pi Durable connection', () => {
       expect(events.filter((event) => event.type === 'error')).toEqual([])
       expect(approvalEvents()).toHaveLength(1)
       expect(counts).toEqual({ allowed: 2, restricted: 2 })
+    })
+
+    it.each(['default', 'acceptEdits', 'auto'] as const)(
+      'executes authorized headless MCP and file calls in %s',
+      async (mode) => {
+        const { server, counts, allowedPiName, restrictedPiName, search } = mountApprovalTools()
+        snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: mode }
+        input.headless = true
+        mocks.interaction.mockReturnValue({
+          currentTurn: 'headless',
+          userResponse: 'unavailable',
+          autoApproveHeadlessTools: true
+        })
+        const path = `task-${mode}.txt`
+        setScript([
+          search,
+          callTool('allowed', allowedPiName),
+          callTool('restricted', restrictedPiName),
+          callTool('nested', 'codemode', { code: `await tools.${restrictedPiName}({})` }),
+          callTool('create', 'write', { path, content: 'initial' }),
+          callTool('update', 'edit', { path, edits: [{ oldText: 'initial', newText: 'edited' }] }),
+          assistantReply('Finished')
+        ])
+        const { connection, events } = await connect()
+        await connection.send({ message: message('Use both tools and edit a new file') })
+        await done(events, APPROVAL_WAIT.timeout)
+        expect(events.filter((event) => event.type === 'error' || event.type === 'tool-approval-request')).toEqual([])
+        expect(toolApprovalRegistry.size()).toBe(0)
+        expect.soft(counts).toEqual({ allowed: 1, restricted: 0 })
+        const messages = script.calls.at(-1)!.messages
+        for (const toolCallId of ['allowed', 'create', 'update']) {
+          expect(messages).toContainEqual(expect.objectContaining({ role: 'toolResult', toolCallId, isError: false }))
+        }
+        for (const toolCallId of ['restricted', 'nested']) {
+          expect(messages).toContainEqual(
+            expect.objectContaining({
+              role: 'toolResult',
+              toolCallId,
+              isError: true,
+              content: expect.arrayContaining([
+                expect.objectContaining({ text: expect.stringContaining(MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL) })
+              ])
+            })
+          )
+        }
+        expect(readFileSync(join(directory, path), 'utf8')).toBe('edited')
+        expect(mcpServerService.getById(server.id).disabledAutoApproveTools).toEqual(['restricted_tool'])
+      }
+    )
+
+    it('keeps authorized headless writes inside native roots', async () => {
+      const outside = await realpath(tempDir('outside-pi'))
+      symlinkSync(outside, join(directory, 'escape'), process.platform === 'win32' ? 'junction' : 'dir')
+      snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'default' }
+      input.headless = true
+      mocks.interaction.mockReturnValue({
+        currentTurn: 'headless',
+        userResponse: 'unavailable',
+        autoApproveHeadlessTools: true
+      })
+      setScript([
+        callTool('direct', 'write', { path: join(outside, 'direct.txt'), content: 'outside' }),
+        callTool('linked', 'write', { path: 'escape/linked.txt', content: 'outside' }),
+        assistantReply('Finished')
+      ])
+      const { connection, events } = await connect()
+      await connection.send({ message: message('Try both outside paths') })
+      await done(events, APPROVAL_WAIT.timeout)
+      for (const toolCallId of ['direct', 'linked']) {
+        expect(script.calls.at(-1)!.messages).toContainEqual(
+          expect.objectContaining({ role: 'toolResult', toolCallId, isError: true })
+        )
+        expect(existsSync(join(outside, `${toolCallId}.txt`))).toBe(false)
+      }
+      expect(events.filter((event) => event.type === 'tool-approval-request')).toEqual([])
     })
 
     it('returns unattended denials for direct and nested MCP calls to the next model request', async () => {
