@@ -3,12 +3,40 @@ import { describe, expect, it } from 'vitest'
 import {
   classifyErrorCategory,
   extractHttpStatus,
+  extractProviderRejectionStatus,
   extractProviderRequestStatus,
   isMcpErrorMessage,
   isProxyErrorMessage,
   isQuotaErrorMessage,
   parseInsufficientCreditMaxTokens
 } from '../errorCategory'
+
+describe('Work gateway rejection status', () => {
+  const provider = `cherry-gateway/${'a'.repeat(64)}`
+
+  it.each([400, 403])('recovers HTTP %i only from a leading rejection', (status) => {
+    expect(extractProviderRejectionStatus(`${status}: {}`)).toBe(status)
+    for (const name of [provider, 'OpenAI', 'cherry-gateway/session/uuid']) {
+      expect(extractProviderRejectionStatus(`${name} API error (${status}): {}`)).toBe(status)
+    }
+  })
+
+  it.each([
+    ...[400, 403, 404, 500].map((status) => `The supplied image URL returned HTTP ${status}`),
+    '403: denied',
+    '403 {}',
+    'OpenAI API error (400): denied',
+    'Azure OpenAI API error (403): {}',
+    'Provider "foo API error (400): {}"',
+    'The supplied image URL returned API error (400): {}',
+    'Error code: 400-01',
+    'Error code: 429 - Too many requests',
+    '500: {"error":{"message":"read ECONNRESET"}}',
+    `${provider} API error (504): {"error":{"message":"Upstream stream aborted"}}`
+  ])('does not recover a rejection from %s', (text) => {
+    expect(extractProviderRejectionStatus(text)).toBeUndefined()
+  })
+})
 
 describe('classifyErrorCategory unusable API responses', () => {
   const text =

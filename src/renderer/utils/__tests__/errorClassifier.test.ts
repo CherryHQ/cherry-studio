@@ -342,6 +342,83 @@ describe('classifyError', () => {
     }
   )
 
+  const gateway = `cherry-gateway/${'a'.repeat(64)} API error`
+  const poolBody =
+    '{"error":{"message":"No pool key with enough balance for this request. Retry shortly.","type":"server_error","code":"bad_request"}}'
+
+  describe.each(['bare', 'Responses'])('%s Work gateway', (format) => {
+    it.each([
+      [400, poolBody, 'bad_request'],
+      [
+        403,
+        '{"type":"error","error":{"type":"permission_error","code":"AMD_ACCESS_DENIED","message":"AMD denied access to this model."}}',
+        'permission'
+      ],
+      [
+        403,
+        '{"error":{"type":"new_api_error","message":"insufficient user quota, remaining balance: $0.000000 (request id: <redacted>)"},"type":"error"}',
+        'quota'
+      ],
+      [500, '{"error":{"message":"read ECONNRESET"}}', 'stream'],
+      [504, '{"error":{"message":"Upstream stream aborted"}}', 'stream']
+    ] as const)('diagnoses Work gateway %i with %s as %s', (status, body, category) => {
+      const prefix = format === 'bare' ? `${status}:` : `${gateway} (${status}):`
+      const error = serializeError(Object.assign(new Error(`${prefix} ${body}`), { reason: 'model-error' }))
+      expect(classifyError({ ...error, streamStage: 'response-stream' }, 'custom')).toEqual({
+        category,
+        i18nKey: `error.diagnosis.${category}`,
+        navTarget: category === 'stream' ? null : '/settings/provider?id=custom'
+      })
+    })
+  })
+
+  it('keeps a structured pool rejection on provider settings', () => {
+    const error = serializeError(
+      new APICallError({
+        message: 'No pool key with enough balance for this request. Retry shortly.',
+        statusCode: 400,
+        responseBody: poolBody,
+        url: 'https://gateway.example/v1/responses',
+        requestBodyValues: {}
+      })
+    )
+    expect(classifyError(error, 'custom')).toEqual({
+      category: 'bad_request',
+      i18nKey: 'error.diagnosis.bad_request',
+      navTarget: '/settings/provider?id=custom'
+    })
+  })
+
+  it.each([
+    [200, 'unknown'],
+    [401, 'auth'],
+    [403, 'permission'],
+    [429, 'rate_limit'],
+    [503, 'server']
+  ] as const)('prefers structured HTTP %i over a conflicting gateway rejection', (statusCode, category) => {
+    const message = statusCode === 401 ? '403: {}' : `${gateway} (400): ${poolBody}`
+    expect(classifyError(makeError({ statusCode, message })).category).toBe(category)
+  })
+
+  it.each([
+    { message: '', responseBody: `${gateway} (400): ${poolBody}` },
+    { message: '', data: `${gateway} (400): ${poolBody}` },
+    {
+      message: '',
+      responseBody:
+        '403: {"type":"error","error":{"type":"permission_error","code":"AMD_ACCESS_DENIED","message":"AMD denied access to this model."}}'
+    },
+    { message: 'The supplied image URL returned API error (400): {"error":{"message":"x"}}' },
+    { message: 'Provider "foo API error (400): {}" cannot be routed through the internal gateway for pi agents' }
+  ])('ignores gateway markers outside the message prefix (%j)', (fields) => {
+    expect(classifyError(makeError(fields)).category).toBe('unknown')
+  })
+
+  it('keeps a Responses image fetch reset out of stream guidance', () => {
+    const message = `${gateway} (400): {"error":{"message":"image fetch failed: connection reset by peer"}}`
+    expect(classifyError(makeError({ message })).category).toBe('bad_request')
+  })
+
   // #24565: Pi internal gateway routing refusals must not fall back to generic stream/network guidance.
   it.each([
     'Provider "deepseek" cannot be routed through the internal gateway for pi agents',
@@ -360,6 +437,7 @@ describe('classifyError', () => {
 
   it.each([
     [null, `HTTP 400: ${piRefusal}`],
+    [null, `${gateway} (400): ${JSON.stringify({ error: { message: piRefusal } })}`],
     [null, `400: ${piRefusal}`],
     ['StreamError', `Error code: 400 - ${piRefusal}`],
     [

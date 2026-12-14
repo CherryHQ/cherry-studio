@@ -1364,6 +1364,62 @@ required service tier.`
     }
   )
 
+  describe.each(['bare', 'Responses'])('%s Work gateway', (format) => {
+    it.each([
+      [
+        400,
+        'bad_request',
+        '{"error":{"message":"No pool key with enough balance for this request. Retry shortly.","type":"server_error","code":"bad_request"}}',
+        'No pool key with enough balance for this request. Retry shortly.'
+      ],
+      [
+        403,
+        'permission',
+        '{"type":"error","error":{"type":"permission_error","code":"AMD_ACCESS_DENIED","message":"AMD denied access to this model."}}',
+        'AMD denied access to this model.'
+      ],
+      [
+        403,
+        'quota',
+        '{"error":{"type":"new_api_error","message":"insufficient user quota, remaining balance: $0.000000 (request id: <redacted>)"},"type":"error"}',
+        'insufficient user quota, remaining balance: $0.000000 (request id: <redacted>)'
+      ]
+    ] as const)('shows the %i %s diagnosis and provider message', (status, category, body, detail) => {
+      const rejection =
+        format === 'bare' ? `${status}: ${body}` : `cherry-gateway/${'a'.repeat(64)} API error (${status}): ${body}`
+      mocks.actions = { navigateErrorTarget: vi.fn() }
+      mocks.translations = new Map(Object.entries(enUS))
+      mocks.translations.set('HTTP 400', enUS['error.http.400'])
+      const error = serializeError(Object.assign(new Error(rejection), { reason: 'model-error' }))
+      render(
+        <ErrorBlock
+          partId="part-1"
+          error={{ ...error, streamStage: 'response-stream' }}
+          message={{ ...message, status: 'error' }}
+        />
+      )
+      expect(screen.getByText(enUS[`error.diagnosis.${category}`])).toBeVisible()
+      expect(screen.getByText(detail)).toBeVisible()
+      expect(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL })).toBeVisible()
+      expect(screen.queryByText(enUS['error.diagnosis.stream'])).not.toBeInTheDocument()
+      expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
+      if (status === 400) expect(screen.queryByText(enUS['error.diagnosis.quota'])).not.toBeInTheDocument()
+    })
+  })
+
+  it.each([
+    [500, 'read ECONNRESET'],
+    [504, 'Upstream stream aborted']
+  ] as const)('shows a transport interruption inside a Responses %i wrapper', (status, detail) => {
+    mocks.translations = new Map(Object.entries(enUS))
+    const body = JSON.stringify({ error: { message: detail }, trace: 'private trace' })
+    const error = serializeError(new Error(`cherry-gateway/${'a'.repeat(64)} API error (${status}): ${body}`))
+    render(<ErrorBlock partId="part-1" error={error} message={message} />)
+    expect(screen.getByText(enUS['error.diagnosis.stream'])).toBeVisible()
+    expect(screen.getByText(detail)).toBeVisible()
+    expect(screen.queryByText(/private trace/)).not.toBeInTheDocument()
+  })
+
   it('shows a gateway pool balance rejection with its retry instruction instead of network or recharge advice', () => {
     const providerMessage = 'No pool key with enough balance for this request. Retry shortly.'
     const rejection = `400: ${JSON.stringify({ error: { message: providerMessage, type: 'server_error', code: 'bad_request' } })}`

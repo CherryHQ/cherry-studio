@@ -4373,9 +4373,16 @@ describe('AiStreamManager', () => {
       }
     )
 
-    it('recovers the provider HTTP status from chunk text so a 400 is not relabeled as a stream error', async () => {
+    const imageLimit = '400: At most 3 image(s) may be provided in one prompt. (parameter=image)'
+    it.each([
+      [400, imageLimit, imageLimit],
+      [
+        403,
+        '403: {"type":"error","error":{"type":"permission_error","code":"AMD_ACCESS_DENIED","message":"AMD denied access to this model."}}',
+        'AMD denied access to this model.'
+      ]
+    ] as const)('preserves HTTP %i in stream errors', async (statusCode, errorText, message) => {
       vi.useRealTimers()
-      const errorText = '400: At most 3 image(s) may be provided in one prompt. (parameter=image)'
       const controlled = controlledStream()
       mockStreamText.mockResolvedValueOnce(controlled.stream)
       const listener = new FakeListener('l:a')
@@ -4396,10 +4403,10 @@ describe('AiStreamManager', () => {
       await vi.waitFor(() => expect(listener.errorResults).toHaveLength(1))
       expect(listener.errorResults[0].error).toEqual({
         name: 'StreamError',
-        message: errorText,
+        message,
         stack: null,
         streamStage: 'response-stream',
-        statusCode: 400
+        statusCode
       })
       mgr.detachProjection(sender, 'subscription')
       sender.emit('destroyed')
