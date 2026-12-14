@@ -4,6 +4,8 @@ Status: proposed
 
 English | [中文](2026-11-12-remote-task-api.zh.md)
 
+Partially superseded by [Scheduled task background runs](2026-12-05-scheduled-task-background-runs.md): the run list reads the run audit, a completed run points at its report conversation, and the heartbeat exclusion ends with the heartbeat.
+
 ## Problem
 
 Scheduled task results became undiscoverable through the ordinary-session filter shared by remote `agent.sessions.list`. Tasks and executions already exist in the scheduler database; adding a second remote task model would introduce inconsistent state.

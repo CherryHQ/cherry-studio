@@ -4,6 +4,8 @@ Status: proposed
 
 English | [中文](2026-10-31-scheduled-tasks-page.zh.md)
 
+Partially superseded by [Scheduled task background runs](2026-12-05-scheduled-task-background-runs.md): bound and report conversations are listed with ordinary Agent conversations, and the heartbeat exclusion ends with the heartbeat.
+
 ## Problem
 
 At the planning baseline, scheduled tasks were available through settings, without a dedicated global-sidebar page for selecting a task and continuing its associated conversation.

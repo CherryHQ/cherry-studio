@@ -13,16 +13,17 @@ At baseline `327d21e959` (`origin/main`):
 3. **A reused conversation loses runs while the user is chatting.** A fire into a busy reused session does not start and is recorded as `Skipped (session busy)` (`requireIdle` in `startAgentSessionRun`).
 4. **Runs are not auditable.** Run history is derived from `job` rows, which terminal-state GC removes after seven days (`GC_TERMINAL_TTL_MS` in [JobManager.ts](../../../../src/main/core/job/JobManager.ts)). Agent tasks use `skip-missed` catch-up ([AgentJobsService.ts](../../../../src/main/ai/agents/AgentJobsService.ts)) and the `agent.task` handler implements no `onMissed`, so a fire missed while Cherry Studio was not running leaves no record. A circuit-breaker pause exists only as schedule metadata.
 5. **The Agent cannot read run history.** The `cron` tool offers only `add`, `update`, `list` and `remove` ([cherryAutonomyTools.ts](../../../../src/main/ai/mcp/servers/cherryAutonomyTools.ts)), so an Agent asked why a task did not run has nothing to look up.
+6. **The heartbeat is a hidden scheduled task with nowhere to report.** An Agent's heartbeat is an `agent.task` schedule that [heartbeatSchedule.ts](../../../../src/main/ai/agents/heartbeatSchedule.ts) derives from the Agent's `heartbeat_*` settings and identifies by a reserved prompt. Each fire reads `heartbeat.md` from the Agent's data directory and runs in an isolated background session. The schedule has no channel recipients, so `notify`, which is mounted only with recipients, is missing although the heartbeat framing asks for it. The only trace a user sees is a task-result notification titled with the internal schedule name, whose target the task page cannot open. Task listings, the remote Task API, Agent statistics and the run audit each carry an exception for it. The concept came with CherryClaw (#13359) from OpenClaw, where a heartbeat ran in the main session and alerted the last used channel; OpenClaw 2026.11.13 retired it into ordinary automation jobs.
 
 ## Proposal
 
 ### Scope
 
-This Spec fixes the technical contract: where a run executes, which context it starts from, how it ends with a summary and a report, how the report reaches a conversation, overlap, workspace sharing, list eligibility, the run audit and the Agent's query surface. Presentation and policy follow the product direction in #27567: the option copy (「使用已有会话」 and 「新建会话」), the report marker, the sidebar status slot, the management page that replaces today's task page, notification policy, how a user switches options, cleanup of report conversations, and deletion UX. This Spec states only what the contract needs from them.
+This Spec fixes the technical contract: where a run executes, which context it starts from, how it ends with a summary and a report, how the report reaches a conversation, overlap, workspace sharing, list eligibility, the run audit and the Agent's query surface. Presentation and policy follow the product direction in #27567: the option copy (「使用已有会话」 and 「新建会话」), the report marker, the sidebar status slot, the management page that replaces today's task page, notification policy, how a user switches options, cleanup of report conversations, and deletion UX. This Spec states only what the contract needs from them. It also retires the Agent heartbeat (§9).
 
 ### 1. Every fire runs in a background session
 
-- Every fire of a non-heartbeat task, including catch-up and run-now, runs in a new `background` session owned by the task (`taskId`). The run's process stays in that session and never enters a conversation.
+- Every fire of a task, including catch-up and run-now, runs in a new `background` session owned by the task (`taskId`). The run's process stays in that session and never enters a conversation.
 - The task's session option decides where the run starts and where its report goes:
 
 | Option | Storage | The run starts from | The report is delivered to |
@@ -31,7 +32,6 @@ This Spec fixes the technical contract: where a run executes, which context it s
 | New session | `reuseSession` off | Empty context | A new conversation created for that report (§4) |
 
 - Storage and flags stay as they are. Losing the bound conversation keeps today's rebinding behavior and the [session picker](2026-11-13-scheduled-task-session-picker.md) rules.
-- Heartbeat keeps its background session and delivers no report.
 - Channel subscribers receive the receiving Agent's relay reply (§4), never the report or the run's stream, so a channel message is sent once the relay turn has replied. A run without a report sends nothing to channels. The existing `[Task failed]` notice is unchanged.
 
 ### 2. Existing session: fork the bound conversation
@@ -49,7 +49,7 @@ This Spec fixes the technical contract: where a run executes, which context it s
 
 - A run ends with a result checked against one JSON schema: a required `summary`, one sentence written for the user, and a `report`, which is text written for the receiving Agent, or null when the Agent decides nothing is worth reporting. Cherry appends a fixed instruction to the run prompt that explains both fields.
 - The summary is for the user. It is stored in the run record (§7) and shown on the management page, and it never enters a conversation. The report is for the Agent and needs no human-readable form; the user reads the relay reply instead (§4).
-- Each runtime enforces the schema at the end of the turn: Claude Code through the Agent SDK's `outputFormat`, and Codex through `outputSchema` on `turn/start` ([protocol.ts](../../../../packages/agent-runtime-codex/src/protocol.ts)). Pi Durable is Cherry's own runtime and applies the same check to its final turn. ACP has no output schema, so ACP Agents return the same object as JSON in the final reply, which relies on the prompt alone. A Cherry tool would not reach local runtimes.
+- Each runtime enforces the schema at the end of the turn: Claude Code through the Agent SDK's `outputFormat`, and Codex through `outputSchema` on `turn/start` ([protocol.ts](../../../../packages/agent-runtime-codex/src/protocol.ts)). Pi Durable is Cherry's own runtime and applies the same check to its final turn. On Claude Code, a turn that exhausts the SDK's structured-output retries counts as a finished run without a valid result, not as a failure. ACP has no output schema, so ACP Agents return the same object as JSON in the final reply, which relies on the prompt alone. A Cherry tool would not reach local runtimes.
 - A run that finishes its work without a valid result keeps its trimmed final reply as the report, so a malformed result never drops a report, and it records no summary. An empty final reply counts as a run without a report.
 - A completed run whose report is null settles as `completed` without a report and delivers nothing.
 - Failed, cancelled, timed-out, skipped, coalesced and missed runs deliver nothing. They appear in the audit with their reason, on the management page and in the existing failure notifications, and they stay out of conversation context.
@@ -60,7 +60,8 @@ This Spec fixes the technical contract: where a run executes, which context it s
 - Dispatch wakes the receiving Agent for one relay turn: it reads the report as a delivery message addressed to it and replies to the user. The user reads that reply, not the report. The delivery and the relay reply enter the conversation's native history, so the user's next message and the next fork both see the report. The bound conversation accumulates reports and relays, not run process.
 - The delivery envelope gains a typed scheduled-run discriminator carrying the task and run ids, next to the existing delegation discriminator. The renderer shows such a delivery as a one-line marker naming the task and the fire time, linked to the run record, and never shows the report text. The marker reads the envelope snapshot, so it stays readable after the run session is deleted, which for a completed run happens right after delivery (§7).
 - New session: the conversation is created only when there is a report. It is named from the task and the fire time and listed as an ordinary conversation of the Agent. It shares the run's workspace (§6). Its `taskId` stays empty; the audit row links it to the run.
-- A relay turn that fails leaves the delivery and its error in the conversation, as any failed delivery does, and the audit records the relay failure.
+- A relay turn that fails leaves the delivery and its error in the conversation, as any failed delivery does, and the audit records `relay-failed`.
+- A report whose delivery is not accepted, because its target conversation was deleted or delivery writes are paused for a backup, a trash purge or a lifecycle operation, is recorded as `undelivered`. Its run session holds the only copy and follows the 7-day retention.
 
 ### 5. Start time and overlap
 
@@ -68,7 +69,7 @@ This Spec fixes the technical contract: where a run executes, which context it s
 - Existing-session runs are not serialized against earlier reports. A run forks the bound conversation as it stands when the run starts (§2). If the previous report is still waiting for the conversation to become idle, the fork does not include it; the relay turns in the bound conversation still see both reports.
 - A run of a task never starts while another run of the same task is running. Such a run is audited as `coalesced` and does not start. Today nothing prevents two runs of one task from running at once.
 - A busy bound conversation never delays or skips a run. The run starts in its own session, and only the delivery waits for the conversation to be idle.
-- `skipped` remains only for conditions where running is wrong: a disabled owner, a disabled heartbeat or missing `heartbeat.md`, or an untrusted Agent data path.
+- `skipped` remains only for a disabled owner, where running is wrong.
 
 ### 6. Shared workspaces and list eligibility
 
@@ -81,14 +82,14 @@ This Spec fixes the technical contract: where a run executes, which context it s
 
 ### 7. Run audit: an `agent_task_run` table
 
-A new business table owned by the Agent task domain records every run of a task, independent of `job` GC. Heartbeat runs are not recorded: a heartbeat fires every few minutes per Agent and is not a task the user manages.
+A new business table owned by the Agent task domain records every run of a task, independent of `job` GC.
 
 | Column | Meaning |
 |---|---|
 | `id` | Run identifier |
 | `taskId` | `job_schedule.id`, `ON DELETE CASCADE` |
 | `agentId` | Owning Agent, for Agent-scoped queries |
-| `jobId` | Soft reference to the job row (no FK; job rows are collected), unique when present |
+| `jobId` | Soft reference to the job row (no FK; job rows are collected); equals `id` when present |
 | `trigger` | `schedule`, `catch-up`, `manual` or `missed` |
 | `status` | `queued`, `running`, `completed`, `failed`, `cancelled`, `interrupted`, `skipped`, `missed` or `coalesced` |
 | `reasonCode`, `reason` | Skip, failure, coalescing or miss explanation |
@@ -96,25 +97,36 @@ A new business table owned by the Agent task domain records every run of a task,
 | `scheduledAt`, `startedAt`, `finishedAt` | Planned and actual times |
 | `runSessionId` | The run's background session, `ON DELETE SET NULL` |
 | `contextSource`, `contextReason` | `fork` or `fresh`, and why a run of an existing-session task started fresh |
-| `report` | `none`, `pending`, `relayed` or `relay-failed` |
+| `report` | `none`, `pending`, `relayed`, `relay-failed` or `undelivered` |
 | `reportSessionId`, `reportMessageId` | The conversation and the delivery message that carry the report, `ON DELETE SET NULL` |
 | `summary` | The run's one-sentence summary for the user (§3); empty when the run did not complete or ended without a valid result |
 
 - Write points: upsert by `jobId` at enqueue, start, settlement and relay. `onMissed` writes one `missed` row per startup catch-up detection, carrying `missedCount`, the number of due times missed, and `lastFireAt`, and executes nothing. At startup, a reconciliation pass repairs rows whose terminal write was lost, using surviving job rows.
-- Retention: audit rows are kept for 180 days. A completed run's session is permanently deleted through the existing permanent session deletion path as soon as its report is accepted for delivery or the run ends without a report. The delivery lives in the receiving conversation and names its sender only by a soft reference (`deliverySenderSessionId` in [agentSessionMessage.ts](../../../../src/main/data/db/schemas/agentSessionMessage.ts)), so it survives the deletion. Sessions of runs that did not complete, including failures, timeouts, interruptions and cancellations, are kept for 7 days so the failure can be investigated from the run record, then deleted the same way. So is the session of a completed run whose report could not be accepted. Audit rows remain with `runSessionId` cleared. Deleting a run session never removes a workspace another session references (§6), and retention never deletes a bound or report conversation. A recurring sweep owned by `AgentJobsService` enforces the 7-day and 180-day limits in bounded batches and deletes completed run sessions whose immediate deletion was lost to a crash. The numbers are constants #27567 may revisit.
+- Retention: audit rows are kept for 180 days. A completed run's session is permanently deleted through the existing permanent session deletion path as soon as its report is accepted for delivery or the run ends without a report. The delivery lives in the receiving conversation and names its sender only by a soft reference (`deliverySenderSessionId` in [agentSessionMessage.ts](../../../../src/main/data/db/schemas/agentSessionMessage.ts)), so it survives the deletion. Sessions of runs that did not complete, including failures, timeouts, interruptions and cancellations, are kept for 7 days so the failure can be investigated from the run record, then deleted the same way. So is the session of a completed run whose report was `undelivered`. Audit rows remain with `runSessionId` cleared. Deleting a run session never removes a workspace another session references (§6), and retention never deletes a bound or report conversation. Like the trash purge, run-session deletion releases workspace environments no other session uses, because nobody is asked about them. A run replayed after a crash deletes the run session it replaces. A recurring sweep owned by `AgentJobsService` enforces the 7-day and 180-day limits in bounded batches and deletes completed run sessions whose immediate deletion was lost to a crash. The numbers are constants #27567 may revisit.
 - Deleting a task deletes its audit rows and permanently deletes its run sessions, aborting any run still working in one. Report conversations belong to the user and stay. The bound conversation is archived as today until #27567 decides otherwise; a conversation the task no longer reuses is no longer the task's (§6) and stays.
-- Read-model consumers move to the audit table: the desktop task log endpoint, the remote Task API run list (`agentTaskQueries.ts`) and run notifications (`agentTaskNotification.ts`). New statuses must not break existing remote clients; the remote mapping keeps the published schema compatible. A skipped or coalesced run maps to a completed run with a skipped outcome and an interrupted run to a failed one. A missed fire never ran, so the remote run list leaves it out until the protocol can describe it.
+- Read-model consumers move to the audit table: the desktop task log endpoint, the remote Task API run list (`agentTaskQueries.ts`) and run notifications (`agentTaskNotification.ts`). New statuses must not break existing remote clients; the remote mapping keeps the published schema compatible. A skipped or coalesced run maps to a completed run with a skipped outcome and an interrupted run to a failed one. A completed run's result points at the conversation that received its report. A missed fire never ran, so the remote run list leaves it out until the protocol can describe it.
 
 ### 8. Agent query surface
 
 - The `cron` tool gains a `runs` action. Given a task id, an optional status filter and a page cursor, it returns the calling Agent's audit rows, including missed, skipped, failed and coalesced runs with their reasons, summary, context source, report state and session ids.
-- `list` includes each task's pause reason, such as the circuit breaker or a disabled owner.
+- `list` includes each paused task's pause reason: its user, the circuit breaker, an archived or disabled owner, or a one-shot whose time passed while its Agent was archived.
 - The Agent can read its own retained run sessions, those of failed runs, through `session_read`. If the conversation reader currently excludes `background` sessions, the exclusion is lifted for this case only.
 - These tools exist only in runtimes that mount Cherry's tools, the built-in Claude Code and Pi Durable runtimes. Local runtimes do not receive Cherry tools: the CLI owns its MCP configuration ([local agent runtime](../../../../docs/dev/references/ai/local-agent-runtime.md)), and the [local agent delegation](2026-11-09-local-agent-delegation.md) Spec keeps local Agents as targets rather than callers. Run history of a local-owned task is available in the UI.
 
-### 9. Upgrade
+### 9. Retire the heartbeat
 
-- No option migration is needed: tasks with `reuseSession` on use the existing session, tasks without it use new sessions.
+- The heartbeat stops being a concept. The Agent's `heartbeat_*` settings, the heartbeat page and creation step, the `config` tool's `heartbeat` field, the `ai.agent.heartbeat.*` commands, the `/agents/:agentId/heartbeat` endpoint, schedule sync and repair, the reserved prompt and name, the runtime `heartbeat` capability and the heartbeat framing are removed. A periodic check is an ordinary scheduled task.
+- At startup, Main converts every `agent.task` schedule that carries the reserved heartbeat prompt in place, so its id, job history, audit rows and pause state survive. A SQL migration cannot do this because `heartbeat.md` lives in the Agent's data directory.
+  - A heartbeat whose checklist has content (`heartbeat.md` without comments and blank lines) becomes a task whose prompt is that checklist. It is named "Heartbeat · <Agent name>" in the app language, made unique when the name is taken, keeps its interval and timeout, uses the existing session option, runs in a system workspace and has no channels. An enabled heartbeat stays enabled; a paused one, including a circuit-breaker pause or an archived owner, stays paused with its reason.
+  - A heartbeat whose checklist is empty, missing or unreadable never called the model, so its schedule is deleted.
+  - A converted schedule no longer carries the reserved prompt, so a later startup finds nothing to convert.
+  - Since v2.2.2, the release that migrates v1 data, every startup has synced these schedules from the Agent's heartbeat settings, so the schedules are the complete set to convert, including heartbeats from v1.
+- `heartbeat.md` stays on disk and is no longer read. Stored `heartbeat_*` keys are ignored.
+- The existing session option matches what the heartbeat was meant for: runs start from the conversation's context, and reports reach one conversation instead of creating one each. As for any existing-session task created without a chosen conversation, the first run creates the bound conversation.
+
+### 10. Upgrade
+
+- Tasks need no option migration: tasks with `reuseSession` on use the existing session, tasks without it use new sessions. Heartbeats are converted as described in §9.
 - One appended migration creates `agent_task_run`. Startup reconciliation backfills audit rows from job rows that survive GC; older history cannot be recovered.
 - Historical per-run conversations keep their `taskId`, stay readable and remain out of ordinary lists.
 - Behavior changes the release note must state:
@@ -122,12 +134,16 @@ A new business table owned by the Agent task domain records every run of a task,
   - IM channels receive the Agent's reply instead of the run's output.
   - Existing-session tasks on local runtimes start each run without the conversation's context.
   - New-session tasks create a conversation only when the Agent reports.
+  - The Agent heartbeat is gone. A heartbeat with a checklist becomes a scheduled task named "Heartbeat · <Agent name>" that continues one conversation; one with an empty checklist is removed.
+  - Agents set up periodic checks with the `cron` tool; the `config` tool no longer accepts `heartbeat`.
 - Queued jobs carrying the old payload run under the new rules.
 
 ### Relationship to existing notes and work
 
 - Meets both halves of the #25687 decision (2026-11-28, single conversation with isolated context): every result reaches one conversation, and no run carries earlier runs' process. PR #26640 implements that decision by another mechanism; which one ships must be settled on #25687.
-- Partially supersedes the [scheduled tasks page](2026-10-31-scheduled-tasks-page.md): its rule that task conversations stay out of ordinary Agent lists no longer applies to bound and report conversations. #27567 turns the page into a management page.
+- Partially supersedes the [scheduled tasks page](2026-10-31-scheduled-tasks-page.md): its rule that task conversations stay out of ordinary Agent lists no longer applies to bound and report conversations, and its heartbeat exclusion ends with the heartbeat. #27567 turns the page into a management page.
+- Partially supersedes the [remote Task API](2026-11-12-remote-task-api.md): the run list reads the run audit, a completed run points at its report conversation, and the heartbeat exclusion ends with the heartbeat.
+- Follows OpenClaw, which retired its heartbeat into ordinary automation jobs in 2026.11.13. Cherry's heartbeat came from that design with CherryClaw (#13359).
 - Stays compatible with the [session picker](2026-11-13-scheduled-task-session-picker.md): the picker remains the way to choose the bound conversation.
 - Builds on the fork boundaries of [Agent history operation boundaries](../architecture/2026-11-08-agent-history-operation-boundaries.md) and adds a fork target that shares the source workspace instead of copying it.
 - Makes PR #19747 (grouping per-run sessions) obsolete in its current form.
@@ -142,7 +158,7 @@ A new business table owned by the Agent task domain records every run of a task,
 | `src/main/ai/runtime/claudeCode/`, `packages/agent-runtime-codex/`, `src/main/ai/runtime/piDurable/` | End-of-turn output schema for a run's result |
 | `src/main/ai/agentSession/fork/AgentSessionForkOperations.ts`, `src/main/data/services/AgentSessionForkService.ts` | Fork into a task-owned background session that references the source workspace |
 | `src/main/ai/agentSession/AgentSessionDeliveryService.ts`, `src/main/data/services/AgentSessionMessageService.ts` | Scheduled-run envelope discriminator; relay turns that stream to the task's subscribed channels; report conversation that references the run's workspace |
-| `src/main/data/services/AgentWorkspaceService.ts`, `src/main/data/services/AgentSessionService.ts`, `src/main/ai/agents/AgentLifecycleService.ts` | Shared system workspace references; reference-aware archive and purge; `ordinaryConversationFilter` admits the reuse target |
+| `src/main/data/services/AgentSessionService.ts`, `src/main/ai/agents/AgentLifecycleService.ts` | Shared system workspace references; reference-aware archive and purge; `ordinaryConversationFilter` admits the reuse target |
 | `src/main/data/db/schemas/`, `migrations/sqlite-drizzle/` | `agent_task_run` table and appended migration |
 | `src/main/data/services/AgentTaskService.ts` | Run read model from the audit; deletion; pause reasons |
 | `src/main/data/services/AgentTaskRunService.ts` | Audit writes; releasable and expired run queries; an Agent's run pages |
@@ -150,6 +166,8 @@ A new business table owned by the Agent task domain records every run of a task,
 | `src/main/ai/agents/AgentJobsService.ts` | `releaseRunSession`; registration of the daily retention job |
 | `src/main/ai/agents/agentTaskRunRetentionJobHandler.ts` | Retention sweep in bounded batches |
 | `src/main/services/remoteAccess/agentTaskQueries.ts`, `src/main/ai/agents/agentTaskNotification.ts` | Read runs from the audit |
+| `src/main/ai/agents/heartbeatConversion.ts` | Startup conversion of heartbeat schedules into tasks |
+| `src/main/ai/agents/heartbeat*.ts`, `src/shared/ai/agentHeartbeat.ts`, `agentConfigToolSchemas.ts`, `agentRuntimeCapabilities.ts`, the heartbeat IPC and DataApi schemas, the Agent create and edit dialogs | Heartbeat removed |
 
 ## Alternatives considered
 
@@ -166,29 +184,38 @@ A new business table owned by the Agent task domain records every run of a task,
 | Show the report text in the conversation | The report is written for the Agent; the user reads the relay reply (#27567) |
 | Keep per-fire conversations and group them in Agent lists (#19747) | Conversation count grows with every fire, and each holds full process |
 | Serialize existing-session runs so each fork sees the previous report | Delays runs behind the user's chat to cover a rare case, a relay delayed past the next fire, and needs waiting that holds no concurrency slot; the relay turns already see every report |
+| Wait for paused delivery writes before accepting a report | A report meets a pause only if one begins between the run's end and its acceptance; the report stays readable in its run session for 7 days |
 | Keep completed run sessions for 30 days | Their process is not needed once the report is delivered, and keeping them costs disk and fork transcripts; failed runs keep theirs for investigation |
 | Keep run history in `job` rows with a longer TTL | `job` is the shared execution state machine for every job type; a missed fire has no job row; retention belongs to the business owner |
+| Keep the heartbeat and send its result through report delivery | Keeps a second kind of scheduled task with config-driven sync, a reserved prompt and an exception in every task reader, for nothing a task cannot do |
+| Delete heartbeat schedules without converting them | A user who wrote a checklist would lose its periodic run with no notice in the app; a converted task keeps running, and a user who does not want it pauses or deletes it |
+| Convert heartbeats to new-session tasks | A frequent check would create a conversation for every report, and its runs would lose the conversation's context |
+| Keep reading `heartbeat.md` from the converted task | Needs a file-backed prompt for one use; the checklist moves into the prompt the task form already edits |
+| Skip a run whose checklist is empty, as OpenClaw's `skipIfScratchEmpty` does | A converted prompt is never empty, and a task reads no file that could become empty |
 | Expose task data to local CLIs through skills and the API gateway's MCP proxy | Makes external CLIs depend on Cherry's task domain, needs manual gateway setup, and has no caller identity |
 
 ## Acceptance criteria
 
-- AC1 — Every non-heartbeat fire, including catch-up and run-now, runs in a new task-owned background session and writes no run process into a conversation. (verification: unit; owner: implementation author)
+- AC1 — Every fire, including catch-up and run-now, runs in a new task-owned background session and writes no run process into a conversation. (verification: unit; owner: implementation author)
 - AC2 — An existing-session run on Claude Code or Pi Durable starts from a fork of the bound conversation's latest forkable reply and works in the bound conversation's workspace and workspace environment; no workspace copy is created. (verification: unit + Electron; owner: implementation author)
 - AC3 — An existing-session run on a runtime without fork, without a forkable reply, or after a failed fork preparation starts from empty context in the same workspace, records `fresh` with its reason, and still delivers its report to the bound conversation. (verification: unit + Electron with a local Agent; owner: implementation author)
 - AC4 — A report is delivered as a durable session delivery with a scheduled-run discriminator, starts exactly one relay turn in an idle receiver, survives restart while waiting, is visible to the user's next turn and to every fork that starts after its relay, and renders as a one-line marker linked to the run record without its text. (verification: unit + Electron; owner: implementation author)
 - AC5 — A completed run whose report is null or whose final reply is empty, and every failed, cancelled, timed-out, skipped, coalesced or missed run, delivers nothing and creates no conversation. (verification: unit; owner: implementation author)
-- AC6 — Every completed run with a valid result stores its summary in its audit row; Claude Code, Codex and Pi Durable runs enforce the result schema at the end of the turn; a run without a valid result keeps its final reply as the report and stores no summary; no summary text enters a conversation. (verification: unit; owner: implementation author)
+- AC6 — Every completed run with a valid result stores its summary in its audit row; Claude Code, Codex and Pi Durable runs enforce the result schema at the end of the turn; a run without a valid result, including a Claude Code turn that exhausts structured-output retries, keeps its final reply as the report and stores no summary; no summary text enters a conversation. (verification: unit; owner: implementation author)
 - AC7 — A new-session run with a report creates exactly one ordinary conversation of the Agent whose first message is the delivery, in the run's workspace, linked from its audit row. (verification: unit + renderer; owner: implementation author)
 - AC8 — A run starts at its fire time, limited only by the Agent's concurrency limit; a run that would start while another run of the same task is running is audited as coalesced and does not start; an existing-session run forks the bound conversation as it stands at start; a busy bound conversation delays only the delivery. (verification: unit + Electron; owner: implementation author)
 - AC9 — Archiving or permanently deleting a session never packs or removes a system workspace that another live session references, and the last reference releases it as today. (verification: unit with setupTestDatabase; owner: implementation author)
 - AC10 — Bound and report conversations appear in ordinary Agent lists, recent-conversation restoration and search; run sessions stay out of all three, and historical per-run conversations stay out of lists and restoration. (verification: unit with setupTestDatabase; owner: implementation author)
-- AC11 — Every enqueued task run other than a heartbeat has exactly one audit row whose terminal status matches its job, and a terminal write lost to a crash is repaired at the next startup from surviving job rows. (verification: unit with setupTestDatabase; owner: implementation author)
-- AC12 — Startup catch-up records one missed audit row with the number of due times missed for each overdue task, and none for a heartbeat, without executing a run. (verification: unit; owner: implementation author)
-- AC13 — Audit rows outlive job GC and are kept for 180 days; a completed run's session is permanently deleted once its report is accepted for delivery or it ends without one, and the session of a run that did not complete, or whose report could not be accepted, after 7 days, while their audit rows remain with the run session cleared; retention never removes a bound or report conversation; a report marker stays readable after its run session is deleted. (verification: unit + renderer; owner: implementation author)
+- AC11 — Every enqueued task run has exactly one audit row whose terminal status matches its job, and a terminal write lost to a crash is repaired at the next startup from surviving job rows. (verification: unit with setupTestDatabase; owner: implementation author)
+- AC12 — Startup catch-up records one missed audit row with the number of due times missed for each overdue task without executing a run. (verification: unit; owner: implementation author)
+- AC13 — Audit rows outlive job GC and are kept for 180 days; a completed run's session is permanently deleted once its report is accepted for delivery or it ends without one, and the session of a run that did not complete, or whose report was undelivered, after 7 days, while their audit rows remain with the run session cleared; retention never removes a bound or report conversation; a report marker stays readable after its run session is deleted. (verification: unit + renderer; owner: implementation author)
 - AC14 — The cron tool's runs action returns only the calling Agent's audit rows with reasons, summary, context source and report state, and the Agent can read its own retained run session. (verification: unit; owner: implementation author)
-- AC15 — Desktop run logs, the remote Task API run list and run notifications read the audit table, existing remote clients still parse the responses, and channel subscribers receive the relay reply, never the report or the run's stream. (verification: unit + renderer; owner: implementation author)
+- AC15 — Desktop run logs, the remote Task API run list and run notifications read the audit table, a completed remote run points at its report conversation, existing remote clients still parse the responses, and channel subscribers receive the relay reply, never the report or the run's stream. (verification: unit + renderer; owner: implementation author)
 - AC16 — Upgrading a populated database keeps every reuse task's conversation as its bound conversation, leaves historical per-run conversations readable and unchanged, and runs queued old-payload jobs under the new rules. (verification: migration test; owner: implementation author)
 - AC17 — Deleting a task leaves no audit row and no run session behind and keeps its report conversations. (verification: unit; owner: implementation author)
+- AC18 — At startup every heartbeat schedule becomes an ordinary task in place, with its checklist as the prompt, the existing session option, and its interval, timeout and pause state, or is deleted when its checklist is empty; a second startup changes nothing. (verification: unit with setupTestDatabase; owner: implementation author)
+- AC19 — No heartbeat setting, page, creation step, command, endpoint, `config` tool field, runtime capability or reserved prompt remains, and the former reserved prompt is an ordinary task prompt. (verification: unit + renderer; owner: implementation author)
+- AC20 — A report whose delivery is not accepted, because its target conversation was deleted or delivery writes are paused, is recorded as `undelivered`, and its run session is kept for 7 days. (verification: unit; owner: implementation author)
 
 ## Risks
 
@@ -205,3 +232,5 @@ A new business table owned by the Agent task domain records every run of a task,
 - **Misses during sleep.** Fires missed while the system sleeps with the app running are not covered by startup catch-up. Croner's behavior on resume needs measurement before this Spec can claim them.
 - **Retention IO.** Every completed run now deletes its session, which touches native transcript files. Deletion must stay off the interactive path, and the sweep must stay batched.
 - **Remote compatibility.** New audit statuses must map onto the published remote schema without breaking existing clients.
+- **Converted heartbeat volume.** A converted heartbeat fires as often as before but now forks, relays and notifies like any task, so a 30-minute check that reports often adds relay turns to one conversation. Notification volume belongs to #26595.
+- **Empty bound conversation.** A converted heartbeat's first run creates its bound conversation, which stays in the Agent's list even when no report arrives.

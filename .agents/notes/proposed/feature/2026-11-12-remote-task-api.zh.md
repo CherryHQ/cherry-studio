@@ -4,6 +4,8 @@ Status: proposed
 
 [English](2026-11-12-remote-task-api.md) | 中文
 
+部分被[定时任务后台运行](2026-12-05-scheduled-task-background-runs.md)取代：运行列表读取运行审计，已完成运行指向其报告对话，心跳排除规则随心跳一同终止。
+
 ## Problem
 
 定时任务结果因远程 `agent.sessions.list` 共用了普通会话过滤条件而无法被发现。任务和执行数据已经存在于调度数据库；再建立一份远程任务模型会引入状态不一致。
