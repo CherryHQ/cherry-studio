@@ -113,10 +113,8 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
         })
       }
       if (!running) {
-        if (
-          completeList.current &&
-          !observed.current.some((item) => item.toolCallId === toolCallId && item.toolTaskId === toolTaskId)
-        )
+        const cached = observed.current.find((item) => item.toolCallId === toolCallId && item.toolTaskId === toolTaskId)
+        if (cached ? cached.process.kind === 'running' || cached.process.kind === 'starting' : completeList.current)
           refresh()
         return
       }

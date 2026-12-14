@@ -49,7 +49,8 @@ export function ShellExecutionActions({
       className="flex shrink-0 items-center gap-1"
       onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => event.stopPropagation()}>
-      {resource.kind === 'pipe' &&
+      {running !== false &&
+        resource.kind === 'pipe' &&
         resource.shell === 'bash' &&
         resource.retention.kind === 'turn' &&
         resource.process.kind === 'running' && (
