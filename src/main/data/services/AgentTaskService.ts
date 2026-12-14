@@ -38,18 +38,11 @@ import {
 import type { JobScheduleSnapshot, JobSnapshot } from '@shared/data/api/schemas/jobs'
 import type { CursorPaginationResponse, DataApiDataChangeEffect, ListOptions } from '@shared/data/api/types'
 
-import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES } from './agentTaskDefaults'
+import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES, HEARTBEAT_PROMPT_SENTINEL } from './agentTaskDefaults'
 
 const AGENT_TASK_TYPE = 'agent.task' as const
 
-/**
- * Reserved prompt marking a schedule as an agent heartbeat rather than a
- * user-authored task. It is the only heartbeat marker that survives the v1→v2
- * migration intact — the schedule name does not, because `job_schedule` is
- * UNIQUE on (type, name) while v1 gave every agent its own `heartbeat` row, so
- * all but the first are renamed to `task_<v1Id>`.
- */
-export const HEARTBEAT_PROMPT_SENTINEL = '__heartbeat__'
+export { HEARTBEAT_PROMPT_SENTINEL }
 
 type AgentTaskJobInputTemplate = {
   agentId: string
