@@ -5,11 +5,23 @@ __cherry_token=$CHERRY_TERMINAL_TOKEN
 unset CHERRY_TERMINAL_TOKEN
 readonly __cherry_token
 __cherry_sequence=0
+__cherry_pending=0
 __cherry_at_prompt=0
 __cherry_saved_prompt_commands=("${PROMPT_COMMAND[@]-}")
 unset PROMPT_COMMAND
 __cherry_prompt() {
   local result=$?
+  if [[ $__cherry_pending == 1 ]]; then
+    local challenge leftover=
+    # Consume queued input through a fresh delimiter before readline or ZLE can see it.
+    challenge=$(command od -An -N16 -tx1 /dev/urandom | command tr -d '[:space:]')
+    [[ ${#challenge} == 32 ]] || exit 1
+    builtin printf '\033]633;Cherry;%s;%s;D;%s\007' "$__cherry_token" "$__cherry_sequence" "$challenge"
+    while [[ $leftover != "$challenge" ]]; do
+      IFS= builtin read -r -s -t 10 leftover </dev/tty || exit 1
+    done
+    __cherry_pending=0
+  fi
   __cherry_at_prompt=0
   local hook
   for hook in "${__cherry_saved_prompt_commands[@]}"; do if [[ -n $hook ]]; then eval "$hook"; fi; done
