@@ -162,6 +162,7 @@ export class WorkspaceEnvironmentService {
       readonly keepFiles: boolean
       readonly force: boolean
       readonly options: Readonly<Record<string, boolean>>
+      readonly confirmedRisks?: readonly WorkspaceEnvironmentReleaseRisk[]
     }
   ): Promise<void> {
     const releaseReservation = agentWorkspaceEnvironmentService.acquireReleaseReservation(environmentId)
@@ -196,12 +197,14 @@ export class WorkspaceEnvironmentService {
         const stored = await this.readState(environment.id, resolved)
         if (!stored.ok) throw new IpcError(IpcErrorCode.VALIDATION_FAILED, stored.message)
         const state = stored.value
-        if (!input.force) {
+        if (!input.force || input.confirmedRisks !== undefined) {
           const { risks } = await resolved.provider.inspectRelease(
             { path: environment.path, state },
             registry.makeCallContext(pluginId)
           )
-          if (risks.length > 0) {
+          const confirmed =
+            input.force && (input.confirmedRisks === undefined || areReleaseRisksConfirmed(risks, input.confirmedRisks))
+          if (risks.length > 0 && !confirmed) {
             throw new IpcError(WorkspaceEnvironmentErrorCode.RELEASE_RISKS, 'Releasing would lose work', { risks })
           }
         }
@@ -213,7 +216,7 @@ export class WorkspaceEnvironmentService {
       const released = application
         .get('DbService')
         .withWriteTx((tx) => agentWorkspaceEnvironmentService.markReleasedTx(tx, environmentId))
-      if (released) this.notifyReleased(environmentId)
+      if (released) this.notifyReleased(environmentId, environment.workspaceId)
     } finally {
       pathReservation?.()
       releaseReservation()
@@ -279,17 +282,25 @@ export class WorkspaceEnvironmentService {
 
     const registry = application.get('PluginRegistryService')
     const ctx = registry.makeCallContext(input.pluginId, signal)
-    const provisioned = await provisioner.provision(
-      {
-        parentPath: workspace.path,
-        options: options.value,
-        onProgress: (progress) =>
-          application
-            .get('IpcApiService')
-            .broadcast('agent.workspace.environment.progress', { operationId: input.operationId, progress })
-      },
-      ctx
-    )
+    let provisioned: Awaited<ReturnType<AgentWorkspaceProvisioner['provision']>>
+    try {
+      provisioned = await provisioner.provision(
+        {
+          parentPath: workspace.path,
+          options: options.value,
+          onProgress: (progress) =>
+            application
+              .get('IpcApiService')
+              .broadcast('agent.workspace.environment.progress', { operationId: input.operationId, progress })
+        },
+        ctx
+      )
+    } catch (error) {
+      if (signal.aborted) {
+        throw new IpcError(WorkspaceEnvironmentErrorCode.CANCELLED, 'Workspace environment creation was cancelled')
+      }
+      throw error
+    }
 
     const rollback = async () => {
       try {
@@ -363,6 +374,7 @@ export class WorkspaceEnvironmentService {
     } else {
       agentSessionService.notifyReadModelChange([targetSessionId], 'membership')
     }
+    application.get('IpcApiService').broadcast('agent.workspace.environment.changed', { workspaceId: workspace.id })
     return agentSessionService.getById(targetSessionId)
   }
 
@@ -389,16 +401,59 @@ export class WorkspaceEnvironmentService {
     return validate(provider.stateSchema, stored)
   }
 
-  /** Any remaining non-permanently-deleted session (including trashed/archived restorable sessions) keeps the directory in use. */
+  /** Owned cascade descendants are deleted with `excludeSessionId`, so they do not keep the environment in use. */
   private isInUse(environmentId: string, excludeSessionId?: string): boolean {
-    return agentWorkspaceEnvironmentService.listSessionUsage(environmentId).some(({ id }) => id !== excludeSessionId)
+    const usage = agentWorkspaceEnvironmentService.listSessionUsage(environmentId)
+    if (!excludeSessionId) return usage.length > 0
+    const excludedIds = new Set([excludeSessionId])
+    let added = true
+    while (added) {
+      added = false
+      for (const row of usage) {
+        if (row.ownerSessionId && excludedIds.has(row.ownerSessionId) && !excludedIds.has(row.id)) {
+          excludedIds.add(row.id)
+          added = true
+        }
+      }
+    }
+    return usage.some(({ id }) => !excludedIds.has(id))
   }
 
-  private notifyReleased(environmentId: string): void {
+  private notifyReleased(environmentId: string, workspaceId: string | null): void {
     const sessionIds = agentWorkspaceEnvironmentService.listSessionUsage(environmentId).map((session) => session.id)
     if (sessionIds.length > 0) agentSessionService.notifyReadModelChange(sessionIds, 'projection')
+    if (workspaceId) {
+      application.get('IpcApiService').broadcast('agent.workspace.environment.changed', { workspaceId })
+    }
     logger.info(`Released workspace environment ${environmentId}`)
   }
+}
+
+function serializeReleaseRisk(risk: WorkspaceEnvironmentReleaseRisk): string {
+  const sortedParams = risk.params
+    ? Object.keys(risk.params)
+        .sort()
+        .map((key) => [key, risk.params![key]] as const)
+    : undefined
+  return JSON.stringify([risk.messageKey, sortedParams])
+}
+
+function areReleaseRisksConfirmed(
+  current: readonly WorkspaceEnvironmentReleaseRisk[],
+  confirmed: readonly WorkspaceEnvironmentReleaseRisk[]
+): boolean {
+  const remaining = new Map<string, number>()
+  for (const risk of confirmed) {
+    const key = serializeReleaseRisk(risk)
+    remaining.set(key, (remaining.get(key) ?? 0) + 1)
+  }
+  for (const risk of current) {
+    const key = serializeReleaseRisk(risk)
+    const count = remaining.get(key) ?? 0
+    if (count === 0) return false
+    remaining.set(key, count - 1)
+  }
+  return true
 }
 
 async function validate<T>(

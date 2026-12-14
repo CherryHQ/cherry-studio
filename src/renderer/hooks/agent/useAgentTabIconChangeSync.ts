@@ -53,12 +53,17 @@ export function useAgentTabIconChangeSync(): void {
             })
             agents.set(session.agentId, agent)
           }
-          const avatar = (await agent).configuration?.avatar || undefined
-          const icon = avatar && isEmoji(avatar) ? emojiTabIcon(avatar) : avatar
+          const { avatarSrc, configuration } = await agent
+          const avatar = configuration?.avatar || undefined
+          const fallback = avatar && isEmoji(avatar) ? emojiTabIcon(avatar) : avatar
+          const icon = avatarSrc || fallback
+          const iconFallback = avatarSrc ? fallback : undefined
           const latest = contextRef.current
           if (!lifecycle.mounted || lifecycle.revision !== revision || !latest) return
           for (const tab of latest.tabs) {
-            if (boundSessionId(tab) === sessionId && tab.icon !== icon) latest.updateTab(tab.id, { icon })
+            if (boundSessionId(tab) === sessionId && (tab.icon !== icon || tab.iconFallback !== iconFallback)) {
+              latest.updateTab(tab.id, { icon, iconFallback })
+            }
           }
         })
         .catch(() => {
