@@ -411,15 +411,22 @@ export class TerminalHost {
   private async engine(): Promise<GhosttyRuntime> {
     return (this.runtime ??= (async () => {
       const directory = this.init.ghosttyDirectory
-      const [wasm, trampoline, manifest] = await Promise.all([
-        readFile(path.join(directory, 'ghostty-vt.wasm')),
-        readFile(path.join(directory, 'ghostty-write-pty.wasm')),
-        readFile(path.join(directory, 'manifest.json'), 'utf8')
+      const { ghosttyRevision, sha256 } = JSON.parse(await readFile(path.join(directory, 'manifest.json'), 'utf8')) as {
+        ghosttyRevision: string
+        sha256: Record<string, string>
+      }
+      const readAsset = async (file: string) => {
+        const bytes = await readFile(path.join(directory, file))
+        if (createHash('sha256').update(bytes).digest('hex') !== sha256[file]) throw new Error(`${file} hash mismatch`)
+        return Uint8Array.from(bytes)
+      }
+      const [wasm, writePtyWasm] = await Promise.all([
+        readAsset('ghostty-vt.wasm'),
+        readAsset('ghostty-write-pty.wasm')
       ])
-      const { ghosttyRevision } = JSON.parse(manifest) as { ghosttyRevision: string }
       return GhosttyRuntime.create({
-        wasm: Uint8Array.from(wasm),
-        writePtyWasm: Uint8Array.from(trampoline),
+        wasm,
+        writePtyWasm,
         revision: ghosttyRevision,
         onLog: (message) => this.logger.debug(message)
       })

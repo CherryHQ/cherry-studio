@@ -2,7 +2,7 @@
   "ghosttyRevision": "90c60853de95b1131cb560f443e429b22950bf1f",
   "zigVersion": "0.17.1",
   "sha256": {
-    "ghostty-vt.wasm": "bad80c0f5ddc798fc1584d01f7f8f3efde9eb3e498b37893713f39a477e90356",
+    "ghostty-vt.wasm": "208c5a5dfb01fa31dfa6f17b4d54519ee88308ee3c9bb6e5a939b399cba8d2a2",
     "ghostty-write-pty.wasm": "9de9e1bf2d583f06a2a14bba69a7a9a91f729f2f2d7f7a0c3bd80ccd61e1f10e"
   }
 }
