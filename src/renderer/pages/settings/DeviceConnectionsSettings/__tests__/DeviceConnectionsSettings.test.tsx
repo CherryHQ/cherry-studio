@@ -648,6 +648,40 @@ describe('DeviceConnectionsSettings', () => {
     })
   })
 
+  it('requires the displayed reset confirmation before onboarding, even without a ready route', async () => {
+    MockUseCacheUtils.setPersistCacheValue('settings.device_connections.step', 'download')
+    MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', false)
+    MockUseCacheUtils.setSharedCacheValue('feature.remote_access.identity_failure', {
+      status: 'reset',
+      devices: 3,
+      revision: 'offer'
+    })
+    const user = userEvent.setup()
+    render(<DeviceConnectionsSettings />)
+    const button = screen.getByRole('button', { name: enUS['deviceConnections.identity.reset'] })
+    await user.click(button)
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('3')
+    await user.click(within(dialog).getByRole('button', { name: enUS['common.cancel'] }))
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    const route = 'api_gateway.remote.recover_identity'
+    const reset = { action: 'reset', revision: 'offer' }
+    expect(requestMock).not.toHaveBeenCalledWith(route, reset)
+    await user.click(button)
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: enUS['common.reset'] }))
+    expect(requestMock).toHaveBeenCalledWith(route, reset)
+    expect(invitationMock).not.toHaveBeenCalled()
+  })
+
+  it('only offers retry while the key store is unavailable', async () => {
+    MockUseCacheUtils.setSharedCacheValue('feature.remote_access.identity_failure', { status: 'retry' })
+    const user = userEvent.setup()
+    render(<DeviceConnectionsSettings />)
+    expect(screen.queryByRole('button', { name: enUS['deviceConnections.identity.reset'] })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: enUS['common.retry'] }))
+    expect(requestMock).toHaveBeenCalledWith('api_gateway.remote.recover_identity', { action: 'retry' })
+  })
+
   it.each(
     ['cn', 'global'].flatMap((edition) =>
       ['gitcode.com', 'github.com'].map((host) => ({
@@ -1255,15 +1289,15 @@ describe('DeviceConnectionsSettings', () => {
 
   it('retries an unavailable LAN listener and keeps recovery available after failure', async () => {
     MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', false)
-    requestMock.mockRejectedValueOnce(new Error('disk full'))
     const user = userEvent.setup()
     render(<DeviceConnectionsSettings />)
 
     await openCustomSettings(user)
     expect(screen.getByRole('button', { name: 'Disable network access' })).toBeEnabled()
+    requestMock.mockRejectedValueOnce(new Error('disk full'))
     await user.click(screen.getByRole('button', { name: 'Retry' }))
 
-    expect(requestMock.mock.calls).toEqual([['api_gateway.lan.set_enabled', { enabled: true }]])
+    expect(requestMock).toHaveBeenCalledWith('api_gateway.lan.set_enabled', { enabled: true })
     expect(toast.error).toHaveBeenCalledWith('Failed to change network access: disk full')
     expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
   })

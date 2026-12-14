@@ -27,6 +27,13 @@ beforeEach(() => {
 })
 
 describe('apiGatewayHandlers', () => {
+  it('rejects recovery requests without a local window or a confirmation revision', async () => {
+    const router = new IpcRouter(apiGatewayRequestSchemas, apiGatewayHandlers)
+    const route = 'api_gateway.remote.recover_identity'
+    await expect(router.dispatch(route, { action: 'retry' }, { senderId: null })).rejects.toThrow('main window')
+    await expect(router.dispatch(route, { action: 'reset' }, ctx)).rejects.toThrow()
+  })
+
   it('lists interface choices without issuing a pairing invitation', async () => {
     const addressOptions = [{ address: '192.168.1.2', interfaceName: 'en0' }]
     apiGatewayService.getRemoteEndpoint.mockResolvedValueOnce({ addressOptions, hostname: 'desktop' })

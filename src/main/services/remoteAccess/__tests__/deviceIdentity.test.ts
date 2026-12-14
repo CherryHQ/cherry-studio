@@ -1,8 +1,26 @@
+import type * as FileSystem from 'node:fs/promises'
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
+import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const fault = vi.hoisted(() => ({ target: '' }))
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof FileSystem>()
+  return {
+    ...fs,
+    rename: async (from: string, to: string) => {
+      if (to === fault.target) throw new Error('Injected rename failure')
+      return fs.rename(from, to)
+    },
+    rm: async (file: string, options?: Parameters<typeof fs.rm>[1]) => {
+      if (file + '.cleanup' === fault.target) throw new Error('Injected cleanup failure')
+      return fs.rm(file, options)
+    }
+  }
+})
 
 const keyStore = vi.hoisted(() => ({
   available: true,
@@ -31,8 +49,9 @@ vi.mock('@application', async () => {
 
 import { application } from '@application'
 import { createDeviceIdentity, deviceIdentityId } from '@cherrystudio/remote-transport'
+import { apiGatewayPairedDeviceService as devices } from '@data/services/ApiGatewayPairedDeviceService'
 
-import { loadDesktopIdentity } from '../deviceIdentity'
+import { type IdentitySnapshot, loadDesktopIdentity } from '../deviceIdentity'
 
 let dir: string
 let expectedSyncProbeCalls: number
@@ -40,9 +59,11 @@ beforeEach(async () => {
   vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
   expectedSyncProbeCalls = 0
   dir = await mkdtemp(path.join(tmpdir(), 'remote-identity-'))
-  vi.mocked(application.getPath).mockImplementation((key: string) =>
-    path.join(dir, key === 'feature.remote_access.identity_file' ? 'remote-identity.enc' : 'remote-identity.key')
-  )
+  vi.mocked(application.getPath).mockImplementation((key: string) => {
+    if (key === 'feature.remote_access.identity_file') return path.join(dir, 'remote-identity.enc')
+    if (key === 'feature.remote_access.plain_identity_file') return path.join(dir, 'remote-identity.key')
+    return path.join(dir, key)
+  })
   keyStore.available = true
   keyStore.syncAvailable = true
   keyStore.backend = 'gnome_libsecret'
@@ -56,6 +77,7 @@ beforeEach(async () => {
   }))
 })
 afterEach(async () => {
+  fault.target = ''
   await rm(dir, { recursive: true, force: true })
   vi.restoreAllMocks()
   expect(storage.isEncryptionAvailable).toHaveBeenCalledTimes(expectedSyncProbeCalls)
@@ -72,6 +94,111 @@ async function files() {
 }
 
 describe('loadDesktopIdentity', () => {
+  const dbh = setupTestDatabase()
+
+  function approve(peerIdentity = 'phone') {
+    return devices.approveRemote({
+      name: 'Phone',
+      platform: 'ios',
+      peerIdentity,
+      capabilities: ['configuration', 'agent']
+    })
+  }
+
+  async function offer() {
+    const onResetAvailable = vi.fn<(value: IdentitySnapshot) => void>()
+    await expect(loadDesktopIdentity({ onResetAvailable })).rejects.toThrow()
+    expect(onResetAvailable).toHaveBeenCalledOnce()
+    return onResetAvailable.mock.calls[0][0]
+  }
+
+  it('requires a new confirmation if missing key material or active grants change', async () => {
+    const { device, authorization } = approve()
+    const confirmed = await offer()
+    expect(confirmed.devices).toBe(1)
+    expect(await files()).toEqual({})
+    approve('tablet')
+    await expect(loadDesktopIdentity({ confirmed })).rejects.toThrow()
+    expect(await files()).toEqual({})
+    const next = await offer()
+    await writeFile(path.join(dir, 'remote-identity.enc'), 'damaged')
+    await expect(loadDesktopIdentity({ confirmed: next })).rejects.toThrow()
+    expect(devices.getRemoteAuthorization(device.id, 'phone')).toEqual(authorization)
+    expect(storage.encryptStringAsync).not.toHaveBeenCalled()
+  })
+
+  it('reuses a recovered key instead of acting on an old confirmation', async () => {
+    const original = deviceIdentityId(await loadDesktopIdentity())
+    const { device, authorization } = approve()
+    storage.decryptStringAsync.mockRejectedValueOnce(
+      new Error('Error while decrypting the ciphertext provided to safeStorage.decryptStringAsync.')
+    )
+    const confirmed = await offer()
+    expect(deviceIdentityId(await loadDesktopIdentity({ confirmed }))).toBe(original)
+    expect(devices.getRemoteAuthorization(device.id, 'phone')).toEqual(authorization)
+  })
+
+  it.each(['staged_identity_file', 'identity_backup_file', 'identity_reset_file'])(
+    'preserves the old state when publishing %s fails',
+    async (target) => {
+      const { device, authorization } = approve()
+      await writeFile(path.join(dir, 'remote-identity.enc'), 'damaged')
+      const confirmed = await offer()
+      fault.target = path.join(dir, 'feature.remote_access.' + target)
+      await expect(loadDesktopIdentity({ confirmed })).rejects.toThrow('Injected rename failure')
+      const saved = await files()
+      expect(saved['remote-identity.enc']).toBe('damaged')
+      expect(saved['feature.remote_access.identity_reset_file']).toBeUndefined()
+      expect(saved['feature.remote_access.staged_identity_file']).toBeUndefined()
+      expect(devices.getRemoteAuthorization(device.id, 'phone')).toEqual(authorization)
+    }
+  )
+
+  it.each(['database', 'replacement', 'cleanup'])('finishes the same reset after interrupted %s', async (phase) => {
+    const { device, authorization } = approve()
+    await writeFile(path.join(dir, 'remote-identity.enc'), 'damaged')
+    await writeFile(path.join(dir, 'remote-identity.key'), Buffer.from(await createDeviceIdentity()).toString('base64'))
+    const confirmed = await offer()
+    if (phase === 'database') {
+      dbh.sqlite.exec(
+        "CREATE TRIGGER stop_reset BEFORE UPDATE ON api_gateway_paired_device BEGIN SELECT RAISE(ABORT, 'fault'); END"
+      )
+    } else
+      fault.target = path.join(
+        dir,
+        phase === 'replacement' ? 'remote-identity.enc' : 'feature.remote_access.identity_reset_file.cleanup'
+      )
+    try {
+      await expect(loadDesktopIdentity({ confirmed })).rejects.toThrow()
+      expect(devices.getRemoteAuthorization(device.id, 'phone')).toEqual(
+        phase === 'database' ? authorization : undefined
+      )
+    } finally {
+      dbh.sqlite.exec('DROP TRIGGER IF EXISTS stop_reset')
+      fault.target = ''
+    }
+    const expected = (await files())['feature.remote_access.identity_reset_file']
+    expect(deviceIdentityId(await loadDesktopIdentity())).toBe(expected)
+    expect(deviceIdentityId(await loadDesktopIdentity())).toBe(expected)
+    expect(storage.encryptStringAsync).toHaveBeenCalledOnce()
+    expect(await files()).toEqual({
+      'remote-identity.enc': expect.any(String),
+      'feature.remote_access.identity_backup_file': 'damaged'
+    })
+    expect(devices.list()).toEqual([])
+    expect(devices.getRemoteAuthorization(device.id, 'phone')).toBeUndefined()
+  })
+
+  it('blocks an inconsistent journal even if the live identity is valid', async () => {
+    await loadDesktopIdentity()
+    await writeFile(path.join(dir, 'feature.remote_access.identity_reset_file'), 'other')
+    const before = await files()
+    const onResetAvailable = vi.fn()
+    await expect(loadDesktopIdentity({ onResetAvailable })).rejects.toThrow()
+    expect(onResetAvailable).not.toHaveBeenCalled()
+    expect(await files()).toEqual(before)
+  })
+
   it('reuses plaintext identity on Linux when the key store fails despite async POSIX availability', async () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
     keyStore.syncAvailable = false

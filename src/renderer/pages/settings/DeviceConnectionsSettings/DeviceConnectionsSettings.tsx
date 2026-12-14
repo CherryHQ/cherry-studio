@@ -90,6 +90,30 @@ const DeviceConnectionsSettings: FC = () => {
       ? { host: advertisedEndpoint.host, port: advertisedEndpoint.port, security: advertisedEndpoint.security }
       : null
   )
+  const identityFailure = useSharedCacheValue('feature.remote_access.identity_failure')
+  const [resetRevision, setResetRevision] = useState<string>()
+  const [recovering, setRecovering] = useState(false)
+  useEffect(() => {
+    void ipcApi.request('api_gateway.remote.recover_identity', { action: 'check' }).catch(() => {})
+  }, [])
+
+  const recoverIdentity = async (revision?: string) => {
+    setResetRevision(undefined)
+    setRecovering(true)
+    try {
+      const recovered = await ipcApi.request(
+        'api_gateway.remote.recover_identity',
+        revision ? { action: 'reset', revision } : { action: 'retry' }
+      )
+      if (recovered) toast.success(t('common.success'))
+      else toast.error(t('deviceConnections.identity.unavailable'))
+    } catch {
+      toast.error(t('deviceConnections.identity.unavailable'))
+    } finally {
+      setRecovering(false)
+    }
+  }
+
   const discoveryStatus = useSharedCacheValue('feature.remote_access.discovery_status')
   const lanRunning = useSharedCacheValue('feature.api_gateway.lan_running') ?? false
   const relay = useSharedCacheValue('feature.remote_access.relay_status')
@@ -115,7 +139,7 @@ const DeviceConnectionsSettings: FC = () => {
     isOfficialRelayOrigin(readyRelay.origin)
   )
   const isOnboardingComplete = step === 'complete' || devices.length > 0 || isOfficialRelayConnected
-  const isPairingActive = isOnboardingComplete || step === 'connect'
+  const isPairingActive = !identityFailure && (isOnboardingComplete || step === 'connect')
 
   useEffect(() => {
     if ((devices.length > 0 || isOfficialRelayConnected) && step !== 'complete') setStep('complete')
@@ -499,7 +523,7 @@ const DeviceConnectionsSettings: FC = () => {
           )}
         </div>
       </SettingRow>
-      {isDirectReady && discoveryStatus === 'unavailable' && (
+      {!identityFailure && isDirectReady && discoveryStatus === 'unavailable' && (
         <p className="text-xs text-warning">{t('deviceConnections.discovery.unavailable')}</p>
       )}
       {isDirectReady && addressControls}
@@ -507,7 +531,7 @@ const DeviceConnectionsSettings: FC = () => {
         <Button
           size="lg"
           className="self-start"
-          disabled={isEditingEndpoint || !hasSelectedAddress}
+          disabled={!!identityFailure || isEditingEndpoint || !hasSelectedAddress}
           onClick={beginScan}>
           {t('deviceConnections.setup.scan_action')}
           <ArrowRight className="size-4 rtl:rotate-180" />
@@ -740,6 +764,43 @@ const DeviceConnectionsSettings: FC = () => {
         action={isOnboardingComplete ? downloadDialog : undefined}
       />
 
+      {identityFailure && (
+        <Alert
+          type="warning"
+          showIcon
+          className="mb-4"
+          message={t('deviceConnections.identity.unavailable')}
+          action={
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" loading={recovering} onClick={() => void recoverIdentity()}>
+                {t('common.retry')}
+              </Button>
+              {identityFailure.status === 'reset' && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={recovering}
+                  onClick={() => setResetRevision(identityFailure.revision)}>
+                  {t('deviceConnections.identity.reset')}
+                </Button>
+              )}
+            </div>
+          }
+        />
+      )}
+      {identityFailure?.status === 'reset' && (
+        <ConfirmDialog
+          open={resetRevision === identityFailure.revision}
+          onOpenChange={(open) => !open && setResetRevision(undefined)}
+          title={t('deviceConnections.identity.reset')}
+          description={t('deviceConnections.identity.confirm', { devices: identityFailure.devices })}
+          cancelText={t('common.cancel')}
+          confirmText={t('common.reset')}
+          destructive
+          onConfirm={() => recoverIdentity(identityFailure.revision)}
+        />
+      )}
+
       {isOnboardingComplete ? (
         <>
           <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
@@ -772,7 +833,7 @@ const DeviceConnectionsSettings: FC = () => {
                   size="sm"
                   variant={devices.length === 0 ? 'default' : 'outline'}
                   className="ml-auto min-h-8"
-                  disabled={!canBeginScan}
+                  disabled={!!identityFailure || !canBeginScan}
                   onClick={beginScan}>
                   <QrCode className="size-3.5" />
                   {t('deviceConnections.pairing.title')}
@@ -780,7 +841,7 @@ const DeviceConnectionsSettings: FC = () => {
               )}
             </SettingTitle>
             <SettingDivider className={settingsFlatDividerClassName} />
-            {!canBeginScan && !isShowingScan && (
+            {!identityFailure && !canBeginScan && !isShowingScan && (
               <p className="mb-2 text-xs text-muted-foreground">{t('deviceConnections.pairing.enableChannelHint')}</p>
             )}
             {isShowingScan && (
@@ -879,7 +940,7 @@ const DeviceConnectionsSettings: FC = () => {
                       preferences={relayPreferences}
                       path={path}
                       onCustomPath={setCustomPath}
-                      isReady={isPathReady}
+                      isReady={!identityFailure && isPathReady}
                       onScan={beginScan}
                       draft={relayDraft}
                       onDraftChange={setRelayDraft}

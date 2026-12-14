@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { createDeviceIdentity, deviceIdentityId } from '@cherrystudio/remote-transport'
+import { apiGatewayPairedDeviceService } from '@data/services/ApiGatewayPairedDeviceService'
 import { BaseService } from '@main/core/lifecycle'
 import { RemoteAccessService } from '@main/services/remoteAccess/RemoteAccessService'
 import type { UnifiedPreferenceKeyType } from '@shared/data/preference/preferenceTypes'
@@ -141,9 +142,11 @@ beforeEach(async () => {
   const identity = await createDeviceIdentity()
   expectedIdentity = deviceIdentityId(identity)
   await writeFile(path.join(directory, 'identity.enc'), `sealed:${Buffer.from(identity).toString('base64')}`)
-  vi.mocked(application.getPath).mockImplementation((key: string) =>
-    path.join(directory, key === 'feature.remote_access.identity_file' ? 'identity.enc' : 'identity.key')
-  )
+  vi.mocked(application.getPath).mockImplementation((key: string) => {
+    if (key === 'feature.remote_access.identity_file') return path.join(directory, 'identity.enc')
+    if (key === 'feature.remote_access.plain_identity_file') return path.join(directory, 'identity.key')
+    return path.join(directory, key)
+  })
   MockMainPreferenceServiceUtils.setMultiplePreferenceValues({
     'feature.api_gateway.enabled': false,
     'feature.api_gateway.host': '0.0.0.0',
@@ -228,6 +231,38 @@ describe('gateway activation with pending identity storage', () => {
     expect(transport.published).toEqual([])
     expect(service.isActivated).toBe(true)
     expect(service.isRunning()).toBe(true)
+  })
+
+  it('restores the same listener on retry and serializes confirmed identity replacement', async () => {
+    const cache = application.get('CacheService')
+    vi.spyOn(apiGatewayPairedDeviceService, 'activeRemoteGrants').mockReturnValue([])
+    const revoke = vi.spyOn(apiGatewayPairedDeviceService, 'revokeAllRemoteGrants').mockImplementation(() => {})
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.api_gateway.enabled', true)
+    await expectPendingIdentity(() => service._doInit())
+    resolveAvailability(false)
+    await vi.waitFor(() =>
+      expect(cache.getShared('feature.remote_access.identity_failure')).toEqual({ status: 'retry' })
+    )
+    expect(await remote.recoverIdentity({ action: 'reset', revision: 'stale' })).toBe(false)
+    storage.isAsyncEncryptionAvailable.mockResolvedValue(true)
+    await writeFile(path.join(directory, 'identity.enc'), 'invalid')
+    expect(await remote.recoverIdentity({ action: 'retry' })).toBe(false)
+    const offer = cache.getShared('feature.remote_access.identity_failure')
+    if (offer?.status !== 'reset') throw new Error('Missing reset confirmation')
+    expect(offer.devices).toBe(0)
+    expect(await remote.recoverIdentity({ action: 'reset', revision: 'stale' })).toBe(false)
+    const reset = () => remote.recoverIdentity({ action: 'reset', revision: offer.revision })
+    const first = reset()
+    await expect(remote.createInvitation()).rejects.toThrow()
+    expect(await reset()).toBe(false)
+    expect(await first).toBe(true)
+    expect(revoke).toHaveBeenCalledOnce()
+    expect(storage.encryptStringAsync).toHaveBeenCalledOnce()
+    const { desktopIdentity } = await remote.createInvitation()
+    expect(desktopIdentity).not.toBe(expectedIdentity)
+    expect(transport.published).toEqual([{ identity: desktopIdentity, port: 49374, ipv6: true }])
+    expect(cache.getShared('feature.remote_access.identity_failure')).toBeNull()
+    expect(await reset()).toBe(false)
   })
 
   it('does not publish a late identity after ingress closes', async () => {
