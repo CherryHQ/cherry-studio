@@ -1,4 +1,5 @@
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockMainCacheServiceExport, MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { eq, isNull } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -9,6 +10,7 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { generateOrderKeySequence } from '@data/services/utils/orderKey'
 import { BaseService } from '@main/core/lifecycle'
+import { ErrorCode } from '@shared/data/api/errors'
 import {
   DEFAULT_KNOWLEDGE_BASE_CHUNK_OVERLAP,
   DEFAULT_KNOWLEDGE_BASE_CHUNK_SIZE,
@@ -93,6 +95,7 @@ describe('KnowledgeService integration', () => {
   const embeddingModelId = createUniqueModelId('openai', 'text-embedding-3-small')
 
   beforeEach(async () => {
+    MockMainCacheServiceUtils.resetMocks()
     vi.clearAllMocks()
     // KnowledgeService extends the lifecycle BaseService singleton; reset so each test
     // can `new KnowledgeService()` without tripping the already-instantiated guard.
@@ -160,6 +163,130 @@ describe('KnowledgeService integration', () => {
         error: null
       }
     ])
+  })
+
+  it('keeps the original block until the last independent descendant leaves, then admits reindex', async () => {
+    const service = new KnowledgeService()
+    const cache = MockMainCacheServiceExport.cacheService
+    const key = `knowledge.item.reindex_blocked.${SOURCE_ROOT_ITEM_ID}` as const
+    await dbh.db.update(knowledgeBaseTable).set({ status: 'completed', error: null })
+    await dbh.db.update(knowledgeItemTable).set({ status: 'completed' })
+    await dbh.db
+      .update(knowledgeItemTable)
+      .set({ type: 'directory', data: { source: '/docs' } })
+      .where(eq(knowledgeItemTable.id, SOURCE_ROOT_ITEM_ID))
+    const [nested] = await dbh.db
+      .insert(knowledgeItemTable)
+      .values({
+        baseId: SOURCE_BASE_ID,
+        groupId: SOURCE_ROOT_ITEM_ID,
+        type: 'directory',
+        data: { source: '/docs/sub' },
+        status: 'completed'
+      })
+      .returning()
+    const [note] = await dbh.db
+      .insert(knowledgeItemTable)
+      .values({
+        baseId: SOURCE_BASE_ID,
+        groupId: nested.id,
+        type: 'note',
+        data: { source: 'inner', content: 'text' },
+        status: 'completed'
+      })
+      .returning()
+    const reindex = () => {
+      classifySourceMock.mockResolvedValueOnce('rebuildable')
+      return service.reindexItems(SOURCE_BASE_ID, [SOURCE_ROOT_ITEM_ID])
+    }
+    await expect(reindex()).rejects.toThrow('independently added documents')
+    expect(cache.getShared(key)).toBeTruthy()
+    await service.moveItemToRoot(SOURCE_BASE_ID, SOURCE_CHILD_ITEM_ID)
+    expect(cache.getShared(key)).toBeTruthy()
+    expect(cache.setShared).toHaveBeenCalledTimes(1)
+    await expect(reindex()).rejects.toThrow('independently added documents')
+    expect(enqueueMock).not.toHaveBeenCalled()
+    const scan = vi.spyOn(knowledgeItemService, 'getSubtreeItems')
+    await service.moveItemToRoot(SOURCE_BASE_ID, note.id)
+    expect(scan.mock.calls.map(([, ids]) => ids)).toEqual([[SOURCE_ROOT_ITEM_ID]])
+    scan.mockRestore()
+    expect(cache.getShared(key)).toBeUndefined()
+    for (const id of [note.id, SOURCE_CHILD_ITEM_ID]) expect(knowledgeItemService.getById(id).groupId).toBeNull()
+    await reindex()
+    expect(enqueueMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('moves an independent directory with its children only if their indexed material is safe', async () => {
+    const service = new KnowledgeService()
+    await dbh.db
+      .update(knowledgeItemTable)
+      .set({ type: 'directory', data: { source: '/docs', relativePath: 'docs' as PosixRelativeFilePath } })
+      .where(eq(knowledgeItemTable.id, SOURCE_ROOT_ITEM_ID))
+    await dbh.db
+      .update(knowledgeItemTable)
+      .set({ type: 'directory', data: { source: '/external' } })
+      .where(eq(knowledgeItemTable.id, SOURCE_CHILD_ITEM_ID))
+    const file = { source: '/external/a.pdf', relativePath: 'external/a.pdf' as PosixRelativeFilePath }
+    const [child] = await dbh.db
+      .insert(knowledgeItemTable)
+      .values({
+        baseId: SOURCE_BASE_ID,
+        groupId: SOURCE_CHILD_ITEM_ID,
+        type: 'file',
+        data: { ...file, indexedRelativePath: 'docs/a.md' as PosixRelativeFilePath },
+        status: 'completed'
+      })
+      .returning()
+    await expect(service.moveItemToRoot(SOURCE_BASE_ID, SOURCE_CHILD_ITEM_ID)).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_ERROR
+    })
+    expect(knowledgeItemService.getById(SOURCE_CHILD_ITEM_ID).groupId).toBe(SOURCE_ROOT_ITEM_ID)
+    await dbh.db.update(knowledgeItemTable).set({ data: file }).where(eq(knowledgeItemTable.id, child.id))
+    await service.moveItemToRoot(SOURCE_BASE_ID, SOURCE_CHILD_ITEM_ID)
+    expect(knowledgeItemService.getById(SOURCE_CHILD_ITEM_ID).groupId).toBeNull()
+    expect(knowledgeItemService.getById(child.id)).toMatchObject({ groupId: SOURCE_CHILD_ITEM_ID, data: file })
+  })
+
+  it('checks current ownership, expansion and raw paths under the lock even for a failed base', async () => {
+    const service = new KnowledgeService()
+    const move = (id = SOURCE_CHILD_ITEM_ID, base = SOURCE_BASE_ID) => service.moveItemToRoot(base, id)
+    const invalid = { code: ErrorCode.VALIDATION_ERROR }
+    await dbh.db
+      .update(knowledgeItemTable)
+      .set({ type: 'directory', data: { source: '/docs', relativePath: 'docs' as PosixRelativeFilePath } })
+      .where(eq(knowledgeItemTable.id, SOURCE_ROOT_ITEM_ID))
+    await expect(move(SOURCE_ROOT_ITEM_ID)).rejects.toMatchObject(invalid)
+    const [other] = await dbh.db
+      .insert(knowledgeBaseTable)
+      .values({
+        name: 'other',
+        status: 'completed',
+        chunkSize: 1024,
+        chunkOverlap: 200,
+        orderKey: 'b0',
+        embeddingModelId,
+        dimensions: 1024
+      })
+      .returning()
+    await expect(move(SOURCE_CHILD_ITEM_ID, other.id)).rejects.toMatchObject(invalid)
+    for (const id of [SOURCE_CHILD_ITEM_ID, SOURCE_ROOT_ITEM_ID]) {
+      await dbh.db.update(knowledgeItemTable).set({ status: 'deleting' }).where(eq(knowledgeItemTable.id, id))
+      await expect(move()).rejects.toMatchObject(invalid)
+      await dbh.db.update(knowledgeItemTable).set({ status: 'completed' }).where(eq(knowledgeItemTable.id, id))
+    }
+    for (const [source, path] of [
+      ['/docs/a', 'a'],
+      ['/outside/a', 'docs/a'],
+      ['/outside/a', 'docs_2/a']
+    ]) {
+      await dbh.db
+        .update(knowledgeItemTable)
+        .set({ type: 'file', data: { source, relativePath: path as PosixRelativeFilePath } })
+        .where(eq(knowledgeItemTable.id, SOURCE_CHILD_ITEM_ID))
+      if (path === 'docs_2/a') await move()
+      else await expect(move()).rejects.toMatchObject(invalid)
+    }
+    expect(knowledgeItemService.getById(SOURCE_CHILD_ITEM_ID).groupId).toBeNull()
   })
 
   it('rejects a protected directory rebuild before enqueueing and keeps the indexed rows', async () => {

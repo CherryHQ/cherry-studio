@@ -1,5 +1,6 @@
 import path from 'node:path'
 
+import type { KnowledgeItem } from '@shared/data/types/knowledge'
 import { FILE_NAME_MAX_LENGTH } from '@shared/utils/file'
 
 export const DEFAULT_RELEVANT_SCORE = 0
@@ -39,4 +40,47 @@ export function nextFreeKnowledgeRelativePath(
       return candidate
     }
   }
+}
+
+export function isDirectChildPath(parentDir: string, candidatePath: string): boolean {
+  const relative = path.relative(parentDir, candidatePath)
+  return (
+    relative !== '' &&
+    relative !== '..' &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative) &&
+    !relative.includes(path.sep)
+  )
+}
+
+export function isIndependentDirectoryChild(
+  parentDirSource: string,
+  item: Pick<KnowledgeItem, 'type' | 'data'>
+): boolean {
+  if (item.type !== 'file' && item.type !== 'directory') return true
+  const parentDir = path.resolve(parentDirSource)
+  const candidate = path.resolve(item.data.source)
+  const relative = path.relative(parentDir, candidate)
+  return !isDirectChildPath(parentDir, candidate) || relative.startsWith('.')
+}
+
+export function hasMaterialUnderDirectoryPrefixes(
+  items: ReadonlyArray<Pick<KnowledgeItem, 'type' | 'data'>>,
+  prefixes: ReadonlySet<string>
+): boolean {
+  if (!prefixes.size) return false
+  for (const prefix of prefixes) {
+    const normalizedPrefix = prefix.replace(/\/+$/, '')
+    if (!normalizedPrefix) continue
+    const matches = (candidate: unknown) =>
+      typeof candidate === 'string' && (candidate === normalizedPrefix || candidate.startsWith(`${normalizedPrefix}/`))
+    if (
+      items.some(
+        ({ data }) => matches(data.relativePath) || ('indexedRelativePath' in data && matches(data.indexedRelativePath))
+      )
+    ) {
+      return true
+    }
+  }
+  return false
 }

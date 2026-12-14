@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useSWRConfig } from 'swr'
 
 import { useInfiniteFlatItems, useInfiniteQuery, useInvalidateCache } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
@@ -39,6 +40,7 @@ const normalizeKnowledgeError = (error: unknown): Error => {
 
 const addLogger = loggerService.withContext('useAddKnowledgeItems')
 const deleteLogger = loggerService.withContext('useDeleteKnowledgeItem')
+const moveLogger = loggerService.withContext('useMoveKnowledgeItemToRoot')
 const reindexLogger = loggerService.withContext('useReindexKnowledgeItem')
 
 type KnowledgeItemsLogger = typeof addLogger
@@ -98,6 +100,7 @@ export const useKnowledgeItems = (
   }, [pages])
 
   const items = useInfiniteFlatItems(pages)
+  const movableToRootItemIds = useMemo(() => new Set(pages.flatMap((page) => page.movableToRootItemIds ?? [])), [pages])
   // Server-side total across all pages, read off page 0 (every page carries the same `total`).
   // Consumers use it only to detect that unloaded rows remain (loaded < total); it stays fresh
   // as long as SWR revalidates page 0 — don't gate page 0's refresh behind future swrOptions.
@@ -140,6 +143,7 @@ export const useKnowledgeItems = (
 
   return {
     items,
+    movableToRootItemIds,
     total,
     isLoading,
     error,
@@ -334,4 +338,53 @@ export const useReindexKnowledgeItem = (baseId: string) => {
     isReindexing,
     error
   }
+}
+
+export const useMoveKnowledgeItemToRoot = (baseId: string) => {
+  const [error, setError] = useState<Error>()
+  const [isMoving, setIsMoving] = useState(false)
+  const { mutate } = useSWRConfig()
+  const invalidateCache = useInvalidateCache()
+  const moveItemToRoot = useCallback(
+    async (item: KnowledgeItem): Promise<void> => {
+      if (!baseId) throw new Error('Knowledge base id is required')
+      setError(undefined)
+      setIsMoving(true)
+      try {
+        await ipcApi.request('knowledge.move_item_to_root', { baseId, itemId: item.id })
+      } catch (error) {
+        const failure = normalizeKnowledgeError(error)
+        setError(failure)
+        throw failure
+      } finally {
+        try {
+          const itemsPath = `/knowledge-bases/${baseId}/items`
+          // A move can change later pages in both lists without changing either first-page cursor.
+          await mutate(
+            (key) =>
+              Array.isArray(key) &&
+              key[0] === itemsPath &&
+              typeof key[1] === 'object' &&
+              key[1] !== null &&
+              'cursor' in key[1],
+            undefined,
+            { revalidate: false }
+          )
+          await invalidateCache([itemsPath, '/knowledge-bases'])
+        } catch (refreshError) {
+          moveLogger.error(
+            'Failed to refresh knowledge source list after move',
+            normalizeKnowledgeError(refreshError),
+            {
+              baseId,
+              itemId: item.id
+            }
+          )
+        }
+        setIsMoving(false)
+      }
+    },
+    [baseId, invalidateCache, mutate]
+  )
+  return { moveItemToRoot, isMoving, error }
 }

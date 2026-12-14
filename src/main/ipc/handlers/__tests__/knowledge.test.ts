@@ -13,7 +13,7 @@ import { knowledgeErrorCodes } from '@shared/ipc/errors/knowledge'
 
 import { knowledgeHandlers } from '../knowledge'
 
-const knowledgeService = { addItems: vi.fn(), getFilePath: vi.fn(), reindexItems: vi.fn() }
+const knowledgeService = { moveItemToRoot: vi.fn(), addItems: vi.fn(), getFilePath: vi.fn(), reindexItems: vi.fn() }
 const ctx = { senderId: 'w1' }
 
 beforeEach(() => {
@@ -122,4 +122,9 @@ describe('knowledgeHandlers', () => {
 
     expect(error).toBe(databaseError)
   })
+})
+
+it('moves only the requested item through KnowledgeService', async () => {
+  await knowledgeHandlers['knowledge.move_item_to_root']({ baseId: 'base', itemId: 'one' }, ctx)
+  expect(knowledgeService.moveItemToRoot).toHaveBeenCalledWith('base', 'one')
 })

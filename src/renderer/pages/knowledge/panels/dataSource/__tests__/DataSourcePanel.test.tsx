@@ -336,6 +336,7 @@ vi.mock('react-i18next', () => ({
             'files.drag_upload': '拖拽文件到此处上传',
             'knowledge.data_source.actions.preview_source': '预览原文',
             'knowledge.data_source.actions.view_chunks': '查看 Chunks',
+            'knowledge.data_source.actions.move_to_root': '移至知识库根目录',
             'knowledge.data_source.actions.reindex': '重新索引',
             'knowledge.data_source.actions.delete': '删除',
             'knowledge.data_source.delete_confirm_description': '删除后将无法恢复该数据源及其索引数据。',
@@ -1182,6 +1183,29 @@ describe('DataSourcePanel', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  it('forwards eligible row moves', async () => {
+    const onMoveToRoot = vi.fn()
+
+    render(
+      <DataSourcePanel
+        updatedAt="2026-04-15T09:00:00+08:00"
+        items={[createFileItem({ id: 'file-1', originName: '季度报告.pdf' })]}
+        isLoading={false}
+        onAdd={vi.fn()}
+        onDelete={vi.fn()}
+        onReindex={vi.fn()}
+        movableToRootItemIds={new Set(['file-1'])}
+        onMoveToRoot={onMoveToRoot}
+      />
+    )
+
+    fireEvent.contextMenu(screen.getByText('季度报告.pdf'))
+    fireEvent.click(screen.getByRole('button', { name: '移至知识库根目录' }))
+
+    await waitFor(() => {
+      expect(onMoveToRoot).toHaveBeenCalledWith(expect.objectContaining({ id: 'file-1' }))
+    })
+  })
   it('forwards row reindex actions', async () => {
     const onReindex = vi.fn()
 

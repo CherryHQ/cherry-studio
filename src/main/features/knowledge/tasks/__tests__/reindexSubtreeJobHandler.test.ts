@@ -64,7 +64,7 @@ describe('reindex-subtree job handler', () => {
       expect(MockMainCacheServiceExport.cacheService.setShared).toHaveBeenCalledWith(
         'knowledge.item.reindex_blocked.dir-1',
         expect.stringContaining('before reindexing'),
-        expect.any(Number)
+        600_000
       )
       expect(deleteMaterialsMock).not.toHaveBeenCalled()
       expect(deleteKnowledgeItemFilesBestEffortMock).not.toHaveBeenCalled()
@@ -102,7 +102,7 @@ describe('reindex-subtree job handler', () => {
     expect(MockMainCacheServiceExport.cacheService.setShared).toHaveBeenCalledWith(
       'knowledge.item.reindex_blocked.dir-1',
       expect.stringContaining('before reindexing'),
-      expect.any(Number)
+      600_000
     )
     expect(deleteMaterialsMock).not.toHaveBeenCalled()
     expect(deleteKnowledgeItemFilesBestEffortMock).not.toHaveBeenCalled()
@@ -132,7 +132,7 @@ describe('reindex-subtree job handler', () => {
     expect(MockMainCacheServiceExport.cacheService.setShared).toHaveBeenCalledWith(
       'knowledge.item.reindex_blocked.dir-1',
       expect.stringContaining('before reindexing'),
-      expect.any(Number)
+      600_000
     )
     expect(deleteMaterialsMock).not.toHaveBeenCalled()
     expect(deleteKnowledgeItemFilesBestEffortMock).not.toHaveBeenCalled()

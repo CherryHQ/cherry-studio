@@ -32,6 +32,9 @@ export const knowledgeHandlers: IpcHandlersFor<typeof knowledgeRequestSchemas> =
   'knowledge.delete_items': async ({ baseId, itemIds }) => {
     await application.get('KnowledgeService').deleteItems(baseId, itemIds)
   },
+  'knowledge.move_item_to_root': async ({ baseId, itemId }) => {
+    await application.get('KnowledgeService').moveItemToRoot(baseId, itemId)
+  },
   'knowledge.reindex_items': async ({ baseId, itemIds }) => {
     try {
       await application.get('KnowledgeService').reindexItems(baseId, itemIds)

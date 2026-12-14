@@ -98,6 +98,66 @@ describe('KnowledgeItemService', () => {
     }
   }
 
+  it('lists only movable page members under live directory ancestors', async () => {
+    const root = await seedItem({
+      type: 'directory',
+      data: { source: '/docs', relativePath: 'docs' as PosixRelativeFilePath }
+    })
+    const nested = await seedItem({ type: 'directory', groupId: root.id, data: { source: '/docs/sub' } })
+    const groupId = nested.id
+    const note = await seedItem({ groupId })
+    const misplaced = await seedItem({ type: 'directory', groupId, data: { source: '/docs/other' } })
+    await seedItem({
+      type: 'file',
+      groupId,
+      data: { source: '/docs/sub/a', relativePath: 'a' as PosixRelativeFilePath }
+    })
+    const unsafe = await seedItem({ type: 'directory', groupId, data: { source: '/outside' } })
+    await seedItem({
+      groupId: unsafe.id,
+      data: { source: 'snapshot', content: 'body', relativePath: 'docs/a.md' as PosixRelativeFilePath }
+    })
+    const list = (groupId?: string | null, limit = 20) => service.list(KNOWLEDGE_BASE_ID, { limit, groupId })
+    expect(list()).not.toHaveProperty('movableToRootItemIds')
+    expect(list(null)).not.toHaveProperty('movableToRootItemIds')
+    expect(list(note.id).movableToRootItemIds).toEqual([])
+    expect(list(ITEM_1_ID).movableToRootItemIds).toEqual([])
+    expect(list(root.id).movableToRootItemIds).toEqual([])
+    expect(list(groupId).movableToRootItemIds).toEqual([misplaced.id, note.id])
+    expect(list(groupId, 2).movableToRootItemIds).toEqual([misplaced.id])
+    await dbh.db.update(knowledgeItemTable).set({ status: 'deleting' }).where(eq(knowledgeItemTable.id, root.id))
+    expect(list(groupId).movableToRootItemIds).toEqual([])
+  })
+
+  it('moves a failed note intact and reconciles both old directories', async () => {
+    const root = await seedItem({ type: 'directory', status: 'failed', error: 'failed', data: { source: '/docs' } })
+    const parent = await seedItem({
+      type: 'directory',
+      groupId: root.id,
+      status: 'failed',
+      error: 'failed',
+      data: { source: '/docs/sub' }
+    })
+    const note = await seedItem({ groupId: parent.id, status: 'failed', error: 'failed' })
+    service.moveItemToRoot(KNOWLEDGE_BASE_ID, note.id, parent.id)
+    expect(service.getById(note.id)).toMatchObject({ groupId: null, status: 'failed', data: note.data })
+    for (const id of [root.id, parent.id]) expect(service.getById(id).status).toBe('completed')
+  })
+
+  it('refuses stale, missing, cross-base and deleting moves without detaching the item', async () => {
+    const parent = await seedItem({ type: 'directory', data: { source: '/docs' } })
+    const note = await seedItem({ groupId: parent.id })
+    const invalid = expect.objectContaining({ code: ErrorCode.VALIDATION_ERROR })
+    expect(() => service.moveItemToRoot(KNOWLEDGE_BASE_ID, ITEM_1_ID, parent.id)).toThrow(
+      expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+    )
+    expect(() => service.moveItemToRoot('other', note.id, parent.id)).toThrow(invalid)
+    expect(() => service.moveItemToRoot(KNOWLEDGE_BASE_ID, note.id, DIR_A_ID)).toThrow(invalid)
+    await dbh.db.update(knowledgeItemTable).set({ status: 'deleting' }).where(eq(knowledgeItemTable.id, note.id))
+    expect(() => service.moveItemToRoot(KNOWLEDGE_BASE_ID, note.id, parent.id)).toThrow(invalid)
+    expect(service.getById(note.id).groupId).toBe(parent.id)
+  })
+
   describe('list', () => {
     it('returns items for a knowledge base', async () => {
       await seedItem()

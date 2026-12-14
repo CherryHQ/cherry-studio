@@ -4,6 +4,7 @@ import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { knowledgeItemService } from '@data/services/KnowledgeItemService'
 import { loggerService } from '@logger'
 import type { FileProcessingTaskId } from '@main/features/fileProcessing'
+import { hasMaterialUnderDirectoryPrefixes, isIndependentDirectoryChild } from '@main/utils/knowledge'
 import { getFileExt } from '@main/utils/legacyFile'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { ACTIVE_JOB_STATUSES } from '@shared/data/api/schemas/jobs'
@@ -39,7 +40,7 @@ import {
 import { type KnowledgeSourcePlanOptions, planKnowledgeItemSource } from '../pipeline/sources/sourcePlanning'
 import type { KnowledgeSourceCopy } from '../tasks/jobTypes'
 import { cancelActiveKnowledgeJobs } from '../tasks/utils/cancel'
-import { assertReindexDirectorySafe } from '../tasks/utils/directoryRebuildSafety'
+import { assertReindexDirectorySafe, isDirectoryRebuildSafe } from '../tasks/utils/directoryRebuildSafety'
 import {
   type KnowledgeBaseId,
   knowledgeCopySourcesIdempotencyKey,
@@ -268,6 +269,43 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
         )
       })
     )
+  }
+
+  async moveItemToRoot(baseId: string, itemId: string): Promise<void> {
+    await this.knowledgeLockManager.runExclusive(baseId, () => {
+      knowledgeBaseService.getById(baseId)
+      const item = knowledgeItemService.getById(itemId)
+      if (item.baseId !== baseId || item.status === 'deleting' || item.groupId == null) {
+        throw DataApiErrorFactory.validation({
+          itemId: ['Expected a non-deleting item in a directory of this knowledge base']
+        })
+      }
+      const ancestors = knowledgeItemService.getAncestorDirectories(baseId, item.groupId)
+      if (!ancestors.length || ancestors.some((a) => a.status === 'deleting')) {
+        throw DataApiErrorFactory.validation({ groupId: ['Cannot move from a missing or deleting directory'] })
+      }
+      if (!isIndependentDirectoryChild(ancestors[0].data.source, item)) {
+        throw DataApiErrorFactory.validation({ itemId: ['Scanned entries must stay in their directory'] })
+      }
+      const ancestorPrefixes = new Set<string>()
+      for (const ancestor of ancestors) {
+        if (ancestor.data.relativePath) ancestorPrefixes.add(ancestor.data.relativePath)
+      }
+      const itemsToCheck =
+        item.type === 'directory' ? [item, ...knowledgeItemService.getSubtreeItems(baseId, [item.id])] : [item]
+      if (hasMaterialUnderDirectoryPrefixes(itemsToCheck, ancestorPrefixes)) {
+        throw DataApiErrorFactory.validation({ itemId: ['Source material belongs to an ancestor directory'] })
+      }
+      knowledgeItemService.moveItemToRoot(baseId, item.id, item.groupId)
+      const cacheService = application.get('CacheService')
+      for (const ancestor of ancestors) {
+        const cacheKey = `knowledge.item.reindex_blocked.${ancestor.id}` as const
+        if (!cacheService.getShared(cacheKey)) continue
+        if (isDirectoryRebuildSafe(ancestor, knowledgeItemService.getSubtreeItems(baseId, [ancestor.id]))) {
+          cacheService.deleteShared(cacheKey)
+        }
+      }
+    })
   }
 
   async reindexItems(baseId: string, itemIds: string[]): Promise<void> {

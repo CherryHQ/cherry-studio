@@ -105,9 +105,10 @@ vi.mock('@renderer/components/command', async () => {
           </div>
           {open ? (
             <div role="menu">
-              {extraItems
-                .filter((item) => item.type === 'item')
-                .map((item) => (
+              {extraItems.map((item) =>
+                item.type === 'separator' ? (
+                  <hr key="separator" />
+                ) : (
                   <button
                     key={item.id}
                     type="button"
@@ -118,7 +119,8 @@ vi.mock('@renderer/components/command', async () => {
                     }}>
                     {item.label}
                   </button>
-                ))}
+                )
+              )}
             </div>
           ) : null}
         </>
@@ -184,6 +186,8 @@ vi.mock('react-i18next', () => ({
         'knowledge.status.processing': '处理中',
         'knowledge.data_source.actions.preview_source': '预览原文',
         'knowledge.data_source.actions.view_chunks': '查看 Chunks',
+        'knowledge.data_source.actions.move_to_root': '移至知识库根目录',
+        'knowledge.data_source.move_to_root_failed': '移动数据源失败',
         'knowledge.data_source.actions.reindex': '重新索引',
         'knowledge.data_source.actions.delete': '删除',
         'knowledge.data_source.delete_failed': '删除数据源失败',
@@ -796,6 +800,41 @@ describe('KnowledgeItemRow', () => {
       expect(handleReindex).toHaveBeenCalledTimes(1)
     })
     expect(handleClick).not.toHaveBeenCalled()
+  })
+
+  it.each([null, 'dir'])('hides moves without eligibility (group %s)', (groupId) => {
+    render(
+      <KnowledgeItemRow
+        {...defaultHandlers}
+        item={{ ...createUrlItem({ id: 'url', source: 'https://example.com' }), groupId }}
+        onMoveToRoot={vi.fn()}
+        canMoveToRoot={false}
+      />
+    )
+    fireEvent.contextMenu(screen.getByRole('row'))
+    expect(screen.queryByText('移至知识库根目录')).not.toBeInTheDocument()
+  })
+
+  it('offers a move before the delete separator and reports a rejection without deleting', async () => {
+    const move = vi.fn().mockRejectedValue(new Error('blocked'))
+    const remove = vi.fn()
+    render(
+      <KnowledgeItemRow
+        {...defaultHandlers}
+        item={{ ...createUrlItem({ id: 'url', source: 'https://example.com' }), groupId: 'dir' }}
+        onMoveToRoot={move}
+        canMoveToRoot
+        onDelete={remove}
+      />
+    )
+    fireEvent.contextMenu(screen.getByRole('row'))
+    const action = screen.getByRole('button', { name: '移至知识库根目录' })
+    expect(action.nextElementSibling).toBe(screen.getByRole('separator'))
+    expect(screen.getByRole('separator').nextElementSibling).toHaveTextContent('删除')
+    fireEvent.click(action)
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('移动数据源失败: blocked'))
+    expect(move).toHaveBeenCalledTimes(1)
+    expect(remove).not.toHaveBeenCalled()
   })
 
   it('shows a failure toast when reindex rejects', async () => {

@@ -24,3 +24,11 @@ describe('knowledge.add_items IPC schema', () => {
     expect(input.safeParse({ baseId: 'base-1', items: [] }).success).toBe(false)
   })
 })
+
+it('requires one nonblank item and base for a root move', () => {
+  const input = knowledgeRequestSchemas['knowledge.move_item_to_root'].input
+  const valid = { baseId: 'base', itemId: 'item' }
+  expect(input.parse(valid)).toEqual(valid)
+  for (const invalid of [{ baseId: '' }, { itemId: ' ' }, { groupId: 'other' }])
+    expect(input.safeParse({ ...valid, ...invalid }).success).toBe(false)
+})

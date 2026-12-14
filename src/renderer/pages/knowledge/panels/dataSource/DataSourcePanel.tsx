@@ -51,6 +51,8 @@ export interface DataSourcePanelProps {
   onNavigateUp?: () => void
   onDelete: (item: KnowledgeItem) => void | Promise<unknown>
   onDeleteItems: (itemIds: string[]) => void | Promise<unknown>
+  movableToRootItemIds?: ReadonlySet<string>
+  onMoveToRoot?: (item: KnowledgeItem) => void | Promise<unknown>
   onReindex: (item: KnowledgeItem) => void | Promise<unknown>
   onReindexItems: (itemIds: string[]) => void | Promise<unknown>
 }
@@ -171,6 +173,8 @@ const DataSourcePanelContent = ({
   onNavigateUp,
   onDelete,
   onDeleteItems,
+  movableToRootItemIds,
+  onMoveToRoot,
   onReindex,
   onReindexItems,
   localEmbeddingState
@@ -421,6 +425,8 @@ const DataSourcePanelContent = ({
             onActivate={handleActivateItem}
             onDelete={setPendingDeleteItem}
             onPreviewSource={previewSource}
+            movableToRootItemIds={movableToRootItemIds}
+            onMoveToRoot={onMoveToRoot}
             onReindex={onReindex}
             onViewChunks={handleItemClick}
           />

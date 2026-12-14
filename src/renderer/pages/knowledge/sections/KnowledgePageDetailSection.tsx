@@ -4,7 +4,12 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, PageSidePanel } from '@cherrystudio/ui'
 import { FilePreview } from '@renderer/components/FilePreview'
-import { useDeleteKnowledgeItem, useKnowledgeItems, useReindexKnowledgeItem } from '@renderer/hooks/useKnowledgeItems'
+import {
+  useDeleteKnowledgeItem,
+  useKnowledgeItems,
+  useMoveKnowledgeItemToRoot,
+  useReindexKnowledgeItem
+} from '@renderer/hooks/useKnowledgeItems'
 import type { KnowledgeItemSort, KnowledgeItemSortBy } from '@shared/data/api/schemas/knowledges'
 import type { KnowledgeItemOf } from '@shared/data/types/knowledge'
 
@@ -80,6 +85,7 @@ const KnowledgePageDetailSection = () => {
   }, [])
 
   const {
+    movableToRootItemIds,
     items: selectedBaseItems,
     total: selectedBaseItemsTotal,
     isLoading: isItemsLoading,
@@ -88,6 +94,7 @@ const KnowledgePageDetailSection = () => {
     loadMore: loadMoreItems
   } = useKnowledgeItems(selectedBaseId, currentDirectory?.id ?? null, itemSort)
   const { deleteItem, deleteItems } = useDeleteKnowledgeItem(selectedBaseId)
+  const { moveItemToRoot } = useMoveKnowledgeItemToRoot(selectedBaseId)
   const { reindexItem, reindexItems } = useReindexKnowledgeItem(selectedBaseId)
 
   if (!selectedBase) {
@@ -157,6 +164,8 @@ const KnowledgePageDetailSection = () => {
             onNavigateUp={navigateUp}
             onDelete={deleteItem}
             onDeleteItems={deleteItems}
+            movableToRootItemIds={movableToRootItemIds}
+            onMoveToRoot={moveItemToRoot}
             onReindex={reindexItem}
             onReindexItems={reindexItems}
           />

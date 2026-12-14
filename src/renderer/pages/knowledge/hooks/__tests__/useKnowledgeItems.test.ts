@@ -68,6 +68,16 @@ describe('useKnowledgeItems', () => {
     vi.clearAllMocks()
   })
 
+  it('combines movable IDs across directory pages', () => {
+    mockUseInfiniteQuery.mockReturnValue(
+      createQueryResult({
+        pages: ['a', 'b'].map((id) => ({ items: [makeItem({ id })], total: 2, movableToRootItemIds: [id] }))
+      })
+    )
+    const { result } = renderHook(() => useKnowledgeItems('base-1', 'dir'))
+    expect(result.current.movableToRootItemIds).toEqual(new Set(['a', 'b']))
+  })
+
   it('flattens infinite pages and surfaces total, pagination state, and refresh', () => {
     const items = [makeItem({ id: 'a' }), makeItem({ id: 'b' })]
     const refresh = vi.fn()

@@ -39,6 +39,7 @@ const mockUseDeleteKnowledgeGroup = vi.fn()
 const mockUseDeleteKnowledgeBase = vi.fn()
 const mockUseDeleteKnowledgeItem = vi.fn()
 const mockUseKnowledgeItems = vi.fn()
+const mockMove = vi.fn()
 const mockUseReindexKnowledgeItem = vi.fn()
 const mockDetailHeaderRender = vi.fn()
 const mockDataSourcePanelRender = vi.fn()
@@ -66,6 +67,7 @@ vi.mock('@renderer/hooks/useKnowledgeItems', async (importOriginal) => ({
   ...(await importOriginal<typeof KnowledgeItemHooks>()),
   useDeleteKnowledgeItem: (baseId: string) => mockUseDeleteKnowledgeItem(baseId),
   useKnowledgeItems: (baseId: string, groupId?: string | null) => mockUseKnowledgeItems(baseId, groupId),
+  useMoveKnowledgeItemToRoot: () => ({ moveItemToRoot: mockMove }),
   useReindexKnowledgeItem: (baseId: string) => mockUseReindexKnowledgeItem(baseId)
 }))
 
@@ -272,6 +274,8 @@ vi.mock('../panels/dataSource/DataSourcePanel', () => ({
     currentDirectory,
     onDelete,
     onDeleteItems,
+    movableToRootItemIds,
+    onMoveToRoot,
     onReindex,
     onReindexItems
   }: {
@@ -286,6 +290,8 @@ vi.mock('../panels/dataSource/DataSourcePanel', () => ({
     currentDirectory?: KnowledgeItemOf<'directory'> | null
     onDelete: (item: { id: string }) => void | Promise<void>
     onDeleteItems: (itemIds: string[]) => void | Promise<void>
+    movableToRootItemIds?: ReadonlySet<string>
+    onMoveToRoot: (item: { id: string }) => void
     onReindex: (item: { id: string }) => void | Promise<void>
     onReindexItems: (itemIds: string[]) => void | Promise<void>
   }) => {
@@ -331,6 +337,11 @@ vi.mock('../panels/dataSource/DataSourcePanel', () => ({
             <button type="button" onClick={() => void onDelete(item)}>
               DeleteItem {item.id}
             </button>
+            {movableToRootItemIds?.has(item.id) && (
+              <button type="button" onClick={() => onMoveToRoot(item)}>
+                Move {item.id}
+              </button>
+            )}
             <button type="button" onClick={() => void onReindex(item)}>
               Reindex {item.id}
             </button>
@@ -1040,7 +1051,7 @@ describe('KnowledgePage', () => {
     expect(deleteItems).toHaveBeenCalledWith(['item-1'])
   })
 
-  it('wires data source reindex actions to the selected base reindex hook', async () => {
+  it('wires data source moves and reindex actions to the selected base hooks', async () => {
     const reindexItem = vi.fn()
     const reindexItems = vi.fn()
     mockUseKnowledgeBases.mockReturnValue({
@@ -1050,6 +1061,7 @@ describe('KnowledgePage', () => {
       refetch: vi.fn()
     })
     mockUseKnowledgeItems.mockReturnValue({
+      movableToRootItemIds: new Set(['item-1']),
       items: [createKnowledgeItem({ id: 'item-1' })],
       total: 1,
       isLoading: false,
@@ -1069,6 +1081,8 @@ describe('KnowledgePage', () => {
       expect(screen.getByTestId('data-source-panel')).toHaveTextContent('1:idle')
     })
 
+    fireEvent.click(screen.getByRole('button', { name: 'Move item-1' }))
+    expect(mockMove).toHaveBeenCalledWith(expect.objectContaining({ id: 'item-1' }))
     fireEvent.click(screen.getByRole('button', { name: 'Reindex item-1' }))
     fireEvent.click(screen.getByRole('button', { name: 'ReindexItems' }))
 

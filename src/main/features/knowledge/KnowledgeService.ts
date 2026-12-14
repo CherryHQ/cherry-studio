@@ -131,6 +131,10 @@ export class KnowledgeService extends BaseService {
     await this.ingestionService.deleteItems(baseId, itemIds)
   }
 
+  moveItemToRoot(baseId: string, itemId: string): Promise<void> {
+    return this.ingestionService.moveItemToRoot(baseId, itemId)
+  }
+
   async reindexItems(baseId: string, itemIds: string[]): Promise<void> {
     await this.ingestionService.reindexItems(baseId, itemIds)
   }

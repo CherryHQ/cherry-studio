@@ -1,4 +1,4 @@
-import { BookOpen, Check, CircleAlert, Eye, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react'
+import { BookOpen, Check, CircleAlert, Eye, FolderUp, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -29,6 +29,8 @@ export interface KnowledgeItemRowProps {
   onClick: () => void
   onDelete: () => void | Promise<unknown>
   onPreviewSource: () => void | Promise<unknown>
+  canMoveToRoot?: boolean
+  onMoveToRoot?: () => void | Promise<unknown>
   onReindex: () => void | Promise<unknown>
   onViewChunks: () => void
 }
@@ -144,6 +146,8 @@ const KnowledgeItemRow = ({
   onClick,
   onDelete,
   onPreviewSource,
+  canMoveToRoot,
+  onMoveToRoot,
   onReindex,
   onViewChunks
 }: KnowledgeItemRowProps) => {
@@ -211,6 +215,19 @@ const KnowledgeItemRow = ({
       })
     }
 
+    if (canMoveToRoot && onMoveToRoot) {
+      items.push({
+        type: 'item',
+        id: 'move-to-root',
+        label: t('knowledge.data_source.actions.move_to_root'),
+        icon: <FolderUp className="size-3.5" />,
+        onSelect: () => {
+          void Promise.resolve(onMoveToRoot()).catch((error) => {
+            toast.error(formatErrorMessageWithPrefix(error, t('knowledge.data_source.move_to_root_failed')))
+          })
+        }
+      })
+    }
     items.push({ type: 'separator' })
     items.push({
       type: 'item',
@@ -226,7 +243,18 @@ const KnowledgeItemRow = ({
     })
 
     return items
-  }, [canReindex, canViewChunks, item.type, onDelete, onPreviewSource, onReindex, onViewChunks, t])
+  }, [
+    canMoveToRoot,
+    onMoveToRoot,
+    canReindex,
+    canViewChunks,
+    item.type,
+    onDelete,
+    onPreviewSource,
+    onReindex,
+    onViewChunks,
+    t
+  ])
 
   // Keyboard equivalent for the row's primary click action. Only handle keys raised on the row
   // itself so Enter/Space on the checkbox (which bubble up) don't also open chunks.

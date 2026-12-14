@@ -2,7 +2,13 @@ import path from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { nextFreeKnowledgeRelativePath } from '../knowledge'
+import type { PosixRelativeFilePath } from '@shared/utils/file'
+
+import {
+  hasMaterialUnderDirectoryPrefixes,
+  isIndependentDirectoryChild,
+  nextFreeKnowledgeRelativePath
+} from '../knowledge'
 
 describe('nextFreeKnowledgeRelativePath', () => {
   const free =
@@ -73,5 +79,45 @@ describe('nextFreeKnowledgeRelativePath', () => {
       return !taken.has(candidate) && !taken.has(sibling)
     })
     expect(result).toBe('report_1.pdf')
+  })
+})
+
+describe('directory move eligibility', () => {
+  it.each([
+    ['note', 'note', true],
+    ['url', 'https://example.org', true],
+    ['file', '/outside/a', true],
+    ['file', '/docs/.hidden', true],
+    ['file', '/docs/sub/a', true],
+    ['directory', '/docs/sub/nested', true],
+    ['directory', '/docs/.hidden', true],
+    ['file', '/docs/a', false],
+    ['directory', '/docs/Nested ', false]
+  ] as const)('classifies %s %s by its direct parent', (type, source, expected) => {
+    expect(isIndependentDirectoryChild('/docs', { type, data: { source } })).toBe(expected)
+  })
+  it('keeps expanded files with an independent directory', () => {
+    expect(isIndependentDirectoryChild('/outside', { type: 'file', data: { source: '/outside/a' } })).toBe(false)
+  })
+  it('matches exact raw path segments for both original and indexed files', () => {
+    const prefixes = new Set(['docs/'])
+    const matches = (relativePath: string, indexedRelativePath?: string) =>
+      hasMaterialUnderDirectoryPrefixes(
+        [
+          {
+            type: 'file',
+            data: {
+              source: '/a',
+              relativePath: relativePath as PosixRelativeFilePath,
+              indexedRelativePath: indexedRelativePath as PosixRelativeFilePath
+            }
+          }
+        ],
+        prefixes
+      )
+    expect(matches('docs_2/a.pdf')).toBe(false)
+    expect(matches('docs')).toBe(true)
+    expect(matches('docs/a.pdf')).toBe(true)
+    expect(matches('a.pdf', 'docs/a.md')).toBe(true)
   })
 })

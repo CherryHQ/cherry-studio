@@ -2,20 +2,10 @@ import path from 'node:path'
 
 import { application } from '@application'
 import { t } from '@main/i18n'
+import { isDirectChildPath } from '@main/utils/knowledge'
 import type { KnowledgeItem } from '@shared/data/types/knowledge'
 
 export class DirectoryRebuildBlockedError extends Error {}
-
-function isDirectChildPath(parentDir: string, candidatePath: string): boolean {
-  const relative = path.relative(parentDir, candidatePath)
-  return (
-    relative !== '' &&
-    relative !== '..' &&
-    !relative.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(relative) &&
-    !relative.includes(path.sep)
-  )
-}
 
 /** Filesystem scans cannot recreate independently added documents. Never purge them as expansion. */
 export function assertDirectoryRebuildSafe(root: KnowledgeItem, descendants: KnowledgeItem[]): void {
@@ -69,6 +59,16 @@ export function assertReindexDirectorySafe(root: KnowledgeItem, descendants: Kno
           10 * 60 * 1000
         )
     }
+    throw error
+  }
+}
+
+export function isDirectoryRebuildSafe(root: KnowledgeItem, descendants: KnowledgeItem[]): boolean {
+  try {
+    assertDirectoryRebuildSafe(root, descendants)
+    return true
+  } catch (error) {
+    if (error instanceof DirectoryRebuildBlockedError) return false
     throw error
   }
 }

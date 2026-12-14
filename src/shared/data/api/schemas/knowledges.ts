@@ -139,6 +139,7 @@ export type ListKnowledgeItemsQuery = z.output<typeof ListKnowledgeItemsQuerySch
 
 export interface KnowledgeItemListResponse extends CursorPaginationResponse<KnowledgeItem> {
   items: KnowledgeItem[]
+  movableToRootItemIds?: string[]
   total: number
 }
 

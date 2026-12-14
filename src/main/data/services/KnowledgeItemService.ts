@@ -11,12 +11,14 @@ import { knowledgeItemTable } from '@data/db/schemas/knowledge'
 import { type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx, DbType } from '@data/db/types'
 import { loggerService } from '@logger'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { hasMaterialUnderDirectoryPrefixes, isIndependentDirectoryChild } from '@main/utils/knowledge'
+import { DataApiError, DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import type { KnowledgeItemListResponse, ListKnowledgeItemsQuery } from '@shared/data/api/schemas/knowledges'
 import {
   type CreateKnowledgeItemDto,
   type KnowledgeItem,
   type KnowledgeItemData,
+  type KnowledgeItemOf,
   KnowledgeItemSchema,
   type KnowledgeItemStatus,
   type KnowledgeItemType
@@ -212,8 +214,12 @@ export class KnowledgeItemService {
 
     const pageRows = rows.slice(0, limit)
 
+    const items = pageRows.map((row) => rowToKnowledgeItem(row.item))
     return {
-      items: pageRows.map((row) => rowToKnowledgeItem(row.item)),
+      items,
+      ...(typeof groupId === 'string'
+        ? { movableToRootItemIds: this.getMovableToRootItemIds(baseId, groupId, items) }
+        : {}),
       total: count,
       nextCursor:
         rows.length > limit
@@ -480,6 +486,73 @@ export class KnowledgeItemService {
         groupId: [`Knowledge item group owner is being deleted: ${groupId}`]
       })
     }
+  }
+
+  getAncestorDirectories(baseId: string, startGroupId: string | null): KnowledgeItemOf<'directory'>[] {
+    const ancestors: KnowledgeItemOf<'directory'>[] = []
+    const visited = new Set<string>()
+    let id = startGroupId
+    while (id !== null) {
+      const row = this.db.select().from(knowledgeItemTable).where(eq(knowledgeItemTable.id, id)).get()
+      if (!row || row.baseId !== baseId || visited.has(id)) {
+        throw DataApiErrorFactory.validation({
+          groupId: ['Expected an acyclic chain of directories in this knowledge base']
+        })
+      }
+      visited.add(id)
+      const ancestor = rowToKnowledgeItem(row)
+      if (ancestor.type !== 'directory') throw DataApiErrorFactory.validation({ groupId: ['Expected a directory'] })
+      ancestors.push(ancestor)
+      id = ancestor.groupId ?? null
+    }
+    return ancestors
+  }
+
+  private getMovableToRootItemIds(baseId: string, groupId: string, items: KnowledgeItem[]): string[] {
+    let ancestors: KnowledgeItemOf<'directory'>[]
+    try {
+      ancestors = this.getAncestorDirectories(baseId, groupId)
+    } catch (error) {
+      if (error instanceof DataApiError && error.code === ErrorCode.VALIDATION_ERROR) return []
+      throw error
+    }
+    if (ancestors.some((a) => a.status === 'deleting')) return []
+    const ancestorPrefixes = new Set<string>()
+    for (const ancestor of ancestors) {
+      if (ancestor.data.relativePath) ancestorPrefixes.add(ancestor.data.relativePath)
+    }
+    const directParent = ancestors[0]
+    const ids: string[] = []
+    for (const item of items) {
+      if (item.status === 'deleting' || !isIndependentDirectoryChild(directParent.data.source, item)) continue
+      if (hasMaterialUnderDirectoryPrefixes([item], ancestorPrefixes)) continue
+      if (
+        item.type === 'directory' &&
+        ancestorPrefixes.size > 0 &&
+        hasMaterialUnderDirectoryPrefixes(this.getSubtreeItems(baseId, [item.id]), ancestorPrefixes)
+      ) {
+        continue
+      }
+      ids.push(item.id)
+    }
+    return ids
+  }
+
+  moveItemToRoot(baseId: string, itemId: string, expectedGroupId: string): void {
+    application.get('DbService').withWriteTx((tx) => {
+      const row = tx.select().from(knowledgeItemTable).where(eq(knowledgeItemTable.id, itemId)).get()
+      if (!row) throw DataApiErrorFactory.notFound('KnowledgeItem', itemId)
+      if (row.baseId !== baseId || row.status === 'deleting' || row.groupId !== expectedGroupId) {
+        throw DataApiErrorFactory.validation({
+          itemId: ['Item is deleting or no longer belongs to the expected directory']
+        })
+      }
+      tx.update(knowledgeItemTable)
+        .set({ groupId: null })
+        .where(and(eq(knowledgeItemTable.baseId, baseId), eq(knowledgeItemTable.id, itemId)))
+        .run()
+      this.reconcileContainersTx(tx, baseId, [expectedGroupId])
+    })
   }
 
   getById(id: string): KnowledgeItem {

@@ -28,6 +28,8 @@ export interface KnowledgeItemListProps {
   onActivate: (item: KnowledgeItem) => void
   onDelete: (item: KnowledgeItem) => void | Promise<unknown>
   onPreviewSource: (item: KnowledgeItem) => void | Promise<unknown>
+  movableToRootItemIds?: ReadonlySet<string>
+  onMoveToRoot?: (item: KnowledgeItem) => void | Promise<unknown>
   onReindex: (item: KnowledgeItem) => void | Promise<unknown>
   onViewChunks: (itemId: string) => void
 }
@@ -48,6 +50,8 @@ const KnowledgeItemList = ({
   onActivate,
   onDelete,
   onPreviewSource,
+  movableToRootItemIds,
+  onMoveToRoot,
   onReindex,
   onViewChunks
 }: KnowledgeItemListProps) => {
@@ -92,11 +96,23 @@ const KnowledgeItemList = ({
         onClick={() => onActivate(item)}
         onDelete={() => onDelete(item)}
         onPreviewSource={() => onPreviewSource(item)}
+        canMoveToRoot={movableToRootItemIds?.has(item.id)}
+        onMoveToRoot={onMoveToRoot ? () => onMoveToRoot(item) : undefined}
         onReindex={() => onReindex(item)}
         onViewChunks={() => onViewChunks(item.id)}
       />
     ),
-    [onActivate, onDelete, onPreviewSource, onReindex, onToggleOne, onViewChunks, selectedIds]
+    [
+      movableToRootItemIds,
+      onMoveToRoot,
+      onActivate,
+      onDelete,
+      onPreviewSource,
+      onReindex,
+      onToggleOne,
+      onViewChunks,
+      selectedIds
+    ]
   )
 
   if (items.length === 0 && !isLoading) {
