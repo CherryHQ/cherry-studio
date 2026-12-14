@@ -477,7 +477,8 @@ describe('Pi Durable desktop tools of a user Agent', () => {
         'project_context',
         'skills',
         'mcp_instructions',
-        'cwd'
+        'cwd',
+        'plugin_context'
       ])
       expect(rootExtensions.map((extension) => extension.name)).not.toContain('ns-1/cherry.desktop-child')
       expect(desktop.agentConfig.instructions).toContain('Introduce yourself to the user')
