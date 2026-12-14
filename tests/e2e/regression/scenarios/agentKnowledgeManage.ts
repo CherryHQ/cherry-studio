@@ -505,10 +505,19 @@ export async function agentKnowledgeManage(app: RegressionApp, page: Page, testI
     await screenshot('MP-157 persisted after restart')
   } finally {
     server.close()
-    await page
-      .evaluate(
-        async ({ providerId, agentId, seedId, createdId }) => {
-          if (agentId) await window.api.ipcApi.request('ai.agent.delete', { id: agentId }).catch(() => undefined)
+    await page.evaluate(
+      async ({ providerId, agentId, seedId, createdId }) => {
+        try {
+          if (agentId) {
+            const deleted = (await window.api.ipcApi.request('ai.agent.delete_permanently', {
+              agentId,
+              deleteSessions: true
+            })) as IpcResult<{ deleted: boolean }>
+            if (!deleted.ok || !deleted.data.deleted) {
+              throw new Error(`MP-157 failed to delete agent ${agentId}: ${JSON.stringify(deleted)}`)
+            }
+          }
+        } finally {
           if (createdId) {
             await window.api.ipcApi.request('knowledge.delete_base', { baseId: createdId }).catch(() => undefined)
           }
@@ -516,9 +525,9 @@ export async function agentKnowledgeManage(app: RegressionApp, page: Page, testI
           await window.api.dataApi
             .request({ id: `delete-${providerId}`, method: 'DELETE', path: `/providers/${providerId}` })
             .catch(() => undefined)
-        },
-        { providerId, agentId, seedId: seedBase.id, createdId: createdBaseId }
-      )
-      .catch(() => undefined)
+        }
+      },
+      { providerId, agentId, seedId: seedBase.id, createdId: createdBaseId }
+    )
   }
 }
