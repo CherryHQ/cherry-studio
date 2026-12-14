@@ -545,6 +545,17 @@ export function mergePresetModel(
 // Internal helpers (not exported)
 // ─────────────────────────────────────────────────────────────────────────────
 
+function mergeCatalogPricing(base: ProtoModelConfig['pricing'], override: ProtoProviderModelOverride | null) {
+  const offer = override?.pricing
+  if (!offer) return base
+  if (!base || override.providerId === 'cherryin') return offer
+
+  // Free offers and different currencies cannot inherit the base model's cache rates or tiers.
+  const free = offer.input?.perMillionTokens === 0 && offer.output?.perMillionTokens === 0
+  const currencyChanged = offer.input?.currency && base.input.currency && offer.input.currency !== base.input.currency
+  return free || currencyChanged ? offer : { ...base, ...offer }
+}
+
 /** Apply preset → override to all non-reasoning fields. */
 function applyPresetAndOverride(presetModel: ProtoModelConfig, catalogOverride: ProtoProviderModelOverride | null) {
   let capabilities: ModelCapability[] = [...(presetModel.capabilities ?? [])]
@@ -560,9 +571,7 @@ function applyPresetAndOverride(presetModel: ProtoModelConfig, catalogOverride: 
   let contextWindow = presetModel.contextWindow
   let maxOutputTokens = presetModel.maxOutputTokens
   let maxInputTokens = presetModel.maxInputTokens
-  const mergedPricing = presetModel.pricing
-    ? { ...presetModel.pricing, ...catalogOverride?.pricing }
-    : catalogOverride?.pricing
+  const mergedPricing = mergeCatalogPricing(presetModel.pricing, catalogOverride)
   let pricing: RuntimeModelPricing | undefined
   const parameterSupport = presetModel.parameterSupport
     ? { ...presetModel.parameterSupport, ...catalogOverride?.parameterSupport }
@@ -620,6 +629,7 @@ function applyPresetAndOverride(presetModel: ProtoModelConfig, catalogOverride: 
     if (catalogOverride.limits?.contextWindow != null) contextWindow = catalogOverride.limits.contextWindow
     if (catalogOverride.limits?.maxOutputTokens != null) maxOutputTokens = catalogOverride.limits.maxOutputTokens
     if (catalogOverride.limits?.maxInputTokens != null) maxInputTokens = catalogOverride.limits.maxInputTokens
+    if (contextWindow != null && maxInputTokens != null) maxInputTokens = Math.min(maxInputTokens, contextWindow)
     if (catalogOverride.endpointTypes?.length) endpointTypes = [...catalogOverride.endpointTypes]
     if (catalogOverride.inputModalities?.length) inputModalities = [...catalogOverride.inputModalities]
     if (catalogOverride.outputModalities?.length) outputModalities = [...catalogOverride.outputModalities]

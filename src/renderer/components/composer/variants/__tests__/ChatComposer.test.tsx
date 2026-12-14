@@ -4713,7 +4713,7 @@ describe('ChatComposer', () => {
       createdAt: '2026-01-01T00:00:00.000Z',
       status: 'success'
     }
-    render(
+    const { container } = render(
       <QuickPanelProvider>
         <MessageEditingProvider>
           <StartEditingOnMount message={message} parts={[{ type: 'text', text: 'saved text' }]} />
@@ -4721,11 +4721,16 @@ describe('ChatComposer', () => {
         </MessageEditingProvider>
       </QuickPanelProvider>
     )
-    const editor = await screen.findByRole('textbox')
-    await user.click(editor)
+    const saveButton = await screen.findByRole('button', { name: 'common.save' })
+    const editor = await waitFor(() => {
+      const input = container.querySelector<HTMLElement>('[data-ui~="part:composer-input"] [contenteditable="true"]')
+      expect(input).toHaveTextContent('saved text')
+      return input!
+    })
+    act(() => editor.focus())
     const target = voiceTargetManager.captureCurrent()
     expect(target).not.toBeNull()
-    await user.click(await screen.findByRole('button', { name: 'common.save' }))
+    await user.click(saveButton)
     await waitFor(() => expect(editMessage).toHaveBeenCalled())
 
     expect(voiceTargetManager.insert(target!, 'late transcript')).toBe('unavailable')
