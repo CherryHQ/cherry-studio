@@ -35,6 +35,7 @@ export interface TerminalResourceState {
   kind: 'pipe' | 'pty'
   shell: 'bash' | 'powershell' | 'zsh' | 'other'
   context: TerminalContext
+  claimedContext?: TerminalContext
   process: TerminalProcessState
   cleanup: TerminalCleanup
   retention: TerminalRetention
@@ -52,6 +53,7 @@ export interface TerminalResourceState {
 
 export interface TerminalResourceView extends TerminalResourceState {
   toolCallId?: string
+  toolTaskId?: string
 }
 
 export interface TerminalCaptureRead {

@@ -430,7 +430,9 @@ export function buildToolResponseFromPart(part: CherryMessagePart, fallbackId?: 
   }
 
   const tool = buildBaseToolDescriptor(toolType, toolCallId, toolName)
+  const toolTaskId = toolPart.callProviderMetadata?.pi?.toolTaskId
   const normalResponse: NormalToolResponse = {
+    ...(typeof toolTaskId === 'string' && { toolTaskId }),
     id: toolCallId,
     tool,
     arguments: (canonicalAskArgs ?? toolPart.input) as NormalToolResponse['arguments'],

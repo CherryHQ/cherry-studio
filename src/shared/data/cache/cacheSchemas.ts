@@ -19,6 +19,7 @@ import type { CodeBuddyWebUiStatus, ManagedToolStatusState } from '@shared/types
 import type { SelectionAgentCapsule } from '@shared/types/selection'
 import type { MarketplaceSkillMember, SkillSubscriptionSnapshot } from '@shared/types/skillMarketplace'
 import type { StorageHealth } from '@shared/types/storageMonitor'
+import type { TerminalResourceView } from '@shared/types/terminal'
 
 import type { TopicStatusSnapshotEntry } from '../../ai/transport'
 import type * as CacheValueTypes from './cacheValueTypes'
@@ -157,7 +158,8 @@ export type UseCacheSchema = {
   'agent.resource_tabs.${sessionId}': {
     order: string[]
     fileBrowserOpen: boolean
-    terminals: { id: string; title: string }[]
+    terminals: { id: string; title: string; generation?: string }[]
+    closeIntents: Pick<TerminalResourceView, 'id' | 'host'>[]
     hiddenTerminalIds: string[]
     selectedTerminalId: string | null
   }
@@ -269,6 +271,7 @@ export const DefaultUseCache: UseCacheSchema = {
     order: [],
     fileBrowserOpen: false,
     terminals: [],
+    closeIntents: [],
     hiddenTerminalIds: [],
     selectedTerminalId: null
   },

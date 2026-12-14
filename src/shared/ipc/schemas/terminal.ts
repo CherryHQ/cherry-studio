@@ -92,7 +92,16 @@ export const terminalRequestSchemas = {
     output: z.object({ status: z.enum(['confirmed', 'unconfirmed', 'unavailable']) })
   }),
   'terminal.list': defineRoute({
-    input: z.object({ sessionId: z.string().min(1).max(512), selectedId: z.uuid().optional() }).strict(),
+    input: z
+      .object({
+        sessionId: z.string().min(1).max(512),
+        selectedId: z.uuid().optional(),
+        call: z
+          .object({ toolCallId: z.string().min(1).max(512), toolTaskId: z.string().min(1).max(512) })
+          .strict()
+          .optional()
+      })
+      .strict(),
     output: z.custom<{ resources: TerminalResourceView[]; truncated: boolean }>()
   }),
   'terminal.create': defineRoute({

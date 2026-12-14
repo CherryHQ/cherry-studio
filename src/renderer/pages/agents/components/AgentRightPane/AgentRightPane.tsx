@@ -126,7 +126,12 @@ import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
 import { useAgentMessageListProviderValue } from '../../messages/agentMessageListAdapter'
 import { AgentBrowserView } from './AgentBrowserView'
-import { AgentResourceTabs, AgentResourceHeaderProvider, AgentResourceHeaderControls } from './AgentResourceTabs'
+import {
+  AgentResourceTabs,
+  AgentResourceHeaderProvider,
+  AgentResourceHeaderControls,
+  useResourceTabPrefix
+} from './AgentResourceTabs'
 import {
   type AgentPreviewUrlCandidate,
   type AgentPreviewUrlFrontier,
@@ -573,6 +578,7 @@ function AgentRightPaneActionsProvider({
   const closeFileTab = useCallback(
     (tab: ArtifactPaneFileSelection): Promise<boolean> =>
       new Promise((resolve) => {
+        invalidatePreviewRequests()
         if (isSameFileSelection(previewFileSelection, tab))
           requestFileSelection(
             null,
@@ -588,7 +594,7 @@ function AgentRightPaneActionsProvider({
           resolve(true)
         }
       }),
-    [requestFileSelection, clearReturnTarget, closeInactiveFileTab, previewFileSelection]
+    [requestFileSelection, clearReturnTarget, closeInactiveFileTab, previewFileSelection, invalidatePreviewRequests]
   )
   const retainFileTab = useCallback(
     (tab: ArtifactPaneFileSelection | null) => {
@@ -704,7 +710,13 @@ function AgentRightPaneStateProvider({
   }))
   const explicitBrowserBaselineRef = useRef<ExplicitBrowserBaseline | null>(null)
   const [previewFileSelection, setPreviewFileSelection] = useState<ArtifactPaneFileSelection | null>(null)
-  const [fileTabs, setFileTabs] = useState<ArtifactPaneFileSelection[]>([])
+  const [fileTabs, renderFileTabs] = useState<ArtifactPaneFileSelection[]>([])
+  // A close batch can advance through several tabs before React commits.
+  const openFiles = useRef(fileTabs)
+  const setFileTabs = useCallback((tabs: ArtifactPaneFileSelection[]) => {
+    openFiles.current = tabs
+    renderFileTabs(tabs)
+  }, [])
   const [selectedFile, setSelectedFile] = useState<string | null>(null)
   const [editMode, setEditMode] = useState<AgentFileEditorMode>('preview')
   const browserOwnerTabId = useCurrentTabId()
@@ -851,11 +863,24 @@ function AgentRightPaneStateProvider({
   const editHandle = useMemo(() => (editPath ? createFilePathHandle(editPath) : undefined), [editPath])
   const [autoSave] = usePreference('feature.agent.file_pane.auto_save')
   const fileSession = useFileEditSession(editHandle, `agent-artifact:${sessionId}`, { autoSave })
-  const [pendingLeave, setPendingLeave] = useState<{
+  const [pendingLeave, renderPendingLeave] = useState<{
     fileName: string
     proceed: () => void
     cancel?: () => void
   } | null>(null)
+  const leaveRef = useRef(pendingLeave)
+  const setPendingLeave = useCallback((next: typeof pendingLeave) => {
+    leaveRef.current?.cancel?.()
+    leaveRef.current = next
+    renderPendingLeave(next)
+  }, [])
+  useLayoutEffect(
+    () => () => {
+      leaveRef.current?.cancel?.()
+      leaveRef.current = null
+    },
+    [sessionId]
+  )
   const systemWorkspacePath = useMemo(() => {
     if (workspaceType !== AGENT_WORKSPACE_TYPE.SYSTEM || !workspacePath) return undefined
     const result = AbsoluteFilePathSchema.safeParse(workspacePath)
@@ -895,7 +920,7 @@ function AgentRightPaneStateProvider({
       setPreviewFileSelection(next)
       setSelectedFile(next && next.workspacePath === fileWorkspace.path ? next.filePath : null)
     },
-    [artifactOpenRequestRef, fileWorkspace.path]
+    [artifactOpenRequestRef, fileWorkspace.path, setFileTabs]
   )
   const applyFileSelection = useCallback<RequestFileSelection>(
     (selection, onAccepted, closeActive = !selection) => {
@@ -904,6 +929,7 @@ function AgentRightPaneStateProvider({
         onAccepted?.()
         return
       }
+      const fileTabs = openFiles.current
       const activeIndex = fileTabs.findIndex((tab) => isSameFileSelection(tab, previewFileSelection))
       let nextTabs = fileTabs
       let next = selection
@@ -919,7 +945,7 @@ function AgentRightPaneStateProvider({
       showFileTabs(nextTabs, next)
       onAccepted?.()
     },
-    [fileTabs, previewFileSelection, showFileTabs]
+    [previewFileSelection, showFileTabs]
   )
   // Without autosave, leaving a file with unsaved edits asks first; other exits still flush on release.
   const requestFileSelection = useCallback<RequestFileSelection>(
@@ -943,11 +969,14 @@ function AgentRightPaneStateProvider({
         cancel: onCancelled
       })
     },
-    [applyFileSelection, artifactOpenRequestRef, autoSave, fileSession.isDirty, previewFileSelection]
+    [applyFileSelection, artifactOpenRequestRef, autoSave, fileSession.isDirty, previewFileSelection, setPendingLeave]
   )
-  const closeInactiveFileTab = useCallback((tab: ArtifactPaneFileSelection) => {
-    setFileTabs((tabs) => tabs.filter((candidate) => !isSameFileSelection(candidate, tab)))
-  }, [])
+  const closeInactiveFileTab = useCallback(
+    (tab: ArtifactPaneFileSelection) => {
+      setFileTabs(openFiles.current.filter((candidate) => !isSameFileSelection(candidate, tab)))
+    },
+    [setFileTabs]
+  )
   // Goes through one selection request, so unsaved edits still prompt before the tabs are dropped.
   const retainFileTabs = useCallback<RequestFileSelection>(
     (keep, onAccepted) => {
@@ -960,7 +989,7 @@ function AgentRightPaneStateProvider({
         onAccepted?.()
       })
     },
-    [requestFileSelection]
+    [requestFileSelection, setFileTabs]
   )
 
   // Attachment tabs preview the previous session's messages; workspace files stay open.
@@ -1005,6 +1034,7 @@ function AgentRightPaneStateProvider({
 
   useLayoutEffect(() => {
     if (fileWorkspace.key === workspaceKey) return
+    setPendingLeave(null)
     setFileWorkspace({ key: workspaceKey, path: workspacePath })
     setEditMode('preview')
     setSelectedFile(null)
@@ -1012,7 +1042,7 @@ function AgentRightPaneStateProvider({
     setFileTabs([])
     setFileTreeExpandedIds(new Set())
     setFileTreeSearchKeyword('')
-  }, [fileWorkspace.key, workspaceKey, workspacePath])
+  }, [fileWorkspace.key, workspaceKey, workspacePath, setFileTabs, setPendingLeave])
 
   const fileState = useMemo<AgentRightPaneFileState>(
     () => ({
@@ -1168,7 +1198,6 @@ function AgentRightPaneStateProvider({
               open={pendingLeave !== null}
               onOpenChange={(open) => {
                 if (!open) {
-                  pendingLeave?.cancel?.()
                   setPendingLeave(null)
                 }
               }}
@@ -1178,8 +1207,9 @@ function AgentRightPaneStateProvider({
               confirmText={t('agent.preview_pane.edit.leave.discard')}
               destructive
               onConfirm={async () => {
-                const leave = pendingLeave
-                setPendingLeave(null)
+                const leave = leaveRef.current
+                leaveRef.current = null
+                renderPendingLeave(null)
                 await fileSession.discard().catch(() => undefined)
                 leave?.proceed()
               }}
@@ -1299,6 +1329,7 @@ function AgentBrowserRightPanel({ active, scope }: RightPanelComponentProps<Agen
   const runtime = useAgentRightPaneRuntime()
   const { acceptDetectedBrowserUrl } = runtime
   const sessionId = scope.meta.sessionId
+  const tabPrefix = useResourceTabPrefix()
   const detectedPreview = useAgentPreviewUrl(active, sessionId, runtime.messages, runtime.previewParts)
 
   useEffect(() => {
@@ -1348,6 +1379,7 @@ function AgentBrowserRightPanel({ active, scope }: RightPanelComponentProps<Agen
       onAnnotationSaved={handleAnnotationSaved}
       toolbarActions={<RightPanelHeaderControls canMaximize />}
       header={null}
+      externalTabPrefix={tabPrefix}
       onEmpty={panelActions.close}
     />
   )

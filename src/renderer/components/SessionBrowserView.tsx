@@ -30,6 +30,7 @@ export interface SessionBrowserViewProps {
   reloadKey?: number | string
   toolbarActions?: ReactNode
   header?: ReactNode
+  externalTabPrefix?: string
   onEmpty?: () => void
   onAnnotationSaved?: (payload: WebviewAnnotationSavedPayload) => void
 }
@@ -153,9 +154,15 @@ export function SessionBrowserView({
         </div>
       )}
       <div
-        id={`${tabPrefix}-content`}
+        id={props.externalTabPrefix ? `${props.externalTabPrefix}-browser-content` : `${tabPrefix}-content`}
         role="tabpanel"
-        aria-labelledby={active ? `${tabPrefix}-${active.pageId}` : undefined}
+        aria-labelledby={
+          active
+            ? props.externalTabPrefix
+              ? `${props.externalTabPrefix}-browser:${active.pageId}`
+              : `${tabPrefix}-${active.pageId}`
+            : undefined
+        }
         className="min-h-0 flex-1">
         {active ? (
           <ActiveSessionBrowserView

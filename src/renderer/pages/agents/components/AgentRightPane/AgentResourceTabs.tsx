@@ -47,13 +47,21 @@ import { getFileIconName } from '@renderer/utils/fileIconName'
 import type { WorkspaceUsageRecord } from '@shared/types/workspaceUsage'
 
 const HeaderSlotContext = createContext<{
+  prefix: string
   element: HTMLDivElement | null
   setElement: (node: HTMLDivElement | null) => void
 } | null>(null)
 export function AgentResourceHeaderProvider({ children }: { children: ReactNode }) {
   const [element, setElement] = useState<HTMLDivElement | null>(null)
-  return <HeaderSlotContext value={{ element, setElement }}>{children}</HeaderSlotContext>
+  const prefix = useId()
+  return <HeaderSlotContext value={{ prefix, element, setElement }}>{children}</HeaderSlotContext>
 }
+export function useResourceTabPrefix() {
+  const slot = use(HeaderSlotContext)
+  const fallback = useId()
+  return slot?.prefix ?? fallback
+}
+
 export function AgentResourceHeaderControls({
   children,
   panelId
@@ -99,7 +107,7 @@ export function AgentResourceTabs({
   const panel = useRightPanelState()
   const actions = useRightPanelActions()
   const slot = use(HeaderSlotContext)
-  const prefix = useId()
+  const prefix = useResourceTabPrefix()
   const [menuOpen, setMenuOpen] = useState(false)
   const [closingBatch, setClosingBatch] = useState(false)
   const batchRunning = useRef(false)
@@ -354,6 +362,7 @@ export function AgentResourceTabs({
         closeLabel={t('common.close')}
         overflowLabel={t('webview.tabs.all')}
         tabIdPrefix={prefix}
+        panelId={activeKey?.startsWith('browser:') ? `${prefix}-browser-content` : undefined}
         onActivate={activate}
         onClose={(key, keyboard) => {
           if (!batchRunning.current) void close(key, keyboard)

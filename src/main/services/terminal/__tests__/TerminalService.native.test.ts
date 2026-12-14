@@ -434,6 +434,87 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     ).toEqual({ kind: 'rejected', reason: 'stale_context' })
     await service.closeView(view, 'window')
   })
+  it('returns a reclaimed PTY only to its last explicitly associated binding', async () => {
+    const input = { conversationId: 'reclaim', contextId: 'agent' }
+    const lease = await service.attachRuntime({ ...input, bindingId: 'one' })
+    const receipt = await service.start({
+      lease,
+      replayKey: 'shell',
+      turnId: 'one',
+      launch: {
+        kind: 'pty',
+        shell: 'bash',
+        file: '/bin/bash',
+        args: [],
+        cwd: root,
+        env: { PATH: '/usr/bin:/bin', HOME: storageRoot },
+        cols: 80,
+        rows: 24
+      }
+    })
+    if (receipt.kind !== 'resource') throw new Error('No PTY')
+    const ref = { id: receipt.resource.id, host: receipt.resource.host }
+    const replacement = await service.attachRuntime({ ...input, bindingId: 'two' })
+    const current = () => service.list(lease.conversationId)[0]
+    await expect.poll(() => current().shellFacts?.kind).toBe('prompt')
+    const facts = current().shellFacts
+    if (facts?.kind !== 'prompt') throw new Error('No prompt')
+    const claimed = await service.mutate(ref, {
+      id: ref.id,
+      actor: { kind: 'agent', context: replacement.context },
+      kind: 'shell-command',
+      commandId: 'reclaimed',
+      data: 'true',
+      promptRevision: facts.revision,
+      controlRevision: current().controlRevision
+    })
+    expect(claimed).toMatchObject({
+      kind: 'resource',
+      resource: { control: { kind: 'agent', context: replacement.context } }
+    })
+    const view = service.openView(ref, 'window')
+    const take = await service.userAction(view, 'window', 1, current().controlRevision, { kind: 'take-control' })
+    expect(take.kind).toBe('resource')
+    expect(await service.viewFrame(view, 'window', 0, 0, null)).toMatchObject({
+      agentConnected: true,
+      controlling: true
+    })
+    expect(
+      await service.userAction(view, 'window', 2, current().controlRevision, { kind: 'return-control' })
+    ).toMatchObject({ kind: 'resource', resource: { control: { kind: 'unassigned' } } })
+    await service.attachRuntime({ ...input, bindingId: 'three' })
+    expect(await service.viewFrame(view, 'window', 0, 0, null)).toMatchObject({ agentConnected: false })
+    expect(
+      await service.userAction(view, 'window', 3, current().controlRevision, { kind: 'return-control' })
+    ).toMatchObject({ kind: 'rejected', reason: 'stale_context' })
+    await service.closeView(view, 'window')
+  })
+
+  it('finds retained output by task and by tab after 33 executions', async () => {
+    const lease = await service.attachRuntime({ conversationId: 'history', contextId: 'agent', bindingId: 'binding' })
+    for (let i = 0; i < 33; i++) {
+      const receipt = await service.start({
+        lease,
+        replayKey: String(i),
+        turnId: 'turn',
+        background: true,
+        toolCallId: 'same',
+        toolTaskId: String(i),
+        launch: launch('echo ok')
+      })
+      if (receipt.kind !== 'resource') throw new Error('execution rejected')
+      await service.wait({ host: receipt.resource.host, id: receipt.resource.id }, {})
+    }
+    const first = service.list(lease.conversationId)[0]
+    const page = service.listForView(lease.conversationId)
+    expect(page.truncated).toBe(true)
+    expect(page.resources.some((item) => item.id === first.id)).toBe(false)
+    expect(service.listForView(lease.conversationId, first.id).resources[0].id).toBe(first.id)
+    expect(
+      service.listForView(lease.conversationId, undefined, { toolCallId: 'same', toolTaskId: '0' }).resources
+    ).toMatchObject([{ id: first.id }])
+  }, 30000)
+
   it('reclaims empty records without reviving a lease after a restart', async () => {
     const input = { conversationId: 'reuse', contextId: 'runtime', bindingId: 'connection' }
     const lease = await service.attachRuntime(input)

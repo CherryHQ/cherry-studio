@@ -40,5 +40,6 @@ export interface McpToolResponse extends Omit<BaseToolResponse, 'tool'> {
 export interface NormalToolResponse extends Omit<BaseToolResponse, 'tool'> {
   tool: BaseTool
   toolCallId: string
+  toolTaskId?: string
   parentToolUseId?: string
 }

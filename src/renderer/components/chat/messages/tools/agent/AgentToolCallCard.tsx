@@ -77,6 +77,7 @@ function getAgentToolFlowTitle(
 
 type AgentToolCallCardProps = {
   toolCallId?: string
+  toolTaskId?: string
   toolName?: string
   input?: ToolInput | Record<string, unknown>
   output?: ToolOutput
@@ -99,6 +100,7 @@ export function AgentToolCallCard(props: AgentToolCallCardProps) {
 
 function AgentToolCallCardContent({
   toolCallId,
+  toolTaskId,
   toolName,
   input,
   output: rawOutput,
@@ -203,7 +205,7 @@ function AgentToolCallCardContent({
         stateId={toolCallId}
         showInlineDetails={canShowInlineDetails}
       />
-      <ShellExecutionActions toolCallId={toolCallId} />
+      <ShellExecutionActions toolCallId={toolCallId} toolTaskId={toolTaskId} running={isStreaming} />
     </div>
   )
 }

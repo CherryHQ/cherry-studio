@@ -85,7 +85,7 @@ export class ContentProjection {
     for (const [index, message] of entry.model.entries()) {
       if (message.role === 'system') continue
       if (message.role === 'toolResult') {
-        this.result(message)
+        this.result(message, entry.byTaskId)
         continue
       }
       const id = entryMessageId(entry, index)
@@ -150,7 +150,10 @@ export class ContentProjection {
     if (part.type === 'dynamic-tool') return { ...owner, id: message.id, part }
   }
 
-  result(result: ToolResultMessage): { id: string; index: number; part: CompletedTool } | undefined {
+  result(
+    result: ToolResultMessage,
+    taskId?: ToolSlot['taskId']
+  ): { id: string; index: number; part: CompletedTool } | undefined {
     const tool = this.tool(result.toolCallId)
     if (!tool) return
     const output = immutable({
@@ -161,7 +164,7 @@ export class ContentProjection {
     })
     for (const record of output.nestedCalls?.calls ?? [])
       this.putNested(tool.message, projectNestedTool(record, providerResult), this.calls.get(record.id))
-    const part = completedToolOutput(tool.part, output)
+    const part = completedToolOutput(withTask(tool.part, taskId), output)
     this.write(tool.message).parts[tool.index] = part
     return { id: tool.id, index: tool.index, part }
   }
@@ -170,7 +173,7 @@ export class ContentProjection {
     const messages = this.seal()
     const assistant = live?.generation?.message
     if (
-      !live?.tools?.some((slot) => hasToolProgress(slot) || slot.nestedCalls?.calls.length) &&
+      !live?.tools?.some((slot) => isLiveShell(slot) || hasToolProgress(slot) || slot.nestedCalls?.calls.length) &&
       !live?.nestedTools?.some((slot) => !slot.summary)
     )
       return assistant && previewId ? [...messages, previewMessage(previewId, assistant.content)] : messages
@@ -188,6 +191,13 @@ export class ContentProjection {
       if (part.type === 'dynamic-tool') draft.write(owner.message).parts[owner.index] = previewToolOutput(part, text)
     }
     for (const slot of live.tools ?? []) {
+      if (isLiveShell(slot)) {
+        const owner = location(slot.callId)
+        if (owner) {
+          const part = draft.messages[owner.message].parts[owner.index]
+          if (part.type === 'dynamic-tool') draft.write(owner.message).parts[owner.index] = withTask(part, slot.taskId)
+        }
+      }
       if (hasToolProgress(slot)) progress(slot.callId, slot.output)
     }
     for (const slot of live.tools ?? [])
@@ -206,6 +216,21 @@ export class ContentProjection {
       for (const child of slot.nestedCalls?.calls ?? []) nested(slot.callId, projectNestedTool(child, providerResult))
     }
     return draft.seal()
+  }
+}
+
+function isLiveShell(slot: ToolSlot) {
+  return (slot.name === 'bash' || slot.name === 'powershell') && slot.taskId !== undefined && slot.entry === undefined
+}
+
+export function withTask(part: ToolPart, taskId: ToolSlot['taskId']): ToolPart {
+  if ((part.toolName !== 'bash' && part.toolName !== 'powershell') || taskId === undefined) return part
+  return {
+    ...part,
+    callProviderMetadata: {
+      ...part.callProviderMetadata,
+      pi: { ...part.callProviderMetadata?.pi, toolTaskId: String(taskId) }
+    }
   }
 }
 

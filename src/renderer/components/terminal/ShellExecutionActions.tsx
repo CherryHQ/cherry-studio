@@ -1,14 +1,43 @@
 import { ExternalLink } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import useSWR from 'swr'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
+import { ipcApi } from '@renderer/ipc'
 
 import { useOptionalTerminalResources } from './TerminalResourcesProvider'
 
-export function ShellExecutionActions({ toolCallId }: { toolCallId?: string }) {
+export function ShellExecutionActions({
+  toolCallId,
+  toolTaskId,
+  running
+}: {
+  toolCallId?: string
+  toolTaskId?: string
+  running?: boolean
+}) {
   const { t } = useTranslation()
   const terminal = useOptionalTerminalResources()
-  const resource = terminal?.resources.find((item) => item.toolCallId === toolCallId && toolCallId)
+  const sessionId = terminal?.sessionId
+  const listed = terminal?.resources.find(
+    (item) => toolCallId && toolTaskId && item.toolCallId === toolCallId && item.toolTaskId === toolTaskId
+  )
+  const { data } = useSWR(
+    sessionId && toolCallId && toolTaskId && (!terminal?.visible || (!listed && terminal.truncated))
+      ? (['terminal-call', sessionId, toolCallId, toolTaskId] as const)
+      : null,
+    async ([, sessionId, toolCallId, toolTaskId]) => {
+      const result = await ipcApi.request('terminal.list', { sessionId, call: { toolCallId, toolTaskId } })
+      return (
+        result.resources.find(
+          (item) =>
+            item.host.conversationId === sessionId && item.toolCallId === toolCallId && item.toolTaskId === toolTaskId
+        ) ?? null
+      )
+    },
+    { refreshInterval: running ? 500 : 0, dedupingInterval: 200 }
+  )
+  const resource = data && (!listed || data.revision > listed.revision) ? data : listed
   if (!terminal || !resource) return null
   return (
     <div
@@ -28,7 +57,7 @@ export function ShellExecutionActions({ toolCallId }: { toolCallId?: string }) {
           size="icon-sm"
           variant="ghost"
           aria-label={t('terminal.output')}
-          onClick={() => terminal.show(resource.id, resource.shell)}>
+          onClick={() => terminal.show(resource.id, resource.shell, resource.host.generation)}>
           <ExternalLink className="size-3.5" />
         </Button>
       </Tooltip>

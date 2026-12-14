@@ -1001,3 +1001,21 @@ it('retains exact input answer positions while another native Run remains active
   await vi.waitFor(() => expect(reopened[0]?.answers).toEqual([{ inputId, entryId: '11' }]))
   await reattached.stop()
 })
+
+it('keeps the completed and live Bash task identities distinct before the first output', () => {
+  const assistant = fauxAssistantMessage(fauxToolCall('bash', {}, { id: 'same' }), { stopReason: 'toolUse' })
+  const result: EntryRecord = {
+    ...entry(11, ''),
+    byTaskId: 8 as TaskId,
+    model: [{ role: 'toolResult', toolCallId: 'same', toolName: 'bash', content: [], isError: false, timestamp: 0 }]
+  }
+  const { projection } = setup(
+    view([{ ...entry(10, ''), model: [assistant] }, result, { ...entry(12, ''), model: [assistant] }], {
+      run: live().run,
+      tools: [{ callId: 'same', name: 'bash', status: 'running', taskId: 9 as TaskId }]
+    })
+  )
+  expect(projection.feed.snapshot.messages.map((message) => message.parts[0])).toMatchObject(
+    ['8', '9'].map((toolTaskId) => ({ toolCallId: 'same', callProviderMetadata: { pi: { toolTaskId } } }))
+  )
+})

@@ -72,6 +72,7 @@ export function AgentExecutionTimeline({ toolResponse: originalResponse }: { too
     <>
       <AgentToolCallCard
         toolCallId={toolResponse.toolCallId}
+        toolTaskId={toolResponse.toolTaskId}
         toolName={tool?.name}
         input={args ?? parsedPartialArgs}
         output={response}

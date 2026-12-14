@@ -149,7 +149,7 @@ export function RightPaneTabs({
               )}>
               <TabsTrigger
                 id={tabIdPrefix ? `${tabIdPrefix}-${tab.key}` : undefined}
-                aria-controls={panelId}
+                aria-controls={tab.key === activeKey ? panelId : undefined}
                 value={tab.key}
                 title={tab.path}
                 onKeyDown={(event) => {

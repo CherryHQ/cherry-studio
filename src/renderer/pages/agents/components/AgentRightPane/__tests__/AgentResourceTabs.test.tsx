@@ -14,6 +14,7 @@ import {
   useRightPanelActions,
   type RightPanelCapability
 } from '@renderer/components/chat/panes/Shell'
+import { SessionBrowserView } from '@renderer/components/SessionBrowserView'
 import { ShellExecutionActions } from '@renderer/components/terminal/ShellExecutionActions'
 import { TerminalPane } from '@renderer/components/terminal/TerminalPane'
 import {
@@ -25,8 +26,9 @@ import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { InputFor } from '@shared/ipc/types'
 import type { TerminalResourceView } from '@shared/types/terminal'
+import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
-import { AgentResourceHeaderProvider, AgentResourceTabs } from '../AgentResourceTabs'
+import { AgentResourceHeaderProvider, AgentResourceTabs, useResourceTabPrefix } from '../AgentResourceTabs'
 
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useCache')
@@ -52,6 +54,8 @@ const original: TerminalResourceView = {
 let resources: TerminalResourceView[]
 let requests: string[]
 let recovered: boolean
+let creation: Promise<void> | undefined
+let limited: boolean
 let rejectCreation: boolean
 let closeOutcome: 'confirmed' | 'unconfirmed' | 'rejected'
 let stopWait: Promise<void> | undefined
@@ -72,6 +76,8 @@ beforeEach(() => {
   resources = [{ ...original }]
   requests = []
   recovered = false
+  creation = undefined
+  limited = false
   rejectCreation = false
   closeOutcome = 'confirmed'
   stopWait = undefined
@@ -98,7 +104,19 @@ beforeEach(() => {
         }
       }
 
-    if (route === 'terminal.list') return { ok: true, data: { resources, truncated: false } }
+    if (route === 'terminal.create' && creation) {
+      await creation
+      return { ok: true, data: { kind: 'resource', resource: original } }
+    }
+    if (route === 'terminal.list') {
+      const input = payload as InputFor<'terminal.list'>
+      const items = limited
+        ? resources.filter(
+            (item) => item.id === input.selectedId || (input.call && item.toolTaskId === input.call.toolTaskId)
+          )
+        : resources
+      return { ok: true, data: { resources: items, truncated: limited } }
+    }
     if (route === 'terminal.cleanup.status')
       return { ok: true, data: { count: recovered ? 1 : 0, recoveryFailed: false } }
     if (route === 'terminal.cleanup.list') return { ok: true, data: recovered ? [record] : [] }
@@ -203,7 +221,8 @@ function Content({ attachment = false, emptyFiles = false }: { attachment?: bool
           return true
         }}
       />
-      <ShellExecutionActions toolCallId="pending-bash" />
+      <ShellExecutionActions toolCallId="pending-bash" toolTaskId="1" />
+      <ShellExecutionActions toolCallId="pending-bash" toolTaskId="2" />
       <output aria-label="Terminal error">{terminal.error}</output>
       <output aria-label="Terminal control revision">{terminal.resources[0]?.controlRevision}</output>
       <output aria-label="Selected terminal">{terminal.tabs.selectedTerminalId}</output>
@@ -212,12 +231,29 @@ function Content({ attachment = false, emptyFiles = false }: { attachment?: bool
     </>
   )
 }
+function BrowserPanel() {
+  const prefix = useResourceTabPrefix()
+  return (
+    <SessionBrowserView
+      sessionId="resource-tabs-test"
+      securityProfile={WebviewSecurityProfile.AgentBrowser}
+      target={{ id: 'browser', label: 'Browser' }}
+      isHostActive
+      header={null}
+      externalTabPrefix={prefix}
+    />
+  )
+}
 function App({
+  withBrowser = false,
   attachment = false,
   emptyFiles = false,
   sessionId = 'resource-tabs-test',
+  open = true,
   active = true
 }: {
+  withBrowser?: boolean
+  open?: boolean
   attachment?: boolean
   emptyFiles?: boolean
   sessionId?: string
@@ -225,9 +261,10 @@ function App({
 }) {
   return (
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryCount: 0 }}>
-      <RightPanelProvider capabilities={capabilities} scope={null} defaultPanelId="files" defaultOpen>
+      <RightPanelProvider capabilities={capabilities} scope={null} defaultPanelId="files" defaultOpen={open}>
         <TerminalResourcesProvider sessionId={sessionId} active={active}>
           <AgentResourceHeaderProvider>
+            {withBrowser && <BrowserPanel />}
             <Content attachment={attachment} emptyFiles={emptyFiles} />
           </AgentResourceHeaderProvider>
         </TerminalResourcesProvider>
@@ -388,6 +425,10 @@ it('ignores confirmation completed after switching conversations', async () => {
   const mounted = mount()
   await user.click(await screen.findByRole('tab', { name: 'zsh 1' }))
   await user.click(screen.getByRole('button', { name: `${t('common.close')} zsh 1` }))
+  resources = resources.map((item) => ({
+    ...item,
+    host: { ...item.host, conversationId: 'another-conversation' as typeof original.host.conversationId }
+  }))
   mounted.rerender(<App sessionId="another-conversation" />)
   confirmation.resolve(true)
   await waitFor(() => expect(screen.getByRole('tab', { name: 'zsh 1' })).toBeInTheDocument())
@@ -494,6 +535,7 @@ it('promotes a pending Bash call without opening a tab or re-executing the comma
       kind: 'pipe',
       shell: 'bash',
       toolCallId: 'pending-bash',
+      toolTaskId: '2',
       retention: { kind: 'turn', turnId: 'pending-bash' },
       control: { kind: 'agent', context: original.context }
     }
@@ -544,6 +586,10 @@ it('does not apply an old close receipt to another conversation', async () => {
       }
     }
   ]
+  resources = resources.map((item) => ({
+    ...item,
+    host: { ...item.host, conversationId: 'another-conversation' as typeof original.host.conversationId }
+  }))
   mounted.rerender(<App sessionId="another-conversation" />)
   await user.click(await screen.findByRole('tab', { name: 'zsh 1' }))
   stop.resolve()
@@ -636,6 +682,18 @@ it('waits for file close protection and cancels the rest of Close All when the u
   expect(stopCalls).toBe(0)
 })
 
+it('links the selected unified browser tab and the mounted panel in both directions', async () => {
+  const id = browser.openPage('resource-tabs-test', 'https://example.com/docs')!
+  browser.update('resource-tabs-test', { title: 'Docs' }, id)
+  render(<App withBrowser />)
+  const tab = screen.getByRole('tab', { name: 'Docs' })
+  await userEvent.setup().click(tab)
+  const panel = screen.getByRole('tabpanel', { name: 'Docs' })
+  expect(tab).toHaveAttribute('aria-selected', 'true')
+  expect(tab).toHaveAttribute('aria-controls', panel.id)
+  expect(panel).toHaveAttribute('aria-labelledby', tab.id)
+})
+
 it('moves keyboard focus to the surviving resource after deleting a Browser tab', async () => {
   const user = userEvent.setup()
   const docs = browser.openPage('resource-tabs-test', 'https://example.com/docs')!
@@ -681,4 +739,82 @@ it('keeps a resource opened while Close All is awaiting terminal cleanup', async
   await waitFor(() => expect(screen.getByRole('tab', { name: 'New page' })).toHaveAttribute('aria-selected', 'true'))
   expect(screen.queryByRole('tab', { name: 'zsh 1' })).not.toBeInTheDocument()
   expect(browser.get('resource-tabs-test', newPage)).toBeDefined()
+})
+
+it('keeps a delayed create receipt out of the next conversation', async () => {
+  const gate = Promise.withResolvers<void>()
+  creation = gate.promise
+  resources = []
+  const user = userEvent.setup()
+  const mounted = mount()
+  await user.click(screen.getByRole('button', { name: t('agent.resources.open_create') }))
+  await user.click(screen.getByRole('menuitem', { name: t('terminal.new_terminal') }))
+  expect(requests).toContain('terminal.create')
+  mounted.rerender(<App sessionId="another-conversation" />)
+  await act(async () => gate.resolve())
+  expect(screen.queryByRole('tab', { name: /zsh/ })).not.toBeInTheDocument()
+  expect(screen.getByLabelText('Selected terminal')).toBeEmptyDOMElement()
+})
+
+it('opens each retained Bash task independently when two rounds reuse a call ID', async () => {
+  const first = {
+    ...original,
+    kind: 'pipe',
+    shell: 'bash',
+    toolCallId: 'pending-bash',
+    toolTaskId: '1',
+    cleanup: 'confirmed',
+    process: { kind: 'exited', exitCode: 0, signal: null }
+  } as const
+  const second = {
+    ...original,
+    id: crypto.randomUUID() as typeof original.id,
+    kind: 'pipe',
+    shell: 'bash',
+    toolCallId: 'pending-bash',
+    toolTaskId: '2',
+    retention: { kind: 'turn', turnId: '2' }
+  } as const
+  resources = [first, second]
+  limited = true
+  const user = userEvent.setup()
+  mount()
+  await waitFor(() => expect(screen.getAllByRole('button', { name: t('terminal.output') })).toHaveLength(2))
+  expect(screen.getAllByRole('button', { name: t('terminal.run_background') })).toHaveLength(1)
+  for (const [index, item] of resources.entries()) {
+    await user.click(screen.getAllByRole('button', { name: t('terminal.output') })[index])
+    expect(screen.getByLabelText('Selected terminal')).toHaveTextContent(item.id)
+  }
+  await user.click(screen.getByRole('button', { name: `${t('common.close')} bash 1` }))
+  await waitFor(() => expect(screen.queryByRole('tab', { name: 'bash 1' })).not.toBeInTheDocument())
+  expect(stopCalls).toBe(0)
+})
+
+it('finishes an accepted close after switching away even outside the bounded projection', async () => {
+  closeOutcome = 'unconfirmed'
+  const user = userEvent.setup()
+  const mounted = mount()
+  await user.click(await screen.findByRole('button', { name: `${t('common.close')} zsh 1` }))
+  await waitFor(() => expect(screen.getByLabelText('Terminal error')).not.toBeEmptyDOMElement())
+  mounted.rerender(<App sessionId="another-conversation" />)
+  resources = [{ ...resources[0], cleanup: 'confirmed', revision: 3 }]
+  limited = true
+  mounted.rerender(<App />)
+  await waitFor(() => expect(screen.queryByRole('tab', { name: /zsh/ })).not.toBeInTheDocument(), { timeout: 2500 })
+  expect(stopCalls).toBe(1)
+})
+
+it('does not continuously poll an idle conversation while its pane is closed', async () => {
+  resources = []
+  vi.useFakeTimers()
+  try {
+    render(<App open={false} />)
+    await act(async () => vi.advanceTimersByTimeAsync(100))
+    requests = []
+    await act(async () => vi.advanceTimersByTimeAsync(4100))
+    expect(requests).not.toContain('terminal.list')
+    expect(requests).not.toContain('terminal.cleanup.status')
+  } finally {
+    vi.useRealTimers()
+  }
 })

@@ -9,10 +9,17 @@ import { toast } from '@renderer/services/toast'
 import type { TerminalResourceState, TerminalResourceView } from '@shared/types/terminal'
 import type { WorkspaceUsageRecord } from '@shared/types/workspaceUsage'
 
-import { useRightPanelActions } from '../chat/panes/Shell'
+import { useRightPanelActions, useRightPanelState } from '../chat/panes/Shell'
 
 type TerminalRef = Pick<TerminalResourceView, 'id' | 'host'>
 type TerminalCloseResult = 'closed' | 'unconfirmed' | 'rejected' | 'cancelled'
+
+async function lookup(sessionId: string, id: string, generation: string) {
+  const { resources } = await ipcApi.request('terminal.list', { sessionId, selectedId: id })
+  return resources.find(
+    (item) => item.host.conversationId === sessionId && item.id === id && item.host.generation === generation
+  )
+}
 
 function useTerminalResourcesState(sessionId: string, active: boolean) {
   const { t } = useTranslation()
@@ -22,7 +29,8 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
   const [creating, setCreating] = useState(false)
   const [closingIds, setClosingIds] = useState<string[]>([])
   const closes = useRef(new Map<string, Promise<TerminalCloseResult>>())
-  const [closeIntents, setCloseIntents] = useState<TerminalRef[]>([])
+  const closeIntents = tabs.closeIntents
+  const visible = useRightPanelState().presentationOpen && active
   const [closeError, setCloseError] = useState<{ ref: TerminalRef; message: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [cleanupTabs, setCleanupTabs] = useState<WorkspaceUsageRecord[]>([])
@@ -45,7 +53,6 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
     setClaimId(null)
     setCreating(false)
     setClosingIds([])
-    setCloseIntents([])
     setCloseError(null)
     setError(null)
     setCleanupTabs([])
@@ -61,20 +68,32 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
     sessionId ? ['terminal-resources', sessionId] : null,
     async () => {
       const result = await ipcApi.request('terminal.list', { sessionId, selectedId: selectedId.current ?? undefined })
+      const listed = result.resources.filter((item) => item.host.conversationId === sessionId)
+      if (result.truncated) {
+        for (const ref of closeIntents) {
+          if (listed.some((item) => item.id === ref.id)) continue
+          const exact = await lookup(sessionId, ref.id, ref.host.generation)
+          if (exact) listed.push(exact)
+        }
+      }
       return {
         ...result,
-        resources: result.resources.map((item) => {
+        resources: listed.map((item) => {
           const newer = observed.current.find(
-            (previous) => previous.id === item.id && previous.revision > item.revision
+            (previous) =>
+              previous.host.conversationId === sessionId &&
+              previous.host.generation === item.host.generation &&
+              previous.id === item.id &&
+              previous.revision > item.revision
           )
           return newer ?? item
         })
       }
     },
-    { refreshInterval: active || closeIntents.length ? 500 : 0, dedupingInterval: 200 }
+    { refreshInterval: visible || closeIntents.length ? 500 : 0, dedupingInterval: 200 }
   )
   const cleanup = useSWR('terminal-cleanup-status', () => ipcApi.request('terminal.cleanup.status', {}), {
-    refreshInterval: active ? 2000 : 0
+    refreshInterval: visible ? 2000 : 0
   })
   const resources = data?.resources ?? []
   observed.current = resources
@@ -83,6 +102,7 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
     setTabs((current) => {
       const added = data.resources.filter(
         (item) =>
+          item.host.conversationId === sessionId &&
           item.kind === 'pty' &&
           !current.terminals.some((tab) => tab.id === item.id) &&
           !current.hiddenTerminalIds.includes(item.id)
@@ -94,12 +114,13 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
           ...current.terminals,
           ...added.map((item, index) => ({
             id: item.id,
+            generation: item.host.generation,
             title: `${item.shell} ${current.terminals.length + index + 1}`
           }))
         ]
       }
     })
-  }, [data, setTabs])
+  }, [data, setTabs, sessionId])
   const finishClose = useCallback(
     (closed: TerminalRef[]) => {
       const ids = new Set<string>(closed.map((ref) => ref.id))
@@ -107,12 +128,12 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
         closed.some((item) => item.id === ref.id && item.host.generation === ref.host.generation)
       setTabs((current) => ({
         ...current,
+        closeIntents: current.closeIntents.filter((ref) => !matches(ref)),
         hiddenTerminalIds: [...new Set([...current.hiddenTerminalIds, ...ids])],
         selectedTerminalId:
           current.selectedTerminalId && ids.has(current.selectedTerminalId) ? null : current.selectedTerminalId
       }))
       setClaimId((current) => (current && ids.has(current) ? null : current))
-      setCloseIntents((current) => current.filter((ref) => !matches(ref)))
       setCloseError((current) => (current && matches(current.ref) ? null : current))
     },
     [setTabs]
@@ -127,6 +148,7 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
   }, [data, closeIntents, finishClose])
   const update = useCallback(
     (resource: TerminalResourceState) => {
+      if (currentSession.current !== sessionId || resource.host.conversationId !== sessionId) return
       void mutate(
         (current) => {
           const previous = current?.resources.find((item) => item.id === resource.id)
@@ -142,17 +164,20 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
         { revalidate: false }
       )
     },
-    [mutate]
+    [mutate, sessionId]
   )
   const show = useCallback(
-    (id: string, title?: string) => {
+    (id: string, title?: string, generation?: string) => {
       setTabs((current) => ({
         ...current,
         selectedTerminalId: id,
         hiddenTerminalIds: current.hiddenTerminalIds.filter((item) => item !== id),
         terminals: current.terminals.some((item) => item.id === id)
           ? [...current.terminals]
-          : [...current.terminals, { id, title: `${title ?? t('terminal.title')} ${current.terminals.length + 1}` }]
+          : [
+              ...current.terminals,
+              { id, generation, title: `${title ?? t('terminal.title')} ${current.terminals.length + 1}` }
+            ]
       }))
       setSelectedCleanupId(null)
       void mutate()
@@ -161,14 +186,22 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
     [setTabs, mutate, panel, t]
   )
   const close = (id: string): Promise<TerminalCloseResult> => {
-    const resource = observed.current.find((item) => item.id === id)
-    if (!resource) return Promise.resolve('rejected')
-    const key = JSON.stringify([sessionId, resource.host.generation, id])
+    const generation =
+      tabs.terminals.find((tab) => tab.id === id)?.generation ??
+      observed.current.find((item) => item.id === id)?.host.generation
+    if (!generation) return Promise.resolve('rejected')
+    const key = JSON.stringify([sessionId, generation, id])
     const pending = closes.current.get(key)
     if (pending) return pending
-    const ref = { id: resource.id, host: resource.host }
+    const resolveResource = () =>
+      observed.current.find(
+        (item) => item.id === id && item.host.generation === generation && item.host.conversationId === sessionId
+      ) ?? lookup(sessionId, id, generation)
     const work = (async (): Promise<TerminalCloseResult> => {
       try {
+        const resource = await resolveResource()
+        if (!resource || currentSession.current !== sessionId) return 'rejected'
+        const ref = { id: resource.id, host: resource.host }
         if (resource.cleanup !== 'confirmed') {
           const confirmed = await popup.confirm({
             title: t('terminal.close'),
@@ -180,8 +213,8 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
           if (!confirmed) return 'cancelled'
           if (currentSession.current !== sessionId) return 'rejected'
         }
-        const latest = observed.current.find((item) => item.id === id)
-        if (latest?.host.generation !== ref.host.generation) return 'rejected'
+        const latest = resource.cleanup === 'confirmed' ? resource : await resolveResource()
+        if (!latest || currentSession.current !== sessionId) return 'rejected'
         setClosingIds((current) => [...current, id])
         if (latest.cleanup !== 'confirmed') {
           const receipt = await ipcApi.request('terminal.stop', {
@@ -194,16 +227,20 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
             throw new Error(
               t('terminal.error.rejected', { reason: receipt.kind === 'rejected' ? receipt.reason : 'unknown' })
             )
-          if (currentSession.current !== sessionId) return 'rejected'
-          const current = observed.current.find((item) => item.id === id)
-          if (current?.host.generation !== resource.host.generation) return 'rejected'
-          update(receipt.resource)
-          if (receipt.resource.cleanup !== 'confirmed') {
-            setCloseIntents((current) =>
-              current.some((item) => item.id === ref.id && item.host.generation === ref.host.generation)
+          if (
+            receipt.resource.id !== id ||
+            receipt.resource.host.conversationId !== sessionId ||
+            receipt.resource.host.generation !== generation
+          )
+            return 'rejected'
+          if (receipt.resource.cleanup !== 'confirmed' || currentSession.current !== sessionId) {
+            setTabs((current) =>
+              current.closeIntents.some((item) => item.id === id && item.host.generation === generation)
                 ? current
-                : [...current, ref]
+                : { ...current, closeIntents: [...current.closeIntents, ref] }
             )
+            if (currentSession.current !== sessionId) return 'unconfirmed'
+            update(receipt.resource)
             setCloseError({ ref, message: t('terminal.cleanup.protected') })
             return 'unconfirmed'
           }
@@ -213,7 +250,8 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
         return 'closed'
       } catch (cause) {
         if (currentSession.current === sessionId) {
-          setCloseError({ ref, message: String(cause) })
+          const item = observed.current.find((item) => item.id === id)
+          if (item) setCloseError({ ref: item, message: String(cause) })
           toast.error(String(cause))
         }
         return 'rejected'
@@ -238,10 +276,11 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
         throw new Error(
           t('terminal.error.rejected', { reason: receipt.kind === 'rejected' ? receipt.reason : 'unknown' })
         )
+      if (currentSession.current !== sessionId || receipt.resource.host.conversationId !== sessionId) return
       update(receipt.resource)
       if (present.current && currentSession.current === sessionId) {
         setClaimId(receipt.resource.id)
-        show(receipt.resource.id, receipt.resource.shell)
+        show(receipt.resource.id, receipt.resource.shell, receipt.resource.host.generation)
       }
       if (currentSession.current === sessionId) setError(null)
     } catch (cause) {
@@ -280,6 +319,7 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
   }
   return {
     sessionId,
+    visible,
     resources,
     tabs,
     setTabs,

@@ -292,7 +292,7 @@ vi.mock('@renderer/components/chat/panes/ArtifactPane', async () => ({
     editMode?: 'preview' | 'edit'
     fileTabs?: Array<{ workspacePath: string; filePath: string }>
     onActivateFileTab?: (tab: { workspacePath: string; filePath: string }) => void
-    onCloseFileTab?: (tab: { workspacePath: string; filePath: string }) => void
+    onCloseFileTab?: (tab: { workspacePath: string; filePath: string }) => Promise<boolean>
     onRetainFileTab?: (tab: { workspacePath: string; filePath: string } | null) => void
     onEditModeChange?: (mode: 'preview' | 'edit') => void
     onPreviewClose?: () => void
@@ -337,6 +337,14 @@ vi.mock('@renderer/components/chat/panes/ArtifactPane', async () => ({
                 </button>
               </span>
             ))}
+            <button
+              type="button"
+              aria-label="close sequentially"
+              onClick={async () => {
+                for (const tab of fileTabs ?? []) await onCloseFileTab?.(tab)
+              }}>
+              batch
+            </button>
             <button type="button" aria-label="close all" onClick={() => onRetainFileTab?.(null)}>
               a
             </button>
@@ -2394,6 +2402,32 @@ describe('AgentRightPane', () => {
     fireEvent.click(screen.getByRole('button', { name: 'select src/deep.ts' }))
     expect(screen.getByTestId('artifact-pane-header-title')).toHaveTextContent('src/deep.ts')
     expect(tabNames()).toEqual(['README.md', 'DESIGN.md', 'src/deep.ts'])
+  })
+
+  it('does not restore inactive files when a close batch reaches the active file before React commits', async () => {
+    resolveArtifactPaneFileSelectionMock.mockImplementation((_workspacePath: string, path: string) => ({
+      workspacePath: '/workspace',
+      filePath: path.replace(/^\/workspace\//, '')
+    }))
+    render(
+      <TestAgentRightPane
+        defaultOpen
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={[]}
+        partsByMessageId={{}}>
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'select README.md' }))
+    fireEvent.click(screen.getByRole('button', { name: 'select src/deep.ts' }))
+    fireEvent.click(screen.getByRole('button', { name: 'open Markdown file link' }))
+    await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(3))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'close sequentially' }))
+    })
+    expect(screen.queryAllByRole('tab')).toHaveLength(0)
+    expect(screen.getByTestId('artifact-pane')).toHaveAttribute('data-selected-file', '')
   })
 
   it('closes the other tabs or all tabs from the tab menu', async () => {

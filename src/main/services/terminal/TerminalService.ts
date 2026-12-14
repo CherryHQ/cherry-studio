@@ -60,6 +60,7 @@ interface Execution {
   kind: TerminalLaunch['kind']
   state?: TerminalResourceState
   toolCallId?: string
+  toolTaskId?: string
   usageId?: string
   output: TerminalCapture
   ready: Promise<TerminalReceipt>
@@ -314,6 +315,7 @@ export class TerminalService extends BaseService {
     lease: TerminalLease
     replayKey: string
     toolCallId?: string
+    toolTaskId?: string
     turnId: string
     launch: TerminalLaunch
     background?: boolean
@@ -369,7 +371,7 @@ export class TerminalService extends BaseService {
       ...(retention.kind === 'turn' && {
         reservation: { context: input.lease.context, turnId: retention.turnId, cancelled: false }
       }),
-      ...(launch.kind === 'pipe' && { toolCallId: input.toolCallId ?? input.replayKey }),
+      ...(launch.kind === 'pipe' && { toolCallId: input.toolCallId ?? input.replayKey, toolTaskId: input.toolTaskId }),
       output: new TerminalCapture(64 * 1024),
       ready: completion.promise,
       onOutput: input.onOutput
@@ -591,11 +593,22 @@ export class TerminalService extends BaseService {
     )
   }
 
-  listForView(conversationId: TerminalConversationId, selectedId?: string) {
-    const all: TerminalResourceView[] = this.list(conversationId).map((resource) => ({
-      ...resource,
-      toolCallId: this.conversations.get(conversationId)?.executions.get(resource.id)?.toolCallId
-    }))
+  listForView(
+    conversationId: TerminalConversationId,
+    selectedId?: string,
+    call?: { toolCallId: string; toolTaskId: string }
+  ) {
+    const executions = this.conversations.get(conversationId)?.executions
+    const all: TerminalResourceView[] = []
+    for (const execution of executions?.values() ?? []) {
+      const { state, toolCallId, toolTaskId } = execution
+      if (!state || (call && (toolCallId !== call.toolCallId || toolTaskId !== call.toolTaskId))) continue
+      all.push({
+        ...snapshotTerminalResource(execution.screen ? { ...state, screenAvailable: true } : state),
+        toolCallId,
+        toolTaskId
+      })
+    }
     const priority = [
       ...all.filter((item) => item.id === selectedId),
       ...all.filter((item) => item.cleanup !== 'confirmed'),
@@ -761,11 +774,12 @@ export class TerminalService extends BaseService {
   }
 
   private agentConnected(resource: TerminalResourceState): boolean {
-    const context = this.conversations.get(resource.host.conversationId)?.contexts.get(resource.context.contextId)
+    const agent = resource.claimedContext ?? resource.context
+    const context = this.conversations.get(resource.host.conversationId)?.contexts.get(agent.contextId)
     return (
-      resource.context.contextId !== userTerminalContextId &&
-      context?.bindingId === resource.context.bindingId &&
-      context.revision === resource.context.revision
+      agent.contextId !== userTerminalContextId &&
+      context?.bindingId === agent.bindingId &&
+      context.revision === agent.revision
     )
   }
 
