@@ -114,8 +114,8 @@ const AboutSettings: FC = () => {
   const showEditionsComparison = async () => {
     onOpenWebsite(
       i18n.language.startsWith('zh')
-        ? 'https://cherryai.com.cn/docs/contact-us/editions-comparison'
-        : 'https://cherryai.com/docs/contact-us/editions-comparison'
+        ? 'https://cherryai.com.cn/docs/zh-cn/contact-us/editions-comparison/'
+        : 'https://cherryai.com/docs/en/contact-us/editions-comparison/'
     )
   }
 

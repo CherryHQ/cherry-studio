@@ -4709,7 +4709,7 @@
   "settings.about.diagnostics.upload.unknown.title": "제출 결과를 알 수 없습니다",
   "settings.about.diagnostics.warning": "일부 진단 정보를 사용할 수 없습니다. 내보낸 번들이 불완전할 수 있습니다.",
   "settings.about.downloading": "다운로드 중...",
-  "settings.about.editions.title": "Community vs Enterprise",
+  "settings.about.editions.title": "커뮤니티 vs 기업용",
   "settings.about.enterprise.title": "기업용",
   "settings.about.feedback.agent.description": "도움을 받거나 의견을 공유하세요.",
   "settings.about.feedback.agent.title": "피드백 어시스턴트",

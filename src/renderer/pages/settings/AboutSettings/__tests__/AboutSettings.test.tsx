@@ -265,25 +265,25 @@ describe('AboutSettings repository entry', () => {
       'zh-CN',
       'https://cherryai.com.cn',
       'https://enterprise.cherry-ai.com',
-      'https://cherryai.com.cn/docs/contact-us/editions-comparison'
+      'https://cherryai.com.cn/docs/zh-cn/contact-us/editions-comparison/'
     ],
     [
       'zh-TW',
       'https://cherryai.com.cn',
       'https://enterprise.cherry-ai.com',
-      'https://cherryai.com.cn/docs/contact-us/editions-comparison'
+      'https://cherryai.com.cn/docs/zh-cn/contact-us/editions-comparison/'
     ],
     [
       'en-US',
       'https://cherryai.com',
       'https://enterprise.cherryai.com/',
-      'https://cherryai.com/docs/contact-us/editions-comparison'
+      'https://cherryai.com/docs/en/contact-us/editions-comparison/'
     ],
     [
       'ja-JP',
       'https://cherryai.com',
       'https://enterprise.cherryai.com/',
-      'https://cherryai.com/docs/contact-us/editions-comparison'
+      'https://cherryai.com/docs/en/contact-us/editions-comparison/'
     ]
   ])(
     'opens the language-specific official and enterprise websites for %s',
@@ -295,11 +295,11 @@ describe('AboutSettings repository entry', () => {
         await renderAboutSettings()
 
         await user.click(screen.getByRole('button', { name: 'settings.about.website.title' }))
+        expect(mocks.request).toHaveBeenLastCalledWith('system.shell.open_external_website', officialUrl)
         await user.click(screen.getByRole('button', { name: 'settings.about.enterprise.title' }))
+        expect(mocks.request).toHaveBeenLastCalledWith('system.shell.open_external_website', enterpriseUrl)
         await user.click(screen.getByRole('button', { name: 'settings.about.editions.title' }))
-        expect(mocks.request).toHaveBeenCalledWith('system.shell.open_external_website', officialUrl)
-        expect(mocks.request).toHaveBeenCalledWith('system.shell.open_external_website', enterpriseUrl)
-        expect(mocks.request).toHaveBeenCalledWith('system.shell.open_external_website', comparisonUrl)
+        expect(mocks.request).toHaveBeenLastCalledWith('system.shell.open_external_website', comparisonUrl)
       } finally {
         await i18n.changeLanguage(previousLanguage)
       }
