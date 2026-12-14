@@ -312,13 +312,15 @@ checked by `validatePath`. Pi's native roots do not constrain that server. Use
 `disabledTools` to prevent the Agent from calling a tool.
 
 The grant stays in memory and expires with the turn. Interactive turns, channels
-with inherited or overridden permissions, autonomous or recovered runs, and stale
-contexts receive no such grant. Shell commands, built-in privileged tools and
+with inherited or overridden permissions, autonomous runs, Pi Durable runtime-recovered
+runs, and stale contexts receive no such grant. A scheduled job retried as a new
+turn after restart receives a fresh grant. Shell commands, built-in privileged tools and
 cross-session delegation retain their own checks. Plan restrictions, disabled tools,
 protected SQLite files and native path checks still apply. Claude Code keeps its
 existing SDK and workspace rules.
 
-External channels and other headless turns without the grant can use `cron list`
+Pi Durable checks the calling root's own turn for `cron` mutations. External
+channels and other headless turns without the grant can use `cron list`
 but cannot create, update, or remove scheduled tasks through `cron`. This applies
 even when the channel uses Full Access.
 

@@ -111,7 +111,8 @@ export async function prepareDurableDesktop(
       agentDataPath,
       input.knowledgeBaseIds,
       undefined,
-      input.modelId
+      input.modelId,
+      root?.contextId
     )
   )
   const shellEnv = mergePiShellExecutionEnv(env)

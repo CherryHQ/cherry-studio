@@ -86,6 +86,8 @@ export interface AutonomyToolsContext {
   agentId: string
   /** Trusted current Session identity injected by the runtime; never accepted from tool args. */
   sessionId: string
+  /** Trusted Pi Durable root context identity injected by the runtime when present. */
+  contextId?: string
   workspaceSource: AgentSessionWorkspaceSource
   workspacePath: string
   /** Notification recipients authorized for this exact turn, supplied only by the runtime. */
@@ -826,7 +828,7 @@ async function removeJob(ctx: AutonomyToolsContext, id: string | undefined): Pro
 }
 
 function assertCronMutationAuthorized(ctx: AutonomyToolsContext): void {
-  const interaction = application.get('AgentSessionRuntimeService').getInteractionState(ctx.sessionId)
+  const interaction = application.get('AgentSessionRuntimeService').getInteractionState(ctx.sessionId, ctx.contextId)
   const interactive = interaction.currentTurn === 'interactive' && interaction.userResponse !== 'unavailable'
   const authorizedHeadless =
     interaction.currentTurn === 'headless' &&

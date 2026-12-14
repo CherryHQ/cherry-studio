@@ -72,7 +72,9 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx, readAgentSessionMessagePartIdsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskService } from '@data/services/AgentTaskService'
 import { mcpServerService } from '@data/services/McpServerService'
+import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
 import { runScopedAutoGc } from '@main/ai/agents/agentOrphanSweep'
 import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
@@ -93,7 +95,9 @@ import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
 import { serializeError } from '@main/ai/utils/serializeError'
+import { JobManager } from '@main/core/job/JobManager'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { SchedulerService } from '@main/core/scheduler/SchedulerService'
 import { ConversationImportService } from '@main/services/conversationImport/ConversationImportService'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import * as commandResolver from '@main/utils/commandResolver'
@@ -1471,7 +1475,7 @@ describe('desktop Pi Durable connection', () => {
     runtimeDriverRegistry.register(driver)
     const iterators = vi.spyOn(connection.events, Symbol.asyncIterator)
     service.adoptDurableConnection(input, root, connection)
-    return { user, root, connection, service, iterators }
+    return { user, sibling, root, connection, service, iterators }
   }
 
   it('keeps the active scoped topic, decision and stop target after selecting a recovered root', async () => {
@@ -2510,6 +2514,100 @@ describe('desktop Pi Durable connection', () => {
     })
 
     const callTool = (id: string, name: string, args = {}) => assistantReply([toolCallPart(id, name, args)], 'toolUse')
+
+    it('denies a cron update from an adopted secondary root without a grant while the foreground is interactive', async () => {
+      const { user, sibling, root, connection, service } = await recoveredSecondaryRoot()
+      const { sessionId, agentId } = input
+      const scheduler = new SchedulerService()
+      const jobs = new JobManager()
+      const tasks = new AgentJobsService()
+      MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+      MockApplicationUtils.setService('SchedulerService', scheduler)
+      MockApplicationUtils.setService('JobManager', jobs)
+      MockApplicationUtils.setService('AgentJobsService', tasks)
+      try {
+        await scheduler._doInit()
+        await jobs._doInit()
+        await tasks._doInit()
+        const task = tasks.createTask(agentId, {
+          name: 'report',
+          prompt: 'Original instructions',
+          timeoutMinutes: 10,
+          trigger: { kind: 'interval', ms: 3_600_000 },
+          workspace: { type: 'system' }
+        })
+        const cron = 'mcp__cherry_tools__cron'
+        const search = () => callTool('search', 'tool_search', { query: cron, limit: 1 })
+        const update = (message: string) => callTool('update', cron, { action: 'update', id: task.id, message })
+        const held = gate()
+        script = respondingModel(() => held.wait(search()))
+        const assistant = messages.saveMessage({
+          sessionId,
+          parentId: sibling.id,
+          message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+        })
+        const run = service.beginTurn({
+          ...input,
+          agentType: 'pi-durable',
+          topicId: `agent-session:${sessionId}`,
+          assistantMessageId: assistant.id,
+          userMessage: sibling
+        })
+        const signal = run.abortController.signal
+        const source = service.openTurnStream({ sessionId, turnId: run.turnId, signal })
+        const foreground = pipeMessageStream(
+          source,
+          signal,
+          { id: assistant.id, role: 'assistant' },
+          () => {},
+          () => {},
+          () => {}
+        )
+        try {
+          await held.reached
+          expect(service.getInteractionState(sessionId)).toMatchObject({
+            currentTurn: 'interactive',
+            userResponse: 'stream'
+          })
+          expect(service.getInteractionState(sessionId, root.id)).toMatchObject({
+            currentTurn: 'none',
+            userResponse: 'unavailable'
+          })
+          setScript([search(), update('Secondary instructions'), assistantReply('Secondary done')])
+          const secondary = script
+          await connection.send({ message: user })
+          await expect.poll(() => secondary.calls.length).toBe(3)
+          expect.soft(agentTaskService.getTask(agentId, task.id)?.prompt).toBe(task.prompt)
+          expect.soft(secondary.calls[2].messages).toContainEqual(
+            expect.objectContaining({
+              role: 'toolResult',
+              toolName: cron,
+              isError: true,
+              content: [
+                expect.objectContaining({
+                  text: expect.stringContaining('cannot create, update, or remove scheduled tasks')
+                })
+              ]
+            })
+          )
+        } finally {
+          setScript([update('Foreground instructions'), assistantReply('Foreground done')])
+          held.open()
+          await foreground
+        }
+        expect(script.calls.at(-1)?.messages).toContainEqual(
+          expect.objectContaining({ role: 'toolResult', toolName: cron, isError: false })
+        )
+        expect(agentTaskService.getTask(agentId, task.id)?.prompt).toBe('Foreground instructions')
+      } finally {
+        await service._doDestroy()
+        await tasks._doStop()
+        await jobs._doStop()
+        await scheduler._doStop()
+        MockApplicationUtils.resetServices()
+        BaseService.resetInstances()
+      }
+    })
 
     it('executes only approved MCP calls and applies saved policy changes on the same connection', async () => {
       const { server, allowed, counts, allowedPiName, restrictedPiName, search } = mountApprovalTools()
