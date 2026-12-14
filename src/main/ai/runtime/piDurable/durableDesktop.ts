@@ -226,8 +226,10 @@ export async function prepareDurableDesktop(
         isMcpToolApprovalRequired,
         additionalReadOnlyRoots: [...prompt.skillPaths, application.getPath('feature.agents.outputs')],
         autoApprovedTools: policies('auto'),
+        // MCP approval membership stays with the live per-call gate (isMcpToolApprovalRequired) so saved
+        // policy changes apply on this connection; only the mandatory non-bypassable set is snapshotted.
         approvalRequiredTools: policies('required'),
-        nonBypassableApprovalTools: policies('required', true),
+        nonBypassableApprovalTools: new Set([...policies('required', true), ...mcp.nonBypassableApprovalTools]),
         delegationTools: policies('delegation')
       },
       async reconcile(next: AgentRuntimeConnectInput, active: boolean) {

@@ -5,9 +5,11 @@ import type { Schema } from '@earendil-works/pi-schema'
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 
 import { MCP_FORWARDING_TIMEOUT_MS } from '@main/ai/mcp/mcpRequestOptions'
+import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { isAlwaysLoadMcpTool } from '@main/ai/mcp/mcpToolLoading'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import { GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
+import { isMcpAutoApprovalEnforcedBySource, isMcpToolForcePromptBySource } from '@shared/ai/tools/mcpSourcePolicy'
 
 import type { AgentMcpServer } from '../agentMcpServers'
 import { buildPiMcpToolName } from './piMcpExtension'
@@ -17,6 +19,8 @@ export async function createDurableMcp(servers: Record<string, AgentMcpServer>) 
   const { defineTool, defineExtension } = await import('@earendil-works/pi-durable')
   const clients: Client[] = []
   const metadata = new Map<string, { type: 'mcp'; name: string; serverId: string; serverName: string }>()
+  const approvalRequiredTools = new Set<string>()
+  const nonBypassableApprovalTools = new Set<string>()
   const close = () => Promise.all(clients.map((client) => client.close())).then(() => undefined)
   const tools: ToolRegistration[] = []
   try {
@@ -42,6 +46,20 @@ export async function createDurableMcp(servers: Record<string, AgentMcpServer>) 
         const cherryTool = serverId === CHERRY_MCP_SERVER.CHERRY_TOOLS
         const raw = buildPiMcpToolName(serverId, tool.name)
         const name = buildPiMcpToolName(serverId, tool.name, names.indexOf(raw) !== names.lastIndexOf(raw))
+        const policyTool = server.source
+          ? {
+              name: tool.name,
+              id: buildMcpToolWireId({
+                serverId: server.source.id,
+                serverName: server.source.name,
+                toolName: tool.name
+              })
+            }
+          : tool
+        if (server.source && isMcpToolForcePromptBySource(server.source, policyTool)) {
+          approvalRequiredTools.add(name)
+          if (isMcpAutoApprovalEnforcedBySource(server.source)) nonBypassableApprovalTools.add(name)
+        }
         metadata.set(name, { type: 'mcp', name: tool.name, serverId, serverName: server.name })
         const parameters: Schema<Record<string, unknown>> = tool.inputSchema
         tools.push(
@@ -85,7 +103,13 @@ export async function createDurableMcp(servers: Record<string, AgentMcpServer>) 
         )
       }
     }
-    return { extension: defineExtension({ name: 'cherry.mcp', tools }), metadata, close }
+    return {
+      extension: defineExtension({ name: 'cherry.mcp', tools }),
+      metadata,
+      approvalRequiredTools,
+      nonBypassableApprovalTools,
+      close
+    }
   } catch (error) {
     await close()
     throw error

@@ -38,6 +38,7 @@ import {
   type McpProviderKey
 } from '@renderer/utils/mcpDiscovery'
 import type { McpServerPreset } from '@shared/data/presets/mcpServers'
+import { ZONEFOUNDRY_SETUP_GUIDE_URL } from '@shared/data/presets/zonefoundryMcp'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 import {
@@ -318,6 +319,15 @@ export function MarketplaceMcp({
                   {description(selected)}
                 </p>
                 {selected.shouldConfig ? <Badge variant="secondary">{t('settings.mcp.requiresConfig')}</Badge> : null}
+                {selected.name === BuiltinMcpServerNames.zonefoundry ? (
+                  <a
+                    href={ZONEFOUNDRY_SETUP_GUIDE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="break-words text-sm text-link hover:underline">
+                    {t('settings.mcp.zonefoundry.setup_guide')}
+                  </a>
+                ) : null}
                 {selected.name === BuiltinMcpServerNames.filesystem ? (
                   <section className="space-y-2">
                     <h3 className="text-sm font-medium">{t('marketplace.mcp.configuration.title')}</h3>
