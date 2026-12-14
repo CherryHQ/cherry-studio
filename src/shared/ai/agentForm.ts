@@ -143,6 +143,22 @@ export function applyAgentFormPatch(current: AgentFormState, patch: Partial<Agen
     next.permissionMode = normalizePermissionMode(patch.permissionMode)
   }
 
+  // Tier models are editable, so an explicit plan/small split survives a primary
+  // change. But agents created before tiers were editable (and all new agents
+  // via buildCreateAgentCommand) copy the primary into both tiers. When the
+  // primary changes, a tier that still equals the old primary is almost
+  // certainly such an auto-copied default the user never customized — clear it
+  // so it follows the new primary instead of pinning the old model. A tier the
+  // user customized away from the old primary (or already empty) is preserved.
+  if (patch.model !== undefined && patch.model !== current.model) {
+    if (!Object.prototype.hasOwnProperty.call(patch, 'planModel') && current.planModel === current.model) {
+      next.planModel = ''
+    }
+    if (!Object.prototype.hasOwnProperty.call(patch, 'smallModel') && current.smallModel === current.model) {
+      next.smallModel = ''
+    }
+  }
+
   return next
 }
 

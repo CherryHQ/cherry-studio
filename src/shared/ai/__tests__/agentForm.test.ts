@@ -94,7 +94,8 @@ describe('applyAgentFormPatch', () => {
   })
 })
 
-// Tier models are editable per agent: changing the primary model preserves an explicit plan/small split.
+// Tier models are editable per agent: changing the primary model preserves an explicit plan/small split,
+// but clears auto-copied defaults that still equal the old primary so they follow the new primary.
 describe('applyAgentFormPatch model change', () => {
   const agent = createAgent({ planModel: 'anthropic::claude-opus-4', smallModel: 'anthropic::claude-haiku-4' })
 
@@ -104,6 +105,23 @@ describe('applyAgentFormPatch model change', () => {
 
     expect(diffAgentUpdate(baseline, next)?.dto).toEqual({
       model: 'openai::gpt-5'
+    })
+  })
+
+  it('clears auto-copied tiers that still equal the old primary so they follow the new primary', () => {
+    const copied = createAgent({
+      model: 'anthropic::claude-sonnet-4-5',
+      planModel: 'anthropic::claude-sonnet-4-5',
+      smallModel: 'anthropic::claude-sonnet-4-5'
+    })
+    const baseline = buildInitialAgentFormState(copied)
+    const next = applyAgentFormPatch(baseline, { model: 'openai::gpt-5' })
+
+    expect(next).toMatchObject({ planModel: '', smallModel: '' })
+    expect(diffAgentUpdate(baseline, next)?.dto).toEqual({
+      model: 'openai::gpt-5',
+      planModel: null,
+      smallModel: null
     })
   })
 

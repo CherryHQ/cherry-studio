@@ -854,12 +854,12 @@ function AgentSettingsCards({
             <ModelTierRow
               form={form}
               name="planModelId"
-              label={t('library.config.agent.field.plan_model.label', 'Plan model')}
+              label={t('library.config.agent.field.plan_model.label', 'Sonnet model')}
               description={t(
-                'library.config.agent.field.plan_model.description',
-                'Used for planning and steering steps. Empty follows the primary model.'
+                'library.config.agent.field.plan_model.hint',
+                "Pins what Claude Code's `sonnet` alias resolves to (ANTHROPIC_DEFAULT_SONNET_MODEL). Subagents inherit the primary model unless they explicitly ask for `sonnet`. Assigning a model from another provider, or one that cannot speak Anthropic Messages, routes the whole session through Cherry's built-in gateway."
               )}
-              emptyLabel={t('library.config.agent.field.tier_model.same_as_main', 'Same as primary')}
+              emptyLabel={t('library.config.agent.field.plan_model.empty', 'Not set — follows primary model')}
               portalContainer={portalContainer}
               modelFilter={modelFilter}
               isModelDisabled={isModelDisabled}
@@ -871,12 +871,12 @@ function AgentSettingsCards({
             <ModelTierRow
               form={form}
               name="smallModelId"
-              label={t('library.config.agent.field.small_model.label', 'Small model')}
+              label={t('library.config.agent.field.small_model.label', 'Haiku model')}
               description={t(
-                'library.config.agent.field.small_model.description',
-                'Used for background or auxiliary calls. Empty follows the primary model.'
+                'library.config.agent.field.small_model.hint',
+                "Pins what Claude Code's `haiku` alias resolves to (ANTHROPIC_DEFAULT_HAIKU_MODEL). Assigning a model from another provider, or one that cannot speak Anthropic Messages, routes the whole session through Cherry's built-in gateway."
               )}
-              emptyLabel={t('library.config.agent.field.tier_model.same_as_main', 'Same as primary')}
+              emptyLabel={t('library.config.agent.field.small_model.empty', 'Not set — follows primary model')}
               portalContainer={portalContainer}
               modelFilter={modelFilter}
               isModelDisabled={isModelDisabled}

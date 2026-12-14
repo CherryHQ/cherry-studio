@@ -1334,6 +1334,18 @@ describe('edit dialogs', () => {
     await waitFor(() =>
       expect(updateAgentMock).toHaveBeenCalledWith({ body: expect.objectContaining({ smallModel: MODEL.id }) })
     )
+
+    // Each tier renders a Clear button once a model is picked; clearing sends
+    // null so the column falls back to the primary model and the empty label returns.
+    await user.click(screen.getByRole('button', { name: 'Sonnet model Clear' }))
+    await waitFor(() => expect(updateAgentMock).toHaveBeenCalledWith({ body: { planModel: null } }))
+
+    await user.click(screen.getByRole('button', { name: 'Haiku model Clear' }))
+    await waitFor(() => expect(updateAgentMock).toHaveBeenCalledWith({ body: { smallModel: null } }))
+
+    await waitFor(() =>
+      expect(screen.getAllByText('Not set — follows primary model').length).toBeGreaterThanOrEqual(2)
+    )
   })
 
   it("shows a Pi Durable Agent's full prompt and saves edits to its instructions and guidance", async () => {
@@ -2131,16 +2143,16 @@ describe('edit dialogs', () => {
     for (const section of ['Capabilities', 'Run', 'Advanced']) {
       expect(screen.getByRole('region', { name: section })).toBeInTheDocument()
     }
-    // Claude Code exposes plan/small tiers in Advanced; empty follows the primary model.
-    expect(screen.getAllByText('Plan model').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('Small model').length).toBeGreaterThan(0)
+    // Claude Code exposes sonnet/haiku tiers in Advanced; empty follows the primary model.
+    expect(screen.getAllByText('Sonnet model').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Haiku model').length).toBeGreaterThan(0)
   })
 
   it('hides the tier models for runtimes without model tiers', () => {
     render(<AgentEditDialog open resource={{ ...AGENT, type: 'pi-durable' }} onOpenChange={vi.fn()} />)
 
-    expect(screen.queryByText('Plan model')).not.toBeInTheDocument()
-    expect(screen.queryByText('Small model')).not.toBeInTheDocument()
+    expect(screen.queryByText('Sonnet model')).not.toBeInTheDocument()
+    expect(screen.queryByText('Haiku model')).not.toBeInTheDocument()
   })
 
   // AC3: the counting rules — tool gating, builtin skills, live knowledge bases, no browser server.
