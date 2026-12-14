@@ -1263,7 +1263,7 @@ For open Agents, Pi Durable renders the Pi SDK's global and workspace-ancestor c
 model request, so changes and removals replace the previously shown project instructions.
 
 `DurableBackend` installs two desktop prompt extensions per root namespace: `cherry.desktop` (full root
-sections: `agent_identity`, `project_context`, `skills`, `mcp_instructions`, and `cwd`) and
+sections: `agent_identity`, `project_context`, `skills`, `mcp_instructions`, `cwd`, and `plugin_context`) and
 `cherry.desktop-child` (workspace-scoped sections only: `project_context` for open Agents and `cwd`).
 When `configureChild` configures a non-forked (`fork: false`) subagent, it uses `childAgentConfig` by
 default — selecting `cherry.desktop-child`, clearing `instructions` (`null`), and keeping coding,
