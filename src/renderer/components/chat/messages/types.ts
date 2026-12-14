@@ -436,6 +436,7 @@ export interface MessageListActions {
   isDirectory?: (path: string) => Promise<boolean>
   openFile?: (target: MessageAttachmentTarget) => void | Promise<void>
   openPath?: (path: string) => void | Promise<void>
+  readLocalImage?: (src: string) => Promise<{ data: Uint8Array; mimeType: string } | null>
   openCitationsPanel?: (data: { citations: Citation[] }) => void
   isAgentToolFlowActive?: (toolCallId: string) => boolean
   openAgentToolFlow?: (input: OpenAgentToolFlowInput) => void

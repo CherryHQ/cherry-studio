@@ -18,6 +18,7 @@ import { createBuiltinAssistantSession } from '@main/ai/agents/createBuiltinAssi
 import { createBuiltinSkillSession } from '@main/ai/agents/createBuiltinSkillSession'
 import { createBuiltinSupportSession } from '@main/ai/agents/createBuiltinSupportSession'
 import { childTimelines } from '@main/ai/agentSession/childTimelines'
+import { readAgentSessionLocalImage } from '@main/ai/messages/readAgentSessionLocalImage'
 import { readToolResult } from '@main/ai/messages/toolResultRead'
 import { generateProfileStarters } from '@main/ai/profileStarters'
 import { AgentSessionForkError } from '@main/ai/runtime/fork'
@@ -531,6 +532,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       channel: 'ai.agent.session.open_path'
     })
   },
+  'ai.agent.session.read_local_image': ({ sessionId, src }) => readAgentSessionLocalImage(sessionId, src),
 
   // ── Agent scheduled-task commands — thin delegation to the owning AgentJobsService. ──
   'ai.agent.heartbeat.read': ({ agentId }) => application.get('AgentJobsService').readHeartbeatDocument(agentId),

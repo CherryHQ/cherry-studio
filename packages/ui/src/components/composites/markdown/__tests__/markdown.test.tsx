@@ -13,6 +13,76 @@ import { Markdown } from '../markdown'
 import { withChatPlugins, withFullMarkdown } from '../mermaid-presets'
 
 describe('Markdown (static)', () => {
+  it('keeps SVG color() paint and strips external paint URLs by default', () => {
+    const { container } = render(
+      <Markdown id="svg-color-default">
+        {`<svg><rect fill="color(display-p3 1 0 0)" stroke="color(srgb 0.2 0.4 0.6 / 0.5)" /><rect fill="url(file:///outside/a.svg#g)" /></svg>`}
+      </Markdown>
+    )
+
+    expect(container.querySelector('rect[fill="color(display-p3 1 0 0)"]')).not.toBeNull()
+    expect(container.querySelector('rect[stroke="color(srgb 0.2 0.4 0.6 / 0.5)"]')).not.toBeNull()
+    expect(container.innerHTML).not.toContain('outside')
+    expect(container.innerHTML).not.toContain('file:///')
+  })
+
+  it('keeps URL-free SVG clip-path, filter, and calc() colors while stripping external URLs by default', () => {
+    const { container } = render(
+      <Markdown id="svg-css-functions-default">
+        {`<svg><rect clip-path="inset(10%)" filter="blur(4px)" fill="color(srgb calc(0.2 + 0.3) 0.4 0.6)" /><rect clip-path="circle(50%)" filter="drop-shadow(0 2px 4px rgba(0, 0, 0, 0.25))" /><rect clip-path="url(http://attacker.example/c.svg#c)" filter="url(data:image/svg+xml,<svg/>)" fill="url(file:///outside/a.svg#g)" /></svg>`}
+      </Markdown>
+    )
+
+    expect(container.querySelector('rect[clip-path="inset(10%)"][filter="blur(4px)"]')).not.toBeNull()
+    expect(container.querySelector('rect[fill]')?.getAttribute('fill')).toBe('color(srgb calc(0.2 + 0.3) 0.4 0.6)')
+    expect(container.querySelector('rect[clip-path="circle(50%)"]')).not.toBeNull()
+    expect(container.querySelector('rect[filter="drop-shadow(0 2px 4px rgba(0, 0, 0, 0.25))"]')).not.toBeNull()
+    expect(container.innerHTML).not.toContain('attacker.example')
+    expect(container.innerHTML).not.toContain('file:///')
+    expect(container.innerHTML).not.toContain('data:image/svg+xml')
+  })
+
+  it('preserves valid http(s) picture source srcset while stripping disallowed attributes by default', () => {
+    const { container } = render(
+      <Markdown id="picture-web-default">
+        {
+          '<picture><source media="(prefers-color-scheme: dark)" srcset="https://example.com/dark.avif 1x, https://example.com/dark@2x.avif 2x" /><source srcset="https://example.com/chart.webp?crop=400,,160 1x" /><source srcset="file:///outside/secret.png 1x" /><source srcset="./local.webp 1x" /><source srcset="https://example.com/ok.webp 1x, file:///outside/mixed.png 2x" /><source srcset="https://a/p,,file:///etc/passwd" /><source srcset="https://a/p,,javascript:x" /><img src="https://example.com/fallback.png" alt="diagram" /></picture>'
+        }
+      </Markdown>
+    )
+
+    expect(container.querySelector('source[media="(prefers-color-scheme: dark)"]')?.getAttribute('srcset')).toBe(
+      'https://example.com/dark.avif 1x, https://example.com/dark@2x.avif 2x'
+    )
+    expect.soft(container.innerHTML).not.toContain('/etc/passwd')
+    expect.soft(container.innerHTML).not.toContain('javascript:')
+    expect(container.querySelectorAll('source[srcset]')).toHaveLength(2)
+    expect(container.querySelector('source[srcset="https://example.com/chart.webp?crop=400,,160 1x"]')).not.toBeNull()
+    expect(container.innerHTML).not.toContain('file:///')
+    expect(container.innerHTML).not.toContain('outside')
+    expect(container.innerHTML).not.toContain('./local.webp')
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('https://example.com/fallback.png')
+  })
+
+  it('keeps SVG color-mix() paint while stripping URL payloads by default', () => {
+    const { container } = render(
+      <Markdown id="svg-color-mix-default">
+        {
+          '<svg><rect fill="color-mix(in srgb, red 50%, blue)" stroke="light-dark(#fff, #000)" /><rect fill="color-mix(in srgb, url(file:///outside/a.svg#g), blue)" /><rect fill="color-mix(in srgb, color-mix(in srgb, red, blue), white)" /><rect fill="color-mix(in srgb, color-mix(in srgb, url(file:///outside/b.svg#g), red), white)" /></svg>'
+        }
+      </Markdown>
+    )
+
+    expect(
+      container.querySelector('rect[fill="color-mix(in srgb, red 50%, blue)"][stroke="light-dark(#fff, #000)"]')
+    ).not.toBeNull()
+    expect(
+      container.querySelector('rect[fill="color-mix(in srgb, color-mix(in srgb, red, blue), white)"]')
+    ).not.toBeNull()
+    expect(container.innerHTML).not.toContain('outside')
+    expect(container.innerHTML).not.toContain('file:///')
+  })
+
   it('renders a heading with the prefixed id', () => {
     const { container } = render(<Markdown id="m1">{'# Hello World'}</Markdown>)
     const h1 = container.querySelector('h1')
@@ -363,5 +433,131 @@ describe('additional link protocols', () => {
       </Markdown>
     )
     expect(container.querySelector('a')?.getAttribute('href') ?? null).toBe(injected ? href : null)
+  })
+})
+
+describe('Markdown local image opt-in', () => {
+  it.each([
+    ['C:/ws/a.png', 'C:/ws/a.png'],
+    [String.raw`C:\ws\a.png`, 'C:%5Cws%5Ca.png'],
+    ['file:///tmp/a.png', 'file:///tmp/a.png'],
+    ['file://localhost/tmp/a.png', 'file://localhost/tmp/a.png'],
+    ['/tmp/a.png', '/tmp/a.png'],
+    ['./a.png', './a.png'],
+    ['./icon.svg#symbol', './icon.svg#symbol'],
+    [String.raw`images\a.png`, 'images%5Ca.png']
+  ])('preserves %s for the opted-in image renderer', (source, expected) => {
+    const { container } = render(<Markdown id="local-image" preserveLocalImageSrcs>{`![diagram](${source})`}</Markdown>)
+    expect(container.querySelector('img')?.getAttribute('src')).toBe(expected)
+  })
+
+  it('sanitizes image attributes before restoring the source', () => {
+    const { container } = render(
+      <Markdown id="local-html" preserveLocalImageSrcs>
+        {'<img src="file:///tmp/a.png" alt="chart" onerror="alert(1)" />'}
+      </Markdown>
+    )
+    const image = container.querySelector('img')
+    expect(image?.getAttribute('src')).toBe('file:///tmp/a.png')
+    expect(image?.hasAttribute('onerror')).toBe(false)
+    expect(image?.getAttributeNames().filter((name) => name.startsWith('data-') && name !== 'data-streamdown')).toEqual(
+      []
+    )
+  })
+
+  it('strips responsive image sources and restores the local fallback image', () => {
+    const { container } = render(
+      <Markdown id="picture-local" preserveLocalImageSrcs>
+        {
+          '<picture><source srcset="file:///outside/secret.png 1x, file:///outside/secret2.png 2x" /><img src="./chart.png" srcset="file:///outside/img.png 2x" alt="chart" /></picture>'
+        }
+      </Markdown>
+    )
+
+    expect(container.querySelector('source[srcset]')).toBeNull()
+    expect(container.querySelector('img[srcset]')).toBeNull()
+    expect(container.innerHTML).not.toContain('file:///outside')
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('./chart.png')
+    expect(container.querySelector('img')?.getAttribute('alt')).toBe('chart')
+  })
+
+  it('keeps valid web source srcset alongside a local fallback while stripping local or mixed source srcset', () => {
+    const { container } = render(
+      <Markdown id="picture-local-and-web" preserveLocalImageSrcs>
+        {
+          '<picture><source srcset="file:///outside/secret.png 1x" /><source srcset="./escape.webp 1x" /><source srcset="https://example.com/hero.webp 1x" /><img src="./chart.png" alt="chart" /></picture>'
+        }
+      </Markdown>
+    )
+
+    const sources = container.querySelectorAll('source[srcset]')
+    expect(sources).toHaveLength(1)
+    expect(sources[0].getAttribute('srcset')).toBe('https://example.com/hero.webp 1x')
+    expect(container.innerHTML).not.toContain('file:///outside')
+    expect(container.innerHTML).not.toContain('./escape.webp')
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('./chart.png')
+  })
+
+  it('strips external SVG resource attributes and preserves document references in local image mode', () => {
+    const { container } = render(
+      <Markdown id="svg-local" preserveLocalImageSrcs>
+        {`<svg><defs><linearGradient id="g" /><clipPath id="c" /><symbol id="icon" /></defs>
+<rect fill="url(#g)" clip-path="url(#c)" /><use href="#icon" />
+<rect fill="url(file:///outside/a.svg#g)" mask="url(../outside.svg#m)" filter="url(https://attacker.example/f.svg#f)" />
+<use href="../outside.svg#icon" xlink:href="https://attacker.example/s.svg#icon" /></svg>`}
+      </Markdown>
+    )
+
+    expect(container.querySelector('[mask]')).toBeNull()
+    expect(container.querySelector('[filter]')).toBeNull()
+    expect(container.innerHTML).not.toContain('outside')
+    expect(container.innerHTML).not.toContain('attacker.example')
+    expect(container.querySelector('rect[fill="url(#user-content-g)"]')).not.toBeNull()
+    expect(container.querySelector('rect[clip-path="url(#user-content-c)"]')).not.toBeNull()
+    expect(container.querySelector('use[href="#user-content-icon"]')).not.toBeNull()
+    expect(container.querySelectorAll('use[href]')).toHaveLength(1)
+  })
+
+  it.each([
+    ['file://attacker.example/secret.png', '', 'file://attacker.example/secret.png'],
+    ['file:///', '', 'file:///'],
+    [String.raw`\\server\share\a.png`, '', '%5Cserver%5Cshare%5Ca.png'],
+    [String.raw`\\\\server\share\a.png`, '', '%5C%5Cserver%5Cshare%5Ca.png'],
+    ['C:relative.png', '', 'C:relative.png'],
+    ['C:relative.png', 'Diagram', 'Diagram']
+  ])('degrades the refused file reference %s to text', (src, alt, expected) => {
+    const { container } = render(<Markdown id="refused-image" preserveLocalImageSrcs>{`![${alt}](${src})`}</Markdown>)
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.textContent).toBe(expected)
+  })
+
+  it.each(['javascript:alert(1)', 'sandbox:/x.png', 'cherry-media://session-image/s1?path=a.png'])(
+    'drops unsafe or unsupported empty-alt source %s',
+    (src) => {
+      const { container } = render(<Markdown id="unsafe-image" preserveLocalImageSrcs>{`![](${src})`}</Markdown>)
+      expect(container.querySelector('img')).toBeNull()
+      expect(container.textContent).toBe('')
+    }
+  )
+
+  it.each([
+    ['//cdn.example.com/a.png', 'https://cdn.example.com/a.png'],
+    ['https://example.com/a.png', 'https://example.com/a.png'],
+    ['http://example.com/a.png', 'http://example.com/a.png'],
+    ['data:image/png;base64,AAAA', 'data:image/png;base64,AAAA']
+  ])('keeps normal image handling for %s', (src, expected) => {
+    const { container } = render(
+      <Markdown id="web-image" preserveLocalImageSrcs preserveFileLinkHrefs>{`![](${src})`}</Markdown>
+    )
+    expect(container.querySelector('img')?.getAttribute('src')).toBe(expected)
+  })
+
+  it.each([false, true])('blocks absolute file sources without the local opt-in (relative opt-in = %s)', (relative) => {
+    const { container } = render(
+      <Markdown id="disabled-local-image" preserveRelativeImageSrcs={relative}>
+        {String.raw`![](file:///tmp/a.png) ![](C:/ws/a.png) ![](C:\ws\a.png)`}
+      </Markdown>
+    )
+    expect(container.querySelector('img')).toBeNull()
   })
 })

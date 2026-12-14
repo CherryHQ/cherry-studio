@@ -34,7 +34,12 @@ import {
   rehypePrepareFileLinks,
   rehypeRestoreFileLinks
 } from './plugins/rehype-preserve-file-links'
-import { createRelativeImagePreservation } from './plugins/rehype-preserve-relative-images'
+import {
+  createRelativeImagePreservation,
+  rehypePrepareLocalImages,
+  rehypeRestoreLocalImages,
+  rehypeStashLocalImages
+} from './plugins/rehype-preserve-relative-images'
 import rehypeScalableSvg from './plugins/rehype-scalable-svg'
 import {
   createMarkdownSanitizeSchema,
@@ -139,6 +144,7 @@ export interface MarkdownCoreProps {
   preserveFileLinkHrefs?: boolean
   additionalLinkProtocols?: readonly string[]
   preserveRelativeImageSrcs?: boolean
+  preserveLocalImageSrcs?: boolean
 }
 
 export function MarkdownCore({
@@ -157,7 +163,8 @@ export function MarkdownCore({
   footnoteLabel = 'Footnotes',
   preserveFileLinkHrefs = false,
   additionalLinkProtocols,
-  preserveRelativeImageSrcs = false
+  preserveRelativeImageSrcs = false,
+  preserveLocalImageSrcs = false
 }: MarkdownCoreProps): ReactElement {
   const hasSvgElement = useMemo(() => SVG_ELEMENT_REGEX.test(children), [children])
   const stableComponents = useStableReference(components, isSameComponents)
@@ -202,14 +209,17 @@ export function MarkdownCore({
       // Sanitize compares protocols case-sensitively, but URI schemes are case-insensitive.
       // Normalize schemes instead of expanding the allow-list.
       rehypeNormalizeLinkScheme,
+      ...(preserveLocalImageSrcs ? [rehypeStashLocalImages] : []),
       [sanitizeFn, effectiveSchema] as Pluggable,
       rehypePreserveAnchorTargets as Pluggable,
       ...(hasSvgElement ? ([rehypeScalableSvg] as Pluggable[]) : []),
       [rehypePrefixSvgReferences, (effectiveSchema as { clobberPrefix?: string }).clobberPrefix] as Pluggable,
+      ...(preserveLocalImageSrcs ? [rehypePrepareLocalImages] : []),
       ...(preserveRelativeImageSrcs ? ([relativeImages.prepare] as Pluggable[]) : []),
       // Harden runs after sanitize, so every URL it rejects was already stripped or vetted there.
       // Keep the author's text/alt instead of defacing it with harden's "[blocked]" placeholders.
       [hardenFn, { ...hardenOptions, linkBlockPolicy: 'text-only', imageBlockPolicy: 'text-only' }] as Pluggable,
+      ...(preserveLocalImageSrcs ? [rehypeRestoreLocalImages] : []),
       ...(preserveRelativeImageSrcs ? ([relativeImages.restore] as Pluggable[]) : []),
       ...(preserveFileLinkHrefs ? ([rehypeRestoreFileLinks] as Pluggable[]) : []),
       [rehypeHeadingIds, { prefix: `heading-${id}` }] as Pluggable,
@@ -227,6 +237,7 @@ export function MarkdownCore({
     stableExtraRehypePlugins,
     preserveFileLinkHrefs,
     preserveRelativeImageSrcs,
+    preserveLocalImageSrcs,
     additionalLinkProtocols
   ])
 

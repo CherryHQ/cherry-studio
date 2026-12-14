@@ -1,7 +1,7 @@
 import { Blob as NativeBlob } from 'node:buffer'
 
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import type { ReactNode } from 'react'
@@ -276,4 +276,168 @@ describe('ImageViewer', () => {
       )
     }
   )
+
+  it('opens, copies, and saves the displayed currentSrc when a picture source matches', async () => {
+    vi.stubGlobal('Blob', NativeBlob)
+    const displayedSrc = 'https://example.com/hero.webp'
+    const remoteWebpBytes = new Uint8Array([82, 73, 70, 70, 4, 0, 0, 0, 87, 69, 66, 80])
+    renderWithI18n(
+      <picture>
+        <source srcSet={displayedSrc} />
+        <ImageViewer src="blob:local-fallback" alt="Chart" />
+      </picture>
+    )
+    const inlineImage = screen.getByRole<HTMLImageElement>('img', { name: 'Chart' })
+    Object.defineProperty(inlineImage, 'currentSrc', { configurable: true, value: displayedSrc })
+
+    mocks.clipboard.writeText.mockClear()
+    fireEvent.contextMenu(inlineImage)
+    await user.click(screen.getByRole('button', { name: 'Copy Image Source' }))
+    await waitFor(() => expect(mocks.clipboard.writeText).toHaveBeenCalledExactlyOnceWith(displayedSrc))
+
+    mocks.fetch.mockClear()
+    mocks.clipboard.write.mockClear()
+    mocks.fetch.mockResolvedValueOnce({
+      ok: true,
+      blob: async () => new NativeBlob([Uint8Array.of(137, 80, 78, 71)], { type: 'image/png' })
+    })
+    fireEvent.contextMenu(inlineImage)
+    await user.click(screen.getByRole('button', { name: 'Copy as image' }))
+    await waitFor(() => expect(mocks.clipboard.write).toHaveBeenCalledExactlyOnceWith([expect.any(MockClipboardItem)]))
+    expect(mocks.fetch).toHaveBeenCalledExactlyOnceWith(displayedSrc, { signal: undefined })
+
+    const saveAndExpectDisplayedImage = async (button: HTMLElement) => {
+      mocks.fetch.mockClear()
+      mocks.save.mockClear()
+      mocks.fetch.mockResolvedValueOnce({
+        ok: true,
+        blob: async () => new NativeBlob([remoteWebpBytes], { type: 'image/webp' })
+      })
+      await user.click(button)
+      await waitFor(() =>
+        expect(mocks.save).toHaveBeenCalledExactlyOnceWith('Chart.webp', remoteWebpBytes, {
+          filters: [{ name: 'WEBP', extensions: ['webp'] }]
+        })
+      )
+      expect(mocks.fetch).toHaveBeenCalledExactlyOnceWith(displayedSrc, { signal: undefined })
+    }
+
+    fireEvent.contextMenu(inlineImage)
+    await saveAndExpectDisplayedImage(screen.getByRole('button', { name: 'Save As' }))
+
+    await user.click(inlineImage)
+    const dialog = within(screen.getByTestId('image-preview-dialog'))
+    expect(dialog.getByRole('img', { name: 'Chart' })).toHaveAttribute('src', displayedSrc)
+    await saveAndExpectDisplayedImage(dialog.getByRole('button', { name: 'Save As' }))
+    await user.click(dialog.getByRole('button', { name: 'Close Preview' }))
+
+    const darkSrc = 'https://example.com/hero-dark.webp'
+    Object.defineProperty(inlineImage, 'currentSrc', { configurable: true, value: darkSrc })
+    mocks.clipboard.writeText.mockClear()
+    fireEvent.contextMenu(inlineImage)
+    await user.click(screen.getByRole('button', { name: 'Copy Image Source' }))
+    await waitFor(() => expect(mocks.clipboard.writeText).toHaveBeenCalledExactlyOnceWith(darkSrc))
+  })
+
+  it('falls back to raw src when currentSrc is empty or matches img.src and refreshes across source switches and src changes', async () => {
+    const { rerender } = renderWithI18n(
+      <picture>
+        <ImageViewer src="blob:local-fallback" alt="Chart" />
+      </picture>
+    )
+    const inlineImage = screen.getByRole<HTMLImageElement>('img', { name: 'Chart' })
+    const copySource = async (image: HTMLImageElement, expectedSrc: string) => {
+      mocks.clipboard.writeText.mockClear()
+      fireEvent.contextMenu(image)
+      await user.click(screen.getByRole('button', { name: 'Copy Image Source' }))
+      await waitFor(() => expect(mocks.clipboard.writeText).toHaveBeenCalledExactlyOnceWith(expectedSrc))
+    }
+    const openAndExpectSource = async (image: HTMLImageElement, expectedSrc: string) => {
+      await user.click(image)
+      const dialog = within(screen.getByTestId('image-preview-dialog'))
+      expect(dialog.getByRole('img', { name: 'Chart' })).toHaveAttribute('src', expectedSrc)
+      await user.click(dialog.getByRole('button', { name: 'Close Preview' }))
+    }
+
+    Object.defineProperty(inlineImage, 'currentSrc', { configurable: true, value: '' })
+    await copySource(inlineImage, 'blob:local-fallback')
+    await openAndExpectSource(inlineImage, 'blob:local-fallback')
+
+    const darkSrc = 'https://example.com/dark.webp'
+    Object.defineProperty(inlineImage, 'currentSrc', { configurable: true, value: darkSrc })
+    await openAndExpectSource(inlineImage, darkSrc)
+    Object.defineProperty(inlineImage, 'currentSrc', { configurable: true, value: inlineImage.src })
+    await openAndExpectSource(inlineImage, 'blob:local-fallback')
+
+    Object.defineProperty(inlineImage, 'currentSrc', { configurable: true, value: darkSrc })
+    await openAndExpectSource(inlineImage, darkSrc)
+    rerender(
+      <picture>
+        <ImageViewer src="blob:second-fallback" alt="Chart" />
+      </picture>
+    )
+    const secondImage = screen.getByRole<HTMLImageElement>('img', { name: 'Chart' })
+    Object.defineProperty(secondImage, 'currentSrc', { configurable: true, value: '' })
+    await openAndExpectSource(secondImage, 'blob:second-fallback')
+
+    rerender(
+      <picture>
+        <ImageViewer src="./chart.png" alt="Chart" />
+      </picture>
+    )
+    const relativeImage = screen.getByRole<HTMLImageElement>('img', { name: 'Chart' })
+    expect(relativeImage.src).not.toBe('./chart.png')
+    Object.defineProperty(relativeImage, 'currentSrc', { configurable: true, value: relativeImage.src })
+    await copySource(relativeImage, './chart.png')
+    await openAndExpectSource(relativeImage, './chart.png')
+  })
+
+  it('keeps explicit preview.items selection unchanged when preview items are provided', async () => {
+    renderWithI18n(
+      <picture>
+        <source srcSet="https://example.com/other.webp" />
+        <ImageViewer
+          src="https://example.com/b.png"
+          alt="Second"
+          preview={{
+            items: [
+              { id: 'a', src: 'https://example.com/a.png', alt: 'First' },
+              { id: 'b', src: 'https://example.com/b.png', alt: 'Second' }
+            ]
+          }}
+        />
+      </picture>
+    )
+    const inlineImage = screen.getByRole('img', { name: 'Second' })
+    Object.defineProperty(inlineImage, 'currentSrc', {
+      configurable: true,
+      value: 'https://example.com/other.webp'
+    })
+    mocks.clipboard.writeText.mockClear()
+    fireEvent.contextMenu(inlineImage)
+    await user.click(screen.getByRole('button', { name: 'Copy Image Source' }))
+    await waitFor(() => expect(mocks.clipboard.writeText).toHaveBeenCalledExactlyOnceWith('https://example.com/b.png'))
+
+    await user.click(inlineImage)
+    const dialog = within(screen.getByTestId('image-preview-dialog'))
+    expect(dialog.getByRole('img', { name: 'Second' })).toHaveAttribute('src', 'https://example.com/b.png')
+  })
+
+  it('keeps raw src when a standalone img outside picture selects a srcSet candidate', async () => {
+    renderWithI18n(<ImageViewer src="./chart.png" srcSet="./retina.png 2x" alt="Chart" />)
+    const inlineImage = screen.getByRole<HTMLImageElement>('img', { name: 'Chart' })
+    expect(inlineImage.closest('picture')).toBeNull()
+    const selectedSrcSetUrl = new URL('./retina.png', inlineImage.src).href
+    expect(selectedSrcSetUrl).not.toBe(inlineImage.src)
+    Object.defineProperty(inlineImage, 'currentSrc', { configurable: true, value: selectedSrcSetUrl })
+
+    mocks.clipboard.writeText.mockClear()
+    fireEvent.contextMenu(inlineImage)
+    await user.click(screen.getByRole('button', { name: 'Copy Image Source' }))
+    await waitFor(() => expect(mocks.clipboard.writeText).toHaveBeenCalledExactlyOnceWith('./chart.png'))
+
+    await user.click(inlineImage)
+    const dialog = within(screen.getByTestId('image-preview-dialog'))
+    expect(dialog.getByRole('img', { name: 'Chart' })).toHaveAttribute('src', './chart.png')
+  })
 })

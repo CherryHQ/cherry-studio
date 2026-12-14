@@ -328,6 +328,50 @@ describe('MainTextBlock', () => {
       expect(capturedChatMarkdownProps.at(-1)?.linkifyFilePaths).toBe(false)
     })
 
+    it.each([
+      { role: 'assistant', expected: true },
+      { role: 'user', expected: true },
+      { role: 'system', expected: false }
+    ] as const)('sets local image rendering to $expected for $role markdown', ({ role, expected }) => {
+      mockRenderConfig.renderInputMessageAsMarkdown = true
+      renderMainTextBlock({ content: '![chart](./chart.png)', role })
+
+      expect(capturedChatMarkdownProps.at(-1)?.renderLocalImages).toBe(expected)
+    })
+
+    it('enables local images in user markdown with composer tokens', () => {
+      mockRenderConfig.renderInputMessageAsMarkdown = true
+      renderMainTextBlock({
+        content: '> quoted line\n\n![chart](./chart.png)',
+        role: 'user',
+        composer: {
+          version: 1,
+          tokens: [
+            {
+              id: 'quote-1',
+              kind: 'quote',
+              label: 'Quote',
+              description: 'quoted line',
+              index: 0,
+              textOffset: 0,
+              promptText: '> quoted line'
+            }
+          ]
+        }
+      })
+
+      expect(getRenderedMarkdown()?.querySelector('[data-composer-token-kind="quote"]')).toBeInTheDocument()
+      expect(capturedChatMarkdownProps.at(-1)?.renderLocalImages).toBe(true)
+    })
+
+    it('keeps user image syntax as plain text when markdown is disabled', () => {
+      renderMainTextBlock({ content: '![chart](./chart.png)', role: 'user' })
+
+      expect(getRenderedPlainText()).toHaveTextContent('![chart](./chart.png)')
+      expect(getRenderedMarkdown()).not.toBeInTheDocument()
+      expect(capturedChatMarkdownProps).toHaveLength(0)
+    })
+
     it('keeps inline HTML generating until smoothed content reaches the completed source', () => {
       const requestAnimationFrameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
       const view = render(

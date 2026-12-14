@@ -60,7 +60,7 @@ function MarkdownContent({
   transformSource = removeSvgEmptyLines
 }: AppMarkdownProps & { id: string }) {
   const { t } = useTranslation()
-  const { openFilePath, resolveImageSrc } = useMarkdownHost()
+  const { openFilePath, resolveImageSrc, readLocalImage } = useMarkdownHost()
   const [hasStreamed, setHasStreamed] = useState(isStreaming)
   if (isStreaming && !hasStreamed) setHasStreamed(true)
 
@@ -92,7 +92,8 @@ function MarkdownContent({
     rehypePlugins,
     className,
     footnoteLabel: t('common.footnotes'),
-    preserveFileLinkHrefs: Boolean(openFilePath)
+    preserveFileLinkHrefs: Boolean(openFilePath),
+    preserveLocalImageSrcs: Boolean(readLocalImage)
   }
 
   return (

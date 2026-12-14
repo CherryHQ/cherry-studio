@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
     | {
         openArtifactFile?: (path: string) => void | Promise<void>
         openPath?: (path: string) => void | Promise<void>
-        resolvePath?: (path: string) => any
+        readLocalImage?: (src: string) => Promise<{ data: Uint8Array; mimeType: string } | null>
         isDirectory?: (path: string) => Promise<boolean>
         notifyError?: (message: string) => void
         openExternalUrl?: (url: string) => void | Promise<void>
@@ -34,6 +34,10 @@ vi.mock('react-i18next', () => {
 describe('ChatMarkdown adapter', () => {
   beforeEach(() => {
     mocks.actions = undefined
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
   })
 
   it.each(['success', 'streaming'] as const)('passes line ranges from %s Markdown to the preview', async (status) => {
@@ -150,23 +154,72 @@ describe('ChatMarkdown adapter', () => {
   )
 
   it.each(['success', 'streaming'] as const)(
-    'resolves safe workspace-relative images and blocks traversal escapes (%s)',
-    (status) => {
-      mocks.actions = {
-        resolvePath: (path: string) => `/workspace/${path.replace(/^\.\//, '')}`
-      }
+    'uses the workspace reader in opted-in %s Markdown and keeps the surrounding text on failure',
+    async (status) => {
+      vi.stubGlobal(
+        'URL',
+        class extends URL {
+          static createObjectURL = () => 'blob:chart'
+          static revokeObjectURL = vi.fn()
+        }
+      )
+      const readLocalImage = vi.fn((src: string) =>
+        Promise.resolve(src === '../outside.png' ? null : { data: Uint8Array.of(1, 2, 3), mimeType: 'image/png' })
+      )
+      mocks.actions = { readLocalImage, openPath: vi.fn() }
       const { container } = render(
         <ChatMarkdown
+          renderLocalImages
           block={{
             id: 'images',
-            content: '![chart](./chart.png)\n\n![escape](../outside.png)',
+            content: [
+              'Before images',
+              '![chart](./chart.png)',
+              '![absolute](/workspace/chart.png)',
+              '![windows](C:/workspace/chart.png)',
+              '![file](file:///workspace/chart.png)',
+              '![escape](../outside.png)',
+              '![CDN](//cdn.example.com/a.png)',
+              'After images'
+            ].join('\n\n'),
             status
           }}
         />
       )
-      const chartImg = container.querySelector('img[alt="chart"]')
-      expect(chartImg?.getAttribute('src')).toBe('file:///workspace/chart.png')
+      for (const alt of ['chart', 'absolute', 'windows', 'file']) {
+        expect(await screen.findByAltText(alt)).toHaveAttribute('src', 'blob:chart')
+      }
+      expect(readLocalImage.mock.calls.flat()).toEqual([
+        './chart.png',
+        '/workspace/chart.png',
+        'C:/workspace/chart.png',
+        'file:///workspace/chart.png',
+        '../outside.png'
+      ])
       expect(container.querySelector('img[alt="escape"]')).toBeNull()
+      expect(screen.getByRole('img', { name: 'escape' }).tagName).toBe('SPAN')
+      expect(screen.getByAltText('CDN')).toHaveAttribute('src', 'https://cdn.example.com/a.png')
+      expect(container).toHaveTextContent('Before images')
+      expect(container).toHaveTextContent('After images')
     }
   )
+
+  it.each([false, true])('keeps local images off by default and without a reader (reader = %s)', (hasReader) => {
+    const readLocalImage = vi.fn()
+    if (hasReader) mocks.actions = { readLocalImage }
+    const { container } = render(
+      <ChatMarkdown
+        renderLocalImages={hasReader ? undefined : true}
+        block={{
+          id: 'local-images-off',
+          content: '![relative](./chart.png) ![file](file:///workspace/chart.png)',
+          status: 'success'
+        }}
+      />
+    )
+    expect(readLocalImage).not.toHaveBeenCalled()
+    expect(screen.getByAltText('relative')).toHaveAttribute('src', '/chart.png')
+    expect(container.querySelector('img[alt="file"]')).toBeNull()
+    expect(container.innerHTML).not.toContain('file://')
+  })
 })

@@ -8,6 +8,7 @@ const ipcMocks = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('@renderer/ipc', () => ({ ipcApi: ipcMocks }))
 
 import {
+  CAPTURE_PENDING_ATTRIBUTE,
   captureElement,
   captureScrollable,
   captureScrollableAsBlob,
@@ -469,6 +470,96 @@ describe('utils/image', () => {
       expect(image.getAttribute('srcset')).toBe('file:///tmp/avatar@2x.webp 2x')
     })
 
+    it('inlines a blob PNG and restores its sources after successful and failed captures', async () => {
+      const source = 'blob:file:///workspace-chart'
+      const srcset = 'blob:file:///workspace-chart-2x 2x'
+      const div = document.createElement('div')
+      const image = document.createElement('img')
+      image.src = source
+      image.srcset = srcset
+      div.append(image)
+      Object.defineProperty(div, 'scrollWidth', { value: 100, configurable: true })
+      Object.defineProperty(div, 'scrollHeight', { value: 100, configurable: true })
+      const ref = { current: div } as React.RefObject<HTMLDivElement>
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        blob: async () => new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' })
+      })
+      const finalCanvas = { toDataURL: vi.fn(() => 'final') } as unknown as HTMLCanvasElement
+      const assertInlined = () => {
+        expect(image.src).toMatch(/^data:image\/png;base64,/)
+        expect(image.src).not.toContain('#')
+        expect(image.hasAttribute('srcset')).toBe(false)
+      }
+
+      try {
+        vi.stubGlobal('fetch', fetchMock)
+        armJsdomImageSettle(div)
+        vi.mocked(htmlToImage.toCanvas).mockImplementation(async () => {
+          assertInlined()
+          return finalCanvas
+        })
+        await expect(captureScrollable(ref)).resolves.toBe(finalCanvas)
+        expect(fetchMock).toHaveBeenCalledExactlyOnceWith(source, { signal: undefined })
+        expect(ipcMocks.request).not.toHaveBeenCalled()
+        expect(image.getAttribute('src')).toBe(source)
+        expect(image.getAttribute('srcset')).toBe(srcset)
+
+        armJsdomImageSettle(div)
+        vi.mocked(htmlToImage.toCanvas)
+          .mockResolvedValueOnce(finalCanvas)
+          .mockImplementationOnce(async () => {
+            assertInlined()
+            throw new Error('capture failed')
+          })
+        await expect(captureScrollable(ref)).rejects.toThrow('capture failed')
+        expect(image.getAttribute('src')).toBe(source)
+        expect(image.getAttribute('srcset')).toBe(srcset)
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    })
+
+    it('fetches one blob SVG and preserves each image fragment during and after capture', async () => {
+      const source = 'blob:file:///workspace-icons'
+      const div = document.createElement('div')
+      const firstImage = document.createElement('img')
+      const secondImage = document.createElement('img')
+      firstImage.src = `${source}#play`
+      secondImage.src = `${source}#pause`
+      div.append(firstImage, secondImage)
+      Object.defineProperty(div, 'scrollWidth', { value: 100, configurable: true })
+      Object.defineProperty(div, 'scrollHeight', { value: 100, configurable: true })
+      const ref = { current: div } as React.RefObject<HTMLDivElement>
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        blob: async () =>
+          new Blob(['<svg xmlns="http://www.w3.org/2000/svg"><symbol id="play"/><symbol id="pause"/></svg>'], {
+            type: 'image/svg+xml'
+          })
+      })
+      const finalCanvas = { toDataURL: vi.fn(() => 'final') } as unknown as HTMLCanvasElement
+
+      try {
+        vi.stubGlobal('fetch', fetchMock)
+        armJsdomImageSettle(div)
+        vi.mocked(htmlToImage.toCanvas).mockImplementation(async () => {
+          expect(firstImage.src).toMatch(/^data:image\/svg\+xml;base64,.+#play$/)
+          expect(secondImage.src).toMatch(/^data:image\/svg\+xml;base64,.+#pause$/)
+          return finalCanvas
+        })
+        await expect(captureScrollable(ref)).resolves.toBe(finalCanvas)
+        expect(fetchMock).toHaveBeenCalledExactlyOnceWith(source, { signal: undefined })
+        expect(ipcMocks.request).not.toHaveBeenCalled()
+        expect(firstImage.getAttribute('src')).toBe(`${source}#play`)
+        expect(secondImage.getAttribute('src')).toBe(`${source}#pause`)
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    })
+
     it('applies full-content styles only to the html-to-image clone', async () => {
       const div = document.createElement('div')
       div.style.height = '120px'
@@ -560,6 +651,52 @@ describe('utils/image', () => {
       const ref = { current: null } as unknown as React.RefObject<HTMLDivElement>
       const result = await captureScrollableAsDataUrl(ref)
       expect(result).toBeUndefined()
+    })
+
+    it('inlines a workspace image that mounts after the idle recheck', async () => {
+      const div = document.createElement('div')
+      Object.defineProperty(div, 'scrollWidth', { value: 100, configurable: true })
+      Object.defineProperty(div, 'scrollHeight', { value: 100, configurable: true })
+      const marker = document.createElement('span')
+      marker.hidden = true
+      marker.setAttribute('aria-hidden', 'true')
+      marker.setAttribute(CAPTURE_PENDING_ATTRIBUTE, '')
+      div.append(marker)
+
+      const source = 'blob:file:///workspace-chart'
+      const image = document.createElement('img')
+      image.src = source
+      Object.defineProperty(image, 'complete', { value: false, configurable: true })
+      const fetchMock = vi.fn(async () => ({
+        ok: true,
+        blob: async () => new Blob(['chart'], { type: 'image/png' })
+      }))
+      const canvas = { toDataURL: () => 'data:image/png;base64,xxx' } as HTMLCanvasElement
+      let capturedSrc: string | undefined
+      vi.mocked(htmlToImage.toCanvas).mockImplementationOnce(async () => {
+        capturedSrc = div.querySelector('img')?.src
+        return canvas
+      })
+
+      try {
+        vi.stubGlobal('fetch', fetchMock)
+        const mount = setTimeout(() => {
+          marker.replaceWith(image)
+          armJsdomImageSettle(div)
+        }, 450)
+        const load = setTimeout(() => image.dispatchEvent(new Event('load')), 500)
+        const result = await captureScrollableAsDataUrl({ current: div }).finally(() => {
+          clearTimeout(mount)
+          clearTimeout(load)
+        })
+
+        expect(result).toBe('data:image/png;base64,xxx')
+        expect(capturedSrc).toEqual(expect.stringMatching(/^data:image\/png;base64,/))
+        expect(fetchMock).toHaveBeenCalledExactlyOnceWith(source, { signal: undefined })
+        expect(image.getAttribute('src')).toBe(source)
+      } finally {
+        vi.unstubAllGlobals()
+      }
     })
   })
 
@@ -1043,6 +1180,52 @@ describe('utils/image', () => {
         void settled.then(assertion)
         await vi.advanceTimersByTimeAsync(1000)
         expect(assertion).toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('waits for a pending asset to mount and load after the idle recheck', async () => {
+      const root = document.createElement('div')
+      const marker = document.createElement('span')
+      marker.hidden = true
+      marker.setAttribute('aria-hidden', 'true')
+      marker.setAttribute(CAPTURE_PENDING_ATTRIBUTE, '')
+      root.append(marker)
+      const lateImage = makeImage(false)
+      const order: string[] = []
+
+      const settled = waitForCaptureAssets(root)
+      void settled.then(() => order.push('settled'))
+      const mount = setTimeout(() => {
+        marker.replaceWith(lateImage)
+        order.push('mount')
+      }, 450)
+      const load = setTimeout(() => {
+        lateImage.dispatchEvent(new Event('load'))
+        order.push('load')
+      }, 550)
+      try {
+        await settled
+        expect(order).toEqual(['mount', 'load', 'settled'])
+      } finally {
+        clearTimeout(mount)
+        clearTimeout(load)
+      }
+    })
+
+    it('waits until the deadline when a pending marker never clears', async () => {
+      const root = document.createElement('div')
+      root.innerHTML = `<span ${CAPTURE_PENDING_ATTRIBUTE}=""></span>`
+
+      vi.useFakeTimers()
+      try {
+        const onSettled = vi.fn()
+        void waitForCaptureAssets(root, 1000).then(onSettled)
+        await vi.advanceTimersByTimeAsync(999)
+        expect(onSettled).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(1)
+        expect(onSettled).toHaveBeenCalledOnce()
       } finally {
         vi.useRealTimers()
       }

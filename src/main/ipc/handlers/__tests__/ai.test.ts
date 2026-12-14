@@ -22,7 +22,8 @@ const {
   createBuiltinSkillSession,
   createBuiltinSupportSession,
   localAgentAuthService,
-  openRequestPath
+  openRequestPath,
+  readAgentSessionLocalImage
 } = vi.hoisted(() => ({
   appGetMock: vi.fn(),
   agentSessionMessageService: {
@@ -42,13 +43,15 @@ const {
     onLocalAgentEnabled: vi.fn(),
     onLocalAgentDisabled: vi.fn()
   },
-  openRequestPath: vi.fn()
+  openRequestPath: vi.fn(),
+  readAgentSessionLocalImage: vi.fn()
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
 vi.mock('@data/services/AgentSessionMessageService', () => ({ agentSessionMessageService }))
 vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService }))
 vi.mock('@data/services/FileEntryService', () => ({ fileEntryService }))
 vi.mock('@data/services/MessageService', () => ({ messageService }))
+vi.mock('@main/ai/messages/readAgentSessionLocalImage', () => ({ readAgentSessionLocalImage }))
 vi.mock('@main/services/file', () => ({ openRequestPath }))
 vi.mock('@main/ai/agents/createAgent', () => ({ createAgent }))
 vi.mock('@main/ai/agents/createBuiltinAssistantSession', () => ({ createBuiltinAssistantSession }))
@@ -874,6 +877,16 @@ describe('aiHandlers — agent sessions & tasks', () => {
     expect(openRequestPath).toHaveBeenCalledExactlyOnceWith('/opt/out.png', undefined, {
       channel: 'ai.agent.session.open_path'
     })
+  })
+
+  it('read_local_image delegates to the owning session reader', async () => {
+    const image = { data: Uint8Array.of(1, 2, 3), mimeType: 'image/png' }
+    readAgentSessionLocalImage.mockResolvedValue(image)
+
+    await expect(
+      aiHandlers['ai.agent.session.read_local_image']({ sessionId: 's1', src: './chart.png' }, ctx)
+    ).resolves.toBe(image)
+    expect(readAgentSessionLocalImage).toHaveBeenCalledExactlyOnceWith('s1', './chart.png')
   })
 
   it('respond_tool_approval delegates to AiService with the resolved sender WebContents', async () => {

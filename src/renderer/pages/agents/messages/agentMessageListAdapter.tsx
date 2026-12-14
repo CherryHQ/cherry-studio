@@ -68,6 +68,22 @@ const exportToObsidian: ExportMessagesToObsidian = async (title, messages) => {
   return popup.show({ title, messages, processingMethod: '1' })
 }
 
+type LocalImageReadPromise = ReturnType<NonNullable<MessageListActions['readLocalImage']>>
+const inFlightSessionLocalImages = new Map<string, LocalImageReadPromise>()
+
+// Coalesce concurrent reads per session+source so repeated refs do not duplicate IPC or 64 MiB admission.
+function readSessionLocalImageShared(sessionId: string, src: string): LocalImageReadPromise {
+  const key = JSON.stringify([sessionId, src])
+  const existing = inFlightSessionLocalImages.get(key)
+  if (existing) return existing
+
+  const request = ipcApi.request('ai.agent.session.read_local_image', { sessionId, src }).finally(() => {
+    inFlightSessionLocalImages.delete(key)
+  })
+  inFlightSessionLocalImages.set(key, request)
+  return request
+}
+
 // WorkBuddy stores generated mode and clock reminders separately from the user's query.
 const workBuddyReminder =
   /^(?:\s*(?:<system-reminder data-role="user-context">\s*<craft_mode>[^<]*<\/craft_mode>|<system-reminder data-role="additional-data">\s*<current_time>[^<]*<\/current_time>)\s*<\/system-reminder>)+\s*$/
@@ -415,6 +431,12 @@ export function useAgentMessageListProviderValue({
     [sessionId]
   )
 
+  const localImageSessionId = projectionTarget?.kind === 'child' ? projectionTarget.sessionId : sessionId
+  const readLocalImage = useCallback<NonNullable<MessageListActions['readLocalImage']>>(
+    (src) => readSessionLocalImageShared(localImageSessionId, src),
+    [localImageSessionId]
+  )
+
   // Still renderer-side: the open-target menu needs an absolute path to describe, and it is not a
   // file-opening call.
   const resolvePath = useMemo<MessageListActions['resolvePath']>(
@@ -685,6 +707,7 @@ export function useAgentMessageListProviderValue({
       resolvePath,
       isDirectory,
       openPath,
+      readLocalImage,
       openArtifactFile,
       previewInputFile,
       openDiagnosticReport: normalInteractionsEnabled ? openDiagnosticReport : undefined,
@@ -739,6 +762,7 @@ export function useAgentMessageListProviderValue({
       isAgentToolFlowActive,
       openAgentToolFlow,
       openPath,
+      readLocalImage,
       respondToolApproval,
       resolvePath,
       restoreUnsentMessage,

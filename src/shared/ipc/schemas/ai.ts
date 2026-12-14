@@ -934,6 +934,10 @@ export const aiRequestSchemas = {
     input: z.strictObject({ sessionId: z.string().min(1), path: z.string().min(1) }),
     output: z.void()
   }),
+  'ai.agent.session.read_local_image': defineRoute({
+    input: z.strictObject({ sessionId: z.string().min(1), src: z.string().min(1) }),
+    output: z.strictObject({ data: uint8ArraySchema, mimeType: z.string().min(1) }).nullable()
+  }),
 
   // ── Agent scheduled-task commands (AgentJobsService is the sole command owner) ──
   // Mixed-effect mutations (schedule row + channel subscriptions + timer) belong on

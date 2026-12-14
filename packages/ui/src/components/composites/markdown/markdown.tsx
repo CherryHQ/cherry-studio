@@ -37,6 +37,7 @@ export interface MarkdownProps {
   additionalLinkProtocols?: readonly string[]
   /** Preserve relative image destinations for a custom image renderer. */
   preserveRelativeImageSrcs?: boolean
+  preserveLocalImageSrcs?: boolean
 }
 
 export function Markdown({
@@ -51,7 +52,8 @@ export function Markdown({
   footnoteLabel,
   preserveFileLinkHrefs,
   additionalLinkProtocols,
-  preserveRelativeImageSrcs
+  preserveRelativeImageSrcs,
+  preserveLocalImageSrcs
 }: MarkdownProps): ReactElement {
   return (
     <MarkdownCore
@@ -66,7 +68,8 @@ export function Markdown({
       footnoteLabel={footnoteLabel}
       preserveFileLinkHrefs={preserveFileLinkHrefs}
       additionalLinkProtocols={additionalLinkProtocols}
-      preserveRelativeImageSrcs={preserveRelativeImageSrcs}>
+      preserveRelativeImageSrcs={preserveRelativeImageSrcs}
+      preserveLocalImageSrcs={preserveLocalImageSrcs}>
       {children}
     </MarkdownCore>
   )

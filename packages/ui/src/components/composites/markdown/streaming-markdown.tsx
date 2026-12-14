@@ -26,6 +26,7 @@ export interface StreamingMarkdownProps {
   additionalLinkProtocols?: readonly string[]
   /** Preserve relative image destinations for a custom image renderer. */
   preserveRelativeImageSrcs?: boolean
+  preserveLocalImageSrcs?: boolean
 }
 
 const DEFAULT_ANIMATED: AnimateOptions = {
@@ -51,7 +52,8 @@ export function StreamingMarkdown({
   parseMarkdownIntoBlocksFn,
   preserveFileLinkHrefs,
   additionalLinkProtocols,
-  preserveRelativeImageSrcs
+  preserveRelativeImageSrcs,
+  preserveLocalImageSrcs
 }: StreamingMarkdownProps): ReactElement {
   // Stable reference so Streamdown's internal memo on JSON.stringify(animated)
   // sees the same identity across renders.
@@ -81,7 +83,8 @@ export function StreamingMarkdown({
       footnoteLabel={footnoteLabel}
       preserveFileLinkHrefs={preserveFileLinkHrefs}
       additionalLinkProtocols={additionalLinkProtocols}
-      preserveRelativeImageSrcs={preserveRelativeImageSrcs}>
+      preserveRelativeImageSrcs={preserveRelativeImageSrcs}
+      preserveLocalImageSrcs={preserveLocalImageSrcs}>
       {children}
     </MarkdownCore>
   )
