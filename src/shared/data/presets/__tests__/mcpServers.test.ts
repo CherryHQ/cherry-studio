@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { resolveMcpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
@@ -37,6 +38,19 @@ describe('PRESET_MCP_SERVERS', () => {
         isActive: false
       })
     )
+  })
+
+  it.each([
+    ['@cherry/kling', 'https://kling.ai/mcp/plugin'],
+    ['@cherry/kling-cn', 'https://klingai.com/mcp/plugin']
+  ])('keeps %s opt-in and prompts before spending credits on the correct regional server', (name, baseUrl) => {
+    const server = preset(name)!
+    expect(server).toMatchObject({ type: 'streamableHttp', baseUrl, isActive: false })
+    const installed = { ...server, id: 'kling', isActive: true }
+    for (const tool of ['text_to_image', 'omni_ref_video', 'text_to_audio']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    expect(resolveMcpSourceToolAccess(installed, { name: 'query_tasks' })).toEqual({ enabled: true, approval: 'auto' })
   })
 
   it('gives every non in-memory preset what it needs to connect', () => {
