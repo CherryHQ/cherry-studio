@@ -52,7 +52,7 @@ Status: proposed
 
 文本入口先把 Card 和 Tab 的标题加粗，再写内容。Text、Metric（`label: value (delta)`）、Progress（`label: N%`）、Alert（引用块）、Table 和 List 转成各自的 Markdown 形式。Chart 转成「类目 × 系列」的表格。来源是 URL 的 Image 写成带 alt 文字的 Markdown 图片，其他 Image 只写它的 alt 文字。字段、Button、Icon 和 Divider 省略。文本由同一个读取器按需推导，不另存一份。
 
-包仍然导出组件清单（Storybook 的控件读它的 Zod schema）、提示词用的组件索引、代码块语言名、识别已存储部件用的工具名判断，以及类型。其他辅助函数不再公开。这是一次破坏性的 0.x 发布；目前唯一的使用方是桌面端。
+包仍然导出组件清单（Storybook 的控件读它的 Zod schema）、提示词用的组件索引、代码块语言名、识别已存储部件用的工具名判断，以及类型。严格的输入 schema 在第 4 层去掉 `render_ui` 工具之前继续导出给工具使用。其他辅助函数不再公开。这是一次破坏性的 0.x 发布；目前唯一的使用方是桌面端。
 
 ### 适配器
 
@@ -102,7 +102,7 @@ stored render_ui part (v2.2.8) ── tool input ──────────�
 
 ## Acceptance criteria
 
-- AC1 — 包的公开接口是读取、表单、文本、校验四个入口，加上组件清单、组件索引、代码块语言名、工具名判断和类型；已存储的 `render_ui` 输入、完整的代码块内容和不完整的代码块内容都通过读取入口得到文档，其中 Tab 标签、Image 来源类别和等待状态、Table 单元格、Metric 颜色和 Icon 的 Lucide 名称都已决定好 (verification: unit)
+- AC1 — 包的公开接口是读取、表单、文本、校验四个入口，加上组件清单、组件索引、代码块语言名、工具名判断和类型，以及在第 4 层之前保留的工具输入 schema；已存储的 `render_ui` 输入、完整的代码块内容和不完整的代码块内容都通过读取入口得到文档，其中 Tab 标签、Image 来源类别和等待状态、Table 单元格、Metric 颜色和 Icon 的 Lucide 名称都已决定好 (verification: unit)
 - AC2 — 每个 fixture 通过读取入口都能把每个元素按原样渲染出来；不认识的属性、不认识的可选 token、不认识的容器和不认识的叶子元素，都只让受影响的那个元素降级 (verification: unit)
 - AC3 — Button 可点，当且仅当它的消息引用到的每个必填字段都有值；消息不引用任何字段的 Button，在另一个必填字段为空时仍可点 (verification: unit)
 - AC4 — 文本入口把每个 fixture 转成 Markdown，其中包含每个 Text、Metric、Progress、Alert、Table、List 和 Chart 的值，并省略字段、Button、Icon 和 Divider (verification: unit)
