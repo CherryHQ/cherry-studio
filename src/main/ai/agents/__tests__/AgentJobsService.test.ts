@@ -185,12 +185,10 @@ describe('AgentJobsService', () => {
             pauseRuntimeTurn: () => {},
             abortAndDrain: async () => {}
           }
+        case 'AgentWorkspaceStorageService':
+          return { restoreWorkspaces: async (_workspaces: unknown[], activate: () => unknown) => activate() }
         case 'TerminalService':
-          return {
-            closeConversation: async () => [],
-            prepareReopenConversation: async () => {},
-            reopenConversation: async () => {}
-          }
+          return { prepareReopenConversation: async () => {}, reopenConversation: async () => {} }
         case 'AgentSessionRuntimeService':
           return runtime
         case 'AgentSessionDeliveryService':
