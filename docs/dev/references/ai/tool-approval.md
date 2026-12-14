@@ -96,6 +96,10 @@ Shell commands are shown in full in a scrollable, copyable preview. The optional
 rejection reason expands on demand. Opening task details or expanding the reason
 with Enter never submits an approval decision.
 
+For knowledge base imports, the approval card shows each write destination in
+input order. A batch item inherits the request folder unless the item specifies
+its own folder. If no folder is specified, the destination is the knowledge base root.
+
 ## End-to-end flow
 
 1. **Tool needs approval** — at `execute` time, the wrapper checks
@@ -442,7 +446,7 @@ The complete `allowedTools` list also includes `TaskCreate`, `TaskGet`,
 |---|---|
 | `disabledAutoApproveTools` | Source policy forces listed tools to `approval: 'prompt'` before mode defaults, including `bypassPermissions` (`src/shared/ai/tools/mcpSourcePolicy.ts:35`, `src/main/ai/tools/adapters/claudeCode/agentTools.ts:76`, `src/shared/ai/claudecode/toolRules.ts:62`). That resolver result is not by itself a dialog: the callback must be reached and the background auto-allow must not apply; source-forced prompt alone does not set `requiresUserResponse` (`src/main/ai/runtime/claudeCode/settingsBuilder.ts:549`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:571`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:577`). |
 | `bypassPermissions` (Full Access) | Auto-approves unless source policy takes precedence in the resolver (`src/shared/ai/claudecode/toolRules.ts:76`). The SDK skips the callback on auto-approved paths, so the resolver alone does not guarantee per-call confirmation (`src/main/ai/runtime/claudeCode/hooks.ts:87`). |
-| `acceptEdits` | Auto-approves the built-in edit-tool set, not arbitrary external MCP tools (`src/shared/ai/claudecode/toolRules.ts:26`, `src/shared/ai/claudecode/toolRules.ts:80`). Bash stays on `prompt`: the SDK auto-approves its own path-checked filesystem commands before the callback, so a Bash call that reaches `canUseTool` is one the SDK escalated. |
+| `acceptEdits` | Auto-approves the built-in edit-tool set, not arbitrary external MCP tools (`src/shared/ai/claudecode/toolRules.ts:26`, `src/shared/ai/claudecode/toolRules.ts:80`). The SDK approves edits inside its working directories before the callback, so an edit callback that arrives in `acceptEdits` is an SDK escalation (outside those directories, or a sensitive file such as `.git/config`) and stays on the approval path; an out-of-workspace edit also holds through the `workspace-escape` guard (`src/main/ai/runtime/claudeCode/settingsBuilder.ts:607`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:807`). Bash stays on `prompt`: the SDK auto-approves its own path-checked filesystem commands before the callback, so a Bash call that reaches `canUseTool` is one the SDK escalated. |
 | No interactive responder | A call requiring a user response is denied when no responder is available; a missing approval emitter also denies. Ordinary background requests can auto-allow before these guards (`src/main/ai/runtime/claudeCode/settingsBuilder.ts:577`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:585`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:602`). |
 | `disabledTools` | Tools are omitted from exposure, and runtime calls are rejected; this is not an approval decision (`src/main/ai/tools/adapters/claudeCode/agentTools.ts:77`, `src/main/ai/mcp/McpRuntimeService.ts:728`). |
 | Explicit `updatedInput` from another caller | The decision adapter accepts replacement input; argument fidelity above describes this dialog, not every possible approval sender (`src/main/ai/runtime/claudeCode/ToolApprovalRegistry.ts:16`). |

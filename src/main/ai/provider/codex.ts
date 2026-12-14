@@ -44,13 +44,16 @@ export function coerceCodexRequestBody(body: BodyInit | null | undefined): BodyI
  * ChatGPT account id and the codex-specific beta/originator markers, layered
  * over whatever the SDK already set.
  */
-export function buildCodexRequestHeaders(base: HeadersInit | undefined, creds: CodexCredentials): Headers {
+export function buildCodexRequestHeaders(
+  base: HeadersInit | undefined,
+  creds: CodexCredentials,
+  clientVersion: string
+): Headers {
   const headers = new Headers(base)
   headers.set('Authorization', `Bearer ${creds.accessToken}`)
   if (creds.accountId) headers.set('chatgpt-account-id', creds.accountId)
   headers.set('OpenAI-Beta', 'responses=experimental')
   headers.set('originator', 'cherry-studio')
-  // Version from packages/agent-runtime-codex/src/protocol.ts.
-  headers.set('version', '0.172.0')
+  headers.set('version', clientVersion)
   return headers
 }

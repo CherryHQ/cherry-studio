@@ -1,6 +1,6 @@
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import { stepCountIs, type StopCondition, type ToolSet, type UIMessage } from 'ai'
-import { omit } from 'es-toolkit'
+import { isPlainObject, omit } from 'es-toolkit'
 
 import { application } from '@application'
 import { type AiPlugin, definePlugin } from '@cherrystudio/ai-core'
@@ -46,7 +46,12 @@ import { getWebSearchFallbackProviderIds, resolveReadyWebSearchProvider } from '
 import { resolveRequestContextSettings } from '../../../contextBuild/resolveRequestContextSettings'
 import type { FileAttachmentRef } from '../../../messages/attachmentTypes'
 import { collectRetainedContext, type RetainedContext } from '../../../messages/retainedContext'
-import { applyHttpTrace, type AgentRuntimeTraceContext } from '../../../observability'
+import {
+  applyHttpTrace,
+  type AgentRuntimeTraceContext,
+  type ProviderExchangeAttempt,
+  resolveHttpTraceAttempt
+} from '../../../observability'
 import type { ServingCredentialReceipt } from '../../../provider/credential'
 import { resolveAiSdkProviderId, resolveEffectiveEndpoint } from '../../../provider/endpoint'
 import { resolveSdkConfig } from '../../../provider/sdkConfig'
@@ -107,6 +112,7 @@ const NO_WEB_TOOL_ROUTES: WebToolRoutes = { webSearch: 'none', webFetch: 'none' 
 
 export interface BuildAgentParamsInput {
   traceContext?: AgentRuntimeTraceContext
+  providerExchangeAttempt?: ProviderExchangeAttempt
   request: AiChatRequest & {
     system?: string
     messageId?: string
@@ -156,6 +162,13 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   )
   const replayRouteId = getReplayRouteId(provider.id, resolvedEndpoint.endpointType, sdkConfig)
   applyHttpTrace(sdkConfig.providerSettings, {
+    attempt: request.utilityTask
+      ? undefined
+      : resolveHttpTraceAttempt(
+          input.providerExchangeAttempt?.topicId ?? request.conversation.topicId,
+          input.providerExchangeAttempt?.messageId ?? request.messageId,
+          input.providerExchangeAttempt
+        ),
     topicId: input.traceContext?.topicId ?? request.conversation.topicId,
     modelName: model.name ?? model.id
   })
@@ -251,6 +264,13 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     ? { ...model, reasoning: projectRuntimeReasoning(reasoningProfile.support, reasoningProfile.wire) }
     : model
   const customParameters = extractAiSdkStandardParams(getCustomParameters(model))
+  if (runtimeProviderId === 'deepseek') {
+    // Raw body passthrough would restore malformed fields omitted by the SDK.
+    const { providerParams } = customParameters
+    const { reasoning_effort: effort, thinking } = providerParams
+    if (typeof effort === 'string' && !effort.trim()) delete providerParams.reasoning_effort
+    if (isPlainObject(thinking) && thinking.type === undefined) delete providerParams.thinking
+  }
   customParameters.standardParams = filterStandardParams(customParameters.standardParams, model)
   const requestedMaxOutputTokens = resolveRequestedMaxOutputTokens(
     request.callOverrides?.maxOutputTokens,

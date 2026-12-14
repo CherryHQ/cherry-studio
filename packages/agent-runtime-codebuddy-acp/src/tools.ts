@@ -26,6 +26,10 @@ type CodeBuddyToolName =
   | 'WebSearch'
   | 'WebFetch'
   | 'TodoWrite'
+  | 'TaskCreate'
+  | 'TaskUpdate'
+  | 'TaskList'
+  | 'TaskGet'
   | 'Task'
   | 'Agent'
   | 'AskUserQuestion'
@@ -43,6 +47,10 @@ const CODEBUDDY_TOOL_NAMES = new Set<string>([
   'WebSearch',
   'WebFetch',
   'TodoWrite',
+  'TaskCreate',
+  'TaskUpdate',
+  'TaskList',
+  'TaskGet',
   'Task',
   'Agent',
   'AskUserQuestion',
@@ -178,6 +186,32 @@ export function projectCodeBuddyToolCall(tool: AcpToolCallState, output?: unknow
         todos: normalizeAcpTodoItems(args.todos),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
+    case 'TaskCreate':
+    case 'TaskUpdate':
+    case 'TaskList':
+    case 'TaskGet': {
+      const actionMap = {
+        TaskCreate: 'create',
+        TaskUpdate: 'update',
+        TaskList: 'list',
+        TaskGet: 'get'
+      } as const
+      const taskId = nonEmptyString(args.taskId ?? args.task_id ?? args.id)
+      const subject = nonEmptyString(args.subject)
+      const description = nonEmptyString(args.description)
+      const statusValue = nonEmptyString(args.status)
+      return {
+        kind: 'task_control',
+        action: actionMap[typedName],
+        ...common,
+        ...(taskId && { taskId }),
+        ...(subject && { subject }),
+        ...(description && { description }),
+        ...(statusValue && { statusValue }),
+        ...(Object.keys(args).length > 0 && { rawInput: args }),
+        ...(resolvedOutput !== undefined && { output: resolvedOutput })
+      }
+    }
     case 'Task':
     case 'Agent': {
       const sessionId = resolveAcpSubagentSessionId(tool, resolvedOutput)

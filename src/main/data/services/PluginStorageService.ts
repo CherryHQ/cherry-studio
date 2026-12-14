@@ -8,6 +8,7 @@ import type { PluginEntityWriteIntent, PluginStorageBatchOp, PluginStoredRecord 
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
 import { appStateTable } from '@data/db/schemas/appState'
 import { assistantTable } from '@data/db/schemas/assistant'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
@@ -30,7 +31,8 @@ const ENTITY_REVISION_SEQ_KEY = 'plugin-storage:entity-revision-seq'
 
 const WRITE_INTENT_ENTITY_TYPE: Record<PluginEntityWriteIntent['target'], EntityType> = {
   'created-session': 'session',
-  'created-workspace': 'workspace'
+  'created-workspace': 'workspace',
+  'created-environment': 'workspace_environment'
 }
 
 const ENTITY_EXISTENCE_TABLES = {
@@ -40,7 +42,8 @@ const ENTITY_EXISTENCE_TABLES = {
   agent: agentTable,
   knowledge: knowledgeBaseTable,
   session: agentSessionTable,
-  workspace: agentWorkspaceTable
+  workspace: agentWorkspaceTable,
+  workspace_environment: agentWorkspaceEnvironmentTable
 } as const satisfies Record<EntityType, { readonly id: AnySQLiteColumn }>
 
 interface VerifiedPluginEntityWriteIntent {
@@ -51,6 +54,7 @@ interface VerifiedPluginEntityWriteIntent {
 interface CreatedEntityTargets {
   readonly 'created-session'?: string
   readonly 'created-workspace'?: string
+  readonly 'created-environment'?: string
 }
 
 function assertBoundedIdentifier(label: string, value: string): void {

@@ -102,18 +102,15 @@ describe('agentSessionHandlers', () => {
   })
 
   describe('/agent-sessions/:sessionId', () => {
-    it('reassigns an existing conversation through the lifecycle service when the application is ready', async () => {
-      const session = { id: 'session-1', agentId: 'agent-2' }
-      reassignSessionMock.mockResolvedValueOnce(session)
-
+    it('rejects an agentId patch because reassignment closes live runtimes outside DataApi', async () => {
       await expect(
         agentSessionHandlers['/agent-sessions/:sessionId'].PATCH({
           params: { sessionId: 'session-1' },
           body: { agentId: 'agent-2' }
-        })
-      ).resolves.toEqual(session)
+        } as never)
+      ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
 
-      expect(reassignSessionMock).toHaveBeenCalledWith('session-1', { agentId: 'agent-2' })
+      expect(reassignSessionMock).not.toHaveBeenCalled()
       expect(updateMock).not.toHaveBeenCalled()
     })
 

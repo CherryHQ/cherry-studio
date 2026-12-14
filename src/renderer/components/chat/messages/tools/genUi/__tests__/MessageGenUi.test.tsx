@@ -12,10 +12,11 @@ import { buildToolResponseFromPart } from '../../toolResponse'
 
 const list = vi.hoisted(() => ({
   sendMessage: undefined as ((text: string) => Promise<boolean>) | undefined,
+  resolvePath: undefined as ((path: string) => string) | undefined,
   generating: false
 }))
 vi.mock('../../../MessageListProvider', () => ({
-  useOptionalMessageListActions: () => ({ sendMessage: list.sendMessage }),
+  useOptionalMessageListActions: () => ({ sendMessage: list.sendMessage, resolvePath: list.resolvePath }),
   useOptionalMessageListGenerating: () => list.generating,
   useOptionalMessageListUi: () => ({}),
   useOptionalMessageListTopicId: () => 'topic',
@@ -49,6 +50,7 @@ const inMessage = (toolResponse: NormalToolResponse, messageId = 'message-1') =>
 beforeEach(async () => {
   await i18n.changeLanguage('en-US')
   list.sendMessage = vi.fn(async () => true)
+  list.resolvePath = undefined
   list.generating = false
 })
 
@@ -116,6 +118,34 @@ describe('render_ui in a message', () => {
     expect(screen.getByRole('textbox', { name: 'City' })).toHaveValue('')
   })
 
+  describe('Image', () => {
+    const picture = (src: string) => ({
+      arguments: { elements: [{ id: 'p', type: 'Image', props: { src, alt: 'Sales chart' } }] }
+    })
+
+    it('loads a workspace picture and opens it on click', async () => {
+      const user = userEvent.setup()
+      list.resolvePath = (path) => `/workspace/${path}`
+      render(<MessageTools toolResponse={genUiCall(picture('out/sales 2026.png'))} />)
+
+      const image = screen.getByRole('img', { name: 'Sales chart' })
+      expect(image).toHaveAttribute('src', 'file:///workspace/out/sales%202026.png')
+      await user.click(image)
+      // The preview dialog is a test double here; its actions come from the app's image viewer.
+      expect(await screen.findByRole('button', { name: 'Save As' })).toBeInTheDocument()
+    })
+
+    // Catches one unresolvable path taking down the whole message.
+    it('shows the alt text when the path cannot be resolved', () => {
+      list.resolvePath = () => {
+        throw new Error('Cannot resolve')
+      }
+      render(<MessageTools toolResponse={genUiCall(picture('out/sales.png'))} />)
+
+      expect(screen.getByRole('img', { name: 'Sales chart' })).toHaveTextContent('Sales chart')
+    })
+  })
+
   // Catches a runtime's wire name drawing the generic tool card, or a third-party render_ui drawing UI.
   it.each([
     ['the Assistant', true, { type: 'tool-render_ui' }],
@@ -128,6 +158,43 @@ describe('render_ui in a message', () => {
     render(inMessage(response as NormalToolResponse))
 
     expect(screen.queryByRole('textbox', { name: 'City' }) !== null).toBe(drawn)
+  })
+
+  it('blocks a completed Button that references a field pruned from Tabs', async () => {
+    await i18n.changeLanguage('zh-CN')
+    const user = userEvent.setup()
+    const part = {
+      type: 'tool-render_ui',
+      toolCallId: 'call-pruned-field',
+      state: 'output-available',
+      input: {
+        elements: [
+          { id: 'tabs', type: 'Tabs', props: {}, children: ['card', 'tab'] },
+          { id: 'card', type: 'Card', props: {}, children: ['city'] },
+          { id: 'city', type: 'Input', props: { name: 'city', label: 'City', required: true } },
+          { id: 'tab', type: 'Tab', props: { label: 'Trip' }, children: ['visit', 'continue'] },
+          { id: 'visit', type: 'Button', props: { label: 'Visit', message: 'Visit {city}' } },
+          { id: 'continue', type: 'Button', props: { label: 'Continue', message: 'Continue' } }
+        ]
+      },
+      output: 'ok'
+    }
+    const response = buildToolResponseFromPart(part as CherryMessagePart)!
+    render(inMessage(response as NormalToolResponse))
+
+    expect(screen.queryByRole('textbox', { name: 'City' })).not.toBeInTheDocument()
+    const visit = screen.getByRole<HTMLButtonElement>('button', { name: 'Visit' })
+    expect(visit).toBeDisabled()
+    const hint = '此按钮需要的字段未显示在表单中。请直接在聊天输入框中回复。'
+    expect(screen.getByText(hint)).toBeVisible()
+    expect(visit).toHaveAccessibleDescription(hint)
+    visit.click()
+    expect(list.sendMessage).not.toHaveBeenCalled()
+
+    const continueButton = screen.getByRole('button', { name: 'Continue' })
+    expect(continueButton).toBeEnabled()
+    await user.click(continueButton)
+    expect(list.sendMessage).toHaveBeenCalledExactlyOnceWith('Continue')
   })
 
   it('names a failed Assistant call without an empty server prefix', () => {

@@ -5,9 +5,11 @@ import * as path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import JSZip from 'jszip'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { copyDirectoryRecursive } from '@main/utils/fileOperations'
+import * as remoteFetch from '@main/utils/remoteFetch'
 
 import { computeDirectoryDigest } from '../package/containment'
 import { parsePluginPackage } from '../package/parser'
@@ -36,6 +38,15 @@ function writeFile(baseDir: string, relPath: string, content: string | Buffer): 
   fs.writeFileSync(fullPath, content)
 }
 
+async function writeZipArchive(destPath: string, files: Record<string, string>): Promise<void> {
+  const zip = new JSZip()
+  for (const [name, content] of Object.entries(files)) {
+    zip.file(name, content)
+  }
+  await fs.promises.mkdir(path.dirname(destPath), { recursive: true })
+  await fs.promises.writeFile(destPath, await zip.generateAsync({ type: 'nodebuffer' }))
+}
+
 describe('sourceFetcher hardening', () => {
   let tempRoot: string
 
@@ -44,6 +55,7 @@ describe('sourceFetcher hardening', () => {
   })
 
   afterEach(() => {
+    vi.restoreAllMocks()
     fs.rmSync(tempRoot, { recursive: true, force: true })
   })
 
@@ -251,5 +263,108 @@ describe('sourceFetcher hardening', () => {
       })
     ).rejects.toThrow(/size|byte|limit/i)
     expect(fs.existsSync(path.join(underDir, 'payload.txt'))).toBe(false)
+  })
+
+  it('downloads GitHub release and archive zip URLs directly instead of the repo default branch zipball', async () => {
+    const releaseUrl = 'https://github.com/acme/toolkit/releases/download/v1.2.3/acme-toolkit.zip'
+    const archiveZipUrl = 'https://github.com/acme/toolkit/archive/refs/tags/v1.2.3.ZIP?download=1'
+    const repoZipballUrl = 'https://api.github.com/repos/acme/toolkit/zipball'
+
+    const downloadSpy = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (url, destination) => {
+      if (url === releaseUrl) {
+        await writeZipArchive(destination, {
+          'plugin.json': JSON.stringify({ name: 'acme-release', version: '1.2.3' })
+        })
+        return
+      }
+      if (url === archiveZipUrl) {
+        await writeZipArchive(destination, {
+          'acme-toolkit-1.2.3/plugin.json': JSON.stringify({ name: 'acme-tag', version: '1.2.3' })
+        })
+        return
+      }
+      if (url === repoZipballUrl) {
+        await writeZipArchive(destination, {
+          'acme-toolkit-deadbee/plugin.json': JSON.stringify({ name: 'repo-head', version: '0.0.1' })
+        })
+        return
+      }
+      throw new Error(`Unexpected fetchRemoteFile URL: ${url}`)
+    })
+
+    const releaseFetched = await fetchPluginSource(
+      { kind: 'url', target: releaseUrl },
+      path.join(tempRoot, 'staging-release')
+    )
+    expect(downloadSpy).toHaveBeenCalledWith(releaseUrl, expect.any(String), expect.any(Object))
+    expect(releaseFetched.sourceKind).toBe('remote')
+    expect(releaseFetched.sourceUrl).toBe(releaseUrl)
+    expect(releaseFetched.commitSha).toBeNull()
+    expect(releaseFetched.fallbackName).toBe('acme-toolkit')
+    const releaseParsed = await parsePluginPackage(releaseFetched.packageRoot, {
+      fallbackName: releaseFetched.fallbackName
+    })
+    expect(releaseParsed.id).toBe('acme-release')
+    expect(releaseParsed.version).toBe('1.2.3')
+
+    const archiveFetched = await fetchPluginSource(
+      { kind: 'url', target: archiveZipUrl },
+      path.join(tempRoot, 'staging-archive')
+    )
+    expect(downloadSpy).toHaveBeenCalledWith(archiveZipUrl, expect.any(String), expect.any(Object))
+    expect(archiveFetched.sourceKind).toBe('remote')
+    expect(archiveFetched.sourceUrl).toBe(archiveZipUrl)
+    expect(archiveFetched.commitSha).toBeNull()
+    expect(archiveFetched.fallbackName).toBe('v1.2.3')
+    const archiveParsed = await parsePluginPackage(archiveFetched.packageRoot, {
+      fallbackName: archiveFetched.fallbackName
+    })
+    expect(archiveParsed.id).toBe('acme-tag')
+    expect(archiveParsed.version).toBe('1.2.3')
+  })
+
+  it('preserves GitHub repository root, tree, and blob URL resolution', async () => {
+    const repoZipballUrl = 'https://api.github.com/repos/acme/toolkit/zipball'
+    const tagZipUrl = 'https://codeload.github.com/acme/toolkit/zip/v1.0.0'
+
+    const downloadSpy = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (url, destination) => {
+      if (url === repoZipballUrl) {
+        await writeZipArchive(destination, {
+          'acme-toolkit-1234567/plugin.json': JSON.stringify({ name: 'repo-root', version: '1.0.0' })
+        })
+        return
+      }
+      if (url === tagZipUrl) {
+        await writeZipArchive(destination, {
+          'acme-toolkit-v1.0.0/plugins/demo/plugin.json': JSON.stringify({ name: 'demo-sub', version: '1.0.0' })
+        })
+        return
+      }
+      throw new Error(`Unexpected fetchRemoteFile URL: ${url}`)
+    })
+
+    const rootFetched = await fetchPluginSource(
+      { kind: 'url', target: 'https://github.com/acme/toolkit' },
+      path.join(tempRoot, 'staging-root')
+    )
+    expect(downloadSpy).toHaveBeenCalledWith(repoZipballUrl, expect.any(String), expect.any(Object))
+    expect(rootFetched.commitSha).toBe('1234567')
+    expect(rootFetched.fallbackName).toBe('toolkit')
+    expect((await parsePluginPackage(rootFetched.packageRoot)).id).toBe('repo-root')
+
+    const treeFetched = await fetchPluginSource(
+      { kind: 'url', target: 'https://github.com/acme/toolkit/tree/v1.0.0/plugins/demo' },
+      path.join(tempRoot, 'staging-tree')
+    )
+    expect(downloadSpy).toHaveBeenCalledWith(tagZipUrl, expect.any(String), expect.any(Object))
+    expect(treeFetched.fallbackName).toBe('demo')
+    expect((await parsePluginPackage(treeFetched.packageRoot)).id).toBe('demo-sub')
+
+    const blobFetched = await fetchPluginSource(
+      { kind: 'url', target: 'https://github.com/acme/toolkit/blob/v1.0.0/plugins/demo/plugin.json' },
+      path.join(tempRoot, 'staging-blob')
+    )
+    expect(blobFetched.fallbackName).toBe('demo')
+    expect((await parsePluginPackage(blobFetched.packageRoot)).id).toBe('demo-sub')
   })
 })

@@ -12,28 +12,21 @@ import {
   type LocalRuntimeCapabilities
 } from '@shared/data/presets/localAgents'
 import { ModelSchema, UniqueModelIdSchema } from '@shared/data/types/model'
-import { CodeCli } from '@shared/types/codeCli'
 
-const LocalAgentBrowserControlModeSchema = z.enum(['inherit', 'readonly', 'disabled'])
+export const LocalAgentBrowserControlModeSchema = z.enum(['inherit', 'readonly', 'disabled'])
 export type LocalAgentBrowserControlMode = z.infer<typeof LocalAgentBrowserControlModeSchema>
 
 export {
+  getLocalAgentCliToolId,
   getLocalAgentPreset,
   LOCAL_AGENT_PRESETS,
   LocalRuntimeCapabilitiesSchema,
+  LocalRuntimeModelPickerCapabilitiesSchema,
   type LocalAgentPreset,
   type LocalAgentProtocol,
   type LocalCliAgentPreset,
   type LocalRuntimeCapabilities
 } from '@shared/data/presets/localAgents'
-
-const CODE_CLI_VALUES: ReadonlySet<string> = new Set(Object.values(CodeCli))
-
-export function getLocalAgentCliToolId(presetId: string | undefined): CodeCli | undefined {
-  const preset = getLocalAgentPreset(presetId)
-  if (!preset || !('legacyCliId' in preset) || typeof preset.legacyCliId !== 'string') return undefined
-  return CODE_CLI_VALUES.has(preset.legacyCliId) ? (preset.legacyCliId as CodeCli) : undefined
-}
 
 export function getLocalAgentPresetByCliTool(tool: string): LocalAgentPreset | undefined {
   return LOCAL_AGENT_PRESETS.find(
@@ -185,7 +178,7 @@ export interface LocalAgentDetection {
   missingChatExecutable?: string
 }
 
-const LocalAgentAuthMethodSchema = z.object({
+export const LocalAgentAuthMethodSchema = z.object({
   id: z.string(),
   name: z.string(),
   type: z.enum(['agent', 'terminal']).default('agent'),
@@ -221,7 +214,7 @@ export const LocalAgentModelCatalogSchema = z.object({
 })
 export type LocalAgentModelCatalog = z.infer<typeof LocalAgentModelCatalogSchema>
 
-const LocalAgentProtocolInfoSchema = z.object({
+export const LocalAgentProtocolInfoSchema = z.object({
   protocolVersion: z.number(),
   agent: z.object({ name: z.string(), version: z.string(), title: z.string().optional() }).optional(),
   capabilities: z.record(z.string(), z.unknown()),
@@ -236,6 +229,7 @@ export const LocalAgentTerminalLoginSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('terminal-method'), methodId: z.string().min(1) }),
   z.strictObject({ kind: z.literal('cli-option'), optionId: z.string().min(1) })
 ])
+export type LocalAgentTerminalLogin = z.infer<typeof LocalAgentTerminalLoginSchema>
 
 export interface LocalAgentSelection {
   id: string
@@ -380,11 +374,14 @@ export const LocalAgentUninstallResultSchema = z.discriminatedUnion('ok', [
 ])
 export type LocalAgentUninstallResult = z.infer<typeof LocalAgentUninstallResultSchema>
 
-const LocalAgentPlanEntrySchema = z.object({
+export const LocalAgentPlanEntrySchema = z.object({
+  id: z.string().optional(),
   content: z.string(),
-  priority: z.enum(['high', 'medium', 'low']),
-  status: z.enum(['pending', 'in_progress', 'completed'])
+  priority: z.enum(['high', 'medium', 'low']).optional(),
+  status: z.enum(['pending', 'in_progress', 'completed', 'error']),
+  activeForm: z.string().optional()
 })
+export type LocalAgentPlanEntry = z.infer<typeof LocalAgentPlanEntrySchema>
 
 export const LocalAgentPlanSchema = z.object({
   entries: z.array(LocalAgentPlanEntrySchema).optional(),

@@ -49,7 +49,8 @@ const pluginSkillSummarySchema = z.object({
   id: z.string(),
   name: z.string(),
   description: z.string().optional(),
-  relativeDir: z.string()
+  relativeDir: z.string(),
+  installedSkillId: z.string().optional()
 })
 
 const pluginMcpServerSummarySchema = z.object({
@@ -59,7 +60,8 @@ const pluginMcpServerSummarySchema = z.object({
   command: z.string().optional(),
   args: z.array(z.string()).optional(),
   baseUrl: z.string().optional(),
-  sourceFile: z.string()
+  sourceFile: z.string(),
+  installedServerId: z.string().optional()
 })
 
 const pluginDiagnosticSchema = z.object({
@@ -154,6 +156,10 @@ export const pluginRequestSchemas = {
   }),
   'plugin.install.preview': defineRoute({
     input: pluginInstallSourceInputSchema,
+    output: pluginInstallPreviewSchema
+  }),
+  'plugin.install.preview_archive': defineRoute({
+    input: z.object({ buffer: z.instanceof(ArrayBuffer), fileName: z.string().min(1).max(255) }).strict(),
     output: pluginInstallPreviewSchema
   }),
   'plugin.install.confirm': defineRoute({

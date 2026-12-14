@@ -15,6 +15,8 @@ import {
 } from '@main/ai/streamManager'
 import { orderAgentTimelineParts } from '@main/utils/agentTimelineOrder'
 import { asMessagePartId, MessagePartBody, type MessagePartId, newMessagePartId } from '@main/utils/MessagePartBody'
+import { SYNTHETIC_TASK_PLAN_DATA_ID } from '@main/utils/taskPlanProjection'
+import type { LocalAgentPlanEntry } from '@shared/ai/localAgent'
 import { updatedPartValue } from '@shared/ai/messageProjection'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
@@ -988,6 +990,29 @@ export class ReplyLedger {
     }
     this.allocateSlot({ kind: 'extra' }, next)
     return true
+  }
+
+  syncTaskPlan(
+    entries: LocalAgentPlanEntry[],
+    readSingleStored: (partId: MessagePartId) => Part | undefined
+  ): AcceptedRootPart | undefined {
+    const next: HostDataPart = {
+      type: 'data-agent-plan',
+      id: SYNTHETIC_TASK_PLAN_DATA_ID,
+      data: { entries }
+    }
+    const previous = this.extraOrder
+      .map((id) => this.slots.get(id)!)
+      .find((entry) => {
+        const { type, dataId } = sourcePartFacts(entry)
+        return type === 'data-agent-plan' && dataId === SYNTHETIC_TASK_PLAN_DATA_ID
+      })
+    if (previous) {
+      const current = previous.value.kind === 'live' ? previous.value.payload : readSingleStored(previous.partId)
+      if (isDeepStrictEqual(current, next)) return undefined
+      return this.putDataPart(next)
+    }
+    return this.addDataPart(next)
   }
 
   hasToolCall(toolCallId: ToolCallId): boolean {

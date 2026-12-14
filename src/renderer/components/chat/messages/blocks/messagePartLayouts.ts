@@ -159,15 +159,18 @@ function isVisibleProcessPart(part: CherryMessagePart): boolean {
     isVisibleReasoningPart(part) ||
     isProcessToolPart(part) ||
     isSubagentSessionMessagePart(part) ||
-    (part.type === 'file' && readCherryMeta(part)?.reasoning === true) ||
-    (part.type === 'data-agent-plan' && isVisibleAgentPlan(part.data))
+    (part.type === 'file' && readCherryMeta(part)?.reasoning === true)
   )
 }
 
 function isInlineLayoutPart(part: CherryMessagePart): boolean {
   if (isToolUIPart(part)) return !isProcessToolPart(part)
   if (isSubagentSessionMessagePart(part)) return false
-  return part.type === 'data-agent-session-fork' || (part.type !== 'text' && isSubstantiveAnswerPart(part))
+  return (
+    part.type === 'data-agent-session-fork' ||
+    (part.type === 'data-agent-plan' && isVisibleAgentPlan(part.data)) ||
+    (part.type !== 'text' && isSubstantiveAnswerPart(part))
+  )
 }
 
 /** Single source of truth for classifying how a message part participates in timeline layout. */

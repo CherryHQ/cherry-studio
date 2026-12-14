@@ -19,8 +19,7 @@ import { SearchTool } from './SearchTool'
 import { SkillTool } from './SkillTool'
 import { createStructuredAgentTool } from './StructuredAgentTool'
 import { getSubagentControlDisclosure } from './SubagentControlTool'
-import { TaskCreateTool, TaskGetTool, TaskListTool, TaskOutputTool, TaskStopTool, TaskUpdateTool } from './TaskTool'
-import { TodoWriteTool } from './TodoWriteTool'
+import { TaskOutputTool, TaskStopTool } from './TaskTool'
 import { ToolSearchTool } from './ToolSearchTool'
 import { WebFetchTool } from './WebFetchTool'
 import { WebSearchTool } from './WebSearchTool'
@@ -38,7 +37,6 @@ const toolRenderers: ToolRenderersMap = {
   [AgentToolsType.Bash]: BashTool,
   [AgentToolsType.Search]: SearchTool,
   [AgentToolsType.Glob]: GlobTool,
-  [AgentToolsType.TodoWrite]: TodoWriteTool,
   [AgentToolsType.WebSearch]: WebSearchTool,
   [AgentToolsType.Grep]: GrepTool,
   [AgentToolsType.Write]: WriteTool,
@@ -52,10 +50,6 @@ const toolRenderers: ToolRenderersMap = {
   [AgentToolsType.ToolSearch]: ToolSearchTool,
   [AgentToolsType.ListMcpResources]: createStructuredAgentTool(AgentToolsType.ListMcpResources),
   [AgentToolsType.ReadMcpResource]: createStructuredAgentTool(AgentToolsType.ReadMcpResource),
-  [AgentToolsType.TaskCreate]: TaskCreateTool,
-  [AgentToolsType.TaskGet]: TaskGetTool,
-  [AgentToolsType.TaskUpdate]: TaskUpdateTool,
-  [AgentToolsType.TaskList]: TaskListTool,
   [AgentToolsType.SendMessage]: createStructuredAgentTool(AgentToolsType.SendMessage),
   [AgentToolsType.TeamCreate]: createStructuredAgentTool(AgentToolsType.TeamCreate),
   [AgentToolsType.TeamDelete]: createStructuredAgentTool(AgentToolsType.TeamDelete),
@@ -258,12 +252,10 @@ export function renderCanonicalTool(
         options.hasError
       )
     case 'todo_write':
-      return renderTool(
-        AgentToolsType.TodoWrite,
-        { todos: canonical.todos },
-        effectiveOutput as ToolOutputMap['TodoWrite'],
-        options.hasError
-      )
+      return {
+        key: AgentToolsType.TodoWrite,
+        label: canonical.title ?? canonical.rawName ?? AgentToolsType.TodoWrite
+      }
     case 'exit_plan_mode':
       return renderTool(
         AgentToolsType.ExitPlanMode,
@@ -297,6 +289,9 @@ export function renderCanonicalTool(
       )
     case 'task_control': {
       const targetName = getCanonicalCoreDisplayToolName(canonical)!
+      if (canonical.action !== 'output' && canonical.action !== 'stop') {
+        return { key: targetName, label: canonical.rawName ?? targetName }
+      }
       return renderTool(
         targetName,
         (canonical.rawInput ?? {

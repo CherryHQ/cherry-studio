@@ -107,7 +107,8 @@ const HorizontalScrollContainer: React.FC<HorizontalScrollContainerProps> = ({
       <div
         ref={scrollRef}
         data-horizontal-scroll-viewport=""
-        className={cn('relative z-0 flex min-w-0 flex-1 overflow-y-hidden', classNames?.content)}
+        // Padding keeps the items' halos inside the scroll clip; the margin cancels it.
+        className={cn('relative z-0 -m-[3px] flex min-w-0 flex-1 overflow-y-hidden p-[3px]', classNames?.content)}
         style={{
           gap,
           overflowX: expandable && isExpanded ? 'hidden' : 'auto',

@@ -247,8 +247,11 @@ component entry never loads ECharts; consumers usually load it lazily.
 `@cherrystudio/ui/gen-ui` renders a `render_ui` tool input as Cherry Studio components through
 json-render. `@cherrystudio/gen-ui-protocol` owns the catalog and reads the input leniently, so this
 entry only maps protocol elements to components and holds form values. Callers supply whether
-controls accept input, where a Button's message goes, and an optional draft. The Gen UI section of Storybook documents each catalog component, with controls
-generated from the protocol schema.
+controls accept input, where a Button's message goes, and an optional draft. For pictures, callers can
+also say whether the input is still streaming, turn a local file path into a loadable address, and
+replace the plain `img` with their own component; without a path resolver, a local picture shows its
+alt text. The Gen UI section of Storybook documents each catalog component, with controls generated
+from the protocol schema.
 
 ### Icon Generation
 
@@ -366,6 +369,7 @@ Examples:
 - `data-table.tsx` exports `DataTable`
 - `error-boundary/index.tsx` exports `ErrorBoundary`
 - `use-dnd-reorder.ts` exports `useDndReorder`
+- `use-sliding-indicator.ts` exports `useSlidingIndicator`
 
 ## Components
 
@@ -425,6 +429,10 @@ Use `ControlRow` whenever an inline `Checkbox` or `RadioGroupItem` sits beside l
 ### useDndReorder
 
 Keeps drag reordering correct when the rendered list is a filtered subset of the source list.
+
+### useSlidingIndicator
+
+Tracks the active item's position and size along `x` or `y` using primitive effect keys so parent re-renders never cancel in-flight sliding CSS transitions.
 
 ## Utilities
 
