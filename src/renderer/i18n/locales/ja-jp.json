@@ -2423,6 +2423,7 @@
   "library.config.agent.prompt.block.instructions": "エージェントプロンプト",
   "library.config.agent.prompt.block.language": "返信言語",
   "library.config.agent.prompt.block.memories": "メモリ",
+  "library.config.agent.prompt.block.pictures": "画像",
   "library.config.agent.prompt.block.project_context": "ワークスペースの指示",
   "library.config.agent.prompt.block.report_artifacts": "成果物の報告",
   "library.config.agent.prompt.block.skills": "スキル",

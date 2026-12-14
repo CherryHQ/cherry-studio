@@ -64,7 +64,9 @@ loads the tool, because Durable defers MCP tools while Pi exposes them to
 codemode only and leaves `tool_search` inactive. With no path left, the
 guidance that names those tools is omitted. The Inline UI section is the exception:
 `render_ui` carries the always-load key, so Pi Durable offers it upfront and the
-section names a direct call on every runtime. Scripts cannot call it.
+section names a direct call on every runtime. Scripts cannot call it. The Pictures
+section names no tool. It appears when the session can reach `web_search` or
+`web_fetch` and has no linked channel, whatever the Inline UI switch says.
 
 Pi and Pi Durable send the current workspace path in a `<cwd>` section.
 The Agent editor shows the workspace path as read-only. A preview opened from

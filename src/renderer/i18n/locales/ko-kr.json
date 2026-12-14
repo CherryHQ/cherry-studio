@@ -2423,6 +2423,7 @@
   "library.config.agent.prompt.block.instructions": "에이전트 프롬프트",
   "library.config.agent.prompt.block.language": "응답 언어",
   "library.config.agent.prompt.block.memories": "메모리",
+  "library.config.agent.prompt.block.pictures": "이미지",
   "library.config.agent.prompt.block.project_context": "워크스페이스 지침",
   "library.config.agent.prompt.block.report_artifacts": "결과물 보고",
   "library.config.agent.prompt.block.skills": "스킬",

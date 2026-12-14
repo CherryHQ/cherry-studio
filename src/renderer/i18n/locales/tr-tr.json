@@ -2423,6 +2423,7 @@
   "library.config.agent.prompt.block.instructions": "Ajan istemi",
   "library.config.agent.prompt.block.language": "Yanıt dili",
   "library.config.agent.prompt.block.memories": "Anılar",
+  "library.config.agent.prompt.block.pictures": "Görseller",
   "library.config.agent.prompt.block.project_context": "Çalışma alanı talimatları",
   "library.config.agent.prompt.block.report_artifacts": "Çıktıları bildirme",
   "library.config.agent.prompt.block.skills": "Beceriler",

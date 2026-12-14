@@ -2426,6 +2426,7 @@
   "library.config.agent.prompt.block.instructions": "Prompt agenta",
   "library.config.agent.prompt.block.language": "Jazyk odpovědí",
   "library.config.agent.prompt.block.memories": "Vzpomínky",
+  "library.config.agent.prompt.block.pictures": "Obrázky",
   "library.config.agent.prompt.block.project_context": "Pokyny pracovního prostoru",
   "library.config.agent.prompt.block.report_artifacts": "Hlášení výstupů",
   "library.config.agent.prompt.block.skills": "Dovednosti",

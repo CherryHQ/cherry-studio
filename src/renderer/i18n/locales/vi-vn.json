@@ -2423,6 +2423,7 @@
   "library.config.agent.prompt.block.instructions": "Lời nhắc của tác nhân",
   "library.config.agent.prompt.block.language": "Ngôn ngữ trả lời",
   "library.config.agent.prompt.block.memories": "Ký ức",
+  "library.config.agent.prompt.block.pictures": "Hình ảnh",
   "library.config.agent.prompt.block.project_context": "Hướng dẫn của không gian làm việc",
   "library.config.agent.prompt.block.report_artifacts": "Báo cáo sản phẩm",
   "library.config.agent.prompt.block.skills": "Kỹ năng",
