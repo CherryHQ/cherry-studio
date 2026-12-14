@@ -4,8 +4,8 @@
  *
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
- * Generated at: 2026-12-11T08:45:21.525Z
- * Total icons: 177
+ * Generated at: 2026-12-14T22:28:58.307Z
+ * Total icons: 178
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
