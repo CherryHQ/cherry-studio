@@ -1,7 +1,7 @@
 import { ImageOff } from 'lucide-react'
 import { type ComponentType, useState } from 'react'
 
-import { genUiImageSource, type GenUiProps } from '@cherrystudio/gen-ui-protocol'
+import type { GenUiNodeProps } from '@cherrystudio/gen-ui-protocol'
 import { Skeleton } from '@cherrystudio/ui/components/primitives/skeleton'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
@@ -36,14 +36,12 @@ const STAND_IN = {
   thumbnail: { ...THUMBNAIL, auto: 'size-16 shrink-0' }
 } as const
 
-/** `pending` holds the space while the source may still be half written. */
-export function GenUiImage({ src, alt, aspect, size, pending }: GenUiProps<'Image'> & { pending: boolean }) {
+export function GenUiImage({ source, alt, aspect, size, pending }: GenUiNodeProps<'Image'>) {
   const { imageComponent: ImageComponent = PlainImage, resolveImagePath } = useGenUi()
   const [failedUrl, setFailedUrl] = useState<string>()
 
   if (pending) return <Skeleton className={cn('rounded-lg', STAND_IN[size][aspect])} />
 
-  const source = genUiImageSource(src)
   const url = source?.kind === 'file' ? resolveImagePath?.(source.path) : source?.url
   if (!url || url === failedUrl) {
     return (

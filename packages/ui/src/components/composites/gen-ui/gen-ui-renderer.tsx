@@ -1,19 +1,18 @@
-import { JSONUIProvider, Renderer } from '@json-render/react'
-import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
+import { Component, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 
-import { buildGenUiView } from '@cherrystudio/gen-ui-protocol'
+import { type GenUiDocument, type GenUiNode, readGenUi, resolveGenUiForm } from '@cherrystudio/gen-ui-protocol'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
+import { type GenUiComponentProps, genUiComponents } from './components'
 import { GenUiContext, type GenUiContextValue } from './context'
 import type { GenUiImageComponent } from './image'
-import { genUiRegistry, toRenderSpec } from './registry'
 
 export interface GenUiRendererProps {
-  /** A stored or still-streaming `render_ui` input; it is read leniently. */
+  /** A fence body or tool arguments as text, or a stored input; it is read leniently. */
   input: unknown
   /** Whether fields and Buttons accept input. Pass false while the UI streams or a reply is generating. */
   interactive: boolean
-  /** Whether more input may follow. The picture being written then waits until its address is complete. */
+  /** Whether more input may follow. Text is then read as far as it has arrived, and the picture being written waits. */
   streaming?: boolean
   /** Explains how to reply when a Button needs a missing field. */
   missingFieldHint?: string
@@ -32,7 +31,44 @@ export interface GenUiRendererProps {
   className?: string
 }
 
-/** Renders a `render_ui` input with Cherry Studio components that follow the current theme. */
+interface BoundaryProps {
+  node: GenUiNode
+  children: ReactNode
+}
+
+// One element that throws blanks only itself. A changed node, such as the next streamed version, tries again.
+class ElementBoundary extends Component<BoundaryProps, { failed: boolean; node: GenUiNode }> {
+  state = { failed: false, node: this.props.node }
+
+  static getDerivedStateFromProps(props: BoundaryProps, state: { node: GenUiNode }) {
+    return props.node === state.node ? null : { failed: false, node: props.node }
+  }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children
+  }
+}
+
+function NodeView({ id, document }: { id: string; document: GenUiDocument }) {
+  const node = Object.hasOwn(document.nodes, id) ? document.nodes[id] : undefined
+  if (!node) return null
+  const Draw = genUiComponents[node.type] as (props: GenUiComponentProps<GenUiNode['type']>) => ReactNode
+  return (
+    <ElementBoundary node={node}>
+      <Draw id={node.id} props={node.props}>
+        {node.children.length > 0
+          ? node.children.map((child) => <NodeView key={child} id={child} document={document} />)
+          : undefined}
+      </Draw>
+    </ElementBoundary>
+  )
+}
+
+/** Renders a generative UI with Cherry Studio components that follow the current theme. */
 export function GenUiRenderer({
   input,
   interactive,
@@ -46,8 +82,7 @@ export function GenUiRenderer({
   fallback = null,
   className
 }: GenUiRendererProps) {
-  const view = useMemo(() => buildGenUiView(input), [input])
-  const spec = useMemo(() => view && toRenderSpec(view, streaming), [view, streaming])
+  const document = useMemo(() => readGenUi(input, { complete: !streaming }), [input, streaming])
 
   // A Map keeps model-chosen field names such as "constructor" from reading inherited properties.
   const [values, setValues] = useState(() => new Map(Object.entries(initialValues ?? {})))
@@ -68,21 +103,18 @@ export function GenUiRenderer({
       missingFieldHint,
       imageComponent,
       resolveImagePath,
-      fields: view?.fields ?? new Map(),
-      valueOf: (name) => values.get(name),
+      state: document ? resolveGenUiForm(document, values) : { values: new Map(), buttons: new Map() },
       setValue,
       send: onSend
     }),
-    [interactive, missingFieldHint, imageComponent, resolveImagePath, view, values, setValue, onSend]
+    [interactive, missingFieldHint, imageComponent, resolveImagePath, document, values, setValue, onSend]
   )
 
-  if (!spec) return fallback
+  if (!document) return fallback
   return (
     <div className={cn('flex w-full min-w-0 flex-col', className)} data-slot="gen-ui">
       <GenUiContext value={context}>
-        <JSONUIProvider registry={genUiRegistry}>
-          <Renderer spec={spec} registry={genUiRegistry} />
-        </JSONUIProvider>
+        <NodeView id={document.root} document={document} />
       </GenUiContext>
     </div>
   )

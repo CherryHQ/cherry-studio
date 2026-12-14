@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
-import { findGenUiIssues, type GenUiInput, genUiInputSchema } from '../src'
+import { checkGenUi, type GenUiInput, genUiInputSchema } from '../src'
 
 function issues(elements: unknown[]): string[] {
-  return findGenUiIssues(genUiInputSchema.parse({ elements }))
+  return checkGenUi({ elements }, { localImages: true })
 }
 
 describe('tool input schema', () => {
@@ -41,7 +41,7 @@ describe('structural checks', () => {
         { id: 'send', type: 'Button', props: { label: 'Send', message: 'I am {name}.' } }
       ]
     }
-    expect(findGenUiIssues(input)).toEqual([])
+    expect(checkGenUi(input, { localImages: true })).toEqual([])
   })
 
   it('reports every structural issue', () => {
@@ -181,5 +181,19 @@ describe('structural checks', () => {
         { id: 'c', type: 'Stack', props: {}, children: ['a'] }
       ])
     ).toEqual(['Element "text" is listed as a child more than once.', 'Element "a" is nested inside itself.'])
+  })
+
+  // Assistant topics have no files to show, so a file path there renders only its alt text.
+  it('reports an Image file path only where the conversation cannot show files', () => {
+    const input = { elements: [{ id: 'shot', type: 'Image', props: { src: 'out/a.png', alt: 'Screenshot' } }] }
+    expect(checkGenUi(input, { localImages: true })).toEqual([])
+    expect(checkGenUi(input, { localImages: false })).toEqual([
+      'Image "shot" src is a file path, which this conversation cannot show; use an http(s) URL or leave the Image out.'
+    ])
+  })
+
+  it('reports input the schema rejects instead of throwing', () => {
+    expect(checkGenUi({ elements: [] }, { localImages: true })).not.toEqual([])
+    expect(checkGenUi('not an input', { localImages: true })).not.toEqual([])
   })
 })

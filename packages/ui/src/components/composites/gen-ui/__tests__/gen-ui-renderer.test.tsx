@@ -3,17 +3,18 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 // @vitest-environment jsdom
-import { buildGenUiView } from '@cherrystudio/gen-ui-protocol'
 import comparison from '@cherrystudio/gen-ui-protocol/fixtures/comparison.json'
 import dashboard from '@cherrystudio/gen-ui-protocol/fixtures/dashboard.json'
 import form from '@cherrystudio/gen-ui-protocol/fixtures/form.json'
 
 import { GenUiRenderer, type GenUiRendererProps } from '..'
-import { toRenderSpec } from '../registry'
 
 // ECharts needs a canvas jsdom lacks; the chart's own tests cover drawing.
 vi.mock('../../chart', () => ({
-  Chart: ({ ariaLabel }: { ariaLabel: string }) => <div role="img" aria-label={ariaLabel} />
+  Chart: ({ ariaLabel }: { ariaLabel: string }) => {
+    if (ariaLabel === 'Broken chart') throw new Error('Chart failed to draw')
+    return <div role="img" aria-label={ariaLabel} />
+  }
 }))
 
 afterEach(cleanup)
@@ -466,46 +467,57 @@ describe('GenUiRenderer', () => {
       '',
       ''
     ])
-
-    const spec = toRenderSpec(buildGenUiView(input)!)
-    expect(spec.elements.table.props.cells).toEqual([
-      ['Sparse', null, null, null, null, null],
-      ['Own', null, 'Custom', 'own()', null, null]
-    ])
-
-    const directSpec = toRenderSpec({
-      root: 'table',
-      fields: new Map(),
-      elements: {
-        table: {
-          id: 'table',
-          type: 'Table',
-          children: [],
-          props: {
-            columns: [
-              { key: 'name', label: 'Name' },
-              { key: '__proto__', label: '__proto__' }
-            ],
-            rows: [
-              Object.fromEntries([
-                ['name', 'Own'],
-                ['__proto__', 'null']
-              ])
-            ]
-          }
-        }
-      }
-    })
-    expect(directSpec.elements.table.props.cells).toEqual([['Own', 'null']])
   })
 
-  it('preserves an element with id "__proto__" as an own spec entry', () => {
-    const input = { elements: [{ id: '__proto__', type: 'Text', props: { text: 'Prototype key' } }] }
-    renderUi(input)
+  it('renders an element with id "__proto__"', () => {
+    renderUi({ elements: [{ id: '__proto__', type: 'Text', props: { text: 'Prototype key' } }] })
     expect(screen.getByText('Prototype key')).toBeTruthy()
+  })
 
-    const spec = toRenderSpec(buildGenUiView(input)!)
-    expect(Object.hasOwn(spec.elements, '__proto__')).toBe(true)
-    expect(Object.getPrototypeOf(spec.elements)).toBe(Object.prototype)
+  // Catches one component that throws taking the whole UI, or the message around it, down.
+  it('blanks only an element that throws while rendering', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    renderUi({
+      elements: [
+        { id: 'title', type: 'Text', props: { text: 'Before the chart' } },
+        { id: 'chart', type: 'Chart', props: { type: 'bar', categories: ['A'], series: [{ name: 'S', values: [1] }] } },
+        {
+          id: 'broken',
+          type: 'Chart',
+          props: { type: 'bar', title: 'Broken chart', categories: ['A'], series: [{ name: 'S', values: [1] }] }
+        },
+        { id: 'after', type: 'Text', props: { text: 'After the chart' } }
+      ]
+    })
+    expect(screen.getByText('Before the chart')).toBeTruthy()
+    expect(screen.getByRole('img', { name: 'bar' })).toBeTruthy()
+    expect(screen.queryByText('Broken chart')).toBeNull()
+    expect(screen.getByText('After the chart')).toBeTruthy()
+  })
+
+  it('reads a fence body as text, and text still arriving as far as it goes', () => {
+    const text = JSON.stringify({ elements: [{ id: 't', type: 'Text', props: { text: 'From a fence' } }] })
+    const { rerender } = render(
+      <GenUiRenderer input={text.slice(0, text.indexOf('fence') + 3)} interactive={false} streaming onSend={vi.fn()} />
+    )
+    expect(screen.getByText('From a fen')).toBeTruthy()
+    rerender(<GenUiRenderer input={text} interactive={false} onSend={vi.fn()} />)
+    expect(screen.getByText('From a fence')).toBeTruthy()
+  })
+
+  // Catches a Skip button that stays disabled until the user answers the question it skips.
+  it('enables a Button that references no required field while one is empty', async () => {
+    const user = userEvent.setup()
+    const onSend = renderUi({
+      elements: [
+        { id: 'card', type: 'Card', props: {}, children: ['city', 'go', 'skip'] },
+        { id: 'city', type: 'Input', props: { name: 'city', label: 'City', required: true } },
+        { id: 'go', type: 'Button', props: { label: 'Go', message: 'Go to {city}' } },
+        { id: 'skip', type: 'Button', props: { label: 'Skip', message: 'Skip this, pick for me.' } }
+      ]
+    })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Go' }).disabled).toBe(true)
+    await user.click(screen.getByRole('button', { name: 'Skip' }))
+    expect(onSend).toHaveBeenCalledWith('Skip this, pick for me.')
   })
 })

@@ -1,7 +1,7 @@
 import { GEN_UI_FIELD_TYPES, type GenUiFieldType } from './catalog'
 import { genUiPlaceholders } from './form'
 import { genUiImageSource } from './image'
-import type { GenUiInput, GenUiInputElement } from './schema'
+import { type GenUiInput, type GenUiInputElement, genUiInputSchema } from './schema'
 
 const quoted = (values: readonly string[]) => values.map((value) => `"${value}"`).join(', ')
 
@@ -9,11 +9,8 @@ function isField(element: GenUiInputElement): element is Extract<GenUiInputEleme
   return (GEN_UI_FIELD_TYPES as readonly string[]).includes(element.type)
 }
 
-/**
- * Structural problems the input schema cannot express. Each issue is a sentence the model can act on;
- * an empty list means the UI renders as written.
- */
-export function findGenUiIssues({ elements }: GenUiInput): string[] {
+// Structural problems the input schema cannot express.
+function findIssues({ elements }: GenUiInput): string[] {
   const issues: string[] = []
   const types = new Map<string, string>()
   for (const element of elements) {
@@ -95,6 +92,31 @@ export function findGenUiIssues({ elements }: GenUiInput): string[] {
     if (id === element.id && !inCycle.has(id)) {
       for (const member of ancestors) inCycle.add(member)
       issues.push(`Element "${element.id}" is nested inside itself.`)
+    }
+  }
+  return issues
+}
+
+/**
+ * Checks a UI as written against the strict schema and the structure every reader expects. Each issue is a
+ * sentence the model can act on; an empty list means the UI renders as written.
+ * @param options.localImages Whether the conversation can show image files, which only Agent sessions do.
+ */
+export function checkGenUi(input: unknown, options: { localImages: boolean }): string[] {
+  const parsed = genUiInputSchema.safeParse(input)
+  if (!parsed.success) {
+    return parsed.error.issues.map((issue) =>
+      issue.path.length > 0 ? `${issue.path.join('.')}: ${issue.message}` : issue.message
+    )
+  }
+  const issues = findIssues(parsed.data)
+  if (!options.localImages) {
+    for (const element of parsed.data.elements) {
+      if (element.type === 'Image' && genUiImageSource(element.props.src)?.kind === 'file') {
+        issues.push(
+          `Image "${element.id}" src is a file path, which this conversation cannot show; use an http(s) URL or leave the Image out.`
+        )
+      }
     }
   }
   return issues

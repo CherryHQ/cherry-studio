@@ -157,8 +157,6 @@
     "@dnd-kit/dom": "0.5.1",
     "@dnd-kit/helpers": "0.5.1",
     "@dnd-kit/react": "0.5.1",
-    "@json-render/core": "0.23.2",
-    "@json-render/react": "0.23.2",
     "@lezer/common": "1.5.1",
     "@lezer/highlight": "1.2.3",
     "@mermanjs/web-render": "0.11.0",
