@@ -183,6 +183,8 @@
   "agent.import.title": "Импорт DeepSeek",
   "agent.input.goal_mode.blocked": "Заблокировано",
   "agent.input.goal_mode.title": "Режим цели",
+  "agent.input.non_vision_image.blocked": "Эта модель не видит изображения. Work отправляет путь к файлу, поэтому инструменты по-прежнему могут работать с ним. Чтобы проанализировать изображение, переключитесь на модель с поддержкой распознавания изображений или вставьте текст с изображения.",
+  "agent.input.non_vision_image.remove_image": "Удалить изображение",
   "agent.input.placeholder": "Введите ваше сообщение здесь — @ выбрать путь, / выбрать команду",
   "agent.input.placeholder_steering": "Добавьте уточнение — оно будет доставлено после текущего шага",
   "agent.input.placeholder_streaming": "Агент работает — {{sendKey}} поставит запрос в очередь, {{steerKey}} направит его сейчас.",

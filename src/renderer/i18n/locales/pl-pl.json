@@ -183,6 +183,8 @@
   "agent.import.title": "Importuj DeepSeek",
   "agent.input.goal_mode.blocked": "Zablokowany",
   "agent.input.goal_mode.title": "Tryb celu",
+  "agent.input.non_vision_image.blocked": "Ten model nie widzi obrazów. Work wysyła ścieżkę do pliku, dzięki czemu narzędzia mogą nadal na nim pracować. Aby przeanalizować obraz, przełącz się na model z funkcją rozpoznawania obrazów lub wklej tekst z obrazu.",
+  "agent.input.non_vision_image.remove_image": "Usuń obraz",
   "agent.input.placeholder": "Wpisz wiadomość. Wpisz /, aby wyszukać ścieżki lub polecenia, @ dla plików i sesji.",
   "agent.input.placeholder_steering": "Dodaj notatkę — zostanie dostarczona po bieżącym kroku",
   "agent.input.placeholder_streaming": "Agent pracuje — {{sendKey}} dodaje kolejne pytanie do kolejki, {{steerKey}} steruje nim teraz.",

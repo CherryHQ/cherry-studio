@@ -181,6 +181,8 @@
   "agent.import.title": "DeepSeek importieren",
   "agent.input.goal_mode.blocked": "Blockiert",
   "agent.input.goal_mode.title": "Zielmodus",
+  "agent.input.non_vision_image.blocked": "Dieses Modell kann keine Bilder sehen. Work sendet den Dateipfad, damit Werkzeuge weiterhin mit der Datei arbeiten können. Um das Bild zu analysieren, wechsle zu einem Modell mit Bilderkennung oder füge den Text aus dem Bild ein.",
+  "agent.input.non_vision_image.remove_image": "Bild entfernen",
   "agent.input.placeholder": "Geben Sie eine Nachricht ein. Geben Sie / ein, um Pfade oder Befehle zu suchen, oder @ für Dateien und Sitzungen.",
   "agent.input.placeholder_steering": "Notiz hinzufügen – wird nach dem aktuellen Schritt zugestellt",
   "agent.input.placeholder_streaming": "Agent arbeitet — {{sendKey}} stellt eine Nachricht in die Warteschlange, {{steerKey}} lenkt sofort ein.",

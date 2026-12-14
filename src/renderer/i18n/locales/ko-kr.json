@@ -181,6 +181,8 @@
   "agent.import.title": "DeepSeek 가져오기",
   "agent.input.goal_mode.blocked": "차단됨",
   "agent.input.goal_mode.title": "목표 모드",
+  "agent.input.non_vision_image.blocked": "이 모델은 이미지를 볼 수 없습니다. Work가 파일 경로를 전송하므로 도구는 계속 파일을 다룰 수 있습니다. 이미지를 분석하려면 이미지 인식을 지원하는 모델로 전환하거나 이미지 속 텍스트를 붙여넣으세요.",
+  "agent.input.non_vision_image.remove_image": "이미지 제거",
   "agent.input.placeholder": "메시지를 입력하세요. /로 경로나 명령을 검색하고 @로 파일과 세션을 찾으세요.",
   "agent.input.placeholder_steering": "메모 추가 — 현재 단계가 끝난 후 전달됩니다",
   "agent.input.placeholder_streaming": "에이전트가 작업 중입니다 — {{sendKey}}로 후속 요청을 대기열에 추가하고 {{steerKey}}로 즉시 방향을 바꿀 수 있습니다.",

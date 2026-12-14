@@ -181,6 +181,8 @@
   "agent.import.title": "นำเข้า DeepSeek",
   "agent.input.goal_mode.blocked": "ติดขัด",
   "agent.input.goal_mode.title": "โหมดเป้าหมาย",
+  "agent.input.non_vision_image.blocked": "โมเดลนี้ไม่สามารถดูรูปภาพได้ Work จะส่งพาธของไฟล์เพื่อให้เครื่องมือยังคงทำงานกับไฟล์ได้ หากต้องการวิเคราะห์รูปภาพ ให้เปลี่ยนไปใช้โมเดลที่รองรับการมองเห็นหรือวางข้อความจากรูปภาพ",
+  "agent.input.non_vision_image.remove_image": "นำรูปภาพออก",
   "agent.input.placeholder": "พิมพ์ข้อความ พิมพ์ / เพื่อค้นหาพาธหรือคำสั่ง @ เพื่ออ้างอิงไฟล์และเซสชัน",
   "agent.input.placeholder_steering": "เพิ่มหมายเหตุ — จะส่งถึงหลังขั้นตอนปัจจุบัน",
   "agent.input.placeholder_streaming": "เอเจนต์กำลังทำงาน — {{sendKey}} เพื่อส่งข้อความถัดไป {{steerKey}} เพื่อสั่งงานทันที",

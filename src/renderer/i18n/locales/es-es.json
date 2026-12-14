@@ -181,6 +181,8 @@
   "agent.import.title": "Importar DeepSeek",
   "agent.input.goal_mode.blocked": "Bloqueado",
   "agent.input.goal_mode.title": "Modo de objetivo",
+  "agent.input.non_vision_image.blocked": "Este modelo no puede ver imágenes. Work envía la ruta del archivo para que las herramientas puedan seguir trabajando con él. Para analizar la imagen, cambia a un modelo con capacidad de visión o pega el texto de la imagen.",
+  "agent.input.non_vision_image.remove_image": "Quitar imagen",
   "agent.input.placeholder": "Introduce tu mensaje aquí - @ seleccionar ruta, / seleccionar comando",
   "agent.input.placeholder_steering": "Añade una nota: se entregará tras el paso actual",
   "agent.input.placeholder_streaming": "El agente está trabajando — {{sendKey}} pone un mensaje en cola, {{steerKey}} lo dirige ahora.",

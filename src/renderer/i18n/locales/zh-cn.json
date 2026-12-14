@@ -181,6 +181,8 @@
   "agent.import.title": "导入 DeepSeek",
   "agent.input.goal_mode.blocked": "受阻",
   "agent.input.goal_mode.title": "目标模式",
+  "agent.input.non_vision_image.blocked": "此模型无法查看图片。Work 会发送文件路径，工具仍可通过该路径操作文件。如需分析图片，请切换到支持视觉的模型，或粘贴图片中的文字。",
+  "agent.input.non_vision_image.remove_image": "移除图片",
   "agent.input.placeholder": "输入消息，输入 / 搜索路径或命令，输入 @ 引用文件或会话",
   "agent.input.placeholder_steering": "补充说明，将在当前步骤后送达",
   "agent.input.placeholder_streaming": "智能体运行中 — {{sendKey}} 排队发送，{{steerKey}} 立即引导",
