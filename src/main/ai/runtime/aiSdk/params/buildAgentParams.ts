@@ -264,6 +264,10 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     ? { ...model, reasoning: projectRuntimeReasoning(reasoningProfile.support, reasoningProfile.wire) }
     : model
   const customParameters = extractAiSdkStandardParams(getCustomParameters(model))
+  const customEffort = customParameters.providerParams.reasoning_effort
+  if (runtimeProviderId === 'deepseek' && typeof customEffort === 'string' && !customEffort.trim()) {
+    delete customParameters.providerParams.reasoning_effort
+  }
   customParameters.standardParams = filterStandardParams(customParameters.standardParams, model)
   const requestedMaxOutputTokens = resolveRequestedMaxOutputTokens(
     request.callOverrides?.maxOutputTokens,

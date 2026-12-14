@@ -296,6 +296,9 @@ Native Gemini GenerateContent requests omit the flat model custom parameter
 On Responses requests, a flat model custom parameter named
 `reasoning_effort` uses the SDK reasoning option. The SDK serializes it as
 `reasoning.effort`. Chat Completions retains its top-level request field.
+The DeepSeek adapter ignores a flat custom `reasoning_effort` string that
+is empty or contains only whitespace, leaving the model's reasoning
+selection intact.
 
 For an eligible HTTP Fast request, the final builder removes conflicting tier
 options from the selected SDK namespace and sends the provider-declared
