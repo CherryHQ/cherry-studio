@@ -25,6 +25,7 @@ import { revealVirtualized } from '../helpers/virtualList'
 import { applicationDataMigration } from '../scenarios/applicationDataMigration'
 import { clearCacheItems } from '../scenarios/clearCacheItems'
 import { importConversationFixtures } from '../scenarios/importConversationFixtures'
+import { resetAppData } from '../scenarios/resetAppData'
 
 test(...caseDefinition('MP-115'), async ({ app, mainWindow: page }, testInfo) => {
   testInfo.annotations.push({
@@ -643,6 +644,10 @@ test(...caseDefinition('MP-117'), async ({ app, mainWindow: page }, testInfo) =>
     await rm(directory, { recursive: true, force: true })
     await rm(savedDirectory, { recursive: true, force: true })
   }
+})
+
+test(...caseDefinition('MP-121'), async ({ app }, testInfo) => {
+  await resetAppData(app, testInfo)
 })
 
 test(...caseDefinition('MP-118'), async ({ app, mainWindow }, testInfo) => {
