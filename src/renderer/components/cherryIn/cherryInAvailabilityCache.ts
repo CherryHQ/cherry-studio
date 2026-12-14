@@ -1,5 +1,6 @@
 import { cacheService } from '@data/CacheService'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 
 /**
  * Persistent CherryIN availability summary shared by the Settings batch check,
@@ -35,6 +36,22 @@ export function createCherryInModelFingerprint(model: Model): string {
     inputModalities: [...(model.inputModalities ?? [])].sort(),
     outputModalities: [...(model.outputModalities ?? [])].sort(),
     endpointTypes: model.endpointTypes ?? []
+  })
+}
+
+/**
+ * Effective connection fingerprint for availability invalidation. Covers every
+ * endpoint override (primary, Anthropic, secondary Google/image drafts) plus
+ * custom headers and the API version — all of which change what a probe or a
+ * request actually hits. Credential identity/enabled state is tracked
+ * separately via `credentialChangeVersion`.
+ */
+export function createCherryInConnectionFingerprint(provider: Provider | undefined): string {
+  return JSON.stringify({
+    endpointConfigs: provider?.endpointConfigs ?? null,
+    extraHeaders: provider?.settings?.extraHeaders ?? null,
+    apiVersion: provider?.settings?.apiVersion ?? null,
+    authType: provider?.authType ?? null
   })
 }
 

@@ -6,7 +6,9 @@ import {
   classifyCherryInUnavailable,
   findCompatibleCherryInAlternatives,
   getCherryInStructuredStatus,
-  getCherryInTerminalError
+  getCherryInTerminalError,
+  isCherryInModelTarget,
+  isCherryInProviderRecord
 } from '../cherryInModelAvailability'
 
 const baseModel = ModelSchema.parse({
@@ -54,6 +56,20 @@ describe('classifyCherryInUnavailable', () => {
     expect(classifyCherryInUnavailable({ errorText: 'model has been sunset' })).toBe('retired')
     expect(classifyCherryInUnavailable({ errorText: 'model_not_found' })).toBe('unknown')
     expect(classifyCherryInUnavailable({ errorText: '404 model does not exist', status: 404 })).toBe('unknown')
+  })
+
+  it('keeps parameter deprecations unknown but retires model-specific deprecations', () => {
+    expect(
+      classifyCherryInUnavailable({
+        errorText: 'top_p is deprecated for this model',
+        status: 400,
+        providerErrorCategory: 'bad_request'
+      })
+    ).toBe('unknown')
+    expect(classifyCherryInUnavailable({ errorText: 'model "step-3" is deprecated' })).toBe('retired')
+    expect(classifyCherryInUnavailable({ errorText: 'model has been removed' })).toBe('retired')
+    expect(classifyCherryInUnavailable({ errorText: 'model is no longer supported' })).toBe('retired')
+    expect(classifyCherryInUnavailable({ errorText: 'key has been removed' })).toBe('unknown')
   })
 
   it('prefers structured status over misleading text', () => {
@@ -159,5 +175,22 @@ describe('getCherryInTerminalError', () => {
       status: 503,
       providerErrorCategory: 'server'
     })
+  })
+})
+
+describe('isCherryInModelTarget', () => {
+  it('matches the canonical provider id without a provider record', () => {
+    expect(isCherryInModelTarget({ providerId: 'cherryin' })).toBe(true)
+    expect(isCherryInModelTarget({ providerId: 'openai' })).toBe(false)
+  })
+
+  it('matches duplicated CherryIN instances via presetProviderId', () => {
+    expect(
+      isCherryInModelTarget({ providerId: 'custom-cherryin' }, { id: 'custom-cherryin', presetProviderId: 'cherryin' })
+    ).toBe(true)
+    expect(isCherryInProviderRecord({ id: 'custom-cherryin', presetProviderId: 'cherryin' })).toBe(true)
+    expect(
+      isCherryInModelTarget({ providerId: 'custom-openai' }, { id: 'custom-openai', presetProviderId: 'openai' })
+    ).toBe(false)
   })
 })

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
+import { createCherryInConnectionFingerprint } from '@renderer/components/cherryIn/cherryInAvailabilityCache'
 import { useModels } from '@renderer/hooks/useModel'
 import { useProvider } from '@renderer/hooks/useProvider'
 import type {
@@ -30,8 +31,10 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
   const { provider, enableProvider } = useProvider(providerId)
   const { models } = useModels({ providerId }, { swrOptions: PROVIDER_SETTINGS_MODEL_SWR_OPTIONS })
   const { apiHost, anthropicApiHost } = useProviderEndpoints(provider)
+  // Any endpoint/header/auth change invalidates the single result along with the hosts.
+  const connectionFingerprint = useMemo(() => createCherryInConnectionFingerprint(provider), [provider])
   const { i18n } = useTranslation()
-  const { credentialChangeVersion, prepareCredentials } = credentialsState
+  const { apiKeyEntries, canSelectApiKey, credentialChangeVersion, prepareCredentials } = credentialsState
   const [isSingleModelChecking, setIsSingleModelChecking] = useState(false)
   const [singleModelResult, setSingleModelResult] = useState<ModelWithStatus | null>(null)
   const abortControllerRef = useRef<AbortController | null>(null)
@@ -123,10 +126,14 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
                 checkedAt
               }
         setSingleModelResult(result)
-        // Reconcile the shared persistent evidence: a successful retry clears a
-        // stale batch failure (and vice versa) for the selector. The list rows
-        // pick up the single result via the health-run context (volatile cache).
-        syncCherryInAvailability(result)
+        // Reconcile the shared persistent evidence: a pass proves the model serves
+        // requests (runtime falls back across enabled keys), so it clears a stale
+        // batch failure. A failure is only recorded when every enabled credential
+        // was checked — a single-key failure retains prior evidence.
+        const enabledKeyCount = canSelectApiKey ? apiKeyEntries.filter((entry) => entry.isEnabled).length : 0
+        const allEnabledCredentialsChecked =
+          keySelection.mode === 'all' || !canSelectApiKey || enabledKeyCount <= 1
+        syncCherryInAvailability(result, provider, { allEnabledCredentialsChecked })
 
         if (keyResults.some((keyResult) => keyResult.status === HealthStatus.SUCCESS)) {
           try {
@@ -180,20 +187,20 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
         }
       }
     },
-    [abortInFlightCheck, enableProvider, i18n, models.length, prepareCredentials, provider, providerId, feedbackScope]
+    [abortInFlightCheck, apiKeyEntries, canSelectApiKey, enableProvider, i18n, models.length, prepareCredentials, provider, providerId, feedbackScope]
   )
 
   useEffect(() => {
     abortInFlightCheck()
     setIsSingleModelChecking(false)
     setSingleModelResult(null)
-  }, [abortInFlightCheck, anthropicApiHost, apiHost, provider?.id])
+  }, [abortInFlightCheck, anthropicApiHost, apiHost, connectionFingerprint, provider?.id])
 
   useEffect(() => {
     abortInFlightCheck()
     setIsSingleModelChecking(false)
     setSingleModelResult(null)
-  }, [abortInFlightCheck, credentialChangeVersion])
+  }, [abortInFlightCheck, connectionFingerprint, credentialChangeVersion])
 
   useEffect(() => () => abortInFlightCheck(), [abortInFlightCheck])
 

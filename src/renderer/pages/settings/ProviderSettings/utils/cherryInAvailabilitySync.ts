@@ -1,27 +1,46 @@
 import {
-  clearCherryInAvailability,
   createCherryInModelFingerprint,
+  readValidCherryInAvailability,
   writeCherryInAvailability
 } from '@renderer/components/cherryIn/cherryInAvailabilityCache'
 import type { ModelWithStatus } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
+import { HealthStatus } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
 import { isModelCompletelyFailed } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
 import { healthCheckErrorToDisplayString } from '@renderer/services/modelHealthCheck'
 import {
   getCherryInStructuredStatus,
   getCherryInTerminalError,
-  isCherryInProviderId
+  isCherryInModelTarget
 } from '@renderer/utils/cherryInModelAvailability'
+import type { Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
+
+export interface CherryInAvailabilitySyncOptions {
+  /**
+   * False when the probe covered only a subset of the enabled credentials
+   * (e.g. a single-key retry while other keys are enabled). A partial failure
+   * must not disable the model because ordinary requests fall back across
+   * enabled keys; the previous completed evidence is retained instead. A pass
+   * always proves availability, so it is recorded regardless of coverage.
+   */
+  allEnabledCredentialsChecked?: boolean
+}
 
 /**
  * Mirrors a Settings check result into the persistent CherryIN summary.
- * Skipped/checking rows clear prior evidence (no probe ran). Partial successes
- * (some key passed) are recorded as `ok` so the model stays selectable; only
- * completely failed rows are recorded as `failed` with structured evidence.
+ * `checking`/`skipped` rows never probed, so they retain completed evidence
+ * instead of erasing it (an interrupted recheck must not make a failed model
+ * selectable). Partial successes (some key passed) are recorded as `ok` so the
+ * model stays selectable; only completely failed rows probed across every
+ * enabled credential are recorded as `failed` with structured evidence.
  */
-export function syncCherryInAvailability(status: ModelWithStatus): void {
-  if (!isCherryInProviderId(status.model.providerId)) return
+export function syncCherryInAvailability(
+  status: ModelWithStatus,
+  provider?: Pick<Provider, 'id' | 'presetProviderId'> | null,
+  options?: CherryInAvailabilitySyncOptions
+): void {
+  if (!isCherryInModelTarget(status.model, provider)) return
   if (status.kind === 'skipped' || status.kind === 'checking') {
-    clearCherryInAvailability(status.model.id)
     return
   }
   const checkedAt = status.checkedAt ?? Date.now()
@@ -34,6 +53,9 @@ export function syncCherryInAvailability(status: ModelWithStatus): void {
       checkedAt,
       fingerprint
     })
+    return
+  }
+  if (options?.allEnabledCredentialsChecked === false) {
     return
   }
   const firstFailed = status.keyResults.find((key) => key.kind === 'failed')?.error ?? status.error
@@ -53,4 +75,33 @@ export function syncCherryInAvailability(status: ModelWithStatus): void {
     status: statusCode,
     providerErrorCategory
   })
+}
+
+/**
+ * Credential-free fallback for Settings rows when the volatile row result is
+ * gone (e.g. after switching providers and returning, which drops the
+ * volatile cache while the selector still disables the model from the
+ * persistent summary). Carries no per-key diagnostics — only the summary's
+ * error text and the actual probe timestamp. Lives in the pages layer so
+ * shared presentation buckets never import page-level check types.
+ */
+export function getCherryInFallbackStatus(
+  model: Model,
+  provider?: Pick<Provider, 'id' | 'presetProviderId'> | null
+): ModelWithStatus | undefined {
+  if (!isCherryInModelTarget(model, provider)) return undefined
+  const summary = readValidCherryInAvailability(model)
+  if (!summary || summary.kind !== 'failed') return undefined
+  return {
+    kind: 'failed',
+    model,
+    status: HealthStatus.FAILED,
+    keyResults: [],
+    checking: false,
+    error:
+      summary.errorText != null
+        ? { name: 'CherryInAvailabilityError', message: summary.errorText, stack: null }
+        : undefined,
+    checkedAt: summary.checkedAt
+  }
 }

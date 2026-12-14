@@ -8,13 +8,14 @@ import type { ModelWithStatus } from '@renderer/pages/settings/ProviderSettings/
 import { HealthStatus } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
 import { isModelCompletelyFailed } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
 import { toast } from '@renderer/services/toast'
-import { isCherryInProviderId } from '@renderer/utils/cherryInModelAvailability'
+import { isCherryInModelTarget } from '@renderer/utils/cherryInModelAvailability'
 import type { Model } from '@shared/data/types/model'
 import type { ApiKeyEntry, Provider } from '@shared/data/types/provider'
 
 import { FreeTrialModelTag } from '../components/FreeTrialModelTag'
 import ModelTagsWithLabel from '../components/ModelTagsWithLabel'
 import { modelListClasses } from '../primitives/ProviderSettingsPrimitives'
+import { getCherryInFallbackStatus } from '../utils/cherryInAvailabilitySync'
 import { getModelOperationErrorMessage } from './errorMessage'
 import ModelCheckStatus from './ModelCheckStatus'
 
@@ -72,22 +73,15 @@ const ModelListItem: React.FC<ModelListItemProps> = ({
     })
   }, [model, onDelete, t])
 
-  const isCherryInFailedStatus =
-    modelStatus != null &&
-    modelStatus.kind !== 'skipped' &&
-    modelStatus.kind !== 'checking' &&
-    modelStatus.kind === 'failed' &&
-    isModelCompletelyFailed(modelStatus)
-  // Skipped rows preserve their skipped state (no probe ran) and never earn the
-  // badge. Deprecated CherryIN rows are unavailable by metadata even before a
-  // probe; failed rows only when every credential failed.
-  const isCherryInUnavailable =
-    isCherryInProviderId(model.providerId) && (model.isDeprecated === true || isCherryInFailedStatus)
+  const isCherryInTarget = isCherryInModelTarget(model, provider)
   // Metadata-backed explanation before any probe: a deprecated row without a
   // check result still mounts the popover (no timestamp) with reason + alternatives.
+  // Otherwise the persistent summary backs the row when the volatile result is
+  // gone (e.g. after a provider switch), so guidance never disappears while the
+  // selector still disables the model.
   const effectiveModelStatus: ModelWithStatus | undefined =
     modelStatus ??
-    (isCherryInProviderId(model.providerId) && model.isDeprecated === true
+    (isCherryInTarget && model.isDeprecated === true
       ? {
           kind: 'failed',
           model,
@@ -95,7 +89,19 @@ const ModelListItem: React.FC<ModelListItemProps> = ({
           keyResults: [],
           checking: false
         }
-      : undefined)
+      : undefined) ??
+    (isCherryInTarget ? getCherryInFallbackStatus(model, provider) : undefined)
+
+  const isCherryInFailedStatus =
+    effectiveModelStatus != null &&
+    effectiveModelStatus.kind !== 'skipped' &&
+    effectiveModelStatus.kind !== 'checking' &&
+    effectiveModelStatus.kind === 'failed' &&
+    isModelCompletelyFailed(effectiveModelStatus)
+  // Skipped rows preserve their skipped state (no probe ran) and never earn the
+  // badge. Deprecated CherryIN rows are unavailable by metadata even before a
+  // probe; failed rows only when every credential failed.
+  const isCherryInUnavailable = isCherryInTarget && (model.isDeprecated === true || isCherryInFailedStatus)
 
   return (
     <ModelListRow ref={ref} model={model}>

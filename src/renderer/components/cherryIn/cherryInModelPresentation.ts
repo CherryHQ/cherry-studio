@@ -1,14 +1,13 @@
 import type { TFunction } from 'i18next'
 
+import { readValidCherryInAvailability } from './cherryInAvailabilityCache'
 import {
   classifyCherryInUnavailable,
-  isCherryInProviderId,
+  isCherryInModelTarget,
   type CherryInUnavailableReason
 } from '@renderer/utils/cherryInModelAvailability'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-
-import { readValidCherryInAvailability } from './cherryInAvailabilityCache'
 
 const REASON_I18N_KEYS: Record<CherryInUnavailableReason, string> = {
   retired: 'settings.models.check.unavailable.retired',
@@ -24,16 +23,15 @@ const REASON_I18N_KEYS: Record<CherryInUnavailableReason, string> = {
  * reason. Unknown states stay unknown; free availability is never promised.
  *
  * Reads the persistent availability summary (survives Settings navigation,
- * reconciled by checkedAt, invalidated on model fingerprint changes) instead
- * of the volatile batch-check cache cleared on unmount. Partial successes stay
- * selectable; only completely failed or deprecated rows are disabled.
+ * reconciled by checkedAt, invalidated on model fingerprint changes). Partial
+ * successes stay selectable; only completely failed or deprecated rows are disabled.
  */
 export function getCherryInSelectorPresentation(
   model: Model,
-  _provider: Provider,
+  provider: Provider,
   t: TFunction
 ): { disabled: boolean; description: string } | undefined {
-  if (!isCherryInProviderId(model.providerId)) return undefined
+  if (!isCherryInModelTarget(model, provider)) return undefined
   if (!model.isDeprecated) {
     const summary = readValidCherryInAvailability(model)
     if (!summary || summary.kind !== 'failed') return undefined

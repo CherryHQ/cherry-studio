@@ -106,16 +106,18 @@ describe('useModelCheckCredentials', () => {
     expect(result.current.credentialChangeVersion).toBe(0)
   })
 
-  it('keeps enablement changes but invalidates credential identity changes', async () => {
+  it('invalidates enablement and credential identity changes', async () => {
     const { result, rerender } = renderHook(() => useModelCheckCredentials('openai'))
 
+    // Toggling a key changes which credentials a probe covers, so prior
+    // evidence must be invalidated (a newly enabled key may succeed).
     apiKeyEntries = apiKeyEntries.map((entry, index) => (index === 0 ? { ...entry, isEnabled: false } : entry))
     rerender()
-    expect(result.current.credentialChangeVersion).toBe(0)
+    await waitFor(() => expect(result.current.credentialChangeVersion).toBe(1))
 
     apiKeyEntries = apiKeyEntries.map((entry, index) => (index === 0 ? { ...entry, label: 'Renamed' } : entry))
     rerender()
-    await waitFor(() => expect(result.current.credentialChangeVersion).toBe(1))
+    await waitFor(() => expect(result.current.credentialChangeVersion).toBe(2))
   })
 
   it('invalidates every pending credential draft edit', async () => {

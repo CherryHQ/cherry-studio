@@ -24,7 +24,9 @@ function getRefetchedApiKeyEntries(value: unknown, fallback: readonly ApiKeyEntr
 }
 
 function createCredentialFingerprint(entries: readonly ApiKeyEntry[]) {
-  return JSON.stringify(entries.map(({ id, key, label }) => ({ id, key, label: label ?? '' })))
+  // `isEnabled` is part of the identity: toggling a key changes which
+  // credentials a probe covers, so prior evidence must be invalidated.
+  return JSON.stringify(entries.map(({ id, key, label, isEnabled }) => ({ id, key, isEnabled, label: label ?? '' })))
 }
 
 export interface ModelCheckCredentialsState {

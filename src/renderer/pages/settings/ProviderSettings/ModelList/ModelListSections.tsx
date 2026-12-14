@@ -4,12 +4,15 @@ import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@cherrystudio/ui'
 import LoadingIcon from '@renderer/components/icons/LoadingIcon'
+import { readValidCherryInAvailability } from '@renderer/components/cherryIn/cherryInAvailabilityCache'
 import { DynamicVirtualList } from '@renderer/components/VirtualList'
 import { cn } from '@renderer/utils/style'
+import { isCherryInModelTarget } from '@renderer/utils/cherryInModelAvailability'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 import { modelListClasses } from '../primitives/ProviderSettingsPrimitives'
+import type { ModelWithStatus } from '../types/healthCheck'
 import { isModelCompletelyFailed } from '../utils/healthCheck'
 import { useModelHealthStatus } from './modelHealthStatusCache'
 import ModelListGroup from './ModelListGroup'
@@ -94,18 +97,31 @@ const ModelListSections: React.FC<ModelListSectionsProps> = ({
   const { apiKeyEntries, savingKeyId, toggleApiKey, completedModelStatuses, singleModelResult } =
     useModelListHealthRun()
   const [groupOpenOverrides, setGroupOpenOverrides] = useState<Record<string, boolean>>({})
-  // Current failure evidence for alternative suggestions: completely failed batch
-  // rows plus a completely failed single-model retry. Partial successes stay selectable.
+  // Current failure evidence for alternative suggestions. The persistent summary
+  // is the base: it survives dialog reopen/navigation, and a successful retry
+  // clears it (recorded as `ok`). Volatile results then override per model —
+  // `ok` clears a stale batch failure, a complete failure adds newer evidence —
+  // so recovered alternatives are never hidden and failed ones never suggested.
   const failedModelIds = useMemo(() => {
     const ids = new Set<string>()
-    for (const status of completedModelStatuses) {
-      if (isModelCompletelyFailed(status)) ids.add(status.model.id)
+    for (const section of enabledSections) {
+      for (const { model } of section.items) {
+        if (!isCherryInModelTarget(model, provider)) continue
+        if (readValidCherryInAvailability(model)?.kind === 'failed') ids.add(model.id)
+      }
     }
-    if (singleModelResult && isModelCompletelyFailed(singleModelResult)) {
-      ids.add(singleModelResult.model.id)
+    const reconcileVolatile = (status: ModelWithStatus) => {
+      if (status.kind === 'ok') ids.delete(status.model.id)
+      else if (isModelCompletelyFailed(status)) ids.add(status.model.id)
+    }
+    for (const status of completedModelStatuses) {
+      reconcileVolatile(status)
+    }
+    if (singleModelResult) {
+      reconcileVolatile(singleModelResult)
     }
     return ids
-  }, [completedModelStatuses, singleModelResult])
+  }, [completedModelStatuses, enabledSections, provider, singleModelResult])
 
   useEffect(() => {
     if (!expansionCommand) {

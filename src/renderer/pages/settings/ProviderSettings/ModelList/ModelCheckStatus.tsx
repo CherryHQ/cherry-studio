@@ -13,7 +13,7 @@ import {
   findCompatibleCherryInAlternatives,
   getCherryInStructuredStatus,
   getCherryInTerminalError,
-  isCherryInProviderId,
+  isCherryInModelTarget,
   type CherryInUnavailableReason
 } from '@renderer/utils/cherryInModelAvailability'
 import type { Model } from '@shared/data/types/model'
@@ -157,7 +157,7 @@ export default function ModelCheckStatus({
   // Skipped rows never show unavailable guidance (no probe ran). Partial
   // successes stay selectable; only completely failed or deprecated rows do.
   const isCherryInFailed =
-    isCherryInProviderId(result.model.providerId) &&
+    isCherryInModelTarget(result.model, provider) &&
     result.kind !== 'skipped' &&
     result.kind !== 'checking' &&
     (result.model.isDeprecated === true || (result.kind === 'failed' && isModelCompletelyFailed(result)))

@@ -1,4 +1,6 @@
 import type { Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
+import { matchesPreset } from '@shared/utils/provider'
 import { classifyErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
 import {
   isEmbeddingModel,
@@ -29,17 +31,51 @@ export function isCherryInProviderId(providerId: string): boolean {
   return providerId === CHERRYIN_PROVIDER_ID
 }
 
+export function isCherryInProviderRecord(
+  provider: Pick<Provider, 'id' | 'presetProviderId'> | null | undefined
+): boolean {
+  return provider != null && matchesPreset(provider, CHERRYIN_PROVIDER_ID)
+}
+
+/**
+ * Preset-aware CherryIN target check. Duplicated CherryIN instances keep their
+ * runtime `providerId` but retain `presetProviderId: 'cherryin'` (see
+ * `ProviderEditorDrawer` duplication), so gating on the exact runtime id alone
+ * would bypass guidance, selector disabling and summary publication for copies.
+ */
+export function isCherryInModelTarget(
+  model: Pick<Model, 'providerId'>,
+  provider?: Pick<Provider, 'id' | 'presetProviderId'> | null
+): boolean {
+  if (model.providerId === CHERRYIN_PROVIDER_ID) return true
+  return isCherryInProviderRecord(provider)
+}
+
 function hasRetiredSignal(text: string): boolean {
   const msg = text.toLowerCase()
-  return (
+  if (
     msg.includes('retired') ||
     msg.includes('sunset') ||
     msg.includes('decommission') ||
-    msg.includes('deprecated') ||
+    msg.includes('discontinued')
+  ) {
+    return true
+  }
+  // A bare `deprecated` also matches parameter deprecations (e.g. "top_p is
+  // deprecated for this model"), so require a model-specific phrase — the same
+  // guard the shared `deprecated` taxonomy applies.
+  if (
+    /\bmodel(?:\s+(?:`[^`\r\n]+`|'[^'\r\n]+'|"[^"\r\n]+"|[^\s`'",;]+))?\s+(?:has\s+been|have\s+been|is|are|was|will\s+be)\s+deprecated\b/.test(
+      msg
+    )
+  ) {
+    return true
+  }
+  if (!msg.includes('model')) return false
+  return (
     msg.includes('has been removed') ||
     msg.includes('no longer available') ||
-    msg.includes('no longer supported') ||
-    msg.includes('discontinued')
+    msg.includes('no longer supported')
   )
 }
 

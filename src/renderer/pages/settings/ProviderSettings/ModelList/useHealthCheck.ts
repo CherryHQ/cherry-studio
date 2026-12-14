@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { loggerService } from '@logger'
 import {
   clearCherryInAvailabilitiesForProvider,
+  createCherryInConnectionFingerprint,
   createCherryInModelFingerprint
 } from '@renderer/components/cherryIn/cherryInAvailabilityCache'
 import { useModels } from '@renderer/hooks/useModel'
@@ -12,7 +13,6 @@ import {
   ModelCheckCredentialsSaveError,
   type ModelCheckCredentialsState
 } from '@renderer/pages/settings/ProviderSettings/hooks/providerSetting/useModelCheckCredentials'
-import { useProviderEndpoints } from '@renderer/pages/settings/ProviderSettings/hooks/providerSetting/useProviderEndpoints'
 import type {
   ModelCheckCredential,
   ModelCheckKeySelection,
@@ -38,8 +38,12 @@ function createModelCheckFingerprint(model: Model) {
   return createCherryInModelFingerprint(model)
 }
 
-function publishCherryInSummary(status: ModelWithStatus): void {
-  syncCherryInAvailability(status)
+function publishCherryInSummary(
+  provider: { id: string; presetProviderId?: string } | undefined,
+  status: ModelWithStatus,
+  allEnabledCredentialsChecked: boolean
+): void {
+  syncCherryInAvailability(status, provider ?? undefined, { allEnabledCredentialsChecked })
 }
 
 function reconcileModelStatuses(statuses: ModelWithStatus[], models: readonly Model[]) {
@@ -91,8 +95,9 @@ function createInitialStatuses(models: readonly Model[]) {
 export function useHealthCheck(providerId: string, credentialsState: ModelCheckCredentialsState) {
   const { provider } = useProviderById(providerId)
   const { models } = useModels({ providerId }, { swrOptions: PROVIDER_SETTINGS_MODEL_SWR_OPTIONS })
-  const { apiHost, anthropicApiHost } = useProviderEndpoints(provider)
-  const { credentialChangeVersion, prepareCredentials } = credentialsState
+  const { apiKeyEntries, canSelectApiKey, credentialChangeVersion, prepareCredentials } = credentialsState
+  // Effective connection identity: any endpoint/header/auth change invalidates evidence.
+  const connectionFingerprint = useMemo(() => createCherryInConnectionFingerprint(provider), [provider])
   const [isChecking, setIsChecking] = useState(false)
   const [completedModelStatuses, setCompletedModelStatuses] = useState<ModelWithStatus[]>([])
   const isCheckingRef = useRef(false)
@@ -108,8 +113,8 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
   /**
    * Publishes the run's rows and drops every other row's result — including results a
    * previous mount left in the cache. The cache itself skips writes whose value is unchanged.
-   * Also mirrors CherryIN rows into the persistent availability summary (newer checkedAt
-   * wins) so the selector survives Settings navigation; skipped rows clear it.
+   * Persistent CherryIN summaries are synced separately per completed probe (never for
+   * `checking`/`skipped` rows) so an interrupted recheck retains completed evidence.
    */
   const publishStatuses = useCallback((statuses: ModelWithStatus[]) => {
     const nextIds = new Set(statuses.map((status) => status.model.id))
@@ -120,7 +125,6 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
     statusesRef.current = statuses
     statuses.forEach((status) => {
       writeModelHealthStatus(status)
-      publishCherryInSummary(status)
     })
   }, [])
 
@@ -141,7 +145,8 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
       originalIndexes,
       credentials,
       isConcurrent,
-      timeout
+      timeout,
+      allEnabledCredentialsChecked
     }: {
       runId: number
       controller: AbortController
@@ -151,6 +156,7 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
       credentials: ModelCheckCredential[]
       isConcurrent: boolean
       timeout: number
+      allEnabledCredentialsChecked: boolean
     }) => {
       let finalStatuses = initialStatuses
 
@@ -170,7 +176,7 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
 
             statusesRef.current = statusesRef.current.with(originalIndex, checkResult)
             writeModelHealthStatus(checkResult)
-            publishCherryInSummary(checkResult)
+            publishCherryInSummary(provider, checkResult, allEnabledCredentialsChecked)
           }
         )
         if (runIdRef.current !== runId || controller.signal.aborted) return
@@ -196,7 +202,7 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
         }
       }
     },
-    [provider?.name, providerId, publishStatuses]
+    [provider, providerId, publishStatuses]
   )
 
   const startHealthCheck = useCallback(
@@ -230,6 +236,12 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
           return false
         }
 
+        // A failure only proves unavailability when every enabled credential was
+        // checked: ordinary requests fall back across enabled keys.
+        const enabledKeyCount = canSelectApiKey ? apiKeyEntries.filter((entry) => entry.isEnabled).length : 0
+        const allEnabledCredentialsChecked =
+          keySelection.mode === 'all' || !canSelectApiKey || enabledKeyCount <= 1
+
         const initialStatuses = createInitialStatuses(runModels)
         const originalIndexes = initialStatuses.flatMap((status, index) => (status.kind === 'skipped' ? [] : [index]))
         const checkableModels = originalIndexes
@@ -256,7 +268,8 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
           originalIndexes,
           credentials,
           isConcurrent,
-          timeout
+          timeout,
+          allEnabledCredentialsChecked
         })
         return true
       } catch (error) {
@@ -278,11 +291,14 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
         }
       }
     },
-    [abortInFlightCheck, prepareCredentials, provider, providerId, publishStatuses, runHealthCheck]
+    [abortInFlightCheck, apiKeyEntries, canSelectApiKey, prepareCredentials, provider, providerId, publishStatuses, runHealthCheck]
   )
 
-  // Any change to what is being checked (provider, endpoint, credentials) invalidates the run and
-  // its results; the cleanup also covers unmount.
+  // Any change to what is being checked (provider, connection config, credentials)
+  // invalidates the run and its results; the cleanup also covers unmount.
+  // Volatile rows are dropped, but the persistent CherryIN summary survives:
+  // only a completed probe under the new config (or an explicit config change
+  // below) supersedes it.
   useEffect(() => {
     publishStatuses([])
     setCompletedModelStatuses([])
@@ -290,27 +306,26 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
       abortInFlightCheck()
       publishStatuses([])
     }
-  }, [abortInFlightCheck, anthropicApiHost, apiHost, credentialChangeVersion, providerId, publishStatuses])
+  }, [abortInFlightCheck, connectionFingerprint, credentialChangeVersion, providerId, publishStatuses])
 
   // The persistent CherryIN summary survives provider switching (different model ids),
-  // but credential/endpoint edits for the same provider invalidate prior evidence.
+  // but connection edits (any endpoint override, custom headers, API version, auth
+  // type) or credential changes for the same provider invalidate prior evidence.
   // Track the last config so a fresh mount restores prior summaries instead of clearing them.
   const lastInvalidationConfigRef = useRef({
-    apiHost,
-    anthropicApiHost,
+    connectionFingerprint,
     credentialChangeVersion
   })
   useEffect(() => {
     const last = lastInvalidationConfigRef.current
     if (
-      last.apiHost !== apiHost ||
-      last.anthropicApiHost !== anthropicApiHost ||
+      last.connectionFingerprint !== connectionFingerprint ||
       last.credentialChangeVersion !== credentialChangeVersion
     ) {
       clearCherryInAvailabilitiesForProvider(providerId)
     }
-    lastInvalidationConfigRef.current = { apiHost, anthropicApiHost, credentialChangeVersion }
-  }, [anthropicApiHost, apiHost, credentialChangeVersion, providerId])
+    lastInvalidationConfigRef.current = { connectionFingerprint, credentialChangeVersion }
+  }, [connectionFingerprint, credentialChangeVersion, providerId])
 
   useEffect(() => {
     if (isChecking) return
