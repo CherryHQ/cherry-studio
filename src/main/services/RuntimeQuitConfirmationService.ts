@@ -16,12 +16,12 @@ export const QUIT_CONFIRMATION_PRESENTATION_TIMEOUT_MS = 3_000
 
 type PromptResult = boolean | 'fallback'
 
-function visible(win: BrowserWindow): boolean {
-  return !win.isDestroyed() && win.isVisible() && !win.isMinimized()
+function presentable(win: BrowserWindow): boolean {
+  return !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused()
 }
 
 function revealMain(win?: BrowserWindow): boolean {
-  if (win && visible(win) && win.isFocused()) return true
+  if (win && presentable(win)) return true
   try {
     application.get('MainWindowService').showMainWindow()
     return true
@@ -120,6 +120,7 @@ export class RuntimeQuitConfirmationService extends BaseService {
         app.off('before-quit', onBeforeQuit)
         win.off('show', deliver)
         win.off('restore', deliver)
+        win.off('focus', deliver)
         win.off('closed', unavailable)
         win.off('unresponsive', unavailable)
         contents.off('render-process-gone', unavailable)
@@ -136,7 +137,7 @@ export class RuntimeQuitConfirmationService extends BaseService {
         if (acked) unavailable()
       }
       const deliver = () => {
-        if (settled || acked || !visible(win)) return
+        if (settled || acked || !presentable(win)) return
         try {
           ipc.send(windowId, 'app.quit_confirmation.requested', payload)
         } catch (error) {
@@ -145,7 +146,9 @@ export class RuntimeQuitConfirmationService extends BaseService {
         }
       }
       const acknowledge = () => {
-        if (settled || !visible(win)) return false
+        if (settled) return false
+        if (acked) return true
+        if (!presentable(win)) return false
         clearTimeout(timer)
         acked = true
         return true
@@ -171,6 +174,7 @@ export class RuntimeQuitConfirmationService extends BaseService {
       app.on('before-quit', onBeforeQuit)
       win.on('show', deliver)
       win.on('restore', deliver)
+      win.on('focus', deliver)
       win.once('closed', unavailable)
       win.once('unresponsive', unavailable)
       contents.once('render-process-gone', unavailable)

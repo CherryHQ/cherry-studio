@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { ConfirmDialog } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
@@ -9,6 +9,7 @@ const logger = loggerService.withContext('QuitConfirmationHost')
 
 export function QuitConfirmationHost() {
   const [request, setRequest] = useState<AppQuitConfirmationRequestPayload | null>(null)
+  const [layer, setLayer] = useState(0)
   const [isResponding, setIsResponding] = useState(false)
   const responding = useRef(false)
 
@@ -27,7 +28,10 @@ export function QuitConfirmationHost() {
 
   useIpcOn('app.quit_confirmation.requested', (payload) => {
     if (request?.requestId === payload.requestId) void acknowledge(payload.requestId)
-    else setRequest(payload)
+    else {
+      setRequest(payload)
+      setLayer(0)
+    }
   })
   useIpcOn('app.quit_confirmation.ended', ({ requestId }) => dismiss(requestId))
 
@@ -50,14 +54,39 @@ export function QuitConfirmationHost() {
     }
   }
 
+  // Radix hides earlier dialogs when a modal opens. Remount to reclaim focus and Escape.
+  const observeDialog = useCallback(
+    (node: HTMLSpanElement | null) => {
+      if (isResponding || !node) return
+      const dialog = node.closest<HTMLElement>('[role="dialog"]')
+      if (!dialog) return
+      if (dialog.isConnected && dialog.getAttribute('aria-hidden') === 'true') {
+        setLayer((count) => count + 1)
+        return
+      }
+      const observer = new MutationObserver(() => {
+        if (!dialog.isConnected || dialog.getAttribute('aria-hidden') !== 'true') return
+        observer.disconnect()
+        setLayer((count) => count + 1)
+      })
+      observer.observe(dialog, { attributes: true, attributeFilter: ['aria-hidden'] })
+      return () => observer.disconnect()
+    },
+    [isResponding]
+  )
+
   if (!request) return null
+  const layerClassName = layer > 0 ? 'z-[10010] data-[state=open]:animate-none!' : 'z-[10010]'
   return (
     <ConfirmDialog
+      key={`${request.requestId}:${layer}`}
       open
       title={request.title}
       description={
         <>
-          <span className="block font-medium text-foreground">{request.message}</span>
+          <span ref={observeDialog} className="block font-medium text-foreground">
+            {request.message}
+          </span>
           <span className="mt-1 block">{request.detail}</span>
         </>
       }
@@ -66,8 +95,8 @@ export function QuitConfirmationHost() {
       destructive
       cancelDisabled={isResponding}
       confirmDisabled={isResponding}
-      overlayClassName="z-[10010]"
-      contentClassName="z-[10010]"
+      overlayClassName={layerClassName}
+      contentClassName={layerClassName}
       onOpenChange={(open) => {
         if (!open) void respond(request.requestId, 'continue')
       }}

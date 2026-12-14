@@ -3,8 +3,10 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { Dialog, DialogContent, DialogTitle } from '@cherrystudio/ui'
 import { ipcApi } from '@renderer/ipc'
 
+import { McpInteractionHost } from '../McpInteractionHost'
 import { QuitConfirmationHost } from '../QuitConfirmationHost'
 
 vi.unmock('@cherrystudio/ui')
@@ -25,21 +27,31 @@ const interrupt = () => screen.getByRole('button', { name: payload.quitLabel })
 function setup() {
   const user = userEvent.setup()
   const request = vi.spyOn(ipcApi, 'request').mockResolvedValue(true)
-  const listeners = new Map<string, (data: unknown) => void>()
+  const listeners = new Map<string, Set<(data: unknown) => void>>()
   vi.spyOn(ipcApi, 'on').mockImplementation((event, callback) => {
-    listeners.set(event, callback)
-    return () => listeners.delete(event)
+    const handlers = listeners.get(event) ?? new Set()
+    handlers.add(callback)
+    listeners.set(event, handlers)
+    return () => handlers.delete(callback)
   })
-  render(<QuitConfirmationHost />)
+  render(
+    <>
+      <McpInteractionHost />
+      <QuitConfirmationHost />
+    </>
+  )
+  const emit = (event: string, data: unknown) => {
+    listeners.get(event)!.forEach((handler) => handler(data))
+  }
   const show = (requestId = payload.requestId) =>
     act(async () => {
-      listeners.get('app.quit_confirmation.requested')!({ ...payload, requestId })
+      emit('app.quit_confirmation.requested', { ...payload, requestId })
     })
   const end = (requestId: string) =>
     act(() => {
-      listeners.get('app.quit_confirmation.ended')!({ requestId })
+      emit('app.quit_confirmation.ended', { requestId })
     })
-  return { user, request, show, end }
+  return { user, request, show, end, emit }
 }
 
 afterEach(() => vi.restoreAllMocks())
@@ -57,6 +69,80 @@ describe('QuitConfirmationHost', () => {
     else await user.keyboard(action)
     expect(request).toHaveBeenCalledWith(respond, { requestId: 'one', decision: 'continue' })
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('keeps focus, Tab and Escape on quit when an MCP form opens later', async () => {
+    const { user, request, show, emit } = setup()
+    await show()
+    expect(screen.getByRole('dialog', { name: payload.title })).toBeVisible()
+    expect(cancel()).toHaveFocus()
+    await act(async () => {
+      emit('mcp.interaction.requested', {
+        serverId: 'server-1',
+        serverName: 'Form server',
+        requestId: 'form-1',
+        topicId: 'topic-1',
+        kind: 'elicitation',
+        payload: {
+          params: {
+            mode: 'form',
+            message: 'Enter your name.',
+            requestedSchema: {
+              type: 'object',
+              properties: { name: { type: 'string', title: 'Name' } },
+              required: ['name']
+            }
+          }
+        }
+      })
+    })
+    expect(screen.getByRole('textbox', { hidden: true })).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.getByRole('dialog', { name: payload.title })).toBeVisible()
+      expect(cancel()).toHaveFocus()
+    })
+    expect(request.mock.calls.map(([route]) => route)).toEqual([ack])
+    await user.tab()
+    expect(interrupt()).toHaveFocus()
+    await user.tab()
+    expect(cancel()).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(request.mock.calls).toEqual([
+      [ack, { requestId: 'one' }],
+      [respond, { requestId: 'one', decision: 'continue' }]
+    ])
+    expect(screen.queryByText(payload.title)).not.toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toHaveTextContent('Enter your name.')
+    expect(screen.getByRole('textbox')).toBeVisible()
+    await user.keyboard('{Escape}')
+    expect(request).toHaveBeenLastCalledWith(
+      'mcp.interaction.respond',
+      expect.objectContaining({
+        requestId: 'form-1',
+        decision: 'cancel'
+      })
+    )
+  })
+
+  it('keeps Escape on quit when a later modal prevents autofocus', async () => {
+    const { user, request, show } = setup()
+    await show()
+    const onOpenChange = vi.fn()
+    await act(async () => {
+      render(
+        <Dialog open onOpenChange={onOpenChange}>
+          <DialogContent aria-describedby={undefined} onOpenAutoFocus={(event) => event.preventDefault()}>
+            <DialogTitle>Later modal</DialogTitle>
+          </DialogContent>
+        </Dialog>
+      )
+    })
+    expect(screen.getByText('Later modal')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(request).toHaveBeenCalledWith(respond, { requestId: 'one', decision: 'continue' })
+    expect(screen.queryByText(payload.title)).not.toBeInTheDocument()
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog', { name: 'Later modal' })).toBeVisible()
   })
 
   it('re-acknowledges without resetting focus and sends only one explicit quit', async () => {
