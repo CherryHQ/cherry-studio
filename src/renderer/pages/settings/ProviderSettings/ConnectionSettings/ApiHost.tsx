@@ -32,6 +32,10 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
   // Factory-default host for the primary endpoint (registry-sourced); '' for custom providers.
   const defaultApiHost = preset?.endpointConfigs?.[topology.primaryEndpoint]?.baseUrl ?? ''
   const isAnthropicPrimaryEndpoint = primaryEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+  const isHostPreviewable =
+    primaryEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ||
+    primaryEndpoint === ENDPOINT_TYPE.OPENAI_RESPONSES ||
+    primaryEndpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
   const hostPreview = useProviderHostPreview({
     provider,
     apiHost,
@@ -97,6 +101,7 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
           <ApiHostField
             providerIdForSettings={provider.id}
             apiHost={apiHost}
+            hostPreview={isHostPreviewable ? hostPreview.hostPreview : ''}
             isCherryIN={meta.isCherryIN}
             isChineseUser={meta.isChineseUser}
             isVertexAI={provider.id === 'vertexai'}

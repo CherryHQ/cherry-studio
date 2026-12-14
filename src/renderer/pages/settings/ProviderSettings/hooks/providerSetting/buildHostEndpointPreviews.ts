@@ -1,3 +1,5 @@
+<import { trim } from 'es-toolkit/compat'
+
 import { formatApiHost, formatVertexApiHost, isWithTrailingSharp, validateApiHost } from '@renderer/utils/api'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { AuthConfig, Provider } from '@shared/data/types/provider'
@@ -51,6 +53,7 @@ export function buildHostEndpointPreviews(params: {
   }
 
   const hostPreview = (() => {
+    if (!trim(apiHost) || !validateApiHost(apiHost)) return ''
     if (primaryEndpoint === ENDPOINT_TYPE.OLLAMA_CHAT) return `${formattedHost}/chat`
     if (provider.id === 'gateway') return `${formattedHost}/language-model`
     if (isAzureOpenAIProvider(provider)) {
@@ -62,7 +65,8 @@ export function buildHostEndpointPreviews(params: {
     if (primaryEndpoint === ENDPOINT_TYPE.OPENAI_RESPONSES) return `${formattedHost}/responses`
     if (primaryEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) return `${formattedHost}/messages`
     if (isVertexProvider(provider)) return `${formattedHost}/publishers/google`
-    if (primaryEndpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) return `${formattedHost}/models`
+    if (primaryEndpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
+      return `${formattedHost}/models/{model}:generateContent`
 
     return formattedHost
   })()
