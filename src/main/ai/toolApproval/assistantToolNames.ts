@@ -7,17 +7,8 @@
  * this, so anything it pulled in would close a cycle back through the MCP layer.
  */
 
-export const DEFAULT_ASSISTANT_TOOL_NAMES = [
-  'navigate',
-  'diagnose',
-  'product_info',
-  'apply_setting',
-  'create_agent',
-  'create_assistant',
-  'update_agent',
-  'prepare_diagnostic_report'
-] as const
-
-const ASSISTANT_TOOL_NAMES = [...DEFAULT_ASSISTANT_TOOL_NAMES] as const
-
-export type AssistantToolName = (typeof ASSISTANT_TOOL_NAMES)[number]
+/**
+ * Re-export Assistant MCP tool names from `@shared/ai/tools/cherryToolIdentity` so
+ * main-process approval, MCP servers, and renderer helpers share a single source of truth.
+ */
+export { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@shared/ai/tools/cherryToolIdentity'

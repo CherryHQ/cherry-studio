@@ -1,5 +1,6 @@
 import type { AgentPermissionMode } from '../../data/api/schemas/agents'
 import type { ToolApproval, ToolOrigin } from '../tool'
+import { buildRawMcpToolName, FILE_MUTATION_TOOL_NAMES } from '../tools/cherryToolIdentity'
 import { buildMcpWireWildcard } from '../tools/mcpSourcePolicy'
 
 export interface ClaudeToolDescriptor {
@@ -23,7 +24,6 @@ export interface ClaudeToolPolicy {
 }
 
 const DEFAULT_SAFE_TOOLS = new Set(['Read', 'Glob', 'Grep', 'NotebookRead', 'Task', 'TodoWrite'])
-const ACCEPT_EDITS_TOOLS = new Set(['Edit', 'MultiEdit', 'NotebookEdit', 'Write'])
 
 export function normalizeClaudeBuiltinName(name: string): string {
   return name.startsWith('builtin_') ? name.slice('builtin_'.length) : name
@@ -34,7 +34,7 @@ export function buildClaudeMcpWildcard(serverName: string): string {
 }
 
 function rawClaudeMcpToolName(serverName: string, toolName: string): string {
-  return `mcp__${serverName}__${toolName}`
+  return buildRawMcpToolName(serverName, toolName)
 }
 
 export function matchesClaudeToolRule(rule: string, descriptor: ClaudeToolDescriptor): boolean {
@@ -73,7 +73,7 @@ export function resolveClaudeToolAccess(
     return { id: descriptor.id, approval: 'auto' }
   }
 
-  if (policy.permissionMode === 'acceptEdits' && ACCEPT_EDITS_TOOLS.has(descriptor.id)) {
+  if (policy.permissionMode === 'acceptEdits' && FILE_MUTATION_TOOL_NAMES.has(descriptor.id)) {
     return { id: descriptor.id, approval: 'auto' }
   }
 
