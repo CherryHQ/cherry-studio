@@ -1,6 +1,6 @@
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import { stepCountIs, type StopCondition, type ToolSet, type UIMessage } from 'ai'
-import { omit } from 'es-toolkit'
+import { isPlainObject, omit } from 'es-toolkit'
 
 import { application } from '@application'
 import { type AiPlugin, definePlugin } from '@cherrystudio/ai-core'
@@ -264,9 +264,12 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     ? { ...model, reasoning: projectRuntimeReasoning(reasoningProfile.support, reasoningProfile.wire) }
     : model
   const customParameters = extractAiSdkStandardParams(getCustomParameters(model))
-  const customEffort = customParameters.providerParams.reasoning_effort
-  if (runtimeProviderId === 'deepseek' && typeof customEffort === 'string' && !customEffort.trim()) {
-    delete customParameters.providerParams.reasoning_effort
+  if (runtimeProviderId === 'deepseek') {
+    // Raw body passthrough would restore malformed fields omitted by the SDK.
+    const { providerParams } = customParameters
+    const { reasoning_effort: effort, thinking } = providerParams
+    if (typeof effort === 'string' && !effort.trim()) delete providerParams.reasoning_effort
+    if (isPlainObject(thinking) && thinking.type === undefined) delete providerParams.thinking
   }
   customParameters.standardParams = filterStandardParams(customParameters.standardParams, model)
   const requestedMaxOutputTokens = resolveRequestedMaxOutputTokens(
