@@ -545,10 +545,14 @@ leaves storage unchanged. POST rechecks eligibility using current prices and
 returns the actual count, which can differ if records or prices changed.
 
 The service matches the exact raw model ID within the recorded provider, including
-disabled configurations. It can strip a matching legacy provider prefix and try
-a `models/` prefix only for an effective Google Generate Content endpoint.
+disabled configurations. It keeps provider-like prefixes intact and tries adding
+`models/` only for an effective `GOOGLE_GENERATE_CONTENT` endpoint. Ambiguous
+matches leave the record unchanged.
+
 Start-based schedules use the recorded billing instant, then the snapshot time,
-then completion. An explicitly unknown start retains peak fallback. Scheduled
+then completion. Explicitly unknown starts use peak fallback. Historical
+`external-cli` records without `pricedAt` also use peak fallback, even if the
+original snapshot lacks an unknown-start marker or is missing. Scheduled
 CherryIN billing uses completion. Historical free-quota attribution stays intact.
 
 The service preserves provider charges (including zero), local-agent observations,

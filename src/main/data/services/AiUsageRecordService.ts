@@ -1531,7 +1531,7 @@ function currentPricingModels() {
 }
 
 function resolveCurrentModel(
-  row: Pick<AiUsageRecordRow, 'providerId' | 'modelId' | 'recordKind' | 'modality'>,
+  row: Pick<AiUsageRecordRow, 'providerId' | 'modelId' | 'modality'>,
   providerMap: ReadonlyMap<string, Provider>,
   modelsByProvider: ReadonlyMap<string, ReadonlyMap<string, Model>>
 ): { provider: Provider; model: Model } | null {
@@ -1543,18 +1543,8 @@ function resolveCurrentModel(
   const direct = exactModels.get(row.modelId)
   if (direct) return { provider, model: direct }
 
-  const legacyPrefix = `${row.providerId}::`
-  const candidate =
-    row.recordKind === 'legacy-aggregate' && row.modelId.startsWith(legacyPrefix)
-      ? row.modelId.slice(legacyPrefix.length)
-      : row.modelId
-  if (candidate !== row.modelId) {
-    const fromLegacyPrefix = exactModels.get(candidate)
-    if (fromLegacyPrefix) return { provider, model: fromLegacyPrefix }
-  }
-
-  if (!candidate.startsWith('models/')) {
-    const googleCandidate = exactModels.get(`models/${candidate}`)
+  if (!row.modelId.startsWith('models/')) {
+    const googleCandidate = exactModels.get(`models/${row.modelId}`)
     if (googleCandidate) {
       if (row.modality === 'embedding' && googleCandidate.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_EMBEDDINGS))
         return null
@@ -1583,6 +1573,7 @@ const recalculationColumns = pick(aiUsageRecordTable, [
   'recordKind',
   'requestCount',
   'providerId',
+  'authMethod',
   'modelId',
   'modality',
   'inputTokens',
@@ -1612,7 +1603,9 @@ function recalculatedCost(
   const invocationStartUnknown =
     previous?.invocationStartUnknown === true ||
     (!previousBilling?.pricedAt &&
-      (previousBilling?.reason === 'peak_fallback' || previousBilling?.reason === 'unknown_start'))
+      (row.authMethod === 'external-cli' ||
+        previousBilling?.reason === 'peak_fallback' ||
+        previousBilling?.reason === 'unknown_start'))
   // Scheduled CherryIN settles at completion. Preserve an explicitly unknown start for peak fallback.
   const startedAt =
     billing?.source === 'cherryin' && billing.scheduleEnabled

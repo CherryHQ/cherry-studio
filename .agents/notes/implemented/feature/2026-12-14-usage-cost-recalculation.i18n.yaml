@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-14-usage-cost-recalculation.md
-2026-12-14-usage-cost-recalculation.md: c02bf6d93f2649b59cb77ed279671117758f7947
-2026-12-14-usage-cost-recalculation.zh.md: 9c4019f9891fdebd50883e41bbfec90e6c013b8b
+2026-12-14-usage-cost-recalculation.md: 09dfd07e5736f9244753b99c4f780f231b4a9388
+2026-12-14-usage-cost-recalculation.zh.md: f3403af7f145a6c3082932b3dfb24ee90def473b

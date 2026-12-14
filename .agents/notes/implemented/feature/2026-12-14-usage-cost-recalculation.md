@@ -24,15 +24,17 @@ write transaction and reports the actual number updated. Only a nonempty commit
 triggers a Usage refresh.
 
 The service first matches the exact raw model ID within the recorded provider.
-It strips only a matching legacy provider prefix. The `models/` fallback requires
+It keeps provider-like prefixes intact. The `models/` fallback requires
 an effective `GOOGLE_GENERATE_CONTENT` endpoint. It applies current rates to
 stored quantities and preserves provider charges including zero, uncertain matches
 and estimates whose inputs are incomplete.
 
 Start-based schedules use `pricedAt`, then `capturedAt`, then `createdAt`.
-An explicitly unknown start retains peak fallback. Scheduled CherryIN billing uses
-completion time (`createdAt`). The service preserves historical `isFreeQuota` and
-never uses the click time.
+Capture marks explicitly unknown starts in new pricing snapshots. These starts
+use peak fallback, as do historical `external-cli` records without `pricedAt`,
+even when the marker or snapshot is missing. Scheduled CherryIN billing uses
+completion time (`createdAt`). The service preserves historical `isFreeQuota`
+and excludes the click time from pricing.
 
 Only changes to amount, currency, source or breakdown count. Explicit zero rates
 can turn a missing estimate into a priced zero. The service updates only `cost`,

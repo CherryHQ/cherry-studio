@@ -387,7 +387,7 @@ describe('AiUsageRecordService', () => {
       }
     })
 
-    it('matches raw IDs first, strips only the owning prefix and requires the effective Google endpoint', async () => {
+    it('preserves ambiguous aggregate IDs and requires the effective Google endpoint for fallback', async () => {
       provider('other')
       model()
       model('model-1', { input: rate(20), output: rate(40) }, 'other')
@@ -406,10 +406,10 @@ describe('AiUsageRecordService', () => {
           { ...base, providerId: 'other', requestId: 'other' }
         ])
         .run()
-      await expect(api.POST({})).resolves.toMatchObject({ data: { affectedCount: 5 } })
+      await expect(api.POST({})).resolves.toMatchObject({ data: { affectedCount: 4 } })
       expect(Object.fromEntries(rows().map((row) => [row.requestId, row.cost]))).toEqual({
         'model-1': 0.002,
-        'provider-1::model-1': 0.002,
+        'provider-1::model-1': null,
         'raw::model-1': 0.006,
         'other::model-1': null,
         literal: null,
@@ -427,6 +427,50 @@ describe('AiUsageRecordService', () => {
         .insert(aiUsageRecordTable)
         .values({ ...base, providerId: 'p', modelId: 'p::foo' })
         .run()
+      await api.POST({})
+      const before = rows()
+      expect(before[0].cost).toBe(0.006)
+      dbh.db.delete(userModelTable).where(eq(userModelTable.id, 'p::p::foo')).run()
+      notifyDataApiDataChangeMock.mockClear()
+
+      const preview = await api.GET({})
+      const result = await api.POST({})
+      expect({ preview, result, cost: rows()[0].cost }).toMatchObject({
+        preview: { affectedCount: 0 },
+        result: { data: { affectedCount: 0 } },
+        cost: 0.006
+      })
+      expect(rows()).toEqual(before)
+      expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
+    })
+
+    it('preserves a migrated aggregate after deleting its literal provider-prefixed model', async () => {
+      provider('p')
+      model('p::foo', { input: rate(30), output: rate(60) }, 'p')
+      model('foo', prices, 'p')
+      const messageSnapshot = {
+        id: 'assistant-1',
+        name: 'Assistant',
+        emoji: '🍒',
+        model: { id: 'p::foo', name: 'p::foo', provider: 'p' }
+      }
+      dbh.db
+        .update(messageTable)
+        .set({ modelId: messageSnapshot.model.id, messageSnapshot })
+        .where(eq(messageTable.id, messageId))
+        .run()
+      aiUsageRecordService.recordLegacyAggregatesTx(dbh.db, [
+        {
+          requestId: `legacy:chat:${messageId}`,
+          requestCount: 1,
+          messageRef: { kind: 'chat', id: messageId },
+          providerId: messageSnapshot.model.provider,
+          modelId: messageSnapshot.model.id,
+          modelName: messageSnapshot.model.name,
+          usage,
+          createdAt: 1000
+        }
+      ])
       await api.POST({})
       const before = rows()
       expect(before[0].cost).toBe(0.006)

@@ -115,6 +115,7 @@ export function createAiUsageCaptureContext(input: CreateAiUsageCaptureContextIn
     input.defaultBilling
   )
   const pricing = buildPricingSnapshot(resolved.pricing, input.capturedAt)
+  if (pricing && input.invocationStartedAt === null) pricing.invocationStartUnknown = true
   if (pricing && resolved.billing) pricing.billing = resolved.billing
   if (pricing && input.isFreeQuota !== undefined) pricing.isFreeQuota = input.isFreeQuota
   return cloneAndFreeze({
