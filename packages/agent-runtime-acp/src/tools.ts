@@ -427,16 +427,18 @@ export function extractAcpTextFromOutput(value: unknown): string | undefined {
 export function normalizeAcpTodoItems(raw: unknown): ToolTodoItem[] {
   if (!Array.isArray(raw)) return []
   return raw.flatMap((entry) => {
-    if (!isPlainRecord(entry) || typeof entry.content !== 'string') return []
+    if (!isPlainRecord(entry)) return []
+    const content = nonEmptyString(entry.content) ?? nonEmptyString(entry.title) ?? nonEmptyString(entry.subject)
+    if (!content) return []
     const status =
       entry.status === 'in_progress' || entry.status === 'inProgress'
         ? 'in_progress'
-        : entry.status === 'completed'
+        : entry.status === 'completed' || entry.status === 'done'
           ? 'completed'
           : 'pending'
     return [
       {
-        content: entry.content,
+        content,
         status,
         ...(typeof entry.activeForm === 'string' && { activeForm: entry.activeForm }),
         ...(typeof entry.priority === 'string' && { priority: entry.priority })
