@@ -138,7 +138,7 @@ async function expectTabState(button: Locator, selected: boolean, opaque: boolea
         expect(state.haloContrast).toBeGreaterThan(1)
       }
     } else {
-      expect(state.outlineWidth).toBe('0px')
+      expect(state.outlineStyle).toBe('none')
     }
   }).toPass({ timeout: 10_000 })
 }
