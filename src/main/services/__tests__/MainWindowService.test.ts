@@ -1921,6 +1921,44 @@ describe('MainWindowService', () => {
       rebuilt.emit('ready-to-show')
       expect(rebuilt.show).toHaveBeenCalledTimes(1)
     })
+
+    it('restores a tray-hidden window on explicit request once mounted, without waiting for painted (#26960)', async () => {
+      platformState.isWin = true
+      const { created } = await bootWith(true)
+      const initial = createMockWindow()
+      windowManagerMock.getWindow.mockReturnValue(initial)
+      created({ window: initial })
+      // Hidden windows throttle rAF: drawable + mounted arrive, painted never does.
+      initial.emit('ready-to-show')
+      svc.reportStartupState('main', 'mounted')
+      expect(initial.show).not.toHaveBeenCalled()
+
+      svc.showMainWindow()
+
+      expect(initial.show).toHaveBeenCalledTimes(1)
+      expect(initial.setOpacity).toHaveBeenCalledWith(1)
+      expect(initial.setSkipTaskbar).toHaveBeenCalledWith(false)
+    })
+
+    it('forces show after an explicit restore timeout when first paint never arrives (#26960)', async ({
+      onTestFinished
+    }) => {
+      vi.useFakeTimers()
+      onTestFinished(() => {
+        vi.useRealTimers()
+      })
+      const { created } = await bootWith(true)
+      const initial = createMockWindow()
+      windowManagerMock.getWindow.mockReturnValue(initial)
+      created({ window: initial })
+      // Slow boot: neither ready-to-show nor mounted/painted has arrived yet.
+      svc.showMainWindow()
+      expect(initial.show).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(2000)
+
+      expect(initial.show).toHaveBeenCalledTimes(1)
+    })
   })
 
   describe('crash recovery', () => {

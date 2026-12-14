@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   runningExecutableSigned: vi.fn(() => true),
   setTemplateImage: vi.fn(),
   trayConstructor: vi.fn(),
+  trayInstances: [] as Array<{ on: ReturnType<typeof vi.fn> }>,
   traySetImage: vi.fn()
 }))
 
@@ -24,6 +25,7 @@ vi.mock('electron', () => ({
   Tray: class {
     constructor(...args: unknown[]) {
       mocks.trayConstructor(...args)
+      mocks.trayInstances.push(this as unknown as { on: ReturnType<typeof vi.fn> })
     }
 
     on = vi.fn()
@@ -73,6 +75,7 @@ function activateTray() {
 describe('TrayService', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.trayInstances.length = 0
     const resized = { setTemplateImage: mocks.setTemplateImage }
     mocks.resizeImage.mockReturnValue(resized)
     mocks.createFromPath.mockReturnValue({ resize: mocks.resizeImage })
@@ -198,5 +201,15 @@ describe('TrayService', () => {
 
     expect(mocks.createFromPath).not.toHaveBeenCalled()
     expect(mocks.traySetImage).not.toHaveBeenCalled()
+  })
+
+  it('restores the main window on both single-click and double-click (#26960)', () => {
+    activateTray()
+
+    const tray = mocks.trayInstances.at(-1)
+    expect(tray).toBeDefined()
+    const events = tray!.on.mock.calls.map(([event]) => event)
+    expect(events).toContain('click')
+    expect(events).toContain('double-click')
   })
 })
