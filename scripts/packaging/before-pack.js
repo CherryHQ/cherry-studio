@@ -9,6 +9,8 @@ const { parse } = require('yaml')
 const { ensureLinuxNativeArtifact } = require('../linux-native/download')
 const { buildSelectionPanel } = require('../../native/selection-panel/build')
 const { buildExternalApp } = require('../../native/external-app/build.cjs')
+const { buildTerminalScope } = require('../../native/terminal-scope/build.cjs')
+const { prepareNodePty } = require('../../native/terminal-scope/prepareNodePty.cjs')
 
 // if you want to add new prebuild binaries packages with different architectures, you can add them here
 // please add to allX64 and allArm64 from pnpm-lock.yaml
@@ -263,7 +265,8 @@ const getNativeModuleFilters = (platform, arch) => {
     `!**/node_modules/selection-hook/prebuilds/!(${platform}-${arch})/**`,
     `!**/node_modules/node-pty/prebuilds/!(${platform}-${arch})/**`,
     `!**/node_modules/@earendil-works/pi-tui/native/!(${platform})/**`,
-    `!**/node_modules/@earendil-works/pi-tui/native/${platform}/prebuilds/!(${platform}-${arch})/**`
+    `!**/node_modules/@earendil-works/pi-tui/native/${platform}/prebuilds/!(${platform}-${arch})/**`,
+    '!**/node_modules/node-pty/{build,src,deps,third_party}/**'
   ]
 }
 exports.getNativeModuleFilters = getNativeModuleFilters
@@ -278,6 +281,8 @@ exports.default = async function (context) {
   await prepareNativeModulesForElectron(context)
   buildSelectionPanel({ platform, arch })
   buildExternalApp({ platform, arch, packaging: true })
+  buildTerminalScope({ platform, arch, packaging: true })
+  prepareNodePty({ projectRoot: context.packager.projectDir, platform, arch })
   assertPrebuiltPackages(platform, arch)
 
   console.log(`Downloading bundled binaries for ${platform}-${arch}...`)

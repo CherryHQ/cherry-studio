@@ -214,6 +214,39 @@ describe('ErrorBlock', () => {
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
   })
 
+  it.each([
+    'HTTP 400: Provider "deepseek" cannot be routed through the internal gateway for pi agents',
+    'HTTP 400: unsupported request parameter'
+  ])(
+    'shows bad request guidance and reporting provider settings for a statusless stream: %s',
+    async (providerMessage) => {
+      const user = userEvent.setup()
+      const navigateErrorTarget = vi.fn()
+      mocks.actions = { navigateErrorTarget }
+      mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
+      mocks.translations.set('error.diagnosis.unknown', enUS['error.diagnosis.unknown'])
+      mocks.translations.set('HTTP 400', enUS['error.http.400'])
+      const error: SerializedError = {
+        ...serializeError({ message: providerMessage }),
+        streamStage: 'response-stream'
+      }
+      expect(error.statusCode).toBeUndefined()
+      expect(error.status).toBeUndefined()
+      expect(error.providerErrorCategory).toBeUndefined()
+
+      render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+      expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+      expect(screen.queryByText(enUS['error.diagnosis.unknown'])).not.toBeInTheDocument()
+      expect(screen.getByText(providerMessage)).toBeVisible()
+      expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
+      const settingsButton = screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL })
+      expect(settingsButton).toBeVisible()
+      await user.click(settingsButton)
+      expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=openai')
+    }
+  )
+
   it.each([false, true])('gates model requests on privacy and a user click (data collection: %s)', async (enabled) => {
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('app.privacy.data_collection.enabled', enabled)
@@ -1189,9 +1222,9 @@ required service tier.`
     expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/profile')
   })
 
-  it('keeps the stream diagnosis for a sign-in refusal that carries no identity', () => {
+  it('shows a neutral diagnosis and the provider message when a sign-in refusal carries no identity', () => {
     mocks.actions = { navigateErrorTarget: vi.fn() }
-    mocks.translations.set('error.diagnosis.stream', enUS['error.diagnosis.stream'])
+    mocks.translations.set('error.diagnosis.unknown', enUS['error.diagnosis.unknown'])
 
     render(
       <ErrorBlock
@@ -1206,7 +1239,7 @@ required service tier.`
       />
     )
 
-    expect(screen.getByText(enUS['error.diagnosis.stream'])).toBeInTheDocument()
+    expect(screen.getByText(enUS['error.diagnosis.unknown'])).toBeInTheDocument()
     expect(screen.getByText('Sign in to Cherry AI to use this model')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
   })

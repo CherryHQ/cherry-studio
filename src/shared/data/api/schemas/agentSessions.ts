@@ -69,7 +69,6 @@ export const UpdateAgentSessionSchema = z.strictObject({
   name: SessionNameEntitySchema.optional(),
   isNameManuallyEdited: z.boolean().optional(),
   description: z.string().optional(),
-  agentId: z.string().min(1).optional(),
   groupId: GroupIdSchema.nullable().optional(),
   model: UniqueModelIdSchema.nullable().optional()
 })

@@ -146,6 +146,21 @@ async function restoreAgentSession(sessionId: string) {
   }
 }
 
+async function reassignAgentSession(sessionId: string, agentId: string) {
+  try {
+    return await application.get('AgentLifecycleService').reassignSession(sessionId, { agentId })
+  } catch (e) {
+    if (isDataApiResourceNotFoundError(e, 'Agent')) throw new IpcError(aiErrorCodes.AI_AGENT_NOT_FOUND, e.message)
+    if (isDataApiError(e) && e.code === ErrorCode.NOT_FOUND) {
+      throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, e.message)
+    }
+    if (isDataApiError(e) && (e.code === ErrorCode.RESOURCE_LOCKED || e.code === ErrorCode.INVALID_OPERATION)) {
+      throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_REASSIGN_REJECTED, e.message)
+    }
+    throw e
+  }
+}
+
 async function exposeAgentSessionArchiveError<T>(operation: () => T | Promise<T>): Promise<T> {
   try {
     return await operation()
@@ -450,6 +465,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     return { deletedIds: result.deletedIds }
   },
   'ai.agent.session.restore': ({ sessionId }) => restoreAgentSession(sessionId),
+  'ai.agent.session.reassign': ({ sessionId, agentId }) => reassignAgentSession(sessionId, agentId),
   'ai.agent.session.delete_permanently': async ({ sessionIds }) => {
     const result = await exposeAgentSessionArchiveError(() =>
       application.get('AgentLifecycleService').deleteActiveSessionsPermanently(sessionIds)
