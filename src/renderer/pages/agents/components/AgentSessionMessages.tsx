@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo } from 'react'
 
 import MessageList from '@renderer/components/chat/messages/MessageList'
 import { MessageListProvider } from '@renderer/components/chat/messages/MessageListProvider'
-import { AskUserQuestionOptimisticInputProvider } from '@renderer/components/chat/messages/tools/agent'
+import { AskUserQuestionOptimisticInputProvider } from '@renderer/components/chat/messages/tools/agent/AskUserQuestionOptimisticContext'
 import type { MessageListState } from '@renderer/components/chat/messages/types'
 import type {
   MessageListActions,
@@ -65,6 +65,8 @@ type Props = {
   onLocalRestoreChecked?: (unavailable: boolean) => void
 }
 
+const EMPTY_OPTIMISTIC_ASK_USER_INPUTS: Readonly<Record<string, unknown>> = Object.freeze({})
+
 const AgentSessionMessages = ({
   agentId,
   sessionId,
@@ -74,7 +76,7 @@ const AgentSessionMessages = ({
   activeAgent,
   partsByMessageId,
   streamingLayers,
-  optimisticAskUserQuestionInputsByToolCallId = {},
+  optimisticAskUserQuestionInputsByToolCallId = EMPTY_OPTIMISTIC_ASK_USER_INPUTS,
   isLoading,
   hasOlder = false,
   loadOlder,
@@ -209,7 +211,7 @@ const AgentSessionMessages = ({
     navigateToForkSource,
     scrollToBottomOnSend: true,
     messageNavigation,
-    workspacePath: workspacePath ?? session?.workspace?.path,
+    workspacePath: workspacePath ?? (session ? (session.environment?.path ?? session.workspace?.path) : undefined),
     messageTail,
     afterMessages
   })
