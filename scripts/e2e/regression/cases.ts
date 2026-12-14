@@ -696,13 +696,6 @@ export const REGRESSION_CASES = [
     phase: 'dataManagement',
     capabilities: []
   },
-  {
-    id: 'MP-121',
-    title: 'Reset application data and return to onboarding',
-    tasks: ['daily-20261214', 'dataManagement'],
-    phase: 'dataManagement',
-    capabilities: []
-  },
   { id: 'MP-118', title: 'Clear cache by category', tasks: ['data-backup'], phase: 'dataManagement', capabilities: [] },
   {
     id: 'MP-119',

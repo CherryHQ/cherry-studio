@@ -387,7 +387,12 @@ test.describe('Pi Durable turn authority in Electron', () => {
 
       afterTool.fail('Insufficient Balance')
       await expect(uiLocator(chat.composer, 'chat.composer.action.pause')).toBeHidden()
-      await expect(chat.message('FIRST_PARTIAL').getByRole('button', { name: /^Error occurred/ })).toBeVisible()
+      const failureBadge = chat
+        .message('FIRST_PARTIAL')
+        .getByTestId('completed-process-trigger')
+        .getByTestId('tool-group-error-badge')
+      await expect(failureBadge).toBeVisible()
+      await expect(failureBadge).toHaveText('1 failed')
       await expect(queuedPanel).toBeVisible()
       await expect(chat.message('QUEUED_QUESTION')).toHaveCount(0)
       await expect
