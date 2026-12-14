@@ -87,6 +87,7 @@ import { OpenClawService } from '@main/services/OpenClawService'
 import { OvmsManager } from '@main/services/OvmsManager'
 import { PdfTranslationService } from '@main/services/PdfTranslationService'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
+import { ProcessManager } from '@main/services/process'
 import { ProtocolService } from '@main/services/protocol/ProtocolService'
 import { ProviderRegistryUpdaterService } from '@main/services/ProviderRegistryUpdaterService'
 import { ProxyService } from '@main/services/proxy/ProxyService'
@@ -175,6 +176,7 @@ export const services = {
   FileObservationService,
   FileProcessingService,
   PowerService,
+  ProcessManager,
   RuntimeActivityService,
   RuntimeQuitConfirmationService,
   SelectionService,
