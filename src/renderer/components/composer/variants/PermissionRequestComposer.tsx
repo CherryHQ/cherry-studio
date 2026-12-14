@@ -2,6 +2,7 @@ import { ArrowUpRight, ChevronRight, Loader2, ShieldCheck, TriangleAlert } from 
 import { type ComponentType, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useHotkeys } from 'react-hotkeys-hook'
 import { useTranslation } from 'react-i18next'
+import useSWR from 'swr'
 import useSWRImmutable from 'swr/immutable'
 
 import {
@@ -11,7 +12,7 @@ import {
 } from '@cherrystudio/agent-runtime/tools'
 import { ScrollArea } from '@cherrystudio/ui'
 import { Button, Kbd, Textarea } from '@cherrystudio/ui'
-import { useQuery } from '@data/hooks/useDataApi'
+import { dataApiService } from '@data/DataApiService'
 import { loggerService } from '@logger'
 import { MessageDisclosure } from '@renderer/components/chat/messages/blocks/MessageDisclosure'
 import { TerminalOutput } from '@renderer/components/chat/messages/tools/agent/TerminalOutput'
@@ -305,21 +306,36 @@ function BuiltinPermissionPreview({ toolCall }: { toolCall: ToolCallView }) {
 
 type ConfigPreviewProps = { data?: ConfigPreview; failed: boolean }
 
+async function resolveKnowledgeWriteDestination(baseId: string, groupId: string): Promise<string | null> {
+  const visited = new Set<string>()
+  const segments: string[] = []
+  let currentId = groupId
+  while (!visited.has(currentId)) {
+    visited.add(currentId)
+    const item = await dataApiService.get(`/knowledge-items/${currentId}`)
+    if (!item || item.baseId !== baseId || item.type !== 'directory') return null
+
+    if (!item.groupId) {
+      segments.push(item.data.relativePath || getKnowledgeItemDisplayTitle(item))
+      return segments.reverse().join('/')
+    }
+    segments.push(getKnowledgeItemDisplayTitle(item))
+    currentId = item.groupId
+  }
+  return null
+}
+
 function KnowledgeWriteDestination({ baseId, groupId }: { baseId: string; groupId?: string }) {
   const { t } = useTranslation()
   const {
-    data: item,
+    data: folder,
     isLoading,
     error
-  } = useQuery('/knowledge-items/:id', {
-    params: { id: groupId ?? '' },
-    enabled: groupId !== undefined
-  })
-
-  const folder =
-    !error && item?.baseId === baseId && item.type === 'directory'
-      ? item.data.relativePath || getKnowledgeItemDisplayTitle(item)
-      : undefined
+  } = useSWR(
+    groupId === undefined ? null : ['knowledge-write-destination', baseId, groupId],
+    ([, base, group]) => resolveKnowledgeWriteDestination(base, group),
+    { revalidateOnFocus: false, revalidateOnReconnect: false, shouldRetryOnError: false }
+  )
 
   return (
     <li className="break-all">
@@ -327,7 +343,7 @@ function KnowledgeWriteDestination({ baseId, groupId }: { baseId: string; groupI
         ? t('agent.toolPermission.knowledge.root')
         : isLoading
           ? t('common.loading')
-          : folder || groupId}
+          : (!error && folder) || groupId}
     </li>
   )
 }
