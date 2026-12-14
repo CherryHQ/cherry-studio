@@ -626,6 +626,20 @@ describe('headless Ghostty engine', () => {
     return result
   }
 
+  it('counts and navigates a literal split across the active and history pages', () => {
+    const core = terminal()
+    core.resize(80, 24, 8, 16)
+    core.write('row\r\n'.repeat(572) + 'x'.repeat(79) + 'ab' + 'x'.repeat(2159))
+    core.openSearch('find', 'ab')
+    expect(finishSearch(core).count).toBe(1)
+    for (const direction of ['next', 'previous'] as const) {
+      expect(core.navigateSearch('find', direction).selected).toEqual({
+        index: 0,
+        range: { start: { x: 79, y: 572 }, end: { x: 0, y: 573 } }
+      })
+    }
+  })
+
   it('counts and visits a wrapped overlap match only once', () => {
     const core = terminal()
     core.resize(80, 24, 8, 16)

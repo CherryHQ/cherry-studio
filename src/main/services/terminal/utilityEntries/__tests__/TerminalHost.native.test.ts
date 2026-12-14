@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { appendFile, cp, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { beforeAll, describe, expect, it, vi } from 'vitest'
@@ -31,7 +33,7 @@ const launch = (script: string): Extract<TerminalLaunch, { kind: 'pipe' }> => ({
 })
 const logger = { debug() {}, info() {}, warn() {}, error() {} }
 
-function createHost(outputDelayMs = 0) {
+function createHost(outputDelayMs = 0, ghosttyDirectory = path.join(root, 'resources/terminal/ghostty')) {
   const host = new TerminalHost(
     {
       host: {
@@ -39,7 +41,7 @@ function createHost(outputDelayMs = 0) {
         generation: terminalGeneration.parse(randomUUID())
       },
       helperFile: path.join(root, 'resources/binaries', `${process.platform}-${process.arch}`, 'terminal-scope'),
-      ghosttyDirectory: path.join(root, 'resources/terminal/ghostty')
+      ghosttyDirectory
     },
     logger
   )
@@ -143,6 +145,43 @@ describe.skipIf(process.platform === 'win32')('TerminalHost real executions', { 
       await item.dispose()
     }
   })
+
+  it.each(['ghostty-vt.wasm', 'ghostty-write-pty.wasm'])(
+    'rejects a same-revision %s with different bytes before PTY launch',
+    async (file) => {
+      const directory = await mkdtemp(path.join(tmpdir(), 'ghostty-assets-'))
+      const item = createHost(0, directory)
+      try {
+        await cp(path.join(root, 'resources/terminal/ghostty'), directory, { recursive: true })
+        // An empty custom section preserves the WASM exports and embedded revision.
+        await appendFile(path.join(directory, file), Uint8Array.of(0, 1, 0))
+        await item.run({ kind: 'bind', context })
+        const receipt = await item.run({
+          kind: 'start',
+          id: terminalResourceId.parse(randomUUID()),
+          context,
+          retention: { kind: 'session' },
+          launch: {
+            kind: 'pty',
+            shell: 'bash',
+            file: '/bin/bash',
+            args: ['--noprofile', '--norc', '-c', 'exit 0'],
+            cwd: root,
+            env: { PATH: '/usr/bin:/bin' },
+            cols: 80,
+            rows: 24
+          }
+        })
+        expect(receipt).toMatchObject({
+          kind: 'resource',
+          resource: { process: { kind: 'lost', message: `${file} hash mismatch` } }
+        })
+      } finally {
+        await item.dispose()
+        await rm(directory, { recursive: true, force: true })
+      }
+    }
+  )
 
   it('preserves legacy mouse coordinates through PTY writes and wheel repetition', async () => {
     const item = createHost()
