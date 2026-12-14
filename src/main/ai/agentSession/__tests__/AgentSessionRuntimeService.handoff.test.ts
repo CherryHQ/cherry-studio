@@ -3,6 +3,7 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 
+import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -11,6 +12,7 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
@@ -18,6 +20,7 @@ import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeEvent } from '@main/ai/runtime/types'
 import type { StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManager'
+import { agentChatContextProvider } from '@main/ai/streamManager/context/AgentChatContextProvider'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
 import { createAiUsageCaptureContext } from '@main/ai/utils/usageCapture'
 import { BaseService } from '@main/core/lifecycle/BaseService'
@@ -26,6 +29,7 @@ import type { MessageSnapshot } from '@shared/data/types/message'
 import { IpcChannel } from '@shared/IpcChannel'
 import { AsyncEventQueue } from '@shared/utils/async'
 
+import { AgentLifecycleService } from '../../agents/AgentLifecycleService'
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
 
 const dbh = setupTestDatabase()
@@ -81,6 +85,7 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
   const starts: StartRuntimeTurnInput[] = []
   const failures: unknown[] = []
   const sent: string[] = []
+  const teardown: string[] = []
   const closeGate = Promise.withResolvers<void>()
   let blockClose = false
   let blockTrace = false
@@ -139,7 +144,12 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
           await traceGate.promise
         }
       },
+      stopTask: async (taskId) => {
+        teardown.push(`stop ${taskId}`)
+        return true
+      },
       close: async () => {
+        teardown.push('close')
         if (blockClose) await closeGate.promise
         queue.close()
       },
@@ -284,6 +294,7 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
     starts,
     failures,
     sent,
+    teardown,
     open,
     openB,
     closeGate,
@@ -631,16 +642,7 @@ it('settles an interactive launching reply and opens one bottom row per backgrou
   expect(f.service.isSessionBusy('root')).toBe(false)
 })
 
-it('records the waking connection model on a background result row while a model switch waits for its rebuild', async () => {
-  const f = await fixture()
-  const finish = f.openB()
-  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
-  await f.project('launch', 'Delegated review', ['spawn-a'])
-  await f.emit({ type: 'background-work-state', active: true })
-  await f.emit({ type: 'background-results', result: { status: 'confirmed', value: ['spawn-a'] } })
-  await f.emit({ type: 'turn-complete' })
-  await finish()
-
+function addOtherModel() {
   dbh.db
     .insert(userModelTable)
     .values({
@@ -653,39 +655,21 @@ it('records the waking connection model on a background result row while a model
       orderKey: 'a1'
     })
     .run()
-  dbh.db.update(agentSessionTable).set({ model: 'test::other' }).where(eq(agentSessionTable.id, 'root')).run()
-  const switched: MessageSnapshot = { ...snapshot, model: { id: 'other', name: 'Other', provider: 'test' } }
-  const followup = messages.saveMessage({
-    sessionId: 'root',
-    parentId: f.replyB.id,
-    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Follow-up' }] } }
-  })
-  const followupReply = messages.saveMessage({
-    sessionId: 'root',
-    parentId: followup.id,
-    message: { role: 'assistant', status: 'pending', data: { parts: [] }, messageSnapshot: switched }
-  })
-  const handle = f.service.beginTurn({
-    sessionId: 'root',
-    topicId: 'agent-session:root',
-    agentId: 'agent',
-    agentType: 'pi-durable',
-    modelId: 'test::other',
-    assistantMessageId: followupReply.id,
-    traceId: 'b'.repeat(32),
-    userMessage: followup,
-    messageSnapshot: switched
-  })
-  void f.open({
-    request: {
-      conversation: { id: 'root', topicId: 'agent-session:root' },
-      trigger: 'submit-message',
-      messageId: followupReply.id,
-      runtime: { kind: 'agent-session', sessionId: 'root', turnId: handle.turnId }
-    },
-    abortController: handle.abortController,
-    listeners: handle.listeners
-  })
+}
+
+it('records the waking connection model on a background result row while a model change waits for its rebuild', async () => {
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.project('launch', 'Delegated review', ['spawn-a'])
+  await f.emit({ type: 'background-work-state', active: true })
+  await f.emit({ type: 'background-results', result: { status: 'confirmed', value: ['spawn-a'] } })
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+
+  addOtherModel()
+  dbh.db.update(agentTable).set({ model: 'test::other' }).where(eq(agentTable.id, 'agent')).run()
+  await f.service['handleAgentUpdated']('agent', { model: 'test::other' }, agentService.getAgent('agent')!)
 
   await f.emit({
     type: 'autonomous-turn-state',
@@ -693,7 +677,6 @@ it('records the waking connection model on a background result row while a model
     origin: { kind: 'background-work' },
     sourceToolCallIds: ['spawn-a']
   })
-  f.suspended.resolve()
   await vi.waitFor(() => expect(f.starts).toHaveLength(1))
   const finishWake = f.open(f.starts[0])
   await f.project('summary', 'Reviewer finished')
@@ -701,12 +684,149 @@ it('records the waking connection model on a background result row while a model
   await f.emit({ type: 'autonomous-turn-state', state: 'finished' })
   await finishWake()
 
-  // The follow-up still waits: the connection that wrote the result runs the launch model.
-  expect(f.sent).toEqual([f.user.id])
   const wake = messages.getSessionMessage('root', f.starts[0].request.messageId!)
   expect(texts(wake.id)).toEqual(['Reviewer finished'])
   expect(wake.modelId).toBe('test::model')
   expect(wake.messageSnapshot).toEqual(snapshot)
+})
+
+it('starts a message sent after a model switch at once on the connection background work holds and records its model', async () => {
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.project('launch', 'Delegated review', ['spawn-a'])
+  await f.emit({ type: 'background-work-state', active: true })
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+
+  addOtherModel()
+  dbh.db.update(agentSessionTable).set({ model: 'test::other' }).where(eq(agentSessionTable.id, 'root')).run()
+  MockApplicationUtils.setService('AgentSessionRuntimeService', f.service)
+  const subscriber = {
+    id: 'test:subscriber',
+    onChunk: () => {},
+    onDone: () => {},
+    onPaused: () => {},
+    onError: () => {},
+    isAlive: () => true
+  }
+  const prepared = await agentChatContextProvider.prepareAgentSessionDispatch(
+    subscriber,
+    {
+      topicId: 'agent-session:root',
+      trigger: 'submit-message',
+      userMessageParts: [{ type: 'text', text: 'Follow-up' }]
+    },
+    {}
+  )
+  const [followup] = prepared.models
+  const replyId = followup.request.messageId!
+  expect(messages.getSessionMessage('root', replyId)).toMatchObject({
+    modelId: 'test::model',
+    messageSnapshot: { model: snapshot.model }
+  })
+
+  const finishFollowup = f.open({
+    request: followup.request,
+    abortController: followup.abortController,
+    listeners: prepared.listeners
+  })
+  // The rebuild would end the background work, so the held connection takes the message at once.
+  await vi.waitFor(() => expect(f.sent).toHaveLength(2))
+  // A message queued behind it runs on the same held connection.
+  await agentChatContextProvider.prepareAgentSessionDispatch(
+    subscriber,
+    {
+      topicId: 'agent-session:root',
+      trigger: 'submit-message',
+      userMessageParts: [{ type: 'text', text: 'Queued' }],
+      followUp: true
+    },
+    {}
+  )
+  await f.project('followup', 'Answered on the launch model')
+  await f.emit({ type: 'turn-complete' })
+  await finishFollowup()
+
+  const reply = messages.getSessionMessage('root', replyId)
+  expect(texts(reply.id)).toEqual(['Answered on the launch model'])
+  expect(reply).toMatchObject({ status: 'success', modelId: 'test::model', messageSnapshot: { model: snapshot.model } })
+  await vi.waitFor(() => expect(f.starts).toHaveLength(1))
+  expect(messages.getSessionMessage('root', f.starts[0].request.messageId!)).toMatchObject({
+    modelId: 'test::model',
+    messageSnapshot: { model: snapshot.model }
+  })
+  expect(f.failures).toEqual([])
+})
+
+it('archives a session with a running background task by stopping the task before closing', async () => {
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.project('launch', 'Delegated review', ['spawn-a'])
+  await f.emit({ type: 'background-tasks', tasks: [{ id: 'task-a', type: 'agent', description: 'Review' }] })
+  await f.emit({ type: 'background-work-state', active: true })
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+  MockApplicationUtils.setService('AgentSessionRuntimeService', f.service)
+  MockApplicationUtils.setService('AgentSessionDeliveryService', { kick: () => {} })
+  MockApplicationUtils.setService('ClaudeCodeWarmQueryManager', { close: async () => {} })
+  const streams = application.get('AiStreamManager')
+  MockApplicationUtils.setService('AiStreamManager', {
+    ...streams,
+    withDispatchLock: (_topicId: string, operation: () => Promise<unknown>) => operation(),
+    hasUnsettledTopicWork: () => false
+  })
+
+  await expect(new AgentLifecycleService().archiveSessions(['root'])).resolves.toEqual({ deletedIds: ['root'] })
+
+  expect(f.teardown).toEqual(['stop task-a', 'close'])
+  expect(f.service.inspect('root')).toBeUndefined()
+  expect(
+    dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'root')).get()?.deletedAt
+  ).not.toBeNull()
+})
+
+it('opens the editor while a background task runs, and edits or reassigns only after the work is stopped', async () => {
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.project('launch', 'Delegated review', ['spawn-a'])
+  await f.emit({ type: 'background-tasks', tasks: [{ id: 'task-a', type: 'agent', description: 'Review' }] })
+  await f.emit({ type: 'background-work-state', active: true })
+  MockApplicationUtils.setService('ClaudeCodeWarmQueryManager', { close: async () => {} })
+  // Stopping must not close the connection under a running turn.
+  await expect(f.service.stopBackgroundWork('root')).rejects.toMatchObject({ reason: 'busy' })
+  expect(f.teardown).toEqual([])
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+  dbh.db
+    .insert(agentTable)
+    .values({ id: 'other', type: 'pi-durable', name: 'Other', instructions: '', model: 'test::model', orderKey: 'a1' })
+    .run()
+  vi.spyOn(application, 'isReady').mockReturnValue(true)
+  MockApplicationUtils.setService('AgentSessionRuntimeService', f.service)
+  const lifecycle = new AgentLifecycleService()
+  const driver = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')!
+  runtimeDriverRegistry.register({ ...driver, isForkCheckpoint: () => true, fork: async () => ({}) as never })
+
+  const draft = await f.service.getEditTarget('root', f.user.id)
+  expect(draft).toMatchObject({ messageId: f.user.id })
+  expect(() => f.service.assertSessionEditable('root')).toThrow(expect.objectContaining({ reason: 'busy' }))
+  await expect(lifecycle.reassignSession('root', { agentId: 'other' })).rejects.toMatchObject({
+    code: 'RESOURCE_LOCKED'
+  })
+  // A history change the editor did not see still rejects the edit, before any task is stopped.
+  await expect(
+    f.service.stopBackgroundWorkForEdit('root', { messageId: f.user.id, version: 'stale' })
+  ).rejects.toMatchObject({ reason: 'history_changed' })
+  expect(f.teardown).toEqual([])
+
+  await f.service.stopBackgroundWorkForEdit('root', draft)
+
+  expect(f.teardown).toEqual(['stop task-a', 'close'])
+  expect(() => f.service.assertSessionEditable('root')).not.toThrow()
+  await expect(lifecycle.reassignSession('root', { agentId: 'other' })).resolves.toMatchObject({ agentId: 'other' })
 })
 
 it('keeps a background task running after its launching row is deleted and opens its result at the bottom', async () => {

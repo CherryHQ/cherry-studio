@@ -44,6 +44,7 @@ describe('archive Agent conversations confirmation', () => {
     })
     expect(await screen.findByRole('dialog')).toHaveTextContent('Archive all conversations of “Alpha Agent” (3 total)?')
     expect(screen.getByRole('dialog')).toHaveTextContent('The Agent will be kept.')
+    expect(screen.getByRole('dialog')).toHaveTextContent('Background tasks still running in them will be stopped.')
     expect(request).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: choice === 'confirm' ? 'Archive' : 'Cancel' }))
     await expect(result).resolves.toBe(choice === 'confirm')

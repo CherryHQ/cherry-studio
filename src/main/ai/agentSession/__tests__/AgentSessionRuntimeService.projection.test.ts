@@ -587,7 +587,7 @@ it.each(['background work', 'pending input', 'idle declaration absent', 'remote-
     if (condition !== 'idle declaration absent') connection.isIdleForStop = () => true
     if (condition === 'background work') {
       await f.emit({ type: 'background-work-state', active: true })
-      expect(f.service.isSessionBusyForArchive('root')).toBe(true)
+      expect(entry.runtimeState.connection).toMatchObject({ occupancy: { background: expect.anything() } })
     }
     if (condition === 'pending input') {
       const steer = savedUser(f.reply.id, 'Steer awaiting native admission')

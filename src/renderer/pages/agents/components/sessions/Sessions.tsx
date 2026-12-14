@@ -7,6 +7,7 @@ import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
 import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/actions/actionMenuItems'
 import { archiveAgentSessionsPopup } from '@renderer/components/chat/archiveAgentSessionsPopup'
+import { archiveBackgroundTasksPopup } from '@renderer/components/chat/archiveBackgroundTasksPopup'
 import {
   deleteConversationOwnerPopup,
   permanentDeletePopup
@@ -677,6 +678,7 @@ const Sessions = ({
 
   const handleDeleteSession = useCallback(
     async (id: string) => {
+      if (!(await archiveBackgroundTasksPopup.confirm([id], t))) return
       const { deletedSession, replacement, wasActive, preservesFileWorkspace } = planSessionRemoval(id)
 
       const performDelete = async () => {

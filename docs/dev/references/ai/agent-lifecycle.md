@@ -87,8 +87,12 @@ existing sticky-binding detachment policy.
 
 ## Admission and concurrency
 
-Archive rejects unsettled generation, including terminal persistence and runtime
-background work. Idle connections and warm preloads can be closed and drained. Agent-only
+Archive rejects unsettled generation, including terminal persistence. Runtime background
+work alone does not reject it: archive and delete first stop each running background task
+through its connection, so the task records a stopped status, and then close the connection.
+Restoring an archived session does not restart its tasks, so the desktop asks before archiving
+selected conversations that run background tasks and names them.
+Idle connections and warm preloads can be closed and drained. Agent-only
 archive checks its associated Sessions too; retaining Sessions is not permission
 to interrupt their generation.
 

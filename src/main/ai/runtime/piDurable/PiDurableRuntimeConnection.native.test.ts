@@ -1935,6 +1935,9 @@ describe('desktop Pi Durable connection', () => {
     }
   })
 
+  function lastUser(call: { messages: readonly { role: string }[] }) {
+    return JSON.stringify(call.messages.findLast((entry) => entry.role === 'user'))
+  }
   function message(text: string) {
     return messages.saveMessage({
       sessionId: input.sessionId,
@@ -5115,6 +5118,204 @@ Instructions.
     expect(messages.getSessionMessage(sessionId, selected.id).data.parts).toEqual(selected.data.parts)
     expect(messages.getSessionMessage(sessionId, plain.id).data.parts).toEqual(plain.data.parts)
   })
+
+  it('runs a turn on the connection a background child holds after a rebuild-requiring change, then rebuilds', async () => {
+    const { sessionId } = input
+    const childGate = gate()
+    let childSession = ''
+    script = respondingModel((call) => {
+      const all = JSON.stringify(call.messages)
+      if (call.sessionId === childSession || (!childSession && all.includes('You are a subagent'))) {
+        childSession = call.sessionId!
+        return childGate.wait(assistantReply('child result'))
+      }
+      if (JSON.stringify(call.messages.at(-1)).includes('delegate'))
+        return assistantReply(
+          [toolCallPart('spawn', 'subagent', { description: 'scan', prompt: 'task', background: true })],
+          'toolUse'
+        )
+      const last = lastUser(call)
+      if (last.includes('Background subagent update')) return assistantReply('parent summary')
+      if (last.includes('while the scan runs')) return assistantReply('answered on the held connection')
+      if (last.includes('after the scan')) return assistantReply('answered on the rebuilt connection')
+      return assistantReply('Parent waiting')
+    })
+    const connect = driver.connect.bind(driver)
+    vi.spyOn(driver, 'connect').mockImplementation(async (next) => {
+      const connection = await connect(next)
+      connections.push(connection)
+      return connection
+    })
+    BaseService.resetInstances()
+    const service = new AgentSessionRuntimeService()
+    const replies = new Map<string, Promise<void>>()
+    function persist(id: string, turnId: string, signal: AbortSignal, listeners: StartRuntimeTurnInput['listeners']) {
+      const source = service.openTurnStream({ sessionId, turnId, signal })
+      const settled = pipeMessageStream(
+        source,
+        signal,
+        { id, role: 'assistant' },
+        () => {},
+        () => {},
+        () => {}
+      ).then(async ({ finalMessage }) => {
+        for (const listener of listeners) await listener.onDone({ status: 'success', finalMessage })
+      })
+      replies.set(id, settled)
+      return settled
+    }
+    MockApplicationUtils.setService('AiStreamManager', {
+      getInteractionWindow: () => undefined,
+      retireToolApproval: () => false,
+      startRuntimeTurn: ({ request, abortController, listeners }: StartRuntimeTurnInput) =>
+        persist(request.messageId!, request.runtime!.turnId, abortController!.signal, listeners),
+      drainRuntimeReply: async (_topicId: string, id: string) => {
+        await replies.get(id)
+      },
+      pauseRuntimeTurn: () => {}
+    })
+    const turn = (text: string) => {
+      const user = message(text)
+      const assistant = messages.saveMessage({
+        sessionId,
+        parentId: user.id,
+        message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+      const run = service.beginTurn({
+        ...input,
+        agentType: 'pi-durable',
+        topicId: `agent-session:${sessionId}`,
+        assistantMessageId: assistant.id,
+        userMessage: user
+      })
+      return { assistant, settled: persist(assistant.id, run.turnId, run.abortController.signal, run.listeners) }
+    }
+    const prompts = (text: string) =>
+      script.calls.filter((call) => lastUser(call).includes(text)).map((call) => call.systemPrompt)
+    try {
+      await service._doInit()
+      sharedHosts()
+      await turn('delegate').settled
+      await childGate.reached
+      expect(connections).toHaveLength(1)
+
+      // A rebuild-requiring change: the next connection would carry a new prompt.
+      snapshot = { ...snapshot, signature: 'changed' }
+      mocks.prompt.mockResolvedValue({ base: { kind: 'custom', content: 'You are Cherry, rebuilt.' }, blocks: [] })
+      const held = turn('while the scan runs')
+      await held.settled
+      expect(messages.getSessionMessage(sessionId, held.assistant.id)).toMatchObject({
+        status: 'success',
+        data: { parts: expect.arrayContaining([expect.objectContaining({ text: 'answered on the held connection' })]) }
+      })
+      expect(prompts('while the scan runs')).toEqual([expect.stringContaining('You are Cherry.')])
+      expect(connections).toHaveLength(1)
+
+      childGate.open()
+      await expect
+        .poll(() => script.calls.some((call) => lastUser(call).includes('Background subagent update')), CHILD_WAIT)
+        .toBe(true)
+      await expect.poll(() => service.heldConnectionModel(sessionId), CHILD_WAIT).toBeUndefined()
+
+      await turn('after the scan').settled
+      expect(prompts('after the scan')).toEqual([expect.stringContaining('You are Cherry, rebuilt.')])
+      expect(connections).toHaveLength(2)
+    } finally {
+      childGate.open()
+      await service._doDestroy()
+      MockApplicationUtils.resetServices()
+    }
+  }, 30_000)
+
+  it('stops a background child for an edit, saving the task as stopped in the version the edit continues from', async () => {
+    const { sessionId } = input
+    const childGate = gate()
+    let childSession = ''
+    script = respondingModel((call) => {
+      const all = JSON.stringify(call.messages)
+      if (call.sessionId === childSession || (!childSession && all.includes('You are a subagent'))) {
+        childSession = call.sessionId!
+        return childGate.wait(assistantReply('child result'))
+      }
+      if (JSON.stringify(call.messages.at(-1)).includes('delegate'))
+        return assistantReply(
+          [toolCallPart('spawn', 'subagent', { description: 'scan', prompt: 'task', background: true })],
+          'toolUse'
+        )
+      if (lastUser(call).includes('Background subagent update')) return assistantReply('parent summary')
+      return assistantReply('Parent waiting')
+    })
+    const connect = driver.connect.bind(driver)
+    vi.spyOn(driver, 'connect').mockImplementation(async (next) => {
+      const connection = await connect(next)
+      connections.push(connection)
+      return connection
+    })
+    BaseService.resetInstances()
+    const service = new AgentSessionRuntimeService()
+    const started: string[] = []
+    function persist(id: string, turnId: string, signal: AbortSignal, listeners: StartRuntimeTurnInput['listeners']) {
+      started.push(id)
+      const source = service.openTurnStream({ sessionId, turnId, signal })
+      return pipeMessageStream(
+        source,
+        signal,
+        { id, role: 'assistant' },
+        () => {},
+        () => {},
+        () => {}
+      ).then(async ({ finalMessage }) => {
+        for (const listener of listeners) await listener.onDone({ status: 'success', finalMessage })
+      })
+    }
+    MockApplicationUtils.setService('AiStreamManager', {
+      getInteractionWindow: () => undefined,
+      retireToolApproval: () => false,
+      startRuntimeTurn: ({ request, abortController, listeners }: StartRuntimeTurnInput) =>
+        persist(request.messageId!, request.runtime!.turnId, abortController!.signal, listeners),
+      drainRuntimeReply: async () => {},
+      pauseRuntimeTurn: () => {}
+    })
+    MockApplicationUtils.setService('ClaudeCodeWarmQueryManager', { close: async () => {} })
+    try {
+      await service._doInit()
+      sharedHosts()
+      const user = message('delegate')
+      const assistant = messages.saveMessage({
+        sessionId,
+        parentId: user.id,
+        message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+      const run = service.beginTurn({
+        ...input,
+        agentType: 'pi-durable',
+        topicId: `agent-session:${sessionId}`,
+        assistantMessageId: assistant.id,
+        userMessage: user
+      })
+      await persist(assistant.id, run.turnId, run.abortController.signal, run.listeners)
+      await childGate.reached
+      const editVersion = () => messages.readEditSnapshotTx(dbh.db, sessionId, user.id).version
+      const before = editVersion()
+
+      const version = await service.stopBackgroundWorkForEdit(sessionId, { messageId: user.id, version: before })
+
+      // The stopped card changes the history an edit reads, so the edit continues from the new version.
+      expect(version).not.toBe(before)
+      expect(version).toBe(editVersion())
+      expect(service.inspect(sessionId)).toBeUndefined()
+      const cards = messages
+        .getSessionMessage(sessionId, assistant.id)
+        .data.parts?.filter((part) => part.type === 'data-agent-task-event')
+      expect(cards?.map((card) => card.data.status)).toEqual(['stopped'])
+      expect(started).toEqual([assistant.id])
+      expect(script.calls.some((call) => lastUser(call).includes('Background subagent update'))).toBe(false)
+    } finally {
+      childGate.open()
+      await service._doDestroy()
+      MockApplicationUtils.resetServices()
+    }
+  }, 30_000)
 
   it('saves a truncated Skill reply and completes its queued follow-up independently', async () => {
     const { sessionId } = input

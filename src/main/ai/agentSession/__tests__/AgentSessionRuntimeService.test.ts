@@ -3194,7 +3194,7 @@ describe('AgentSessionRuntimeService', () => {
       await reader.cancel().catch(() => undefined)
     })
 
-    it('waits for background work to release before rebuilding for a fresh turn', async () => {
+    it('runs a fresh turn on the connection background work holds, then rebuilds once the work ends', async () => {
       const firstConnection = {
         ...createAsyncQueue<any>(),
         send: vi.fn(),
@@ -3218,45 +3218,46 @@ describe('AgentSessionRuntimeService', () => {
       service.markTurnTerminal('session-1', 'success')
       ;(service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: true }, firstConnection)
 
-      const handle = service.beginTurn({
+      const held = service.beginTurn({
         ...baseTurnInput,
         modelId: switchedModelId,
         userMessage: userMessage('user-2')
       })
-      const stream = openChunkStream(service, {
+      const heldReader = openChunkStream(service, {
         sessionId: 'session-1',
-        turnId: handle.turnId,
+        turnId: held.turnId,
         signal: new AbortController().signal
-      })
-      const reader = stream.getReader()
-      await expect(reader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
-      await vi.waitFor(() =>
-        expect(firstConnection.reconcile).toHaveBeenCalledWith({
-          modelId: switchedModelId,
-          reasoningEffort: 'default',
-          serviceTier: 'standard',
-          knowledgeBaseIds: [],
-          fastMode: false,
-          headless: false,
-          useAgentDefaultModel: false
-        })
-      )
+      }).getReader()
+      await expect(heldReader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
 
-      // Connection A is still owned by background work. The fresh B turn must remain unadmitted
-      // until that ownership is released; otherwise its input would execute with A's frozen config.
-      expect(entry.runtimeState.execution).toMatchObject({ kind: 'turn', reply: { admission: 'pending' } })
-      expect(firstConnection.send).not.toHaveBeenCalled()
+      // A rebuild would end the background work, so connection A takes the message at once.
+      await vi.waitFor(() =>
+        expect(firstConnection.send).toHaveBeenCalledWith(expect.objectContaining({ message: userMessage('user-2') }))
+      )
+      expect(firstConnection.reconcile).toHaveBeenCalledWith(expect.objectContaining({ modelId: switchedModelId }))
       expect(firstConnection.close).not.toHaveBeenCalled()
       expect(connect).not.toHaveBeenCalled()
+      service.markTurnTerminal('session-1', 'success')
       ;(service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: false }, firstConnection)
 
+      const next = service.beginTurn({
+        ...baseTurnInput,
+        modelId: switchedModelId,
+        userMessage: userMessage('user-3')
+      })
+      const nextReader = openChunkStream(service, {
+        sessionId: 'session-1',
+        turnId: next.turnId,
+        signal: new AbortController().signal
+      }).getReader()
       await vi.waitFor(() =>
-        expect(secondConnection.send).toHaveBeenCalledWith(expect.objectContaining({ message: userMessage('user-2') }))
+        expect(secondConnection.send).toHaveBeenCalledWith(expect.objectContaining({ message: userMessage('user-3') }))
       )
       expect(firstConnection.close).toHaveBeenCalledOnce()
       expect(connect).toHaveBeenCalledWith(expect.objectContaining({ modelId: switchedModelId }))
 
-      await reader.cancel().catch(() => undefined)
+      await heldReader.cancel().catch(() => undefined)
+      await nextReader.cancel().catch(() => undefined)
     })
 
     it('never reconciles under an admitted streaming turn', async () => {
@@ -3591,7 +3592,8 @@ describe('AgentSessionRuntimeService', () => {
 
       ;(service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: true })
       expect(service.isSessionBusy('session-1')).toBe(false)
-      expect(service.isSessionBusyForArchive('session-1')).toBe(true)
+      // Background work alone does not hold the session: deleting or archiving stops it first.
+      expect(service.isSessionBusyForArchive('session-1')).toBe(false)
       expect(service.inspect('session-1')).toBeDefined()
       expect(entry.runtimeState.execution.kind).not.toBe('autonomous-turn')
 
@@ -3601,7 +3603,6 @@ describe('AgentSessionRuntimeService', () => {
 
       ;(service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: false })
       expect(service.isSessionBusy('session-1')).toBe(false)
-      expect(service.isSessionBusyForArchive('session-1')).toBe(false)
       expect(entry.runtimeState.execution.kind).not.toBe('autonomous-turn')
       void service.closeSession('session-1')
       expect(service.inspect('session-1')).toBeUndefined()

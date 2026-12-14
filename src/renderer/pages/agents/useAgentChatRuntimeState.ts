@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import type { ToastConfig } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { useStopBackgroundWorkConfirmation } from '@renderer/components/chat/agent/useStopBackgroundWorkConfirmation'
 import {
   isAskUserQuestionToolName,
   parseAskUserQuestionToolInput
@@ -540,6 +541,7 @@ export function useAgentChatRuntimeState({
   })
 
   const sessionClosing = useSharedCacheValue(AGENT_SESSION_CLOSING_CACHE_KEY(sessionId)) === true
+  const backgroundWork = useStopBackgroundWorkConfirmation(sessionId)
   const editBusy = isPending || sessionClosing || editPending || toolApprovalComposerOverrides.length > 0
   const cancelEditing = useCallback(() => {
     if (!editRequestRef.current) setEditDraft(undefined)
@@ -566,18 +568,24 @@ export function useAgentChatRuntimeState({
       if (!editing || editBusy || editRequestRef.current) return false
       editRequestRef.current = true
       setEditPending(true)
-      const input = { text: message?.text ?? '', options, editTarget: editing }
       const activation = editActivationRef.current
       try {
-        const confirmed = await popup.confirm({
-          title: t('agent.edit_resend.save'),
-          content: t('agent.edit_resend.warning'),
-          okText: t('agent.edit_resend.save'),
-          cancelText: t('common.cancel'),
-          okButtonProps: { danger: true }
-        })
-        if (!confirmed || editActivationRef.current !== activation || currentSessionRef.current !== sessionId)
+        // Editing ends the session's background work, so the one confirmation also stops it.
+        const editTarget =
+          backgroundWork.tasks.length > 0
+            ? await backgroundWork.confirmEdit(editing)
+            : (await popup.confirm({
+                  title: t('agent.edit_resend.save'),
+                  content: t('agent.edit_resend.warning'),
+                  okText: t('agent.edit_resend.save'),
+                  cancelText: t('common.cancel'),
+                  okButtonProps: { danger: true }
+                }))
+              ? editing
+              : undefined
+        if (!editTarget || editActivationRef.current !== activation || currentSessionRef.current !== sessionId)
           return false
+        const input = { text: message?.text ?? '', options, editTarget }
         const index = uiMessages.findIndex((item) => item.id === editing.messageId)
         if (index >= 0) {
           setResendingHistory({
@@ -597,7 +605,7 @@ export function useAgentChatRuntimeState({
         setEditPending(false)
       }
     },
-    [editBusy, editing, reportEditError, send, sessionId, t, uiMessages]
+    [backgroundWork, editBusy, editing, reportEditError, send, sessionId, t, uiMessages]
   )
 
   const composerContext = useMemo<ComposerContextValue>(
