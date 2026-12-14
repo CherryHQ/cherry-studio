@@ -1,11 +1,16 @@
 import { chromium } from '@playwright/test'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
-
 import { caseDefinition } from '../../../../scripts/e2e/regression/cases'
 import { captureCherryInAuthorizationUrl, CHERRYIN_CALLBACK } from '../../../../scripts/e2e/regression/debugBridge'
 import { expect, test } from '../fixture'
-import { selectChatModel, sendChatMarker } from '../helpers/chat'
+import {
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  findAgentGroupHeader,
+  selectChatModel,
+  sendChatMarker
+} from '../helpers/chat'
 import { closeSettings, openSettingsSection } from '../helpers/settings'
 import { prepareScenario } from '../setup'
 
@@ -95,44 +100,25 @@ test(...caseDefinition('M-01'), async ({ app, mainWindow: page }, testInfo) => {
       await closeSettings(page)
 
       const name = app.resourceName('CherryIN conversation')
-      const created = await page.evaluate(
-        (name) =>
-          window.api.dataApi.request({ id: 'm01-assistant', method: 'POST', path: '/assistants', body: { name } }),
-        name
-      )
-      expect(created.status).toBe(201)
-      const assistantId = AssistantSchema.parse(created.data).id
+      const agent = await createRegressionAgent(page, { name })
+      const assistantId = agent.id
       try {
-        const topic = await page.evaluate(
-          (assistantId) =>
-            window.api.dataApi.request({
-              id: 'm01-topic',
-              method: 'POST',
-              path: '/topics',
-              body: { name: 'CherryIN setup', assistantId }
-            }),
-          assistantId
-        )
-        expect(topic.status).toBe(201)
+        const session = await createRegressionSession(page, { agentId: assistantId, name: 'CherryIN setup' })
         await page.reload()
         await prepareScenario(page)
-        const row = page.locator('[data-ui~="chat.group-header"]').filter({ hasText: name }).first()
+        const row = findAgentGroupHeader(page.locator('[data-ui~="agent.view"]:visible'), name)
         await row.hover()
-        await row.getByRole('button', { name: 'New Chat', exact: true }).press('Enter')
+        await row.getByRole('button', { name: 'New task', exact: true }).press('Enter')
         await selectChatModel(page, MODEL, 'cherryin')
         await sendChatMarker(
           page,
           'Reply with exactly CHERRYIN_CHAT_PASS and nothing else.',
           'CHERRYIN_CHAT_PASS',
-          false
+          false,
+          session.id
         )
       } finally {
-        const removed = (await page.evaluate(
-          (assistantId) =>
-            window.api.ipcApi.request('trash.assistant.delete_permanently', { assistantId, deleteTopics: true }),
-          assistantId
-        )) as { ok: boolean; data?: { deleted: boolean } }
-        expect(removed.ok && removed.data?.deleted).toBe(true)
+        await deleteRegressionAgentPermanently(page, assistantId)
       }
     })
   } finally {

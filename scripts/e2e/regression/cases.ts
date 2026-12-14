@@ -72,13 +72,6 @@ export const REGRESSION_CASES = [
     tasks: ['error-recovery', 'chat-stream-failure', 'claude-stream-failure']
   },
   {
-    id: 'MP-42',
-    capabilities: [],
-    phase: 'modelsAndAssistants',
-    title: 'Clear chat messages',
-    tasks: ['chat-core', 'clear-chat-messages']
-  },
-  {
     id: 'MP-17',
     title: 'Error messages and one-click recovery',
     tasks: ['error-recovery', 'chat-error-recovery'],
@@ -377,13 +370,6 @@ export const REGRESSION_CASES = [
     capabilities: []
   },
   {
-    id: 'MP-29',
-    title: 'Branch messages and copy to a new chat',
-    tasks: ['chat-core'],
-    phase: 'chatCore',
-    capabilities: []
-  },
-  {
     id: 'MP-30',
     title: 'Manage context (/context, /compact, /clear)',
     tasks: ['chat-core'],
@@ -614,20 +600,6 @@ export const REGRESSION_CASES = [
   {
     id: 'MP-22',
     title: 'Edit, sort, pin, and delete assistants',
-    tasks: ['assistants'],
-    phase: 'assistants',
-    capabilities: []
-  },
-  {
-    id: 'MP-23',
-    title: 'Export and import assistants',
-    tasks: ['assistants'],
-    phase: 'assistants',
-    capabilities: ['desktopAutomation']
-  },
-  {
-    id: 'MP-25',
-    title: 'Move chats to other assistants',
     tasks: ['assistants'],
     phase: 'assistants',
     capabilities: []

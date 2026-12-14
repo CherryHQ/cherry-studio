@@ -3,11 +3,8 @@ import { join, parse } from 'node:path'
 
 import type { Page } from '@playwright/test'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
-import { MessageSchema, type BranchMessagesResponse } from '@shared/data/types/message'
+import { AgentSessionMessageEntitySchema } from '@shared/data/api/schemas/agentSessionMessages'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { caseDefinition } from '../../../../scripts/e2e/regression/cases'
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
@@ -15,10 +12,18 @@ import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/scre
 import { chooseNativeFile } from '../../../../scripts/e2e/regression/systemAutomation'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
 import { test, expect } from '../fixture'
-import { openAttachmentPicker, sendChatMarker, submitChatMarker } from '../helpers/chat'
-import { selectSidebarApp } from '../helpers/navigation'
+import {
+  CHAT_MODE_DISABLED_TOOLS,
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  openAttachmentPicker,
+  openRegressionSessionInSidebar,
+  readSessionMessages,
+  sendChatMarker,
+  submitChatMarker
+} from '../helpers/chat'
 import { closeSettings, openSettingsSection, openWebSearchProviderConfiguration } from '../helpers/settings'
-import { revealVirtualized } from '../helpers/virtualList'
 import { chatEfficiency } from '../scenarios/chatEfficiency'
 import { chatImageGeneration } from '../scenarios/chatImageGeneration'
 import { codeBlockToolbar } from '../scenarios/codeBlockToolbar'
@@ -27,7 +32,6 @@ import { dragDropPasteAttachments } from '../scenarios/dragDropPasteAttachments'
 import { imageAttachments } from '../scenarios/imageAttachments'
 import { manageChatContext } from '../scenarios/manageChatContext'
 import { mcpPromptsAndResources } from '../scenarios/mcpPromptsAndResources'
-import { messageBranches } from '../scenarios/messageBranches'
 import { messageOperations } from '../scenarios/messageOperations'
 import { messageTokenDetails } from '../scenarios/messageTokenDetails'
 import { polishPrompt } from '../scenarios/polishPrompt'
@@ -107,30 +111,15 @@ test(...caseDefinition('MP-09'), async ({ app, mainWindow: page }, testInfo) => 
       { providerId, config }
     )
     expect(created).toEqual([201, 200, 201])
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'mp09-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, config.chatModel) }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topic = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({
-          id: 'mp09-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { name, assistantId }
-        }),
-      { name: topicName, assistantId }
-    )
-    expect(topic.status).toBe(201)
-    const topicId = TopicSchema.parse(topic.data).id
+    const uniqueModelId = createUniqueModelId(providerId, config.chatModel)
+    const agent = await createRegressionAgent(page, { name: assistantName, model: uniqueModelId })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, {
+      agentId: assistantId,
+      name: topicName,
+      model: uniqueModelId
+    })
+    const topicId = session.id
     const image = await page.evaluate((text) => {
       const canvas = document.createElement('canvas')
       canvas.width = 900
@@ -148,21 +137,11 @@ test(...caseDefinition('MP-09'), async ({ app, mainWindow: page }, testInfo) => 
     await writeFile(unsupportedPath, Buffer.from([0, 255, 0, 255]))
 
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    // Reload restores the last topic-sidebar state, and the seeded profile starts with it
-    // hidden, so the group list is not rendered until the sidebar is shown.
-    const topics = chat.locator('[data-ui~="chat.topic-list"]:visible')
-    if (!(await topics.isVisible())) await chat.getByRole('button', { name: 'Show Sidebar', exact: true }).click()
-    await expect(topics).toBeVisible()
-    const group = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    // The topic list is virtualized: the group row only exists once scrolled into the window.
-    await revealVirtualized(page, chat.locator('[data-virtual-scrolling]').first(), group)
-    await expect(group).toBeVisible()
-    await group.hover()
-    const expand = group.getByRole('button', { name: 'Expand', exact: true })
-    if (await expand.isVisible()) await expand.click()
-    await chat.getByTestId('topic-list-row').filter({ hasText: topicName }).click()
+    const { view: chat } = await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId: topicId,
+      sessionName: topicName
+    })
     await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText(
       'MP-09 real provider'
     )
@@ -173,19 +152,7 @@ test(...caseDefinition('MP-09'), async ({ app, mainWindow: page }, testInfo) => 
       await openAttachmentPicker(page, composer)
       chooseNativeFile(app.record.platform, app.paths, path)
     }
-    const readMessages = async () => {
-      const result = await page.evaluate(
-        (topicId) =>
-          window.api.dataApi.request({
-            id: 'mp09-messages',
-            method: 'GET',
-            path: `/topics/${topicId}/messages`
-          }),
-        topicId
-      )
-      expect(result.status).toBe(200)
-      return (result.data as BranchMessagesResponse).items.map(({ message }) => MessageSchema.parse(message))
-    }
+    const readMessages = () => readSessionMessages(page, topicId)
 
     await editor.fill('图里写了什么')
     await upload(imagePath)
@@ -265,23 +232,17 @@ test(...caseDefinition('MP-09'), async ({ app, mainWindow: page }, testInfo) => 
     await expect(editor).toBeEditable()
     await screenshot('MP-09 screenshot added to current conversation draft')
   } finally {
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await page.evaluate(
-      async ({ assistantId, providerId, previous }) => {
+      async ({ providerId, previous }) => {
         await window.api.preference.setMultiple({
           'topic.naming.enabled': previous.naming,
           'menu.presentation_mode': previous.menu,
           'feature.screenshot.enabled': previous.screenshot
         })
-        if (assistantId) {
-          const deleted = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<unknown>
-          if (!deleted.ok) throw new Error(deleted.error.message)
-        }
         await window.api.dataApi.request({ id: 'mp09-cleanup', method: 'DELETE', path: `/providers/${providerId}` })
       },
-      { assistantId, providerId, previous }
+      { providerId, previous }
     )
   }
 })
@@ -429,75 +390,54 @@ test(...caseDefinition('MP-10'), async ({ app, mainWindow }, testInfo) => {
     )
     expect(created).toEqual([201, 200, 201])
     const assistantName = app.resourceName('Live web search')
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'mp10-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, config.chatModel) }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
+    const uniqueModelId = createUniqueModelId(providerId, config.chatModel)
+    const searchEnabledTools = CHAT_MODE_DISABLED_TOOLS.filter((tool) => tool !== 'mcp__cherry-tools__web_search')
+    const agent = await createRegressionAgent(page, {
+      name: assistantName,
+      model: uniqueModelId,
+      disabledTools: searchEnabledTools
+    })
+    assistantId = agent.id
     const topicName = app.resourceName('Search comparison')
-    const topic = await page.evaluate(
-      ({ assistantId, name }) =>
-        window.api.dataApi.request({
-          id: 'mp10-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { assistantId, name }
-        }),
-      { assistantId, name: topicName }
-    )
-    expect(topic.status).toBe(201)
-    TopicSchema.parse(topic.data)
+    const session = await createRegressionSession(page, {
+      agentId: assistantId,
+      name: topicName,
+      model: uniqueModelId
+    })
+    const sessionId = session.id
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    const topics = chat.locator('[data-ui~="chat.topic-list"]:visible')
-    if (!(await topics.isVisible())) await chat.getByRole('button', { name: 'Show Sidebar', exact: true }).click()
-    await expect(topics).toBeVisible()
-    const row = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await revealVirtualized(page, chat.locator('[data-virtual-scrolling]').first(), row)
-    await row.hover()
-    const expand = row.getByRole('button', { name: 'Expand', exact: true })
-    if (await expand.isVisible()) await expand.click()
-    await chat.getByTestId('topic-list-row').filter({ hasText: topicName }).click()
-    const composer = chat.locator('[data-ui~="chat.composer"]')
-    await expect(composer.getByRole('button', { name: 'Web Search', exact: true })).toHaveAttribute(
-      'aria-pressed',
-      'false'
-    )
-    await composer.getByRole('button', { name: 'Web Search', exact: true }).click()
-    await expect(composer.getByRole('button', { name: 'Web Search', exact: true })).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    )
+    const { view: chat } = await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId,
+      sessionName: topicName
+    })
     const enabledMessageId = await sendChatMarker(
       page,
       `Use web search to find the latest Cherry Studio release as of ${new Date().toISOString().slice(0, 10)}. Cite at least one retrieved source. End with SEARCH_ON_DONE.`,
       'SEARCH_ON_DONE',
-      false
+      false,
+      sessionId
     )
     const enabledMessage = chat.locator(`[data-message-id="${enabledMessageId}"]`)
     const readParts = async (id: string) => {
       const response = await page.evaluate(
-        (id) =>
+        ({ sessionId, id }) =>
           window.api.dataApi.request({
             id: 'mp10-read-message',
             method: 'GET',
-            path: `/messages/${id}`
+            path: `/agent-sessions/${sessionId}/messages/${id}`
           }),
-        id
+        { sessionId, id }
       )
       expect(response.status).toBe(200)
-      return MessageSchema.parse(response.data).data?.parts ?? []
+      return AgentSessionMessageEntitySchema.parse(response.data).data?.parts ?? []
     }
+    const isWebSearchPart = (part: { type: string; toolName?: unknown }) =>
+      part.type === 'tool-web_search' ||
+      part.type.endsWith('_web_search') ||
+      (part.type === 'dynamic-tool' && typeof part.toolName === 'string' && /(?:^|__)web_search$/.test(part.toolName))
     const searchResults = (await readParts(enabledMessageId)).flatMap((part) =>
-      part.type === 'tool-web_search' && 'output' in part && Array.isArray(part.output)
+      isWebSearchPart(part as { type: string; toolName?: unknown }) && 'output' in part && Array.isArray(part.output)
         ? (part.output as { url: string }[])
         : []
     )
@@ -513,21 +453,32 @@ test(...caseDefinition('MP-10'), async ({ app, mainWindow }, testInfo) => {
       'At least one clickable citation must match a retrieved search result'
     ).toBe(true)
     await screenshot('MP-10 live search answer with source')
-    await composer.getByRole('button', { name: 'Web Search', exact: true }).click()
-    await expect(composer.getByRole('button', { name: 'Web Search', exact: true })).toHaveAttribute(
-      'aria-pressed',
-      'false'
+    const disabledPatch = await page.evaluate(
+      ({ assistantId, disabledTools }) =>
+        window.api.dataApi.request({
+          id: 'mp10-disable-search',
+          method: 'PATCH',
+          path: `/agents/${assistantId}`,
+          body: { disabledTools }
+        }),
+      { assistantId: assistantId!, disabledTools: CHAT_MODE_DISABLED_TOOLS }
     )
+    expect(disabledPatch.status).toBe(200)
     const disabledMessageId = await sendChatMarker(
       page,
       'Without using web search or citing earlier sources, what is the latest Cherry Studio release today? State if you cannot verify it. End with SEARCH_OFF_DONE.',
       'SEARCH_OFF_DONE',
-      false
+      false,
+      sessionId
     )
     const disabledMessage = chat.locator(`[data-message-id="${disabledMessageId}"]`)
     await expect(disabledMessage.locator('a[href^="http"]')).toHaveCount(0)
     await expect(disabledMessage.getByRole('button', { name: /^\d+ citations$/ })).toHaveCount(0)
-    expect((await readParts(disabledMessageId)).filter((part) => part.type === 'tool-web_search')).toEqual([])
+    expect(
+      (await readParts(disabledMessageId)).filter((part) =>
+        isWebSearchPart(part as { type: string; toolName?: unknown })
+      )
+    ).toEqual([])
     await expect(disabledMessage.locator('[data-ui~="chat.message-web-search-tool"]')).toHaveCount(0)
     await screenshot('MP-10 search disabled comparison')
 
@@ -544,8 +495,9 @@ test(...caseDefinition('MP-10'), async ({ app, mainWindow }, testInfo) => {
     await screenshot('MP-10 providers persisted after restart')
   } finally {
     if (page.isClosed()) page = await app.mainWindow()
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await page.evaluate(
-      async ({ preferences, assistantId, providerId }) => {
+      async ({ preferences, providerId }) => {
         await window.api.preference.setMultiple({
           'chat.web_search.default_search_keywords_provider': preferences.search,
           'chat.web_search.default_fetch_urls_provider': preferences.fetch,
@@ -553,17 +505,9 @@ test(...caseDefinition('MP-10'), async ({ app, mainWindow }, testInfo) => {
           'chat.web_search.model_tools_preferred': preferences.preferred,
           'topic.naming.enabled': preferences.naming
         })
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
         await window.api.dataApi.request({ id: 'mp10-cleanup', method: 'DELETE', path: `/providers/${providerId}` })
       },
-      { preferences, assistantId, providerId }
+      { preferences, providerId }
     )
   }
 })
@@ -654,56 +598,28 @@ test(...caseDefinition('MP-27'), async ({ app, mainWindow }, testInfo) => {
       { providerId, modelId: server.modelId }
     )
     expect(models.status).toBe(201)
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'mp27-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, server.modelId) }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topic = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({
-          id: 'mp27-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { name, assistantId }
-        }),
-      { name: topicName, assistantId }
-    )
-    expect(topic.status).toBe(201)
-    expect(TopicSchema.parse(topic.data).name).toBe(topicName)
+    const uniqueModelId = createUniqueModelId(providerId, server.modelId)
+    const agent = await createRegressionAgent(page, { name: assistantName, model: uniqueModelId })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, {
+      agentId: assistantId,
+      name: topicName,
+      model: uniqueModelId
+    })
 
     const referenceName = app.resourceName('Referenced topic')
-    const reference = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({
-          id: 'mp27-reference-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { name, assistantId }
-        }),
-      { name: referenceName, assistantId }
-    )
-    expect(reference.status).toBe(201)
+    await createRegressionSession(page, {
+      agentId: assistantId,
+      name: referenceName,
+      model: uniqueModelId
+    })
 
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    await expect(chat).toBeVisible({ timeout: 30_000 })
-    const assistantRow = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await expect(assistantRow).toBeVisible({ timeout: 30_000 })
-    await assistantRow.hover()
-    const expandButton = assistantRow.getByRole('button', { name: 'Expand', exact: true })
-    if (await expandButton.isVisible().catch(() => false)) await expandButton.click()
-    const topicRow = chat.getByTestId('topic-list-row').filter({ hasText: topicName })
-    await expect(topicRow).toBeVisible({ timeout: 30_000 })
-    await topicRow.click()
+    const { view: chat } = await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId: session.id,
+      sessionName: topicName
+    })
     await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText(server.modelId)
     const composer = () => page.locator('[data-ui~="chat.composer"]:visible')
     const editor = () => composer().locator('[contenteditable="true"]').first()
@@ -747,20 +663,6 @@ test(...caseDefinition('MP-27'), async ({ app, mainWindow }, testInfo) => {
       await editor().fill('')
     })
 
-    await test.step('Chat keeps slash text literal; agent slash commands stay out of Chat', async () => {
-      await editor().pressSequentially('/')
-      const panel = page.getByTestId('quick-panel')
-      for (const command of ['/clear', '/compact', '/context', '/usage']) {
-        await expect(panel.getByText(command, { exact: true }), `Chat must not offer ${command}`).toHaveCount(0)
-      }
-      await editor().pressSequentially('context')
-      await expect(editor()).toContainText('/context')
-      await expect(composer().locator('[data-composer-token-kind]')).toHaveCount(0)
-      await attachScreenshot('MP-27 literal slash text in chat')
-      await page.keyboard.press('Escape')
-      await editor().fill('')
-    })
-
     await test.step('Dragged input height can be restored and resets after an Electron restart', async () => {
       const handle = composer().getByRole('separator', { name: 'Resize input height', exact: true })
       await expect(handle).toBeVisible()
@@ -783,17 +685,11 @@ test(...caseDefinition('MP-27'), async ({ app, mainWindow }, testInfo) => {
       await attachScreenshot('MP-27 resized input before restart')
       page = await app.restart()
       watchErrors(page)
-      await selectSidebarApp(page, 'Chat')
-      const restoredChat = page.locator('[data-ui~="chat.view"]:visible')
-      const restoredAssistant = restoredChat
-        .locator('[data-ui~="chat.group-header"]')
-        .filter({ hasText: assistantName })
-        .first()
-      await expect(restoredAssistant).toBeVisible()
-      await restoredAssistant.hover()
-      const expand = restoredAssistant.getByRole('button', { name: 'Expand', exact: true })
-      if (await expand.isVisible().catch(() => false)) await expand.click()
-      await restoredChat.getByTestId('topic-list-row').filter({ hasText: topicName }).click()
+      await openRegressionSessionInSidebar(page, {
+        agentName: assistantName,
+        sessionId: session.id,
+        sessionName: topicName
+      })
       await expect(editor()).toBeEditable()
       await attachScreenshot('MP-27 input height after restart')
       await expect
@@ -808,38 +704,27 @@ test(...caseDefinition('MP-27'), async ({ app, mainWindow }, testInfo) => {
       .soft(errors, 'Input interactions must not produce renderer console errors or uncaught exceptions')
       .toEqual([])
     await server.close()
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await page.evaluate(
-      async ({ assistantId, providerId, preferences }) => {
+      async ({ providerId, preferences }) => {
         await window.api.preference.setMultiple({
           'topic.naming.enabled': preferences.namingEnabled,
           'menu.presentation_mode': preferences.menuMode,
           'chat.input.send_message_shortcut': preferences.sendShortcut
         })
-        if (assistantId) {
-          const permanentlyDeletedAssistant2 = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant2.ok || !permanentlyDeletedAssistant2.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
         await window.api.dataApi.request({
           id: `${providerId}-delete`,
           method: 'DELETE',
           path: `/providers/${providerId}`
         })
       },
-      { assistantId, providerId, preferences }
+      { providerId, preferences }
     )
   }
 })
 
 test(...caseDefinition('MP-28'), async ({ app, mainWindow }, testInfo) => {
   await messageOperations(app, mainWindow, testInfo)
-})
-
-test(...caseDefinition('MP-29'), async ({ app, mainWindow }, testInfo) => {
-  await messageBranches(app, mainWindow, testInfo)
 })
 
 test(...caseDefinition('MP-30'), async ({ app, mainWindow }, testInfo) => {

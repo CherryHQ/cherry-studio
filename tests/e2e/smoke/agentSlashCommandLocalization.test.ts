@@ -118,8 +118,6 @@ test('localizes builtins in an open slash-command panel and preserves custom des
   )
 
   await page.reload()
-  await selectSidebarApp(page, 'Chat')
-  await expect(uiLocator(page, 'chat.composer').filter({ visible: true }).first()).toBeVisible()
   await selectSidebarApp(page, 'Work')
   const view = uiLocator(page, 'agent.view').filter({ visible: true }).first()
   await expect(view).toBeVisible()

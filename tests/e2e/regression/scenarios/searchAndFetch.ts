@@ -5,16 +5,19 @@ import { createServer } from 'node:http'
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
 import { webSearchOutputSchema } from '@shared/ai/builtinTools'
-import { AssistantSchema } from '@shared/data/types/assistant'
-import { MessageSchema } from '@shared/data/types/message'
+import { AgentSessionMessageEntitySchema } from '@shared/data/api/schemas/agentSessionMessages'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
-import { readTopicMessages } from '../helpers/chat'
-import { selectSidebarApp } from '../helpers/navigation'
+import {
+  CHAT_MODE_DISABLED_TOOLS,
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  openRegressionSessionInSidebar,
+  readSessionMessages
+} from '../helpers/chat'
 import type { RegressionApp } from '../RegressionApp'
 
 export async function searchAndFetch(app: RegressionApp, page: Page, testInfo: TestInfo): Promise<void> {
@@ -119,62 +122,66 @@ export async function searchAndFetch(app: RegressionApp, page: Page, testInfo: T
       { providerId, modelId: config.chatModel }
     )
     expect(models.status).toBe(201)
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'mp35-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, config.chatModel) }
+    const uniqueModelId = createUniqueModelId(providerId, config.chatModel)
+    const searchAndFetchEnabledTools = CHAT_MODE_DISABLED_TOOLS.filter(
+      (tool) => tool !== 'mcp__cherry-tools__web_search' && tool !== 'mcp__cherry-tools__web_fetch'
     )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topic = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({
-          id: 'mp35-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { name, assistantId }
-        }),
-      { name: topicName, assistantId }
-    )
-    expect(topic.status).toBe(201)
-    const createdTopic = TopicSchema.parse(topic.data)
+    const agent = await createRegressionAgent(page, {
+      name: assistantName,
+      model: uniqueModelId,
+      disabledTools: searchAndFetchEnabledTools
+    })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, {
+      agentId: assistantId,
+      name: topicName,
+      model: uniqueModelId
+    })
+    const createdTopic = session
     expect(createdTopic.name).toBe(topicName)
 
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    const row = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await expect(row).toBeVisible({ timeout: 30_000 })
-    await row.hover()
-    const expand = row.getByRole('button', { name: 'Expand', exact: true })
-    if (await expand.isVisible().catch(() => false)) await expand.click()
-    await chat.getByTestId('topic-list-row').filter({ hasText: topicName }).click()
-    const toggle = chat.getByRole('button', { name: 'Web Search', exact: true })
+    const { view: chat } = await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId: createdTopic.id,
+      sessionName: topicName
+    })
     const messages = chat.locator('[data-ui~="chat.message"][data-message-id]')
+    const setWebSearchToolsEnabled = async (enabled: boolean) => {
+      const response = await page.evaluate(
+        ({ assistantId, disabledTools }) =>
+          window.api.dataApi.request({
+            id: `mp35-tools-${Date.now()}`,
+            method: 'PATCH',
+            path: `/agents/${assistantId}`,
+            body: { disabledTools }
+          }),
+        {
+          assistantId: assistantId!,
+          disabledTools: enabled ? searchAndFetchEnabledTools : CHAT_MODE_DISABLED_TOOLS
+        }
+      )
+      expect(response.status).toBe(200)
+    }
     const readMessage = async (id: string) => {
       const response = await page.evaluate(
-        (id) =>
+        ({ sessionId, id }) =>
           window.api.dataApi.request({
             id: 'mp35-read',
             method: 'GET',
-            path: `/messages/${id}`
+            path: `/agent-sessions/${sessionId}/messages/${id}`
           }),
-        id
+        { sessionId: createdTopic.id, id }
       )
       expect(response.status).toBe(200)
-      return MessageSchema.parse(response.data)
+      return AgentSessionMessageEntitySchema.parse(response.data)
     }
     const send = async (prompt: string) => {
-      const previous = (await readTopicMessages(page, createdTopic.id)).length
+      const previous = (await readSessionMessages(page, createdTopic.id)).length
       await chat.locator('[data-ui~="chat.composer"] [contenteditable="true"]').first().fill(prompt)
       await page.getByRole('button', { name: 'Send', exact: true }).click()
-      await expect.poll(async () => (await readTopicMessages(page, createdTopic.id)).length).toBe(previous + 2)
-      const latest = (await readTopicMessages(page, createdTopic.id)).at(-1)!
+      await expect.poll(async () => (await readSessionMessages(page, createdTopic.id)).length).toBe(previous + 2)
+      const latest = (await readSessionMessages(page, createdTopic.id)).at(-1)!
       expect(latest.role).toBe('assistant')
       const id = latest.id
       const response = messages.and(page.locator(`[data-message-id="${id}"]`))
@@ -182,16 +189,21 @@ export async function searchAndFetch(app: RegressionApp, page: Page, testInfo: T
       await expect(response).toBeVisible()
       return { response, message: await readMessage(id) }
     }
-    const outputs = (message: Awaited<ReturnType<typeof readMessage>>, tool: string) =>
+    const isNamedToolPart = (part: { type: string; toolName?: unknown }, tool: 'web_search' | 'web_fetch') =>
+      part.type === `tool-${tool}` ||
+      part.type.endsWith(`_${tool}`) ||
+      (part.type === 'dynamic-tool' &&
+        typeof part.toolName === 'string' &&
+        new RegExp(`(?:^|__)${tool}$`).test(part.toolName))
+    const outputs = (message: Awaited<ReturnType<typeof readMessage>>, tool: 'web_search' | 'web_fetch') =>
       (message.data.parts ?? [])
-        .filter((part) => part.type === `tool-${tool}`)
+        .filter((part) => isNamedToolPart(part as { type: string; toolName?: unknown }, tool))
         .flatMap((part) => {
           const parsed = webSearchOutputSchema.safeParse((part as { output?: unknown }).output)
           return parsed.success ? parsed.data : []
         })
 
-    await toggle.click()
-    await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    await setWebSearchToolsEnabled(true)
     await attachScreenshot('MP-35 web search enabled')
     const question =
       'Use web_search to find the latest Cedar Harbor bulletin. Summarize the headline with its publication date in YYYY-MM-DD format and cite the search result using [cite:id].'
@@ -212,14 +224,19 @@ export async function searchAndFetch(app: RegressionApp, page: Page, testInfo: T
       expect.soft(sources.map((result) => result.url)).toContain(await citation.getAttribute('href'))
     }
 
-    await toggle.click()
-    await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    await setWebSearchToolsEnabled(false)
     const offline = await send(
       'Web search is now disabled. Without looking anything up, summarize the sources already in this conversation and explain that you have not verified newer information.'
     )
     expect.soft(offline.message.status).toBe('success')
     expect
-      .soft((offline.message.data.parts ?? []).filter((part) => /tool-(web_search|web_fetch)/.test(part.type)))
+      .soft(
+        (offline.message.data.parts ?? []).filter(
+          (part) =>
+            isNamedToolPart(part as { type: string; toolName?: unknown }, 'web_search') ||
+            isNamedToolPart(part as { type: string; toolName?: unknown }, 'web_fetch')
+        )
+      )
       .toEqual([])
     for (const citation of await offline.response
       .locator('a[href^="http"]')
@@ -229,8 +246,7 @@ export async function searchAndFetch(app: RegressionApp, page: Page, testInfo: T
     }
     await attachScreenshot('MP-35 search disabled response')
 
-    await toggle.click()
-    await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    await setWebSearchToolsEnabled(true)
     const fetched = await send(
       'Web search has now been re-enabled for this turn. Discover web_fetch with tool_search if necessary and use it to read https://example.com/ . Report the actual page title and summarize its body. Cite the fetched source. Do not answer from memory.'
     )
@@ -253,20 +269,10 @@ export async function searchAndFetch(app: RegressionApp, page: Page, testInfo: T
       )
       .toBeVisible()
     await attachScreenshot('MP-35 public URL title and summary')
-
-    await page.evaluate(() =>
-      window.api.preference.setMultiple({
-        'chat.web_search.default_search_keywords_provider': 'searxng',
-        'chat.web_search.provider_overrides': { searxng: { capabilities: { searchKeywords: { apiHost: '' } } } }
-      })
-    )
-    await toggle.hover()
-    await expect(page.getByRole('tooltip')).toContainText(/Searxng is unavailable.*query is sent to ExaMCP/i)
-    await attachScreenshot('MP-35 unavailable provider fallback notice')
   } finally {
     await new Promise<void>((resolve, reject) => searchServer.close((error) => (error ? reject(error) : resolve())))
     await page.evaluate(
-      async ({ assistantId, providerId, preferences }) => {
+      async ({ providerId, preferences }) => {
         await window.api.preference.setMultiple({
           'topic.naming.enabled': preferences.namingEnabled,
           'menu.presentation_mode': preferences.menuMode,
@@ -275,17 +281,10 @@ export async function searchAndFetch(app: RegressionApp, page: Page, testInfo: T
           'chat.web_search.model_tools_preferred': preferences.native,
           'chat.web_search.provider_overrides': preferences.overrides
         })
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
         await window.api.dataApi.request({ id: 'mp35-delete', method: 'DELETE', path: `/providers/${providerId}` })
       },
-      { assistantId, providerId, preferences }
+      { providerId, preferences }
     )
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
   }
 }

@@ -37,12 +37,12 @@ test(...caseDefinition('MP-131'), async ({ app, mainWindow: page }, testInfo) =>
     await writeFile(path, await captureMaskedScreenshot(window, getSensitiveConfigValues()))
     await testInfo.attach(name, { path, contentType: 'image/png' })
   }
-  const chat = page.locator('[data-ui~="chat.view"]:visible')
+  const chat = page.locator('[data-ui~="agent.view"]:visible')
   const knowledge = page.locator('[data-ui~="knowledge.view"]:visible')
   let child: Page | undefined
   try {
     await page.evaluate(() => window.api.preference.set('menu.presentation_mode', 'cherry'))
-    await selectSidebarApp(page, 'Chat')
+    await selectSidebarApp(page, 'Work')
     // Normalize tabs left by earlier cases through the same close actions users have.
     const normalTabs = tabs.filter({ has: page.getByRole('button', { name: 'Close Tab', exact: true }) })
     if ((await normalTabs.count()) > 1) {
@@ -59,7 +59,7 @@ test(...caseDefinition('MP-131'), async ({ app, mainWindow: page }, testInfo) =>
     await expect(tab('Launchpad')).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Apps', exact: true })).toBeVisible()
 
-    await selectSidebarApp(page, 'Chat')
+    await selectSidebarApp(page, 'Work')
     await expect(chat).toBeVisible()
     const chatTab = tabs.last()
     const chatId = await chatTab.getAttribute('data-tab-id')
@@ -147,7 +147,7 @@ test(...caseDefinition('MP-131'), async ({ app, mainWindow: page }, testInfo) =>
     await expect(page.locator('[data-ui~="settings.view"]:visible')).toHaveCount(0)
     await screenshot(page, 'MP-131 last tab closed falls back to Launchpad')
 
-    await selectSidebarApp(page, 'Chat')
+    await selectSidebarApp(page, 'Work')
     await expect(chat).toBeVisible()
     await expect(page.locator('[data-ui~="chat.composer"]:visible [contenteditable="true"]').first()).toBeEditable()
     await expect(page.getByRole('heading', { name: 'Apps', exact: true })).toBeHidden()

@@ -150,7 +150,7 @@ export async function miniAppPinning(app: RegressionApp, initialPage: Page, test
       },
       { appId, original }
     )
-    await selectSidebarApp(page, 'Chat')
+    await selectSidebarApp(page, 'Work')
     await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
   }
 }

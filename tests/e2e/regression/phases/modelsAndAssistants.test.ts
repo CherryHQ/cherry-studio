@@ -1,10 +1,7 @@
 import type { Page, TestInfo } from '@playwright/test'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
-import type { BranchMessagesResponse } from '@shared/data/types/message'
-import { MessageSchema } from '@shared/data/types/message'
+import { AgentSessionMessageEntitySchema } from '@shared/data/api/schemas/agentSessionMessages'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
 import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { caseDefinition } from '../../../../scripts/e2e/regression/cases'
@@ -15,12 +12,17 @@ import { startMockChatServer } from '../../../helpers/http/mockChatServer'
 import { expect, test } from '../fixture'
 import { startClaudeStreamFailureServer } from '../fixtures/claudeStreamFailureServer'
 import { customAssistantName, ensureCustomAssistant } from '../helpers/assistants'
-import { sendChatMarker } from '../helpers/chat'
+import {
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  findAgentGroupHeader,
+  sendChatMarker
+} from '../helpers/chat'
 import { CUSTOM_CHAT_PROVIDER, ensureCustomChatProvider } from '../helpers/models'
-import { dismissOnboarding, selectSidebarApp } from '../helpers/navigation'
+import { dismissOnboarding, selectSidebarApp, showConversationSidebar } from '../helpers/navigation'
 import { closeSettings, openSettingsSection } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
-import { clearChatMessages } from '../scenarios/clearChatMessages'
 import { errorRecovery } from '../scenarios/errorRecovery'
 import { prepareScenario } from '../setup'
 
@@ -34,29 +36,20 @@ test(...caseDefinition('M-02'), async ({ app, mainWindow }) => {
 
   await closeSettings(page)
   const assistantName = app.resourceName('Provider conversation')
-  const created = await page.evaluate(
-    (body) => window.api.dataApi.request({ id: 'm02-assistant', method: 'POST', path: '/assistants', body }),
-    { name: assistantName, modelId: createUniqueModelId(providerId, app.config.customProvider.chatModel) }
-  )
-  expect(created.status).toBe(201)
-  const assistantId = AssistantSchema.parse(created.data).id
+  const modelId = createUniqueModelId(providerId, app.config.customProvider.chatModel)
+  const agent = await createRegressionAgent(page, { name: assistantName, model: modelId })
+  const assistantId = agent.id
   try {
-    const topic = await page.evaluate(
-      (assistantId) =>
-        window.api.dataApi.request({
-          id: 'm02-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { name: 'Provider conversation setup', assistantId }
-        }),
-      assistantId
-    )
-    expect(topic.status).toBe(201)
+    await createRegressionSession(page, {
+      agentId: assistantId,
+      name: 'Provider conversation setup',
+      model: modelId
+    })
     await page.reload()
     await prepareScenario(page)
-    const row = page.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
+    const row = findAgentGroupHeader(page.locator('[data-ui~="agent.view"]:visible'), assistantName)
     await row.hover()
-    await row.getByRole('button', { name: 'New Chat', exact: true }).press('Enter')
+    await row.getByRole('button', { name: 'New task', exact: true }).press('Enter')
     await sendChatMarker(
       page,
       'Reply with exactly CUSTOM_PROVIDER_CHAT_PASS and nothing else.',
@@ -68,12 +61,7 @@ test(...caseDefinition('M-02'), async ({ app, mainWindow }) => {
     await openSettingsSection(page, 'Model Provider')
     await expect(page.getByText(CUSTOM_CHAT_PROVIDER, { exact: true }).first()).toBeVisible()
   } finally {
-    const removed = (await page.evaluate(
-      (assistantId) =>
-        window.api.ipcApi.request('trash.assistant.delete_permanently', { assistantId, deleteTopics: true }),
-      assistantId
-    )) as IpcResult<{ deleted: boolean }>
-    expect(removed.ok && removed.data.deleted).toBe(true)
+    await deleteRegressionAgentPermanently(page, assistantId)
   }
 })
 
@@ -168,8 +156,10 @@ test(...caseDefinition('C-01'), async ({ app, mainWindow: page }) => {
 
   const restarted = await app.restart('authenticated')
   await dismissOnboarding(restarted)
-  await selectSidebarApp(restarted, 'Chat')
-  const assistantList = restarted.locator('[data-ui~="chat.view"]:visible').getByRole('listbox').first()
+  await selectSidebarApp(restarted, 'Work')
+  const view = restarted.locator('[data-ui~="agent.view"]:visible')
+  await showConversationSidebar(view)
+  const assistantList = view.getByRole('listbox').first()
   await expect(assistantList).toBeVisible()
   await assistantList.getByText(customAssistantName(app), { exact: true }).first().click({ noWaitAfter: true })
   await expect(restarted.getByText('ASSISTANT_PROMPT_PASS').last()).toBeVisible()
@@ -208,11 +198,11 @@ async function verifyStreamFailure(
           'ui.tab.normal_tabs',
           'ui.tab.pinned_tabs',
           'ui.tab.active_tab_id',
-          'ui.chat.last_used_topic_id',
-          'ui.chat.last_used_assistant_id'
+          'ui.agent.last_used_session_id',
+          'ui.agent.last_used_agent_id'
         ].map((key) => [key, JSON.parse(localStorage.getItem('cs_cache_persist') ?? '{}')[key] ?? null])
       ),
-      options: Array.from(document.querySelectorAll<HTMLElement>('[data-ui~="chat.view"] [role="option"]'))
+      options: Array.from(document.querySelectorAll<HTMLElement>('[data-ui~="agent.view"] [role="option"]'))
         .filter((element) => element.checkVisibility())
         .map((element) => ({
           id: element.id,
@@ -243,17 +233,18 @@ async function verifyStreamFailure(
         window.api.dataApi.request({
           id: 'stream-failure-branch-diagnostic',
           method: 'GET',
-          path: `/topics/${topicId}/messages`,
-          params: { includeSiblings: true }
+          path: `/agent-sessions/${topicId}/messages`
         }),
       topicId
     )
-    const membership = (branch.data as BranchMessagesResponse | undefined)?.items.map((entry) => ({
-      primaryId: entry.message.id,
-      isPrimary: entry.message.id === messageId,
-      siblingIds: entry.siblingsGroup?.map((message) => message.id) ?? [],
-      isSibling: entry.siblingsGroup?.some((message) => message.id === messageId) ?? false
-    }))
+    const membership = (branch.data as { items?: { id: string; siblings?: string[] }[] } | undefined)?.items?.map(
+      (entry) => ({
+        primaryId: entry.id,
+        isPrimary: entry.id === messageId,
+        siblingIds: entry.siblings ?? [],
+        isSibling: entry.siblings?.includes(messageId) ?? false
+      })
+    )
     return {
       timestamp: new Date().toISOString(),
       ...renderer,
@@ -317,36 +308,21 @@ async function verifyStreamFailure(
       { providerId, modelId: server.modelId, endpoint }
     )
     expect(models.status).toBe(201)
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'stream-failure-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, server.modelId) }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topic = await page.evaluate(
-      ({ assistantId, name }) =>
-        window.api.dataApi.request({
-          id: 'stream-failure-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { assistantId, name }
-        }),
-      { assistantId, name: assistantName }
-    )
-    expect(topic.status).toBe(201)
-    const topicId = TopicSchema.parse(topic.data).id
+    const uniqueModelId = createUniqueModelId(providerId, server.modelId)
+    const agent = await createRegressionAgent(page, { name: assistantName, model: uniqueModelId })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, {
+      agentId: assistantId,
+      name: assistantName,
+      model: uniqueModelId
+    })
+    const topicId = session.id
     await page.reload()
     await expect(page.locator('[data-ui~="app.tab-bar"]')).toBeVisible()
     const opened = (await page.evaluate(
       ({ conversationId, title }) =>
         window.api.ipcApi.request('navigation.focus_or_open_conversation', {
-          target: { conversationType: 'assistant', conversationId },
+          target: { conversationType: 'agent', conversationId },
           title
         }),
       { conversationId: topicId, title: assistantName }
@@ -384,15 +360,20 @@ async function verifyStreamFailure(
     await expect
       .poll(async () => {
         const stored = await page.evaluate(
-          (id) => window.api.dataApi.request({ id: 'stream-failure-read', method: 'GET', path: `/messages/${id}` }),
-          messageId
+          ({ sessionId, id }) =>
+            window.api.dataApi.request({
+              id: 'stream-failure-read',
+              method: 'GET',
+              path: `/agent-sessions/${sessionId}/messages/${id}`
+            }),
+          { sessionId: topicId, id: messageId }
         )
         expect(stored.status).toBe(200)
-        return MessageSchema.parse(stored.data)
+        return AgentSessionMessageEntitySchema.parse(stored.data)
       })
       .toMatchObject({
         id: messageId,
-        topicId,
+        sessionId: topicId,
         status: 'error',
         data: {
           parts: expect.arrayContaining([
@@ -414,28 +395,35 @@ async function verifyStreamFailure(
         async () => {
           const cache = (await page.evaluate(() => JSON.parse(localStorage.getItem('cs_cache_persist') ?? '{}'))) as {
             'ui.tab.normal_tabs'?: { url: string; isDormant?: boolean }[]
-            'ui.chat.last_used_topic_id'?: string | null
+            'ui.agent.last_used_session_id'?: string | null
           }
           const tabs = cache['ui.tab.normal_tabs'] ?? []
-          const lastUsedTopicId = cache['ui.chat.last_used_topic_id'] ?? null
-          return lastUsedTopicId === topicId &&
-            tabs.some((tab) => !tab.isDormant && tab.url.includes(`topicId=${topicId}`))
+          const lastUsedSessionId = cache['ui.agent.last_used_session_id'] ?? null
+          return lastUsedSessionId === topicId &&
+            tabs.some((tab) => !tab.isDormant && tab.url.includes(`sessionId=${topicId}`))
             ? 'ready'
-            : JSON.stringify({ 'ui.chat.last_used_topic_id': lastUsedTopicId, tabUrls: tabs.map((tab) => tab.url) })
+            : JSON.stringify({
+                'ui.agent.last_used_session_id': lastUsedSessionId,
+                tabUrls: tabs.map((tab) => tab.url)
+              })
         },
         {
           timeout: 5_000,
           intervals: [100],
-          message: `${caseId} serialized conversation selection did not catch up to topic ${topicId} before restart`
+          message: `${caseId} serialized conversation selection did not catch up to session ${topicId} before restart`
         }
       )
       .toBe('ready')
 
     const beforeRestart = await page
       .evaluate(
-        (id) =>
-          window.api.dataApi.request({ id: 'stream-failure-before-restart', method: 'GET', path: `/messages/${id}` }),
-        messageId
+        ({ sessionId, id }) =>
+          window.api.dataApi.request({
+            id: 'stream-failure-before-restart',
+            method: 'GET',
+            path: `/agent-sessions/${sessionId}/messages/${id}`
+          }),
+        { sessionId: topicId, id: messageId }
       )
       .catch((error) => ({ status: 0, data: undefined, error: String(error) }))
     diagnostics.beforeRestartMessage = beforeRestart
@@ -452,8 +440,13 @@ async function verifyStreamFailure(
     let stored: typeof beforeRestart
     try {
       stored = await page.evaluate(
-        (id) => window.api.dataApi.request({ id: 'stream-failure-reloaded', method: 'GET', path: `/messages/${id}` }),
-        messageId
+        ({ sessionId, id }) =>
+          window.api.dataApi.request({
+            id: 'stream-failure-reloaded',
+            method: 'GET',
+            path: `/agent-sessions/${sessionId}/messages/${id}`
+          }),
+        { sessionId: topicId, id: messageId }
       )
       diagnostics.afterRestartMessage = stored
     } catch (error) {
@@ -461,7 +454,7 @@ async function verifyStreamFailure(
       throw error
     }
     await dismissOnboarding(page)
-    await expect(page.locator('[data-ui~="chat.view"]:visible')).toBeVisible()
+    await expect(page.locator('[data-ui~="agent.view"]:visible')).toBeVisible()
     const restored = page.locator(`[data-ui~="chat.message"][data-message-id="${messageId}"]:visible`)
     let stopObserving!: () => void
     const stopped = new Promise<void>((resolve) => {
@@ -496,7 +489,7 @@ async function verifyStreamFailure(
       await observationLoop
     }
     expect(stored.status).toBe(200)
-    expect(MessageSchema.parse(stored.data)).toMatchObject({
+    expect(AgentSessionMessageEntitySchema.parse(stored.data)).toMatchObject({
       id: messageId,
       status: 'error',
       data: {
@@ -520,10 +513,15 @@ async function verifyStreamFailure(
     await expect
       .poll(async () => {
         const saved = await page.evaluate(
-          (id) => window.api.dataApi.request({ id: 'stream-recovery-read', method: 'GET', path: `/messages/${id}` }),
-          recoveryId
+          ({ sessionId, id }) =>
+            window.api.dataApi.request({
+              id: 'stream-recovery-read',
+              method: 'GET',
+              path: `/agent-sessions/${sessionId}/messages/${id}`
+            }),
+          { sessionId: topicId, id: recoveryId }
         )
-        return MessageSchema.parse(saved.data).status
+        return AgentSessionMessageEntitySchema.parse(saved.data).status
       })
       .toBe('success')
     if (fixture.endpoint === 'anthropic-messages') {
@@ -561,30 +559,19 @@ async function verifyStreamFailure(
     await server.close()
     page = await app.mainWindow()
     await page.evaluate(
-      async ({ assistantId, providerId, namingEnabled }) => {
+      async ({ providerId, namingEnabled }) => {
         await window.api.preference.set('topic.naming.enabled', namingEnabled)
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
         await window.api.dataApi.request({
           id: `${providerId}-delete`,
           method: 'DELETE',
           path: `/providers/${providerId}`
         })
       },
-      { assistantId, providerId, namingEnabled }
+      { providerId, namingEnabled }
     )
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
   }
 }
-
-test(...caseDefinition('MP-42'), async ({ app, mainWindow }, testInfo) => {
-  await clearChatMessages(app, mainWindow, testInfo)
-})
 
 test(...caseDefinition('MP-17'), async ({ app, mainWindow }, testInfo) => {
   await errorRecovery(app, mainWindow, testInfo)

@@ -2,17 +2,19 @@ import { writeFile } from 'node:fs/promises'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
-import { type BranchMessagesResponse, MessageSchema } from '@shared/data/types/message'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
-import { sendChatMarker } from '../helpers/chat'
-import { selectSidebarApp } from '../helpers/navigation'
+import {
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  openRegressionSessionInSidebar,
+  readSessionMessages,
+  sendChatMarker
+} from '../helpers/chat'
 import type { RegressionApp } from '../RegressionApp'
 
 export async function manageChatContext(app: RegressionApp, page: Page, testInfo: TestInfo): Promise<void> {
@@ -79,59 +81,22 @@ export async function manageChatContext(app: RegressionApp, page: Page, testInfo
       { providerId, modelId: server.modelId }
     )
     expect(models.status).toBe(201)
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'context-management-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, server.modelId) }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topic = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({
-          id: 'context-management-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { name, assistantId }
-        }),
-      { name: topicName, assistantId }
-    )
-    expect(topic.status).toBe(201)
-    const topicId = TopicSchema.parse(topic.data).id
+    const agent = await createRegressionAgent(page, {
+      name: assistantName,
+      model: createUniqueModelId(providerId, server.modelId)
+    })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, { agentId: agent.id, name: topicName })
+    const sessionId = session.id
 
-    const readMessages = async () => {
-      const response = await page.evaluate(
-        (topicId) =>
-          window.api.dataApi.request({
-            id: 'context-management-read',
-            method: 'GET',
-            path: `/topics/${topicId}/messages`
-          }),
-        topicId
-      )
-      expect(response.status).toBe(200)
-      const branch = response.data as BranchMessagesResponse
-      expect(branch.nextCursor).toBeUndefined()
-      return branch.items.map(({ message }) => MessageSchema.parse(message))
-    }
+    const readMessages = () => readSessionMessages(page, sessionId)
 
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    await expect(chat).toBeVisible({ timeout: 30_000 })
-    const assistantRow = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await expect(assistantRow).toBeVisible({ timeout: 30_000 })
-    await assistantRow.hover()
-    const expandButton = assistantRow.getByRole('button', { name: 'Expand', exact: true })
-    if (await expandButton.isVisible().catch(() => false)) await expandButton.click()
-    const topicRow = chat.getByTestId('topic-list-row').filter({ hasText: topicName })
-    await expect(topicRow).toBeVisible({ timeout: 30_000 })
-    await topicRow.click()
+    const { view: chat } = await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId,
+      sessionName: topicName
+    })
     await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText(server.modelId)
     const editor = chat.locator('[data-ui~="chat.composer"] [contenteditable="true"]').first()
     // Mock only the provider; verify the context actually sent by the application.
@@ -142,7 +107,7 @@ export async function manageChatContext(app: RegressionApp, page: Page, testInfo
     }))
     for (const turn of history) {
       await Promise.all([
-        sendChatMarker(page, turn.prompt, turn.answer),
+        sendChatMarker(page, turn.prompt, turn.answer, true, sessionId),
         (async () => {
           const request = await server.nextRequest()
           expect(request.body.model).toBe(server.modelId)
@@ -157,11 +122,6 @@ export async function manageChatContext(app: RegressionApp, page: Page, testInfo
     expect(originalMessages).toHaveLength(16)
     const originalIds = originalMessages.map(({ id }) => id)
     await attachScreenshot('MP-30 long conversation before context commands')
-    const runCommand = async (command: string) => {
-      await expect(editor).toBeEditable()
-      await editor.fill(command)
-      await page.getByRole('button', { name: 'Send', exact: true }).click()
-    }
     const assertOriginalHistory = async () => {
       const stored = await readMessages()
       expect(stored.slice(0, originalIds.length).map(({ id }) => id)).toEqual(originalIds)
@@ -169,11 +129,10 @@ export async function manageChatContext(app: RegressionApp, page: Page, testInfo
         expect(stored.find(({ id }) => id === original.id)?.data.parts).toEqual(original.data.parts)
       }
     }
-    // Chat keeps the whole conversation in context, so the last turn must still carry the first one.
     const lastPrompt = 'Continue the garden plan with a watering schedule.'
     const lastAnswer = 'Water the roses every morning and the orchids twice a week.'
     await Promise.all([
-      sendChatMarker(page, lastPrompt, lastAnswer),
+      sendChatMarker(page, lastPrompt, lastAnswer, true, sessionId),
       (async () => {
         const request = await server.nextRequest()
         const sent = JSON.stringify(request.body.messages)
@@ -189,46 +148,24 @@ export async function manageChatContext(app: RegressionApp, page: Page, testInfo
     await assertOriginalHistory()
     const remaining = await readMessages()
     expect(remaining.filter(({ status }) => status === 'error')).toEqual([])
-    await attachScreenshot('MP-30 earlier turns retained in context')
-
-    // Slash commands are an agent-session surface; Chat delivers the text as an ordinary user message.
-    await runCommand('/context')
-    const slashRequest = await server.nextRequest()
-    expect(
-      (slashRequest.body.messages as Array<{ role: string; content: unknown }>)
-        .filter((message) => message.role === 'user')
-        .at(-1),
-      'Chat must deliver a slash command as ordinary text instead of opening a context dialog'
-    ).toEqual({ role: 'user', content: '/context' })
-    slashRequest.complete('Slash command received as chat text.')
-    await expect(
-      chat.locator('[data-ui~="chat.message"]').getByText('Slash command received as chat text.', { exact: true })
-    ).toBeVisible()
     await expect(editor).toBeEditable()
-    await attachScreenshot('MP-30 slash command delivered as chat text')
+    await attachScreenshot('MP-30 earlier turns retained in context')
   } finally {
     await server.close()
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await page.evaluate(
-      async ({ assistantId, providerId, preferences }) => {
+      async ({ providerId, preferences }) => {
         await window.api.preference.setMultiple({
           'topic.naming.enabled': preferences.namingEnabled,
           'menu.presentation_mode': preferences.menuMode
         })
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
         await window.api.dataApi.request({
           id: `${providerId}-delete`,
           method: 'DELETE',
           path: `/providers/${providerId}`
         })
       },
-      { assistantId, providerId, preferences }
+      { providerId, preferences }
     )
   }
 }

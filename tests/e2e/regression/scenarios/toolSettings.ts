@@ -7,9 +7,9 @@ import { isVisionModel } from '@shared/utils/model'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
-import type { BranchMessagesResponse } from '../../../../src/shared/data/types/message'
+import { type AgentSessionMessageEntity } from '../../../../src/shared/data/api/schemas/agentSessionMessages'
 import { ensureCustomAssistant } from '../helpers/assistants'
-import { sendChatMarker, submitChatMarker } from '../helpers/chat'
+import { CHAT_MODE_DISABLED_TOOLS, getActiveSessionId, sendChatMarker, submitChatMarker } from '../helpers/chat'
 import { closeSettings, openSettingsSection, openWebSearchProviderConfiguration } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
 
@@ -70,28 +70,53 @@ export async function toolSettings(app: RegressionApp, page: Page, testInfo: Tes
     await screenshot('MP-139 available file processor')
     await closeSettings(page)
     await expect(page.locator('[data-ui~="settings.view"]:visible')).toHaveCount(0)
-    const webSearch = page
-      .locator('[data-ui~="chat.composer"]:visible')
-      .getByRole('button')
-      .filter({ has: page.locator('[data-slot="web-search-provider-icon"]') })
-    await expect(webSearch).toBeVisible()
-    if ((await webSearch.getAttribute('aria-pressed')) !== 'true') await webSearch.click()
-    await expect(webSearch).toHaveAttribute('aria-pressed', 'true')
+    const sessionId = await getActiveSessionId(page)
+    const enabledTools = CHAT_MODE_DISABLED_TOOLS.filter((tool) => tool !== 'mcp__cherry-tools__web_search')
+    const agentEnabled = await page.evaluate(
+      async ({ sessionId, disabledTools }) => {
+        const session = await window.api.dataApi.request({
+          id: 'MP-139-session',
+          method: 'GET',
+          path: `/agent-sessions/${sessionId}`
+        })
+        if (session.status !== 200) throw new Error('Could not resolve active session')
+        const agentId = (session.data as { agentId: string }).agentId
+        return window.api.dataApi.request({
+          id: 'MP-139-enable-search',
+          method: 'PATCH',
+          path: `/agents/${agentId}`,
+          body: { disabledTools }
+        })
+      },
+      { sessionId, disabledTools: enabledTools }
+    )
+    expect(agentEnabled.status).toBe(200)
 
     const assertSearchCount = async (expected: number) => {
       const id = await sendChatMarker(
         page,
         'Call web_search exactly once with the query "Cherry Studio Electron GitHub". Do not call web_fetch. After the tool returns, include SEARCH_COMPLETE in your answer.',
         'SEARCH_COMPLETE',
-        false
+        false,
+        sessionId
       )
       const response = await page.evaluate(
-        (id) => window.api.dataApi.request({ id: 'MP-139-search-message', method: 'GET', path: `/messages/${id}` }),
-        id
+        ({ sessionId, id }) =>
+          window.api.dataApi.request({
+            id: 'MP-139-search-message',
+            method: 'GET',
+            path: `/agent-sessions/${sessionId}/messages/${id}`
+          }),
+        { sessionId, id }
       )
       expect(response.status).toBe(200)
-      const message = response.data as BranchMessagesResponse['items'][number]['message']
-      const tools = message.data.parts?.filter((part) => part.type === 'tool-web_search') ?? []
+      const message = response.data as AgentSessionMessageEntity
+      const tools =
+        message.data.parts?.filter(
+          (part) =>
+            part.type === 'tool-web_search' ||
+            (part.type === 'dynamic-tool' && (part as { toolName?: string }).toolName?.includes('web_search'))
+        ) ?? []
       expect(tools.length, 'Conversation must execute a real web search').toBeGreaterThan(0)
       for (const tool of tools) {
         expect(tool).toMatchObject({ state: 'output-available', output: expect.any(Array) })
@@ -155,6 +180,10 @@ export async function toolSettings(app: RegressionApp, page: Page, testInfo: Tes
     const selector = page.getByTestId('model-selector-content')
     await selector.getByTestId('model-selector-search').fill('MP139 System OCR')
     await selector.getByTestId(`model-selector-item-${ocrModelId}`).click()
+    const switchDialog = page.getByRole('dialog').filter({ hasText: /^Switch to / })
+    if (await switchDialog.isVisible({ timeout: 2000 }).catch(() => false)) {
+      await switchDialog.getByRole('button', { name: 'Switch model', exact: true }).click()
+    }
     await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText('MP139 System OCR')
     const effective = await page.evaluate(
       (id) => window.api.dataApi.request({ id: 'mp139-effective-model', method: 'GET', path: `/models/${id}` }),
@@ -184,19 +213,19 @@ export async function toolSettings(app: RegressionApp, page: Page, testInfo: Tes
       element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
     })
     await expect(page.locator('[data-ui~="chat.composer"]:visible [data-composer-token-kind="file"]')).toHaveCount(1)
-    const messageId = await submitChatMarker(page, '58597', false)
+    const messageId = await submitChatMarker(page, '58597', false, sessionId)
     const answer = page.locator(`[data-ui~="chat.message"][data-message-id="${messageId}"]`)
     await expect(answer).toContainText('FILE PROCESSING')
     await expect
       .poll(async () => {
         const response = await page.evaluate(
-          (id) =>
+          ({ sessionId, id }) =>
             window.api.dataApi.request({
               id: 'MP-139-file-message',
               method: 'GET',
-              path: `/messages/${id}`
+              path: `/agent-sessions/${sessionId}/messages/${id}`
             }),
-          messageId
+          { sessionId, id: messageId }
         )
         expect(response.status).toBe(200)
         return (response.data as { status: string }).status

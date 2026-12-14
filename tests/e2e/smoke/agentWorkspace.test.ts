@@ -27,7 +27,7 @@ test('Pi materializes each fresh system workspace when its first turn runs', asy
       await page.getByRole('option', { name: 'English', exact: false }).click()
       await page.getByRole('button', { name: 'Set up later', exact: true }).click()
     }
-    await selectSidebarApp(page, 'Chat')
+    await selectSidebarApp(page, 'Work')
     await page.evaluate(() => window.api.preference.set('topic.naming.enabled', false))
     const provider = await page.evaluate(
       ({ providerId, baseUrl }) =>
@@ -83,7 +83,7 @@ test('Pi materializes each fresh system workspace when its first turn runs', asy
     const agent = AgentEntitySchema.parse((created as { data: unknown }).data)
 
     for (const index of [0, 1]) {
-      await selectSidebarApp(page, 'Chat')
+      await selectSidebarApp(page, 'Work')
       const name = `Workspace warmup ${index} ${providerId}`
       const response = await page.evaluate(
         ({ agentId, name }) =>
@@ -108,8 +108,6 @@ test('Pi materializes each fresh system workspace when its first turn runs', asy
       )
 
       await page.reload()
-      await selectSidebarApp(page, 'Chat')
-      await expect(uiLocator(page, 'chat.composer').filter({ visible: true }).first()).toBeVisible()
       await selectSidebarApp(page, 'Work')
       const view = uiLocator(page, 'agent.view').filter({ visible: true }).first()
       await expect(view).toBeVisible()

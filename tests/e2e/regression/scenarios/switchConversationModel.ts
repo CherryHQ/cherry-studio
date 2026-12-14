@@ -2,17 +2,20 @@ import { writeFile } from 'node:fs/promises'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
-import { type BranchMessagesResponse, MessageSchema } from '@shared/data/types/message'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
-import { selectChatModel, sendChatMarker } from '../helpers/chat'
-import { selectSidebarApp } from '../helpers/navigation'
+import {
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  openRegressionSessionInSidebar,
+  readSessionMessages,
+  selectChatModel,
+  sendChatMarker
+} from '../helpers/chat'
 import type { RegressionApp } from '../RegressionApp'
 
 export async function switchConversationModel(app: RegressionApp, page: Page, testInfo: TestInfo): Promise<void> {
@@ -84,65 +87,30 @@ export async function switchConversationModel(app: RegressionApp, page: Page, te
       { providerId, modelId: server.modelId, nextModelId }
     )
     expect(models.status).toBe(201)
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'switch-model-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, server.modelId) }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topic = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({
-          id: 'switch-model-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { name, assistantId }
-        }),
-      { name: topicName, assistantId }
-    )
-    expect(topic.status).toBe(201)
-    const topicId = TopicSchema.parse(topic.data).id
+    const originalModelId = createUniqueModelId(providerId, server.modelId)
+    const agent = await createRegressionAgent(page, { name: assistantName, model: originalModelId })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, {
+      agentId: assistantId,
+      name: topicName,
+      model: originalModelId
+    })
+    const topicId = session.id
 
-    const readMessages = async () => {
-      const response = await page.evaluate(
-        (topicId) =>
-          window.api.dataApi.request({
-            id: 'switch-model-read',
-            method: 'GET',
-            path: `/topics/${topicId}/messages`
-          }),
-        topicId
-      )
-      expect(response.status).toBe(200)
-      const branch = response.data as BranchMessagesResponse
-      expect(branch.nextCursor).toBeUndefined()
-      return branch.items.map(({ message }) => MessageSchema.parse(message))
-    }
+    const readMessages = () => readSessionMessages(page, topicId)
 
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    await expect(chat).toBeVisible({ timeout: 30_000 })
-    const assistantRow = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await expect(assistantRow).toBeVisible({ timeout: 30_000 })
-    await assistantRow.hover()
-    const expandButton = assistantRow.getByRole('button', { name: 'Expand', exact: true })
-    if (await expandButton.isVisible().catch(() => false)) await expandButton.click()
-    const topicRow = chat.getByTestId('topic-list-row').filter({ hasText: topicName })
-    await expect(topicRow).toBeVisible({ timeout: 30_000 })
-    await topicRow.click()
+    const { view: chat } = await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId: topicId,
+      sessionName: topicName
+    })
     await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText(server.modelId)
     const messages = chat.locator('[data-ui~="chat.message"][data-message-id]:visible')
     const history = [{ prompt: 'Remember code MP26-ORCHID-731.', answer: 'I will remember MP26-ORCHID-731.' }]
     for (const turn of history) {
       await Promise.all([
-        sendChatMarker(page, turn.prompt, turn.answer),
+        sendChatMarker(page, turn.prompt, turn.answer, true, topicId),
         (async () => {
           const request = await server.nextRequest()
           expect(request.body.model).toBe(server.modelId)
@@ -157,23 +125,26 @@ export async function switchConversationModel(app: RegressionApp, page: Page, te
     const originalMessages = await readMessages()
     expect(originalMessages.map(({ role }) => role)).toEqual(['user', 'assistant'])
 
-    const originalModelId = createUniqueModelId(providerId, server.modelId)
     const switchedModelId = createUniqueModelId(providerId, nextModelId)
     expect(originalMessages[1]).toMatchObject({ modelId: originalModelId, status: 'success' })
     await attachScreenshot('MP-26 existing conversation before switching (mock provider)')
 
-    // Reopen an existing topic before using the same model control as a user.
+    // Reopen an existing session before exercising the model switch confirmation flow.
     await page.reload()
     await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText(server.modelId)
     await expect(messages).toHaveCount(2)
     expect(await readMessages()).toEqual(originalMessages)
-    // The context-impact confirmation belongs to Agent sessions (AgentChat). Chat applies the
-    // selection to the open topic directly, so no dialog may block this control here.
     const dialog = page.getByRole('dialog', { name: `Switch to "${nextModelId}"?`, exact: true })
+
+    await selectChatModel(page, nextModelId, providerId, { confirmSwitch: false })
+    await expect(dialog).toBeVisible()
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(dialog).toBeHidden()
+    await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText(server.modelId)
 
     const sendAndCheckModel = async (modelId: string, prompt: string, answer: string) => {
       const [id] = await Promise.all([
-        sendChatMarker(page, prompt, answer),
+        sendChatMarker(page, prompt, answer, true, topicId),
         (async () => {
           const request = await server.nextRequest()
           expect(request.body.model).toBe(modelId)
@@ -195,12 +166,8 @@ export async function switchConversationModel(app: RegressionApp, page: Page, te
     expect(beforeSwitch.slice(0, 2)).toEqual(originalMessages)
     expect(beforeSwitch[3]).toMatchObject({ modelId: originalModelId, status: 'success' })
 
-    // Chat applies a model switch to the current topic immediately. The context-impact
-    // confirmation is an Agent-session contract (AgentChat), so no dialog may block Chat here.
-    await selectChatModel(page, nextModelId, providerId)
-    await expect(dialog, 'Chat must apply a model switch without an Agent-session confirmation').toBeHidden({
-      timeout: 3000
-    })
+    await selectChatModel(page, nextModelId, providerId, { confirmSwitch: true })
+    await expect(dialog).toBeHidden({ timeout: 3000 })
     await attachScreenshot('MP-26 existing conversation after switching model')
     await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText(nextModelId)
     expect(await readMessages()).toEqual(beforeSwitch)
@@ -234,26 +201,19 @@ export async function switchConversationModel(app: RegressionApp, page: Page, te
   } finally {
     await server.close()
     await page.evaluate(
-      async ({ assistantId, providerId, preferences }) => {
+      async ({ providerId, preferences }) => {
         await window.api.preference.setMultiple({
           'topic.naming.enabled': preferences.namingEnabled,
           'menu.presentation_mode': preferences.menuMode
         })
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
         await window.api.dataApi.request({
           id: `${providerId}-delete`,
           method: 'DELETE',
           path: `/providers/${providerId}`
         })
       },
-      { assistantId, providerId, preferences }
+      { providerId, preferences }
     )
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
   }
 }

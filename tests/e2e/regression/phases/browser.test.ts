@@ -314,7 +314,7 @@ test(...caseDefinition('MP-123'), async ({ mainWindow: page }, testInfo) => {
       await window.api.ipcApi.request('app.adjust_zoom', { reset: true, delta: 0 })
       await window.api.ipcApi.request('app.adjust_zoom', { delta: zoom - 1 })
     }, previousZoom)
-    await selectSidebarApp(page, 'Chat')
+    await selectSidebarApp(page, 'Work')
     if (sessionId)
       await page.evaluate(
         (sessionId) =>

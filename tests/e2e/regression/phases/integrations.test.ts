@@ -2,20 +2,24 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type { McpServerSchemas } from '@shared/data/api/schemas/mcpServers'
-import { AssistantSchema } from '@shared/data/types/assistant'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { caseDefinition } from '../../../../scripts/e2e/regression/cases'
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { chooseNativeFile } from '../../../../scripts/e2e/regression/systemAutomation'
-import type { Message } from '../../../../src/shared/data/types/message'
+import type { AgentSessionMessageEntity } from '../../../../src/shared/data/api/schemas/agentSessionMessages'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
 import { expect, test } from '../fixture'
 import { builtinAssistantAgent, startNewAgentTask } from '../helpers/agents'
-import { sendChatMarker } from '../helpers/chat'
+import {
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  findAgentGroupHeader,
+  openRegressionSessionInSidebar,
+  sendChatMarker
+} from '../helpers/chat'
 import { ensureCustomChatProvider, selectVisibleModel } from '../helpers/models'
 import { dismissOnboarding, selectSidebarApp } from '../helpers/navigation'
 import { closeSettings, openMcpServers, openSettingsSection } from '../helpers/settings'
@@ -84,7 +88,7 @@ test(...caseDefinition('MCP-01'), async ({ app, mainWindow: page }, testInfo) =>
   try {
     const topicName = app.resourceName(`Everything sum ${Date.now()}`)
     const setup = await page.evaluate(
-      async ({ providerId, modelId, baseUrl, assistantName, topicName, uniqueModelId }) => {
+      async ({ providerId, modelId, baseUrl }) => {
         await window.api.preference.set('topic.naming.enabled', false)
         const provider = await window.api.dataApi.request({
           id: 'mcp01-provider',
@@ -118,49 +122,36 @@ test(...caseDefinition('MCP-01'), async ({ app, mainWindow: page }, testInfo) =>
             }
           ]
         })
-        const assistant = await window.api.dataApi.request({
-          id: 'mcp01-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name: assistantName, modelId: uniqueModelId }
-        })
-        const topic = await window.api.dataApi.request({
-          id: 'mcp01-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { name: topicName, assistantId: (assistant.data as { id: string }).id }
-        })
-        return { provider, enabled, models, assistant, topic }
+        return { provider, enabled, models }
       },
       {
         providerId,
         modelId: model.modelId,
-        baseUrl: model.baseUrl,
-        assistantName,
-        topicName,
-        uniqueModelId: createUniqueModelId(providerId, model.modelId)
+        baseUrl: model.baseUrl
       }
     )
     expect(setup.provider.status).toBe(201)
     expect(setup.enabled.status).toBe(200)
     expect(setup.models.status).toBe(201)
-    expect(setup.assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(setup.assistant.data).id
-    expect(setup.topic.status).toBe(201)
-    TopicSchema.parse(setup.topic.data)
+    const uniqueModelId = createUniqueModelId(providerId, model.modelId)
+    const agent = await createRegressionAgent(page, { name: assistantName, model: uniqueModelId })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, {
+      agentId: assistantId,
+      name: topicName,
+      model: uniqueModelId
+    })
+    const sessionId = session.id
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    const topics = chat.locator('[data-ui~="chat.topic-list"]:visible')
-    if (!(await topics.isVisible())) await chat.getByRole('button', { name: 'Show Sidebar', exact: true }).click()
-    await expect(topics).toBeVisible()
-    const group = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await group.hover()
-    const expand = group.getByRole('button', { name: 'Expand', exact: true })
-    if (await expand.isVisible()) await expand.click()
-    await chat.getByTestId('topic-list-row').filter({ hasText: topicName }).click()
-    await page.getByRole('button', { name: `Edit Assistant: ${assistantName}`, exact: true }).click()
-    const assistantSettings = page.getByRole('dialog', { name: 'Edit Assistant', exact: true })
+    const { view: chat } = await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId,
+      sessionName: topicName
+    })
+    const group = findAgentGroupHeader(chat, assistantName)
+    await group.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Edit Agent', exact: true }).click()
+    const assistantSettings = page.getByRole('dialog', { name: 'Edit Agent', exact: true })
     await assistantSettings.getByRole('radio', { name: 'Manual', exact: true }).click()
     await assistantSettings.getByRole('button', { name: /^MCP servers:/ }).click()
     const mcp = page.getByRole('dialog', { name: 'MCP servers', exact: true })
@@ -173,7 +164,8 @@ test(...caseDefinition('MCP-01'), async ({ app, mainWindow: page }, testInfo) =>
         page,
         'Call the everything MCP server get-sum tool with a=31415 and b=27182, then report its result.',
         '58597',
-        false
+        false,
+        sessionId
       ),
       (async () => {
         const request = await model.nextRequest()
@@ -195,38 +187,41 @@ test(...caseDefinition('MCP-01'), async ({ app, mainWindow: page }, testInfo) =>
     await expect
       .poll(
         () =>
-          page.evaluate(async (id) => {
-            const response = await window.api.dataApi.request({
-              id: `regression-mcp-result-${Date.now()}`,
-              method: 'GET',
-              path: `/messages/${id}`
-            })
-            const message = response.data as Message | undefined
-            if (message?.role !== 'assistant' || message.status !== 'success') return false
-            return (
-              message.data.parts?.some((part) => {
-                if (!(part.type === 'dynamic-tool' || part.type.startsWith('tool-'))) return false
-                if (!('state' in part) || part.state !== 'output-available') return false
-                const input = part.input as { a?: number; b?: number } | undefined
-                const output = part.output as
-                  | {
-                      isError?: boolean
-                      metadata?: { type?: string; name?: string; serverName?: string }
-                      content?: { type: string; text?: string }[]
-                    }
-                  | undefined
-                return (
-                  input?.a === 31415 &&
-                  input.b === 27182 &&
-                  output?.isError !== true &&
-                  output?.metadata?.type === 'mcp' &&
-                  output.metadata.name === 'get-sum' &&
-                  output.metadata.serverName === 'everything' &&
-                  output.content?.some((item) => item.type === 'text' && /\b58597\b/.test(item.text ?? ''))
-                )
-              }) ?? false
-            )
-          }, messageId),
+          page.evaluate(
+            async ({ sessionId, id }) => {
+              const response = await window.api.dataApi.request({
+                id: `regression-mcp-result-${Date.now()}`,
+                method: 'GET',
+                path: `/agent-sessions/${sessionId}/messages/${id}`
+              })
+              const message = response.data as AgentSessionMessageEntity | undefined
+              if (message?.role !== 'assistant' || message.status !== 'success') return false
+              return (
+                message.data.parts?.some((part) => {
+                  if (!(part.type === 'dynamic-tool' || part.type.startsWith('tool-'))) return false
+                  if (!('state' in part) || part.state !== 'output-available') return false
+                  const input = part.input as { a?: number; b?: number } | undefined
+                  const output = part.output as
+                    | {
+                        isError?: boolean
+                        metadata?: { type?: string; name?: string; serverName?: string }
+                        content?: { type: string; text?: string }[]
+                      }
+                    | undefined
+                  return (
+                    input?.a === 31415 &&
+                    input.b === 27182 &&
+                    output?.isError !== true &&
+                    output?.metadata?.type === 'mcp' &&
+                    output.metadata.name === 'get-sum' &&
+                    output.metadata.serverName === 'everything' &&
+                    output.content?.some((item) => item.type === 'text' && /\b58597\b/.test(item.text ?? ''))
+                  )
+                }) ?? false
+              )
+            },
+            { sessionId, id: messageId }
+          ),
         { timeout: 30_000, message: 'This response must contain a successful everything/get-sum execution' }
       )
       .toBe(true)
@@ -243,23 +238,17 @@ test(...caseDefinition('MCP-01'), async ({ app, mainWindow: page }, testInfo) =>
     await testInfo.attach('MCP-01 reconnected', { path: screenshot, contentType: 'image/png' })
   } finally {
     await model.close()
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     const restored = await page.evaluate(
-      async ({ providerId, assistantId, originalNaming }) => {
+      async ({ providerId, originalNaming }) => {
         await window.api.preference.set('topic.naming.enabled', originalNaming)
-        if (assistantId) {
-          const removed = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!removed.ok || !removed.data.deleted) throw new Error('MCP cleanup left its assistant in the trash')
-        }
         return window.api.dataApi.request({
           id: 'mcp01-remove-provider',
           method: 'DELETE',
           path: `/providers/${providerId}`
         })
       },
-      { providerId, assistantId, originalNaming }
+      { providerId, originalNaming }
     )
     expect(restored.status).toBe(204)
   }

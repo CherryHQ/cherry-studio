@@ -1446,4 +1446,91 @@ describe('useAgentMessageListProviderValue', () => {
       }
     })
   })
+
+  describe('saveCodeBlock', () => {
+    it('updates the matching markdown code fence via PATCH /agent-sessions/:sessionId/messages/:messageId', async () => {
+      dataApiMocks.patch.mockResolvedValueOnce({})
+      const message: CherryUIMessage = {
+        id: 'assistant-1',
+        role: 'assistant',
+        partIds: ['part-text-1'],
+        parts: [{ type: 'text', text: 'Intro\n\n```typescript\nconst value = 1\n```\n' }],
+        metadata: { createdAt: '2026-01-01T00:00:00.000Z', status: 'success' }
+      }
+      const { result } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic: { id: 'agent-session:session-save', name: 'Session', messages: [] } as unknown as Topic,
+          messages: [message],
+          partsByMessageId: { 'assistant-1': message.parts },
+          isLoading: false,
+          messageNavigation: 'none'
+        })
+      )
+
+      expect(result.current.actions.saveCodeBlock).toBeDefined()
+      await act(async () => {
+        await result.current.actions.saveCodeBlock?.({
+          msgBlockId: 'part-text-1',
+          originalContent: 'const value = 1',
+          newContent: 'const value = 2'
+        })
+      })
+
+      expect(dataApiMocks.patch).toHaveBeenCalledWith('/agent-sessions/session-save/messages/assistant-1', {
+        body: {
+          data: {
+            parts: [{ type: 'text', text: 'Intro\n\n```typescript\nconst value = 2\n```\n' }]
+          }
+        }
+      })
+      expect(leafCapabilitiesMock.notifySuccess).toHaveBeenCalledWith('code_block.edit.save.success')
+      expect(leafCapabilitiesMock.notifyError).not.toHaveBeenCalled()
+    })
+
+    it('notifies failure and skips PATCH when the code block content does not match uniquely', async () => {
+      const message: CherryUIMessage = {
+        id: 'assistant-2',
+        role: 'assistant',
+        partIds: ['part-text-2'],
+        parts: [{ type: 'text', text: '```typescript\nconst a = 1\n```\n\n```typescript\nconst a = 1\n```' }],
+        metadata: { createdAt: '2026-01-01T00:00:00.000Z', status: 'success' }
+      }
+      const { result } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic: { id: 'agent-session:session-save', name: 'Session', messages: [] } as unknown as Topic,
+          messages: [message],
+          partsByMessageId: { 'assistant-2': message.parts },
+          isLoading: false,
+          messageNavigation: 'none'
+        })
+      )
+
+      await act(async () => {
+        await result.current.actions.saveCodeBlock?.({
+          msgBlockId: 'part-text-2',
+          originalContent: 'const a = 1',
+          newContent: 'const a = 2'
+        })
+      })
+
+      expect(dataApiMocks.patch).not.toHaveBeenCalled()
+      expect(leafCapabilitiesMock.notifyError).toHaveBeenCalledWith('code_block.edit.save.failed.label')
+      expect(leafCapabilitiesMock.notifySuccess).not.toHaveBeenCalled()
+    })
+
+    it('omits saveCodeBlock when mounted for offscreen capture', () => {
+      const { result } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic: { id: 'agent-session:session-capture', name: 'Session', messages: [] } as unknown as Topic,
+          messages: [],
+          partsByMessageId: {},
+          isLoading: false,
+          messageNavigation: 'none',
+          imageActionConsumer: 'capture'
+        })
+      )
+
+      expect(result.current.actions.saveCodeBlock).toBeUndefined()
+    })
+  })
 })

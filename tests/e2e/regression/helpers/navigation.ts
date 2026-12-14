@@ -1,15 +1,13 @@
 import type { Locator, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 
-export async function showConversationSidebar(chatView: Locator): Promise<Locator> {
-  const topics = chatView
-    .locator('[data-testid="resource-list-session"]:visible, [data-ui~="chat.topic-list"]:visible')
-    .first()
-  const showSidebar = chatView.getByRole('button', { name: 'Show Sidebar', exact: true }).first()
-  await expect(topics.or(showSidebar).first()).toBeVisible({ timeout: 20_000 })
-  if (!(await topics.isVisible())) await showSidebar.click()
-  await expect(topics).toBeVisible({ timeout: 20_000 })
-  return topics
+export async function showConversationSidebar(view: Locator): Promise<Locator> {
+  const sessions = view.locator('[data-testid="resource-list-session"]:visible').first()
+  const showSidebar = view.getByRole('button', { name: 'Show Sidebar', exact: true }).first()
+  await expect(sessions.or(showSidebar).first()).toBeVisible({ timeout: 20_000 })
+  if (!(await sessions.isVisible())) await showSidebar.click()
+  await expect(sessions).toBeVisible({ timeout: 20_000 })
+  return sessions
 }
 
 export async function openConversationListOptions(view: Locator): Promise<void> {
@@ -136,7 +134,6 @@ export async function selectSidebarApp(page: Page, name: string): Promise<void> 
     return
   }
   const targetView = {
-    Chat: '[data-ui~="agent.view"]:visible',
     Files: '[data-ui~="files.view"]:visible',
     Settings: '[data-ui~="settings.view"]:visible',
     Work: '[data-ui~="agent.view"]:visible'
@@ -151,11 +148,7 @@ export async function selectSidebarApp(page: Page, name: string): Promise<void> 
     await expect(page.locator('[data-ui~="settings.view"]:visible')).toHaveCount(0)
     await expect(page.getByRole('button', { name: /^(Work|Chat)$/ }).first()).toBeVisible()
   }
-  const preferredButton = page.getByRole('button', { name, exact: true }).first()
-  const sidebarButton =
-    name === 'Chat' && !(await preferredButton.isVisible().catch(() => false))
-      ? page.getByRole('button', { name: 'Work', exact: true }).first()
-      : preferredButton
+  const sidebarButton = page.getByRole('button', { name, exact: true }).first()
   if (await sidebarButton.isVisible().catch(() => false)) {
     await sidebarButton.click({ noWaitAfter: true })
   } else {
@@ -168,11 +161,7 @@ export async function selectSidebarApp(page: Page, name: string): Promise<void> 
       await sidebarButton.click({ noWaitAfter: true })
     } else {
       await openLaunchpad(page)
-      const preferredLaunchpadButton = page.getByRole('button', { name, exact: true }).last()
-      const launchpadButton =
-        name === 'Chat' && !(await preferredLaunchpadButton.isVisible().catch(() => false))
-          ? page.getByRole('button', { name: 'Work', exact: true }).last()
-          : preferredLaunchpadButton
+      const launchpadButton = page.getByRole('button', { name, exact: true }).last()
       await launchpadButton.click({ noWaitAfter: true })
     }
   }

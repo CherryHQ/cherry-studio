@@ -6,7 +6,6 @@ import { expect, type Page, type TestInfo } from '@playwright/test'
 import JSZip from 'jszip'
 
 import type { BootConfigSchema } from '@shared/data/bootConfig/bootConfigSchemas'
-import { AssistantSchema } from '@shared/data/types/assistant'
 import { createUniqueModelId } from '@shared/data/types/model'
 import type { IpcResult } from '@shared/ipc/errors/IpcError'
 import type { OutputFor } from '@shared/ipc/types'
@@ -17,7 +16,12 @@ import { findCdpPid } from '../../../../scripts/e2e/regression/process'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { chooseNativeFile } from '../../../../scripts/e2e/regression/systemAutomation'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
-import { sendChatMarker } from '../helpers/chat'
+import {
+  createRegressionAgent,
+  deleteRegressionAgentPermanently,
+  findAgentGroupHeader,
+  sendChatMarker
+} from '../helpers/chat'
 import { selectSidebarApp } from '../helpers/navigation'
 import { openSettingsSection } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
@@ -105,23 +109,17 @@ export async function applicationDataMigration(app: RegressionApp, page: Page, t
       { providerId, baseUrl: server.baseUrl, modelId: server.modelId }
     )
     expect(statuses).toEqual([201, 200, 201])
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'mp119-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, server.modelId) }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
+    const agent = await createRegressionAgent(page, {
+      name: assistantName,
+      model: createUniqueModelId(providerId, server.modelId)
+    })
+    assistantId = agent.id
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const group = page.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
+    await selectSidebarApp(page, 'Work')
+    const view = page.locator('[data-ui~="agent.view"]:visible').first()
+    const group = findAgentGroupHeader(view, assistantName)
     await group.hover()
-    await group.getByRole('button', { name: 'New Chat', exact: true }).press('Enter')
+    await group.getByRole('button', { name: 'New task', exact: true }).press('Enter')
     // Only model inference is mocked; migration, backup and stored history use the real application.
     await Promise.all([
       sendChatMarker(page, 'Remember MP119-ORCHID-731', 'MP119-ORCHID-731 saved'),
@@ -220,12 +218,13 @@ export async function applicationDataMigration(app: RegressionApp, page: Page, t
     expect(migratedDb.subarray(0, 16).toString()).toBe('SQLite format 3\0')
     expect((await readFile(join(original.appDataPath, 'Data/cherrystudio.sqlite'))).length).toBeGreaterThan(0)
     expect(await page.evaluate(() => window.api.preference.get('app.logs.retention_days'))).toBe(14)
-    await selectSidebarApp(page, 'Chat')
-    const restoredGroup = page.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
+    await selectSidebarApp(page, 'Work')
+    const restoredView = page.locator('[data-ui~="agent.view"]:visible').first()
+    const restoredGroup = findAgentGroupHeader(restoredView, assistantName)
     await restoredGroup.hover()
     const expand = restoredGroup.getByRole('button', { name: 'Expand', exact: true })
     if (await expand.isVisible()) await expand.click()
-    await page.getByTestId('topic-list-row').filter({ hasText: 'Remember MP119-ORCHID-731' }).click()
+    await page.getByTestId('agent-session-row').filter({ hasText: 'Remember MP119-ORCHID-731' }).click()
     await expect(page.getByText('MP119-ORCHID-731 saved', { exact: true }).last()).toBeVisible()
     await Promise.all([
       sendChatMarker(page, 'What code did I give you?', 'MP119-ORCHID-731 preserved'),
@@ -255,29 +254,24 @@ export async function applicationDataMigration(app: RegressionApp, page: Page, t
         page = await app.restart()
         expect((await readAppInfo()).appDataPath).toBe(original.appDataPath)
       }
-      if (!page.isClosed())
+      if (!page.isClosed()) {
+        if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
         await page.evaluate(
-          async ({ previous, assistantId, providerId }) => {
+          async ({ previous, providerId }) => {
             await window.api.preference.setMultiple({
               'topic.naming.enabled': previous.naming,
               'app.logs.retention_days': previous.retention,
               'data.backup.local.dir': previous.backup
             })
-            if (assistantId) {
-              const deleted = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-                assistantId,
-                deleteTopics: true
-              })) as IpcResult<unknown>
-              if (!deleted.ok) throw new Error(deleted.error.message)
-            }
             await window.api.dataApi.request({
               id: 'mp119-cleanup',
               method: 'DELETE',
               path: `/providers/${providerId}`
             })
           },
-          { previous, assistantId, providerId }
+          { previous, providerId }
         )
+      }
     } finally {
       await chmod(readonly, 0o755)
       await server.close()

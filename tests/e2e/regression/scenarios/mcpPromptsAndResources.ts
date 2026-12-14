@@ -4,16 +4,18 @@ import { resolve } from 'node:path'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
-import { AssistantSchema, DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import { McpServerSchema } from '@shared/data/types/mcpServer'
-import { type BranchMessagesResponse, MessageSchema } from '@shared/data/types/message'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
-import { selectSidebarApp } from '../helpers/navigation'
+import {
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  openRegressionSessionInSidebar,
+  readSessionMessages
+} from '../helpers/chat'
 import type { RegressionApp } from '../RegressionApp'
 
 export async function mcpPromptsAndResources(app: RegressionApp, page: Page, testInfo: TestInfo): Promise<void> {
@@ -100,45 +102,27 @@ export async function mcpPromptsAndResources(app: RegressionApp, page: Page, tes
       { providerId, config }
     )
     expect(statuses).toEqual([201, 200, 201])
-    const assistant = await page.evaluate(
-      ({ name, modelId, serverId, settings }) =>
-        window.api.dataApi.request({
-          id: 'mp36-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId, mcpServerIds: [serverId], settings }
-        }),
-      {
-        name: assistantName,
-        modelId: createUniqueModelId(providerId, config.chatModel),
-        serverId: serverIds[0],
-        settings: { ...DEFAULT_ASSISTANT_SETTINGS, mcpMode: 'manual' }
-      }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topic = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({
-          id: 'mp36-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { name, assistantId }
-        }),
-      { name: topicName, assistantId }
-    )
-    expect(topic.status).toBe(201)
-    const topicId = TopicSchema.parse(topic.data).id
+    const modelId = createUniqueModelId(providerId, config.chatModel)
+    const agent = await createRegressionAgent(page, {
+      name: assistantName,
+      model: modelId,
+      mcps: [serverIds[0]],
+      configuration: { mcp_mode: 'manual' }
+    })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, {
+      agentId: assistantId,
+      name: topicName,
+      model: modelId
+    })
+    const topicId = session.id
     const navigate = async () => {
       await page.reload()
-      await selectSidebarApp(page, 'Chat')
-      const chat = page.locator('[data-ui~="chat.view"]:visible')
-      const group = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-      await expect(group).toBeVisible()
-      await group.hover()
-      const expand = group.getByRole('button', { name: 'Expand', exact: true })
-      if (await expand.isVisible()) await expand.click()
-      await chat.getByTestId('topic-list-row').filter({ hasText: topicName }).click()
+      await openRegressionSessionInSidebar(page, {
+        agentName: assistantName,
+        sessionId: topicId,
+        sessionName: topicName
+      })
       await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText(
         'MP36 real provider'
       )
@@ -196,19 +180,7 @@ export async function mcpPromptsAndResources(app: RegressionApp, page: Page, tes
         throw error
       }
     }
-    const readMessages = async () => {
-      const result = await page.evaluate(
-        (topicId) =>
-          window.api.dataApi.request({
-            id: 'mp36-messages',
-            method: 'GET',
-            path: `/topics/${topicId}/messages`
-          }),
-        topicId
-      )
-      expect(result.status).toBe(200)
-      return (result.data as BranchMessagesResponse).items.map(({ message }) => MessageSchema.parse(message))
-    }
+    const readMessages = () => readSessionMessages(page, topicId)
     const sendDraft = async (answer: string) => {
       const previousIds = (await readMessages()).map(({ id }) => id)
       await page.getByRole('button', { name: 'Send', exact: true }).click()
@@ -273,8 +245,8 @@ export async function mcpPromptsAndResources(app: RegressionApp, page: Page, tes
         window.api.dataApi.request({
           id: 'mp36-empty-binding',
           method: 'PATCH',
-          path: `/assistants/${assistantId}`,
-          body: { mcpServerIds: [serverId] }
+          path: `/agents/${assistantId}`,
+          body: { mcps: [serverId] }
         }),
       { assistantId, serverId: serverIds[1] }
     )
@@ -292,21 +264,14 @@ export async function mcpPromptsAndResources(app: RegressionApp, page: Page, tes
       await page.keyboard.press('Escape')
     }
   } finally {
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await page.evaluate(
-      async ({ assistantId, providerId, serverIds, previousNaming }) => {
+      async ({ providerId, serverIds, previousNaming }) => {
         await window.api.preference.set('topic.naming.enabled', previousNaming)
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
         for (const serverId of serverIds) await window.api.ipcApi.request('mcp.server.remove', { serverId })
         await window.api.dataApi.request({ id: 'mp36-cleanup', method: 'DELETE', path: `/providers/${providerId}` })
       },
-      { assistantId, providerId, serverIds, previousNaming }
+      { providerId, serverIds, previousNaming }
     )
   }
 }
