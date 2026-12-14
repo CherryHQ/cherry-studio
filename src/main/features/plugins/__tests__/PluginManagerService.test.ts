@@ -1010,7 +1010,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     for (const server of before) {
       const current = after.find((s) => s.id === server.id)!
       expect(current).toMatchObject({ command: server.command, args: server.args, cwd: server.cwd, env: server.env })
-      expect(restartServerSpy).toHaveBeenCalledWith(server.id)
+      expect(restartServerSpy).toHaveBeenCalledWith(server.id, null)
     }
     expect(restartServerSpy).toHaveBeenCalledTimes(before.length)
   })

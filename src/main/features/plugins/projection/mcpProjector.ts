@@ -191,7 +191,7 @@ export async function finalizePluginMcpProjection(
     } else {
       // The package dir path is version-independent, so the launch config (and connection key) is unchanged;
       // without an explicit restart the runtime keeps the process that loaded the old package files.
-      void runtime.restartServer(id).catch((error) => {
+      void runtime.restartServer(id, null).catch((error) => {
         logger.warn('Failed to restart upgraded plugin MCP server', { pluginId, serverId: id, error })
       })
     }
