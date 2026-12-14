@@ -7186,6 +7186,7 @@
   "title.settings": "Nastavení",
   "title.translate": "Překlad",
   "title.work": "Práce",
+  "toast.error.account": "Otevřít nastavení účtu",
   "toast.error.billing": "Otevřít fakturaci",
   "toast.error.configure": "Otevřít nastavení poskytovatele",
   "toast.error.mcp": "Zobrazit server MCP",

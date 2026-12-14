@@ -7182,6 +7182,7 @@
   "title.settings": "设置",
   "title.translate": "翻译",
   "title.work": "工作",
+  "toast.error.account": "打开账户设置",
   "toast.error.billing": "打开计费页面",
   "toast.error.configure": "打开供应商设置",
   "toast.error.mcp": "查看 MCP 服务",
