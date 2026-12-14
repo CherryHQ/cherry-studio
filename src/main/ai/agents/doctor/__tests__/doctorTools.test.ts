@@ -8,8 +8,10 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { openReadableFileSnapshot } from '@main/utils/file'
 
 const mocks = vi.hoisted(() => ({
+  incidentForSession: vi.fn(),
   handleRequest: vi.fn(),
   requestWrite: vi.fn(),
   reportBinding: vi.fn(),
@@ -23,6 +25,11 @@ afterAll(() => {
   fs.rmSync(outside, { recursive: true, force: true })
 })
 
+vi.mock(import('@main/utils/file'), async (importOriginal) => {
+  const actual = await importOriginal()
+  return { ...actual, openReadableFileSnapshot: vi.fn(actual.openReadableFileSnapshot) }
+})
+
 vi.mock('@application', async () => {
   const base = (await import('@test-mocks/main/application')).mockApplicationFactory({
     DataApiService: { getApiServer: () => ({ handleRequest: mocks.handleRequest }) },
@@ -30,7 +37,7 @@ vi.mock('@application', async () => {
       requestWrite: mocks.requestWrite,
       reportBindingForSession: mocks.reportBinding,
       reportForSession: vi.fn(),
-      incidentForSession: () => undefined
+      incidentForSession: mocks.incidentForSession
     },
     NetworkService: { diagnoseEndpoint: mocks.diagnoseEndpoint }
   } as never)
@@ -58,6 +65,8 @@ function text(result: unknown): string {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.incidentForSession.mockReturnValue(undefined)
+  vi.mocked(openReadableFileSnapshot).mockReset()
   MockMainPreferenceServiceUtils.resetMocks()
   mocks.requestWrite.mockResolvedValue({ status: 'proposed', proposal: { id: 'p1' } })
   mocks.reportBinding.mockReturnValue({ scope: 'global', reportRunId: 'run-1' })
@@ -317,6 +326,105 @@ describe('doctor server binding', () => {
 })
 
 describe('doctor session tool', () => {
+  const logsDir = path.join(userData, 'logs')
+  const legacyFile = path.join(logsDir, 'app.2026-10-09.log.1')
+  const currentFile = path.join(logsDir, 'app.2026-10-09.1.log')
+
+  function logLine(message: string, seconds: string) {
+    return JSON.stringify({ sessionId: 'session-1', timestamp: `2026-10-09 00:00:${seconds}`, message }) + '\n'
+  }
+
+  async function readLogs(client: Client, limit?: number) {
+    const result = await client.callTool({ name: 'session', arguments: { action: 'logs', limit } })
+    expect(result.isError, text(result)).toBeFalsy()
+    return JSON.parse(text(result)) as {
+      count: number
+      entries: { message: string; timestamp: string }[]
+      incomplete?: boolean
+    }
+  }
+
+  async function checkPartialLogs(denyLegacy: () => void) {
+    mocks.incidentForSession.mockReturnValue({ topicId: 'agent-session:session-1', messageId: 'msg-1' })
+    fs.mkdirSync(logsDir, { recursive: true })
+    const client = await connect()
+    try {
+      fs.writeFileSync(legacyFile, logLine('legacy-marker', '01'))
+      fs.writeFileSync(currentFile, logLine('current-marker', '02'))
+      const complete = await readLogs(client)
+      expect(complete.entries.map((entry) => entry.message)).toEqual(['legacy-marker', 'current-marker'])
+      expect(complete.count).toBe(2)
+      expect(complete).not.toHaveProperty('incomplete')
+
+      denyLegacy()
+      const partial = await readLogs(client)
+      expect(partial.count).toBe(1)
+      expect(partial.entries.map((entry) => entry.message)).toEqual(['current-marker'])
+      expect(partial.incomplete).toBe(true)
+    } finally {
+      if (fs.existsSync(legacyFile)) fs.chmodSync(legacyFile, 0o600)
+      fs.rmSync(legacyFile, { force: true })
+      fs.rmSync(currentFile, { force: true })
+      await client.close()
+    }
+  }
+
+  function denyLegacyOpen() {
+    const realOpen = vi.mocked(openReadableFileSnapshot).getMockImplementation()!
+    vi.mocked(openReadableFileSnapshot).mockImplementation(async (target) => {
+      if (target.endsWith('.log.1')) throw Object.assign(new Error('EACCES'), { code: 'EACCES' })
+      return realOpen(target)
+    })
+  }
+
+  it('keeps current logs when opening the legacy shard returns EACCES', async () => {
+    await checkPartialLogs(denyLegacyOpen)
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture requires POSIX mode bits.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'keeps current logs after revoking legacy file permissions',
+    async () => {
+      await checkPartialLogs(() => fs.chmodSync(legacyFile, 0o000))
+    }
+  )
+
+  it('preserves the session limit and output budget when a shard fails', async () => {
+    mocks.incidentForSession.mockReturnValue({ topicId: 'agent-session:session-1', messageId: 'msg-1' })
+    fs.mkdirSync(logsDir, { recursive: true })
+    const client = await connect()
+    try {
+      const lines = Array.from({ length: 20 }, (_, i) => {
+        const seconds = String(i).padStart(2, '0')
+        return logLine(`entry-${seconds} ${'x'.repeat(2000)}`, seconds)
+      })
+      fs.writeFileSync(currentFile, lines.join(''))
+      fs.writeFileSync(legacyFile, logLine('legacy-marker', '01'))
+      denyLegacyOpen()
+
+      const limited = await readLogs(client, 0)
+      expect(limited.count).toBe(20)
+      expect(limited.entries).toHaveLength(1)
+      expect(limited.entries[0].message).toContain('entry-19')
+      expect(limited.incomplete).toBe(true)
+
+      const result = await readLogs(client)
+      expect(result.count).toBe(20)
+      expect(result.entries.length).toBeGreaterThan(1)
+      expect(result.entries.length).toBeLessThan(20)
+      expect(result.entries[0].message).not.toContain('entry-00')
+      expect(result.entries.at(-1)?.message).toContain('entry-19')
+      for (let i = 1; i < result.entries.length; i++) {
+        expect(result.entries[i].timestamp > result.entries[i - 1].timestamp).toBe(true)
+      }
+      expect(result.incomplete).toBe(true)
+    } finally {
+      fs.rmSync(legacyFile, { force: true })
+      fs.rmSync(currentFile, { force: true })
+      await client.close()
+    }
+  })
+
   it('refuses to read any conversation when the analysis was not opened from a failed message', async () => {
     const client = await connect()
     const result = await client.callTool({ name: 'session', arguments: { action: 'overview' } })

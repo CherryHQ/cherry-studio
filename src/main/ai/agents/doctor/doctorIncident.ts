@@ -6,6 +6,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import readline from 'node:readline'
+import type { Readable } from 'node:stream'
 
 import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
@@ -22,11 +23,13 @@ import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { defangSystemReminderTags, sanitizeUntrustedText } from '@main/ai/untrustedContent'
 import { logFileOverlaps, parseLogFileName } from '@main/core/logger/logFileName'
+import { openReadableFileSnapshot, type ReadableFileSnapshot } from '@main/utils/file'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { Message } from '@shared/data/types/message'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { DoctorAgentIncident } from '@shared/types/doctorAgent'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { redactForModel } from './doctorWrites'
 
@@ -240,28 +243,43 @@ export async function incidentLogs(incident: DoctorAgentIncident, limit: number)
   const logsDir = application.getPath('app.logs')
   const files = fs.existsSync(logsDir) ? incidentLogFiles(incident, logsDir) : []
   const matches: Record<string, unknown>[] = []
+  let incomplete = false
   for (const file of files) {
-    const lines = readline.createInterface({
-      input: fs.createReadStream(path.join(logsDir, file), 'utf-8'),
-      crlfDelay: Infinity
-    })
-    for await (const line of lines) {
-      if (!line.startsWith('{')) continue
-      let entry: Record<string, unknown>
-      try {
-        entry = JSON.parse(line)
-      } catch {
-        continue
+    let snapshot: ReadableFileSnapshot | undefined
+    let stream: Readable | undefined
+    let lines: readline.Interface | undefined
+    try {
+      snapshot = await openReadableFileSnapshot(AbsoluteFilePathSchema.parse(path.join(logsDir, file)))
+      stream = snapshot.createReadStream()
+      lines = readline.createInterface({ input: stream, crlfDelay: Infinity })
+      for await (const line of lines) {
+        if (!line.startsWith('{')) continue
+        let entry: Record<string, unknown>
+        try {
+          entry = JSON.parse(line)
+        } catch {
+          continue
+        }
+        if (![entry.topicId, entry.sessionId, entry.agentSessionId].some((id) => typeof id === 'string' && ids.has(id)))
+          continue
+        matches.push({ file, ...(truncateStrings(entry) as Record<string, unknown>) })
       }
-      if (![entry.topicId, entry.sessionId, entry.agentSessionId].some((id) => typeof id === 'string' && ids.has(id)))
-        continue
-      matches.push({ file, ...(truncateStrings(entry) as Record<string, unknown>) })
+    } catch {
+      incomplete = true
+    } finally {
+      lines?.close()
+      stream?.destroy()
+      await snapshot?.close().catch(() => undefined)
     }
   }
   matches.sort((a, b) => String(a.timestamp ?? '').localeCompare(String(b.timestamp ?? '')))
   let entries = matches.slice(-limit)
   while (entries.length > 1 && JSON.stringify(entries).length > OUTPUT_LIMIT) entries = entries.slice(1)
-  return untrustedForModel({ count: matches.length, entries })
+  return untrustedForModel({
+    count: matches.length,
+    entries,
+    ...(incomplete ? { incomplete: true } : {})
+  })
 }
 
 function requestShape(body: unknown): unknown {

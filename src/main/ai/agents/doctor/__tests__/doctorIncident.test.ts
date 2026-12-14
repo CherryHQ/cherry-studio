@@ -1,8 +1,11 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { Readable } from 'node:stream'
 
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { openReadableFileSnapshot } from '@main/utils/file'
 
 const logsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-incident-logs-'))
 afterAll(() => fs.rmSync(logsDir, { recursive: true, force: true }))
@@ -15,6 +18,11 @@ const mocks = vi.hoisted(() => ({
   sessionMessages: [] as unknown[],
   provider: { id: 'openai', isEnabled: true } as Record<string, unknown>
 }))
+
+vi.mock(import('@main/utils/file'), async (importOriginal) => {
+  const actual = await importOriginal()
+  return { ...actual, openReadableFileSnapshot: vi.fn(actual.openReadableFileSnapshot) }
+})
 
 vi.mock('@application', async () => {
   const base = (await import('@test-mocks/main/application')).mockApplicationFactory()
@@ -175,6 +183,7 @@ describe('incidentRequest', () => {
 
 describe('incidentLogs', () => {
   beforeEach(() => {
+    vi.mocked(openReadableFileSnapshot).mockReset()
     for (const name of fs.readdirSync(logsDir)) fs.rmSync(path.join(logsDir, name))
   })
 
@@ -189,6 +198,91 @@ describe('incidentLogs', () => {
     fs.writeFileSync(file, entries.map((entry) => JSON.stringify(entry) + '\n').join(''))
     fs.utimesSync(file, mtimeMs / 1000, mtimeMs / 1000)
   }
+
+  const incidentTime = Date.parse('2026-10-09T00:00:03.000Z')
+  const prefix = `app.${localDay(incidentTime)}`
+
+  it('marks zero matches incomplete when only another session is readable', async () => {
+    writeLog(`${prefix}.1.log`, incidentTime, { sessionId: 'session-2' })
+    writeLog(`${prefix}.log.1`, incidentTime, { sessionId: 'session-1' })
+    const realOpen = vi.mocked(openReadableFileSnapshot).getMockImplementation()!
+    vi.mocked(openReadableFileSnapshot).mockImplementation(async (target) => {
+      if (target.endsWith('.log.1')) throw Object.assign(new Error('EACCES'), { code: 'EACCES' })
+      return realOpen(target)
+    })
+
+    await expect(incidentLogs(incident, 100)).resolves.toEqual({ count: 0, entries: [], incomplete: true })
+  })
+
+  it('returns incomplete results when all shards are unreadable', async () => {
+    writeLog(`${prefix}.1.log`, incidentTime, { sessionId: 'session-1' })
+    writeLog(`${prefix}.log.1`, incidentTime, { sessionId: 'session-1' })
+    vi.mocked(openReadableFileSnapshot).mockRejectedValue(Object.assign(new Error('EACCES'), { code: 'EACCES' }))
+
+    await expect(incidentLogs(incident, 100)).resolves.toEqual({ count: 0, entries: [], incomplete: true })
+  })
+
+  it('keeps matches before a mid-stream EIO and continues reading later shards', async () => {
+    for (const file of [`${prefix}.log`, `${prefix}.log.1`, `${prefix}.1.log`]) {
+      writeLog(file, incidentTime, { sessionId: 'session-1', message: file })
+    }
+    const realOpen = vi.mocked(openReadableFileSnapshot).getMockImplementation()!
+    const closeSpy = vi.fn(async () => {})
+    const readableFiles: string[] = []
+    let openIndex = 0
+    vi.mocked(openReadableFileSnapshot).mockImplementation(async (target) => {
+      if (openIndex++ !== 1) {
+        readableFiles.push(path.basename(target))
+        return realOpen(target)
+      }
+      return {
+        dev: 0n,
+        ino: 0n,
+        modifiedAt: 0,
+        size: 0,
+        close: closeSpy,
+        createReadStream() {
+          let sent = false
+          return new Readable({
+            read() {
+              if (sent) {
+                this.destroy(Object.assign(new Error('EIO'), { code: 'EIO' }))
+                return
+              }
+              sent = true
+              this.push(JSON.stringify({ sessionId: 'session-1', message: 'mid-before-eio' }) + '\n')
+            }
+          })
+        }
+      }
+    })
+
+    const result = (await incidentLogs(incident, 100)) as {
+      count: number
+      entries: { message: string }[]
+      incomplete?: boolean
+    }
+    expect(result.entries.map((entry) => entry.message)).toEqual([readableFiles[0], 'mid-before-eio', readableFiles[1]])
+    expect(result.count).toBe(3)
+    expect(result.incomplete).toBe(true)
+    expect(closeSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects a log symlink pointing outside the logs directory', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-incident-outside-'))
+    try {
+      const outsideFile = path.join(outside, 'outside.log')
+      fs.writeFileSync(outsideFile, JSON.stringify({ sessionId: 'session-1', message: 'outside-secret-marker' }) + '\n')
+      fs.symlinkSync(outsideFile, path.join(logsDir, `${prefix}.log.1`))
+      writeLog(`${prefix}.1.log`, incidentTime, { sessionId: 'session-1', message: 'inside-marker' })
+
+      const result = await incidentLogs(incident, 100)
+      expect(JSON.stringify(result)).not.toContain('outside-secret-marker')
+      expect(result).toMatchObject({ count: 1, entries: [{ message: 'inside-marker' }], incomplete: true })
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true })
+    }
+  })
 
   it('reads every shard of the incident day even when newer days rotated more files', async () => {
     const failedAt = Date.parse('2026-10-09T00:00:03.000Z')
