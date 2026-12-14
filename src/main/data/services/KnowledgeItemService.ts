@@ -146,6 +146,23 @@ export class KnowledgeItemService {
     return dbService.getDb()
   }
 
+  private statusSortColumn(filters: SQL[]) {
+    const cache = application.get('CacheService')
+    const blockedIds = this.db
+      .select({ id: knowledgeItemTable.id })
+      .from(knowledgeItemTable)
+      .where(and(...filters, eq(knowledgeItemTable.type, 'directory')))
+      .all()
+      .filter(({ id }) => cache.getShared(`knowledge.item.reindex_blocked.${id}`))
+      .map(({ id }) => id)
+
+    // Match the temporary Error badge without changing the indexed item's stored status.
+    const status = blockedIds.length
+      ? sql`case when ${inArray(knowledgeItemTable.id, blockedIds)} then 'failed' else ${knowledgeItemTable.status} end`
+      : knowledgeItemTable.status
+    return sql<number>`case ${status} when 'idle' then 0 when 'preparing' then 1 when 'processing' then 2 when 'reading' then 3 when 'embedding' then 4 when 'completed' then 5 else 6 end`
+  }
+
   list(baseId: string, query: ListKnowledgeItemsQuery): KnowledgeItemListResponse {
     knowledgeBaseService.getById(baseId)
     const { limit, type, groupId, sortBy } = query
@@ -173,7 +190,7 @@ export class KnowledgeItemService {
         : sortBy === 'type'
           ? sql<number>`case ${knowledgeItemTable.type} when 'directory' then 0 when 'file' then 1 when 'note' then 2 else 3 end`
           : sortBy === 'status'
-            ? sql<number>`case ${knowledgeItemTable.status} when 'idle' then 0 when 'preparing' then 1 when 'processing' then 2 when 'reading' then 3 when 'embedding' then 4 when 'completed' then 5 else 6 end`
+            ? this.statusSortColumn(filterConditions)
             : knowledgeItemTable.updatedAt
     const ordering = keysetOrdering(sortColumn, knowledgeItemTable.id, { major: sortOrder, tie: 'asc' })
     const sortedCursor = sortBy ? decodeSortedKnowledgeItemCursor(query.cursor, sortBy, sortOrder) : null

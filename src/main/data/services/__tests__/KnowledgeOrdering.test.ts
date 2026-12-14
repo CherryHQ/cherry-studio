@@ -2,6 +2,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import { application } from '@application'
 import { groupTable } from '@data/db/schemas/group'
 import { knowledgeBaseTable, knowledgeItemTable } from '@data/db/schemas/knowledge'
 import { KnowledgeBaseOrderSeeder } from '@data/db/seeding/seeders/knowledgeBaseOrderSeeder'
@@ -205,6 +206,33 @@ describe('Knowledge ordering contracts', () => {
     } while (cursor)
     return result
   }
+
+  it('sorts a rebuild-blocked directory as failed across page boundaries until the block clears', () => {
+    const base = createBase('Status')
+    const [first, blocked, last] = ['Alpha', 'Bravo', 'Charlie'].map((name, index) =>
+      insertItem(base.id, index + 1, { type: 'directory', data: { source: `/${name}` } })
+    )
+    const earlierFailure = insertItem(base.id, 0, { status: 'failed', error: 'Read failed' })
+    const laterFailure = insertItem(base.id, 4, { status: 'failed', error: 'Read failed' })
+    const errors = [earlierFailure, blocked, laterFailure]
+    const cache = application.get('CacheService')
+    const key = `knowledge.item.reindex_blocked.${blocked}` as const
+    cache.setShared(key, 'This folder contains individually added documents.')
+    try {
+      expect(readAll(base.id, { sortBy: 'status', sortOrder: 'asc' }, 1)).toEqual([first, last, ...errors])
+      expect(readAll(base.id, { sortBy: 'status', sortOrder: 'desc' }, 1)).toEqual([...errors, first, last])
+      expect(items.getById(blocked).status).toBe('completed')
+    } finally {
+      cache.deleteShared(key)
+    }
+    expect(readAll(base.id, { sortBy: 'status', sortOrder: 'asc' }, 1)).toEqual([
+      first,
+      blocked,
+      last,
+      earlierFailure,
+      laterFailure
+    ])
+  })
 
   it('sorts actual display names across all types, ignoring case with stable ties', () => {
     const base = createBase('Names')
