@@ -35,7 +35,13 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 
-import { agentTaskService, readTaskSessionReuse, writeTaskSessionReuse } from '../AgentTaskService'
+import {
+  agentTaskService,
+  readTaskSessionReuse,
+  taskPauseReason,
+  writeCircuitBreakerPaused,
+  writeTaskSessionReuse
+} from '../AgentTaskService'
 
 const AGENT_ID = 'agent-a1'
 const TASK_ID = 'sched-1'
@@ -372,5 +378,30 @@ describe('AgentTaskService (read side)', () => {
 
       expect(merged).toEqual({ reuse: { enabled: true, revision: 0 } })
     })
+  })
+
+  // Catches the Agent reporting a breaker or owner pause as its user's choice, or a firing task as paused.
+  it.each<[string, Partial<JobScheduleSnapshot>, ReturnType<typeof taskPauseReason>]>([
+    ['an active task', {}, null],
+    ['a task its user paused', { enabled: false }, 'user'],
+    [
+      'a task the circuit breaker paused',
+      { enabled: false, metadata: writeCircuitBreakerPaused({}, true) },
+      'circuit-breaker'
+    ],
+    ['a task resumed after a breaker pause', { metadata: writeCircuitBreakerPaused({}, true) }, null],
+    [
+      'a task its archived Agent suspended',
+      { enabled: false, metadata: { agentTrash: { resumeOnRestore: true } } },
+      'owner-unavailable'
+    ],
+    ['a missed one-shot', { enabled: false, metadata: { missed: { reason: 'agent_archived', at: 1 } } }, 'missed'],
+    [
+      'a completed one-shot',
+      { enabled: false, trigger: { kind: 'once', at: 1000 }, lastRun: '2026-05-20T00:00:00.000Z' },
+      null
+    ]
+  ])('derives the pause reason of %s', (_label, overrides, expected) => {
+    expect(taskPauseReason(makeSnapshot(overrides))).toBe(expected)
   })
 })

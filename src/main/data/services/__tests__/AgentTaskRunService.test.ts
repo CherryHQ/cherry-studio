@@ -562,4 +562,41 @@ describe('AgentTaskRunService', () => {
       ])
     })
   })
+
+  // AC14: catches another Agent's runs in the page, a status filter ignored, or a page skipping runs that fired together.
+  it("pages one Agent's runs of a task, newest first, by status", () => {
+    const taskId = seedTask()
+    const seed = (id: string, values: Partial<typeof agentTaskRunTable.$inferInsert>) =>
+      dbh.db
+        .insert(agentTaskRunTable)
+        .values({
+          id,
+          taskId,
+          agentId: 'agent-1',
+          trigger: 'schedule',
+          status: 'completed',
+          scheduledAt: 1000,
+          ...values
+        })
+        .run()
+    seed('a', { scheduledAt: 3000 })
+    seed('b', { scheduledAt: 2000, status: 'failed', reason: 'boom' })
+    seed('c', { scheduledAt: 2000, status: 'missed', trigger: 'missed', missedCount: 3 })
+    seed('d', { scheduledAt: 1000 })
+    seed('other-agent', { scheduledAt: 4000, agentId: 'agent-2' })
+
+    const ids = (page: { runs: Array<{ id: string }> }) => page.runs.map((run) => run.id)
+    const first = agentTaskRunService.listAgentRuns('agent-1', taskId, { limit: 2 })
+    expect(ids(first)).toEqual(['a', 'c'])
+    const second = agentTaskRunService.listAgentRuns('agent-1', taskId, { limit: 2, cursor: first.nextCursor! })
+    expect(ids(second)).toEqual(['b', 'd'])
+    expect(second.nextCursor).toBeNull()
+    expect(
+      ids(agentTaskRunService.listAgentRuns('agent-1', taskId, { limit: 10, statuses: ['failed', 'missed'] }))
+    ).toEqual(['c', 'b'])
+    expect(ids(agentTaskRunService.listAgentRuns('agent-2', taskId, { limit: 10 }))).toEqual(['other-agent'])
+    expect(() => agentTaskRunService.listAgentRuns('agent-1', taskId, { limit: 2, cursor: 'nonsense' })).toThrow(
+      'Invalid run cursor'
+    )
+  })
 })

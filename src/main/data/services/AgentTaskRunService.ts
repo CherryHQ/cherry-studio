@@ -603,6 +603,38 @@ export class AgentTaskRunService {
     return { runs: rows.map(toRunRecord), total }
   }
 
+  /**
+   * One Agent's records of a task, newest planned time first, in pages of `limit`. Pass the
+   * previous page's `nextCursor` as `cursor`; `statuses` keeps only records in those states.
+   */
+  listAgentRuns(
+    agentId: string,
+    taskId: string,
+    options: { statuses?: readonly AgentTaskRunStatus[]; cursor?: string; limit: number }
+  ): { runs: AgentTaskRunRecord[]; nextCursor: string | null } {
+    const after = options.cursor ? parseRunCursor(options.cursor) : null
+    const rows = this.selectRecords(application.get('DbService').getDb())
+      .where(
+        and(
+          eq(agentTaskRunTable.taskId, taskId),
+          eq(agentTaskRunTable.agentId, agentId),
+          options.statuses?.length ? inArray(agentTaskRunTable.status, [...options.statuses]) : undefined,
+          after
+            ? or(
+                lt(agentTaskRunTable.scheduledAt, after.scheduledAt),
+                and(eq(agentTaskRunTable.scheduledAt, after.scheduledAt), lt(agentTaskRunTable.id, after.id))
+              )
+            : undefined
+        )
+      )
+      .orderBy(desc(agentTaskRunTable.scheduledAt), desc(agentTaskRunTable.id))
+      .limit(options.limit + 1)
+      .all()
+    const page = rows.slice(0, options.limit).map(toRunRecord)
+    const last = page[page.length - 1]
+    return { runs: page, nextCursor: rows.length > options.limit && last ? `${last.scheduledAt}:${last.id}` : null }
+  }
+
   /** One of a task's records, or null when the task has no record with this id. */
   getByTask(taskId: string, runId: string): AgentTaskRunRecord | null {
     const row = this.selectRecords(application.get('DbService').getDb())
@@ -659,6 +691,14 @@ export class AgentTaskRunService {
       .get()
     return row?.id ?? null
   }
+}
+
+function parseRunCursor(cursor: string): { scheduledAt: number; id: string } {
+  const separator = cursor.indexOf(':')
+  const scheduledAt = Number(cursor.slice(0, separator))
+  const id = cursor.slice(separator + 1)
+  if (separator <= 0 || !Number.isSafeInteger(scheduledAt) || !id) throw new Error(`Invalid run cursor: ${cursor}`)
+  return { scheduledAt, id }
 }
 
 /** A completed run whose report reached a conversation, or that had none. */

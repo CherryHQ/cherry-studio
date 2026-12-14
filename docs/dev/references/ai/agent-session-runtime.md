@@ -14,6 +14,7 @@ sources:
   - src/main/ai/agents/taskRunSession.ts
   - src/main/ai/agents/taskRunResult.ts
   - src/main/ai/agents/agentTaskRunRetentionJobHandler.ts
+  - src/main/data/services/AgentTaskRunService.ts
   - src/main/ai/agents/heartbeatSchedule.ts
   - src/shared/ai/agentHeartbeat.ts
   - src/main/ai/runtime/types.ts
@@ -229,6 +230,14 @@ deletes them one at a time, so a busy session waits for the next sweep without h
 back the rest. It also deletes audit rows older than 180 days once their run session is
 gone, or when they point at a conversation from before run sessions. Retention only
 deletes background sessions, never a bound or report conversation.
+
+The Agent reads a task's runs through the `cron` tool's `runs` action.
+`AgentTaskRunService.listAgentRuns` pages the task's audit rows that carry the calling
+Agent's id, newest planned time first, with an optional status filter; a task the Agent
+does not own is refused. `cron list` adds `pauseReason` to paused and missed tasks
+(`user`, `circuit-breaker`, `owner-unavailable` or `missed`), which `taskPauseReason`
+derives from the schedule. `session_read` reads background sessions like any other, so
+the Agent can open a retained run session through the run's `runSessionId`.
 
 `AgentSessionService.listByCursor` also requires an internal `ordinary` or
 `all-conversations` scope. Desktop DataApi chooses ordinary discovery, which admits
