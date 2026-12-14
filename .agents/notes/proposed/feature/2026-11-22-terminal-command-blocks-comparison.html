@@ -500,13 +500,17 @@
   <div class="a11y" id="announcer" aria-live="polite"></div>
   <script id="recorded-results" type="application/json">
     {
-      "createdAt": "2026-11-21T21:28:18.898Z",
+      "createdAt": "2026-12-14T07:40:16.796704+00:00",
       "method": {
         "claim": "Compare visible command-block control paths under identical Canvas text rendering; do not infer Cherry production performance.",
         "decision": "Require correct paint/click work and repeated separation beyond run-to-run spread with a measured limiter before selecting a rendering path.",
         "rounds": 5,
         "durationMs": 2000,
-        "viewport": { "width": 640, "height": 384, "dpr": 2 },
+        "viewport": {
+          "width": 640,
+          "height": 384,
+          "dpr": 2
+        },
         "blocks": 256,
         "visibleOnly": true,
         "workloads": ["scroll: 350 CSS px/s", "fold: 10 toggles / 2 s", "stream: 60 small text updates / 2 s"],
@@ -519,73 +523,194 @@
           "rAF interval is not a presentation timestamp",
           "both paths redraw the same viewport when dirty; no production dirty-cell renderer"
         ],
-        "scheduler": "Both paths share the canvas paint/requestPaint scheduler in Chrome 157 to isolate control rendering. The rAF-only fallback in Electron 156 was not performance-tested."
+        "scheduler": "Both paths use Chrome 158 canvas paint/requestPaint. The Electron fallback was not measured.",
+        "metrics": "CDP deltas per rAF callback, including stream positioning. Transform counts exclude initial positioning. Input is the median of ten keys."
       },
       "machine": {
         "platform": "darwin",
         "arch": "arm64",
         "cores": 10,
         "cpu": "Apple M5",
-        "loadBefore": [16.64013671875, 19.79443359375, 19.4541015625],
-        "loadAfter": [38.05517578125, 25.25244140625, 21.5146484375]
+        "loadBefore": [6.3544921875, 6.93115234375, 7.4375],
+        "loadAfter": [4.3583984375, 6.24658203125, 7.14111328125]
       },
-      "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/157.0.0.0 Safari/537.36",
+      "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
       "summary": [
         {
           "scenario": "scroll",
           "dom": {
-            "task": { "median": 0.8657685950413233, "min": 0.7363140495867769, "max": 1.077181818181818 },
-            "style": { "median": 0.09684297520661157, "min": 0.09164462809917358, "max": 0.10637190082644625 },
-            "frame": { "median": 16.799999999999272, "min": 16.700000000000728, "max": 16.799999999999272 },
-            "input": { "median": 8.899999976158142, "min": 6.699999988079071, "max": 9.050000011920929 },
-            "script": { "median": 0.14435537190082653, "min": 0.12498347107438026, "max": 0.14970247933884298 }
+            "task": {
+              "median": 1.056090909090908,
+              "min": 0.4199338842975213,
+              "max": 1.1997899159663863
+            },
+            "style": {
+              "median": 0.11781818181818177,
+              "min": 0.05242975206611573,
+              "max": 0.12948760330578513
+            },
+            "frame": {
+              "median": 16.700000000004366,
+              "min": 16.700000000000728,
+              "max": 16.799999999999272
+            },
+            "input": {
+              "median": 8.700000002980232,
+              "min": 7.550000000745058,
+              "max": 10.950000002980232
+            },
+            "script": {
+              "median": 0.17980991735537188,
+              "min": 0.07485123966942132,
+              "max": 0.21462184873949572
+            }
           },
           "hic": {
-            "task": { "median": 0.7792066115702482, "min": 0.7465206611570248, "max": 0.8225371900826439 },
-            "style": { "median": 0.04704958677685951, "min": 0.044570247933884304, "max": 0.05195867768595045 },
-            "frame": { "median": 16.799999999999272, "min": 16.700000000000728, "max": 16.800000000000182 },
-            "input": { "median": 9.000000029802322, "min": 8.150000005960464, "max": 9.099999994039536 },
-            "script": { "median": 0.14672727272727265, "min": 0.128, "max": 0.15519008264462805 }
+            "task": {
+              "median": 0.7844214876033047,
+              "min": 0.3993801652892576,
+              "max": 1.1562396694214871
+            },
+            "style": {
+              "median": 0.042950413223140554,
+              "min": 0.02682644628099173,
+              "max": 0.0679504132231405
+            },
+            "frame": {
+              "median": 16.700000000004366,
+              "min": 16.700000000000728,
+              "max": 16.799999999999272
+            },
+            "input": {
+              "median": 8.399999998509884,
+              "min": 8.050000000745058,
+              "max": 10.5
+            },
+            "script": {
+              "median": 0.145396694214876,
+              "min": 0.07598347107438046,
+              "max": 0.2192479338842975
+            }
           }
         },
         {
           "scenario": "fold",
           "dom": {
-            "task": { "median": 0.36323966942148755, "min": 0.33484297520661155, "max": 0.3986198347107435 },
-            "style": { "median": 0.023677685950413162, "min": 0.02241322314049589, "max": 0.02773553719008257 },
-            "frame": { "median": 16.799999999995634, "min": 16.700000000004366, "max": 16.799999999999272 },
-            "input": { "median": 9.699999988079071, "min": 7.100000023841858, "max": 12.800000011920929 },
-            "script": { "median": 0.030983471074379956, "min": 0.028933884297520692, "max": 0.03795041322314037 }
+            "task": {
+              "median": 0.2269256198347106,
+              "min": 0.17757024793388343,
+              "max": 0.42808264462809925
+            },
+            "style": {
+              "median": 0.018396694214876025,
+              "min": 0.014000000000000009,
+              "max": 0.033090909090909094
+            },
+            "frame": {
+              "median": 16.700000000004366,
+              "min": 16.700000000004366,
+              "max": 16.80000000000291
+            },
+            "input": {
+              "median": 8.550000000745058,
+              "min": 7.650000002235174,
+              "max": 9.75
+            },
+            "script": {
+              "median": 0.025652892561983436,
+              "min": 0.01800000000000011,
+              "max": 0.040057851239669796
+            }
           },
           "hic": {
-            "task": { "median": 0.38247933884297414, "min": 0.36210743801652845, "max": 0.47271074380165357 },
-            "style": { "median": 0.020479338842975217, "min": 0.01876859504132233, "max": 0.022206611570247833 },
-            "frame": { "median": 16.700000000004366, "min": 16.700000000000728, "max": 16.799999999999272 },
-            "input": { "median": 9.400000005960464, "min": 8.549999982118607, "max": 13.099999994039536 },
-            "script": { "median": 0.03389256198347102, "min": 0.029487603305785252, "max": 0.04008264462809912 }
+            "task": {
+              "median": 0.30646280991735403,
+              "min": 0.20594214876032985,
+              "max": 0.44231404958677695
+            },
+            "style": {
+              "median": 0.020148760330578535,
+              "min": 0.011760330578512345,
+              "max": 0.02819008264462808
+            },
+            "frame": {
+              "median": 16.700000000004366,
+              "min": 16.700000000004366,
+              "max": 16.80000000000291
+            },
+            "input": {
+              "median": 8.399999998509884,
+              "min": 8.049999997019768,
+              "max": 9.299999997019768
+            },
+            "script": {
+              "median": 0.030380165289256304,
+              "min": 0.018628099173553538,
+              "max": 0.04323966942148726
+            }
           }
         },
         {
           "scenario": "stream",
           "dom": {
-            "task": { "median": 0.5506611570247931, "min": 0.5171322314049605, "max": 0.5998595041322301 },
-            "style": { "median": 0.01385123966942152, "min": 0.013082644628099183, "max": 0.015223140495867853 },
-            "frame": { "median": 16.700000000004366, "min": 16.700000000004366, "max": 16.799999999995634 },
-            "input": { "median": 10.549999982118607, "min": 7.5999999940395355, "max": 11.200000017881393 },
-            "script": { "median": 0.09509090909090877, "min": 0.09047107438016516, "max": 0.10247933884297539 }
+            "task": {
+              "median": 0.2532561983471075,
+              "min": 0.2418347107438015,
+              "max": 0.5897768595041324
+            },
+            "style": {
+              "median": 0.007471074380165298,
+              "min": 0.007148760330578508,
+              "max": 0.016917355371900828
+            },
+            "frame": {
+              "median": 16.700000000000728,
+              "min": 16.700000000000273,
+              "max": 16.799999999999272
+            },
+            "input": {
+              "median": 9.449999999254942,
+              "min": 7,
+              "max": 11.800000000745058
+            },
+            "script": {
+              "median": 0.048438016528925605,
+              "min": 0.04457851239669418,
+              "max": 0.12130578512396697
+            }
           },
           "hic": {
-            "task": { "median": 0.5822396694214862, "min": 0.546057851239668, "max": 0.6769669421487614 },
-            "style": { "median": 0.013859504132231446, "min": 0.012520661157024757, "max": 0.018380165289256116 },
-            "frame": { "median": 16.700000000004366, "min": 16.700000000004366, "max": 16.799999999995634 },
-            "input": { "median": 8.949999958276749, "min": 7.999999970197678, "max": 10.850000023841858 },
-            "script": { "median": 0.10836363636363647, "min": 0.09608264462809939, "max": 0.11390082644628112 }
+            "task": {
+              "median": 0.2744462809917355,
+              "min": 0.24133057851239698,
+              "max": 0.7466694214876034
+            },
+            "style": {
+              "median": 0.0074049586776859504,
+              "min": 0.006900826446280983,
+              "max": 0.01758677685950413
+            },
+            "frame": {
+              "median": 16.700000000000728,
+              "min": 16.700000000000728,
+              "max": 16.799999999999727
+            },
+            "input": {
+              "median": 8.799999997019768,
+              "min": 8.199999999254942,
+              "max": 11
+            },
+            "script": {
+              "median": 0.06885123966942149,
+              "min": 0.04764462809917355,
+              "max": 0.14107438016528925
+            }
           }
         }
       ],
-      "context": "Chrome 157 · 640×384 · DPR 2 · 每侧每场景 5 轮",
-      "verdict": "未测到稳定的整体优势。滚动时 B 的样式与布局耗时较低，但三种场景的主线程范围均重叠，帧间隔与按键响应也未形成稳定差异。",
-      "limiter": "独立 CPU profile 以 idle / program 样本为主；rAF p95 约 16.7–16.8 ms，两侧均未表现出渲染主线程饱和。3 秒 trace 观察到 B 的样式更新减少、Paint 时间增加；该 trace 不计入正式测量。机器负载较高，本轮不据此选定正式渲染器。",
+      "context": "Chrome 158 · 640×384 · DPR 2 · 每侧每场景 5 轮",
+      "verdict": "滚动、折叠、持续输出三组的主线程耗时范围均重叠，无法据此判定哪种渲染方式更快。",
+      "limiter": "持续输出时先定位再计数。每轮更新 60 次，DOM 固定位置的重复位移写入为 0。未重新采集 CPU profile。",
       "runtimeCapabilities": {
         "electron": {
           "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) CherryStudio/2.2.2 Chrome/156.0.8078.80 Electron/45.2.2 Safari/537.36",
@@ -612,29 +737,221 @@
           "requestPaint": "function"
         }
       },
-      "pixelEquivalence": {
-        "width": 1280,
-        "height": 768,
-        "meanAbsoluteChannelDifference": 6.306966145833334e-5,
-        "pixelsWithChannelDifferenceOver20": 0,
-        "totalPixels": 983040
-      },
-      "measuredArtifactSha256": "d3c921030085ea31fb1629d8bd0286782deabc63ac7078b07eb2359b875a3e33",
       "samples": [
         {
           "mode": "dom",
-          "scenario": "scroll",
+          "scenario": "stream",
           "round": 1,
-          "task": 0.8289504132231404,
-          "style": 0.09164462809917358,
-          "script": 0.14970247933884298,
-          "frameP95": 16.799999999999272,
-          "input": 6.699999988079071,
-          "frames": 121,
+          "task": 0.46157851239669423,
+          "style": 0.010338842975206613,
+          "script": 0.05641322314049587,
+          "frameP95": 16.700000000000273,
+          "input": 9.600000001490116,
+          "frames": 60,
           "callbacks": 121,
           "drawCalls": 0,
-          "transformWrites": 384,
-          "cellRows": 1536,
+          "transformWrites": 0,
+          "cellRows": 960,
+          "folds": 0,
+          "updates": 60,
+          "slots": 4,
+          "errors": [],
+          "trustedKeySamples": 10
+        },
+        {
+          "mode": "hic",
+          "scenario": "stream",
+          "round": 1,
+          "task": 0.2744462809917355,
+          "style": 0.0074049586776859504,
+          "script": 0.06885123966942149,
+          "frameP95": 16.799999999999727,
+          "input": 8.799999997019768,
+          "frames": 60,
+          "callbacks": 121,
+          "drawCalls": 240,
+          "transformWrites": 0,
+          "cellRows": 960,
+          "folds": 0,
+          "updates": 60,
+          "slots": 4,
+          "errors": [],
+          "trustedKeySamples": 10
+        },
+        {
+          "mode": "hic",
+          "scenario": "stream",
+          "round": 2,
+          "task": 0.5210743801652893,
+          "style": 0.010082644628099175,
+          "script": 0.10919008264462808,
+          "frameP95": 16.700000000000728,
+          "input": 8.199999999254942,
+          "frames": 60,
+          "callbacks": 121,
+          "drawCalls": 240,
+          "transformWrites": 0,
+          "cellRows": 960,
+          "folds": 0,
+          "updates": 60,
+          "slots": 4,
+          "errors": [],
+          "trustedKeySamples": 10
+        },
+        {
+          "mode": "dom",
+          "scenario": "stream",
+          "round": 2,
+          "task": 0.5897768595041324,
+          "style": 0.016917355371900828,
+          "script": 0.12130578512396697,
+          "frameP95": 16.700000000000728,
+          "input": 11.800000000745058,
+          "frames": 60,
+          "callbacks": 121,
+          "drawCalls": 0,
+          "transformWrites": 0,
+          "cellRows": 960,
+          "folds": 0,
+          "updates": 60,
+          "slots": 4,
+          "errors": [],
+          "trustedKeySamples": 10
+        },
+        {
+          "mode": "dom",
+          "scenario": "stream",
+          "round": 3,
+          "task": 0.2418347107438015,
+          "style": 0.007471074380165298,
+          "script": 0.04745454545454543,
+          "frameP95": 16.700000000000728,
+          "input": 7.5,
+          "frames": 60,
+          "callbacks": 121,
+          "drawCalls": 0,
+          "transformWrites": 0,
+          "cellRows": 960,
+          "folds": 0,
+          "updates": 60,
+          "slots": 4,
+          "errors": [],
+          "trustedKeySamples": 10
+        },
+        {
+          "mode": "hic",
+          "scenario": "stream",
+          "round": 3,
+          "task": 0.26223140495867797,
+          "style": 0.007099173553719012,
+          "script": 0.051280991735537206,
+          "frameP95": 16.700000000000728,
+          "input": 9.650000002235174,
+          "frames": 60,
+          "callbacks": 121,
+          "drawCalls": 240,
+          "transformWrites": 0,
+          "cellRows": 960,
+          "folds": 0,
+          "updates": 60,
+          "slots": 4,
+          "errors": [],
+          "trustedKeySamples": 10
+        },
+        {
+          "mode": "hic",
+          "scenario": "stream",
+          "round": 4,
+          "task": 0.24133057851239698,
+          "style": 0.006900826446280983,
+          "script": 0.04764462809917355,
+          "frameP95": 16.700000000000728,
+          "input": 8.600000001490116,
+          "frames": 60,
+          "callbacks": 121,
+          "drawCalls": 240,
+          "transformWrites": 0,
+          "cellRows": 960,
+          "folds": 0,
+          "updates": 60,
+          "slots": 4,
+          "errors": [],
+          "trustedKeySamples": 10
+        },
+        {
+          "mode": "dom",
+          "scenario": "stream",
+          "round": 4,
+          "task": 0.2532561983471075,
+          "style": 0.007148760330578508,
+          "script": 0.048438016528925605,
+          "frameP95": 16.799999999999272,
+          "input": 7,
+          "frames": 60,
+          "callbacks": 121,
+          "drawCalls": 0,
+          "transformWrites": 0,
+          "cellRows": 960,
+          "folds": 0,
+          "updates": 60,
+          "slots": 4,
+          "errors": [],
+          "trustedKeySamples": 10
+        },
+        {
+          "mode": "dom",
+          "scenario": "stream",
+          "round": 5,
+          "task": 0.24541322314049563,
+          "style": 0.00715702479338842,
+          "script": 0.04457851239669418,
+          "frameP95": 16.700000000000728,
+          "input": 9.449999999254942,
+          "frames": 60,
+          "callbacks": 121,
+          "drawCalls": 0,
+          "transformWrites": 0,
+          "cellRows": 960,
+          "folds": 0,
+          "updates": 60,
+          "slots": 4,
+          "errors": [],
+          "trustedKeySamples": 10
+        },
+        {
+          "mode": "hic",
+          "scenario": "stream",
+          "round": 5,
+          "task": 0.7466694214876034,
+          "style": 0.01758677685950413,
+          "script": 0.14107438016528925,
+          "frameP95": 16.700000000000728,
+          "input": 11,
+          "frames": 60,
+          "callbacks": 121,
+          "drawCalls": 240,
+          "transformWrites": 0,
+          "cellRows": 960,
+          "folds": 0,
+          "updates": 60,
+          "slots": 4,
+          "errors": [],
+          "trustedKeySamples": 10
+        },
+        {
+          "mode": "dom",
+          "scenario": "scroll",
+          "round": 1,
+          "task": 1.1997899159663863,
+          "style": 0.12714285714285714,
+          "script": 0.21462184873949572,
+          "frameP95": 16.799999999999272,
+          "input": 7.550000000745058,
+          "frames": 119,
+          "callbacks": 119,
+          "drawCalls": 0,
+          "transformWrites": 378,
+          "cellRows": 1512,
           "folds": 0,
           "updates": 0,
           "slots": 4,
@@ -645,11 +962,31 @@
           "mode": "hic",
           "scenario": "scroll",
           "round": 1,
-          "task": 0.771909090909091,
-          "style": 0.044570247933884304,
-          "script": 0.15519008264462805,
-          "frameP95": 16.800000000000182,
-          "input": 8.300000011920929,
+          "task": 1.128818181818182,
+          "style": 0.0662892561983471,
+          "script": 0.21587603305785127,
+          "frameP95": 16.799999999999272,
+          "input": 8.050000000745058,
+          "frames": 121,
+          "callbacks": 121,
+          "drawCalls": 385,
+          "transformWrites": 0,
+          "cellRows": 1540,
+          "folds": 0,
+          "updates": 0,
+          "slots": 4,
+          "errors": [],
+          "trustedKeySamples": 10
+        },
+        {
+          "mode": "hic",
+          "scenario": "scroll",
+          "round": 2,
+          "task": 1.1562396694214871,
+          "style": 0.0679504132231405,
+          "script": 0.2192479338842975,
+          "frameP95": 16.700000000000728,
+          "input": 10.5,
           "frames": 121,
           "callbacks": 121,
           "drawCalls": 384,
@@ -665,35 +1002,15 @@
           "mode": "dom",
           "scenario": "scroll",
           "round": 2,
-          "task": 1.077181818181818,
-          "style": 0.09638016528925619,
-          "script": 0.14435537190082653,
+          "task": 1.1860661157024797,
+          "style": 0.12948760330578513,
+          "script": 0.20433884297520682,
           "frameP95": 16.700000000000728,
-          "input": 9.000000029802322,
+          "input": 10.950000002980232,
           "frames": 121,
           "callbacks": 121,
           "drawCalls": 0,
           "transformWrites": 384,
-          "cellRows": 1536,
-          "folds": 0,
-          "updates": 0,
-          "slots": 4,
-          "errors": [],
-          "trustedKeySamples": 10
-        },
-        {
-          "mode": "hic",
-          "scenario": "scroll",
-          "round": 2,
-          "task": 0.7792066115702482,
-          "style": 0.04580991735537188,
-          "script": 0.13766115702479334,
-          "frameP95": 16.799999999999272,
-          "input": 9.050000011920929,
-          "frames": 121,
-          "callbacks": 121,
-          "drawCalls": 384,
-          "transformWrites": 0,
           "cellRows": 1536,
           "folds": 0,
           "updates": 0,
@@ -705,11 +1022,11 @@
           "mode": "dom",
           "scenario": "scroll",
           "round": 3,
-          "task": 0.7363140495867769,
-          "style": 0.09684297520661157,
-          "script": 0.12498347107438026,
-          "frameP95": 16.799999999999272,
-          "input": 8.300000041723251,
+          "task": 1.056090909090908,
+          "style": 0.11781818181818177,
+          "script": 0.17980991735537188,
+          "frameP95": 16.700000000000728,
+          "input": 8.700000002980232,
           "frames": 121,
           "callbacks": 121,
           "drawCalls": 0,
@@ -725,11 +1042,31 @@
           "mode": "hic",
           "scenario": "scroll",
           "round": 3,
-          "task": 0.7465206611570248,
-          "style": 0.04923966942148759,
-          "script": 0.128,
-          "frameP95": 16.700000000000728,
-          "input": 9.099999994039536,
+          "task": 0.6219586776859496,
+          "style": 0.036859504132231394,
+          "script": 0.12088429752066117,
+          "frameP95": 16.700000000004366,
+          "input": 8.300000000745058,
+          "frames": 121,
+          "callbacks": 121,
+          "drawCalls": 385,
+          "transformWrites": 0,
+          "cellRows": 1540,
+          "folds": 0,
+          "updates": 0,
+          "slots": 4,
+          "errors": [],
+          "trustedKeySamples": 10
+        },
+        {
+          "mode": "hic",
+          "scenario": "scroll",
+          "round": 4,
+          "task": 0.7844214876033047,
+          "style": 0.042950413223140554,
+          "script": 0.145396694214876,
+          "frameP95": 16.700000000004366,
+          "input": 8.399999998509884,
           "frames": 121,
           "callbacks": 121,
           "drawCalls": 384,
@@ -745,35 +1082,15 @@
           "mode": "dom",
           "scenario": "scroll",
           "round": 4,
-          "task": 0.8817950819672139,
-          "style": 0.0987950819672131,
-          "script": 0.13625409836065572,
-          "frameP95": 16.700000000000728,
-          "input": 8.899999976158142,
-          "frames": 122,
-          "callbacks": 122,
-          "drawCalls": 0,
-          "transformWrites": 389,
-          "cellRows": 1556,
-          "folds": 0,
-          "updates": 0,
-          "slots": 4,
-          "errors": [],
-          "trustedKeySamples": 10
-        },
-        {
-          "mode": "hic",
-          "scenario": "scroll",
-          "round": 4,
-          "task": 0.811851239669421,
-          "style": 0.05195867768595045,
-          "script": 0.14944628099173543,
-          "frameP95": 16.799999999999272,
-          "input": 8.150000005960464,
+          "task": 0.4199338842975213,
+          "style": 0.05339669421487608,
+          "script": 0.07485123966942132,
+          "frameP95": 16.700000000004366,
+          "input": 7.949999999254942,
           "frames": 121,
           "callbacks": 121,
-          "drawCalls": 385,
-          "transformWrites": 0,
+          "drawCalls": 0,
+          "transformWrites": 385,
           "cellRows": 1540,
           "folds": 0,
           "updates": 0,
@@ -785,11 +1102,11 @@
           "mode": "dom",
           "scenario": "scroll",
           "round": 5,
-          "task": 0.8657685950413233,
-          "style": 0.10637190082644625,
-          "script": 0.14814876033057872,
-          "frameP95": 16.799999999999272,
-          "input": 9.050000011920929,
+          "task": 0.42690909090909024,
+          "style": 0.05242975206611573,
+          "script": 0.07527272727272731,
+          "frameP95": 16.700000000004366,
+          "input": 9.399999998509884,
           "frames": 121,
           "callbacks": 121,
           "drawCalls": 0,
@@ -805,11 +1122,11 @@
           "mode": "hic",
           "scenario": "scroll",
           "round": 5,
-          "task": 0.8225371900826439,
-          "style": 0.04704958677685951,
-          "script": 0.14672727272727265,
-          "frameP95": 16.799999999999272,
-          "input": 9.000000029802322,
+          "task": 0.3993801652892576,
+          "style": 0.02682644628099173,
+          "script": 0.07598347107438046,
+          "frameP95": 16.700000000004366,
+          "input": 8.900000002235174,
           "frames": 121,
           "callbacks": 121,
           "drawCalls": 385,
@@ -822,18 +1139,18 @@
           "trustedKeySamples": 10
         },
         {
-          "mode": "hic",
+          "mode": "dom",
           "scenario": "fold",
           "round": 1,
-          "task": 0.47271074380165357,
-          "style": 0.022206611570247833,
-          "script": 0.04008264462809912,
-          "frameP95": 16.799999999999272,
-          "input": 8.600000023841858,
+          "task": 0.2269256198347106,
+          "style": 0.018396694214876025,
+          "script": 0.025652892561983436,
+          "frameP95": 16.700000000004366,
+          "input": 7.650000002235174,
           "frames": 10,
           "callbacks": 121,
-          "drawCalls": 30,
-          "transformWrites": 0,
+          "drawCalls": 0,
+          "transformWrites": 10,
           "cellRows": 100,
           "folds": 10,
           "updates": 0,
@@ -842,18 +1159,18 @@
           "trustedKeySamples": 10
         },
         {
-          "mode": "dom",
+          "mode": "hic",
           "scenario": "fold",
           "round": 1,
-          "task": 0.33484297520661155,
-          "style": 0.02241322314049589,
-          "script": 0.03400826446280998,
-          "frameP95": 16.799999999999272,
-          "input": 8.950000017881393,
+          "task": 0.2958099173553716,
+          "style": 0.020148760330578535,
+          "script": 0.0302727272727275,
+          "frameP95": 16.80000000000291,
+          "input": 8.049999997019768,
           "frames": 10,
           "callbacks": 121,
-          "drawCalls": 0,
-          "transformWrites": 30,
+          "drawCalls": 30,
+          "transformWrites": 0,
           "cellRows": 100,
           "folds": 10,
           "updates": 0,
@@ -865,131 +1182,11 @@
           "mode": "hic",
           "scenario": "fold",
           "round": 2,
-          "task": 0.37371900826446125,
-          "style": 0.019429752066115694,
-          "script": 0.03553719008264461,
-          "frameP95": 16.700000000000728,
-          "input": 13.099999994039536,
-          "frames": 10,
-          "callbacks": 121,
-          "drawCalls": 30,
-          "transformWrites": 0,
-          "cellRows": 100,
-          "folds": 10,
-          "updates": 0,
-          "slots": 4,
-          "errors": [],
-          "trustedKeySamples": 10
-        },
-        {
-          "mode": "dom",
-          "scenario": "fold",
-          "round": 2,
-          "task": 0.3750826446280992,
-          "style": 0.024999999999999998,
-          "script": 0.03795041322314037,
-          "frameP95": 16.700000000004366,
-          "input": 12.800000011920929,
-          "frames": 10,
-          "callbacks": 121,
-          "drawCalls": 0,
-          "transformWrites": 30,
-          "cellRows": 100,
-          "folds": 10,
-          "updates": 0,
-          "slots": 4,
-          "errors": [],
-          "trustedKeySamples": 10
-        },
-        {
-          "mode": "hic",
-          "scenario": "fold",
-          "round": 3,
-          "task": 0.38247933884297414,
-          "style": 0.01876859504132233,
-          "script": 0.029504132231404873,
-          "frameP95": 16.700000000004366,
-          "input": 9.900000035762787,
-          "frames": 10,
-          "callbacks": 121,
-          "drawCalls": 30,
-          "transformWrites": 0,
-          "cellRows": 100,
-          "folds": 10,
-          "updates": 0,
-          "slots": 4,
-          "errors": [],
-          "trustedKeySamples": 10
-        },
-        {
-          "mode": "dom",
-          "scenario": "fold",
-          "round": 3,
-          "task": 0.36047107438016357,
-          "style": 0.023677685950413162,
-          "script": 0.03014049586776869,
-          "frameP95": 16.700000000004366,
-          "input": 9.699999988079071,
-          "frames": 10,
-          "callbacks": 121,
-          "drawCalls": 0,
-          "transformWrites": 30,
-          "cellRows": 100,
-          "folds": 10,
-          "updates": 0,
-          "slots": 4,
-          "errors": [],
-          "trustedKeySamples": 10
-        },
-        {
-          "mode": "hic",
-          "scenario": "fold",
-          "round": 4,
-          "task": 0.36210743801652845,
-          "style": 0.020793388429752046,
-          "script": 0.029487603305785252,
-          "frameP95": 16.700000000004366,
-          "input": 8.549999982118607,
-          "frames": 10,
-          "callbacks": 121,
-          "drawCalls": 30,
-          "transformWrites": 0,
-          "cellRows": 100,
-          "folds": 10,
-          "updates": 0,
-          "slots": 4,
-          "errors": [],
-          "trustedKeySamples": 10
-        },
-        {
-          "mode": "dom",
-          "scenario": "fold",
-          "round": 4,
-          "task": 0.3986198347107435,
-          "style": 0.02773553719008257,
-          "script": 0.030983471074379956,
+          "task": 0.20594214876032985,
+          "style": 0.011760330578512345,
+          "script": 0.018628099173553538,
           "frameP95": 16.799999999995634,
-          "input": 7.100000023841858,
-          "frames": 10,
-          "callbacks": 121,
-          "drawCalls": 0,
-          "transformWrites": 30,
-          "cellRows": 100,
-          "folds": 10,
-          "updates": 0,
-          "slots": 4,
-          "errors": [],
-          "trustedKeySamples": 10
-        },
-        {
-          "mode": "hic",
-          "scenario": "fold",
-          "round": 5,
-          "task": 0.45546280991735466,
-          "style": 0.020479338842975217,
-          "script": 0.03389256198347102,
-          "frameP95": 16.700000000004366,
-          "input": 9.400000005960464,
+          "input": 8.399999998509884,
           "frames": 10,
           "callbacks": 121,
           "drawCalls": 30,
@@ -1004,16 +1201,16 @@
         {
           "mode": "dom",
           "scenario": "fold",
-          "round": 5,
-          "task": 0.36323966942148755,
-          "style": 0.02357851239669423,
-          "script": 0.028933884297520692,
-          "frameP95": 16.799999999995634,
-          "input": 10.000000029802322,
+          "round": 2,
+          "task": 0.17757024793388343,
+          "style": 0.014000000000000009,
+          "script": 0.01800000000000011,
+          "frameP95": 16.700000000004366,
+          "input": 9.00000000372529,
           "frames": 10,
           "callbacks": 121,
           "drawCalls": 0,
-          "transformWrites": 30,
+          "transformWrites": 10,
           "cellRows": 100,
           "folds": 10,
           "updates": 0,
@@ -1023,243 +1220,210 @@
         },
         {
           "mode": "dom",
-          "scenario": "stream",
-          "round": 1,
-          "task": 0.5344710743801665,
-          "style": 0.015223140495867853,
-          "script": 0.09743801652892581,
-          "frameP95": 16.700000000004366,
-          "input": 10.650000005960464,
-          "frames": 60,
-          "callbacks": 121,
-          "drawCalls": 0,
-          "transformWrites": 240,
-          "cellRows": 960,
-          "folds": 0,
-          "updates": 60,
-          "slots": 4,
-          "errors": [],
-          "trustedKeySamples": 10
-        },
-        {
-          "mode": "hic",
-          "scenario": "stream",
-          "round": 1,
-          "task": 0.5797107438016539,
-          "style": 0.017644628099173536,
-          "script": 0.11390082644628112,
-          "frameP95": 16.700000000004366,
-          "input": 8.949999958276749,
-          "frames": 60,
-          "callbacks": 121,
-          "drawCalls": 240,
-          "transformWrites": 0,
-          "cellRows": 960,
-          "folds": 0,
-          "updates": 60,
-          "slots": 4,
-          "errors": [],
-          "trustedKeySamples": 10
-        },
-        {
-          "mode": "dom",
-          "scenario": "stream",
-          "round": 2,
-          "task": 0.5171322314049605,
-          "style": 0.0151735537190083,
-          "script": 0.09047107438016516,
-          "frameP95": 16.700000000004366,
-          "input": 10.199999988079071,
-          "frames": 60,
-          "callbacks": 121,
-          "drawCalls": 0,
-          "transformWrites": 240,
-          "cellRows": 960,
-          "folds": 0,
-          "updates": 60,
-          "slots": 4,
-          "errors": [],
-          "trustedKeySamples": 10
-        },
-        {
-          "mode": "hic",
-          "scenario": "stream",
-          "round": 2,
-          "task": 0.5822396694214862,
-          "style": 0.012520661157024757,
-          "script": 0.11115702479338857,
-          "frameP95": 16.700000000004366,
-          "input": 8.349999964237213,
-          "frames": 60,
-          "callbacks": 121,
-          "drawCalls": 240,
-          "transformWrites": 0,
-          "cellRows": 960,
-          "folds": 0,
-          "updates": 60,
-          "slots": 4,
-          "errors": [],
-          "trustedKeySamples": 10
-        },
-        {
-          "mode": "dom",
-          "scenario": "stream",
+          "scenario": "fold",
           "round": 3,
-          "task": 0.5998595041322301,
-          "style": 0.013363636363636367,
-          "script": 0.10247933884297539,
-          "frameP95": 16.700000000004366,
-          "input": 11.200000017881393,
-          "frames": 60,
+          "task": 0.20322314049586868,
+          "style": 0.015859504132231382,
+          "script": 0.021190082644628187,
+          "frameP95": 16.80000000000291,
+          "input": 8.550000000745058,
+          "frames": 10,
           "callbacks": 121,
           "drawCalls": 0,
-          "transformWrites": 240,
-          "cellRows": 960,
-          "folds": 0,
-          "updates": 60,
+          "transformWrites": 10,
+          "cellRows": 100,
+          "folds": 10,
+          "updates": 0,
           "slots": 4,
           "errors": [],
           "trustedKeySamples": 10
         },
         {
           "mode": "hic",
-          "scenario": "stream",
+          "scenario": "fold",
           "round": 3,
-          "task": 0.6769669421487614,
-          "style": 0.012611570247933824,
-          "script": 0.10836363636363647,
+          "task": 0.44231404958677695,
+          "style": 0.02819008264462808,
+          "script": 0.04323966942148726,
           "frameP95": 16.700000000004366,
-          "input": 7.999999970197678,
-          "frames": 60,
+          "input": 9.299999997019768,
+          "frames": 10,
           "callbacks": 121,
-          "drawCalls": 240,
+          "drawCalls": 30,
           "transformWrites": 0,
-          "cellRows": 960,
-          "folds": 0,
-          "updates": 60,
+          "cellRows": 100,
+          "folds": 10,
+          "updates": 0,
+          "slots": 4,
+          "errors": [],
+          "trustedKeySamples": 10
+        },
+        {
+          "mode": "hic",
+          "scenario": "fold",
+          "round": 4,
+          "task": 0.30646280991735403,
+          "style": 0.018851239669421472,
+          "script": 0.030380165289256304,
+          "frameP95": 16.700000000004366,
+          "input": 8.850000001490116,
+          "frames": 10,
+          "callbacks": 121,
+          "drawCalls": 30,
+          "transformWrites": 0,
+          "cellRows": 100,
+          "folds": 10,
+          "updates": 0,
           "slots": 4,
           "errors": [],
           "trustedKeySamples": 10
         },
         {
           "mode": "dom",
-          "scenario": "stream",
+          "scenario": "fold",
           "round": 4,
-          "task": 0.5506611570247931,
-          "style": 0.01385123966942152,
-          "script": 0.09480165289256205,
+          "task": 0.42808264462809925,
+          "style": 0.033090909090909094,
+          "script": 0.040057851239669796,
           "frameP95": 16.700000000004366,
-          "input": 10.549999982118607,
-          "frames": 60,
-          "callbacks": 121,
-          "drawCalls": 0,
-          "transformWrites": 240,
-          "cellRows": 960,
-          "folds": 0,
-          "updates": 60,
-          "slots": 4,
-          "errors": [],
-          "trustedKeySamples": 10
-        },
-        {
-          "mode": "hic",
-          "scenario": "stream",
-          "round": 4,
-          "task": 0.546057851239668,
-          "style": 0.013859504132231446,
-          "script": 0.09608264462809939,
-          "frameP95": 16.799999999995634,
           "input": 9.75,
-          "frames": 60,
+          "frames": 10,
           "callbacks": 121,
-          "drawCalls": 240,
-          "transformWrites": 0,
-          "cellRows": 960,
-          "folds": 0,
-          "updates": 60,
+          "drawCalls": 0,
+          "transformWrites": 10,
+          "cellRows": 100,
+          "folds": 10,
+          "updates": 0,
           "slots": 4,
           "errors": [],
           "trustedKeySamples": 10
         },
         {
           "mode": "dom",
-          "scenario": "stream",
+          "scenario": "fold",
           "round": 5,
-          "task": 0.5948099173553694,
-          "style": 0.013082644628099183,
-          "script": 0.09509090909090877,
-          "frameP95": 16.799999999995634,
-          "input": 7.5999999940395355,
-          "frames": 60,
+          "task": 0.41727272727272846,
+          "style": 0.030090909090909078,
+          "script": 0.03807438016528949,
+          "frameP95": 16.700000000004366,
+          "input": 8.5,
+          "frames": 10,
           "callbacks": 121,
           "drawCalls": 0,
-          "transformWrites": 240,
-          "cellRows": 960,
-          "folds": 0,
-          "updates": 60,
+          "transformWrites": 10,
+          "cellRows": 100,
+          "folds": 10,
+          "updates": 0,
           "slots": 4,
           "errors": [],
           "trustedKeySamples": 10
         },
         {
           "mode": "hic",
-          "scenario": "stream",
+          "scenario": "fold",
           "round": 5,
-          "task": 0.6052727272727265,
-          "style": 0.018380165289256116,
-          "script": 0.10214876033057836,
-          "frameP95": 16.70000000001164,
-          "input": 10.850000023841858,
-          "frames": 60,
+          "task": 0.37184297520661025,
+          "style": 0.022438016528925638,
+          "script": 0.030867768595041225,
+          "frameP95": 16.700000000004366,
+          "input": 8.200000002980232,
+          "frames": 10,
           "callbacks": 121,
-          "drawCalls": 240,
+          "drawCalls": 30,
           "transformWrites": 0,
-          "cellRows": 960,
-          "folds": 0,
-          "updates": 60,
+          "cellRows": 100,
+          "folds": 10,
+          "updates": 0,
           "slots": 4,
           "errors": [],
           "trustedKeySamples": 10
         }
       ],
-      "profiles": {
-        "dom": {
-          "hot": [
-            { "function": "(idle)", "samples": 1441 },
-            { "function": "(program)", "samples": 391 },
-            { "function": "querySelector", "samples": 1 },
-            { "function": "paint", "samples": 1 },
-            { "function": "fillText", "samples": 1 }
-          ],
-          "traceNamedDurationMs": {
-            "FunctionCall": 34.27600000000003,
-            "UpdateLayoutTree": 17.61500000000001,
-            "PrePaint": 10.494,
-            "Paint": 13.753999999999978,
-            "EventDispatch": 16.827000000000012,
-            "Layout": 1.9020000000000001
+      "historicalChrome157": {
+        "profiles": {
+          "dom": {
+            "hot": [
+              {
+                "function": "(idle)",
+                "samples": 1441
+              },
+              {
+                "function": "(program)",
+                "samples": 391
+              },
+              {
+                "function": "querySelector",
+                "samples": 1
+              },
+              {
+                "function": "paint",
+                "samples": 1
+              },
+              {
+                "function": "fillText",
+                "samples": 1
+              }
+            ],
+            "traceNamedDurationMs": {
+              "FunctionCall": 34.27600000000003,
+              "UpdateLayoutTree": 17.61500000000001,
+              "PrePaint": 10.494,
+              "Paint": 13.753999999999978,
+              "EventDispatch": 16.827000000000012,
+              "Layout": 1.9020000000000001
+            }
+          },
+          "hic": {
+            "hot": [
+              {
+                "function": "(idle)",
+                "samples": 1007
+              },
+              {
+                "function": "(program)",
+                "samples": 400
+              },
+              {
+                "function": "fillText",
+                "samples": 3
+              },
+              {
+                "function": "drawElementImage",
+                "samples": 2
+              },
+              {
+                "function": "(anonymous)",
+                "samples": 1
+              },
+              {
+                "function": "paint",
+                "samples": 1
+              },
+              {
+                "function": "querySelector",
+                "samples": 1
+              }
+            ],
+            "traceNamedDurationMs": {
+              "FunctionCall": 35.466000000000015,
+              "UpdateLayoutTree": 7.117999999999998,
+              "PrePaint": 11.405000000000006,
+              "Paint": 27.025,
+              "EventDispatch": 23.82300000000001,
+              "Layout": 2.347
+            }
           }
         },
-        "hic": {
-          "hot": [
-            { "function": "(idle)", "samples": 1007 },
-            { "function": "(program)", "samples": 400 },
-            { "function": "fillText", "samples": 3 },
-            { "function": "drawElementImage", "samples": 2 },
-            { "function": "(anonymous)", "samples": 1 },
-            { "function": "paint", "samples": 1 },
-            { "function": "querySelector", "samples": 1 }
-          ],
-          "traceNamedDurationMs": {
-            "FunctionCall": 35.466000000000015,
-            "UpdateLayoutTree": 7.117999999999998,
-            "PrePaint": 11.405000000000006,
-            "Paint": 27.025,
-            "EventDispatch": 23.82300000000001,
-            "Layout": 2.347
-          }
+        "measuredArtifactSha256": "d3c921030085ea31fb1629d8bd0286782deabc63ac7078b07eb2359b875a3e33",
+        "pixelEquivalence": {
+          "width": 1280,
+          "height": 768,
+          "meanAbsoluteChannelDifference": 6.306966145833334e-5,
+          "pixelsWithChannelDifferenceOver20": 0,
+          "totalPixels": 983040
         }
-      }
+      },
+      "measuredArtifactSha256": "df753f9e9b5537d3d630323ff978c0600b4b671ef0e0b8eb198b6b6037c851b6"
     }
   </script>
   <script>
@@ -1413,7 +1577,7 @@
                 `${this.mode === 'dom' ? 'A' : 'B'} · 命令 ${id + 1} 输出${this.collapsed.has(id) ? '已折叠' : '已展开'}`
               )
             } else if (button.dataset.action === 'more') {
-              showMenu(button, id, this)
+              showMenu(id, this)
             } else
               message(
                 `${this.mode === 'dom' ? 'A' : 'B'} · 命令 ${id + 1}：${button.dataset.action === 'copy' ? '复制命令示意' : '已添加草稿附件示意'}`
@@ -1440,7 +1604,7 @@
             const expanded = String(!this.collapsed.has(row.id))
             if (fold.getAttribute('aria-expanded') !== expanded) fold.setAttribute('aria-expanded', expanded)
             if (this.mode === 'dom') {
-              const transform = `translate(12px,${row.y - this.scroll}px)`
+              const transform = `translate(12px, ${row.y - this.scroll}px)`
               if (node.style.transform !== transform) {
                 node.style.transform = transform
                 this.transformWrites++
@@ -1481,11 +1645,11 @@
                 for (let j = 0; j < row.lines; j++) {
                   ctx.fillStyle = j === 0 ? this.colors.success : this.colors.foreground
                   const text =
-                    j === 0
+                    j === 0 && !this.dense
                       ? '✓ terminal-renderer'
                       : j === 1
                         ? '✓ shell-integration'
-                        : j === 2
+                        : j === 2 || this.dense
                           ? `输出 ${this.streamTick} · command ${row.id + 1}`
                           : 'All checks passed.'
                   ctx.fillText(text, 28, y + 75 + j * 20)
@@ -1537,8 +1701,10 @@
             errors: this.errors
           }
         }
-        point(action = 'fold') {
-          const row = this.visible.find((r) => r.y - this.scroll >= 0 && r.y - this.scroll + 26 < this.height)
+        point(action = 'fold', id) {
+          const row = this.visible.find((r) =>
+            id !== undefined ? r.id === id : r.y - this.scroll >= 0 && r.y - this.scroll + 26 < this.height
+          )
           if (!row) return null
           const bounds = this.surface.getBoundingClientRect()
           const x =
@@ -1552,7 +1718,7 @@
           return { x: bounds.x + x, y: bounds.y + row.y - this.scroll + 13, id: row.id }
         }
       }
-      function showMenu(button, id, engine) {
+      function showMenu(id, engine) {
         const menu = $('#menu')
         menu.replaceChildren()
         for (const [action, label] of [
@@ -1571,7 +1737,8 @@
           menu.append(item)
         }
         menu.hidden = false
-        const p = engine.point('more')
+        const p = engine.point('more', id)
+        if (!p) return
         menu.style.left = Math.max(8, Math.min(innerWidth - 180, p.x - 160)) + 'px'
         menu.style.top = Math.min(innerHeight - 125, p.y + 16) + 'px'
         menu.querySelector('button').focus()
@@ -1598,7 +1765,6 @@
             if (kind === 'scroll') engine.scroll = (elapsed * 0.22) % Math.max(1, engine.total - engine.height)
             else {
               engine.streamTick = Math.floor(elapsed / 33.333)
-              engine.scroll = engine.layoutRows[1].y
             }
             engine.request()
           }
@@ -1624,6 +1790,12 @@
         const engine = engines.find((x) => x.mode === mode)
         if (!engine.available) throw Error(mode + ' 原生 API 不可用')
         if (!prepared) await prepareRun(mode, dense)
+        if (scenario === 'stream') {
+          engine.scroll = engine.layoutRows[1].y
+          engine.request()
+          await settle()
+          engine.frames = engine.cellRows = engine.drawCalls = engine.transformWrites = 0
+        }
         const frameTimes = []
         const started = performance.now()
         let previous = started,
@@ -1654,7 +1826,6 @@
                 engine.streamTick = updates
                 changed = true
               }
-              engine.scroll = engine.layoutRows[1].y
             }
             if (changed) engine.request()
             if (elapsed >= duration) requestAnimationFrame(resolve)

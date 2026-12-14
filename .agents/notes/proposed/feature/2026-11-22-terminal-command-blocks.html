@@ -1209,7 +1209,7 @@
     function openSearch(b, trigger) {
       state.search = b.id
       state.match = 0
-      state.searchTrigger = trigger
+      state.searchTrigger = trigger?.dataset.action
       b.collapsed = false
       $('#search-input').value = ''
       renderBlocks()
@@ -1258,11 +1258,13 @@
       }
     }
     function closeSearch() {
+      const id = state.search
       state.search = null
       $('#searchbar').hidden = true
       renderBlocks()
-      if (state.searchTrigger?.isConnected) state.searchTrigger.focus({ preventScroll: true })
-      else $('#shell-input').focus({ preventScroll: true })
+      const trigger = document.querySelector(`button[data-id="${id}"][data-action="${state.searchTrigger}"]`)
+      const target = trigger?.getClientRects().length && !trigger.disabled ? trigger : $('#shell-input')
+      target.focus({ preventScroll: true })
     }
     $('#search-input').oninput = () => {
       state.match = 0
