@@ -187,6 +187,7 @@ function AgentComposerSlot({
         previewInputFile={
           rightPaneActions?.canPreviewInputFileInRightPane ? rightPaneActions.previewInputFileInRightPane : undefined
         }
+        onOpenTaskFlow={rightPaneActions?.canOpenAgentToolFlow ? rightPaneActions.openAgentToolFlow : undefined}
         launchOptions={isEditing ? editLaunchOptions : composerLaunchOptions}
         onEditQueuedFollowup={editing ? undefined : startQueuedEdit}
         steerWhileBusy={steerWhileBusy}

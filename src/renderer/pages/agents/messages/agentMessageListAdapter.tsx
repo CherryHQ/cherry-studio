@@ -172,7 +172,6 @@ interface AgentMessageListParams {
   projectionTarget?: ProjectionTarget
   messageNavigation: string
   workspacePath?: string
-  messageTail?: MessageListState['messageTail']
   afterMessages?: MessageListState['afterMessages']
 }
 
@@ -245,7 +244,6 @@ export function useAgentMessageListProviderValue({
   messageNavigation,
   projectionTarget,
   workspacePath,
-  messageTail,
   afterMessages
 }: AgentMessageListParams): MessageListProviderValue {
   const { t } = useTranslation()
@@ -576,19 +574,6 @@ export function useAgentMessageListProviderValue({
       partsByMessageId: timeline.parts,
       streamingLayers: displayStreamingLayers,
       activeTurnStatus: normalInteractionsEnabled ? renderActiveTurnStatus : undefined,
-      messageTail:
-        normalInteractionsEnabled && messageTail
-          ? {
-              ...messageTail,
-              messageId:
-                timeline.rows.findLast(
-                  (row) =>
-                    row.kind !== 'marker' &&
-                    row.kind !== 'interrupted' &&
-                    (row.sourceMessageId ?? row.id) === messageTail.messageId
-                )?.id ?? messageTail.messageId
-            }
-          : undefined,
       afterMessages: normalInteractionsEnabled ? afterMessages : undefined,
       isInitialLoading: isLoading && messageItems.length === 0,
       hasOlder,
@@ -609,7 +594,6 @@ export function useAgentMessageListProviderValue({
       isAgentToolFlowActive,
       partialSegments,
       sourceIds,
-      timeline.rows,
       hasOlder,
       isLoading,
       leafCapabilities,
@@ -618,7 +602,6 @@ export function useAgentMessageListProviderValue({
       messageNavigation,
       messageItems,
       messageActivityStore,
-      messageTail,
       afterMessages,
       normalInteractionsEnabled,
       timeline.parts,

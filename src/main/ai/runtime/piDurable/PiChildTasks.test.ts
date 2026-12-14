@@ -83,6 +83,22 @@ describe('PiChildTasks', () => {
     })
   })
 
+  it('lists a running child again with its launching call once that call becomes known', () => {
+    const origins: Record<string, { toolCallId: string; description?: string }> = {}
+    const { childTasks, events } = tasks(origins)
+    childTasks.showSubagents([view('run', 'running')], true)
+    origins.run = { toolCallId: 'call-run', description: 'task run' }
+    childTasks.publish('run', 'in_progress')
+
+    expect(events.at(-1)).toEqual({
+      type: 'background-tasks',
+      tasks: [{ id: 'run', type: 'subagent', description: 'task run', toolCallId: 'call-run' }]
+    })
+    const count = events.length
+    childTasks.publish('run', 'in_progress')
+    expect(events).toHaveLength(count)
+  })
+
   it('updates task states without replacing the running list for a non-root thread', () => {
     const { childTasks, events } = tasks()
     childTasks.showSubagents([view('nested', 'running')], false)
