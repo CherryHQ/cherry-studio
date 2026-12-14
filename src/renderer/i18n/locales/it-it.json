@@ -1753,6 +1753,7 @@
   "error.diagnosis.context_length": "Conversazione troppo lunga, cancella la cronologia o avvia una nuova chat",
   "error.diagnosis.default_model_unavailable": "La diagnosi IA non è riuscita con il modello predefinito. Controlla il modello nelle impostazioni e riprova.",
   "error.diagnosis.deprecated": "Questo modello è stato ritirato, passa a un altro modello",
+  "error.diagnosis.document_input_rejected": "Questo fornitore accetta solo immagini in file_data. Rimuovi il documento e incolla il testo oppure scegli un fornitore che supporti i documenti allegati.",
   "error.diagnosis.dsh": "Il runtime dell'agente non è riuscito ad avviarsi. Riprova o riavvia l'app se il problema persiste",
   "error.diagnosis.free_model_unavailable": "La diagnosi IA è temporaneamente non disponibile",
   "error.diagnosis.go_to_settings": "Vai alle impostazioni",

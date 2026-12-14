@@ -268,15 +268,22 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   if (
     providerError &&
     (readStructuredStatus(error) === undefined || readStructuredStatus(error) === 400) &&
-    isProviderBadRequest(providerError) &&
-    /\bthe model is not a VLM \(Vision Language Model\)\. Please use text-only prompts\./i.test(
-      getSafeProviderErrorMessage(providerError)
-    )
+    isProviderBadRequest(providerError)
   ) {
-    return {
-      category: 'model',
-      i18nKey: 'error.diagnosis.image_input_rejected',
-      navTarget: navTargetFor('model', providerSuffix)
+    const detail = getSafeProviderErrorMessage(providerError)
+    if (/\bfile_data only accepts images;\s*upload documents and text files through the Files API\b/i.test(detail)) {
+      return {
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.document_input_rejected',
+        navTarget: navTargetFor('bad_request', providerSuffix)
+      }
+    }
+    if (/\bthe model is not a VLM \(Vision Language Model\)\. Please use text-only prompts\./i.test(detail)) {
+      return {
+        category: 'model',
+        i18nKey: 'error.diagnosis.image_input_rejected',
+        navTarget: navTargetFor('model', providerSuffix)
+      }
     }
   }
 

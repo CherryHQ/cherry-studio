@@ -1753,6 +1753,7 @@
   "error.diagnosis.context_length": "Unterhaltung zu lang, bitte Verlauf löschen oder einen neuen Chat beginnen",
   "error.diagnosis.default_model_unavailable": "Die KI-Diagnose konnte nicht mit Ihrem Standardmodell ausgeführt werden. Prüfen Sie das Modell in den Einstellungen und versuchen Sie es erneut.",
   "error.diagnosis.deprecated": "Dieses Modell wurde außer Betrieb genommen, bitte wechseln Sie zu einem anderen Modell",
+  "error.diagnosis.document_input_rejected": "Dieser Anbieter akzeptiert in file_data nur Bilder. Entfernen Sie das Dokument und fügen Sie den Text ein oder wählen Sie einen Anbieter, der Dokumentanhänge unterstützt.",
   "error.diagnosis.dsh": "Die Agent-Laufzeit konnte nicht gestartet werden. Erneut versuchen oder die App neu starten, falls der Fehler weiterhin auftritt",
   "error.diagnosis.free_model_unavailable": "Die KI-Diagnose ist vorübergehend nicht verfügbar.",
   "error.diagnosis.go_to_settings": "Zu Einstellungen",

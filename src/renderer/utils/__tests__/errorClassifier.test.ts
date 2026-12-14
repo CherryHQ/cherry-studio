@@ -99,6 +99,27 @@ describe('classifyError', () => {
     })
   })
 
+  describe('image-only file_data rejection (#27613)', () => {
+    const detail =
+      'input[9].content[1]: file_data only accepts images; upload documents and text files through the Files API'
+    const error = serializeError(new Error(`API Error: 400 ${detail}`))
+
+    it.each([error, makeCopiedRetry(detail, [error])])(
+      'suggests removing the document or pasting its text',
+      (failure) => {
+        expect(classifyError(failure).i18nKey).toBe('error.diagnosis.document_input_rejected')
+      }
+    )
+
+    it.each([
+      makeError({ statusCode: 400, message: 'Invalid file_data' }),
+      makeError({ statusCode: 403, message: detail }),
+      makeError({ statusCode: 400, message: detail, errorSource: 'local' })
+    ])('requires the specific provider rejection', (failure) => {
+      expect(classifyError(failure).i18nKey).not.toBe('error.diagnosis.document_input_rejected')
+    })
+  })
+
   describe('non-vision provider rejection (#27582)', () => {
     const detail = 'The model is not a VLM (Vision Language Model). Please use text-only prompts.'
     const attempt = serializeError(

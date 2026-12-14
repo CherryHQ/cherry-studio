@@ -1388,6 +1388,16 @@ required service tier.`
     expect(screen.getByText(detail, { exact: false })).toBeVisible()
   })
 
+  it('keeps the rejected document location alongside recovery guidance (#27613)', () => {
+    const key = 'error.diagnosis.document_input_rejected'
+    mocks.translations.set(key, enUS[key])
+    const detail =
+      'API Error: 400 input[9].content[1]: file_data only accepts images; upload documents and text files through the Files API'
+    render(<ErrorBlock partId="message-1-part-0" error={serializeError(new Error(detail))} message={message} />)
+    expect(screen.getByText(enUS[key])).toBeVisible()
+    expect(screen.getByText(/input\[9\]\.content\[1\]/)).toBeVisible()
+  })
+
   describe('image-fetch provider failures (#27372)', () => {
     const imageDetail = 'Could not fetch the supplied image: connection reset by the image server'
     const streamDetail = `400: ${imageDetail}`

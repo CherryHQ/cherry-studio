@@ -1753,6 +1753,7 @@
   "error.diagnosis.context_length": "Cuộc hội thoại quá dài, vui lòng xóa lịch sử hoặc bắt đầu cuộc trò chuyện mới",
   "error.diagnosis.default_model_unavailable": "Chẩn đoán bằng AI không thể chạy với mô hình mặc định. Hãy kiểm tra mô hình trong phần Cài đặt và thử lại.",
   "error.diagnosis.deprecated": "Mô hình này đã ngừng hoạt động, vui lòng chuyển sang mô hình khác",
+  "error.diagnosis.document_input_rejected": "Nhà cung cấp này chỉ chấp nhận hình ảnh trong file_data. Hãy bỏ tài liệu đính kèm và dán nội dung văn bản hoặc chọn nhà cung cấp hỗ trợ đính kèm tài liệu.",
   "error.diagnosis.dsh": "Runtime của agent không khởi động được. Thử lại, hoặc khởi động lại ứng dụng nếu vẫn lỗi",
   "error.diagnosis.free_model_unavailable": "Chẩn đoán AI tạm thời không khả dụng",
   "error.diagnosis.go_to_settings": "Đi tới Cài đặt",

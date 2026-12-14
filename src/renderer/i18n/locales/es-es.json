@@ -1753,6 +1753,7 @@
   "error.diagnosis.context_length": "Conversación demasiado larga, por favor borra el historial o inicia un nuevo chat",
   "error.diagnosis.default_model_unavailable": "El diagnóstico con IA no se pudo ejecutar con tu modelo predeterminado. Comprueba el modelo en Configuración e inténtalo de nuevo.",
   "error.diagnosis.deprecated": "Este modelo ha sido retirado, por favor cambia a otro modelo",
+  "error.diagnosis.document_input_rejected": "Este proveedor solo admite imágenes en file_data. Quita el documento y pega su texto o usa un proveedor que admita documentos adjuntos.",
   "error.diagnosis.dsh": "El entorno de ejecución del agente no pudo iniciarse. Inténtalo de nuevo o reinicia la app si el problema persiste",
   "error.diagnosis.free_model_unavailable": "El diagnóstico de IA no está disponible temporalmente",
   "error.diagnosis.go_to_settings": "Ir a configuración",

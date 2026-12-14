@@ -1777,6 +1777,7 @@
   "error.diagnosis.context_length": "Rozmowa jest zbyt długa, wyczyść historię lub rozpocznij nowy czat",
   "error.diagnosis.default_model_unavailable": "Diagnoza AI nie mogła zostać uruchomiona z modelem domyślnym. Sprawdź model w ustawieniach i spróbuj ponownie.",
   "error.diagnosis.deprecated": "Ten model został wycofany, przełącz się na inny model",
+  "error.diagnosis.document_input_rejected": "Ten dostawca akceptuje tylko obrazy w polu file_data. Usuń dokument i wklej jego tekst lub wybierz dostawcę obsługującego załączniki w postaci dokumentów.",
   "error.diagnosis.dsh": "Nie udało się uruchomić środowiska agenta. Spróbuj ponownie lub uruchom ponownie aplikację, jeśli problem nadal występuje",
   "error.diagnosis.free_model_unavailable": "Diagnoza AI jest tymczasowo niedostępna",
   "error.diagnosis.go_to_settings": "Przejdź do Ustawień",
