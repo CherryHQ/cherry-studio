@@ -304,18 +304,19 @@ describe('Model drawers', () => {
       )
     })
 
+    const chatModel = {
+      id: 'custom-provider::chat-model' as const,
+      providerId: 'custom-provider',
+      name: 'Chat Model',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false,
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    }
     it('saves Responses once and restores the selection when editing again', async () => {
       const user = userEvent.setup()
-      const model = {
-        id: 'custom-provider::chat-model' as const,
-        providerId: 'custom-provider',
-        name: 'Chat Model',
-        capabilities: [],
-        supportsStreaming: true,
-        isEnabled: true,
-        isHidden: false,
-        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
-      }
+      const model = chatModel
       const { unmount } = render(<EditModelDrawer providerId={model.providerId} open model={model} onClose={vi.fn()} />)
 
       await user.click(screen.getByRole('combobox', protocol))
@@ -331,6 +332,178 @@ describe('Model drawers', () => {
       render(<EditModelDrawer providerId={model.providerId} open model={saved} onClose={vi.fn()} />)
       expect(screen.getByRole('combobox', protocol)).toHaveTextContent(responses)
       expect(updateModelMock).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      { type: 'models.type.embedding', capability: MODEL_CAPABILITY.EMBEDDING },
+      { type: 'models.type.rerank', capability: MODEL_CAPABILITY.RERANK },
+      { type: 'models.type.image', capability: MODEL_CAPABILITY.IMAGE_GENERATION }
+    ])('resets newly selected Responses when switching to $type in Edit', async ({ type, capability }) => {
+      const user = userEvent.setup()
+      render(<EditModelDrawer providerId={chatModel.providerId} open model={chatModel} onClose={vi.fn()} />)
+
+      await user.click(screen.getByRole('combobox', protocol))
+      await user.click(await screen.findByRole('option', { name: responses }))
+      expect(updateModelMock).toHaveBeenLastCalledWith(
+        chatModel.providerId,
+        'chat-model',
+        expect.objectContaining({ endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES] })
+      )
+
+      await user.click(screen.getByRole('button', { name: type }))
+      expect(screen.queryByRole('combobox', protocol)).not.toBeInTheDocument()
+      expect.soft(updateModelMock).toHaveBeenLastCalledWith(
+        chatModel.providerId,
+        'chat-model',
+        expect.objectContaining({
+          capabilities: [capability],
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+        })
+      )
+
+      await user.click(screen.getByRole('button', { name: 'models.type.text' }))
+      expect(screen.getByRole('combobox', protocol)).toHaveTextContent('settings.provider.more_endpoints.openai_chat')
+    })
+
+    it('resets saved Responses when changing a reopened model to Embedding', async () => {
+      const user = userEvent.setup()
+      const model = { ...chatModel, endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES] }
+      render(<EditModelDrawer providerId={model.providerId} open model={model} onClose={vi.fn()} />)
+
+      await user.click(screen.getByRole('button', { name: 'models.type.embedding' }))
+      expect(screen.queryByRole('combobox', protocol)).not.toBeInTheDocument()
+      expect(updateModelMock).toHaveBeenLastCalledWith(
+        model.providerId,
+        'chat-model',
+        expect.objectContaining({
+          capabilities: [MODEL_CAPABILITY.EMBEDDING],
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+        })
+      )
+    })
+
+    it('clears Responses when Reset restores Embedding', async () => {
+      const user = userEvent.setup()
+      const model = { ...chatModel, capabilities: [MODEL_CAPABILITY.EMBEDDING] }
+      render(<EditModelDrawer providerId={model.providerId} open model={model} onClose={vi.fn()} />)
+
+      await user.click(screen.getByRole('button', { name: 'models.type.text' }))
+      await user.click(screen.getByRole('combobox', protocol))
+      await user.click(await screen.findByRole('option', { name: responses }))
+      expect(updateModelMock).toHaveBeenLastCalledWith(
+        model.providerId,
+        'chat-model',
+        expect.objectContaining({ endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES] })
+      )
+
+      await user.click(screen.getByRole('button', { name: 'common.reset' }))
+      expect(screen.queryByRole('combobox', protocol)).not.toBeInTheDocument()
+      expect(updateModelMock).toHaveBeenLastCalledWith(
+        model.providerId,
+        'chat-model',
+        expect.objectContaining({
+          capabilities: model.capabilities,
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+        })
+      )
+    })
+
+    it.each([
+      {
+        capabilities: [MODEL_CAPABILITY.EMBEDDING],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_EMBEDDINGS],
+        target: MODEL_CAPABILITY.RERANK
+      },
+      {
+        capabilities: [MODEL_CAPABILITY.RERANK],
+        endpointTypes: [ENDPOINT_TYPE.JINA_RERANK],
+        target: MODEL_CAPABILITY.EMBEDDING
+      },
+      {
+        capabilities: [],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.OPENAI_EMBEDDINGS],
+        target: MODEL_CAPABILITY.EMBEDDING
+      },
+      {
+        capabilities: [],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+        target: MODEL_CAPABILITY.EMBEDDING
+      }
+    ])('preserves endpoints during reclassification %j', async ({ capabilities, endpointTypes, target }) => {
+      const user = userEvent.setup()
+      const model = { ...chatModel, capabilities, endpointTypes }
+      render(<EditModelDrawer providerId={model.providerId} open model={model} onClose={vi.fn()} />)
+
+      await user.click(screen.getByRole('button', { name: 'models.type.' + target }))
+      expect(updateModelMock).toHaveBeenLastCalledWith(
+        model.providerId,
+        'chat-model',
+        expect.objectContaining({ capabilities: [target] })
+      )
+      expect(updateModelMock.mock.lastCall?.[2]).not.toHaveProperty('endpointTypes')
+    })
+
+    it('preserves Chat Completions when the provider defaults to Responses', async () => {
+      const user = userEvent.setup()
+      useProviderMock.mockReturnValue({
+        provider: {
+          id: chatModel.providerId,
+          name: 'Custom Provider',
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+          endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.example.com' } }
+        }
+      })
+      render(<EditModelDrawer providerId={chatModel.providerId} open model={chatModel} onClose={vi.fn()} />)
+
+      await user.click(screen.getByRole('button', { name: 'models.type.embedding' }))
+      expect(updateModelMock).toHaveBeenLastCalledWith(
+        chatModel.providerId,
+        'chat-model',
+        expect.objectContaining({ capabilities: [MODEL_CAPABILITY.EMBEDDING] })
+      )
+      expect(updateModelMock.mock.lastCall?.[2]).not.toHaveProperty('endpointTypes')
+    })
+
+    it('preserves Responses when enabling Reasoning', async () => {
+      const user = userEvent.setup()
+      const model = { ...chatModel, endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES] }
+      render(<EditModelDrawer providerId={model.providerId} open model={model} onClose={vi.fn()} />)
+
+      await user.click(screen.getByRole('button', { name: 'models.type.reasoning' }))
+      expect(updateModelMock).toHaveBeenLastCalledWith(
+        model.providerId,
+        'chat-model',
+        expect.objectContaining({ capabilities: [MODEL_CAPABILITY.REASONING] })
+      )
+      expect(updateModelMock.mock.lastCall?.[2]).not.toHaveProperty('endpointTypes')
+      expect(screen.getByRole('combobox', protocol)).toHaveTextContent(responses)
+    })
+
+    it('preserves New API endpoint chips when switching to Embedding', async () => {
+      const user = userEvent.setup()
+      useProviderMock.mockReturnValue({
+        provider: { id: 'new-api', name: 'New API', defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS }
+      })
+      const model = {
+        ...chatModel,
+        id: 'new-api::chat-model' as const,
+        providerId: 'new-api',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+      }
+      render(<EditModelDrawer providerId={model.providerId} open model={model} onClose={vi.fn()} />)
+
+      await user.click(screen.getByRole('button', { name: 'models.type.embedding' }))
+      expect(updateModelMock).toHaveBeenLastCalledWith(
+        model.providerId,
+        'chat-model',
+        expect.objectContaining({ capabilities: [MODEL_CAPABILITY.EMBEDDING] })
+      )
+      expect(updateModelMock.mock.lastCall?.[2]).not.toHaveProperty('endpointTypes')
+      expect(screen.getByRole('button', { name: 'endpoint_type.openai-response' })).toHaveAttribute(
+        'aria-pressed',
+        'true'
+      )
+      expect(screen.getByRole('button', { name: 'endpoint_type.openai' })).toHaveAttribute('aria-pressed', 'false')
     })
   })
 

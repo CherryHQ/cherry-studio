@@ -19,7 +19,7 @@ import { toast } from '@renderer/services/toast'
 import { getDefaultGroupName } from '@renderer/utils/naming'
 import type { UpdateModelDto } from '@shared/data/api/schemas/models'
 import { type EndpointType, type Model } from '@shared/data/types/model'
-import { parseUniqueModelId } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, parseUniqueModelId } from '@shared/data/types/model'
 
 import { useCopyToClipboard } from '../../hooks/useCopyToClipboard'
 import ProviderActions from '../../primitives/ProviderActions'
@@ -332,9 +332,29 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const commitClassification = useCallback(
     (next: ModelClassificationState) => {
       setClassification(next)
+
+      const shouldResetChatEndpoint =
+        mode === 'purpose' &&
+        canSelectChatProtocol &&
+        next.primaryType != null &&
+        next.primaryType !== 'text' &&
+        defaultChatEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+        purposeFields.endpointTypes?.length === 1 &&
+        chatEndpointType === ENDPOINT_TYPE.OPENAI_RESPONSES
+
+      if (shouldResetChatEndpoint) {
+        const nextPurposeFields = applyModelPurpose(purposeFields, 'chat', {
+          chatEndpointType: defaultChatEndpoint
+        })
+        setPurposeFields(nextPurposeFields)
+        setEndpointTypes(nextPurposeFields.endpointTypes)
+        autoSave({ purposeFields: nextPurposeFields, classification: next })
+        return
+      }
+
       autoSave({ classification: next })
     },
-    [autoSave]
+    [autoSave, canSelectChatProtocol, chatEndpointType, defaultChatEndpoint, mode, purposeFields]
   )
 
   const handlePrimaryTypeChange = useCallback(
@@ -379,9 +399,8 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
       capabilities: new Set(savedClassification.capabilities),
       inputModalities: new Set(savedClassification.inputModalities)
     }
-    setClassification(nextClassification)
-    autoSave({ classification: nextClassification })
-  }, [autoSave, savedClassification])
+    commitClassification(nextClassification)
+  }, [commitClassification, savedClassification])
 
   if (!provider || !model) {
     return <ProviderSettingsDrawer open={open} onClose={onClose} title={t('models.edit')} />
