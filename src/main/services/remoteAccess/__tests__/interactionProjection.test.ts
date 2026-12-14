@@ -628,5 +628,20 @@ describe('remote interaction projection', () => {
       command: 'rm ./scratch.txt -WhatIf'
     })
     expect(aliasDryRun.form?.notices).toBeUndefined()
+
+    const hereStringLiteral = describeInteraction(identity, toolName, {
+      command: "Remove-Item -LiteralPath @'\nfoo' -WhatIf\n'@"
+    })
+    expect(hereStringLiteral.form?.notices).toEqual(aliasAction.form?.notices)
+
+    const hereStringPreviewed = describeInteraction(identity, toolName, {
+      command: "Remove-Item -LiteralPath @'\nfoo' -WhatIf\n'@ -WhatIf"
+    })
+    expect(hereStringPreviewed.form?.notices).toBeUndefined()
+
+    const blockCommentCmdPreview = describeInteraction(identity, toolName, {
+      command: 'Remove-Item ./scratch.txt <# Remove-Item preview #> -WhatIf'
+    })
+    expect(blockCommentCmdPreview.form?.notices).toBeUndefined()
   })
 })

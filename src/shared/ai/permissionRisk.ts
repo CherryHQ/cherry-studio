@@ -48,9 +48,81 @@ function skipPowerShellQuoted(text: string, start: number): number {
   return text.length
 }
 
+function skipPowerShellHereString(text: string, start: number): number | undefined {
+  const quote = text[start + 1]
+  if (text[start] !== '@' || (quote !== "'" && quote !== '"')) return undefined
+  let i = start + 2
+  while (i < text.length && (text[i] === ' ' || text[i] === '\t')) i++
+  if (text[i] === '\r' && text[i + 1] === '\n') i += 2
+  else if (text[i] === '\n') i += 1
+  else return undefined
+
+  while (i < text.length) {
+    const lineStart = i
+    if (text[lineStart] === quote && text[lineStart + 1] === '@') {
+      const after = text[lineStart + 2]
+      if (
+        after === undefined ||
+        after === '\r' ||
+        after === '\n' ||
+        after === ' ' ||
+        after === '\t' ||
+        after === ';' ||
+        after === '|' ||
+        after === '&' ||
+        after === ')' ||
+        after === '}' ||
+        after === '#' ||
+        after === '<'
+      ) {
+        return lineStart + 2
+      }
+    }
+    const nl = text.indexOf('\n', i)
+    i = nl === -1 ? text.length : nl + 1
+  }
+  return text.length
+}
+
 function skipPowerShellBlockComment(text: string, start: number): number {
   const close = text.indexOf('#>', start + 2)
   return close === -1 ? text.length : close + 2
+}
+
+// Replace comment text with spaces of identical length so command regexes ignore comments
+// without shifting match offsets into the original command string.
+function maskPowerShellComments(text: string): string {
+  let result = ''
+  let i = 0
+  while (i < text.length) {
+    const ch = text[i]
+    const hereEnd = ch === '@' ? skipPowerShellHereString(text, i) : undefined
+    if (hereEnd !== undefined) {
+      result += text.slice(i, hereEnd)
+      i = hereEnd
+    } else if (ch === "'" || ch === '"') {
+      const end = skipPowerShellQuoted(text, i)
+      result += text.slice(i, end)
+      i = end
+    } else if (ch === '`') {
+      const end = Math.min(i + 2, text.length)
+      result += text.slice(i, end)
+      i = end
+    } else if (ch === '<' && text[i + 1] === '#') {
+      const end = skipPowerShellBlockComment(text, i)
+      result += text.slice(i, end).replace(/[^\r\n]/g, ' ')
+      i = end
+    } else if (ch === '#') {
+      const nl = text.indexOf('\n', i)
+      const end = nl === -1 ? text.length : nl
+      result += ' '.repeat(end - i)
+      i = end
+    } else {
+      result += ch
+      i++
+    }
+  }
+  return result
 }
 
 function skipPowerShellBalanced(text: string, start: number, open: string, close: string): number {
@@ -58,7 +130,10 @@ function skipPowerShellBalanced(text: string, start: number, open: string, close
   let i = start + 1
   while (i < text.length && depth > 0) {
     const ch = text[i]
-    if (ch === "'" || ch === '"') {
+    const hereEnd = ch === '@' ? skipPowerShellHereString(text, i) : undefined
+    if (hereEnd !== undefined) {
+      i = hereEnd
+    } else if (ch === "'" || ch === '"') {
       i = skipPowerShellQuoted(text, i)
     } else if (ch === '<' && text[i + 1] === '#') {
       i = skipPowerShellBlockComment(text, i)
@@ -108,6 +183,11 @@ function hasActivePowerShellWhatIf(text: string, start: number): boolean {
       i = skipPowerShellBlockComment(text, i)
       continue
     }
+    const topHereEnd = ch === '@' ? skipPowerShellHereString(text, i) : undefined
+    if (topHereEnd !== undefined) {
+      i = topHereEnd
+      continue
+    }
     if (ch === "'" || ch === '"') {
       i = skipPowerShellQuoted(text, i)
       continue
@@ -138,6 +218,12 @@ function hasActivePowerShellWhatIf(text: string, start: number): boolean {
         break
       }
       if (c === '<' && text[i + 1] === '#') break
+      const tokenHereEnd = c === '@' ? skipPowerShellHereString(text, i) : undefined
+      if (tokenHereEnd !== undefined) {
+        hasQuoteOrGroup = true
+        i = tokenHereEnd
+        continue
+      }
       if (c === "'" || c === '"') {
         hasQuoteOrGroup = true
         i = skipPowerShellQuoted(text, i)
@@ -174,7 +260,7 @@ function hasActivePowerShellWhatIf(text: string, start: number): boolean {
 
 function hasUnpreviewedPowerShellCommand(text: string, pattern: RegExp): boolean {
   const matcher = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`)
-  for (const match of text.matchAll(matcher)) {
+  for (const match of maskPowerShellComments(text).matchAll(matcher)) {
     const end = match.index + match[0].length
     if (!hasActivePowerShellWhatIf(text, end)) return true
   }
