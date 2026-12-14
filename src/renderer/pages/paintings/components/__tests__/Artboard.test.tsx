@@ -375,7 +375,7 @@ describe('Artboard', () => {
       mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1, sizeLabel: '1024×1024' })
       render(
         <Artboard
-          painting={makePainting({ prompt: 'a landscape' })}
+          painting={makePainting({ prompt: 'a landscape', providerId: 'silicon', model: 'flux-schnell' })}
           isLoading={false}
           outputModel={{ providerId: 'silicon', model: 'flux-schnell' }}
         />
@@ -386,11 +386,29 @@ describe('Artboard', () => {
       expect(screen.getByText('Flux Schnell · 1024×1024 → 4096×2048')).toBeVisible()
     })
 
+    it.each([
+      ['silicon', 'other-model'],
+      ['other-provider', 'flux-schnell']
+    ])('keeps the displayed pixels when the next request switches to %s/%s', (providerId, model) => {
+      const outputModel = { providerId: 'silicon', model: 'flux-schnell' }
+      const painting = makePainting(outputModel)
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1, sizeLabel: '1024×1024' })
+      const { rerender } = render(<Artboard painting={painting} isLoading={false} outputModel={outputModel} />)
+      loadDisplayedImage(1024, 1024)
+      expect(screen.getByText('Flux Schnell · 1024×1024')).toBeVisible()
+
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1, sizeLabel: 'Auto' })
+      rerender(<Artboard painting={{ ...painting, providerId, model }} isLoading={false} outputModel={outputModel} />)
+
+      expect(screen.getByText('Flux Schnell · 1024×1024')).toBeVisible()
+      expect(screen.queryByText(/Auto →/)).not.toBeInTheDocument()
+    })
+
     it('shows matching requested and returned sizes only once without an arrow', () => {
       mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1, sizeLabel: '4096×2048' })
       render(
         <Artboard
-          painting={makePainting({ prompt: 'a landscape' })}
+          painting={makePainting({ prompt: 'a landscape', providerId: 'silicon', model: 'flux-schnell' })}
           isLoading={false}
           outputModel={{ providerId: 'silicon', model: 'flux-schnell' }}
         />
