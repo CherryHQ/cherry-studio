@@ -821,7 +821,7 @@ export function ResourceCreateWizard({
           size="xl"
           className={cn(
             // Narrows with the window instead of filling a small one edge to edge.
-            'flex flex-col gap-0 p-0 [--color-ring:var(--foreground)] [--ring:var(--foreground)] [&_input:focus]:outline-none [&_textarea:focus]:outline-none [&_[data-slot=input]:focus]:!border-foreground [&_[data-slot=input]:focus-visible]:!border-foreground [&_[data-slot=textarea-input]:focus]:!border-foreground [&_[data-slot=textarea-input]:focus-visible]:!border-foreground [&_[data-slot=input-group]:focus-within]:!border-foreground [&_[data-slot=input-group]:focus-within]:!outline-none [&_[data-slot=select-trigger]:focus]:!border-foreground [&_[data-slot=select-trigger]:focus-visible]:!border-foreground',
+            'flex flex-col gap-0 p-0 [--ring:var(--foreground)] [&_input:focus]:outline-none [&_textarea:focus]:outline-none [&_[data-slot=input]:focus]:!border-foreground [&_[data-slot=input]:focus-visible]:!border-foreground [&_[data-slot=textarea-input]:focus]:!border-foreground [&_[data-slot=textarea-input]:focus-visible]:!border-foreground [&_[data-slot=input-group]:focus-within]:!border-foreground [&_[data-slot=input-group]:focus-within]:!outline-none [&_[data-slot=select-trigger]:focus]:!border-foreground [&_[data-slot=select-trigger]:focus-visible]:!border-foreground',
             view === 'entry' ? 'rounded-[23px] sm:max-w-[min(624px,85vw)]' : 'sm:max-w-[min(720px,85vw)]',
             view === 'steps' && 'h-[min(600px,76vh)]',
             resourceDialogCloseButtonClassName,

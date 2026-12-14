@@ -191,7 +191,7 @@ const CreateKnowledgeBaseDialogRoot = ({
       <DialogContent
         closeOnOverlayClick={false}
         size="sm"
-        className="[--color-ring:var(--foreground)] [--ring:var(--foreground)] [&_input:focus]:outline-none [&_textarea:focus]:outline-none [&_[data-slot=input]:focus]:!border-foreground [&_[data-slot=input]:focus-visible]:!border-foreground [&_[data-slot=textarea-input]:focus]:!border-foreground [&_[data-slot=textarea-input]:focus-visible]:!border-foreground [&_[data-slot=input-group]:focus-within]:!border-foreground [&_[data-slot=input-group]:focus-within]:!outline-none [&_[data-slot=select-trigger]:focus]:!border-foreground [&_[data-slot=select-trigger]:focus-visible]:!border-foreground">
+        className="[--ring:var(--foreground)] [&_input:focus]:outline-none [&_textarea:focus]:outline-none [&_[data-slot=input]:focus]:!border-foreground [&_[data-slot=input]:focus-visible]:!border-foreground [&_[data-slot=textarea-input]:focus]:!border-foreground [&_[data-slot=textarea-input]:focus-visible]:!border-foreground [&_[data-slot=input-group]:focus-within]:!border-foreground [&_[data-slot=input-group]:focus-within]:!outline-none [&_[data-slot=select-trigger]:focus]:!border-foreground [&_[data-slot=select-trigger]:focus-visible]:!border-foreground">
         <CreateKnowledgeBaseDialog.Header title={t('knowledge.add.title')} />
 
         <CreateKnowledgeBaseDialog.Form onSubmit={handleSubmit}>
