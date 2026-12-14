@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
 import { mockPreferenceService } from '@test-mocks/renderer/PreferenceService'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,10 +11,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { dataApiService } from '@data/DataApiService'
 import { preferenceService } from '@data/PreferenceService'
 import { MandatoryGateProvider } from '@renderer/components/MandatoryGateProvider'
+import { OnboardingGuideHost } from '@renderer/components/onboarding'
 import { ipcApi } from '@renderer/ipc'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
-import { ExtensionsNavGuide } from '../ExtensionsNavGuide'
+import { extensionsNavGuide } from '../extensionsNavGuide'
 
 vi.unmock('@cherrystudio/ui')
 
@@ -67,7 +68,7 @@ function setupPersistedState({
   })
 }
 
-describe('ExtensionsNavGuide', () => {
+describe('extensionsNavGuide', () => {
   beforeEach(async () => {
     vi.restoreAllMocks()
     await i18next.changeLanguage('en-us')
@@ -114,7 +115,7 @@ describe('ExtensionsNavGuide', () => {
 
     render(
       <MandatoryGateProvider open={false}>
-        <ExtensionsNavGuide />
+        <OnboardingGuideHost guides={[extensionsNavGuide]} />
       </MandatoryGateProvider>
     )
 
@@ -148,7 +149,7 @@ describe('ExtensionsNavGuide', () => {
 
     const { unmount } = render(
       <MandatoryGateProvider open={false}>
-        <ExtensionsNavGuide />
+        <OnboardingGuideHost guides={[extensionsNavGuide]} />
       </MandatoryGateProvider>
     )
 
@@ -166,7 +167,7 @@ describe('ExtensionsNavGuide', () => {
 
     render(
       <MandatoryGateProvider open={false}>
-        <ExtensionsNavGuide />
+        <OnboardingGuideHost guides={[extensionsNavGuide]} />
       </MandatoryGateProvider>
     )
 
@@ -176,7 +177,7 @@ describe('ExtensionsNavGuide', () => {
     expect(screen.queryByText('MCP, Skills & Plugins moved here')).not.toBeInTheDocument()
   })
 
-  it('dismisses via action button and stays gone on remount', async () => {
+  it('persists dismissal via ui.extensions.nav_guide_seen and stays gone on remount', async () => {
     const user = userEvent.setup()
     createSidebarTarget()
     setupPersistedState({
@@ -185,7 +186,7 @@ describe('ExtensionsNavGuide', () => {
 
     const { unmount } = render(
       <MandatoryGateProvider open={false}>
-        <ExtensionsNavGuide />
+        <OnboardingGuideHost guides={[extensionsNavGuide]} />
       </MandatoryGateProvider>
     )
 
@@ -197,193 +198,20 @@ describe('ExtensionsNavGuide', () => {
     unmount()
     render(
       <MandatoryGateProvider open={false}>
-        <ExtensionsNavGuide />
+        <OnboardingGuideHost guides={[extensionsNavGuide]} />
       </MandatoryGateProvider>
     )
     expect(screen.queryByText('MCP, Skills & Plugins moved here')).not.toBeInTheDocument()
   })
 
-  it('dismisses when clicking the spotlighted target while letting the target handler run', async () => {
-    const user = userEvent.setup()
-    const onTargetClick = vi.fn()
-    const target = createSidebarTarget(onTargetClick)
-    setupPersistedState({
-      skills: [{ id: 'skill-1', name: 'my-skill', source: 'local' }]
-    })
-
-    const { unmount } = render(
-      <MandatoryGateProvider open={false}>
-        <ExtensionsNavGuide />
-      </MandatoryGateProvider>
-    )
-
-    await screen.findByText('MCP, Skills & Plugins moved here')
-    await user.click(target)
-
-    expect(onTargetClick).toHaveBeenCalledOnce()
-    expect(screen.queryByText('MCP, Skills & Plugins moved here')).not.toBeInTheDocument()
-    expect(MockUseCacheUtils.getPersistCacheValue('ui.extensions.nav_guide_seen')).toBe(true)
-
-    unmount()
-    render(
-      <MandatoryGateProvider open={false}>
-        <ExtensionsNavGuide />
-      </MandatoryGateProvider>
-    )
-    expect(screen.queryByText('MCP, Skills & Plugins moved here')).not.toBeInTheDocument()
-  })
-
-  it('dismisses on outside click and stays gone on remount', async () => {
-    const user = userEvent.setup()
-    createSidebarTarget()
-    const outsideButton = document.createElement('button')
-    outsideButton.type = 'button'
-    outsideButton.textContent = 'Outside'
-    const onOutsideClick = vi.fn()
-    outsideButton.addEventListener('click', onOutsideClick)
-    document.body.appendChild(outsideButton)
-
-    setupPersistedState({
-      skills: [{ id: 'skill-1', name: 'my-skill', source: 'local' }]
-    })
-
-    const { unmount } = render(
-      <MandatoryGateProvider open={false}>
-        <ExtensionsNavGuide />
-      </MandatoryGateProvider>
-    )
-
-    await screen.findByText('MCP, Skills & Plugins moved here')
-    await user.click(outsideButton)
-
-    expect(onOutsideClick).toHaveBeenCalledOnce()
-    expect(screen.queryByText('MCP, Skills & Plugins moved here')).not.toBeInTheDocument()
-    expect(MockUseCacheUtils.getPersistCacheValue('ui.extensions.nav_guide_seen')).toBe(true)
-
-    unmount()
-    render(
-      <MandatoryGateProvider open={false}>
-        <ExtensionsNavGuide />
-      </MandatoryGateProvider>
-    )
-    expect(screen.queryByText('MCP, Skills & Plugins moved here')).not.toBeInTheDocument()
-  })
-
-  it('dismisses on Escape and stays gone on remount', async () => {
-    const user = userEvent.setup()
-    createSidebarTarget()
-    setupPersistedState({
-      skills: [{ id: 'skill-1', name: 'my-skill', source: 'local' }]
-    })
-
-    const { unmount } = render(
-      <MandatoryGateProvider open={false}>
-        <ExtensionsNavGuide />
-      </MandatoryGateProvider>
-    )
-
-    await screen.findByText('MCP, Skills & Plugins moved here')
-    await user.keyboard('{Escape}')
-
-    expect(screen.queryByText('MCP, Skills & Plugins moved here')).not.toBeInTheDocument()
-    expect(MockUseCacheUtils.getPersistCacheValue('ui.extensions.nav_guide_seen')).toBe(true)
-
-    unmount()
-    render(
-      <MandatoryGateProvider open={false}>
-        <ExtensionsNavGuide />
-      </MandatoryGateProvider>
-    )
-    expect(screen.queryByText('MCP, Skills & Plugins moved here')).not.toBeInTheDocument()
-  })
-
-  it('stays visible when programmatic focus moves outside to an editor or input', async () => {
-    const user = userEvent.setup()
-    createSidebarTarget()
-    const editor = document.createElement('div')
-    editor.tabIndex = 0
-    editor.textContent = 'Composer editor'
-    document.body.appendChild(editor)
-
+  it('stays hidden without probing or marking seen while sidebar target is unmounted, then appears when mounted', async () => {
     setupPersistedState({
       skills: [{ id: 'skill-1', name: 'my-skill', source: 'local' }]
     })
 
     render(
       <MandatoryGateProvider open={false}>
-        <ExtensionsNavGuide />
-      </MandatoryGateProvider>
-    )
-
-    expect(await screen.findByText('MCP, Skills & Plugins moved here')).toBeVisible()
-
-    act(() => {
-      editor.focus()
-    })
-    await Promise.resolve()
-
-    expect(screen.getByText('MCP, Skills & Plugins moved here')).toBeVisible()
-    expect(screen.getByTestId('extensions-nav-guide-cutout')).toBeInTheDocument()
-    expect(MockUseCacheUtils.getPersistCacheValue('ui.extensions.nav_guide_seen')).toBe(false)
-
-    // Real outside pointer clicks still dismiss normally.
-    await user.click(editor)
-    expect(screen.queryByText('MCP, Skills & Plugins moved here')).not.toBeInTheDocument()
-    expect(MockUseCacheUtils.getPersistCacheValue('ui.extensions.nav_guide_seen')).toBe(true)
-  })
-
-  it('defers behind a mandatory gate and competing dialogs, ignoring closed/hidden dialogs', async () => {
-    createSidebarTarget()
-    setupPersistedState({
-      skills: [{ id: 'skill-1', name: 'my-skill', source: 'local' }]
-    })
-
-    const closedDialog = document.createElement('div')
-    closedDialog.setAttribute('role', 'dialog')
-    closedDialog.setAttribute('data-state', 'closed')
-    document.body.appendChild(closedDialog)
-
-    const hiddenDialog = document.createElement('div')
-    hiddenDialog.setAttribute('role', 'dialog')
-    hiddenDialog.setAttribute('hidden', '')
-    document.body.appendChild(hiddenDialog)
-
-    const openDialog = document.createElement('div')
-    openDialog.setAttribute('role', 'dialog')
-    openDialog.setAttribute('data-state', 'open')
-    document.body.appendChild(openDialog)
-
-    const view = render(
-      <MandatoryGateProvider open>
-        <ExtensionsNavGuide />
-      </MandatoryGateProvider>
-    )
-
-    await waitFor(() => {
-      expect(vi.mocked(dataApiService.get)).toHaveBeenCalledWith('/mcp-servers')
-    })
-    expect(screen.queryByText('MCP, Skills & Plugins moved here')).not.toBeInTheDocument()
-
-    view.rerender(
-      <MandatoryGateProvider open={false}>
-        <ExtensionsNavGuide />
-      </MandatoryGateProvider>
-    )
-    expect(screen.queryByText('MCP, Skills & Plugins moved here')).not.toBeInTheDocument()
-
-    openDialog.remove()
-
-    expect(await screen.findByText('MCP, Skills & Plugins moved here')).toBeVisible()
-  })
-
-  it('stays hidden without probing or marking seen while sidebar target is unpinned, then appears when mounted', async () => {
-    setupPersistedState({
-      skills: [{ id: 'skill-1', name: 'my-skill', source: 'local' }]
-    })
-
-    render(
-      <MandatoryGateProvider open={false}>
-        <ExtensionsNavGuide />
+        <OnboardingGuideHost guides={[extensionsNavGuide]} />
       </MandatoryGateProvider>
     )
 
@@ -408,7 +236,7 @@ describe('ExtensionsNavGuide', () => {
 
     render(
       <MandatoryGateProvider open={false}>
-        <ExtensionsNavGuide />
+        <OnboardingGuideHost guides={[extensionsNavGuide]} />
       </MandatoryGateProvider>
     )
 

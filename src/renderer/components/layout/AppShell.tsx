@@ -17,7 +17,6 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { MIN_WINDOW_HEIGHT, SECOND_MIN_WINDOW_WIDTH } from '@shared/utils/window'
 
 import Sidebar from '../app/Sidebar'
-import { ExtensionsNavGuide } from '../extensions/ExtensionsNavGuide'
 import { createRecentRouteEntryFromTab, recordGlobalSearchRecentEntry } from '../GlobalSearch/globalSearchGroups'
 import GlobalSearchPopup, { preloadGlobalSearchPanel } from '../GlobalSearch/GlobalSearchPopup'
 import MiniAppTabsPool from '../MiniApp/MiniAppTabsPool'
@@ -302,7 +301,6 @@ const AppShellContent = () => {
         )}>
         {!isSettingsTabActive && <Sidebar isFullscreen={isFullscreen} />}
         {contentColumn}
-        {!isSettingsTabActive && <ExtensionsNavGuide />}
       </div>
     )
   }
@@ -334,7 +332,6 @@ const AppShellContent = () => {
         </div>
       )}
       {contentColumn}
-      {!isSettingsTabActive && <ExtensionsNavGuide />}
     </div>
   )
 }
