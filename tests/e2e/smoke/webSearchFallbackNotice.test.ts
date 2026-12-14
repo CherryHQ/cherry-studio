@@ -4,8 +4,13 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 
 import { createUniqueModelId } from '../../../src/shared/data/types/model'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
-import { selectSidebarApp } from '../regression/navigation'
 import { expect, test } from './fixtures/electron.fixture'
+import {
+  createSmokeAgent,
+  createSmokeSession,
+  deleteSmokeAgentPermanently,
+  openAgentSessionRoute
+} from './utils/agentConversation'
 
 test('shows the provider fallback notice after a real search dispatch', async ({ mainWindow: page }, testInfo) => {
   test.setTimeout(180_000)
@@ -14,6 +19,7 @@ test('shows the provider fallback notice after a real search dispatch', async ({
   const deepSeekRequests: Array<{ query?: string }> = []
   const exaRequests: Array<{ method?: string; params?: { name?: string } }> = []
   const servers: Server[] = []
+  let agentId: string | undefined
 
   const readBody = async (request: IncomingMessage) => {
     const chunks: Buffer[] = []
@@ -64,6 +70,10 @@ test('shows the provider fallback notice after a real search dispatch', async ({
         chunk({ content: 'The fallback search completed.' }, null)
         chunk({}, 'stop')
       } else {
+        const searchToolName =
+          (body.tools as Array<{ function?: { name?: string } }> | undefined)?.find((tool) =>
+            tool?.function?.name?.includes('web_search')
+          )?.function?.name ?? 'mcp__cherry_tools__web_search'
         chunk(
           {
             tool_calls: [
@@ -71,7 +81,7 @@ test('shows the provider fallback notice after a real search dispatch', async ({
                 index: 0,
                 id: 'call-fallback',
                 type: 'function',
-                function: { name: 'web_search', arguments: JSON.stringify({ query }) }
+                function: { name: searchToolName, arguments: JSON.stringify({ query }) }
               }
             ]
           },
@@ -119,7 +129,7 @@ test('shows the provider fallback notice after a real search dispatch', async ({
     await expect(page.locator('[data-ui~="app.content"]').first()).toBeVisible({ timeout: 60_000 })
 
     const providerId = `fallback-smoke-${Date.now()}`
-    const assistantName = `Fallback smoke ${providerId}`
+    const agentName = `Fallback smoke ${providerId}`
     const provider = await page.evaluate(
       ({ providerId, baseUrl }) =>
         window.api.dataApi.request({
@@ -166,29 +176,13 @@ test('shows the provider fallback notice after a real search dispatch', async ({
       providerId
     )
     expect(models.status).toBe(201)
-    const assistant = await page.evaluate(
-      ({ providerId, name, modelId }) =>
-        window.api.dataApi.request({
-          id: `${providerId}-assistant`,
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { providerId, name: assistantName, modelId: createUniqueModelId(providerId, 'mock-chat') }
-    )
-    expect(assistant.status).toBe(201)
-    const assistantId = (assistant.data as { id: string }).id
-    const updated = await page.evaluate(
-      ({ providerId, assistantId }) =>
-        window.api.dataApi.request({
-          id: `${providerId}-assistant-update`,
-          method: 'PATCH',
-          path: `/assistants/${assistantId}`,
-          body: { settings: { enableWebSearch: true } }
-        }),
-      { providerId, assistantId }
-    )
-    expect(updated.status).toBe(200)
+    const agent = await createSmokeAgent(page, {
+      name: agentName,
+      model: createUniqueModelId(providerId, 'mock-chat'),
+      instructions: 'Use the web search tool to answer the user.'
+    })
+    agentId = agent.id
+    const session = await createSmokeSession(page, { agentId: agent.id, name: `${agentName} session` })
     await page.evaluate(
       async ({ deepSeekUrl, exaUrl }) => {
         await window.api.preference.set('chat.web_search.default_search_keywords_provider', 'deepseek')
@@ -205,14 +199,10 @@ test('shows the provider fallback notice after a real search dispatch', async ({
     )
 
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const chatView = page.locator('[data-ui~="chat.view"]:visible')
-    await expect(chatView).toBeVisible({ timeout: 60_000 })
-    const assistantRow = chatView.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await assistantRow.hover()
-    await assistantRow.getByRole('button', { name: 'New Chat', exact: true }).click()
-    await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText('mock-chat')
-    const composer = page.locator('[data-ui~="chat.composer"]:visible').first()
+    await openAgentSessionRoute(page, session.id)
+    const workView = page.locator('[data-ui~="agent.view"]:visible')
+    await expect(workView).toBeVisible({ timeout: 60_000 })
+    const composer = workView.locator('[data-ui~="chat.composer"]:visible').first()
     await composer.locator('[contenteditable="true"]').first().fill('Search the web for Cherry Studio.')
     await page.getByRole('button', { name: 'Send', exact: true }).click()
     const notifications = page.locator('[aria-label="notifications"]')
@@ -265,6 +255,7 @@ test('shows the provider fallback notice after a real search dispatch', async ({
       true
     )
   } finally {
+    if (agentId) await deleteSmokeAgentPermanently(page, agentId).catch(() => {})
     await Promise.all(
       servers.map(
         (server) =>

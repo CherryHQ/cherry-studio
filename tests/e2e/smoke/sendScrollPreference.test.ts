@@ -4,15 +4,20 @@ import { join } from 'node:path'
 import { type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
 
 import en from '../../../src/renderer/i18n/locales/en-us.json'
-import type { BranchMessagesResponse } from '../../../src/shared/data/types/message'
 import { createUniqueModelId } from '../../../src/shared/data/types/model'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
 import { type MockChatRequest, type MockChatServer, startMockChatServer } from '../../helpers/http/mockChatServer'
 import { selectSidebarApp } from '../regression/helpers/navigation'
 import { openSettingsSection } from '../regression/helpers/settings'
 import { closeElectronApp, expect, launchSmokeElectron, test as base } from './fixtures/electron.fixture'
+import {
+  listSmokeSessionMessages,
+  openAgentSessionRoute,
+  seedAgentConversation,
+  type SmokeSeedMessage
+} from './utils/agentConversation'
 
-const view = (page: Page) => page.locator('[data-ui~="chat.view"]:visible')
+const view = (page: Page) => page.locator('[data-ui~="agent.view"]:visible')
 const scroller = (page: Page) => view(page).locator('[data-message-virtual-list-scroller]')
 const composer = (page: Page) => view(page).locator('[data-ui~="chat.composer"]:visible')
 const editor = (page: Page) =>
@@ -26,7 +31,7 @@ const setting = (page: Page) =>
   })
 
 type Session = { launch: () => Promise<Page> }
-type Chat = { page: Page; server: MockChatServer; topicId: string; session: Session }
+type Chat = { page: Page; server: MockChatServer; sessionId: string; session: Session }
 type Anchor = { element: Locator; offset: number }
 
 const test = base.extend<{ session: Session; chat: Chat }>({
@@ -117,51 +122,41 @@ const test = base.extend<{ session: Session; chat: Chat }>({
         },
         { baseUrl: server.baseUrl, modelId: server.modelId }
       )
-      const seeded = await page.evaluate(
-        async (modelId) => {
-          const assistant = await window.api.dataApi.request({
+      const messages: SmokeSeedMessage[] = []
+      for (let index = 0; index < 40; index++) {
+        messages.push({
+          sourceId: `m${index}`,
+          ...(index > 0 ? { parentSourceId: `m${index - 1}` } : {}),
+          role: index % 2 === 0 ? 'user' : 'assistant',
+          parts: [
+            {
+              type: 'text',
+              text: `History ${index}\n\nA stable historical paragraph for reading.\n\nAnother paragraph with enough height to exercise virtualization.`
+            }
+          ]
+        })
+      }
+      const seeded = await seedAgentConversation(page, {
+        agent: { name: 'Send scroll agent' },
+        conversations: [{ name: 'Send scroll history', activeSourceId: 'm39', messages }]
+      })
+      const model = createUniqueModelId(providerId, server.modelId)
+      const bound = await page.evaluate(
+        ({ id, model }) =>
+          window.api.dataApi.request({
             id: crypto.randomUUID(),
-            method: 'POST',
-            path: '/assistants',
-            body: { name: 'Send scroll assistant', modelId }
-          })
-          if (assistant.status !== 201) throw new Error(JSON.stringify(assistant))
-          const topic = await window.api.dataApi.request({
-            id: crypto.randomUUID(),
-            method: 'POST',
-            path: '/topics',
-            body: { name: 'Send scroll history', assistantId: (assistant.data as { id: string }).id }
-          })
-          if (topic.status !== 201) throw new Error(JSON.stringify(topic))
-          const id = (topic.data as { id: string }).id
-          for (let index = 0; index < 40; index++) {
-            const message = await window.api.dataApi.request({
-              id: crypto.randomUUID(),
-              method: 'POST',
-              path: `/topics/${id}/messages`,
-              body: {
-                role: index % 2 === 0 ? 'user' : 'assistant',
-                status: 'success',
-                data: {
-                  parts: [
-                    {
-                      type: 'text',
-                      text: `History ${index}\n\nA stable historical paragraph for reading.\n\nAnother paragraph with enough height to exercise virtualization.`
-                    }
-                  ]
-                }
-              }
-            })
-            if (message.status !== 201) throw new Error(JSON.stringify(message))
-          }
-          return id
-        },
-        createUniqueModelId(providerId, server.modelId)
+            method: 'PATCH',
+            path: `/agents/${id}`,
+            body: { model }
+          }),
+        { id: seeded.agentId, model }
       )
+      if (bound.status !== 200) throw new Error(JSON.stringify(bound))
+      const sessionId = seeded.sessionIds[0]
       await page.reload()
-      await openChat(page, seeded)
+      await openChat(page, sessionId)
       await expect.poll(() => scroller(page).evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(1500)
-      await runTest({ page, server, topicId: seeded, session })
+      await runTest({ page, server, sessionId, session })
     } finally {
       await server.close()
     }
@@ -174,15 +169,9 @@ async function box(locator: Locator) {
   return result
 }
 
-async function openChat(page: Page, topicId: string) {
-  await selectSidebarApp(page, 'Chat')
-  await page.evaluate(
-    (id) =>
-      window.api.ipcApi.request('navigation.open_route_in_main', {
-        path: `/app/chat?topicId=${id}`
-      }),
-    topicId
-  )
+async function openChat(page: Page, sessionId: string) {
+  await selectSidebarApp(page, 'Work')
+  await openAgentSessionRoute(page, sessionId)
   await expect(editor(page)).toBeEditable()
   await expect(scroller(page)).toHaveCount(1)
 }
@@ -195,7 +184,7 @@ async function toggle(chat: Chat, enabled: boolean) {
   await expect
     .poll(() => chat.page.evaluate(() => window.api.preference.get('chat.message.scroll_to_bottom_on_send')))
     .toBe(enabled)
-  await openChat(chat.page, chat.topicId)
+  await openChat(chat.page, chat.sessionId)
 }
 
 async function atBottom(page: Page) {
@@ -323,19 +312,9 @@ async function accepted(chat: Chat, text: string) {
   await expect(editor(chat.page)).toHaveText('')
   await expect
     .poll(async () => {
-      const response = await chat.page.evaluate(
-        (id) =>
-          window.api.dataApi.request({
-            id: crypto.randomUUID(),
-            method: 'GET',
-            path: `/topics/${id}/messages`,
-            params: { limit: 100 }
-          }),
-        chat.topicId
-      )
-      expect(response.status).toBe(200)
-      return (response.data as BranchMessagesResponse).items.some(
-        ({ message }) =>
+      const response = await listSmokeSessionMessages(chat.page, chat.sessionId)
+      return response.items.some(
+        (message) =>
           message.role === 'user' && message.data.parts?.some((part) => part.type === 'text' && part.text === text)
       )
     })
@@ -471,7 +450,7 @@ test('S7 disabled preference persists across process restart with the same profi
   await openSettingsSection(chat.page, 'Appearance')
   await expect(setting(chat.page)).not.toBeChecked()
   await capture(chat.page, testInfo, 'S7-persisted-setting')
-  await openChat(chat.page, chat.topicId)
+  await openChat(chat.page, chat.sessionId)
   await goBottom(chat.page)
   await editor(chat.page).fill('S7 persisted reading send')
   const anchor = await reading(chat.page)

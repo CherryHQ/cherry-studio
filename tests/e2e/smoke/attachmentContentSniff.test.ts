@@ -9,6 +9,12 @@ import { createUniqueModelId } from '../../../src/shared/data/types/model'
 import { type MockChatRequest, startMockChatServer } from '../../helpers/http/mockChatServer'
 import { selectSidebarApp } from '../regression/helpers/navigation'
 import { expect, test } from './fixtures/electron.fixture'
+import {
+  createSmokeAgent,
+  createSmokeSession,
+  deleteSmokeAgentPermanently,
+  openAgentSessionRoute
+} from './utils/agentConversation'
 import { uiLocator } from './utils/uiLocator'
 
 const LRMX_UTF8 = `<?xml version="1.0" encoding="UTF-8"?>
@@ -25,7 +31,7 @@ const LRMX_UTF8 = `<?xml version="1.0" encoding="UTF-8"?>
 const LRM_GBK = LRMX_UTF8.replace('encoding="UTF-8"', 'encoding="GBK"')
 const SENTINEL = '<XianRenZhiWu>某某市某某区人民政府副区长</XianRenZhiWu>'
 
-test('normal Chat content-sniffs unknown text attachments and rejects unknown binary attachments', async ({
+test('Agent Session content-sniffs unknown text attachments and rejects unknown binary attachments', async ({
   electronApp,
   mainWindow: page
 }, testInfo) => {
@@ -33,6 +39,7 @@ test('normal Chat content-sniffs unknown text attachments and rejects unknown bi
   const server = await startMockChatServer()
   const providerId = `attachment-smoke-${Date.now()}`
   const originalDialog = await electronApp.evaluateHandle(({ dialog }) => dialog.showOpenDialog)
+  let agentId: string | undefined
 
   try {
     expect(process.env.CS_DEV_PROFILE_ROOT, 'Run with an isolated CS_DEV_PROFILE_ROOT').toBeTruthy()
@@ -74,7 +81,7 @@ test('normal Chat content-sniffs unknown text attachments and rejects unknown bi
       await page.getByRole('option', { name: 'English', exact: false }).click()
       await page.getByRole('button', { name: 'Set up later', exact: true }).click()
     }
-    await selectSidebarApp(page, 'Chat')
+    await selectSidebarApp(page, 'Work')
     await page.evaluate(() => window.api.preference.set('topic.naming.enabled', false))
     const provider = await page.evaluate(
       ({ providerId, baseUrl }) =>
@@ -115,25 +122,18 @@ test('normal Chat content-sniffs unknown text attachments and rejects unknown bi
       { providerId, modelId: server.modelId }
     )
     expect(models.status).toBe(201)
-    const assistantName = `Attachment smoke ${providerId}`
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'attachment-smoke-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, server.modelId) }
-    )
-    expect(assistant.status).toBe(201)
+    const agentName = `Attachment smoke ${providerId}`
+    const agent = await createSmokeAgent(page, {
+      name: agentName,
+      model: createUniqueModelId(providerId, server.modelId),
+      instructions: 'Answer briefly without using tools.'
+    })
+    agentId = agent.id
+    const session = await createSmokeSession(page, { agentId: agent.id, name: `${agentName} session` })
     await page.reload()
-    const chatView = page.locator('[data-ui~="chat.view"]:visible')
-    await expect(chatView).toBeVisible()
-    const assistantRow = chatView.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await assistantRow.hover()
-    await assistantRow.getByRole('button', { name: 'New Chat', exact: true }).click()
-    await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText(server.modelId)
+    await openAgentSessionRoute(page, session.id)
+    const workView = page.locator('[data-ui~="agent.view"]:visible')
+    await expect(workView).toBeVisible()
 
     const composer = uiLocator(page, 'chat.composer').filter({ visible: true }).first()
     const editor = composer.locator('[contenteditable="true"]').first()
@@ -237,6 +237,7 @@ test('normal Chat content-sniffs unknown text attachments and rejects unknown bi
     throw error
   } finally {
     try {
+      if (agentId) await deleteSmokeAgentPermanently(page, agentId).catch(() => {})
       await electronApp.evaluate(({ dialog }, original) => {
         dialog.showOpenDialog = original
       }, originalDialog)
@@ -247,11 +248,15 @@ test('normal Chat content-sniffs unknown text attachments and rejects unknown bi
   }
 })
 
-test('normal Chat pads a thin image before provider dispatch', async ({ electronApp, mainWindow: page }, testInfo) => {
+test('Agent Session pads a thin image before provider dispatch', async ({
+  electronApp,
+  mainWindow: page
+}, testInfo) => {
   test.setTimeout(180_000)
   const server = await startMockChatServer()
   const providerId = `thin-image-${Date.now()}`
   const originalDialog = await electronApp.evaluateHandle(({ dialog }) => dialog.showOpenDialog)
+  let agentId: string | undefined
   try {
     expect(process.env.CS_DEV_PROFILE_ROOT).toBeTruthy()
     const fixturePath = testInfo.outputPath('thin.png')
@@ -266,7 +271,7 @@ test('normal Chat pads a thin image before provider dispatch', async ({ electron
       await page.getByRole('option', { name: 'English', exact: false }).click()
       await page.getByRole('button', { name: 'Set up later', exact: true }).click()
     }
-    await page.getByRole('button', { name: 'Chat', exact: true }).first().click()
+    await selectSidebarApp(page, 'Work')
     await expect(uiLocator(page, 'chat.composer').filter({ visible: true }).first()).toBeVisible()
     await page.evaluate(() => window.api.preference.set('topic.naming.enabled', false))
     const provider = await page.evaluate(
@@ -310,25 +315,18 @@ test('normal Chat pads a thin image before provider dispatch', async ({ electron
       { providerId, modelId: server.modelId }
     )
     expect(models.status).toBe(201)
-    const assistantName = `Attachment smoke ${providerId}`
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'attachment-smoke-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, server.modelId) }
-    )
-    expect(assistant.status).toBe(201)
+    const agentName = `Attachment smoke ${providerId}`
+    const agent = await createSmokeAgent(page, {
+      name: agentName,
+      model: createUniqueModelId(providerId, server.modelId),
+      instructions: 'Answer briefly without using tools.'
+    })
+    agentId = agent.id
+    const session = await createSmokeSession(page, { agentId: agent.id, name: `${agentName} session` })
     await page.reload()
-    const chatView = page.locator('[data-ui~="chat.view"]:visible')
-    await expect(chatView).toBeVisible()
-    const assistantRow = chatView.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await assistantRow.hover()
-    await assistantRow.getByRole('button', { name: 'New Chat', exact: true }).click()
-    await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText(server.modelId)
+    await openAgentSessionRoute(page, session.id)
+    const workView = page.locator('[data-ui~="agent.view"]:visible')
+    await expect(workView).toBeVisible()
 
     const composer = uiLocator(page, 'chat.composer').filter({ visible: true }).first()
     const editor = composer.locator('[contenteditable="true"]').first()
@@ -390,8 +388,13 @@ test('normal Chat pads a thin image before provider dispatch', async ({ electron
     const messageId = await uiLocator(page, 'chat.message').filter({ hasText: prompt }).getAttribute('data-message-id')
     expect(messageId).toBeTruthy()
     const message = await page.evaluate(
-      (id) => window.api.dataApi.request({ id: 'thin-message', method: 'GET', path: `/messages/${id}` }),
-      messageId
+      ({ sessionId, id }) =>
+        window.api.dataApi.request({
+          id: 'thin-message',
+          method: 'GET',
+          path: `/agent-sessions/${sessionId}/messages/${id}`
+        }),
+      { sessionId: session.id, id: messageId! }
     )
     expect(message.status).toBe(200)
     const parts = (
@@ -413,6 +416,7 @@ test('normal Chat pads a thin image before provider dispatch', async ({ electron
     expect(await readFile(managedPath)).toEqual(original)
   } finally {
     try {
+      if (agentId) await deleteSmokeAgentPermanently(page, agentId).catch(() => {})
       await electronApp.evaluate(({ dialog }, original) => {
         dialog.showOpenDialog = original
       }, originalDialog)
