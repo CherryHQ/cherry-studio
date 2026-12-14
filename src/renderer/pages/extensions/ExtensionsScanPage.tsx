@@ -298,11 +298,6 @@ function formatMcpSummary(candidate: LocalMcpCandidate): string | undefined {
   return candidate.baseUrl || candidate.description
 }
 
-function formatMcpTransportLabel(type: LocalMcpCandidate['type']): string {
-  if (type === 'streamableHttp') return 'HTTP'
-  return type.toUpperCase()
-}
-
 export function ExtensionsScanPage() {
   const { t } = useTranslation()
   const invalidateCache = useInvalidateCache()
@@ -662,11 +657,6 @@ export function ExtensionsScanPage() {
                         key={candidate.id}
                         icon={<Server className="size-4" aria-hidden />}
                         title={candidate.name}
-                        metaBadge={
-                          <Badge variant="secondary" className={neutralBadgeClassName}>
-                            {formatMcpTransportLabel(candidate.type)}
-                          </Badge>
-                        }
                         sources={candidate.placements.map((placement) => placement.sourceName)}
                         description={formatMcpSummary(candidate)}
                         detailPath={candidate.placements[0]?.configPath}

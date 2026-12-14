@@ -683,8 +683,9 @@ describe('ExtensionsScanPage', () => {
       expect(mocks.importSystemSkill).toHaveBeenCalledWith(expect.objectContaining({ id: 'sys-1' }))
     })
 
-    // Import MCP with isActive: false and isTrusted: false.
+    // Import MCP with isActive: false and isTrusted: false; redundant transport badge stays omitted.
     const mcpList = screen.getByRole('list', { name: 'MCP' })
+    expect(within(mcpList).queryByText('STDIO')).not.toBeInTheDocument()
     await user.click(within(mcpList).getByRole('button', { name: 'Import' }))
     await waitFor(() => {
       expect(mocks.addMcpServer).toHaveBeenCalledWith(
