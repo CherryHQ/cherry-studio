@@ -24,6 +24,24 @@ async function findSession(configDir: string, sessionId: string): Promise<string
   return files[0]
 }
 
+export async function findClaudeRewindBoundary(configDir: string, sessionId: string, inputId: string) {
+  const bytes = await readForkPrefix(await findSession(configDir, sessionId))
+  const entries = new Set<string>()
+  for (const line of bytes.toString('utf8').split('\n')) {
+    if (!line.trim()) continue
+    const entry = JSON.parse(line) as SessionStoreEntry
+    if (entry.isSidechain || !entry.uuid) continue
+    if (entry.uuid === inputId && entry.type === 'user') {
+      const parent = entry.parentUuid
+      if (typeof parent !== 'string') return null
+      if (!entries.has(parent)) throw new AgentSessionForkError('history_missing')
+      return parent
+    }
+    entries.add(entry.uuid)
+  }
+  throw new AgentSessionForkError('history_missing')
+}
+
 export async function forkClaudeSession(input: RuntimeForkInput): Promise<RuntimeForkResult> {
   return readNativeForkHistory(() => prepareClaudeFork(input))
 }

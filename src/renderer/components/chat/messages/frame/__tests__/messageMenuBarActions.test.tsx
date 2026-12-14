@@ -198,6 +198,26 @@ function createActionContext(overrides: Partial<MessageMenuBarActionContext> = {
 }
 
 describe('messageMenuBarActions', () => {
+  it('rewinds the original input and offers combined restore only for editable prompts', async () => {
+    const rewindFiles = vi.fn()
+    const context = createActionContext({ actions: { rewindFiles, canEditMessage: () => true } })
+    context.message = { ...context.message, role: 'user', sourceMessageId: 'original-input' }
+    const visible = () => resolveMessageMenuBarMenuActions(context).map((action) => action.id)
+    context.isUserMessage = true
+    const toolbar = resolveMessageMenuBarToolbarActions(context).map((action) => action.id)
+    expect(toolbar).toContain('rewind-files')
+    expect(toolbar).toContain('more-menu')
+    expect(visible()).toContain('rewind-files')
+    expect(visible()).toContain('rewind-and-edit')
+    await executeMessageMenuBarAction('rewind-files', context)
+    await executeMessageMenuBarAction('rewind-and-edit', context)
+    expect(rewindFiles.mock.calls).toEqual([['original-input'], ['original-input', true]])
+    context.actions.canEditMessage = () => false
+    expect(visible()).not.toContain('rewind-and-edit')
+    context.isProcessing = true
+    expect(visible()).not.toContain('rewind-files')
+  })
+
   it('uses the injected fork label and availability without owning session policy', async () => {
     const forkSession = vi.fn()
     const availability = vi.fn(() => ({ visible: true, enabled: true, reason: undefined as string | undefined }))

@@ -13,6 +13,7 @@ export type AgentSessionContextRuntimeKind = 'pi-durable' | 'claude-code' | 'loc
 
 export interface AgentSessionContextRuntimeMeta {
   configDir: string
+  resumeSessionAt?: string
 }
 
 export interface ClaudeCodeReplayState {

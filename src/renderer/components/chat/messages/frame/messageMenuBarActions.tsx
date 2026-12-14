@@ -6,6 +6,7 @@ import {
   CirclePause,
   CopyPlus,
   FilePenLine,
+  History,
   Languages,
   ListChecks,
   Menu,
@@ -293,6 +294,14 @@ registerCommand('message.newBranch', async ({ actions, message, t }) => {
   await actions.startMessageBranch?.(message.id)
   actions.notifySuccess?.(t('chat.message.new.branch.created'))
 })
+registerCommand('message.rewindFiles', async ({ actions, message }) => {
+  await actions.rewindFiles?.(message.sourceMessageId ?? message.id)
+})
+
+registerCommand('message.rewindAndEdit', async ({ actions, message }) => {
+  await actions.rewindFiles?.(message.sourceMessageId ?? message.id, true)
+})
+
 registerCommand('message.forkSession', async ({ actions, message }) => {
   await actions.forkSession?.run(message.id)
 })
@@ -539,7 +548,7 @@ registerToolbarAction({
   renderToolbar: renderMoreMenuToolbarAction,
   label: ({ t }) => t('chat.message.more'),
   icon: <Menu size={19} />,
-  availability: toolbarAvailability('more-menu', ({ isUserMessage }) => !isUserMessage)
+  availability: toolbarAvailability('more-menu', ({ isUserMessage, actions }) => !isUserMessage || !!actions.rewindFiles)
 })
 
 registerAction({
@@ -566,6 +575,30 @@ registerAction({
     if (!actions.startMessageBranch || !isAssistantMessage) return false
     return true
   }
+})
+
+registerAction({
+  id: 'rewind-files',
+  commandId: 'message.rewindFiles',
+  label: ({ t }) => t('agent.rewind_context.label'),
+  icon: <History size={15} />,
+  group: 'write',
+  order: 21,
+  surface: ['toolbar', 'menu'],
+  availability: ({ actions, message, isProcessing }) =>
+    !isProcessing && !!actions.rewindFiles && message.role === 'user' && !message.delivery
+})
+
+registerAction({
+  id: 'rewind-and-edit',
+  commandId: 'message.rewindAndEdit',
+  label: ({ t }) => t('agent.rewind_files.edit'),
+  icon: <FilePenLine size={15} />,
+  group: 'write',
+  order: 22,
+  surface: 'menu',
+  availability: ({ actions, message, isProcessing }) =>
+    !isProcessing && !!actions.rewindFiles && !!actions.canEditMessage?.(message)
 })
 
 registerAction({

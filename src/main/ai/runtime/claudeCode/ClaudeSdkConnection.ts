@@ -192,7 +192,7 @@ export abstract class ClaudeSdkConnection<
     const { createClaudeCodeRuntime } = await import('@cherrystudio/agent-runtime-claude-code')
     const { resume, cwd, ...nativeOptions } = options
     if (!cwd) throw new Error('Claude Code workspace is unavailable')
-    const config = { ...nativeOptions, cwd }
+    const config = { ...nativeOptions, cwd, resumeSessionAt: resume ? context.runtimeMeta?.resumeSessionAt : undefined }
     const runtimeBackendId = runtimeId<'backend'>(contextRuntimeBackendKey(this.context))
     this.runtime = createClaudeCodeRuntime({
       backendId: runtimeBackendId,
@@ -386,6 +386,18 @@ export abstract class ClaudeSdkConnection<
         }
       }
     }
+  }
+
+  get rewindConfigDir() {
+    return resolveClaudeConfigDirectory(this.spawnOptions?.env)
+  }
+
+  async rewindFiles(id: string, dryRun: boolean) {
+    if (!this.handle || this.closing) throw new Error('Claude Code session is unavailable')
+    const result = await this.handle.claude.rewindFiles(id, dryRun)
+    if (result.status !== 'confirmed') throw new Error(result.error.message)
+    if (!result.value.canRewind) throw new Error(result.value.error || 'File checkpoint unavailable')
+    return { files: result.value.filesChanged ?? [], skipped: result.value.skippedLinks ?? 0 }
   }
 
   readonly compactWithInstructions = true as const
@@ -795,6 +807,8 @@ export abstract class ClaudeSdkConnection<
         messageUuid: control.messageUuid,
         configDir: resolveClaudeConfigDirectory(this.spawnOptions?.env)
       })
+      if (checkpoint.success && this.context?.runtimeMeta?.resumeSessionAt)
+        contexts.finishClaudeRewind(this.context.id, this.context.runtimeMeta.resumeSessionAt)
       return this.completedTurn(control, {
         type: 'turn-complete',
         forkAnchor: checkpoint.success ? { checkpoint: checkpoint.data } : undefined

@@ -125,3 +125,49 @@ it('supersedes an incompatible active Claude configDir context even on an empty 
   expect(contexts.context(original.id).status).toBe('reclaimable')
   expect(contexts.isNativeThreadClaimed('claude-code', 'cc-original')).toBe(false)
 })
+
+it('rewinds Claude in the same conversation and keeps the native boundary until a new turn completes', () => {
+  const configDir = '/test/claude'
+  const context = prepareClaudeBranch(sessionId, configDir)
+  const nativeId = context.nativeThreadId!
+  const add = (role: 'user' | 'assistant', text: string) =>
+    messages.saveMessage({ sessionId, message: { role, status: 'success', data: { parts: [{ type: 'text', text }] } } })
+  const first = add('user', 'first')
+  const reply = add('assistant', 'retained')
+  const target = add('user', 'removed')
+  const last = add('assistant', 'removed response')
+  const anchor = randomUUID()
+  application
+    .get('DbService')
+    .withWriteTx((tx) =>
+      messages.stampMessageContextTx(tx, sessionId, [first.id, reply.id, target.id, last.id], context.id)
+    )
+  const rewind = (head: string, preview = false) =>
+    messages.rewindClaudeConversation(sessionId, target.id, head, context.id, nativeId, configDir, anchor, preview)
+  expect(() => rewind(reply.id)).toThrow()
+  rewind(last.id, true)
+  expect(messages.captureHead(sessionId)).toBe(last.id)
+  rewind(last.id)
+  expect(messages.captureHead(sessionId)).toBe(reply.id)
+  expect(
+    dbh.db
+      .select()
+      .from(agentSessionTable)
+      .all()
+      .map((row) => row.id)
+  ).toEqual([sessionId])
+  expect(prepareClaudeBranch(sessionId, configDir).runtimeMeta?.resumeSessionAt).toBe(anchor)
+  contexts.finishClaudeRewind(context.id, randomUUID())
+  expect(contexts.context(context.id).runtimeMeta?.resumeSessionAt).toBe(anchor)
+  contexts.finishClaudeRewind(context.id, anchor)
+  expect(contexts.context(context.id).runtimeMeta?.resumeSessionAt).toBeUndefined()
+  messages.rewindClaudeConversation(sessionId, first.id, reply.id, context.id, nativeId, configDir, null)
+  expect(prepareClaudeBranch(sessionId, configDir).nativeThreadId).not.toBe(nativeId)
+  expect(
+    dbh.db
+      .select()
+      .from(agentSessionTable)
+      .all()
+      .map((row) => row.id)
+  ).toEqual([sessionId])
+})
