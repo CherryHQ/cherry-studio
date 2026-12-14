@@ -340,8 +340,9 @@ export const modelSyncClasses = {
     'h-8 rounded-lg px-2.5 text-xs text-muted-foreground shadow-none hover:bg-accent/40 hover:text-foreground [&_svg]:size-3.5',
   manageTitleErrorRetryButton:
     'relative size-7 shrink-0 rounded-lg p-0 text-muted-foreground shadow-none hover:bg-accent/40 hover:text-foreground [&_svg]:size-3.5',
-  manageTitleErrorDot: 'pointer-events-none absolute right-1.5 top-1.5 size-1.5 rounded-full bg-error ring-1 ring-card',
-  manageStickyHeader: 'sticky top-0 z-10 shrink-0 bg-card pt-1 pb-3',
+  manageTitleErrorDot:
+    'pointer-events-none absolute right-1.5 top-1.5 size-1.5 rounded-full bg-error ring-1 ring-popover',
+  manageStickyHeader: 'sticky top-0 z-10 shrink-0 pt-1 pb-3',
   manageToolbar: 'mb-2.5 flex items-center gap-2',
   manageSearchIcon: 'pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground',
   manageSearchInput: 'h-9 rounded-lg bg-muted/30 pr-7 pl-8 text-sm shadow-none',
@@ -358,11 +359,11 @@ export const modelSyncClasses = {
   manageLoading: 'flex min-h-52 items-center justify-center text-muted-foreground',
   manageList: 'pb-1',
   manageGroup: 'contents',
-  manageVirtualGroupRow: 'bg-card pb-1',
-  manageVirtualModelRow: 'bg-card pb-1',
+  manageVirtualGroupRow: 'pb-1',
+  manageVirtualModelRow: 'pb-1',
   manageGroupHeader: 'sticky top-0 z-30 mt-2.5 first:mt-0',
   manageGroupHeaderSurface:
-    'flex min-h-9 items-center gap-2 border-b border-border-subtle bg-card py-0 text-left transition-colors',
+    'flex min-h-9 items-center gap-2 border-b border-border-subtle py-0 text-left transition-colors',
   manageGroupHeaderSurfaceCollapsed: '',
   manageGroupToggle: 'flex min-w-0 flex-1 items-center gap-2 text-left',
   manageGroupChevron: 'size-4 shrink-0 text-muted-foreground transition-transform',

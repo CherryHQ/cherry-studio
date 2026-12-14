@@ -190,6 +190,9 @@ export interface DynamicVirtualListProps<T> extends InheritedVirtualizerOptions 
    */
   isSticky?: (index: number) => boolean
 
+  /** Opaque surface behind a pinned item. Defaults to the card color. */
+  stickyItemBackground?: string
+
   /** Item indexes that must remain mounted outside the visible range. */
   keepMountedIndexes?: readonly number[]
 
@@ -276,6 +279,7 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
     size,
     estimateSize,
     isSticky,
+    stickyItemBackground = 'var(--card)',
     keepMountedIndexes = [],
     getItemDepth,
     rangeExtractor: customRangeExtractor,
@@ -568,9 +572,7 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
             zIndex: isItemSticky ? 1 + maxStickyDepth - depth : 0,
             pointerEvents: isCoveredBySticky ? 'none' : 'auto',
             ...(isItemClamped && {
-              // --card, not --background: the latter is translucent in dark mode, so rows
-              // scrolling under a pinned header would show through it.
-              backgroundColor: 'var(--card)'
+              backgroundColor: stickyItemBackground
             }),
             ...(horizontal
               ? {
