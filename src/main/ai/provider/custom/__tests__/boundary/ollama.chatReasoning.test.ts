@@ -112,4 +112,16 @@ describe('Ollama chat boundary', () => {
 
     expect(request.body).toHaveProperty('think', false)
   })
+
+  it.each(['xhigh', 'medium', 'high'])('sends think %s for qwen3.8:27b', async (think) => {
+    const request = await captureWithFetch((fetch) =>
+      createOllamaWithImageModel({ baseURL: 'https://ollama.example/api', fetch })
+        .languageModel('qwen3.8:27b')
+        .doGenerate({ prompt: PROMPT, providerOptions: { ollama: { think } } })
+    )
+
+    expect(request.method).toBe('POST')
+    expect(request.url).toBe('https://ollama.example/api/chat')
+    expect(request.body).toMatchObject({ model: 'qwen3.8:27b', think })
+  })
 })

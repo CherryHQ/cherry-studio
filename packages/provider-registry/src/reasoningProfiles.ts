@@ -173,7 +173,7 @@ const formatProfiles = {
     wire: {
       off: mode([literal('think', false)]),
       auto: mode([literal('think', true)]),
-      effort: mode([effort('think')])
+      effort: mode([effort('think')], { effortMap: { minimal: 'low', max: 'high' } })
     }
   },
   none: {
