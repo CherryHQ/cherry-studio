@@ -1988,8 +1988,8 @@ describe('SkillService', () => {
 
     it('reconcileSkills heals mirrors, prunes non-builtin skills whose files are gone, keeps builtins', async () => {
       vi.mocked(parseSkillMetadata).mockReset()
-      // skill-one: files present ΓåÆ mirrored, kept. gone: no files, marketplace ΓåÆ pruned.
-      // builtin-gone: no files but builtin ΓåÆ kept (installBuiltinSkills owns builtins).
+      // skill-one: files present → mirrored, kept. gone: no files, marketplace → pruned.
+      // builtin-gone: no files but builtin → kept (installBuiltinSkills owns builtins).
       await writeLibrarySkill('skill-one')
       await dbh.db.insert(agentGlobalSkillTable).values([
         {
@@ -2130,13 +2130,13 @@ describe('SkillService', () => {
       expect(
         await dbh.db.select().from(agentGlobalSkillTable).where(eq(agentGlobalSkillTable.folderName, 'lower'))
       ).toHaveLength(1)
-      // mirrored ΓÇö would be skipped if the mirror only recognized uppercase SKILL.md
+      // mirrored — would be skipped if the mirror only recognized uppercase SKILL.md
       await expect(fs.promises.access(path.join(mirrorRoot, 'lower', 'SKILL.md'))).resolves.toBeUndefined()
     })
 
     it('reconcileSkills keeps a row + agent_skill when the folder exists but its descriptor is gone (ENOENT window)', async () => {
       vi.mocked(parseSkillMetadata).mockReset()
-      // The folder is present on disk but has no SKILL.md (either casing) ΓÇö the atomic-save window
+      // The folder is present on disk but has no SKILL.md (either casing) — the atomic-save window
       // where an editor removed the old descriptor before writing the new one. Must NOT be pruned.
       await fs.promises.mkdir(path.join(dataSkillsRoot, 'saving'), { recursive: true })
       await dbh.db.insert(agentGlobalSkillTable).values({
@@ -2155,7 +2155,7 @@ describe('SkillService', () => {
       expect(
         await dbh.db.select().from(agentGlobalSkillTable).where(eq(agentGlobalSkillTable.folderName, 'saving'))
       ).toHaveLength(1)
-      // enablement survives ΓÇö deleting the row would have cascade-removed this via the FK
+      // enablement survives — deleting the row would have cascade-removed this via the FK
       expect(await dbh.db.select().from(agentSkillTable).where(eq(agentSkillTable.skillId, SKILL_ID_1))).toHaveLength(1)
     })
 

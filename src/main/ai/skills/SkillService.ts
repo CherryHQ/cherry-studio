@@ -72,7 +72,7 @@ export interface PreparedPluginSkillsSync {
  * package-backed plugin skills (`sourcePluginId` + `sourcePluginSkillPath`) load directly from
  * immutable `{dataPath}/PluginsPackages/{sourcePluginId}/{sourcePluginSkillPath}`. Managed
  * skills are mirrored into `CLAUDE_CONFIG_DIR/skills` at install / uninstall / startup reconcile
- * ΓÇö see `linkMirror` / `reconcileSkills`. Per-session the SDK receives only a name whitelist
+ * — see `linkMirror` / `reconcileSkills`. Per-session the SDK receives only a name whitelist
  * (`buildClaudeSkillScope`), so the mirror is never mutated at session-build time.
  *
  * Skill library metadata lives in `agent_global_skill`. Per-agent enablement
@@ -80,7 +80,7 @@ export interface PreparedPluginSkillsSync {
  */
 export class SkillService {
   private readonly installer: SkillInstaller
-  // Serializes every library mutation ΓÇö install / uninstall / builtin sync / reconcile ΓÇö so a
+  // Serializes every library mutation — install / uninstall / builtin sync / reconcile — so a
   // reconcile can't read a mid-mutation snapshot (and, e.g., prune a row an install just wrote).
   private readonly mutationLock = new Mutex()
   // Dedupes concurrent reconcile-on-open triggers onto a single run.
@@ -888,7 +888,7 @@ export class SkillService {
   // The Claude Agent SDK discovers skill files from CLAUDE_CONFIG_DIR/skills
   // (`feature.agents.claude.skills` = <userData>/Data/Agents/.claude/skills).
   // We keep that directory as a mirror of the owned `Data/Skills` library,
-  // maintained at install / uninstall / startup reconcile ΓÇö NOT per session.
+  // maintained at install / uninstall / startup reconcile — NOT per session.
   // The SDK's `Options.skills` is only a name whitelist, so the files must
   // physically live here for a whitelisted name to load.
   // ===========================================================================
@@ -965,7 +965,7 @@ export class SkillService {
     }
 
     // Accept either casing so a lowercase-only skill still mirrors (reconcile normalizes to
-    // SKILL.md, but install paths may not have run yet) ΓÇö otherwise it would be in the catalog
+    // SKILL.md, but install paths may not have run yet) — otherwise it would be in the catalog
     // but absent from the mirror the SDK loads.
     const descriptor = await this.readSkillMdState(sourceDir)
     if (descriptor.status !== 'found') {
@@ -1178,16 +1178,16 @@ export class SkillService {
    * managed library exposed by CHERRY_STUDIO_SKILLS_DIR; reconcile projects that library
    * into the catalog and the read-only Claude config mirror.
    *
-   * 1. library ΓåÆ DB: adopt newly-present library skills, refresh changed ones, and
+   * 1. library → DB: adopt newly-present library skills, refresh changed ones, and
    *    prune non-builtin rows whose files have vanished. Pruning is gated on a
    *    successful library scan so a transient read error can't wipe the catalog.
-   * 2. DB ΓåÆ mirror: heal every trusted catalog mirror entry and drop managed orphans.
+   * 2. DB → mirror: heal every trusted catalog mirror entry and drop managed orphans.
    *
    * Idempotent. Mutations never happen at session build, so concurrent session
    * builds only read these directories.
    */
   async reconcileSkills(): Promise<void> {
-    // Single-flight: reconcile-on-open can fire from several UI entry points at once ΓÇö dedupe
+    // Single-flight: reconcile-on-open can fire from several UI entry points at once — dedupe
     // them onto one run instead of stampeding the filesystem and DB.
     if (this.reconcileInFlight) return this.reconcileInFlight
     // Under the mutation lock so reconcile can't interleave with install / uninstall / builtin
@@ -1401,7 +1401,7 @@ export class SkillService {
     try {
       entries = await fs.promises.readdir(storageRoot, { withFileTypes: true })
     } catch (error) {
-      // A whole-root read failure (or a not-yet-created root) is transient ΓÇö never
+      // A whole-root read failure (or a not-yet-created root) is transient — never
       // prune on it, or a hiccup would drop every skill and its enablement.
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         logger.warn('Failed to scan skill library; skipping DB reconcile', {
@@ -1436,13 +1436,13 @@ export class SkillService {
     // Every skill folder physically enumerated on disk, regardless of whether its descriptor is
     // currently readable. Pruning keys off THIS set, not off a successful descriptor read: an editor
     // saving a SKILL.md atomically briefly removes it (both casings ENOENT), and that transient
-    // window must not be mistaken for the skill being deleted ΓÇö which would cascade-delete the
+    // window must not be mistaken for the skill being deleted — which would cascade-delete the
     // catalog row and every agent's enablement via the agent_skill FK.
     const presentFolders = new Set<string>()
     const directoryGroups = new Map<string, fs.Dirent[]>()
     for (const entry of entries) {
-      // Hidden entries (an install's `.<name>.bak` backup, temporary dirs, ΓÇª) are bookkeeping, never
-      // skills ΓÇö skip them so a backup can't be adopted as a phantom skill.
+      // Hidden entries (an install's `.<name>.bak` backup, temporary dirs, …) are bookkeeping, never
+      // skills — skip them so a backup can't be adopted as a phantom skill.
       if (entry.name.startsWith('.')) continue
       if (entry.isSymbolicLink()) {
         logger.warn('Rejected symlink in managed skill library', { folderName: entry.name })
@@ -1474,7 +1474,7 @@ export class SkillService {
       const [entry] = group
       const dir = path.join(storageRoot, entry.name)
       // The scanner/parser accept lowercase `skill.md`, but the mirror + SDK load `SKILL.md`, so
-      // normalize first ΓÇö else a lowercase-only skill enters the catalog yet never loads.
+      // normalize first — else a lowercase-only skill enters the catalog yet never loads.
       await this.normalizeSkillMdCasing(dir)
       const read = await this.readSkillMdState(dir)
       if (read.status === 'found') {
@@ -1484,7 +1484,7 @@ export class SkillService {
           folderName: entry.name
         })
       }
-      // 'found' ΓåÆ adopt/refresh below. 'missing'/'error' ΓåÆ present folder with no usable descriptor:
+      // 'found' → adopt/refresh below. 'missing'/'error' → present folder with no usable descriptor:
       // not adopted, and the presentFolders guard below keeps any existing row + enablement intact.
     }
 
@@ -1542,7 +1542,7 @@ export class SkillService {
     for (const skill of dbSkills) {
       if (skill.source === 'builtin' || isPackageBackedPluginSkill(skill)) continue
       // Prune ONLY when the whole folder is gone from disk. A present folder whose descriptor is
-      // momentarily missing/unreadable (atomic save, EACCES) keeps its row ΓÇö see presentFolders.
+      // momentarily missing/unreadable (atomic save, EACCES) keeps its row — see presentFolders.
       if (presentFolders.has(normalizeFolderKey(skill.folderName))) continue
       // Agent file tools write outside mutationLock. Recheck the canonical path immediately before
       // deleting so a folder recreated after the initial readdir snapshot keeps its row and all
@@ -1623,8 +1623,8 @@ export class SkillService {
 
   /**
    * Read a skill descriptor with a three-state result so a transient read failure is not mistaken
-   * for deletion: `found` (content), `missing` (no SKILL.md at all ΓÇö ENOENT for both casings), or
-   * `error` (a descriptor exists but reading it threw ΓÇö EACCES / EIO / atomic-replace window).
+   * for deletion: `found` (content), `missing` (no SKILL.md at all — ENOENT for both casings), or
+   * `error` (a descriptor exists but reading it threw — EACCES / EIO / atomic-replace window).
    */
   private async readSkillMdState(
     dir: string
@@ -1651,7 +1651,7 @@ export class SkillService {
       await fs.promises.access(path.join(dir, 'SKILL.md'))
       return
     } catch {
-      // No uppercase descriptor resolves ΓÇö check for a lowercase one to rename.
+      // No uppercase descriptor resolves — check for a lowercase one to rename.
     }
     try {
       await fs.promises.access(path.join(dir, 'skill.md'))
@@ -1727,8 +1727,8 @@ export class SkillService {
    *
    * Per-agent enablement needs no fan-out here: `AgentGlobalSkillService.list()`
    * defaults a builtin skill to enabled for every agent until a user explicitly
-   * toggles it off, so a fresh `agent_global_skill` row is enabled everywhere ΓÇö
-   * for existing and future agents alike ΓÇö without any `agent_skill` rows.
+   * toggles it off, so a fresh `agent_global_skill` row is enabled everywhere —
+   * for existing and future agents alike — without any `agent_skill` rows.
    */
   async syncBuiltinSkill(
     folderName: string,

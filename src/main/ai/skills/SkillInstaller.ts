@@ -545,7 +545,7 @@ export class SkillInstaller {
       return
     }
 
-    // No tree matches the persisted baseline (e.g., `.bak` ΓåÆ `.cleanup` staging failed
+    // No tree matches the persisted baseline (e.g., `.bak` → `.cleanup` staging failed
     // earlier, then the user edited the replacement before the next sweep). Preserve an
     // existing destination instead of restoring an obsolete `.bak` over it: the generic
     // restore would erase the intervening edit. Only restore when the destination is
@@ -554,8 +554,8 @@ export class SkillInstaller {
     // A crash before SQLite commits can also land here when the backup holds managed
     // edits or the baseline is legacy (neither tree matches): the replacement may be
     // partial while `.bak` is the only complete tree. A descriptor-only check cannot
-    // prove completeness ΓÇö an interrupted copy can leave `SKILL.md` present while a
-    // helper is still missing ΓÇö so obsolete markers are deleted only when the
+    // prove completeness — an interrupted copy can leave `SKILL.md` present while a
+    // helper is still missing — so obsolete markers are deleted only when the
     // destination covers their file set. Otherwise both trees are preserved.
     // A transient descriptor read failure (EACCES/EIO) preserves both trees as well:
     // restoring an obsolete backup over an edited replacement would erase the edit.
@@ -587,7 +587,7 @@ export class SkillInstaller {
       return
     }
     const destComplete = destStateAfter === 'found'
-    // The generic restore above may have renamed `.bak` ΓåÆ dest (backup no longer exists);
+    // The generic restore above may have renamed `.bak` → dest (backup no longer exists);
     // re-check before best-effort cleanup so a successful restore isn't logged as a removal failure.
     const [backupStillExists, cleanupStillExists] = await Promise.all([
       backupExists ? pathExists(backupPath) : Promise.resolve(false),
@@ -743,7 +743,7 @@ export class SkillInstaller {
    * POSIX mode entirely. Non-executable skills hash identically under both formats;
    * executable helpers differ, so an untouched legacy install reports a false
    * `localChanges` unless the old fingerprint is consulted. Used only to decide
-   * whether the managed tree is truly edited ΓÇö never persisted as a new baseline.
+   * whether the managed tree is truly edited — never persisted as a new baseline.
    */
   async computeLegacyContentHash(
     skillDir: string,
@@ -987,7 +987,7 @@ export class SkillInstaller {
    * older stashes from earlier crashes are obsolete here as well.
    *
    * Each stash is first renamed out of the recoverable namespace
-   * (`.bak.stash-*` ΓåÆ `.bak.retired-*`) before recursive deletion. `safeRemove`
+   * (`.bak.stash-*` → `.bak.retired-*`) before recursive deletion. `safeRemove`
    * swallows `EACCES`, so deleting in place would leave a promotable marker that
    * a later reconcile could restore over a fresh edit or after uninstall. A
    * failed deletion after the rename leaves an inert `.bak.retired-*` copy that
