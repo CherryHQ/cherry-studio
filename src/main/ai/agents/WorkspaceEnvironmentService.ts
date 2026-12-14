@@ -226,15 +226,17 @@ export class WorkspaceEnvironmentService {
    * After sessions are purged: release environments left without sessions
    * whose provisioner reports no risks. Sweeps run one at a time.
    */
-  releaseUnreferenced(): Promise<void> {
-    this.releaseSweep = this.releaseSweep.then(() => this.sweepUnreferenced())
+  releaseUnreferenced(environmentIds?: readonly string[]): Promise<void> {
+    const scope = environmentIds ? [...new Set(environmentIds)] : undefined
+    if (scope && scope.length === 0) return this.releaseSweep
+    this.releaseSweep = this.releaseSweep.then(() => this.sweepUnreferenced(scope))
     return this.releaseSweep
   }
 
-  private async sweepUnreferenced(): Promise<void> {
+  private async sweepUnreferenced(environmentIds?: readonly string[]): Promise<void> {
     let environments: AgentWorkspaceEnvironmentEntity[]
     try {
-      environments = agentWorkspaceEnvironmentService.listUnreferenced()
+      environments = agentWorkspaceEnvironmentService.listUnreferenced(environmentIds)
     } catch (error) {
       logger.warn('Listing unreferenced workspace environments failed', error as Error)
       return

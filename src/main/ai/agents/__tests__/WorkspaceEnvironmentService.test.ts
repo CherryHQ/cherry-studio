@@ -88,6 +88,7 @@ describe('WorkspaceEnvironmentService', () => {
   })
 
   afterEach(() => {
+    vi.restoreAllMocks()
     MockApplicationUtils.resetServices()
   })
 
@@ -414,26 +415,51 @@ describe('WorkspaceEnvironmentService', () => {
     }
   })
 
-  // Catches registering an active environment path or descendant as an ordinary workspace while unreleased, while keeping findOrCreateByPath DB-only.
-  it('prevents registering an unreleased environment path or descendant as an ordinary workspace until released', async () => {
+  // Catches registering an active environment path or descendant as an ordinary workspace while unreleased, and catches resolving active-environment paths inside withWriteTx.
+  it('prevents registering an unreleased environment path or descendant outside withWriteTx while allowing unrelated paths', async () => {
     const session = await create({ operationId: 'op-block-ws', options: { label: 'isolated' } })
     const envId = session.environmentId!
     const envPath = session.environment!.path
     const nestedPath = path.join(envPath, 'packages', 'app')
+    const unrelatedPath = path.join('/tmp', `unrelated-ws-${Date.now()}`)
 
     expect(() => agentWorkspaceStorageService.registerWorkspace(envPath)).toThrow(/active workspace environment/)
     expect(() => agentWorkspaceStorageService.registerWorkspace(nestedPath)).toThrow(/active workspace environment/)
 
-    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
-    await service.release(envId, { keepFiles: true, force: false, options: {} })
-
-    const realpathSpy = vi.spyOn(realpathSync, 'native')
+    // Keep the environment active while registering an unrelated path so the active-path check actually executes.
+    const dbService = application.get('DbService')
+    const prevWithWriteTx = vi.mocked(dbService.withWriteTx).getMockImplementation()!
+    let inWriteTx = false
+    let realpathCallsTotal = 0
+    let realpathCallsInsideTx = 0
+    vi.mocked(dbService.withWriteTx).mockImplementation((fn) =>
+      prevWithWriteTx((tx) => {
+        inWriteTx = true
+        try {
+          return fn(tx)
+        } finally {
+          inWriteTx = false
+        }
+      })
+    )
+    const originalNativeRealpath = realpathSync.native
+    const realpathSpy = vi.spyOn(realpathSync, 'native').mockImplementation((...args) => {
+      realpathCallsTotal += 1
+      if (inWriteTx) realpathCallsInsideTx += 1
+      return originalNativeRealpath(...args)
+    })
     try {
-      expect(agentWorkspaceStorageService.registerWorkspace(envPath).path).toBe(envPath)
-      expect(realpathSpy).not.toHaveBeenCalled()
+      expect(agentWorkspaceStorageService.registerWorkspace(unrelatedPath).path).toBe(unrelatedPath)
+      expect(realpathCallsTotal).toBeGreaterThan(0)
+      expect(realpathCallsInsideTx).toBe(0)
     } finally {
       realpathSpy.mockRestore()
+      vi.mocked(dbService.withWriteTx).mockImplementation(prevWithWriteTx)
     }
+
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
+    await service.release(envId, { keepFiles: true, force: false, options: {} })
+    expect(agentWorkspaceStorageService.registerWorkspace(envPath).path).toBe(envPath)
   })
 
   // Catches releaseUnreferenced or explicit release deleting an environment that contains a nested ordinary workspace.
@@ -545,11 +571,13 @@ describe('WorkspaceEnvironmentService', () => {
       options: []
     }))
 
+    const sweepSpy = vi.spyOn(workspaceEnvironmentService, 'releaseUnreferenced')
     const lifecycle = new AgentLifecycleService()
     await lifecycle._doInit()
     try {
       await lifecycle.deleteWorkspace(workspaceId)
-      await workspaceEnvironmentService.releaseUnreferenced()
+      expect(sweepSpy).toHaveBeenCalledTimes(1)
+      await sweepSpy.mock.results[0]?.value
 
       expect(provisioner.release).toHaveBeenCalledTimes(1)
       expect(provisioner.release).toHaveBeenCalledWith(expect.objectContaining({ path: cleanPath }), expect.anything())
@@ -560,6 +588,115 @@ describe('WorkspaceEnvironmentService', () => {
       expect(riskyRow?.workspaceId).toBeNull()
     } finally {
       await lifecycle._doStop()
+    }
+  })
+
+  // Catches an unrelated workspace deletion's sweep prematurely removing another workspace's environment before its Keep Files choice arrives.
+  it('scopes workspace-deletion sweeps so an unrelated workspace deletion cannot drop another session Keep Files choice', async () => {
+    MockApplicationUtils.setService('AiStreamManager', {
+      withDispatchLock: (_id: string, operation: () => Promise<unknown>) => operation(),
+      abortAndDrain: vi.fn(async () => {}),
+      hasUnsettledTopicWork: () => false
+    })
+    MockApplicationUtils.setService('AgentSessionDeliveryService', {
+      drainSessionQueues: vi.fn(async () => {}),
+      kick: vi.fn()
+    })
+    MockApplicationUtils.setService('AgentSessionRuntimeService', {
+      cancelSessionForks: vi.fn(async () => {}),
+      closeSession: vi.fn(async () => {}),
+      closeSessionForArchive: vi.fn(async () => {}),
+      recoverSessionForks: vi.fn(async () => {}),
+      isSessionBusyForArchive: vi.fn(() => false)
+    })
+
+    const otherWorkspaceId = dbh.db.transaction((tx) =>
+      agentWorkspaceService.findOrCreateByPathTx(tx, '/tmp/env-other')
+    ).id
+    const keepSession = await create({ operationId: 'op-keep-race', options: { label: 'keep-me' } })
+    const otherSession = await create({
+      operationId: 'op-other-ws',
+      workspaceId: otherWorkspaceId,
+      options: { label: 'other-clean' }
+    })
+    const keepEnvId = keepSession.environmentId!
+    const otherEnvId = otherSession.environmentId!
+    const otherEnvPath = otherSession.environment!.path
+
+    // Simulate permanent session deletion completing before the dialog sends release({ keepFiles: true }).
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, keepSession.id)).run()
+
+    const sweepSpy = vi.spyOn(workspaceEnvironmentService, 'releaseUnreferenced')
+    const lifecycle = new AgentLifecycleService()
+    await lifecycle._doInit()
+    try {
+      await lifecycle.deleteWorkspace(otherWorkspaceId)
+      expect(sweepSpy).toHaveBeenCalledTimes(1)
+      await sweepSpy.mock.results[0]?.value
+
+      expect(provisioner.release).toHaveBeenCalledTimes(1)
+      expect(provisioner.release).toHaveBeenCalledWith(
+        expect.objectContaining({ path: otherEnvPath }),
+        expect.anything()
+      )
+      expect(envRows().find((row) => row.id === otherEnvId)?.releasedAt).not.toBeNull()
+      expect(envRows().find((row) => row.id === keepEnvId)?.releasedAt).toBeNull()
+
+      await workspaceEnvironmentService.release(keepEnvId, { keepFiles: true, force: false, options: {} })
+      expect(provisioner.release).toHaveBeenCalledTimes(1)
+      expect(envRows().find((row) => row.id === keepEnvId)?.releasedAt).not.toBeNull()
+    } finally {
+      await lifecycle._doStop()
+    }
+  })
+
+  // Catches one inaccessible environment path (EACCES) breaking unrelated workspace registration or aborting cleanup sweeps.
+  it('isolates EACCES path-resolution errors per environment during registration and sweep', async () => {
+    const tempRoot = mkdtempSync(path.join(tmpdir(), 'cherry-env-eacces-'))
+    const restrictedParent = path.join(tempRoot, 'restricted')
+    const restrictedEnv = path.join(restrictedParent, 'env')
+    const accessibleEnv = path.join(tempRoot, 'accessible-env')
+    const unrelatedDir = path.join(tempRoot, 'unrelated-ws')
+    mkdirSync(restrictedEnv, { recursive: true })
+    mkdirSync(accessibleEnv, { recursive: true })
+    mkdirSync(unrelatedDir, { recursive: true })
+
+    const originalNativeRealpath = realpathSync.native
+    try {
+      vi.mocked(provisioner.provision)
+        .mockResolvedValueOnce({ path: restrictedEnv, name: 'restricted', state: { source: '/tmp/env-parent' } })
+        .mockResolvedValueOnce({ path: accessibleEnv, name: 'accessible', state: { source: '/tmp/env-parent' } })
+      const restrictedSession = await create({ operationId: 'op-eacces-1', options: { label: 'restricted' } })
+      const accessibleSession = await create({ operationId: 'op-eacces-2', options: { label: 'accessible' } })
+      const restrictedEnvId = restrictedSession.environmentId!
+      const accessibleEnvId = accessibleSession.environmentId!
+      dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, restrictedSession.id)).run()
+      dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, accessibleSession.id)).run()
+
+      vi.spyOn(realpathSync, 'native').mockImplementation((...args) => {
+        const target = String(args[0])
+        if (target === restrictedParent || target.startsWith(`${restrictedParent}${path.sep}`)) {
+          throw Object.assign(new Error(`EACCES: permission denied, lstat '${target}'`), { code: 'EACCES' })
+        }
+        return originalNativeRealpath(...args)
+      })
+
+      expect(agentWorkspaceStorageService.registerWorkspace(unrelatedDir).path).toBe(unrelatedDir)
+      expect(() => agentWorkspaceStorageService.registerWorkspace(path.join(restrictedEnv, 'sub'))).toThrow(
+        /active workspace environment/
+      )
+      expect(agentWorkspaceEnvironmentService.isClaimedByWorkspace(restrictedEnv)).toBe(true)
+
+      await service.releaseUnreferenced()
+      expect(provisioner.release).toHaveBeenCalledTimes(1)
+      expect(provisioner.release).toHaveBeenCalledWith(
+        expect.objectContaining({ path: accessibleEnv }),
+        expect.anything()
+      )
+      expect(envRows().find((row) => row.id === accessibleEnvId)?.releasedAt).not.toBeNull()
+      expect(envRows().find((row) => row.id === restrictedEnvId)?.releasedAt).toBeNull()
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true })
     }
   })
 

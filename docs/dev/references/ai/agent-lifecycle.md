@@ -269,23 +269,26 @@ host never interprets the directory.
   session.workspace.path` for runtimes, MCP servers, prompts, and file views.
   Changing an empty Session's workspace clears `environment_id`. Released or
   releasing environments reject new bindings.
-- **Release & path containment** require zero remaining non-permanently-deleted
-  Session bindings (including trashed/archived restorable Sessions) and zero
-  ordinary `agent_workspace` claims at or beneath the environment's canonical
-  directory (`createPathContainmentCheck`, evaluated outside `withWriteTx`), and
-  hold an in-memory release reservation (`releasingIds` + workspace storage
-  path reservation) across async provider checks and deletion. Release clears
-  `provisioner_state_json` and sets `releasedAt` in one transaction. With
-  `keepFiles` the host only stops tracking the directory and leaves it to the
-  user, which also works while the provisioning plugin is inactive. Otherwise the
-  provisioner's `release` removes it; without `force` the host refuses while
-  `inspectRelease` reports risks.
+- **Release & path containment**: both `keepFiles` and file-removal releases
+  require zero remaining non-permanently-deleted Session bindings (including
+  trashed/archived restorable Sessions) and hold an in-memory environment-ID
+  release reservation (`releasingIds`) across the operation. File-removal
+  releases (`keepFiles: false`) additionally require zero ordinary
+  `agent_workspace` claims at or beneath the environment's canonical directory
+  (evaluated outside `withWriteTx` with per-path permission isolation) and hold
+  a workspace storage path reservation across async provider checks and
+  deletion. Release clears `provisioner_state_json` and sets `releasedAt` in
+  one transaction. With `keepFiles` the host only stops tracking the directory
+  and leaves it to the user, which also works while the provisioning plugin is
+  inactive. Otherwise the provisioner's `release` removes it; without `force`
+  the host refuses while `inspectRelease` reports risks.
 - **Bulk purge** paths (`purgeSessions`, retention purge, permanent Agent
   deletion with its Sessions, and parent `agent_workspace` deletion) then sweep
-  environments left without Sessions and release those whose provisioner reports
-  no risks and whose directory contains no ordinary workspace. Risky ones stay
-  unreleased on disk. Permanently deleting an active Session skips the sweep: its
-  confirmation dialog asks the user to remove or keep the directory.
+  only the environment IDs owned by the deleted Sessions or workspace, releasing
+  those left without Sessions whose provisioner reports no risks and whose
+  directory contains no ordinary workspace. Risky ones stay unreleased on disk.
+  Permanently deleting an active Session skips the sweep: its confirmation
+  dialog asks the user to remove or keep the directory.
 
 ## Backup and shutdown
 
