@@ -6,11 +6,104 @@
  * `<sup data-citation>` through, code blocks render).
  */
 
-import { render } from '@testing-library/react'
+import { render, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
 import { Markdown } from '../markdown'
 import { withChatPlugins, withFullMarkdown } from '../mermaid-presets'
+import { StreamingMarkdown } from '../streaming-markdown'
+
+function expectMath(container: HTMLElement, tex: string[]) {
+  const annotations = Array.from(
+    container.querySelectorAll('annotation[encoding="application/x-tex"]'),
+    (node) => node.textContent
+  )
+  expect(container.querySelectorAll('.katex'), `Rendered TeX: ${JSON.stringify(annotations)}`).toHaveLength(tex.length)
+  expect(container.querySelectorAll('.katex-error')).toHaveLength(0)
+  expect(annotations).toEqual(tex)
+}
+
+describe('single-dollar math beside prose', () => {
+  it('preserves the price range and parenthesized formula in Cost: $5 to $10 ($x$)', () => {
+    const { container } = render(
+      <Markdown id="price-with-parenthesized-math" plugins={withFullMarkdown({ singleDollarMath: true })}>
+        {'Cost: $5 to $10 ($x$)'}
+      </Markdown>
+    )
+
+    expectMath(container, ['x'])
+    const formula = container.querySelector('.katex')!
+    expect(formula.previousSibling?.textContent).toBe('Cost: $5 to $10 (')
+    expect(formula.nextSibling?.textContent).toBe(')')
+  })
+
+  describe.each([
+    {
+      prefix: 'See $2 + 2 = 4 $',
+      suffix: '[source](https://example.org) and $x=4$.',
+      prose: ' and ',
+      punctuation: '.',
+      linkHref: 'https://example.org'
+    },
+    {
+      prefix: '因此 $2 + 2 = 4 $',
+      suffix: '所以 $x=4$。',
+      prose: '所以 ',
+      punctuation: '。'
+    }
+  ])('$prefix', ({ prefix, suffix, prose, punctuation, linkHref }) => {
+    const source = prefix + suffix
+    const plugins = withFullMarkdown({ singleDollarMath: true })
+    // Inspect the parsed destination directly through a native link.
+    const components = { a: 'a' } as const
+
+    function expectCompleteMath(container: HTMLElement) {
+      expectMath(container, ['2 + 2 = 4 ', 'x=4'])
+      const [first, second] = container.querySelectorAll('.katex')
+      const between = document.createRange()
+      between.setStartAfter(first)
+      between.setEndBefore(second)
+      if (linkHref) {
+        const link = within(container).getByRole('link', { name: 'source' })
+        expect(link.getAttribute('href')).toBe(new URL(linkHref).href)
+        expect(between.comparePoint(link, 0)).toBe(0)
+        between.setStartAfter(link)
+      }
+      expect(between.toString()).toBe(prose)
+
+      const end = document.createRange()
+      end.selectNodeContents(second.closest('p')!)
+      end.setStartAfter(second)
+      expect(end.toString()).toBe(punctuation)
+    }
+
+    it(`preserves both formulas in static Markdown for ${source}`, () => {
+      const { container } = render(
+        <Markdown id="math-before-prose" plugins={plugins} components={components}>
+          {source}
+        </Markdown>
+      )
+
+      expectCompleteMath(container)
+    })
+
+    it(`keeps the first formula closed during streaming for ${source}`, () => {
+      const view = render(
+        <StreamingMarkdown id="streamed-math-before-prose" plugins={plugins} components={components}>
+          {prefix}
+        </StreamingMarkdown>
+      )
+      expectMath(view.container, ['2 + 2 = 4 '])
+
+      view.rerender(
+        <StreamingMarkdown id="streamed-math-before-prose" plugins={plugins} components={components}>
+          {source}
+        </StreamingMarkdown>
+      )
+      expectCompleteMath(view.container)
+    })
+  })
+})
 
 describe('Markdown (static)', () => {
   it('renders a heading with the prefixed id', () => {
@@ -83,6 +176,136 @@ describe('Markdown (static)', () => {
 
     expect(container.querySelector('.katex')).not.toBeNull()
     expect(container.textContent).not.toContain('$a^2 + b^2 = c^2$')
+  })
+
+  it('keeps a dollar price range as exact text with single-dollar math enabled', () => {
+    const source = 'PRICE-VERIFY-2 The price increased from $5 to $10 today END-VERIFY'
+    const { container } = render(
+      <Markdown id="dollar-price" plugins={withFullMarkdown({ singleDollarMath: true })}>
+        {source}
+      </Markdown>
+    )
+
+    expect(container.querySelectorAll('.katex, math, .katex-error')).toHaveLength(0)
+    expect(container.querySelector('p')?.textContent).toBe(source)
+  })
+
+  it.each([
+    ['Cost: $5-$10 or $5–$10 or $5~$10 or $5/$10', 'Cost: $5-$10 or $5–$10 or $5~$10 or $5/$10'],
+    ['The price is $5 to **$10** today', 'The price is $5 to $10 today'],
+    ['The price is $5 ($10)', 'The price is $5 ($10)'],
+    ['US$5 to US$10', 'US$5 to US$10'],
+    ['价格从$5涨到$10元', '价格从$5涨到$10元'],
+    [
+      'The price increased from $5 to $10, depending on shipping.',
+      'The price increased from $5 to $10, depending on shipping.'
+    ],
+    ['The price dropped from $5 to $0.99.', 'The price dropped from $5 to $0.99.'],
+    ['$5, $10, and $20.', '$5, $10, and $20.']
+  ])('preserves currency notation in %s', (source, expected) => {
+    const { container } = render(
+      <Markdown
+        id="price-notation"
+        plugins={withFullMarkdown({ singleDollarMath: true })}
+        components={{ strong: 'strong' }}>
+        {source}
+      </Markdown>
+    )
+
+    expect(container.querySelectorAll('.katex, math, .katex-error')).toHaveLength(0)
+    expect(container.querySelector('p')?.textContent).toBe(expected)
+    if (source.includes('**')) expect(container.querySelector('strong')?.textContent).toBe('$10')
+  })
+
+  it('preserves a price range beside inline and display math', () => {
+    const source = 'The price increased from $5 to $10 today and $E=mc^2$ works.\n\n$$\na^2 + b^2 = c^2\n$$'
+    const { container } = render(
+      <Markdown id="price-with-math" plugins={withFullMarkdown({ singleDollarMath: true })}>
+        {source}
+      </Markdown>
+    )
+
+    expectMath(container, ['E=mc^2', 'a^2 + b^2 = c^2'])
+    expect(container.querySelectorAll('.katex-display')).toHaveLength(1)
+    expect(container.querySelector('p')?.textContent).toContain('The price increased from $5 to $10 today and ')
+  })
+
+  it.each([
+    ['Pay $5 for $E=mc^2$', 'Pay $5 for ', ['E=mc^2']],
+    ['Pay $5 for $$E=mc^2$$ and $x$', 'Pay $5 for ', ['E=mc^2', 'x']],
+    ['价格从$5涨到$10元，公式 $E=mc^2$。', '价格从$5涨到$10元，公式 ', ['E=mc^2']],
+    [String.raw`Pay $5 for $\alpha$`, 'Pay $5 for ', [String.raw`\alpha`]],
+    ['Pay $5 for $(a+b)$', 'Pay $5 for ', ['(a+b)']],
+    ['Pay $5 for $-x$', 'Pay $5 for ', ['-x']],
+    ['Pay $5 for $|x|$', 'Pay $5 for ', ['|x|']]
+  ])('keeps currency outside the formulas in %s', (source, prose, tex) => {
+    const { container } = render(
+      <Markdown id="currency-before-math" plugins={withFullMarkdown({ singleDollarMath: true })}>
+        {source}
+      </Markdown>
+    )
+
+    expectMath(container, tex)
+    expect(container.querySelector('p')?.textContent).toContain(prose)
+  })
+
+  it.each<[string, string[], string?, string?]>([
+    ['$ x $', ['x']],
+    ['$x$5', ['x'], '5'],
+    ['$a$1', ['a'], '1'],
+    ['$f(x)=5$', ['f(x)=5']],
+    ['$5$', ['5']],
+    ['$5$ to $10$', ['5', '10']],
+    ['$1 + 2 = 3$', ['1 + 2 = 3']],
+    [String.raw`$2\pi r$`, [String.raw`2\pi r`]],
+    ['$1$+$2$', ['1', '2']],
+    ['$100$%', ['100'], '%'],
+    ['有$5$个，从$1$到$10$', ['5', '1', '10']],
+    ['因此 $2 + 2 = 4 $，所以 $x=4$。', ['2 + 2 = 4 ', 'x=4'], undefined, '，所以 '],
+    ['So $2 + 2 = 4 $, hence $x=4$.', ['2 + 2 = 4 ', 'x=4'], undefined, ', hence '],
+    ['因此 $2 + 2 = 4 $，且 $3 + 3 = 6 $。', ['2 + 2 = 4 ', '3 + 3 = 6 '], undefined, '，且 '],
+    ['结果（$2 + 2 = 4 $）满足 $x=4$', ['2 + 2 = 4 ', 'x=4'], undefined, '）满足 '],
+    ['We get $2 + 2 = 4 $. Then $x=4$.', ['2 + 2 = 4 ', 'x=4'], undefined, '. Then '],
+    ['He said "$2 + 2 = 4 $", so $x=4$.', ['2 + 2 = 4 ', 'x=4'], undefined, '", so '],
+    ['他说“$2 + 2 = 4 $”，所以 $x=4$。', ['2 + 2 = 4 ', 'x=4'], undefined, '”，所以 '],
+    ['$2 + 2 = 4 $… hence $x=4$', ['2 + 2 = 4 ', 'x=4'], undefined, '… hence '],
+    ['「$2 + 2 = 4 $」与《$3 + 3 = 6 $》', ['2 + 2 = 4 ', '3 + 3 = 6 '], undefined, '」与《'],
+    ['A $2 + 2 = 4 $\u00A0! Donc $x=4$.', ['2 + 2 = 4 ', 'x=4'], undefined, '\u00A0! Donc '],
+    ['$2 + 2 = 4 $—so $x=4$', ['2 + 2 = 4 ', 'x=4'], undefined, '—so ']
+  ])('preserves single-dollar formula rendering in %s', (source, tex, suffix, prose) => {
+    const { container } = render(
+      <Markdown id="single-dollar-formula" plugins={withFullMarkdown({ singleDollarMath: true })}>
+        {source}
+      </Markdown>
+    )
+
+    expectMath(container, tex)
+    if (suffix) expect(container.querySelector('p')?.lastChild?.textContent).toBe(suffix)
+    if (prose) expect(container.querySelector('p')?.textContent).toContain(prose)
+  })
+
+  it('keeps escaped dollars literal when single-dollar math is enabled', () => {
+    const { container } = render(
+      <Markdown id="escaped-dollars" plugins={withFullMarkdown({ singleDollarMath: true })}>
+        {String.raw`\$5\$`}
+      </Markdown>
+    )
+
+    expect(container.querySelectorAll('.katex, math, .katex-error')).toHaveLength(0)
+    expect(container.querySelector('p')?.textContent).toBe('$5$')
+  })
+
+  it('disables single-dollar math while keeping display math enabled', () => {
+    const { container } = render(
+      <Markdown id="single-dollar-disabled" plugins={withFullMarkdown({ singleDollarMath: false })}>
+        {'$E=mc^2$\n\n$$\na^2+b^2=c^2\n$$'}
+      </Markdown>
+    )
+
+    expect(container.querySelector('p')?.textContent).toBe('$E=mc^2$')
+    expect(container.querySelector('p .katex')).toBeNull()
+    expectMath(container, ['a^2+b^2=c^2'])
+    expect(container.querySelectorAll('.katex-display')).toHaveLength(1)
   })
 
   it('keeps generated SVG max-width through the full sanitize pipeline', () => {
