@@ -4,9 +4,16 @@ import path from 'node:path'
 
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 
+import { decodeTerminalRows, encodeTerminalRows } from '@shared/utils/terminalFrame'
+
 import manifest from '../../../../../../resources/terminal/ghostty/manifest.json'
 import { GhosttyRuntime, type GhosttyRuntimeOptions } from '../GhosttyRuntime'
-import { GHOSTTY_CELL_WIDE, GhosttyTerminalCore, type GhosttySnapshot } from '../GhosttyTerminalCore'
+import {
+  GHOSTTY_CELL_WIDE,
+  GhosttySearchCapacityError,
+  GhosttyTerminalCore,
+  type GhosttySnapshot
+} from '../GhosttyTerminalCore'
 
 let assets: GhosttyRuntimeOptions
 let runtime: GhosttyRuntime
@@ -56,6 +63,137 @@ function rowText(screen: GhosttySnapshot, row: number) {
 }
 
 describe('headless Ghostty engine', () => {
+  it('encodes printable UTF-8 keys and an IME commit using the current string ABI', () => {
+    const core = terminal()
+    const event = {
+      key: 20,
+      mods: 0,
+      consumedMods: 0,
+      composing: false,
+      unshiftedCodepoint: 97,
+      text: 'a',
+      repeat: false
+    }
+    expect(core.encodeKey(event)).toBe('a')
+    expect(core.encodeKey({ ...event, key: 0, text: '中文🙂', unshiftedCodepoint: 0 })).toBe('中文🙂')
+    expect(core.encodeKey({ ...event, key: 0, text: 'echo hello', unshiftedCodepoint: 0 })).toBe('echo hello')
+    expect(core.encodeKey(arrowUp)).toBe('\x1b[A')
+    expect(core.encodePaste('中文🙂')).toBe('中文🙂')
+  })
+
+  it('rejects an engine missing a required search entry before creating a terminal', async () => {
+    const wasm = Buffer.from(assets.wasm)
+    const symbol = Buffer.from('ghostty_search_tick')
+    const offset = wasm.indexOf(symbol)
+    expect(offset).toBeGreaterThan(0)
+    Buffer.from('ghostty_search_xxxx').copy(wasm, offset)
+    await expect(GhosttyRuntime.create({ ...assets, wasm: Uint8Array.from(wasm) })).rejects.toThrow(
+      'ghostty_search_tick'
+    )
+  })
+
+  it('searches retained history incrementally without changing viewport or interactive selection', () => {
+    const core = terminal()
+    core.write('first ERROR\r\nsecond\r\nthird error\r\nfourth\r\nfifth')
+    core.setSelection({ x: 0, y: 0 }, { x: 5, y: 0 })
+    const selection = core.selectionText()
+    const before = core.scrollbarState()
+    core.openSearch('find', 'error')
+    let result = core.advanceSearch('find', true)
+    for (let step = 0; result.status !== 'complete' && step < 30; step++)
+      result = core.advanceSearch('find', result.status === 'feed-required')
+    expect(result).toMatchObject({ status: 'complete', count: 2 })
+    const newest = core.navigateSearch('find', 'next')
+    const oldest = core.navigateSearch('find', 'next')
+    expect(newest.selected?.index).toBe(0)
+    expect(oldest.selected?.index).toBe(1)
+    expect(newest.selected?.range.start.y).toBeGreaterThan(oldest.selected?.range.start.y ?? -1)
+    expect(core.selectionText()).toBe(selection)
+    expect(core.scrollbarState()).toEqual(before)
+    core.write('\r\nnew ERROR')
+    result = core.advanceSearch('find', true)
+    for (let step = 0; result.status !== 'complete' && step < 30; step++)
+      result = core.advanceSearch('find', result.status === 'feed-required')
+    expect(result).toMatchObject({ status: 'complete', count: 3 })
+    core.closeSearch('find')
+    core.closeSearch('find')
+  })
+
+  it('recovers from native search budget exhaustion without losing either terminal', () => {
+    const core = terminal()
+    const sibling = terminal()
+    core.write('a'.repeat(300_000))
+    expect(() => {
+      core.openSearch('limited', 'a', 64 * 1024)
+      for (let step = 0; step < 1000; step++) core.advanceSearch('limited', true)
+    }).toThrow(GhosttySearchCapacityError)
+    sibling.write('sibling remains usable')
+    expect(
+      sibling
+        .snapshot()
+        .rowData.map((row) => row.text)
+        .join('')
+    ).toContain('sibling remains usable')
+    core.write('\r\nrecovered')
+    expect(
+      core
+        .snapshot()
+        .rowData.map((row) => row.text)
+        .join('\n')
+    ).toContain('recovered')
+    core.openSearch('fresh', 'recovered')
+    expect(core.advanceSearch('fresh', true).count).toBe(1)
+  })
+
+  it('frees a searched core without invalidating its sibling search', () => {
+    const first = terminal()
+    const second = terminal()
+    first.write('one')
+    second.write('two')
+    first.openSearch('one', 'one')
+    second.openSearch('two', 'two')
+    first.advanceSearch('one', true)
+    first.dispose()
+    expect(second.advanceSearch('two', true).count).toBe(1)
+    second.write('\r\ntwo')
+    expect(second.advanceSearch('two', true).count).toBe(2)
+  })
+
+  it('bounds aggregate search allocations and makes released capacity reusable', () => {
+    const budgets = Array.from({ length: 4 }, () => runtime.createBudget(4 * 1024 * 1024))
+    const last = runtime.createBudget(4 * 1024 * 1024)
+    try {
+      for (const budget of budgets) runtime.allocBudget(budget, 3 * 1024 * 1024)
+      expect(() => runtime.allocBudget(last, 4 * 1024 * 1024 - last.size)).toThrow(GhosttySearchCapacityError)
+    } finally {
+      for (const budget of [...budgets, last]) runtime.releaseBudget(budget)
+    }
+    const recovered = runtime.createBudget(4 * 1024 * 1024)
+    try {
+      const pointer = runtime.allocBudget(recovered, 3 * 1024 * 1024)
+      runtime.bytes(pointer, 3)[0] = 42
+      expect(runtime.bytes(pointer, 3)[0]).toBe(42)
+    } finally {
+      runtime.releaseBudget(recovered)
+    }
+  })
+
+  it('keeps screen search results separate and refreshes coordinates after reflow', () => {
+    const core = terminal()
+    core.write('primary match')
+    core.openSearch('screens', 'match')
+    expect(core.advanceSearch('screens', true).count).toBe(1)
+    core.write('\x1b[?1049h\x1b[HALT match match')
+    expect(core.advanceSearch('screens', true).count).toBe(2)
+    core.write('\x1b[?1049l')
+    expect(core.advanceSearch('screens', true).count).toBe(1)
+    core.resize(8, 4, 8, 16)
+    const refreshed = core.advanceSearch('screens', true)
+    expect(refreshed.count).toBe(1)
+    const selected = core.navigateSearch('screens', 'next').selected
+    expect(selected?.range).toEqual({ start: { x: 0, y: 1 }, end: { x: 4, y: 1 } })
+  })
+
   it('loads the pinned assets and rejects an ABI source revision mismatch', async () => {
     expect(createHash('sha256').update(assets.wasm).digest('hex')).toBe(manifest.sha256['ghostty-vt.wasm'])
     expect(createHash('sha256').update(assets.writePtyWasm).digest('hex')).toBe(
@@ -141,6 +279,35 @@ describe('headless Ghostty engine', () => {
     core.write('\r\nsix')
     expect(rowText(core.snapshot(), 0)).toBe('three')
     expect(rowText(bottom, 0)).toBe('two')
+  })
+
+  it('does not repopulate history when macOS clear erases scrollback before the display', () => {
+    const core = terminal()
+    core.write('old\r\n\x1b]133;A\x07$ \x1b]133;B\x07clear\r\n\x1b]133;C\x07')
+    core.write('\x1b[3J\x1b[H\x1b[2J')
+    core.write('\x1b]133;D;0\x07\x1b]133;A\x07$ ')
+    core.scroll(-100)
+    expect(core.snapshot().rowData.map((row) => row.text)).toEqual(['$', '', '', ''])
+  })
+
+  it('reports focus only while the application requests DEC mode 1004', () => {
+    const core = terminal()
+    expect(core.encodeFocus(true)).toBe('')
+    core.write('\x1b[?1004h')
+    expect(core.encodeFocus(false)).toBe('\x1b[O')
+    expect(core.encodeFocus(true)).toBe('\x1b[I')
+    core.write('\x1b[?1004l')
+    expect(core.encodeFocus(false)).toBe('')
+  })
+
+  it('preserves explicit RGB and indexed underline colors', () => {
+    const core = terminal()
+    core.write('\x1b[4;58;2;12;34;56mA\x1b[58;5;196mB\x1b[59mC')
+    const { rowData, styles } = encodeTerminalRows(core.snapshot().rowData)
+    const [a, b, c] = decodeTerminalRows(rowData, styles)[0].cells
+    expect(a.underlineColor).toEqual({ r: 12, g: 34, b: 56 })
+    expect(b.underlineColor).toEqual({ r: 255, g: 0, b: 0 })
+    expect(c.underlineColor).toBeUndefined()
   })
 
   it('extracts selection text from the authoritative grid', () => {
