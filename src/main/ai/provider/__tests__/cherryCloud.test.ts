@@ -10,6 +10,7 @@ import { createRetryableWrap } from '@main/ai/runtime/aiSdk/retry/createRetryabl
 import { getTerminalModelError } from '@main/ai/utils/retryError'
 import { serializeError } from '@main/ai/utils/serializeError'
 import enUS from '@main/i18n/locales/en-us.json'
+import zhCN from '@main/i18n/locales/zh-cn.json'
 import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
@@ -293,7 +294,7 @@ describe('Cherry Cloud provider transport', () => {
 
     describe.each([
       ['en-US', enUS['chat.cherry_cloud.unreachable']],
-      ['zh-CN', '无法连接到 Cherry Cloud。请检查网络连接，然后重试发送消息。']
+      ['zh-CN', zhCN['chat.cherry_cloud.unreachable']]
     ] as const)('%s', (language, message) => {
       it.each([
         new Error('net::ERR_NAME_NOT_RESOLVED'),

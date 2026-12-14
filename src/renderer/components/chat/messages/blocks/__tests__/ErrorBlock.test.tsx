@@ -1179,7 +1179,8 @@ required service tier.`
         mocks.actions = { navigateErrorTarget, diagnoseMessageError: vi.fn() }
       })
 
-      it.each(['openai', 'anthropic'])('opens network settings for a marked %s failure', (format) => {
+      it.each(['openai', 'anthropic'])('opens network settings for a marked %s failure', async (format) => {
+        const user = userEvent.setup()
         const detail = { message: copy, providerErrorCategory: 'network' }
         const body =
           format === 'anthropic'
@@ -1195,13 +1196,14 @@ required service tier.`
         expect(screen.queryByText(catalog['error.diagnosis.stream'])).not.toBeInTheDocument()
         expect(screen.queryByText(catalog['error.diagnosis.ai_button'])).not.toBeInTheDocument()
         expect(screen.queryByText(/503:|"providerErrorCategory"/)).not.toBeInTheDocument()
-        fireEvent.click(screen.getByRole('button', { name: catalog['error.diagnosis.go_to_settings'] }))
+        await user.click(screen.getByRole('button', { name: catalog['error.diagnosis.go_to_settings'] }))
         expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/general')
       })
 
       it.each(['net::ERR_CERT_AUTHORITY_INVALID', 'net::ERR_TUNNEL_CONNECTION_FAILED'])(
         'opens proxy settings for %s',
-        (cause) => {
+        async (cause) => {
+          const user = userEvent.setup()
           const body = {
             error: {
               message: 'Cherry Cloud model availability could not be refreshed',
@@ -1211,7 +1213,7 @@ required service tier.`
           const error = { ...workError, message: '500: ' + JSON.stringify(body) }
           render(<ErrorBlock partId="message-1-part-0" error={error} message={cloudMessage} />)
           expect(screen.getByText(catalog['error.diagnosis.proxy'])).toBeInTheDocument()
-          fireEvent.click(screen.getByRole('button', { name: catalog['error.diagnosis.go_to_settings'] }))
+          await user.click(screen.getByRole('button', { name: catalog['error.diagnosis.go_to_settings'] }))
           expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/general')
         }
       )
@@ -1232,7 +1234,8 @@ required service tier.`
       expect(screen.queryByRole('button', { name: zhCN['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
     })
 
-    it('uses projected network category for an unmarked Chinese 503', () => {
+    it('uses projected network category for an unmarked Chinese 503', async () => {
+      const user = userEvent.setup()
       const navigateErrorTarget = vi.fn()
       mocks.language = 'zh-CN'
       mocks.translations = new Map(Object.entries(zhCN))
@@ -1245,7 +1248,7 @@ required service tier.`
       expect(screen.queryByText(zhCN['error.http.503'])).not.toBeInTheDocument()
       expect(screen.queryByText(zhCN['error.diagnosis.unknown'])).not.toBeInTheDocument()
       expect(screen.queryByText(zhCN['error.diagnosis.ai_button'])).not.toBeInTheDocument()
-      fireEvent.click(screen.getByRole('button', { name: zhCN['error.diagnosis.go_to_settings'] }))
+      await user.click(screen.getByRole('button', { name: zhCN['error.diagnosis.go_to_settings'] }))
       expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/general')
     })
   })

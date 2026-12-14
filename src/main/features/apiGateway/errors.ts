@@ -57,6 +57,16 @@ function isNonJsonProxy413Error(api: unknown): boolean {
 export function internalGatewayError(error: unknown, fallback: SerializedError): SerializedError {
   error = getTerminalModelError(error)
   if (!(error instanceof Error) && !APICallError.isInstance(error)) return fallback
+  const extracted = extractError(error)
+  if (extracted.name === 'ModelUnavailableError' && extracted.status === 503 && extracted.category === 'network') {
+    return {
+      name: extracted.name,
+      message: error.message,
+      stack: null,
+      statusCode: extracted.status,
+      [providerDetails]: { body: {}, error: { providerErrorCategory: 'network' }, headers: {} }
+    }
+  }
   const api = APICallError.isInstance(error) ? error : undefined
   const nonJsonProxy413 = isNonJsonProxy413Error(api)
   let body: Record<string, unknown>
@@ -99,23 +109,20 @@ function detailsOf(error: unknown): ProviderDetails | undefined {
 export function objectGatewayError(error: unknown, fallback: SerializedError, format: OutputFormat): Error {
   error = getTerminalModelError(error)
   if (UnsupportedFunctionalityError.isInstance(error)) return error
-  const extracted = extractError(error)
-  const status = extracted.status
-  const omitCause = extracted.name === 'ModelUnavailableError' && status === 503 && extracted.category === 'network'
-  const retained = omitCause
-    ? { ...fallback, statusCode: status, ...(extracted.message && { message: extracted.message }) }
-    : { ...internalGatewayError(error, fallback), ...(status !== undefined && { statusCode: status }) }
+  const status = extractError(error).status
+  const retained = { ...internalGatewayError(error, fallback), ...(status !== undefined && { statusCode: status }) }
   const { statusCode, errorResponse } =
     format === 'anthropic'
       ? transformAnthropicError(retained)
       : format === 'gemini'
         ? transformGoogleError(retained)
         : transformOpenAiError(retained)
-  const envelope: Record<string, unknown> = errorResponse
-  delete envelope.providerErrorCategory
-  const detail: Record<string, unknown> = errorResponse.error
-  delete detail.providerErrorCategory
-  if (omitCause) detail.providerErrorCategory = 'network'
+  if (APICallError.isInstance(error)) {
+    const envelope: Record<string, unknown> = errorResponse
+    delete envelope.providerErrorCategory
+    const detail: Record<string, unknown> = errorResponse.error
+    delete detail.providerErrorCategory
+  }
   return Object.assign(new Error(errorResponse.error.message), {
     status: statusCode,
     error: errorResponse,
