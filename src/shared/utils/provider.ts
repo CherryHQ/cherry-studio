@@ -126,8 +126,17 @@ export function isSystemProvider(provider: Provider): boolean {
   return provider.presetProviderId != null
 }
 
-export function matchesPreset(provider: Pick<Provider, 'id' | 'presetProviderId'>, presetId: string): boolean {
+type ProviderIdentity = { id: string; presetProviderId?: string | null }
+
+export function matchesPreset(provider: ProviderIdentity, presetId: string): boolean {
   return provider.id === presetId || provider.presetProviderId === presetId
+}
+
+// Jev Router supports chat, but these IDs require the Decisions API (#20806).
+const EXCLUDED_OPENROUTER_DECISION_MODEL_IDS = new Set(['typesafe/jev-1.13', '~typesafe/jev-latest'])
+
+export function isSupportedOpenRouterChatModel(provider: ProviderIdentity, modelId: string): boolean {
+  return !matchesPreset(provider, 'openrouter') || !EXCLUDED_OPENROUTER_DECISION_MODEL_IDS.has(modelId.toLowerCase())
 }
 
 /**

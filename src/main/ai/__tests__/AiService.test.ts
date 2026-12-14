@@ -146,6 +146,8 @@ vi.mock('@main/data/services/ModelService', () => ({
 
 vi.mock('@data/services/ProviderRegistryService', () => ({
   providerRegistryService: {
+    resolveReasoningProfile: () => ({ format: 'none', wire: { disabled: true } }),
+    resolveServiceTierControl: () => undefined,
     getImageGenerationSupport: (...args: unknown[]) => mockGetImageGenerationSupport(...args),
     listProviderRegistryModels: (...args: unknown[]) => mockListProviderRegistryModels(...args),
     isRegistryProvider: (...args: unknown[]) => mockIsRegistryProvider(...args)
@@ -322,6 +324,45 @@ describe('AiService', () => {
     // Default: resolve, like the real usage-record store's best-effort contract. Individual
     // tests override with mockRejectedValueOnce to exercise the failure path.
     mockRecordRequest.mockResolvedValue(undefined)
+  })
+
+  it('vetoes Doctor chat probes and saved chat requests for Decisions models only', async () => {
+    const service = createService()
+    mockApplicationGet.mockImplementation((name: keyof typeof defaultServiceInstances) => defaultServiceInstances[name])
+    const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    mockProviderGetByProviderId.mockReturnValue(
+      makeProvider({
+        id: 'openrouter',
+        defaultChatEndpoint: endpoint,
+        endpointConfigs: { [endpoint]: { adapterFamily: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1/' } }
+      })
+    )
+    const legacy = makeModel({
+      id: 'openrouter::typesafe/jev-1.13',
+      providerId: 'openrouter',
+      apiModelId: 'typesafe/jev-1.13',
+      endpointTypes: [endpoint],
+      supportsChat: false,
+      isEnabled: false
+    })
+    mockModelGetByKey.mockReturnValue(legacy)
+    expect.soft(service.prepareModelCheck(legacy.id).supportsChat).toBe(false)
+    await expect(
+      service.generateText({ uniqueModelId: legacy.id, conversation: { id: 'saved' }, prompt: 'hello' })
+    ).rejects.toMatchObject({ modelType: 'languageModel', modelId: legacy.apiModelId })
+    expect(mockCreateAgent).not.toHaveBeenCalled()
+    expect(mockAgentGenerate).not.toHaveBeenCalled()
+    const router = makeModel({
+      id: 'openrouter::typesafe/jev-router',
+      providerId: 'openrouter',
+      apiModelId: 'typesafe/jev-router',
+      endpointTypes: [endpoint]
+    })
+    mockModelGetByKey.mockReturnValue(router)
+    expect(service.prepareModelCheck(router.id).supportsChat).toBe(true)
+    await expect(
+      service.generateText({ uniqueModelId: router.id, conversation: { id: 'saved' }, prompt: 'hello' })
+    ).resolves.toMatchObject({ text: 'ok' })
   })
 
   describe('sleep prevention', () => {

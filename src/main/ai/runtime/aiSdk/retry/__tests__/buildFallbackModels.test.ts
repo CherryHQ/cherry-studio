@@ -293,6 +293,32 @@ describe('buildFallbackModels', () => {
     expect(await resolve()).toBeNull()
   })
 
+  it('skips a saved Decisions fallback and resolves the next chat candidate', async () => {
+    const legacy = 'openrouter::typesafe/jev-1.13'
+    const router = 'openrouter::typesafe/jev-router'
+    getByProviderId.mockReturnValue(makeProvider({ id: 'openrouter' }))
+    getByKey
+      .mockReturnValueOnce(
+        makeModel({
+          id: legacy,
+          providerId: 'openrouter',
+          apiModelId: 'typesafe/jev-1.13',
+          supportsChat: false,
+          isEnabled: false
+        })
+      )
+      .mockReturnValueOnce(makeModel({ id: router, providerId: 'openrouter', apiModelId: 'typesafe/jev-router' }))
+    stubBuildAgentParams('typesafe/jev-router')
+    const [first, next] = buildFallbackModels({
+      ...baseArgs,
+      primaryUniqueModelId: 'openai::gpt-4',
+      retryPolicy: policy([legacy, router])
+    })
+    expect(await first()).toBeNull()
+    expect(buildAgentParams).not.toHaveBeenCalled()
+    expect(await next()).not.toBeNull()
+  })
+
   it('gates a fallback on its provider being enabled', async () => {
     getByKey.mockReturnValue(makeModel({ id: 'anthropic::claude', providerId: 'anthropic', apiModelId: 'claude-x' }))
     getByProviderId.mockReturnValue(makeProvider({ id: 'anthropic', isEnabled: false }))
