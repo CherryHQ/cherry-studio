@@ -2998,7 +2998,32 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Ezkielyna - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://api.ezkielyna.store"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.ezkielyna.store"
+        }
+      },
+      "id": "ezkielyna",
+      "metadata": {
+        "website": {
+          "apiKey": "https://api.ezkielyna.store/console/token",
+          "docs": "https://ezkielyna.store/panduan/cherry-studio",
+          "models": "https://ezkielyna.store/models",
+          "official": "https://ezkielyna.store"
+        }
+      },
+      "name": "Ezkielyna"
     }
   ],
-  "version": "62fc3b9b203e6d18"
+  "version": "8f66f0e415c282db"
 }

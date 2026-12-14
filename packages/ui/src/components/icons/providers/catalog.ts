@@ -5,7 +5,7 @@
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
  * Generated at: 2026-11-28T21:51:04.000Z
- * Total icons: 176
+ * Total icons: 177
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -62,6 +62,7 @@ import { DuckIcon } from './duck'
 import { ElevenlabsIcon } from './elevenlabs'
 import { EssentialAiIcon } from './essential-ai'
 import { ExaIcon } from './exa'
+import { EzkielynaIcon } from './ezkielyna/ezkielyna'
 import { FeloIcon } from './felo'
 import { FirecrawlIcon } from './firecrawl'
 import { FireworksIcon } from './fireworks'
@@ -241,6 +242,7 @@ export const PROVIDER_ICON_CATALOG = {
   elevenlabs: ElevenlabsIcon,
   'essential-ai': EssentialAiIcon,
   exa: ExaIcon,
+  ezkielyna: EzkielynaIcon,
   felo: FeloIcon,
   firecrawl: FirecrawlIcon,
   fireworks: FireworksIcon,
