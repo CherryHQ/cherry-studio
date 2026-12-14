@@ -14,19 +14,17 @@ vi.mock('@data/services/AgentSessionService', () => ({
   }
 }))
 
-vi.mock('../AgentWorkspaceStorageService', () => ({
-  agentWorkspaceStorageService: {
-    archiveWorkspace: vi.fn()
-  }
-}))
+import { MockApplicationUtils } from '@test-mocks/main/application'
 
 import { agentSessionService } from '@data/services/AgentSessionService'
 
 import { agentArchiveWorkspaceJobHandler } from '../agentArchiveWorkspaceJobHandler'
-import { agentWorkspaceStorageService } from '../AgentWorkspaceStorageService'
 
 const listWorkspaces = vi.mocked(agentSessionService.listSystemWorkspaceSessions)
-const archiveWorkspace = vi.mocked(agentWorkspaceStorageService.archiveWorkspace)
+const archiveWorkspace = vi.fn()
+beforeEach(() => {
+  MockApplicationUtils.setService('AgentWorkspaceStorageService', { archiveWorkspace })
+})
 
 function makeContext(sessionId: string, signal?: AbortSignal): JobContext<{ sessionId: string }> {
   return {
