@@ -40,6 +40,7 @@ import {
   isAIGatewayProvider,
   isGeminiProvider,
   isOllamaProvider,
+  isSupportedOpenRouterChatModel,
   isVertexProvider,
   matchesPreset
 } from '@shared/utils/provider'
@@ -736,14 +737,6 @@ const tokenDanceFetcher: ModelFetcher = {
   }
 }
 
-// These Jev IDs use the Decisions API, not chat (#20806). Jev Router supports chat,
-// so exclude only known decision-only IDs rather than the entire Jev name family.
-const EXCLUDED_OPENROUTER_DECISION_MODEL_IDS = new Set(['typesafe/jev-1.13', '~typesafe/jev-latest'])
-
-function isSupportedOpenRouterChatModel(modelId: string): boolean {
-  return !EXCLUDED_OPENROUTER_DECISION_MODEL_IDS.has(modelId.toLowerCase())
-}
-
 const openRouterFetcher: ModelFetcher = {
   match: (p) => p.id === SystemProviderIds.openrouter,
   fetch: async (provider, signal, options) => {
@@ -804,7 +797,7 @@ const openRouterFetcher: ModelFetcher = {
       ...embedModelsResponse.data,
       ...imageModelsResponse.data,
       ...rerankModelsResponse.data
-    ].filter((m) => isSupportedOpenRouterChatModel(m.id))
+    ].filter((m) => isSupportedOpenRouterChatModel(provider, m.id))
     return listing(
       dedup(all, (m) => m.id).map((m) => {
         const imageModel = imageModelsById.get(m.id)
@@ -1051,9 +1044,7 @@ async function listOpenAICompatibleModels(
   })
   warnSkippedOpenAIModelEntries(provider.id, response)
   const models = dedup(response.data, (m) => m.id)
-  const chatModels = matchesPreset(provider, SystemProviderIds.openrouter)
-    ? models.filter((m) => isSupportedOpenRouterChatModel(m.id))
-    : models
+  const chatModels = models.filter((m) => isSupportedOpenRouterChatModel(provider, m.id))
   return listing(
     chatModels.map((m) =>
       toModel(m.id, provider, {

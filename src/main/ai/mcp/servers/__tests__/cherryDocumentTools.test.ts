@@ -217,8 +217,8 @@ describe('cherry-tools to_markdown', () => {
       expect(result.isError, textOf(result)).toBeFalsy()
       await expect(readFile(JSON.parse(textOf(result)).path, 'utf-8')).resolves.toBe(`# mineru\n\n${filename}`)
     }
-    const ids = startTaskMock.mock.calls.map(([input]) => input.context.dataId)
-    expect(new Set(ids).size).toBe(2)
+    expect(startTaskMock).toHaveBeenCalledTimes(2)
+    expect(startTaskMock.mock.calls.every(([input]) => input.context === undefined)).toBe(true)
   })
 
   it('rejects a managed file that is not attached to the current session', async () => {
