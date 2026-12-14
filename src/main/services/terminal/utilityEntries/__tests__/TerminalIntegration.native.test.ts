@@ -67,7 +67,8 @@ function create() {
 describe.skipIf(process.platform === 'win32').each([
   { shell: 'bash', customZdotdir: false },
   { shell: 'zsh', customZdotdir: false },
-  { shell: 'zsh', customZdotdir: true }
+  { shell: 'zsh', customZdotdir: true },
+  { shell: 'powershell', customZdotdir: false }
 ] as const)('$shell (custom ZDOTDIR: $customZdotdir)', { tags: ['native/macos'] }, ({ shell, customZdotdir }) => {
   let home: string
   let profiles: string
@@ -83,7 +84,8 @@ describe.skipIf(process.platform === 'win32').each([
     await rm(home, { recursive: true, force: true })
     if (customZdotdir) await rm(profiles, { recursive: true, force: true })
   })
-  it('preserves shell state, records real command failure, refuses busy commands and rejects stale REPL stdin after takeover', async () => {
+  const testShell = it.skipIf(shell === 'powershell' && !process.env.CHERRY_TEST_PWSH)
+  testShell('preserves shell state and isolates block input across completion and takeover', async () => {
     const item = create()
     const id = terminalResourceId.parse(randomUUID())
     const actor = { kind: 'agent' as const, context }
@@ -97,7 +99,7 @@ describe.skipIf(process.platform === 'win32').each([
         launch: {
           kind: 'pty',
           shell,
-          file: `/bin/${shell}`,
+          file: shell === 'powershell' ? process.env.CHERRY_TEST_PWSH! : `/bin/${shell}`,
           args: [],
           cwd: root,
           env: {
@@ -112,7 +114,7 @@ describe.skipIf(process.platform === 'win32').each([
         }
       })
       const state = () => item.states.get(id)!
-      await vi.waitFor(() => expect(state()?.shellFacts?.kind).toBe('prompt'))
+      await vi.waitFor(() => expect(state()?.shellFacts?.kind).toBe('prompt'), { timeout: 10000 })
       const command = async (data: string, commandId: string) => {
         const facts = state().shellFacts
         if (facts?.kind !== 'prompt') throw new Error('Shell did not reach its prompt')
@@ -126,13 +128,69 @@ describe.skipIf(process.platform === 'win32').each([
           data
         })
       }
-      await command('export CHERRY_TERMINAL_TEST=persisted; cd /; false', 'first')
+      await command(
+        shell === 'powershell'
+          ? "$env:CHERRY_TERMINAL_TEST='persisted'; Set-Location /; & /usr/bin/false"
+          : 'export CHERRY_TERMINAL_TEST=persisted; cd /; false',
+        'first'
+      )
       await vi.waitFor(() => expect(state().command).toMatchObject({ id: 'first', status: 'completed', exitCode: 1 }))
       expect(state().shellFacts).toMatchObject({ kind: 'prompt', cwd: '/' })
-      await command('printf "STATE:%s\\n" "$CHERRY_TERMINAL_TEST"', 'second')
+      await command(
+        shell === 'powershell'
+          ? '[Console]::WriteLine("STATE:$env:CHERRY_TERMINAL_TEST")'
+          : 'printf "STATE:%s\\n" "$CHERRY_TERMINAL_TEST"',
+        'second'
+      )
       await vi.waitFor(() => expect(state().command).toMatchObject({ id: 'second', status: 'completed', exitCode: 0 }))
       const output = () => Buffer.from(item.host.read(item.host.init.host, id, 0, 60 * 1024).data).toString()
       expect(output()).toContain('STATE:persisted')
+      if (shell === 'bash' || shell === 'powershell') {
+        const send = (data: string) => {
+          const facts = state().shellFacts
+          if (facts?.kind !== 'program') throw new Error('No running block')
+          return item.run({
+            kind: 'input',
+            id,
+            actor,
+            controlRevision: state().controlRevision,
+            commandId: facts.commandId,
+            programRevision: facts.programRevision,
+            data
+          })
+        }
+        if (shell === 'powershell') {
+          await command(
+            '[Console]::Write("ready:reader"); $answer = [Console]::ReadLine(); [Console]::WriteLine("answer:$answer")',
+            'single'
+          )
+          await vi.waitFor(() => expect(output()).toContain('ready:reader'))
+          expect(await send("yes\r$env:CHERRY_LEFTOVER='unexpected'\r")).toMatchObject({ kind: 'resource' })
+          await vi.waitFor(() => expect(state().command?.status).toBe('completed'))
+          expect(output()).toContain('answer:yes')
+          await command('[Console]::WriteLine("leftover:" + [bool]$env:CHERRY_LEFTOVER)', 'check')
+          await vi.waitFor(() => expect(state().command?.status).toBe('completed'))
+          expect(output()).toContain('leftover:False')
+        } else {
+          await command('printf "ready:%s" reader; read -r answer', 'single')
+          await vi.waitFor(() => expect(output()).toContain('ready:reader'))
+          await send('yes\nexport CHERRY_LEFTOVER=unexpected\n')
+          await vi.waitFor(() => expect(state().command?.status).toBe('completed'))
+          await command('printf "leftover:%s" "${CHERRY_LEFTOVER-none}"', 'check')
+          await vi.waitFor(() => expect(state().command?.status).toBe('completed'))
+          expect(output()).toContain('leftover:none')
+          await command(
+            'printf "ready:%s" cat; cat; printf "ready:%s" second; read -r second; printf "got:%s" "$second"',
+            'compound'
+          )
+          await vi.waitFor(() => expect(output()).toContain('ready:cat'))
+          await send('\x04')
+          await vi.waitFor(() => expect(output()).toContain('ready:second'))
+          await send('still-active\n')
+          await vi.waitFor(() => expect(output()).toContain('got:still-active'))
+          await vi.waitFor(() => expect(state().command?.status).toBe('completed'))
+        }
+      }
       if (shell === 'zsh') {
         await command('printf "PROFILE:%s:%s\\n" "$CHERRY_PROFILE_ORDER" "${ZDOTDIR-unset}"', 'profile')
         await vi.waitFor(() =>
@@ -144,7 +202,7 @@ describe.skipIf(process.platform === 'win32').each([
       }
       expect(output()).not.toContain(']633;Cherry;')
       await command(
-        `${JSON.stringify(process.execPath)} -e 'process.stdout.write("REPL_READY"); process.stdin.once("data",d=>{process.stdout.write("RECEIVED:"+d);process.exit(0)})'`,
+        `${shell === 'powershell' ? '& ' : ''}${JSON.stringify(process.execPath)} -e 'process.stdout.write("REPL_READY"); process.stdin.once("data",d=>{process.stdout.write("RECEIVED:"+d);process.exit(0)})'`,
         'repl'
       )
       await vi.waitFor(() => expect(output()).toContain('REPL_READY'))
@@ -218,7 +276,7 @@ describe.skipIf(process.platform === 'win32').each([
       ).toBe(true)
       item.host.detachView(item.host.init.host, id, 'viewer')
       await control(actor)
-      await command('printf REOPENED', 'last')
+      await command(shell === 'powershell' ? '[Console]::WriteLine("REOPENED")' : 'printf REOPENED', 'last')
       await vi.waitFor(() => expect(state().command).toMatchObject({ id: 'last', status: 'completed', exitCode: 0 }))
       expect(
         item.host.view({ host: item.host.init.host, id, viewId: 'new-view', rowStart: 0, offset: 0, revision: null })
