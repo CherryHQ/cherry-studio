@@ -18,8 +18,13 @@ import { CursorConnection } from '../CursorConnection'
 import { listCursorSkillCommands } from '../cursorSkillCommands'
 
 vi.mock('../../../agentSession/localContext', () => ({
-  localContext: () => ({ id: 'local-context', backendId: 'local-backend' }),
-  bindLocalContext: (id: string, nativeThreadId: string) => ({ id, backendId: 'local-backend', nativeThreadId })
+  localContext: () => ({ id: 'local-context', runtimeKind: 'local', localProviderId: 'local-backend' }),
+  bindLocalContext: (id: string, nativeThreadId: string) => ({
+    id,
+    runtimeKind: 'local',
+    localProviderId: 'local-backend',
+    nativeThreadId
+  })
 }))
 
 vi.mock(import('@cherrystudio/agent-runtime-cursor'), async (importOriginal) => ({
@@ -43,10 +48,10 @@ function userInput(id: string, text = 'hello'): AgentRuntimeUserInput {
   } as unknown as AgentRuntimeUserInput
 }
 
-async function createCursorSession(nativeModel?: string) {
+async function createCursorSession(nativeModel?: string, resume?: string) {
   vi.mocked(acquireLocalAgentBrowserLease).mockResolvedValue(undefined)
   const agent: SDKAgent = {
-    agentId: 'cursor-agent-1',
+    agentId: resume ?? 'cursor-agent-1',
     model: nativeModel ? { id: nativeModel } : undefined,
     close: vi.fn(),
     send: vi.fn()
@@ -66,7 +71,7 @@ async function createCursorSession(nativeModel?: string) {
     for await (const event of connection.events) events.push(event)
   })()
 
-  await connection.start('/tmp/cursor-workspace')
+  await connection.start('/tmp/cursor-workspace', resume)
   return {
     connection,
     events,
@@ -256,6 +261,20 @@ describe('CursorConnection', () => {
           }
         }
       }
+    ])
+  })
+
+  it('passes session nativeModel to openCursorSession on both initial create and resume', async () => {
+    const first = await createCursorSession('claude-sonnet-4-6')
+    await first.closeAndDrain()
+    const resumed = await createCursorSession('claude-sonnet-4-6', 'cursor-agent-1')
+    await resumed.closeAndDrain()
+
+    expect(
+      vi.mocked(openCursorSession).mock.calls.map(([arg]) => ({ model: arg.model, agentId: arg.agentId }))
+    ).toEqual([
+      { model: 'claude-sonnet-4-6', agentId: undefined },
+      { model: 'claude-sonnet-4-6', agentId: 'cursor-agent-1' }
     ])
   })
 })

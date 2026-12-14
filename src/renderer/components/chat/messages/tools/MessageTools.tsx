@@ -4,6 +4,8 @@ import type { McpTool } from '@renderer/types/tool'
 import { agentInlineResultPresentationRegistry, isReportArtifactsToolResponse, MessageChannelConfigTool } from './agent'
 import { getAutomationReplKind } from './automation/automationRepl'
 import { isChannelAuthQrRequest, isChannelAuthQrToolResponse } from './channelConfigTool'
+import { isGenUiToolResponse } from './genUi/genUiToolParts'
+import { MessageGenUi } from './genUi/MessageGenUi'
 import MessageMcpTool from './mcp/MessageMcpTool'
 import MessageTool, { canRenderMessageToolResponse } from './MessageTool'
 
@@ -29,12 +31,18 @@ function rendersThroughChooseTool(toolResponse: McpToolResponse | NormalToolResp
 
 export function canRenderMessageTool(toolResponse: McpToolResponse | NormalToolResponse) {
   if (isReportArtifactsToolResponse(toolResponse)) return false
+  if (isGenUiToolResponse(toolResponse)) return true
   if (isChannelAuthQrToolResponse(toolResponse)) return true
   if (toolResponse.tool.type === 'mcp' && !rendersThroughChooseTool(toolResponse)) return true
   return canRenderMessageToolResponse(toolResponse as NormalToolResponse)
 }
 
 export default function MessageTools({ toolResponse }: Props) {
+  // A failed call keeps the generic card, which shows the issues the model was sent.
+  if (isGenUiToolResponse(toolResponse)) {
+    if (toolResponse.status !== 'error') return <MessageGenUi toolResponse={toolResponse} />
+    return <MessageMcpTool toolResponse={toolResponse as McpToolResponse} />
+  }
   const agentInlineResult = agentInlineResultPresentationRegistry.renderResult(toolResponse)
   if (agentInlineResult) return agentInlineResult
   if (isReportArtifactsToolResponse(toolResponse)) return null

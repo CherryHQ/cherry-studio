@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-03-tiered-path-and-managed-powershell.md
+2026-12-03-tiered-path-and-managed-powershell.md: ece052e9876480aabceef11f3e9d4f2bb937425c
+2026-12-03-tiered-path-and-managed-powershell.zh.md: 635d4ad5b75cfceca70f143af8086e1f9a7c5418

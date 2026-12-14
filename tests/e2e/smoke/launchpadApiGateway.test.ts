@@ -111,10 +111,26 @@ test('launchpad, sidebar and device connections reach the gateway', async ({ mai
     .getByRole('button', { name: uiLocale['deviceConnections.guide.continue'] })
     .click()
   await uiLocator(page, 'settings.content')
-    .getByRole('button', { name: uiLocale['deviceConnections.gateway.openSettings'] })
+    .getByRole('combobox', { name: uiLocale['deviceConnections.relay.method'], exact: true })
+    .click()
+  await page.getByRole('option', { name: uiLocale['deviceConnections.relay.customize'], exact: true }).click()
+  await uiLocator(page, 'settings.content')
+    .getByRole('radio', { name: uiLocale['deviceConnections.lan.title'], exact: true })
+    .click()
+  await uiLocator(page, 'settings.content')
+    .getByRole('button', { name: uiLocale['deviceConnections.lan.enable'], exact: true })
+    .click()
+  await expect(
+    uiLocator(page, 'settings.content').getByRole('button', {
+      name: uiLocale['deviceConnections.setup.scan_action'],
+      exact: true
+    })
+  ).toBeVisible()
+  await uiLocator(page, 'settings.navigation')
+    .getByRole('button', { name: uiLocale['apiGateway.title'], exact: true })
     .click()
   await expect(settingsPanel).toBeVisible()
-  await expect(settingsPanel.getByText(uiLocale['apiGateway.status.stopped'], { exact: true })).toBeVisible()
+  await expect(settingsPanel.getByText(uiLocale['apiGateway.status.running'], { exact: true })).toBeVisible()
   await expect(
     uiLocator(page, 'settings.navigation').getByRole('button', { name: uiLocale['apiGateway.title'], exact: true })
   ).toHaveAttribute('data-active', 'true')

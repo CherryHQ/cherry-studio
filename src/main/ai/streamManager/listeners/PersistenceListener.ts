@@ -141,9 +141,10 @@ export class PersistenceListener implements StreamListener {
         status
       })
     } catch (err) {
+      const serialized = { ...serializeError(err), errorSource: 'local' as const }
       result.persistence = {
         status: 'failed',
-        failure: toExecutionFailure(serializeError(err), this.opts.modelId, 'host')
+        failure: toExecutionFailure(serialized, this.opts.modelId, 'host')
       }
       logFailure(
         logger.withContext('PersistenceListener', {
@@ -170,7 +171,7 @@ export class PersistenceListener implements StreamListener {
       }
       // Surface the persistence error now; the manager suppresses the original terminal notification.
       try {
-        this.opts.onPersistFailed(serializeError(err))
+        this.opts.onPersistFailed(serialized)
       } catch (notifyErr) {
         logger.error('Failed to surface terminal persistence error', {
           backend: this.opts.backend.kind,

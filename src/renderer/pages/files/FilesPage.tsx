@@ -162,7 +162,7 @@ function toFileItem(
   const updatedAt = metadata?.modifiedAt ?? entry.updatedAt
   const physicalPath = physicalPathById[entry.id]
   const sourcePath = (entry.origin === 'external' ? entry.externalPath : physicalPath) ?? undefined
-  const danglingState = entry.origin === 'external' ? danglingStateById[entry.id] : undefined
+  const danglingState = danglingStateById[entry.id]
   const isMissing = danglingState === 'missing'
 
   const base = {
@@ -1089,6 +1089,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
               className="absolute inset-0 z-20 flex min-h-0 min-w-0 flex-col overflow-hidden">
               <FilePreview
                 filePath={embeddedPreview.filePath}
+                origin={embeddedPreview.origin}
                 refreshKey={embeddedPreview.refreshKey}
                 header={
                   <>
