@@ -5,8 +5,8 @@ import { useTranslation } from 'react-i18next'
 
 import { Badge, ColFlex, Flex, Markdown, RequiredMark, Switch, Tooltip } from '@cherrystudio/ui'
 import { useIsToolAutoApproved } from '@renderer/hooks/useMcpServer'
-import type { McpTool } from '@renderer/types/tool'
 import type { McpServer } from '@shared/data/types/mcpServer'
+import type { McpTool } from '@shared/types/mcp'
 
 import McpPermissionTable from './McpPermissionTable'
 

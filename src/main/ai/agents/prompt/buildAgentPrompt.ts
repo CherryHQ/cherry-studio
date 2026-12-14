@@ -1,10 +1,12 @@
 import { loggerService } from '@logger'
 import { loadBuiltinAgentDefinition, provisionBuiltinAgent } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
+import { buildGenUiGuidance } from '@main/ai/tools/genUi'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
+import { PICTURE_INSTRUCTIONS } from '@main/ai/utils/pictureInstructions'
 import { replacePromptVariables } from '@main/utils/prompt'
 import { type AgentPromptOverrides, isEditablePromptSection } from '@shared/ai/agentPromptSections'
-import { CONFIG_TOOL_NAME } from '@shared/ai/builtinTools'
+import { CONFIG_TOOL_NAME, WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 
 import { buildAgentConfigInstructions } from './agentConfigInstructions'
@@ -50,7 +52,11 @@ export interface BuildAgentPromptOptions {
   /** Formats a model-facing call reference when the session can reach the tool. */
   referenceTool?: (server: string, tool: string) => string | undefined
   toolCallHint?: string
+  /** How the session names `render_ui` when it can call it directly; omitted when the tool is not offered. */
+  genUiTool?: string
   includeKnowledgeCitations?: boolean
+  /** The session's replies also go to a chat channel, where Markdown pictures may arrive as raw text. */
+  channelLinked?: boolean
   /** Context required only when a custom system.md replaces the runtime's native base. */
   customBaseContext?: string
   /** Materialized effective language; when omitted the preference is read live. */
@@ -73,7 +79,9 @@ export async function buildAgentPrompt({
   agent,
   referenceTool,
   toolCallHint,
+  genUiTool,
   includeKnowledgeCitations = false,
+  channelLinked = false,
   customBaseContext,
   effectiveLanguage,
   nativeBaseEnabled = true,
@@ -119,6 +127,10 @@ export async function buildAgentPrompt({
         ? parts.base
         : { kind: 'custom', content: '' }
 
+  const canLookUpPictures =
+    !channelLinked &&
+    [WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME].some((tool) => referenceTool?.(CHERRY_MCP_SERVER.CHERRY_TOOLS, tool))
+
   // Stable prefix first for prompt-cache sharing; deferential language stays last so persona/workspace win.
   const blocks: AgentPromptBlock[] = (
     [
@@ -129,6 +141,8 @@ export async function buildAgentPrompt({
         referenceTool && buildArtifactReportingInstructions(referenceTool, toolCallHint)
       ],
       ['config_tools', 'guidance', referenceTool && buildAgentConfigInstructions(referenceTool, toolCallHint)],
+      ['pictures', 'guidance', canLookUpPictures ? PICTURE_INSTRUCTIONS : undefined],
+      ['gen_ui', 'guidance', genUiTool && buildGenUiGuidance(genUiTool, 'AskUserQuestion')],
       [
         'instructions',
         'instructions',

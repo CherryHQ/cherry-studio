@@ -94,6 +94,8 @@ type MessageListUiValue = MessageListUiStaticValue &
   Pick<MessageListActivityValue, 'getMessageActivityState'>
 type MessageListDataLegacyValue = MessageListDataValue & { messages: MessageListItem[] }
 
+const MessageListTopicIdContext = createContext<string | undefined>(undefined)
+const MessageListToolFlowActiveContext = createContext<((toolCallId: string) => boolean) | undefined>(undefined)
 const MessageListDataContext = createContext<MessageListDataValue | null>(null)
 const MessageListMessagesContext = createContext<MessageListMessagesValue | null>(null)
 const MessageListActionsContext = createContext<MessageListActions | null>(null)
@@ -213,36 +215,40 @@ export const MessageListProvider = ({
   )
 
   return (
-    <MessageListDataContext value={data}>
-      <MessageListMessagesContext value={state.messages}>
-        <SubagentStatusProvider
-          messageIds={messageIds}
-          rows={taskRows ?? state.partsByMessageId}
-          target={taskTarget ?? defaultTarget}>
-          <PartsProvider value={state.partsByMessageId}>
-            <MessageListCitationRegistryContext value={citationRegistry}>
-              <MessageListActionsContext value={actions}>
-                <MessageListMetaContext value={meta}>
-                  <MessageListRenderConfigContext value={state.renderConfig}>
-                    <MessageListSelectionContext value={state.selection}>
-                      <MessageListUiStaticContext value={uiStatic}>
-                        <MessageListUiSelectorsContext value={uiSelectors}>
-                          <MessageListActivityContext value={activity}>
-                            <MessageListEditingContext value={state.editingMessageId ?? null}>
-                              {children}
-                            </MessageListEditingContext>
-                          </MessageListActivityContext>
-                        </MessageListUiSelectorsContext>
-                      </MessageListUiStaticContext>
-                    </MessageListSelectionContext>
-                  </MessageListRenderConfigContext>
-                </MessageListMetaContext>
-              </MessageListActionsContext>
-            </MessageListCitationRegistryContext>
-          </PartsProvider>
-        </SubagentStatusProvider>
-      </MessageListMessagesContext>
-    </MessageListDataContext>
+    <MessageListTopicIdContext value={state.topic.id}>
+      <MessageListToolFlowActiveContext value={state.isAgentToolFlowActive ?? actions.isAgentToolFlowActive}>
+        <MessageListDataContext value={data}>
+          <MessageListMessagesContext value={state.messages}>
+            <SubagentStatusProvider
+              messageIds={messageIds}
+              rows={taskRows ?? state.partsByMessageId}
+              target={taskTarget ?? defaultTarget}>
+              <PartsProvider value={state.partsByMessageId}>
+                <MessageListCitationRegistryContext value={citationRegistry}>
+                  <MessageListActionsContext value={actions}>
+                    <MessageListMetaContext value={meta}>
+                      <MessageListRenderConfigContext value={state.renderConfig}>
+                        <MessageListSelectionContext value={state.selection}>
+                          <MessageListUiStaticContext value={uiStatic}>
+                            <MessageListUiSelectorsContext value={uiSelectors}>
+                              <MessageListActivityContext value={activity}>
+                                <MessageListEditingContext value={state.editingMessageId ?? null}>
+                                  {children}
+                                </MessageListEditingContext>
+                              </MessageListActivityContext>
+                            </MessageListUiSelectorsContext>
+                          </MessageListUiStaticContext>
+                        </MessageListSelectionContext>
+                      </MessageListRenderConfigContext>
+                    </MessageListMetaContext>
+                  </MessageListActionsContext>
+                </MessageListCitationRegistryContext>
+              </PartsProvider>
+            </SubagentStatusProvider>
+          </MessageListMessagesContext>
+        </MessageListDataContext>
+      </MessageListToolFlowActiveContext>
+    </MessageListTopicIdContext>
   )
 }
 
@@ -260,7 +266,16 @@ export const useOptionalMessageListActions = (): MessageListActions | undefined 
 
 /** Topic id of the surrounding message list; undefined in embeds without one. */
 export const useOptionalMessageListTopicId = (): string | undefined => {
-  return use(MessageListDataContext)?.topic.id
+  return use(MessageListTopicIdContext)
+}
+
+/** Narrow active-flow selector for subagent rows; undefined outside a provider. */
+export const useOptionalIsAgentToolFlowActive = (): ((toolCallId: string) => boolean) | undefined => {
+  return use(MessageListToolFlowActiveContext)
+}
+
+export const useOptionalMessageListUiSelectors = (): MessageListUiSelectorsValue | undefined => {
+  return use(MessageListUiSelectorsContext) ?? undefined
 }
 
 /**
@@ -312,9 +327,37 @@ export const useMessageListItemActivityState = (message: MessageListItem) => {
   return store ? snapshot : (activity.getMessageActivityState?.(message) ?? INACTIVE_MESSAGE_ACTIVITY_STATE)
 }
 
+/** Optional variant for components that may render outside MessageListActivityContext in tests/embeds. */
+export const useOptionalMessageListItemActivityState = (message: MessageListItem) => {
+  const activity = use(MessageListActivityContext)
+  const store = activity?.messageActivityStore
+  const subscribe = useCallback(
+    (listener: () => void) => store?.subscribe(message, listener) ?? (() => {}),
+    [message, store]
+  )
+  const getSnapshot = useCallback(
+    () => store?.getSnapshot(message) ?? INACTIVE_MESSAGE_ACTIVITY_STATE,
+    [message, store]
+  )
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+
+  if (!activity) return INACTIVE_MESSAGE_ACTIVITY_STATE
+  return store ? snapshot : (activity.getMessageActivityState?.(message) ?? INACTIVE_MESSAGE_ACTIVITY_STATE)
+}
+
 export const useAnyMessageListItemProcessing = (messages: readonly MessageListItem[]) => {
-  const activity = useRequiredContext(MessageListActivityContext, 'useAnyMessageListItemProcessing')
-  const store = activity.messageActivityStore
+  return useAnyProcessing(useRequiredContext(MessageListActivityContext, 'useAnyMessageListItemProcessing'), messages)
+}
+
+const NO_MESSAGES: readonly MessageListItem[] = []
+
+/** Whether a reply in the surrounding list is still generating; false in embeds without a list. */
+export const useOptionalMessageListGenerating = (): boolean => {
+  return useAnyProcessing(use(MessageListActivityContext), use(MessageListMessagesContext) ?? NO_MESSAGES)
+}
+
+function useAnyProcessing(activity: MessageListActivityValue | null, messages: readonly MessageListItem[]) {
+  const store = activity?.messageActivityStore
   const subscribe = useCallback(
     (listener: () => void) => {
       if (!store) return () => {}
@@ -326,7 +369,7 @@ export const useAnyMessageListItemProcessing = (messages: readonly MessageListIt
   const getSnapshot = useCallback(
     () =>
       messages.some((message) => {
-        const state = store?.getSnapshot(message) ?? activity.getMessageActivityState?.(message)
+        const state = store?.getSnapshot(message) ?? activity?.getMessageActivityState?.(message)
         return state?.isProcessing ?? message.status === 'pending'
       }),
     [activity, messages, store]

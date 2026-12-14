@@ -1007,11 +1007,35 @@ function chooseNativeSelection(
       10
     )
     if (!Number.isInteger(macProductMajor)) throw new Error('Could not determine macOS product version')
-    const acceptButton =
-      macProductMajor >= 27
-        ? 'last button of splitter group 1 of window 1'
-        : 'button "Open" of splitter group 1 of window 1'
     const script = [
+      'on focusedOpenPanel(ownedProcess)',
+      'tell application "System Events"',
+      'set focusedWindow to value of attribute "AXFocusedWindow" of ownedProcess',
+      'if focusedWindow is not missing value then',
+      'if exists attribute "AXIdentifier" of focusedWindow then',
+      'if value of attribute "AXIdentifier" of focusedWindow is "open-panel" and not (exists sheet 1 of focusedWindow) then return focusedWindow',
+      'end if',
+      'end if',
+      'return missing value',
+      'end tell',
+      'end focusedOpenPanel',
+      // Search panel chrome by identifier because navigation can change the accessibility hierarchy.
+      'on openButtonEnabled(panelElement, depth)',
+      'if panelElement is missing value then return false',
+      'tell application "System Events"',
+      'repeat with candidateButton in buttons of panelElement',
+      'if exists attribute "AXIdentifier" of candidateButton then',
+      'if value of attribute "AXIdentifier" of candidateButton is "OKButton" then return enabled of candidateButton',
+      'end if',
+      'end repeat',
+      'if depth > 0 then',
+      'repeat with childGroup in ((groups of panelElement) & (splitter groups of panelElement))',
+      'if my openButtonEnabled(contents of childGroup, depth - 1) then return true',
+      'end repeat',
+      'end if',
+      'return false',
+      'end tell',
+      'end openButtonEnabled',
       'on run argv',
       'set startedAt to current date',
       'set deadline to startedAt + 35',
@@ -1019,23 +1043,17 @@ function chooseNativeSelection(
       'set observed to "process or panel unavailable"',
       'try',
       'tell application "System Events"',
-      'tell (first application process whose unix id is (item 2 of argv as integer))',
+      'set ownedProcess to first application process whose unix id is (item 2 of argv as integer)',
+      'tell ownedProcess',
       'set frontmost to true',
       ...[
         {
           stage: 'panel',
           cap: 10,
           action: [],
-          condition: '(exists splitter group 1 of window 1)',
-          extra: [
-            macProductMajor >= 27
-              ? 'if (count of buttons of splitter group 1 of window 1) ≥ 2 then'
-              : `if exists ${acceptButton} then`,
-            'set previousWindowCount to count of windows',
-            'if previousWindowCount > 0 then set reached to true',
-            'end if'
-          ].join('\n'),
-          detail: 'panel splitter group or accept button missing'
+          condition: 'my focusedOpenPanel(ownedProcess) is not missing value',
+          extra: 'set previousWindowCount to count of windows\nif previousWindowCount > 0 then set reached to true',
+          detail: 'owned Open panel is not focused'
         },
         {
           stage: 'go-to-folder',
@@ -1074,16 +1092,18 @@ function chooseNativeSelection(
         {
           stage: 'accept-disabled',
           cap: 5,
-          action: selectAll
-            ? [...(macProductMajor < 27 ? ['key code 124'] : []), 'keystroke "a" using command down']
-            : [],
-          condition: `enabled of ${acceptButton}`,
+          // In column view, Right moves focus from the directory to its contents.
+          action: selectAll ? ['key code 124', 'keystroke "a" using command down'] : [],
+          condition: 'my openButtonEnabled(my focusedOpenPanel(ownedProcess), 3)',
           detail: 'accept button is not enabled'
         },
         {
           stage: 'completion',
           cap: 5,
-          action: ['if not frontmost then error "Owned native file panel is not frontmost"', 'key code 36'],
+          action: [
+            'if not frontmost or my focusedOpenPanel(ownedProcess) is missing value then error "Owned native file panel is not frontmost"',
+            'key code 36'
+          ],
           condition: '(count of windows) < previousWindowCount',
           detail: 'panel window count did not decrease'
         }

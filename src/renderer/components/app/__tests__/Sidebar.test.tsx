@@ -415,6 +415,31 @@ describe('app Sidebar', () => {
     if (width !== 0) await waitFor(() => expect(within(sidebar).getByRole('button', { name: 'User' })).toHaveFocus())
   })
 
+  it('closes the help submenu and then the account menu on successive Escape presses', async () => {
+    const user = userEvent.setup()
+    render(<Sidebar />)
+    const avatar = screen.getByRole('button', { name: 'User' })
+
+    act(() => avatar.focus())
+    await user.keyboard('{Enter}')
+    expect(screen.getByLabelText('sidebar.account_menu')).toBeVisible()
+
+    const trigger = screen.getByRole('menuitem', { name: 'help.title' })
+    act(() => trigger.focus())
+    await user.keyboard('{ArrowRight}')
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: 'help.whats_new' })).toHaveFocus())
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('menuitem', { name: 'help.whats_new' })).not.toBeInTheDocument())
+    expect(screen.getByLabelText('sidebar.account_menu')).toBeVisible()
+    expect(trigger).toHaveFocus()
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByLabelText('sidebar.account_menu')).not.toBeInTheDocument())
+    await waitFor(() => expect(avatar).toHaveFocus())
+  })
+
   it('closes both menus and gives focus to the feedback dialog', async () => {
     const user = userEvent.setup()
     render(<Sidebar />)

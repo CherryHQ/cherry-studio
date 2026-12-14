@@ -473,6 +473,7 @@ export const useSessions = (
   const { trigger: reorderTrigger } = useMutation('PATCH', '/agent-sessions/:id/order', {
     refresh: ['/agent-sessions']
   })
+  const { trigger: moveTrigger } = useMutation('POST', '/agent-sessions/:sessionId/move')
   const reorderSession = useCallback(
     async (id: string, anchor: OrderRequest): Promise<boolean> => {
       try {
@@ -484,6 +485,29 @@ export const useSessions = (
       }
     },
     [reorderTrigger, t]
+  )
+  const moveSession = useCallback(
+    async (id: string, { groupId, anchor }: { groupId?: string | null; anchor: OrderRequest }): Promise<boolean> => {
+      if (groupId === undefined) {
+        return reorderSession(id, anchor)
+      }
+
+      try {
+        const session = await moveTrigger({ params: { sessionId: id }, body: { groupId, order: anchor } })
+        await writeCache(`/agent-sessions/${id}`, session)
+        await invalidate(['/agent-sessions', `/agent-sessions/${id}`])
+        return true
+      } catch (error) {
+        toast.error(formatErrorMessageWithPrefix(error, t('agent.session.reorder.error.failed')))
+        try {
+          await invalidate(['/agent-sessions', `/agent-sessions/${id}`])
+        } catch (refreshError) {
+          logger.warn('Failed to refresh sessions after session move error', refreshError as Error, { sessionId: id })
+        }
+        return false
+      }
+    },
+    [invalidate, moveTrigger, reorderSession, t, writeCache]
   )
 
   // Server returns pinned-first via the two-section cursor in
@@ -527,6 +551,7 @@ export const useSessions = (
     deleteSessions,
     readSessionListItems,
     restoreSession,
+    moveSession,
     reorderSession,
     reorderSessions,
     togglePin,
@@ -538,13 +563,15 @@ export const useSessions = (
 }
 
 /**
- * Patch session-level fields (`name`, `description`, `agentId`, `model`). Remaining
+ * Patch session-level fields (`name`, `description`, `model`). Remaining
  * config fields (instructions, configuration, ...) live on the parent agent — use
  * {@link import('./useAgent').useUpdateAgent} for those. The workspace binding
- * is changed separately via {@link setSessionWorkspace} (only while empty).
+ * is changed separately via {@link setSessionWorkspace} (only while empty), and
+ * the owning agent via {@link reassignSessionAgent}.
  */
 export const useUpdateSession = () => {
   const { t } = useTranslation()
+  const invalidate = useInvalidateCache()
   const { trigger: updateTrigger } = useMutation('PATCH', '/agent-sessions/:sessionId', {
     // `args.params.sessionId` is always supplied by `updateSession` below.
     // The non-null assertion mirrors useTopic.ts and crashes loud
@@ -592,7 +619,21 @@ export const useUpdateSession = () => {
     [setWorkspaceTrigger, t]
   )
 
-  return { updateSession, setSessionWorkspace }
+  const reassignSessionAgent = useCallback(
+    async (sessionId: string, agentId: string): Promise<AgentSessionEntity | undefined> => {
+      try {
+        const session = await ipcApi.request('ai.agent.session.reassign', { sessionId, agentId })
+        await invalidate(['/agent-sessions', `/agent-sessions/${sessionId}`])
+        return session
+      } catch (error) {
+        toast.error({ title: t('agent.session.update.error.failed'), description: getErrorMessage(error) })
+        return undefined
+      }
+    },
+    [invalidate, t]
+  )
+
+  return { updateSession, setSessionWorkspace, reassignSessionAgent }
 }
 
 /**

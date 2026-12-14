@@ -5,12 +5,41 @@ export function qwenModelId(model: string): string {
 }
 
 export const qwenCli = {
-  modelConfig: { target: 'qwen-settings', overrides: [] },
+  legacyCliId: 'qwen-code',
+  modelConfig: { tool: 'qwen-code', target: 'qwen-settings', overrides: [] },
+  modelSupport: { endpoints: ['openai-chat-completions', 'openai-responses'] },
+  launchBinding: { kind: 'overlay-home', variable: 'QWEN_HOME' },
   id: 'qwen',
   permissionMode: {
     values: { default: 'default', plan: 'plan', 'auto-edit': 'acceptEdits', auto: 'auto', yolo: 'bypassPermissions' }
   },
+  account: { canReadAccount: true },
   externalCredentialMethods: ['openai'],
+  credentialEnvironment: ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'OPENAI_MODEL', 'DASHSCOPE_API_KEY'],
+  cliLogin: [
+    {
+      id: 'qwen-oauth',
+      args: ['--auth-type=qwen-oauth'],
+      nameKey: 'local_agents.auth_qwen_oauth',
+      hintKey: 'local_agents.auth_qwen_oauth_hint',
+      kind: 'terminal',
+      recommended: true
+    },
+    {
+      id: 'qwen-subscription',
+      args: ['--auth-type=qwen-subscription'],
+      nameKey: 'local_agents.auth_qwen_subscription',
+      hintKey: 'local_agents.auth_qwen_subscription_hint',
+      kind: 'terminal'
+    },
+    {
+      id: 'qwen-openai',
+      args: ['--auth-type=openai'],
+      nameKey: 'local_agents.auth_qwen_openai',
+      hintKey: 'local_agents.auth_qwen_openai_hint',
+      kind: 'terminal'
+    }
+  ],
   terminalArgs: [],
   loginArgs: [],
   registryId: 'qwen-code',

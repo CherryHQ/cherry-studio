@@ -40,8 +40,8 @@ and the IM `ChannelAdapterListener`), and the resulting `UIMessageChunk` stream
 is translated back into the caller's dialect by the adapter system. Models,
 knowledge, and MCP routes call their owning services directly. Client tool calls with object arguments retain their names, identities and arguments even when
 input validation fails; the client harness validates them and can return a tool error for model correction.
-Invalid non-object arguments terminate the response through its error channel because they cannot be
-represented as tool argument objects without changing their meaning. The gateway never executes client
+String-argument protocols (OpenAI Chat Completions, OpenAI Responses, and streaming Anthropic Messages) also forward non-empty invalid tool arguments as wire strings so client runtimes can reject them and return a tool error to the model.
+Object-only outputs (Gemini and non-streaming Anthropic) and empty or missing tool arguments terminate the response through its error channel because they cannot be represented as malformed tool argument objects without changing their meaning. The gateway never executes client
 tools or substitutes an empty argument object for invalid input.
 
 Chat Completions, Responses, and Anthropic Messages stream the client's tool name
@@ -358,6 +358,20 @@ The OpenAI, Anthropic, and Gemini generation routes call
      `topK`, `maxOutputTokens`, `stopSequences`).
    - `extractProviderOptions(provider, params)` → reasoning/thinking options
      (the `Provider` is loaded best-effort from `ProviderService`).
+
+   For authenticated internal requests, `utils/imageHistoryBudget.ts` then bounds
+   the inline images against the upstream's request body limit
+   (`upstreamBodyLimit`: 5 MiB for Radeon Cloud, 32 MiB otherwise).
+   `compactInlineImages` first re-encodes any image larger than 1/8 of the limit
+   as JPEG at the same pixel dimensions, so click coordinates on screenshots stay
+   valid. `pruneHistoryImages` then turns the oldest images outside the current
+   turn into a text placeholder once they exceed 5/8 of the limit, until at most
+   3/8 remain (20 and 12 MiB for 32 MiB). The current turn is every message
+   after the last assistant message, or the last user message when an assistant
+   message ends the history. The budget runs before the synthetic continuation
+   is appended. The amount removed is rounded up to
+   steps of 1/8 of the limit, so the cached prefix rarely moves. Only this request changes; the
+   caller's stored history and external callers' requests are unchanged.
 4. **Assemble overrides.** Sampling + tools + provider options are merged into a
    single `CallOverrides` object — the gateway is **assistant-agnostic**, so
    everything is passed per-request (merged at highest precedence inside

@@ -576,6 +576,96 @@ async function settleFirstTurn(f: Awaited<ReturnType<typeof fixture>>) {
   await f.handle.listeners[1].onDone(result)
 }
 
+it.each(['background work', 'pending input', 'idle declaration absent', 'remote-cancel', 'app-shutdown'])(
+  'uses normal Claude teardown with %s',
+  async (condition) => {
+    const interrupt = vi.fn(async () => {})
+    const f = await fixture(interrupt, false, 'claude-code')
+    await settleFirstTurn(f)
+    const entry = f.service['entries'].get('root')!
+    const connection = f.service['currentConnection'](entry)!
+    if (condition !== 'idle declaration absent') connection.isIdleForStop = () => true
+    if (condition === 'background work') {
+      await f.emit({ type: 'background-work-state', active: true })
+      expect(f.service.isSessionBusyForArchive('root')).toBe(true)
+    }
+    if (condition === 'pending input') {
+      const steer = savedUser(f.reply.id, 'Steer awaiting native admission')
+      entry.pendingInputs = new Map([
+        [
+          steer.id,
+          {
+            input: { message: steer },
+            nextTurn: {
+              message: steer,
+              steer: true,
+              reasoningEffort: 'default',
+              serviceTier: 'standard',
+              knowledgeBaseIds: [],
+              fastMode: false
+            },
+            generation: entry.connectionGeneration!,
+            contextId: f.context.id
+          }
+        ]
+      ])
+      expect(entry.runtimeState.execution.kind).toBe('idle')
+      expect(f.service.isSessionBusy('root')).toBe(false)
+    }
+    const reason = condition === 'remote-cancel' || condition === 'app-shutdown' ? condition : 'user-requested'
+    await f.service.stopSession('root', reason)
+
+    expect(interrupt).toHaveBeenCalledTimes(reason === 'app-shutdown' ? 0 : 1)
+    expect(f.connections.closed).toBe(1)
+  }
+)
+
+it('interrupts and closes when the host paused first and Claude still has native work', async () => {
+  const interrupt = vi.fn(async () => {})
+  const f = await fixture(interrupt, false, 'claude-code')
+  await vi.waitFor(() => expect(f.connections.sent).toHaveLength(1))
+  await f.project([text('partial', 'Partial answer')])
+  await vi.waitFor(() => expect(f.views.at(-1)?.parts).toEqual(text('', 'Partial answer').parts))
+  const paused: StreamPausedResult = { status: 'paused', isTopicDone: true, finalMessage: f.views.at(-1) }
+  for (const listener of f.handle.listeners) await listener.onPaused(paused)
+  const entry = f.service['entries'].get('root')!
+  expect(entry.runtimeState.execution.kind).toBe('idle')
+  f.service['currentConnection'](entry)!.isIdleForStop = () => false
+
+  await f.service.stopSession('root', 'user-requested')
+
+  expect(interrupt).toHaveBeenCalledOnce()
+  expect(f.connections.closed).toBe(1)
+})
+
+it('waits for the in-flight close when the session entry is already gone at Stop', async () => {
+  const f = await fixture(undefined, false, 'claude-code')
+  await settleFirstTurn(f)
+  const entry = f.service['entries'].get('root')!
+  const connection = f.service['currentConnection'](entry)!
+  const release = Promise.withResolvers<void>()
+  const close = connection.close.bind(connection)
+  using closing = vi.spyOn(connection, 'close').mockImplementation(async () => {
+    await release.promise
+    await close()
+  })
+
+  const original = f.service.closeSession('root')
+  f.service['entries'].delete('root')
+  const stopped = vi.fn()
+  const stop = f.service.stopSession('root', 'user-requested').then(stopped)
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(closing).toHaveBeenCalledOnce()
+    expect(stopped).not.toHaveBeenCalled()
+  } finally {
+    release.resolve()
+    await Promise.all([original, stop])
+  }
+  expect(stopped).toHaveBeenCalledOnce()
+  expect(f.connections.closed).toBe(1)
+})
+
 /** A user input and its reply left unsettled by an exit; Durable reports it as `native-user`. */
 function unsettledInput(parentId: string) {
   const user = messages.saveMessage({

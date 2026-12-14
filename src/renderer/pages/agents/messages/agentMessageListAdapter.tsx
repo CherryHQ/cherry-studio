@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef } from 'react'
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { dataApiService } from '@data/DataApiService'
@@ -157,6 +157,7 @@ interface AgentMessageListParams {
   openExternalUrl?: MessageListActions['openExternalUrl']
   previewInputFile?: MessageListActions['previewInputFile']
   openDiagnosticReport?: MessageListActions['openDiagnosticReport']
+  sendMessage?: MessageListActions['sendMessage']
   diagnosticReport?: DiagnosticReportConfig
   getMessageSiblings?: MessageListState['getMessageSiblings']
   setActiveBranch?: MessageListActions['setActiveBranch']
@@ -231,6 +232,7 @@ export function useAgentMessageListProviderValue({
   openExternalUrl,
   openDiagnosticReport,
   diagnosticReport,
+  sendMessage,
   deleteMessage,
   getMessageSiblings,
   setActiveBranch,
@@ -298,6 +300,12 @@ export function useAgentMessageListProviderValue({
     () => new Map(timeline.rows.map((row) => [row.id, row.sourceMessageId ?? row.id])),
     [timeline.rows]
   )
+  const sourceIdsRef = useRef(sourceIds)
+  const partsByMessageIdRef = useRef(partsByMessageId)
+  useLayoutEffect(() => {
+    sourceIdsRef.current = sourceIds
+    partsByMessageIdRef.current = partsByMessageId
+  }, [partsByMessageId, sourceIds])
   const partialSegments = useMemo(
     () => new Set(timeline.rows.filter((row) => row.isRunBoundary === false).map((row) => row.id)),
     [timeline.rows]
@@ -349,6 +357,7 @@ export function useAgentMessageListProviderValue({
           waitingForModel,
           ...(row.sourceMessageId && { parentId: null }),
           sourceMessageId: row.sourceMessageId,
+          ...(row.isFilteredSlice && { isFilteredSlice: true }),
           isBeforeLatestRunInput: row.isBeforeLatestRunInput,
           isRunBoundary: row.isRunBoundary,
           ...(row.isRunBoundary === false && { stats: undefined })
@@ -562,6 +571,7 @@ export function useAgentMessageListProviderValue({
       getMessageSiblings: getMessageSiblings
         ? (id) => (partialSegments.has(id) ? null : getMessageSiblings(sourceIds.get(id) ?? id))
         : undefined,
+      isAgentToolFlowActive,
       messages: messageItems,
       partsByMessageId: timeline.parts,
       streamingLayers: displayStreamingLayers,
@@ -596,6 +606,7 @@ export function useAgentMessageListProviderValue({
     [
       getMessageActivityState,
       getMessageSiblings,
+      isAgentToolFlowActive,
       partialSegments,
       sourceIds,
       timeline.rows,
@@ -624,10 +635,10 @@ export function useAgentMessageListProviderValue({
       void EventEmitter.emit(EVENT_NAMES.RESTORE_AGENT_COMPOSER_MESSAGE, {
         topicId: topic.id,
         messageId: message.id,
-        parts: messagePartsAt(partsByMessageId, message.id) ?? [],
+        parts: messagePartsAt(partsByMessageIdRef.current, message.id) ?? [],
         send
       }),
-    [partsByMessageId, topic.id]
+    [topic.id]
   )
 
   const actions = useMemo<MessageListActions>(
@@ -654,7 +665,7 @@ export function useAgentMessageListProviderValue({
             label: t('agent_session_fork.label'),
             availability: (message) =>
               agentSessionForkAvailability(t, message, historyActions?.[message.sourceMessageId ?? message.id]),
-            run: (id) => forkSession(sourceIds.get(id) ?? id)
+            run: (id) => forkSession(sourceIdsRef.current.get(id) ?? id)
           }
         : undefined,
       loadOlder,
@@ -677,7 +688,10 @@ export function useAgentMessageListProviderValue({
         ? (input) =>
             respondToolApproval({
               ...input,
-              match: { ...input.match, messageId: sourceIds.get(input.match.messageId) ?? input.match.messageId }
+              match: {
+                ...input.match,
+                messageId: sourceIdsRef.current.get(input.match.messageId) ?? input.match.messageId
+              }
             })
         : undefined,
       resolvePath,
@@ -686,8 +700,8 @@ export function useAgentMessageListProviderValue({
       openArtifactFile,
       previewInputFile,
       openDiagnosticReport: normalInteractionsEnabled ? openDiagnosticReport : undefined,
+      sendMessage: normalInteractionsEnabled ? sendMessage : undefined,
       openCitationsPanel,
-      isAgentToolFlowActive,
       openAgentToolFlow,
       abortTool,
       bindMessageRuntime,
@@ -699,7 +713,6 @@ export function useAgentMessageListProviderValue({
     }),
     [
       forkSession,
-      sourceIds,
       setActiveBranch,
       startEditing,
       editBusy,
@@ -730,9 +743,9 @@ export function useAgentMessageListProviderValue({
       openArtifactFile,
       previewInputFile,
       openDiagnosticReport,
+      sendMessage,
       openBrowserUrl,
       openExternalUrl,
-      isAgentToolFlowActive,
       openAgentToolFlow,
       openPath,
       respondToolApproval,

@@ -4,6 +4,7 @@ import { isDataUIPart, isToolUIPart } from 'ai'
 import {
   and,
   asc,
+  count,
   desc,
   eq,
   getTableColumns,
@@ -41,6 +42,7 @@ import {
   type InsertAgentSessionMessageRow as InsertSessionMessageRow
 } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -53,9 +55,11 @@ import { timestampToISO } from '@data/services/utils/rowMappers'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { orderAgentTimelineParts } from '@main/utils/agentTimelineOrder'
+import { normalizeStoredMessagePartsWithIds } from '@main/utils/legacyPartNormalizer'
 import { projectMessagePartForRenderer, projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
 import { asMessagePartId, MessagePartBody, type MessagePartId, newMessagePartId } from '@main/utils/MessagePartBody'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
+import { synthesizeLegacyHistoryTaskPlans } from '@main/utils/taskPlanProjection'
 import {
   extractFtsTokens,
   extractMatchTerms,
@@ -141,6 +145,7 @@ import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordS
 import { presentCodexHistory } from './importedCodexText'
 import { presentClaudeHistory, presentImportedTools } from './importedHistoryText'
 import {
+  isCodexSetupMessageSql,
   messageProvenanceSql,
   setMessageProvenanceTx,
   deleteMessageProvenanceTx,
@@ -1622,6 +1627,7 @@ export class AgentSessionMessageService {
     return {
       session: snapshot.session,
       workspace: snapshot.workspace,
+      environment: snapshot.environment,
       user: snapshot.user,
       version: snapshot.version,
       plan: { ...snapshot.plan, [editVersion]: snapshot.version },
@@ -1634,9 +1640,14 @@ export class AgentSessionMessageService {
   private readEditVersionTx(tx: DbOrTx, sessionId: string, messageId: string) {
     this.assertActiveSession(tx, sessionId)
     const source = tx
-      .select({ session: sessionTable, workspace: agentWorkspaceTable })
+      .select({
+        session: sessionTable,
+        workspace: agentWorkspaceTable,
+        environment: agentWorkspaceEnvironmentTable
+      })
       .from(sessionTable)
       .innerJoin(agentWorkspaceTable, eq(sessionTable.workspaceId, agentWorkspaceTable.id))
+      .leftJoin(agentWorkspaceEnvironmentTable, eq(sessionTable.environmentId, agentWorkspaceEnvironmentTable.id))
       .where(eq(sessionTable.id, sessionId))
       .get()!
     const resolution = this.readRunHistoryTx(tx, sessionId).edit(messageId)
@@ -2267,6 +2278,27 @@ export class AgentSessionMessageService {
     return rows.map((row) => ({ id: row.id, updatedAt: timestampToISO(row.updatedAt) }))
   }
 
+  countSessionUserTurns(sessionId: string): number {
+    const database = application.get('DbService').getDb()
+    this.assertActiveSession(database, sessionId)
+    const head = getAgentSessionHead(database, sessionId)
+    if (!head) return 0
+
+    return database
+      .select({ total: count() })
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          eq(sessionMessagesTable.role, 'user'),
+          inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, head)),
+          sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`,
+          not(isCodexSetupMessageSql())
+        )
+      )
+      .get()!.total
+  }
+
   /**
    * Cursor-paginated message read. Walks newest-first; an absent cursor
    * returns the most recent page, each `nextCursor` walks one page older.
@@ -2409,22 +2441,49 @@ export class AgentSessionMessageService {
       else siblingsByParent.set(sibling.parentId, [sibling.id])
     }
     const hydratedRows = deferToolOutputs ? storedRows : hydrateAgentSessionMessageRowsTx(database, storedRows)
-    return hydratedRows.map((row) => {
+    const prepared = hydratedRows.map((row) => {
       const entity = this.rowToEntity(row)
-      if (deferToolOutputs && entity.role === 'assistant' && entity.data.parts) {
+      let partIds = row.partIds
+      let partPositions = row.partPositions
+      let parts = entity.data.parts
+      if (deferToolOutputs && parts) {
+        const normalized = normalizeStoredMessagePartsWithIds(parts, row.partIds, row.partPositions)
+        parts = normalized.parts
+        partIds = normalized.partIds
+        partPositions = normalized.partPositions
+      }
+      return {
+        row,
+        entity,
+        historyItem: {
+          id: entity.id,
+          role: entity.role,
+          createdAt: row.createdAt,
+          parts,
+          partIds,
+          partPositions
+        }
+      }
+    })
+
+    const planItems = prepared.map(({ historyItem }) => historyItem)
+    synthesizeLegacyHistoryTaskPlans(planItems)
+
+    return prepared.map(({ row, entity }, index) => {
+      const item = planItems[index]
+      if (item.parts !== undefined) {
+        const parts =
+          deferToolOutputs && entity.role === 'assistant'
+            ? projectMessagePartsForRenderer(item.parts, buildAgentSessionTopicId(sessionId), entity.id, item.partIds)
+            : item.parts
         entity.data = {
           ...entity.data,
-          parts: projectMessagePartsForRenderer(
-            entity.data.parts,
-            buildAgentSessionTopicId(sessionId),
-            entity.id,
-            row.partIds
-          )
+          parts
         }
       }
       return {
         ...entity,
-        ...(row.partIds && { partIds: row.partIds, partPositions: row.partPositions }),
+        ...(item.partIds && { partIds: item.partIds, partPositions: item.partPositions }),
         siblings: siblingsByParent.get(row.parentId) ?? []
       }
     })
@@ -3625,6 +3684,7 @@ export class AgentSessionMessageService {
     targetAgentId?: string
     sessionName: string
     workspace: AgentSessionWorkspaceSource
+    environmentId?: string | null
     content: string
   }): { session: AgentSessionEntity; message: AgentSessionMessageEntity } {
     const content = input.content.trim()
@@ -3634,11 +3694,20 @@ export class AgentSessionMessageService {
     const message = withSqliteErrors(
       () =>
         application.get('DbService').withWriteTx((tx) => {
-          agentSessionService.createTx(tx, sessionId, {
-            agentId: input.targetAgentId ?? input.senderAgentId,
-            name: input.sessionName,
-            workspace: input.workspace
-          })
+          agentSessionService.createTx(
+            tx,
+            sessionId,
+            {
+              agentId: input.targetAgentId ?? input.senderAgentId,
+              name: input.sessionName,
+              workspace: input.workspace
+            },
+            'conversation',
+            Date.now(),
+            null,
+            null,
+            input.environmentId ?? null
+          )
           return this.acceptSessionDeliveryTx(tx, {
             senderAgentId: input.senderAgentId,
             senderSessionId: input.senderSessionId,
@@ -4551,60 +4620,27 @@ export class AgentSessionMessageService {
     const applied = application.get('DbService').withWriteTx((tx) => {
       const existingRow = this.findExistingMessageRow(tx, sessionId, messageId)
       if (!existingRow) return false
-
-      const existing = this.rowToEntity(existingRow)
-      const parts = (existing.data.parts ?? []).map((part): CherryMessagePart => {
-        if (
-          !isToolUIPart(part) ||
-          part.state !== 'output-error' ||
-          part.approval?.id !== decision.approvalId ||
-          part.approval.approved !== undefined
-        )
-          return part
-        return { ...part, errorText: undefined, state: 'approval-requested', approval: { id: decision.approvalId } }
-      })
-      const hasPendingApproval = parts.some(
-        (part) =>
-          isToolUIPart(part) &&
-          part.state === 'approval-requested' &&
-          part.approval.id === decision.approvalId &&
-          (delivery === 'live' || !NativeInteractionInputSchema.safeParse(part.input).success)
-      )
-      if (!hasPendingApproval) return false
-
-      const updatedAt = Date.now()
-      const nextParts = applyApprovalDecisions(parts, [decision])
-      tx.update(sessionMessagesTable)
-        .set({ updatedAt })
-        .where(and(eq(sessionMessagesTable.id, messageId), eq(sessionMessagesTable.sessionId, sessionId)))
-        .run()
-      replaceAgentSessionMessagePartsTx(tx, {
-        sessionId,
-        messageId,
-        body: MessagePartBody.fromParallel(nextParts, readAgentSessionMessagePartIdsTx(tx, messageId), undefined, {
-          sessionId,
-          messageId
-        }),
-        timestampMs: updatedAt
-      })
-      agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
-      agentSessionService.advanceLastActivityAtTx(tx, sessionId, updatedAt)
-      return true
+      return this.applyToolApprovalDecisionOnRowTx(tx, sessionId, existingRow, decision, delivery)
     })
 
-    if (applied) {
-      agentSessionService.notifyReadModelChange([sessionId], 'projection')
-      notifyDataApiDataChange([
-        {
-          endpoint: '/agent-sessions/:sessionId/messages',
-          kind: 'projection',
-          routeParams: { sessionId },
-          entityIds: [messageId]
-        }
-      ])
-      agentSessionService.notifySessionUpdated(sessionId)
-    }
+    if (applied) this.notifyToolApprovalChange(sessionId, messageId)
     return applied
+  }
+
+  /**
+   * Settle a persisted `approval-requested` card identified only by `(sessionId, approvalId)`
+   * (for example, when a permission-mode switch resolves a parked approval without a UI click).
+   */
+  applyPendingToolApprovalDecision(sessionId: string, decision: ApprovalDecision): boolean {
+    const appliedMessageId = application.get('DbService').withWriteTx((tx) => {
+      const parkedRow = this.findPendingApprovalMessageRowTx(tx, sessionId, decision.approvalId)
+      if (!parkedRow) return null
+      return this.applyToolApprovalDecisionOnRowTx(tx, sessionId, parkedRow, decision, 'live') ? parkedRow.id : null
+    })
+
+    if (!appliedMessageId) return false
+    this.notifyToolApprovalChange(sessionId, appliedMessageId)
+    return true
   }
 
   /**
@@ -4616,24 +4652,10 @@ export class AgentSessionMessageService {
    */
   retireAbandonedApproval(sessionId: string, approvalId: string, errorText: string): boolean {
     const retired = application.get('DbService').withWriteTx((tx) => {
-      const [parkedRow] = tx
-        .select()
-        .from(sessionMessagesTable)
-        .where(
-          and(
-            eq(sessionMessagesTable.sessionId, sessionId),
-            sql<boolean>`exists (
-              select 1 from agent_session_message_part as part
-              where part.message_id = ${sessionMessagesTable.id} and json_extract(part.payload, '$.state') = 'approval-requested'
-                and json_extract(part.payload, '$.approval.id') = ${approvalId}
-            )`
-          )
-        )
-        .limit(1)
-        .all()
+      const parkedRow = this.findPendingApprovalMessageRowTx(tx, sessionId, approvalId)
       if (!parkedRow) return null
 
-      const parked = this.rowToEntity(this.withParts(tx, parkedRow))
+      const parked = this.rowToEntity(parkedRow)
       const updatedAt = Date.now()
       // The part keeps every field it was parked with; only its state leaves the approval machine.
       const parts = (parked.data.parts ?? []).map((part): CherryMessagePart => {
@@ -4658,17 +4680,87 @@ export class AgentSessionMessageService {
     })
 
     if (!retired) return false
+    this.notifyToolApprovalChange(sessionId, retired)
+    return true
+  }
+
+  private findPendingApprovalMessageRowTx(tx: DbOrTx, sessionId: string, approvalId: string) {
+    const [parkedRow] = tx
+      .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          sql<boolean>`exists (
+            select 1 from agent_session_message_part as part
+            where part.message_id = ${sessionMessagesTable.id} and json_extract(part.payload, '$.state') = 'approval-requested'
+              and json_extract(part.payload, '$.approval.id') = ${approvalId}
+          )`
+        )
+      )
+      .limit(1)
+      .all()
+    return parkedRow ? this.withParts(tx, parkedRow) : null
+  }
+
+  private applyToolApprovalDecisionOnRowTx(
+    tx: DbOrTx,
+    sessionId: string,
+    existingRow: ReturnType<AgentSessionMessageService['withParts']>,
+    decision: ApprovalDecision,
+    delivery: 'live' | 'undelivered'
+  ): boolean {
+    const existing = this.rowToEntity(existingRow)
+    const parts = (existing.data.parts ?? []).map((part): CherryMessagePart => {
+      if (
+        !isToolUIPart(part) ||
+        part.state !== 'output-error' ||
+        part.approval?.id !== decision.approvalId ||
+        part.approval.approved !== undefined
+      )
+        return part
+      return { ...part, errorText: undefined, state: 'approval-requested', approval: { id: decision.approvalId } }
+    })
+    const hasPendingApproval = parts.some(
+      (part) =>
+        isToolUIPart(part) &&
+        part.state === 'approval-requested' &&
+        part.approval.id === decision.approvalId &&
+        (delivery === 'live' || !NativeInteractionInputSchema.safeParse(part.input).success)
+    )
+    if (!hasPendingApproval) return false
+
+    const updatedAt = Date.now()
+    const nextParts = applyApprovalDecisions(parts, [decision])
+    tx.update(sessionMessagesTable)
+      .set({ updatedAt })
+      .where(and(eq(sessionMessagesTable.id, existing.id), eq(sessionMessagesTable.sessionId, sessionId)))
+      .run()
+    replaceAgentSessionMessagePartsTx(tx, {
+      sessionId,
+      messageId: existing.id,
+      body: MessagePartBody.fromParallel(nextParts, readAgentSessionMessagePartIdsTx(tx, existing.id), undefined, {
+        sessionId,
+        messageId: existing.id
+      }),
+      timestampMs: updatedAt
+    })
+    agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
+    agentSessionService.advanceLastActivityAtTx(tx, sessionId, updatedAt)
+    return true
+  }
+
+  private notifyToolApprovalChange(sessionId: string, messageId: string): void {
     agentSessionService.notifyReadModelChange([sessionId], 'projection')
     notifyDataApiDataChange([
       {
         endpoint: '/agent-sessions/:sessionId/messages',
         kind: 'projection',
         routeParams: { sessionId },
-        entityIds: [retired]
+        entityIds: [messageId]
       }
     ])
     agentSessionService.notifySessionUpdated(sessionId)
-    return true
   }
 }
 

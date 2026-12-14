@@ -11,7 +11,7 @@ import { openClawCli } from '@cherrystudio/agent-runtime-openclaw-acp/cli'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
-import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isWin } from '@main/core/platform'
 import { t } from '@main/i18n'
 import { atomicWriteFile, remove, removeDir } from '@main/utils/file'
@@ -480,6 +480,7 @@ function isVertexProvider(provider: Provider): provider is VertexProvider {
 
 @Injectable('OpenClawService')
 @ServicePhase(Phase.WhenReady)
+@DependsOn(['ProcessManager'])
 export class OpenClawService extends BaseService {
   private gatewayStatus: GatewayStatus = 'stopped'
   private gatewayPort: number = DEFAULT_GATEWAY_PORT
@@ -1103,6 +1104,26 @@ export class OpenClawService extends BaseService {
     if (port !== undefined) this.gatewayPort = port
 
     try {
+      const running = this.gatewayProcess
+      const runningSelection = running?.launch?.selection ?? null
+      // Opening WebUI can retain a healthy gateway without rerunning launch preflight.
+      if (
+        running?.port === this.gatewayPort &&
+        running.child.exitCode === null &&
+        running.child.signalCode === null &&
+        !running.stopping &&
+        runningSelection === this.desiredGatewaySelection() &&
+        (await this.checkGatewayHealth()).status === 'healthy' &&
+        this.gatewayProcess === running &&
+        this.gatewayPort === running.port &&
+        !running.stopping &&
+        runningSelection === this.desiredGatewaySelection()
+      ) {
+        if (retain) running.retained = true
+        this.setGatewayStatus('running')
+        return { success: true }
+      }
+
       const runtime = await this.resolveOpenClawRuntime()
       await this.ensureFormalConfigValid(runtime)
 
@@ -1249,7 +1270,7 @@ export class OpenClawService extends BaseService {
     removeEnvProxy(env)
     let proc: ChildProcess
     try {
-      proc = crossPlatformSpawn(openclawPath, args, {
+      proc = application.get('ProcessManager').spawn('openclaw-gateway', openclawPath, args, {
         // OpenClaw's own auto-updater would swap the binary underneath us, desyncing the
         // version BinaryManager installed and reports. This is OpenClaw's documented kill
         // switch, scoped to the gateway process we spawn.

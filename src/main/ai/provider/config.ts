@@ -49,13 +49,16 @@ import {
   headersWithoutCredentials,
   routeToEndpoint
 } from '../utils/provider'
+import { withReasoningParamFallback } from '../utils/reasoningParamFallback'
 import { normalizeArkResponsesResponse, stripArkUnsupportedIncludes } from './ark'
 import { generateSignature } from './cherryai'
 import { buildCherryCloudProviderConfig, ModelUnavailableError } from './cherryCloud'
 import { buildCodexRequestHeaders, coerceCodexRequestBody } from './codex'
+import { getCodexClientVersion } from './codexClientVersion'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
 import type { ServingAuthMethod, ServingCredentialReceipt } from './credential'
 import { normalizeComfyuiBaseUrl } from './custom/comfyui/comfyuiHttp'
+import { normalizeDashScopeResponsesCallIds } from './custom/dashscope/dashscopeResponsesCallIds'
 import { appendDashScopeWebExtractor } from './custom/dashscope/dashscopeWebExtractor'
 import { dmxapiUsesCustomTransport } from './custom/dmxapi/dmxapiImageRouting'
 import { resolveAiSdkProviderId, type ResolvedEndpoint, resolveEffectiveEndpoint } from './endpoint'
@@ -362,8 +365,13 @@ export async function resolveProviderAiSdkConfig(
             imageBaseURL: deriveImageBaseURL(ctx.actualProvider)
           }
         }
-        config.providerSettings.fetch = (input: RequestInfo | URL, init?: RequestInit) =>
-          customFetch(input, { ...init, body: appendDashScopeWebExtractor(init?.body) })
+        config.providerSettings.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+          const body = appendDashScopeWebExtractor(init?.body)
+          return customFetch(input, {
+            ...init,
+            body: ctx.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES ? normalizeDashScopeResponsesCallIds(body) : body
+          })
+        }
         return config
       })
     },
@@ -455,7 +463,10 @@ export async function resolveProviderAiSdkConfig(
   // (ProxyService → session.setProxy) applies to provider HTTP traffic. Builders
   // that install their own fetch wrapper (e.g. CherryAI request signing) compose
   // on top of customFetch; `??=` preserves them rather than clobbering them.
-  config.providerSettings.fetch ??= customFetch
+  // The outer wrap retries once without reasoning parameters when an
+  // OpenAI-compatible endpoint 400s on them (#24593); it is a pass-through for
+  // every other request and response.
+  config.providerSettings.fetch = withReasoningParamFallback(config.providerSettings.fetch ?? customFetch)
 
   return {
     config,
@@ -468,7 +479,7 @@ export async function resolveProviderAiSdkConfig(
 async function buildCopilotConfig(ctx: BuilderContext): Promise<ProviderConfig<'github-copilot-openai-compatible'>> {
   const storedHeaders = {} // TODO: read from PreferenceService if copilot headers are persisted
   const headers = mergeHeaders(COPILOT_DEFAULT_HEADERS, storedHeaders)
-  const token = ctx.routeOnly ? '' : (await copilotService.getToken(null as any, headers)).token
+  const token = ctx.routeOnly ? '' : (await copilotService.getToken(headers)).token
 
   return {
     providerId: 'github-copilot-openai-compatible',
@@ -525,7 +536,7 @@ function buildCodexConfig(ctx: BuilderContext): ProviderConfig<'openai'> {
   }
 }
 
-function buildCodexFetch() {
+export function buildCodexFetch() {
   // Token fetch + not-signed-in guard + 401 force-refresh retry live in
   // OAuthRuntimeService.authenticatedFetch; this wrapper only shapes the codex
   // request (headers + body coercion), re-applied with the fresh token on retry.
@@ -536,10 +547,11 @@ function buildCodexFetch() {
         input,
         init: {
           ...init,
-          headers: buildCodexRequestHeaders(init?.headers, {
-            accessToken: creds.accessToken,
-            accountId: creds.accountId ?? null
-          }),
+          headers: buildCodexRequestHeaders(
+            init?.headers,
+            { accessToken: creds.accessToken, accountId: creds.accountId ?? null },
+            getCodexClientVersion()
+          ),
           body: coerceCodexRequestBody(init?.body)
         }
       }),
@@ -623,7 +635,13 @@ async function buildCherryAIConfig(ctx: BuilderContext): Promise<ProviderConfig<
         // The built-in free model needs a Cherry AI sign-in for conversations; utility tasks run signed out.
         if (!ctx.utilityTask) {
           const { phase } = await application.get('CherryCloudService').getStatus()
-          if (phase !== 'signed-in') throw new ModelUnavailableError(t('chat.cherryai.sign_in_required'))
+          if (phase !== 'signed-in') {
+            // Same identity as OAuthAuthenticationRequiredError; the renderer routes managed Cherry providers to Account settings.
+            throw Object.assign(new ModelUnavailableError(t('chat.cherryai.sign_in_required')), {
+              i18nKey: 'chat.provider_sign_in_required',
+              providerId: CHERRYAI_PROVIDER_ID
+            })
+          }
         }
         const signature = generateSignature({
           method: 'POST',
@@ -900,8 +918,32 @@ function buildAzureConfig(
   }
 }
 
+function stripGroqReasoningHistory(body: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(body.messages)) return body
+
+  const messages = body.messages.map((message: unknown) => {
+    if (
+      !message ||
+      typeof message !== 'object' ||
+      !('role' in message) ||
+      message.role !== 'assistant' ||
+      !('reasoning_content' in message)
+    ) {
+      return message
+    }
+    const stripped: Record<string, unknown> = { ...message }
+    delete stripped.reasoning_content
+    return stripped
+  })
+  return { ...body, messages }
+}
+
 function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'openai-compatible'> {
   const commonOptions = buildCommonOptions(ctx)
+  const isDirectGroqChat =
+    (ctx.endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ||
+      (ctx.endpointType === undefined && ctx.aiSdkProviderId === 'openai-compatible')) &&
+    URL.parse(ctx.baseConfig.baseURL)?.origin === 'https://api.groq.com'
 
   return {
     providerId: 'openai-compatible',
@@ -910,7 +952,8 @@ function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'opena
       ...ctx.baseConfig,
       ...commonOptions,
       name: ctx.actualProvider.id,
-      includeUsage: resolveEndpointDialect(ctx.actualProvider, ctx.endpointType).streamOptions
+      includeUsage: resolveEndpointDialect(ctx.actualProvider, ctx.endpointType).streamOptions,
+      ...(isDirectGroqChat && { transformRequestBody: stripGroqReasoningHistory })
     }
   }
 }

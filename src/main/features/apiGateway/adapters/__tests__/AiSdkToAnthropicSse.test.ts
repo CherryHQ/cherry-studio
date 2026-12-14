@@ -876,8 +876,8 @@ describe('AiSdkToAnthropicSse', () => {
   })
 })
 
-it.each([null, undefined, [], true, 42, 'invalid json'])(
-  'rejects non-object tool input without fabricating arguments: %j',
+it.each([undefined, '', '   '])(
+  'rejects empty or missing tool-input-error without fabricating arguments: %j',
   (input) => {
     const adapter = new AiSdkToAnthropicSse({ model: 'test-model' })
     expect(() =>
@@ -891,6 +891,55 @@ it.each([null, undefined, [], true, 42, 'invalid json'])(
     ).toThrow('Invalid tool arguments')
   }
 )
+
+describe('raw malformed tool-input-error forwarding', () => {
+  it('forwards malformed JSON via input_json_delta during streaming and skips replay when unparseable', async () => {
+    const raw = '{"path": "/tmp/az_ax2.png", "intent": "确认"'
+    const captureReplay = vi.fn()
+    const adapter = new AiSdkToAnthropicSse({ model: 'test-model', captureReplay })
+    const events = await collectEvents(
+      adapter.transform(
+        createMockStream([
+          { type: 'tool-input-start', toolCallId: 'call-1', toolName: 'read' },
+          { type: 'tool-input-delta', toolCallId: 'call-1', inputTextDelta: '{"path": "/tmp/az_ax2.png",' },
+          {
+            type: 'tool-input-error',
+            toolCallId: 'call-1',
+            toolName: 'read',
+            input: raw,
+            errorText: 'JSON parsing failed'
+          },
+          { type: 'finish', finishReason: 'tool-calls' }
+        ])
+      )
+    )
+    const partials = events.flatMap((event) =>
+      event.type === 'content_block_delta' && event.delta.type === 'input_json_delta' ? [event.delta.partial_json] : []
+    )
+    expect(partials.join('')).toBe(raw)
+    expect(events).toContainEqual(expect.objectContaining({ type: 'content_block_stop' }))
+    expect(captureReplay).not.toHaveBeenCalled()
+    expect(() => adapter.buildNonStreamingResponse()).toThrow('Invalid tool arguments for read: expected an object')
+  })
+
+  it.each([null, [], true, 42, '{}', '{"path":"/tmp/az_ax2.png"'])(
+    'rejects non-object tool_use input %j when building non-streaming response',
+    (input) => {
+      const adapter = new AiSdkToAnthropicSse({ model: 'test-model' })
+      adapter.transformChunk({
+        type: 'tool-input-error',
+        toolCallId: 'bad-input',
+        toolName: 'read_file',
+        input,
+        errorText: 'Invalid tool arguments'
+      })
+      adapter.transformChunk({ type: 'finish', finishReason: 'tool-calls' })
+      expect(() => adapter.buildNonStreamingResponse()).toThrow(
+        'Invalid tool arguments for read_file: expected an object'
+      )
+    }
+  )
+})
 
 it('completes an other finish reason successfully', async () => {
   const adapter = new AiSdkToAnthropicSse({ model: 'test:model' })

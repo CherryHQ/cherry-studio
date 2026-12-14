@@ -110,7 +110,8 @@ async function openAccountMenu(page: Page): Promise<Locator> {
 
 export async function openHelpMenu(page: Page): Promise<void> {
   const accountMenu = await openAccountMenu(page)
-  await accountMenu.getByRole('button', { name: /^(Help|帮助)$/ }).click()
+  // 账户面板入口统一是 DropdownMenuItem（role=menuitem），Help 与 Settings 同款，按标签前缀匹配
+  await accountMenu.getByRole('menuitem', { name: /^(Help|帮助)/ }).click({ timeout: 5_000 })
 }
 
 export async function selectSidebarApp(page: Page, name: string): Promise<void> {

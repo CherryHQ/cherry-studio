@@ -471,6 +471,7 @@ export const aiRequestSchemas = {
           serviceTier: ServiceTierSelectionSchema.optional(),
           fastMode: z.boolean().optional(),
           followUp: z.boolean().optional(),
+          oneShot: z.boolean().optional(),
           resendUnsentMessageId: z.uuid().optional()
         }),
         z.object({
@@ -649,7 +650,11 @@ export const aiRequestSchemas = {
     output: LocalAgentInstallResultSchema
   }),
   'ai.local_agents.subscription_usage': defineRoute({
-    input: z.strictObject({ agentId: z.string().min(1), sessionId: z.string().min(1).optional() }),
+    input: z.strictObject({
+      agentId: z.string().min(1),
+      sessionId: z.string().min(1).optional(),
+      force: z.boolean().optional()
+    }),
     output: z.discriminatedUnion('status', [
       z.object({
         status: z.literal('available'),
@@ -854,6 +859,10 @@ export const aiRequestSchemas = {
     input: z.strictObject({ sessionId: z.string().min(1) }),
     output: AgentSessionEntitySchema
   }),
+  'ai.agent.session.reassign': defineRoute({
+    input: z.strictObject({ sessionId: z.string().min(1), agentId: z.string().min(1) }),
+    output: AgentSessionEntitySchema
+  }),
   'ai.agent.session.delete_permanently': defineRoute({
     input: z.strictObject({ sessionIds: z.array(z.string().min(1)).min(1).max(200) }),
     output: z.strictObject({ deletedIds: z.array(z.string()) })
@@ -987,6 +996,10 @@ export type AiEventSchemas = {
   'ai.local_agents.auth_prompt': { requestId: string; url?: string; code?: string }
   'ai.local_agents.auth_consent': { requestId: string; promptId: string; prompt?: { url: string; message: string } }
   'ai.local_agents.notice': { sessionId: string; notice: LocalAgentNotice }
+  'ai.local_agents.subscription_usage_updated': {
+    agentId: string
+    usage: SubscriptionUsageResult
+  }
   'ai.local_agents.session_updated': LocalAgentSessionView & {
     sessionId: string
     restoreUnavailable?: boolean

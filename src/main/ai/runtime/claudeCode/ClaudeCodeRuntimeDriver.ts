@@ -7,6 +7,7 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { loggerService } from '@logger'
 import { logAiFailure } from '@main/ai/errorReporting'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { ClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { t } from '@main/i18n'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -32,6 +33,7 @@ import { forkClaudeSession } from './claudeFork'
 import { ClaudeSdkConnection } from './ClaudeSdkConnection'
 import { classifyClaudeFailure } from './failureFacts'
 import { ClaudeForkCheckpointSchema } from './forkCheckpoint'
+import { assertSandboxSettingsUnchanged } from './sandboxSettings'
 import {
   AgentSessionWorkspaceError,
   disposeToolPolicySnapshot,
@@ -57,6 +59,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
   private toolPolicySnapshot?: ClaudeAgentToolPolicySnapshot
   /** Staleness identity captured by the materialized request; live facts advance during reconcile. */
   private connectionConfig?: ConnectionConfig
+  private sandboxed = false
   /** Serializes reconciles per connection so push/pull can't interleave SDK and snapshot writes. */
   private reconcileChain: Promise<unknown> = Promise.resolve()
 
@@ -78,7 +81,8 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       this.input.knowledgeBaseIds,
       this.input.serviceTier,
       this.input.headless === true,
-      this.input.permissionModeOverride
+      this.input.permissionModeOverride,
+      this.input.useAgentDefaultModel === true
     )
     if (!request) {
       throw new Error(`Unable to build Claude Code query options for agent session ${this.input.sessionId}`)
@@ -86,6 +90,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
     this.connectionConfig = request.connectionConfig
     this.approvalEmitter = request.settings.approvalEmitter
     this.assistantFileToolsEnabled = Boolean(request.settings.mcpServers?.['assistant-files'])
+    this.sandboxed = request.options.sandbox !== undefined
     this.context = this.prepareContext(
       request.options.env,
       storedResume ?? request.options.resume ?? this.input.nativeSessionId,
@@ -178,7 +183,8 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       input.knowledgeBaseIds,
       input.serviceTier,
       input.headless === true,
-      input.permissionModeOverride
+      input.permissionModeOverride,
+      input.useAgentDefaultModel === true
     )
     if (!derived.ok) return 'invalid'
     const baseline = this.connectionConfig
@@ -201,6 +207,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
           this.toolPolicySnapshot?.setPermissionMode(fresh.live.toolPolicy.permissionMode ?? undefined)
         }
         await this.toolPolicySnapshot?.update(agent)
+        await toolApprovalRegistry.reevaluate(this.input.sessionId)
       } catch (error) {
         logger.warn('Live tool-policy apply failed during reconcile', { sessionId: this.input.sessionId, error })
         return 'failed'
@@ -219,6 +226,11 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       return 'rebuild'
     }
     return patched ? 'patched' : 'current'
+  }
+
+  // Asks the running CLI each turn: only it knows the settings tiers it loaded, and they can change.
+  protected async checkInput(): Promise<void> {
+    if (this.sandboxed) assertSandboxSettingsUnchanged(await this.handle!.claude.settings())
   }
 
   protected disposeSettings() {
