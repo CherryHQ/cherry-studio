@@ -1331,6 +1331,63 @@ required service tier.`
     }
   )
 
+  it('shows a gateway pool balance rejection with its retry instruction instead of network or recharge advice', () => {
+    const providerMessage = 'No pool key with enough balance for this request. Retry shortly.'
+    const rejection = `400: ${JSON.stringify({ error: { message: providerMessage, type: 'server_error', code: 'bad_request' } })}`
+    const error = serializeError(new Error(rejection))
+    for (const key of ['error.diagnosis.bad_request', 'error.diagnosis.stream', 'error.diagnosis.quota'] as const) {
+      mocks.translations.set(key, enUS[key])
+    }
+
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+    expect(screen.getByText(providerMessage, { exact: false })).toBeVisible()
+    expect(screen.queryByText(enUS['error.diagnosis.stream'])).not.toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.diagnosis.quota'])).not.toBeInTheDocument()
+  })
+
+  it('explains a disabled Chat Completions endpoint and opens the rejected model provider settings', async () => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations = new Map(Object.entries(enUS))
+    const error = serializeError(
+      new Error('400: {"error":{"code":"chat_completions_disabled","message":"请使用 Responses API"}}')
+    )
+    render(
+      <ErrorBlock
+        partId="part-1"
+        error={error}
+        message={{ ...message, model: { id: 'custom::model', name: 'Model', provider: 'custom' } }}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.diagnosis.chat_completions_disabled'])).toBeVisible()
+    await userEvent.setup().click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=custom')
+  })
+
+  it.each([
+    ['en', enUS],
+    ['zh-CN', zhCN]
+  ] as const)('shows image rejection remedies in %s while keeping provider detail', (_language, catalog) => {
+    const key = 'error.diagnosis.image_input_rejected'
+    mocks.translations.set(key, catalog[key])
+    const detail = 'The model is not a VLM (Vision Language Model). Please use text-only prompts.'
+    const error = serializeError(
+      new APICallError({
+        message: detail,
+        statusCode: 400,
+        responseBody: JSON.stringify({ code: 20041, message: detail }),
+        url: 'https://api.siliconflow.cn/v1/chat/completions',
+        requestBodyValues: {}
+      })
+    )
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+    expect(screen.getByText(catalog[key])).toBeVisible()
+    expect(screen.getByText(detail, { exact: false })).toBeVisible()
+  })
+
   describe('image-fetch provider failures (#27372)', () => {
     const imageDetail = 'Could not fetch the supplied image: connection reset by the image server'
     const streamDetail = `400: ${imageDetail}`

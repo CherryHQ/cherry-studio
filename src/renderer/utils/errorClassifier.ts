@@ -264,6 +264,22 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
 
   if (!error || error.errorSource === 'local' || isPiGatewayRoutingRefusal(error)) return classify('unknown')
 
+  const providerError = isSerializedAiSdkRetryError(error) ? unwrapNestedErrors(error)[0] : error
+  if (
+    providerError &&
+    (readStructuredStatus(error) === undefined || readStructuredStatus(error) === 400) &&
+    isProviderBadRequest(providerError) &&
+    /\bthe model is not a VLM \(Vision Language Model\)\. Please use text-only prompts\./i.test(
+      getSafeProviderErrorMessage(providerError)
+    )
+  ) {
+    return {
+      category: 'model',
+      i18nKey: 'error.diagnosis.image_input_rejected',
+      navTarget: navTargetFor('model', providerSuffix)
+    }
+  }
+
   if (
     getErrorHttpStatus(error) === undefined &&
     error.message?.includes('GitHub Copilot CLI: no platform package found.')
@@ -307,6 +323,22 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
 
   const claudeCodeExitCategory = getClaudeCodeExitCategory(error)
   if (claudeCodeExitCategory) return classify(claudeCodeExitCategory)
+
+  const nativeProviderPayload = /^400:\s*(\{[\s\S]*\})$/.exec(error.message ?? '')
+  if (isProviderBadRequest(error) && nativeProviderPayload) {
+    try {
+      const payload = JSON.parse(nativeProviderPayload[1]) as { error?: { code?: unknown } } | null
+      if (payload?.error?.code === 'chat_completions_disabled') {
+        return {
+          category: 'bad_request',
+          i18nKey: 'error.diagnosis.chat_completions_disabled',
+          navTarget: `/settings/provider${providerSuffix}`
+        }
+      }
+    } catch {
+      // Only a provider's parsed error code establishes the endpoint mismatch.
+    }
+  }
 
   const resolveProviderCategory = (category: ErrorCategory, source: SerializedError = error): ErrorCategory =>
     category === 'stream' && isProviderBadRequest(source) ? 'bad_request' : category
