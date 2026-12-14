@@ -2,7 +2,9 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { dataApiService } from '@data/DataApiService'
+import { loggerService } from '@logger'
 import { isHiddenPart } from '@renderer/components/chat/messages/blocks/messagePartLayouts'
+import { resolvePartFromParts } from '@renderer/components/chat/messages/blocks/MessagePartsContext'
 import { useMessageAuthorAvatarSources } from '@renderer/components/chat/messages/hooks/useMessageAuthorAvatarSources'
 import { useMessageListAdapterCapabilities } from '@renderer/components/chat/messages/hooks/useMessageListAdapterCapabilities'
 import {
@@ -38,7 +40,7 @@ import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import type { ExportMessagesToObsidian } from '@renderer/types/messageExport'
 import type { Topic } from '@renderer/types/topic'
-import { formatErrorMessage } from '@renderer/utils/error'
+import { formatErrorMessage, formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { normalizeInlineFilePath, resolveInlineFilePath } from '@renderer/utils/filePath'
 import { PartOverrides, type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
@@ -62,6 +64,8 @@ import {
 } from './agentSessionImageActionBus'
 import type { AgentTimelineRow } from './agentTimeline'
 import { useAgentTimeline } from './useAgentTimeline'
+
+const logger = loggerService.withContext('AgentMessageListAdapter')
 
 const exportToObsidian: ExportMessagesToObsidian = async (title, messages) => {
   const { default: popup } = await import('@renderer/components/ObsidianExportPopup')
@@ -515,7 +519,63 @@ export function useAgentMessageListProviderValue({
     [sessionId]
   )
 
-  const { notifyError } = leafCapabilities
+  const { notifyError, notifySuccess } = leafCapabilities
+  const latestMessagesRef = useRef({ messages, partsByMessageId })
+  latestMessagesRef.current = { messages, partsByMessageId }
+
+  const saveCodeBlock = useCallback<NonNullable<MessageListActions['saveCodeBlock']>>(
+    async ({ msgBlockId, originalContent, newContent }) => {
+      if (!sessionId) return
+      try {
+        const { messages: currentMessages, partsByMessageId: currentParts } = latestMessagesRef.current
+        let resolved: { messageId: string; index: number; parts: CherryMessagePart[] } | null = null
+        for (const message of currentMessages) {
+          const partIndex = message.partIds?.indexOf(msgBlockId) ?? -1
+          if (partIndex >= 0) {
+            const messageParts = messagePartsAt(currentParts, message.id) ?? message.parts
+            if (partIndex < messageParts.length) {
+              resolved = { messageId: message.id, index: partIndex, parts: [...messageParts] }
+              break
+            }
+          }
+        }
+        if (!resolved) {
+          const fallback = resolvePartFromParts(currentParts, msgBlockId)
+          if (fallback) {
+            const allParts = messagePartsAt(currentParts, fallback.messageId)
+            if (allParts) {
+              resolved = { messageId: fallback.messageId, index: fallback.index, parts: [...allParts] }
+            }
+          }
+        }
+        const targetPart = resolved?.parts[resolved.index]
+        if (resolved && targetPart?.type === 'text') {
+          const { updateCodeBlock } = await import('@renderer/utils/markdown')
+          const updatedText = updateCodeBlock(targetPart.text || '', originalContent, newContent)
+          if (updatedText === null) {
+            logger.warn(`Failed to save code block to message block ${msgBlockId}: no unique matching code block`)
+            notifyError(t('code_block.edit.save.failed.label'))
+            return
+          }
+          resolved.parts[resolved.index] = {
+            ...targetPart,
+            text: updatedText
+          }
+          await dataApiService.patch(`/agent-sessions/${sessionId}/messages/${resolved.messageId}`, {
+            body: { data: { parts: resolved.parts } }
+          })
+          notifySuccess?.(t('code_block.edit.save.success'))
+          return
+        }
+        logger.error(`Failed to save code block content to message block ${msgBlockId}: unable to resolve part`)
+        notifyError(t('code_block.edit.save.failed.label'))
+      } catch (error) {
+        logger.error(`Failed to save code block content to message block ${msgBlockId}:`, error as Error)
+        notifyError(formatErrorMessageWithPrefix(error, t('code_block.edit.save.failed.label')))
+      }
+    },
+    [notifyError, notifySuccess, sessionId, t]
+  )
   const openForkSourceSession = useCallback(
     async (sourceSessionId: string) => {
       try {
@@ -697,6 +757,7 @@ export function useAgentMessageListProviderValue({
       bindMessageGroupRuntime,
       locateMessage,
       ...selectionController.actions,
+      saveCodeBlock: normalInteractionsEnabled && sessionId ? saveCodeBlock : undefined,
       updateMessageUiState: messageUiStateCache.updateMessageUiState,
       updateRenderConfig
     }),
@@ -733,7 +794,9 @@ export function useAgentMessageListProviderValue({
       openArtifactFile,
       previewInputFile,
       openDiagnosticReport,
+      saveCodeBlock,
       sendMessage,
+      sessionId,
       openBrowserUrl,
       openExternalUrl,
       isAgentToolFlowActive,

@@ -9,9 +9,12 @@ import { LLMock } from '@copilotkit/aimock'
 import { expect, type Page } from '@playwright/test'
 
 import type { ScenarioContext } from '../../../../scripts/e2e/ondemand/steps'
-import type { BranchMessagesResponse, CherryMessagePart, Message } from '../../../../src/shared/data/types/message'
+import type { AgentSessionMessageEntity } from '../../../../src/shared/data/api/schemas/agentSessionMessages'
+import type { CherryMessagePart, Message } from '../../../../src/shared/data/types/message'
+import type { IpcResult } from '../../../../src/shared/ipc/errors/IpcError'
+import type { OutputFor } from '../../../../src/shared/ipc/types'
 import { efficiencyImage } from '../../regression/fixtures/chatEfficiencyServer'
-import { selectSidebarApp } from '../../regression/navigation'
+import { openAgentSessionRoute } from '../../smoke/utils/agentConversation'
 import { measure, png } from './conversation-performance'
 import { catalogueReport, conversationParts } from './fixtures/conversationParts'
 
@@ -232,53 +235,74 @@ export default async function conversationInteraction(context: ScenarioContext) 
     })
     await api('PATCH', `/providers/${key}`, { isEnabled: true })
     await api('POST', '/models', [{ providerId: key, modelId, endpointTypes: [endpoint], contextWindow: 1_000_000 }])
-    const assistant = await api<{ id: string }>('POST', '/assistants', { name: key, modelId: `${key}::${modelId}` })
-    const topic = await api<{ id: string }>('POST', '/topics', { name, assistantId: assistant.id })
-    const path = `/topics/${topic.id}/messages`
     const fixture = conversationParts(server.origin, attachment, randomUUID())
     const history = [...fixture.history, fixture.history[0]]
+    const baseMs = Date.now() - 120_000
+    let seq = 0
+    const nextIso = () => new Date(baseMs + ++seq * 1000).toISOString()
+    const importedMessages: Array<{
+      sourceId: string
+      parentSourceId?: string
+      role: 'user' | 'assistant'
+      parts: CherryMessagePart[]
+      createdAt: string
+      updatedAt: string
+    }> = []
     for (let turn = 0; turn < 32; turn++) {
       const shape = history[turn % history.length]
       const userParts: CherryMessagePart[] = [{ type: 'text', text: `Fixture history turn ${turn}` }]
       if (turn === 24) userParts.push(fixture.clear)
-      await api('POST', path, { role: 'user', status: 'success', data: { parts: userParts } })
-      const parts = turn >= 24 ? [{ type: 'text', text: fixture.code }] : shape
-      await api('POST', path, {
+      const userSourceId = `u-${turn}`
+      const userTs = nextIso()
+      importedMessages.push({
+        sourceId: userSourceId,
+        ...(turn > 0 ? { parentSourceId: `a-${turn - 1}` } : {}),
+        role: 'user',
+        parts: userParts,
+        createdAt: userTs,
+        updatedAt: userTs
+      })
+      const parts = turn >= 24 ? [{ type: 'text', text: fixture.code } satisfies CherryMessagePart] : shape
+      const assistantTs = nextIso()
+      importedMessages.push({
+        sourceId: `a-${turn}`,
+        parentSourceId: userSourceId,
         role: 'assistant',
-        status: parts.some(({ type }) => type === 'data-error') ? 'error' : 'success',
-        data: {
-          parts: [
-            ...parts.map((part) =>
-              'toolCallId' in part ? { ...part, toolCallId: `${part.toolCallId}-${turn}` } : part
-            ),
-            { type: 'text', text: `Catalogue reply ${turn}` }
-          ]
-        }
+        parts: [
+          ...parts.map((part) => ('toolCallId' in part ? { ...part, toolCallId: `${part.toolCallId}-${turn}` } : part)),
+          { type: 'text', text: `Catalogue reply ${turn}` }
+        ],
+        createdAt: assistantTs,
+        updatedAt: assistantTs
       })
     }
+    const serializedSeed = JSON.stringify({
+      agent: { name: key },
+      conversations: [
+        {
+          name,
+          createdAt: new Date(baseMs).toISOString(),
+          lastActivityAt: nextIso(),
+          activeSourceId: 'a-31',
+          messages: importedMessages
+        }
+      ]
+    })
+    const seeded = await page.evaluate(async (payloadJson) => {
+      const result = (await window.api.ipcApi.request(
+        'ai.agent.import_conversations',
+        JSON.parse(payloadJson) as never
+      )) as IpcResult<OutputFor<'ai.agent.import_conversations'>>
+      if (!result.ok) throw new Error(`Agent conversation import failed: ${JSON.stringify(result)}`)
+      return { agentId: result.data.agent.id, sessionId: result.data.sessionIds[0] }
+    }, serializedSeed)
+    await api('PATCH', `/agents/${seeded.agentId}`, { model: `${key}::${modelId}` })
+    const sessionId = seeded.sessionId
+    const path = `/agent-sessions/${sessionId}/messages`
 
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const view = page.locator('[data-ui~="chat.view"]:visible').first()
-    const group = view.getByText(key, { exact: true }).first()
-    await expect
-      .poll(async () => {
-        if (await group.isVisible()) return true
-        await view
-          .getByRole('listbox')
-          .first()
-          .evaluate((el) => {
-            el.scrollTop = el.scrollHeight
-          })
-        return false
-      })
-      .toBe(true)
-    const row = view.locator(`#resource-list-option-${topic.id}`)
-    if (!(await row.isVisible())) {
-      await group.hover()
-      await group.locator('..').getByRole('button', { name: 'Expand', exact: true }).click()
-    }
-    await row.click()
+    await openAgentSessionRoute(page, sessionId)
+    const view = page.locator('[data-ui~="agent.view"]:visible').first()
     const messages = view.locator('[data-ui~="chat.message"]')
     const viewport = view.locator('[data-message-virtual-list-scroller]').first()
     const composer = view.locator('[data-ui~="chat.composer"]').first()
@@ -287,7 +311,7 @@ export default async function conversationInteraction(context: ScenarioContext) 
     const pause = composer.getByRole('button', { name: 'Pause', exact: true })
     const reply = (turn: Turn) => messages.getByText(lastMarker(turn), { exact: true }).last()
     const historyMessages = async () =>
-      (await api<BranchMessagesResponse>('GET', path, undefined, { limit: 100 })).items.map((item) => item.message)
+      (await api<{ items: AgentSessionMessageEntity[] }>('GET', path, undefined, { limit: 100 })).items
     const storedParts = new Set(
       (await historyMessages()).flatMap((message) => message.data.parts?.map((part) => part.type) ?? [])
     )
@@ -297,8 +321,8 @@ export default async function conversationInteraction(context: ScenarioContext) 
     const saved = async (assistantReply: ReturnType<typeof reply>, status: Message['status']) => {
       const id = await assistantReply.locator('xpath=ancestor::*[@data-message-id][1]').getAttribute('data-message-id')
       expect(id).toBeTruthy()
-      await expect.poll(async () => (await api<Message>('GET', `/messages/${id}`)).status).toBe(status)
-      return api<Message>('GET', `/messages/${id}`)
+      await expect.poll(async () => (await api<AgentSessionMessageEntity>('GET', `${path}/${id}`)).status).toBe(status)
+      return api<AgentSessionMessageEntity>('GET', `${path}/${id}`)
     }
     const submit = async (turn: Turn) => {
       await editor.fill(prompts[turn])
@@ -470,7 +494,7 @@ export default async function conversationInteraction(context: ScenarioContext) 
     await context.runSteps([
       {
         verb: 'expectVisible',
-        selector: `[data-ui~="chat.view"]:visible [data-ui~="chat.message"] :text-is("${lastMarker('retry')}")`
+        selector: `[data-ui~="agent.view"]:visible [data-ui~="chat.message"] :text-is("${lastMarker('retry')}")`
       }
     ])
     await context.screenshot('conversation-interaction')

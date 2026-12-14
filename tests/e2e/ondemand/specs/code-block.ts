@@ -1,11 +1,14 @@
 import { expect, type Locator } from '@playwright/test'
 
 import type { ScenarioContext } from '../../../../scripts/e2e/ondemand/steps'
+import type { AgentSessionMessageEntity } from '../../../../src/shared/data/api/schemas/agentSessionMessages'
 import { ThemeMode } from '../../../../src/shared/data/preference/preferenceTypes'
-import type { Assistant } from '../../../../src/shared/data/types/assistant'
-import type { Message } from '../../../../src/shared/data/types/message'
-import type { Topic } from '../../../../src/shared/data/types/topic'
-import type { IpcResult } from '../../../../src/shared/ipc/errors/IpcError'
+import {
+  deleteSmokeAgentPermanently,
+  listSmokeSessionMessages,
+  openAgentSessionRoute,
+  seedAgentConversation
+} from '../../smoke/utils/agentConversation'
 
 async function switchWithoutSyntaxFlash(block: Locator, editing: boolean) {
   const expected = await block
@@ -125,8 +128,8 @@ export default async function codeBlock(context: ScenarioContext): Promise<void>
     'wrapping words '.repeat(10) +
     '\n}\n\nconst result = greet();\n\n'
   const addition = '// draft 中文 🥟  '
-  let assistantId: string | undefined
-  let topicId: string | undefined
+  let agentId: string | undefined
+  let sessionId: string | undefined
   try {
     await page.evaluate(async (light) => {
       await window.api.preference.setMultiple({
@@ -137,51 +140,30 @@ export default async function codeBlock(context: ScenarioContext): Promise<void>
         'chat.code.viewer.theme_light': 'one-light'
       })
     }, ThemeMode.light)
-    const assistant = await page.evaluate(
-      (name) =>
-        window.api.dataApi.request({
-          id: crypto.randomUUID(),
-          method: 'POST',
-          path: '/assistants',
-          body: { name }
-        }),
-      name
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = (assistant.data as Assistant).id
-    const topic = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({
-          id: crypto.randomUUID(),
-          method: 'POST',
-          path: '/topics',
-          body: { name, assistantId }
-        }),
-      { name, assistantId }
-    )
-    expect(topic.status).toBe(201)
-    topicId = (topic.data as Topic).id
-    const created = await page.evaluate(
-      ({ topicId, source }) =>
-        window.api.dataApi.request({
-          id: crypto.randomUUID(),
-          method: 'POST',
-          path: `/topics/${topicId}/messages`,
-          body: {
-            role: 'assistant',
-            status: 'success',
-            data: { parts: [{ type: 'text', text: '```typescript\n' + source + '\n```' }] }
-          }
-        }),
-      { topicId, source }
-    )
-    expect(created.status).toBe(201)
-    const messageId = (created.data as Message).id
+    const seeded = await seedAgentConversation(page, {
+      agent: { name },
+      conversations: [
+        {
+          name,
+          activeSourceId: 'a-1',
+          messages: [
+            {
+              sourceId: 'a-1',
+              role: 'assistant',
+              parts: [{ type: 'text', text: '```typescript\n' + source + '\n```' }]
+            }
+          ]
+        }
+      ]
+    })
+    agentId = seeded.agentId
+    sessionId = seeded.sessionIds[0]
+    const { items } = await listSmokeSessionMessages(page, sessionId)
+    const messageId = items[0].id
     await page.reload({ waitUntil: 'domcontentloaded' })
     const back = page.getByRole('button', { name: '返回', exact: true })
     if (await back.isVisible()) await back.click()
-    await page.locator('button[aria-label="对话"]:not([data-tab-id])').click()
-    await page.getByRole('button', { name, exact: true }).click()
+    await openAgentSessionRoute(page, sessionId)
     const block = page.locator('[data-ui~="part:code-block"]').filter({ hasText: 'TYPESCRIPT' })
     await context.runSteps([{ verb: 'expectVisible', selector: '[data-ui~="part:code-block"] .code-viewer' }])
     await expect(block.locator('.cm-editor')).toHaveCount(0)
@@ -238,10 +220,15 @@ export default async function codeBlock(context: ScenarioContext): Promise<void>
     await expect
       .poll(async () => {
         const response = await page.evaluate(
-          (id) => window.api.dataApi.request({ id: crypto.randomUUID(), method: 'GET', path: `/messages/${id}` }),
-          messageId
+          ({ sessionId, id }) =>
+            window.api.dataApi.request({
+              id: crypto.randomUUID(),
+              method: 'GET',
+              path: `/agent-sessions/${sessionId}/messages/${id}`
+            }),
+          { sessionId: sessionId!, id: messageId }
         )
-        return (response.data as Message).data.parts
+        return (response.data as AgentSessionMessageEntity).data.parts
       })
       .toEqual([{ type: 'text', text: '```typescript\n' + source + addition + '\n```' }])
     await editor.press('ControlOrMeta+z')
@@ -285,7 +272,7 @@ export default async function codeBlock(context: ScenarioContext): Promise<void>
     await expect(block.locator('.code-viewer')).toContainText(addition.trim())
   } finally {
     await page.evaluate(
-      async ({ originalPreferences, clipboard, topicId, assistantId }) => {
+      async ({ originalPreferences, clipboard }) => {
         await window.api.preference.setMultiple({
           'chat.code.editor.enabled': originalPreferences.enabled,
           'chat.code.wrappable': originalPreferences.wrap,
@@ -294,20 +281,9 @@ export default async function codeBlock(context: ScenarioContext): Promise<void>
           'chat.code.viewer.theme_light': originalPreferences.light
         })
         await navigator.clipboard.writeText(clipboard)
-        if (assistantId) {
-          const deleted = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<unknown>
-          if (!deleted.ok) throw new Error(deleted.error.message)
-        } else if (topicId) {
-          const deleted = (await window.api.ipcApi.request('trash.topic.delete_permanently', {
-            topicIds: [topicId]
-          })) as IpcResult<unknown>
-          if (!deleted.ok) throw new Error(deleted.error.message)
-        }
       },
-      { originalPreferences, clipboard, topicId, assistantId }
+      { originalPreferences, clipboard }
     )
+    if (agentId) await deleteSmokeAgentPermanently(page, agentId)
   }
 }

@@ -205,6 +205,18 @@ async function scroll(page: Page, viewport: Locator, direction: number, events: 
   await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).not.toBe(start)
 }
 
+const chatModeDisabledTools = [
+  'read',
+  'write',
+  'edit',
+  'bash',
+  'powershell',
+  'codemode',
+  'mcp__cherry-tools__web_search',
+  'mcp__cherry-tools__web_fetch',
+  'mcp__cherry-tools__generate_image'
+]
+
 async function runScenario(context: ScenarioContext, scenario: Scenario) {
   const { page } = context
   const prefix = `perf-${scenario.name}-${randomUUID().slice(0, 8)}`
@@ -305,7 +317,7 @@ async function runScenario(context: ScenarioContext, scenario: Scenario) {
         const perTurnMcp = mcpCount(turn)
         if (turn && count('mcp') < perTurnMcp) {
           const name = names.find((tool) => tool?.replaceAll('_', '').toLowerCase().includes('fixturesearch'))
-          if (!name && scenario.work && !count('discover'))
+          if (!name && !count('discover'))
             return batch('discover', 'tool_search', 1, () => ({ query: 'fixture', limit: 20 }))
           if (!name) throw new Error('Fixture MCP tool was not discovered')
           return batch(
@@ -356,51 +368,43 @@ async function runScenario(context: ScenarioContext, scenario: Scenario) {
     })
     const model = `${prefix}::${modelId}` as const
     const name = `${prefix}-active`
-    let createConversation: (name: string) => Promise<{ id: string }>
-    if (scenario.work) {
-      const result = (await page.evaluate(
-        ({ prefix, model, id }) =>
-          window.api.ipcApi.request('ai.agent.create', {
-            name: prefix,
-            model,
-            type: 'pi-durable',
-            mcps: [id],
-            instructions: 'Run only the local synthetic fixture tools specified by the mock.',
-            configuration: { bootstrap_completed: true, permission_mode: 'bypassPermissions' }
-          }),
-        { prefix, model, id: server.id }
-      )) as { ok: boolean; data?: unknown }
-      if (!result.ok) throw new Error(JSON.stringify(result))
-      const agentId = (result.data as { id: string }).id
-      createConversation = (name) => api('POST', '/agent-sessions', { agentId, name, workspace: { type: 'system' } })
-    } else {
-      const assistant = await api<{ id: string }>('POST', '/assistants', {
-        name: prefix,
-        modelId: model,
-        mcpServerIds: [server.id]
-      })
-      createConversation = (name) => api('POST', '/topics', { assistantId: assistant.id, name })
-    }
+    const result = (await page.evaluate(
+      ({ prefix, model, id, work, disabledTools }) =>
+        window.api.ipcApi.request('ai.agent.create', {
+          name: prefix,
+          model,
+          type: 'pi-durable',
+          mcps: [id],
+          instructions: 'Run only the local synthetic fixture tools specified by the mock.',
+          ...(work
+            ? { configuration: { bootstrap_completed: true, permission_mode: 'bypassPermissions' as const } }
+            : {
+                disabledTools,
+                configuration: {
+                  bootstrap_completed: true,
+                  permission_mode: 'bypassPermissions' as const,
+                  prompt_mode: 'instructions-only' as const
+                }
+              })
+        }),
+      { prefix, model, id: server.id, work: scenario.work, disabledTools: chatModeDisabledTools }
+    )) as { ok: boolean; data?: unknown }
+    if (!result.ok) throw new Error(JSON.stringify(result))
+    const agentId = (result.data as { id: string }).id
+    const createConversation = (name: string) =>
+      api<{ id: string }>('POST', '/agent-sessions', { agentId, name, workspace: { type: 'system' } })
     if (scenario.mcp.length === 3) {
       for (let index = 0; index < 120; index++) await createConversation(`${prefix}-history-${index}`)
     }
     const conversation = await createConversation(name)
     await page.reload()
-    await selectSidebarApp(page, scenario.work ? 'Work' : 'Chat')
-    const viewSelector = scenario.work ? '[data-ui~="agent.view"]:visible' : '[data-ui~="chat.view"]:visible'
+    await selectSidebarApp(page, 'Work')
+    const viewSelector = '[data-ui~="agent.view"]:visible'
     const view = page.locator(viewSelector).first()
     const group = view.getByText(prefix, { exact: true }).first()
     const row = view.getByText(name, { exact: true }).first()
-    if (!scenario.work && !(await group.isVisible())) {
-      await view
-        .getByRole('listbox')
-        .first()
-        .evaluate((list) => {
-          list.scrollTop = list.scrollHeight
-        })
-    }
     await expect(group).toBeVisible()
-    if (scenario.work && !(await row.isVisible())) await group.click()
+    if (!(await row.isVisible())) await group.click()
     if (!(await row.isVisible())) {
       await group.hover()
       await group.locator('..').getByRole('button', { name: 'Expand', exact: true }).click()
@@ -449,7 +453,7 @@ async function runScenario(context: ScenarioContext, scenario: Scenario) {
       })
       const messageId = await answer.locator('xpath=ancestor::*[@data-message-id][1]').getAttribute('data-message-id')
       expect(messageId).toBeTruthy()
-      const path = scenario.work ? `/agent-sessions/${conversation.id}/messages/${messageId}` : `/messages/${messageId}`
+      const path = `/agent-sessions/${conversation.id}/messages/${messageId}`
       await expect.poll(async () => (await api<Message>('GET', path)).status).toBe('success')
       const message = await api<Message>('GET', path)
       const toolIds = (message.data.parts ?? []).flatMap((part) =>
