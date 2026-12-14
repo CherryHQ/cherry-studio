@@ -1120,7 +1120,7 @@ const AgentPage = () => {
     () =>
       activeResourceKind
         ? {
-            className: 'relative',
+            className: 'relative bg-transparent',
             hideLeftPane: true,
             content: (
               <ConversationResourceView
@@ -1135,7 +1135,7 @@ const AgentPage = () => {
   )
   const historyRecordsCenter = historyRecordsActive
     ? {
-        className: 'relative',
+        className: 'relative bg-transparent',
         hideLeftPane: true,
         content: (
           <HistoryRecordsView
