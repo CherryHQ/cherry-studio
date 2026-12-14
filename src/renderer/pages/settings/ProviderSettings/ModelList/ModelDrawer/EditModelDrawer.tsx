@@ -91,6 +91,7 @@ interface AutoSaveQueueItem {
   providerId: string
   modelId: string
   patch: UpdateModelDto
+  resetFrom?: ModelPurposeFields
 }
 
 export default function EditModelDrawer({ providerId, open, model: modelProp, onClose }: EditModelDrawerProps) {
@@ -124,6 +125,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const [initializedModel, setInitializedModel] = useState<Model | null>(null)
   const autoSavePendingItemsRef = useRef(new Map<string, AutoSaveQueueItem>())
   const autoSaveRunningRef = useRef(false)
+  const chatResetFromRef = useRef<ModelPurposeFields | null>(null)
   const inputModalitiesEditedRef = useRef(false)
 
   const mode: ModelDrawerMode = provider ? getModelDrawerMode(provider) : 'legacy'
@@ -288,6 +290,12 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
 
         try {
           await handleUpdateModel(item)
+          const { resetFrom, patch } = item
+          if (resetFrom && patch.endpointTypes) {
+            setPurposeFields((current) =>
+              current === resetFrom ? { ...current, endpointTypes: patch.endpointTypes } : current
+            )
+          }
         } catch {
           if (item.patch.pricing) setFailedPricing(item.patch.pricing)
           toast.error(t('common.error'))
@@ -299,7 +307,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   }, [handleUpdateModel, t])
 
   const autoSave = useCallback(
-    (overrides?: BuildPatchOverrides) => {
+    (overrides?: BuildPatchOverrides, resetFrom?: ModelPurposeFields) => {
       if (!model) {
         return
       }
@@ -308,13 +316,20 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
       const item: AutoSaveQueueItem = {
         providerId: model.providerId ?? providerId,
         modelId,
-        patch: buildPatch(overrides)
+        patch: buildPatch(overrides),
+        resetFrom
       }
       const queueKey = `${item.providerId}/${item.modelId}`
       const pendingItem = autoSavePendingItemsRef.current.get(queueKey)
       autoSavePendingItemsRef.current.set(
         queueKey,
-        pendingItem ? { ...item, patch: { ...pendingItem.patch, ...item.patch } } : item
+        pendingItem
+          ? {
+              ...item,
+              patch: { ...pendingItem.patch, ...item.patch },
+              resetFrom: Object.hasOwn(item.patch, 'endpointTypes') ? resetFrom : pendingItem.resetFrom
+            }
+          : item
       )
       void processAutoSaveQueue()
     },
@@ -335,7 +350,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
 
       const shouldResetChatEndpoint =
         mode === 'purpose' &&
-        canSelectChatProtocol &&
+        (canSelectChatProtocol || chatResetFromRef.current === purposeFields) &&
         next.primaryType != null &&
         next.primaryType !== 'text' &&
         defaultChatEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
@@ -346,9 +361,8 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
         const nextPurposeFields = applyModelPurpose(purposeFields, 'chat', {
           chatEndpointType: defaultChatEndpoint
         })
-        setPurposeFields(nextPurposeFields)
-        setEndpointTypes(nextPurposeFields.endpointTypes)
-        autoSave({ purposeFields: nextPurposeFields, classification: next })
+        chatResetFromRef.current = purposeFields
+        autoSave({ purposeFields: nextPurposeFields, classification: next }, purposeFields)
         return
       }
 

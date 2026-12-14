@@ -24,11 +24,13 @@ beforeAll(() => {
 
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void
-  const promise = new Promise<T>((promiseResolve) => {
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((promiseResolve, promiseReject) => {
+    reject = promiseReject
     resolve = promiseResolve
   })
 
-  return { promise, resolve }
+  return { promise, resolve, reject }
 }
 
 vi.mock('react-i18next', async (importOriginal) => {
@@ -382,6 +384,117 @@ describe('Model drawers', () => {
       )
     })
 
+    const responsesModel = { ...chatModel, endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES] }
+
+    it('retries the endpoint reset after switching newly selected Responses to Embedding fails', async () => {
+      const user = userEvent.setup()
+      updateModelMock
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error('save failed'))
+        .mockResolvedValueOnce(undefined)
+      render(<EditModelDrawer providerId={chatModel.providerId} open model={chatModel} onClose={vi.fn()} />)
+
+      await user.click(screen.getByRole('combobox', protocol))
+      await user.click(await screen.findByRole('option', { name: responses }))
+      expect(updateModelMock).toHaveBeenCalledWith(
+        chatModel.providerId,
+        'chat-model',
+        expect.objectContaining({ endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES] })
+      )
+
+      const embeddingReset = expect.objectContaining({
+        capabilities: [MODEL_CAPABILITY.EMBEDDING],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      })
+      await user.click(screen.getByRole('button', { name: 'models.type.embedding' }))
+      await waitFor(() => expect(toastErrorMock).toHaveBeenCalledTimes(1))
+      expect(updateModelMock).toHaveBeenNthCalledWith(2, chatModel.providerId, 'chat-model', embeddingReset)
+
+      await user.click(screen.getByRole('button', { name: 'models.type.embedding' }))
+      expect(updateModelMock).toHaveBeenNthCalledWith(3, chatModel.providerId, 'chat-model', embeddingReset)
+      await user.click(screen.getByRole('button', { name: 'models.type.text' }))
+      expect(screen.getByRole('combobox', protocol)).toHaveTextContent('settings.provider.more_endpoints.openai_chat')
+    })
+
+    it('keeps saved Responses on Text after Embedding fails and resets it on Rerank', async () => {
+      const user = userEvent.setup()
+      updateModelMock
+        .mockRejectedValueOnce(new Error('save failed'))
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce(undefined)
+      render(<EditModelDrawer providerId={chatModel.providerId} open model={responsesModel} onClose={vi.fn()} />)
+
+      await user.click(screen.getByRole('button', { name: 'models.type.embedding' }))
+      await waitFor(() => expect(toastErrorMock).toHaveBeenCalledTimes(1))
+      await user.click(screen.getByRole('button', { name: 'models.type.text' }))
+      expect.soft(screen.getByRole('combobox', protocol)).toHaveTextContent(responses)
+      expect(updateModelMock.mock.calls[1][2]).not.toHaveProperty('endpointTypes')
+
+      await user.click(screen.getByRole('button', { name: 'models.type.rerank' }))
+      expect(updateModelMock).toHaveBeenNthCalledWith(
+        3,
+        chatModel.providerId,
+        'chat-model',
+        expect.objectContaining({
+          capabilities: [MODEL_CAPABILITY.RERANK],
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+        })
+      )
+    })
+
+    it('resets Responses with a queued Rerank and rename after Embedding fails', async () => {
+      const user = userEvent.setup()
+      const firstSave = deferred<void>()
+      updateModelMock.mockReturnValueOnce(firstSave.promise).mockResolvedValueOnce(undefined)
+      render(<EditModelDrawer providerId={chatModel.providerId} open model={responsesModel} onClose={vi.fn()} />)
+
+      await user.click(screen.getByRole('button', { name: 'models.type.embedding' }))
+      await user.click(screen.getByRole('button', { name: 'models.type.rerank' }))
+      const name = screen.getByRole('textbox', { name: 'settings.models.add.model_name.label' })
+      await user.clear(name)
+      await user.type(name, 'Renamed Model')
+      await user.tab()
+      expect(updateModelMock).toHaveBeenCalledTimes(1)
+
+      await act(async () => firstSave.reject(new Error('save failed')))
+      expect(toastErrorMock).toHaveBeenCalledTimes(1)
+      expect(updateModelMock).toHaveBeenNthCalledWith(
+        2,
+        chatModel.providerId,
+        'chat-model',
+        expect.objectContaining({
+          name: 'Renamed Model',
+          capabilities: [MODEL_CAPABILITY.RERANK],
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+        })
+      )
+      await user.click(screen.getByRole('button', { name: 'models.type.text' }))
+      expect(screen.getByRole('combobox', protocol)).toHaveTextContent('settings.provider.more_endpoints.openai_chat')
+    })
+
+    it('keeps Responses on the next model when the previous endpoint reset succeeds', async () => {
+      const user = userEvent.setup()
+      const firstSave = deferred<void>()
+      updateModelMock.mockReturnValueOnce(firstSave.promise)
+      const { rerender } = render(
+        <EditModelDrawer providerId={chatModel.providerId} open model={responsesModel} onClose={vi.fn()} />
+      )
+
+      await user.click(screen.getByRole('button', { name: 'models.type.embedding' }))
+      expect(updateModelMock).toHaveBeenCalledWith(
+        chatModel.providerId,
+        'chat-model',
+        expect.objectContaining({
+          capabilities: [MODEL_CAPABILITY.EMBEDDING],
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+        })
+      )
+      const nextModel = { ...responsesModel, id: 'custom-provider::next-model' as const, name: 'Next Model' }
+      rerender(<EditModelDrawer providerId={chatModel.providerId} open model={nextModel} onClose={vi.fn()} />)
+      await act(async () => firstSave.resolve())
+      expect(screen.getByRole('combobox', protocol)).toHaveTextContent(responses)
+    })
+
     it('clears Responses when Reset restores Embedding', async () => {
       const user = userEvent.setup()
       const model = { ...chatModel, capabilities: [MODEL_CAPABILITY.EMBEDDING] }
@@ -409,6 +522,11 @@ describe('Model drawers', () => {
     })
 
     it.each([
+      {
+        capabilities: [MODEL_CAPABILITY.EMBEDDING],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES],
+        target: MODEL_CAPABILITY.RERANK
+      },
       {
         capabilities: [MODEL_CAPABILITY.EMBEDDING],
         endpointTypes: [ENDPOINT_TYPE.OPENAI_EMBEDDINGS],
