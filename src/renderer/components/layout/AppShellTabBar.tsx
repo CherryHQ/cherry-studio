@@ -135,7 +135,7 @@ const PinnedTabButton = ({
           opacity: drag.isGhost ? 0.3 : 1
         }}
         className={cn(
-          'shell-navigation-item nodrag relative flex h-7 w-7 items-center justify-center rounded-full [-webkit-app-region:no-drag]',
+          'shell-navigation-item nodrag relative flex h-(--shell-pinned-tab-height) w-7 items-center justify-center rounded-full [-webkit-app-region:no-drag]',
           drag.isDragging ? 'cursor-grabbing' : 'cursor-default',
           rest.className
         )}>
@@ -920,6 +920,7 @@ export const AppShellTabBar = ({
       <header
         ref={tabBarRef}
         data-ui="app.tab-bar"
+        data-macos={isMac || undefined}
         style={{
           minHeight: isWin ? 'env(titlebar-area-height, 0px)' : undefined,
           paddingLeft:
@@ -948,7 +949,7 @@ export const AppShellTabBar = ({
           className="-my-[3px] -mr-2 -ml-3 flex min-w-0 flex-1 items-center gap-x-(--shell-tab-gap) self-stretch overflow-x-auto px-3 py-[3px] [&::-webkit-scrollbar]:hidden">
           {/* Pinned tabs */}
           {pinnedTabs.length > 0 && (
-            <div className="flex h-7 shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
+            <div className="shell-pinned-tabs flex h-(--shell-pinned-tab-height) shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
               {pinnedTabs.map((tab) => {
                 const caps = getTabCapabilities(tab, tabContext)
                 return (

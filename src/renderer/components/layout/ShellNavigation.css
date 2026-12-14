@@ -5,6 +5,7 @@
 
   [data-ui~='app.shell'] {
     --shell-content-surface: var(--background);
+    --shell-content-inset: 0.375rem;
 
     /* Keep the tab and pane on one surface without adding an opaque layer over macOS vibrancy. */
     &.shell-navigation-surface {
@@ -13,7 +14,8 @@
   }
 
   .shell-navigation {
-    --shell-tab-height: 30px;
+    --shell-tab-default-height: 30px;
+    --shell-tab-height: var(--shell-tab-default-height);
     --shell-tab-top: calc((var(--app-top-chrome-height) - var(--shell-tab-height)) / 2);
     --app-nav-foreground: color-mix(in oklab, var(--muted-foreground) 88%, var(--sidebar-foreground));
     --app-nav-hover-surface: color-mix(in srgb, var(--sidebar-foreground) 4%, transparent);
@@ -46,9 +48,27 @@
   }
 
   .shell-navigation[data-ui~='app.tab-bar'] {
-    --shell-tab-gap: var(--shell-tab-top);
+    --shell-tab-gap: calc((var(--app-top-chrome-height) - var(--shell-tab-default-height)) / 2);
     --shell-tab-radius: 12px;
     --shell-tab-join: 10px;
+    --shell-pinned-tab-height: 1.75rem;
+  }
+
+  .shell-navigation[data-ui~='app.tab-bar']:not([data-macos]) {
+    --shell-tab-top-inset: 0.5rem;
+    --shell-tab-height: calc(var(--app-top-chrome-height) - var(--shell-tab-top-inset) - var(--shell-tab-gap));
+    --shell-pinned-tab-height: var(--shell-tab-height);
+
+    :is(.shell-tab, .shell-pinned-tabs) {
+      align-self: flex-start;
+      margin-top: var(--shell-tab-top-inset);
+    }
+
+    .shell-tab[data-active='true'] {
+      top: 0;
+      height: calc(var(--app-top-chrome-height) - var(--shell-tab-top-inset));
+      padding-bottom: var(--shell-tab-gap);
+    }
   }
 
   /* A translucent tab can't hide a border underneath it. Draw the two exposed segments instead. */
@@ -79,7 +99,7 @@
 
     [data-ui~='app.tab-bar']::after {
       left: calc(anchor(right, 0px) + var(--shell-tab-join));
-      right: 0.375rem;
+      right: var(--shell-content-inset);
       border-left: 0;
       border-top-right-radius: 12px;
     }
