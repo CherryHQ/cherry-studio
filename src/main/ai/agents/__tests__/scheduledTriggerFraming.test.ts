@@ -7,10 +7,12 @@ describe('frameScheduledTrigger', () => {
     const text = frameScheduledTrigger({ kind: 'task', taskName: 'Water', instruction: '  Remind me to drink water  ' })
 
     expect(text).toContain('[System: Scheduled task trigger]')
-    expect(text).toContain('The user is NOT sending you a new message.')
+    expect(text).toContain('The user is NOT sending you a new message')
     expect(text).toContain('Task name: Water')
     expect(text).toContain('"Remind me to drink water"')
-    expect(text).toContain('Do NOT thank the user for reminding you')
+    expect(text).toContain('only a JSON object with two fields')
+    expect(text).toContain('"summary"')
+    expect(text).toContain('"report"')
   })
 
   it('omits the task name line when no name is set', () => {

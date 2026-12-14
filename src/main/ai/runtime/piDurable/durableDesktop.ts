@@ -27,6 +27,7 @@ import { capturePiConnectionSnapshot } from './piConnectionSignature'
 import { buildPiMcpToolName, isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { loadPiSdk } from './piSdk'
 import { buildPiLoginPathPrefix, mergePiShellExecutionEnv } from './piShell'
+import { taskRunResultHooks } from './taskRunResultHooks'
 
 export async function prepareDurableDesktop(
   input: AgentRuntimeConnectInput,
@@ -190,6 +191,15 @@ export async function prepareDurableDesktop(
     const childDesktopExtensionName = 'cherry.desktop-child'
     registry.install(native.defineExtension({ name: desktopExtensionName, sections: prompt.sections }))
     registry.install(native.defineExtension({ name: childDesktopExtensionName, sections: prompt.childSections }))
+    const taskResultExtensionName = 'cherry.task-result'
+    if (snapshot.taskRunResult) {
+      registry.install(
+        native.defineExtension({
+          name: taskResultExtensionName,
+          hooks: [native.hook(native.GenerationTask, taskRunResultHooks)]
+        })
+      )
+    }
     if (namespace) {
       for (const extension of registry.snapshot().installed()) {
         registry.uninstall(extension)
@@ -199,6 +209,7 @@ export async function prepareDurableDesktop(
     const installed = registry.snapshot().installed()
     const rootDesktopName = namespace ? `${namespace}/${desktopExtensionName}` : desktopExtensionName
     const childDesktopName = namespace ? `${namespace}/${childDesktopExtensionName}` : childDesktopExtensionName
+    const taskResultName = namespace ? `${namespace}/${taskResultExtensionName}` : taskResultExtensionName
     const disabledTools = installed
       .flatMap((extension) => extension.tools ?? [])
       .filter((tool) => isDisabled(tool.name))
@@ -208,11 +219,17 @@ export async function prepareDurableDesktop(
       // Per-call PATH overrides the SDK's inherited environment. Merge the complete PATH here.
       shellEnv
     })
+    const rootExtensions = installed.filter((extension) => extension.name !== childDesktopName)
     const agentConfig: AgentChange = {
-      extensions: installed.filter((extension) => extension.name !== childDesktopName),
+      extensions: rootExtensions,
       tools: { remove: disabledTools },
       cwd,
       instructions: prompt.instructions
+    }
+    // A child that inherits the parent's context answers its parent, not the task run.
+    const inheritAgentConfig: AgentChange = {
+      ...agentConfig,
+      extensions: rootExtensions.filter((extension) => extension.name !== taskResultName)
     }
     const isGenUiTool = (name: string) => {
       const tool = mcp.metadata.get(name)
@@ -221,7 +238,9 @@ export async function prepareDurableDesktop(
     // An isolated child task's parent reads only its final text and never sees a drawn UI. A child that inherits
     // the parent's config keeps the tool, and piApprovalFacts denies its call instead.
     const childAgentConfig: AgentChange = {
-      extensions: installed.filter((extension) => extension.name !== rootDesktopName),
+      extensions: installed.filter(
+        (extension) => extension.name !== rootDesktopName && extension.name !== taskResultName
+      ),
       tools: {
         remove: installed
           .flatMap((extension) => extension.tools ?? [])
@@ -234,6 +253,7 @@ export async function prepareDurableDesktop(
       snapshot,
       registry,
       agentConfig,
+      inheritAgentConfig,
       childAgentConfig,
       mcp,
       environment,

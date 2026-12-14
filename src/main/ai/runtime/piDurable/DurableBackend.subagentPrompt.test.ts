@@ -168,12 +168,14 @@ describe('Pi Durable subagent system prompt isolation', () => {
     agentId = uuid(),
     configuration = { permission_mode: 'bypassPermissions' },
     fork = false,
-    modelId = MODEL_ID
+    modelId = MODEL_ID,
+    taskRunResult = false
   }: {
     agentId?: string
     configuration?: AgentConfiguration
     fork?: boolean
     modelId?: UniqueModelId
+    taskRunResult?: boolean
   }) {
     const workspaceId = uuid()
     const sessionId = uuid()
@@ -232,6 +234,7 @@ describe('Pi Durable subagent system prompt isolation', () => {
       linkedChannel: null,
       effectiveLanguage: 'English',
       mcpInstructions: MCP_INSTRUCTIONS_MARKER,
+      taskRunResult,
       signature: 'frozen'
     }
     mocks.capture.mockResolvedValue(snapshot)
@@ -239,8 +242,10 @@ describe('Pi Durable subagent system prompt isolation', () => {
     let rootSessionId = ''
     let parentSystemPrompt = ''
     let childSystemPrompt = ''
+    const calls = { parent: 0, child: 0 }
     const script = respondingModel((call) => {
       rootSessionId ||= call.sessionId!
+      calls[call.sessionId === rootSessionId ? 'parent' : 'child'] += 1
       if (call.sessionId !== rootSessionId) {
         childSystemPrompt = call.systemPrompt
         return assistantReply('child report')
@@ -285,8 +290,23 @@ describe('Pi Durable subagent system prompt isolation', () => {
       .toBe(true)
     expect(events.filter((event) => event.type === 'error')).toEqual([])
 
-    return { parentSystemPrompt, childSystemPrompt }
+    return { parentSystemPrompt, childSystemPrompt, calls }
   }
+
+  // Catches a task run's result check reaching subagents, whose answers go to the parent.
+  it.each([{ fork: true }, { fork: false, inherit: true }, { fork: false }])(
+    'checks only the task run root answer for the result (%o)',
+    async ({ fork, inherit }) => {
+      const { calls } = await runParentAndSubagent({
+        fork,
+        taskRunResult: true,
+        ...(inherit && { configuration: { permission_mode: 'bypassPermissions', subagent_context: 'inherit' } })
+      })
+
+      // Spawn, the prose answer, and the one correction for the root; the child answers once.
+      expect(calls).toEqual({ parent: 3, child: 1 })
+    }
+  )
 
   it('excludes parent instructions, identity, skills, and MCP instructions from non-forked subagents by default', async () => {
     const { parentSystemPrompt, childSystemPrompt } = await runParentAndSubagent({})

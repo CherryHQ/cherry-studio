@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { CodexSession } from '@cherrystudio/agent-runtime-codex'
 import type { ToolApprovalOption } from '@cherrystudio/agent-runtime/tools'
+import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { readCherryCallMeta } from '@shared/data/types/uiParts'
 
@@ -37,6 +38,9 @@ vi.mock('../codexLaunch', () => ({
   })
 }))
 
+const isRunSession = vi.hoisted(() => vi.fn(() => false))
+vi.mock('@data/services/AgentTaskRunService', () => ({ agentTaskRunService: { isRunSession } }))
+
 vi.mock('../../../mcp/localAgentBrowserBridge', () => ({
   LOCAL_AGENT_AUTOMATION_SERVER_NAME: 'cherry-automation',
   acquireLocalAgentBrowserLease: async () => undefined
@@ -49,8 +53,10 @@ const DEFAULT_APPROVAL_OPTIONS: ToolApprovalOption[] = [
 
 async function startHostSession() {
   let capturedHost: CodexLaunchHost | undefined
-  vi.spyOn(CodexSession, 'launch').mockImplementation(async (_launch, _options, host) => {
+  let capturedOptions: Parameters<typeof CodexSession.launch>[1] | undefined
+  vi.spyOn(CodexSession, 'launch').mockImplementation(async (_launch, options, host) => {
     capturedHost = host
+    capturedOptions = options
     return {
       id: 'root-thread',
       info: {
@@ -89,6 +95,7 @@ async function startHostSession() {
 
   return {
     host: capturedHost,
+    options: capturedOptions,
     events,
     async waitForApprovalRequest(toolCallId: string) {
       return vi.waitFor(() => {
@@ -107,6 +114,26 @@ async function startHostSession() {
     }
   }
 }
+
+describe('CodexSessionHost task run result', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  // AC6: a task run session ends with a schema-checked result; other sessions keep free text.
+  it('launches a task run session with the result schema and other sessions without it', async () => {
+    for (const runSession of [true, false]) {
+      isRunSession.mockReturnValue(runSession)
+      const session = await startHostSession()
+      try {
+        expect(isRunSession).toHaveBeenCalledWith('session-1')
+        expect(session.options?.outputSchema).toEqual(runSession ? TASK_RUN_RESULT_JSON_SCHEMA : undefined)
+      } finally {
+        await session.cleanup()
+      }
+    }
+  })
+})
 
 describe('CodexSessionHost approval canonical tool projection', () => {
   afterEach(() => {

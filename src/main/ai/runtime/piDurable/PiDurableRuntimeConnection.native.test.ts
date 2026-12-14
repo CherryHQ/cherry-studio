@@ -79,6 +79,7 @@ import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
 import { runScopedAutoGc } from '@main/ai/agents/agentOrphanSweep'
 import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
+import { TASK_RUN_RESULT_CORRECTION } from '@main/ai/agents/taskRunResult'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
@@ -139,6 +140,7 @@ import { PiDurableRuntimeDriver } from './PiDurableRuntimeDriver'
 import { buildPiMcpToolName } from './piMcpExtension'
 
 const modelId = 'test::test-model'
+const RESULT = '{"summary":"Checked 3 PRs.","report":"PR #12 needs review."}'
 
 vi.mock('@renderer/data/DataApiService', async () => {
   // oxlint-disable-next-line no-restricted-imports -- The integration test wires the renderer IPC fixture.
@@ -405,6 +407,33 @@ describe('desktop Pi Durable connection', () => {
     const completion = events.find((event) => event.type === 'turn-complete')
     expect(completion).toBeDefined()
     expect(completion?.status).toBeUndefined()
+  })
+
+  // AC6: Durable has no structured final answer, so a task run asks once more for a result it did not return.
+  it.each([
+    { name: 'asks once for a missing result', run: true, answers: ['PR #12 needs review.', RESULT], calls: 2 },
+    { name: 'lets the second answer stand', run: true, answers: ['PR #12 needs review.', 'Still prose.'], calls: 2 },
+    { name: 'accepts a valid first result', run: true, answers: [RESULT], calls: 1 },
+    { name: 'leaves other sessions alone', run: false, answers: ['PR #12 needs review.'], calls: 1 }
+  ])('$name', async ({ run, answers, calls }) => {
+    snapshot.taskRunResult = run
+    setScript([...answers, 'never requested'].map((answer) => assistantReply(answer)))
+
+    const { connection, events } = await connect()
+    await connection.send({ message: message('Run the scheduled task') })
+    await done(events, 5000)
+
+    expect(script.calls).toHaveLength(calls)
+    if (calls === 2) {
+      expect(script.calls[1].messages).toContainEqual(
+        expect.objectContaining({ role: 'user', content: TASK_RUN_RESULT_CORRECTION })
+      )
+    }
+    const replyTexts = projected(events)
+      .filter((message) => message.role === 'assistant')
+      .flatMap((message) => message.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])))
+    expect(replyTexts.at(-1)).toBe(answers[calls - 1])
+    expect(events.filter((event) => event.type === 'turn-complete')).toHaveLength(1)
   })
 
   it('stops a recovered Doctor analysis before repeating the model request', async () => {

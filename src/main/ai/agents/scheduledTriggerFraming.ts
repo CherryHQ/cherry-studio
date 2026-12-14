@@ -30,15 +30,19 @@ export function frameScheduledTrigger(input: {
   const lines = [
     '[System: Scheduled task trigger]',
     '',
-    'This is an automated notification fired by the scheduler. The user is NOT sending you a new message.',
+    'This is an automated run fired by the scheduler. The user is NOT sending you a new message and does not read this run.',
     'The user previously set up this task and asked you to do the following at this time:',
     ''
   ]
   if (input.taskName?.trim()) lines.push(`  Task name: ${input.taskName.trim()}`)
   lines.push(`  User's instruction: "${instruction}"`, '')
   lines.push(
-    "Now is the scheduled time. Carry out the user's instruction directly: speak to the user in your own voice and deliver the reminder or perform the action.",
-    'Do NOT thank the user for reminding you, and do NOT address them as if they just messaged you; you are initiating this turn on their behalf.'
+    "Now is the scheduled time. Carry out the user's instruction directly.",
+    '',
+    'When you are done, end the run with a final reply that is only a JSON object with two fields:',
+    '- "summary": one sentence for the user about what this run did. It appears in the task\'s run history.',
+    '- "report": what the Agent in the user\'s conversation should tell the user: the reminder to deliver, the results, or what needs the user\'s attention. Write it as information for that Agent, which relays it to the user. Use null when nothing is worth telling the user this time.',
+    'Write nothing outside the JSON object.'
   )
   return lines.join('\n')
 }

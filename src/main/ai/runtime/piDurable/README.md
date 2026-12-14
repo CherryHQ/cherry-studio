@@ -25,7 +25,9 @@ failure retains its upstream error. Reopening also resumes generation interrupte
 prompt (`cherry.desktop` for roots and `cherry.desktop-child` with only workspace `project_context` and
 `cwd` for isolated subagents) and selected skills. Non-forked subagents use `childAgentConfig` by default
 (clearing `instructions` with `null`), while `fork: true` children and Agents with
-`configuration.subagent_context: 'inherit'` keep the parent's `agentConfig`. For an Agent with a sandbox
+`configuration.subagent_context: 'inherit'` keep the parent's `agentConfig`. A task run session also installs
+`cherry.task-result`, whose `onYield` hook asks once more when the final answer is not the run result JSON;
+only the root gets it, since a child answers its parent. For an Agent with a sandbox
 overlay, `durableSandbox.ts` runs `bash` calls through the MXC shell sandbox when it is available; see the
 [Shell sandbox](../../../../../docs/dev/references/ai/tool-approval.md#shell-sandbox) reference.
 `durableMcp.ts` connects Cherry-selected MCP servers through

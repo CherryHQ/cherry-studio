@@ -6,12 +6,14 @@ import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
 import { projectRuntimeReasoning, providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
+import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import {
   CHERRY_FAST_MODE_HEADER,
   CHERRY_REASONING_EFFORT_HEADER,
@@ -456,6 +458,7 @@ async function deriveConnectionConfigFromSnapshot(
     // Persistent variable inputs rebuild the connection. Date/time variables intentionally remain
     // connection snapshots instead of invalidating this signature every turn.
     compactionPercent: materialized ? materialized.compactionPercent : taskCompactionPercent(session),
+    taskRunResult: agentTaskRunService.isRunSession(session.id),
     promptUserName: application.get('PreferenceService').get('app.user.name') || 'Unknown Username',
     promptModelName:
       materialized?.promptModelName !== undefined
@@ -665,7 +668,11 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
   const options = createClaudeCodeQueryOptions({
     modelId: sdkModelId,
     settings,
-    effectiveResume: resumeSessionId ?? settings.resume
+    effectiveResume: resumeSessionId ?? settings.resume,
+    // A task run ends with a schema-checked result instead of free text.
+    ...(agentTaskRunService.isRunSession(session.id)
+      ? { responseFormat: { type: 'json', schema: TASK_RUN_RESULT_JSON_SCHEMA } as const }
+      : {})
   })
 
   options.promptSuggestions = !headless && application.get('PreferenceService').get('agent.input.suggestions.enabled')

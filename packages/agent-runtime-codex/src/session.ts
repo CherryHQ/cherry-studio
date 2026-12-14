@@ -1096,7 +1096,9 @@ export class CodexSession {
           input,
           ...(this.options.headless ? UNATTENDED_TURN_MODE : mode ? CODEX_TURN_MODE_PARAMS[mode] : {}),
           ...(approvalsReviewer && { approvalsReviewer }),
-          ...(this.effortOverride && { effort: this.effortOverride })
+          ...(this.effortOverride && { effort: this.effortOverride }),
+          ...(this.options.outputSchema !== undefined &&
+            !commandFeedback && { outputSchema: this.options.outputSchema })
         },
         ({ turn: native }) => this.bindTurn(turn, native.id)
       )
