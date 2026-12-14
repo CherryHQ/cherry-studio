@@ -355,3 +355,17 @@
     background-color: color-mix(in srgb, var(--primary) 18%, transparent);
   }
 }
+
+/* Keep answer actions out of the tab order until the final buffered unit is visible. */
+[data-stream-action]:disabled,
+[data-stream-result]:has([data-stream-text][aria-busy='true']) [data-stream-action],
+.message-assistant:has([data-stream-text][aria-busy='true']) .MessageFooter {
+  visibility: hidden;
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-stream-action],
+  .message-assistant .MessageFooter {
+    transition: opacity 200ms ease-out;
+  }
+}

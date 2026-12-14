@@ -108,13 +108,14 @@ describe('TranslateOutputPane', () => {
     expect(screen.queryByText(/graph TB/)).not.toBeInTheDocument()
   })
 
-  it('shows the processing indicator while waiting for output', () => {
+  it('shows the processing indicator while waiting for output', async () => {
     const props = baseProps()
     props.translating = true
 
     render(<TranslateOutputPane {...props} />, { wrapper: CodeStyleProvider })
 
-    expect(screen.getByText('translate.processing')).toBeInTheDocument()
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(await screen.findByText('stream.thinking')).toBeInTheDocument()
   })
 
   it('shows translated content length and an enabled copy button', () => {

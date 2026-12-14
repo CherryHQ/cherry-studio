@@ -1,7 +1,7 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { PlaceholderShimmerText } from './PlaceholderShimmerText'
+import { StreamWait } from '@renderer/components/StreamText/StreamWait'
 
 interface PlaceholderBlockProps {
   isProcessing: boolean
@@ -71,18 +71,8 @@ export function formatPlaceholderElapsed(elapsedMs: number, t: Translate): strin
 const PlaceholderBlock: React.FC<PlaceholderBlockProps> = ({ isProcessing, status = 'preparing' }) => {
   const { t } = useTranslation()
 
-  if (isProcessing) {
-    return (
-      <div
-        role="status"
-        className="flex min-h-7 flex-row items-center gap-1.5 py-0.5 text-[13px] leading-5 text-foreground-tertiary select-none"
-        data-testid="message-status-placeholder">
-        <PlaceholderShimmerText data-testid="message-status-text">
-          {t(PLACEHOLDER_LABEL_KEYS[status])}
-        </PlaceholderShimmerText>
-      </div>
-    )
-  }
+  if (isProcessing)
+    return <StreamWait label={status === 'usingTools' ? t(PLACEHOLDER_LABEL_KEYS[status]) : undefined} />
   return null
 }
 export default React.memo(PlaceholderBlock)

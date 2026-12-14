@@ -196,6 +196,8 @@ const WindowFooter: FC<FooterProps> = ({ children, content = '', loading = false
         {onRegenerate && (
           <button
             type="button"
+            data-stream-action=""
+            disabled={loading}
             onClick={handleRegenerate}
             className={footerButtonClassName(isWindowFocus, isRegenerateHovered)}>
             <RefreshIcon size={14} className="btn-icon" />
@@ -204,6 +206,8 @@ const WindowFooter: FC<FooterProps> = ({ children, content = '', loading = false
         )}
         <button
           type="button"
+          data-stream-action=""
+          disabled={loading}
           onClick={handleCopy}
           className={footerButtonClassName(isWindowFocus && !!content, isCopyHovered)}>
           <Copy size={14} className="btn-icon" />

@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next'
 
 import type { GenericToolCall, ToolContentBlock } from '@cherrystudio/agent-runtime/tools'
 import { Button, ScrollArea } from '@cherrystudio/ui'
+import { technical } from '@renderer/components/StreamText/settings'
+import { StreamText } from '@renderer/components/StreamText/StreamText'
 import { tryFileUrlToPath } from '@shared/utils/file'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
@@ -14,6 +16,7 @@ import { useOptionalMessageListActions } from '../../MessageListProvider'
 import type { ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import { ArgsSectionTitle, formatArgValue } from '../shared/ArgsTable'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
+import { ToolText, useIsStreaming } from '../shared/GenericTools'
 import { AgentFileDiffView } from './AgentFileDiffView'
 import { genericCategoryIcon } from './agentToolIcons'
 import { LazyTerminalOutput } from './LazyTerminalOutput'
@@ -170,7 +173,9 @@ function KeyValueGrid({ entries }: { entries: Array<[string, string | number | b
       {entries.map(([key, value]) => (
         <div key={key} className="contents">
           <dt className="font-mono font-medium whitespace-nowrap text-muted-foreground">{key}</dt>
-          <dd className="selectable min-w-0 font-mono break-all text-foreground">{formatArgValue(value)}</dd>
+          <dd className="selectable min-w-0 font-mono break-all text-foreground">
+            <ToolText text={formatArgValue(value)} />
+          </dd>
         </div>
       ))}
     </dl>
@@ -189,7 +194,7 @@ function StructuredValueSection({ title, value }: { title?: string; value: unkno
           className="max-h-64 rounded-md border border-border-subtle bg-background-subtle"
           contentProps={{ className: 'p-2.5' }}>
           <pre className="selectable whitespace-pre-wrap break-words font-sans text-xs leading-5 text-foreground">
-            {normalized}
+            <ToolText text={normalized} />
           </pre>
         </ScrollArea>
       </div>
@@ -215,7 +220,9 @@ function StructuredValueSection({ title, value }: { title?: string; value: unkno
       <ScrollArea
         className="max-h-64 rounded-md border border-border-subtle bg-background-subtle font-mono text-xs"
         contentProps={{ className: 'p-2.5' }}>
-        <pre className="selectable whitespace-pre-wrap break-words text-foreground">{formatPrettyJson(normalized)}</pre>
+        <pre className="selectable whitespace-pre-wrap break-words text-foreground">
+          <ToolText text={formatPrettyJson(normalized)} />
+        </pre>
       </ScrollArea>
     </div>
   )
@@ -281,7 +288,7 @@ function GenericArgsView({ args, title }: { args: unknown; title: string }) {
             className="max-h-48 rounded-md border border-border-subtle bg-background-subtle font-mono text-xs"
             contentProps={{ className: 'p-2.5' }}>
             <pre className="selectable whitespace-pre-wrap break-words text-foreground">
-              {typeof value === 'string' ? value : formatPrettyJson(value)}
+              <ToolText text={typeof value === 'string' ? value : formatPrettyJson(value)} />
             </pre>
           </ScrollArea>
         </div>
@@ -292,7 +299,14 @@ function GenericArgsView({ args, title }: { args: unknown; title: string }) {
 
 function ToolMarkdownBlock({ text }: { text: string }) {
   const id = useId()
-  return <ChatMarkdown block={{ id, content: text, status: 'success' }} linkifyFilePaths />
+  const live = useIsStreaming()
+  return (
+    <StreamText source={text} live={live} settings={technical} markdown>
+      {(shown, busy) => (
+        <ChatMarkdown block={{ id, content: shown, status: busy ? 'streaming' : 'success' }} linkifyFilePaths />
+      )}
+    </StreamText>
+  )
 }
 
 function ToolMediaBlock({ content }: { content: unknown }) {

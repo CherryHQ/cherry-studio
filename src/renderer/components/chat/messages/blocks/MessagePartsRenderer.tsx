@@ -63,6 +63,7 @@ import MessageAttachments from '../frame/MessageAttachments'
 import ChatMarkdown, { type InlineHtmlPreviewMode } from '../markdown/ChatMarkdown'
 import {
   useMessageListActions,
+  useOptionalMessageListUiSelectors,
   useMessageListActiveTurnStatus,
   useMessageListItemActivityState,
   useMessagePriorCitationParts,
@@ -812,6 +813,7 @@ const TranslationPartView = React.memo(function TranslationPartView({
   isStreaming: boolean
   messageId: string
 }) {
+  const translating = useOptionalMessageListUiSelectors()?.isMessageTranslating?.(messageId)
   const { removeMessageTranslation, notifySuccess } = useMessageListActions()
   const { t } = useTranslation()
   const handleRemoveTranslation = React.useCallback(async () => {
@@ -823,7 +825,7 @@ const TranslationPartView = React.memo(function TranslationPartView({
     <TranslationBlock
       id={id}
       content={content}
-      isStreaming={isStreaming}
+      isStreaming={translating ?? isStreaming}
       onDelete={removeMessageTranslation ? handleRemoveTranslation : undefined}
     />
   )
@@ -915,7 +917,7 @@ function renderPart(
     }
 
     case 'data-agent-plan':
-      return <AgentPlanBlock key={partId} data={part.data} />
+      return <AgentPlanBlock key={partId} data={part.data} live={message.status === 'pending'} />
 
     case 'data-compaction-anchor':
       return <CompactionAnchorBlock key={partId} data={(part as { data?: CompactionAnchorData }).data} />
@@ -992,12 +994,12 @@ function renderPart(
 
     case 'data-code': {
       const codeData = (part as { data: { content: string; language?: string } }).data
-      const codeContent = `\`\`\`${codeData.language ?? ''}\n${codeData.content}\n\`\`\``
       return (
         <MainTextBlock
           key={partId}
           id={partId}
-          content={codeContent}
+          content={codeData.content}
+          codeLanguage={codeData.language ?? ''}
           inlineHtmlPreviewMode={inlineHtmlPreviewMode}
           isStreaming={isStreaming}
           role={message.role}
@@ -2100,10 +2102,6 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
       ),
     [projectedLiveItems]
   )
-  const showTrailingPlaceholder =
-    isStreamLive &&
-    !message.isBeforeLatestRunInput &&
-    (liveLayout ? liveLayout.trailingAnswer : liveTail?.kind === 'part' && isSubstantiveAnswerPart(liveTail.entry.part))
   // Settled tool parts keep their identity across streaming chunks, so citations only re-resolve
   // when a source part changes, not on every text delta.
   const nextCitationSourceParts = useMemo(() => messageParts.filter(isCitationSourcePart), [messageParts])
@@ -2248,11 +2246,7 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
       )}
       <MessageCompactionStatus
         messageId={message.id}
-        fallback={
-          isActiveTurnProcessing ? (
-            <ActiveTurnStatusView fallback={showTrailingPlaceholder ? placeholder : null} />
-          ) : null
-        }
+        fallback={isActiveTurnProcessing ? <ActiveTurnStatusView fallback={null} /> : null}
       />
     </AnimatePresence>
   )
@@ -2640,7 +2634,6 @@ function useAddressedMessageParts(
               : isResultPart(part) || text
                 ? 'generating'
                 : undefined
-        if (!report && !blank) result.trailingAnswer = kind !== 'process' && isSubstantiveAnswerPart(part)
         if (blank) result.pending = single(partId, partId)
         else result.visible = !report && visiblePart(part, partId)
         const ellipsis = isEllipsisOnlyTextPart(part)

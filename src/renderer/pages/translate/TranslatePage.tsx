@@ -234,10 +234,17 @@ const TranslatePage: FC = () => {
     onResponse: (text, isComplete) => smoothUpdate(text, isComplete)
   })
 
-  const { reset: resetOutputStream, update: smoothUpdate } = useSmoothStream({
+  const {
+    reset: resetOutputStream,
+    update: smoothUpdate,
+    received,
+    pending: displayPending
+  } = useSmoothStream({
     onUpdate: setTranslateOutput,
     streamDone: !isTranslating,
-    initialText: translateOutput
+    initialText: translateOutput,
+    unit: 'phrase',
+    markdown: enableMarkdown
   })
   const [outputRevision, setOutputRevision] = useState(0)
   const smoothReset = useCallback(
@@ -1045,11 +1052,12 @@ const TranslatePage: FC = () => {
                       ocrRequired: pdfTextOcrRequired,
                       content: (
                         <TranslateOutputPane
+                          received={received}
                           key={outputRevision}
                           ref={outputTextRef}
                           translatedContent={translateOutput}
                           enableMarkdown={enableMarkdown}
-                          translating={isTranslating || isDetecting || isPdfTextExtracting}
+                          translating={displayPending || isTranslating || isDetecting || isPdfTextExtracting}
                           copied={outputCopied}
                           onCopy={onCopyOutput}
                           onExportToNotes={onExportOutputToNotes}
@@ -1093,11 +1101,12 @@ const TranslatePage: FC = () => {
             </section>
             <section className="flex min-h-0 min-w-0 flex-col border-border-subtle border-l">
               <TranslateOutputPane
+                received={received}
                 key={outputRevision}
                 ref={outputTextRef}
                 translatedContent={translateOutput}
                 enableMarkdown={enableMarkdown}
-                translating={isTranslating || isDetecting}
+                translating={displayPending || isTranslating || isDetecting}
                 copied={outputCopied}
                 onCopy={onCopyOutput}
                 onExportToNotes={onExportOutputToNotes}

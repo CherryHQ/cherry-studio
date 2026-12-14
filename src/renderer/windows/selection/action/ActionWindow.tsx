@@ -3,12 +3,13 @@ import Minus from 'lucide-react/dist/esm/icons/minus'
 import Pin from 'lucide-react/dist/esm/icons/pin'
 import X from 'lucide-react/dist/esm/icons/x'
 import type { ComponentProps, FC } from 'react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Slider, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import SelectionActionIcon from '@renderer/components/selection/SelectionActionIcon'
+import { StreamFollow } from '@renderer/components/StreamText/StreamFollow'
 import { useWindowInitData } from '@renderer/hooks/useWindowInitData'
 import { ipcApi } from '@renderer/ipc'
 import { isMac } from '@renderer/utils/platform'
@@ -66,9 +67,6 @@ const SelectionActionContent: FC<{ action: SelectionActionSession }> = ({ action
 
   const shouldCloseWhenBlur = useRef(false)
   const contentElementRef = useRef<HTMLDivElement>(null)
-  const isAutoScrollEnabled = useRef(true)
-  const lastScrollHeight = useRef(0)
-
   useEffect(() => {
     window.addEventListener('focus', handleWindowFocus)
     window.addEventListener('blur', handleWindowBlur)
@@ -92,9 +90,7 @@ const SelectionActionContent: FC<{ action: SelectionActionSession }> = ({ action
     void ipcApi.request('selection.pin_action_window', isAutoPin)
     setOpacity(actionWindowOpacity)
     setShowOpacitySlider(false)
-    isAutoScrollEnabled.current = true
     contentElementRef.current?.scrollTo({ top: 0 })
-    lastScrollHeight.current = contentElementRef.current?.scrollHeight ?? 0
     // Only re-run on action change; `isAutoPin` / `actionWindowOpacity` are
     // handled separately by their own effects when the preference itself moves.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -113,24 +109,6 @@ const SelectionActionContent: FC<{ action: SelectionActionSession }> = ({ action
   useEffect(() => {
     shouldCloseWhenBlur.current = isAutoClose && !isPinned
   }, [isAutoClose, isPinned])
-
-  useEffect(() => {
-    // Register the scroll listener exactly once on mount. The content DOM node
-    // does not change across pool reuses (we never unmount), and
-    // `handleUserScroll` only reads from refs, so a single subscription is
-    // sufficient; per-session scrollTop / lastScrollHeight reset lives in the
-    // `[action]` reset effect above.
-    const contentEl = contentElementRef.current
-    if (contentEl) {
-      contentEl.addEventListener('scroll', handleUserScroll)
-      lastScrollHeight.current = contentEl.scrollHeight
-    }
-    return () => {
-      if (contentEl) {
-        contentEl.removeEventListener('scroll', handleUserScroll)
-      }
-    }
-  }, [])
 
   useEffect(() => {
     document.title = `${action.isBuiltIn ? t(action.name) : action.name} - ${t('selection.name')}`
@@ -173,40 +151,6 @@ const SelectionActionContent: FC<{ action: SelectionActionSession }> = ({ action
     const nextOpacity = value[0]
     if (typeof nextOpacity === 'number') {
       setOpacity(nextOpacity)
-    }
-  }
-
-  //must useCallback to avoid re-rendering the component
-  const handleScrollToBottom = useCallback(() => {
-    if (contentElementRef.current && isAutoScrollEnabled.current) {
-      contentElementRef.current.scrollTo({
-        top: contentElementRef.current.scrollHeight,
-        behavior: 'smooth'
-      })
-    }
-  }, [])
-
-  const handleUserScroll = () => {
-    if (!contentElementRef.current) return
-
-    const { scrollTop, scrollHeight, clientHeight } = contentElementRef.current
-
-    // Check if content height has increased (new content added)
-    const contentIncreased = scrollHeight > lastScrollHeight.current
-    lastScrollHeight.current = scrollHeight
-
-    // If content increased and we're in auto-scroll mode, don't change the auto-scroll state
-    if (contentIncreased && isAutoScrollEnabled.current) {
-      return
-    }
-
-    // Only check user position if content didn't increase
-    const isAtBottom = Math.abs(scrollHeight - scrollTop - clientHeight) < 32
-
-    if (isAtBottom) {
-      isAutoScrollEnabled.current = true
-    } else {
-      isAutoScrollEnabled.current = false
     }
   }
 
@@ -277,28 +221,16 @@ const SelectionActionContent: FC<{ action: SelectionActionSession }> = ({ action
           )}
         </div>
       </div>
-      <div className="flex h-full w-full min-w-0 justify-center overflow-auto">
+      <div className="relative flex h-full w-full min-w-0 justify-center overflow-auto">
         {/* Keep app-region unset: inherited no-drag regions can scroll over the title bar in Electron. */}
         <div
           ref={contentElementRef}
+          data-stream-result=""
           className="flex min-w-0 max-w-[1280px] flex-1 flex-col overflow-auto p-4 text-sm select-text">
-          {isTranslate && (
-            <ActionTranslate
-              key={sessionId}
-              action={action}
-              sourceEntityId={sourceEntityId}
-              scrollToBottom={handleScrollToBottom}
-            />
-          )}
-          {!isTranslate && (
-            <ActionGeneral
-              key={sessionId}
-              action={action}
-              sourceEntityId={sourceEntityId}
-              scrollToBottom={handleScrollToBottom}
-            />
-          )}
+          {isTranslate && <ActionTranslate key={sessionId} action={action} sourceEntityId={sourceEntityId} />}
+          {!isTranslate && <ActionGeneral key={sessionId} action={action} sourceEntityId={sourceEntityId} />}
         </div>
+        <StreamFollow key={sessionId} viewport={contentElementRef} />
       </div>
     </div>
   )

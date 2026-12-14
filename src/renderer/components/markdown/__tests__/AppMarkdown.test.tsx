@@ -20,6 +20,26 @@ const components: Partial<Components> = {
 }
 
 describe('AppMarkdown', () => {
+  it('shows a complete pipe header before the separator arrives', () => {
+    render(<AppMarkdown isStreaming>{'| City | Name |\n'}</AppMarkdown>)
+    expect(screen.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['City', 'Name'])
+  })
+
+  it.each([
+    ['**bold', '[data-streamdown="strong"], strong'],
+    ['*italic', 'em'],
+    ['`code', 'code']
+  ])('previews an unfinished %s run', (source, tag) => {
+    const { container } = render(<AppMarkdown isStreaming>{source}</AppMarkdown>)
+    expect(container.querySelector(tag)).toHaveTextContent(source.replace(/^[*`]+/, ''))
+  })
+  it('hides a partial emphasis marker without changing the final text', () => {
+    const view = render(<AppMarkdown isStreaming>{'A word **'}</AppMarkdown>)
+    expect(view.container.textContent?.trim()).toBe('A word')
+    view.rerender(<AppMarkdown>{'A word **'}</AppMarkdown>)
+    expect(view.container.textContent).toContain('A word **')
+  })
+
   it('preserves a code draft when streaming finishes and resets it for another document', async () => {
     const user = userEvent.setup()
     const source = '```text\noriginal\n```'

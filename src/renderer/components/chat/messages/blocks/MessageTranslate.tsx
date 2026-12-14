@@ -2,9 +2,11 @@ import { Languages, Trash } from 'lucide-react'
 import type { FC } from 'react'
 import { Fragment } from 'react'
 import { useTranslation } from 'react-i18next'
-import { BeatLoader } from 'react-spinners'
 
 import { Divider, type MarkdownSource, NormalTooltip } from '@cherrystudio/ui'
+import { writing } from '@renderer/components/StreamText/settings'
+import { StreamText } from '@renderer/components/StreamText/StreamText'
+import { StreamWait } from '@renderer/components/StreamText/StreamWait'
 
 import ChatMarkdown from '../markdown/ChatMarkdown'
 
@@ -16,13 +18,6 @@ interface Props {
 const MessageTranslate: FC<Props> = ({ block, onDelete }) => {
   const { t } = useTranslation()
 
-  // Render Markdown unconditionally so it mounts at content="" the moment
-  // the overlay seed lands. The smooth-stream pipeline inside Markdown then
-  // typewrites every delta from chunk 1 onward — gating Markdown behind
-  // `!block.content` skipped the typewriter for the first chunk because
-  // `useState(block.content)` captured the chunk-1 text as its initial
-  // state (no `addChunk` ever ran for it). BeatLoader stays as a
-  // co-existing indicator until the first delta arrives.
   const isAwaitingFirstChunk = !block.content || block.content === t('translate.processing')
 
   return (
@@ -44,12 +39,14 @@ const MessageTranslate: FC<Props> = ({ block, onDelete }) => {
           )}
         </div>
       </div>
-      {isAwaitingFirstChunk && (
-        <div className="-mt-1.25 mb-1.25 flex h-8 flex-row items-center">
-          <BeatLoader color="var(--foreground)" size={8} speedMultiplier={0.8} />
-        </div>
-      )}
-      <ChatMarkdown block={block} />
+      {isAwaitingFirstChunk && <StreamWait />}
+      <StreamText
+        source={isAwaitingFirstChunk ? '' : block.content}
+        live={block.status === 'streaming' || isAwaitingFirstChunk}
+        settings={writing}
+        markdown>
+        {(shown, busy) => <ChatMarkdown block={{ ...block, content: shown, status: busy ? 'streaming' : 'success' }} />}
+      </StreamText>
     </Fragment>
   )
 }

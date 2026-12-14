@@ -27,6 +27,7 @@ import {
 import { getToolCallRawOutput, isToolCallError, type ToolCallView } from '../model/toolCallView'
 import { ArgKey, ArgsSection, ArgsSectionTitle, ArgsTable, ArgValue, ResponseSection } from '../shared/ArgsTable'
 import { DeferredToolDetails } from '../shared/DeferredToolDetails'
+import { ToolText } from '../shared/GenericTools'
 import { getEffectiveStatus, SkeletonSpan, ToolStatusIndicator, toolPhaseToStatus } from '../shared/GenericTools'
 import { ToolResultLinkList } from '../shared/ToolResultLinkList'
 import { getToolResultLinks, type ToolResultLinkData } from '../shared/toolResultLinks'
@@ -469,7 +470,9 @@ const ExpandedToolResponseContent: FC<{
             {entries.map(([key, value]) => (
               <tr key={key}>
                 <ArgKey>{key}</ArgKey>
-                <ArgValue>{formatArgPreviewValue(value)}</ArgValue>
+                <ArgValue>
+                  <ToolText text={formatArgPreviewValue(value)} live={isStreaming} />
+                </ArgValue>
               </tr>
             ))}
             {isStreaming && (

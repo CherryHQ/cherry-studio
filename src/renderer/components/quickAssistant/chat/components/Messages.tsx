@@ -1,12 +1,15 @@
-import { Loader2 } from 'lucide-react'
 import type { FC } from 'react'
-import { useLayoutEffect, useMemo, useRef } from 'react'
+import { useMemo, useRef } from 'react'
 
 import { ScrollArea } from '@cherrystudio/ui'
 import { useMessageListRenderConfig } from '@renderer/components/chat/messages/hooks/useMessageListRenderConfig'
 import { useMessagePlatformActions } from '@renderer/components/chat/messages/hooks/useMessagePlatformActions'
 import { MessageContentProvider } from '@renderer/components/chat/messages/MessageContentProvider'
 import type { MessageListActions, MessageListItem } from '@renderer/components/chat/messages/types'
+import { chat, writing } from '@renderer/components/StreamText/settings'
+import { StreamFollow } from '@renderer/components/StreamText/StreamFollow'
+import { StreamStyleContext } from '@renderer/components/StreamText/StreamText'
+import { StreamWait } from '@renderer/components/StreamText/StreamWait'
 import type { Assistant } from '@renderer/types/assistant'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
@@ -26,58 +29,39 @@ const Messages: FC<Props> = ({ assistant, route, isOutputted, messages, partsByM
   const platformActions = useMessagePlatformActions()
   const actions = useMemo(() => ({ ...platformActions, sendMessage }), [platformActions, sendMessage])
   const viewportRef = useRef<HTMLDivElement>(null)
-  const contentRef = useRef<HTMLDivElement>(null)
-  const followsLatest = useRef(true)
   const scrollKey = assistant?.id ?? 'runtime-default'
 
-  useLayoutEffect(() => {
-    const viewport = viewportRef.current
-    const content = contentRef.current
-    if (!viewport || !content) return
-
-    followsLatest.current = true
-    const followLatest = () => {
-      if (followsLatest.current) viewport.scrollTop = viewport.scrollHeight
-    }
-    followLatest()
-    const observer = new ResizeObserver(followLatest)
-    observer.observe(viewport)
-    observer.observe(content)
-    return () => observer.disconnect()
-  }, [scrollKey])
-
   return (
-    <MessageContentProvider
-      messages={messages}
-      partsByMessageId={partsByMessageId}
-      renderConfig={renderConfig}
-      actions={actions}>
-      <ScrollArea
-        key={scrollKey}
-        type="hover"
-        className="w-full flex-1 bg-transparent!"
-        viewportProps={{
-          id: 'messages',
-          ref: viewportRef,
-          className: 'overflow-x-hidden [overflow-anchor:none]',
-          onScroll: ({ currentTarget }) => {
-            const { scrollHeight, scrollTop, clientHeight } = currentTarget
-            followsLatest.current = scrollHeight - scrollTop - clientHeight <= 2
-          }
-        }}
-        contentProps={{ ref: contentRef, className: 'flex min-h-full flex-col items-center justify-end pb-5' }}>
-        {messages.map((message, index) => (
-          <MessageItem
-            key={message.id}
-            message={message}
-            index={messages.length - index - 1}
-            total={messages.length}
-            route={route}
-          />
-        ))}
-        {!isOutputted && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
-      </ScrollArea>
-    </MessageContentProvider>
+    <StreamStyleContext value={route === 'summary' ? writing : chat}>
+      <MessageContentProvider
+        messages={messages}
+        partsByMessageId={partsByMessageId}
+        renderConfig={renderConfig}
+        actions={actions}>
+        <ScrollArea
+          key={scrollKey}
+          type="hover"
+          className="w-full flex-1 bg-transparent!"
+          viewportProps={{
+            id: 'messages',
+            ref: viewportRef,
+            className: 'overflow-x-hidden [overflow-anchor:none]'
+          }}
+          contentProps={{ className: 'flex min-h-full flex-col items-center justify-end pb-5' }}>
+          {messages.map((message, index) => (
+            <MessageItem
+              key={message.id}
+              message={message}
+              index={messages.length - index - 1}
+              total={messages.length}
+              route={route}
+            />
+          ))}
+          {!isOutputted && <StreamWait />}
+        </ScrollArea>
+        <StreamFollow key={`follow-${scrollKey}`} viewport={viewportRef} />
+      </MessageContentProvider>
+    </StreamStyleContext>
   )
 }
 

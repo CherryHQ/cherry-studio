@@ -2,12 +2,13 @@ import { type CSSProperties, memo, useCallback, useEffect, useId, useMemo, useRe
 import { useTranslation } from 'react-i18next'
 
 import { type MarkdownSource, ScrollArea } from '@cherrystudio/ui'
+import { technical } from '@renderer/components/StreamText/settings'
+import { StreamFollow } from '@renderer/components/StreamText/StreamFollow'
+import { StreamText } from '@renderer/components/StreamText/StreamText'
 import { useProjectionPart } from '@renderer/hooks/agent/useProjectionPart'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
-import { getDistanceToBottom, getRealBottom } from '../list/scrollGeometry'
-import { VERTICAL_SCROLL_OVERFLOW_TOLERANCE_PX } from '../list/ScrollOwnershipContext'
 import ChatMarkdown from '../markdown/ChatMarkdown'
 import { useMessageRenderConfig } from '../MessageListProvider'
 import { PlaceholderShimmerText } from './PlaceholderShimmerText'
@@ -74,7 +75,11 @@ export const ThinkingBlockContent = memo(
             fontSize
           } as CSSProperties
         }>
-        <ChatMarkdown block={block} />
+        <StreamText source={content} live={isStreaming} settings={technical} markdown>
+          {(shown, busy) => (
+            <ChatMarkdown block={{ ...block, content: shown, status: busy ? 'streaming' : 'success' }} />
+          )}
+        </StreamText>
       </div>
     )
   }
@@ -95,27 +100,15 @@ const ThinkingBlock: React.FC<Props> = ({
   const [isExpanded, setIsExpanded] = useMessageDisclosureState(`reasoning:${id}`, !thoughtAutoCollapse)
   const contentId = useId()
   const contentRef = useRef<HTMLDivElement>(null)
-  const followingRef = useRef(true)
   const [previousThoughtAutoCollapse, setPreviousThoughtAutoCollapse] = useMessageDisclosureState(
     `reasoning-preference:${id}`,
     thoughtAutoCollapse
   )
-  const hasContent = !!content
 
   const toggleExpanded = useCallback(() => {
     setIsExpanded((expanded) => !expanded)
   }, [setIsExpanded])
 
-  useEffect(() => {
-    const panel = contentRef.current
-    if (!panel || !isExpanded || !isStreaming) return
-    const observer = new ResizeObserver(() => {
-      if (followingRef.current) panel.scrollTop = getRealBottom(panel)
-    })
-    observer.observe(panel)
-    if (panel.firstElementChild) observer.observe(panel.firstElementChild)
-    return () => observer.disconnect()
-  }, [hasContent, isExpanded, isStreaming])
   const thinkingPreviewScanStateRef = useRef<ThinkingPreviewScanState | undefined>(undefined)
   const { anchorRef, withScrollAnchor } = useScrollAnchor<HTMLDivElement>()
 
@@ -155,7 +148,7 @@ const ThinkingBlock: React.FC<Props> = ({
     <div
       ref={anchorRef}
       data-ui="part:message-reasoning"
-      className="message-thought-container group/thought mb-0.5 max-w-full">
+      className="message-thought-container group/thought relative mb-0.5 max-w-full">
       <div
         role="button"
         tabIndex={0}
@@ -195,12 +188,7 @@ const ThinkingBlock: React.FC<Props> = ({
       <ScrollArea
         viewportProps={{
           ref: contentRef,
-          id: contentId,
-          onScroll: () => {
-            const panel = contentRef.current
-            if (!panel || !isExpanded || !isStreaming) return
-            followingRef.current = getDistanceToBottom(panel) <= VERTICAL_SCROLL_OVERFLOW_TOLERANCE_PX
-          }
+          id: contentId
         }}
 
         hidden={!isExpanded}
@@ -209,6 +197,7 @@ const ThinkingBlock: React.FC<Props> = ({
         className={isStreaming ? THINKING_CONTENT_PANEL_CAPPED_CLASSNAME : THINKING_CONTENT_PANEL_BASE_CLASSNAME}>
         <ThinkingBlockContent id={id} content={content} isStreaming={isStreaming} />
       </ScrollArea>
+      {isStreaming && isExpanded && <StreamFollow viewport={contentRef} />}
     </div>
   )
 }

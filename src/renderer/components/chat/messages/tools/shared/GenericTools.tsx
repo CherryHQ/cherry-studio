@@ -6,6 +6,8 @@ import { useTranslation } from 'react-i18next'
 
 import { Tooltip } from '@cherrystudio/ui'
 import { SkeletonSpan } from '@renderer/components/Skeleton/InlineSkeleton'
+import { technical } from '@renderer/components/StreamText/settings'
+import { StreamText } from '@renderer/components/StreamText/StreamText'
 import { formatFileSize } from '@renderer/utils/file'
 
 import type { ToolExecutionState } from '../model/toolCallView'
@@ -15,6 +17,11 @@ export const StreamingContext = createContext<boolean>(false)
 export const useIsStreaming = () => use(StreamingContext)
 
 export { SkeletonSpan }
+
+export function ToolText({ text, live }: { text: string; live?: boolean }) {
+  const streaming = useIsStreaming()
+  return <StreamText source={text} live={live ?? streaming} settings={technical} />
+}
 
 /**
  * SkeletonValue - 流式时显示 skeleton，否则显示值
@@ -54,7 +61,9 @@ export function StringInputTool({
   return (
     <div className={className}>
       <div>{label}:</div>
-      <div>{input}</div>
+      <div>
+        <ToolText text={input} />
+      </div>
     </div>
   )
 }
@@ -74,7 +83,9 @@ export function StringOutputTool({
   return (
     <div className={className}>
       <div className={textColor}>{label}:</div>
-      <div>{output}</div>
+      <div>
+        <ToolText text={output} />
+      </div>
     </div>
   )
 }
