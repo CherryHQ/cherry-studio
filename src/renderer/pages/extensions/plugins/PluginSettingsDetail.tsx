@@ -31,6 +31,11 @@ import {
 } from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import {
+  settingsControlClasses,
+  settingsFlatDividerClassName,
+  settingsSelectContentClassName
+} from '@renderer/components/settingsLayoutStyles'
+import {
   SettingDivider,
   SettingGroup,
   SettingRow,
@@ -39,11 +44,6 @@ import {
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
-import {
-  settingsControlClasses,
-  settingsFlatDividerClassName,
-  settingsSelectContentClassName
-} from '@renderer/pages/settings/settingsStyles'
 import {
   clearPluginUiPersistCache,
   uiPluginRegistry,

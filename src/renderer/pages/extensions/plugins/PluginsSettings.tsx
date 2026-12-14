@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
-import { ChevronRight, Plus } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import { type KeyboardEvent, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -8,6 +8,7 @@ import { Badge, Button, EmptyState, ScrollArea, Switch } from '@cherrystudio/ui'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
+import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
 import {
   SettingDivider,
   SettingGroup,
@@ -17,14 +18,11 @@ import {
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
-import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/pages/settings/settingsStyles'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import { isTruePlugin } from '@shared/utils/pluginClassification'
-
-import { InstallPluginDialog } from './InstallPluginDialog'
 
 interface PluginsSettingsProps {
   readonly registry?: UiPluginRegistry
@@ -46,7 +44,6 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
   void uiSnapshot.version
   const [catalog, setCatalog] = useState<readonly PluginCatalogItem[]>([])
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(() => new Set())
-  const [installOpen, setInstallOpen] = useState(false)
   const [searchText, setSearchText] = useState('')
   const deferredSearchText = useDeferredValue(searchText)
 
@@ -142,14 +139,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
               tooltip={t('common.search')}
               variant="settings"
             />
-            {extensionsCtx ? (
-              <ExtensionsAddMenu context="plugins" />
-            ) : (
-              <Button variant="default" size="sm" className="h-8" onClick={() => setInstallOpen(true)}>
-                <Plus className="size-3.5" />
-                <span>{t('settings.plugins.install')}</span>
-              </Button>
-            )}
+            {extensionsCtx && <ExtensionsAddMenu context="plugins" />}
           </>
         }
       />
@@ -269,20 +259,6 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
           )}
         </SettingGroup>
       </ScrollArea>
-
-      {!extensionsCtx && (
-        <InstallPluginDialog
-          open={installOpen}
-          onOpenChange={setInstallOpen}
-          onInstalled={(installed) => {
-            setCatalog((prev) =>
-              prev.some((item) => item.id === installed.id)
-                ? prev.map((item) => (item.id === installed.id ? installed : item))
-                : [...prev, installed]
-            )
-          }}
-        />
-      )}
     </SettingsContentBody>
   )
 }

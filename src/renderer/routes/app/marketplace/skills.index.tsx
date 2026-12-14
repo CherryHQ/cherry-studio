@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import * as z from 'zod'
 
-import { SkillsSettings } from '@renderer/pages/settings/SkillsSettings'
+import { SkillsSettings } from '@renderer/pages/extensions/skills/SkillsSettings'
 
 const skillsIndexSearchSchema = z.object({
   scope: z.enum(['all', 'marketplace', 'system', 'builtin']).optional()

@@ -27,8 +27,8 @@ import { Route as ServersRoute } from '../mcp/servers'
 import { Route as DetailRoute } from '../mcp/settings.$serverId'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
-vi.mock('@renderer/pages/settings/McpSettings/McpServersList', () => ({ default: () => <h1>Server content</h1> }))
-vi.mock('@renderer/pages/settings/McpSettings/McpSettings', () => ({ default: () => <h1>Server details</h1> }))
+vi.mock('@renderer/pages/extensions/mcp/McpServersList', () => ({ default: () => <h1>Server content</h1> }))
+vi.mock('@renderer/pages/extensions/mcp/McpSettings', () => ({ default: () => <h1>Server details</h1> }))
 vi.mock('@renderer/pages/marketplace/MarketplacePage', () => ({ default: () => <h1>Marketplace content</h1> }))
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn().mockResolvedValue(undefined) } }))
 

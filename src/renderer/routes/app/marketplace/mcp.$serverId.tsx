@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import * as z from 'zod'
 
-import McpSettings from '@renderer/pages/settings/McpSettings/McpSettings'
+import McpSettings from '@renderer/pages/extensions/mcp/McpSettings'
 
 const mcpSettingsSearchSchema = z.object({
   autoEnable: z.preprocess((value) => (value === true ? 'true' : value), z.literal('true').optional())

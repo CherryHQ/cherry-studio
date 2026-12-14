@@ -1,10 +1,5 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet } from '@tanstack/react-router'
-import { describe, expect, it, vi } from 'vitest'
-
-vi.mock('@renderer/pages/settings/SkillsSettings', () => ({ SkillsSettings: () => null }))
-vi.mock('@renderer/pages/settings/SkillDetails/SkillDetails', () => ({ SkillDetails: () => null }))
-vi.mock('@renderer/pages/settings/PluginsSettings/PluginsSettings', () => ({ PluginsSettings: () => null }))
-vi.mock('@renderer/pages/settings/PluginsSettings/PluginSettingsDetail', () => ({ PluginSettingsDetail: () => null }))
+import { describe, expect, it } from 'vitest'
 
 import { Route as PluginsDetailRedirectRoute } from '../plugins.$pluginId'
 import { Route as PluginsIndexRedirectRoute } from '../plugins.index'

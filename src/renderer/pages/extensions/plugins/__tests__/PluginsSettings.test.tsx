@@ -7,6 +7,7 @@ import type { PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
 import { defineUiPlugin, UiPluginRegistry } from '@cherrystudio/plugin-sdk/ui'
 import type * as CherryUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
+import { ExtensionsProvider } from '@renderer/components/extensions/ExtensionsContext'
 import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { ipcApi } from '@renderer/ipc'
 import {
@@ -37,6 +38,37 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigateMock
+}))
+
+vi.mock('@renderer/data/hooks/useDataApi', () => ({
+  useQuery: () => ({ data: [], refetch: vi.fn() }),
+  useDataChange: vi.fn(),
+  useInvalidateCache: () => vi.fn()
+}))
+
+vi.mock('@renderer/hooks/useMcpServer', () => ({
+  useMcpServers: () => ({ mcpServers: [], addMcpServer: vi.fn() })
+}))
+
+vi.mock('@renderer/hooks/useSkills', () => ({
+  useInvalidateSkills: () => vi.fn(),
+  useSkillInstall: () => ({ install: vi.fn() })
+}))
+
+vi.mock('@renderer/hooks/useSkillLauncher', () => ({
+  useSkillLauncher: () => vi.fn()
+}))
+
+vi.mock('@renderer/components/extensions/AddCustomMcpDialog', () => ({
+  AddCustomMcpDialog: () => null
+}))
+
+vi.mock('@renderer/components/extensions/AddSubscriptionDialog', () => ({
+  AddSubscriptionDialog: () => null
+}))
+
+vi.mock('@renderer/components/resourceCatalog/dialogs/skill', () => ({
+  SkillMarketplaceDialog: () => null
 }))
 
 vi.mock('@renderer/ipc', () => ({
@@ -675,10 +707,14 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       return undefined
     }) as typeof ipcApi.request)
 
-    const { unmount } = render(<PluginsSettings registry={registry} />)
+    const { unmount } = render(
+      <ExtensionsProvider>
+        <PluginsSettings registry={registry} />
+      </ExtensionsProvider>
+    )
 
     fireEvent.click(screen.getByRole('button', { name: /(install plugin|安装插件)/i }))
-    const urlInput = await screen.findByPlaceholderText('https://example.com/owner/repo')
+    const urlInput = await screen.findByRole('textbox', { name: /^(URL|链接)$/i })
     fireEvent.change(urlInput, { target: { value: 'https://example.com/cloudflare/skills' } })
     fireEvent.click(screen.getByRole('button', { name: /(preview|预览)/i }))
 
