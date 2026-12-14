@@ -265,6 +265,7 @@ const AgentChat = ({
   const [modelSwitchConfirmOpen, setModelSwitchConfirmOpen] = useState(false)
   const [skipModelSwitchConfirmation, setSkipModelSwitchConfirmation] = useState(false)
   const [sessionAgentChanging, setSessionAgentChanging] = useState(false)
+  const [environmentBusy, setEnvironmentBusy] = useState(false)
 
   const sessionSnapshot = conversationBootstrap.session
   const visibleAgentId = sessionSnapshot?.agentId ?? null
@@ -460,11 +461,12 @@ const AgentChat = ({
   )
   const handleSessionWorkspaceChange = useCallback(
     (workspaceId: string | null) => {
+      if (environmentBusy) return
       runAfterFileNavigation(() => {
         void onSessionWorkspaceChange?.(workspaceId)
       })
     },
-    [onSessionWorkspaceChange, runAfterFileNavigation]
+    [environmentBusy, onSessionWorkspaceChange, runAfterFileNavigation]
   )
   const handleCreateEmptySession = useCallback(() => {
     if (!sessionSnapshot || !onCreateEmptySession) return
@@ -595,7 +597,7 @@ const AgentChat = ({
                 model={activeModel}
                 workspace={sessionSnapshot.workspace}
                 workspaceId={sessionSnapshot.workspace?.type === 'system' ? null : sessionSnapshot.workspaceId}
-                workspaceChanging={replacingSessionWorkspace}
+                workspaceChanging={replacingSessionWorkspace || environmentBusy}
                 workspaceWarning={workspaceWarning}
                 selectAgentLabel={t('chat.alerts.select_agent')}
                 selectModelLabel={t('button.select_model')}
@@ -654,6 +656,7 @@ const AgentChat = ({
         openDiagnosticReport={canReviewDiagnosticReport ? openDiagnosticReport : undefined}
         canChangeWorkspace={canChangeWorkspace}
         workspaceChanging={replacingSessionWorkspace}
+        onEnvironmentBusyChange={setEnvironmentBusy}
         onEnvironmentSessionUpdated={onEnvironmentSessionUpdated}
       />
     )
@@ -767,6 +770,7 @@ interface AgentChatSessionCenterProps {
   openDiagnosticReport?: (description?: string) => void
   canChangeWorkspace?: boolean
   workspaceChanging?: boolean
+  onEnvironmentBusyChange?: (busy: boolean) => void
   onEnvironmentSessionUpdated?: (session: AgentSessionEntity) => void
 }
 
@@ -793,6 +797,7 @@ const AgentChatSessionCenter = ({
   openDiagnosticReport,
   canChangeWorkspace = false,
   workspaceChanging = false,
+  onEnvironmentBusyChange,
   onEnvironmentSessionUpdated
 }: AgentChatSessionCenterProps) => {
   const { t } = useTranslation()
@@ -803,10 +808,39 @@ const AgentChatSessionCenter = ({
   const [progress, setProgress] = useState<{ pluginId: string; value: WorkspaceEnvironmentProgress } | null>(null)
   const userWorkspaceId = getUserWorkspaceId(session)
   const environmentBarData = useWorkspaceEnvironmentBarData(isEmptyConversation ? userWorkspaceId : null)
+  const lastSessionContextRef = useRef({ sessionId: session.id, workspaceId: session.workspaceId })
+
+  // Keep deferred provision selection across React Activity hide/reveal; reset only on real session/workspace switches.
+  useEffect(() => {
+    const prev = lastSessionContextRef.current
+    if (prev.sessionId !== session.id || prev.workspaceId !== session.workspaceId) {
+      lastSessionContextRef.current = { sessionId: session.id, workspaceId: session.workspaceId }
+      setPendingProvision(null)
+    }
+  }, [session.id, session.workspaceId])
 
   useEffect(() => {
-    setPendingProvision(null)
-  }, [session.id, session.workspaceId])
+    if (
+      !pendingProvision ||
+      operationId !== null ||
+      !userWorkspaceId ||
+      environmentBarData.workspaceId !== userWorkspaceId
+    ) {
+      return
+    }
+    const stillAvailable = environmentBarData.provisioners.some(
+      (item) => item.pluginId === pendingProvision.pluginId && item.provisionerId === pendingProvision.provisionerId
+    )
+    if (!stillAvailable) {
+      setPendingProvision(null)
+    }
+  }, [environmentBarData.provisioners, environmentBarData.workspaceId, operationId, pendingProvision, userWorkspaceId])
+
+  const environmentBusy = operationId !== null || environmentSwitching
+  useEffect(() => {
+    onEnvironmentBusyChange?.(environmentBusy)
+    return () => onEnvironmentBusyChange?.(false)
+  }, [environmentBusy, onEnvironmentBusyChange])
 
   useIpcOn('agent.workspace.environment.progress', (event) => {
     if (event.operationId === operationId && pendingProvision) {
@@ -883,7 +917,9 @@ const AgentChatSessionCenter = ({
   const showEnvironmentBar =
     isEmptyConversation &&
     userWorkspaceId !== null &&
-    (environmentBarData.provisioners.length > 0 || environmentBarData.environments.length > 0)
+    (environmentBarData.provisioners.length > 0 ||
+      environmentBarData.environments.length > 0 ||
+      environmentBarData.hasStatusEntries)
   const localRuntime = activeAgent?.type === 'local' ? activeAgent.localRuntime : undefined
   const localCapabilities = localRuntime ? getLocalRuntimeCapabilities(localPresetId) : undefined
   const checkLocalRestore = !!onStartNewTaskConversation && localCapabilities?.supportsSessionRestoreCheck === true

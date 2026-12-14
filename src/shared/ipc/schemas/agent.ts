@@ -198,7 +198,8 @@ export const agentRequestSchemas = {
       environmentId: IdSchema,
       keepFiles: z.boolean(),
       force: z.boolean(),
-      options: z.record(z.string(), z.boolean())
+      options: z.record(z.string(), z.boolean()),
+      confirmedRisks: z.array(WorkspaceEnvironmentReleaseRiskSchema).optional()
     }),
     output: z.void()
   })
@@ -206,4 +207,5 @@ export const agentRequestSchemas = {
 
 export type AgentEventSchemas = {
   'agent.workspace.environment.progress': { operationId: string; progress: WorkspaceEnvironmentProgress }
+  'agent.workspace.environment.changed': { workspaceId: string }
 }

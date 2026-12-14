@@ -1,13 +1,8 @@
 import { Check, ChevronDown, Copy, Folder, X } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  getPluginI18nNamespace,
-  PluginScopeProvider,
-  type UiPluginRegistry,
-  useUiPluginRegistrySnapshot
-} from '@cherrystudio/plugin-sdk/ui'
+import { PluginScopeProvider, type UiPluginRegistry, useUiPluginRegistrySnapshot } from '@cherrystudio/plugin-sdk/ui'
 import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Button,
@@ -20,8 +15,8 @@ import {
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
-import { ipcApi } from '@renderer/ipc'
-import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { uiPluginRegistry, usePluginNamespaceTranslation } from '@renderer/services/plugins/uiPluginRegistry'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentWorkspaceEnvironmentEntity } from '@shared/data/api/schemas/agentWorkspaceEnvironments'
 import type { WorkspaceEnvironmentProgress } from '@shared/ipc/schemas/agent'
@@ -44,12 +39,23 @@ export interface PendingEnvironmentProvision {
 }
 
 export interface WorkspaceEnvironmentBarData {
+  readonly workspaceId: string | null
+  readonly workspacePath: string | null
+  readonly provisioners: readonly ProvisionerInfo[]
+  readonly environments: readonly AgentWorkspaceEnvironmentEntity[]
+  readonly hasStatusEntries: boolean
+  readonly refresh: () => void
+}
+
+interface WorkspaceEnvironmentFetchState {
+  readonly workspaceId: string | null
   readonly workspacePath: string | null
   readonly provisioners: readonly ProvisionerInfo[]
   readonly environments: readonly AgentWorkspaceEnvironmentEntity[]
 }
 
-const EMPTY_BAR_DATA: WorkspaceEnvironmentBarData = {
+const EMPTY_FETCH_STATE: WorkspaceEnvironmentFetchState = {
+  workspaceId: null,
   workspacePath: null,
   provisioners: [],
   environments: []
@@ -66,11 +72,20 @@ export function useWorkspaceEnvironmentBarData(
   registry: UiPluginRegistry = uiPluginRegistry
 ): WorkspaceEnvironmentBarData {
   const snapshot = useUiPluginRegistrySnapshot(registry)
-  const [data, setData] = useState<WorkspaceEnvironmentBarData>(EMPTY_BAR_DATA)
+  const [state, setState] = useState<WorkspaceEnvironmentFetchState>(EMPTY_FETCH_STATE)
+  const [refreshNonce, setRefreshNonce] = useState(0)
+
+  const refresh = useCallback(() => {
+    setRefreshNonce((value) => value + 1)
+  }, [])
+
+  useIpcOn('agent.workspace.environment.changed', (event) => {
+    if (workspaceId && event.workspaceId === workspaceId) refresh()
+  })
 
   useEffect(() => {
     if (!workspaceId) {
-      setData(EMPTY_BAR_DATA)
+      setState(EMPTY_FETCH_STATE)
       return
     }
     let cancelled = false
@@ -80,7 +95,8 @@ export function useWorkspaceEnvironmentBarData(
     ])
       .then(([provisioners, byWorkspace]) => {
         if (!cancelled) {
-          setData({
+          setState({
+            workspaceId,
             workspacePath: byWorkspace.workspacePath,
             provisioners,
             environments: byWorkspace.environments
@@ -89,14 +105,32 @@ export function useWorkspaceEnvironmentBarData(
       })
       .catch((error: unknown) => {
         logger.warn('Failed to load workspace environment options', error as Error)
-        if (!cancelled) setData(EMPTY_BAR_DATA)
+        if (!cancelled) setState(EMPTY_FETCH_STATE)
       })
     return () => {
       cancelled = true
     }
-  }, [workspaceId, snapshot.version])
+  }, [workspaceId, snapshot.version, refreshNonce])
 
-  return data
+  const hasStatusEntries = useMemo(() => {
+    void snapshot.version
+    return registry.getSlotEntries(agentWorkspaceInlineStatusSlot).length > 0
+  }, [registry, snapshot.version])
+
+  const matched = workspaceId !== null && state.workspaceId === workspaceId ? state : EMPTY_FETCH_STATE
+  return useMemo(
+    () => ({
+      ...matched,
+      hasStatusEntries,
+      refresh
+    }),
+    [hasStatusEntries, matched, refresh]
+  )
+}
+
+function PluginLabel({ pluginId, labelKey }: { readonly pluginId: string; readonly labelKey: string }) {
+  const { t } = usePluginNamespaceTranslation(pluginId)
+  return <>{t(labelKey)}</>
 }
 
 export function WorkspaceEnvironmentBadge() {
@@ -143,7 +177,8 @@ export function WorkspaceEnvironmentComposerBar({
   const snapshot = useUiPluginRegistrySnapshot(registry)
   const workspaceId = getUserWorkspaceId(session)
   const fetchedData = useWorkspaceEnvironmentBarData(prefetchedData ? null : workspaceId, registry)
-  const { workspacePath, provisioners, environments } = prefetchedData ?? fetchedData
+  const resolvedData = prefetchedData ?? fetchedData
+  const { workspacePath, provisioners, environments } = resolvedData
 
   const optionsEntry = useMemo(() => {
     void snapshot.version
@@ -170,11 +205,13 @@ export function WorkspaceEnvironmentComposerBar({
   const isCurrentCopy = !pendingProvision && activeEnvironment === null
   const isIsolatedSession = !pendingProvision && activeEnvironment !== null
 
-  const triggerLabel = pendingProvision
-    ? t(pendingProvision.labelKey, { ns: [getPluginI18nNamespace(pendingProvision.pluginId), 'translation'] })
-    : isIsolatedSession
-      ? activeEnvironment.name
-      : t('agent.session.derived_workspace.current_copy')
+  const triggerLabel = pendingProvision ? (
+    <PluginLabel pluginId={pendingProvision.pluginId} labelKey={pendingProvision.labelKey} />
+  ) : isIsolatedSession ? (
+    activeEnvironment.name
+  ) : (
+    t('agent.session.derived_workspace.current_copy')
+  )
 
   const OptionsComponent = optionsEntry?.contribution.component
   const resolvedParentPath = workspacePath ?? session.workspace?.path ?? ''
@@ -183,7 +220,10 @@ export function WorkspaceEnvironmentComposerBar({
   return (
     <div className="flex min-w-0 items-center justify-between gap-2 py-0.5">
       {hasModeChoices ? (
-        <DropdownMenu>
+        <DropdownMenu
+          onOpenChange={(open) => {
+            if (open) resolvedData.refresh()
+          }}>
           <DropdownMenuTrigger asChild disabled={isBusy}>
             <Button
               type="button"
@@ -232,7 +272,7 @@ export function WorkspaceEnvironmentComposerBar({
                   }>
                   <Copy className="size-3.5 shrink-0" />
                   <span className="flex-1 truncate">
-                    {t(provisioner.labelKey, { ns: [getPluginI18nNamespace(provisioner.pluginId), 'translation'] })}
+                    <PluginLabel pluginId={provisioner.pluginId} labelKey={provisioner.labelKey} />
                   </span>
                   {selected && <Check className="size-3.5 shrink-0 text-foreground" />}
                 </DropdownMenuItem>
@@ -272,9 +312,11 @@ export function WorkspaceEnvironmentComposerBar({
       <div className="flex min-w-0 items-center gap-1.5">
         {operationId !== null ? (
           <span className="flex items-center gap-1 text-xs text-muted-foreground">
-            {progress
-              ? t(progress.value.stageKey, { ns: [getPluginI18nNamespace(progress.pluginId), 'translation'] })
-              : t('agent.session.derived_workspace.creating')}
+            {progress ? (
+              <PluginLabel pluginId={progress.pluginId} labelKey={progress.value.stageKey} />
+            ) : (
+              t('agent.session.derived_workspace.creating')
+            )}
             <Button
               type="button"
               variant="ghost"
