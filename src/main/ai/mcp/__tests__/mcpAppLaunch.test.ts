@@ -2,33 +2,21 @@ import { RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/app-bridge'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { buildPiMcpToolName } from '@main/ai/runtime/piDurable/piMcpExtension'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
 
 import { buildMcpToolWireId } from '../mcpToolId'
 
-const {
-  agentService,
-  agentSessionMessageService,
-  agentSessionService,
-  assistantDataService,
-  mcpRuntimeService,
-  mcpServerService,
-  messageService,
-  topicService
-} = vi.hoisted(() => ({
-  agentService: { getAgent: vi.fn() },
-  agentSessionMessageService: { getSessionMessage: vi.fn() },
-  agentSessionService: { getById: vi.fn() },
-  assistantDataService: { getById: vi.fn() },
-  mcpRuntimeService: {
-    getServerKey: vi.fn(() => 'server-key-1'),
-    listTools: vi.fn(),
-    getResource: vi.fn()
-  },
-  mcpServerService: { getById: vi.fn(), list: vi.fn() },
-  messageService: { getById: vi.fn() },
-  topicService: { getById: vi.fn() }
-}))
+const { agentService, agentSessionMessageService, agentSessionService, mcpRuntimeService, mcpServerService } =
+  vi.hoisted(() => ({
+    agentService: { getAgent: vi.fn() },
+    agentSessionMessageService: { getSessionMessage: vi.fn() },
+    agentSessionService: { getById: vi.fn() },
+    mcpRuntimeService: {
+      getServerKey: vi.fn(() => 'server-key-1'),
+      listTools: vi.fn(),
+      getResource: vi.fn()
+    },
+    mcpServerService: { getById: vi.fn(), list: vi.fn() }
+  }))
 
 vi.mock('@application', () => ({
   application: {
@@ -41,10 +29,7 @@ vi.mock('@application', () => ({
 vi.mock('@data/services/AgentService', () => ({ agentService }))
 vi.mock('@data/services/AgentSessionMessageService', () => ({ agentSessionMessageService }))
 vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService }))
-vi.mock('@data/services/AssistantService', () => ({ assistantDataService }))
 vi.mock('@data/services/McpServerService', () => ({ mcpServerService }))
-vi.mock('@data/services/MessageService', () => ({ messageService }))
-vi.mock('@data/services/TopicService', () => ({ topicService }))
 vi.mock('@main/data/services/McpServerService', () => ({ mcpServerService }))
 
 import { loadMcpApp } from '../mcpAppLaunch'
@@ -125,10 +110,7 @@ describe('loadMcpApp', () => {
     expect(agentSessionMessageService.getSessionMessage).toHaveBeenCalledWith('sess-1', 'msg-1')
   })
 
-  it('falls back to migrated plain-UUID agent sessions when legacy message lookup returns not found and validates mcp_mode auto/disabled', async () => {
-    messageService.getById.mockImplementation(() => {
-      throw DataApiErrorFactory.notFound('Message', 'msg-2')
-    })
+  it('opens plain-UUID migrated agent sessions directly and validates mcp_mode auto/disabled', async () => {
     agentSessionMessageService.getSessionMessage.mockReturnValue({
       id: 'msg-2',
       sessionId: 'migrated-sess-1',
@@ -150,6 +132,7 @@ describe('loadMcpApp', () => {
       { requestId: REQUEST_ID, topicId: 'migrated-sess-1', messageId: 'msg-2', toolCallId: 'call-1' },
       new AbortController().signal
     )
+    expect(agentSessionMessageService.getSessionMessage).toHaveBeenCalledWith('migrated-sess-1', 'msg-2')
     expect(ok).toMatchObject({ sourceKind: 'agent-session', agentId: 'agent-1', sessionId: 'migrated-sess-1' })
 
     // mcp_mode: 'disabled' rejects even when mcps lists the server

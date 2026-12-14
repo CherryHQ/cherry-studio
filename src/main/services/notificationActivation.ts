@@ -3,7 +3,6 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { notificationRecordService } from '@data/services/NotificationRecordService'
-import { topicService } from '@data/services/TopicService'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
 import type { ConversationNavigationTarget } from '@shared/types/navigation'
@@ -12,36 +11,18 @@ import { openNotificationInMainWindow, openRouteInMainWindow } from './mainWindo
 
 const logger = loggerService.withContext('notificationActivation')
 
-function resolveConversationFallbackTitle(conversationType: ConversationNavigationTarget['conversationType']): string {
-  return conversationType === 'agent' ? t('agent.session.new') : t('chat.conversation.new')
+function resolveConversationFallbackTitle(): string {
+  return t('agent.session.new')
 }
 
 function resolveNotificationConversation(target: ConversationNavigationTarget): {
-  conversationType: ConversationNavigationTarget['conversationType']
+  conversationType: 'agent'
   conversationId: string
   name: string
 } {
-  if (target.conversationType === 'agent') {
-    const session = agentSessionService.getById(target.conversationId)
-    if (session.deletedAt) throw new Error('Deleted conversation')
-    return { conversationType: 'agent', conversationId: target.conversationId, name: session.name }
-  }
-
-  let topic: ReturnType<typeof topicService.getById> | undefined
-  try {
-    topic = topicService.getById(target.conversationId)
-  } catch {
-    // Fall through to check whether a migrated unified Agent Session owns this historical id.
-  }
-
-  if (topic) {
-    if (topic.deletedAt) throw new Error('Deleted conversation')
-    return { conversationType: 'assistant', conversationId: target.conversationId, name: topic.name }
-  }
-
-  const migratedSession = agentSessionService.getById(target.conversationId)
-  if (migratedSession.deletedAt) throw new Error('Deleted conversation')
-  return { conversationType: 'agent', conversationId: target.conversationId, name: migratedSession.name }
+  const session = agentSessionService.getById(target.conversationId)
+  if (session.deletedAt) throw new Error('Deleted conversation')
+  return { conversationType: 'agent', conversationId: target.conversationId, name: session.name }
 }
 
 export async function activateNotification(id: string): Promise<void> {
@@ -58,7 +39,7 @@ export async function activateNotification(id: string): Promise<void> {
       throw new Error(t('notification.center.target_unavailable'))
     }
     const conversation = { conversationType: resolved.conversationType, conversationId: resolved.conversationId }
-    const title = resolved.name.trim() || resolveConversationFallbackTitle(resolved.conversationType)
+    const title = resolved.name.trim() || resolveConversationFallbackTitle()
     await application
       .get('ConversationNavigationService')
       .focusOrOpen(conversation, title, null, undefined, target.messageId)
@@ -97,7 +78,7 @@ export async function activateNotification(id: string): Promise<void> {
 
 export function resolveNotificationConversationName(
   target: ConversationNavigationTarget,
-  fallback = resolveConversationFallbackTitle(target.conversationType)
+  fallback = resolveConversationFallbackTitle()
 ): string {
   try {
     const resolved = resolveNotificationConversation(target)
