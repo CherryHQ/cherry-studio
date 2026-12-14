@@ -2330,7 +2330,7 @@
   "knowledge.recall.searching": "Recherche...",
   "knowledge.recall.submit": "Rechercher",
   "knowledge.recall.top_score": "Haut : {{score}}",
-  "knowledge.reindex.directory_blocked": "Ce dossier contient des documents ajoutés individuellement. Déplacez-les à la racine de la base de connaissances avant de les réindexer. Vos documents sont toujours en place.",
+  "knowledge.reindex.directory_blocked": "Ce dossier contient des documents ajoutés individuellement. Ouvrez le dossier et sélectionnez les documents à réindexer. Vos documents sont toujours en place.",
   "knowledge.rename_title": "Renommer la base de connaissances",
   "knowledge.restore.action": "Reconstruire la base de connaissances",
   "knowledge.restore.default_name": "{{name}}_sauvegarde",

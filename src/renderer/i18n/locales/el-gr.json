@@ -2330,7 +2330,7 @@
   "knowledge.recall.searching": "Αναζήτηση...",
   "knowledge.recall.submit": "Αναζήτηση",
   "knowledge.recall.top_score": "Κορυφή: {{score}}",
-  "knowledge.reindex.directory_blocked": "Ο φάκελος περιέχει έγγραφα που προστέθηκαν μεμονωμένα. Μετακινήστε τα στη ρίζα της βάσης γνώσεων πριν από την εκ νέου ευρετηρίαση. Τα έγγραφά σας παραμένουν στη θέση τους.",
+  "knowledge.reindex.directory_blocked": "Ο φάκελος περιέχει έγγραφα που προστέθηκαν μεμονωμένα. Ανοίξτε τον φάκελο και επιλέξτε τα έγγραφα που θέλετε να ευρετηριάσετε ξανά. Τα έγγραφά σας παραμένουν στη θέση τους.",
   "knowledge.rename_title": "Μετονομασία Βάσης Γνώσεων",
   "knowledge.restore.action": "Ανακατασκευή βάσης γνώσης",
   "knowledge.restore.default_name": "{{name}}_bak",

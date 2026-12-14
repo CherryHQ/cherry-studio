@@ -2330,7 +2330,7 @@
   "knowledge.recall.searching": "Searching...",
   "knowledge.recall.submit": "Search",
   "knowledge.recall.top_score": "Top: {{score}}",
-  "knowledge.reindex.directory_blocked": "This folder contains individually added documents. Move them to the knowledge base root before reindexing. Your documents are still in place.",
+  "knowledge.reindex.directory_blocked": "This folder contains individually added documents. Open the folder and select individual documents before reindexing. Your documents are still in place.",
   "knowledge.rename_title": "Rename Knowledge Base",
   "knowledge.restore.action": "Rebuild knowledge base",
   "knowledge.restore.default_name": "{{name}}_bak",

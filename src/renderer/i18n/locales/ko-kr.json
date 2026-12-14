@@ -2330,7 +2330,7 @@
   "knowledge.recall.searching": "검색 중...",
   "knowledge.recall.submit": "검색",
   "knowledge.recall.top_score": "최고: {{score}}",
-  "knowledge.reindex.directory_blocked": "이 폴더에는 개별적으로 추가한 문서가 있습니다. 다시 색인하기 전에 지식 베이스의 최상위 폴더로 옮겨 주세요. 문서는 원래 위치에 그대로 있습니다.",
+  "knowledge.reindex.directory_blocked": "이 폴더에는 개별적으로 추가한 문서가 있습니다. 폴더를 열고 다시 색인할 문서를 개별적으로 선택하세요. 문서는 원래 위치에 그대로 있습니다.",
   "knowledge.rename_title": "지식 베이스 이름 변경",
   "knowledge.restore.action": "지식 베이스 다시 구축",
   "knowledge.restore.default_name": "{{name}}_bak",
