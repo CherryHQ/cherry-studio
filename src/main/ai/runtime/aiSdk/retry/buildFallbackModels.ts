@@ -156,6 +156,7 @@ async function resolveFallback(
   const configured = resolveConfiguredFallback(uniqueModelId)
   if (!configured) return null
   const { provider, model } = configured
+  if (model.supportsChat === false) return null
 
   // The API gateway refuses a disabled provider's models, so routing here only
   // buys an opaque 404 instead of advancing to the next fallback (issue #20547).
