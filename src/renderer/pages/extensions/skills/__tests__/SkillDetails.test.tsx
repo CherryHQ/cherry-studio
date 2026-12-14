@@ -26,7 +26,14 @@ const mocks = vi.hoisted(() => ({
   search: {} as Record<string, unknown>,
   uninstallSkill: vi.fn(),
   setMirrorEnabled: vi.fn(),
-  updateGlobalEnabled: vi.fn()
+  updateGlobalEnabled: vi.fn(),
+  extensionsContext: {
+    standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d'])
+  } as { standaloneSkillWrapperIds: ReadonlySet<string> } | null
+}))
+
+vi.mock('@renderer/components/extensions/ExtensionsContext', () => ({
+  useOptionalExtensionsContext: () => mocks.extensionsContext
 }))
 
 vi.mock('@tanstack/react-router', () => ({
@@ -410,7 +417,10 @@ describe('SkillDetails', () => {
       isLoading: false
     }
 
-    render(<SkillDetails skillId="skill-1" />)
+    mocks.extensionsContext = {
+      standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d'])
+    }
+    const { rerender } = render(<SkillDetails skillId="skill-1" />)
     expect(screen.queryByText('0.0.0')).not.toBeInTheDocument()
     expect(screen.getByTestId('source-badge')).toHaveTextContent('marketplace')
 
@@ -419,5 +429,14 @@ describe('SkillDetails', () => {
     await user.click(screen.getByRole('menuitem', { name: 'library.action.uninstall' }))
     await user.click(screen.getByRole('button', { name: 'library.action.uninstall' }))
     await waitFor(() => expect(mocks.uninstallSkill).toHaveBeenCalledOnce())
+
+    // Multi-skill expanded wrapper is excluded from standaloneSkillWrapperIds and fails closed.
+    mocks.extensionsContext = {
+      standaloneSkillWrapperIds: new Set()
+    }
+    rerender(<SkillDetails skillId="skill-1" />)
+    await user.click(screen.getByRole('button', { name: 'common.more' }))
+    expect(screen.queryByRole('menuitem', { name: 'library.action.uninstall' })).not.toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'settings.skills.manageInPlugins' })).toBeInTheDocument()
   })
 })

@@ -1,8 +1,12 @@
 import { Check, Loader2, Plus, Trash2 } from 'lucide-react'
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog, ScrollArea } from '@cherrystudio/ui'
+import { PluginInstallReviewDialog } from '@renderer/components/extensions/PluginInstallReviewDialog'
+import { ipcApi } from '@renderer/ipc'
+import { toast } from '@renderer/services/toast'
+import type { PluginInstallPreview } from '@shared/ipc/schemas/plugin'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
 import { localizeMarketplaceText } from '@shared/utils/cherrySkillMarketplace'
 
@@ -26,10 +30,43 @@ export function MarketplaceSkills({
   active: boolean
 }) {
   const { t, i18n } = useTranslation()
-  const { catalog, installed, installedCount, installedMembers, mutating, failures, mutateSkill, skipped } = market
+  const {
+    catalog,
+    installed,
+    installedCount,
+    installedMembers,
+    isGithubPluginPackage,
+    isInstalled,
+    mutating,
+    failures,
+    mutateSkill,
+    completePluginInstall,
+    skipped
+  } = market
   const [selected, setSelected] = useState<MarketplaceSkill | null>(null)
   const [detailOpen, setDetailOpen] = useState(false)
   const [uninstallTarget, setUninstallTarget] = useState<MarketplaceSkill | null>(null)
+  const [pendingPluginReview, setPendingPluginReview] = useState<{
+    skill: MarketplaceSkill
+    preview: PluginInstallPreview
+  } | null>(null)
+  const [previewingIds, setPreviewingIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [confirmingPluginReview, setConfirmingPluginReview] = useState(false)
+  const mountedRef = useRef(true)
+  const activePreviewIdRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      const previewId = activePreviewIdRef.current
+      if (previewId) {
+        activePreviewIdRef.current = null
+        void ipcApi.request('plugin.install.cancel', { previewId }).catch(() => undefined)
+      }
+    }
+  }, [])
+
   useLayoutEffect(
     () => () => {
       setDetailOpen(false)
@@ -38,6 +75,78 @@ export function MarketplaceSkills({
     },
     []
   )
+
+  const handleInstall = useCallback(
+    async (skill: MarketplaceSkill) => {
+      if (!isGithubPluginPackage?.(skill)) {
+        await mutateSkill(skill, 'install')
+        return
+      }
+      if (previewingIds.has(skill.id) || confirmingPluginReview || mutating.has(skill.id)) return
+      setPreviewingIds((prev) => new Set(prev).add(skill.id))
+      try {
+        const preview = await ipcApi.request('plugin.install.preview', {
+          kind: 'url',
+          target: skill.subscription!.url
+        })
+        if (!mountedRef.current) {
+          void ipcApi.request('plugin.install.cancel', { previewId: preview.previewId }).catch(() => undefined)
+          return
+        }
+        if (activePreviewIdRef.current && activePreviewIdRef.current !== preview.previewId) {
+          void ipcApi.request('plugin.install.cancel', { previewId: activePreviewIdRef.current }).catch(() => undefined)
+        }
+        activePreviewIdRef.current = preview.previewId
+        setPendingPluginReview({ skill, preview })
+      } catch (error) {
+        const name = localizeMarketplaceText(skill.name, i18n.language)
+        const message = error instanceof Error ? error.message : String(error)
+        toast.error(`${t('settings.skills.installFailed', { name })}: ${message}`)
+      } finally {
+        if (mountedRef.current) {
+          setPreviewingIds((prev) => {
+            const next = new Set(prev)
+            next.delete(skill.id)
+            return next
+          })
+        }
+      }
+    },
+    [confirmingPluginReview, i18n.language, isGithubPluginPackage, mutating, mutateSkill, previewingIds, t]
+  )
+
+  const handleCancelPluginReview = useCallback(() => {
+    if (confirmingPluginReview || !pendingPluginReview) return
+    const previewId = pendingPluginReview.preview.previewId
+    activePreviewIdRef.current = null
+    setPendingPluginReview(null)
+    void ipcApi.request('plugin.install.cancel', { previewId }).catch(() => undefined)
+  }, [confirmingPluginReview, pendingPluginReview])
+
+  const handleConfirmPluginReview = useCallback(async () => {
+    if (!pendingPluginReview || confirmingPluginReview) return
+    const { skill, preview } = pendingPluginReview
+    setConfirmingPluginReview(true)
+    try {
+      const installedPlugin = await ipcApi.request('plugin.install.confirm', { previewId: preview.previewId })
+      activePreviewIdRef.current = null
+      if (mountedRef.current) {
+        setPendingPluginReview(null)
+      }
+      await completePluginInstall?.(skill, installedPlugin)
+    } catch (error) {
+      activePreviewIdRef.current = null
+      if (mountedRef.current) {
+        setPendingPluginReview(null)
+      }
+      void ipcApi.request('plugin.install.cancel', { previewId: preview.previewId }).catch(() => undefined)
+      toast.error(error instanceof Error ? error.message : t('settings.plugins.installFailed'))
+    } finally {
+      if (mountedRef.current) {
+        setConfirmingPluginReview(false)
+      }
+    }
+  }, [completePluginInstall, confirmingPluginReview, pendingPluginReview, t])
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const filtered = useMemo(() => {
     const search = query.trim().toLocaleLowerCase()
@@ -92,8 +201,13 @@ export function MarketplaceSkills({
             items={skills}
             renderItem={(skill) => {
               const count = installedCount(skill)
-              const complete = skill.members.length > 0 && count === skill.members.length
-              const busy = mutating.has(skill.id)
+              const complete = isInstalled
+                ? isInstalled(skill)
+                : skill.members.length > 0 && count === skill.members.length
+              const busy =
+                mutating.has(skill.id) ||
+                previewingIds.has(skill.id) ||
+                (confirmingPluginReview && pendingPluginReview?.skill.id === skill.id)
               const name = localizeMarketplaceText(skill.name, i18n.language)
               return (
                 <MarketplaceCard
@@ -115,7 +229,7 @@ export function MarketplaceSkills({
                         aria-busy={busy}
                         onClick={() => {
                           if (complete) setUninstallTarget(skill)
-                          else void mutateSkill(skill, 'install')
+                          else void handleInstall(skill)
                         }}>
                         {busy ? (
                           <Loader2 className="size-4 animate-spin" />
@@ -157,10 +271,23 @@ export function MarketplaceSkills({
         onOpenChange={setDetailOpen}
         onReturnFocus={() => triggerRef.current?.focus()}
         installedCount={selected ? installedCount(selected) : 0}
-        installing={selected ? mutating.has(selected.id) : false}
+        installedComplete={
+          selected
+            ? isInstalled
+              ? isInstalled(selected)
+              : selected.members.length > 0 && installedCount(selected) === selected.members.length
+            : false
+        }
+        installing={
+          selected
+            ? mutating.has(selected.id) ||
+              previewingIds.has(selected.id) ||
+              (confirmingPluginReview && pendingPluginReview?.skill.id === selected.id)
+            : false
+        }
         installedLoading={installedUnavailable}
         failures={selected ? (failures[selected.id] ?? []) : []}
-        onInstall={(skill) => void mutateSkill(skill, 'install')}
+        onInstall={(skill) => void handleInstall(skill)}
       />
       <ConfirmDialog
         contentClassName="max-h-[90vh]"
@@ -199,6 +326,13 @@ export function MarketplaceSkills({
         confirmDisabled={installedUnavailable}
         cancelDisabled={uninstallBusy}
         onConfirm={() => (uninstallTarget ? mutateSkill(uninstallTarget, 'uninstall') : false)}
+      />
+      <PluginInstallReviewDialog
+        open={Boolean(pendingPluginReview) && active}
+        preview={pendingPluginReview?.preview ?? null}
+        confirming={confirmingPluginReview}
+        onConfirm={() => void handleConfirmPluginReview()}
+        onCancel={handleCancelPluginReview}
       />
     </>
   )

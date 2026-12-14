@@ -6,7 +6,6 @@ import { useInvalidateSkills, useSkillCatalog } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
 import type { InstalledSkill } from '@shared/data/types/agent'
 import type { SkillCatalogEntry } from '@shared/types/skill'
-import { isStandaloneSkillWrapperId } from '@shared/utils/pluginClassification'
 
 import type { ResourceAdapter, ResourceListQuery, ResourceListResult } from './types'
 
@@ -40,7 +39,7 @@ function unwrapSkillResult<T>(
  * Per-skill library mutations. Agent-scoped enablement remains owned by the
  * agent form and is saved via PATCH /agents.
  */
-export function useSkillMutationsById(id: string, sourcePluginId?: string | null) {
+export function useSkillMutationsById(id: string) {
   const invalidate = useInvalidateSkills()
   const path = `/skills/${id}` as const
   const { trigger: updateTrigger, isLoading: isUpdating } = useMutation('PATCH', path, {
@@ -53,19 +52,15 @@ export function useSkillMutationsById(id: string, sourcePluginId?: string | null
   )
 
   const uninstallSkill = useCallback(async (): Promise<void> => {
-    // Standalone marketplace/subscription installs use a 1-skill wrapper plugin; uninstalling it removes both rows atomically.
-    if (sourcePluginId && isStandaloneSkillWrapperId(sourcePluginId)) {
-      await ipcApi.request('plugin.uninstall', { pluginId: sourcePluginId })
-    } else {
-      const result = await ipcApi.request('skill.uninstall', { skillId: id })
-      unwrapSkillResult(result, 'Failed to uninstall skill')
-    }
+    // Main verifies sole ownership atomically under plugin lock before unwrapping single-skill packages.
+    const result = await ipcApi.request('skill.uninstall', { skillId: id })
+    unwrapSkillResult(result, 'Failed to uninstall skill')
     try {
       await invalidate()
     } catch (error) {
       logger.warn('Failed to refresh skills cache after IPC mutation', { error })
     }
-  }, [id, invalidate, sourcePluginId])
+  }, [id, invalidate])
 
   /** Toggle whether the skill is projected into ~/.agents/skills for external agents. */
   const setMirrorEnabled = useCallback(

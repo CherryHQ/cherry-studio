@@ -91,3 +91,116 @@ it('can uninstall local members while the refreshed remote ZIP manifest is unkno
 
   await waitFor(() => expect(mutateSkill).toHaveBeenCalledWith(subscribed, 'uninstall'))
 })
+
+it('previews and confirms or cancels GitHub plugin packages through PluginInstallReviewDialog and shows 0-skill installed state', async () => {
+  const user = userEvent.setup()
+  const githubPlugin: MarketplaceSkill = {
+    ...skill,
+    id: 'claude-mkt:gh-plug',
+    name: { en: 'Code Review Plugin', zh: null },
+    isCollection: true,
+    membersKnown: true,
+    members: [{ path: '', name: 'Code Review Plugin' }],
+    subscription: {
+      sourceId: 'claude-mkt',
+      kind: 'github',
+      url: 'https://github.com/anthropics/claude-plugins/tree/main/plugins/code-review'
+    }
+  }
+  const previewPayload = {
+    previewId: 'prev-mkt-1',
+    pluginId: 'code-review',
+    name: 'Code Review Plugin',
+    version: '1.0.0',
+    digest: 'sha256:review',
+    source: 'remote',
+    sourceUrl: githubPlugin.subscription!.url,
+    manifestSource: 'plugin.json',
+    isUpgrade: false,
+    existingVersion: null,
+    display: { displayName: 'Code Review Plugin' },
+    skills: [],
+    mcpServers: [
+      {
+        key: 'review-mcp',
+        name: 'review-mcp',
+        type: 'stdio',
+        command: 'npx',
+        args: ['-y', '@acme/review-mcp'],
+        sourceFile: 'mcp.json'
+      }
+    ],
+    diagnostics: []
+  }
+  const confirmedPlugin = {
+    id: 'code-review',
+    version: '1.0.0',
+    builtin: false,
+    installState: 'installed-enabled',
+    runtimeState: 'active',
+    generation: 1,
+    source: 'remote',
+    sourceUrl: githubPlugin.subscription!.url,
+    display: { displayName: 'Code Review Plugin' },
+    skills: [],
+    mcpServers: previewPayload.mcpServers
+  }
+  vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+    if (route === 'plugin.install.preview') return previewPayload
+    if (route === 'plugin.install.confirm') return confirmedPlugin
+    return undefined
+  })
+
+  const completePluginInstall = vi.fn().mockResolvedValue(undefined)
+  const mutateSkill = vi.fn().mockResolvedValue(true)
+  let installed = false
+  const buildMarket = () =>
+    ({
+      catalog: { data: [githubPlugin], isLoading: false },
+      installed: { loading: false, error: null },
+      installedCount: () => 0,
+      installedMembers: () => [],
+      isGithubPluginPackage: () => true,
+      isInstalled: () => installed,
+      mutating: new Set<string>(),
+      failures: {},
+      skipped: 0,
+      mutateSkill,
+      completePluginInstall
+    }) as unknown as ReturnType<typeof useMarketplace>
+
+  const view = render(<MarketplaceSkills market={buildMarket()} query="" active />)
+
+  await user.click(screen.getByRole('button', { name: 'Install: Code Review Plugin' }))
+  await waitFor(() => {
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.install.preview', {
+      kind: 'url',
+      target: githubPlugin.subscription!.url
+    })
+  })
+  expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.install.confirm', expect.anything())
+
+  const reviewDialog = await screen.findByTestId('plugin-install-review-dialog')
+  expect(within(reviewDialog).getByText('npx -y @acme/review-mcp')).toBeVisible()
+  await user.click(within(reviewDialog).getByRole('button', { name: 'Cancel' }))
+  await waitFor(() => {
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.install.cancel', { previewId: 'prev-mkt-1' })
+  })
+  expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.install.confirm', expect.anything())
+
+  await user.click(screen.getByRole('button', { name: 'Install: Code Review Plugin' }))
+  const secondDialog = await screen.findByTestId('plugin-install-review-dialog')
+  await user.click(within(secondDialog).getByRole('button', { name: 'Install' }))
+  await waitFor(() => {
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.install.confirm', { previewId: 'prev-mkt-1' })
+    expect(completePluginInstall).toHaveBeenCalledWith(githubPlugin, confirmedPlugin)
+  })
+  expect(mutateSkill).not.toHaveBeenCalled()
+
+  // Re-rendering with isInstalled=true reflects 0-skill plugin installation on card and detail dialog.
+  installed = true
+  view.rerender(<MarketplaceSkills market={buildMarket()} query="" active />)
+  expect(screen.getByRole('button', { name: 'Uninstall: Code Review Plugin' })).toBeEnabled()
+  await user.click(screen.getByRole('button', { name: /^Code Review Plugin/i }))
+  expect(await screen.findByRole('button', { name: 'Installed' })).toBeDisabled()
+})

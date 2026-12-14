@@ -99,7 +99,8 @@ export async function installRemoteSkill(
       pluginIdOverride: pluginId,
       displayNameOverride: meta.name,
       parseMode: 'skills-only',
-      minProjectedSkills: 1
+      minProjectedSkills: 1,
+      allowUpgrade: true
     })
     const installed = projectedSkills[0]
     if (!installed) {
@@ -145,7 +146,8 @@ export async function installSkillFromZip(
       pluginIdOverride: pluginId,
       displayNameOverride: meta.name,
       parseMode: 'skills-only',
-      minProjectedSkills: 1
+      minProjectedSkills: 1,
+      allowUpgrade: true
     })
     const installed = projectedSkills[0]
     if (!installed) {
@@ -190,7 +192,8 @@ export async function installSkillFromDirectory(
       pluginIdOverride: pluginId,
       displayNameOverride: meta.name,
       parseMode: 'skills-only',
-      minProjectedSkills: 1
+      minProjectedSkills: 1,
+      allowUpgrade: true
     })
     const installed = projectedSkills[0]
     if (!installed) {
@@ -239,7 +242,8 @@ export async function importSystemSkill(
       displayNameOverride: candidate.name,
       skillOverrides: overrides,
       parseMode: 'skills-only',
-      minProjectedSkills: 1
+      minProjectedSkills: 1,
+      allowUpgrade: true
     })
     const installed = projectedSkills[0]
     if (!installed) {
@@ -436,7 +440,8 @@ async function installCollectionPackage(params: {
       displayNameOverride: params.displayName,
       skillOverrides,
       parseMode: 'skills-only',
-      minProjectedSkills: membersToCommit.length
+      minProjectedSkills: membersToCommit.length,
+      allowUpgrade: true
     })
 
     const preservedIds = new Set(preservedExisting.map((m) => m.existing?.id).filter((id): id is string => Boolean(id)))
@@ -509,7 +514,10 @@ export async function installSubscriptionSkill(
   const source = skill.subscription!
   // Claude Code Marketplace plugin entries point at a GitHub repo/subdir rather than a single SKILL.md blob.
   if (source.kind === 'github' && !parseGithubSkillUrl(source.url)) {
-    const installedCatalog = await manager.installPackageDirect({ kind: 'url', target: source.url })
+    const installedCatalog = await manager.installPackageDirect(
+      { kind: 'url', target: source.url },
+      { allowUpgrade: false, initialMcpEnabled: false }
+    )
     const projected = (await skillService.list()).filter((entry) => entry.sourcePluginId === installedCatalog.id)
     return {
       members: projected.map((entry) => ({

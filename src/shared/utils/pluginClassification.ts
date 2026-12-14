@@ -26,13 +26,32 @@ export function isTruePlugin(
   return !isStandaloneSkillWrapperPlugin(item)
 }
 
+export interface SkillOwnershipContext {
+  readonly truePluginIds?: ReadonlySet<string>
+  readonly standaloneWrapperIds?: ReadonlySet<string>
+}
+
+function isReadonlySet(value: ReadonlySet<string> | SkillOwnershipContext): value is ReadonlySet<string> {
+  return typeof (value as ReadonlySet<string>).has === 'function'
+}
+
 export function isPluginManagedSkill(
   skill: Pick<InstalledSkill, 'source' | 'sourcePluginId'>,
-  truePluginIds?: ReadonlySet<string>
+  context?: ReadonlySet<string> | SkillOwnershipContext
 ): boolean {
   if (skill.sourcePluginId) {
-    if (truePluginIds?.has(skill.sourcePluginId)) return true
-    return !isStandaloneSkillWrapperId(skill.sourcePluginId)
+    if (context) {
+      if (isReadonlySet(context)) {
+        return context.has(skill.sourcePluginId) || !isStandaloneSkillWrapperId(skill.sourcePluginId)
+      }
+      if (context.standaloneWrapperIds) {
+        return !context.standaloneWrapperIds.has(skill.sourcePluginId)
+      }
+      if (context.truePluginIds?.has(skill.sourcePluginId)) return true
+      return true
+    }
+    // Fail closed when live plugin membership has not been resolved.
+    return true
   }
   return skill.source === 'plugin'
 }

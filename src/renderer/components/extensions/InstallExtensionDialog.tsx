@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next'
 
 import {
   Alert,
-  Badge,
   Button,
   Dialog,
   DialogContent,
@@ -14,7 +13,6 @@ import {
   DialogTitle,
   Dropzone,
   Input,
-  ScrollArea,
   Tabs,
   TabsContent,
   TabsList,
@@ -26,11 +24,12 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import { parseJSON } from '@renderer/utils/json'
-import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem, PluginInstallPreview } from '@shared/ipc/schemas/plugin'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 import { parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
+
+import { PluginInstallReviewContent } from './PluginInstallReviewDialog'
 
 export type InstallExtensionSourceTab = 'url' | 'local_dir' | 'zip'
 export type InstallExtensionScope = 'all' | 'skill'
@@ -45,18 +44,6 @@ export interface InstallExtensionDialogProps {
   readonly onInstalled?: (installedPlugin?: PluginCatalogItem) => void
   readonly onHandoffMcpJson?: (jsonContent: string) => void
   readonly onOpenSkillRegistries?: () => void
-}
-
-function getTransportLabel(type: 'stdio' | 'sse' | 'streamableHttp'): string {
-  if (type === 'streamableHttp') return 'Streamable HTTP'
-  if (type === 'sse') return 'SSE'
-  return 'stdio'
-}
-
-function getTransportBadgeClass(type: 'stdio' | 'sse' | 'streamableHttp'): string {
-  if (type === 'sse') return 'border border-success-border bg-success-subtle text-success-subtle-foreground'
-  if (type === 'streamableHttp') return 'border border-info-border bg-info-subtle text-info-subtle-foreground'
-  return 'border-0 bg-muted text-muted-foreground'
 }
 
 export function InstallExtensionDialog({
@@ -360,7 +347,6 @@ export function InstallExtensionDialog({
     }
   }
 
-  const hasStdioServer = Boolean(preview?.mcpServers.some((server) => server.type === 'stdio'))
   const canSubmitSource = Boolean(target.trim()) || (sourceTab === 'zip' && Boolean(selectedArchive))
 
   return (
@@ -546,113 +532,7 @@ export function InstallExtensionDialog({
             {errorMessage && <Alert type="error" showIcon description={errorMessage} />}
           </div>
         ) : (
-          <ScrollArea className="-mx-1 max-h-[55vh]" contentProps={{ className: 'flex flex-col gap-4 px-1 py-0.5' }}>
-            <div className="flex items-start gap-3">
-              {preview.display.logoDataUrl && (
-                <img
-                  src={preview.display.logoDataUrl}
-                  alt={preview.display.displayName}
-                  className="size-9 shrink-0 rounded-lg border border-border-subtle object-contain p-1"
-                />
-              )}
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="truncate text-sm font-semibold text-foreground">{preview.display.displayName}</span>
-                  <span className="text-xs text-muted-foreground tabular-nums">v{preview.version}</span>
-                  {preview.isUpgrade && (
-                    <Badge
-                      variant="secondary"
-                      className="border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground">
-                      {t('settings.plugins.upgradeBadge', {
-                        version: preview.existingVersion ?? '0.0.0'
-                      })}
-                    </Badge>
-                  )}
-                  {preview.display.developerName && (
-                    <span className="truncate text-xs text-muted-foreground">
-                      <span aria-hidden="true">· </span>
-                      <span>{preview.display.developerName}</span>
-                    </span>
-                  )}
-                </div>
-                {(preview.display.shortDescription || preview.display.longDescription) && (
-                  <p className="mt-1 text-xs leading-4 text-muted-foreground">
-                    {preview.display.shortDescription ?? preview.display.longDescription}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {hasStdioServer && (
-              <Alert type="warning" showIcon description={t('settings.plugins.stdioCommandWarning')} />
-            )}
-
-            {preview.skills.length > 0 && (
-              <div className="flex flex-col gap-1.5">
-                <div className="text-xs font-semibold text-foreground">
-                  {t('settings.plugins.skillsSection', { count: preview.skills.length })}
-                </div>
-                <div className="divide-y divide-border-subtle border-y border-border-subtle">
-                  {preview.skills.slice(0, 8).map((skill) => (
-                    <div key={skill.id} className="min-w-0 py-2">
-                      <div className="truncate text-xs font-medium text-foreground">{skill.name}</div>
-                      {skill.description && (
-                        <div className="mt-0.5 truncate text-xs text-muted-foreground">{skill.description}</div>
-                      )}
-                    </div>
-                  ))}
-                  {preview.skills.length > 8 && (
-                    <div className="py-2 text-xs text-muted-foreground">
-                      {t('settings.plugins.moreItemsCount', { count: preview.skills.length - 8 })}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {preview.mcpServers.length > 0 && (
-              <div className="flex flex-col gap-1.5">
-                <div className="text-xs font-semibold text-foreground">
-                  {t('settings.plugins.mcpServersSection', { count: preview.mcpServers.length })}
-                </div>
-                <div className="divide-y divide-border-subtle border-y border-border-subtle">
-                  {preview.mcpServers.map((server) => (
-                    <div key={server.key} className="flex items-center justify-between gap-3 py-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-medium text-foreground">{server.name}</div>
-                        <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
-                          {server.baseUrl ?? [server.command, ...(server.args ?? [])].filter(Boolean).join(' ')}
-                        </div>
-                      </div>
-                      <Badge
-                        variant="secondary"
-                        className={cn(
-                          'shrink-0 px-1.5 py-px text-xs font-normal',
-                          getTransportBadgeClass(server.type)
-                        )}>
-                        {getTransportLabel(server.type)}
-                      </Badge>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {preview.diagnostics.length > 0 && (
-              <div className="flex flex-col gap-1 border-t border-border-subtle pt-3">
-                <div className="text-xs font-semibold text-muted-foreground">
-                  {t('settings.plugins.diagnosticsTitle')}
-                </div>
-                {preview.diagnostics.map((diag, index) => (
-                  <div key={`${diag.code}-${index}`} className="text-xs text-muted-foreground">
-                    {diag.message}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {errorMessage && <Alert type="error" showIcon description={errorMessage} />}
-          </ScrollArea>
+          <PluginInstallReviewContent preview={preview} errorMessage={errorMessage} />
         )}
 
         <DialogFooter>

@@ -95,6 +95,7 @@ describe('pluginClassification', () => {
 
   it('distinguishes plugin-managed skills from standalone skill wrappers', () => {
     const truePluginIds = new Set(['acme-tools', 'cherryin-pack-1a2b3c4d'])
+    const standaloneWrapperIds = new Set(['cherryin-solo-1a2b3c4d', 'sub-item-01234567'])
 
     expect(isPluginManagedSkill({ source: 'plugin', sourcePluginId: 'acme-tools' }, truePluginIds)).toBe(true)
     expect(isPluginManagedSkill({ source: 'plugin', sourcePluginId: 'cherryin-pack-1a2b3c4d' }, truePluginIds)).toBe(
@@ -103,7 +104,13 @@ describe('pluginClassification', () => {
     expect(isPluginManagedSkill({ source: 'plugin', sourcePluginId: 'cherryin-solo-1a2b3c4d' }, truePluginIds)).toBe(
       false
     )
-    expect(isPluginManagedSkill({ source: 'plugin', sourcePluginId: 'sub-item-01234567' })).toBe(false)
+    expect(
+      isPluginManagedSkill({ source: 'plugin', sourcePluginId: 'sub-item-01234567' }, { standaloneWrapperIds })
+    ).toBe(false)
+    expect(
+      isPluginManagedSkill({ source: 'plugin', sourcePluginId: 'cherryin-pack-1a2b3c4d' }, { standaloneWrapperIds })
+    ).toBe(true)
+    expect(isPluginManagedSkill({ source: 'plugin', sourcePluginId: 'sub-item-01234567' })).toBe(true)
     expect(isPluginManagedSkill({ source: 'marketplace', sourcePluginId: null })).toBe(false)
   })
 

@@ -35,7 +35,7 @@ describe('readSkillSubscription', () => {
         JSON.stringify({
           name: 'claude-plugins-official',
           metadata: { pluginRoot: './plugins' },
-          plugins: [{ name: 'code-review', source: './code-review', description: 'Automated PR review' }]
+          plugins: [{ name: 'code-review', source: 'code-review', description: 'Automated PR review' }]
         }),
         'utf8'
       ),

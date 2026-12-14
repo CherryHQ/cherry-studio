@@ -9,13 +9,28 @@ import type { ResourceItem } from '@renderer/types/resourceCatalog'
 
 import { SkillsSettings } from '../SkillsSettings'
 
-const { launchSkillMock, navigateMock, resourceCatalogViewMock, routerState, ipcMock, toastMock } = vi.hoisted(() => ({
+const {
+  launchSkillMock,
+  navigateMock,
+  resourceCatalogViewMock,
+  routerState,
+  ipcMock,
+  toastMock,
+  extensionsContextMock
+} = vi.hoisted(() => ({
   ipcMock: vi.fn(),
   toastMock: vi.fn(),
   launchSkillMock: vi.fn(),
   navigateMock: vi.fn(),
   resourceCatalogViewMock: vi.fn(),
-  routerState: { search: {} }
+  routerState: { search: {} },
+  extensionsContextMock: {
+    value: null as { standaloneSkillWrapperIds: ReadonlySet<string> } | null
+  }
+}))
+
+vi.mock('@renderer/components/extensions/ExtensionsContext', () => ({
+  useOptionalExtensionsContext: () => extensionsContextMock.value
 }))
 
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: ipcMock } }))
@@ -71,6 +86,7 @@ describe('SkillsSettings', () => {
     ipcMock.mockReset()
     toastMock.mockReset()
     routerState.search = {}
+    extensionsContextMock.value = null
     navigateMock.mockImplementation(
       (options: {
         search?: Record<string, unknown> | ((previous: Record<string, unknown>) => Record<string, unknown>)
@@ -124,6 +140,7 @@ describe('SkillsSettings', () => {
 
   it('filters by physical scope and round-trips the tab through the route search', async () => {
     const user = userEvent.setup()
+    extensionsContextMock.value = { standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d']) }
     const view = render(<SkillsSettings />)
     expect(screen.getAllByRole('listitem')).toHaveLength(5)
 
@@ -164,6 +181,16 @@ describe('SkillsSettings', () => {
         raw: { id: 'w1', source: 'plugin', sourcePluginId: 'cherryin-writer-1a2b3c4d' }
       } as ResourceItem)
     ).toBe(false)
+    extensionsContextMock.value = { standaloneSkillWrapperIds: new Set() }
+    view.rerender(<SkillsSettings />)
+    const refreshedViewProps = resourceCatalogViewMock.mock.calls.at(-1)?.[0] as ResourceCatalogViewProps
+    expect(
+      refreshedViewProps.splitSecondarySection?.predicate({
+        id: 'w1',
+        type: 'skill',
+        raw: { id: 'w1', source: 'plugin', sourcePluginId: 'cherryin-writer-1a2b3c4d' }
+      } as ResourceItem)
+    ).toBe(true)
   })
 
   it('restores the selected scope from the route search and carries it into the detail route', () => {

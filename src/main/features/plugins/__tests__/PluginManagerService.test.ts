@@ -1332,4 +1332,61 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(agentSkillIds()).not.toContain(skillB.id)
     expect(agentSkillIds()).toContain(skillC.id)
   })
+
+  it('rejects unconfirmed direct overwrites and installs initialMcpEnabled=false servers disabled', async () => {
+    const sourceDir = path.join(tempRoot, 'direct-mcp-plugin')
+    createSamplePackage(sourceDir, { version: '1.0.0' })
+
+    const installed = await manager.installPackageDirect(
+      { kind: 'local_dir', target: sourceDir },
+      { allowUpgrade: false, initialMcpEnabled: false }
+    )
+    expect(installed.id).toBe('acme-tools')
+
+    const projectedServers = mcpServerService.listBySourcePluginId('acme-tools')
+    expect(projectedServers.length).toBeGreaterThanOrEqual(2)
+    expect(projectedServers.every((srv) => !srv.isActive)).toBe(true)
+
+    const projectedSkills = agentGlobalSkillService.listBySourcePluginId('acme-tools')
+    expect(projectedSkills.some((s) => s.isGlobalEnabled)).toBe(true)
+
+    const collisionDir = path.join(tempRoot, 'direct-mcp-plugin-v2')
+    createSamplePackage(collisionDir, { version: '2.0.0' })
+    await expect(
+      manager.installPackageDirect({ kind: 'local_dir', target: collisionDir }, { allowUpgrade: false })
+    ).rejects.toThrow(/already installed.*confirm/i)
+    await expect(manager.installPackageDirect({ kind: 'local_dir', target: collisionDir })).rejects.toThrow(
+      /already installed.*confirm/i
+    )
+    expect((await manager.listCatalog()).find((item) => item.id === 'acme-tools')?.version).toBe('1.0.0')
+  })
+
+  it('allows uninstallSkill only for verified 1-skill standalone wrappers and rejects expanded wrappers', async () => {
+    const wrapperDir = path.join(tempRoot, 'sub-wrapper-one')
+    writeFile(wrapperDir, 'SKILL.md', '---\nname: solo-writer\ndescription: Solo skill\n---\n# Solo\n')
+
+    await manager.installPackageDirect(
+      { kind: 'local_dir', target: wrapperDir },
+      { pluginIdOverride: 'sub-solo-1a2b3c4d', allowUpgrade: false }
+    )
+    const [soloSkill] = agentGlobalSkillService.listBySourcePluginId('sub-solo-1a2b3c4d')
+    expect(soloSkill).toBeDefined()
+
+    await manager.uninstallSkill(soloSkill.id)
+    expect((await manager.listCatalog()).find((item) => item.id === 'sub-solo-1a2b3c4d')).toBeUndefined()
+    expect(agentGlobalSkillService.listBySourcePluginId('sub-solo-1a2b3c4d')).toEqual([])
+
+    const expandedDir = path.join(tempRoot, 'sub-wrapper-two')
+    writeFile(expandedDir, 'skills/one/SKILL.md', '---\nname: pack-one\ndescription: First skill\n---\n# One\n')
+    writeFile(expandedDir, 'skills/two/SKILL.md', '---\nname: pack-two\ndescription: Second skill\n---\n# Two\n')
+    await manager.installPackageDirect(
+      { kind: 'local_dir', target: expandedDir },
+      { pluginIdOverride: 'sub-pack-1a2b3c4d', allowUpgrade: false }
+    )
+    const expandedSkills = agentGlobalSkillService.listBySourcePluginId('sub-pack-1a2b3c4d')
+    expect(expandedSkills).toHaveLength(2)
+
+    await expect(manager.uninstallSkill(expandedSkills[0].id)).rejects.toThrow(/managed by plugin "sub-pack-1a2b3c4d"/i)
+    expect((await manager.listCatalog()).find((item) => item.id === 'sub-pack-1a2b3c4d')).toBeDefined()
+  })
 })

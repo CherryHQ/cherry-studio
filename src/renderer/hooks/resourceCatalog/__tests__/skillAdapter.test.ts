@@ -84,14 +84,15 @@ describe('skillAdapter mutations', () => {
     expect(invalidateMock).toHaveBeenCalledWith('/skills')
   })
 
-  it('uninstalls standalone marketplace skill wrappers through plugin.uninstall', async () => {
-    const { result } = renderHook(() => useSkillMutationsById('skill-1', 'cherryin-writer-1a2b3c4d'))
+  it('uninstalls skills including standalone wrappers through skill.uninstall', async () => {
+    const { result } = renderHook(() => useSkillMutationsById('skill-1'))
 
     await act(async () => {
       await result.current.uninstallSkill()
     })
 
-    expect(skillMocks.request).toHaveBeenCalledWith('plugin.uninstall', { pluginId: 'cherryin-writer-1a2b3c4d' })
+    expect(skillMocks.request).toHaveBeenCalledWith('skill.uninstall', { skillId: 'skill-1' })
+    expect(skillMocks.request).not.toHaveBeenCalledWith('plugin.uninstall', expect.anything())
     expect(invalidateMock).toHaveBeenCalledWith('/skills')
   })
 

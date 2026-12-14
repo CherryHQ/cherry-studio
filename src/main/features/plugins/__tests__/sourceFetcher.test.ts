@@ -367,4 +367,65 @@ describe('sourceFetcher hardening', () => {
     expect(blobFetched.fallbackName).toBe('demo')
     expect((await parsePluginPackage(blobFetched.packageRoot)).id).toBe('demo-sub')
   })
+
+  it('rejects invalid git refs and enforces exact 40-char SHA match in fetchViaGitClone and GitHub zip URLs', async () => {
+    const originDir = path.join(tempRoot, 'git-sha-origin')
+    fs.mkdirSync(originDir, { recursive: true })
+    await git(originDir, ['init'])
+    writeFile(originDir, 'plugin.json', JSON.stringify({ id: 'sha-test', name: 'SHA Test', version: '1.0.0' }))
+    await git(originDir, ['add', '.'])
+    await git(originDir, ['commit', '-m', 'first commit'])
+    const firstSha = (await git(originDir, ['rev-parse', 'HEAD'])).trim()
+
+    const originUrl = pathToFileURL(originDir).href
+
+    await expect(fetchViaGitClone(originUrl, '--upload-pack=evil', path.join(tempRoot, 'bad-ref-1'))).rejects.toThrow(
+      /Invalid git ref/i
+    )
+    await expect(fetchViaGitClone(originUrl, 'main..dev', path.join(tempRoot, 'bad-ref-2'))).rejects.toThrow(
+      /Invalid git ref/i
+    )
+    await expect(fetchViaGitClone(originUrl, 'f'.repeat(40), path.join(tempRoot, 'missing-sha'))).rejects.toThrow()
+
+    const validClone = path.join(tempRoot, 'pinned-clone')
+    const resolvedSha = await fetchViaGitClone(originUrl, firstSha, validClone)
+    expect(resolvedSha).toBe(firstSha)
+    expect(JSON.parse(fs.readFileSync(path.join(validClone, 'plugin.json'), 'utf8')).version).toBe('1.0.0')
+
+    const pinnedSha = '0123456789abcdef0123456789abcdef01234567'
+    const downloadSpy = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (url, destination) => {
+      if (url === `https://codeload.github.com/acme/toolkit/zip/${pinnedSha}`) {
+        await writeZipArchive(destination, {
+          [`acme-toolkit-${pinnedSha}/plugin.json`]: JSON.stringify({ name: 'pinned-pkg', version: '1.0.0' })
+        })
+        return
+      }
+      if (url === `https://codeload.github.com/acme/toolkit/zip/${'a'.repeat(40)}`) {
+        // Archive root carries a mismatched SHA (simulating spoofed tag/branch instead of pinned commit)
+        await writeZipArchive(destination, {
+          [`acme-toolkit-${'b'.repeat(40)}/plugin.json`]: JSON.stringify({ name: 'spoofed', version: '9.9.9' })
+        })
+        return
+      }
+      throw new Error(`Unexpected URL: ${url}`)
+    })
+
+    const shaFetched = await fetchPluginSource(
+      { kind: 'url', target: `https://github.com/acme/toolkit/tree/${pinnedSha}` },
+      path.join(tempRoot, 'staging-pinned-zip')
+    )
+    expect(downloadSpy).toHaveBeenCalledWith(
+      `https://codeload.github.com/acme/toolkit/zip/${pinnedSha}`,
+      expect.any(String),
+      expect.any(Object)
+    )
+    expect(shaFetched.commitSha).toBe(pinnedSha)
+
+    await expect(
+      fetchPluginSource(
+        { kind: 'url', target: `https://github.com/acme/toolkit/tree/${'a'.repeat(40)}` },
+        path.join(tempRoot, 'staging-spoofed-zip')
+      )
+    ).rejects.toThrow()
+  })
 })

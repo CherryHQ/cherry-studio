@@ -89,7 +89,12 @@ export function ResourceCard({
   const cfg = RESOURCE_TYPE_META[r.type]
   const isSettings = variant === 'settings'
   const isSkillSettings = isSettings && r.type === 'skill'
-  const isPluginSkill = r.type === 'skill' && isPluginManagedSkill(r.raw, extensionsCtx?.truePluginIds)
+  const isPluginSkill =
+    r.type === 'skill' &&
+    isPluginManagedSkill(
+      r.raw,
+      extensionsCtx ? { standaloneWrapperIds: extensionsCtx.standaloneSkillWrapperIds } : undefined
+    )
   const effectiveSkillSource = r.type === 'skill' ? resolveEffectiveSkillSource(r.raw) : undefined
   const showTypeIcon = r.type === 'skill'
   const TypeIcon = cfg.icon

@@ -12,7 +12,7 @@ import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
-import { isPluginManagedSkill, isTruePlugin } from '@shared/utils/pluginClassification'
+import { isPluginManagedSkill, isStandaloneSkillWrapperPlugin, isTruePlugin } from '@shared/utils/pluginClassification'
 
 import { AddCustomMcpDialog, type CustomMcpDialogTab } from './AddCustomMcpDialog'
 import { AddSubscriptionDialog } from './AddSubscriptionDialog'
@@ -45,6 +45,7 @@ export interface RecentExtensionItem {
 export interface ExtensionsContextValue {
   pluginsCatalog: readonly PluginCatalogItem[]
   truePluginIds: ReadonlySet<string>
+  standaloneSkillWrapperIds: ReadonlySet<string>
   refreshPluginsCatalog: () => Promise<void>
   counts: {
     plugins: number
@@ -103,11 +104,11 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
       setPluginsCatalog((prev) => prev.filter((item) => item.id !== summary.id))
       return
     }
-    if (!knownPluginIdsRef.current.has(summary.id)) {
-      void refreshPluginsCatalog()
-      return
+    if (knownPluginIdsRef.current.has(summary.id)) {
+      setPluginsCatalog((prev) => prev.map((item) => (item.id === summary.id ? { ...item, ...summary } : item)))
     }
-    setPluginsCatalog((prev) => prev.map((item) => (item.id === summary.id ? { ...item, ...summary } : item)))
+    // Always re-fetch catalog membership (skills, mcpServers, manifestSource) on state transitions.
+    void refreshPluginsCatalog()
   })
 
   useDataChange('/skills', () => {
@@ -117,6 +118,20 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   const nonBrowserMcpServers = useMemo(() => mcpServers.filter((server) => !isBrowserMcpServer(server)), [mcpServers])
   const truePlugins = useMemo(() => pluginsCatalog.filter(isTruePlugin), [pluginsCatalog])
   const truePluginIds = useMemo(() => new Set(truePlugins.map((plugin) => plugin.id)), [truePlugins])
+  const standaloneSkillWrapperIds = useMemo(() => {
+    const liveSkillCountByPlugin = new Map<string, number>()
+    for (const skill of skills) {
+      if (!skill.sourcePluginId) continue
+      liveSkillCountByPlugin.set(skill.sourcePluginId, (liveSkillCountByPlugin.get(skill.sourcePluginId) ?? 0) + 1)
+    }
+    const ids = new Set<string>()
+    for (const plugin of pluginsCatalog) {
+      if (isStandaloneSkillWrapperPlugin(plugin) && (liveSkillCountByPlugin.get(plugin.id) ?? 0) <= 1) {
+        ids.add(plugin.id)
+      }
+    }
+    return ids
+  }, [pluginsCatalog, skills])
 
   const counts = useMemo(
     () => ({
@@ -144,7 +159,11 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     }
 
     for (const skill of skills) {
-      if (skill.source === 'builtin' || isPluginManagedSkill(skill, truePluginIds)) continue
+      if (
+        skill.source === 'builtin' ||
+        isPluginManagedSkill(skill, { standaloneWrapperIds: standaloneSkillWrapperIds })
+      )
+        continue
       const timestamp = Date.parse(skill.createdAt) || 0
       if (timestamp <= 0) continue
       items.push({
@@ -170,7 +189,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     }
 
     return items.sort((a, b) => b.timestamp - a.timestamp).slice(0, 5)
-  }, [nonBrowserMcpServers, skills, truePluginIds, truePlugins])
+  }, [nonBrowserMcpServers, skills, standaloneSkillWrapperIds, truePlugins])
 
   const openInstallPackage = useCallback((opts: ExtensionsInstallPackageOptions = {}) => {
     setInstallDialogOpts(opts)
@@ -218,6 +237,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     () => ({
       pluginsCatalog,
       truePluginIds,
+      standaloneSkillWrapperIds,
       refreshPluginsCatalog,
       counts,
       recentInstalls,
@@ -231,6 +251,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     [
       pluginsCatalog,
       truePluginIds,
+      standaloneSkillWrapperIds,
       refreshPluginsCatalog,
       counts,
       recentInstalls,

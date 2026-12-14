@@ -48,10 +48,7 @@ export function SkillDetails({ skillId }: { skillId: string }) {
   // Received from the list route; handed back on return so the list restores the active tab.
   const { scope }: { scope?: 'all' | 'marketplace' | 'system' | 'builtin' } = useSearch({ strict: false })
   const { data: skill, isLoading, error, refetch } = useQuery('/skills/:skillId', { params: { skillId } })
-  const { updateGlobalEnabled, setMirrorEnabled, uninstallSkill, isUpdating } = useSkillMutationsById(
-    skillId,
-    skill?.sourcePluginId
-  )
+  const { updateGlobalEnabled, setMirrorEnabled, uninstallSkill, isUpdating } = useSkillMutationsById(skillId)
   const [appExternalExportEnabled] = usePreference('agent.skills.external_export.enabled')
   const mirrorToggleId = useId()
   const [isUpdatingMirror, setIsUpdatingMirror] = useState(false)
@@ -66,7 +63,13 @@ export function SkillDetails({ skillId }: { skillId: string }) {
 
   useDataChange('/skills/:skillId', () => void refetch())
 
-  const isPluginManaged = Boolean(skill && isPluginManagedSkill(skill, extensionsCtx?.truePluginIds))
+  const isPluginManaged = Boolean(
+    skill &&
+    isPluginManagedSkill(
+      skill,
+      extensionsCtx ? { standaloneWrapperIds: extensionsCtx.standaloneSkillWrapperIds } : undefined
+    )
+  )
   const effectiveSkillSource = skill ? resolveEffectiveSkillSource(skill) : undefined
 
   const goBack = () => void navigate({ to: '/app/marketplace/skills', search: { scope } })

@@ -7,11 +7,20 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { ipcApi } from '@renderer/ipc'
 import type { InstalledSkill } from '@shared/data/api/schemas/skills'
+import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import type { MarketplaceSkill, MarketplaceSkillPage } from '@shared/types/skillMarketplace'
 import { marketplaceSkillSource } from '@shared/utils/cherrySkillMarketplace'
 
 import { useMarketplace } from '../useMarketplace'
 
+const extensionsContextState = vi.hoisted(() => ({
+  pluginsCatalog: [] as readonly PluginCatalogItem[],
+  refreshPluginsCatalog: vi.fn().mockResolvedValue(undefined)
+}))
+
+vi.mock('@renderer/components/extensions/ExtensionsContext', () => ({
+  useOptionalExtensionsContext: () => extensionsContextState
+}))
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn() } }))
 
 const cacheKey = 'feature.marketplace.skill_catalog'
@@ -44,6 +53,8 @@ function wrapper({ children }: { children: ReactNode }) {
 beforeEach(() => {
   MockUseCacheUtils.resetMocks()
   MockUseDataApiUtils.resetMocks()
+  extensionsContextState.pluginsCatalog = []
+  extensionsContextState.refreshPluginsCatalog.mockReset().mockResolvedValue(undefined)
   vi.mocked(ipcApi.request).mockReset()
 })
 afterEach(cleanup)
@@ -228,4 +239,62 @@ it('matches plugin-installed skills by sourcePluginId and uninstalls distinct ow
   const skillUninstallCalls = vi.mocked(ipcApi.request).mock.calls.filter(([route]) => route === 'skill.uninstall')
   expect(pluginUninstallCalls).toEqual([['plugin.uninstall', { pluginId: 'cherryin-bundle' }]])
   expect(skillUninstallCalls).toEqual([['skill.uninstall', { skillId: 'skill-legacy' }]])
+})
+
+it('retains installed state and supports uninstall for 0-skill MCP-only GitHub plugins across catalog refresh', async () => {
+  const mcpOnlyPluginItem: MarketplaceSkill = {
+    ...skill,
+    id: 'claude-mkt:mcp-only',
+    name: { en: 'mcp-only', zh: null },
+    isCollection: true,
+    membersKnown: true,
+    members: [{ path: '', name: 'mcp-only' }],
+    subscription: {
+      sourceId: 'claude-mkt',
+      kind: 'github',
+      url: 'https://github.com/acme/mcp-pack/tree/main/plugins/mcp-only'
+    }
+  }
+  extensionsContextState.pluginsCatalog = [
+    {
+      id: 'mcp-only-plugin',
+      version: '1.0.0',
+      builtin: false,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      source: 'remote',
+      sourceUrl: 'https://github.com/acme/mcp-pack/tree/main/plugins/mcp-only',
+      display: { displayName: 'mcp-only' },
+      skills: [],
+      mcpServers: [
+        {
+          key: 'docs',
+          name: 'docs',
+          type: 'streamableHttp',
+          baseUrl: 'https://docs.example/mcp',
+          sourceFile: 'mcp.json'
+        }
+      ]
+    }
+  ]
+
+  vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+    if (route === 'skill.subscription.list' || route === 'skill.subscription.refresh') {
+      return { items: [mcpOnlyPluginItem], skipped: 0 }
+    }
+    if (route === 'plugin.uninstall') return undefined
+    return undefined
+  })
+
+  const { result } = renderHook(() => useMarketplace('claude-mkt'), { wrapper })
+  await waitFor(() => expect(result.current.catalog.data).toEqual([mcpOnlyPluginItem]))
+  expect(result.current.isGithubPluginPackage(mcpOnlyPluginItem)).toBe(true)
+  expect(result.current.isInstalled(mcpOnlyPluginItem)).toBe(true)
+
+  await act(async () => {
+    expect(await result.current.mutateSkill(mcpOnlyPluginItem, 'uninstall')).toBe(true)
+  })
+  expect(ipcApi.request).toHaveBeenCalledWith('plugin.uninstall', { pluginId: 'mcp-only-plugin' })
+  expect(extensionsContextState.refreshPluginsCatalog).toHaveBeenCalled()
 })

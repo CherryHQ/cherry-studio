@@ -636,7 +636,8 @@ export async function readGithubSkillCatalog(url: string) {
       owner,
       repo,
       ref: resolved.ref,
-      namespace: resolved.namespace ?? undefined
+      namespace: resolved.namespace ?? undefined,
+      ...(resolved.target.kind === 'directory' ? { subpath: resolved.target.path } : {})
     }
     if (marketplaceData) {
       return {

@@ -1,6 +1,6 @@
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { Filter, Info, Settings } from 'lucide-react'
-import { useCallback, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -86,14 +86,18 @@ export function SkillsSettings() {
   const scope = search.scope ?? 'all'
   const setScope = (next: string) =>
     void navigate({ to: '/app/marketplace/skills', search: { scope: next as SkillScopeTab } })
-  const truePluginIds = extensionsCtx?.truePluginIds
+  const standaloneSkillWrapperIds = extensionsCtx?.standaloneSkillWrapperIds
+  const ownershipContext = useMemo(
+    () => (standaloneSkillWrapperIds ? { standaloneWrapperIds: standaloneSkillWrapperIds } : undefined),
+    [standaloneSkillWrapperIds]
+  )
   const filterResource = useCallback(
     (resource: ResourceItem) => {
       if (resource.type !== 'skill') return false
       if (enabledOnly && !resource.raw.isGlobalEnabled) return false
       if (scope === 'all') return true
       const effectiveSource = resolveEffectiveSkillSource(resource.raw)
-      const isPluginManaged = isPluginManagedSkill(resource.raw, truePluginIds)
+      const isPluginManaged = isPluginManagedSkill(resource.raw, ownershipContext)
       if (scope === 'marketplace') return !isPluginManaged && effectiveSource === 'marketplace'
       if (scope === 'system') {
         return (
@@ -104,7 +108,7 @@ export function SkillsSettings() {
       }
       return resource.raw.scope === 'builtin' || effectiveSource === 'builtin'
     },
-    [enabledOnly, scope, truePluginIds]
+    [enabledOnly, ownershipContext, scope]
   )
   const enabledOnlyLabel = t('settings.skills.enabledOnly')
 
@@ -225,7 +229,7 @@ export function SkillsSettings() {
                 ? {
                     title: t('extensions.from_plugins_section'),
                     predicate: (resource) =>
-                      resource.type === 'skill' && isPluginManagedSkill(resource.raw, truePluginIds)
+                      resource.type === 'skill' && isPluginManagedSkill(resource.raw, ownershipContext)
                   }
                 : undefined
             }

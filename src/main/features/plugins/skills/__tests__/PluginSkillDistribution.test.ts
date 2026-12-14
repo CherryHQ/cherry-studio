@@ -699,7 +699,10 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       })
 
       await expect(
-        manager.installPackageDirect({ kind: 'local_dir', target: v2Dir }, { pluginIdOverride: 'relocate-tools' })
+        manager.installPackageDirect(
+          { kind: 'local_dir', target: v2Dir },
+          { pluginIdOverride: 'relocate-tools', allowUpgrade: true }
+        )
       ).rejects.toThrow(/simulated tx failure after disk swap/)
 
       // backupDir must already be restored to pkgDir before relinkPluginSkillsMirrors runs,
@@ -932,10 +935,13 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       vi.spyOn(skillService, 'list').mockResolvedValueOnce([projectedSkill])
 
       const claudeResult = await installSubscriptionSkill(manager, claudePluginDetail)
-      expect(installDirectSpy).toHaveBeenCalledWith({
-        kind: 'url',
-        target: 'https://github.com/anthropics/claude-plugins-official/tree/main/plugins/code-review'
-      })
+      expect(installDirectSpy).toHaveBeenCalledWith(
+        {
+          kind: 'url',
+          target: 'https://github.com/anthropics/claude-plugins-official/tree/main/plugins/code-review'
+        },
+        { allowUpgrade: false, initialMcpEnabled: false }
+      )
       expect(claudeResult.failed).toEqual([])
       expect(claudeResult.installed).toEqual([projectedSkill])
       expect(claudeResult.members).toEqual([{ path: 'skills/review', name: 'review' }])

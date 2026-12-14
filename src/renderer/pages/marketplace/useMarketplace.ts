@@ -3,19 +3,47 @@ import { useTranslation } from 'react-i18next'
 import useSWR, { useSWRConfig } from 'swr'
 
 import { usePersistCache } from '@data/hooks/useCache'
+import { useInvalidateCache } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
+import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { useInstalledSkills, useInvalidateSkills, useReconcileSkillsOnOpen } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import type { MarketplaceInstallResult, MarketplaceSkill, MarketplaceSkillDetail } from '@shared/types/skillMarketplace'
 import {
   localizeMarketplaceText,
   marketplaceSkillNamespace,
   marketplaceSkillSource
 } from '@shared/utils/cherrySkillMarketplace'
-import { skillInstallIdentity, subscriptionMemberSource } from '@shared/utils/skillSubscription'
+import { parseGithubSkillUrl } from '@shared/utils/skillMarketplace'
+import {
+  normalizeSubscriptionUrl,
+  skillInstallIdentity,
+  subscriptionMemberSource
+} from '@shared/utils/skillSubscription'
 
 const logger = loggerService.withContext('Marketplace')
+const EMPTY_PLUGINS: readonly PluginCatalogItem[] = []
+
+function githubPackageIdentity(url: string): string {
+  const normalized = normalizeSubscriptionUrl(url) ?? url
+  try {
+    const parsed = new URL(normalized)
+    if (parsed.hostname === 'github.com') {
+      const parts = parsed.pathname.split('/').filter(Boolean)
+      if (parts.length >= 2) {
+        parts[0] = parts[0].toLowerCase()
+        parts[1] = parts[1].toLowerCase()
+        parsed.pathname = '/' + parts.join('/')
+      }
+      return parsed.href
+    }
+  } catch {
+    // Fall back to default subscription identity below
+  }
+  return skillInstallIdentity(normalized)
+}
 
 export async function loadMarketplaceSkills(): Promise<MarketplaceSkill[]> {
   const items = new Map<string, MarketplaceSkill>()
@@ -62,12 +90,36 @@ export function useMarketplace(sourceId: string | null = null, active = true) {
     }
   )
   const installed = useInstalledSkills()
+  const extensionsCtx = useOptionalExtensionsContext()
+  const invalidateCache = useInvalidateCache()
+  const refreshPluginsCatalog = extensionsCtx?.refreshPluginsCatalog
+  const pluginsCatalog = extensionsCtx?.pluginsCatalog ?? EMPTY_PLUGINS
   const mutateCatalog = catalog.mutate
   useReconcileSkillsOnOpen(true)
   const invalidate = useInvalidateSkills()
   const pending = useRef(new Set<string>())
   const [mutating, setMutating] = useState<ReadonlySet<string>>(() => new Set())
   const [failures, setFailures] = useState<Record<string, MarketplaceInstallResult['failed']>>({})
+  const installedPluginsByIdentity = useMemo(
+    () =>
+      new Map(
+        pluginsCatalog.flatMap((plugin) =>
+          plugin.sourceUrl ? [[githubPackageIdentity(plugin.sourceUrl), plugin] as const] : []
+        )
+      ),
+    [pluginsCatalog]
+  )
+  const isGithubPluginPackage = useCallback(
+    (skill: MarketplaceSkill) => skill.subscription?.kind === 'github' && !parseGithubSkillUrl(skill.subscription.url),
+    []
+  )
+  const installedPlugin = useCallback(
+    (skill: MarketplaceSkill) =>
+      isGithubPluginPackage(skill)
+        ? installedPluginsByIdentity.get(githubPackageIdentity(skill.subscription!.url))
+        : undefined,
+    [installedPluginsByIdentity, isGithubPluginPackage]
+  )
   const installedSources = useMemo(
     () =>
       new Map(
@@ -117,6 +169,11 @@ export function useMarketplace(sourceId: string | null = null, active = true) {
     [installedSources]
   )
   const installedCount = useCallback((skill: MarketplaceSkill) => installedMembers(skill).length, [installedMembers])
+  const isInstalled = useCallback(
+    (skill: MarketplaceSkill) =>
+      Boolean(installedPlugin(skill)) || (skill.members.length > 0 && installedCount(skill) === skill.members.length),
+    [installedCount, installedPlugin]
+  )
   // Root provenance identifies older single-skill installs without downloading again.
   // Legacy collections need a ZIP manifest before their completeness can be known.
   const items = useMemo(
@@ -128,6 +185,42 @@ export function useMarketplace(sourceId: string | null = null, active = true) {
           : skill
       }),
     [catalog.data, installedSources]
+  )
+
+  const completePluginInstall = useCallback(
+    async (skill: MarketplaceSkill, installedPluginItem: PluginCatalogItem) => {
+      const name = localizeMarketplaceText(skill.name, i18n.language)
+      const contents = {
+        members:
+          installedPluginItem.skills.length > 0
+            ? installedPluginItem.skills.map((member) => ({ path: member.relativeDir, name: member.name }))
+            : skill.members,
+        membersKnown: true,
+        isCollection:
+          installedPluginItem.skills.length > 1 ||
+          installedPluginItem.skills.some((member) => member.relativeDir !== '')
+      }
+      await Promise.all([
+        mutateCatalog((items) => items?.map((item) => (item.id === skill.id ? { ...item, ...contents } : item)), {
+          revalidate: false
+        }),
+        mutate<MarketplaceSkillDetail>(
+          skill.subscription
+            ? ['skill.subscription.detail', skill.subscription.sourceId, skill.id]
+            : ['skill.marketplace.detail', skill.id],
+          (item) => (item ? { ...item, ...contents } : item),
+          { revalidate: false }
+        )
+      ])
+      await Promise.allSettled([
+        invalidate(),
+        invalidateCache('/mcp-servers'),
+        refreshPluginsCatalog?.() ?? Promise.resolve()
+      ])
+      setFailures((current) => ({ ...current, [skill.id]: [] }))
+      toast.success(t('settings.skills.installSuccess', { name }))
+    },
+    [i18n.language, invalidate, invalidateCache, mutate, mutateCatalog, refreshPluginsCatalog, t]
   )
 
   const mutateSkill = useCallback(
@@ -197,6 +290,23 @@ export function useMarketplace(sourceId: string | null = null, active = true) {
             })
           }
         }
+        // Handle 0-skill (MCP-only) plugin packages whose installation is tracked only in the plugins catalog.
+        const matchedPlugin = installedPlugin(skill)
+        if (matchedPlugin && !uninstalledPlugins.has(matchedPlugin.id)) {
+          uninstalledPlugins.add(matchedPlugin.id)
+          try {
+            await ipcApi.request('plugin.uninstall', { pluginId: matchedPlugin.id })
+          } catch (error) {
+            failed.push({
+              path: '',
+              name,
+              error: error instanceof Error ? error.message : String(error)
+            })
+          }
+        }
+        if (uninstalledPlugins.size > 0) {
+          await Promise.allSettled([invalidateCache('/mcp-servers'), refreshPluginsCatalog?.() ?? Promise.resolve()])
+        }
         setFailures((current) => ({ ...current, [skill.id]: failed }))
         if (failed.length) {
           logger.warn('Marketplace uninstall failed', { id: skill.id, failed })
@@ -223,7 +333,17 @@ export function useMarketplace(sourceId: string | null = null, active = true) {
         setMutating(new Set(pending.current))
       }
     },
-    [mutateCatalog, i18n.language, installedMembers, invalidate, mutate, t]
+    [
+      i18n.language,
+      installedMembers,
+      installedPlugin,
+      invalidate,
+      invalidateCache,
+      mutate,
+      mutateCatalog,
+      refreshPluginsCatalog,
+      t
+    ]
   )
 
   return {
@@ -240,9 +360,13 @@ export function useMarketplace(sourceId: string | null = null, active = true) {
     skipped: sourceSummary?.sourceId === sourceId ? sourceSummary.skipped : (cached.data?.skipped ?? 0),
     installed,
     installedCount,
+    installedPlugin,
     installedMembers,
+    isGithubPluginPackage,
+    isInstalled,
     mutating,
     failures,
-    mutateSkill
+    mutateSkill,
+    completePluginInstall
   }
 }

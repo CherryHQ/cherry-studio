@@ -160,7 +160,10 @@ function useResourceCardMenuItems({
     }
 
     const isOwner = resource.type === 'assistant' || resource.type === 'agent'
-    const isPluginSkill = resource.type === 'skill' && isPluginManagedSkill(resource.raw, extensionsCtx?.truePluginIds)
+    const standaloneWrapperIds = extensionsCtx?.standaloneSkillWrapperIds
+    const isPluginSkill =
+      resource.type === 'skill' &&
+      isPluginManagedSkill(resource.raw, standaloneWrapperIds ? { standaloneWrapperIds } : undefined)
     const protectedAgent =
       resource.type === 'agent' && isProtectedBuiltinAgentRole(resource.raw.configuration?.builtin_role)
     if (isOwner)
@@ -205,7 +208,7 @@ function useResourceCardMenuItems({
     canAssignGroup,
     canDuplicate,
     canExport,
-    extensionsCtx?.truePluginIds,
+    extensionsCtx?.standaloneSkillWrapperIds,
     hasActionsBeforeDelete,
     localGroupId,
     onClose,

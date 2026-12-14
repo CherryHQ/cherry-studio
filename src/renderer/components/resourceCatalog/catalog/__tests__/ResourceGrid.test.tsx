@@ -14,11 +14,21 @@ import { ResourceCardMenu } from '../ResourceCardMenu'
 import { ResourceCard } from '../ResourceCards'
 import { ResourceGrid } from '../ResourceGrid'
 
-const { deleteGroupMock, updateGroupMock, updateAssistantMock, updateSkillGlobalEnabledMock } = vi.hoisted(() => ({
-  deleteGroupMock: vi.fn(),
-  updateGroupMock: vi.fn(),
-  updateAssistantMock: vi.fn(),
-  updateSkillGlobalEnabledMock: vi.fn()
+const { deleteGroupMock, updateGroupMock, updateAssistantMock, updateSkillGlobalEnabledMock, extensionsContextMock } =
+  vi.hoisted(() => ({
+    deleteGroupMock: vi.fn(),
+    updateGroupMock: vi.fn(),
+    updateAssistantMock: vi.fn(),
+    updateSkillGlobalEnabledMock: vi.fn(),
+    extensionsContextMock: {
+      value: {
+        standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d'])
+      }
+    }
+  }))
+
+vi.mock('@renderer/components/extensions/ExtensionsContext', () => ({
+  useOptionalExtensionsContext: () => extensionsContextMock.value
 }))
 
 vi.mock('react-i18next', () => ({
@@ -1130,7 +1140,10 @@ describe('ResourceCardMenu group binding', () => {
       sourcePluginId: 'cherryin-writer-1a2b3c4d'
     }
 
-    render(
+    extensionsContextMock.value = {
+      standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d'])
+    }
+    const { rerender } = render(
       <ResourceCardMenu
         resource={wrapperSkill}
         onClose={vi.fn()}
@@ -1145,6 +1158,24 @@ describe('ResourceCardMenu group binding', () => {
     await user.click(screen.getByRole('button', { name: /common.more/ }))
     expect(screen.getByRole('menuitem', { name: /library.action.uninstall/ })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: /settings.skills.manageInPlugins/ })).not.toBeInTheDocument()
+
+    // Failing closed when expanded or wrapper ownership is absent hides direct uninstall.
+    extensionsContextMock.value = {
+      standaloneSkillWrapperIds: new Set()
+    }
+    rerender(
+      <ResourceCardMenu
+        resource={wrapperSkill}
+        onClose={vi.fn()}
+        onDuplicate={vi.fn()}
+        onDelete={vi.fn()}
+        onExport={vi.fn()}
+        onManagePlugin={vi.fn()}
+        allGroups={[]}
+      />
+    )
+    expect(screen.queryByRole('menuitem', { name: /library.action.uninstall/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /settings.skills.manageInPlugins/ })).toBeInTheDocument()
   })
 
   it('offers archive without permanent deletion for assistant resources', async () => {
