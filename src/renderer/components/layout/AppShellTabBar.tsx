@@ -31,6 +31,7 @@ type AppShellTabBarProps = {
   activeTabId: string
   isFullscreen?: boolean
   isFocusedTab?: boolean
+  hasWorkspaceNavigation?: boolean
   setActiveTab: (id: string) => void
   closeTab: (id: string) => void
   closeTabs: (ids: readonly string[], activateId?: string) => void
@@ -591,6 +592,7 @@ export const AppShellTabBar = ({
   activeTabId,
   isFullscreen = false,
   isFocusedTab = false,
+  hasWorkspaceNavigation = false,
   setActiveTab,
   closeTab,
   closeTabs,
@@ -923,18 +925,27 @@ export const AppShellTabBar = ({
         data-macos={isMac || undefined}
         style={{
           minHeight: isWin ? 'env(titlebar-area-height, 0px)' : undefined,
-          paddingLeft:
-            (isMac || hasLeadingWindowControls) && !isFullscreen
+          paddingLeft: hasWorkspaceNavigation
+            ? 'var(--workspace-navigation-tab-inset)'
+            : (isMac || hasLeadingWindowControls) && !isFullscreen
               ? isFocusedTab
                 ? `calc(${leadingWindowControlsWidth} + 2px)`
                 : `max(0px, calc(${leadingWindowControlsWidth} - max(0.375rem, var(--sidebar-width, 0px)) + 2px))`
               : undefined
         }}
         className={cn(
-          'shell-navigation relative flex h-(--app-top-chrome-height) w-full shrink-0 items-center gap-2 select-none [-webkit-app-region:drag]',
+          'shell-navigation relative flex h-(--app-top-chrome-height) w-full shrink-0 items-center gap-2 select-none',
+          !hasWorkspaceNavigation && '[-webkit-app-region:drag]',
           isMacTransparentWindow ? 'bg-transparent' : 'shell-navigation-surface',
           'pl-0'
         )}>
+        {/* Keep Electron's draggable region clear of the workspace buttons to its left. */}
+        {hasWorkspaceNavigation && (
+          <div
+            aria-hidden="true"
+            className="shell-tab-bar-drag-region pointer-events-none absolute inset-y-0 right-0 left-(--workspace-navigation-tab-inset) [-webkit-app-region:drag]"
+          />
+        )}
         {!isMac && isSidebarHidden && !isFocusedTab && <TabBarAccountMenu align="start" />}
         {/* Tab buttons are no-drag; empty tabbar space remains available for moving the window. */}
         <div

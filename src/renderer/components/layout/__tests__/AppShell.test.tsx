@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { DragEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -24,7 +24,7 @@ const mocks = vi.hoisted(() => ({
   ipcHandlers: new Map<string, (value: unknown) => void>(),
   ipcRequest: vi.fn(() => Promise.resolve(false)),
   activeTabId: 'home',
-  platformState: { isMac: false },
+  platformState: { isMac: false, isLinux: false },
   tabs: [
     {
       id: 'home',
@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
       url: '/app/chat'
     }
   ],
+  onTabUrlChange: undefined as ((url: string, options?: { replace: true }) => void) | undefined,
   tabBarProps: undefined as Record<string, unknown> | undefined,
   showSearchPopup: vi.fn(),
   hideSearchPopup: vi.fn()
@@ -45,12 +46,14 @@ vi.mock('@renderer/hooks/useMacTransparentWindow', () => ({
 
 vi.mock('@renderer/utils/platform', () => ({
   get platform() {
-    return mocks.platformState.isMac ? 'darwin' : 'win32'
+    return mocks.platformState.isMac ? 'darwin' : mocks.platformState.isLinux ? 'linux' : 'win32'
   },
   get isMac() {
     return mocks.platformState.isMac
   },
-  isLinux: false
+  get isLinux() {
+    return mocks.platformState.isLinux
+  }
 }))
 
 vi.mock('@renderer/hooks/command', async (importOriginal) => {
@@ -133,7 +136,10 @@ vi.mock('../AppShellTabBar', () => ({
 }))
 
 vi.mock('../TabRouter', () => ({
-  TabRouter: ({ tab }: { tab: { id: string } }) => <section data-testid="tab-router" data-tab-id={tab.id} />
+  TabRouter: ({ tab, onUrlChange }: { tab: { id: string }; onUrlChange: typeof mocks.onTabUrlChange }) => {
+    if (tab.id === mocks.activeTabId) mocks.onTabUrlChange = onUrlChange
+    return <section data-testid="tab-router" data-tab-id={tab.id} />
+  }
 }))
 
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
@@ -167,6 +173,8 @@ afterEach(() => {
   mocks.ipcRequest.mockResolvedValue(false)
   mocks.activeTabId = 'home'
   mocks.platformState.isMac = false
+  mocks.platformState.isLinux = false
+  mocks.onTabUrlChange = undefined
   mocks.tabs = [
     {
       id: 'home',
@@ -180,6 +188,76 @@ afterEach(() => {
 })
 
 describe('AppShell', () => {
+  it('moves back and forward through workspace pages and truncates history after a new visit', () => {
+    const original = mocks.tabs[0]
+    const { container, rerender } = render(<AppShell />)
+    const controls = container.querySelector<HTMLElement>('[data-ui="app.workspace-navigation"]')!
+    const [back, forward] = within(controls).getAllByRole('button')
+    const changePage = (url: string) => {
+      mocks.tabs = [{ ...original, url }]
+      rerender(<AppShell />)
+    }
+
+    expect(back).toBeDisabled()
+    expect(forward).toBeDisabled()
+    changePage('/app/launchpad')
+    changePage('/app/notes?notePath=%2Fnote.md')
+    act(() => mocks.onTabUrlChange?.('/app/notes', { replace: true }))
+    changePage('/app/notes')
+
+    fireEvent.click(back)
+    expect(mocks.updateTab).toHaveBeenLastCalledWith(original.id, expect.objectContaining({ url: '/app/launchpad' }))
+    changePage('/app/launchpad')
+    fireEvent.click(forward)
+    expect(mocks.updateTab).toHaveBeenLastCalledWith(original.id, expect.objectContaining({ url: '/app/notes' }))
+
+    changePage('/app/notes')
+    fireEvent.click(back)
+    changePage('/app/launchpad')
+    changePage('/app/files')
+    expect(back).toBeEnabled()
+    expect(forward).toBeDisabled()
+  })
+
+  it('revisits open tabs and skips a closed tab', () => {
+    const original = mocks.tabs[0]
+    const { container, rerender } = render(<AppShell />)
+    const controls = container.querySelector<HTMLElement>('[data-ui="app.workspace-navigation"]')!
+    const [back, forward] = within(controls).getAllByRole('button')
+
+    mocks.tabs = [original, { ...original, id: 'other', url: '/app/usage' }]
+    mocks.activeTabId = 'other'
+    rerender(<AppShell />)
+    fireEvent.click(back)
+    expect(mocks.setActiveTab).toHaveBeenLastCalledWith('home')
+    expect(mocks.updateTab).not.toHaveBeenCalled()
+
+    mocks.activeTabId = 'home'
+    rerender(<AppShell />)
+    expect(forward).toBeEnabled()
+    mocks.tabs = [original]
+    rerender(<AppShell />)
+    expect(back).toBeDisabled()
+    expect(forward).toBeDisabled()
+  })
+
+  it('places workspace navigation after leading Linux window controls', () => {
+    mocks.platformState.isLinux = true
+    const overlay = Object.assign(new EventTarget(), {
+      visible: true,
+      getTitlebarAreaRect: () => new DOMRect(90, 0, 800, 40)
+    })
+    Object.defineProperty(navigator, 'windowControlsOverlay', { configurable: true, value: overlay })
+    try {
+      const { container } = render(<AppShell />)
+      expect(container.firstElementChild).toHaveClass('[--workspace-navigation-offset:env(titlebar-area-x,0px)]')
+      expect(container.querySelector('[data-ui="app.workspace-navigation"]')).toBeInTheDocument()
+      expect(mocks.tabBarProps).toHaveProperty('hasWorkspaceNavigation', true)
+    } finally {
+      Reflect.deleteProperty(navigator, 'windowControlsOverlay')
+    }
+  })
+
   it('applies the compact minimum window size for the active chat tab and resets it on leaving', async () => {
     mocks.tabs = [
       ...mocks.tabs,
@@ -335,6 +413,7 @@ describe('AppShell', () => {
     expect(container.querySelectorAll('[data-ui~="app.shell"]')).toHaveLength(1)
 
     expect(screen.getByTestId('macos-traffic-light-drag-region')).toHaveClass('w-[env(titlebar-area-x)]')
+    expect(container.querySelector('[data-ui="app.workspace-navigation"]')).toBeNull()
   })
 
   it('removes macOS traffic light placeholders when the window is fullscreen', async () => {

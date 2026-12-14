@@ -218,6 +218,19 @@ describe('AppShellTabBar', () => {
     )
   })
 
+  it('starts the Electron drag region after the space reserved for workspace navigation', () => {
+    mocks.platformState.isWin = true
+    renderTabBar({ hasWorkspaceNavigation: true })
+
+    const header = screen.getByRole('banner')
+    expect(header.style.paddingLeft).toBe('var(--workspace-navigation-tab-inset)')
+    expect(header).not.toHaveClass('[-webkit-app-region:drag]')
+    expect(header.querySelector('.shell-tab-bar-drag-region')).toHaveClass(
+      'left-(--workspace-navigation-tab-inset)',
+      '[-webkit-app-region:drag]'
+    )
+  })
+
   it.each(['Windows', 'Linux'] as const)(
     'puts the %s account menu before pinned and unpinned tabs when the sidebar is hidden',
     (platform) => {

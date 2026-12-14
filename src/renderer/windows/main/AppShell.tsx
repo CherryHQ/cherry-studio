@@ -1,5 +1,8 @@
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useTranslation } from 'react-i18next'
 
+import { Button, Tooltip } from '@cherrystudio/ui'
 import Sidebar from '@renderer/components/app/Sidebar'
 import { isMarkdownFilePreview, useOpenFilePreviewTab } from '@renderer/components/FilePreview'
 import {
@@ -27,6 +30,8 @@ import { isSettingsPath } from '@shared/data/types/settingsPath'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { MIN_WINDOW_HEIGHT, SECOND_MIN_WINDOW_WIDTH } from '@shared/utils/window'
 
+import { useWorkspaceNavigationHistory } from './useWorkspaceNavigationHistory'
+
 // Routes whose pages stay usable below the global minimum window width.
 const isCompactMinWidthRoute = (url?: string): boolean =>
   !!url && (url.startsWith('/app/chat') || url.startsWith('/app/agents') || url.startsWith('/app/scheduled-tasks'))
@@ -38,6 +43,7 @@ export const AppShell = () => (
 )
 
 const AppShellContent = () => {
+  const { t } = useTranslation()
   const isMacTransparentWindow = useMacTransparentWindow()
   const openFilePreviewTab = useOpenFilePreviewTab()
 
@@ -82,6 +88,13 @@ const AppShellContent = () => {
   const canCycleTabs = tabs.length > 1 && !!activeTab
   const canCloseTab = !!activeTab
   const isSettingsTabActive = isSettingsPath(activeTab?.url)
+  const showWorkspaceNavigation = !isMac && !isSettingsTabActive
+  const { navigation: workspaceNavigation, replaceEntry } = useWorkspaceNavigationHistory({
+    activeTab: showWorkspaceNavigation ? activeTab : undefined,
+    tabs,
+    setActiveTab,
+    updateTab
+  })
   const previousWorkspaceTabIdRef = useRef<string | undefined>(undefined)
   if (activeTab && !isSettingsTabActive) {
     previousWorkspaceTabIdRef.current = activeTab.id
@@ -97,6 +110,7 @@ const AppShellContent = () => {
   )
   const isFullscreen = useNativeFullscreen()
   const hasLeadingWindowControls = useLeadingWindowControlsOverlay()
+  const reserveLeadingWindowControls = !isFullscreen && (isMac || hasLeadingWindowControls)
   const handleCloseTab = useCallback(
     (id: string) => {
       const tab = tabs.find((candidate) => candidate.id === id)
@@ -217,7 +231,7 @@ const AppShellContent = () => {
   }, [activeTab, recordRouteVisit])
 
   // Chat / agent tabs are page-titled (topic / session name + emoji), so navigation keeps them.
-  const handleUrlChange = (tabId: string, url: string) => {
+  const handleUrlChange = (tabId: string, url: string, replace?: true) => {
     const isPageTitled = isPageTitledRoute(url)
     const tab = tabs.find((candidate) => candidate.id === tabId)
     const patch = isPageTitled
@@ -229,6 +243,7 @@ const AppShellContent = () => {
           lastAccessTime: Date.now(),
           metadata: undefined
         }
+    if (replace && showWorkspaceNavigation && tab?.id === activeTabId) replaceEntry(tab, { ...tab, ...patch })
     updateTab(tabId, patch)
 
     if (tab) {
@@ -243,6 +258,7 @@ const AppShellContent = () => {
       activeTabId={activeTabId}
       isFullscreen={isFullscreen}
       isFocusedTab={isSettingsTabActive}
+      hasWorkspaceNavigation={showWorkspaceNavigation}
       setActiveTab={setActiveTab}
       closeTab={handleCloseTab}
       closeTabs={closeTabs}
@@ -273,7 +289,7 @@ const AppShellContent = () => {
                   key={tab.id}
                   tab={tab}
                   isActive={tab.id === activeTabId}
-                  onUrlChange={(url) => handleUrlChange(tab.id, url)}
+                  onUrlChange={(url, options) => handleUrlChange(tab.id, url, options?.replace)}
                 />
               ))}
           </ResourceViewSourceProvider>
@@ -296,43 +312,68 @@ const AppShellContent = () => {
     </div>
   )
 
-  // Leading Linux WCO controls take the top-left corner like macOS traffic lights do.
-  if (!isMac && !hasLeadingWindowControls) {
-    return (
-      <div
-        data-ui="app.shell"
-        className={cn(
-          'flex h-screen w-screen flex-row overflow-hidden text-foreground',
-          isMacTransparentWindow ? 'bg-transparent' : 'shell-navigation-surface'
-        )}>
-        {!isSettingsTabActive && <Sidebar isFullscreen={isFullscreen} />}
-        {contentColumn}
-      </div>
-    )
-  }
-
   return (
     <div
       data-ui="app.shell"
+      data-workspace-navigation={showWorkspaceNavigation || undefined}
       className={cn(
         'relative flex h-screen w-screen flex-row overflow-hidden text-foreground',
+        showWorkspaceNavigation &&
+          reserveLeadingWindowControls &&
+          '[--workspace-navigation-offset:env(titlebar-area-x,0px)]',
         isMacTransparentWindow ? 'bg-transparent' : 'shell-navigation-surface'
       )}>
-      {!isFullscreen && (
+      {reserveLeadingWindowControls && (
         <div
           aria-hidden="true"
           data-testid="macos-traffic-light-drag-region"
           className="pointer-events-none absolute top-0 left-0 h-(--app-top-chrome-height) w-[env(titlebar-area-x)] [-webkit-app-region:drag]"
         />
       )}
+      {showWorkspaceNavigation && (
+        <div
+          data-ui="app.workspace-navigation"
+          className="shell-navigation absolute top-0 left-[var(--workspace-navigation-offset,0px)] z-20 flex h-(--app-top-chrome-height) w-(--workspace-navigation-width) items-center gap-1 pr-(--workspace-navigation-end-padding) pl-2 [-webkit-app-region:no-drag]">
+          <Tooltip content={t('webview.navigation.back')} placement="bottom">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t('webview.navigation.back')}
+              disabled={!workspaceNavigation.back}
+              onClick={workspaceNavigation.back}
+              className="shell-navigation-item rounded-full">
+              <ChevronLeft className="size-4" strokeWidth={1.75} />
+            </Button>
+          </Tooltip>
+          <Tooltip content={t('webview.navigation.forward')} placement="bottom">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t('webview.navigation.forward')}
+              disabled={!workspaceNavigation.forward}
+              onClick={workspaceNavigation.forward}
+              className="shell-navigation-item rounded-full">
+              <ChevronRight className="size-4" strokeWidth={1.75} />
+            </Button>
+          </Tooltip>
+        </div>
+      )}
       {!isSettingsTabActive && (
         <div className="flex h-full min-h-0 shrink-0 flex-col [&>#app-sidebar]:min-h-0 [&>#app-sidebar]:flex-1">
-          {!isFullscreen && (
+          {(reserveLeadingWindowControls || showWorkspaceNavigation) && (
             <div
               aria-hidden="true"
-              data-testid="macos-traffic-light-spacer"
-              className="h-(--app-top-chrome-height) shrink-0 [-webkit-app-region:drag]"
-            />
+              data-testid={reserveLeadingWindowControls ? 'macos-traffic-light-spacer' : undefined}
+              className={cn(
+                'relative h-(--app-top-chrome-height) shrink-0',
+                !showWorkspaceNavigation && '[-webkit-app-region:drag]'
+              )}>
+              {showWorkspaceNavigation && (
+                <div className="absolute inset-y-0 right-0 left-(--workspace-navigation-end) [-webkit-app-region:drag]" />
+              )}
+            </div>
           )}
           <Sidebar isFullscreen={isFullscreen} />
         </div>

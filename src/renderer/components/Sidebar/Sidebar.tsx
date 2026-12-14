@@ -364,7 +364,6 @@ export function Sidebar({
       <div
         className={cn(
           'min-h-0 flex-1 overflow-y-auto pb-1 [&::-webkit-scrollbar]:hidden',
-          !isMac && !header && SIDEBAR_TOP_PADDING,
           isMac && (isFullscreen ? 'pt-(--shell-tab-top)' : 'pt-1')
         )}>
         <SidebarList layout={layout} {...listProps} />

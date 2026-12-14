@@ -3,6 +3,25 @@
     background-color: color-mix(in srgb, var(--sidebar) 96%, var(--sidebar-foreground));
   }
 
+  [data-ui~='app.shell'][data-workspace-navigation] {
+    --workspace-navigation-end-padding: 0.5rem;
+    --workspace-navigation-width: calc(4.25rem + var(--workspace-navigation-end-padding));
+    --workspace-navigation-end: calc(var(--workspace-navigation-offset, 0px) + var(--workspace-navigation-width));
+    --workspace-navigation-tab-inset: max(
+      0px,
+      var(--workspace-navigation-end) - max(var(--shell-content-inset), var(--sidebar-width, 0px))
+    );
+
+    /* Balance the visible space on either side of the avatar when it moves into the tab bar. */
+    &:has([data-navigation-account='tabs']) {
+      --workspace-navigation-end-padding: 0.125rem;
+
+      [data-navigation-account='tabs'] {
+        margin-inline-end: 0.375rem;
+      }
+    }
+  }
+
   [data-ui~='app.shell'] {
     --shell-content-surface: var(--background);
     --shell-content-inset: 0.375rem;
@@ -150,8 +169,12 @@
   }
 
   /* The first tab and the pane share a straight left edge when clear of the window controls. */
-  [data-ui~='app.shell']:has([data-ui~='app.tab-bar'] > :first-child .shell-tab:first-child[data-active='true']) {
-    --tab-inset: max(0px, env(titlebar-area-x, 0px) - var(--sidebar-width, 0px));
+  [data-ui~='app.shell']:has(
+    [data-ui~='app.tab-bar']
+      > :nth-child(1 of :not(.shell-tab-bar-drag-region))
+      .shell-tab:first-child[data-active='true']
+  ) {
+    --tab-inset: var(--workspace-navigation-tab-inset, max(0px, env(titlebar-area-x, 0px) - var(--sidebar-width, 0px)));
 
     .shell-tab:first-child::before {
       clip-path: inset(0 0 0 calc(100% - var(--tab-inset)));
