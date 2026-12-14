@@ -9761,6 +9761,10 @@
     },
     {
       "apiModelId": "gpt-6.3-astra",
+      "limits": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000
+      },
       "modelId": "gpt-6-3-astra",
       "pricing": {
         "cacheRead": {
@@ -21935,6 +21939,14 @@
     },
     {
       "apiModelId": "openai/gpt-6.3-astra",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000
+      },
       "modelId": "gpt-6-3-astra",
       "pricing": {
         "cacheRead": {
@@ -30252,7 +30264,11 @@
     },
     {
       "apiModelId": "gpt-6.3-astra",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition"]
+      },
       "endpointTypes": ["openai-responses"],
+      "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 272000,
         "maxInputTokens": 144000
@@ -39399,6 +39415,14 @@
     },
     {
       "apiModelId": "openai/gpt-6.3-astra",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image", "audio"],
+      "limits": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000
+      },
       "modelId": "gpt-6-3-astra",
       "pricing": {
         "cacheRead": {
@@ -59381,5 +59405,5 @@
       }
     }
   ],
-  "version": "205d1abca3cc05e4"
+  "version": "8ef6167946095509"
 }
