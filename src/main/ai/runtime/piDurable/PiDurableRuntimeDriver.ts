@@ -345,7 +345,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       }
     }
     contexts.markDurableStoreRecoveryCheck(storeId, true)
-    if (slot.owner?.isStopping) throw new Error('Durable backend is still closing')
+    if (slot.owner?.isStopping) throw new NativeContextUnavailableError('Durable backend is still closing')
     const created = slot.owner
       ? undefined
       : await DurableBackend.open(input, current, recovery, (failed) => {
