@@ -616,7 +616,6 @@
   "agent.toolPermission.agent_config.full_text": "Полный текст",
   "agent.toolPermission.agent_config.loading": "Чтение текущих настроек…",
   "agent.toolPermission.agent_config.title.create_agent": "Создать агента",
-  "agent.toolPermission.agent_config.title.create_assistant": "Создать ассистента",
   "agent.toolPermission.agent_config.title.self_update": "Изменить свои настройки",
   "agent.toolPermission.agent_config.title.update": "Изменить настройки агента",
   "agent.toolPermission.background": "Фоновая задача",

@@ -602,7 +602,6 @@
   "agent.toolPermission.agent_config.full_text": "Vollständiger Text",
   "agent.toolPermission.agent_config.loading": "Aktuelle Einstellungen werden gelesen…",
   "agent.toolPermission.agent_config.title.create_agent": "Agent erstellen",
-  "agent.toolPermission.agent_config.title.create_assistant": "Assistenten erstellen",
   "agent.toolPermission.agent_config.title.self_update": "Eigene Einstellungen ändern",
   "agent.toolPermission.agent_config.title.update": "Agent-Einstellungen ändern",
   "agent.toolPermission.background": "Hintergrundaufgabe",

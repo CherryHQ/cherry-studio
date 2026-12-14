@@ -602,7 +602,6 @@
   "agent.toolPermission.agent_config.full_text": "Πλήρες κείμενο",
   "agent.toolPermission.agent_config.loading": "Ανάγνωση των τρεχουσών ρυθμίσεων…",
   "agent.toolPermission.agent_config.title.create_agent": "Δημιουργία πράκτορα",
-  "agent.toolPermission.agent_config.title.create_assistant": "Δημιουργία βοηθού",
   "agent.toolPermission.agent_config.title.self_update": "Αλλαγή των ρυθμίσεών μου",
   "agent.toolPermission.agent_config.title.update": "Αλλαγή ρυθμίσεων πράκτορα",
   "agent.toolPermission.background": "Εργασία παρασκηνίου",

@@ -62,32 +62,14 @@ const updateAgent = z.strictObject({
 /** The calling Agent's own fields; renaming stays on the approval-free `config` rename action. */
 const selfUpdate = z.strictObject(settingsShape)
 
-const createAssistant = z.strictObject({
-  name: z.string().trim().min(1).describe('Short display name, e.g. "Translator" or "周报助手".'),
-  emoji: settingsShape.emoji,
-  description: z.string().optional().describe('One line shown in the Assistant list.'),
-  prompt: z
-    .string()
-    .trim()
-    .min(1)
-    .describe("The Assistant's system prompt: role, behavior, output format. Write it in the user's language."),
-  model: settingsShape.model,
-  knowledgeBaseIds: z.array(z.string()).optional().describe('Knowledge bases to bind.'),
-  mcpServerIds: z.array(z.string()).optional().describe('Installed MCP servers the Assistant may use.'),
-  webSearch: z.boolean().optional().describe('Let the Assistant search and read the web.'),
-  language: settingsShape.language
-})
-
 const executionFields = { cherryApprovalExecution: executionToken }
 
 export const CreateAgentToolInputSchema = createAgent.extend(executionFields)
-export const CreateAssistantToolInputSchema = createAssistant.extend(executionFields)
 export const UpdateAgentToolInputSchema = updateAgent.extend(executionFields)
 export const SelfUpdateToolInputSchema = selfUpdate.extend(executionFields)
 
 const modelInputSchemas = {
   create_agent: createAgent,
-  create_assistant: createAssistant,
   update: updateAgent,
   self_update: selfUpdate
 } satisfies Record<AgentConfigToolKind, z.ZodObject>

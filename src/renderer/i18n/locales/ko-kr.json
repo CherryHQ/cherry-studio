@@ -602,7 +602,6 @@
   "agent.toolPermission.agent_config.full_text": "전체 내용",
   "agent.toolPermission.agent_config.loading": "현재 설정을 읽는 중…",
   "agent.toolPermission.agent_config.title.create_agent": "에이전트 만들기",
-  "agent.toolPermission.agent_config.title.create_assistant": "어시스턴트 만들기",
   "agent.toolPermission.agent_config.title.self_update": "내 설정 변경",
   "agent.toolPermission.agent_config.title.update": "에이전트 설정 변경",
   "agent.toolPermission.background": "백그라운드 작업",

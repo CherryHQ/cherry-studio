@@ -21,28 +21,20 @@ describe('Agent configuration instructions', () => {
     const prompt = configInstructions({ type: 'pi-durable', configuration: {} })
 
     expect(prompt).toContain('<cherry-tools/agent_create>')
-    expect(prompt).toContain('<cherry-tools/assistant_create>')
     expect(prompt).toContain('<cherry-tools/config_update>')
     expect(prompt).toContain('RUNTIME_HINT.')
   })
 
   // With the settings named only in prose, Kimi K2.6 guessed reply_language, permission_mode and system_prompt.
   it.each([
-    [
-      'a user-created Agent',
-      {},
-      'cherry-tools/agent_create',
-      'cherry-tools/assistant_create',
-      'cherry-tools/config_update'
-    ],
+    ['a user-created Agent', {}, 'cherry-tools/agent_create', 'cherry-tools/config_update'],
     [
       'Cherry Assistant',
       { builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT },
       'assistant/create_agent',
-      'assistant/create_assistant',
       'assistant/update_agent'
     ]
-  ])('spells out the real argument names for %s', (_name, configuration, createAgent, createAssistant, update) => {
+  ])('spells out the real argument names for %s', (_name, configuration, createAgent, update) => {
     const prompt = configInstructions({ type: 'pi-durable', configuration }) ?? ''
     const argsOf = (tool: string) =>
       prompt.match(new RegExp(`<${tool}>[^\`]*\`\\{ ([^}]*) \\}\``))?.[1].split(', ') ?? []
@@ -50,8 +42,6 @@ describe('Agent configuration instructions', () => {
     expect(argsOf(createAgent)).toEqual(
       expect.arrayContaining(['name', 'instructions', 'permissionMode?', 'language?'])
     )
-    expect(argsOf(createAssistant)).toEqual(expect.arrayContaining(['name', 'prompt', 'emoji?']))
-    expect(argsOf(createAssistant)).not.toContain('instructions')
     expect(argsOf(update)).toEqual(expect.arrayContaining(['permissionMode?', 'language?', 'instructions?']))
     expect(prompt).not.toContain('cherryApprovalExecution')
   })
@@ -68,8 +58,8 @@ describe('Agent configuration instructions', () => {
 
   // Catches guidance naming a tool the Agent disabled, which the runtime refuses when the model calls it.
   it.each([
-    ['config_update', 'cherry-tools/config_update', ['<cherry-tools/agent_create>', '<cherry-tools/assistant_create>']],
-    ['agent_create', 'cherry-tools/agent_create', ['<cherry-tools/assistant_create>', '<cherry-tools/config_update>']],
+    ['config_update', 'cherry-tools/config_update', ['<cherry-tools/agent_create>']],
+    ['agent_create', 'cherry-tools/agent_create', ['<cherry-tools/config_update>']],
     ['cron', 'cherry-tools/cron', ['<cherry-tools/agent_create>']]
   ])('leaves out a disabled %s and keeps the tools still available', (_tool, disabled, kept) => {
     const prompt = configInstructions({ type: 'pi-durable', configuration: {} }, { blocked: [disabled] }) ?? ''
@@ -82,7 +72,7 @@ describe('Agent configuration instructions', () => {
     expect(
       configInstructions(
         { type: 'pi-durable', configuration: {} },
-        { blocked: ['cherry-tools/agent_create', 'cherry-tools/assistant_create', 'cherry-tools/config_update'] }
+        { blocked: ['cherry-tools/agent_create', 'cherry-tools/config_update'] }
       )
     ).toBeUndefined()
   })
@@ -104,7 +94,6 @@ describe('Agent configuration instructions', () => {
     })
 
     expect(prompt).toContain('<assistant/create_agent>')
-    expect(prompt).toContain('<assistant/create_assistant>')
     expect(prompt).toContain('<assistant/update_agent>')
     expect(prompt).not.toContain('config_update')
   })
@@ -112,11 +101,9 @@ describe('Agent configuration instructions', () => {
   it('keeps the available host create tool and omits update when agent lookup is blocked', () => {
     const prompt = configInstructions(
       { type: 'claude-code', configuration: { builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT } },
-      { blocked: ['assistant/create_agent', 'cherry-tools/agent_list'] }
+      { blocked: ['cherry-tools/agent_list'] }
     )
-    expect(prompt).toContain('asks for a new Assistant')
-    expect(prompt).toContain('<assistant/create_assistant>')
-    expect(prompt).not.toContain('<assistant/create_agent>')
+    expect(prompt).toContain('<assistant/create_agent>')
     expect(prompt).not.toContain('<assistant/update_agent>')
   })
 

@@ -602,7 +602,6 @@
   "agent.toolPermission.agent_config.full_text": "完整內容",
   "agent.toolPermission.agent_config.loading": "正在讀取目前設定…",
   "agent.toolPermission.agent_config.title.create_agent": "建立智能體",
-  "agent.toolPermission.agent_config.title.create_assistant": "建立助理",
   "agent.toolPermission.agent_config.title.self_update": "修改自己的設定",
   "agent.toolPermission.agent_config.title.update": "修改智能體設定",
   "agent.toolPermission.background": "背景任務",

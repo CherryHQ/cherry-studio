@@ -43,7 +43,7 @@ export function ResourceIdentityCard({ result }: { result: ResourceIdentityResul
       data-testid="resource-identity-card"
       media={<ResourceAvatar kind={result.kind} emoji={result.emoji} avatarSrc={avatarSrc} size={40} />}
       title={result.name}
-      tag={result.kind === 'agent' ? t('library.type.agent') : t('library.type.assistant')}
+      tag={t('library.type.agent')}
       badge={
         created ? null : (
           <span className="flex shrink-0 items-center gap-0.5 font-normal text-[11px] text-success-subtle-foreground leading-5">
