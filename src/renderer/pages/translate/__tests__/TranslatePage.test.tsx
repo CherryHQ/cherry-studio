@@ -13,6 +13,7 @@ import type React from 'react'
 import { useEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as IconLibrary from '@cherrystudio/ui/icons'
 import type * as TranslateHooks from '@renderer/hooks/translate'
 import { toast } from '@renderer/services/toast'
 import type * as TranslateUtils from '@renderer/utils/translate'
@@ -116,8 +117,8 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
   }
 })
 
-vi.mock('@cherrystudio/ui/icons', () => ({
-  resolveIconRef: () => undefined,
+vi.mock('@cherrystudio/ui/icons', async (importOriginal) => ({
+  ...(await importOriginal<typeof IconLibrary>()),
   useIcon: () => undefined
 }))
 
