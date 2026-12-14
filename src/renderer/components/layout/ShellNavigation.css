@@ -51,14 +51,6 @@
     --shell-tab-join: 10px;
   }
 
-  [data-ui~='app.shell']:has(.shell-tab-bar-inset) {
-    --shell-tab-leading-inset: 0.75rem;
-
-    .shell-tab-bar-inset {
-      padding-left: var(--shell-tab-leading-inset);
-    }
-  }
-
   /* A translucent tab can't hide a border underneath it. Draw the two exposed segments instead. */
   [data-ui~='app.shell']:has(.shell-tab[data-active='true']) {
     main[data-ui~='app.content'] {
@@ -137,9 +129,9 @@
     transform: scaleX(-1);
   }
 
-  /* Fit the first tab's left curve into the space before the tab. */
+  /* The first tab and the pane share a straight left edge when clear of the window controls. */
   [data-ui~='app.shell']:has([data-ui~='app.tab-bar'] > :first-child .shell-tab:first-child[data-active='true']) {
-    --tab-inset: max(var(--shell-tab-leading-inset, 0px), env(titlebar-area-x, 0px) - var(--sidebar-width, 0px));
+    --tab-inset: max(0px, env(titlebar-area-x, 0px) - var(--sidebar-width, 0px));
 
     .shell-tab:first-child::before {
       clip-path: inset(0 0 0 calc(100% - var(--tab-inset)));
