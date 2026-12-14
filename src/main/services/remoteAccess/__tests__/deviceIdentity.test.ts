@@ -1,9 +1,10 @@
 import type * as FileSystem from 'node:fs/promises'
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import Database from 'better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const fault = vi.hoisted(() => ({ target: '' }))
@@ -49,6 +50,7 @@ vi.mock('@application', async () => {
 
 import { application } from '@application'
 import { createDeviceIdentity, deviceIdentityId } from '@cherrystudio/remote-transport'
+import { checkpointTruncateAssert } from '@data/db/restore/checkpoint'
 import { apiGatewayPairedDeviceService as devices } from '@data/services/ApiGatewayPairedDeviceService'
 
 import { type IdentitySnapshot, loadDesktopIdentity } from '../deviceIdentity'
@@ -94,7 +96,7 @@ async function files() {
 }
 
 describe('loadDesktopIdentity', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ wal: true })
 
   function approve(peerIdentity = 'phone') {
     return devices.approveRemote({
@@ -187,6 +189,52 @@ describe('loadDesktopIdentity', () => {
     })
     expect(devices.list()).toEqual([])
     expect(devices.getRemoteAuthorization(device.id, 'phone')).toBeUndefined()
+  })
+
+  it('keeps the journal and old file while a reader blocks revocation, even on a zero-row retry', async () => {
+    const { device } = approve()
+    const live = path.join(dir, 'remote-identity.enc')
+    const journal = path.join(dir, 'feature.remote_access.identity_reset_file')
+    await writeFile(live, 'damaged')
+    const confirmed = await offer()
+    const writer = dbh.sqlite
+    const timeout = writer.pragma('busy_timeout', { simple: true })
+    const checkpoint = vi.mocked(application.get('DbService').checkpointTruncate)
+    checkpoint.mockImplementation(() => checkpointTruncateAssert(writer))
+    const reader = new Database(writer.name, { readonly: true })
+    try {
+      writer.pragma('busy_timeout = 0')
+      checkpointTruncateAssert(writer)
+      reader.exec('BEGIN')
+      reader.prepare('SELECT * FROM api_gateway_paired_device').all()
+      await expect(loadDesktopIdentity({ confirmed })).rejects.toThrow(/busy=1/)
+      const expected = await readFile(journal, 'utf8')
+      expect(devices.getRemoteAuthorization(device.id, 'phone')).toBeUndefined()
+      await expect(loadDesktopIdentity()).rejects.toThrow(/busy=1/)
+      expect(await readFile(live, 'utf8')).toBe('damaged')
+
+      reader.exec('COMMIT')
+      expect(deviceIdentityId(await loadDesktopIdentity())).toBe(expected)
+      await expect(stat(journal)).rejects.toMatchObject({ code: 'ENOENT' })
+
+      // Inspect the main database without its WAL to detect revocations that only reached the log.
+      const snapshot = path.join(dir, 'checkpoint.db')
+      await copyFile(writer.name, snapshot)
+      const saved = new Database(snapshot, { readonly: true })
+      try {
+        expect(
+          saved
+            .prepare('SELECT agent_grant_id, configuration_grant_id FROM api_gateway_paired_device WHERE id = ?')
+            .get(device.id)
+        ).toEqual({ agent_grant_id: null, configuration_grant_id: null })
+      } finally {
+        saved.close()
+      }
+    } finally {
+      reader.close()
+      writer.pragma(`busy_timeout = ${timeout}`)
+      checkpoint.mockReset()
+    }
   })
 
   it('blocks an inconsistent journal even if the live identity is valid', async () => {

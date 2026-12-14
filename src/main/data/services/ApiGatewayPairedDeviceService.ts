@@ -92,6 +92,9 @@ export class ApiGatewayPairedDeviceService {
           entityIds: rows.map(({ id }) => id)
         }
       ])
+    // WAL/NORMAL can lose a committed revocation on power loss. A retry may update zero rows
+    // while the earlier commit still needs a checkpoint before the identity can be published.
+    application.get('DbService').checkpointTruncate()
   }
 
   approveRemote(input: ApiGatewayPairedDeviceMetadata & { peerIdentity: string; capabilities: RemoteCapability[] }): {
