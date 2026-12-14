@@ -181,6 +181,8 @@
   "agent.import.title": "导入 DeepSeek",
   "agent.input.goal_mode.blocked": "受阻",
   "agent.input.goal_mode.title": "目标模式",
+  "agent.input.non_vision_image.blocked": "当前模型不支持图片输入。请切换到支持视觉识别的模型，或移除图片后再发送。",
+  "agent.input.non_vision_image.remove_image": "移除图片",
   "agent.input.placeholder": "输入消息，输入 / 搜索路径或命令，输入 @ 引用文件或会话",
   "agent.input.placeholder_steering": "补充说明，将在当前步骤后送达",
   "agent.input.placeholder_streaming": "智能体运行中 — {{sendKey}} 排队发送，{{steerKey}} 立即引导",

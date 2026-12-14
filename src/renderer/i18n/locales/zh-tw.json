@@ -181,6 +181,8 @@
   "agent.import.title": "匯入 DeepSeek",
   "agent.input.goal_mode.blocked": "受阻",
   "agent.input.goal_mode.title": "目標模式",
+  "agent.input.non_vision_image.blocked": "目前的模型不支援圖片輸入。請切換至支援視覺辨識的模型，或移除圖片後再傳送。",
+  "agent.input.non_vision_image.remove_image": "移除圖片",
   "agent.input.placeholder": "輸入訊息，輸入 / 搜尋路徑或指令，輸入 @ 引用檔案或工作階段",
   "agent.input.placeholder_steering": "補充說明，將在目前步驟後送達",
   "agent.input.placeholder_streaming": "智能體執行中 — {{sendKey}} 排隊發送後續訊息，{{steerKey}} 立即引導",

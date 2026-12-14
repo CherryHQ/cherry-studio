@@ -181,6 +181,8 @@
   "agent.import.title": "DeepSeek をインポート",
   "agent.input.goal_mode.blocked": "ブロック中",
   "agent.input.goal_mode.title": "ゴールモード",
+  "agent.input.non_vision_image.blocked": "このモデルは画像入力に対応していません。送信する前に、画像認識に対応したモデルに切り替えるか、画像を削除してください。",
+  "agent.input.non_vision_image.remove_image": "画像を削除",
   "agent.input.placeholder": "メッセージをここに入力 - @でパスを選択、/でコマンドを選択",
   "agent.input.placeholder_steering": "補足を追加 — 現在のステップの後に届きます",
   "agent.input.placeholder_streaming": "エージェントが作業中 — {{sendKey}} で追って送信、{{steerKey}} で即時誘導",

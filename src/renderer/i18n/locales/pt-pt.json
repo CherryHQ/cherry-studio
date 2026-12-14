@@ -181,6 +181,8 @@
   "agent.import.title": "Importar DeepSeek",
   "agent.input.goal_mode.blocked": "Bloqueado",
   "agent.input.goal_mode.title": "Modo de objetivo",
+  "agent.input.non_vision_image.blocked": "Este modelo não aceita imagens como entrada. Antes de enviar, mude para um modelo com reconhecimento de imagens ou remova a imagem.",
+  "agent.input.non_vision_image.remove_image": "Remover imagem",
   "agent.input.placeholder": "Escreva uma mensagem. Escreva / para procurar caminhos ou comandos e @ para ficheiros e sessões.",
   "agent.input.placeholder_steering": "Adicione uma nota — será entregue após o passo atual",
   "agent.input.placeholder_streaming": "Agente a trabalhar — {{sendKey}} enfileira uma mensagem de acompanhamento, {{steerKey}} orienta-o agora.",
