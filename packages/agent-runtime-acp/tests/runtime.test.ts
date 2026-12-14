@@ -952,6 +952,53 @@ describe('projection and observation', () => {
     }
   })
 
+  it('re-emits tool-input-available when in-progress tool_call_update adds diff or locations with unchanged rawInput', async () => {
+    const { runtime } = setup({
+      'session/prompt': async ({ client, params }) => {
+        const emit = (update: SessionUpdate) =>
+          client.notify(methods.client.session.update, { sessionId: params.sessionId, update })
+        await emit({
+          sessionUpdate: 'tool_call',
+          toolCallId: 'edit-incremental',
+          title: 'Edit file',
+          name: 'edit_file',
+          kind: 'edit',
+          status: 'in_progress',
+          rawInput: {}
+        })
+        await emit({
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'edit-incremental',
+          status: 'in_progress',
+          locations: [{ path: '/repo/inc.ts', line: 5 }],
+          content: [{ type: 'diff', path: '/repo/inc.ts', oldText: 'before', newText: 'after' }]
+        })
+        return { stopReason: 'end_turn' }
+      }
+    })
+    const handle = confirmed(await runtime.create(configuration))
+    await handle.input.submit(input())
+    await finished(handle, 'hello')
+
+    const snapshot = (await collect(handle)).events[0] as ThreadSnapshot
+    expect(snapshot.messages[0].parts).toMatchObject([
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'edit-incremental',
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'edit',
+              filePath: '/repo/inc.ts',
+              oldString: 'before',
+              newString: 'after'
+            }
+          }
+        }
+      }
+    ])
+  })
+
   it('negotiates logout against agentCapabilities.auth.logout', async () => {
     let logoutCalls = 0
     const unadvertised = setup({

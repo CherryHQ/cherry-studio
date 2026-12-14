@@ -55,20 +55,6 @@ export function stripCherryBuiltinPrefixes(toolName: string): string {
     .replace(/^builtin_/, '')
 }
 
-/** Tool names exposed by the in-process `assistant` MCP server. */
-export const DEFAULT_ASSISTANT_TOOL_NAMES = [
-  'navigate',
-  'diagnose',
-  'product_info',
-  'apply_setting',
-  'create_agent',
-  'create_assistant',
-  'update_agent',
-  'prepare_diagnostic_report'
-] as const
-
-export type AssistantToolName = (typeof DEFAULT_ASSISTANT_TOOL_NAMES)[number]
-
 /** Canonical `customType` discriminators emitted by `projectBuiltinToolCall` for Cherry-specific tools. */
 export const CHERRY_CUSTOM_TOOL_TYPE = {
   AUTOMATION_REPL: 'cherry:automation_repl',
@@ -115,14 +101,14 @@ export function getAutomationReplToolKind(
 }
 
 /** Claude Code built-in tool names that mutate files on disk. */
-export const FILE_MUTATION_TOOL_NAMES = new Set<string>(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
+const FILE_MUTATION_TOOL_NAMES = new Set<string>(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
 
 export function isFileMutationToolName(name: string | undefined): boolean {
   return typeof name === 'string' && FILE_MUTATION_TOOL_NAMES.has(name)
 }
 
 /** Built-in subagent launcher tool names across Claude Code versions. */
-export const SUBAGENT_TOOL_NAMES = new Set<string>(['Agent', 'Task'])
+const SUBAGENT_TOOL_NAMES = new Set<string>(['Agent', 'Task'])
 
 export function isSubagentToolName(name: string | undefined): boolean {
   return typeof name === 'string' && SUBAGENT_TOOL_NAMES.has(name)

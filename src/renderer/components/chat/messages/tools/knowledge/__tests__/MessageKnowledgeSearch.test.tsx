@@ -91,4 +91,59 @@ describe('MessageKnowledgeSearchToolTitle', () => {
     fireEvent.click(screen.getByRole('button'))
     expect(await screen.findByText('Cherry Studio')).toBeInTheDocument()
   })
+
+  it('shows a failed state and expandable message when all targeted knowledge bases fail', async () => {
+    const errorNote =
+      'Knowledge base search failed (the embedding provider or vector store errored); tell the user instead of retrying.'
+    render(
+      <MessageKnowledgeSearchToolTitle
+        view={createKnowledgeView({
+          execution: {
+            phase: 'done',
+            output: { storage: 'inline', raw: errorNote, isError: false }
+          }
+        })}
+      />
+    )
+
+    expect(screen.getByText('Failed')).toBeInTheDocument()
+    expect(screen.queryByText(/0 search results/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button'))
+    expect(await screen.findByText(errorNote)).toBeInTheDocument()
+  })
+
+  it('shows structured { error } payloads as Failed with expandable details', async () => {
+    render(
+      <MessageKnowledgeSearchToolTitle
+        view={createKnowledgeView({
+          execution: {
+            phase: 'done',
+            output: { storage: 'inline', raw: { error: 'Vector store unavailable' }, isError: false }
+          }
+        })}
+      />
+    )
+
+    expect(screen.getByText('Failed')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button'))
+    expect(await screen.findByText('Vector store unavailable')).toBeInTheDocument()
+  })
+
+  it('keeps empty-match explanation text inspectable when expanded', async () => {
+    const emptyNote = 'No matches in the requested knowledge bases.'
+    render(
+      <MessageKnowledgeSearchToolTitle
+        view={createKnowledgeView({
+          execution: {
+            phase: 'done',
+            output: { storage: 'inline', raw: emptyNote, isError: false }
+          }
+        })}
+      />
+    )
+
+    expect(screen.getByText('0 search results')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button'))
+    expect(await screen.findByText(emptyNote)).toBeInTheDocument()
+  })
 })

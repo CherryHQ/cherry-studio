@@ -21,11 +21,19 @@ function extractCursorToolResult(result: CursorToolCall['result']): { status?: T
   return { status: isError ? 'failed' : 'completed', output: value }
 }
 
-function mapCursorTodos(todos: Extract<CursorToolCall, { type: 'updateTodos' }>['args']['todos']): ToolTodoItem[] {
-  return todos.map((item) => ({
-    content: item.content,
-    status: item.status === 'inProgress' ? 'in_progress' : item.status === 'completed' ? 'completed' : 'pending'
-  }))
+function mapCursorTodos(todos: unknown): ToolTodoItem[] {
+  if (!Array.isArray(todos)) return []
+  return todos.flatMap((item) => {
+    if (typeof item !== 'object' || item === null) return []
+    const entry = item as { content?: unknown; status?: unknown }
+    if (typeof entry.content !== 'string') return []
+    return [
+      {
+        content: entry.content,
+        status: entry.status === 'inProgress' ? 'in_progress' : entry.status === 'completed' ? 'completed' : 'pending'
+      }
+    ]
+  })
 }
 
 function genericFallback(
@@ -75,7 +83,12 @@ export function projectCursorToolCall(toolCall: CursorToolCall): CanonicalToolCa
       }
     case 'edit': {
       const filePath = nonEmptyString(toolCall.args.path)
-      const diffString = toolCall.result?.status === 'success' ? toolCall.result.value.diffString : undefined
+      const resultValue = toolCall.result?.status === 'success' ? toolCall.result.value : undefined
+      const rawDiff =
+        typeof resultValue === 'object' && resultValue !== null && 'diffString' in resultValue
+          ? resultValue.diffString
+          : undefined
+      const diffString = typeof rawDiff === 'string' ? rawDiff : undefined
       const hunks = diffString !== undefined ? parseUnifiedDiffHunks(diffString) : undefined
       const singleHunk = hunks?.length === 1 ? hunks[0] : undefined
       return {
@@ -147,7 +160,10 @@ export function projectCursorToolCall(toolCall: CursorToolCall): CanonicalToolCa
       )
     }
     case 'readLints': {
-      const locations = toolCall.args.paths.filter(Boolean).map((path) => ({ path }))
+      const paths = Array.isArray(toolCall.args.paths) ? toolCall.args.paths : []
+      const locations = paths
+        .filter((p): p is string => typeof p === 'string' && p.length > 0)
+        .map((path) => ({ path }))
       return genericFallback(
         rawName,
         locations.length === 1 ? locations[0].path : `Read lints (${locations.length})`,
@@ -213,9 +229,12 @@ export function projectCursorToolCall(toolCall: CursorToolCall): CanonicalToolCa
         ...(output !== undefined && { output })
       }
     case 'task': {
-      const sessionId =
-        nonEmptyString(toolCall.args.agentId) ??
-        (toolCall.result?.status === 'success' ? nonEmptyString(toolCall.result.value.agentId) : undefined)
+      const resultValue = toolCall.result?.status === 'success' ? toolCall.result.value : undefined
+      const resultAgentId =
+        typeof resultValue === 'object' && resultValue !== null && 'agentId' in resultValue
+          ? nonEmptyString(resultValue.agentId)
+          : undefined
+      const sessionId = nonEmptyString(toolCall.args.agentId) ?? resultAgentId
       return {
         kind: 'subagent',
         rawName,

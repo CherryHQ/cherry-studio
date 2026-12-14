@@ -1,6 +1,6 @@
 import type { AgentPermissionMode } from '../../data/api/schemas/agents'
 import type { ToolApproval, ToolOrigin } from '../tool'
-import { buildRawMcpToolName, FILE_MUTATION_TOOL_NAMES } from '../tools/cherryToolIdentity'
+import { buildRawMcpToolName, isFileMutationToolName } from '../tools/cherryToolIdentity'
 import { buildMcpWireWildcard } from '../tools/mcpSourcePolicy'
 
 export interface ClaudeToolDescriptor {
@@ -73,7 +73,7 @@ export function resolveClaudeToolAccess(
     return { id: descriptor.id, approval: 'auto' }
   }
 
-  if (policy.permissionMode === 'acceptEdits' && FILE_MUTATION_TOOL_NAMES.has(descriptor.id)) {
+  if (policy.permissionMode === 'acceptEdits' && isFileMutationToolName(descriptor.id)) {
     return { id: descriptor.id, approval: 'auto' }
   }
 

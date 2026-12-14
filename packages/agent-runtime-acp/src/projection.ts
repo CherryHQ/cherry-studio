@@ -28,7 +28,7 @@ import {
   type Thread,
   type ThreadContextUsage
 } from '@cherrystudio/agent-runtime'
-import { stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
+import { type CanonicalToolCall, stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
 
 import { updateAcpCompactionSummary } from './compactionSummary'
 import type { AcpSessionControls } from './configuration'
@@ -114,7 +114,10 @@ export class Projection {
   private current?: { kind: string; id: string }
   private readonly messages = new Map<string, ContentSource>()
   private readonly tools = new Map<string, ToolCallUpdate>()
-  private readonly emittedToolInputs = new Map<string, { toolName: string; input: unknown }>()
+  private readonly emittedToolInputs = new Map<
+    string,
+    { toolName: string; input: unknown; canonicalTool: CanonicalToolCall }
+  >()
   private readonly emittedToolOutputs = new Map<
     string,
     { status: 'completed'; output: unknown } | { status: 'failed'; errorText: string }
@@ -361,19 +364,23 @@ export class Projection {
       }
       const previousInput = this.emittedToolInputs.get(update.toolCallId)
       const previousOutput = this.emittedToolOutputs.get(update.toolCallId)
+      const isTerminal = tool.status === 'completed' || tool.status === 'failed'
+      const inputCanonicalTool = stripCanonicalToolOutput(projectAcpToolCall(acpState))
       const inputChanged =
-        !previousInput || previousInput.toolName !== toolName || !isDeepStrictEqual(previousInput.input, input)
+        !previousInput ||
+        previousInput.toolName !== toolName ||
+        !isDeepStrictEqual(previousInput.input, input) ||
+        (!isTerminal && !isDeepStrictEqual(previousInput.canonicalTool, inputCanonicalTool))
       const chunks: Chunk[] = []
       if (inputChanged) {
-        const canonicalTool = stripCanonicalToolOutput(projectAcpToolCall(acpState))
-        this.emittedToolInputs.set(update.toolCallId, { toolName, input })
+        this.emittedToolInputs.set(update.toolCallId, { toolName, input, canonicalTool: inputCanonicalTool })
         chunks.push({
           type: 'tool-input-available',
           toolCallId: update.toolCallId,
           toolName,
           input,
           dynamic: true,
-          providerMetadata: { cherry: { canonicalTool } } as ProviderMetadata
+          providerMetadata: { cherry: { canonicalTool: inputCanonicalTool } } as ProviderMetadata
         })
       }
       if (tool.status === 'completed') {

@@ -556,4 +556,18 @@ describe('normalizeStoredMessagePart Cursor and Pi inference', () => {
       customType: 'pi:codemode'
     })
   })
+
+  it('ignores malformed historical Cursor UpdateTodos entries instead of crashing history normalization', () => {
+    const dirtyTodoPart = normalizeStoredMessagePart({
+      type: 'dynamic-tool',
+      toolCallId: 'cur-dirty-todo',
+      toolName: 'UpdateTodos',
+      state: 'output-available',
+      input: { todos: [null] },
+      output: {}
+    } as unknown as CherryMessagePart) as {
+      callProviderMetadata?: { cherry?: { canonicalTool?: unknown } }
+    }
+    expect(dirtyTodoPart.callProviderMetadata?.cherry?.canonicalTool).toBeUndefined()
+  })
 })

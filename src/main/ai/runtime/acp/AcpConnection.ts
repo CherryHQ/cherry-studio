@@ -2517,10 +2517,15 @@ export class AcpConnection extends LocalConnection {
 
   private projectTool(tool: AcpToolCallState, output?: unknown): CanonicalToolCall {
     const wireName = resolveAcpToolName(tool)
-    const projected =
+    const rawProjected =
       this.harness?.projectToolCall?.(tool, output) ??
       (wireName ? projectBuiltinToolCall(wireName, tool.rawInput, output) : undefined) ??
       projectAcpToolCall(tool, output)
+    const projected: CanonicalToolCall = {
+      ...rawProjected,
+      ...(rawProjected.status === undefined && tool.status && { status: tool.status }),
+      ...(rawProjected.turnEnded === undefined && tool.turnEnded !== undefined && { turnEnded: tool.turnEnded })
+    }
     const linkedSessionId = resolveAcpSubagentSessionId(tool, output)
     if (!linkedSessionId) return projected
     if (projected.kind === 'subagent') {

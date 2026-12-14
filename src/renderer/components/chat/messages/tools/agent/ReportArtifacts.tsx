@@ -14,6 +14,7 @@ import { ipcApi } from '@renderer/ipc'
 import { normalizeInlineFilePath, resolveInlineFilePath } from '@renderer/utils/filePath'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
 import {
+  CHERRY_CUSTOM_TOOL_TYPE,
   CHERRY_MCP_SERVER,
   isFileMutationToolName,
   normalizeCherryMcpServerId,
@@ -43,6 +44,9 @@ interface ReportArtifactsViewModel {
 }
 
 export function isReportArtifactsToolResponse(view: ToolCallView): boolean {
+  if (view.canonical?.kind === 'custom' && view.canonical.customType === CHERRY_CUSTOM_TOOL_TYPE.REPORT_ARTIFACTS) {
+    return true
+  }
   const { wireName, mcp } = view.identity
   if (
     mcp &&

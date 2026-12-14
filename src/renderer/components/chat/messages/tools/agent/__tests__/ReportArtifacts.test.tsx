@@ -448,6 +448,25 @@ it('keeps foreign artifact-named calls in the generic tool stream', () => {
   ).toBe(false)
 })
 
+it('recognizes canonical cherry:report_artifacts calls even when wireName is generic Tool', () => {
+  const canonicalView = {
+    ...artifactView({ id: 'canon-report' }),
+    identity: { toolCallId: 'canon-report', wireName: 'Tool', displayName: 'Tool', toolType: 'builtin' as const },
+    canonical: {
+      kind: 'custom' as const,
+      customType: 'cherry:report_artifacts',
+      payload: { toolName: 'report_artifacts', input: { artifacts: [{ path: 'dist/index.html' }] } },
+      fallback: {
+        kind: 'generic' as const,
+        name: 'report_artifacts',
+        title: 'Report Artifacts',
+        category: 'file' as const
+      }
+    }
+  }
+  expect(isReportArtifactsToolResponse(canonicalView)).toBe(true)
+})
+
 describe('getLocalWrittenFilePaths', () => {
   it('collects deduplicated completed written files across canonical tools and Codex fileChange while skipping deletes and failures', () => {
     const paths = getLocalWrittenFilePaths([

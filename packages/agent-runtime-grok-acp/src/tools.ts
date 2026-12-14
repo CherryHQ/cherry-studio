@@ -12,6 +12,7 @@ import {
   mapAcpContentBlocks,
   nonEmptyString,
   normalizeAcpTodoItems,
+  projectAcpToolCall,
   resolveAcpShellFields,
   resolveAcpSubagentSessionId,
   resolveAcpToolName,
@@ -131,14 +132,18 @@ export function projectGrokToolCall(tool: AcpToolCallState, output?: unknown): C
             : tool.content
         )
         const diffBlocks = blocks.filter((b): b is Extract<ToolContentBlock, { type: 'diff' }> => b.type === 'diff')
-        if (diffBlocks.length > 1 && diffBlocks.every((d) => !filePath || d.path === filePath)) {
-          return {
-            kind: 'multi_edit',
-            ...common,
-            filePath: filePath ?? diffBlocks[0].path,
-            edits: diffBlocks.map((d) => ({ oldString: d.oldText ?? '', newString: d.newText })),
-            ...(resolvedOutput !== undefined && { output: resolvedOutput })
+        const targetPath = filePath ?? diffBlocks[0]?.path
+        if (diffBlocks.length > 1) {
+          if (targetPath && diffBlocks.every((d) => d.path === targetPath)) {
+            return {
+              kind: 'multi_edit',
+              ...common,
+              filePath: targetPath,
+              edits: diffBlocks.map((d) => ({ oldString: d.oldText ?? '', newString: d.newText })),
+              ...(resolvedOutput !== undefined && { output: resolvedOutput })
+            }
           }
+          return projectAcpToolCall(tool, resolvedOutput)
         }
         if (diffBlocks.length === 1) {
           const only = diffBlocks[0]

@@ -6214,4 +6214,48 @@ describe('local protocol processes', () => {
     await sending
     await closeAndDrain()
   })
+
+  it('preserves turnEnded unknown-result metadata on built-in ACP tool calls when turn finishes mid-call', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'builtin-acp-turn-ended-unknown-result',
+      `
+      function handleMessage(msg) {
+        const { id, method } = msg
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's-turn' })
+        if (method === 'session/prompt') {
+          update('s-turn', {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'kb-mid-1',
+            title: 'kb_search',
+            name: 'mcp__cherry-tools__kb_search',
+            kind: 'search',
+            status: 'in_progress',
+            rawInput: { query: 'canonical tools' }
+          })
+          reply(id, { stopReason: 'end_turn' })
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    await connection.send(input)
+    await closeAndDrain()
+
+    const settledPart = observedParts(events).findLast(
+      (chunk) => chunk.type === 'dynamic-tool' && chunk.toolCallId === 'kb-mid-1'
+    )
+    expect(settledPart).toMatchObject({
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'custom',
+            customType: 'cherry:kb_search',
+            status: 'in_progress',
+            turnEnded: true
+          }
+        }
+      }
+    })
+  })
 })

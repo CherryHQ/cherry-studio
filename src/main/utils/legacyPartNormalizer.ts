@@ -169,7 +169,10 @@ function inferCursorCanonicalTool(
 
   switch (toolName) {
     case 'UpdateTodos':
-      return Array.isArray(input.todos) ? projectCursorToolCall(makeCall('updateTodos')) : undefined
+      return Array.isArray(input.todos) &&
+        input.todos.every((item) => isPlainRecord(item) && typeof item.content === 'string')
+        ? projectCursorToolCall(makeCall('updateTodos'))
+        : undefined
     case 'CreatePlan':
       return typeof input.plan === 'string' ? projectCursorToolCall(makeCall('createPlan')) : undefined
     case 'Ls':
@@ -177,7 +180,9 @@ function inferCursorCanonicalTool(
         ? projectCursorToolCall(makeCall('ls'))
         : undefined
     case 'ReadLints':
-      return Array.isArray(input.paths) ? projectCursorToolCall(makeCall('readLints')) : undefined
+      return Array.isArray(input.paths) && input.paths.every((p) => typeof p === 'string')
+        ? projectCursorToolCall(makeCall('readLints'))
+        : undefined
     case 'SemSearch':
       return typeof input.query === 'string' ? projectCursorToolCall(makeCall('semSearch')) : undefined
     case 'Shell':

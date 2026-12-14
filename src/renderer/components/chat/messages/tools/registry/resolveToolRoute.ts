@@ -133,8 +133,9 @@ function routeCanonicalTool(canonical: CanonicalToolCall): ResolvedToolRoute | n
       case CHERRY_CUSTOM_TOOL_TYPE.SESSION_SEND:
         return { kind: 'cherry-session', placement: 'timeline' }
       case CHERRY_CUSTOM_TOOL_TYPE.TO_MARKDOWN:
-      case 'pi:codemode':
         return { kind: 'agent-tool', placement: 'timeline' }
+      case 'pi:codemode':
+        return { kind: 'meta-tool', placement: 'timeline' }
       default:
         return null
     }

@@ -283,6 +283,22 @@ describe('ACP harness-specific tool projections', () => {
 
     expect(
       CanonicalToolCallSchema.parse(
+        grokAdapter.projectToolCall?.({
+          title: 'Split-file diffs',
+          name: 'replace',
+          content: [
+            { type: 'diff', path: '/repo/a.ts', oldText: '1', newText: '2' },
+            { type: 'diff', path: '/repo/b.ts', oldText: '3', newText: '4' }
+          ]
+        })
+      )
+    ).toMatchObject({
+      kind: 'generic',
+      writtenPaths: ['/repo/a.ts', '/repo/b.ts']
+    })
+
+    expect(
+      CanonicalToolCallSchema.parse(
         openCodeAcpAdapter.projectToolCall?.({
           title: 'Run tests',
           name: 'bash',
