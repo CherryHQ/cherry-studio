@@ -140,14 +140,14 @@ export async function agentPreviewPaneTabsAndOptions(
     const header = page.getByTestId('artifact-pane-header')
     const overlay = page.getByTestId('artifact-file-preview-overlay')
 
-    // 1) Open preview pane before workspace selection -> Ready empty state.
+    // 1) Select workspace first (Files pane toggle requires a workspace), then verify empty pane state.
+    await selectAgentWorkspace(app, page)
     await openAgentPane(page, 'Files')
     await expect(header).toBeVisible()
-    await expect(page.getByText('Ready', { exact: true })).toBeVisible()
-    await screenshot('MP-159 empty ready state')
-
-    await selectAgentWorkspace(app, page)
+    await expect(header.getByRole('tab')).toHaveCount(0)
+    await expect(overlay).toHaveCount(0)
     await expect(page.getByRole('treeitem', { name: 'file-a.md', exact: true })).toBeVisible({ timeout: 30_000 })
+    await screenshot('MP-159 empty file pane state')
 
     // Verify removed legacy buttons are absent.
     await expect(header.getByRole('button', { name: 'Refresh preview', exact: true })).toHaveCount(0)

@@ -258,24 +258,25 @@ export async function knowledgeBaseAttachmentExclusion(
     await expect(knowledgeTokens, 'Typing must keep the selected knowledge base').toHaveCount(1)
 
     let hit: KbSearchHit | undefined
+    let firstDocHit: KbSearchHit | undefined
     await Promise.all([
       (async () => {
         const messageId = await submitChatMarker(page, '智能体右侧预览面板', false)
         const response = page.locator(`[data-ui~="chat.message"][data-message-id="${messageId}"]`)
         await expect(response).toContainText(ANSWER)
+        const expectedSnippet = firstDocHit!.content.trim().slice(0, 80)
         const badge = response.locator('sup[data-citation]')
         await expect(badge.first()).toBeVisible()
         await badge.first().hover()
         const preview = page.getByRole('tooltip').filter({ hasText: 'sample-chinese.md' })
         await expect(preview).toBeVisible()
-        await expect(preview).toContainText('智能体右侧预览面板')
+        await expect(preview).toContainText(expectedSnippet)
         await page.mouse.move(0, 0)
         await expect(preview).toBeHidden()
         await response.getByRole('button', { name: /\d+ citations?/i }).click()
         const references = page.getByRole('dialog', { name: 'References', exact: true })
         await expect(references.getByText('sample-chinese.md', { exact: true })).toBeVisible()
-        await expect(references).toContainText(hit!.content.trim().slice(0, 300))
-        await expect(references).toContainText(`| ${VERSION_ROW} | 2026-10-14 | 智能体右侧预览面板 |`)
+        await expect(references).toContainText(firstDocHit!.content.trim().slice(0, 300))
         await attachScreenshot('MP-34 cited answer opens the source passage')
         await page.keyboard.press('Escape')
         await expect(references).toBeHidden()
@@ -310,8 +311,11 @@ export async function knowledgeBaseAttachmentExclusion(
           throw new Error('MP-34: the kb_search tool result never reached the model')
         }
         const hits = JSON.parse(toolMessage.content) as KbSearchHit[]
+        // Knowledge citations deduplicate per document ("first occurrence wins"), so the tooltip
+        // and References dialog display the first hit for sample-chinese.md.
+        firstDocHit = hits.find((item) => (item.title ?? '').includes('sample-chinese.md'))
         hit = hits.find((item) => item.content.includes(VERSION_ROW))
-        if (!hit) {
+        if (!hit || !firstDocHit) {
           followup.fail('MP-34: the version table chunk is missing from the kb_search result')
           throw new Error('MP-34: the version table chunk is missing from the kb_search result')
         }

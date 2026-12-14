@@ -142,6 +142,14 @@ export async function resetAppData(app: RegressionApp, testInfo: TestInfo): Prom
       await dismissNativeMessageBox(platform, app.paths, 'Manual Restart Required')
       await closed.catch(() => undefined)
       expect(await waitForExit(electronPid, 30_000), 'Data reset must close the original Electron process').toBe(true)
+      // First restart runs preboot runDataReset(), deletes the marker, and calls application.relaunch(),
+      // which exits with code 0 before app.whenReady() / CDP in unpackaged builds.
+      const resetPass = await app.restart('clean').then(
+        () => undefined,
+        (error: unknown) => error
+      )
+      expect(resetPass, 'Preboot data reset pass must exit before opening the main window').toBeInstanceOf(Error)
+      expect((resetPass as Error).message).toContain('exited with code 0 before CDP became ready')
       page = await app.restart('clean')
     } else {
       await closed.catch(() => undefined)
