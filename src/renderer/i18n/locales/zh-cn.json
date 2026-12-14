@@ -1748,6 +1748,7 @@
   "error.diagnosis.ai_result": "AI 诊断结果",
   "error.diagnosis.auth": "API 密钥无效，请检查后重新配置",
   "error.diagnosis.bad_request": "服务商请求失败（HTTP 400）",
+  "error.diagnosis.cherry_cloud_unreachable": "无法连接 Cherry Cloud 来检查模型可用性，请重试。",
   "error.diagnosis.codex_model_unsupported": "当前账号或 CLI 版本无法使用此模型。请切换模型，或前往智能体服务升级 Codex CLI 后重试。",
   "error.diagnosis.content": "内容被安全系统拦截，请修改后重试",
   "error.diagnosis.context_length": "对话上下文过长，请清理历史消息或开始新对话",

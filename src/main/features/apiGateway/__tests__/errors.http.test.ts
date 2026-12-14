@@ -8,10 +8,12 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { InvalidArgumentError, TypeValidationError } from '@ai-sdk/provider'
 import { node } from '@elysia/node'
 import { startMockChatServer } from '@test-helpers/http/mockChatServer'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { APICallError, generateText, streamText, type UIMessageChunk } from 'ai'
 import { Elysia } from 'elysia'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { buildCherryCloudProviderConfig } from '@main/ai/provider/cherryCloud'
 import { normalizeProviderError } from '@main/ai/runtime/aiSdk/params/features/providerErrorBoundary'
 import { SseListener } from '@main/ai/streamManager/listeners/SseListener'
 import { pipeStreamLoop } from '@main/ai/streamManager/pipeStreamLoop'
@@ -20,11 +22,45 @@ import { isDev } from '@main/core/platform'
 import { OAuthAuthenticationRequiredError } from '@main/services/oauth/errors'
 import { withIdleTimeout } from '@main/utils/withIdleTimeout'
 import { DataApiError } from '@shared/data/api/errors'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { SerializedError } from '@shared/types/error'
 
 import type { OutputFormat } from '../adapters'
 import { buildStreamErrorFrame, gatewayErrorHandler, internalGatewayError, objectGatewayError } from '../errors'
 import { CountTokensBodySchema, MessagesBodySchema } from '../routes/schemas'
+
+it('carries a failed Cherry Cloud availability refresh through the Work gateway with retry guidance', async () => {
+  MockApplicationUtils.setService('CherryCloudService', {
+    getApiOrigin: () => 'https://cloud.cherryai.com.cn',
+    syncEntitledModelsIfStale: async () => {
+      throw new Error('net::ERR_SOCKET_NOT_CONNECTED')
+    }
+  })
+  try {
+    const { providerSettings } = buildCherryCloudProviderConfig(
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      undefined,
+      'cherryai-subscription::deepseek-v4.1-flash(free)'
+    )
+    const model = createOpenAICompatible({
+      name: 'cherryai-subscription',
+      baseURL: 'https://cloud.cherryai.com.cn/v1',
+      fetch: providerSettings.fetch
+    }).chatModel('deepseek-v4.1-flash(free)')
+    const turn = streamText({ model, prompt: 'hello', maxRetries: 0, onError: () => {} })
+    const errors: Error[] = []
+    for await (const part of turn.fullStream) {
+      if (part.type === 'error') errors.push(objectGatewayError(part.error, serializeError(part.error), 'openai'))
+    }
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toMatchObject({
+      status: 503,
+      message: 'Cannot reach Cherry Cloud to check model availability. Please retry.'
+    })
+  } finally {
+    MockApplicationUtils.resetServices()
+  }
+})
 
 it('reports a status-only 413 as request_too_large to Anthropic streaming clients', () => {
   const frame = buildStreamErrorFrame('anthropic', {

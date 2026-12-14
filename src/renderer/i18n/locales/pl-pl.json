@@ -1772,6 +1772,7 @@
   "error.diagnosis.ai_result": "Wynik diagnozy AI",
   "error.diagnosis.auth": "Klucz API jest nieprawidłowy, sprawdź i skonfiguruj ponownie",
   "error.diagnosis.bad_request": "Żądanie do dostawcy nie powiodło się (HTTP 400)",
+  "error.diagnosis.cherry_cloud_unreachable": "Nie można połączyć się z Cherry Cloud, aby sprawdzić dostępność modelu. Spróbuj ponownie.",
   "error.diagnosis.codex_model_unsupported": "Codex nie może użyć tego modelu z bieżącym kontem lub wersją CLI. Przełącz model lub zaktualizuj CLI w Usługach agentów i spróbuj ponownie.",
   "error.diagnosis.content": "Treść została zablokowana przez system bezpieczeństwa, zmodyfikuj ją i spróbuj ponownie",
   "error.diagnosis.context_length": "Rozmowa jest zbyt długa, wyczyść historię lub rozpocznij nowy czat",

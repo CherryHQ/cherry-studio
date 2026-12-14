@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { CHERRY_CLOUD_UNREACHABLE_MESSAGE } from '@shared/ai/providerError'
 import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { ENDPOINT_TYPE, type EndpointType, type UniqueModelId } from '@shared/data/types/model'
 
@@ -7,6 +8,17 @@ import type { ProviderConfig } from '../types'
 const CHERRY_CLOUD_MESSAGES_PATH = '/v1/messages'
 const CHERRY_CLOUD_CHAT_COMPLETIONS_PATH = '/v1/chat/completions'
 const SDK_API_KEY_PLACEHOLDER = 'managed-by-cherry-cloud'
+const CLOUD_CONNECTION_ERRORS = new Set([
+  'net::ERR_SOCKET_NOT_CONNECTED',
+  'net::ERR_INTERNET_DISCONNECTED',
+  'net::ERR_NETWORK_IO_SUSPENDED',
+  'net::ERR_NETWORK_CHANGED',
+  'net::ERR_CONNECTION_RESET',
+  'net::ERR_CONNECTION_CLOSED',
+  'net::ERR_CONNECTION_REFUSED',
+  'net::ERR_CONNECTION_TIMED_OUT',
+  'net::ERR_NAME_NOT_RESOLVED'
+])
 const UNSAFE_FORWARD_HEADERS = new Set([
   'authorization',
   'connection',
@@ -73,6 +85,11 @@ export function buildCherryCloudProviderConfig(
       try {
         availability = await service.syncEntitledModelsIfStale()
       } catch (error) {
+        if (error instanceof Error && CLOUD_CONNECTION_ERRORS.has(error.message)) {
+          throw Object.assign(new ModelUnavailableError(CHERRY_CLOUD_UNREACHABLE_MESSAGE, { cause: error }), {
+            statusCode: 503
+          })
+        }
         throw new ModelUnavailableError('Cherry Cloud model availability could not be refreshed', { cause: error })
       }
       // Quota is left to the server: its refusal carries the plan's wording and recovery time.

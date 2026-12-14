@@ -631,6 +631,29 @@ required service tier.`
     expect(screen.queryByRole('button', { name: 'openai' })).toBeNull()
   })
 
+  it('names Cherry Cloud and offers a retry when Work cannot refresh model availability', () => {
+    const title = '无法连接 Cherry Cloud 来检查模型可用性，请重试。'
+    mocks.translations.set('error.diagnosis.cherry_cloud_unreachable', zhCN['error.diagnosis.cherry_cloud_unreachable'])
+    const detail = 'Cannot reach Cherry Cloud to check model availability. Please retry.'
+    render(
+      <ErrorBlock
+        partId="cloud-refresh"
+        message={{
+          ...message,
+          model: { id: 'deepseek-v4.1-flash(free)', provider: 'cherryai-subscription', name: 'DeepSeek' }
+        }}
+        error={{
+          name: null,
+          stack: null,
+          streamStage: 'response-stream',
+          message: '503: ' + JSON.stringify({ message: detail, type: 'server_error', code: 'internal_error' })
+        }}
+      />
+    )
+    expect(screen.getByText(title)).toBeInTheDocument()
+    expect(screen.queryByText('error.diagnosis.stream')).not.toBeInTheDocument()
+  })
+
   const planText = '套餐「Cherry Plus」额度已耗尽或不足以完成本次请求，建议 30天8小时59分钟57秒后重试。'
   it.each([
     ['its JSON body', JSON.stringify({ message: planText, type: 'rate_limit_error', code: 'rate_limit_exceeded' })],

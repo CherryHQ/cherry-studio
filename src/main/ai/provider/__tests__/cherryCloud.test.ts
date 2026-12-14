@@ -156,8 +156,13 @@ describe('Cherry Cloud provider transport', () => {
     expect(await response.json()).toEqual(refusal)
   })
 
-  it('fails closed when model availability cannot be refreshed', async () => {
-    const cause = new Error('cloud unavailable')
+  it.each([
+    'cloud unavailable',
+    'Cherry Cloud request failed (401)',
+    'Cherry Cloud request failed (403)',
+    'net::ERR_ABORTED'
+  ])('keeps non-connectivity refresh failures distinct: %s', async (message) => {
+    const cause = new Error(message)
     mocks.syncEntitledModelsIfStale.mockRejectedValueOnce(cause)
 
     const config = buildCherryCloudProviderConfig(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, undefined, MODEL_ID)
@@ -166,7 +171,12 @@ describe('Cherry Cloud provider transport', () => {
         method: 'POST',
         body: '{}'
       })
-    ).rejects.toMatchObject({ name: 'ModelUnavailableError', cause })
+    ).rejects.toMatchObject({
+      name: 'ModelUnavailableError',
+      message: 'Cherry Cloud model availability could not be refreshed',
+      cause
+    })
+    expect(mocks.modelFetch).not.toHaveBeenCalled()
   })
   it.each(['generate', 'stream'] as const)(
     'uses a configured fallback after cloud admission fails during %s',

@@ -1,7 +1,7 @@
 import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
-import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
-import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
+import { CHERRY_CLOUD_UNREACHABLE_MESSAGE, getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import { CHERRY_CLOUD_PROVIDER_ID, isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import {
   classifyErrorCategory,
@@ -305,6 +305,15 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     }
   }
 
+  const numStatus = getErrorHttpStatus(error)
+  if (
+    providerId === CHERRY_CLOUD_PROVIDER_ID &&
+    (numStatus === undefined || numStatus === 503) &&
+    getSafeProviderErrorMessage(error) === CHERRY_CLOUD_UNREACHABLE_MESSAGE
+  ) {
+    return { category: 'network', i18nKey: 'error.diagnosis.cherry_cloud_unreachable', navTarget: null }
+  }
+
   const claudeCodeExitCategory = getClaudeCodeExitCategory(error)
   if (claudeCodeExitCategory) return classify(claudeCodeExitCategory)
 
@@ -322,7 +331,6 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     const model = classify('model')
     return localFailure.providerId && !localFailure.modelId ? { ...model, navTarget: '/settings/provider' } : model
   }
-  const numStatus = getErrorHttpStatus(error)
 
   const responseBodyText = typeof errorBag.responseBody === 'string' ? errorBag.responseBody : ''
   let dataText = ''

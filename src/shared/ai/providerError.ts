@@ -22,6 +22,8 @@ const TERMINATED_RESPONSE_MESSAGE = 'Invalid response: response processing termi
 const UNPROCESSABLE_RESPONSE_MESSAGE =
   'Invalid response: the provider response could not be processed. Retry or check the provider endpoint and model.'
 
+export const CHERRY_CLOUD_UNREACHABLE_MESSAGE = 'Cannot reach Cherry Cloud to check model availability. Please retry.'
+
 export const PROXY_413_ERROR_MESSAGE =
   'Upstream proxy rejected the request (HTTP 413 Request Entity Too Large): the request body exceeded the proxy size limit.'
 
