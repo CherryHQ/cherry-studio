@@ -1,6 +1,6 @@
 import { installDndDomStubs } from '@test-mocks/dndDomStubs'
 import { dragRow, dropRow, hoverRow, startRowDrag } from '@test-mocks/dndDriver'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useMemo, useState } from 'react'
 import type * as ReactI18next from 'react-i18next'
@@ -742,6 +742,7 @@ describe('ResourceList', () => {
       const List = ResourceList[kind]
       render(
         <Provider items={ITEMS} selectedId="alpha" onSelectItem={onSelectItem}>
+          <button type="button">Before list</button>
           <ResourceList.Frame>
             <List<TestItem>
               renderItem={(item) => (
@@ -758,10 +759,13 @@ describe('ResourceList', () => {
       listbox.focus()
       await user.keyboard('{End}')
       virtualMocks.scrollToIndex.mockClear()
-      screen.getByRole('button', { name: 'alpha' }).focus()
+      within(screen.getByRole('option', { name: 'alpha' }))
+        .getByRole('button', { name: 'alpha' })
+        .focus()
       expect(virtualMocks.scrollToIndex).not.toHaveBeenCalled()
 
-      await user.tab({ shift: true })
+      screen.getByRole('button', { name: 'Before list' }).focus()
+      await user.tab()
       expect(listbox).toHaveFocus()
       expect(onSelectItem).not.toHaveBeenCalled()
       expect(listbox).toHaveAttribute('aria-activedescendant', 'resource-list-option-gamma')
