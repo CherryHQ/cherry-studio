@@ -501,6 +501,7 @@ test(...caseDefinition('MP-175'), async ({ app, mainWindow }, testInfo) => {
       )
       await expect(address()).toBeVisible({ timeout: 5_000 })
     }).toPass({ timeout: 30_000, intervals: [500, 1_000, 2_000] })
+    await expect(address()).toBeEnabled()
   }
 
   const closeActiveTab = async () => {

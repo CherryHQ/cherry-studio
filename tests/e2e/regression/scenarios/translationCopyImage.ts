@@ -226,16 +226,20 @@ export async function runTranslationCopyImageScenario(page: Page, testInfo: Test
     await expect(outputContent.locator('li')).toHaveCount(2)
     await expect(outputContent.locator('.katex')).toBeVisible()
     await expect(copyImageButton).toBeEnabled()
-    // Export capture targets translate.output-content, excluding bottom toolbar buttons and counter.
     await expect(outputContent.getByRole('button', { name: 'Copy as image', exact: true })).toHaveCount(0)
 
     // Step 2 & 3: Copy Markdown result as image and verify clipboard PNG.
+    const contentPixelHeight = await outputContent.evaluate((element) => element.scrollHeight * window.devicePixelRatio)
+    const panePixelHeight = await output.evaluate((element) => element.scrollHeight * window.devicePixelRatio)
     await clearClipboard(page)
     await copyImageButton.click()
     await expect(page.getByText('Copied!', { exact: true }).first()).toBeVisible()
     await expect.poll(async () => (await readClipboardImage(page)).isEmpty).toBe(false)
     const markdownSnapshot = await readClipboardImage(page)
     const markdownPng = decodeAndVerifyPng(markdownSnapshot)
+    // The short fixture leaves the counter and toolbar below the translated content.
+    expect(Math.abs(markdownSnapshot.height - contentPixelHeight)).toBeLessThanOrEqual(1)
+    expect(markdownSnapshot.height).toBeLessThan(panePixelHeight)
     expect(markdownSnapshot.backgroundLuma).toBeGreaterThan(180)
     await attachClipboardPng('MP-177-markdown-clipboard', markdownPng)
     await attachScreenshot('MP-177-markdown-light')
@@ -278,7 +282,8 @@ export async function runTranslationCopyImageScenario(page: Page, testInfo: Test
     })
     await expect(copyImageButton).toBeEnabled()
 
-    // Step 6: Rapid double click only triggers one success toast and produces a complete PNG.
+    // Step 6: Verify the first successful PNG after a rapid double click.
+    // TranslateOutputPane.image.test.tsx covers write count with a controlled clipboard promise.
     await expect(page.getByText('Copied!', { exact: true })).toHaveCount(0, { timeout: 10_000 })
     await clearClipboard(page)
     await copyImageButton.evaluate((button) => {

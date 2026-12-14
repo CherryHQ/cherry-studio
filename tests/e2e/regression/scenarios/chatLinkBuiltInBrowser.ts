@@ -177,6 +177,7 @@ export async function chatLinkBuiltInBrowser(app: RegressionApp, page: Page, tes
     await expect(addressBar).toBeVisible({ timeout: 30_000 })
     await expect(addressBar).toHaveAttribute('title', targetUrl)
     await expect(guest).toBeVisible({ timeout: 30_000 })
+    await expect(addressBar).toBeEnabled()
     await expect.poll(readGuest, { timeout: 30_000 }).toMatchObject({
       url: targetUrl,
       title: 'MP-124 Guide Fixture',

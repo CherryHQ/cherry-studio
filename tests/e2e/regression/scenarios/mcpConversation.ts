@@ -230,6 +230,13 @@ export async function mcpConversation(app: RegressionApp, page: Page, testInfo: 
         .filter({ hasText: `${name} : fetch` })
         .last()
       await expect(toolCard).toBeVisible()
+      const disclosureId = await toolCard.getAttribute('aria-controls')
+      expect(disclosureId).toBeTruthy()
+      await toolCard.click()
+      const disclosure = messageView.locator(`[id="${disclosureId}"]`)
+      await expect(disclosure).toBeVisible()
+      await expect(disclosure.getByRole('cell', { name: url, exact: true })).toBeVisible()
+      await expect(disclosure).toContainText(marker, { useInnerText: true })
       if (index === 0) {
         await expect(messageView).toContainText('Example Domain')
       } else {

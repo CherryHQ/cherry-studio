@@ -785,7 +785,7 @@ export const REGRESSION_CASES = [
   {
     id: 'MP-88',
     title: 'Painting generation parameters (seed, negative prompt, steps, count, size preset, custom size validation)',
-    tasks: ['images', 'daily-20261212'],
+    tasks: ['paintings', 'daily-20261212'],
     phase: 'images',
     capabilities: []
   },
