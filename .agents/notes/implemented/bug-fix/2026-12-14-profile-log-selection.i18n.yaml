@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-14-profile-log-selection.md
+2026-12-14-profile-log-selection.md: 0c16a25228fd157da25ceb69f539251a708fd042
+2026-12-14-profile-log-selection.zh.md: f7902371f5c5c34e281819b59b38c77aec4a6eea

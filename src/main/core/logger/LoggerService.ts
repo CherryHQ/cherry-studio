@@ -1,4 +1,5 @@
 /* oxlint-disable syntax/no-restricted-syntax */
+import fs from 'node:fs'
 import os from 'os'
 import path from 'path'
 import { isMainThread } from 'worker_threads'
@@ -15,6 +16,8 @@ import type { ErrorObservation } from '@shared/types/errorReporting'
 import type { LogContextData, LogLevel, LogSourceWithContext } from '@shared/types/logger'
 import { LEVEL, LEVEL_MAP, MAX_LOG_RETENTION_DAYS } from '@shared/types/logger'
 import { redactSecretText } from '@shared/utils/redaction'
+
+import { parseLogFileName } from './logFileName'
 
 const ANSICOLORS = {
   RED: '\x1b[31m',
@@ -194,15 +197,41 @@ export class LoggerService {
       maxSize: '10m',
       maxFiles: `${MAX_LOG_RETENTION_DAYS}d`
     }
-    return [
-      new DailyRotateFile({ filename: path.join(LOGS_DIR, 'app.%DATE%'), ...options }),
-      new DailyRotateFile({ level: 'warn', filename: path.join(LOGS_DIR, 'app-error.%DATE%'), ...options })
-    ]
+    const transports: DailyRotateFile[] = []
+    try {
+      for (const family of ['app', 'app-error']) {
+        const transport = new DailyRotateFile({
+          filename: path.join(LOGS_DIR, `${family}.%DATE%`),
+          ...(family === 'app-error' ? { level: 'warn' } : {}),
+          ...options
+        })
+        transports.push(transport)
+        // The pinned rotator emits file-open errors on its proxy, not on the transport.
+        const { logStream } = transport as DailyRotateFile & { logStream: NodeJS.EventEmitter }
+        logStream.on('error', (error: Error) => this.logger.emit('error', error))
+      }
+      return transports
+    } catch (error) {
+      for (const transport of transports) transport.close?.()
+      throw error
+    }
   }
 
   /** Preboot contexts already hold this Winston instance when BootConfig selects a profile. */
   public refreshLogsDir(): void {
     if (this.logsDir === LOGS_DIR) return
+    // The rotator interpolates the entire path and cannot escape literal %DATE% components.
+    if (LOGS_DIR.includes('%DATE%')) throw new Error('Cannot rotate logs in a directory containing %DATE%')
+    const now = new Date()
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    const names = new Set([`app.${today}.log`, `app-error.${today}.log`])
+    for (const entry of fs.readdirSync(LOGS_DIR, { withFileTypes: true })) {
+      if (parseLogFileName(entry.name)?.date !== today) continue
+      if (!entry.isFile()) throw new Error('Expected a regular profile log file')
+      names.add(entry.name)
+    }
+    // Opening the actual files catches read-only files inside an otherwise writable directory.
+    for (const name of names) fs.closeSync(fs.openSync(path.join(LOGS_DIR, name), 'a'))
     const transports = this.createFileTransports()
     this.logger.clear()
     for (const transport of transports) this.logger.add(transport)

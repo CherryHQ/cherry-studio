@@ -38,12 +38,11 @@ function selectPackagedUserData(dir: string): void {
   app.setPath('userData', dir)
   if (!isWin && !isLinux) return
   try {
-    setProfileLogsDir(dir)
+    setProfileLogsDir(dir, () => loggerService.refreshLogsDir())
   } catch (error) {
     logger.warn('Cannot use profile logs directory, keeping the startup log path', error as Error)
     return
   }
-  loggerService.refreshLogsDir()
 }
 
 /**

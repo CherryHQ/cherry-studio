@@ -651,6 +651,8 @@ describe('CacheCleanupService', () => {
       path.join(logsPath, `app.${stamp(0)}.log`),
       path.join(logsPath, `app.${stamp(7)}.log`),
       path.join(logsPath, 'app.log'),
+      path.join(logsPath, `other-service.${stamp(40)}.log`),
+      path.join(logsPath, 'unrelated', `app.${stamp(40)}.log`),
       // Mini apps keep their newest activity days however old they are.
       path.join(logsPath, 'mini-apps', 'app-1', `activity.${stamp(40)}.log`)
     ]

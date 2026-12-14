@@ -112,13 +112,21 @@ if (!app.isPackaged) {
 export let LOGS_DIR = app.getPath('logs')
 
 /** Rebind the early Electron default before the path registry captures it. */
-export function setProfileLogsDir(userData: string): void {
+export function setProfileLogsDir(userData: string, refresh: () => void): void {
   const dir = path.join(userData, 'logs')
   if (dir === LOGS_DIR) return
   // Log retention sweeps this tree, so never redirect it through a profile's symlink.
   fs.mkdirSync(dir, { recursive: true })
   if (!fs.lstatSync(dir).isDirectory()) throw new Error('Expected a profile logs directory')
   fs.accessSync(dir, fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK)
-  app.setAppLogsPath(dir)
-  LOGS_DIR = app.getPath('logs')
+  const original = LOGS_DIR
+  try {
+    app.setAppLogsPath(dir)
+    LOGS_DIR = app.getPath('logs')
+    refresh()
+  } catch (error) {
+    app.setAppLogsPath(original)
+    LOGS_DIR = original
+    throw error
+  }
 }
