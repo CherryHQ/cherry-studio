@@ -1,14 +1,31 @@
 import { CallToolResultSchema } from '@modelcontextprotocol/core'
 import * as z from 'zod'
 
-import type { BaseTool, McpTool } from '@renderer/types/tool'
+import type { ToolCallIdentity } from '../model/toolCallView'
 
-export function getAutomationReplKind(tool: BaseTool | McpTool): 'execute' | 'reset' | undefined {
-  if (tool.name === 'automation_repl' || tool.name === 'mcp__automation__js') return 'execute'
-  if (tool.name === 'automation_repl_reset' || tool.name === 'mcp__automation__reset') return 'reset'
-  if (tool.type === 'mcp' && 'serverId' in tool && tool.serverId === 'automation') {
-    if (tool.name === 'js') return 'execute'
-    if (tool.name === 'reset') return 'reset'
+export function getAutomationReplKind(
+  identity: Pick<ToolCallIdentity, 'wireName' | 'displayName' | 'toolType' | 'mcp'>
+): 'execute' | 'reset' | undefined {
+  const name = identity.mcp?.toolName ?? identity.displayName
+  if (
+    name === 'automation_repl' ||
+    name === 'mcp__automation__js' ||
+    identity.wireName === 'automation_repl' ||
+    identity.wireName === 'mcp__automation__js'
+  ) {
+    return 'execute'
+  }
+  if (
+    name === 'automation_repl_reset' ||
+    name === 'mcp__automation__reset' ||
+    identity.wireName === 'automation_repl_reset' ||
+    identity.wireName === 'mcp__automation__reset'
+  ) {
+    return 'reset'
+  }
+  if (identity.toolType === 'mcp' && identity.mcp?.serverId === 'automation') {
+    if (name === 'js') return 'execute'
+    if (name === 'reset') return 'reset'
   }
   return undefined
 }

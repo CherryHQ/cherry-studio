@@ -1,7 +1,11 @@
 import type { CanonicalToolCall, ToolApprovalPrompt } from '@cherrystudio/agent-runtime/tools'
-import type { ToolApprovalOutcome } from '@renderer/types/mcpTool'
 import type { ToolType } from '@renderer/utils/message/toolOutput'
 import type { DeferredToolOutput } from '@shared/ai/transport'
+
+export interface ToolApprovalOutcome {
+  readonly approved: boolean
+  readonly reason?: string
+}
 
 export interface ToolCallMcpIdentity {
   readonly serverId: string

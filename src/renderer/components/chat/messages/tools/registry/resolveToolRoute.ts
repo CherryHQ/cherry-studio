@@ -1,6 +1,4 @@
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
-import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
-import type { BaseTool, McpTool } from '@renderer/types/tool'
 import { getAgentConfigToolKind, isAgentConfigToolNameCandidate } from '@shared/ai/agentConfigToolKind'
 import {
   AGENT_DELEGATE_TOOL_NAME,
@@ -30,7 +28,6 @@ import { isChannelAuthQrRequest } from '../channelConfigTool'
 import { isMetaToolName } from '../meta/metaToolNames'
 import { getAgentNavigateResult } from '../model/navigateResult'
 import { getPrepareDiagnosticReportResult } from '../model/prepareDiagnosticReportResult'
-import { toLegacyToolResponse } from '../model/projectToolCall'
 import { getResourceIdentityResult } from '../model/resourceIdentityResult'
 import { getScheduledTaskResult, isTaskWriteToolResponse } from '../model/scheduledTaskResult'
 import { getToolCallRawOutput, type ToolCallView } from '../model/toolCallView'
@@ -99,21 +96,6 @@ function normalizeServerId(serverId: string | undefined): string | undefined {
 function hasDeferredRawOutput(view: ToolCallView): boolean {
   const raw = getToolCallRawOutput(view)
   return isDeferredToolOutput(raw) || isPersistedToolOutput(raw)
-}
-
-function asAutomationToolDescriptor(view: ToolCallView): BaseTool | McpTool {
-  const { wireName, toolType, mcp } = view.identity
-  if (mcp) {
-    return {
-      id: wireName,
-      name: wireName,
-      type: 'mcp',
-      serverId: mcp.serverId,
-      serverName: mcp.serverName,
-      inputSchema: { type: 'object', properties: {}, required: [] }
-    }
-  }
-  return { id: wireName, name: wireName, type: toolType }
 }
 
 function isAgentToolName(wireName: string): boolean {
@@ -185,18 +167,6 @@ function routeDedicatedOrBuiltinTool(
 
 /**
  * Resolve a {@link ToolCallView} into a single render route in O(1) without touching React/JSX.
- *
- * Priority order prevents MCP fallback from swallowing canonical / dedicated / domain tools:
- * 1. GenUI (`isGenUiToolName`)
- * 2. Report artifacts (`hidden` from ToolBlockGroup; rendered standalone)
- * 3. Subtask (`Agent` / `Task` / canonical `subagent`)
- * 4. Domain server inline cards & QR auth (`navigate`, `diagnostic-report`, `agent-config`/`resource-identity`, `scheduled-task`, `channel-auth-qr`)
- * 5. Automation REPL
- * 6. Built-in & dedicated agent server tools (`cherry-tools`, `agent-memory`, non-MCP built-ins)
- * 7. Canonical tool calls (`web_search` -> `'web-search'`, others -> `'agent-tool'`)
- * 8. Generic MCP fallback (`identity.mcp !== undefined` or `toolType === 'mcp'`)
- * 9. Provider tool (`toolType === 'provider'`) -> `'agent-tool'`
- * 10. Hidden otherwise
  */
 export function resolveToolRoute(view: ToolCallView): ResolvedToolRoute {
   const { wireName, mcp, toolType } = view.identity
@@ -205,9 +175,6 @@ export function resolveToolRoute(view: ToolCallView): ResolvedToolRoute {
   const rawServer = mcp?.serverId ?? parsed?.serverPart
   const mcpToolName = mcp?.toolName ?? parsed?.toolPart
   const normalizedServer = normalizeServerId(rawServer)
-
-  let cachedLegacy: McpToolResponse | NormalToolResponse | undefined
-  const getLegacy = () => (cachedLegacy ??= toLegacyToolResponse(view))
 
   // 1. GenUI
   if (isGenUiToolName(mcp?.toolName ?? wireName, mcp?.serverId)) {
@@ -230,7 +197,7 @@ export function resolveToolRoute(view: ToolCallView): ResolvedToolRoute {
 
   // 4. Domain server tools (evaluated before canonical and generic MCP fallback)
   if ((wireName === 'navigate' || wireName.endsWith('__navigate')) && view.execution.phase === 'done') {
-    if (getAgentNavigateResult(getLegacy()) !== undefined) {
+    if (getAgentNavigateResult(view) !== undefined) {
       return { kind: 'navigate-card', placement: 'inline-card' }
     }
   }
@@ -238,7 +205,7 @@ export function resolveToolRoute(view: ToolCallView): ResolvedToolRoute {
   if (
     (wireName === 'prepare_diagnostic_report' || wireName.endsWith('__prepare_diagnostic_report')) &&
     view.execution.phase === 'done' &&
-    (hasDeferredRawOutput(view) || getPrepareDiagnosticReportResult(getLegacy()) !== undefined)
+    (hasDeferredRawOutput(view) || getPrepareDiagnosticReportResult(view) !== undefined)
   ) {
     return { kind: 'diagnostic-report-card', placement: 'inline-card' }
   }
@@ -248,7 +215,7 @@ export function resolveToolRoute(view: ToolCallView): ResolvedToolRoute {
     if (configKind) {
       if (
         view.execution.phase === 'done' &&
-        (hasDeferredRawOutput(view) || getResourceIdentityResult(getLegacy()) !== undefined)
+        (hasDeferredRawOutput(view) || getResourceIdentityResult(view) !== undefined)
       ) {
         return { kind: 'resource-identity-card', placement: 'inline-card' }
       }
@@ -259,20 +226,20 @@ export function resolveToolRoute(view: ToolCallView): ResolvedToolRoute {
   if (
     (wireName === CRON_TOOL_NAME || wireName.endsWith(`__${CRON_TOOL_NAME}`)) &&
     view.execution.phase === 'done' &&
-    isTaskWriteToolResponse(getLegacy()) &&
-    (hasDeferredRawOutput(view) || getScheduledTaskResult(getLegacy()) !== undefined)
+    isTaskWriteToolResponse(view) &&
+    (hasDeferredRawOutput(view) || getScheduledTaskResult(view) !== undefined)
   ) {
     return { kind: 'scheduled-task-card', placement: 'inline-card' }
   }
 
   if (wireName === 'config' || wireName.endsWith('__config')) {
-    if (isChannelAuthQrRequest(getLegacy())) {
+    if (isChannelAuthQrRequest(view)) {
       return { kind: 'channel-auth-qr', placement: 'timeline' }
     }
   }
 
   // 5. Automation REPL
-  if (getAutomationReplKind(asAutomationToolDescriptor(view))) {
+  if (getAutomationReplKind(view.identity)) {
     return { kind: 'automation-repl', placement: 'timeline' }
   }
 

@@ -3,11 +3,11 @@ import { useTranslation } from 'react-i18next'
 import { Spinner } from '@cherrystudio/ui'
 import Link from '@renderer/components/chat/messages/markdown/Link'
 import Favicon from '@renderer/components/icons/FallbackFavicon'
-import type { NormalToolResponse } from '@renderer/types/mcpTool'
 import { webSearchInputSchema, type WebSearchOutputItem, webSearchOutputSchema } from '@shared/ai/builtinTools'
 
-import { ToolDisclosure } from '../shared/ToolDisclosure'
-import { useToolResponsePreview } from '../useToolResponsePreview'
+import { ToolRowFrame } from '../frame/ToolRowFrame'
+import { getToolCallRawOutput, isToolCallActive, isToolCallError, type ToolCallView } from '../model/toolCallView'
+import { useToolCallPreview } from '../useToolCallPreview'
 
 /** Split a result URL into the favicon hostname (keeps `www.`) and the display domain (drops it). */
 function parseResultUrl(url: string): { hostname: string; domain: string } {
@@ -41,22 +41,29 @@ function getProviderWebSearchTarget(response: unknown): string {
   }
 }
 
-const MessageWebSearchToolLabel = ({ toolResponse }: { toolResponse: NormalToolResponse }) => {
+function getWebSearchQuery(view: ToolCallView, rawOutput: unknown): string {
+  if (view.canonical?.kind === 'web_search' && view.canonical.query) {
+    return view.canonical.query
+  }
+  const inputParse = webSearchInputSchema.safeParse(view.input)
+  if (inputParse.success) return inputParse.data.query
+  return getProviderWebSearchTarget(rawOutput)
+}
+
+const MessageWebSearchToolLabel = ({ view }: { view: ToolCallView }) => {
   const { t } = useTranslation()
-  const inputParse = webSearchInputSchema.safeParse(toolResponse.arguments)
-  const outputParse = webSearchOutputSchema.safeParse(toolResponse.response)
-  const query = inputParse.success ? inputParse.data.query : getProviderWebSearchTarget(toolResponse.response)
-  // A tool can share the `web_search` wire name without sharing our result shape: Kimi's official
-  // formula returns an opaque (encrypted) payload its own platform resolves. An unparseable output
-  // means we do not KNOW the count — reporting zero claimed the search found nothing when it had.
+  const rawOutput = getToolCallRawOutput(view)
+  const outputParse = webSearchOutputSchema.safeParse(rawOutput)
+  const query = getWebSearchQuery(view, rawOutput)
+  // An unparseable output means the search came from a foreign provider formula (e.g. Kimi encrypted payload);
+  // keep `fetch_opaque` instead of claiming zero results.
   const resultText = !outputParse.success
     ? t('message.websearch.fetch_opaque')
     : outputParse.data.length === 0
       ? t('message.websearch.fetch_empty')
       : t('message.websearch.fetch_complete', { count: outputParse.data.length })
 
-  // Only in-flight states get the spinner; an errored call must not spin forever.
-  if (toolResponse.status === 'error') {
+  if (isToolCallError(view)) {
     return (
       <span className="flex min-w-0 flex-1 items-center justify-between gap-3 py-0.5 text-[13px] text-muted-foreground leading-5">
         <span className="min-w-0 truncate">{query}</span>
@@ -65,7 +72,7 @@ const MessageWebSearchToolLabel = ({ toolResponse }: { toolResponse: NormalToolR
     )
   }
 
-  if (toolResponse.status !== 'done') {
+  if (isToolCallActive(view)) {
     return (
       <Spinner
         text={
@@ -78,7 +85,6 @@ const MessageWebSearchToolLabel = ({ toolResponse }: { toolResponse: NormalToolR
     )
   }
 
-  // Query on the left, result count on the right (mirrors the reference layout).
   return (
     <span className="flex min-w-0 flex-1 items-center justify-between gap-3 py-0.5 text-[13px] text-muted-foreground leading-5 transition-colors duration-150 group-hover/tool:text-foreground">
       <span className="min-w-0 truncate">{query || resultText}</span>
@@ -87,34 +93,52 @@ const MessageWebSearchToolLabel = ({ toolResponse }: { toolResponse: NormalToolR
   )
 }
 
-export const MessageWebSearchToolTitle = ({ toolResponse: originalResponse }: { toolResponse: NormalToolResponse }) => {
-  const { toolResponse } = useToolResponsePreview(originalResponse)
-  const outputParse = webSearchOutputSchema.safeParse(toolResponse.response)
-  const hasResults = toolResponse.status === 'done' && outputParse.success && outputParse.data.length > 0
-  const label = <MessageWebSearchToolLabel toolResponse={toolResponse} />
+export const MessageWebSearchToolTitle = ({ view: originalView }: { view: ToolCallView }) => {
+  const { view } = useToolCallPreview(originalView)
+  const rawOutput = getToolCallRawOutput(view)
+  const outputParse = webSearchOutputSchema.safeParse(rawOutput)
+  const canonicalText =
+    view.execution.phase === 'done' &&
+    !outputParse.success &&
+    view.canonical?.kind === 'web_search' &&
+    view.execution.output.storage === 'inline'
+      ? view.execution.output.text?.trim()
+      : undefined
+  const hasResults =
+    view.execution.phase === 'done' && ((outputParse.success && outputParse.data.length > 0) || Boolean(canonicalText))
+  const label = <MessageWebSearchToolLabel view={view} />
 
   if (!hasResults) return label
 
   return (
     <div className="group/tool my-px first:mt-0 first:pt-0">
-      <ToolDisclosure
+      <ToolRowFrame
+        phase={view.execution.phase}
         variant="light"
+        chevron="none"
         className="message-tools-container border-none"
-        items={[
-          {
-            key: toolResponse.id,
-            label,
-            children: <MessageWebSearchToolBody toolResponse={toolResponse} />
-          }
-        ]}
+        contentTestId={`collapse-content-${view.id}`}
+        header={label}
+        renderBody={() => <MessageWebSearchToolBody view={view} />}
       />
     </div>
   )
 }
 
-export const MessageWebSearchToolBody = ({ toolResponse }: { toolResponse: NormalToolResponse }) => {
-  const outputParse = webSearchOutputSchema.safeParse(toolResponse.response)
-  if (toolResponse.status !== 'done' || !outputParse.success) return null
+export const MessageWebSearchToolBody = ({ view }: { view: ToolCallView }) => {
+  if (view.execution.phase !== 'done') return null
+  const rawOutput = getToolCallRawOutput(view)
+  const outputParse = webSearchOutputSchema.safeParse(rawOutput)
+  if (!outputParse.success) {
+    const fallbackText =
+      view.canonical?.kind === 'web_search' && view.execution.output.storage === 'inline'
+        ? view.execution.output.text?.trim()
+        : undefined
+    if (!fallbackText) return null
+    return (
+      <pre className="m-0 whitespace-pre-wrap break-words text-[13px] leading-5 text-foreground">{fallbackText}</pre>
+    )
+  }
 
   return (
     <ul className="flex flex-col gap-0.5 p-0 text-[13px] leading-5 [&>li]:m-0 [&>li]:p-0">

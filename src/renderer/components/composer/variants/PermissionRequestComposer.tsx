@@ -7,25 +7,24 @@ import useSWRImmutable from 'swr/immutable'
 import {
   formatShellCommandArgv,
   isAllowApprovalDecision,
-  type CanonicalToolCall,
   type ToolApprovalOption
 } from '@cherrystudio/agent-runtime/tools'
 import { ScrollArea } from '@cherrystudio/ui'
 import { Button, Kbd, Textarea } from '@cherrystudio/ui'
 import { useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
+import { MessageDisclosure } from '@renderer/components/chat/messages/blocks/MessageDisclosure'
 import {
   getAgentConfigToolKind,
   isValidAgentToolsType,
-  renderCanonicalTool,
-  renderTool,
+  resolveAgentToolPresentation,
+  resolveCanonicalToolPresentation,
   TerminalOutput,
   UnknownToolRenderer
 } from '@renderer/components/chat/messages/tools/agent'
 import type { ToolCallView } from '@renderer/components/chat/messages/tools/model/toolCallView'
 import { AgentToolsType } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
 import { ToolArgsTable } from '@renderer/components/chat/messages/tools/shared/ArgsTable'
-import { ToolDisclosure, type ToolDisclosureItem } from '@renderer/components/chat/messages/tools/shared/ToolDisclosure'
 import type { MessageToolApprovalInput } from '@renderer/components/chat/messages/types'
 import CopyButton from '@renderer/components/CopyButton'
 import { ipcApi } from '@renderer/ipc'
@@ -217,9 +216,10 @@ const BUILTIN_TOOLS_WITH_OWN_PREVIEW_SCROLL = new Set<string>([
   AgentToolsType.Write
 ])
 
-function renderBuiltinPreviewChildren(toolName: string, children: ToolDisclosureItem['children']) {
+function BuiltinPreviewContent({ toolName, renderBody }: { toolName: string; renderBody: () => React.ReactNode }) {
+  const children = renderBody()
   if (children === undefined || children === null || BUILTIN_TOOLS_WITH_OWN_PREVIEW_SCROLL.has(toolName)) {
-    return children
+    return <>{children}</>
   }
 
   return (
@@ -250,36 +250,10 @@ function BuiltinPermissionPreview({ toolCall }: { toolCall: ToolCallView }) {
   const toolName = toolCall.identity.displayName
   const input = toolCall.input as Record<string, unknown> | string | undefined
   const canonicalTool = toolCall.canonical
-  const canonicalSuffix = canonicalTool
-    ? canonicalTool.kind === 'custom'
-      ? canonicalTool.customType
-      : canonicalTool.kind === 'task_control'
-        ? canonicalTool.action
-        : ''
-    : ''
-  return (
-    <BuiltinPermissionToolDisclosure
-      key={canonicalTool ? `canonical:${canonicalTool.kind}:${canonicalSuffix}` : `tool:${toolName}`}
-      canonicalTool={canonicalTool}
-      input={input}
-      toolName={toolName}
-    />
-  )
-}
-
-function BuiltinPermissionToolDisclosure({
-  toolName,
-  input,
-  canonicalTool
-}: {
-  toolName: string
-  input: Record<string, unknown> | string | undefined
-  canonicalTool: CanonicalToolCall | undefined
-}) {
-  const renderedItem = canonicalTool
-    ? renderCanonicalTool(canonicalTool, { toolCallId: undefined })
+  const presentation = canonicalTool
+    ? resolveCanonicalToolPresentation(canonicalTool, { toolCallId: undefined })
     : isValidAgentToolsType(toolName)
-      ? renderTool(toolName, input)
+      ? resolveAgentToolPresentation(toolName, input)
       : UnknownToolRenderer({ toolName, input })
 
   const hasCustomLabel = canonicalTool?.kind === 'generic' || canonicalTool?.kind === 'custom'
@@ -291,28 +265,41 @@ function BuiltinPermissionToolDisclosure({
         : canonicalTool?.kind === 'custom'
           ? canonicalTool.fallback.title
           : undefined
-  const item: ToolDisclosureItem = {
-    ...renderedItem,
-    label: hasCustomLabel ? (
-      renderedItem.label
-    ) : (
-      <PermissionPreviewHeader toolName={toolName} description={canonicalDescription} />
-    ),
-    children: renderBuiltinPreviewChildren(toolName, renderedItem.children),
-    classNames: {
-      ...renderedItem.classNames,
-      header: cn('px-3 py-2', renderedItem.classNames?.header),
-      body: cn('max-h-none overflow-visible bg-transparent p-2 text-foreground', renderedItem.classNames?.body)
-    }
-  }
+  const canExpand = Boolean(presentation.renderBody)
 
   return (
-    <ToolDisclosure
-      className="w-full"
-      variant="light"
-      defaultActiveKey={[String(renderedItem.key ?? toolName)]}
-      items={[item]}
-    />
+    <div className="w-full overflow-clip bg-transparent [overflow-clip-margin:3px]">
+      <MessageDisclosure.Root defaultExpanded className="border-none">
+        <MessageDisclosure.Header className="w-fit gap-0">
+          <MessageDisclosure.Trigger
+            chevron="none"
+            expandable={canExpand}
+            className={cn(
+              'min-h-7 w-fit justify-start gap-2 rounded-md border-0 bg-transparent px-3 py-2 text-left text-[13px] leading-5 font-normal text-muted-foreground hover:no-underline focus-visible:bg-accent/50 disabled:pointer-events-none disabled:opacity-50',
+              presentation.headerClassName
+            )}>
+            {hasCustomLabel ? (
+              presentation.header
+            ) : (
+              <PermissionPreviewHeader toolName={toolName} description={canonicalDescription} />
+            )}
+          </MessageDisclosure.Trigger>
+          {presentation.actions ? <div className="shrink-0">{presentation.actions}</div> : null}
+        </MessageDisclosure.Header>
+        {canExpand && presentation.renderBody && (
+          <MessageDisclosure.Content
+            lazy
+            deferMount
+            data-testid={`collapse-content-${presentation.key}`}
+            className={cn(
+              'mt-1.5 max-h-none overflow-visible rounded-xl bg-transparent p-2 text-[13px] leading-5 text-foreground',
+              presentation.bodyClassName
+            )}>
+            <BuiltinPreviewContent toolName={toolName} renderBody={presentation.renderBody} />
+          </MessageDisclosure.Content>
+        )}
+      </MessageDisclosure.Root>
+    </div>
   )
 }
 

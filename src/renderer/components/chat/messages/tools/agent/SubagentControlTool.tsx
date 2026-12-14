@@ -7,8 +7,8 @@ import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
 import { PlaceholderShimmerText } from '../../blocks/PlaceholderShimmerText'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
+import type { ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import type { ToolStatus } from '../shared/GenericTools'
-import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { extractToolErrorText } from '../toolError'
 
 export function getSubagentControlActionIcon(action: SubagentControlAction): LucideIcon {
@@ -353,7 +353,7 @@ function SubagentControlDetails({
   )
 }
 
-export function getSubagentControlDisclosure({
+export function presentSubagentControlTool({
   tool,
   output,
   toolCallId,
@@ -365,7 +365,7 @@ export function getSubagentControlDisclosure({
   toolCallId?: string
   hasError?: boolean
   status?: ToolStatus
-}): ToolDisclosureItem {
+}): ResolvedAgentToolPresentation {
   const effectiveOutput = output ?? tool.output
   const errorText = resolveControlErrorText(effectiveOutput, hasError, tool.status)
   const isWorking = !errorText && (status === 'streaming' || status === 'invoking' || status === 'pending')
@@ -398,13 +398,20 @@ export function getSubagentControlDisclosure({
 
   return {
     key: `subagent_control:${tool.action}`,
-    label: <SubagentControlLabel tool={tool} entries={entries} isWorking={isWorking} />,
-    extra:
+    header: <SubagentControlLabel tool={tool} entries={entries} isWorking={isWorking} />,
+    actions:
       toolCallId && tool.targetIds && tool.targetIds.length > 0 ? (
         <SubagentJumpAction tool={tool} toolCallId={toolCallId} />
       ) : undefined,
-    children: hasDetails ? (
-      <SubagentControlDetails messageText={messageText} entries={entries} listLines={listLines} errorText={errorText} />
-    ) : undefined
+    renderBody: hasDetails
+      ? () => (
+          <SubagentControlDetails
+            messageText={messageText}
+            entries={entries}
+            listLines={listLines}
+            errorText={errorText}
+          />
+        )
+      : undefined
   }
 }

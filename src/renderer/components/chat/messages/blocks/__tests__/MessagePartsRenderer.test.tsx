@@ -201,37 +201,6 @@ vi.mock('../ImageBlock', () => ({
   )
 }))
 
-vi.mock('../../tools/MessageTools', () => {
-  const canRender = (toolResponse: any) => {
-    const name = toolResponse?.tool?.name ?? ''
-    return name !== 'report_artifacts' && !name.endsWith('__report_artifacts') && name !== 'unknown_provider_tool'
-  }
-
-  return {
-    __esModule: true,
-    canRenderMessageTool: canRender,
-    default: ({ toolResponse }: any) => {
-      mockMessageToolsRender(toolResponse)
-      const answers = toolResponse?.arguments?.answers ?? toolResponse?.response?.answers
-      const isTransientUnansweredAskUserQuestion =
-        toolResponse?.tool?.name === 'AskUserQuestion' &&
-        ['pending', 'invoking', 'streaming'].includes(toolResponse?.status) &&
-        Object.keys(answers ?? {}).length === 0
-
-      return canRender(toolResponse) && !isTransientUnansweredAskUserQuestion ? (
-        <div
-          data-testid="mock-message-tools"
-          data-status={toolResponse?.status}
-          data-tool-type={toolResponse?.tool?.type}
-          data-tool-name={toolResponse?.tool?.name}
-          data-description={toolResponse?.arguments?.description}
-          data-server-name={toolResponse?.tool?.serverName ?? ''}
-        />
-      ) : null
-    }
-  }
-})
-
 vi.mock('../../tools/registry/resolveToolRoute', async (importOriginal) => {
   const actual = await importOriginal<Record<string, any>>()
   return {
@@ -242,31 +211,33 @@ vi.mock('../../tools/registry/resolveToolRoute', async (importOriginal) => {
 })
 
 vi.mock('../../tools/frame/ToolPartRenderer', async () => {
-  const { toLegacyToolResponse } = await import('../../tools/model/projectToolCall')
+  const { getToolCallRawOutput } = await import('../../tools/model/toolCallView')
+  const { toolPhaseToStatus } = await import('../../tools/shared/GenericTools')
   return {
     __esModule: true,
     default: ({ view }: any) => {
-      const toolResponse = toLegacyToolResponse(view)
-      mockMessageToolsRender(toolResponse)
+      mockMessageToolsRender(view)
       const name = view?.identity?.displayName ?? ''
+      const status = toolPhaseToStatus(view.execution.phase)
       const canRender =
         name !== 'report_artifacts' && !name.endsWith('__report_artifacts') && name !== 'unknown_provider_tool'
+      const rawOutput = getToolCallRawOutput(view) as Record<string, unknown> | undefined
       const answers =
-        (toolResponse?.arguments as Record<string, unknown> | undefined)?.answers ??
-        (toolResponse?.response as Record<string, unknown> | undefined)?.answers
+        (view?.input as Record<string, unknown> | undefined)?.answers ??
+        (rawOutput && typeof rawOutput === 'object' ? rawOutput.answers : undefined)
       const isTransientUnansweredAskUserQuestion =
         name === 'AskUserQuestion' &&
-        ['pending', 'invoking', 'streaming'].includes(toolResponse.status) &&
+        ['pending', 'invoking', 'streaming'].includes(status) &&
         Object.keys((answers as Record<string, unknown>) ?? {}).length === 0
 
       return canRender && !isTransientUnansweredAskUserQuestion ? (
         <div
           data-testid="mock-message-tools"
-          data-status={toolResponse.status}
-          data-tool-type={toolResponse.tool.type}
-          data-tool-name={toolResponse.tool.name}
-          data-description={(toolResponse.arguments as Record<string, unknown> | undefined)?.description}
-          data-server-name={'serverName' in toolResponse.tool ? (toolResponse.tool.serverName ?? '') : ''}
+          data-status={status}
+          data-tool-type={view.identity.toolType}
+          data-tool-name={name}
+          data-description={(view.input as Record<string, unknown> | undefined)?.description}
+          data-server-name={view.identity.mcp?.serverName ?? ''}
         />
       ) : null
     }
@@ -314,6 +285,7 @@ vi.mock('../../frame/MessageAttachments', () => ({
 vi.mock('../ToolBlockGroup', async (importOriginal) => {
   const original = await importOriginal<typeof ToolBlockGroupModule>()
   const { digestToolItems, formatToolGroupDigest } = await import('../toolGroupDigest')
+  const { toolPhaseToStatus } = await import('../../tools/shared/GenericTools')
   const { useTranslation } = await import('react-i18next')
 
   return {
@@ -329,7 +301,7 @@ vi.mock('../ToolBlockGroup', async (importOriginal) => {
             data-testid="child-tool-group-trigger"
             aria-expanded={isExpanded}
             onClick={() => setIsExpanded((expanded) => !expanded)}>
-            {items?.at(-1)?.toolResponse?.tool?.name ?? `${items?.length ?? 0} tool calls`}
+            {items?.at(-1)?.view?.identity?.displayName ?? `${items?.length ?? 0} tool calls`}
           </button>
           {isExpanded &&
             (children ?? (
@@ -338,8 +310,8 @@ vi.mock('../ToolBlockGroup', async (importOriginal) => {
                   <div
                     key={item.id}
                     data-testid="mock-message-tools"
-                    data-status={item.toolResponse?.status}
-                    data-tool-name={item.toolResponse?.tool?.name}
+                    data-status={toolPhaseToStatus(item.view.execution.phase)}
+                    data-tool-name={item.view.identity.displayName}
                   />
                 ))}
               </div>
@@ -353,8 +325,8 @@ vi.mock('../ToolBlockGroup', async (importOriginal) => {
           <div
             key={item.id}
             data-testid="mock-message-tools"
-            data-status={item.toolResponse?.status}
-            data-tool-name={item.toolResponse?.tool?.name}
+            data-status={toolPhaseToStatus(item.view.execution.phase)}
+            data-tool-name={item.view.identity.displayName}
           />
         ))}
       </div>
@@ -376,20 +348,23 @@ vi.mock('../ToolBlockGroup', async (importOriginal) => {
       const label = preferSummary
         ? (summary ?? `${digest.total || items.length} tool calls`)
         : digest.waitingItem
-          ? `Waiting for approval · ${digest.waitingItem.toolResponse.tool.name}`
+          ? `Waiting for approval · ${digest.waitingItem.view.identity.displayName}`
           : digest.runningItem
-            ? digest.runningItem.toolResponse.tool.name
+            ? digest.runningItem.view.identity.displayName
             : (activityLabel ??
               (digest.visibleCount >= 2 || (digest.visibleCount === 0 && digest.planCount > 0)
                 ? digestSummary
                 : undefined) ??
               (showLatestWhenComplete
-                ? (digest.firstVisibleItem?.toolResponse?.tool?.name ?? items.at(-1)?.toolResponse?.tool?.name)
+                ? (digest.firstVisibleItem?.view?.identity?.displayName ?? items.at(-1)?.view?.identity?.displayName)
                 : undefined) ??
               summary ??
               `${items.length} tool calls`)
+      const latestItem = items?.at(-1)
       return (
-        <span data-testid="mock-tool-group-header" data-header-status={items?.at(-1)?.toolResponse?.status}>
+        <span
+          data-testid="mock-tool-group-header"
+          data-header-status={latestItem ? toolPhaseToStatus(latestItem.view.execution.phase) : undefined}>
           {label}
           {!suppressErrorBadge && !isLiveProgress && errorLabel && (
             <>

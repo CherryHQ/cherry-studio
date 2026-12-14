@@ -1,18 +1,26 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as ReactI18next from 'react-i18next'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { toolResultService } from '@renderer/services/aiTransport'
 import { GENERATE_IMAGE_TOOL_NAME, KB_SEARCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+import { MessagePartsScopeProvider, ToolPartScopeProvider } from '../../../blocks/MessagePartsContext'
 import { projectToolCall } from '../../model/projectToolCall'
 import { settleToolCallView, type ToolCallView } from '../../model/toolCallView'
 import { ToolPartRenderer } from '../ToolPartRenderer'
 
+const mockState = vi.hoisted(() => ({
+  copyText: vi.fn(),
+  notifyError: vi.fn(),
+  topicId: undefined as string | undefined
+}))
+
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
-  useOptionalMessageListActions: () => ({}),
-  useOptionalMessageListTopicId: () => undefined,
+  useOptionalMessageListActions: () => ({ copyText: mockState.copyText, notifyError: mockState.notifyError }),
+  useOptionalMessageListTopicId: () => mockState.topicId,
   useOptionalMessageListUi: () => ({}),
   useOptionalMessageListUiSelectors: () => ({ isToolAutoApproved: () => false }),
   useMessageRenderConfig: () => ({ messageFont: 'sans-serif', fontSize: 14 })
@@ -47,6 +55,11 @@ vi.mock('react-i18next', async (importOriginal) => ({
       if (key === 'message.tools.error') return 'Failed'
       if (key === 'message.tools.completed') return 'Completed'
       if (key === 'message.tools.invoking') return 'Running'
+      if (key === 'message.tools.noData') return 'No data available for this tool'
+      if (key === 'message.copy.failed') return 'Copy failed'
+      if (key === 'common.copy') return 'Copy'
+      if (key === 'common.next') return 'Next'
+      if (key === 'common.previous') return 'Previous'
       if (key === 'message.websearch.fetch_complete' && typeof params === 'object') {
         return `${params?.count} search results`
       }
@@ -230,5 +243,220 @@ describe('ToolPartRenderer', () => {
     const mcpView = buildView({ ...FAMILY_PARTS[3].part, state: 'output-available' })
     rerender(<ToolPartRenderer view={mcpView} />)
     expect(screen.getByText(/lookup/)).toBeInTheDocument()
+  })
+
+  it('renders canonical generic tool calls and completed provider history through ToolPartRenderer', async () => {
+    const user = userEvent.setup()
+    const canonicalView = buildView({
+      type: 'dynamic-tool',
+      toolCallId: 'acp-edit',
+      toolName: 'Edit example',
+      state: 'input-available',
+      input: { path: '/example' },
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: { kind: 'generic', title: 'Edit example', category: 'file' }
+        }
+      }
+    })
+    const { rerender } = render(<ToolPartRenderer view={canonicalView} />)
+    expect(await screen.findByText('Edit example')).toBeVisible()
+
+    const providerView = buildView({
+      type: 'dynamic-tool',
+      toolName: 'deepseek_search',
+      toolCallId: 'imported-search',
+      state: 'output-available',
+      input: { queries: ['Original question'] },
+      output: { status: 'FINISHED', results: [], snippet: 'Original evidence' },
+      callProviderMetadata: { cherry: { tool: { type: 'provider' } } }
+    })
+    rerender(<ToolPartRenderer view={providerView} />)
+    await user.click(await screen.findByRole('button', { name: /deepseek_search/ }))
+    expect(await screen.findByText(/Original question/)).toBeVisible()
+    expect(screen.getByText('Original evidence')).toBeVisible()
+    expect(screen.getByText('FINISHED')).toBeVisible()
+  })
+})
+
+describe('deferred tool disclosure via ToolPartRenderer', () => {
+  const ref = { topicId: 'lazy-topic', messageId: 'lazy-message', toolCallId: 'lazy-call' }
+  const readPurpose = (input: unknown) =>
+    input && typeof input === 'object' && 'purpose' in input ? input.purpose : undefined
+  let releaseTopic: () => void
+
+  const buildMcpPart = (overrides: Record<string, unknown> = {}) =>
+    ({
+      type: 'dynamic-tool',
+      toolName: 'execute',
+      toolCallId: ref.toolCallId,
+      input: { command: 'show' },
+      state: 'output-available',
+      output: { $deferredToolResult: ref },
+      callProviderMetadata: {
+        cherry: {
+          tool: {
+            id: 'server__execute',
+            name: 'execute',
+            type: 'mcp',
+            serverId: 'server',
+            serverName: 'Server'
+          }
+        }
+      },
+      ...overrides
+    }) as unknown as Record<string, unknown>
+
+  beforeEach(() => {
+    mockState.topicId = ref.topicId
+    releaseTopic = toolResultService.retainTopic(ref.topicId)
+    vi.clearAllMocks()
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (_route, input) => ({
+      ok: true,
+      data:
+        readPurpose(input) === 'preview'
+          ? { status: 'ready', purpose: 'preview', output: {}, truncated: false }
+          : { status: 'ready', purpose: 'text-range', text: 'Bounded result page', nextCursor: 262144 }
+    }))
+  })
+
+  afterEach(() => {
+    releaseTopic()
+    mockState.topicId = undefined
+  })
+
+  it('reads no collapsed result, loads a bounded range on expansion and releases details on close', async () => {
+    const user = userEvent.setup()
+    const rawPart = buildMcpPart()
+    const view = buildView(rawPart)
+    const part = rawPart as unknown as CherryMessagePart
+    const tree = (text: string) => (
+      <MessagePartsScopeProvider messageId={ref.messageId} parts={[part, { type: 'text', text }]}>
+        <ToolPartScopeProvider messageId={ref.messageId} part={part}>
+          <ToolPartRenderer view={view} />
+        </ToolPartScopeProvider>
+      </MessagePartsScopeProvider>
+    )
+    const { rerender } = render(tree('first token'))
+    expect(window.api.ipcApi.request).not.toHaveBeenCalled()
+    const header = screen.getByRole('button', { name: /Server : execute/ })
+    await user.click(header)
+    expect(await screen.findByText('Bounded result page')).toBeVisible()
+    expect(window.api.ipcApi.request).toHaveBeenCalledWith('ai.tool.get_result', {
+      ...ref,
+      purpose: 'text-range',
+      cursor: 0
+    })
+    rerender(tree('streamed sibling text'))
+    expect(screen.getByText('Bounded result page')).toBeVisible()
+    await user.click(header)
+    await waitFor(() => expect(screen.queryByText('Bounded result page')).not.toBeInTheDocument())
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('keeps completed execution status when detail loading fails', async () => {
+    vi.mocked(window.api.ipcApi.request).mockResolvedValue({ ok: false, error: { message: 'Read failed' } })
+    const user = userEvent.setup()
+    render(<ToolPartRenderer view={buildView(buildMcpPart())} />)
+    await user.click(screen.getByRole('button', { name: /Server : execute/ }))
+    expect(await screen.findByText('No data available for this tool')).toBeVisible()
+    expect(screen.getByText('Completed')).toBeVisible()
+  })
+
+  it('copies the latest full result explicitly while the card is collapsed', async () => {
+    vi.mocked(window.api.ipcApi.request).mockResolvedValue({
+      ok: true,
+      data: { status: 'ready', purpose: 'full', output: 'Complete result beyond preview' }
+    })
+    const user = userEvent.setup()
+    render(<ToolPartRenderer view={buildView(buildMcpPart())} />)
+    await user.click(screen.getByRole('button', { name: 'Copy' }))
+    await waitFor(() =>
+      expect(mockState.copyText).toHaveBeenCalledWith(
+        expect.stringContaining('Complete result beyond preview'),
+        expect.anything()
+      )
+    )
+    expect(window.api.ipcApi.request).toHaveBeenCalledWith('ai.tool.get_result', { ...ref, purpose: 'full' })
+  })
+
+  it('copies the complete meta-tool result rather than its bounded preview and handles unavailable errors', async () => {
+    const output = { text: 'x'.repeat(64_012) + 'COMPLETE_END' }
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (_route, input) => ({
+      ok: true,
+      data:
+        readPurpose(input) === 'full'
+          ? { status: 'ready', purpose: 'full', output }
+          : { status: 'ready', purpose: 'preview', output: { text: 'x'.repeat(8192) }, truncated: true }
+    }))
+    const user = userEvent.setup()
+    const metaPart = {
+      type: 'dynamic-tool',
+      toolName: 'tool_invoke',
+      toolCallId: ref.toolCallId,
+      input: { name: 'read', params: { path: 'large.txt' } },
+      state: 'output-available',
+      output: { $deferredToolResult: ref },
+      callProviderMetadata: { cherry: { tool: { type: 'builtin' } } }
+    }
+    const { rerender } = render(<ToolPartRenderer view={buildView(metaPart)} />)
+    await screen.findByRole('button', { name: /tool_invoke/ })
+    expect(vi.mocked(window.api.ipcApi.request).mock.calls.some(([, input]) => readPurpose(input) === 'full')).toBe(
+      false
+    )
+    await user.click(screen.getByRole('button', { name: 'Copy' }))
+    await waitFor(() => expect(mockState.copyText).toHaveBeenCalled())
+    expect(JSON.parse(mockState.copyText.mock.calls[0][0])).toEqual({
+      args: { name: 'read', params: { path: 'large.txt' } },
+      response: output
+    })
+
+    mockState.copyText.mockClear()
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (_route, input) => ({
+      ok: true,
+      data:
+        readPurpose(input) === 'full'
+          ? { status: 'unavailable' }
+          : { status: 'ready', purpose: 'preview', output: { text: 'Only a preview' }, truncated: true }
+    }))
+    rerender(<ToolPartRenderer view={buildView({ ...metaPart, toolCallId: 'lazy-call-2' })} />)
+    await user.click(await screen.findByRole('button', { name: 'Copy' }))
+    await waitFor(() => expect(mockState.notifyError).toHaveBeenCalledWith('Copy failed'))
+    expect(mockState.copyText).not.toHaveBeenCalled()
+  })
+
+  it('loads an owned image preview and resets a paged viewer when invalidation arrives', async () => {
+    const uri = 'cherry-media://tool-result/lazy-topic/lazy-message/lazy-call/0'
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (_route, input) => ({
+      ok: true,
+      data:
+        readPurpose(input) === 'preview'
+          ? {
+              status: 'ready',
+              purpose: 'preview',
+              output: { content: [{ type: 'resource_link', uri, name: 'image', mimeType: 'image/png' }] },
+              truncated: false
+            }
+          : { status: 'ready', purpose: 'text-range', text: 'Bounded raw image details', nextCursor: 262144 }
+    }))
+    const user = userEvent.setup()
+    render(<ToolPartRenderer view={buildView(buildMcpPart())} />)
+    await user.click(screen.getByRole('button', { name: /Server : execute/ }))
+    expect(await screen.findByRole('img')).toHaveAttribute('src', uri)
+    expect(await screen.findByText('Bounded raw image details')).toBeVisible()
+
+    vi.mocked(window.api.ipcApi.request).mockResolvedValueOnce({
+      ok: true,
+      data: { status: 'ready', purpose: 'text-range', text: 'Second old page' }
+    })
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    expect(await screen.findByText('Second old page')).toBeVisible()
+    vi.mocked(window.api.ipcApi.request).mockResolvedValue({
+      ok: true,
+      data: { status: 'ready', purpose: 'text-range', text: 'Replacement first page' }
+    })
+    act(() => toolResultService.invalidate(ref))
+    expect(await screen.findByText('Replacement first page')).toBeVisible()
+    expect(screen.queryByText('Second old page')).not.toBeInTheDocument()
   })
 })

@@ -13,7 +13,6 @@ import { useMessagePartsScopeId } from '../blocks/MessagePartsContext'
 import { useOptionalMessageListTopicId } from '../MessageListProvider'
 import { normalizeToolOutput } from './model/normalizeToolOutput'
 import { getToolCallRawOutput, type ToolCallView, type ToolExecutionState } from './model/toolCallView'
-import type { ToolResponseLike } from './toolResponse'
 
 export function useToolOutputReference(response: unknown, toolCallId?: string): DeferredToolOutput | undefined {
   const scopeMessageId = useMessagePartsScopeId()
@@ -32,31 +31,13 @@ export function useToolOutputReference(response: unknown, toolCallId?: string): 
   }, [response, scopeMessageId, toolCallId, topicId])
 }
 
-export function useToolResponsePreview<T extends ToolResponseLike>(toolResponse: T, enabled = true) {
-  const deferredOutput = useToolOutputReference(toolResponse.response, toolResponse.toolCallId)
-  const { output, generation } = useToolResult(enabled ? deferredOutput?.$deferredToolResult : undefined, 'preview')
-  const preview = useMemo(() => {
-    if (!enabled || !deferredOutput) return toolResponse
-    const preview = output ?? deferredOutput.skeleton
-    if (preview !== undefined) return { ...toolResponse, response: normalizeToolOutputResponse(preview) }
-    const excerpt = deferredOutput.excerpt
-    return {
-      ...toolResponse,
-      response: excerpt
-        ? normalizeToolOutputResponse([excerpt.head, '…', excerpt.tail].filter(Boolean).join('\n'))
-        : undefined
-    }
-  }, [deferredOutput, enabled, output, toolResponse])
-  return { toolResponse: preview, deferredOutput, generation }
-}
-
 /** Resolve any deferred tool output ref inside `view.execution` to an inline normalized preview. */
-export function useToolCallPreview(view: ToolCallView, enabled = true): ToolCallView {
+export function useToolCallPreview(view: ToolCallView, enabled = true) {
   const rawOutput = getToolCallRawOutput(view)
   const deferredOutput = useToolOutputReference(rawOutput, view.identity.toolCallId)
-  const { output } = useToolResult(enabled ? deferredOutput?.$deferredToolResult : undefined, 'preview')
+  const { output, generation } = useToolResult(enabled ? deferredOutput?.$deferredToolResult : undefined, 'preview')
 
-  return useMemo(() => {
+  const previewView = useMemo(() => {
     if (!enabled || !deferredOutput) return view
     const resolved = output ?? deferredOutput.skeleton
     const excerpt = deferredOutput.excerpt
@@ -103,4 +84,6 @@ export function useToolCallPreview(view: ToolCallView, enabled = true): ToolCall
     }
     return { ...view, execution: nextExecution }
   }, [deferredOutput, enabled, output, view])
+
+  return { view: previewView, deferredOutput, generation }
 }

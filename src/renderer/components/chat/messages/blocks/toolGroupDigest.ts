@@ -1,6 +1,4 @@
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
-import type { McpToolResponseStatus } from '@renderer/types/mcpTool'
-import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import {
   FS_READ_TOOL_NAME,
   KB_LIST_TOOL_NAME,
@@ -15,13 +13,14 @@ import {
 } from '@shared/ai/builtinTools'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { isToolCallError } from '../tools/model/toolCallView'
+import { isToolCallError, type ToolCallView } from '../tools/model/toolCallView'
 import { AgentToolsType } from '../tools/shared/agentToolTypes'
-import { isToolPartAwaitingApproval, type ToolRenderItem, type ToolResponseLike } from '../tools/toolResponse'
+import { toolPhaseToStatus, type ToolStatus } from '../tools/shared/GenericTools'
+import type { ToolRenderItem } from '../tools/toolResponse'
 
 export type ToolActivityBucket = 'edit' | 'shell' | 'read' | 'search' | 'web' | 'subagent' | 'extension' | 'silent'
 
-export type ToolActivityStatus = McpToolResponseStatus | 'waiting'
+export type ToolActivityStatus = ToolStatus
 
 export interface ToolGroupDigest {
   total: number
@@ -80,42 +79,13 @@ export function getToolIntent(args: unknown): string | undefined {
 }
 
 export function hasToolIntent(item: ToolRenderItem): boolean {
-  return getToolIntent(item.toolResponse.arguments) !== undefined
+  return getToolIntent(item.view.input) !== undefined
 }
 
-function getItemIsWaiting(item: ToolRenderItem, partsMap?: MessagePartRows | null): boolean {
-  if (item.view) return item.view.execution.phase === 'awaiting-approval'
-  if (item.toolResponse.status !== 'pending') return false
-  if (item.part && 'state' in item.part) return item.part.state === 'approval-requested'
-  return isToolPartAwaitingApproval(partsMap, item.toolResponse.toolCallId)
-}
-
-export function getToolItemEffectiveStatus(
-  item: ToolRenderItem,
-  partsMap?: MessagePartRows | null
-): ToolActivityStatus {
-  if (item.view) {
-    switch (item.view.execution.phase) {
-      case 'streaming-input':
-        return 'streaming'
-      case 'running':
-        return 'invoking'
-      case 'awaiting-approval':
-        return 'waiting'
-      case 'done':
-        return isToolCallError(item.view) ? 'error' : 'done'
-      case 'error':
-        return 'error'
-      case 'denied':
-      case 'aborted':
-        return 'cancelled'
-    }
-  }
-  const status = item.toolResponse?.status
-  if (status === 'pending') {
-    return getItemIsWaiting(item, partsMap) ? 'waiting' : 'invoking'
-  }
-  return status ?? 'pending'
+export function getToolItemEffectiveStatus(item: ToolRenderItem): ToolActivityStatus {
+  const phase = item.view.execution.phase
+  if (phase === 'done' && isToolCallError(item.view)) return 'error'
+  return toolPhaseToStatus(phase)
 }
 
 function normalizePath(raw: unknown): string | undefined {
@@ -282,26 +252,22 @@ function classifyLegacyBucket(toolName: string): ToolActivityBucket {
   }
 }
 
-export function classifyToolActivity(response: ToolResponseLike): {
+export function classifyToolActivity(view: ToolCallView): {
   bucket: ToolActivityBucket
   paths: readonly string[]
 } {
-  const canonical = response.canonicalTool
-  const bucket = canonical ? classifyCanonicalBucket(canonical) : classifyLegacyBucket(response.tool.name)
+  const canonical = view.canonical
+  const bucket = canonical ? classifyCanonicalBucket(canonical) : classifyLegacyBucket(view.identity.displayName)
   if (bucket === 'edit') {
     return {
       bucket,
-      paths: canonical
-        ? extractCanonicalEditPaths(canonical, response.arguments)
-        : extractArgFilePaths(response.arguments)
+      paths: canonical ? extractCanonicalEditPaths(canonical, view.input) : extractArgFilePaths(view.input)
     }
   }
   if (bucket === 'read') {
     return {
       bucket,
-      paths: canonical
-        ? extractCanonicalReadPaths(canonical, response.arguments)
-        : extractArgFilePaths(response.arguments)
+      paths: canonical ? extractCanonicalReadPaths(canonical, view.input) : extractArgFilePaths(view.input)
     }
   }
   return { bucket, paths: EMPTY_PATHS }
@@ -321,17 +287,15 @@ function mergePaths(left: readonly string[], right: readonly string[]): readonly
   return changed ? Array.from(merged) : left
 }
 
-export function isToolItemError(response: ToolResponseLike): boolean {
-  return (
-    response.status === 'error' || response.response?.isError === true || response.canonicalTool?.status === 'failed'
-  )
+export function isToolItemError(view: ToolCallView): boolean {
+  return isToolCallError(view)
 }
 
-export function digestToolItem(item: ToolRenderItem, partsMap?: MessagePartRows | null): ToolGroupDigest {
-  const response = item.toolResponse
-  const { bucket, paths } = classifyToolActivity(response)
-  const effectiveStatus = getToolItemEffectiveStatus(item, partsMap)
-  const isError = item.view ? isToolCallError(item.view) : isToolItemError(response)
+export function digestToolItem(item: ToolRenderItem): ToolGroupDigest {
+  const { view } = item
+  const { bucket, paths } = classifyToolActivity(view)
+  const effectiveStatus = getToolItemEffectiveStatus(item)
+  const isError = isToolCallError(view)
   const isCancelled = effectiveStatus === 'cancelled'
   const isWaiting = effectiveStatus === 'waiting'
   const isRunning = effectiveStatus === 'invoking' || effectiveStatus === 'streaming'
@@ -387,10 +351,10 @@ export function mergeToolGroupDigest(left: ToolGroupDigest, right: ToolGroupDige
   }
 }
 
-export function digestToolItems(items: readonly ToolRenderItem[], partsMap?: MessagePartRows | null): ToolGroupDigest {
+export function digestToolItems(items: readonly ToolRenderItem[]): ToolGroupDigest {
   let acc = EMPTY_TOOL_GROUP_DIGEST
   for (const item of items) {
-    acc = mergeToolGroupDigest(acc, digestToolItem(item, partsMap))
+    acc = mergeToolGroupDigest(acc, digestToolItem(item))
   }
   return acc
 }
@@ -538,9 +502,9 @@ export function isExploreFoldableTool(
   hasIntentFn: (item: ToolRenderItem) => boolean = hasToolIntent
 ): boolean {
   if (hasIntentFn(item)) return false
-  if (item.view ? item.view.execution.phase !== 'done' : item.toolResponse.status !== 'done') return false
-  if (item.view ? isToolCallError(item.view) : isToolItemError(item.toolResponse)) return false
-  const { bucket } = classifyToolActivity(item.toolResponse)
+  if (item.view.execution.phase !== 'done') return false
+  if (isToolCallError(item.view)) return false
+  const { bucket } = classifyToolActivity(item.view)
   return bucket === 'read' || bucket === 'search'
 }
 

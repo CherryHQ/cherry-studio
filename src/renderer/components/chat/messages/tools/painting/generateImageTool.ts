@@ -5,7 +5,8 @@ import { GENERATE_IMAGE_TOOL_NAME, generateImageOutputSchema } from '@shared/ai/
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { buildToolResponseFromPart } from '../toolResponse'
+import { projectToolCall } from '../model/projectToolCall'
+import { getToolCallRawOutput } from '../model/toolCallView'
 
 const CHERRY_MCP_GENERATE_IMAGE_TOOL_NAME = `mcp__cherry-tools__${GENERATE_IMAGE_TOOL_NAME}`
 const PI_MCP_GENERATE_IMAGE_TOOL_NAME = `mcp__cherry_tools__${GENERATE_IMAGE_TOOL_NAME}`
@@ -43,9 +44,10 @@ export function isGeneratedImageResultPart(part: CherryMessagePart): boolean {
     return false
   }
 
-  const toolResponse = buildToolResponseFromPart(part)
-  if (!toolResponse) return false
-  if (isDeferredToolOutput(toolResponse.response)) return true
-  const { inlineUrls, items } = parseGeneratedImageOutput(toolResponse.response)
+  const view = projectToolCall(part)
+  if (!view) return false
+  const rawOutput = getToolCallRawOutput(view)
+  if (isDeferredToolOutput(rawOutput)) return true
+  const { inlineUrls, items } = parseGeneratedImageOutput(rawOutput)
   return inlineUrls.length > 0 || items.length > 0
 }

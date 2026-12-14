@@ -29,11 +29,11 @@ const image = {
 }
 
 function Harness({ output, hasError = false }: { output?: unknown; hasError?: boolean }) {
-  const item = ReadTool({ output: output as never, hasError })
+  const presentation = ReadTool({ output: output as never, hasError })
   return (
     <>
-      {item.label}
-      {item.children}
+      {presentation.header}
+      {presentation.renderBody?.()}
     </>
   )
 }

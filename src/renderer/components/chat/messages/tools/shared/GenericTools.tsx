@@ -6,8 +6,9 @@ import { useTranslation } from 'react-i18next'
 
 import { Tooltip } from '@cherrystudio/ui'
 import { SkeletonSpan } from '@renderer/components/Skeleton/InlineSkeleton'
-import type { McpToolResponseStatus } from '@renderer/types/mcpTool'
 import { formatFileSize } from '@renderer/utils/file'
+
+import type { ToolExecutionState } from '../model/toolCallView'
 
 // Streaming context - 用于传递流式状态给子组件
 export const StreamingContext = createContext<boolean>(false)
@@ -78,17 +79,37 @@ export function StringOutputTool({
   )
 }
 
-// ToolStatus extends McpToolResponseStatus with UI-derived statuses
+export type RawToolStatus = 'pending' | 'streaming' | 'cancelled' | 'invoking' | 'done' | 'error'
+
+// ToolStatus extends RawToolStatus with UI-derived statuses
 // 'waiting' is a UI status derived from 'pending' + needs approval
-export type ToolStatus = McpToolResponseStatus | 'waiting'
+export type ToolStatus = RawToolStatus | 'waiting'
+
+export function toolPhaseToStatus(phase: ToolExecutionState['phase']): ToolStatus {
+  switch (phase) {
+    case 'streaming-input':
+      return 'streaming'
+    case 'running':
+      return 'invoking'
+    case 'awaiting-approval':
+      return 'waiting'
+    case 'done':
+      return 'done'
+    case 'error':
+      return 'error'
+    case 'denied':
+    case 'aborted':
+      return 'cancelled'
+  }
+}
 
 /**
  * Convert raw data layer status to UI display status
- * @param status - Raw status from McpToolResponseStatus
+ * @param status - Raw status from RawToolStatus
  * @param isWaiting - Whether the tool is waiting for user approval
  * @returns The effective UI status
  */
-export function getEffectiveStatus(status: McpToolResponseStatus | undefined, isWaiting: boolean): ToolStatus {
+export function getEffectiveStatus(status: RawToolStatus | undefined, isWaiting: boolean): ToolStatus {
   if (status === 'pending') {
     return isWaiting ? 'waiting' : 'invoking'
   }

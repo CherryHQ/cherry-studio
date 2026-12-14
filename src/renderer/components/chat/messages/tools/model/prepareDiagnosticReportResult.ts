@@ -1,6 +1,5 @@
 import { getToolName, isToolUIPart } from 'ai'
 
-import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import {
@@ -9,7 +8,8 @@ import {
   normalizeDiagnosticDescription
 } from '@shared/utils/diagnostics'
 
-import { buildToolResponseFromPart } from '../toolResponse'
+import { projectToolCall } from './projectToolCall'
+import { getToolCallRawOutput, type ToolCallView } from './toolCallView'
 
 const PREPARE_DIAGNOSTIC_REPORT_TOOL_NAME = 'mcp__assistant__prepare_diagnostic_report'
 
@@ -65,22 +65,17 @@ export function parsePrepareDiagnosticReportResult(value: unknown): PrepareDiagn
   return { ok: true, description }
 }
 
-export function isPrepareDiagnosticReportToolResponse(toolResponse: McpToolResponse | NormalToolResponse): boolean {
-  const { tool } = toolResponse
-  if (tool.name === PREPARE_DIAGNOSTIC_REPORT_TOOL_NAME || tool.id === PREPARE_DIAGNOSTIC_REPORT_TOOL_NAME) return true
-  return (
-    tool.type === 'mcp' &&
-    'serverId' in tool &&
-    tool.serverId === 'assistant' &&
-    tool.name === 'prepare_diagnostic_report'
-  )
+export function isPrepareDiagnosticReportToolResponse(view: ToolCallView): boolean {
+  const { wireName, displayName, mcp } = view.identity
+  if (wireName === PREPARE_DIAGNOSTIC_REPORT_TOOL_NAME || displayName === PREPARE_DIAGNOSTIC_REPORT_TOOL_NAME) {
+    return true
+  }
+  return mcp?.serverId === 'assistant' && mcp.toolName === 'prepare_diagnostic_report'
 }
 
-export function getPrepareDiagnosticReportResult(
-  toolResponse: McpToolResponse | NormalToolResponse
-): PrepareDiagnosticReportResult | undefined {
-  if (toolResponse.status !== 'done' || !isPrepareDiagnosticReportToolResponse(toolResponse)) return undefined
-  return parsePrepareDiagnosticReportResult(toolResponse.response)
+export function getPrepareDiagnosticReportResult(view: ToolCallView): PrepareDiagnosticReportResult | undefined {
+  if (view.execution.phase !== 'done' || !isPrepareDiagnosticReportToolResponse(view)) return undefined
+  return parsePrepareDiagnosticReportResult(getToolCallRawOutput(view))
 }
 
 export function isPrepareDiagnosticReportResultPart(part: CherryMessagePart): boolean {
@@ -88,7 +83,7 @@ export function isPrepareDiagnosticReportResultPart(part: CherryMessagePart): bo
   const rawName = getToolName(part).trim()
   if (rawName !== 'prepare_diagnostic_report' && !rawName.endsWith('__prepare_diagnostic_report')) return false
 
-  const toolResponse = buildToolResponseFromPart(part)
-  if (!toolResponse || !isPrepareDiagnosticReportToolResponse(toolResponse)) return false
-  return isDeferredToolOutput(toolResponse.response) || getPrepareDiagnosticReportResult(toolResponse) !== undefined
+  const view = projectToolCall(part)
+  if (!view || !isPrepareDiagnosticReportToolResponse(view)) return false
+  return isDeferredToolOutput(getToolCallRawOutput(view)) || getPrepareDiagnosticReportResult(view) !== undefined
 }

@@ -5,33 +5,37 @@ import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/age
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
+import { ToolRowFrame } from '../frame/ToolRowFrame'
+import type { ToolExecutionState } from '../model/toolCallView'
 import {
   AgentToolsType,
+  type ResolvedAgentToolPresentation,
   TO_MARKDOWN_RUNTIME_TOOL_NAME,
   type ToolInput,
   type ToolOutput
 } from '../shared/agentToolTypes'
 import { DeferredToolDetails } from '../shared/DeferredToolDetails'
 import { type ToolStatus, ToolStatusIndicator } from '../shared/GenericTools'
-import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { extractToolErrorText } from '../toolError'
-import { useToolOutputReference } from '../useToolResponsePreview'
-import { AgentToolDisclosure, AgentToolDisclosureLabel } from './AgentToolDisclosure'
+import { useToolOutputReference } from '../useToolCallPreview'
 import { SessionCreateTool } from './SessionCreateTool'
 import { SessionSendTool } from './SessionSendTool'
 import { SubagentTaskRow } from './SubagentTaskRow'
 import { ToMarkdownTool } from './ToMarkdownTool'
-import { isValidAgentToolsType, renderCanonicalTool, renderTool } from './toolRendererRegistry'
+import {
+  isValidAgentToolsType,
+  resolveAgentToolPresentation,
+  resolveCanonicalToolPresentation
+} from './toolRendererRegistry'
 import { UnknownToolRenderer } from './UnknownToolRenderer'
 
 function shouldShowHeaderErrorText(
   toolName: string | undefined,
   canonicalTool: CanonicalToolCall | undefined,
-  renderedItem: ToolDisclosureItem
+  hasBody: boolean
 ) {
   return (
-    renderedItem.children === undefined ||
-    renderedItem.children === null ||
+    !hasBody ||
     toolName === AgentToolsType.Write ||
     toolName === AgentToolsType.Edit ||
     toolName === AgentToolsType.MultiEdit ||
@@ -87,6 +91,15 @@ function getAgentToolFlowTitle(
   return toolName
 }
 
+function mapStatusToPhase(status: ToolStatus | undefined, hasError: boolean): ToolExecutionState['phase'] {
+  if (hasError || status === 'error') return 'error'
+  if (status === 'waiting') return 'awaiting-approval'
+  if (status === 'streaming') return 'streaming-input'
+  if (status === 'invoking' || status === 'pending') return 'running'
+  if (status === 'cancelled') return 'aborted'
+  return 'done'
+}
+
 type AgentToolCallCardProps = {
   toolCallId?: string
   toolName?: string
@@ -101,21 +114,7 @@ type AgentToolCallCardProps = {
   showInlineDetails?: boolean
 }
 
-export function AgentToolCallCard(props: AgentToolCallCardProps) {
-  // Tool-specific renderers may use different hooks as a call gains metadata.
-  const canonicalKeySuffix =
-    props.canonicalTool?.kind === 'custom'
-      ? props.canonicalTool.customType
-      : props.canonicalTool?.kind === 'task_control'
-        ? props.canonicalTool.action
-        : ''
-  const renderer = props.canonicalTool
-    ? `canonical:${props.canonicalTool.kind}:${canonicalKeySuffix}:${Boolean(props.openFlowOnClick)}`
-    : JSON.stringify([props.toolName, props.isCherrySessionTool, Boolean(props.openFlowOnClick)])
-  return <AgentToolCallCardContent key={renderer} {...props} />
-}
-
-function AgentToolCallCardContent({
+export function AgentToolCallCard({
   toolCallId,
   toolName,
   input,
@@ -163,7 +162,8 @@ function AgentToolCallCardContent({
   const isCustomSessionCreate = canonicalTool?.kind === 'custom' && canonicalTool.customType === 'cherry:session_create'
   const isCustomSessionSend = canonicalTool?.kind === 'custom' && canonicalTool.customType === 'cherry:session_send'
   const isCustomToMarkdown = canonicalTool?.kind === 'custom' && canonicalTool.customType === 'cherry:to_markdown'
-  const renderedItem =
+
+  const presentation: ResolvedAgentToolPresentation =
     isCustomSessionCreate ||
     (isCherrySessionTool &&
       (toolName === SESSION_CREATE_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_CREATE_TOOL_NAME}`))
@@ -175,37 +175,43 @@ function AgentToolCallCardContent({
         : isCustomToMarkdown || toolName === TO_MARKDOWN_RUNTIME_TOOL_NAME
           ? ToMarkdownTool({ input, output })
           : canonicalTool
-            ? renderCanonicalTool(canonicalTool, { output, hasError, toolCallId, status: displayStatus ?? status })
+            ? resolveCanonicalToolPresentation(canonicalTool, {
+                output,
+                hasError,
+                toolCallId,
+                status: displayStatus ?? status
+              })
             : isValidAgentToolsType(toolName)
-              ? renderTool(toolName, input ?? {}, output, hasError)
+              ? resolveAgentToolPresentation(toolName, input ?? {}, output, hasError)
               : UnknownToolRenderer({ toolName: toolName ?? 'Tool', input, output })
 
-  const errorText = shouldShowHeaderErrorText(toolName, canonicalTool, renderedItem)
+  const hasPresentationBody = Boolean(deferredOutput) || Boolean(presentation.renderBody)
+  const errorText = shouldShowHeaderErrorText(toolName, canonicalTool, hasPresentationBody)
     ? extractToolErrorText(output)
     : undefined
-  const bodyContent = deferredOutput ? (
-    <DeferredToolDetails resultRef={deferredOutput.$deferredToolResult} />
-  ) : hasError && errorText && renderedItem.children !== undefined && renderedItem.children !== null ? (
-    <>
-      <div
-        role="alert"
-        className="mb-2 whitespace-pre-wrap break-words rounded-md bg-destructive/10 px-2.5 py-1.5 text-destructive text-xs">
-        {errorText}
-      </div>
-      {renderedItem.children}
-    </>
-  ) : (
-    renderedItem.children
-  )
+  const renderBody = deferredOutput
+    ? () => <DeferredToolDetails resultRef={deferredOutput.$deferredToolResult} />
+    : presentation.renderBody
+  const canShowInlineDetails = showInlineDetails && Boolean(renderBody)
 
-  const toolContentItem: ToolDisclosureItem = {
-    ...renderedItem,
-    ...(bodyContent !== undefined ? { children: bodyContent } : {}),
-    label: (
-      <AgentToolDisclosureLabel
-        label={
-          <div className="flex min-w-0 items-center gap-1.5">
-            <div className="min-w-0">{renderedItem.label}</div>
+  return (
+    <ToolRowFrame
+      phase={mapStatusToPhase(displayStatus ?? status, hasError)}
+      variant="agent"
+      chevron="none"
+      isStreaming={isStreaming && !canonicalTool?.turnEnded}
+      disclosureKey={toolCallId ? `agent-tool:${toolCallId}` : undefined}
+      defaultExpanded={isStreaming && toolName === AgentToolsType.Workflow}
+      expandable={canShowInlineDetails}
+      errorText={hasError ? errorText : undefined}
+      contentTestId={`collapse-content-${presentation.key}`}
+      headerClassName={presentation.headerClassName}
+      bodyClassName={presentation.bodyClassName}
+      actions={presentation.actions}
+      header={
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <div className="min-w-0">{presentation.header}</div>
             {canonicalTool?.turnEnded ? (
               <span className="text-muted-foreground text-xs">{t('local_agents.tool_result_unknown')}</span>
             ) : (
@@ -215,25 +221,9 @@ function AgentToolCallCardContent({
               )
             )}
           </div>
-        }
-      />
-    ),
-    classNames: {
-      header: 'min-h-7 px-0 py-0.5 font-normal text-[13px] leading-5 text-muted-foreground'
-    }
-  }
-  const canShowInlineDetails =
-    showInlineDetails && toolContentItem.children !== undefined && toolContentItem.children !== null
-
-  return (
-    <AgentToolDisclosure
-      className="w-full max-w-full rounded-none border-0 bg-transparent"
-      defaultActiveKey={isStreaming && toolName === AgentToolsType.Workflow ? [String(renderedItem.key)] : []}
-      isStreaming={isStreaming && !canonicalTool?.turnEnded}
-      item={toolContentItem}
-      onOpenDetails={openToolFlow}
-      stateId={toolCallId}
-      showInlineDetails={canShowInlineDetails}
+        </div>
+      }
+      renderBody={canShowInlineDetails ? renderBody : undefined}
     />
   )
 }

@@ -3,10 +3,9 @@ import { useTranslation } from 'react-i18next'
 
 import { Badge } from '@cherrystudio/ui'
 
-import type { BashOutputToolInput, BashOutputToolOutput } from '../shared/agentToolTypes'
+import type { BashOutputToolInput, BashOutputToolOutput, ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import { AgentToolsType } from '../shared/agentToolTypes'
 import { TruncatedIndicator } from '../shared/GenericTools'
-import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { truncateOutput } from '../shared/truncateOutput'
 import ToolHeader from '../ToolHeader'
 import { TerminalOutput } from './TerminalOutput'
@@ -49,13 +48,7 @@ const parseBashOutput = (output?: BashOutputToolOutput): ParsedBashOutput | null
   }
 }
 
-export function BashOutputTool({
-  input,
-  output
-}: {
-  input?: BashOutputToolInput
-  output?: BashOutputToolOutput
-}): ToolDisclosureItem {
+function BashOutputHeader({ input, output }: { input?: BashOutputToolInput; output?: BashOutputToolOutput }) {
   const { t } = useTranslation()
   const parsedOutput = parseBashOutput(output)
 
@@ -97,16 +90,51 @@ export function BashOutputTool({
   }
 
   const statusConfig = getStatusConfig(parsedOutput)
+  const targetId = input?.bash_id ?? input?.taskId ?? input?.task_id
 
-  // Truncate stdout and stderr separately
+  return (
+    <ToolHeader
+      toolName={AgentToolsType.BashOutput}
+      params={
+        <div className="flex items-center gap-2">
+          <Badge variant="outline" className="py-0 font-mono text-xs">
+            {targetId}
+          </Badge>
+          {statusConfig && (
+            <Badge
+              variant={statusConfig.color === 'neutral' ? 'outline' : 'secondary'}
+              className="flex flex-row items-center gap-0.5">
+              {statusConfig.icon}
+              {statusConfig.text}
+            </Badge>
+          )}
+        </div>
+      }
+      variant="collapse-label"
+      showStatus={false}
+    />
+  )
+}
+
+function BashOutputBody({ output }: { output?: BashOutputToolOutput }) {
+  const { t } = useTranslation()
+  const parsedOutput = parseBashOutput(output)
   const truncatedStdout = truncateOutput(parsedOutput?.stdout)
   const truncatedStderr = truncateOutput(parsedOutput?.stderr)
   const truncatedError = truncateOutput(parsedOutput?.tool_use_error)
   const truncatedRawOutput = truncateOutput(output)
 
-  const children = parsedOutput ? (
+  if (!parsedOutput) {
+    return truncatedRawOutput.data ? (
+      <div>
+        <TerminalOutput content={truncatedRawOutput.data} />
+        {truncatedRawOutput.isTruncated && <TruncatedIndicator originalLength={truncatedRawOutput.originalLength} />}
+      </div>
+    ) : null
+  }
+
+  return (
     <div className="flex flex-col gap-4">
-      {/* Status Info */}
       <div className="flex flex-wrap items-center gap-2">
         {parsedOutput.exit_code !== undefined && (
           <Badge variant={parsedOutput.exit_code === 0 ? 'secondary' : 'outline'}>
@@ -120,7 +148,6 @@ export function BashOutputTool({
         )}
       </div>
 
-      {/* Standard Output */}
       {truncatedStdout.data && (
         <div>
           <div className="text-default-600 mb-2 text-xs font-medium">{t('message.tools.sections.stdout')}:</div>
@@ -129,7 +156,6 @@ export function BashOutputTool({
         </div>
       )}
 
-      {/* Standard Error */}
       {truncatedStderr.data && (
         <div className="border border-border-subtle">
           <div className="mb-2 text-xs font-medium text-muted-foreground">{t('message.tools.sections.stderr')}:</div>
@@ -138,7 +164,6 @@ export function BashOutputTool({
         </div>
       )}
 
-      {/* Tool Use Error */}
       {truncatedError.data && (
         <div className="border border-border-subtle">
           <div className="mb-2 flex items-center gap-2">
@@ -150,40 +175,21 @@ export function BashOutputTool({
         </div>
       )}
     </div>
-  ) : (
-    // 原始输出（如果解析失败或非 XML 格式）
-    truncatedRawOutput.data && (
-      <div>
-        <TerminalOutput content={truncatedRawOutput.data} />
-        {truncatedRawOutput.isTruncated && <TruncatedIndicator originalLength={truncatedRawOutput.originalLength} />}
-      </div>
-    )
   )
+}
+
+export function BashOutputTool({
+  input,
+  output
+}: {
+  input?: BashOutputToolInput
+  output?: BashOutputToolOutput
+}): ResolvedAgentToolPresentation {
+  const hasBody = Boolean(output)
+
   return {
     key: AgentToolsType.BashOutput,
-    label: (
-      <ToolHeader
-        toolName={AgentToolsType.BashOutput}
-        params={
-          <div className="flex items-center gap-2">
-            <Badge variant="outline" className="py-0 font-mono text-xs">
-              {input?.bash_id}
-            </Badge>
-            {statusConfig && (
-              <Badge
-                variant={statusConfig.color === 'neutral' ? 'outline' : 'secondary'}
-                className="flex flex-row items-center gap-0.5">
-                {statusConfig.icon}
-                {statusConfig.text}
-              </Badge>
-            )}
-          </div>
-        }
-        variant="collapse-label"
-        showStatus={false}
-      />
-    ),
-
-    children: children
+    header: <BashOutputHeader input={input} output={output} />,
+    renderBody: hasBody ? () => <BashOutputBody output={output} /> : undefined
   }
 }

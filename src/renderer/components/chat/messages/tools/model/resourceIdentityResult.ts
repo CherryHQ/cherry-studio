@@ -1,14 +1,14 @@
 import { getToolName, isToolUIPart } from 'ai'
 import * as z from 'zod'
 
-import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 import { isAgentConfigToolNameCandidate } from '@shared/ai/agentConfigToolKind'
 import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { buildToolResponseFromPart } from '../toolResponse'
 import { getAgentConfigToolKind } from './agentConfigTool'
+import { projectToolCall } from './projectToolCall'
+import { getToolCallRawOutput, type ToolCallView } from './toolCallView'
 
 /** A created or changed Agent or Assistant, as the create and configure tools report it. */
 export interface ResourceIdentityResult {
@@ -65,12 +65,10 @@ const ToolOutputSchema = z.union([
   LegacyCreateAgentOutputSchema
 ])
 
-export function getResourceIdentityResult(
-  toolResponse: McpToolResponse | NormalToolResponse
-): ResourceIdentityResult | undefined {
-  const toolKind = toolResponse.status === 'done' ? getAgentConfigToolKind(toolResponse) : undefined
+export function getResourceIdentityResult(view: ToolCallView): ResourceIdentityResult | undefined {
+  const toolKind = view.execution.phase === 'done' ? getAgentConfigToolKind(view) : undefined
   if (!toolKind) return undefined
-  const parsed = ToolOutputSchema.safeParse(toStructuredOutput(toolResponse.response))
+  const parsed = ToolOutputSchema.safeParse(toStructuredOutput(getToolCallRawOutput(view)))
   if (!parsed.success) return undefined
 
   const output = parsed.data
@@ -89,7 +87,7 @@ export function isResourceIdentityResultPart(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part) || part.state !== 'output-available') return false
   if (!isAgentConfigToolNameCandidate(getToolName(part))) return false
 
-  const toolResponse = buildToolResponseFromPart(part)
-  if (!toolResponse || !getAgentConfigToolKind(toolResponse)) return false
-  return isDeferredToolOutput(toolResponse.response) || getResourceIdentityResult(toolResponse) !== undefined
+  const view = projectToolCall(part)
+  if (!view || !getAgentConfigToolKind(view)) return false
+  return isDeferredToolOutput(getToolCallRawOutput(view)) || getResourceIdentityResult(view) !== undefined
 }

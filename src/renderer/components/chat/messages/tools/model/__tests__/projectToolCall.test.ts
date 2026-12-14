@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { normalizeToolOutput } from '../normalizeToolOutput'
-import { getCanonicalCoreDisplayToolName, projectToolCall, toLegacyToolResponse } from '../projectToolCall'
+import { getCanonicalCoreDisplayToolName, projectToolCall } from '../projectToolCall'
 import { MAX_PARTIAL_JSON_LENGTH, parsePartialToolInput, truncateToolText } from '../textBudget'
 import { getToolCallErrorText, isToolCallError, settleToolCallView } from '../toolCallView'
 
@@ -141,7 +141,6 @@ describe('projectToolCall', () => {
     )!
     expect(mcpEnvelopeError.execution.phase).toBe('error')
     expect(getToolCallErrorText(mcpEnvelopeError)).toBe('File not found')
-    expect(toLegacyToolResponse(mcpEnvelopeError).status).toBe('error')
 
     const canonicalFailed = projectToolCall(
       makeToolPart({
@@ -188,6 +187,31 @@ describe('projectToolCall', () => {
         taskId: 't1'
       } as never)
     ).toBe('TaskStop')
+  })
+
+  it('classifies dynamic image tools as builtin and Pi builtin metadata as provider', () => {
+    const imageView = projectToolCall(
+      makeToolPart({
+        toolCallId: 'image-call',
+        toolName: 'generate_image',
+        input: { prompt: 'a cat' },
+        output: [{ id: 'file-1', name: 'cat.png' }]
+      })
+    )
+    expect(imageView?.identity.toolType).toBe('builtin')
+
+    const piView = projectToolCall(
+      makeToolPart({
+        toolCallId: 'pi-read',
+        toolName: 'read',
+        input: { path: '/workspace/file.md' },
+        output: 'content',
+        callProviderMetadata: {
+          cherry: { transport: 'pi-agent', tool: { type: 'builtin', name: 'read' } }
+        }
+      })
+    )
+    expect(piView?.identity.toolType).toBe('provider')
   })
 })
 

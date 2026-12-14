@@ -5,8 +5,8 @@ import { type CanonicalToolCall, type GenericToolCall } from '@cherrystudio/agen
 import zhCnLocale from '@renderer/i18n/locales/zh-cn.json'
 
 import { AgentToolCallCard } from '../AgentToolCallCard'
-import { getGenericToolDisclosure } from '../GenericTool'
-import { renderCanonicalTool } from '../toolRendererRegistry'
+import { presentGenericTool } from '../GenericTool'
+import { resolveCanonicalToolPresentation } from '../toolRendererRegistry'
 
 const mockMessageListActions = vi.hoisted(() => vi.fn())
 const mockTranslate = vi.hoisted(() => vi.fn((key: string) => key))
@@ -18,11 +18,11 @@ vi.mock('../../../MessageListProvider', async (importOriginal) => ({
 }))
 
 function Tool({ tool }: { tool: GenericToolCall }) {
-  const item = getGenericToolDisclosure({ tool })
+  const presentation = presentGenericTool({ tool })
   return (
     <>
-      {item.label}
-      {item.children}
+      {presentation.header}
+      {presentation.renderBody?.()}
     </>
   )
 }
@@ -101,11 +101,11 @@ describe('GenericTool', () => {
 
   it('prefers canonical terminal output and renders exitCode, signal, and truncated badges for shell tools', () => {
     const CanonicalShell = ({ canonical, output }: { canonical: CanonicalToolCall; output?: unknown }) => {
-      const item = renderCanonicalTool(canonical, { output })
+      const presentation = resolveCanonicalToolPresentation(canonical, { output })
       return (
         <>
-          {item.label}
-          {item.children}
+          {presentation.header}
+          {presentation.renderBody?.()}
         </>
       )
     }
@@ -136,11 +136,11 @@ describe('GenericTool', () => {
     mockTranslate.mockImplementation((key: string) => translations[key] ?? key)
     try {
       const CanonicalShell = ({ canonical, output }: { canonical: CanonicalToolCall; output?: unknown }) => {
-        const item = renderCanonicalTool(canonical, { output })
+        const presentation = resolveCanonicalToolPresentation(canonical, { output })
         return (
           <>
-            {item.label}
-            {item.children}
+            {presentation.header}
+            {presentation.renderBody?.()}
           </>
         )
       }

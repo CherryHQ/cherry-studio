@@ -22,15 +22,14 @@ import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Flex, Tooltip } from '@cherrystudio/ui'
-import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
-import type { McpTool } from '@renderer/types/tool'
 import { SESSION_CREATE_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { PROVIDER_WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 
 import { PlaceholderShimmerText } from '../blocks/PlaceholderShimmerText'
 import { useOptionalMessageListUiSelectors } from '../MessageListProvider'
+import { isToolCallError, type ToolCallIdentity, type ToolCallView } from './model/toolCallView'
 import { AgentToolsType, TO_MARKDOWN_RUNTIME_TOOL_NAME } from './shared/agentToolTypes'
-import { type ToolStatus, ToolStatusIndicator, useIsStreaming } from './shared/GenericTools'
+import { toolPhaseToStatus, type ToolStatus, ToolStatusIndicator, useIsStreaming } from './shared/GenericTools'
 
 type Translate = (key: string, options?: Record<string, string>) => string
 const SESSION_CREATE_RUNTIME_TOOL_NAME = `mcp__cherry-tools__${SESSION_CREATE_TOOL_NAME}`
@@ -40,7 +39,7 @@ export interface ToolActivity {
 }
 
 export interface ToolHeaderProps {
-  toolResponse?: McpToolResponse | NormalToolResponse
+  view?: ToolCallView
 
   label?: string
   toolName?: string
@@ -591,7 +590,7 @@ function getToolIconClassName(isIconBreathing: boolean): string {
 // ============ MCP Tool sub-renderer ============
 
 interface McpToolHeaderProps {
-  tool: McpTool
+  identity: ToolCallIdentity
   description?: ReactNode
   stats?: ReactNode
   showStatus: boolean
@@ -603,7 +602,7 @@ interface McpToolHeaderProps {
 }
 
 const McpToolHeader: FC<McpToolHeaderProps> = ({
-  tool,
+  identity,
   description,
   stats,
   showStatus,
@@ -615,7 +614,13 @@ const McpToolHeader: FC<McpToolHeaderProps> = ({
 }) => {
   const { t } = useTranslation()
   const { isToolAutoApproved } = useOptionalMessageListUiSelectors() ?? {}
-  const autoApproved = isToolAutoApproved?.(tool) ?? false
+  const mcp = identity.mcp!
+  const autoApproved =
+    isToolAutoApproved?.({
+      id: `${mcp.serverId}__${identity.wireName}`,
+      serverId: mcp.serverId,
+      name: mcp.toolName
+    }) ?? false
   const isIconBreathing = variant === 'collapse-label' && isActiveStatus(status)
 
   return (
@@ -626,11 +631,11 @@ const McpToolHeader: FC<McpToolHeaderProps> = ({
         </span>
         {shimmer ? (
           <PlaceholderShimmerText className="name min-w-0 max-w-full truncate">
-            {tool.serverName} : {tool.name}
+            {mcp.serverName} : {mcp.toolName}
           </PlaceholderShimmerText>
         ) : (
           <span className="name min-w-0 max-w-full truncate">
-            {tool.serverName} : {tool.name}
+            {mcp.serverName} : {mcp.toolName}
           </span>
         )}
         {autoApproved && (
@@ -653,7 +658,7 @@ const McpToolHeader: FC<McpToolHeaderProps> = ({
 // ============ Main Component ============
 
 const ToolHeader: FC<ToolHeaderProps> = ({
-  toolResponse,
+  view,
   label: propLabel,
   toolName: propToolName,
   args: propArgs,
@@ -669,13 +674,10 @@ const ToolHeader: FC<ToolHeaderProps> = ({
   const { t } = useTranslation()
   const isStreaming = useIsStreaming()
 
-  const tool = toolResponse?.tool
-
-  const toolName = propToolName || tool?.name || 'Tool'
-
-  const status = propStatus || toolResponse?.status
-  const hasError = propHasError ?? toolResponse?.response?.isError === true
-  const args = toolResponse?.arguments ?? propArgs
+  const toolName = propToolName || view?.identity.displayName || 'Tool'
+  const status = propStatus || (view ? toolPhaseToStatus(view.execution.phase) : undefined)
+  const hasError = propHasError ?? (view ? isToolCallError(view) : false)
+  const args = view?.input ?? propArgs
   const activity = getReadableToolActivity(toolName, args, isStreaming || isActiveStatus(status), t)
   const displayLabel = propLabel ?? activity?.label ?? getAgentToolLabel(toolName, t)
   const description = params ?? activity?.description ?? getToolDescription(toolName, args, t)
@@ -684,10 +686,10 @@ const ToolHeader: FC<ToolHeaderProps> = ({
 
   const Container = variant === 'standalone' ? HeaderContainer : LabelContainer
 
-  if (tool?.type === 'mcp') {
+  if (view?.identity.mcp) {
     return (
       <McpToolHeader
-        tool={tool as McpTool}
+        identity={view.identity}
         description={description}
         stats={stats}
         showStatus={showStatus}

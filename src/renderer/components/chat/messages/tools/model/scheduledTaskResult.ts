@@ -1,10 +1,10 @@
 import { getToolName, isToolUIPart } from 'ai'
 
-import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 import { CRON_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { buildToolResponseFromPart } from '../toolResponse'
+import { projectToolCall } from './projectToolCall'
+import { getToolCallRawOutput, type ToolCallView } from './toolCallView'
 
 const CHERRY_TOOLS_SERVER_ID = 'cherry-tools'
 const TASK_WRITE_ACTIONS = new Set(['add', 'update'])
@@ -42,19 +42,16 @@ export function parseScheduledTaskResult(value: unknown): ScheduledTaskResult | 
   return { taskId: task.id, name: task.name }
 }
 
-export function isTaskWriteToolResponse(toolResponse: McpToolResponse | NormalToolResponse): boolean {
-  const { tool } = toolResponse
-  if (tool.type !== 'mcp' || !('serverId' in tool) || tool.serverId !== CHERRY_TOOLS_SERVER_ID) return false
-  if (tool.name !== CRON_TOOL_NAME) return false
-  const action = isRecord(toolResponse.arguments) ? toolResponse.arguments.action : undefined
+export function isTaskWriteToolResponse(view: ToolCallView): boolean {
+  const { mcp } = view.identity
+  if (mcp?.serverId !== CHERRY_TOOLS_SERVER_ID || mcp.toolName !== CRON_TOOL_NAME) return false
+  const action = isRecord(view.input) ? view.input.action : undefined
   return typeof action === 'string' && TASK_WRITE_ACTIONS.has(action)
 }
 
-export function getScheduledTaskResult(
-  toolResponse: McpToolResponse | NormalToolResponse
-): ScheduledTaskResult | undefined {
-  if (toolResponse.status !== 'done' || !isTaskWriteToolResponse(toolResponse)) return undefined
-  return parseScheduledTaskResult(toolResponse.response)
+export function getScheduledTaskResult(view: ToolCallView): ScheduledTaskResult | undefined {
+  if (view.execution.phase !== 'done' || !isTaskWriteToolResponse(view)) return undefined
+  return parseScheduledTaskResult(getToolCallRawOutput(view))
 }
 
 /** Decided from the call input so a deferred (not yet loaded) output still lands in the result lane. */
@@ -62,7 +59,6 @@ export function isScheduledTaskResultPart(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part) || part.state !== 'output-available') return false
   const rawName = getToolName(part).trim()
   if (rawName !== CRON_TOOL_NAME && !rawName.endsWith(`__${CRON_TOOL_NAME}`)) return false
-
-  const toolResponse = buildToolResponseFromPart(part)
-  return !!toolResponse && isTaskWriteToolResponse(toolResponse)
+  const view = projectToolCall(part)
+  return view !== null && isTaskWriteToolResponse(view)
 }

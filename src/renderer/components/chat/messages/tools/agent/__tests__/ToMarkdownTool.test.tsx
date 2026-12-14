@@ -32,11 +32,11 @@ const receipt = (path: string, chars: number) => ({
 })
 
 const Harness = (props: { input?: unknown; output?: unknown }) => {
-  const item = ToMarkdownTool(props)
+  const presentation = ToMarkdownTool(props)
   return (
     <>
-      {item.label}
-      {item.children}
+      {presentation.header}
+      {presentation.renderBody?.()}
     </>
   )
 }

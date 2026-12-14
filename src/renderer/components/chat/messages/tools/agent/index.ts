@@ -1,5 +1,5 @@
 export { colorizeShellOutput, shellColorPalettes, TERMINAL_SURFACE_CLASS } from '../shared/terminalOutputHelpers'
-export { genericCategoryIcon, getGenericToolDisclosure } from './GenericTool'
+export { genericCategoryIcon, presentGenericTool } from './GenericTool'
 export { getSubagentControlActionIcon, getSubagentControlActionLabelKey } from './SubagentControlTool'
 export { getAgentConfigToolKind } from './agentConfigTool'
 export { AgentExecutionTimeline } from './AgentExecutionTimeline'
@@ -17,11 +17,11 @@ export {
   type SessionToolTarget
 } from './sessionToolResult'
 export {
+  agentToolPresenters,
   getCanonicalCoreDisplayToolName,
   isValidAgentToolsType,
-  renderCanonicalTool,
-  renderTool,
-  toolRenderers
+  resolveAgentToolPresentation,
+  resolveCanonicalToolPresentation
 } from './toolRendererRegistry'
 export { UnknownToolRenderer } from './UnknownToolRenderer'
 export { TerminalOutput } from './TerminalOutput'

@@ -7,7 +7,6 @@ import type { FileLocation } from '@renderer/types/fileLocation'
 import type { InputFilePreview } from '@renderer/types/inputFilePreview'
 import type { Citation, MessageUiState } from '@renderer/types/message'
 import type { MessageExportTarget, MessageExportView } from '@renderer/types/messageExport'
-import type { McpTool } from '@renderer/types/tool'
 import type { Topic } from '@renderer/types/topic'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import type { AgentSessionDelivery } from '@shared/ai/agentSessionDelivery'
@@ -34,6 +33,7 @@ import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 import type { OutputFor } from '@shared/ipc/types'
 import type { FileUrlString } from '@shared/types/file'
+import type { McpTool } from '@shared/types/mcp'
 
 import type { ActionAvailabilityInput } from '../actions/actionTypes'
 
@@ -389,7 +389,7 @@ export interface MessageListState {
   getMessageActivityState?: (message: MessageListItem) => MessageActivityState
   isMessageTranslating?: (messageId: string) => boolean
   getFileView?: (file: Pick<FileMetadata, 'origin_name' | 'ext' | 'created_at'>) => MessageFileView
-  isToolAutoApproved?: (tool: McpTool, allowedTools?: string[]) => boolean
+  isToolAutoApproved?: (tool: Pick<McpTool, 'id' | 'serverId' | 'name'>, allowedTools?: string[]) => boolean
   getTranslationLanguageLabel?: (
     language: TranslateLangCode | TranslateLanguage | null,
     withEmoji?: boolean

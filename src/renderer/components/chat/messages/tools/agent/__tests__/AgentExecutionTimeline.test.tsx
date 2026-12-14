@@ -7,12 +7,11 @@ import { expect, it, vi } from 'vitest'
 
 import { MessagePartsScopeProvider, PartsProvider } from '@renderer/components/chat/messages/blocks/MessagePartsContext'
 import { messageProjectionService } from '@renderer/services/aiTransport'
-import type { NormalToolResponse } from '@renderer/types/mcpTool'
 import { replyParts } from '@renderer/utils/message/messagePartRows'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { SubagentStatusContext, SubagentStatusProvider, useSubagentLink } from '../../../blocks/SubagentStatusContext'
-import { buildToolResponseFromPart } from '../../toolResponse'
+import { projectToolCall } from '../../model/projectToolCall'
 import { AgentExecutionTimeline } from '../AgentExecutionTimeline'
 
 // Catches running tool cards hiding preliminary output until the command exits.
@@ -33,20 +32,16 @@ it('shows successive Bash output while the tool is still running', async () => {
     }
   }
   const user = userEvent.setup()
-  const { rerender } = render(
-    <AgentExecutionTimeline toolResponse={buildToolResponseFromPart(part) as NormalToolResponse} />
-  )
+  const { rerender } = render(<AgentExecutionTimeline view={projectToolCall(part)!} />)
   await user.click(screen.getByRole('button', { name: /long-running-command/ }))
   expect(screen.getByText('TOOL-FIRST')).toBeVisible()
   expect(screen.queryByText('TOOL-LAST')).not.toBeInTheDocument()
   rerender(
     <AgentExecutionTimeline
-      toolResponse={
-        buildToolResponseFromPart({
-          ...part,
-          output: [{ type: 'text', text: 'TOOL-FIRST\nTOOL-LAST' }]
-        }) as NormalToolResponse
-      }
+      view={projectToolCall({
+        ...part,
+        output: [{ type: 'text', text: 'TOOL-FIRST\nTOOL-LAST' }]
+      })!}
     />
   )
   expect(screen.getByText(/TOOL-FIRST\s+TOOL-LAST/)).toBeVisible()
@@ -78,7 +73,7 @@ it.each([
     <SubagentStatusProvider messageIds={['original', 'continuation']} rows={{ original: [launched], continuation }}>
       <PartsProvider value={{ original: [launched] }}>
         <MessagePartsScopeProvider messageId="original" parts={[launched]}>
-          <AgentExecutionTimeline toolResponse={buildToolResponseFromPart(part) as NormalToolResponse} />
+          <AgentExecutionTimeline view={projectToolCall(part)!} />
         </MessagePartsScopeProvider>
       </PartsProvider>
     </SubagentStatusProvider>
@@ -190,7 +185,7 @@ it('renders a canonical ACP AskUserQuestion part with AskUserQuestionCard', asyn
     output: { answers: { 'Which environment?': 'Production' } }
   }
   const user = userEvent.setup()
-  render(<AgentExecutionTimeline toolResponse={buildToolResponseFromPart(part) as NormalToolResponse} />)
+  render(<AgentExecutionTimeline view={projectToolCall(part)!} />)
 
   expect(screen.getByText(`1 ${i18next.t('agent.askUserQuestion.answered')}`)).toBeVisible()
   await user.click(screen.getByRole('button', { name: new RegExp(i18next.t('agent.askUserQuestion.title')) }))

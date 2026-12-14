@@ -1,85 +1,106 @@
 import { use, useDeferredValue, useMemo } from 'react'
 
-import { useScopedPartsMap } from '@renderer/components/chat/messages/blocks/MessagePartsContext'
-import type { NormalToolResponse } from '@renderer/types/mcpTool'
 import { isPlainRecord } from '@shared/utils/type'
 
 import { SubagentStatusContext } from '../../blocks/SubagentStatusContext'
 import { parsePartialToolInput } from '../model/textBudget'
-import { AgentToolsType, isAskUserQuestionToolName } from '../shared/agentToolTypes'
-import { getEffectiveStatus, StreamingContext } from '../shared/GenericTools'
+import { getToolCallRawOutput, isToolCallError, type ToolCallView } from '../model/toolCallView'
+import { NavigateToolInline } from '../NavigateTool'
+import { isAskUserQuestionToolName, type ToolOutput } from '../shared/agentToolTypes'
+import { StreamingContext, toolPhaseToStatus } from '../shared/GenericTools'
 import { ToolApprovalOutcome } from '../shared/ToolApprovalOutcome'
-import { isSubagentToolResponse, isToolPartAwaitingApproval } from '../toolResponse'
-import { useToolResponsePreview } from '../useToolResponsePreview'
+import { isSubagentToolCall } from '../toolResponse'
+import { useToolCallPreview } from '../useToolCallPreview'
 import { AgentToolCallCard } from './AgentToolCallCard'
 import { AskUserQuestionCard } from './AskUserQuestionCard'
 import { isCherrySessionToolResponse } from './sessionToolResult'
 
-export function AgentExecutionTimeline({ toolResponse: originalResponse }: { toolResponse: NormalToolResponse }) {
-  const name = originalResponse.tool.name
-  const { toolResponse } = useToolResponsePreview(
-    originalResponse,
-    isAskUserQuestionToolName(name) ||
-      isSubagentToolResponse(originalResponse) ||
-      name === AgentToolsType.WebSearch ||
-      name === AgentToolsType.WebFetch ||
-      name === AgentToolsType.ToolSearch ||
-      isCherrySessionToolResponse(originalResponse)
-  )
-  const { arguments: args, response, tool, status, partialArguments } = toolResponse
+export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallView }) {
+  const { wireName, displayName } = originalView.identity
+  const shouldPreview =
+    isAskUserQuestionToolName(wireName) ||
+    isAskUserQuestionToolName(displayName) ||
+    isSubagentToolCall(originalView) ||
+    displayName === 'WebSearch' ||
+    displayName === 'WebFetch' ||
+    displayName === 'ToolSearch' ||
+    wireName === 'mcp__assistant__navigate' ||
+    displayName === 'mcp__assistant__navigate' ||
+    isCherrySessionToolResponse(originalView)
 
-  const partsMap = useScopedPartsMap()
-  const awaitingApproval = isToolPartAwaitingApproval(partsMap, toolResponse.toolCallId)
+  const { view } = useToolCallPreview(originalView, shouldPreview)
+  const { identity, canonical, execution, input, approval } = view
+  const rawOutput = getToolCallRawOutput(view)
+  const isSubagentTool = isSubagentToolCall(view)
+  const legacyStatus = toolPhaseToStatus(execution.phase)
+  const taskStatus = isSubagentTool ? use(SubagentStatusContext)(identity.toolCallId, legacyStatus) : undefined
 
-  const isSubagentTool = isSubagentToolResponse(toolResponse)
-  const taskStatus = isSubagentTool ? use(SubagentStatusContext)(toolResponse.toolCallId, status) : undefined
-
-  const deferredPartialArguments = useDeferredValue(partialArguments)
+  const partialInput = execution.phase === 'streaming-input' ? execution.partialInput : undefined
+  const deferredPartialInput = useDeferredValue(partialInput)
   const parsedPartialArgs = useMemo(() => {
-    const parsed = parsePartialToolInput(deferredPartialArguments)
+    const parsed = parsePartialToolInput(deferredPartialInput)
     return isPlainRecord(parsed) ? parsed : undefined
-  }, [deferredPartialArguments])
+  }, [deferredPartialInput])
 
-  if (isAskUserQuestionToolName(tool?.name)) {
-    if (toolResponse.approval?.approved === false) {
-      return <ToolApprovalOutcome approval={toolResponse.approval} />
+  if (identity.wireName === 'mcp__assistant__navigate' || identity.displayName === 'mcp__assistant__navigate') {
+    const effectiveNavInput =
+      input !== undefined && input !== null ? (input as Record<string, unknown>) : parsedPartialArgs
+    return <NavigateToolInline input={effectiveNavInput} output={rawOutput} />
+  }
+
+  if (isAskUserQuestionToolName(identity.wireName) || isAskUserQuestionToolName(identity.displayName)) {
+    if (execution.phase === 'denied' || approval?.approved === false) {
+      return (
+        <ToolApprovalOutcome
+          approval={
+            approval ?? {
+              approved: false,
+              ...(execution.phase === 'denied' && execution.reason ? { reason: execution.reason } : {})
+            }
+          }
+        />
+      )
     }
-    const isLoading = status === 'streaming' || status === 'invoking'
+    const isLoading = execution.phase === 'streaming-input' || execution.phase === 'running'
     return (
       <StreamingContext value={isLoading}>
-        <AskUserQuestionCard toolResponse={toolResponse} />
+        <AskUserQuestionCard view={view} />
       </StreamingContext>
     )
   }
 
-  const effectiveStatus = taskStatus ?? getEffectiveStatus(status, awaitingApproval)
-
-  if (effectiveStatus === 'waiting') {
+  if (execution.phase === 'awaiting-approval') {
     return null
   }
 
+  const effectiveStatus = taskStatus ?? legacyStatus
   const isLoading = effectiveStatus === 'streaming' || effectiveStatus === 'invoking'
-  const hasError =
-    effectiveStatus === 'error' ||
-    toolResponse.canonicalTool?.status === 'failed' ||
-    (isPlainRecord(response) && response.isError === true)
+  const hasError = isToolCallError(view) || effectiveStatus === 'error'
+  const effectiveInput =
+    input !== undefined && input !== null ? (input as Record<string, unknown> | string) : parsedPartialArgs
+
+  const deniedApproval =
+    approval ??
+    (execution.phase === 'denied'
+      ? { approved: false, ...(execution.reason ? { reason: execution.reason } : {}) }
+      : undefined)
 
   return (
     <>
       <AgentToolCallCard
-        toolCallId={toolResponse.toolCallId}
-        toolName={tool?.name}
-        input={args ?? parsedPartialArgs}
-        output={response}
-        canonicalTool={toolResponse.canonicalTool}
+        toolCallId={identity.toolCallId}
+        toolName={identity.displayName}
+        input={effectiveInput}
+        output={rawOutput as ToolOutput | undefined}
+        canonicalTool={canonical}
         isStreaming={isLoading}
         status={effectiveStatus}
         hasError={hasError}
-        isCherrySessionTool={isCherrySessionToolResponse(toolResponse)}
+        isCherrySessionTool={isCherrySessionToolResponse(view)}
         openFlowOnClick={isSubagentTool}
         showInlineDetails={!isSubagentTool}
       />
-      <ToolApprovalOutcome approval={toolResponse.approval} />
+      <ToolApprovalOutcome approval={deniedApproval} />
     </>
   )
 }

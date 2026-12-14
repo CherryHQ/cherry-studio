@@ -13,9 +13,9 @@ import MessageImageBlock from '../../blocks/MessageImageBlock'
 import ChatMarkdown from '../../markdown/ChatMarkdown'
 import Link from '../../markdown/Link'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
+import type { ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import { ArgsSectionTitle, formatArgValue } from '../shared/ArgsTable'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
-import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { AgentFileDiffView } from './AgentFileDiffView'
 import { TerminalMetadataBadges, TerminalOutput } from './TerminalOutput'
 
@@ -364,12 +364,30 @@ export function genericCategoryIcon(category?: ToolCategory) {
   }
 }
 
-export function getGenericToolDisclosure({ tool, output, toolCallId }: GenericToolProps): ToolDisclosureItem {
+function GenericToolHeader({
+  tool,
+  labelText,
+  preview
+}: {
+  tool: GenericToolCall
+  labelText: string
+  preview?: string
+}) {
+  const Icon = genericCategoryIcon(tool.category)
+  return (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="truncate font-medium text-foreground">{labelText}</span>
+      {preview && <span className="truncate font-normal text-muted-foreground">{preview}</span>}
+    </span>
+  )
+}
+
+export function presentGenericTool({ tool, output, toolCallId }: GenericToolProps): ResolvedAgentToolPresentation {
   const command = extractCommand(tool.args)
   const effectiveOutput = output ?? tool.output
   const labelText = getHeaderTitle(tool)
   const preview = extractHeaderPreview(tool, labelText)
-  const Icon = genericCategoryIcon(tool.category)
 
   const hasLocations = Boolean(tool.locations && tool.locations.length > 0)
   const filteredEntries = isPlainRecord(tool.args) ? getFilteredArgEntries(tool.args, command?.key) : undefined
@@ -394,16 +412,10 @@ export function getGenericToolDisclosure({ tool, output, toolCallId }: GenericTo
 
   return {
     key: `generic:${tool.name ?? labelText}`,
-    label: (
-      <span className="flex min-w-0 items-center gap-1.5">
-        <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="truncate font-medium text-foreground">{labelText}</span>
-        {preview && <span className="truncate font-normal text-muted-foreground">{preview}</span>}
-      </span>
-    ),
-    children: hasDetails ? (
-      <GenericToolDetails tool={tool} output={effectiveOutput} command={command} toolCallId={toolCallId} />
-    ) : undefined
+    header: <GenericToolHeader tool={tool} labelText={labelText} preview={preview} />,
+    renderBody: hasDetails
+      ? () => <GenericToolDetails tool={tool} output={effectiveOutput} command={command} toolCallId={toolCallId} />
+      : undefined
   }
 }
 

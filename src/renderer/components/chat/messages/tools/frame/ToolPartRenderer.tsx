@@ -1,23 +1,16 @@
 import React, { Suspense, useMemo } from 'react'
 
-import type {
-  McpToolResponse,
-  NormalToolResponse,
-  ToolApprovalOutcome as ToolApprovalOutcomeValue
-} from '@renderer/types/mcpTool'
-
 import { agentInlineResultPresentationRegistry, MessageChannelConfigTool } from '../agent'
 import { MessageAutomationRepl } from '../automation/MessageAutomationRepl'
 import { MessageGenUi } from '../genUi/MessageGenUi'
 import { MessageKnowledgeSearchToolTitle } from '../knowledge/MessageKnowledgeSearch'
 import MessageMcpTool from '../mcp/MessageMcpTool'
 import MessageMetaTool from '../meta/MessageMetaTool'
-import { toLegacyToolResponse } from '../model/projectToolCall'
-import { type ToolCallView } from '../model/toolCallView'
+import { type ToolApprovalOutcome as ToolApprovalOutcomeValue, type ToolCallView } from '../model/toolCallView'
 import { MessageGenerateImageToolTitle } from '../painting/MessageGenerateImage'
 import { resolveToolRoute } from '../registry/resolveToolRoute'
 import { ToolApprovalOutcome } from '../shared/ToolApprovalOutcome'
-import { useToolCallPreview } from '../useToolResponsePreview'
+import { useToolCallPreview } from '../useToolCallPreview'
 import { MessageWebSearchToolTitle } from '../webSearch/MessageWebSearch'
 import { ToolRowFrame } from './ToolRowFrame'
 import { ToolStatusBadge } from './ToolStatusBadge'
@@ -29,11 +22,10 @@ const LazyAgentExecutionTimeline = React.lazy(async () => {
 })
 
 function InlineCardWithPreview({ view }: { view: ToolCallView }) {
-  const previewView = useToolCallPreview(view)
-  const legacy = useMemo(() => toLegacyToolResponse(previewView), [previewView])
-  const inlineElement = agentInlineResultPresentationRegistry.renderResult(legacy)
+  const { view: previewView } = useToolCallPreview(view)
+  const inlineElement = agentInlineResultPresentationRegistry.renderResult(previewView)
   if (inlineElement) return inlineElement
-  return <MessageMcpTool toolResponse={legacy as McpToolResponse} />
+  return <MessageMcpTool view={previewView} />
 }
 
 function getAbortedDisplayLabel(view: ToolCallView): string {
@@ -53,7 +45,6 @@ interface ToolPartRendererProps {
  */
 const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPartRendererProps) {
   const route = useMemo(() => resolveToolRoute(view), [view])
-  const legacy = useMemo(() => toLegacyToolResponse(view), [view])
 
   if (route.placement === 'hidden' || route.kind === 'report-artifacts') {
     return null
@@ -105,9 +96,9 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
   switch (route.kind) {
     case 'gen-ui':
       if (view.execution.phase === 'error') {
-        return <MessageMcpTool toolResponse={legacy as McpToolResponse} />
+        return <MessageMcpTool view={view} />
       }
-      return <MessageGenUi toolResponse={legacy} />
+      return <MessageGenUi view={view} />
 
     case 'navigate-card':
     case 'diagnostic-report-card':
@@ -116,35 +107,35 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
       return <InlineCardWithPreview view={view} />
 
     case 'channel-auth-qr':
-      return <MessageChannelConfigTool toolResponse={legacy as NormalToolResponse} />
+      return <MessageChannelConfigTool view={view} />
 
     case 'automation-repl':
-      return <MessageAutomationRepl toolResponse={legacy} />
+      return <MessageAutomationRepl view={view} />
 
     case 'meta-tool':
-      return <MessageMetaTool toolResponse={legacy as NormalToolResponse} />
+      return <MessageMetaTool view={view} />
 
     case 'knowledge-search':
-      return <MessageKnowledgeSearchToolTitle toolResponse={legacy as NormalToolResponse} />
+      return <MessageKnowledgeSearchToolTitle view={view} />
 
     case 'web-search':
-      return <MessageWebSearchToolTitle toolResponse={legacy as NormalToolResponse} />
+      return <MessageWebSearchToolTitle view={view} />
 
     case 'generate-image':
-      return <MessageGenerateImageToolTitle toolResponse={legacy} />
+      return <MessageGenerateImageToolTitle view={view} />
 
     case 'ask-user-question':
     case 'cherry-session':
     case 'agent-tool':
       return (
         <Suspense fallback={null}>
-          <LazyAgentExecutionTimeline toolResponse={legacy as NormalToolResponse} />
+          <LazyAgentExecutionTimeline view={view} />
         </Suspense>
       )
 
     case 'agent-config':
     case 'mcp-fallback':
-      return <MessageMcpTool toolResponse={legacy as McpToolResponse} />
+      return <MessageMcpTool view={view} />
   }
 })
 

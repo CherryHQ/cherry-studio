@@ -2,8 +2,6 @@ import type { DynamicToolUIPart, ProviderMetadata, ToolUIPart, UIDataTypes, UIMe
 import { getToolName, isToolUIPart } from 'ai'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
-import type { McpToolResponse, McpToolResponseStatus, NormalToolResponse } from '@renderer/types/mcpTool'
-import type { BaseTool, McpTool } from '@renderer/types/tool'
 import { extractOutputMetadata, isToolType, type ToolMetadata, type ToolType } from '@renderer/utils/message/toolOutput'
 import { GENERATE_IMAGE_TOOL_NAME, PROVIDER_WEB_SEARCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
@@ -17,7 +15,6 @@ import { AgentToolsType } from '../shared/agentToolTypes'
 import { getPartParentToolCallId } from '../toolParentMetadata'
 import { extractNormalizedErrorText, normalizeToolOutput } from './normalizeToolOutput'
 import {
-  getToolCallRawOutput,
   type NormalizedToolOutput,
   type ToolCallMcpIdentity,
   type ToolCallView,
@@ -417,89 +414,4 @@ export function projectToolCall(part: CherryMessagePart, fallbackId?: string): T
   }
   byId.set(idKey, view)
   return view
-}
-
-function mapPhaseToLegacyStatus(view: ToolCallView): McpToolResponseStatus {
-  switch (view.execution.phase) {
-    case 'streaming-input':
-      return 'streaming'
-    case 'running':
-      return 'invoking'
-    case 'awaiting-approval':
-      return 'pending'
-    case 'done':
-      return 'done'
-    case 'error':
-      return 'error'
-    case 'denied':
-    case 'aborted':
-      return 'cancelled'
-  }
-}
-
-/**
- * Transitional bridge producing legacy `ToolResponseLike` from an already-projected `ToolCallView`
- * without repeating any Zod/schema parses. Removed once Layer 3 converts remaining leaf renderers.
- */
-export function toLegacyToolResponse(view: ToolCallView): McpToolResponse | NormalToolResponse {
-  const { identity, execution, canonical, approvalPrompt, approval, input, id } = view
-  const status = mapPhaseToLegacyStatus(view)
-  const rawOutput = getToolCallRawOutput(view)
-  const errorResponse =
-    execution.phase === 'error'
-      ? rawOutput !== undefined
-        ? rawOutput
-        : { isError: true, content: [{ type: 'text', text: execution.errorText || 'Error' }] }
-      : undefined
-  const response = execution.phase === 'error' ? errorResponse : rawOutput
-  const partialArguments =
-    execution.phase === 'streaming-input' && execution.partialInput
-      ? execution.partialInput
-      : execution.phase === 'running' && typeof input === 'string'
-        ? input
-        : undefined
-
-  if (identity.mcp) {
-    const mcpTool: McpTool = {
-      id: `${identity.mcp.serverId}__${identity.wireName}`,
-      name: identity.mcp.toolName,
-      description: identity.mcp.description,
-      type: 'mcp',
-      serverId: identity.mcp.serverId,
-      serverName: identity.mcp.serverName,
-      inputSchema: { type: 'object', properties: {}, required: [] }
-    }
-    return {
-      id,
-      tool: mcpTool,
-      arguments: input as McpToolResponse['arguments'],
-      status,
-      response,
-      ...(approval ? { approval } : {}),
-      ...(canonical ? { canonicalTool: canonical } : {}),
-      ...(approvalPrompt ? { approvalPrompt } : {}),
-      toolCallId: identity.toolCallId,
-      ...(identity.parentToolCallId ? { parentToolUseId: identity.parentToolCallId } : {}),
-      ...(partialArguments ? { partialArguments } : {})
-    }
-  }
-
-  const baseTool: BaseTool = {
-    id: identity.toolCallId,
-    name: identity.displayName,
-    type: identity.toolType
-  }
-  return {
-    id,
-    tool: baseTool,
-    arguments: input as NormalToolResponse['arguments'],
-    status,
-    response,
-    ...(approval ? { approval } : {}),
-    ...(canonical ? { canonicalTool: canonical } : {}),
-    ...(approvalPrompt ? { approvalPrompt } : {}),
-    toolCallId: identity.toolCallId,
-    ...(identity.parentToolCallId ? { parentToolUseId: identity.parentToolCallId } : {}),
-    ...(partialArguments ? { partialArguments } : {})
-  }
 }

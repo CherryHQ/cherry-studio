@@ -3,10 +3,9 @@ import { useTranslation } from 'react-i18next'
 
 import { getFilePreviewFileName } from '@renderer/utils/filePreview'
 
-import { TO_MARKDOWN_RUNTIME_TOOL_NAME } from '../shared/agentToolTypes'
+import { type ResolvedAgentToolPresentation, TO_MARKDOWN_RUNTIME_TOOL_NAME } from '../shared/agentToolTypes'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
 import { SkeletonValue } from '../shared/GenericTools'
-import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import ToolHeader from '../ToolHeader'
 
 function readSourcePath(input: unknown): string | undefined {
@@ -31,37 +30,54 @@ function parseReceipt(output: unknown): { path: string; chars: number } | null {
   }
 }
 
-export function ToMarkdownTool({ input, output }: { input?: unknown; output?: unknown }): ToolDisclosureItem {
+function ToMarkdownHeader({ input, receipt }: { input?: unknown; receipt: { path: string; chars: number } | null }) {
   const { t } = useTranslation()
   const sourcePath = readSourcePath(input)
+
+  return (
+    <ToolHeader
+      toolName={TO_MARKDOWN_RUNTIME_TOOL_NAME}
+      args={input}
+      params={
+        <SkeletonValue
+          value={
+            sourcePath ? (
+              <ClickableFilePath path={sourcePath} displayName={getFilePreviewFileName(sourcePath)} />
+            ) : undefined
+          }
+          width="120px"
+        />
+      }
+      stats={receipt ? t('message.tools.units.char', { count: receipt.chars }) : undefined}
+      variant="collapse-label"
+      showStatus={false}
+    />
+  )
+}
+
+function ToMarkdownBody({ receiptPath }: { receiptPath: string }) {
+  const { t } = useTranslation()
+
+  return (
+    <div className="flex min-w-0 items-center gap-1.5 py-1 text-[13px] text-muted-foreground">
+      <span className="shrink-0">{t('message.tools.labels.toMarkdownOutput')}</span>
+      <ClickableFilePath path={receiptPath} />
+    </div>
+  )
+}
+
+export function ToMarkdownTool({
+  input,
+  output
+}: {
+  input?: unknown
+  output?: unknown
+}): ResolvedAgentToolPresentation {
   const receipt = parseReceipt(output)
 
   return {
     key: TO_MARKDOWN_RUNTIME_TOOL_NAME,
-    label: (
-      <ToolHeader
-        toolName={TO_MARKDOWN_RUNTIME_TOOL_NAME}
-        args={input}
-        params={
-          <SkeletonValue
-            value={
-              sourcePath ? (
-                <ClickableFilePath path={sourcePath} displayName={getFilePreviewFileName(sourcePath)} />
-              ) : undefined
-            }
-            width="120px"
-          />
-        }
-        stats={receipt ? t('message.tools.units.char', { count: receipt.chars }) : undefined}
-        variant="collapse-label"
-        showStatus={false}
-      />
-    ),
-    children: receipt ? (
-      <div className="flex min-w-0 items-center gap-1.5 py-1 text-[13px] text-muted-foreground">
-        <span className="shrink-0">{t('message.tools.labels.toMarkdownOutput')}</span>
-        <ClickableFilePath path={receipt.path} />
-      </div>
-    ) : null
+    header: <ToMarkdownHeader input={input} receipt={receipt} />,
+    renderBody: receipt ? () => <ToMarkdownBody receiptPath={receipt.path} /> : undefined
   }
 }
