@@ -93,23 +93,22 @@ describe('CapabilityList', () => {
     expect(screen.getByTestId('selected').textContent).toBe('review')
   })
 
-  it('runs an add action from the add menu', async () => {
+  it('runs a single add action directly without opening a dropdown menu', async () => {
     const user = userEvent.setup()
     const onAdd = vi.fn()
     render(<Harness onAdd={onAdd} />)
 
-    await user.click(screen.getByRole('button', { name: 'Add skill' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Local import' }))
+    await user.click(screen.getByRole('button', { name: 'Local import' }))
 
     expect(onAdd).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps search, add, and Enable all when there is nothing to list', () => {
+  it('hides search and Enable all when there is nothing to list', () => {
     render(<Harness items={[]} />)
 
     expect(screen.getByText('No skills installed')).toBeInTheDocument()
-    expect(screen.getByRole('textbox', { name: 'Search skills' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Add skill' })).toBeEnabled()
-    expect(screen.getByRole('switch', { name: ENABLE_ALL })).toBeDisabled()
+    expect(screen.queryByRole('textbox', { name: 'Search skills' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: ENABLE_ALL })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Local import' })).toBeEnabled()
   })
 })

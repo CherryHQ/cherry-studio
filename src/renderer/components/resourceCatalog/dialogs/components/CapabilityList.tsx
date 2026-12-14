@@ -112,6 +112,7 @@ export function CapabilityList({
   portalContainer,
   loading = false,
   disabled = false,
+  toolbarExtra,
   children
 }: {
   items: CapabilityItem[]
@@ -124,6 +125,8 @@ export function CapabilityList({
   portalContainer: HTMLElement | null
   loading?: boolean
   disabled?: boolean
+  /** Optional control placed inline in the search/add toolbar (e.g. sort selector). */
+  toolbarExtra?: ReactNode
   /** The add actions' dialogs. */
   children?: ReactNode
 }) {
@@ -135,7 +138,7 @@ export function CapabilityList({
     [items]
   )
   const allOn = bulkIds.length > 0 && bulkIds.every((id) => selected.has(id))
-  const keyword = query.trim().toLowerCase()
+  const keyword = items.length > 0 ? query.trim().toLowerCase() : ''
   const shown = keyword
     ? items.filter((item) => `${item.name} ${item.description ?? ''}`.toLowerCase().includes(keyword))
     : items
@@ -156,68 +159,93 @@ export function CapabilityList({
     )
   }
 
+  const isEmpty = !loading && items.length === 0
+  const singleAction = addActions.length === 1 ? addActions[0] : null
+  const addButton = singleAction ? (
+    <Button type="button" size="sm" className="h-8 shrink-0" disabled={disabled} onClick={singleAction.onSelect}>
+      <Plus size={13} />
+      {singleAction.label}
+    </Button>
+  ) : addActions.length > 1 ? (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" size="sm" className="h-8 shrink-0" disabled={disabled}>
+          <Plus size={13} />
+          {addLabel}
+          <ChevronDown size={13} />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-44" portalContainer={portalContainer}>
+        {addActions.map((action) => (
+          <DropdownMenuItem key={action.id} onSelect={action.onSelect}>
+            {action.icon}
+            {action.label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  ) : null
+
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <div className="flex items-center gap-2">
-        <InputGroup className="h-8 min-w-0 flex-1">
-          <InputGroupAddon>
-            <Search className="size-3.5" />
-          </InputGroupAddon>
-          <InputGroupInput
-            value={query}
-            placeholder={searchPlaceholder}
-            aria-label={searchPlaceholder}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </InputGroup>
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <Button type="button" size="sm" className="h-8 shrink-0" disabled={disabled}>
-              <Plus size={13} />
-              {addLabel}
-              <ChevronDown size={13} />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-44" portalContainer={portalContainer}>
-            {addActions.map((action) => (
-              <DropdownMenuItem key={action.id} onSelect={action.onSelect}>
-                {action.icon}
-                {action.label}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-
-      <div className="flex items-center justify-between gap-3 border border-transparent px-2.5">
-        <span className="font-medium text-foreground text-sm">{enableAllLabel}</span>
-        <Switch
-          size="sm"
-          aria-label={enableAllLabel}
-          checked={allOn}
-          disabled={loading || disabled || bulkIds.length === 0}
-          onCheckedChange={setAll}
-        />
-      </div>
-
-      <div className="flex min-w-0 flex-col gap-1.5">
-        {loading
-          ? null
-          : shown.map((item) => (
-              <CapabilityRow
-                key={item.id}
-                item={item}
-                checked={Boolean(item.locked) || selected.has(item.id)}
-                disabled={disabled}
-                onToggle={(enabled) => toggle(item, enabled)}
+      {loading && items.length === 0 ? (
+        <div className="py-8 text-center text-muted-foreground text-xs">{t('common.loading')}</div>
+      ) : isEmpty ? (
+        <div className="flex flex-col items-center justify-center gap-3 py-8 text-center">
+          <div className="text-muted-foreground text-xs">{emptyLabel}</div>
+          {addButton}
+        </div>
+      ) : (
+        <>
+          <div className="flex items-center gap-2">
+            <InputGroup className="h-8 min-w-0 flex-1">
+              <InputGroupAddon>
+                <Search className="size-3.5" />
+              </InputGroupAddon>
+              <InputGroupInput
+                value={query}
+                placeholder={searchPlaceholder}
+                aria-label={searchPlaceholder}
+                onChange={(event) => setQuery(event.target.value)}
               />
-            ))}
-        {loading || !shown.length ? (
-          <div className="py-6 text-center text-muted-foreground text-xs">
-            {loading ? t('common.loading') : items.length ? t('common.no_results') : emptyLabel}
+            </InputGroup>
+            {toolbarExtra}
+            {addButton}
           </div>
-        ) : null}
-      </div>
+
+          {!loading ? (
+            <div className="flex items-center justify-between gap-3 border border-transparent px-2.5">
+              <span className="font-medium text-foreground text-sm">{enableAllLabel}</span>
+              <Switch
+                size="sm"
+                aria-label={enableAllLabel}
+                checked={allOn}
+                disabled={disabled || bulkIds.length === 0}
+                onCheckedChange={setAll}
+              />
+            </div>
+          ) : null}
+
+          <div className="flex min-w-0 flex-col gap-1.5">
+            {loading
+              ? null
+              : shown.map((item) => (
+                  <CapabilityRow
+                    key={item.id}
+                    item={item}
+                    checked={Boolean(item.locked) || selected.has(item.id)}
+                    disabled={disabled}
+                    onToggle={(enabled) => toggle(item, enabled)}
+                  />
+                ))}
+            {loading || !shown.length ? (
+              <div className="py-6 text-center text-muted-foreground text-xs">
+                {loading ? t('common.loading') : t('common.no_results')}
+              </div>
+            ) : null}
+          </div>
+        </>
+      )}
       {children}
     </div>
   )

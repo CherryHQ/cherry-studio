@@ -1,4 +1,4 @@
-import { Sparkles } from 'lucide-react'
+import { ChevronRight, Loader2, Wrench } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useForm, type UseFormReturn, useFormState, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -12,8 +12,9 @@ import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
 import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
 import { useIsCherryCloudModelSelectable } from '@renderer/hooks/cherryCloud/useIsCherryCloudModelSelectable'
 import { type AutoConfigProgressView, useResourceAutoConfigure } from '@renderer/hooks/resourceCatalog'
+import { useCherryCloudReceipt } from '@renderer/hooks/useCherryCloudReceipt'
 import { useDefaultModel, useModels } from '@renderer/hooks/useModel'
-import { useProviderById } from '@renderer/hooks/useProvider'
+import { useProviderById, useProviders } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { ResourceEditDialogTarget } from '@renderer/types/resourceCatalog'
@@ -28,7 +29,8 @@ import {
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { DEFAULT_ASSISTANT_CREATE_AVATAR } from '@shared/ai/assistantCreateDto'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import type { UniqueModelId } from '@shared/data/types/model'
+import type { Model, UniqueModelId } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 
 import {
   resourceDialogCloseButtonClassName,
@@ -77,6 +79,11 @@ type StepId = 'basic' | 'system-prompt' | 'tools' | 'capability' | 'knowledge' |
 type WizardView = 'entry' | 'steps' | 'working' | 'result'
 
 const AUTO_CREATE_TIMEOUT_MS = 60_000
+const DEFAULT_AGENT_CREATE_NAME = '李加加'
+
+function isDeepSeekModel(model: Pick<Model, 'id' | 'name'>): boolean {
+  return model.id.toLowerCase().includes('deepseek') || model.name.toLowerCase().includes('deepseek')
+}
 
 /** The avatar a brand-new resource starts with — exported so callers can preview what they'd create. */
 export function getResourceCreateDefaultAvatar(kind: ResourceCreateWizardKind) {
@@ -92,7 +99,7 @@ function getDefaultValues(
   return {
     avatar: getResourceCreateDefaultAvatar(kind),
     avatarImage: null,
-    name: initialName,
+    name: initialName || (kind === 'agent' ? DEFAULT_AGENT_CREATE_NAME : ''),
     description: '',
     agentType,
     permissionMode: AGENT_RUNTIME_CAPABILITIES[agentType].createDefaults.permissionMode,
@@ -141,6 +148,44 @@ function applyAutoConfigDraft(
 
 type AutoConfigure = Pick<ReturnType<typeof useResourceAutoConfigure>, 'generate' | 'installFeaturedMcpServers'>
 
+function AiSparklesIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}>
+      <path
+        d="M17.0003 3.40002C17.2585 3.40002 17.4878 3.56528 17.5695 3.81029L18.2246 5.77568L20.19 6.43081C20.435 6.51248 20.6003 6.74177 20.6003 7.00002C20.6003 7.25828 20.435 7.48757 20.19 7.56923L18.2246 8.22437L17.5695 10.1898C17.4878 10.4348 17.2585 10.6 17.0003 10.6C16.742 10.6 16.5127 10.4348 16.431 10.1898L15.7759 8.22437L13.8105 7.56923C13.5655 7.48757 13.4003 7.25828 13.4003 7.00002C13.4003 6.74177 13.5655 6.51248 13.8105 6.43081L15.7759 5.77568L16.431 3.81029C16.5127 3.56528 16.742 3.40002 17.0003 3.40002Z"
+        fillRule="evenodd"
+        clipRule="evenodd"
+        fill="currentColor"
+      />
+      <path
+        d="M17.0003 12C17.5525 12 18.0003 12.4477 18.0003 13V18C18.0003 18.5523 17.5525 19 17.0003 19C16.448 19 16.0003 18.5523 16.0003 18V13C16.0003 12.4477 16.448 12 17.0003 12Z"
+        fillRule="evenodd"
+        clipRule="evenodd"
+        fill="currentColor"
+      />
+      <path
+        d="M7.14911 6.72787C7.27089 6.29729 7.66389 6.00002 8.11136 6.00002H9.88914C10.3366 6.00002 10.7296 6.2973 10.8514 6.72788L13.9624 17.7279C14.1127 18.2593 13.8037 18.812 13.2723 18.9623C12.7408 19.1126 12.1882 18.8036 12.0379 18.2722L9.13273 8.00002H8.86776L5.96251 18.2722C5.8122 18.8036 5.25954 19.1126 4.7281 18.9623C4.19667 18.812 3.8877 18.2593 4.038 17.7279L7.14911 6.72787Z"
+        fillRule="evenodd"
+        clipRule="evenodd"
+        fill="currentColor"
+      />
+      <path
+        d="M5.00026 15C5.00026 14.4477 5.44797 14 6.00026 14H12.0003C12.5525 14 13.0003 14.4477 13.0003 15C13.0003 15.5523 12.5525 16 12.0003 16H6.00026C5.44797 16 5.00026 15.5523 5.00026 15Z"
+        fillRule="evenodd"
+        clipRule="evenodd"
+        fill="currentColor"
+      />
+    </svg>
+  )
+}
+
 /**
  * Entry footer — gates Auto create on name + model and owns the catalog queries, in a leaf
  * so field edits and catalog loads skip the shell, and nothing is fetched while it is closed.
@@ -166,26 +211,61 @@ function EntryFooter({
   const busy = isSubmitting || form.formState.isSubmitting || imagePending
   const rootError = form.formState.errors.root?.message
   const canAuto = (name?.trim().length ?? 0) > 0 && Boolean(modelId) && catalogsReady
+  const manualLabel = t('library.config.dialogs.create.auto.manual')
+  const autoLabel = busy
+    ? t('library.config.dialogs.create.auto.configuring')
+    : t('library.config.dialogs.create.auto.submit')
 
   return (
-    <div className="flex shrink-0 items-center justify-end gap-2 px-6 pb-5">
+    <div className="shrink-0 border-border-subtle border-t px-7 pt-4 pb-7">
       {rootError ? (
-        <span role="alert" className="mr-auto text-destructive text-xs">
+        <span role="alert" className="mb-3 block text-destructive text-xs">
           {rootError}
         </span>
       ) : null}
-      <Button type="button" variant="outline" disabled={busy} onClick={onManual}>
-        {t('library.config.dialogs.create.auto.manual')}
-      </Button>
-      <Button
-        type="button"
-        variant="emphasis"
-        loading={busy}
-        disabled={!canAuto}
-        onClick={() => onAuto({ generate, installFeaturedMcpServers })}>
-        {busy ? null : <Sparkles className="size-3.5" />}
-        {busy ? t('library.config.dialogs.create.auto.configuring') : t('library.config.dialogs.create.auto.submit')}
-      </Button>
+      <div className="grid grid-cols-2 gap-3">
+        <button
+          type="button"
+          disabled={busy}
+          aria-label={manualLabel}
+          onClick={onManual}
+          className="group flex min-h-[64px] cursor-pointer items-center justify-between gap-2 rounded-[14px] border border-border bg-background px-3.5 py-2.5 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <Wrench className="size-4 shrink-0 text-foreground" aria-hidden="true" />
+              <span className="font-medium text-[15px] text-foreground leading-5">{manualLabel}</span>
+            </div>
+            <p className="mt-1 text-muted-foreground text-xs leading-[18px]">
+              {kind === 'agent'
+                ? t('library.config.dialogs.create.auto.manual_agent_description')
+                : t('library.config.dialogs.create.auto.manual_assistant_description')}
+            </p>
+          </div>
+          <ChevronRight
+            className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
+            aria-hidden="true"
+          />
+        </button>
+
+        <button
+          type="button"
+          disabled={busy || !canAuto}
+          aria-label={autoLabel}
+          onClick={() => onAuto({ generate, installFeaturedMcpServers })}
+          className="flex min-h-[64px] cursor-pointer flex-col justify-center rounded-[14px] bg-foreground px-3.5 py-2.5 text-left text-background transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50">
+          <div className="flex items-center gap-1.5">
+            {busy ? (
+              <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+            ) : (
+              <AiSparklesIcon className="size-5 shrink-0" />
+            )}
+            <span className="font-medium text-[15px] leading-5">{autoLabel}</span>
+          </div>
+          <p className="mt-1 text-background/80 text-xs leading-[18px]">
+            {t('library.config.dialogs.create.auto.submit_description')}
+          </p>
+        </button>
+      </div>
     </div>
   )
 }
@@ -305,17 +385,46 @@ export function ResourceCreateWizard({
   const { models: availableModels } = useModels({ enabled: true }, { fetchEnabled: open })
   const { defaultModel, isDefaultModelLoading } = useDefaultModel({ enabled: open })
   const { provider: defaultModelProvider } = useProviderById(open ? defaultModel?.providerId : undefined)
-  const selectableDefaultModelId =
+  const { receipt: cloudReceipt } = useCherryCloudReceipt(open && kind === 'agent')
+  const isCloudSignedIn = cloudReceipt?.status.phase === 'signed-in'
+  const { providers: enabledProviders } = useProviders({ enabled: true }, { enabled: open && kind === 'agent' })
+
+  const isModelCandidateSelectable = (model: Model, provider?: Provider) =>
+    model.isEnabled &&
+    Boolean(provider?.isEnabled) &&
+    (!activeModelFilter || activeModelFilter(model, provider)) &&
+    isModelSelectable(model)
+
+  const defaultModelSelectable =
     open &&
-    defaultModel?.isEnabled &&
+    defaultModel &&
     availableModels.some((model) => model.id === defaultModel.id) &&
-    defaultModelProvider?.isEnabled &&
-    (!activeModelFilter || activeModelFilter(defaultModel, defaultModelProvider)) &&
-    isModelSelectable(defaultModel)
+    isModelCandidateSelectable(defaultModel, defaultModelProvider)
       ? defaultModel.id
       : null
+
+  const selectableDefaultModelId: UniqueModelId | null = (() => {
+    if (!open) return null
+    if (kind === 'agent') {
+      if (!isCloudSignedIn) return null
+      const providerById = new Map(enabledProviders.map((provider) => [provider.id, provider]))
+      if (defaultModelSelectable && defaultModel && isDeepSeekModel(defaultModel)) {
+        return defaultModelSelectable
+      }
+      const deepSeekModel = availableModels.find((model) => {
+        if (!isDeepSeekModel(model)) return false
+        const provider =
+          providerById.get(model.providerId) ??
+          (defaultModelProvider?.id === model.providerId ? defaultModelProvider : undefined)
+        return isModelCandidateSelectable(model, provider)
+      })
+      return deepSeekModel?.id ?? defaultModelSelectable
+    }
+    return defaultModelSelectable
+  })()
   const autoSelectedDefaultModelIdRef = useRef<UniqueModelId | null>(null)
   const [stepIndex, setStepIndex] = useState(0)
+  const [maxStepIndex, setMaxStepIndex] = useState(0)
   const [imagePending, setImagePending] = useState(false)
   const submitPendingRef = useRef(false)
   const mcpInstallDraft = useRef({ pending: 0 })
@@ -369,6 +478,7 @@ export function ResourceCreateWizard({
 
   useEffect(() => {
     setStepIndex((index) => Math.min(index, steps.length - 1))
+    setMaxStepIndex((index) => Math.min(index, steps.length - 1))
   }, [steps.length])
 
   // `initialName` seeds the form on open only. Reading it through an effect event keeps it out of the
@@ -380,6 +490,7 @@ export function ResourceCreateWizard({
     form.clearErrors()
     setMcpInstallPending(false)
     setStepIndex(0)
+    setMaxStepIndex(0)
     setView(getInitialView(initialValues))
     setCreated(null)
     setConfirmDiscard(false)
@@ -458,9 +569,26 @@ export function ResourceCreateWizard({
       const { name, modelId } = form.getValues()
       if (!(name.trim().length > 0 && modelId)) return
     }
-    setStepIndex((index) => Math.min(index + 1, steps.length - 1))
+    const nextIndex = Math.min(stepIndex + 1, steps.length - 1)
+    setStepIndex(nextIndex)
+    setMaxStepIndex((index) => Math.max(index, nextIndex))
   }
   const goBack = () => setStepIndex((index) => Math.max(index - 1, 0))
+  const goToStep = (targetIndex: number) => {
+    if (targetIndex === stepIndex || targetIndex > maxStepIndex) return
+    if (mcpInstallDraft.current.pending > 0) return
+    if (targetIndex > stepIndex) {
+      const { name, modelId, channels } = form.getValues()
+      if (stepIndex === 0 && !(name.trim().length > 0 && modelId)) return
+      if (
+        steps[Math.min(stepIndex, steps.length - 1)]?.id === 'channels' &&
+        !channels.every((channel) => toAgentChannelDraft(channel, channels) !== null)
+      ) {
+        return
+      }
+    }
+    setStepIndex(targetIndex)
+  }
 
   const runPendingCloseAction = useCallback(() => {
     const action = pendingCloseActionRef.current
@@ -693,16 +821,21 @@ export function ResourceCreateWizard({
           size="xl"
           className={cn(
             // Narrows with the window instead of filling a small one edge to edge.
-            'flex flex-col gap-0 p-0',
-            view === 'entry' ? 'sm:max-w-[min(560px,85vw)]' : 'sm:max-w-[min(720px,85vw)]',
+            'flex flex-col gap-0 p-0 [--color-ring:var(--foreground)] [--ring:var(--foreground)] [&_input:focus]:outline-none [&_textarea:focus]:outline-none [&_[data-slot=input]:focus]:!border-foreground [&_[data-slot=input]:focus-visible]:!border-foreground [&_[data-slot=textarea-input]:focus]:!border-foreground [&_[data-slot=textarea-input]:focus-visible]:!border-foreground [&_[data-slot=input-group]:focus-within]:!border-foreground [&_[data-slot=input-group]:focus-within]:!outline-none [&_[data-slot=select-trigger]:focus]:!border-foreground [&_[data-slot=select-trigger]:focus-visible]:!border-foreground',
+            view === 'entry' ? 'rounded-[23px] sm:max-w-[min(624px,85vw)]' : 'sm:max-w-[min(720px,85vw)]',
             view === 'steps' && 'h-[min(600px,76vh)]',
-            resourceDialogCloseButtonClassName
+            resourceDialogCloseButtonClassName,
+            view === 'entry' &&
+              '[&_[data-slot=dialog-close]]:top-4 [&_[data-slot=dialog-close]]:right-4 [&_[data-slot=dialog-close]]:size-9 [&_[data-slot=dialog-close]]:rounded-[10px]'
           )}
           onPointerDownOutside={(event) => (submitting || hasDraft) && event.preventDefault()}>
           {/* Header — title */}
-          <div className={resourceDialogHeaderClassName}>
+          <div className={cn(resourceDialogHeaderClassName, view === 'entry' && 'px-[26px] py-[18px]')}>
             <div className="min-w-0">
-              <DialogTitle className={resourceDialogTitleClassName}>{title}</DialogTitle>
+              <DialogTitle
+                className={cn(resourceDialogTitleClassName, view === 'entry' && 'font-bold text-lg leading-[25px]')}>
+                {title}
+              </DialogTitle>
             </div>
           </div>
 
@@ -710,7 +843,7 @@ export function ResourceCreateWizard({
             <form onSubmit={(event) => event.preventDefault()} className="flex min-h-0 flex-1 flex-col overflow-hidden">
               {view === 'entry' ? (
                 <>
-                  <div className="px-6 pt-6 pb-5">
+                  <div className="px-7 pt-5 pb-6">
                     <AutoCreateEntry
                       kind={kind}
                       form={form}
@@ -756,7 +889,8 @@ export function ResourceCreateWizard({
                     <ol className="w-48 shrink-0 space-y-1 border-border border-r-[0.5px] bg-background-subtle p-3">
                       {steps.map((step, index) => {
                         const active = index === stepIndex
-                        const done = index < stepIndex
+                        const reached = index <= maxStepIndex
+                        const clickable = reached && !active
                         return (
                           <li key={step.id}>
                             <MenuItem
@@ -766,7 +900,7 @@ export function ResourceCreateWizard({
                                     'flex size-5 shrink-0 items-center justify-center rounded-full font-medium text-[11px]',
                                     active
                                       ? 'bg-foreground text-background'
-                                      : done
+                                      : reached
                                         ? 'bg-foreground/10 text-foreground'
                                         : 'border border-border text-muted-foreground'
                                   )}>
@@ -775,8 +909,8 @@ export function ResourceCreateWizard({
                               }
                               label={step.label}
                               active={active}
-                              disabled={!done || submitting || imagePending || mcpInstallPending}
-                              onClick={() => done && setStepIndex(index)}
+                              disabled={!clickable || submitting || imagePending || mcpInstallPending}
+                              onClick={() => goToStep(index)}
                               aria-current={active ? 'step' : undefined}
                               className={cn(resourceDialogRailItemClassName, 'disabled:opacity-100')}
                             />

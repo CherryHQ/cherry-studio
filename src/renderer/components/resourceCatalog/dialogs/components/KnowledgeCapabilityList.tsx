@@ -51,10 +51,13 @@ export function KnowledgeCapabilityList({
     [bases, t, sortKey, selectedIds]
   )
 
-  return (
-    <div className="flex flex-col gap-2">
+  const sortControl =
+    items.length > 1 ? (
       <Select value={sortKey} onValueChange={setSortKey}>
-        <SelectTrigger size="sm" className="w-[140px] self-end" aria-label={t('library.config.knowledge.sort')}>
+        <SelectTrigger
+          size="sm"
+          className="h-8 w-auto shrink-0 gap-1.5 px-2.5 text-xs"
+          aria-label={t('library.config.knowledge.sort')}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent portalContainer={portalContainer}>
@@ -63,30 +66,34 @@ export function KnowledgeCapabilityList({
           <SelectItem value="created">{t('library.config.knowledge.sort_created')}</SelectItem>
         </SelectContent>
       </Select>
-      <CapabilityList
-        items={items}
-        selectedIds={selectedIds}
-        onSelectedIdsChange={onSelectedIdsChange}
-        searchPlaceholder={t('library.config.knowledge.search')}
-        addLabel={t('library.config.knowledge.add')}
-        addActions={[
-          { id: 'create', label: t('knowledge.add.title'), icon: <Plus />, onSelect: () => setCreateOpen(true) }
-        ]}
-        emptyLabel={t('library.config.knowledge.none')}
-        portalContainer={portalContainer}
-        loading={isLoading}
-        disabled={disabled}>
-        {createDialog.isPresent ? (
-          <CreateKnowledgeBaseDialog
-            open={createOpen}
-            groups={groups}
-            isCreating={isCreating}
-            createBase={createBase}
-            onOpenChange={setCreateOpen}
-            onCreated={(base) => onSelectedIdsChange(Array.from(new Set([...selectedIds, base.id])))}
-          />
-        ) : null}
-      </CapabilityList>
-    </div>
+    ) : null
+
+  return (
+    <CapabilityList
+      items={items}
+      selectedIds={selectedIds}
+      onSelectedIdsChange={onSelectedIdsChange}
+      searchPlaceholder={t('library.config.knowledge.search')}
+      addLabel={t('library.config.knowledge.add')}
+      addActions={[
+        { id: 'create', label: t('knowledge.add.title'), icon: <Plus />, onSelect: () => setCreateOpen(true) }
+      ]}
+      emptyLabel={t('library.config.knowledge.none')}
+      portalContainer={portalContainer}
+      loading={isLoading}
+      disabled={disabled}
+      toolbarExtra={sortControl}>
+      {createDialog.isPresent ? (
+        <CreateKnowledgeBaseDialog
+          open={createOpen}
+          groups={groups}
+          isCreating={isCreating}
+          createBase={createBase}
+          showEmbeddingModel={false}
+          onOpenChange={setCreateOpen}
+          onCreated={(base) => onSelectedIdsChange(Array.from(new Set([...selectedIds, base.id])))}
+        />
+      ) : null}
+    </CapabilityList>
   )
 }

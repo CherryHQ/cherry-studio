@@ -17,7 +17,7 @@ type CreateAvatarPickerProps = {
   disabled?: boolean
   /** Reports while a chosen image is being prepared, so create waits for it. */
   onPendingChange?: (pending: boolean) => void
-  size?: 'sm' | 'md' | 'lg'
+  size?: 'sm' | 'md' | 'lg' | 'entry'
   avatarClassName?: string
   avatarFontSize?: number
 }

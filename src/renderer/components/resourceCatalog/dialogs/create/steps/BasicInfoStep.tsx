@@ -46,8 +46,15 @@ export function CreateModelField({
   isModelDisabled,
   onSettingsNavigate,
   includeAgentOnlyModels = false,
-  labelClassName = 'font-medium'
-}: ModelFieldProps & { includeAgentOnlyModels?: boolean; labelClassName?: string }) {
+  labelClassName = 'font-medium',
+  triggerClassName = 'h-9 rounded-md border border-input bg-transparent px-3 hover:bg-accent/50 aria-expanded:bg-accent/50',
+  itemClassName
+}: ModelFieldProps & {
+  includeAgentOnlyModels?: boolean
+  labelClassName?: string
+  triggerClassName?: string
+  itemClassName?: string
+}) {
   const { t } = useTranslation()
   const [modelLabels, setModelLabels] = useState<ModelLabels>(EMPTY_MODEL_LABELS)
 
@@ -64,7 +71,8 @@ export function CreateModelField({
       modelLabels={modelLabels}
       setModelLabels={setModelLabels}
       onSettingsNavigate={onSettingsNavigate}
-      triggerClassName="h-9 rounded-md border border-input bg-transparent px-3 hover:bg-accent/50 aria-expanded:bg-accent/50"
+      triggerClassName={triggerClassName}
+      itemClassName={itemClassName}
     />
   )
 }

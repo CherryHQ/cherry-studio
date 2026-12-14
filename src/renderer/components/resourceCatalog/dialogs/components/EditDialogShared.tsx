@@ -305,7 +305,8 @@ export function CompactModelField({
   onModelChange,
   onSettingsNavigate,
   layout = 'stacked',
-  triggerClassName
+  triggerClassName,
+  itemClassName
 }: {
   form: UseFormReturn<any>
   name: ModelLabelKey
@@ -328,6 +329,7 @@ export function CompactModelField({
   /** `chip`: the trigger alone, with the label kept for screen readers. */
   layout?: 'stacked' | 'row' | 'chip'
   triggerClassName?: string
+  itemClassName?: string
 }) {
   const { t } = useTranslation()
   const value = form.watch(name)
@@ -352,7 +354,7 @@ export function CompactModelField({
       control={form.control}
       name={name}
       render={({ field }) => (
-        <FormItem className={layout === 'row' ? editDialogFormRowClassName : undefined}>
+        <FormItem className={cn(layout === 'row' ? editDialogFormRowClassName : undefined, itemClassName)}>
           {help ? (
             <FieldLabelWithHelp
               label={label}

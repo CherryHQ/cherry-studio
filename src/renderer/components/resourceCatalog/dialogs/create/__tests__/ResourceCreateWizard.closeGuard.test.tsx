@@ -34,6 +34,15 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }))
 
+vi.mock('@renderer/hooks/useCherryCloudReceipt', () => ({
+  useCherryCloudReceipt: () => ({ receipt: undefined })
+}))
+
+vi.mock('@renderer/hooks/useProvider', () => ({
+  useProviderById: () => ({ provider: undefined }),
+  useProviders: () => ({ providers: [] })
+}))
+
 vi.mock('@renderer/hooks/useModel', () => ({
   useDefaultModel: () => ({ defaultModel: undefined }),
   useModels: () => ({ models: [] }),

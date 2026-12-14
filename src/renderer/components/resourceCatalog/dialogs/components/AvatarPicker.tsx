@@ -63,7 +63,7 @@ type AvatarPickerProps = {
   /** Locks the popover while the caller is applying a change. */
   pending?: boolean
   portalContainer: HTMLElement | null
-  size?: 'sm' | 'md' | 'lg'
+  size?: 'sm' | 'md' | 'lg' | 'entry'
   avatarClassName?: string
   avatarFontSize?: number
 }
@@ -107,9 +107,9 @@ export function AvatarPicker({
   const { t } = useTranslation()
   const inputRef = useRef<HTMLInputElement>(null)
   // 'md' matches the h-8 Input the avatar sits beside in the edit dialogs.
-  const avatarSize = size === 'lg' ? 84 : size === 'sm' ? 36 : 32
-  const fontSize = avatarFontSize ?? (size === 'lg' ? 42 : size === 'sm' ? 18 : 16)
-  const radius = size === 'lg' ? 'rounded-[28%]' : 'rounded-lg'
+  const avatarSize = size === 'lg' ? 84 : size === 'entry' ? 72 : size === 'sm' ? 36 : 32
+  const fontSize = avatarFontSize ?? (size === 'lg' ? 42 : size === 'entry' ? 34 : size === 'sm' ? 18 : 16)
+  const radius = size === 'lg' ? 'rounded-[28%]' : size === 'entry' ? 'rounded-[14px]' : 'rounded-lg'
   const uploadLabel = t('library.config.dialogs.create.avatar_upload')
 
   return (
@@ -122,7 +122,13 @@ export function AvatarPicker({
           disabled={disabled || pending}
           className={cn(
             'min-h-0 rounded-lg p-0 text-foreground shadow-none transition-opacity hover:bg-transparent hover:text-foreground hover:opacity-80 focus-visible:bg-transparent focus-visible:opacity-80',
-            size === 'lg' ? 'size-21 rounded-[28%]' : size === 'sm' ? 'size-9' : 'size-8'
+            size === 'lg'
+              ? 'size-21 rounded-[28%]'
+              : size === 'entry'
+                ? 'size-[72px] rounded-[14px]'
+                : size === 'sm'
+                  ? 'size-9'
+                  : 'size-8'
           )}>
           <AssistantAvatarImage
             src={imageSrc}
