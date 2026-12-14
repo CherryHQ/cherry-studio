@@ -173,6 +173,31 @@ describe('AgentTaskJobHandler', () => {
       await agentTaskJobHandler.onSettled?.(makeSettled({ jobId: 'j1', status: 'failed' }))
 
       expect(audit()).toMatchObject([{ jobId: 'j1', status: 'failed', reason: 'boom' }])
+      expect(mockNotificationService.publishTaskResult).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resultId: 'j1',
+          status: 'failed',
+          errorSummary: 'boom',
+          durationMs: 1000,
+          target: { kind: 'scheduled-task', taskId: 's1', runId: 'j1' }
+        })
+      )
+    })
+
+    // Catches a skipped run notifying, or a run whose record was never written notifying from a stale source.
+    it('notifies only runs whose record settled with a notified status', async () => {
+      vi.mocked(jobService.getById).mockReturnValue({
+        ...makeTerminal('completed', 'j-skipped'),
+        input: { agentId: 'a1' },
+        output: { kind: 'skipped', result: 'Skipped (session busy)', reasonCode: 'session-busy' }
+      })
+      await agentTaskJobHandler.onSettled?.(makeSettled({ jobId: 'j-skipped', status: 'completed' }))
+      vi.mocked(jobService.getById).mockReturnValue(null)
+      vi.mocked(jobService.listRecentTerminalByScheduleId).mockReturnValueOnce([])
+      await agentTaskJobHandler.onSettled?.(makeSettled({ jobId: 'j-unrecorded', status: 'failed' }))
+
+      expect(audit()).toMatchObject([{ jobId: 'j-skipped', status: 'skipped' }])
+      expect(mockNotificationService.publishTaskResult).not.toHaveBeenCalled()
     })
 
     // Catches a missed fire that leaves no record, or one record per missed fire.
@@ -184,7 +209,9 @@ describe('AgentTaskJobHandler', () => {
 
       await agentTaskJobHandler.onMissed?.({ scheduleId: 's1', type: 'agent.task', missedCount: 7, lastFireAt: 1000 })
 
-      expect(audit()).toMatchObject([{ taskId: 's1', agentId: 'a1', status: 'missed', missedCount: 7, jobId: null }])
+      const [missed] = audit()
+      expect(missed).toMatchObject({ taskId: 's1', agentId: 'a1', status: 'missed', missedCount: 7, jobId: null })
+      expect(vi.mocked(agentTaskService.notifyRunChange).mock.calls).toEqual([['s1', missed.id, 'membership']])
       expect(runAgentTask).not.toHaveBeenCalled()
     })
 

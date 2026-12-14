@@ -5,9 +5,11 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { taskMethods } from '@cherrystudio/remote-protocol/agent'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
 import { pinTable } from '@data/db/schemas/pin'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 
@@ -51,7 +53,26 @@ describe('remote task queries', () => {
         scheduledAt: 1000,
         createdAt: 1000,
         finishedAt: 2000,
-        input: {},
+        input: { agentId: 'owner', prompt: 'Summarize', timeoutMinutes: 2, reuseRevision: 0 },
+        ...values
+      })
+      .run()
+  }
+  /** Bring audit records in line with the seeded job rows, as startup reconciliation does. */
+  function reconcileRuns() {
+    dbh.db.transaction((tx) => agentTaskRunService.reconcileWithJobsTx(tx))
+  }
+  function record(taskId: string, id: string, values: Partial<typeof agentTaskRunTable.$inferInsert> = {}) {
+    dbh.db
+      .insert(agentTaskRunTable)
+      .values({
+        id,
+        taskId,
+        agentId: 'owner',
+        trigger: 'schedule',
+        status: 'completed',
+        scheduledAt: 1000,
+        finishedAt: 2000,
         ...values
       })
       .run()
@@ -215,21 +236,42 @@ describe('remote task queries', () => {
     expect(getTask(task('inline', 'x'.repeat(4096)).id).prompt).toEqual({ text: 'x'.repeat(4096) })
   })
 
-  it('bounds legacy summaries at Unicode boundaries and never serializes unknown output', () => {
+  it('bounds summaries at Unicode boundaries and never serializes run output', () => {
     const source = task('summaries')
-    run(source.id, 'long', { output: { result: `${'x'.repeat(198)}🚀tail` } })
-    run(source.id, 'split', { output: { result: `${'x'.repeat(199)}🚀tail` } })
-    run(source.id, 'malformed', { output: { result: 'old\uD83Dtext' } })
-    run(source.id, 'raw', { output: { result: { token: 'private' }, other: 'private' } })
-    run(source.id, 'absent')
+    record(source.id, 'long', { summary: `${'x'.repeat(198)}🚀tail` })
+    record(source.id, 'split', { summary: `${'x'.repeat(199)}🚀tail` })
+    record(source.id, 'malformed', { summary: 'old\uD83Dtext' })
+    record(source.id, 'skip-reason', { status: 'skipped', reason: 'Skipped (session busy)' })
+    run(source.id, 'raw', { output: { kind: 'executed', result: 'private reply', other: 'private' } })
+    record(source.id, 'absent')
+    reconcileRuns()
     expect(getTaskRun(source.id, 'long').summary).toBe(`${'x'.repeat(198)}🚀`)
     expect(getTaskRun(source.id, 'split').summary).toBe('x'.repeat(199))
     expect(getTaskRun(source.id, 'malformed').summary).toBe('old\uFFFDtext')
+    expect(getTaskRun(source.id, 'skip-reason').summary).toBe('Skipped (session busy)')
     expect(getTaskRun(source.id, 'raw').summary).toBeNull()
     expect(getTaskRun(source.id, 'absent').summary).toBeNull()
     const page = listTaskRuns({ taskId: source.id })
     taskMethods['agent.tasks.runs.list'].result.parse(page)
     expect(JSON.stringify(page)).not.toContain('private')
+  })
+
+  // Catches an audit status the published schema lacks reaching remote clients unmapped.
+  it('maps audit-only statuses onto published run states and keeps missed fires out', () => {
+    const source = task('audit statuses')
+    record(source.id, 'coalesced', { status: 'coalesced', reasonCode: 'previous-run-active', reason: 'Still running' })
+    record(source.id, 'interrupted', { status: 'interrupted', reason: 'Task interrupted' })
+    record(source.id, 'missed', { trigger: 'missed', status: 'missed', missedCount: 2, finishedAt: null })
+    expect(getTaskRun(source.id, 'coalesced')).toMatchObject({
+      status: 'completed',
+      outcome: 'skipped',
+      summary: 'Still running'
+    })
+    expect(getTaskRun(source.id, 'interrupted')).toMatchObject({ status: 'failed', failure: { retryable: false } })
+    expect(() => getTaskRun(source.id, 'missed')).toThrow('Resource not found')
+    const page = listTaskRuns({ taskId: source.id })
+    expect(page.items.map((item) => item.runId)).toEqual(['interrupted', 'coalesced'])
+    taskMethods['agent.tasks.runs.list'].result.parse(page)
   })
 
   it('projects actual run states and verifies saved and legacy result locations against the owning Agent', () => {
@@ -262,6 +304,7 @@ describe('remote task queries', () => {
         params: { token: 'secret' }
       }
     })
+    reconcileRuns()
     expect(getTaskRun(source.id, 'running')).toMatchObject({
       status: 'running',
       cancelRequested: true,
@@ -275,11 +318,10 @@ describe('remote task queries', () => {
     })
     expect(getTaskRun(source.id, 'legacy')).toMatchObject({
       outcome: 'executed',
-      summary: 'legacy',
       resultLocation: { kind: 'session', sessionId: readable.id }
     })
     expect(getTaskRun(source.id, 'skipped')).toMatchObject({ outcome: 'skipped', summary: 'done', startedAt: null })
-    expect(getTaskRun(source.id, 'unknown')).toMatchObject({ outcome: 'unknown', summary: 'skipped is only text' })
+    expect(getTaskRun(source.id, 'unknown')).toMatchObject({ outcome: 'executed', summary: null })
     for (const id of ['foreign', 'background'])
       expect(getTaskRun(source.id, id).resultLocation).toEqual({ kind: 'unavailable' })
     const failed = getTaskRun(source.id, 'failed')

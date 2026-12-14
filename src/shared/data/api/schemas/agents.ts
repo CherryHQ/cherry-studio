@@ -12,6 +12,7 @@ import { MAX_HEARTBEAT_TIMEOUT_MINUTES } from '@shared/ai/agentHeartbeat'
 import { AgentPromptOverridesPatchSchema, AgentPromptOverridesSchema } from '@shared/ai/agentPromptSections'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { LocalAgentAccountSchema, LocalAgentConfigurationSchema, LocalAgentRuntimeSchema } from '@shared/ai/localAgent'
+import { AgentTaskRunTriggerSchema } from '@shared/data/api/schemas/agentTaskRuns'
 import { AgentLanguageSchema } from '@shared/data/types/agentLanguage'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import { ServiceTierSelectionSchema, UniqueModelIdSchema } from '@shared/data/types/model'
@@ -236,8 +237,13 @@ export const TaskRunLogEntitySchema = z.strictObject({
   startedAt: z.string(),
   /** null while unfinished and for runs that never started (no queue-wait shown as duration). */
   durationMs: z.number().nullable(),
-  /** Display outcomes. Pending and delayed runs are shown as running. */
-  status: z.enum(['running', 'completed', 'failed', 'cancelled', 'skipped']),
+  /** Display outcomes. Queued runs are shown as running. */
+  status: z.enum(['running', 'completed', 'failed', 'cancelled', 'interrupted', 'skipped', 'coalesced', 'missed']),
+  trigger: AgentTaskRunTriggerSchema,
+  /** Machine-readable reason for a skipped, coalesced, missed or unsuccessful run. */
+  reasonCode: z.string().nullable(),
+  /** How many due times a missed record covers. */
+  missedCount: z.number().int().nullable(),
   result: z.string().nullable().optional(),
   error: z.string().nullable().optional()
 })

@@ -16,6 +16,7 @@ import { jobTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { type AgentTaskRunRecord, agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
@@ -29,13 +30,14 @@ import type {
   TaskRunSummary
 } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity, ListAgentSessionsQuery } from '@shared/data/api/schemas/agentSessions'
+import type { AgentTaskRunStatus } from '@shared/data/api/schemas/agentTaskRuns'
 import {
   AGENT_WORKSPACE_TYPE,
   type AgentSessionWorkspaceSource,
   AgentSessionWorkspaceSourceSchema,
   type AgentWorkspaceReferenceItem
 } from '@shared/data/api/schemas/agentWorkspaces'
-import type { JobScheduleSnapshot, JobSnapshot } from '@shared/data/api/schemas/jobs'
+import type { JobScheduleSnapshot } from '@shared/data/api/schemas/jobs'
 import type { CursorPaginationResponse, DataApiDataChangeEffect, ListOptions } from '@shared/data/api/types'
 
 import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES, HEARTBEAT_PROMPT_SENTINEL } from './agentTaskDefaults'
@@ -56,21 +58,23 @@ type TaskOwnerStateChange = {
   deletedSchedules: JobScheduleSnapshot[]
 }
 
-export type TaskRunRecord = Pick<
-  JobSnapshot,
-  'id' | 'status' | 'createdAt' | 'scheduledAt' | 'startedAt' | 'finishedAt' | 'cancelRequested' | 'error'
-> & {
+/** A run as the remote Task API projects it. Missed fires never ran, so they are not runs there. */
+export type TaskRunRecord = {
+  id: string
   taskId: string
+  status: Exclude<AgentTaskRunStatus, 'missed'>
+  createdAt: string
+  scheduledAt: string
+  startedAt: string | null
+  finishedAt: string | null
+  cancelRequested: boolean
   summary: string | null
-  outcome: 'executed' | 'skipped' | 'unknown'
+  /** Why the run was skipped, coalesced or did not complete. */
+  reason: string | null
   resultLocation: { kind: 'none' } | { kind: 'session'; sessionId: string } | { kind: 'unavailable' }
 }
 
-function taskRunSessionId(job: JobSnapshot): string | null {
-  const saved = job.metadata.sessionId
-  const legacy = isPlainRecord(job.output) ? job.output.sessionId : undefined
-  return typeof saved === 'string' ? saved : typeof legacy === 'string' ? legacy : null
-}
+const REMOTE_EXCLUDED_RUN_STATUSES = ['missed'] as const satisfies readonly AgentTaskRunStatus[]
 
 function normalizeAgentTaskTemplate(value: unknown): AgentTaskJobInputTemplate | null {
   if (typeof value !== 'object' || value === null) return null
@@ -528,13 +532,8 @@ export class AgentTaskService {
   }
 
   getTaskLogs(taskId: string, options: ListOptions = {}): { logs: TaskRunLogEntity[]; total: number } {
-    const sliced = jobService.list({ scheduleId: taskId, limit: options.limit, offset: options.offset })
-    const total = jobService.count({ scheduleId: taskId })
-
-    return {
-      logs: sliced.map((j) => this.toTaskRunLogEntity(j)),
-      total
-    }
+    const { runs, total } = agentTaskRunService.listByTask(taskId, options)
+    return { logs: runs.map((run) => this.toTaskRunLogEntity(run)), total }
   }
 
   listTaskSessions(
@@ -549,22 +548,25 @@ export class AgentTaskService {
   listTaskRuns(taskId: string, options: { limit: number; offset?: number }): { runs: TaskRunRecord[]; total: number } {
     const task = this.getTaskById(taskId)
     if (!task) throw DataApiErrorFactory.notFound('Task', taskId)
-    const filter = { type: AGENT_TASK_TYPE, scheduleId: taskId }
-    const jobs = jobService.list({ ...filter, limit: Math.min(options.limit, 100), offset: options.offset })
-    return { runs: this.toTaskRunRecords(task, jobs), total: jobService.count(filter) }
+    const { runs, total } = agentTaskRunService.listByTask(taskId, {
+      limit: Math.min(options.limit, 100),
+      offset: options.offset,
+      excludeStatuses: REMOTE_EXCLUDED_RUN_STATUSES
+    })
+    return { runs: this.toTaskRunRecords(task, runs), total }
   }
 
   getTaskRun(taskId: string, runId: string): TaskRunRecord {
     const task = this.getTaskById(taskId)
     if (!task) throw DataApiErrorFactory.notFound('Task', taskId)
-    const job = jobService.getById(runId)
-    if (!job || job.type !== AGENT_TASK_TYPE || job.scheduleId !== taskId)
-      throw DataApiErrorFactory.notFound('Task run', runId)
-    return this.toTaskRunRecords(task, [job])[0]
+    const run = agentTaskRunService.getByTask(taskId, runId)
+    const [record] = run ? this.toTaskRunRecords(task, [run]) : []
+    if (!record) throw DataApiErrorFactory.notFound('Task run', runId)
+    return record
   }
 
-  private toTaskRunRecords(task: ScheduledTaskEntity, jobs: JobSnapshot[]): TaskRunRecord[] {
-    const ids = [...new Set(jobs.flatMap((job) => taskRunSessionId(job) ?? []))]
+  private toTaskRunRecords(task: ScheduledTaskEntity, runs: AgentTaskRunRecord[]): TaskRunRecord[] {
+    const ids = [...new Set(runs.flatMap((run) => run.runSessionId ?? []))]
     const readable = new Set(
       ids.length === 0
         ? []
@@ -572,28 +574,28 @@ export class AgentTaskService {
             .listByCursor({ scope: 'all-conversations', agentId: task.agentId, ids, limit: 100 })
             .items.map((session) => session.id)
     )
-    return jobs.map((job) => {
-      const sessionId = taskRunSessionId(job)
-      const output = isPlainRecord(job.output) ? job.output : null
-      const kind = output?.kind
-      return {
-        id: job.id,
-        taskId: task.id,
-        status: job.status,
-        createdAt: job.createdAt,
-        scheduledAt: job.scheduledAt,
-        startedAt: job.startedAt,
-        finishedAt: job.finishedAt,
-        cancelRequested: job.cancelRequested,
-        error: job.error,
-        summary: typeof output?.result === 'string' ? output.result : null,
-        outcome: kind === 'executed' || kind === 'skipped' ? kind : 'unknown',
-        resultLocation: !sessionId
-          ? { kind: 'none' }
-          : readable.has(sessionId)
-            ? { kind: 'session', sessionId }
-            : { kind: 'unavailable' }
-      }
+    return runs.flatMap((run): TaskRunRecord[] => {
+      if (run.status === 'missed') return []
+      const sessionId = run.runSessionId
+      return [
+        {
+          id: run.id,
+          taskId: task.id,
+          status: run.status,
+          createdAt: timestampToISO(run.createdAt),
+          scheduledAt: timestampToISO(run.scheduledAt),
+          startedAt: run.startedAt === null ? null : timestampToISO(run.startedAt),
+          finishedAt: run.finishedAt === null ? null : timestampToISO(run.finishedAt),
+          cancelRequested: run.cancelRequested,
+          summary: run.summary,
+          reason: run.reason,
+          resultLocation: !sessionId
+            ? { kind: 'none' }
+            : readable.has(sessionId)
+              ? { kind: 'session', sessionId }
+              : { kind: 'unavailable' }
+        }
+      ]
     })
   }
 
@@ -631,46 +633,31 @@ export class AgentTaskService {
     }
   }
 
-  private toTaskRunLogEntity(job: JobSnapshot): TaskRunLogEntity {
-    const output = job.output
-    const sessionId = taskRunSessionId(job)
-    const startedAt = job.startedAt ?? job.scheduledAt
-    // A cancel-requested row's fate is sealed (live cancel and startup recovery
-    // both end it as cancelled) — show the outcome before the row settles.
-    const provisionalCancel = job.cancelRequested && !job.finishedAt
-
-    // Queued jobs are already in flight. Completed jobs can also record a skipped outcome.
-    const status: TaskRunLogEntity['status'] = provisionalCancel
+  private toTaskRunLogEntity(run: AgentTaskRunRecord): TaskRunLogEntity {
+    // Live cancel and startup recovery both end a cancel-requested run as cancelled, so show that early.
+    // Queued runs are already in flight and show as running.
+    const status: TaskRunLogEntity['status'] = run.cancelRequested
       ? 'cancelled'
-      : job.status === 'pending' || job.status === 'delayed'
+      : run.status === 'queued'
         ? 'running'
-        : job.status === 'completed' && isPlainRecord(output) && output.kind === 'skipped'
-          ? 'skipped'
-          : job.status
-
-    // Cancelled runs end at the cancel-request time — recovery stamps finishedAt
-    // at sweep time, up to a process lifetime after the run actually stopped.
-    const endIso = status === 'cancelled' ? (job.cancelRequestedAt ?? job.finishedAt) : job.finishedAt
-    // NaN (never started / unfinished / corrupt row) flows through the
-    // isFinite check as durationMs = null — no duration, not queue-wait time.
-    const startedMs = job.startedAt ? Date.parse(job.startedAt) : NaN
-    const endMs = endIso ? Date.parse(endIso) : NaN
-    const durationMs = Number.isFinite(endMs - startedMs) ? Math.max(0, endMs - startedMs) : null
+        : run.status
+    const endMs = run.cancelRequested ? run.cancelRequestedAt : run.finishedAt
+    const durationMs = run.startedAt !== null && endMs !== null ? Math.max(0, endMs - run.startedAt) : null
+    const settledWithoutResult = status === 'failed' || status === 'interrupted' || status === 'cancelled'
 
     return {
-      id: job.id,
-      scheduleId: job.scheduleId ?? '',
-      sessionId,
-      startedAt,
+      id: run.id,
+      scheduleId: run.taskId,
+      sessionId: run.runSessionId,
+      // A missed record has no start; it is placed when the miss was detected, not at the last run before it.
+      startedAt: timestampToISO(run.startedAt ?? run.scheduledAt),
       durationMs,
       status,
-      result:
-        isPlainRecord(output) && typeof output.result === 'string'
-          ? output.result
-          : output != null
-            ? JSON.stringify(output)
-            : null,
-      error: job.error?.message ?? null
+      trigger: run.trigger,
+      reasonCode: run.reasonCode,
+      missedCount: run.missedCount,
+      result: run.summary ?? (status === 'skipped' || status === 'coalesced' ? run.reason : null),
+      error: settledWithoutResult ? run.reason : null
     }
   }
 }

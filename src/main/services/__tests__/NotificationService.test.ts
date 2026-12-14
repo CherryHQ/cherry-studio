@@ -1389,7 +1389,8 @@ describe('NotificationService', () => {
           scheduleId: 'schedule-result',
           scheduledAt: now - 1000,
           finishedAt: scenario === 'missing-finish' ? null : now,
-          input: {},
+          // Run notifications read the run audit, which records only jobs that name their Agent.
+          input: { agentId: 'a' },
           output: { kind: scenario === 'skipped' ? 'skipped' : 'executed', result: 'Completed' }
         })
         .run()
@@ -1442,7 +1443,7 @@ describe('NotificationService', () => {
           scheduleId: 'schedule-result',
           scheduledAt: now - 1000,
           finishedAt: now,
-          input: {},
+          input: { agentId: 'a' },
           cancelRequested,
           metadata,
           error: { code: 'JOB_HANDLER_THREW', message: '403 用户额度不足', retryable: false }
