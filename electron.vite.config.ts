@@ -198,6 +198,36 @@ export const mainResolveAlias = {
   '@test-helpers': resolve('tests/helpers')
 }
 
+// Emit opted-in module workers as renderer entries so both can import the same grammars and WASM.
+export const rendererWorkerEntriesPlugin = (): Plugin => {
+  const prefix = '\0cherry-worker-url:'
+  const vitePreload = '\0vite/preload-helper.js'
+  const sharedPreload = '\0cherry-preload-helper'
+
+  return {
+    name: 'cherry-renderer-worker-entries',
+    apply: 'build',
+    enforce: 'pre',
+    async resolveId(source, importer) {
+      if (source === vitePreload && importer !== sharedPreload) return sharedPreload
+      if (!source.endsWith('.worker.ts?worker&url')) return
+      const worker = await this.resolve(source.slice(0, -'?worker&url'.length), importer)
+      return worker ? prefix + worker.id : null
+    },
+    load(id) {
+      // The same chunk can run in a page or a worker. Vite's helper needs document
+      // for preloading and window for reporting rejected imports, even with no deps.
+      if (id === sharedPreload) {
+        return `import { __vitePreload as preload } from ${JSON.stringify(vitePreload)}
+          export const __vitePreload = typeof document === 'undefined' ? load => load() : preload`
+      }
+      if (!id.startsWith(prefix)) return
+      const ref = this.emitFile({ type: 'chunk', id: id.slice(prefix.length) })
+      return `export default import.meta.ROLLUP_FILE_URL_${ref}`
+    }
+  }
+}
+
 const releaseMetadataPlugin = (): Plugin => {
   const { readReleaseMetadata, renderReleaseMetadataScript } = createRequire(import.meta.url)(
     './scripts/release/release-metadata.js'
@@ -249,15 +279,16 @@ const rendererOutDir =
     ? resolve(process.env.CHERRY_BUILD_OUT_DIR)
     : undefined
 
+// Build the windows that share document previews in the same module graph.
 const RENDERER_MAIN_INPUTS = {
   index: resolve(__dirname, 'src/renderer/windows/main/index.html'),
-  subWindow: resolve(__dirname, 'src/renderer/windows/subWindow/index.html')
+  subWindow: resolve(__dirname, 'src/renderer/windows/subWindow/index.html'),
+  quickAssistant: resolve(__dirname, 'src/renderer/windows/quickAssistant/index.html'),
+  selectionAction: resolve(__dirname, 'src/renderer/windows/selection/action/index.html'),
+  selectionAgent: resolve(__dirname, 'src/renderer/windows/selection/agent/index.html')
 }
 const RENDERER_AUX_INPUTS = {
-  quickAssistant: resolve(__dirname, 'src/renderer/windows/quickAssistant/index.html'),
   selectionToolbar: resolve(__dirname, 'src/renderer/windows/selection/toolbar/index.html'),
-  selectionAction: resolve(__dirname, 'src/renderer/windows/selection/action/index.html'),
-  selectionAgent: resolve(__dirname, 'src/renderer/windows/selection/agent/index.html'),
   selectionCapsule: resolve(__dirname, 'src/renderer/windows/selection/capsule/index.html'),
   databaseUpgrade: resolve(__dirname, 'src/renderer/windows/databaseUpgrade/index.html'),
   legacyUpgrade: resolve(__dirname, 'src/renderer/windows/legacyUpgrade/index.html'),
@@ -348,6 +379,7 @@ const allConfigs: UserConfig = {
           warn(warning)
         }
       },
+      minify: isProd ? 'oxc' : false,
       sourcemap: sentrySourceMap
     },
     optimizeDeps: {
@@ -367,6 +399,7 @@ const allConfigs: UserConfig = {
       ...(preloadOutDir ? { outDir: preloadOutDir, emptyOutDir: true } : {}),
       externalizeDeps: false,
       isolatedEntries: true,
+      minify: isProd ? 'oxc' : false,
       sourcemap: sentrySourceMap,
       rolldownOptions: {
         experimental: {
@@ -396,6 +429,7 @@ const allConfigs: UserConfig = {
       __CHERRY_EXTERNAL_UI_ICONS__: JSON.stringify(process.env.CHERRY_EXTERNAL_UI_ICONS === 'true')
     },
     plugins: [
+      rendererWorkerEntriesPlugin(),
       releaseMetadataPlugin(),
       uiContractPlugin(),
       ...(rendererGroup === 'aux'
@@ -478,6 +512,7 @@ const allConfigs: UserConfig = {
     },
     build: {
       ...(rendererOutDir ? { outDir: rendererOutDir, emptyOutDir: true } : {}),
+      minify: isProd ? 'oxc' : false,
       sourcemap: sentrySourceMap,
       target: 'esnext', // for build
       rolldownOptions: {
