@@ -18,6 +18,9 @@
  * - {@link registerDocumentTools} (`…__to_markdown`) — converts workspace, agent-data, and
  *   session-attachment documents with Cherry's bundled converter and writes agent-private
  *   temporary Markdown.
+ * - {@link registerMiniAppTools} (`…__mini_app`, `…__miniapp-browser`) — validates, previews,
+ *   inspects and closes agent-authored Mini Apps and drives the bound preview page, wrapping
+ *   the same runtime-agnostic cores the AI-SDK builtin tools use.
  *
  * The factory runs once per connection, so runtime-dependent tool surfaces (the painting
  * model's generate_image schema, kb_* visibility, notify recipients) are decided there.
@@ -67,11 +70,13 @@ import {
 import { type AutonomyToolsContext, registerAutonomyTools } from './cherryAutonomyTools'
 import { registerCliTools } from './cherryCliTools'
 import { type KnowledgeToolsContext, registerKnowledgeTools } from './cherryKnowledgeTools'
+import { type MiniAppToolsContext, registerMiniAppTools } from './cherryMiniAppTools'
 import { recordReportedArtifacts, type ReportArtifactsContext } from './cherryReportArtifacts'
 
 export type CherryToolsOptions = AutonomyToolsContext &
   KnowledgeToolsContext &
-  CherryDocumentContext & {
+  CherryDocumentContext &
+  MiniAppToolsContext & {
     /** Offer `render_ui`; see `resolveAgentMcpToolExposure`. */
     genUiEnabled?: boolean
   }
@@ -167,5 +172,6 @@ export function createCherryToolsServer(options: CherryToolsOptions): McpServer 
   registerAutonomyTools(server, options)
   registerCliTools(server)
   registerDocumentTools(server, options)
+  registerMiniAppTools(server, options)
   return server
 }
