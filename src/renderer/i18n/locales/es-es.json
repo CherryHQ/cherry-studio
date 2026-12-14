@@ -613,6 +613,7 @@
   "agent.toolPermission.decisionDenied": "Rechazado",
   "agent.toolPermission.error.sendFailed": "No se pudo enviar tu decisión. Por favor, inténtalo de nuevo.",
   "agent.toolPermission.inputPreview": "Vista previa de entrada de herramienta",
+  "agent.toolPermission.knowledge.baseRoot": "{{name}} (raíz)",
   "agent.toolPermission.knowledge.destinations": "Carpetas de destino de la base de conocimientos",
   "agent.toolPermission.knowledge.root": "Raíz de la base de conocimientos",
   "agent.toolPermission.pendingBadge": "Pendiente",

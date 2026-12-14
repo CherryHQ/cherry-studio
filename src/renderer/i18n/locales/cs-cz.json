@@ -613,6 +613,7 @@
   "agent.toolPermission.decisionDenied": "Zamítnuto",
   "agent.toolPermission.error.sendFailed": "Rozhodnutí se nepodařilo odeslat. Zkuste to prosím znovu.",
   "agent.toolPermission.inputPreview": "Náhled vstupu nástroje",
+  "agent.toolPermission.knowledge.baseRoot": "{{name}} (kořen)",
   "agent.toolPermission.knowledge.destinations": "Cílové složky znalostní báze",
   "agent.toolPermission.knowledge.root": "Kořen znalostní báze",
   "agent.toolPermission.pendingBadge": "Čeká",

@@ -613,6 +613,7 @@
   "agent.toolPermission.decisionDenied": "Đã từ chối",
   "agent.toolPermission.error.sendFailed": "Không thể gửi quyết định của bạn. Vui lòng thử lại.",
   "agent.toolPermission.inputPreview": "Xem trước đầu vào công cụ",
+  "agent.toolPermission.knowledge.baseRoot": "{{name}} (thư mục gốc)",
   "agent.toolPermission.knowledge.destinations": "Thư mục đích trong cơ sở tri thức",
   "agent.toolPermission.knowledge.root": "Thư mục gốc của cơ sở tri thức",
   "agent.toolPermission.pendingBadge": "Đang chờ xử lý",

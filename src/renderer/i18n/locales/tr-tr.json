@@ -613,6 +613,7 @@
   "agent.toolPermission.decisionDenied": "Reddedildi",
   "agent.toolPermission.error.sendFailed": "Karar gönderilemedi. Lütfen tekrar deneyin.",
   "agent.toolPermission.inputPreview": "Araç girdisi önizlemesi",
+  "agent.toolPermission.knowledge.baseRoot": "{{name}} (kök klasör)",
   "agent.toolPermission.knowledge.destinations": "Bilgi bankasındaki hedef klasörler",
   "agent.toolPermission.knowledge.root": "Bilgi bankasının kök klasörü",
   "agent.toolPermission.pendingBadge": "Beklemede",

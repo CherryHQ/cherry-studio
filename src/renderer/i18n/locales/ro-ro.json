@@ -613,6 +613,7 @@
   "agent.toolPermission.decisionDenied": "Respins",
   "agent.toolPermission.error.sendFailed": "Nu s-a putut trimite decizia ta. Te rugăm să încerci din nou.",
   "agent.toolPermission.inputPreview": "Previzualizare intrare instrument",
+  "agent.toolPermission.knowledge.baseRoot": "{{name}} (rădăcină)",
   "agent.toolPermission.knowledge.destinations": "Dosare de destinație din baza de cunoștințe",
   "agent.toolPermission.knowledge.root": "Rădăcina bazei de cunoștințe",
   "agent.toolPermission.pendingBadge": "În așteptare",

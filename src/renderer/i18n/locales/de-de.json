@@ -613,6 +613,7 @@
   "agent.toolPermission.decisionDenied": "Abgelehnt",
   "agent.toolPermission.error.sendFailed": "Ihre Entscheidung konnte nicht gesendet werden. Bitte versuchen Sie es erneut.",
   "agent.toolPermission.inputPreview": "Vorschau der Werkzeugeingabe",
+  "agent.toolPermission.knowledge.baseRoot": "{{name}} (Stammordner)",
   "agent.toolPermission.knowledge.destinations": "Zielordner der Wissensdatenbank",
   "agent.toolPermission.knowledge.root": "Stammordner der Wissensdatenbank",
   "agent.toolPermission.pendingBadge": "Ausstehend",

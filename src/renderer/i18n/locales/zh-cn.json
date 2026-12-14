@@ -613,6 +613,7 @@
   "agent.toolPermission.decisionDenied": "已拒绝",
   "agent.toolPermission.error.sendFailed": "发送您的决定失败，请重试。",
   "agent.toolPermission.inputPreview": "工具输入预览",
+  "agent.toolPermission.knowledge.baseRoot": "{{name}} (根目录)",
   "agent.toolPermission.knowledge.destinations": "知识库写入位置",
   "agent.toolPermission.knowledge.root": "知识库根目录",
   "agent.toolPermission.pendingBadge": "待确认",

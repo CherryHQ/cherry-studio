@@ -613,6 +613,7 @@
   "agent.toolPermission.decisionDenied": "ถูกปฏิเสธ",
   "agent.toolPermission.error.sendFailed": "ไม่สามารถส่งการตัดสินใจของคุณ โปรดลองอีกครั้ง",
   "agent.toolPermission.inputPreview": "พรีวิวอินพุตเครื่องมือ",
+  "agent.toolPermission.knowledge.baseRoot": "{{name}} (โฟลเดอร์ราก)",
   "agent.toolPermission.knowledge.destinations": "โฟลเดอร์ปลายทางในฐานความรู้",
   "agent.toolPermission.knowledge.root": "โฟลเดอร์รากของฐานความรู้",
   "agent.toolPermission.pendingBadge": "รอดำเนินการ",

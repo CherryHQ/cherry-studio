@@ -613,6 +613,7 @@
   "agent.toolPermission.decisionDenied": "거부됨",
   "agent.toolPermission.error.sendFailed": "결정을 전송하지 못했습니다. 다시 시도하세요.",
   "agent.toolPermission.inputPreview": "도구 입력 미리보기",
+  "agent.toolPermission.knowledge.baseRoot": "{{name}} (루트)",
   "agent.toolPermission.knowledge.destinations": "지식 베이스 대상 폴더",
   "agent.toolPermission.knowledge.root": "지식 베이스 루트",
   "agent.toolPermission.pendingBadge": "대기 중",
