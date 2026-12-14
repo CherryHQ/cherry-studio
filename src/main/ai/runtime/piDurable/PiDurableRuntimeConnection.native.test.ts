@@ -1842,7 +1842,15 @@ describe('desktop Pi Durable connection', () => {
           })()
         }
       )
+      const storage = application.get('AgentWorkspaceStorageService')
+      const orphan = join(application.getPath('feature.agents.system_workspaces'), '2026-10-14', uuid())
+      mkdirSync(orphan, { recursive: true })
+      writeFileSync(join(orphan, 'data'), 'retained')
+      const sweep = () => storage.reclaimOrphanWorkspace(orphan, { now: Date.now() + 60000, freshnessGateMs: 0 })
+      expect(await storage.cleanupStatus()).toMatchObject({ count: 0 })
+      const recoveryStart = connections.length
       await driver.recoverWork()
+      expect(await sweep()).toEqual([])
       await Promise.all([...sinks.values()].map((events) => done(events, 5000)))
       const status = async (id: string, context: string, inputId: string) => {
         const result = await lookupNativeInput(id, context, inputId)
@@ -1864,6 +1872,12 @@ describe('desktop Pi Durable connection', () => {
       })
       expect(text(sinks.get(primaryId)!)).toContain('reply to primary prompt')
       expect(text(sinks.get(secondaryId)!)).toContain('reply to secondary prompt')
+      const recovered = connections.splice(recoveryStart)
+      expect(recovered).toHaveLength(2)
+      await recovered[0].close()
+      expect(await sweep()).toEqual([])
+      await recovered[1].close()
+      expect(await sweep()).toContain(orphan)
     } finally {
       transport.createAgentObjectTransports = routes
     }
