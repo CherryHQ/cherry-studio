@@ -124,3 +124,27 @@ describe('MiniMax M3.1 Flash catalog', () => {
     })
   })
 })
+
+describe('MiniMax DeepSeek-Flash catalog', () => {
+  it('exposes DeepSeek-Flash with turn-offable thinking', () => {
+    // id must stay minimax-deepseek-flash: normalizeModelId('DeepSeek-Flash') collides with DeepSeek's deepseek-flash
+    expect(loader.findModel('minimax-deepseek-flash')).toMatchObject({
+      name: 'DeepSeek-Flash',
+      contextWindow: 1_000_000,
+      maxOutputTokens: 393_216,
+      inputModalities: ['text', 'image'],
+      outputModalities: ['text'],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['none', ...efforts], default: 'max' }]
+      }
+    })
+  })
+
+  it('maps minimax-deepseek-flash to DeepSeek-Flash on MiniMax providers', () => {
+    for (const providerId of ['minimax', 'minimax-global']) {
+      expect(loader.findOverride(providerId, 'minimax-deepseek-flash')).toMatchObject({
+        apiModelId: 'DeepSeek-Flash'
+      })
+    }
+  })
+})
