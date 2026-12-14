@@ -398,6 +398,13 @@ export const REGRESSION_CASES = [
     capabilities: []
   },
   {
+    id: 'MP-34',
+    title: 'Knowledge base citations and attachment exclusion',
+    tasks: ['daily-20261214', 'chat-core'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
     id: 'MP-31',
     title: 'Upload and parse document attachments',
     tasks: ['chat-core'],
