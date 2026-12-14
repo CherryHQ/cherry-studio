@@ -11,7 +11,15 @@ import { isDeepStrictEqual } from 'node:util'
 
 import type { UIMessageChunk } from 'ai'
 
-import type { AdapterState, ContentBlockState, IStreamAdapter, StreamAdapterOptions } from '../interfaces'
+import { REPORTED_OUTPUT_USAGE_KEY, type ProviderReportedOutputUsage } from '@shared/ai/reportedOutputUsage'
+
+import type {
+  AdapterState,
+  ContentBlockState,
+  GatewayUsageMetadata,
+  IStreamAdapter,
+  StreamAdapterOptions
+} from '../interfaces'
 
 function serializeToolArguments(input: unknown, allowRawString = false): string {
   if (allowRawString && typeof input === 'string') {
@@ -52,11 +60,14 @@ export function remainingToolArguments(streamed: string, input: unknown, allowRa
  */
 export abstract class BaseStreamAdapter<TOutputEvent> implements IStreamAdapter<TOutputEvent> {
   protected state: AdapterState
+  protected reportedOutputUsage?: ProviderReportedOutputUsage
+  private readonly exposeReportedOutputUsage: boolean
   /** Events produced by the current `processChunk`/`finalize`, drained by the active driver. */
   private pendingEvents: TOutputEvent[] = []
   private transformStream: TransformStream<UIMessageChunk, TOutputEvent>
 
   constructor(options: StreamAdapterOptions) {
+    this.exposeReportedOutputUsage = options.exposeReportedOutputUsage === true
     this.state = this.createInitialState(options)
     this.transformStream = this.createTransformStream()
   }
@@ -139,6 +150,11 @@ export abstract class BaseStreamAdapter<TOutputEvent> implements IStreamAdapter<
     ) {
       throw new Error(chunk.errorText)
     }
+    if (chunk.type === 'message-metadata' || chunk.type === 'finish') {
+      const metadata = chunk.messageMetadata as GatewayUsageMetadata | undefined
+      if (this.exposeReportedOutputUsage && metadata?.reportedOutputUsage)
+        this.reportedOutputUsage = { ...metadata.reportedOutputUsage }
+    }
     this.emitMessageStart()
     const opening = this.drainPending()
     this.processChunk(chunk)
@@ -181,7 +197,12 @@ export abstract class BaseStreamAdapter<TOutputEvent> implements IStreamAdapter<
    * (TransformStream transform/flush, or the push API) drains it.
    */
   protected emit(event: TOutputEvent): void {
-    this.pendingEvents.push(event)
+    // Keep normalized protocol totals and provider count presence separate.
+    this.pendingEvents.push(
+      this.reportedOutputUsage
+        ? Object.assign({}, event, { [REPORTED_OUTPUT_USAGE_KEY]: { ...this.reportedOutputUsage } })
+        : event
+    )
   }
 
   /**

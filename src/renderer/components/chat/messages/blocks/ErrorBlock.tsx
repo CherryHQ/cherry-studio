@@ -180,6 +180,9 @@ const MessageErrorInfo: React.FC<{
       ? `error.${errorI18nKey}`
       : ''
   const hasAppOwnedI18nKey = appOwnedErrorKey !== '' && i18n.exists(appOwnedErrorKey)
+  const detailI18nKey = (error as Record<string, unknown> | undefined)?.detailI18nKey
+  const hasAppOwnedDetail =
+    typeof detailI18nKey === 'string' && detailI18nKey !== '' && i18n.exists(`error.${detailI18nKey}`)
   const useAppOwnedHeading =
     hasAppOwnedI18nKey && (isOutputTruncation || (!errorProviderId && !t(appOwnedErrorKey).includes('<provider>')))
 
@@ -354,7 +357,7 @@ const MessageErrorInfo: React.FC<{
       </div>
 
       {/* Description */}
-      {!(isOutputTruncation && hasAppOwnedI18nKey) && (
+      {!(isOutputTruncation && hasAppOwnedI18nKey && !hasAppOwnedDetail) && (
         <div
           className="ml-5.75 line-clamp-3 text-xs leading-normal [overflow-wrap:anywhere] [&_a]:text-link"
           style={{ color: ERROR_DESCRIPTION_COLOR }}>
