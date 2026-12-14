@@ -255,12 +255,16 @@ export class AgentLifecycleService extends BaseService {
 
   async retryWorkspaceCleanup(id: string): Promise<{ status: 'confirmed' | 'unconfirmed' | 'unavailable' }> {
     const storage = application.get('AgentWorkspaceStorageService')
-    if (await storage.retryUsageJournal(id)) return { status: 'confirmed' }
     const record = (await storage.listUnconfirmedUsage()).find((item) => item.id === id)
     if (!record) {
       return { status: (await storage.cleanupStatus()).recoveryFailed ? 'unavailable' : 'confirmed' }
     }
     const owner = record.owner
+    if (owner.kind === 'runtime' && (await application.get('AgentSessionRuntimeService').retryWorkspaceCleanup(id))) {
+      await storage.releaseUsage(id)
+      return { status: 'confirmed' }
+    }
+    if (await storage.retryUsageJournal(id)) return { status: 'confirmed' }
     if (owner.kind === 'terminal') {
       const terminal = application.get('TerminalService')
       const resource = terminal
@@ -280,10 +284,6 @@ export class AgentLifecycleService extends BaseService {
         crypto.randomUUID()
       )
       if (receipt.kind !== 'resource' || receipt.resource.cleanup !== 'confirmed') return { status: 'unconfirmed' }
-      await storage.releaseUsage(id)
-      return { status: 'confirmed' }
-    }
-    if (owner.kind === 'runtime' && (await application.get('AgentSessionRuntimeService').retryWorkspaceCleanup(id))) {
       await storage.releaseUsage(id)
       return { status: 'confirmed' }
     }

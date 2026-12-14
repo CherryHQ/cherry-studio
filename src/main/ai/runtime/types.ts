@@ -446,6 +446,8 @@ export interface AgentSessionRuntimeDriver {
   readonly workspaceRelocation?: RuntimeWorkspaceRelocation
   /** Restore persisted runtime history after generic fork, crash and delivery recovery. */
   recoverSessions?(): Promise<void>
+  /** Retry a failed recovery that never produced a session connection. */
+  retryWorkspaceCleanup?(usageId: string): Promise<boolean>
   recoverWork?(blocked: ReadonlySet<string>, canWrite: () => boolean): Promise<void>
   fork?(input: RuntimeForkInput): Promise<RuntimeForkResult>
   /** Validate the opaque checkpoint and its claimed product binding when supplied. */
