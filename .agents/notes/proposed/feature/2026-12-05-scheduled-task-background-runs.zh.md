@@ -76,7 +76,7 @@ Status: proposed
 - 系统工作区改为可按引用共享。一个会话可以引用另一个会话的系统工作区而不拥有它：运行会话引用绑定对话的工作区（§2），报告对话引用其运行会话的工作区（§4）。只有在没有任何存活会话引用时，归档和永久删除才会打包或删除系统工作区；最后一个引用释放时的行为与现在相同。与其他写入者一样，运行不会在正被归档转换的工作区中启动。用户工作区本来就是共享的，不受影响。
 - 面向用户的 fork 继续复制，因为 fork 出来的对话是一个独立分支，它的文件不应在源对话之下被改动。
 - 工作区环境本来就按引用共享：会话行带有 `environmentId`，面向用户的 fork 沿用源会话的环境，只有没有任何会话行引用时环境才会被释放（[AgentWorkspaceEnvironmentService.ts](../../../../src/main/data/services/AgentWorkspaceEnvironmentService.ts) 中的 `listUnreferenced`）。运行会话沿用绑定对话的 `environmentId`，报告对话沿用其运行会话的 `environmentId`，因此环境这边不需要改动。
-- 使用已有会话的任务，其绑定对话与普通智能体对话一同出现在列表、搜索和最近对话恢复中：`ordinaryConversationFilter` 放行复用目标。报告对话是没有 `taskId` 的普通对话。运行会话是 `background`，从不出现在列表中。历史上的逐次运行对话保留其 `taskId`，仍不出现在普通列表中。
+- 使用已有会话的任务，其绑定对话与普通智能体对话一同出现在列表、搜索和最近对话恢复中：`ordinaryConversationFilter` 放行复用目标。报告对话是没有 `taskId` 的普通对话。任务不再复用该对话时，解绑会同时清空它的 `taskId` 和 `isTaskReuseTarget`，它因此仍是普通对话。运行会话是 `background`，从不出现在列表中。历史上的逐次运行对话保留其 `taskId`，仍不出现在普通列表和最近对话恢复中；搜索本就覆盖所有对话，仍能找到它们。
 - 用户在这两种对话中发送的消息都是普通的对话活动，不会改变任务的提示词或调度。
 
 ### 7. 运行审计：`agent_task_run` 表
@@ -101,8 +101,8 @@ Status: proposed
 | `summary` | 写给用户的一句话概要（§3）；运行未完成或没有给出有效结果时为空 |
 
 - 写入点：在入队、开始、结束和转述时按 `jobId` upsert。`onMissed` 在每次启动补跑检测时写一行 `missed`，带上 `missedCount`（错过的触发时间个数）和 `lastFireAt`，且不执行任何运行。启动时，一次对账会用尚存的 job 行修复丢失了终态写入的行。
-- 保留期：审计行保留 180 天。已完成运行的会话在报告被接受投递、或运行以无报告结束后，立即通过现有的永久删除会话路径删除。投递位于接收方对话中，只以软引用记录发送方（[agentSessionMessage.ts](../../../../src/main/data/db/schemas/agentSessionMessage.ts) 的 `deliverySenderSessionId`），因此删除后仍然存在。失败运行的会话（包括超时和中断）保留 7 天，以便从运行记录排查失败，之后以同样方式删除。审计行保留并清空 `runSessionId`。删除运行会话从不删除仍被其他会话引用的工作区（§6），保留期清理也从不删除绑定对话或报告对话。由 `AgentJobsService` 拥有的周期清理以有界批次执行 7 天和 180 天的限制，并删除因崩溃而没能立即删除的已完成运行会话。这些数值是常量，#27567 可以调整。
-- 删除任务会删除其审计行，并永久删除其运行会话。报告对话属于用户，予以保留。绑定的对话沿用现在的归档行为，直到 #27567 另作决定。
+- 保留期：审计行保留 180 天。已完成运行的会话在报告被接受投递、或运行以无报告结束后，立即通过现有的永久删除会话路径删除。投递位于接收方对话中，只以软引用记录发送方（[agentSessionMessage.ts](../../../../src/main/data/db/schemas/agentSessionMessage.ts) 的 `deliverySenderSessionId`），因此删除后仍然存在。未完成运行的会话（包括失败、超时、中断和取消）保留 7 天，以便从运行记录排查失败，之后以同样方式删除。报告没能被接受的已完成运行，其会话同样处理。审计行保留并清空 `runSessionId`。删除运行会话从不删除仍被其他会话引用的工作区（§6），保留期清理也从不删除绑定对话或报告对话。由 `AgentJobsService` 拥有的周期清理以有界批次执行 7 天和 180 天的限制，并删除因崩溃而没能立即删除的已完成运行会话。这些数值是常量，#27567 可以调整。
+- 删除任务会删除其审计行，并永久删除其运行会话，仍在其中运行的工作会被中止。报告对话属于用户，予以保留。绑定的对话沿用现在的归档行为，直到 #27567 另作决定；任务不再复用的对话已不属于该任务（§6），予以保留。
 - 读模型的消费方改为读审计表：桌面端任务日志端点、远程 Task API 的运行列表（`agentTaskQueries.ts`）和运行通知（`agentTaskNotification.ts`）。新增状态不得破坏现有远程客户端；远程映射要保持已发布 schema 的兼容。跳过或合并的运行映射为结果为 skipped 的已完成运行，中断的运行映射为失败。错过的触发从未运行，因此在协议能描述它之前，远程运行列表不包含它。
 
 ### 8. 智能体查询入口
@@ -137,16 +137,18 @@ Status: proposed
 
 | 位置 | 变更 |
 |---|---|
-| `src/main/ai/agents/runAgentTask.ts` | 每次触发都在后台会话中运行；fork 或声明的降级；运行结果及其兜底；立即删除已完成运行的会话 |
-| `src/main/ai/agents/agentTaskJobHandler.ts` | 审计 upsert；`onMissed`；开始时的合并 |
+| `src/main/ai/agents/runAgentTask.ts` | 每次触发都在后台会话中运行；fork 或声明的降级；运行结果及其兜底 |
+| `src/main/ai/agents/agentTaskJobHandler.ts` | 审计 upsert；`onMissed`；开始时的合并；运行结束时释放已完成运行的会话 |
 | `src/main/ai/runtime/claudeCode/`、`packages/agent-runtime-codex/`、`src/main/ai/runtime/piDurable/` | 为运行结果提供回合结束时的输出 schema |
 | `src/main/ai/agentSession/fork/AgentSessionForkOperations.ts`、`src/main/data/services/AgentSessionForkService.ts` | fork 到引用源工作区的、归属任务的后台会话 |
 | `src/main/ai/agentSession/AgentSessionDeliveryService.ts`、`src/main/data/services/AgentSessionMessageService.ts` | 定时运行信封判别字段；向任务订阅的频道流式输出的转述轮；引用运行工作区的报告对话 |
 | `src/main/data/services/AgentWorkspaceService.ts`、`src/main/data/services/AgentSessionService.ts`、`src/main/ai/agents/AgentLifecycleService.ts` | 共享的系统工作区引用；感知引用的归档与清除；`ordinaryConversationFilter` 放行复用目标 |
 | `src/main/data/db/schemas/`、`migrations/sqlite-drizzle/` | `agent_task_run` 表与追加的迁移 |
-| `src/main/data/services/AgentTaskService.ts` | 基于审计的运行读模型；删除 |
+| `src/main/data/services/AgentTaskService.ts` | 基于审计的运行读模型；删除；暂停原因 |
+| `src/main/data/services/AgentTaskRunService.ts` | 审计写入；可释放与已过期运行的查询；智能体的运行分页 |
 | `src/main/ai/mcp/servers/cherryAutonomyTools.ts` | `cron` 的 `runs` 动作与暂停原因 |
-| `src/main/ai/agents/AgentJobsService.ts` | 保留期清理 |
+| `src/main/ai/agents/AgentJobsService.ts` | `releaseRunSession`；注册每日保留期任务 |
+| `src/main/ai/agents/agentTaskRunRetentionJobHandler.ts` | 以有界批次执行保留期清理 |
 | `src/main/services/remoteAccess/agentTaskQueries.ts`、`src/main/ai/agents/agentTaskNotification.ts` | 从审计表读取运行 |
 
 ## Alternatives considered
@@ -179,10 +181,10 @@ Status: proposed
 - AC7 — 有报告的新建会话运行恰好创建一个该智能体的普通对话，其第一条消息是该投递，位于运行的工作区中，并由其审计行关联。(verification: unit + renderer; owner: implementation author)
 - AC8 — 运行在触发时间开始，只受智能体的并发上限限制；同一任务有运行正在进行时将要开始的运行记为合并且不开始；使用已有会话的运行 fork 的是它开始时绑定对话的样子；忙碌的绑定对话只会推迟投递。(verification: unit + Electron; owner: implementation author)
 - AC9 — 归档或永久删除会话从不打包或删除仍被其他存活会话引用的系统工作区，最后一个引用释放时的行为与现在相同。(verification: unit with setupTestDatabase; owner: implementation author)
-- AC10 — 绑定对话和报告对话出现在普通智能体列表和搜索中，而运行会话和历史上的逐次运行对话不出现。(verification: unit + renderer; owner: implementation author)
+- AC10 — 绑定对话和报告对话出现在普通智能体列表、最近对话恢复和搜索中；运行会话三者都不出现，历史上的逐次运行对话不出现在列表和最近对话恢复中。(verification: unit with setupTestDatabase; owner: implementation author)
 - AC11 — 除心跳外，每次入队的任务运行恰好有一条审计行，其终态与 job 一致；因崩溃丢失的终态写入会在下次启动时用尚存的 job 行修复。(verification: unit with setupTestDatabase; owner: implementation author)
 - AC12 — 启动补跑会为每个逾期的任务记录一条 missed 审计行，带上错过的触发时间个数，心跳不记录；且不执行运行。(verification: unit; owner: implementation author)
-- AC13 — 审计行比 job GC 存活更久并保留 180 天；已完成运行的会话在报告被接受投递或以无报告结束后被永久删除，失败运行的会话在 7 天后被永久删除，其审计行保留且运行会话链接被清空；保留期清理从不删除绑定对话或报告对话；运行会话删除后报告标记仍可阅读。(verification: unit + renderer; owner: implementation author)
+- AC13 — 审计行比 job GC 存活更久并保留 180 天；已完成运行的会话在报告被接受投递或以无报告结束后被永久删除，未完成运行、或报告没能被接受的运行，其会话在 7 天后被永久删除，其审计行保留且运行会话链接被清空；保留期清理从不删除绑定对话或报告对话；运行会话删除后报告标记仍可阅读。(verification: unit + renderer; owner: implementation author)
 - AC14 — cron 工具的 runs 动作只返回调用方智能体的审计行，包含原因、概要、上下文来源和报告状态，且智能体可以读取自己仍保留的运行会话。(verification: unit; owner: implementation author)
 - AC15 — 桌面端运行日志、远程 Task API 运行列表和运行通知都读取审计表，现有远程客户端仍能解析响应，频道订阅者收到的是转述回复，从不收到报告或运行的流式输出。(verification: unit + renderer; owner: implementation author)
 - AC16 — 升级已有数据的数据库后，每个复用任务的对话都成为其绑定对话，历史上的逐次运行对话保持可读且不变，携带旧 payload 的排队 job 按新规则运行。(verification: migration test; owner: implementation author)
