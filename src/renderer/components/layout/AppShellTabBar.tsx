@@ -86,20 +86,6 @@ function getTabIconSize(tab: Pick<Tab, 'url'>): number {
   return tab.url.startsWith(MINI_APP_ROUTE_PREFIX) ? MINI_APP_TAB_ICON_SIZE : DEFAULT_TAB_ICON_SIZE
 }
 
-// Pinned/normal zone split — same hairline as the per-tab divider, and it
-// disappears on the same rule, so the two never behave differently side by side.
-const Separator = ({ hidden }: { hidden?: boolean }) => (
-  <div
-    data-tab-divider
-    data-visible={!hidden || undefined}
-    className={cn(
-      'mx-0.5 shrink-0 transition-opacity duration-150',
-      TAB_DIVIDER_CLASS,
-      hidden ? 'opacity-0' : 'opacity-100'
-    )}
-  />
-)
-
 type PinnedTabButtonProps = {
   tab: Tab
   shortcutHint?: string
@@ -1008,9 +994,7 @@ export const AppShellTabBar = ({
           )}
 
           {pinnedTabs.length > 0 && hasUnpinnedTabs && (
-            <Separator
-              hidden={isReordering || isTabLit(pinnedTabs[pinnedTabs.length - 1].id) || isTabLit(normalTabs[0].id)}
-            />
+            <div aria-hidden data-tab-divider data-visible className={cn('mx-0.5 shrink-0', TAB_DIVIDER_CLASS)} />
           )}
 
           {/* Normal tabs — affordances come entirely from getTabCapabilities. */}

@@ -330,6 +330,14 @@ describe('AppShellTabBar', () => {
     expect(within(screen.getByRole('button', { name: 'A' })).getByText('⌃2')).toBeVisible()
   })
 
+  it.each(['p', 'a'])('keeps the divider between pinned and regular tabs visible when %s is active', (activeTabId) => {
+    renderTabBar({ tabs: [createTab('p', { isPinned: true }), createTab('a')], activeTabId })
+
+    const strip = screen.getByTestId('app-shell-tab-strip')
+    const groupDivider = Array.from(strip.children).find((child) => child.hasAttribute('data-tab-divider'))
+    expect(groupDivider).toHaveAttribute('data-visible', 'true')
+  })
+
   it('keeps tabs accessible across layouts and shows the Launchpad button only when the sidebar is hidden', async () => {
     MockUseCacheUtils.setPersistCacheValue('ui.tab.pinned_tabs', [createTab('home', { isPinned: true })])
     MockUseCacheUtils.setPersistCacheValue('ui.tab.normal_tabs', [createTab('files')])
