@@ -238,12 +238,14 @@ export function Sidebar({
         onClick={handleDismiss}>
         <div
           className={cn(
-            'shell-navigation fixed top-0 bottom-0 left-0 flex w-43.5 select-none flex-col rounded-r-sm rounded-br-2xl bg-sidebar shadow-2xl backdrop-blur-2xl backdrop-saturate-150 motion-reduce:animate-none',
+            'shell-navigation fixed top-0 bottom-0 left-0 flex w-43.5 select-none flex-col rounded-r-[12px] bg-sidebar shadow-lg shadow-black/15 backdrop-blur-2xl backdrop-saturate-150 dark:shadow-black/25 motion-reduce:animate-none',
             floatingOpen
               ? 'animate-in slide-in-from-left-2'
               : 'animate-out fill-mode-forwards fade-out-0 slide-out-to-left-full',
             '[-webkit-app-region:no-drag]',
-            ((isMac && !isFullscreen) || hasLeadingWindowControls) && 'pt-[env(titlebar-area-height)]'
+            (isMac && !isFullscreen) || hasLeadingWindowControls
+              ? 'pt-[env(titlebar-area-height)]'
+              : !isMac && SIDEBAR_TOP_PADDING
           )}
           style={{ animationDuration: `${FLOATING_SIDEBAR_ANIMATION_MS}ms` }}
           onClick={(event) => event.stopPropagation()}
@@ -364,7 +366,9 @@ export function Sidebar({
       <div
         className={cn(
           'min-h-0 flex-1 overflow-y-auto pb-1 [&::-webkit-scrollbar]:hidden',
-          isMac && (isFullscreen ? 'pt-(--shell-tab-top)' : 'pt-1')
+          isMac && (isFullscreen ? 'pt-(--shell-tab-top)' : 'pt-1'),
+          // Keep the focus halo inside the scroll clip while aligning the first icon with the tab bar.
+          isMac && !isFullscreen && layout === 'icon' && '-mt-1'
         )}>
         <SidebarList layout={layout} {...listProps} />
         {emptyState}
