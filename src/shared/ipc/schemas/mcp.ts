@@ -30,6 +30,29 @@ const serverIdNonEmpty = z.object({ serverId: z.string().min(1) })
 const protocolInstallRequestId = z.object({ requestId: z.uuid() })
 const interactionDecision = z.enum(['accept', 'decline', 'cancel'])
 
+export const localMcpPlacementSchema = z.object({
+  sourceName: z.string(),
+  configPath: z.string()
+})
+
+export const localMcpCandidateSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().optional(),
+  type: z.enum(['stdio', 'sse', 'streamableHttp']),
+  command: z.string().optional(),
+  args: z.array(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
+  cwd: z.string().optional(),
+  baseUrl: z.string().optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  status: z.enum(['available', 'installed']),
+  placements: z.array(localMcpPlacementSchema)
+})
+
+export type LocalMcpPlacement = z.infer<typeof localMcpPlacementSchema>
+export type LocalMcpCandidate = z.infer<typeof localMcpCandidateSchema>
+
 export const mcpRequestSchemas = {
   'mcp.app.open': defineRoute({
     input: McpAppMessageReferenceSchema.extend({ requestId: z.uuid() }),
@@ -96,6 +119,10 @@ export const mcpRequestSchemas = {
     output: z.string().nullable()
   }),
   'mcp.server.get_logs': defineRoute({ input: serverIdNonEmpty, output: z.custom<McpServerLogEntry[]>() }),
+  'mcp.server.discover_local': defineRoute({
+    input: z.void(),
+    output: z.array(localMcpCandidateSchema)
+  }),
   'mcp.protocol_install.list_pending': defineRoute({
     input: z.void(),
     output: ProtocolMcpInstallRequestSchema.array()

@@ -173,6 +173,8 @@ beforeEach(async () => {
   ]
   mocks.ipcRequest.mockImplementation(async (route: string) => {
     if (route === 'plugin.catalog') return mocks.pluginsCatalog
+    if (route === 'plugin.discover_local') return []
+    if (route === 'mcp.server.discover_local') return []
     if (route === 'binary.get_tool_snapshots') {
       return {
         uv: { availability: { source: 'managed' } },
@@ -519,22 +521,146 @@ describe('ExtensionsSourcesPage', () => {
 })
 
 describe('ExtensionsScanPage', () => {
-  it('groups discovered skills by source tool, imports on click, and refreshes', async () => {
+  it('groups discovered items by category, caps source tool badges, imports Plugins/Skills/MCP, and refreshes', async () => {
     const user = userEvent.setup()
     mocks.importSystemSkill.mockResolvedValue({ id: 'installed-sys-1', name: 'claude-helper' })
+    mocks.addMcpServer.mockResolvedValue({ id: 'mcp-added-1', name: 'filesystem' })
+
+    const discoveredPlugins = [
+      {
+        id: 'alpha-tools',
+        name: 'Alpha Tools',
+        version: '1.2.0',
+        description: 'Local plugin bundle',
+        directoryPath: '/Users/demo/.claude/plugins/alpha-tools',
+        skillCount: 1,
+        mcpServerCount: 1,
+        status: 'available',
+        placements: [{ sourceName: 'Claude Code', directoryPath: '/Users/demo/.claude/plugins/alpha-tools' }]
+      }
+    ]
+    const discoveredMcp = [
+      {
+        id: 'local-mcp-1',
+        name: 'filesystem',
+        description: 'Local filesystem server',
+        type: 'stdio',
+        command: 'npx',
+        args: ['-y', '@modelcontextprotocol/server-filesystem', '/tmp'],
+        env: { NODE_ENV: 'production' },
+        status: 'available',
+        placements: [
+          { sourceName: 'Claude Code', configPath: '/Users/demo/.claude.json' },
+          { sourceName: 'Cursor', configPath: '/Users/demo/.cursor/mcp.json' }
+        ]
+      }
+    ]
+
+    mocks.systemSkillsState.skills = [
+      {
+        id: 'sys-1',
+        name: 'claude-helper',
+        description: 'System skill across tools',
+        directoryPath: '/Users/demo/.claude/skills/claude-helper',
+        status: 'available',
+        placements: [
+          { sourceName: 'Agent Skills', directoryPath: '/Users/demo/.agents/skills/claude-helper' },
+          { sourceName: 'Claude Code', directoryPath: '/Users/demo/.claude/skills/claude-helper' },
+          { sourceName: 'GitHub Copilot', directoryPath: '/Users/demo/.copilot/skills/claude-helper' },
+          { sourceName: 'Qwen Code', directoryPath: '/Users/demo/.qwen/skills/claude-helper' }
+        ]
+      }
+    ]
+
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.catalog') return mocks.pluginsCatalog
+      if (route === 'plugin.discover_local') return discoveredPlugins
+      if (route === 'mcp.server.discover_local') return discoveredMcp
+      if (route === 'plugin.install.preview') return { previewId: 'prev-scan-1' }
+      if (route === 'plugin.install.confirm') {
+        return {
+          ...mocks.pluginsCatalog[0],
+          id: 'alpha-tools',
+          skills: []
+        }
+      }
+      return undefined
+    })
+
     render(<ExtensionsScanPage />)
 
     expect(screen.getByRole('heading', { name: 'Scan local tools' })).toBeVisible()
-    expect(screen.getByRole('heading', { name: 'Claude Code' })).toBeVisible()
-    expect(screen.getByRole('heading', { name: 'Cursor' })).toBeVisible()
+    expect(await screen.findByText('Alpha Tools')).toBeVisible()
     expect(screen.getByText('claude-helper')).toBeVisible()
+    expect(screen.getByText('filesystem')).toBeVisible()
 
-    await user.click(screen.getByRole('button', { name: 'Import' }))
+    // Tabs replace comma-joined source tool headings.
+    expect(screen.getByRole('tab', { name: /All/i })).toBeVisible()
+    expect(screen.getByRole('tab', { name: /Plugins/i })).toBeVisible()
+    expect(screen.getByRole('tab', { name: /Skills/i })).toBeVisible()
+    expect(screen.getByRole('tab', { name: /MCP/i })).toBeVisible()
+    expect(screen.queryByRole('heading', { name: /Agent Skills, Claude Code/i })).not.toBeInTheDocument()
+
+    // Item with 4 source placements caps visible badges at 2 and displays +2 overflow badge.
+    const skillsList = screen.getByRole('list', { name: 'Skills' })
+    expect(within(skillsList).getByText('Agent Skills')).toBeVisible()
+    expect(within(skillsList).getByText('Claude Code')).toBeVisible()
+    expect(within(skillsList).getByText('+2')).toBeVisible()
+    expect(within(skillsList).queryByText('GitHub Copilot')).not.toBeInTheDocument()
+
+    // Import Plugin via preview + confirm.
+    const pluginsList = screen.getByRole('list', { name: 'Plugins' })
+    await user.click(within(pluginsList).getByRole('button', { name: 'Import' }))
+    await waitFor(() => {
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.preview', {
+        kind: 'local_dir',
+        target: '/Users/demo/.claude/plugins/alpha-tools'
+      })
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.confirm', { previewId: 'prev-scan-1' })
+    })
+
+    // Import Skill via useSystemSkills.
+    await user.click(within(skillsList).getByRole('button', { name: 'Import' }))
     await waitFor(() => {
       expect(mocks.importSystemSkill).toHaveBeenCalledWith(expect.objectContaining({ id: 'sys-1' }))
     })
 
-    await user.click(screen.getByRole('button', { name: 'Refresh' }))
-    expect(mocks.refreshSystemSkills).toHaveBeenCalledTimes(1)
+    // Import MCP with isActive: false and isTrusted: false.
+    const mcpList = screen.getByRole('list', { name: 'MCP' })
+    await user.click(within(mcpList).getByRole('button', { name: 'Import' }))
+    await waitFor(() => {
+      expect(mocks.addMcpServer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'filesystem',
+          type: 'stdio',
+          command: 'npx',
+          args: ['-y', '@modelcontextprotocol/server-filesystem', '/tmp'],
+          isActive: false,
+          isTrusted: false,
+          installSource: 'manual'
+        })
+      )
+    })
+
+    // Tab switching filters sections cleanly.
+    await user.click(screen.getByRole('tab', { name: /MCP/i }))
+    expect(screen.queryByRole('list', { name: 'Plugins' })).not.toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'MCP' })).toBeVisible()
+
+    // Refresh re-triggers all three discovery channels.
+    const refreshBtn = screen.getByRole('button', { name: 'Refresh' })
+    await waitFor(() => expect(refreshBtn).toBeEnabled())
+    const pluginCallsBefore = mocks.ipcRequest.mock.calls.filter(([r]) => r === 'plugin.discover_local').length
+    const mcpCallsBefore = mocks.ipcRequest.mock.calls.filter(([r]) => r === 'mcp.server.discover_local').length
+    await user.click(refreshBtn)
+    await waitFor(() => {
+      expect(mocks.refreshSystemSkills).toHaveBeenCalledTimes(1)
+      expect(mocks.ipcRequest.mock.calls.filter(([r]) => r === 'plugin.discover_local').length).toBeGreaterThan(
+        pluginCallsBefore
+      )
+      expect(mocks.ipcRequest.mock.calls.filter(([r]) => r === 'mcp.server.discover_local').length).toBeGreaterThan(
+        mcpCallsBefore
+      )
+    })
   })
 })
