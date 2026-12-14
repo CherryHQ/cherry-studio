@@ -124,6 +124,7 @@ import { listCursorSkillCommands } from '../cursor/cursorSkillCommands'
 import { registerRuntimeDrivers } from '../registerDrivers'
 import { runtimeDriverRegistry } from '../registry'
 import type { AgentRuntimeConnection, AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
+import { DurableBackend } from './DurableBackend'
 import { allocateDurableBackendTx, prepareDurableBranch, reserveDurableBranchTx } from './durableContext'
 import { prepareDurableDesktop } from './durableDesktop'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
@@ -1849,6 +1850,20 @@ describe('desktop Pi Durable connection', () => {
       const sweep = () => storage.reclaimOrphanWorkspace(orphan, { now: Date.now() + 60000, freshnessGateMs: 0 })
       expect(await storage.cleanupStatus()).toMatchObject({ count: 0 })
       const recoveryStart = connections.length
+      const binding = vi.spyOn(DurableBackend.prototype as unknown as { bind(): void }, 'bind')
+      binding.mockImplementationOnce(function (this: DurableBackend) {
+        vi.spyOn(this.runtime, 'shutdown').mockRejectedValueOnce(new Error('shutdown interrupted'))
+        throw new Error('binding interrupted')
+      })
+      await driver.recoverWork()
+      binding.mockRestore()
+      const unresolved = await storage.listUnconfirmedUsage()
+      expect(unresolved).toHaveLength(2)
+      expect(connections).toHaveLength(recoveryStart)
+      expect(await sweep()).toEqual([])
+      expect(await driver.retryWorkspaceCleanup('unrelated')).toBe(false)
+      expect(await driver.retryWorkspaceCleanup(unresolved[0].id)).toBe(true)
+      expect(await storage.listUnconfirmedUsage()).toEqual([])
       await driver.recoverWork()
       expect(await sweep()).toEqual([])
       await Promise.all([...sinks.values()].map((events) => done(events, 5000)))

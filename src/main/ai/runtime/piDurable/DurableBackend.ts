@@ -107,7 +107,8 @@ export class DurableBackend {
   static async open(
     input: AgentRuntimeConnectInput,
     context: AgentSessionContextRow,
-    discovered?: DurableRecoveryWork
+    discovered: DurableRecoveryWork | undefined,
+    retainFailedOwner: (owner: DurableBackend) => void
   ) {
     const [{ BACKGROUND_CONTEXT }, { createRegistry }, { createPiDurableRuntime }] = await Promise.all([
       import('@earendil-works/chord/context'),
@@ -117,6 +118,14 @@ export class DurableBackend {
     const owner = new DurableBackend(createRegistry())
     const root = await prepareDurableRoot(context.id)
     if ('status' in root) return root
+    const closeFailedOpen = async () => {
+      try {
+        await owner.shutdown()
+      } catch (error) {
+        if (owner.recoveryUsage.size) retainFailedOwner(owner)
+        throw error
+      }
+    }
     let storageOwned = true
     const durableStoreId = context.durableStoreId!
     try {
@@ -251,15 +260,17 @@ export class DurableBackend {
             }
           })
       if (opened.status === 'rejected' && opened.error.code === 'not-found')
-        return owner.shutdown().then(() => unavailableNativeContext(context, opened.error.message))
+        return closeFailedOpen().then(() => unavailableNativeContext(context, opened.error.message))
       if (opened.status !== 'confirmed') throw new Error(opened.error.message)
       owner.bind(host, Number(opened.value.thread.id) as ConversationId)
       await opened.value.release()
       return { owner, pending, root: host, recovery }
     } catch (error) {
-      if (storageOwned) await root.storage.close(BACKGROUND_CONTEXT)
-      if (owner.runtime) await owner.shutdown()
-      else await owner.closeHosts()
+      try {
+        if (storageOwned) await root.storage.close(BACKGROUND_CONTEXT)
+      } finally {
+        await closeFailedOpen()
+      }
       throw error
     }
   }
@@ -662,6 +673,7 @@ export class DurableBackend {
   private async stop(): Promise<void> {
     this.stopping = true
     this.deferredReclaims.clear()
+    if (!this.runtime) return this.closeHosts()
     const result = await this.runtime.shutdown()
     if (result.status !== 'confirmed') {
       if (!this.nativeStopped) throw new Error(result.error.message)
