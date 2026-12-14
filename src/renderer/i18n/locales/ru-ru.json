@@ -1024,6 +1024,7 @@
   "chat.input.tools.reveal_in_file_manager": "Показать в файловом менеджере",
   "chat.input.tools.reveal_in_finder": "Показать в Finder",
   "chat.input.translating": "Перевод...",
+  "chat.input.unsupported_audio_file": "Эта модель поддерживает аудио MP3, WAV и OGG размером менее 37,5 МиБ до кодирования. Выберите файл поддерживаемого формата меньшего размера.",
   "chat.input.upload.attachment": "Загрузить вложение",
   "chat.input.upload.document_only": "Только документы",
   "chat.input.upload.image_not_supported": "Эта модель не поддерживает загрузку изображений. Только документы.",

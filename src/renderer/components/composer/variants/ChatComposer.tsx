@@ -1026,7 +1026,7 @@ const ChatComposerInner = ({
   // follow-up rather than blocked — the main process persists it and yields/chains a continuation.
   const canSteer = isPending && !awaitingApproval
   const assistantName = displayAssistant?.name ?? (isAssistantLoading ? t('common.loading') : selectAssistantMessage)
-  const { canAddImageFile, supportedExts } = useComposerFileCapabilities({
+  const { canAddImageFile, supportedExts, acceptsFile } = useComposerFileCapabilities({
     models: effectiveSubmittedModels,
     fallbackModel: runtimeModel
   })
@@ -1597,6 +1597,10 @@ const ChatComposerInner = ({
         })
       })
       if (!payload) return null
+      if (payload.attachments?.some((file) => !acceptsFile(file))) {
+        toast.error(t('chat.input.unsupported_audio_file'))
+        return null
+      }
 
       const tokenIds = getComposerTokenIds(draft.tokens)
       const knowledgeBaseIds = selectedKnowledgeBasesInScope
@@ -1608,6 +1612,8 @@ const ChatComposerInner = ({
       }
     },
     [
+      acceptsFile,
+      t,
       assistantId,
       chatTarget,
       fastMode,
@@ -1788,6 +1794,10 @@ const ChatComposerInner = ({
       const originalFilePartsByTokenId = editingOriginalFilePartsByTokenIdRef.current
 
       const newFiles = payloadFiles.filter((file) => !originalFilePartsByTokenId.has(chatComposerTokenId.file(file)))
+      if (newFiles.some((file) => !acceptsFile(file))) {
+        toast.error(t('chat.input.unsupported_audio_file'))
+        return null
+      }
       const [textPart] = createComposerUserMessageParts(normalizedDraft)
       const newFileParts = await buildFilePartsForAttachments(newFiles)
       const rebuiltFileParts = new Map<string, CherryMessagePart>()
@@ -1813,7 +1823,7 @@ const ChatComposerInner = ({
         .map((base) => base.id)
       return { draft: normalizedDraft, parts: withKnowledgeScopePart(messageParts, knowledgeBaseIds) }
     },
-    [files, selectedKnowledgeBasesInScope]
+    [files, selectedKnowledgeBasesInScope, acceptsFile, t]
   )
 
   /** `resend` = fork the user message and regenerate; otherwise save the edit in place. */

@@ -34,7 +34,7 @@ import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferen
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { createUniqueModelId, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { createUniqueModelId, type Model, MODEL_CAPABILITY, ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type * as SharedModelUtils from '@shared/utils/model'
 
@@ -110,6 +110,7 @@ const mocks = vi.hoisted(() => ({
   ipcListeners: new Map<string, (payload: unknown) => void>(),
   ipcOn: vi.fn(),
   chatWrite: undefined as any,
+  providerPreset: undefined as string | undefined,
   files: undefined as any[] | undefined,
   topicLayout: undefined as string | undefined,
   inputAdapterFocus: vi.fn(),
@@ -642,7 +643,19 @@ vi.mock('@renderer/hooks/useProvider', async (importOriginal) => {
         providers:
           options?.enabled === false
             ? []
-            : [{ id: 'provider', name: 'Provider', models: [mocks.model ?? model, modelB] }]
+            : [
+                {
+                  id: 'provider',
+                  name: 'Provider',
+                  presetProviderId: mocks.providerPreset,
+                  defaultChatEndpoint:
+                    mocks.providerPreset === 'aihubmix'
+                      ? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+                      : ENDPOINT_TYPE.OPENAI_RESPONSES,
+                  endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://test.invalid' } },
+                  models: [mocks.model ?? model, modelB]
+                }
+              ]
       }
     }
   }
@@ -795,6 +808,7 @@ const originalFetch = globalThis.fetch
 
 describe('ChatComposer', () => {
   beforeEach(() => {
+    mocks.providerPreset = undefined
     mocks.contextUsageFormat = getDefaultValue('chat.input.context_usage_format')
     mocks.contextWindow = 100
     mocks.quotaExhaustion = null
@@ -5139,6 +5153,56 @@ describe('ChatComposer', () => {
     expect(editMessage).toHaveBeenCalled()
     expect(forkAndResend).not.toHaveBeenCalled()
     await waitFor(() => expect(mocks.surfaceProps?.editingState).toBeUndefined())
+  })
+
+  it.each(
+    ['openai', 'aihubmix'].flatMap((preset) =>
+      [false, true].flatMap((editing) => ['.aac', '.flac', '.wav'].map((ext) => ({ preset, editing, ext })))
+    )
+  )('rejects incompatible synced $preset audio $ext on edit=$editing', async ({ preset, editing, ext }) => {
+    mocks.providerPreset = preset
+    mocks.model = { ...model, apiModelId: 'gpt-6.3-astra', capabilities: [MODEL_CAPABILITY.AUDIO_RECOGNITION] }
+    const onSend = vi.fn()
+    const editMessage = vi.fn()
+    const forkAndResend = vi.fn()
+    mocks.chatWrite = { pause: vi.fn(), editMessage, forkAndResend }
+    const message = {
+      id: 'message-1',
+      role: 'user',
+      topicId: topic.id,
+      status: 'success',
+      createdAt: '2026-01-01'
+    } as const
+    render(
+      <MessageEditingProvider>
+        {editing && <StartEditingOnMount message={message as any} parts={[{ type: 'text', text: 'old' }] as any} />}
+        <ChatComposer topic={topic} onSend={onSend} />
+      </MessageEditingProvider>
+    )
+    if (editing) await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
+    const file = {
+      fileTokenSourceId: 'audio-source',
+      name: 'recording' + ext,
+      origin_name: 'recording' + ext,
+      path: '/tmp/recording' + ext,
+      ext,
+      size: ext === '.wav' ? 40 * 1024 * 1024 : 1024,
+      type: 'audio'
+    } as any
+    act(() => {
+      mocks.files = [file]
+      mocks.surfaceProps?.onTextChange('transcribe')
+    })
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({
+        text: 'transcribe',
+        tokens: [{ id: 'file:audio-source', kind: 'file', label: file.name, payload: file, index: 0, textOffset: 0 }]
+      })
+    })
+    expect(toast.error).toHaveBeenCalledWith('chat.input.unsupported_audio_file')
+    expect(onSend).not.toHaveBeenCalled()
+    expect(editMessage).not.toHaveBeenCalled()
+    expect(forkAndResend).not.toHaveBeenCalled()
   })
 
   it('does not fork and resend an edited file-only draft before the file token is reflected in the editor', async () => {
