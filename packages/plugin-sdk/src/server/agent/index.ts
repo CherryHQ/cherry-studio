@@ -87,9 +87,9 @@ export interface AgentContextItem {
 }
 
 /**
- * Collected whenever the host builds an Agent system prompt (each new runtime
- * connection). Return `null` when the plugin has nothing to add. Slow handlers
- * are skipped after the host's time budget.
+ * Collected whenever the host builds or refreshes an Agent system prompt.
+ * Return `null` when the plugin has nothing to add. Slow handlers are
+ * skipped after the host's time budget.
  */
 export const agentContextProviderHook = defineCollectorHook<AgentContextInput, AgentContextItem>(
   'agent.context.provide'

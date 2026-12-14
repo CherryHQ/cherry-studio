@@ -69,6 +69,8 @@ export interface BuildAgentPromptOptions {
   instructionsSlot?: string
   /** The Agent's own text for blocks; only blocks these settings generate are replaced. */
   overrides?: AgentPromptOverrides
+  /** Pre-collected plugin context (`null` omits the block; when omitted, `collectAgentPluginContext` runs). */
+  pluginContext?: string | null
 }
 
 const promptBuilder = new PromptBuilder()
@@ -88,7 +90,8 @@ export async function buildAgentPrompt({
   nativeBaseEnabled = true,
   modelName,
   instructionsSlot,
-  overrides = agent.configuration?.prompt_overrides
+  overrides = agent.configuration?.prompt_overrides,
+  pluginContext
 }: BuildAgentPromptOptions): Promise<AgentRuntimePrompt> {
   const builtinRole = agent.configuration?.builtin_role as string | undefined
   const isAssistant = builtinRole === 'assistant'
@@ -154,7 +157,11 @@ export async function buildAgentPrompt({
       ['bootstrap', 'guidance', parts.bootstrap],
       ['memories', 'guidance', parts.memories],
       ['cwd', 'live', base.kind === 'custom' ? customBaseContext : undefined],
-      ['plugin_context', 'live', await collectAgentPluginContext(workspacePath)],
+      [
+        'plugin_context',
+        'live',
+        pluginContext !== undefined ? (pluginContext ?? undefined) : await collectAgentPluginContext(workspacePath)
+      ],
       ['citations', 'guidance', referenceTool && buildCitationInstructions(referenceTool, includeKnowledgeCitations)],
       ['language', 'setting', getLanguageInstruction(agent, effectiveLanguage)]
     ] satisfies [string, AgentPromptBlockKind, string | undefined][]
