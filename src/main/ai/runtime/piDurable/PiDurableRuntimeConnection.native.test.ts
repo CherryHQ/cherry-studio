@@ -117,6 +117,7 @@ import { prepareClaudeBranch } from '../claudeCode/claudeContext'
 import { listCursorSkillCommands } from '../cursor/cursorSkillCommands'
 import { registerRuntimeDrivers } from '../registerDrivers'
 import { runtimeDriverRegistry } from '../registry'
+import { NativeContextUnavailableError } from '../types'
 import type { AgentRuntimeConnection, AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { DurableBackend } from './DurableBackend'
 import { allocateDurableBackendTx, prepareDurableBranch, reserveDurableBranchTx } from './durableContext'
@@ -1833,6 +1834,7 @@ describe('desktop Pi Durable connection', () => {
       expect(unresolved).toHaveLength(2)
       expect(connections).toHaveLength(recoveryStart)
       expect(await sweep()).toEqual([])
+      await expect(driver.connect(input)).rejects.toBeInstanceOf(NativeContextUnavailableError)
       expect(await driver.retryWorkspaceCleanup('unrelated')).toBe(false)
       expect(await driver.retryWorkspaceCleanup(unresolved[0].id)).toBe(true)
       expect(await storage.listUnconfirmedUsage()).toEqual([])
