@@ -6,7 +6,6 @@ import type { ThemeMode } from '@shared/data/preference/preferenceTypes'
 import { providerSettingsTypography } from './classNames'
 
 export {
-  actionClasses,
   apiKeyListClasses,
   authConnectionClasses,
   customHeaderDrawerClasses,
@@ -18,7 +17,6 @@ export {
   providerDetailColumnClasses,
   providerListClasses,
   providerListSortableItemStyle,
-  providerSettingsTypography,
   sectionHeadingClasses
 } from './classNames'
 

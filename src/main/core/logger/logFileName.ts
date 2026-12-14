@@ -1,4 +1,4 @@
-export type LogFileFamily = 'app' | 'app-error'
+type LogFileFamily = 'app' | 'app-error'
 
 /** One daily log file written by LoggerService's rotating transports. */
 export interface LogFileName {

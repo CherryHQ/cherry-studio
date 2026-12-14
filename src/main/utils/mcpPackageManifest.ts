@@ -51,11 +51,11 @@ interface BaseMcpPackageManifest {
   }
 }
 
-export interface DxtManifest extends BaseMcpPackageManifest {
+interface DxtManifest extends BaseMcpPackageManifest {
   dxt_version: string
 }
 
-export interface McpbManifest extends BaseMcpPackageManifest {
+interface McpbManifest extends BaseMcpPackageManifest {
   manifest_version: string
 }
 
@@ -117,11 +117,7 @@ export function validateArgs(args: string[]): string[] {
   })
 }
 
-export function performVariableSubstitution(
-  value: string,
-  extractDir: string,
-  userConfig?: Record<string, unknown>
-): string {
+function performVariableSubstitution(value: string, extractDir: string, userConfig?: Record<string, unknown>): string {
   let result = value
 
   result = result.replace(/\$\{__dirname\}/g, extractDir)

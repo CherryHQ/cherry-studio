@@ -43,7 +43,7 @@ const SELECTOR_CONTENT_POSITION_CLASS = 'animation-selector-shell-content'
 const SELECTOR_PANEL_ANIMATION_CLASS = 'animation-selector-shell-panel'
 const SELECTOR_EXIT_DURATION_MS = 120
 
-export type SelectorShellLayout = {
+type SelectorShellLayout = {
   availableListHeight?: number
   portalContainer?: PopoverContentProps['portalContainer'] | null
   contentElement?: HTMLDivElement | null

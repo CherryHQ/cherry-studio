@@ -28,7 +28,7 @@ import {
  * and the length is capped at 255 — matching topic.name semantics
  * (`TopicNameEntitySchema`).
  */
-const SessionNameEntitySchema = z.string().max(255)
+export const SessionNameEntitySchema = z.string().max(255)
 
 export const AgentSessionEntitySchema = z.strictObject({
   id: z.string(),

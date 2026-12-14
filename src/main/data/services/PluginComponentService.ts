@@ -64,7 +64,7 @@ function normalizePosix(input: string): string {
  * Maintains the single polymorphic anchor mapping `(plugin_id, kind, component_key)` to
  * domain target rows (`skill`, `mcp`, `mini_app`) inside caller-owned write transactions.
  */
-export class PluginComponentService {
+class PluginComponentService {
   private get db() {
     return application.get('DbService').getDb()
   }

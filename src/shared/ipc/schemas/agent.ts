@@ -93,12 +93,12 @@ const WorkspaceEnvironmentReleaseOptionSchema = z.object({
   defaultChecked: z.boolean()
 })
 
-export const WorkspaceEnvironmentProgressSchema = z.object({
+const WorkspaceEnvironmentProgressSchema = z.object({
   stageKey: z.string(),
   completed: z.number().optional(),
   total: z.number().optional()
 })
-export type WorkspaceEnvironmentProgress = z.infer<typeof WorkspaceEnvironmentProgressSchema>
+type WorkspaceEnvironmentProgress = z.infer<typeof WorkspaceEnvironmentProgressSchema>
 
 export const agentRequestSchemas = {
   'agent.set_avatar': defineRoute({

@@ -13,7 +13,7 @@ import {
 } from '@shared/data/presets/localAgents'
 import { ModelSchema, UniqueModelIdSchema } from '@shared/data/types/model'
 
-export const LocalAgentBrowserControlModeSchema = z.enum(['inherit', 'readonly', 'disabled'])
+const LocalAgentBrowserControlModeSchema = z.enum(['inherit', 'readonly', 'disabled'])
 export type LocalAgentBrowserControlMode = z.infer<typeof LocalAgentBrowserControlModeSchema>
 
 export {
@@ -21,7 +21,6 @@ export {
   getLocalAgentPreset,
   LOCAL_AGENT_PRESETS,
   LocalRuntimeCapabilitiesSchema,
-  LocalRuntimeModelPickerCapabilitiesSchema,
   type LocalAgentPreset,
   type LocalAgentProtocol,
   type LocalCliAgentPreset,
@@ -178,7 +177,7 @@ export interface LocalAgentDetection {
   missingChatExecutable?: string
 }
 
-export const LocalAgentAuthMethodSchema = z.object({
+const LocalAgentAuthMethodSchema = z.object({
   id: z.string(),
   name: z.string(),
   type: z.enum(['agent', 'terminal']).default('agent'),
@@ -214,7 +213,7 @@ export const LocalAgentModelCatalogSchema = z.object({
 })
 export type LocalAgentModelCatalog = z.infer<typeof LocalAgentModelCatalogSchema>
 
-export const LocalAgentProtocolInfoSchema = z.object({
+const LocalAgentProtocolInfoSchema = z.object({
   protocolVersion: z.number(),
   agent: z.object({ name: z.string(), version: z.string(), title: z.string().optional() }).optional(),
   capabilities: z.record(z.string(), z.unknown()),
@@ -229,7 +228,6 @@ export const LocalAgentTerminalLoginSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('terminal-method'), methodId: z.string().min(1) }),
   z.strictObject({ kind: z.literal('cli-option'), optionId: z.string().min(1) })
 ])
-export type LocalAgentTerminalLogin = z.infer<typeof LocalAgentTerminalLoginSchema>
 
 export interface LocalAgentSelection {
   id: string
@@ -374,7 +372,7 @@ export const LocalAgentUninstallResultSchema = z.discriminatedUnion('ok', [
 ])
 export type LocalAgentUninstallResult = z.infer<typeof LocalAgentUninstallResultSchema>
 
-export const LocalAgentPlanEntrySchema = z.object({
+const LocalAgentPlanEntrySchema = z.object({
   id: z.string().optional(),
   content: z.string(),
   priority: z.enum(['high', 'medium', 'low']).optional(),

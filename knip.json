@@ -58,6 +58,7 @@
         "src/main/main.ts!",
         "src/preload/{preload,databaseUpgrade,simplest,webview,miniAppBridge,mcpAppGuest}.ts!",
         "src/renderer/windows/**/entryPoint.tsx!",
+        "src/main/services/terminal/utilityEntries/terminalHostEntry.ts!",
         "src/main/services/automation/utilityEntries/automationRepl.ts!",
         "src/main/ai/localModel/runtime/utilityEntries/inference{Tts,Asr,Embedding,Ocr}.ts!",
         "src/main/ai/voice/localAdapters/utilityEntries/voiceAudio.ts!",
@@ -76,6 +77,7 @@
         "scripts/**/*.{ts,tsx,mjs,js}",
         "native/selection-panel/build*",
         "native/external-app/build.cjs",
+        "native/terminal-scope/build.cjs",
         "tests/*.setup.ts",
         "tests/helpers/**/__tests__/**/*.{ts,tsx}",
         "tests/e2e/**/*.ts",
@@ -115,6 +117,7 @@
         "@cherrystudio/protocol/ui/right-panel": ["./packages/protocol/src/ui/rightPanel.ts"],
         "@cherrystudio/plugin-sdk": ["./packages/plugin-sdk/src/shared/index.ts"],
         "@cherrystudio/plugin-sdk/server": ["./packages/plugin-sdk/src/server/index.ts"],
+        "@cherrystudio/plugin-sdk/server/agent": ["./packages/plugin-sdk/src/server/agent/index.ts"],
         "@cherrystudio/plugin-sdk/ui": ["./packages/plugin-sdk/src/ui/index.ts"],
         "@cherrystudio/plugin-sdk/ui/agent": ["./packages/plugin-sdk/src/ui/agent/index.ts"],
         "@cherrystudio/file-preview/core": ["./packages/file-preview/src/core.ts"],
@@ -207,6 +210,7 @@
       "entry": [
         "src/shared/index.ts!",
         "src/server/index.ts!",
+        "src/server/agent/index.ts!",
         "src/ui/index.ts!",
         "src/ui/agent/index.ts!",
         "tests/**/*.{test,spec}.{ts,tsx}"

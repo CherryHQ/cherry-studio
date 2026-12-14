@@ -5,8 +5,8 @@ import { assertDirectoryWithinLimits, extractSafeZip } from '@main/utils/zipSafe
 
 export const MAX_PLUGIN_PACKAGE_SIZE = 200 * 1024 * 1024 // 200 MB
 export const MAX_PLUGIN_PACKAGE_FILES = 20_000
-export const MAX_PLUGIN_ARCHIVE_SIZE = 500 * 1024 * 1024 // 500 MB
-export const MAX_PLUGIN_ARCHIVE_ENTRIES = 50_000
+const MAX_PLUGIN_ARCHIVE_SIZE = 500 * 1024 * 1024 // 500 MB
+const MAX_PLUGIN_ARCHIVE_ENTRIES = 50_000
 const MAX_PLUGIN_UPLOAD_BYTES = 100 * 1024 * 1024
 
 /** Validate an IPC-uploaded plugin/package archive name, extension, and byte buffer. */

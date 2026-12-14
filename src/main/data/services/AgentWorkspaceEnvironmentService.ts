@@ -74,7 +74,7 @@ export function resolvePathVariantsSafe(rawPath: string): SafePathVariants {
   }
 }
 
-export function isSegmentContained(parent: string, child: string): boolean {
+function isSegmentContained(parent: string, child: string): boolean {
   const relative = path.relative(parent, child)
   return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
 }
@@ -83,7 +83,7 @@ export function containsResolvedPath(container: SafePathVariants, candidate: Saf
   return container.variants.some((p) => candidate.variants.some((c) => isSegmentContained(p, c)))
 }
 
-export class AgentWorkspaceEnvironmentService {
+class AgentWorkspaceEnvironmentService {
   private readonly releasingIds = new Set<string>()
 
   acquireReleaseReservation(id: string): (() => void) | null {

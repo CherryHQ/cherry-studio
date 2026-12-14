@@ -7,7 +7,7 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 
 import { useGenUi } from './context'
 
-export interface GenUiImageComponentProps {
+interface GenUiImageComponentProps {
   src: string
   alt: string
   className: string

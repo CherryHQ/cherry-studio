@@ -157,5 +157,3 @@ export class McpPackageService {
 }
 
 export const mcpPackageService = new McpPackageService()
-
-export default McpPackageService

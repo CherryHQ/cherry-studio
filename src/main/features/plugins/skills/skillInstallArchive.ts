@@ -24,7 +24,7 @@ export const MAX_SKILL_FILES = 20_000
  * the temp directory rather than the skill.
  */
 export const MAX_ARCHIVE_SIZE = 1024 * 1024 * 1024 // 1GB
-export const MAX_ARCHIVE_ENTRIES = 50_000
+const MAX_ARCHIVE_ENTRIES = 50_000
 
 export async function createTempDir(prefix: string): Promise<string> {
   const root = application.getPath('feature.agents.skills.install.temp')

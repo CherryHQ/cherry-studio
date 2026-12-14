@@ -37,11 +37,6 @@ function buildClaudeMcpRuntimeToolName(serverKey: string, toolName: string): str
   return `mcp__${normalize(serverKey)}__${normalize(toolName)}`
 }
 
-export function descriptorToTool(descriptor: ClaudeToolDescriptor, policy: ClaudeToolPolicy): Tool {
-  const access = resolveClaudeToolAccess(descriptor, policy)
-  return descriptorToToolWithAccess(descriptor, access)
-}
-
 function descriptorToToolWithAccess(descriptor: ClaudeToolDescriptor, access: ClaudeToolDecision): Tool {
   return {
     id: descriptor.id,
@@ -54,7 +49,7 @@ function descriptorToToolWithAccess(descriptor: ClaudeToolDescriptor, access: Cl
   }
 }
 
-export function buildClaudeToolPolicy(agent: Partial<Pick<AgentEntity, 'configuration'>>): ClaudeToolPolicy {
+function buildClaudeToolPolicy(agent: Partial<Pick<AgentEntity, 'configuration'>>): ClaudeToolPolicy {
   return {
     permissionMode: agent.configuration?.permission_mode
   }
@@ -104,7 +99,7 @@ async function listMcpDescriptors(mcpIds: readonly string[]): Promise<{
   return { descriptors, failedMcpIds }
 }
 
-export async function listClaudeAgentToolDescriptors(agent: Pick<AgentEntity, 'mcps'>): Promise<{
+async function listClaudeAgentToolDescriptors(agent: Pick<AgentEntity, 'mcps'>): Promise<{
   descriptors: ClaudeToolDescriptor[]
   failedMcpIds: Set<string>
 }> {

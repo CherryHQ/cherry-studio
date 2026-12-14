@@ -60,7 +60,7 @@ const getFileSuffix = (item: KnowledgeItemOf<'file'>) => {
   return (fallbackExt || 'FILE').toLowerCase()
 }
 
-const resolveDataSourceStatusViewModel = (status: KnowledgeItemStatus): DataSourceStatusViewModel => {
+export const resolveDataSourceStatusViewModel = (status: KnowledgeItemStatus): DataSourceStatusViewModel => {
   if (status === 'completed') {
     return {
       kind: 'completed',
