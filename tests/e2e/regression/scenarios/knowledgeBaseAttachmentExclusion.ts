@@ -32,6 +32,20 @@ interface KbSearchHit {
   content: string
 }
 
+function extractPlainSnippets(markdown: string): string[] {
+  return markdown
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .replace(/^\s*(?:#{1,6}\s*|>\s*|[-*+]\s+|\d+\.\s+)/, '')
+        .replace(/\|/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+    )
+    .filter((line) => line.length >= 12)
+    .slice(0, 2)
+}
+
 export async function knowledgeBaseAttachmentExclusion(
   app: RegressionApp,
   page: Page,
@@ -264,19 +278,24 @@ export async function knowledgeBaseAttachmentExclusion(
         const messageId = await submitChatMarker(page, '智能体右侧预览面板', false)
         const response = page.locator(`[data-ui~="chat.message"][data-message-id="${messageId}"]`)
         await expect(response).toContainText(ANSWER)
-        const expectedSnippet = firstDocHit!.content.trim().slice(0, 80)
+        const expectedSnippets = extractPlainSnippets(firstDocHit!.content)
+        expect(expectedSnippets.length).toBeGreaterThan(0)
         const badge = response.locator('sup[data-citation]')
         await expect(badge.first()).toBeVisible()
         await badge.first().hover()
         const preview = page.getByRole('tooltip').filter({ hasText: 'sample-chinese.md' })
         await expect(preview).toBeVisible()
-        await expect(preview).toContainText(expectedSnippet)
+        for (const snippet of expectedSnippets) {
+          await expect(preview).toContainText(snippet)
+        }
         await page.mouse.move(0, 0)
         await expect(preview).toBeHidden()
         await response.getByRole('button', { name: /\d+ citations?/i }).click()
         const references = page.getByRole('dialog', { name: 'References', exact: true })
         await expect(references.getByText('sample-chinese.md', { exact: true })).toBeVisible()
-        await expect(references).toContainText(firstDocHit!.content.trim().slice(0, 300))
+        for (const snippet of expectedSnippets) {
+          await expect(references).toContainText(snippet)
+        }
         await attachScreenshot('MP-34 cited answer opens the source passage')
         await page.keyboard.press('Escape')
         await expect(references).toBeHidden()

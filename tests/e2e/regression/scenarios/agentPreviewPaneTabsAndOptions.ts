@@ -139,6 +139,12 @@ export async function agentPreviewPaneTabsAndOptions(
     const view = page.locator('[data-ui~="agent.view"]:visible').first()
     const header = page.getByTestId('artifact-pane-header')
     const overlay = page.getByTestId('artifact-file-preview-overlay')
+    const revealTreeIfNeeded = async () => {
+      const toggle = header.getByRole('button', { name: 'Toggle file tree', exact: true })
+      if ((await toggle.count()) === 0) return
+      if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click()
+      await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    }
 
     // 1) Select workspace first (Files pane toggle requires a workspace), then verify empty pane state.
     await selectAgentWorkspace(app, page)
@@ -161,6 +167,7 @@ export async function agentPreviewPaneTabsAndOptions(
     await expect(tabA).toHaveAttribute('aria-selected', 'true')
     await expect(overlay.getByRole('heading', { name: 'MP159 Markdown Heading', exact: true })).toBeVisible()
 
+    await revealTreeIfNeeded()
     await page.getByRole('treeitem', { name: 'file-b.ts', exact: true }).click()
     const tabB = header.getByRole('tab', { name: 'file-b.ts', exact: true })
     await expect(tabB).toHaveAttribute('aria-selected', 'true')
@@ -176,6 +183,7 @@ export async function agentPreviewPaneTabsAndOptions(
     await expect.poll(() => readEditorText(overlay)).toContain('export function greet')
 
     // 3) Breadcrumb dropdown navigates to sibling file and opens a new tab.
+    await revealTreeIfNeeded()
     const nestedTreeItem = page.getByRole('treeitem', { name: 'nested', exact: true })
     if ((await nestedTreeItem.getAttribute('aria-expanded')) !== 'true') await nestedTreeItem.click()
     await page.getByRole('treeitem', { name: 'alpha.ts', exact: true }).click()
@@ -202,6 +210,7 @@ export async function agentPreviewPaneTabsAndOptions(
     await expect(editBtn).toBeVisible()
     await expect(overlay.getByRole('heading', { name: 'MP159 Markdown Heading', exact: true })).toBeVisible()
 
+    await revealTreeIfNeeded()
     await page.getByRole('treeitem', { name: 'page.html', exact: true }).click()
     await expect(header.getByRole('tab', { name: 'page.html', exact: true })).toHaveAttribute('aria-selected', 'true')
     await expect(editBtn).toBeVisible()
@@ -365,6 +374,7 @@ export async function agentPreviewPaneTabsAndOptions(
     await expect(header.getByRole('tab')).toHaveCount(1)
     await expect(tabB).toBeVisible()
 
+    await revealTreeIfNeeded()
     await page.getByRole('treeitem', { name: 'file-a.md', exact: true }).click()
     await expect(header.getByRole('tab')).toHaveCount(2)
     await tabB.click({ button: 'right' })
@@ -372,7 +382,9 @@ export async function agentPreviewPaneTabsAndOptions(
     await expect(header.getByRole('tab')).toHaveCount(0)
 
     // 9) Close preview pane and reopen -> tabs and file tree position are remembered.
+    await revealTreeIfNeeded()
     await page.getByRole('treeitem', { name: 'file-a.md', exact: true }).click()
+    await revealTreeIfNeeded()
     await page.getByRole('treeitem', { name: 'file-b.ts', exact: true }).click()
     await expect(header.getByRole('tab')).toHaveCount(2)
 
