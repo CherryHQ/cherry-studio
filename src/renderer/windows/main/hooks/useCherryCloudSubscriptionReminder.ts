@@ -1,14 +1,12 @@
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { dataApiService } from '@data/DataApiService'
 import { loggerService } from '@logger'
 import { useCherryCloudPlans } from '@renderer/hooks/useCherryCloudPlans'
 import { useCherryCloudReceipt } from '@renderer/hooks/useCherryCloudReceipt'
 import { ipcApi } from '@renderer/ipc'
 import { appEditionService } from '@renderer/services/AppEditionService'
 import { toast } from '@renderer/services/toast'
-import { parseUniqueModelId } from '@shared/data/types/model'
 
 const logger = loggerService.withContext('CherryCloudSubscriptionReminder')
 
@@ -43,14 +41,8 @@ export function useCherryCloudSubscriptionReminder(): void {
     if (defaultModelId) {
       void ipcApi
         .request('cherry_cloud.default_model.adopt', { modelId: defaultModelId })
-        .then(async (adopted) => {
-          if (!adopted) return
-          const model = await dataApiService.get(`/models/${defaultModelId}`).catch(() => undefined)
-          toast.info(
-            t('settings.subscription.default_model_switched', {
-              model: model?.name ?? parseUniqueModelId(defaultModelId).modelId
-            })
-          )
+        .then((adopted) => {
+          if (adopted) toast.info(t('settings.subscription.default_model_switched'))
         })
         .catch((error: unknown) => logger.warn('Failed to adopt the Cherry Cloud default model', error as Error))
     }

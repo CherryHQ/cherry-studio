@@ -489,9 +489,9 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       if (!showMissingFieldHint) return button
 
       return (
-        <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-w-min flex-col gap-1">
           {button}
-          <p id={hintId} className="text-sm text-muted-foreground">
+          <p id={hintId} className="text-sm wrap-anywhere text-muted-foreground">
             {form.missingFieldHint ?? DEFAULT_MISSING_FIELD_HINT}
           </p>
         </div>

@@ -35,6 +35,7 @@ import type { AgentConfigChangePreview as ConfigPreview } from '@shared/ai/agent
 import { KB_MANAGE_TOOL_NAME, kbManageInputSchema } from '@shared/ai/builtinTools'
 import { joinCommandRuleLabels } from '@shared/ai/commandApproval'
 import { getPermissionRiskEffects, type PermissionRiskEffect } from '@shared/ai/permissionRisk'
+import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import { getKnowledgeItemDisplayTitle } from '@shared/data/types/knowledge'
 import type { CommandApprovalDetails } from '@shared/data/types/uiParts'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
@@ -324,23 +325,46 @@ function KnowledgeWriteDestination({ baseId, groupId }: { baseId: string; groupI
     enabled: groupId !== undefined
   })
 
-  const baseName = !baseError && base?.id === baseId ? base.name.trim() : undefined
+  if (groupId === undefined) {
+    const baseName = !baseError && base?.id === baseId ? base.name.trim() : undefined
+    return (
+      <li className="break-all">
+        {isBaseLoading
+          ? t('common.loading')
+          : baseName
+            ? t('agent.toolPermission.knowledge.baseRoot', { name: baseName })
+            : t('agent.toolPermission.knowledge.root')}
+      </li>
+    )
+  }
+
+  if (isLoading) {
+    return <li className="break-all">{t('common.loading')}</li>
+  }
+
   const folder =
     !error && item?.baseId === baseId && item.type === 'directory'
       ? item.data.relativePath || getKnowledgeItemDisplayTitle(item)
       : undefined
 
+  if (folder) {
+    return <li className="break-all">{folder}</li>
+  }
+
+  const unresolvedText = error
+    ? isDataApiResourceNotFoundError(error, 'KnowledgeItem')
+      ? t('agent.toolPermission.knowledge.unresolvedNotFound')
+      : t('agent.toolPermission.knowledge.unresolved')
+    : item && item.baseId !== baseId
+      ? t('agent.toolPermission.knowledge.unresolvedWrongBase')
+      : t('agent.toolPermission.knowledge.unresolved')
+
   return (
-    <li className="break-all">
-      {groupId === undefined
-        ? isBaseLoading
-          ? t('common.loading')
-          : baseName
-            ? t('agent.toolPermission.knowledge.baseRoot', { name: baseName })
-            : t('agent.toolPermission.knowledge.root')
-        : isLoading
-          ? t('common.loading')
-          : folder || groupId}
+    <li className="break-words text-warning-subtle-foreground">
+      <span className="inline-flex items-start gap-1 align-top">
+        <TriangleAlert aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
+        <span>{unresolvedText}</span>
+      </span>
     </li>
   )
 }
