@@ -117,7 +117,8 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     {
       key: 'plugin_context',
       tag: false,
-      render: () => collectAgentPluginContext(cwd)
+      // Return empty string on open Agents so the section keeps its slot before `instructions` and absent↔present diffs patch only `plugin_context`.
+      render: async () => (sealed ? undefined : ((await collectAgentPluginContext(cwd)) ?? ''))
     }
   ] satisfies PromptSection[]
 

@@ -47,7 +47,8 @@ async function renderDurablePrompt({
     const content = await section.render()
     const text = typeof content === 'object' ? content.text : content
     if (text !== undefined) {
-      parts.push('tag' in section && section.tag === false ? text : `<${section.key}>\n${text}\n</${section.key}>`)
+      const rendered = 'tag' in section && section.tag === false ? text : `<${section.key}>\n${text}\n</${section.key}>`
+      if (rendered.length > 0) parts.push(rendered)
     }
   }
   return parts.join('\n\n')
@@ -551,6 +552,39 @@ describe('previewAgentSystemPrompt', () => {
     const renderedPreview = fullText(preview, instructions)
     expect(renderedPreview).toBe(runtime)
     expect(renderedPreview).not.toContain('<plugin_context>\n## Workspace Context from Plugins')
+  })
+
+  it('omits plugin_context in preview when no plugin contributes and skips providers for sealed Cherry Support', async () => {
+    BaseService.resetInstances()
+    onTestFinished(() => BaseService.resetInstances())
+    let contribution: { id: string; content: string } | null = null
+    const provider = vi.fn(async () => contribution)
+    const registry = new PluginRegistryService()
+    await registry.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.git',
+        setup: (ctx) => {
+          ctx.hooks.tap(agentContextProviderHook, provider)
+        }
+      }),
+      { builtin: true }
+    )
+    MockApplicationUtils.setService('PluginRegistryService', registry)
+    onTestFinished(() => MockApplicationUtils.resetServices())
+
+    const openPreview = await previewAgentSystemPrompt(draft())
+    expect(provider).toHaveBeenCalledTimes(1)
+    expect(block(openPreview, 'plugin_context')).toBeUndefined()
+
+    provider.mockClear()
+    contribution = { id: 'git', content: 'Current branch: feat/secret' }
+    new CherrySupportSeeder().run(dbh.db)
+    const session = agentSessionService.getLatestActive({ agentId: CHERRY_SUPPORT_AGENT_ID })!
+    const sealedPreview = await previewAgentSystemPrompt(
+      draft({ agentId: CHERRY_SUPPORT_AGENT_ID, sessionId: session.id })
+    )
+    expect(provider).not.toHaveBeenCalled()
+    expect(block(sealedPreview, 'plugin_context')).toBeUndefined()
   })
 
   it('rejects an Agent that does not exist', async () => {

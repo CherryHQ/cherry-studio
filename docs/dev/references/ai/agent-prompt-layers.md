@@ -73,15 +73,20 @@ Pi and Pi Durable send the current workspace path in a `<cwd>` section.
 
 Plugins add workspace context through `agentContextProviderHook`
 (`@cherrystudio/plugin-sdk/server/agent`). `buildAgentPrompt` collects it for
-Cherry's managed Agent runtimes (`claude-code`, `pi`, and `pi-durable` — not
-local Codex, local Claude, or ACP connections) as the read-only `plugin_context`
-live block, one `<plugin_context id="…">` section per item ordered by id. Each
+open Agents on Cherry's managed Agent runtimes (`claude-code`, `pi`, and
+`pi-durable` — not local Codex, local Claude, or ACP connections) as the
+read-only `plugin_context` live block, one `<plugin_context id="…">` section
+per item ordered by id; sealed built-in Agents (`environment: 'sealed'`, such as
+Cherry Support and Cherry Doctor) skip collection across all runtimes. Each
 plugin waits at most 1.5 seconds; failing or timed-out plugins are skipped
 individually without dropping other plugins' context. On Pi Durable,
 `buildDurablePrompt` passes `pluginContext: null` to `buildAgentPrompt` and
-supplies `plugin_context` as an untagged live `PromptSection`, so the harness
-re-collects it before each model request — including idle and native queued
-follow-ups — and diffs only that section without rebuilding `instructions` or
+supplies `plugin_context` as an untagged live `PromptSection` (returning an
+empty string for open Agents when no plugin contributes so the section keeps a
+stable slot before `instructions`), so the harness re-collects it before each
+model request — including idle and native queued follow-ups — and emits a
+single-section patch across absent-to-present and present-to-absent transitions
+without rewriting unrelated system sections, rebuilding `instructions`, or
 re-resolving connection-scoped prompt variables.
 The Agent editor shows the workspace path as read-only. A preview opened from
 a conversation uses that session's workspace. The catalog uses the Agent's

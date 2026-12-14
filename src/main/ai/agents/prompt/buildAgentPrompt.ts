@@ -1,4 +1,5 @@
 import { loggerService } from '@logger'
+import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { loadBuiltinAgentDefinition, provisionBuiltinAgent } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import { buildGenUiGuidance } from '@main/ai/tools/genUi'
@@ -95,6 +96,7 @@ export async function buildAgentPrompt({
 }: BuildAgentPromptOptions): Promise<AgentRuntimePrompt> {
   const builtinRole = agent.configuration?.builtin_role as string | undefined
   const isAssistant = builtinRole === 'assistant'
+  const sealed = resolveAgentCapabilities(agent).environment === 'sealed'
   let instructions = agent.instructions
 
   if (builtinRole && !instructions?.trim()) {
@@ -160,7 +162,11 @@ export async function buildAgentPrompt({
       [
         'plugin_context',
         'live',
-        pluginContext !== undefined ? (pluginContext ?? undefined) : await collectAgentPluginContext(workspacePath)
+        sealed
+          ? undefined
+          : pluginContext !== undefined
+            ? (pluginContext ?? undefined)
+            : await collectAgentPluginContext(workspacePath)
       ],
       ['citations', 'guidance', referenceTool && buildCitationInstructions(referenceTool, includeKnowledgeCitations)],
       ['language', 'setting', getLanguageInstruction(agent, effectiveLanguage)]
