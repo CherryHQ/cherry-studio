@@ -6,7 +6,7 @@ import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import {
   classifyErrorCategory,
   type ErrorCategory,
-  extractProviderRequestStatus,
+  extractProviderRejectionStatus,
   isErrorCategory
 } from '@shared/utils/errorCategory'
 
@@ -114,7 +114,7 @@ function readStructuredStatus(value: unknown): number | undefined {
 function isProviderBadRequest(error: SerializedError): boolean {
   const status = readStructuredStatus(error)
   if (status !== undefined) return status === 400
-  return typeof error.message === 'string' && extractProviderRequestStatus(error.message) === 400
+  return typeof error.message === 'string' && extractProviderRejectionStatus(error.message) === 400
 }
 
 /**
@@ -238,7 +238,7 @@ function isPiGatewayRoutingRefusal(error: SerializedError): boolean {
   return (
     getErrorHttpStatus(error) === undefined &&
     typeof error.message === 'string' &&
-    extractProviderRequestStatus(error.message) === undefined &&
+    extractProviderRejectionStatus(error.message) === undefined &&
     /cannot be routed through the internal gateway for pi agents/i.test(error.message)
   )
 }
@@ -373,7 +373,9 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     const model = classify('model')
     return localFailure.providerId && !localFailure.modelId ? { ...model, navTarget: '/settings/provider' } : model
   }
-  const numStatus = getErrorHttpStatus(error)
+  const numStatus =
+    getErrorHttpStatus(error) ??
+    (typeof error.message === 'string' ? extractProviderRejectionStatus(error.message) : undefined)
 
   const responseBodyText = typeof errorBag.responseBody === 'string' ? errorBag.responseBody : ''
   let dataText = ''

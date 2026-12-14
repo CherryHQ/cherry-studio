@@ -16,6 +16,37 @@ import { toast } from '../toast'
 
 afterEach(() => toast.closeAll())
 
+describe.each(['bare', 'Responses'])('%s Work gateway', (format) => {
+  it.each([
+    [
+      400,
+      'bad_request',
+      '{"error":{"message":"No pool key with enough balance for this request. Retry shortly.","type":"server_error","code":"bad_request"}}',
+      'No pool key with enough balance for this request. Retry shortly.'
+    ],
+    [
+      403,
+      'permission',
+      '{"type":"error","error":{"type":"permission_error","code":"AMD_ACCESS_DENIED","message":"AMD denied access to this model."}}',
+      'AMD denied access to this model.'
+    ],
+    [
+      403,
+      'quota',
+      '{"error":{"type":"new_api_error","message":"insufficient user quota, remaining balance: $0.000000 (request id: <redacted>)"},"type":"error"}',
+      'insufficient user quota, remaining balance: $0.000000 (request id: <redacted>)'
+    ]
+  ] as const)('shows the %i %s diagnosis and provider message', (status, category, body, detail) => {
+    const rejection =
+      format === 'bare' ? `${status}: ${body}` : `cherry-gateway/${'a'.repeat(64)} API error (${status}): ${body}`
+    const key = toast.errorFromException({ name: 'Error', message: rejection })
+    expect(toast.getToastQueue().toasts.find((item) => item.key === key)).toMatchObject({
+      title: enUS[`error.diagnosis.${category}`],
+      details: detail
+    })
+  })
+})
+
 describe('provider entitlement toasts', () => {
   it('shows permission without a billing action and preserves real quota recovery', () => {
     const provider = { id: 'groq', name: 'Groq' }

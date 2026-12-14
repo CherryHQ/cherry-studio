@@ -499,6 +499,40 @@ describe('interrupted response transport', () => {
   })
 })
 
+describe('Work gateway safe messages', () => {
+  const gateway = `cherry-gateway/${'a'.repeat(64)} API error`
+  it.each([
+    [
+      400,
+      '{"error":{"message":"No pool key with enough balance for this request. Retry shortly.","type":"server_error","code":"bad_request"}}',
+      'No pool key with enough balance for this request. Retry shortly.'
+    ],
+    [
+      403,
+      '{"type":"error","error":{"type":"permission_error","code":"AMD_ACCESS_DENIED","message":"AMD denied access to this model."}}',
+      'AMD denied access to this model.'
+    ],
+    [
+      403,
+      '{"error":{"type":"new_api_error","message":"insufficient user quota, remaining balance: $0.000000 (request id: <redacted>)"},"type":"error"}',
+      'insufficient user quota, remaining balance: $0.000000 (request id: <redacted>)'
+    ]
+  ] as const)('extracts only the provider message for %i %s', (status, body, detail) => {
+    for (const prefix of [`${status}:`, `${gateway} (${status}):`]) {
+      expect(getSafeProviderErrorMessage({ message: `${prefix} ${body}` })).toBe(detail)
+    }
+  })
+
+  it.each(['400:', `${gateway} (400):`])('discards private fields and malformed bodies after %s', (prefix) => {
+    const fields = '"trace":"internal","prompt":"private","apiKey":"key","access_token":"token"'
+    expect(getSafeProviderErrorMessage({ message: `${prefix} {"error":{"message":"Retry shortly."},${fields}}` })).toBe(
+      'Retry shortly.'
+    )
+    expect(getSafeProviderErrorMessage({ message: `${prefix} {${fields}}` })).toBe('')
+    expect(getSafeProviderErrorMessage({ message: `${prefix} {${fields},"error":{"message":"partial` })).toBe('')
+  })
+})
+
 describe('status-prefixed provider JSON messages (#25526)', () => {
   it.each([
     'API Error: 400 {"code":"11-128","message":"Illegal API invocation from an unapproved channel"}',

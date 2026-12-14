@@ -60,6 +60,15 @@ export function extractProviderRequestStatus(text: string): 400 | undefined {
     : undefined
 }
 
+const WORK_RESPONSES_400_PREFIX = /^\s*[A-Za-z0-9._/@-]+\s+API error \(400\):\s*\{/i
+const WORK_REJECTION_403_PREFIX = /^\s*(?:403:|[A-Za-z0-9._/@-]+\s+API error \(403\):)\s*\{/i
+
+/** Read the original message only. Gateway 5xx wrappers can carry transport failures. */
+export function extractProviderRejectionStatus(text: string): 400 | 403 | undefined {
+  if (extractProviderRequestStatus(text) === 400 || WORK_RESPONSES_400_PREFIX.test(text)) return 400
+  return WORK_REJECTION_403_PREFIX.test(text) ? 403 : undefined
+}
+
 // Groq's entitlement response links to billing; the host confines this exception
 // so other providers keep the existing billing classification.
 export function isGroqServiceTierPermissionErrorMessage(message: string): boolean {

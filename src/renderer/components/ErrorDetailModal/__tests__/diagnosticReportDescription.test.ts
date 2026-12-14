@@ -124,6 +124,20 @@ describe('buildDiagnosticReportDescription', () => {
     ).toBe(['Location: Agent conversation', 'Error message: failed'].join('\r\n'))
   })
 
+  it('includes the safe Work gateway reason alongside the diagnosis', () => {
+    const message = `cherry-gateway/${'a'.repeat(64)} API error (400): {"error":{"message":"No pool key with enough balance for this request. Retry shortly.","type":"server_error","code":"bad_request"},"trace":"private"}`
+    const description = buildDiagnosticReportDescription({
+      error: { name: 'Error', message, stack: null },
+      localizedErrorMessage: 'Provider request failed (HTTP 400)',
+      labels,
+      location: 'Work conversation'
+    })
+    expect(description).toContain(
+      'Provider request failed (HTTP 400) (No pool key with enough balance for this request. Retry shortly.)'
+    )
+    expect(description).not.toContain('private')
+  })
+
   it('prefills a provider summary without copying a response envelope into an unselected report', () => {
     const response = '400: {"error":{"message":"Model not available"},"access_token":"synthetic-secret"}'
     const description = buildDiagnosticReportDescription({
