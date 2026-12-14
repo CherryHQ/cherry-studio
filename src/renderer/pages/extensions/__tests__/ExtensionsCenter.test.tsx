@@ -677,4 +677,47 @@ describe('ExtensionsScanPage', () => {
       )
     })
   })
+
+  it('collapses All-tab categories to 3 items and switches tab when clicking View all', async () => {
+    const user = userEvent.setup()
+    const fourPlugins = [1, 2, 3, 4].map((n) => ({
+      id: `plug-${n}`,
+      name: `Local Plugin ${n}`,
+      version: '1.0.0',
+      description: `Plugin ${n} desc`,
+      directoryPath: `/Users/demo/.claude/plugins/plug-${n}`,
+      skillCount: 0,
+      mcpServerCount: 0,
+      status: 'available',
+      placements: [{ sourceName: 'Claude Code', directoryPath: `/Users/demo/.claude/plugins/plug-${n}` }]
+    }))
+
+    mocks.systemSkillsState.skills = [
+      {
+        id: 'sys-1',
+        name: 'claude-helper',
+        description: 'System skill',
+        directoryPath: '/Users/demo/.claude/skills/claude-helper',
+        status: 'available',
+        placements: [{ sourceName: 'Claude Code', directoryPath: '/Users/demo/.claude/skills/claude-helper' }]
+      }
+    ]
+
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.catalog') return mocks.pluginsCatalog
+      if (route === 'plugin.discover_local') return fourPlugins
+      if (route === 'mcp.server.discover_local') return []
+      return undefined
+    })
+
+    render(<ExtensionsScanPage />)
+
+    const pluginsList = await screen.findByRole('list', { name: 'Plugins' })
+    expect(within(pluginsList).getAllByRole('listitem')).toHaveLength(3)
+    expect(within(pluginsList).queryByText('Local Plugin 4')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /View all/i }))
+    expect(within(screen.getByRole('list', { name: 'Plugins' })).getAllByRole('listitem')).toHaveLength(4)
+    expect(screen.getByText('Local Plugin 4')).toBeVisible()
+  })
 })

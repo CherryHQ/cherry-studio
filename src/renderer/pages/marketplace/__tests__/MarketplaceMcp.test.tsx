@@ -14,6 +14,11 @@ import { MarketplaceMcp } from '../MarketplaceMcp'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 vi.mock('@renderer/hooks/useMcpServer', () => ({ useMcpServers: () => ({ addMcpServer: vi.fn() }) }))
+vi.mock('@renderer/components/icons/FallbackFavicon', () => ({
+  default: ({ hostname, alt }: { hostname: string; alt: string }) => (
+    <img data-testid={`favicon-${hostname}`} src={`https://favicon.test/${hostname}`} alt={alt} />
+  )
+}))
 
 function Catalog({
   presets = [],
@@ -83,4 +88,24 @@ it('explains filesystem configuration before the server is installed', async () 
   expect(dialog.getByRole('heading', { name: 'Configuration guide' })).toBeVisible()
   expect(dialog.getByText(/first line of Arguments/)).toHaveTextContent('built-in MCP workspace')
   expect(dialog.getByText('WORKSPACE_ROOT=/absolute/path/to/workspace', { exact: true })).toBeVisible()
+})
+
+it('renders brand favicons and bundled brand icons for third-party built-in MCP presets', () => {
+  const targetNames = new Set<string>([
+    BuiltinMcpServerNames.flomo,
+    BuiltinMcpServerNames.nowledgeMem,
+    BuiltinMcpServerNames.qveris,
+    BuiltinMcpServerNames.braveSearch,
+    BuiltinMcpServerNames.difyKnowledge,
+    BuiltinMcpServerNames.didiMcp
+  ])
+  const brandedPresets = PRESET_MCP_SERVERS.filter((preset) => targetNames.has(preset.name))
+  render(<Catalog presets={brandedPresets} moreSources={false} />)
+
+  expect(screen.getByTestId('favicon-flomoapp.com')).toBeVisible()
+  expect(screen.getByTestId('favicon-mem.nowledge.co')).toBeVisible()
+  expect(screen.getByTestId('favicon-qveris.ai')).toBeVisible()
+  expect(screen.getByTestId('favicon-brave.com')).toBeVisible()
+  expect(screen.getByTestId('favicon-didichuxing.com')).toBeVisible()
+  expect(screen.getByText(BuiltinMcpServerNames.difyKnowledge)).toBeVisible()
 })

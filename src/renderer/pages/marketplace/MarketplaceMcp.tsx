@@ -23,6 +23,8 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@cherrystudio/ui'
+import { Dify } from '@cherrystudio/ui/icons/providers'
+import FallbackFavicon from '@renderer/components/icons/FallbackFavicon'
 import { getIconDisplayConfig } from '@renderer/components/icons/iconDisplayConfig'
 import { ProviderAvatarPrimitive } from '@renderer/components/ProviderAvatar'
 import type { useBuiltinMcpCatalog } from '@renderer/hooks/useBuiltinMcpCatalog'
@@ -71,15 +73,38 @@ const builtinMcpIcons: Partial<Record<McpServerPreset['name'], LucideIcon>> = {
   [BuiltinMcpServerNames.nowledgeMem]: Database
 }
 
+const builtinMcpBrandFaviconHosts: Partial<Record<McpServerPreset['name'], string>> = {
+  [BuiltinMcpServerNames.flomo]: 'flomoapp.com',
+  [BuiltinMcpServerNames.nowledgeMem]: 'mem.nowledge.co',
+  [BuiltinMcpServerNames.qveris]: 'qveris.ai',
+  [BuiltinMcpServerNames.braveSearch]: 'brave.com',
+  [BuiltinMcpServerNames.didiMcp]: 'didichuxing.com'
+}
+
 function BuiltinMcpIcon({ name, large = false }: { name: McpServerPreset['name']; large?: boolean }) {
   const Icon = builtinMcpIcons[name] ?? Wrench
   const displayConfig = getIconDisplayConfig('mini-app', 'mcp')
+  const brandHost = builtinMcpBrandFaviconHosts[name]
+  const glyph =
+    name === BuiltinMcpServerNames.difyKnowledge ? (
+      <Dify className={large ? 'size-9' : 'size-6'} aria-hidden />
+    ) : brandHost ? (
+      <FallbackFavicon
+        hostname={brandHost}
+        alt=""
+        className={large ? 'size-9 rounded-lg' : 'size-6 rounded-md'}
+        fallback={<Icon className={large ? 'size-10' : 'size-7'} strokeWidth={1.75} />}
+      />
+    ) : (
+      <Icon className={large ? 'size-10' : 'size-7'} strokeWidth={1.75} />
+    )
+
   return (
     <span
       aria-hidden="true"
       className={`flex shrink-0 items-center justify-center overflow-hidden bg-muted text-foreground ${large ? 'size-14' : 'size-10'}`}
       style={{ borderRadius: displayConfig?.borderRadius }}>
-      <Icon className={large ? 'size-10' : 'size-7'} strokeWidth={1.75} />
+      {glyph}
     </span>
   )
 }

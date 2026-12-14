@@ -1,4 +1,16 @@
-import { Bot, Code2, Import, Loader2, Puzzle, RefreshCw, Server, Sparkles, Terminal, Wind } from 'lucide-react'
+import {
+  Bot,
+  ChevronRight,
+  Code2,
+  Import,
+  Loader2,
+  Puzzle,
+  RefreshCw,
+  Server,
+  Sparkles,
+  Terminal,
+  Wind
+} from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -26,8 +38,7 @@ import {
   SettingRow,
   SettingRowTitle,
   SettingsContentColumn,
-  SettingsPageHeader,
-  SettingTitle
+  SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useInvalidateSkills, useSystemSkills } from '@renderer/hooks/useSkills'
@@ -42,6 +53,8 @@ import type { SystemSkillCandidate } from '@shared/types/skill'
 const logger = loggerService.withContext('ExtensionsScanPage')
 
 type ScanCategoryTab = 'all' | 'plugins' | 'skills' | 'mcp'
+
+const ALL_TAB_PREVIEW_LIMIT = 3
 
 const MAX_VISIBLE_SOURCE_LOGOS = 3
 
@@ -140,27 +153,44 @@ function ScanCategorySection({
   title,
   count,
   showHeader,
+  hasMore,
+  viewAllLabel,
+  onViewAll,
   children
 }: {
   title: string
   count: number
   showHeader: boolean
+  hasMore: boolean
+  viewAllLabel: string
+  onViewAll?: () => void
   children: ReactNode
 }) {
   return (
     <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'px-0')}>
       {showHeader && (
-        <>
-          <SettingTitle role="heading" aria-level={2} aria-label={title}>
+        <div className="mb-1 flex items-center justify-between gap-2">
+          <div
+            role="heading"
+            aria-level={2}
+            aria-label={title}
+            className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground select-none">
             <span>{title}</span>
-            <Badge variant="secondary" className={countBadgeClassName}>
-              {count}
-            </Badge>
-          </SettingTitle>
-          <SettingDivider className={settingsFlatDividerClassName} />
-        </>
+            <span className="text-foreground-tertiary tabular-nums">({count})</span>
+          </div>
+          {hasMore && onViewAll && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="-mr-2 h-6 gap-0.5 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
+              onClick={onViewAll}>
+              <span>{viewAllLabel}</span>
+              <ChevronRight className="size-3.5" aria-hidden />
+            </Button>
+          )}
+        </div>
       )}
-      <div role="list" aria-label={title}>
+      <div role="list" aria-label={title} className="[&>div:last-child_[role=separator]]:hidden">
         {children}
       </div>
     </SettingGroup>
@@ -414,6 +444,9 @@ export function ExtensionsScanPage() {
   const showMcp = (activeTab === 'all' || activeTab === 'mcp') && mcpCandidates.length > 0
   const visibleSectionCount = Number(showPlugins) + Number(showSkills) + Number(showMcp)
   const showSectionHeaders = activeTab === 'all' && visibleSectionCount > 1
+  const visiblePlugins = showSectionHeaders ? plugins.slice(0, ALL_TAB_PREVIEW_LIMIT) : plugins
+  const visibleSkills = showSectionHeaders ? skills.slice(0, ALL_TAB_PREVIEW_LIMIT) : skills
+  const visibleMcp = showSectionHeaders ? mcpCandidates.slice(0, ALL_TAB_PREVIEW_LIMIT) : mcpCandidates
 
   const activeTabLoading =
     activeTab === 'all'
@@ -490,7 +523,9 @@ export function ExtensionsScanPage() {
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent value={activeTab} className={cn('flex flex-col gap-6', showSectionHeaders ? 'mt-5' : 'mt-2')}>
+          <TabsContent
+            value={activeTab}
+            className={cn('flex flex-col', showSectionHeaders ? 'mt-4 gap-5' : 'mt-2 gap-6')}>
             {activeTabLoading && visibleCount === 0 ? (
               <div className="flex flex-col gap-3">
                 <Skeleton className="h-14 w-full rounded-xl" />
@@ -509,8 +544,11 @@ export function ExtensionsScanPage() {
                   <ScanCategorySection
                     title={t('settings.plugins.title')}
                     count={plugins.length}
-                    showHeader={showSectionHeaders}>
-                    {plugins.map((plugin) => (
+                    showHeader={showSectionHeaders}
+                    hasMore={plugins.length > visiblePlugins.length}
+                    viewAllLabel={t('marketplace.view_all')}
+                    onViewAll={() => setActiveTab('plugins')}>
+                    {visiblePlugins.map((plugin) => (
                       <ScanCandidateRow
                         key={plugin.id}
                         icon={<Puzzle className="size-4" aria-hidden />}
@@ -538,8 +576,11 @@ export function ExtensionsScanPage() {
                   <ScanCategorySection
                     title={t('settings.skills.title')}
                     count={skills.length}
-                    showHeader={showSectionHeaders}>
-                    {skills.map((skill) => {
+                    showHeader={showSectionHeaders}
+                    hasMore={skills.length > visibleSkills.length}
+                    viewAllLabel={t('marketplace.view_all')}
+                    onViewAll={() => setActiveTab('skills')}>
+                    {visibleSkills.map((skill) => {
                       const statusLabel =
                         skill.status === 'conflict'
                           ? t('library.system_skill.conflict')
@@ -568,8 +609,11 @@ export function ExtensionsScanPage() {
                   <ScanCategorySection
                     title={t('settings.mcp.shortTitle')}
                     count={mcpCandidates.length}
-                    showHeader={showSectionHeaders}>
-                    {mcpCandidates.map((candidate) => (
+                    showHeader={showSectionHeaders}
+                    hasMore={mcpCandidates.length > visibleMcp.length}
+                    viewAllLabel={t('marketplace.view_all')}
+                    onViewAll={() => setActiveTab('mcp')}>
+                    {visibleMcp.map((candidate) => (
                       <ScanCandidateRow
                         key={candidate.id}
                         icon={<Server className="size-4" aria-hidden />}
