@@ -85,9 +85,9 @@ The catalog still grows only by addition, and stored inputs and fences stay read
 ### Delivery
 
 1. This Spec.
-2. The core module and the Desktop adapter: the four entries, the resolved document, the new Button rule, the protocol tests rewritten against the entries, and the Desktop renderer moved off json-render. The app's `render_ui` path reads through the Read entry. A minor changeset records the breaking 0.x release. Covers AC1–AC5 and AC8.
+2. The core module and the Desktop adapter: the four entries, the resolved document, the new Button rule, the protocol tests rewritten against the entries, and the Desktop renderer moved off json-render. The app's `render_ui` path reads through the Read entry. A minor changeset records the breaking 0.x release, and the generative UI note is updated for the new rendering and Button rule. Covers AC1–AC5 and AC8.
 3. Fence rendering and text boundaries: `gen-ui` fences render in messages with their drafts, and `getRenderableTextContent` applies the Text entry to fences and stored parts. Covers AC6 and AC7.
-4. The delivery switch: the Inline UI section teaches fences with the generated index, requests stop offering `render_ui`, the per-runtime tool wiring is deleted, `genUiEnabled` leaves the Gemini web-route signal, and the blocklist starts from the evaluation. This layer updates the superseded notes and moves this note to implemented. Covers AC9–AC15.
+4. The delivery switch: the Inline UI section teaches fences with the generated index, requests stop offering `render_ui`, the per-runtime tool wiring is deleted, `genUiEnabled` leaves the Gemini web-route signal, and the blocklist starts from the evaluation. This layer updates the superseded notes for the delivery and moves this note to implemented. Covers AC9–AC15.
 
 ## Alternatives considered
 

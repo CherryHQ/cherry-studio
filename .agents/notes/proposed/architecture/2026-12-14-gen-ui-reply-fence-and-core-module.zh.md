@@ -85,9 +85,9 @@ stored render_ui part (v2.2.8) ── tool input ──────────�
 ### 交付
 
 1. 本 Spec。
-2. 核心模块和桌面端适配器：四个入口、已解析文档、新的 Button 规则、改为通过入口断言的协议测试，以及桌面端渲染器去掉 json-render。应用里的 `render_ui` 路径改为经读取入口读取。用一个 minor changeset 记录这次破坏性的 0.x 发布。覆盖 AC1–AC5 和 AC8。
+2. 核心模块和桌面端适配器：四个入口、已解析文档、新的 Button 规则、改为通过入口断言的协议测试，以及桌面端渲染器去掉 json-render。应用里的 `render_ui` 路径改为经读取入口读取。用一个 minor changeset 记录这次破坏性的 0.x 发布，并按新的渲染方式和 Button 规则更新生成式界面那篇 note。覆盖 AC1–AC5 和 AC8。
 3. 代码块渲染和文本出口：消息里的 `gen-ui` 代码块连同草稿一起渲染，`getRenderableTextContent` 对代码块和已存储部件使用文本入口。覆盖 AC6 和 AC7。
-4. 切换交付方式：Inline UI 段落用生成的索引教模型写代码块，请求不再提供 `render_ui`，删除各运行时的工具接入，Gemini 联网路由信号里去掉 `genUiEnabled`，黑名单按评测初始化。这一层同时更新被部分取代的 note，并把本 note 移到 implemented。覆盖 AC9–AC15。
+4. 切换交付方式：Inline UI 段落用生成的索引教模型写代码块，请求不再提供 `render_ui`，删除各运行时的工具接入，Gemini 联网路由信号里去掉 `genUiEnabled`，黑名单按评测初始化。这一层同时按新的交付方式更新被部分取代的 note，并把本 note 移到 implemented。覆盖 AC9–AC15。
 
 ## Alternatives considered
 
