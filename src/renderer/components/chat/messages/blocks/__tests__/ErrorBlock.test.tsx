@@ -1364,6 +1364,36 @@ required service tier.`
     }
   )
 
+  it('shows SenseNova security rejection as content without bad-request or settings hints', () => {
+    const providerMessage = 'Inappropriate input/output rejected for security reasons'
+    mocks.actions = { navigateErrorTarget: vi.fn() }
+    mocks.translations.set('error.diagnosis.content', enUS['error.diagnosis.content'])
+    mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
+    mocks.translations.set('error.diagnosis.go_to_settings', enUS['error.diagnosis.go_to_settings'])
+    mocks.translations.set('HTTP 400', enUS['error.http.400'])
+
+    const error = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://api.sensenova.example/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({
+          error: { message: providerMessage, type: 'invalid_request_error', code: '18' }
+        })
+      })
+    )
+
+    expect(error).toMatchObject({ statusCode: 400, providerErrorCategory: 'content', message: providerMessage })
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.content'], { exact: true })).toBeVisible()
+    expect(screen.getByText(providerMessage, { exact: true })).toBeVisible()
+    expect(screen.queryByText(enUS['error.diagnosis.bad_request'], { exact: true })).not.toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+  })
+
   it('shows a gateway pool balance rejection with its retry instruction instead of network or recharge advice', () => {
     const providerMessage = 'No pool key with enough balance for this request. Retry shortly.'
     const rejection = `400: ${JSON.stringify({ error: { message: providerMessage, type: 'server_error', code: 'bad_request' } })}`

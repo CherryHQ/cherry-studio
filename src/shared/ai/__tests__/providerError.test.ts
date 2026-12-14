@@ -2,6 +2,7 @@ import { APICallError, EmptyResponseBodyError, JSONParseError, RetryError, TypeV
 import { describe, expect, it } from 'vitest'
 
 import type { SerializedError } from '../../types/error'
+import { toExecutionFailure } from '../executionFailure'
 import {
   getSafeProviderErrorMessage,
   PROXY_413_ERROR_MESSAGE,
@@ -300,6 +301,59 @@ describe('Groq service-tier serialization', () => {
     expect(serializeNestedProviderError(retry)).toMatchObject({
       lastError: { message: body, statusCode: 400, providerErrorCategory: 'permission' },
       errors: [{ message: body, statusCode: 400, providerErrorCategory: 'permission' }]
+    })
+  })
+})
+
+describe('SenseNova security rejection', () => {
+  const providerMessage = 'Inappropriate input/output rejected for security reasons'
+  const recordedBody = JSON.stringify({
+    error: {
+      message: providerMessage,
+      type: 'invalid_request_error',
+      code: '18'
+    }
+  })
+
+  it('serializes the recorded 400 payload as content and maps execution failure to content_filter', () => {
+    const error = new APICallError({
+      message: 'Bad Request',
+      url: 'https://api.sensenova.example/v1/chat/completions',
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: recordedBody,
+      isRetryable: false
+    })
+    const serialized = serializeNestedProviderError(error)
+    expect(serialized).toMatchObject({
+      message: providerMessage,
+      statusCode: 400,
+      providerErrorCategory: 'content'
+    })
+    const failure = toExecutionFailure(serialized as SerializedError, 'sensenova::model')
+    expect(failure).toMatchObject({
+      retryable: false,
+      failure: { reasonCode: 'content_filter', context: { statusCode: 400 } }
+    })
+  })
+
+  it('keeps an invalid-parameter 400 with code 18 as bad_request', () => {
+    const invalidParameter = 'Invalid parameter'
+    const error = new APICallError({
+      message: 'Bad Request',
+      url: 'https://api.sensenova.example/v1/chat/completions',
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: JSON.stringify({
+        error: { message: invalidParameter, type: 'invalid_request_error', code: '18' }
+      }),
+      isRetryable: false
+    })
+    const serialized = serializeNestedProviderError(error)
+    expect(serialized).toMatchObject({
+      message: invalidParameter,
+      statusCode: 400,
+      providerErrorCategory: 'bad_request'
     })
   })
 })
