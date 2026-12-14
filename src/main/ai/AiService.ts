@@ -1230,9 +1230,14 @@ export class AiService extends BaseService {
     }
 
     if (request.contextOwner !== 'caller' && request.requestOptions?.maxRetries === 0) {
+      const { retryPolicy, requestRepairRetries } = resolveModelRetryPolicy(readRetryPolicy(), {
+        owner: 'chat',
+        maxRetries: request.repairRejectedRequest ? undefined : 0
+      })
       wrapModel = createRetryableWrap({
         primaryReplayRouteId,
-        ...resolveModelRetryPolicy(readRetryPolicy(), { owner: 'chat', maxRetries: 0 }),
+        retryPolicy: { ...retryPolicy, enabled: false },
+        requestRepairRetries,
         fallbacks: []
       })
     }
@@ -1906,7 +1911,10 @@ export class AiService extends BaseService {
       onAbort = () => reject(signal.reason)
       signal.addEventListener('abort', onAbort, { once: true })
     })
-    const probeRequest = { ...request, requestOptions: { ...request.requestOptions, signal } }
+    const probeRequest = {
+      ...request,
+      requestOptions: { ...request.requestOptions, maxRetries: request.requestOptions?.maxRetries ?? 0, signal }
+    }
     try {
       let probe: Promise<unknown>
       if (isOllamaProvider(provider) && !options?.chatOnly) {
@@ -2004,6 +2012,8 @@ export class AiService extends BaseService {
             !providerRegistryService.isRegistryProvider(provider.presetProviderId))
         const textRequest = {
           ...probeRequest,
+          // Default probes may correct rejected parameters without retrying transient failures.
+          repairRejectedRequest: request.requestOptions?.maxRetries === undefined,
           // A health check has no topic; each probe is its own conversation.
           conversation: { id: `check:${randomUUID()}` },
           system: 'test',

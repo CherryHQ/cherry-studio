@@ -27,6 +27,7 @@ import type { ModelCheckKeySelection } from '@renderer/pages/settings/ProviderSe
 import { getModelHealthCheckSkipReason } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
 import { healthCheckErrorToDisplayString } from '@renderer/services/modelHealthCheck'
 import { maskApiKey } from '@renderer/utils/api'
+import { getErrorHttpStatus } from '@renderer/utils/errorClassifier'
 import { getModelLogoRef } from '@renderer/utils/model'
 import type { Model } from '@shared/data/types/model'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
@@ -287,6 +288,11 @@ export default function ModelCheckDialog() {
     return failedResult?.kind === 'failed' ? failedResult.error : singleModelResult.error
   })()
   const singleErrorText = healthCheckErrorToDisplayString(singleError)
+  const status = singleError ? getErrorHttpStatus(singleError) : undefined
+  const singleErrorTitle =
+    status !== undefined && status >= 400 && status < 600
+      ? `${t('settings.provider.api_setup.check_failed')} (HTTP ${status})`
+      : t('message.api.connection.failed')
 
   useEffect(() => {
     if (!health.modelCheckOpen) return
@@ -410,14 +416,14 @@ export default function ModelCheckDialog() {
             {singleErrorText ? (
               <button
                 type="button"
-                aria-label={`${t('message.api.connection.failed')}: ${singleErrorText}. ${t('common.detail')}`}
+                aria-label={`${singleErrorTitle}: ${singleErrorText}. ${t('common.detail')}`}
                 className="group w-full cursor-pointer rounded-lg border border-border border-l-[3px] border-l-error-border bg-transparent px-3.5 py-3 text-left text-[13px] transition-all duration-200 focus-visible:border-ring focus-visible:bg-accent/30"
                 onClick={handleShowConnectionErrorDetail}>
                 <div className="mb-1.5 flex items-center gap-2">
                   <div className="flex shrink-0 items-center justify-center text-error">
                     <AlertTriangle size={15} className="lucide-custom" />
                   </div>
-                  <div className="pr-5 text-[13px] leading-[1.4]">{t('message.api.connection.failed')}</div>
+                  <div className="pr-5 text-[13px] leading-[1.4]">{singleErrorTitle}</div>
                 </div>
                 <div
                   className="ml-5.75 line-clamp-3 text-xs leading-normal [overflow-wrap:anywhere]"

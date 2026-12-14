@@ -3,7 +3,7 @@ import { AISDKError, APICallError, EmptyResponseBodyError, JSONParseError, Retry
 import type { SerializedError } from '../types/error'
 import type { Serializable } from '../types/serializable'
 import { classifyErrorCategory } from '../utils/errorCategory'
-import { redactSecretText } from '../utils/redaction'
+import { redactSecretText, redactSecretTokens } from '../utils/redaction'
 
 const MAX_PROVIDER_ERROR_MESSAGE_LENGTH = 500
 const MAX_PROVIDER_ERROR_INPUT_LENGTH = 16_384
@@ -179,12 +179,14 @@ function prefixedPayloadText(value: unknown): string {
   return stripped !== trimmed ? payloadText(stripped) : ''
 }
 
-export function getSafeProviderErrorMessage(source: ProviderErrorSource): string {
-  const text =
+export function getSafeProviderErrorMessage(source: ProviderErrorSource, options?: { redactTokens?: boolean }): string {
+  const message =
     payloadText(source.responseBody) ||
     payloadText(source.data) ||
     prefixedPayloadText(source.message) ||
     providerPayloadText(source.message)
+  // Truncating first can leave a credential prefix too short for token detection.
+  const text = options?.redactTokens ? redactSecretTokens(message) : message
   return text.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH ? `${text.slice(0, MAX_PROVIDER_ERROR_MESSAGE_LENGTH)}…` : text
 }
 
