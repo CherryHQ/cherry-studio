@@ -1,18 +1,27 @@
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { knowledgeBaseTable, knowledgeItemTable } from '@data/db/schemas/knowledge'
 import { knowledgeItemService } from '@data/services/KnowledgeItemService'
 import { loggerService } from '@logger'
 import type { JobContext } from '@main/core/job/types'
 import { BaseService } from '@main/core/lifecycle'
+import { KnowledgeRelativePathSchema } from '@shared/data/types/knowledge'
 import { KeyedMutex } from '@shared/utils/async'
 
 import { FileProcessingWaitManager } from '../../ingestion/FileProcessingWaitManager'
 import { KnowledgeService } from '../../KnowledgeService'
 import { createDeleteSubtreeJobHandler } from '../deleteSubtreeJobHandler'
 import type { KnowledgeDeleteSubtreePayload } from '../jobTypes'
+import { DirectoryRebuildBlockedError } from '../utils/directoryRebuildSafety'
+
+vi.mock(import('../../items'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  classifyKnowledgeItemReacquireSource: async () => 'rebuildable' as const
+}))
 
 const { recoveredInputs } = vi.hoisted(() => ({ recoveredInputs: [] as KnowledgeDeleteSubtreePayload[] }))
 
@@ -61,6 +70,8 @@ describe('knowledge deletion transaction and job retry', () => {
 
   beforeEach(() => {
     BaseService.resetInstances()
+    MockMainCacheServiceUtils.resetMocks()
+    vi.mocked(application.get('JobManager').enqueue).mockClear()
     recoveredInputs.length = 0
     dbh.db
       .insert(knowledgeBaseTable)
@@ -219,6 +230,153 @@ describe('knowledge deletion transaction and job retry', () => {
       expect(row(PARENT_ID)).toMatchObject({ status: 'completed', error: null })
     })
   }
+
+  describe('blocked directory rebuild feedback', () => {
+    const parentKey = `knowledge.item.reindex_blocked.${PARENT_ID}` as const
+    const outerKey = `knowledge.item.reindex_blocked.${OUTER_ID}` as const
+    const fileId = '0198f3f2-7d1e-7abc-8def-123456789abc'
+    const cache = application.get('CacheService')
+    const deleted = { message: { type: 'shared', key: parentKey, value: undefined } }
+    let runtime: KnowledgeService
+
+    beforeEach(() => {
+      runtime = new KnowledgeService()
+      dbh.db.update(knowledgeItemTable).set({ status: 'completed' }).where(eq(knowledgeItemTable.baseId, BASE_ID)).run()
+      seedItem({
+        id: fileId,
+        groupId: PARENT_ID,
+        type: 'file',
+        status: 'completed',
+        data: { source: '/fixture/file.md', relativePath: KnowledgeRelativePathSchema.parse('fixture/file.md') }
+      })
+    })
+
+    function nestParent() {
+      seedItem({ id: OUTER_ID, type: 'directory', data: { source: '/outer' }, status: 'completed' })
+      dbh.db
+        .update(knowledgeItemTable)
+        .set({ groupId: OUTER_ID, data: { source: '/outer/fixture' } })
+        .where(eq(knowledgeItemTable.id, PARENT_ID))
+        .run()
+      dbh.db
+        .update(knowledgeItemTable)
+        .set({
+          data: {
+            source: '/outer/fixture/file.md',
+            relativePath: KnowledgeRelativePathSchema.parse('outer/fixture/file.md')
+          }
+        })
+        .where(eq(knowledgeItemTable.id, fileId))
+        .run()
+    }
+
+    async function expectBlocked(id = PARENT_ID) {
+      await expect(runtime.reindexItems(BASE_ID, [id])).rejects.toThrow(DirectoryRebuildBlockedError)
+      expect(application.get('JobManager').enqueue).not.toHaveBeenCalled()
+      const reason = cache.getShared(`knowledge.item.reindex_blocked.${id}`)
+      expect(reason).toContain('individually added documents')
+      expect(reason).toContain('Move them to the knowledge base root before reindexing')
+      return reason
+    }
+
+    async function expectAccepted() {
+      await runtime.reindexItems(BASE_ID, [PARENT_ID])
+      expect(application.get('JobManager').enqueue).toHaveBeenCalledWith(
+        'knowledge.reindex-subtree',
+        { baseId: BASE_ID, rootItemIds: [PARENT_ID] },
+        expect.anything()
+      )
+    }
+
+    async function executeDelete(id = CHILD_ID, attempt = 1) {
+      const handler = createDeleteSubtreeJobHandler(new KeyedMutex(), new FileProcessingWaitManager())
+      await handler.execute(createContext(attempt, { baseId: BASE_ID, rootItemIds: [id] }))
+    }
+
+    it('clears the last blocker after deletion commits and before another rebuild', async () => {
+      const reason = await expectBlocked()
+      expect(row(PARENT_ID)?.status).toBe('completed')
+      await runtime.deleteItems(BASE_ID, [CHILD_ID])
+      expect(row(CHILD_ID)?.status).toBe('deleting')
+      expect(cache.getShared(parentKey)).toBe(reason)
+
+      await executeDelete()
+      expect(row(CHILD_ID)).toBeUndefined()
+      expect(row(fileId)).toMatchObject({ groupId: PARENT_ID, status: 'completed' })
+      expect(row(PARENT_ID)).toMatchObject({ status: 'completed', error: null })
+      expect(cache.getShared(parentKey)).toBeUndefined()
+      expect(MockMainCacheServiceUtils.getBroadcastHistory()).toContainEqual(deleted)
+      await expectAccepted()
+    })
+
+    it('keeps the original reason while a second note remains', async () => {
+      seedItem({ id: SECOND_CHILD_ID, groupId: PARENT_ID, status: 'completed' })
+      const reason = await expectBlocked()
+      const broadcasts = MockMainCacheServiceUtils.getBroadcastHistory()
+      await runtime.deleteItems(BASE_ID, [CHILD_ID])
+      await executeDelete()
+      expect(row(CHILD_ID)).toBeUndefined()
+      expect(row(SECOND_CHILD_ID)?.status).toBe('completed')
+      expect(cache.getShared(parentKey)).toBe(reason)
+      expect(
+        MockMainCacheServiceUtils.getBroadcastHistory().filter(({ message }) => message.key === parentKey)
+      ).toEqual(broadcasts.filter(({ message }) => message.key === parentKey))
+      await expectBlocked()
+
+      await runtime.deleteItems(BASE_ID, [SECOND_CHILD_ID])
+      await executeDelete(SECOND_CHILD_ID)
+      expect(cache.getShared(parentKey)).toBeUndefined()
+      await expectAccepted()
+    })
+
+    it('reaches a blocked outer directory through a parent without feedback', async () => {
+      nestParent()
+      await expectBlocked(OUTER_ID)
+      expect(cache.getShared(parentKey)).toBeUndefined()
+      await runtime.deleteItems(BASE_ID, [CHILD_ID])
+      await executeDelete()
+      expect(cache.getShared(outerKey)).toBeUndefined()
+    })
+
+    it('clears only the inner directory when the outer one still has a note', async () => {
+      nestParent()
+      seedItem({ id: SECOND_CHILD_ID, groupId: OUTER_ID, status: 'completed' })
+      const reason = await expectBlocked(OUTER_ID)
+      await expectBlocked()
+      await runtime.deleteItems(BASE_ID, [CHILD_ID])
+      await executeDelete()
+      expect(cache.getShared(parentKey)).toBeUndefined()
+      expect(cache.getShared(outerKey)).toBe(reason)
+      await expectBlocked(OUTER_ID)
+    })
+
+    it('clears both the deleted directory and its now safe ancestor', async () => {
+      nestParent()
+      await expectBlocked(OUTER_ID)
+      await expectBlocked()
+      await runtime.deleteItems(BASE_ID, [PARENT_ID])
+      await executeDelete(PARENT_ID)
+      expect(row(PARENT_ID)).toBeUndefined()
+      expect(cache.getShared(parentKey)).toBeUndefined()
+      expect(cache.getShared(outerKey)).toBeUndefined()
+    })
+
+    it('preserves feedback across rollback until a successful retry', async () => {
+      const reason = await expectBlocked()
+      await runtime.deleteItems(BASE_ID, [CHILD_ID])
+      failRollup()
+      await expect(executeDelete()).rejects.toThrow(ROLLUP_ERROR)
+      expect(row(CHILD_ID)?.status).toBe('deleting')
+      expect(cache.getShared(parentKey)).toBe(reason)
+      expect(MockMainCacheServiceUtils.getBroadcastHistory()).not.toContainEqual(deleted)
+
+      clearFault()
+      await executeDelete(CHILD_ID, 2)
+      expect(row(CHILD_ID)).toBeUndefined()
+      expect(row(PARENT_ID)).toMatchObject({ status: 'completed', error: null })
+      expect(cache.getShared(parentKey)).toBeUndefined()
+    })
+  })
 
   it('keeps deleting rows discoverable by startup recovery and completes the recovered job', async () => {
     const handler = createDeleteSubtreeJobHandler(new KeyedMutex(), new FileProcessingWaitManager())

@@ -1,8 +1,11 @@
 import path from 'node:path'
 
 import { application } from '@application'
+import { knowledgeItemService } from '@data/services/KnowledgeItemService'
 import { t } from '@main/i18n'
 import type { KnowledgeItem } from '@shared/data/types/knowledge'
+
+import { resolveLiveKnowledgeItem } from './liveItem'
 
 export class DirectoryRebuildBlockedError extends Error {}
 
@@ -55,6 +58,10 @@ export function assertDirectoryRebuildSafe(root: KnowledgeItem, descendants: Kno
   }
 }
 
+export function directoryRebuildBlockedCacheKey(itemId: string): `knowledge.item.reindex_blocked.${string}` {
+  return `knowledge.item.reindex_blocked.${itemId}`
+}
+
 /** Reports a protected reindex rejection without changing the indexed item's persisted status. */
 export function assertReindexDirectorySafe(root: KnowledgeItem, descendants: KnowledgeItem[]): void {
   try {
@@ -63,12 +70,40 @@ export function assertReindexDirectorySafe(root: KnowledgeItem, descendants: Kno
     if (error instanceof DirectoryRebuildBlockedError) {
       application
         .get('CacheService')
-        .setShared(
-          `knowledge.item.reindex_blocked.${root.id}`,
-          t('knowledge.reindex.directory_blocked'),
-          10 * 60 * 1000
-        )
+        .setShared(directoryRebuildBlockedCacheKey(root.id), t('knowledge.reindex.directory_blocked'), 10 * 60 * 1000)
     }
     throw error
+  }
+}
+
+export function reconcileDirectoryRebuildBlockedCache(baseId: string, deletedItems: KnowledgeItem[]): void {
+  if (!deletedItems.length) return
+  const cacheService = application.get('CacheService')
+  const deletedIds = new Set(deletedItems.map((item) => item.id))
+  const queue: string[] = []
+  for (const item of deletedItems) {
+    if (item.type === 'directory') cacheService.deleteShared(directoryRebuildBlockedCacheKey(item.id))
+    if (item.groupId && !deletedIds.has(item.groupId)) queue.push(item.groupId)
+  }
+
+  const visited = new Set<string>()
+  for (const id of queue) {
+    if (visited.has(id)) continue
+    visited.add(id)
+    const live = resolveLiveKnowledgeItem(id)
+    if ('skip' in live || live.item.baseId !== baseId || live.item.type !== 'directory') continue
+    const ancestor = live.item
+    if (ancestor.groupId) queue.push(ancestor.groupId)
+
+    const key = directoryRebuildBlockedCacheKey(ancestor.id)
+    if (!cacheService.getShared(key)) continue
+    const descendants = knowledgeItemService.getSubtreeItems(baseId, [ancestor.id])
+    try {
+      assertDirectoryRebuildSafe(ancestor, descendants)
+    } catch (error) {
+      if (error instanceof DirectoryRebuildBlockedError) continue
+      throw error
+    }
+    cacheService.deleteShared(key)
   }
 }

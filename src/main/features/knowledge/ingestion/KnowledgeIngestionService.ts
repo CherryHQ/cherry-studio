@@ -39,7 +39,7 @@ import {
 import { type KnowledgeSourcePlanOptions, planKnowledgeItemSource } from '../pipeline/sources/sourcePlanning'
 import type { KnowledgeSourceCopy } from '../tasks/jobTypes'
 import { cancelActiveKnowledgeJobs } from '../tasks/utils/cancel'
-import { assertReindexDirectorySafe } from '../tasks/utils/directoryRebuildSafety'
+import { assertReindexDirectorySafe, directoryRebuildBlockedCacheKey } from '../tasks/utils/directoryRebuildSafety'
 import {
   type KnowledgeBaseId,
   knowledgeCopySourcesIdempotencyKey,
@@ -297,7 +297,7 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
       // sharing a job would all be interrupted with it.
       const cacheService = application.get('CacheService')
       for (const rootItemId of toKnowledgeItemIds(rootItemIds)) {
-        cacheService.deleteShared(`knowledge.item.reindex_blocked.${rootItemId}`)
+        cacheService.deleteShared(directoryRebuildBlockedCacheKey(rootItemId))
         jobManager.enqueue(
           'knowledge.reindex-subtree',
           { baseId, rootItemIds: [rootItemId] },

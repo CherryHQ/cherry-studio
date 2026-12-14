@@ -407,7 +407,7 @@ export type SharedCacheSchema = {
   // Directory copy progress for a knowledge item, main -> all windows. Like
   // embedding progress, the prepare job owns this runtime-only value.
   'knowledge.item.directory_copy_progress.${itemId}': number | null
-  // Last blocked directory rebuild, owned by main and cleared when a new rebuild is accepted.
+  // Main clears the blocked reason when a rebuild is accepted or deletion makes the directory safe to rebuild.
   'knowledge.item.reindex_blocked.${itemId}': string | null
   // File-processing progress for a knowledge item, main -> all windows. KnowledgeService
   // mirrors the progress of the task the item waits on here when it changes, so the row can

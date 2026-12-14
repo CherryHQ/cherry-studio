@@ -11,6 +11,7 @@ import { reclaimKnowledgeIndexSpace } from '../pipeline/vectorstore/vectorCleanu
 import { knowledgeQueueName, reportKnowledgeProgress, toKnowledgeBaseId } from '../types'
 import type { KnowledgeDeleteSubtreePayload } from './jobTypes'
 import { cancelActiveKnowledgeJobs } from './utils/cancel'
+import { reconcileDirectoryRebuildBlockedCache } from './utils/directoryRebuildSafety'
 
 const logger = loggerService.withContext('Knowledge:DeleteSubtreeJobHandler')
 
@@ -59,6 +60,7 @@ export function createDeleteSubtreeJobHandler(
           .getSubtreeItems(baseId, rootItemIds, { includeRoots: true })
           .filter((item) => item.status === 'deleting')
         await purgeKnowledgeSubtreeWithinLock(base, subtreeItems, { baseId, jobId: ctx.jobId })
+        reconcileDirectoryRebuildBlockedCache(baseId, subtreeItems)
         // Return the freed pages to the OS (best-effort, large deletes only). Inside the
         // lock so the VACUUM never races an indexer write on this base's index.
         await reclaimKnowledgeIndexSpace(base)

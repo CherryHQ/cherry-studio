@@ -1,3 +1,4 @@
+import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { describe, expect, it } from 'vitest'
 
 import type { FileProcessingTaskId } from '@main/features/fileProcessing'
@@ -18,6 +19,7 @@ import {
   FILE_ITEM_ID,
   FileProcessingWaitManager,
   knowledgeBaseGetByIdMock,
+  knowledgeItemGetByIdMock,
   knowledgeItemGetSubtreeItemsMock,
   knowledgeLockManager,
   listMock,
@@ -119,6 +121,18 @@ describe('delete-subtree job handler', () => {
     await handler.execute(createCtx({ baseId: 'kb-1', rootItemIds: ['dir-1'] }, 'delete-job'))
 
     expect(deleteItemsByIdsMock).toHaveBeenCalledWith('kb-1', ['dir-1', 'note-1'])
+  })
+
+  it('skips subtree scans and feedback for an unblocked parent', async () => {
+    const handler = createDeleteSubtreeJobHandler(knowledgeLockManager as never, new FileProcessingWaitManager())
+    knowledgeItemGetByIdMock.mockReturnValue(createDirectoryItem('dir-1', 'completed'))
+    knowledgeItemGetSubtreeItemsMock.mockReturnValue([createNoteItem('note-1', 'dir-1', 'deleting')])
+
+    await handler.execute(createCtx({ baseId: 'kb-1', rootItemIds: ['note-1'] }))
+
+    expect(deleteItemsByIdsMock).toHaveBeenCalledWith('kb-1', ['note-1'])
+    expect(knowledgeItemGetSubtreeItemsMock.mock.calls.map(([, ids]) => ids)).not.toContainEqual(['dir-1'])
+    expect(MockMainCacheServiceUtils.getSharedCacheValue('knowledge.item.reindex_blocked.dir-1')).toBeUndefined()
   })
 
   it('stops before cleanup when subtree job cancellation fails', async () => {
