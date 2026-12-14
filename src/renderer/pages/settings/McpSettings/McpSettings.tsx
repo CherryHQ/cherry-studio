@@ -307,6 +307,8 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     } catch (error: any) {
       setLoading(false)
       logger.error('Failed to save MCP server settings:', error)
+      // 错误详情可能含有请求头，提示只展示本地化文案。
+      toast.error(t('settings.mcp.updateError'))
     }
   }
 
