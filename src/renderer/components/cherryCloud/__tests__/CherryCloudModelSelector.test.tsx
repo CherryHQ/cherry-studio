@@ -463,6 +463,8 @@ describe('Subscribed plan models', () => {
     expect(within(row('cherryai-subscription::claude')).getByText('Flash')).toBeInTheDocument()
     expect(within(row('cherryai-subscription::extra')).queryByText('Flash')).not.toBeInTheDocument()
     expect(screen.queryByText('models.type.subscription')).not.toBeInTheDocument()
+    // The rows carry the plan name, so the group header no longer repeats it.
+    expect(screen.getAllByText('Flash')).toHaveLength(1)
     // The selector shows one provider group at a time.
     await userEvent.click(screen.getByTestId('model-selector-group-provider-openai'))
     expect(within(row('openai::gpt-4')).queryByText('Flash')).not.toBeInTheDocument()

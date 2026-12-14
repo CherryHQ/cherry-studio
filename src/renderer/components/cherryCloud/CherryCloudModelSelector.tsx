@@ -145,11 +145,11 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
           onAction: () => void signInFromPicker().then((signedIn) => signedIn && selectAfterSignInRef.current(model))
         }
       }
-      // A subscribed plan model trades its locked Subscription tag for the plan's name.
+      // A subscribed plan model ends its row with the plan's name, where a free model shows Free.
       if (activePaid && activePlanModelIds.has(model.id) && !presentation.tags.includes('free')) {
         return {
           ...presentation,
-          badge: <SubscriptionTag size={9} locked={false} label={activePaid.plan.display_name} className="h-full" />
+          endBadge: <SubscriptionTag size={9} locked={false} label={activePaid.plan.display_name} className="h-full" />
         }
       }
       return presentation
@@ -178,7 +178,7 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
           )
           if (owned) return []
           const row = lockedRows[kind]
-          const tags = kind === 'subscription' ? capabilityTags : (['free', ...capabilityTags] as const)
+          const tags = kind === 'subscription' ? capabilityTags : ([...capabilityTags, 'free'] as const)
           return [
             {
               key: `offer-${modelId}`,
@@ -260,11 +260,7 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
               </Button>
             </Tooltip>
           ),
-          trailing: paidPlan ? (
-            <SubscriptionTag size={10} locked={false} label={paidPlan.plan.display_name} />
-          ) : signedOut ? null : (
-            subscribeEntry
-          )
+          trailing: paidPlan || signedOut ? null : subscribeEntry
         }
       ],
       emptyContent: subscribeEntry
