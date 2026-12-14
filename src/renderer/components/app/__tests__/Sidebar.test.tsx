@@ -13,6 +13,7 @@ import type * as SidebarConstantsModule from '../../Sidebar/constants'
 import type * as SidebarFooterModule from '../../Sidebar/SidebarFooter'
 
 const mocks = vi.hoisted(() => ({
+  isLinux: false,
   isMac: false,
   isWin: false,
   hasUnread: false,
@@ -35,6 +36,9 @@ vi.unmock('@cherrystudio/ui')
 
 vi.mock(import('@renderer/utils/platform'), async (importOriginal) => ({
   ...(await importOriginal()),
+  get isLinux() {
+    return mocks.isLinux
+  },
   get isMac() {
     return mocks.isMac
   },
@@ -195,6 +199,7 @@ function renderedShortcutLabels(): Array<string | null> {
 
 describe('app Sidebar', () => {
   beforeEach(() => {
+    mocks.isLinux = false
     mocks.hasUnread = false
     vi.clearAllMocks()
     mocks.isMac = false
@@ -286,6 +291,7 @@ describe('app Sidebar', () => {
 
   describe.each(['macOS', 'Windows', 'Linux'] as const)('%s sidebar settings', (platform) => {
     it.each([170, 50, 0])('uses the account menu without a separate settings button at width %s', async (width) => {
+      mocks.isLinux = platform === 'Linux'
       mocks.isMac = platform === 'macOS'
       mocks.isWin = platform === 'Windows'
       mocks.sidebarWidth = width

@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Tooltip } from '@cherrystudio/ui'
+import { Button } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
 import Sidebar from '@renderer/components/app/Sidebar'
 import { isMarkdownFilePreview, useOpenFilePreviewTab } from '@renderer/components/FilePreview'
@@ -338,30 +338,26 @@ const AppShellContent = () => {
         <div
           data-ui="app.workspace-navigation"
           className="shell-navigation absolute top-0 left-[var(--workspace-navigation-offset,0px)] z-20 flex h-(--app-top-chrome-height) w-(--workspace-navigation-width) items-center gap-1 px-2 [-webkit-app-region:no-drag]">
-          <Tooltip content={t('webview.navigation.back')} placement="bottom">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t('webview.navigation.back')}
-              disabled={!workspaceNavigation.back}
-              onClick={workspaceNavigation.back}
-              className="shell-navigation-item rounded-full">
-              <ChevronLeft className="size-4" strokeWidth={1.75} />
-            </Button>
-          </Tooltip>
-          <Tooltip content={t('webview.navigation.forward')} placement="bottom">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t('webview.navigation.forward')}
-              disabled={!workspaceNavigation.forward}
-              onClick={workspaceNavigation.forward}
-              className="shell-navigation-item rounded-full">
-              <ChevronRight className="size-4" strokeWidth={1.75} />
-            </Button>
-          </Tooltip>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t('webview.navigation.back')}
+            disabled={!workspaceNavigation.back}
+            onClick={workspaceNavigation.back}
+            className="shell-navigation-item rounded-full">
+            <ChevronLeft className="size-4" strokeWidth={1.75} />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t('webview.navigation.forward')}
+            disabled={!workspaceNavigation.forward}
+            onClick={workspaceNavigation.forward}
+            className="shell-navigation-item rounded-full">
+            <ChevronRight className="size-4" strokeWidth={1.75} />
+          </Button>
         </div>
       )}
       {!isSettingsTabActive && (

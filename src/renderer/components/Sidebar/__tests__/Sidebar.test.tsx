@@ -30,6 +30,7 @@ type AppItem = {
 }
 
 const uiMocks = vi.hoisted(() => ({
+  isLinux: false,
   isMac: false,
   isWin: false,
   sortableCalls: [] as any[],
@@ -38,6 +39,9 @@ const uiMocks = vi.hoisted(() => ({
 
 vi.mock(import('@renderer/utils/platform'), async (importOriginal) => ({
   ...(await importOriginal()),
+  get isLinux() {
+    return uiMocks.isLinux
+  },
   get isMac() {
     return uiMocks.isMac
   },
@@ -134,6 +138,7 @@ const entries: ResolvedSidebarEntry[] = items.map(appEntry)
 const INTERMEDIATE_WIDTH = SIDEBAR_ICON_WIDTH + 30
 
 afterEach(() => {
+  uiMocks.isLinux = false
   uiMocks.isMac = false
   uiMocks.isWin = false
   vi.useRealTimers()
@@ -263,50 +268,22 @@ describe('Sidebar resize handle', () => {
     expect(setWidth).toHaveBeenLastCalledWith(SIDEBAR_FULL_THRESHOLD)
   })
 
-  describe('Linux account placement', () => {
+  describe.each(['macOS', 'Windows', 'Linux'] as const)('%s account placement', (platform) => {
     it.each([
       { name: 'icon', width: SIDEBAR_ICON_WIDTH, isFloating: false },
       { name: 'full', width: SIDEBAR_FULL_THRESHOLD, isFloating: false },
       { name: 'floating', width: 0, isFloating: true }
-    ])('renders the $name account entry before shortcuts and footer actions', async ({ width, isFloating }) => {
-      const user = userEvent.setup()
-      const onAccountClick = vi.fn()
-      render(
-        <Sidebar
-          width={width}
-          setWidth={vi.fn()}
-          entries={entries}
-          user={{ name: 'User', onClick: onAccountClick }}
-          isFloating={isFloating}
-          actions={<button type="button">Settings</button>}
-          renderUserTrigger={(trigger: ReactElement) => <div data-testid="header-account-trigger">{trigger}</div>}
-        />
-      )
-
-      const accountButton = screen.getByRole('button', { name: 'User' })
-      const shortcut = screen.getByRole('button', { name: 'Chat' })
-      expect(screen.getByTestId('header-account-trigger')).toContainElement(accountButton)
-      expect(accountButton).toAppearBefore(shortcut)
-      expect(shortcut).toAppearBefore(screen.getByRole('button', { name: 'Settings' }))
-      expect(screen.queryByRole('separator')).not.toBeInTheDocument()
-      await user.click(accountButton)
-      expect(onAccountClick).toHaveBeenCalledOnce()
-    })
-  })
-
-  describe.each(['macOS', 'Windows'] as const)('%s account placement', (platform) => {
-    it.each([
-      { name: 'icon', width: SIDEBAR_ICON_WIDTH, isFloating: false },
-      { name: 'full', width: SIDEBAR_FULL_THRESHOLD, isFloating: false },
-      { name: 'floating', width: 0, isFloating: true }
-    ])('keeps the $name account entry after navigation and settings', ({ width, isFloating }) => {
+    ])('keeps the $name account entry after navigation and settings', async ({ width, isFloating }) => {
+      uiMocks.isLinux = platform === 'Linux'
       uiMocks.isMac = platform === 'macOS'
       uiMocks.isWin = platform === 'Windows'
+      const user = userEvent.setup()
+      const onAccountClick = vi.fn()
       const props = {
         width,
         setWidth: vi.fn(),
         entries,
-        user: { name: 'User' },
+        user: { name: 'User', onClick: onAccountClick },
         isFloating,
         actions: <button type="button">Settings</button>
       }
@@ -327,6 +304,9 @@ describe('Sidebar resize handle', () => {
       expectFooterAccount()
       rerender(<Sidebar {...props} />)
       expectFooterAccount()
+
+      await user.click(screen.getByRole('button', { name: 'User' }))
+      expect(onAccountClick).toHaveBeenCalledOnce()
     })
   })
 
