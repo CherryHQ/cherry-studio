@@ -378,6 +378,35 @@ describe('ModelSelectorDetailCard', () => {
     expect(screen.getByText('agent.speed.fast')).toBeInTheDocument()
   })
 
+  it('allows all four service tiers to wrap while keeping ordinary detail values single-line', () => {
+    const model = makeModel({
+      requestControls: {
+        serviceTier: { default: 'standard', options: ['standard', 'auto', 'fast', 'flex'] }
+      }
+    })
+
+    render(
+      <ModelSelectorDetailCardContent
+        name={model.name}
+        modelIdentifier="openai/gpt-oss-120b"
+        providerName="Groq"
+        tags={[]}
+        model={model}
+        layout="panel"
+      />
+    )
+
+    const tiers = screen.getByText(
+      'agent.speed.service_tier.standard, agent.speed.service_tier.auto, agent.speed.service_tier.fast, agent.speed.service_tier.flex',
+      { selector: 'dd' }
+    )
+    // Issue #27717: Single-line truncation hid the last Russian tier names in the detail panel.
+    expect(tiers).toHaveClass('whitespace-normal', 'break-words')
+    expect(tiers).not.toHaveClass('truncate')
+    expect(screen.getByText('Groq', { selector: 'dd' })).toHaveClass('truncate')
+    expect(screen.getByText('openai/gpt-oss-120b')).toHaveAttribute('title', 'openai/gpt-oss-120b')
+  })
+
   it('falls back to viewport-clamped inset placement on narrow 1024px windows so dialog details and effort controls remain reachable', () => {
     Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 1024 })
     Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, value: 768 })
