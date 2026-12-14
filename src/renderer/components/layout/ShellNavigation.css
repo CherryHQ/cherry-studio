@@ -55,7 +55,7 @@
   }
 
   .shell-navigation[data-ui~='app.tab-bar']:not([data-macos]) {
-    --shell-tab-top-inset: 0.5rem;
+    --shell-tab-top-inset: var(--shell-content-inset);
     --shell-tab-height: calc(var(--app-top-chrome-height) - var(--shell-tab-top-inset) - var(--shell-tab-gap));
     --shell-pinned-tab-height: var(--shell-tab-height);
 
