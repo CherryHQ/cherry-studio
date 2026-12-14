@@ -9,7 +9,7 @@ import type { InstalledSkill } from '@shared/data/types/agent'
 
 const mocks = vi.hoisted(() => ({
   folder: { data: undefined, error: undefined, isLoading: false } as {
-    data?: { rootPath: string; access: 'read_only' | 'read_write'; readOnlyReason?: 'builtin' }
+    data?: { rootPath: string; access: 'read_only' | 'read_write'; readOnlyReason?: 'builtin' | 'plugin' }
     error?: Error
     isLoading: boolean
   },
@@ -364,5 +364,31 @@ describe('SkillDetails', () => {
       })
     )
     expect(mocks.flushBrowser).toHaveBeenCalledTimes(2)
+  })
+
+  it('replaces uninstall with Manage in Plugins for plugin-managed skills', async () => {
+    const user = userEvent.setup()
+    mocks.query = {
+      data: createSkill({ source: 'plugin', sourcePluginId: 'acme-tools' }),
+      error: undefined,
+      isLoading: false
+    }
+    mocks.folder = {
+      data: { rootPath: '/managed/skills/plugin-acme-skill', access: 'read_only', readOnlyReason: 'plugin' },
+      error: undefined,
+      isLoading: false
+    }
+
+    render(<SkillDetails skillId="skill-1" />)
+    expect(screen.getByText('settings.skills.readOnly')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'common.more' }))
+    expect(screen.queryByRole('menuitem', { name: 'library.action.uninstall' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('menuitem', { name: 'settings.skills.manageInPlugins' }))
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: '/settings/plugins/$pluginId',
+      params: { pluginId: 'acme-tools' }
+    })
   })
 })

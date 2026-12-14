@@ -155,6 +155,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
   )
 
   const isLoading = loading
+  const isPluginManaged = Boolean(server.sourcePluginId) || server.installSource === 'plugin'
 
   const Fallback = useCallback(
     (props: FallbackProps) => {
@@ -194,17 +195,19 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
                   <CircleXIcon size={16} />
                 </Tooltip>
               </Button>
-              <Button variant="destructive" size="sm" onClick={handleDeleteClick}>
-                <Tooltip content={t('common.delete')}>
-                  <DeleteIcon size={16} />
-                </Tooltip>
-              </Button>
+              {!isPluginManaged && (
+                <Button variant="destructive" size="sm" onClick={handleDeleteClick}>
+                  <Tooltip content={t('common.delete')}>
+                    <DeleteIcon size={16} />
+                  </Tooltip>
+                </Button>
+              )}
             </div>
           }
         />
       )
     },
-    [handleDeleteClick, t]
+    [handleDeleteClick, isPluginManaged, t]
   )
 
   return (
@@ -218,6 +221,11 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
               className={server.isActive ? 'text-foreground' : 'text-muted-foreground'}>
               {server.name}
             </ServerNameText>
+            {isPluginManaged && (
+              <MetaBadge className="shrink-0 bg-secondary text-muted-foreground">
+                {t('settings.mcp.managedByPluginBadge')}
+              </MetaBadge>
+            )}
             {runtimeStatus.state === 'error' && server.isActive ? (
               <Tooltip content={runtimeStatus.lastError || t('settings.mcp.runtimeStatus.error', 'Error')}>
                 <ActiveDot $state="error" />

@@ -111,6 +111,17 @@ describe('FileGrid image preview', () => {
     expect(props.onOpen).not.toHaveBeenCalled()
   })
 
+  it('adds the in-app hint only to a missing internal image badge', () => {
+    const missingImage = { ...imageFile, isMissing: true }
+    const { rerender } = render(<FileGrid {...fileGridProps([missingImage])} />)
+
+    expect(screen.getByText('files.missing')).toHaveAttribute('title', 'file_preview.unavailable.internal_description')
+
+    rerender(<FileGrid {...fileGridProps([{ ...missingImage, origin: 'external' }])} />)
+
+    expect(screen.getByText('files.missing')).not.toHaveAttribute('title')
+  })
+
   it('exposes distinct source paths for same-name files', () => {
     const first: FileItem = {
       ...imageFile,

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   classifyErrorCategory,
+  extractHttpStatus,
   extractProviderRequestStatus,
   isMcpErrorMessage,
   isProxyErrorMessage,
@@ -218,6 +219,47 @@ describe('classifyErrorCategory oMLX prefill memory rejection', () => {
   })
 })
 
+describe('DashScope moderation wording', () => {
+  const sentence = 'Input text data may contain inappropriate content.'
+  const code = 'data_inspection_failed'
+  const body = JSON.stringify({
+    error: { code, param: null, message: sentence, type: code },
+    id: 'chatcmpl-<redacted>'
+  })
+  const frame = `data: ${body}`
+  const workError = `400: ${JSON.stringify({ message: frame, error: { message: frame, type: 'invalid_request_error', code: 'bad_request' } })}`
+
+  it.each([
+    sentence,
+    sentence.toUpperCase(),
+    body,
+    workError,
+    `Request declined.\n${code}\nbad_request`,
+    JSON.stringify({ error: { type: code, message: 'Request declined.' } }),
+    JSON.stringify({ message: JSON.stringify({ code }) }),
+    JSON.stringify({ message: JSON.stringify({ type: code }) })
+  ])('recognizes the rejection in %s', (text) => {
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
+  })
+
+  it('recognizes the Work envelope without a structured status', () => {
+    expect(classifyErrorCategory({ text: workError })).toBe('content')
+  })
+
+  it.each([
+    'Invalid parameter: temperature',
+    'Unknown field data_inspection_failed',
+    'Unknown field data_inspection_failed_flag',
+    'Input text data is too long for field name'
+  ])('keeps validation errors as bad requests for %s', (text) => {
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it('preserves server status precedence', () => {
+    expect(classifyErrorCategory({ text: workError, status: 503 })).toBe('server')
+  })
+})
+
 describe('classifyErrorCategory content-filter rejection wording', () => {
   const report = 'This request was blocked by our content filtering policy. Please revise your message.'
   const safetySettingsRejection =
@@ -237,6 +279,31 @@ describe('classifyErrorCategory content-filter rejection wording', () => {
   ])('diagnoses a rejected request: %s', (text) => {
     expect(classifyErrorCategory({ text })).toBe('content')
     expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
+  })
+
+  const sensenovaSecurityRejection = 'Inappropriate input/output rejected for security reasons'
+  const sensenovaRecordedPayload = `HTTP 400 {"error":{"message":"${sensenovaSecurityRejection}","type":"invalid_request_error","code":"18"}}`
+  const sensenovaInvalidParameterPayload =
+    'HTTP 400 {"error":{"message":"Invalid parameter","type":"invalid_request_error","code":"18"}}'
+
+  it.each([
+    sensenovaSecurityRejection,
+    'INAPPROPRIATE INPUT/OUTPUT REJECTED FOR SECURITY REASONS',
+    sensenovaRecordedPayload
+  ])('diagnoses SenseNova security rejection wording: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('content')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
+  })
+
+  it('does not infer content from SenseNova invalid-parameter payload with code 18', () => {
+    const statuslessJson = '{"error":{"message":"Invalid parameter","type":"invalid_request_error","code":"18"}}'
+    expect(classifyErrorCategory({ text: sensenovaInvalidParameterPayload })).toBe('bad_request')
+    expect(classifyErrorCategory({ text: sensenovaInvalidParameterPayload, status: 400 })).toBe('bad_request')
+    expect(classifyErrorCategory({ text: statuslessJson })).toBe('bad_request')
+  })
+
+  it('does not infer content from a shortened security rejection phrase', () => {
+    expect(classifyErrorCategory({ text: 'rejected for security reasons', status: 400 })).toBe('bad_request')
   })
 
   it.each([
@@ -301,6 +368,8 @@ describe('classifyErrorCategory content-filter rejection wording', () => {
     'Candidate was blocked due to SAFETY',
     'Response was blocked due to safety settings',
     'Response was blocked due to safety_settings',
+    'Request was blocked due to safety_settings',
+    'Response was blocked due to safety_settings: high risk content',
     'Response was blocked due to safety_settings (request id: req-26778)',
     'Response was blocked due to safety settings (request id: req-26778)',
     'Response was blocked due to safety_settings (request id: 202610131228436002837148268d9d6lvrPR1di',
@@ -721,11 +790,52 @@ describe('provider request status recovery', () => {
     'HTTP 400 Invalid image count',
     'HTTP/1.1 400 Bad Request',
     'API Error: 400 Invalid image count',
+    'HTTP 400.1',
+    'API Error: 400/429',
     'Request rejected (400)',
     'API error (400)'
   ])('recovers the provider request marker: %s', (text) => {
     expect(extractProviderRequestStatus(text)).toBe(400)
+    expect(extractHttpStatus(text)).toBe(400)
     expect(classifyErrorCategory({ text })).toBe('bad_request')
+  })
+
+  it.each([
+    'Error code: 400 - At most 3 image(s) may be provided in one prompt.',
+    '  eRrOr CoDe: 400: invalid request',
+    'Error code: 400'
+  ])('recovers a leading Error code marker: %s', (text) => {
+    expect(extractProviderRequestStatus(text)).toBe(400)
+    expect(extractHttpStatus(text)).toBe(400)
+    expect(classifyErrorCategory({ text })).toBe('bad_request')
+  })
+
+  it.each([
+    'The supplied image URL returned Error code: 400',
+    'Error code: 400-01',
+    'Error code: 400-A1',
+    'Error code: 400.1',
+    'Error code: 400/abc',
+    'Error code: 4000',
+    'Error code: 400ms',
+    'exited with code 429'
+  ])('ignores an embedded marker or non-HTTP code: %s', (text) => {
+    expect(extractProviderRequestStatus(text)).toBeUndefined()
+    expect(extractHttpStatus(text)).toBeUndefined()
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+  })
+
+  it('recovers a leading 429 only as a general HTTP status', () => {
+    const text = 'Error code: 429 - Too many requests'
+    expect(extractProviderRequestStatus(text)).toBeUndefined()
+    expect(extractHttpStatus(text)).toBe(429)
+  })
+
+  it.each([
+    [409, 'unknown'],
+    [429, 'rate_limit']
+  ] as const)('prefers structured status %i over the Error code text marker', (status, category) => {
+    expect(classifyErrorCategory({ text: 'Error code: 400 - rejected', status })).toBe(category)
   })
 
   it.each([400, 404, 429, 500])('ignores nested resource HTTP %s in validation text', (status) => {

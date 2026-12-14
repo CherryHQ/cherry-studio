@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { extractCanonicalWrittenPaths } from '@cherrystudio/agent-runtime/tools'
+
 import { projectCodexToolCall } from '../src/tools'
 
 describe('@cherrystudio/agent-runtime-codex/tools', () => {
@@ -169,5 +171,41 @@ describe('@cherrystudio/agent-runtime-codex/tools', () => {
       kind: 'subagent_control',
       action: 'list'
     })
+  })
+
+  it('excludes deleted files from canonical written paths while preserving diff blocks', () => {
+    const deleteOnly = projectCodexToolCall('fc-del', 'fileChange', {
+      changes: [
+        {
+          path: 'src/legacy.ts',
+          kind: 'delete',
+          diff: '--- a/src/legacy.ts\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-line 1\n-line 2'
+        }
+      ],
+      status: 'completed'
+    })
+    expect(deleteOnly).toMatchObject({
+      kind: 'generic',
+      writtenPaths: [],
+      blocks: [{ type: 'diff', path: 'src/legacy.ts', oldText: 'line 1\nline 2', newText: '' }]
+    })
+    expect(extractCanonicalWrittenPaths(deleteOnly!)).toEqual([])
+
+    const mixed = projectCodexToolCall('fc-mixed', 'fileChange', {
+      changes: [
+        { path: 'src/updated.ts', kind: 'update', diff: '@@ -1 +1 @@\n-a\n+b' },
+        { path: 'src/deleted.ts', kind: 'delete', diff: '@@ -1 +0,0 @@\n-gone' }
+      ],
+      status: 'completed'
+    })
+    expect(mixed).toMatchObject({
+      kind: 'generic',
+      writtenPaths: ['src/updated.ts'],
+      blocks: [
+        { type: 'diff', path: 'src/updated.ts', oldText: 'a', newText: 'b' },
+        { type: 'diff', path: 'src/deleted.ts', oldText: 'gone', newText: '' }
+      ]
+    })
+    expect(extractCanonicalWrittenPaths(mixed!)).toEqual(['src/updated.ts'])
   })
 })

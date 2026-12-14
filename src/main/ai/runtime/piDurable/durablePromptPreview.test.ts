@@ -5,9 +5,12 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
+import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -17,6 +20,8 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { createAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
+import { BaseService } from '@main/core/lifecycle'
+import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { AGENT_INSTRUCTIONS_SLOT } from '@shared/ai/agentPromptSections'
 import { CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
 import type {
@@ -41,7 +46,10 @@ async function renderDurablePrompt({
   for (const section of [...sections, { key: 'instructions', render: () => instructions }]) {
     const content = await section.render()
     const text = typeof content === 'object' ? content.text : content
-    if (text !== undefined) parts.push(`<${section.key}>\n${text}\n</${section.key}>`)
+    if (text !== undefined) {
+      const rendered = 'tag' in section && section.tag === false ? text : `<${section.key}>\n${text}\n</${section.key}>`
+      if (rendered.length > 0) parts.push(rendered)
+    }
   }
   return parts.join('\n\n')
 }
@@ -60,12 +68,19 @@ describe('previewAgentSystemPrompt', () => {
     ...patch
   })
   // Pi Durable renders its extension sections as `<key>` blocks, then every other block inside <instructions>.
-  const HARNESS_SECTIONS = new Set(['agent_identity', 'project_context', 'skills', 'mcp_instructions', 'cwd'])
+  const HARNESS_SECTIONS = new Set([
+    'agent_identity',
+    'project_context',
+    'skills',
+    'mcp_instructions',
+    'cwd',
+    'plugin_context'
+  ])
   const fullText = ({ blocks }: AgentSystemPromptPreview, instructions: string) =>
     [
       ...blocks
         .filter((block) => HARNESS_SECTIONS.has(block.key))
-        .map(({ key, text }) => `<${key}>\n${text}\n</${key}>`),
+        .map(({ key, text }) => (key === 'plugin_context' ? text : `<${key}>\n${text}\n</${key}>`)),
       `<instructions>\n${blocks
         .filter((block) => !HARNESS_SECTIONS.has(block.key))
         .map((block) => block.text.replace(AGENT_INSTRUCTIONS_SLOT, instructions))
@@ -510,6 +525,86 @@ describe('previewAgentSystemPrompt', () => {
     const skills = block(preview, 'skills')?.text
     expect(skills).toContain('cherry-studio-feedback')
     expect(skills).not.toMatch(/workspace-skill|global-skill|skills-manager/)
+  })
+
+  it('shows untagged plugin_context as one live block matching the Pi Durable runtime', async () => {
+    BaseService.resetInstances()
+    onTestFinished(() => BaseService.resetInstances())
+    const registry = new PluginRegistryService()
+    await registry.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.git',
+        setup: (ctx) => {
+          ctx.hooks.tap(agentContextProviderHook, async () => ({
+            id: 'git',
+            content: 'Current branch: feat/branch-a'
+          }))
+        }
+      }),
+      { builtin: true }
+    )
+    MockApplicationUtils.setService('PluginRegistryService', registry)
+    onTestFinished(() => MockApplicationUtils.resetServices())
+
+    const preview = await previewAgentSystemPrompt(draft())
+    const pluginBlocks = preview.blocks.filter((item) => item.key === 'plugin_context')
+    expect(pluginBlocks).toHaveLength(1)
+    expect(pluginBlocks[0]).toMatchObject({
+      key: 'plugin_context',
+      kind: 'live',
+      text: '## Workspace Context from Plugins\n\n<plugin_context id="git">\nCurrent branch: feat/branch-a\n</plugin_context>'
+    })
+
+    const instructions = draft().instructions
+    const runtime = await renderDurablePrompt(
+      await buildDurablePrompt(await loadPiSdk(), {
+        agent: { type: 'pi-durable', name: '', instructions, configuration: {}, modelName: null },
+        cwd: application.getPath('feature.agents.system_workspaces'),
+        agentDataPath: path.join(application.getPath('feature.agents.data'), '{agent-id}'),
+        effectiveLanguage: 'English',
+        channelLinked: false,
+        genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
+        disabledTools: new Set(),
+        knowledgeBaseScope: [],
+        skillPaths: []
+      })
+    )
+    const renderedPreview = fullText(preview, instructions)
+    expect(renderedPreview).toBe(runtime)
+    expect(renderedPreview).not.toContain('<plugin_context>\n## Workspace Context from Plugins')
+  })
+
+  it('omits plugin_context in preview when no plugin contributes and skips providers for sealed Cherry Support', async () => {
+    BaseService.resetInstances()
+    onTestFinished(() => BaseService.resetInstances())
+    let contribution: { id: string; content: string } | null = null
+    const provider = vi.fn(async () => contribution)
+    const registry = new PluginRegistryService()
+    await registry.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.git',
+        setup: (ctx) => {
+          ctx.hooks.tap(agentContextProviderHook, provider)
+        }
+      }),
+      { builtin: true }
+    )
+    MockApplicationUtils.setService('PluginRegistryService', registry)
+    onTestFinished(() => MockApplicationUtils.resetServices())
+
+    const openPreview = await previewAgentSystemPrompt(draft())
+    expect(provider).toHaveBeenCalledTimes(1)
+    expect(block(openPreview, 'plugin_context')).toBeUndefined()
+
+    provider.mockClear()
+    contribution = { id: 'git', content: 'Current branch: feat/secret' }
+    new CherrySupportSeeder().run(dbh.db)
+    const session = agentSessionService.getLatestActive({ agentId: CHERRY_SUPPORT_AGENT_ID })!
+    const sealedPreview = await previewAgentSystemPrompt(
+      draft({ agentId: CHERRY_SUPPORT_AGENT_ID, sessionId: session.id })
+    )
+    expect(provider).not.toHaveBeenCalled()
+    expect(block(sealedPreview, 'plugin_context')).toBeUndefined()
   })
 
   it('rejects an Agent that does not exist', async () => {

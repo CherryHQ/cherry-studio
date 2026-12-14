@@ -939,6 +939,11 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           return
         }
 
+        if (sourceNode.children && findNode(sourceNode.children, targetNodeId)) {
+          toast.warning(t('notes.move_into_subtree_rejected'))
+          return
+        }
+
         const rootPath = normalizePathValue(notesPath)
         const sourceParentNode = findParent(notesTree, sourceNodeId)
         const targetParentNode = position === 'inside' ? targetNode : findParent(notesTree, targetNodeId)

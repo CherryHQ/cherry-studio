@@ -1894,12 +1894,23 @@ describe('AgentSessionRuntimeService', () => {
       service.beginTurn(baseTurnInput)
       service.enqueueUserMessage('session-1', userMessage('user-task'), {
         headless: true,
+        autoApproveHeadlessTools: true,
         trustedNotifyChannels: recipients
       })
       service.markTurnTerminal('session-1', 'success')
       await new Promise((resolve) => setTimeout(resolve, 0))
 
       expect(service.getTurnTrustedNotifyChannels('session-1')).toEqual(recipients)
+      expect(service.getInteractionState('session-1')).toEqual({
+        currentTurn: 'headless',
+        userResponse: 'unavailable',
+        autoApproveHeadlessTools: true
+      })
+      expect(service.getInteractionState('session-1', 'stale')).toEqual({
+        currentTurn: 'none',
+        userResponse: 'unavailable'
+      })
+      expect((service as any).connectionTarget(getEntry(service))).not.toHaveProperty('autoApproveHeadlessTools')
 
       service.enqueueUserMessage('session-1', userMessage('user-ordinary'))
       service.markTurnTerminal('session-1', 'success')
@@ -1907,6 +1918,8 @@ describe('AgentSessionRuntimeService', () => {
 
       const entry = getEntry(service)
       expect(entry.currentTurn.userMessage.id).toBe('user-ordinary')
+      expect(service.getInteractionState('session-1').currentTurn).toBe('interactive')
+      expect(service.getInteractionState('session-1')).not.toHaveProperty('autoApproveHeadlessTools')
       expect(service.getTurnTrustedNotifyChannels('session-1')).toBeUndefined()
       expect((service as any).connectionTarget(entry).trustedNotifyChannels).toBeUndefined()
     })
@@ -4292,27 +4305,40 @@ describe('AgentSessionRuntimeService', () => {
       await reader.cancel().catch(() => undefined)
     })
 
-    it('keeps a receive-only wake headless when the background work started without a responder', async () => {
-      const service = new AgentSessionRuntimeService()
-      service.beginTurn({ ...baseTurnInput, headless: true })
-      const entry = getEntry(service)
-      ;(service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: true })
-      service.markTurnTerminal('session-1', 'success')
-
-      ;(service as any).handleRuntimeEvent(entry, {
-        type: 'autonomous-turn-state',
-        state: 'started',
-        origin: { kind: 'goal-round', round: 1 }
-      })
-      await vi.waitFor(() => expect(mocks.startRuntimeTurn).toHaveBeenCalledTimes(1))
-
-      expect(entry.currentTurn).toMatchObject({ headless: true })
-      expect(entry.runtimeState.execution).toMatchObject({
-        kind: 'autonomous-turn',
-        reply: { turn: entry.currentTurn }
-      })
-      void service.closeSession('session-1')
-    })
+    it.each([undefined, true])(
+      'keeps a receive-only wake headless without inheriting task authority (%s)',
+      async (autoApproveHeadlessTools) => {
+        const service = new AgentSessionRuntimeService()
+        service.beginTurn({ ...baseTurnInput, headless: true, autoApproveHeadlessTools })
+        const entry = getEntry(service)
+        const active = {
+          currentTurn: 'headless',
+          userResponse: 'unavailable',
+          ...(autoApproveHeadlessTools ? { autoApproveHeadlessTools } : {})
+        }
+        expect(service.getInteractionState('session-1')).toEqual(active)
+        ;(service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: true })
+        expect(service.getInteractionState('session-1')).toEqual(active)
+        service.markTurnTerminal('session-1', 'success')
+        expect(service.getInteractionState('session-1')).not.toHaveProperty('autoApproveHeadlessTools')
+        ;(service as any).handleRuntimeEvent(entry, {
+          type: 'autonomous-turn-state',
+          state: 'started',
+          origin: { kind: 'goal-round', round: 1 }
+        })
+        await vi.waitFor(() => expect(mocks.startRuntimeTurn).toHaveBeenCalledTimes(1))
+        expect(service.getInteractionState('session-1')).toEqual({
+          currentTurn: 'headless',
+          userResponse: 'unavailable'
+        })
+        expect(entry.currentTurn).toMatchObject({ headless: true })
+        expect(entry.runtimeState.execution).toMatchObject({
+          kind: 'autonomous-turn',
+          reply: { turn: entry.currentTurn }
+        })
+        void service.closeSession('session-1')
+      }
+    )
 
     it('replays an autonomous terminal that arrives before the receive-only turn is created', async () => {
       const service = new AgentSessionRuntimeService()
