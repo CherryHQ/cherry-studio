@@ -1,3 +1,4 @@
+import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -9,6 +10,7 @@ import { classifyError } from '@renderer/utils/errorClassifier'
 import { errorToastPresentations, serializeToastError } from '@renderer/utils/errorToast'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 
+import { readModelHealthStatus } from '../../../utils/modelHealthStatusCache'
 import { ModelCheckCredentialsSaveError, type ModelCheckCredentialsState } from '../useModelCheckCredentials'
 import { useProviderConnectionCheck } from '../useProviderConnectionCheck'
 
@@ -115,6 +117,7 @@ describe('useProviderConnectionCheck', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    MockCacheUtils.resetMocks()
     toast.closeAll()
     enableProviderMock.mockReset()
     credentialChangeVersion = 0
@@ -417,5 +420,31 @@ describe('useProviderConnectionCheck', () => {
 
     expect(capturedSignal?.aborted).toBe(true)
     expect(result.current.isSingleModelChecking).toBe(false)
+  })
+
+  it('writes a passing single-model result onto the model row', async () => {
+    checkModelWithMultipleKeysMock.mockImplementation(async (_model, credentials: ModelCheckCredential[]) =>
+      credentials.map((credential) => successfulResult(credential))
+    )
+    const { result } = renderHook(() => useProviderConnectionCheck('cherryin', getCredentialsState()))
+
+    await act(async () => {
+      await result.current.startSingleModelCheck({ model, keySelection: { mode: 'single', keyId: 'key-1' } })
+    })
+
+    expect(readModelHealthStatus('cherryin::claude-4-sonnet')).toMatchObject({ kind: 'ok', model })
+  })
+
+  it('writes an all-keys failure onto the model row', async () => {
+    checkModelWithMultipleKeysMock.mockImplementation(async (_model, credentials: ModelCheckCredential[]) =>
+      credentials.map((credential) => failedResult(credential))
+    )
+    const { result } = renderHook(() => useProviderConnectionCheck('cherryin', getCredentialsState()))
+
+    await act(async () => {
+      await result.current.startSingleModelCheck({ model, keySelection: { mode: 'all' } })
+    })
+
+    expect(readModelHealthStatus('cherryin::claude-4-sonnet')).toMatchObject({ kind: 'failed', model })
   })
 })

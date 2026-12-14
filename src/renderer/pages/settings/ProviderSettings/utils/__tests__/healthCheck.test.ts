@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import i18n from '@renderer/i18n/resolver'
-import type { Model } from '@shared/data/types/model'
-import { MODEL_CAPABILITY } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 
 import {
@@ -177,5 +176,57 @@ describe('getModelHealthCheckSkipReason', () => {
     expect(getModelHealthCheckSkipReason(createModel('chat', []))).toBeNull()
     expect(getModelHealthCheckSkipReason(createModel('embedding', [MODEL_CAPABILITY.EMBEDDING]))).toBeNull()
     expect(getModelHealthCheckSkipReason(createModel('rerank', [MODEL_CAPABILITY.RERANK]))).toBeNull()
+  })
+
+  it.each([
+    ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    ENDPOINT_TYPE.OPENAI_RESPONSES,
+    ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+    ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+    ENDPOINT_TYPE.OPENAI_TEXT_COMPLETIONS,
+    ENDPOINT_TYPE.OLLAMA_CHAT,
+    ENDPOINT_TYPE.OLLAMA_GENERATE
+  ])('lets an image model with chat-primary endpoint %s use the text probe', (endpoint) => {
+    expect(
+      getModelHealthCheckSkipReason({
+        ...createModel('image', [MODEL_CAPABILITY.IMAGE_GENERATION]),
+        endpointTypes: [endpoint]
+      })
+    ).toBeNull()
+  })
+
+  it.each([
+    undefined,
+    [],
+    [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+    [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+    [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION],
+    [ENDPOINT_TYPE.OPENAI_EMBEDDINGS],
+    [ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH],
+    [ENDPOINT_TYPE.OPENAI_AUDIO_TRANSCRIPTION],
+    [ENDPOINT_TYPE.OPENAI_AUDIO_TRANSLATION],
+    [ENDPOINT_TYPE.JINA_RERANK]
+  ] as const)('keeps an image model whose first endpoint is %s on the paid image probe', (endpointTypes) => {
+    expect(
+      getModelHealthCheckSkipReason({
+        ...createModel('image', [MODEL_CAPABILITY.IMAGE_GENERATION]),
+        endpointTypes: endpointTypes ? [...endpointTypes] : undefined
+      })
+    ).toEqual({ kind: 'generation_cost', output: 'image' })
+  })
+
+  it('still skips video and audio models when their first endpoint is chat', () => {
+    expect(
+      getModelHealthCheckSkipReason({
+        ...createModel('video', [MODEL_CAPABILITY.VIDEO_GENERATION]),
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      })
+    ).toEqual({ kind: 'generation_cost', output: 'video' })
+    expect(
+      getModelHealthCheckSkipReason({
+        ...createModel('audio', [MODEL_CAPABILITY.AUDIO_GENERATION]),
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      })
+    ).toEqual({ kind: 'generation_cost', output: 'audio' })
   })
 })

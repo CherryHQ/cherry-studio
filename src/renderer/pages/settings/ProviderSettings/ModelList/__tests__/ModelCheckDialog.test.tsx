@@ -26,6 +26,15 @@ const imageModel: Model = {
   isEnabled: true,
   isHidden: false
 }
+const videoModel: Model = {
+  id: 'openai::video',
+  providerId: 'openai',
+  name: 'Video',
+  capabilities: ['video-generation'],
+  supportsStreaming: false,
+  isEnabled: true,
+  isHidden: false
+}
 const { showErrorDetailPopup } = vi.hoisted(() => ({ showErrorDetailPopup: vi.fn() }))
 const startSingleModelCheck = vi.fn()
 const startHealthCheck = vi.fn()
@@ -46,7 +55,11 @@ const health = {
   toggleApiKey: vi.fn()
 }
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, options?: { output?: string }) => (options?.output ? `${key} ${options.output}` : key)
+  })
+}))
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 vi.mock('@renderer/components/ErrorDetailModal', () => ({ showErrorDetailPopup }))
 vi.mock('../modelListHealthContext', () => ({ useModelListHealthRun: () => health }))
@@ -288,7 +301,7 @@ describe('ModelCheckDialog', () => {
 
   it('disables a single-model run with an unsupported-only placeholder', async () => {
     const user = userEvent.setup()
-    health.models = [imageModel]
+    health.models = [videoModel]
 
     render(<ModelCheckDialog />)
 
@@ -317,6 +330,87 @@ describe('ModelCheckDialog', () => {
         isConcurrent: true,
         timeout: 15000
       })
+    )
+  })
+
+  it('checks an image-only provider only after Start, with the cost notice already visible', async () => {
+    const user = userEvent.setup()
+    health.models = [imageModel]
+
+    render(<ModelCheckDialog />)
+
+    const modelCombobox = screen.getByRole('button', { name: /button\.select_model/ })
+    expect(modelCombobox).toBeEnabled()
+    expect(modelCombobox).toHaveTextContent('Image')
+    expect(screen.getByText('settings.models.check.image_probe_cost_notice')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'settings.models.check.start' })).toBeEnabled()
+    expect(startSingleModelCheck).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'settings.models.check.start' }))
+
+    await waitFor(() =>
+      expect(startSingleModelCheck).toHaveBeenCalledWith({
+        model: imageModel,
+        keySelection: { mode: 'single', keyId: 'key-1' }
+      })
+    )
+  })
+
+  it('preselects a free model when an image model would otherwise sort first', async () => {
+    const user = userEvent.setup()
+    const aaaImage: Model = { ...imageModel, id: 'openai::aaa-image', name: 'AAA Image' }
+    health.models = [aaaImage, chatModel]
+
+    render(<ModelCheckDialog />)
+
+    expect(screen.getByRole('button', { name: /button\.select_model.*Chat$/ })).toHaveTextContent('Chat')
+    expect(screen.queryByText('settings.models.check.image_probe_cost_notice')).not.toBeInTheDocument()
+    expect(startSingleModelCheck).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'settings.models.check.start' }))
+
+    await waitFor(() =>
+      expect(startSingleModelCheck).toHaveBeenCalledWith({
+        model: chatModel,
+        keySelection: { mode: 'single', keyId: 'key-1' }
+      })
+    )
+  })
+
+  it('shows the cost notice after the image model is chosen and then checks that model', async () => {
+    const user = userEvent.setup()
+    const aaaImage: Model = { ...imageModel, id: 'openai::aaa-image', name: 'AAA Image' }
+    health.models = [aaaImage, chatModel]
+
+    render(<ModelCheckDialog />)
+
+    await user.click(screen.getByRole('button', { name: /^button\.select_model/ }))
+    const imageOption = screen.getByRole('option', { name: /AAA Image/ })
+    expect(imageOption).not.toHaveTextContent('settings.models.check.skip_reason_generation_cost')
+    await user.click(imageOption)
+
+    expect(screen.getByText('settings.models.check.image_probe_cost_notice')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'settings.models.check.start' }))
+
+    await waitFor(() =>
+      expect(startSingleModelCheck).toHaveBeenCalledWith({
+        model: aaaImage,
+        keySelection: { mode: 'single', keyId: 'key-1' }
+      })
+    )
+  })
+
+  it('keeps a video model disabled with the default-skip description', async () => {
+    const user = userEvent.setup()
+    health.models = [chatModel, videoModel]
+
+    render(<ModelCheckDialog />)
+
+    await user.click(screen.getByRole('button', { name: /^button\.select_model/ }))
+    const videoOption = screen.getByRole('option', { name: /Video/ })
+    expect(videoOption).toHaveAttribute('aria-disabled', 'true')
+    expect(videoOption).toHaveTextContent(
+      'settings.models.check.skip_reason_generation_cost settings.models.check.generation_output_video'
     )
   })
 })

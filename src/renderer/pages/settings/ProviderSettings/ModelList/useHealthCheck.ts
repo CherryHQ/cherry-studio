@@ -24,8 +24,8 @@ import { toast } from '@renderer/services/toast'
 import type { Model } from '@shared/data/types/model'
 
 import { PROVIDER_SETTINGS_MODEL_SWR_OPTIONS } from '../hooks/providerSetting/constants'
+import { clearModelHealthStatus, writeModelHealthStatus } from '../utils/modelHealthStatusCache'
 import { checkModelsHealth } from './checkModelsHealth'
-import { clearModelHealthStatus, writeModelHealthStatus } from './modelHealthStatusCache'
 
 const logger = loggerService.withContext('ProviderSettings:ModelCheck')
 

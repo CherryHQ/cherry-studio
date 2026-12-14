@@ -10,7 +10,7 @@ import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 import { modelListClasses } from '../primitives/ProviderSettingsPrimitives'
-import { useModelHealthStatus } from './modelHealthStatusCache'
+import { useModelHealthStatus } from '../utils/modelHealthStatusCache'
 import ModelListGroup from './ModelListGroup'
 import { useModelListHealthRun } from './modelListHealthContext'
 import ModelListItem from './ModelListItem'
