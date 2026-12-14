@@ -12,20 +12,14 @@ import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import {
   CREATE_AGENT_TOOL_DESCRIPTION,
-  CREATE_ASSISTANT_TOOL_DESCRIPTION,
   createAgentFromTool,
-  createAssistantFromTool,
   toolOutput,
   updateAgentFromTool
 } from '@main/ai/agents/agentConfigTool'
-import {
-  CreateAgentToolInputSchema,
-  CreateAssistantToolInputSchema,
-  UpdateAgentToolInputSchema
-} from '@main/ai/agents/agentConfigToolSchemas'
+import { CreateAgentToolInputSchema, UpdateAgentToolInputSchema } from '@main/ai/agents/agentConfigToolSchemas'
 import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
 import { providerChatBaseUrl } from '@main/utils/providerEndpoint'
-import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
+import { AgentConfigToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { DoctorRunTier } from '@shared/types/doctor'
@@ -679,16 +673,6 @@ ${Object.values(APPLY_SETTING_REGISTRY)
         outputSchema: AgentConfigToolOutputSchema
       },
       async (args) => toolOutput(await createAgentFromTool(args, { fallbackModel: defaultModel }))
-    ),
-  create_assistant: (server, defaultModel) =>
-    server.registerTool(
-      'create_assistant',
-      {
-        description: CREATE_ASSISTANT_TOOL_DESCRIPTION,
-        inputSchema: CreateAssistantToolInputSchema,
-        outputSchema: AssistantCreateToolOutputSchema
-      },
-      async (args) => toolOutput(createAssistantFromTool(args, { fallbackModel: defaultModel }))
     ),
   update_agent: (server) =>
     server.registerTool(

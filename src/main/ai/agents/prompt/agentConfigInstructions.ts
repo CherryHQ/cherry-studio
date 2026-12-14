@@ -1,11 +1,6 @@
 import { formatConfigToolArguments } from '@main/ai/agents/agentConfigToolSchemas'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
-import {
-  AGENT_CREATE_TOOL_NAME,
-  ASSISTANT_CREATE_TOOL_NAME,
-  CONFIG_UPDATE_TOOL_NAME,
-  CRON_TOOL_NAME
-} from '@shared/ai/builtinTools'
+import { AGENT_CREATE_TOOL_NAME, CONFIG_UPDATE_TOOL_NAME, CRON_TOOL_NAME } from '@shared/ai/builtinTools'
 
 import type { BuildAgentPromptOptions } from './buildAgentPrompt'
 
@@ -18,8 +13,6 @@ export function buildAgentConfigInstructions(
 ): string | undefined {
   const { ASSISTANT, CHERRY_TOOLS } = CHERRY_MCP_SERVER
   const createAgent = referenceTool(ASSISTANT, 'create_agent') ?? referenceTool(CHERRY_TOOLS, AGENT_CREATE_TOOL_NAME)
-  const createAssistant =
-    referenceTool(ASSISTANT, 'create_assistant') ?? referenceTool(CHERRY_TOOLS, ASSISTANT_CREATE_TOOL_NAME)
   const updateAgent = referenceTool(ASSISTANT, 'update_agent')
   const listAgents = referenceTool(CHERRY_TOOLS, 'agent_list')
   const updateSelf = referenceTool(CHERRY_TOOLS, CONFIG_UPDATE_TOOL_NAME)
@@ -27,12 +20,10 @@ export function buildAgentConfigInstructions(
 
   const instructions = [
     createAgent &&
-      `When the user explicitly asks for a new Agent, such as "build me an Agent that reviews pull requests", propose a configuration and call ${createAgent} with ${formatConfigToolArguments('create_agent')}.`,
-    createAssistant &&
-      `When the user explicitly asks for a new Assistant, such as "${TRANSLATOR_EXAMPLE}", propose a configuration and call ${createAssistant} with ${formatConfigToolArguments('create_assistant')}.`,
-    (createAgent || createAssistant) &&
-      'An Assistant (助手) is a chat persona with a prompt and a model. An Agent (智能体) works on its own with tools, skills and a workspace. Create a separate resource only on explicit request. Use the tool instead of describing UI steps or writing files. Carry out other work yourself.',
-    (createAgent || createAssistant) &&
+      `When the user explicitly asks for a new Agent or dedicated assistant (e.g., "build me an Agent that reviews pull requests" or "${TRANSLATOR_EXAMPLE}"), propose a configuration and call ${createAgent} with ${formatConfigToolArguments('create_agent')}.`,
+    createAgent &&
+      'An Agent is a configurable persona or worker with its own prompt, model, skills, and workspace. Create a separate Agent only on explicit request. Use the tool instead of describing UI steps or writing files. Carry out other work yourself.',
+    createAgent &&
       cron &&
       `When the user asks for a scheduled or recurring task such as "${RECURRING_TASK_EXAMPLE}", schedule it with ${cron}.`,
     updateAgent &&
@@ -43,6 +34,6 @@ export function buildAgentConfigInstructions(
   ].filter(Boolean)
 
   if (!instructions.length) return undefined
-  const text = `## Creating and configuring Agents and Assistants\n\n${instructions.join('\n')}\nUse these exact argument names; \`?\` marks an optional one. The user approves each creation or settings change.`
+  const text = `## Creating and configuring Agents\n\n${instructions.join('\n')}\nUse these exact argument names; \`?\` marks an optional one. The user approves each creation or settings change.`
   return toolCallHint ? `${text}\n\n${toolCallHint}` : text
 }

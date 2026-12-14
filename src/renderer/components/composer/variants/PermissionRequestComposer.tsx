@@ -45,7 +45,6 @@ const logger = loggerService.withContext('PermissionRequestComposer')
 
 const AGENT_CONFIG_TITLE_KEYS: Record<AgentConfigToolKind, string> = {
   create_agent: 'agent.toolPermission.agent_config.title.create_agent',
-  create_assistant: 'agent.toolPermission.agent_config.title.create_assistant',
   update: 'agent.toolPermission.agent_config.title.update',
   self_update: 'agent.toolPermission.agent_config.title.self_update'
 }

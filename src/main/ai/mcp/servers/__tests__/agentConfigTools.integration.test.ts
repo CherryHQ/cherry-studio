@@ -20,7 +20,6 @@ import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
-import { assistantDataService } from '@data/services/AssistantService'
 import { prepareAgentConfigApproval, previewAgentConfigChange } from '@main/ai/agents/agentConfigTool'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
@@ -327,83 +326,6 @@ describe('Agent create and configure tools', () => {
     })
   })
 
-  describe('create_assistant', () => {
-    function liveAssistantIds(): string[] {
-      return assistantDataService.list({ page: 1, limit: 100 }).items.map((assistant) => assistant.id)
-    }
-
-    it('creates an Assistant that carries every supplied field and shows up in the Assistant list', async () => {
-      const result = await callBuiltinTool(assistantServer, 'create_assistant', {
-        name: 'Translator',
-        emoji: '🌐',
-        description: 'Translates documents',
-        prompt: 'Translate faithfully.',
-        model: OTHER_MODEL,
-        knowledgeBaseIds: [KNOWLEDGE_BASE],
-        mcpServerIds: ['mcp-1'],
-        webSearch: true,
-        language: '中文'
-      })
-
-      expect(result.isError, toolText(result)).not.toBe(true)
-      const output = result.structuredContent as { assistantId: string; kind: string; summary: string[] }
-      expect(output.kind).toBe('assistant')
-      const assistant = assistantDataService.getById(output.assistantId)
-      expect(assistant).toMatchObject({
-        name: 'Translator',
-        emoji: '🌐',
-        description: 'Translates documents',
-        prompt: 'Translate faithfully.',
-        modelId: OTHER_MODEL,
-        knowledgeBaseIds: [KNOWLEDGE_BASE],
-        mcpServerIds: ['mcp-1']
-      })
-      expect(assistant.settings).toMatchObject({
-        enableWebSearch: true,
-        replyLanguage: { mode: 'custom', language: '中文' }
-      })
-      expect(liveAssistantIds()).toContain(assistant.id)
-      expect(output.summary).toContain('Web search: Enabled')
-      expect(result.structuredContent).toMatchObject({
-        highlights: ['Other Model', 'Web search', 'Knowledge: Handbook']
-      })
-    })
-
-    it('puts the new Assistant at the top of the Assistant list, while the create wizard path still appends', async () => {
-      const older = assistantDataService.create({ name: 'Older', prompt: 'Old.' })
-
-      const result = await callBuiltinTool(assistantServer, 'create_assistant', { name: 'Newest', prompt: 'Help.' })
-      const later = assistantDataService.create({ name: 'Later', prompt: 'Later.' })
-
-      expect(result.isError, toolText(result)).not.toBe(true)
-      const { assistantId } = result.structuredContent as { assistantId: string }
-      expect(liveAssistantIds()).toEqual([assistantId, older.id, later.id])
-    })
-
-    it('uses the default model and leaves the reply language unconstrained when none is given', async () => {
-      const result = await callBuiltinTool(assistantServer, 'create_assistant', { name: 'Helper', prompt: 'Help.' })
-
-      const assistant = assistantDataService.getById((result.structuredContent as { assistantId: string }).assistantId)
-      expect(assistant.modelId).toBe(DEFAULT_MODEL)
-      expect(assistant.settings.replyLanguage).toBeUndefined()
-    })
-
-    it.each([
-      ['knowledge base', { knowledgeBaseIds: ['missing-kb'] }, 'Unknown knowledge base ID: missing-kb'],
-      ['MCP server', { mcpServerIds: ['missing-mcp'] }, 'Unknown MCP server ID: missing-mcp']
-    ])('rejects an uninstalled %s ID without creating an Assistant', async (_kind, fields, message) => {
-      const result = await callBuiltinTool(assistantServer, 'create_assistant', {
-        name: 'Helper',
-        prompt: 'Help.',
-        ...fields
-      })
-
-      expect(result.isError).toBe(true)
-      expect(toolText(result)).toContain(message)
-      expect(liveAssistantIds()).toEqual([])
-    })
-  })
-
   describe('update_agent', () => {
     // Catches an approved emoji written only as the hidden fallback while the uploaded image stays on screen.
     it.each([
@@ -682,15 +604,7 @@ describe('Agent create and configure tools', () => {
         ok: true,
         resource: { kind: 'agent', name: 'Reviewer', emoji: '🧐', description: 'Reviews pull requests' }
       })
-      expect(
-        previewAgentConfigChange(
-          pendingApproval('mcp__assistant__create_assistant', { name: 'Translator', prompt: 'Translate.' }, session.id)
-        )
-      ).toMatchObject({ ok: true, resource: { kind: 'assistant', name: 'Translator' } })
       expect(agentService.listAgents().agents.map((agent) => agent.name)).not.toContain('Reviewer')
-      expect(assistantDataService.list({ page: 1, limit: 100 }).items.map((item) => item.name)).not.toContain(
-        'Translator'
-      )
     })
 
     it('creates with the reviewed model if the default changes, and the plan cannot be replayed', async () => {
@@ -733,9 +647,13 @@ describe('Agent create and configure tools', () => {
 
       expect(
         previewAgentConfigChange(
-          pendingApproval('mcp__assistant__create_assistant', { name: 'Translator', prompt: 'Translate.' }, session.id)
+          pendingApproval(
+            'mcp__assistant__create_agent',
+            { name: 'Translator', instructions: 'Translate.' },
+            session.id
+          )
         )
-      ).toMatchObject({ ok: true, resource: { highlights: ['Other Model'] } })
+      ).toMatchObject({ ok: true, resource: { highlights: ['Other Model', 'Approve for Me'] } })
     })
 
     it('previews nothing for an approval that is not an Agent settings change', () => {
@@ -770,7 +688,7 @@ describe('Agent create and configure tools', () => {
     })
   })
 
-  describe('agent_create and assistant_create (every user-created Agent)', () => {
+  describe('agent_create (every user-created Agent)', () => {
     it('lets a plain Agent create an Agent that appears in the list, defaulting to the caller model', async () => {
       MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', null)
       seedAgent('plain', { model: OTHER_MODEL })
@@ -786,27 +704,12 @@ describe('Agent create and configure tools', () => {
       expect(liveAgents().map((agent) => agent.id)).toContain(created.id)
     })
 
-    it('lets a plain Agent create an Assistant', async () => {
-      seedAgent('plain')
-
-      const result = await callBuiltinTool(cherryToolsServer('plain'), 'assistant_create', {
-        name: 'Summarizer',
-        prompt: 'Summarize.'
-      })
-
-      expect(result.isError, toolText(result)).not.toBe(true)
-      const { assistantId } = result.structuredContent as { assistantId: string }
-      expect(assistantDataService.getById(assistantId)).toMatchObject({ name: 'Summarizer', modelId: DEFAULT_MODEL })
-      expect(assistantDataService.list({ page: 1, limit: 100 }).items[0]?.id).toBe(assistantId)
-    })
-
     it.each(Object.values(BUILTIN_AGENT_ROLE))(
       'is not offered to the built-in %s Agent, which cannot create or change these settings',
       async (role) => {
         const names = (await listBuiltinTools(cherryToolsServer(seedBuiltinAgent(role)))).map((tool) => tool.name)
 
         expect(names).not.toContain('agent_create')
-        expect(names).not.toContain('assistant_create')
         expect(names).not.toContain('config_update')
         expect(names).toContain('config')
       }

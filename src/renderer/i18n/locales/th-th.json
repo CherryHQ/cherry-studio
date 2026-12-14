@@ -602,7 +602,6 @@
   "agent.toolPermission.agent_config.full_text": "ข้อความทั้งหมด",
   "agent.toolPermission.agent_config.loading": "กำลังอ่านการตั้งค่าปัจจุบัน…",
   "agent.toolPermission.agent_config.title.create_agent": "สร้างเอเจนต์",
-  "agent.toolPermission.agent_config.title.create_assistant": "สร้างผู้ช่วย",
   "agent.toolPermission.agent_config.title.self_update": "เปลี่ยนการตั้งค่าของฉัน",
   "agent.toolPermission.agent_config.title.update": "เปลี่ยนการตั้งค่าเอเจนต์",
   "agent.toolPermission.background": "งานเบื้องหลัง",

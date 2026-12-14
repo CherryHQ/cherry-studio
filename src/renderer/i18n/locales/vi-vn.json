@@ -602,7 +602,6 @@
   "agent.toolPermission.agent_config.full_text": "Toàn văn",
   "agent.toolPermission.agent_config.loading": "Đang đọc cài đặt hiện tại…",
   "agent.toolPermission.agent_config.title.create_agent": "Tạo Agent",
-  "agent.toolPermission.agent_config.title.create_assistant": "Tạo trợ lý",
   "agent.toolPermission.agent_config.title.self_update": "Thay đổi cài đặt của tôi",
   "agent.toolPermission.agent_config.title.update": "Thay đổi cài đặt Agent",
   "agent.toolPermission.background": "Tác vụ nền",

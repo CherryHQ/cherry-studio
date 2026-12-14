@@ -799,13 +799,6 @@ describe('AgentExecutionTimeline', () => {
       summary: ['System Prompt: Review the diff.', 'Model: Other Model', 'Permission mode: Ask Before Acting'],
       highlights: ['Other Model', 'Ask Before Acting']
     }
-    const createdAssistant = {
-      ...createdAgent,
-      kind: 'assistant',
-      agentId: undefined,
-      assistantId: 'assistant-created',
-      name: 'Translator'
-    }
 
     it('shows a new Agent as an Agent, with its highlighted settings instead of the full summary', () => {
       render(<MessageTools toolResponse={configToolResponse('assistant', 'create_agent', structured(createdAgent))} />)
@@ -818,18 +811,6 @@ describe('AgentExecutionTimeline', () => {
       expect(within(card).getByText('Other Model · Ask Before Acting')).toBeInTheDocument()
       expect(within(card).queryByText('System Prompt: Review the diff.')).not.toBeInTheDocument()
       expect(within(card).queryByText('Updated')).not.toBeInTheDocument()
-    })
-
-    it('shows a new Assistant as an Assistant', () => {
-      render(
-        <MessageTools
-          toolResponse={configToolResponse('cherry-tools', 'assistant_create', structured(createdAssistant))}
-        />
-      )
-
-      const card = screen.getByTestId('resource-identity-card')
-      expect(within(card).getByText('Assistant')).toBeInTheDocument()
-      expect(within(card).queryByText('Agent')).not.toBeInTheDocument()
     })
 
     // A create result saved before the tools reported highlights must still show what was set.
@@ -917,26 +898,6 @@ describe('AgentExecutionTimeline', () => {
       selection.mockRestore()
 
       expect(navigateToRoute).not.toHaveBeenCalled()
-    })
-
-    it('routes historical Assistant cards directly to /app/agents without legacy /topics calls', async () => {
-      const user = userEvent.setup()
-      const navigateToRoute = vi.fn()
-      mockMessageListActions.mockReturnValue({ navigateToRoute })
-      render(
-        <MessageTools
-          toolResponse={configToolResponse('cherry-tools', 'assistant_create', structured(createdAssistant))}
-        />
-      )
-
-      await user.click(screen.getByRole('button', { name: 'Start conversation: Translator' }))
-
-      await waitFor(() =>
-        expect(navigateToRoute).toHaveBeenCalledWith({
-          path: '/app/agents',
-          query: { agentId: createdAssistant.assistantId }
-        })
-      )
     })
 
     it('opens the edit dialog for the changed resource without also navigating', async () => {

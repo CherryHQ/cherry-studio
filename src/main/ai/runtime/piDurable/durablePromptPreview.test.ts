@@ -185,7 +185,7 @@ describe('previewAgentSystemPrompt', () => {
     )
 
     const config = block(preview, 'config_tools')?.text
-    expect(config).toContain('`mcp__cherry_tools__assistant_create`')
+    expect(config).toContain('`mcp__cherry_tools__config_update`')
     expect(config).toContain('`tool_search`')
     expect(config).not.toContain('agent_create')
     expect(block(preview, 'report_artifacts')?.text).toContain('`mcp__cherry_tools__report_artifacts`')

@@ -20,17 +20,11 @@ import { agentTaskService as taskService } from '@data/services/AgentTaskService
 import { loggerService } from '@logger'
 import {
   CREATE_AGENT_TOOL_DESCRIPTION,
-  CREATE_ASSISTANT_TOOL_DESCRIPTION,
   createAgentFromTool,
-  createAssistantFromTool,
   toolOutput,
   updateAgentFromTool
 } from '@main/ai/agents/agentConfigTool'
-import {
-  CreateAgentToolInputSchema,
-  CreateAssistantToolInputSchema,
-  SelfUpdateToolInputSchema
-} from '@main/ai/agents/agentConfigToolSchemas'
+import { CreateAgentToolInputSchema, SelfUpdateToolInputSchema } from '@main/ai/agents/agentConfigToolSchemas'
 import {
   createAgentChannel,
   createAgentChannelAndWaitForQr,
@@ -48,7 +42,7 @@ import { findPersistedToolOutput } from '@main/ai/messages/persistedToolOutput'
 import { readConversation, type ReadConversationInput } from '@main/ai/messages/readConversation'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
-import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
+import { AgentConfigToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
 import { isHeartbeatEnabled } from '@shared/ai/agentHeartbeat'
 import {
   AGENT_DELEGATE_TOOL_NAME,
@@ -66,7 +60,6 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import {
   AGENT_CREATE_TOOL_NAME,
-  ASSISTANT_CREATE_TOOL_NAME,
   CONFIG_TOOL_NAME,
   CONFIG_UPDATE_TOOL_NAME,
   CRON_TOOL_NAME,
@@ -91,7 +84,7 @@ export interface AutonomyToolsContext {
   trustedNotifyChannels: readonly NotifyChannel[]
   /** Source-channel turns may explicitly select another live channel owned by this Agent. */
   allowAnyOwnedNotifyChannel: boolean
-  /** Offer `agent_create` and `assistant_create`; see the `createResources` Agent capability. */
+  /** Offer `agent_create`; see the `createResources` Agent capability. */
   resourceCreateEnabled?: boolean
   /** Offer `config_update`; built-in Agents cannot change these settings. */
   selfConfigEnabled?: boolean
@@ -1293,18 +1286,6 @@ export function registerAutonomyTools(server: McpServer, ctx: AutonomyToolsConte
       async (args) => {
         assertConfigMutationAuthorized(ctx)
         return toolOutput(await createAgentFromTool(args, { fallbackModel: fallbackModel() }))
-      }
-    )
-    server.registerTool(
-      ASSISTANT_CREATE_TOOL_NAME,
-      {
-        description: CREATE_ASSISTANT_TOOL_DESCRIPTION,
-        inputSchema: CreateAssistantToolInputSchema,
-        outputSchema: AssistantCreateToolOutputSchema
-      },
-      (args) => {
-        assertConfigMutationAuthorized(ctx)
-        return toolOutput(createAssistantFromTool(args, { fallbackModel: fallbackModel() }))
       }
     )
   }

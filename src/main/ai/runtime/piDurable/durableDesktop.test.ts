@@ -27,7 +27,6 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
-import { assistantDataService } from '@data/services/AssistantService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { t } from '@main/i18n'
@@ -545,12 +544,12 @@ describe('Pi Durable desktop tools of a user Agent', () => {
         const prompt = JSON.stringify(messages)
         const named = [...prompt.matchAll(/await tools\.(mcp__\w+)\(/g)].map((match) => match[1])
         const find = (suffix: string) => named.find((name) => name.endsWith(suffix))
-        const create = find('__assistant_create')
+        const create = find('__agent_create')
         const update = find('__config_update')
-        if (!create || !update || !find('__agent_create')) return fauxAssistantMessage('No call form in the prompt.')
+        if (!create || !update) return fauxAssistantMessage('No call form in the prompt.')
         const code = [
           `for (const name of ${JSON.stringify(named)}) if (!(await describeTool(name))) throw new Error('unknown ' + name)`,
-          `await tools.${create}({ name: '翻译小助手', prompt: 'Translate Chinese into idiomatic English.' })`,
+          `await tools.${create}({ name: '翻译小助手', instructions: 'Translate Chinese into idiomatic English.' })`,
           `await tools.${update}({ description: 'Writes weekly reports' })`
         ].join('\n')
         return fauxAssistantMessage(fauxToolCall('codemode', { code }), { stopReason: 'toolUse' })
@@ -581,9 +580,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
         .flatMap((entry) => entry.model ?? [])
         .find((message) => message.role === 'toolResult' && message.toolName === 'codemode')
       expect(result, 'the model made no codemode call').toMatchObject({ isError: false })
-      expect(assistantDataService.list({ page: 1, limit: 100 }).items.map((assistant) => assistant.name)).toContain(
-        '翻译小助手'
-      )
+      expect(agentService.listAgents().agents.map((created) => created.name)).toContain('翻译小助手')
       expect(agentService.getAgent(agent.id)?.description).toBe('Writes weekly reports')
     } finally {
       await native.close(BACKGROUND_CONTEXT)

@@ -36,7 +36,7 @@ export interface AgentCapabilities {
   environment: 'open' | 'sealed'
   /** Read every knowledge base, not just those bound to the Agent or picked in the composer. */
   allKnowledgeBases: boolean
-  /** Offer cherry-tools `agent_create` / `assistant_create`. Cherry Assistant creates through its host tools. */
+  /** Offer cherry-tools `agent_create`. Cherry Assistant creates through its host tools. */
   createResources: boolean
   /** Stop recovered turns when their authority was held only in the previous process. */
   resumeInterruptedTurns?: false

@@ -300,9 +300,9 @@ describe('create_agent', () => {
   it('is listed for the default Assistant capability set', async () => {
     const client = await connectAssistantClient()
 
-    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(
-      expect.arrayContaining(['create_agent', 'create_assistant', 'update_agent'])
-    )
+    const toolNames = (await client.listTools()).tools.map((tool) => tool.name)
+    expect(toolNames).toEqual(expect.arrayContaining(['create_agent', 'update_agent']))
+    expect(toolNames).not.toContain('create_assistant')
   })
 
   it('is neither listed nor callable for the Support capability set', async () => {

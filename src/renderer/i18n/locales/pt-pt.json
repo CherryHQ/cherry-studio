@@ -602,7 +602,6 @@
   "agent.toolPermission.agent_config.full_text": "Texto completo",
   "agent.toolPermission.agent_config.loading": "A ler as definições atuais…",
   "agent.toolPermission.agent_config.title.create_agent": "Criar agente",
-  "agent.toolPermission.agent_config.title.create_assistant": "Criar assistente",
   "agent.toolPermission.agent_config.title.self_update": "Alterar as minhas definições",
   "agent.toolPermission.agent_config.title.update": "Alterar as definições do agente",
   "agent.toolPermission.background": "Tarefa em segundo plano",
