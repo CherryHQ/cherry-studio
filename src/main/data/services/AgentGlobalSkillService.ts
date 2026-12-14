@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, or, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, or, type SQL, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
@@ -12,6 +12,7 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { type PluginComponentRow, pluginComponentTable } from '@data/db/schemas/pluginComponent'
+import { type PluginInstallationRow, pluginInstallationTable } from '@data/db/schemas/pluginInstallation'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
@@ -39,11 +40,22 @@ export class AgentGlobalSkillService {
 
   private selectWithComponent(dbOrTx: DbOrTx) {
     return dbOrTx
-      .select({ skill: agentGlobalSkillTable, component: pluginComponentTable })
+      .select({
+        skill: agentGlobalSkillTable,
+        component: pluginComponentTable,
+        installation: pluginInstallationTable
+      })
       .from(agentGlobalSkillTable)
       .leftJoin(
         pluginComponentTable,
         and(eq(pluginComponentTable.kind, 'skill'), eq(pluginComponentTable.targetId, agentGlobalSkillTable.id))
+      )
+      .leftJoin(
+        pluginInstallationTable,
+        eq(
+          pluginInstallationTable.id,
+          sql`coalesce(${pluginComponentTable.pluginId}, ${agentGlobalSkillTable.sourcePluginId})`
+        )
       )
   }
 
@@ -54,7 +66,7 @@ export class AgentGlobalSkillService {
   getByIdTx(tx: DbOrTx, id: string): InstalledSkill | null {
     const rows = this.selectWithComponent(tx).where(eq(agentGlobalSkillTable.id, id)).limit(1).all()
     if (!rows[0]) return null
-    return this.rowToInstalledSkill(rows[0].skill, rows[0].component)
+    return this.rowToInstalledSkill(rows[0].skill, rows[0].component, rows[0].installation)
   }
 
   getByFolderName(folderName: string): InstalledSkill | null {
@@ -63,7 +75,7 @@ export class AgentGlobalSkillService {
       .limit(1)
       .all()
     if (!rows[0]) return null
-    return this.rowToInstalledSkill(rows[0].skill, rows[0].component)
+    return this.rowToInstalledSkill(rows[0].skill, rows[0].component, rows[0].installation)
   }
 
   /**
@@ -81,6 +93,11 @@ export class AgentGlobalSkillService {
       const agent = agentService.getAgent(query.agentId)
       if (!agent) throw DataApiErrorFactory.notFound('Agent', query.agentId)
       conditions.push(eq(agentGlobalSkillTable.isEnabled, true))
+      const pluginEnabledClause = or(
+        isNull(pluginInstallationTable.id),
+        eq(pluginInstallationTable.installState, 'installed-enabled')
+      )
+      if (pluginEnabledClause) conditions.push(pluginEnabledClause)
     }
 
     if (query.search) {
@@ -99,7 +116,7 @@ export class AgentGlobalSkillService {
             .orderBy(asc(agentGlobalSkillTable.createdAt))
             .all()
         : baseQuery.orderBy(asc(agentGlobalSkillTable.createdAt)).all()
-    const skills = rows.map((row) => this.rowToInstalledSkill(row.skill, row.component))
+    const skills = rows.map((row) => this.rowToInstalledSkill(row.skill, row.component, row.installation))
     if (!query.agentId) return skills
 
     const enabledMap = this.loadEnabledMap(query.agentId)
@@ -113,7 +130,7 @@ export class AgentGlobalSkillService {
   /** Every row from `agent_global_skill`, ordered by createdAt. Used to seed new agents with builtins. */
   listAll(): InstalledSkill[] {
     const rows = this.selectWithComponent(this.db).orderBy(asc(agentGlobalSkillTable.createdAt)).all()
-    return rows.map((row) => this.rowToInstalledSkill(row.skill, row.component))
+    return rows.map((row) => this.rowToInstalledSkill(row.skill, row.component, row.installation))
   }
 
   listBySourcePluginId(sourcePluginId: string): InstalledSkill[] {
@@ -123,7 +140,7 @@ export class AgentGlobalSkillService {
       )
       .orderBy(asc(agentGlobalSkillTable.createdAt))
       .all()
-    return rows.map((row) => this.rowToInstalledSkill(row.skill, row.component))
+    return rows.map((row) => this.rowToInstalledSkill(row.skill, row.component, row.installation))
   }
 
   insert(values: InsertAgentGlobalSkillRow): AgentGlobalSkillRow {
@@ -153,17 +170,21 @@ export class AgentGlobalSkillService {
       .all()
     if (!updated) return null
 
+    this.notifyGlobalEnabledChange(id)
+    return this.getById(id)
+  }
+
+  notifyGlobalEnabledChange(skillId: string): void {
     notifyDataApiDataChange([
-      { endpoint: '/skills', kind: 'projection', entityIds: [id] },
+      { endpoint: '/skills', kind: 'projection', entityIds: [skillId] },
       {
         endpoint: '/skills',
         kind: 'membership',
         dimension: SKILL_LIST_MEMBERSHIP_DIMENSIONS.AGENT_ID,
-        entityIds: [id]
+        entityIds: [skillId]
       },
-      { endpoint: '/skills/:skillId', entityIds: [id] }
+      { endpoint: '/skills/:skillId', entityIds: [skillId] }
     ])
-    return this.getById(id)
   }
 
   updateMirrorEnabled(id: string, mirrorEnabled: boolean): InstalledSkill | null {
@@ -348,7 +369,11 @@ export class AgentGlobalSkillService {
     return map
   }
 
-  private rowToInstalledSkill(row: AgentGlobalSkillRow, component: PluginComponentRow | null = null): InstalledSkill {
+  private rowToInstalledSkill(
+    row: AgentGlobalSkillRow,
+    component: PluginComponentRow | null = null,
+    installation: PluginInstallationRow | null = null
+  ): InstalledSkill {
     return {
       id: row.id,
       name: row.name,
@@ -363,7 +388,7 @@ export class AgentGlobalSkillService {
       version: row.version,
       sourceTags: row.tags,
       contentHash: row.contentHash,
-      isGlobalEnabled: row.isEnabled,
+      isGlobalEnabled: row.isEnabled && (installation == null || installation.installState === 'installed-enabled'),
       mirrorEnabled: row.mirrorEnabled,
       isEnabled: false,
       createdAt: timestampToISO(row.createdAt),
