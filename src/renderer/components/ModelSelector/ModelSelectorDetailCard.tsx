@@ -125,7 +125,7 @@ function formatImageGenerationModes(model: Model, t: TFunction): string | undefi
   return compactList(modes.map((mode) => t(IMAGE_MODE_LABEL_KEYS[mode] ?? mode)))
 }
 
-function DetailRow({ label, value }: { label: ReactNode; value?: ReactNode }) {
+function DetailRow({ label, value, wrap = false }: { label: ReactNode; value?: ReactNode; wrap?: boolean }) {
   if (value == null || value === '') {
     return null
   }
@@ -133,7 +133,7 @@ function DetailRow({ label, value }: { label: ReactNode; value?: ReactNode }) {
   return (
     <div className="grid grid-cols-[6.75rem_minmax(0,1fr)] gap-3 text-xs leading-5">
       <dt className="truncate text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 truncate text-foreground">{value}</dd>
+      <dd className={cn('min-w-0 text-foreground', wrap ? 'whitespace-normal break-words' : 'truncate')}>{value}</dd>
     </div>
   )
 }
@@ -229,7 +229,7 @@ export function ModelSelectorDetailCardContent({
         <dl className="mt-3 space-y-1.5 border-t border-border pt-3">
           <DetailRow label={t('assistants.settings.reasoning_effort.label')} value={reasoningEfforts} />
           <DetailRow label={t('models.detail.image_modes')} value={imageModes} />
-          <DetailRow label={t('agent.speed.service_tier.label')} value={serviceTiers} />
+          <DetailRow label={t('agent.speed.service_tier.label')} value={serviceTiers} wrap />
           <DetailRow label={t('agent.speed.label')} value={fastModeDetail} />
         </dl>
       ) : null}
