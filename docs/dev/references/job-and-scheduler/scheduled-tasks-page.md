@@ -33,7 +33,7 @@ Each task row shows its name, followed by its owning Agent and schedule. The sec
 
 The right-side header contains the task name, execution summary, run selector, and applicable history actions. It replaces the Agent, model, and workspace controls on this page only. Conversations that can continue use the standard Agent composer. Selecting a task or collapsing a group does not start an execution.
 
-Task conversations stay out of desktop ordinary Agent topic lists and recent-topic restoration. Remote session discovery includes them so existing mobile clients can open scheduled results. The internal session-list query requires an explicit `ordinary` or `all-conversations` scope. After deleting a task, restoring one of its conversations from the Recycle Bin returns it to its owning Agent as an ordinary topic. Restoring a conversation does not recreate the task or change its historical run records.
+Per-run task conversations stay out of desktop ordinary Agent topic lists and recent-topic restoration. The bound conversation of a task that reuses a session is listed with the Agent's ordinary topics and takes part in restoration. A conversation the task stops reusing, because reuse was turned off, its workspace changed, it moved to another Agent, or it was archived, leaves the task and stays listed. Remote session discovery includes all task conversations so existing mobile clients can open scheduled results. The internal session-list query requires an explicit `ordinary` or `all-conversations` scope. After deleting a task, restoring one of its conversations from the Recycle Bin returns it to its owning Agent as an ordinary topic. Restoring a conversation does not recreate the task or change its historical run records.
 
 ## Conversation selection
 

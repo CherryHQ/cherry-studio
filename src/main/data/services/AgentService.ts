@@ -19,7 +19,11 @@ import {
   type LocalAgentBindingPatch,
   type LocalAgentProviderPrecondition
 } from '@data/services/AgentProviderService'
-import { type ArchivedSystemWorkspacesHook, agentSessionService } from '@data/services/AgentSessionService'
+import {
+  type ArchivedSystemWorkspacesHook,
+  agentSessionService,
+  ordinaryConversationFilter
+} from '@data/services/AgentSessionService'
 import { agentTaskService, HEARTBEAT_PROMPT_SENTINEL } from '@data/services/AgentTaskService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import type { BuiltinAgentDefaults } from '@data/services/builtinAgentDefaults'
@@ -736,7 +740,7 @@ export class AgentService {
         and(
           eq(agentSessionTable.agentId, id),
           eq(agentSessionTable.type, 'conversation'),
-          isNull(agentSessionTable.taskId),
+          ordinaryConversationFilter,
           isNull(agentSessionTable.deletedAt)
         )
       )
