@@ -3340,8 +3340,6 @@
   "message.tools.sections.output": "Výstup",
   "message.tools.sections.prompt": "Prompt",
   "message.tools.sections.response": "Odpověď",
-  "message.tools.sections.searchQuery": "Hledaný výraz",
-  "message.tools.sections.searchResults": "Výsledky hledání",
   "message.tools.sections.signal": "Signál",
   "message.tools.sections.stderr": "stderr",
   "message.tools.sections.stdout": "stdout",

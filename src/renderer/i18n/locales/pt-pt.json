@@ -3336,8 +3336,6 @@
   "message.tools.sections.output": "Saída",
   "message.tools.sections.prompt": "Prompt",
   "message.tools.sections.response": "Resposta",
-  "message.tools.sections.searchQuery": "Consulta de Pesquisa",
-  "message.tools.sections.searchResults": "Resultados da Pesquisa",
   "message.tools.sections.signal": "Sinal",
   "message.tools.sections.stderr": "stderr",
   "message.tools.sections.stdout": "stdout",

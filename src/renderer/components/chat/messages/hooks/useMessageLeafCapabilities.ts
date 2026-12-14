@@ -14,12 +14,12 @@ import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { openExternalWebsite } from '@renderer/services/website'
 import { type FileMetadata } from '@renderer/types/file'
-import type { McpTool } from '@renderer/types/tool'
 import { safeOpen } from '@renderer/utils/file/safeOpen'
 import { type MessagePartRows, messagePartsAt, messagePartEntries } from '@renderer/utils/message/messagePartRows'
 import type { FileHandle } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
+import type { McpTool } from '@shared/types/mcp'
 import { resolveSafeExternalUrl } from '@shared/utils/externalUrlSafety'
 import { getFileTypeByExt, isFilePathHandle } from '@shared/utils/file'
 
@@ -175,7 +175,7 @@ export function useMessageLeafCapabilities({
   }, [])
 
   const isToolAutoApproved = useCallback<NonNullable<MessageListState['isToolAutoApproved']>>(
-    (tool: McpTool, allowedTools?: string[]) => {
+    (tool: Pick<McpTool, 'id' | 'serverId' | 'name'>, allowedTools?: string[]) => {
       if (allowedTools?.includes(tool.id)) return true
       if (tool.serverId === 'hub') return tool.name === 'list' || tool.name === 'inspect'
       const server = mcpServers.find((item) => item.id === tool.serverId)

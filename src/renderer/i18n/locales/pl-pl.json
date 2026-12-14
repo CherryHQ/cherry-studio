@@ -3382,8 +3382,6 @@
   "message.tools.sections.output": "Wyjście",
   "message.tools.sections.prompt": "Prompt",
   "message.tools.sections.response": "Odpowiedź",
-  "message.tools.sections.searchQuery": "Zapytanie wyszukiwania",
-  "message.tools.sections.searchResults": "Wyniki wyszukiwania",
   "message.tools.sections.signal": "Sygnał",
   "message.tools.sections.stderr": "stderr",
   "message.tools.sections.stdout": "stdout",
