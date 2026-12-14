@@ -42,6 +42,20 @@ afterEach(() => {
 })
 
 describe('buildPathRegistry', () => {
+  it('keeps the terminal executable outside asar while reading WASM assets through Electron', () => {
+    getAppPathMock.mockReturnValue('/mock/app.asar')
+    const registry = buildPathRegistry()
+    expect(registry['feature.terminal.scope_helper_file']).toBe(
+      path.join(
+        '/mock/app.asar.unpacked/resources/binaries',
+        `${process.platform}-${process.arch}`,
+        process.platform === 'win32' ? 'terminal-scope.exe' : 'terminal-scope'
+      )
+    )
+    expect(registry['feature.terminal.ghostty']).toBe(path.join('/mock/app.asar/resources/terminal/ghostty'))
+    expect(shouldAutoEnsure('feature.terminal.scope_helper_file')).toBe(false)
+    expect(shouldAutoEnsure('feature.terminal.ghostty')).toBe(false)
+  })
   it('uses the installed native Computer Use runtime without a manual development binary', () => {
     getAppPathMock.mockReturnValue(path.resolve(import.meta.dirname, '../../../../..'))
     const runtime = buildPathRegistry()['feature.computer_use.runtime']
@@ -74,6 +88,24 @@ describe('buildPathRegistry', () => {
     expect(buildPathRegistry()['feature.computer_use.runtime']).toBe(path.join('/mock/resources', 'computer-use', name))
   })
 
+  it('resolves WorkBuddy storage without creating it or using CodeBuddy configuration', () => {
+    const previous = process.env.WORKBUDDY_CONFIG_DIR
+    const previousCodeBuddy = process.env.CODEBUDDY_CONFIG_DIR
+    try {
+      delete process.env.WORKBUDDY_CONFIG_DIR
+      process.env.CODEBUDDY_CONFIG_DIR = '/unrelated-codebuddy'
+      expect(buildPathRegistry()['external.workbuddy.home']).toBe(path.join(os.homedir(), '.workbuddy'))
+      process.env.WORKBUDDY_CONFIG_DIR = '/selected-workbuddy'
+      expect(buildPathRegistry()['external.workbuddy.home']).toBe('/selected-workbuddy')
+      expect(shouldAutoEnsure('external.workbuddy.home')).toBe(false)
+    } finally {
+      if (previous === undefined) delete process.env.WORKBUDDY_CONFIG_DIR
+      else process.env.WORKBUDDY_CONFIG_DIR = previous
+      if (previousCodeBuddy === undefined) delete process.env.CODEBUDDY_CONFIG_DIR
+      else process.env.CODEBUDDY_CONFIG_DIR = previousCodeBuddy
+    }
+  })
+
   it.each(['darwin', 'win32', 'linux'] as const)(
     'locates the %s addon in target-specific unpackable resources',
     (platform) => {
@@ -93,6 +125,9 @@ describe('buildPathRegistry', () => {
     }
   )
 
+  it('leaves managed ACP materialization to the installation owner', () => {
+    expect(shouldAutoEnsure('feature.acp.agents')).toBe(false)
+  })
   it.each(['feature.pdfjs.cmaps', 'feature.pdfjs.standard_fonts'] as const)(
     'reads %s from the extraResources directory electron-builder ships',
     (key) => {
@@ -343,13 +378,6 @@ describe('buildPathRegistry', () => {
     expect(registry['external.deepseek_harness.config']).toBe(path.join(os.homedir(), '.dsh'))
   })
 
-  it('registers standalone Pi settings as external data', () => {
-    expect(buildPathRegistry()['external.pi.settings_file']).toBe(
-      path.join(os.homedir(), '.pi', 'agent', 'settings.json')
-    )
-    expect(shouldAutoEnsure('external.pi.settings_file')).toBe(false)
-  })
-
   it('registers the platform-native default Hermes home as external data', () => {
     const registry = buildPathRegistry()
     const windowsBase = process.env.LOCALAPPDATA?.trim() || path.join(os.homedir(), 'AppData', 'Local')
@@ -539,6 +567,10 @@ describe('pathRegistry.shouldAutoEnsure', () => {
 
     it('returns false for app.exe_file', () => {
       expect(shouldAutoEnsure('app.exe_file')).toBe(false)
+    })
+
+    it('returns false for app.portable_executable', () => {
+      expect(shouldAutoEnsure('app.portable_executable')).toBe(false)
     })
 
     it('returns false for app.root', () => {

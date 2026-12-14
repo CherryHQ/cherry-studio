@@ -1,6 +1,6 @@
 import { resolve } from 'path'
 
-import { mainExternalModules, mainResolveAlias } from './electron.vite.config'
+import { mainExternalModules, mainResolveAlias, sentrySourceMapPlugins } from './electron.vite.config'
 import { hermeticEntryGuardPlugin } from './scripts/utilityProcessEntryGuard'
 
 /**
@@ -16,15 +16,20 @@ import { hermeticEntryGuardPlugin } from './scripts/utilityProcessEntryGuard'
  */
 export default {
   main: {
-    plugins: [hermeticEntryGuardPlugin()],
+    plugins: [
+      hermeticEntryGuardPlugin(),
+      ...(process.env.CHERRY_RELEASE_JS_ONLY === 'true' ? sentrySourceMapPlugins('utility-process') : [])
+    ],
     resolve: { alias: mainResolveAlias },
     build: {
       externalizeDeps: { include: mainExternalModules },
+      minify: 'oxc',
       emptyOutDir: true,
       outDir: resolve(__dirname, 'out/utility-process'),
       lib: {
         // Keys become `<entry>.js`, which is what a definition's `entry` resolves to.
         entry: {
+          'terminal-host': resolve(__dirname, 'src/main/services/terminal/utilityEntries/terminalHostEntry.ts'),
           'automation-repl': resolve(__dirname, 'src/main/services/automation/utilityEntries/automationRepl.ts'),
           'inference-tts': resolve(__dirname, 'src/main/ai/localModel/runtime/utilityEntries/inferenceTts.ts'),
           'inference-asr': resolve(__dirname, 'src/main/ai/localModel/runtime/utilityEntries/inferenceAsr.ts'),
@@ -37,6 +42,9 @@ export default {
         }
       },
       rolldownOptions: {
+        experimental: {
+          nativeMagicString: true
+        },
         output: {
           entryFileNames: '[name].js',
           chunkFileNames: '[name]-[hash].js',

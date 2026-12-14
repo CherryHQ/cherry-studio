@@ -263,29 +263,32 @@ export type RuntimeReasoning = z.infer<typeof RuntimeReasoningSchema>
 
 export type ParameterSupport = z.infer<typeof ParameterSupportDbSchema>
 
-/** Runtime form: strict parameter support with more fields (not derivable from DB form — different shape) */
+/** Runtime support retains catalog ranges and accepts legacy flat bounds. */
 export const RuntimeParameterSupportSchema = z.object({
   temperature: z
     .object({
       supported: z.boolean(),
-      min: z.number(),
-      max: z.number(),
+      range: NumericRangeSchema.optional(),
+      min: z.number().optional(),
+      max: z.number().optional(),
       default: z.number().optional()
     })
     .optional(),
   topP: z
     .object({
       supported: z.boolean(),
-      min: z.number(),
-      max: z.number(),
+      range: NumericRangeSchema.optional(),
+      min: z.number().optional(),
+      max: z.number().optional(),
       default: z.number().optional()
     })
     .optional(),
   topK: z
     .object({
       supported: z.boolean(),
-      min: z.number(),
-      max: z.number()
+      range: NumericRangeSchema.optional(),
+      min: z.number().optional(),
+      max: z.number().optional()
     })
     .optional(),
   frequencyPenalty: z.boolean().optional(),
@@ -364,6 +367,16 @@ export const RuntimeModelPricingSchema = z
   })
 export type RuntimeModelPricing = z.infer<typeof RuntimeModelPricingSchema>
 
+export const CustomParametersSchema = z.array(
+  z.discriminatedUnion('type', [
+    z.object({ name: z.string(), type: z.literal('string'), value: z.string() }),
+    z.object({ name: z.string(), type: z.literal('number'), value: z.number() }),
+    z.object({ name: z.string(), type: z.literal('boolean'), value: z.boolean() }),
+    z.object({ name: z.string(), type: z.literal('json'), value: z.unknown() })
+  ])
+)
+export type CustomParameter = z.infer<typeof CustomParametersSchema>[number]
+
 export const ModelSchema = z.object({
   /** Unique identifier: "providerId::modelId" */
   id: UniqueModelIdSchema,
@@ -407,6 +420,8 @@ export const ModelSchema = z.object({
   supportsStreaming: z.boolean(),
   /** Reasoning configuration */
   reasoning: RuntimeReasoningSchema.optional(),
+  /** User-row provenance for request defaults; never persisted as model metadata. */
+  userDefaultReasoningEffort: ReasoningEffortSchema.optional(),
   /** Whether this exact provider-model pair supports the provider's Fast transport. */
   supportsFastMode: z.boolean().optional(),
   /** Endpoint-projected request controls safe to expose to the renderer. */
@@ -415,7 +430,9 @@ export const ModelSchema = z.object({
       serviceTier: z
         .object({
           default: ServiceTierSelectionSchema,
-          options: z.array(ServiceTierSelectionSchema).min(1)
+          options: z.array(ServiceTierSelectionSchema).min(1),
+          /** Registry provider term per tier, for the UI's secondary detail line only — never a wire value. */
+          values: z.partialRecord(ServiceTierSelectionSchema, z.string().min(1)).optional()
         })
         .refine((control) => control.options.includes(control.default), {
           message: 'service tier default must be one of its options',
@@ -426,8 +443,11 @@ export const ModelSchema = z.object({
     .optional(),
   /** Parameter support */
   parameterSupport: RuntimeParameterSupportSchema.optional(),
+  customParameters: CustomParametersSchema.optional(),
 
   pricing: RuntimeModelPricingSchema.optional(),
+  /** Runtime provenance; never inferred by comparing prices with the catalog. */
+  hasCustomPricing: z.boolean().optional(),
 
   /**
    * Painting-page metadata (per-mode `supports.*` widget specs).

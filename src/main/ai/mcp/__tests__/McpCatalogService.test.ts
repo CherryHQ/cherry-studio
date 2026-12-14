@@ -6,6 +6,7 @@ const { loggerDebug, loggerWarn } = vi.hoisted(() => ({ loggerDebug: vi.fn(), lo
 const getById = vi.fn()
 const listServers = vi.fn()
 const listTools = vi.fn()
+const listToolsWithContext = vi.fn()
 const runtimeListResources = vi.fn()
 const runtimeListPrompts = vi.fn()
 const cacheStore = new Map<string, unknown>()
@@ -36,6 +37,7 @@ const cacheService = {
 const runtimeService = {
   getServerKey: vi.fn((server: { id: string }) => `server:${server.id}`),
   listTools,
+  listToolsWithContext,
   setServerStatus: vi.fn(),
   onToolListChanged: vi.fn(() => ({ dispose: vi.fn() })),
   listResources: runtimeListResources,
@@ -92,6 +94,7 @@ describe('McpCatalogService', () => {
     getById.mockReset()
     listServers.mockReset()
     listTools.mockReset()
+    listToolsWithContext.mockReset()
     loggerDebug.mockReset()
     loggerWarn.mockReset()
     runtimeListResources.mockReset()
@@ -123,6 +126,18 @@ describe('McpCatalogService', () => {
     expect(runtimeService.setServerStatus).toHaveBeenCalledWith('server-1', 'connected')
   })
 
+  it('refreshTools forwards an originating windowId so OAuth servers can authorize interactively', async () => {
+    getById.mockReturnValue(server())
+    listToolsWithContext.mockResolvedValue([sdkTool('search')])
+
+    const service = new McpCatalogService()
+    await service.refreshTools('server-1', 'window-1')
+
+    expect(runtimeService.listToolsWithContext).toHaveBeenCalledWith('server-1', { windowId: 'window-1' }, 'refresh')
+    expect(runtimeService.listTools).not.toHaveBeenCalled()
+    expect(service.listTools('server-1').map((tool) => tool.name)).toEqual(['search'])
+  })
+
   it('preserves a false output schema that rejects every result', async () => {
     getById.mockReturnValue(server())
     listTools.mockResolvedValue([{ ...sdkTool('reject-all'), outputSchema: false }])
@@ -131,6 +146,32 @@ describe('McpCatalogService', () => {
     await service.refreshTools('server-1')
 
     expect(service.listTools('server-1', { includeDisabled: true })[0].outputSchema).toBe(false)
+  })
+
+  it('preserves the source catalog while separating model and App visibility', async () => {
+    getById.mockReturnValue(server({ disabledTools: ['disabled'] }))
+    listTools.mockResolvedValue([
+      sdkTool('ordinary'),
+      { ...sdkTool('launch'), _meta: { ui: { resourceUri: 'ui://tools/app' } } },
+      { ...sdkTool('app-only'), _meta: { ui: { visibility: ['app'] } } },
+      { ...sdkTool('model-only'), _meta: { ui: { visibility: ['model'] } } },
+      { ...sdkTool('disabled'), _meta: { ui: { visibility: ['app'] } } },
+      { ...sdkTool('invalid'), _meta: { ui: { visibility: ['unknown'] } } }
+    ])
+    const service = new McpCatalogService()
+    await service.refreshTools('server-1')
+
+    expect(service.listTools('server-1', { audience: 'model' }).map((tool) => tool.name)).toEqual([
+      'ordinary',
+      'launch',
+      'model-only'
+    ])
+    expect(service.listTools('server-1', { audience: 'app' }).map((tool) => tool.name)).toEqual([
+      'ordinary',
+      'launch',
+      'app-only'
+    ])
+    expect(service.listTools('server-1', { includeDisabled: true }).map((tool) => tool.name)).toContain('app-only')
   })
 
   it('mints distinct ids for non-ASCII server names with the same readable slug', async () => {
@@ -193,6 +234,21 @@ describe('McpCatalogService', () => {
     await expect(service.refreshTools('server-1')).rejects.toThrow('connection failed')
     expect(cacheService.setShared).toHaveBeenCalledWith('mcp.tools.server-1', [])
     expect(runtimeService.setServerStatus).toHaveBeenCalledWith('server-1', 'error', error)
+  })
+
+  it('treats a server disabled during the listing as a cancellation, not a startup failure', async () => {
+    // Disabling aborts the connection work behind the listing and the runtime rethrows the
+    // original tools/list error. Surfacing that as a startup failure asks the user to dismiss
+    // an error for the state they just chose.
+    getById.mockReturnValueOnce(server()).mockReturnValue(server({ isActive: false }))
+    listTools.mockRejectedValue(new Error('Invalid result from tools/list'))
+
+    const service = new McpCatalogService()
+
+    await expect(service.refreshTools('server-1')).resolves.toBeUndefined()
+    expect(cacheService.setShared).toHaveBeenCalledWith('mcp.tools.server-1', [])
+    expect(runtimeService.setServerStatus).toHaveBeenCalledWith('server-1', 'disabled')
+    expect(runtimeService.setServerStatus).not.toHaveBeenCalledWith('server-1', 'error', expect.anything())
   })
 
   it('prewarms active server tools into shared cache', async () => {

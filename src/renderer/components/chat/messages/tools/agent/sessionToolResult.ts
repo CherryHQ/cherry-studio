@@ -1,19 +1,23 @@
 import {
+  AGENT_DELEGATE_TOOL_NAME,
   SESSION_CREATE_TOOL_NAME,
   SESSION_READ_TOOL_NAME,
   SESSION_SEARCH_TOOL_NAME,
   SESSION_SEND_TOOL_NAME
 } from '@shared/ai/agentSessionDelivery'
 
-import type { ToolResponseLike } from '../toolResponse'
+import { projectToolCall } from '../model/projectToolCall'
+import { getToolCallRawOutput, type ToolCallView } from '../model/toolCallView'
 
 export interface SessionCreateResult {
   ok: true
   sessionId: string
   agentId?: string
+  requestId?: string
+  originSessionId?: string
   delivery?: {
     status?: string
-    sender?: { agentId?: string }
+    sender?: { agentId?: string; sessionId?: string }
     receiver?: { agentId?: string }
     receiverSnapshot?: { agentName?: string }
   }
@@ -33,7 +37,12 @@ export interface SessionToolTarget {
 export const MAX_SESSION_SEARCH_RESULT_CARDS = 3
 
 function isSessionCreateToolName(toolName: string | undefined): boolean {
-  return toolName === SESSION_CREATE_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_CREATE_TOOL_NAME}`
+  return (
+    toolName === SESSION_CREATE_TOOL_NAME ||
+    toolName === `mcp__cherry-tools__${SESSION_CREATE_TOOL_NAME}` ||
+    toolName === AGENT_DELEGATE_TOOL_NAME ||
+    toolName === `mcp__cherry-tools__${AGENT_DELEGATE_TOOL_NAME}`
+  )
 }
 
 function isSessionSendToolName(toolName: string | undefined): boolean {
@@ -48,15 +57,20 @@ function isSessionReadToolName(toolName: string | undefined): boolean {
   return toolName === SESSION_READ_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_READ_TOOL_NAME}`
 }
 
-export function isCherrySessionToolResponse(toolResponse: ToolResponseLike): boolean {
-  const { tool } = toolResponse
+export function isCherrySessionToolResponse(view: ToolCallView): boolean {
+  const { wireName, mcp } = view.identity
   const isSessionTool =
-    isSessionCreateToolName(tool.name) ||
-    isSessionSendToolName(tool.name) ||
-    isSessionSearchToolName(tool.name) ||
-    isSessionReadToolName(tool.name)
+    isSessionCreateToolName(wireName) ||
+    isSessionSendToolName(wireName) ||
+    isSessionSearchToolName(wireName) ||
+    isSessionReadToolName(wireName)
   if (!isSessionTool) return false
-  return tool.type !== 'mcp' || ('serverId' in tool && tool.serverId === 'cherry-tools')
+  return mcp === undefined || mcp.serverId === 'cherry-tools'
+}
+
+export function isCherrySessionPart(part: Parameters<typeof projectToolCall>[0]): boolean {
+  const view = projectToolCall(part)
+  return view !== null && isCherrySessionToolResponse(view)
 }
 
 export interface SessionSendResult {
@@ -104,10 +118,17 @@ export function parseSessionCreateResult(value: unknown): SessionCreateResult | 
     ok: true,
     sessionId: candidate.sessionId,
     agentId: typeof candidate.agentId === 'string' ? candidate.agentId : undefined,
+    requestId: typeof candidate.requestId === 'string' ? candidate.requestId : undefined,
+    originSessionId: typeof candidate.originSessionId === 'string' ? candidate.originSessionId : undefined,
     delivery: delivery
       ? {
           status: typeof delivery.status === 'string' ? delivery.status : undefined,
-          sender: sender ? { agentId: typeof sender.agentId === 'string' ? sender.agentId : undefined } : undefined,
+          sender: sender
+            ? {
+                agentId: typeof sender.agentId === 'string' ? sender.agentId : undefined,
+                sessionId: typeof sender.sessionId === 'string' ? sender.sessionId : undefined
+              }
+            : undefined,
           receiver: receiver
             ? { agentId: typeof receiver.agentId === 'string' ? receiver.agentId : undefined }
             : undefined,
@@ -196,15 +217,16 @@ export function parseSessionReadResult(value: unknown): SessionReadResult | unde
   return { conversationType: candidate.source === 'topic' ? 'assistant' : 'agent', sessionId: candidate.sessionId }
 }
 
-export function getSessionToolTargets(toolResponse: ToolResponseLike): SessionToolTarget[] {
-  if (!isCherrySessionToolResponse(toolResponse)) return []
-  const toolName = toolResponse.tool.name
-  const args = toolResponse.arguments
+export function getSessionToolTargets(view: ToolCallView): SessionToolTarget[] {
+  if (!isCherrySessionToolResponse(view)) return []
+  const toolName = view.identity.wireName
+  const args = view.input
   const input = isRecord(args) ? args : undefined
-  const renderKey = toolResponse.toolCallId ?? toolResponse.id
+  const renderKey = view.identity.toolCallId || view.id
+  const rawOutput = getToolCallRawOutput(view)
 
   if (isSessionCreateToolName(toolName)) {
-    const result = parseSessionCreateResult(toolResponse.response)
+    const result = parseSessionCreateResult(rawOutput)
     if (!result) return []
     const title = typeof input?.title === 'string' ? input.title.trim() : ''
     return [
@@ -220,7 +242,7 @@ export function getSessionToolTargets(toolResponse: ToolResponseLike): SessionTo
   }
 
   if (isSessionSendToolName(toolName)) {
-    const result = parseSessionSendResult(toolResponse.response)
+    const result = parseSessionSendResult(rawOutput)
     const sessionId = result?.delivery?.receiver?.sessionId
     if (!sessionId) return []
     return [
@@ -236,7 +258,7 @@ export function getSessionToolTargets(toolResponse: ToolResponseLike): SessionTo
   }
 
   if (isSessionSearchToolName(toolName)) {
-    return parseSessionSearchResult(toolResponse.response)
+    return parseSessionSearchResult(rawOutput)
       .slice(0, MAX_SESSION_SEARCH_RESULT_CARDS)
       .map((session) => ({
         agentName: session.agentName?.trim() || undefined,
@@ -249,7 +271,7 @@ export function getSessionToolTargets(toolResponse: ToolResponseLike): SessionTo
   }
 
   if (!isSessionReadToolName(toolName)) return []
-  const result = parseSessionReadResult(toolResponse.response)
+  const result = parseSessionReadResult(rawOutput)
   if (!result) return []
   return [
     {

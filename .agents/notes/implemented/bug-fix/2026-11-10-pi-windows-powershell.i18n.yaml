@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-10-pi-windows-powershell.md
-2026-11-10-pi-windows-powershell.md: c8462463764b86cf2d7abd79a74dabc2170f8c99
-2026-11-10-pi-windows-powershell.zh.md: 9fd13b090e8162cfa836fd1069dc3d27d8d95405
+2026-11-10-pi-windows-powershell.md: 8c7503f0cdf186386140709d7e1e312363f117f8
+2026-11-10-pi-windows-powershell.zh.md: 833c1fa7f267482da5b158d3c83630b51089f380

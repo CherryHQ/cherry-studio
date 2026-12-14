@@ -1,9 +1,13 @@
 import { useTranslation } from 'react-i18next'
 
-import { AgentToolsType, type ToolSearchToolInput, ToolSearchToolOutputSchema } from '../shared/agentToolTypes'
+import {
+  AgentToolsType,
+  type ResolvedAgentToolPresentation,
+  type ToolSearchToolInput,
+  ToolSearchToolOutputSchema
+} from '../shared/agentToolTypes'
 import { ToolArgsTable } from '../shared/ArgsTable'
-import { ToolHeader } from '../shared/GenericTools'
-import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
+import ToolHeader from '../ToolHeader'
 
 function parseOutput(output: unknown): { matches: string[]; message?: string } {
   if (!output) return { matches: [] }
@@ -13,36 +17,55 @@ function parseOutput(output: unknown): { matches: string[]; message?: string } {
   return { matches: result.data.map((item) => item.tool_name) }
 }
 
+function ToolSearchHeader({ input, matchCount }: { input?: ToolSearchToolInput; matchCount: number }) {
+  const { t } = useTranslation()
+
+  return (
+    <ToolHeader
+      toolName={AgentToolsType.ToolSearch}
+      args={input}
+      stats={matchCount > 0 ? t('message.tools.units.result', { count: matchCount }) : undefined}
+      variant="collapse-label"
+      showStatus={false}
+    />
+  )
+}
+
+function ToolSearchBody({
+  input,
+  matches,
+  message
+}: {
+  input?: ToolSearchToolInput
+  matches: string[]
+  message?: string
+}) {
+  const { t } = useTranslation()
+  const normalizedInput: Record<string, unknown> | null = input ? { ...input } : null
+  const normalizedOutput: Record<string, unknown> | null =
+    matches.length > 0 ? { matches: matches.join(', ') } : message ? { value: message } : null
+
+  return (
+    <div className="space-y-1">
+      {normalizedInput && <ToolArgsTable args={normalizedInput} title={t('message.tools.sections.input')} />}
+      {normalizedOutput && <ToolArgsTable args={normalizedOutput} title={t('message.tools.sections.output')} />}
+    </div>
+  )
+}
+
 export function ToolSearchTool({
   input,
   output
 }: {
   input?: ToolSearchToolInput
   output?: unknown
-}): ToolDisclosureItem {
-  const { t } = useTranslation()
+}): ResolvedAgentToolPresentation {
   const { matches, message } = parseOutput(output)
-
-  const normalizedInput: Record<string, unknown> | null = input ? { ...input } : null
-  const normalizedOutput: Record<string, unknown> | null =
-    matches.length > 0 ? { matches: matches.join(', ') } : message ? { value: message } : null
+  const hasBody = Boolean(input || matches.length > 0 || message)
 
   return {
     key: AgentToolsType.ToolSearch,
-    label: (
-      <ToolHeader
-        toolName={AgentToolsType.ToolSearch}
-        args={input}
-        stats={matches.length > 0 ? t('message.tools.units.result', { count: matches.length }) : undefined}
-        variant="collapse-label"
-        showStatus={false}
-      />
-    ),
-    children: (
-      <div className="space-y-1">
-        {normalizedInput && <ToolArgsTable args={normalizedInput} title={t('message.tools.sections.input')} />}
-        {normalizedOutput && <ToolArgsTable args={normalizedOutput} title={t('message.tools.sections.output')} />}
-      </div>
-    )
+    header: <ToolSearchHeader input={input} matchCount={matches.length} />,
+    renderBody: hasBody ? () => <ToolSearchBody input={input} matches={matches} message={message} /> : undefined
   }
 }

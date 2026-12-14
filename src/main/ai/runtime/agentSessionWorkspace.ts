@@ -6,7 +6,7 @@ import { ensureAgentStorageDirectory } from '@main/ai/agents/agentDataDirectory'
 import { agentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { t } from '@main/i18n'
 import { getPathStatus, type PathStatus } from '@main/utils/file'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 
 const logger = loggerService.withContext('AgentSessionWorkspace')
@@ -15,7 +15,7 @@ const RETRYABLE_WORKSPACE_ERROR_CODES = new Set(['EBUSY', 'EIO', 'EMFILE', 'ENFI
 const workspacePathProbes = new Map<string, Promise<PathStatus>>()
 function assertRelocationReady(cwd: string): void {
   if (agentWorkspaceStorageService.isRelocationBlocked(cwd)) {
-    throw new AgentSessionWorkspaceError(`System workspace relocation requires recovery: ${cwd}`)
+    throw new AgentSessionWorkspaceError(t('agent.session.workspace_status.relocation_pending', { path: cwd }))
   }
 }
 
@@ -35,21 +35,26 @@ export function isAgentSessionWorkspaceError(error: unknown): error is AgentSess
 
 export async function prepareAgentSessionWorkspaceDirectory(session: AgentSessionEntity): Promise<void> {
   const workspace = session.workspace
-  assertRelocationReady(workspace.path)
-  switch (workspace.type) {
-    case AGENT_WORKSPACE_TYPE.SYSTEM:
-      // System workspaces are app-owned session directories; user workspaces
-      // must already exist, so auto-creating them would mask a bad user path.
-      await ensureSystemWorkspaceDirectory(workspace.path)
-      break
-    case AGENT_WORKSPACE_TYPE.USER:
-      break
-    default: {
-      const exhaustive: never = workspace.type
-      throw new AgentSessionWorkspaceError(`Unsupported workspace type: ${String(exhaustive)}`)
+  const cwd = getSessionWorkingDirectory(session)
+  assertRelocationReady(cwd)
+  if (!session.environment) {
+    switch (workspace.type) {
+      case AGENT_WORKSPACE_TYPE.SYSTEM:
+        // System workspaces are app-owned session directories; user workspaces
+        // must already exist, so auto-creating them would mask a bad user path.
+        await ensureSystemWorkspaceDirectory(workspace.path)
+        break
+      case AGENT_WORKSPACE_TYPE.USER:
+        break
+      default: {
+        const exhaustive: never = workspace.type
+        throw new AgentSessionWorkspaceError(
+          t('agent.session.workspace_status.unsupported_type', { type: String(exhaustive) })
+        )
+      }
     }
   }
-  await assertAgentSessionWorkspaceDirectory(session.id, workspace.path)
+  await assertAgentSessionWorkspaceDirectory(session.id, cwd)
 }
 
 async function ensureSystemWorkspaceDirectory(cwd: string): Promise<void> {
@@ -57,7 +62,7 @@ async function ensureSystemWorkspaceDirectory(cwd: string): Promise<void> {
   const target = path.resolve(cwd)
   const relative = path.relative(root, target)
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
-    throw new AgentSessionWorkspaceError(`System workspace path is outside the managed workspace root: ${cwd}`)
+    throw new AgentSessionWorkspaceError(t('agent.session.workspace_status.outside_root', { path: cwd }))
   }
   try {
     await ensureAgentStorageDirectory(root, target)

@@ -14,6 +14,9 @@ const geminiWebToolModels = [
   'gemini-2',
   'gemini-3',
   'gemini-4-argon',
+  'gemini-4-hydrogen',
+  'gemini-4-carbon',
+  'gemini-4-neon',
   'gemini-flash-latest',
   'gemini-pro-latest',
   'gemini-flash-lite-latest'
@@ -52,7 +55,8 @@ export default defineProvider({
       id: 'web-search',
       modelScope: 'model-dependent',
       modelIdPrefixes: [...claudeWebToolModels, ...geminiWebToolModels, ...openAIWebSearchModels],
-      imageModelIds: ['gemini-3-pro-image', 'gemini-3-pro-image-preview'],
+      modelIds: ['gemini-nano-banana-3'],
+      imageModelIds: ['gemini-3-pro-image', 'gemini-3-pro-image-preview', 'gemini-nano-banana-3'],
       vendors: ['anthropic', 'gemini', 'openai']
     },
     {

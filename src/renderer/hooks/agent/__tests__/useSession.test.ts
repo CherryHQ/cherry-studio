@@ -509,6 +509,7 @@ describe('useSessions', () => {
       result.current.createSession({
         name: 'New session',
         description: 'Notes',
+        model: 'anthropic::claude-opus',
         workspace: { type: 'user', workspaceId: 'workspace-1' }
       })
     )
@@ -518,11 +519,36 @@ describe('useSessions', () => {
         agentId: 'agent-1',
         name: 'New session',
         description: 'Notes',
+        model: 'anthropic::claude-opus',
         workspace: { type: 'user', workspaceId: 'workspace-1' }
       }
     })
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(created).toBe(mockSession)
+  })
+
+  it('shows a rejected session move error before cache invalidation finishes', async () => {
+    const refresh = Promise.withResolvers<void>()
+    const invalidate = vi.fn(() => refresh.promise)
+    mockUseInvalidateCache.mockReturnValueOnce(invalidate)
+    MockUseDataApiUtils.mockMutationWithTrigger(
+      'POST',
+      '/agent-sessions/:sessionId/move',
+      vi.fn().mockRejectedValueOnce(new Error('invalid order key'))
+    )
+
+    const { result } = renderHook(() => useSessions('agent-1'))
+    const move = result.current.moveSession('session-a', { groupId: 'group-a', anchor: { position: 'last' } })
+
+    try {
+      await vi.waitFor(() => expect(invalidate).toHaveBeenCalled())
+      expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/invalid order key/i))
+    } finally {
+      refresh.resolve()
+    }
+
+    expect(invalidate).toHaveBeenCalledWith(['/agent-sessions', '/agent-sessions/session-a'])
+    await expect(move).resolves.toBe(false)
   })
 
   it('deletes a session and closes the matching agent conversation tab', async () => {
@@ -737,22 +763,39 @@ describe('useUpdateSession', () => {
     vi.clearAllMocks()
   })
 
-  it('updates sessions even when the previous agentId is null', async () => {
+  it('reassigns the session agent over IPC and refreshes the session caches', async () => {
     const mockResult = createSession({ agentId: 'agent-2' })
-    const mockTrigger = vi.fn().mockResolvedValue(mockResult)
+    const mockTrigger = vi.fn()
     MockUseDataApiUtils.mockMutationWithTrigger('PATCH', '/agent-sessions/:sessionId', mockTrigger)
+    mockIpcRequest.mockResolvedValueOnce(mockResult)
 
     const { result } = renderHook(() => useUpdateSession())
-    const updated = await act(async () =>
-      result.current.updateSession({ id: 'session-1', agentId: 'agent-2' }, { showSuccessToast: false })
-    )
+    const updated = await act(async () => result.current.reassignSessionAgent('session-1', 'agent-2'))
 
-    expect(mockTrigger).toHaveBeenCalledWith({
-      params: { sessionId: 'session-1' },
-      body: { agentId: 'agent-2' }
+    expect(mockIpcRequest).toHaveBeenCalledWith('ai.agent.session.reassign', {
+      sessionId: 'session-1',
+      agentId: 'agent-2'
     })
+    expect(mockTrigger).not.toHaveBeenCalled()
+    const invalidate = mockUseInvalidateCache.mock.results.at(-1)?.value
+    expect(invalidate).toHaveBeenCalledWith(['/agent-sessions', '/agent-sessions/session-1'])
     expect(updated).toBe(mockResult)
     expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('reports a rejected reassignment and leaves the caches alone', async () => {
+    mockIpcRequest.mockRejectedValueOnce(new Error('Agent session is locked by an active turn or queued input'))
+
+    const { result } = renderHook(() => useUpdateSession())
+    const updated = await act(async () => result.current.reassignSessionAgent('session-1', 'agent-2'))
+
+    expect(updated).toBeUndefined()
+    expect(toast.error).toHaveBeenCalledWith({
+      title: 'agent.session.update.error.failed',
+      description: 'Agent session is locked by an active turn or queued input'
+    })
+    const invalidate = mockUseInvalidateCache.mock.results.at(-1)?.value
+    expect(invalidate).not.toHaveBeenCalled()
   })
 
   it('updates when called with no agentId (composer path) — only an explicit null gates', async () => {

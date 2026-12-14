@@ -1,4 +1,5 @@
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { eq, isNull } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -160,6 +161,62 @@ describe('KnowledgeService integration', () => {
         error: null
       }
     ])
+  })
+
+  it('rejects a protected directory rebuild before enqueueing and keeps the indexed rows', async () => {
+    await dbh.db
+      .update(knowledgeBaseTable)
+      .set({ status: 'completed', error: null })
+      .where(eq(knowledgeBaseTable.id, SOURCE_BASE_ID))
+    await dbh.db
+      .update(knowledgeItemTable)
+      .set({ status: 'completed' })
+      .where(eq(knowledgeItemTable.baseId, SOURCE_BASE_ID))
+    await dbh.db
+      .update(knowledgeItemTable)
+      .set({ type: 'directory', data: { source: '/fixture/folder' } })
+      .where(eq(knowledgeItemTable.id, SOURCE_ROOT_ITEM_ID))
+    classifySourceMock.mockResolvedValueOnce('rebuildable')
+
+    await expect(new KnowledgeService().reindexItems(SOURCE_BASE_ID, [SOURCE_ROOT_ITEM_ID])).rejects.toThrow(
+      'independently added documents'
+    )
+
+    expect(enqueueMock).not.toHaveBeenCalled()
+    const rows = await dbh.db.select().from(knowledgeItemTable).where(eq(knowledgeItemTable.baseId, SOURCE_BASE_ID))
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: SOURCE_ROOT_ITEM_ID, status: 'completed' }),
+        expect.objectContaining({ id: SOURCE_CHILD_ITEM_ID, status: 'completed', groupId: SOURCE_ROOT_ITEM_ID })
+      ])
+    )
+  })
+
+  it('marks every protected directory in a rejected batch without enqueueing the safe directory', async () => {
+    const baseId = knowledgeBaseService.create({ name: 'Batch' }).id
+    const roots = ['Alpha', 'Bravo', 'Charlie', 'Delta'].map((name) => {
+      classifySourceMock.mockResolvedValueOnce('rebuildable')
+      return dbh.db
+        .insert(knowledgeItemTable)
+        .values({ baseId, type: 'directory', data: { source: `/fixture/${name}` }, status: 'completed' })
+        .returning({ id: knowledgeItemTable.id })
+        .get().id
+    })
+    for (const groupId of roots.slice(0, 3)) {
+      dbh.db
+        .insert(knowledgeItemTable)
+        .values({ baseId, groupId, type: 'note', data: { source: 'Note', content: 'Keep me' }, status: 'completed' })
+        .run()
+    }
+
+    await expect(new KnowledgeService().reindexItems(baseId, roots)).rejects.toThrow('independently added documents')
+
+    const reasons = roots.map((id) =>
+      MockMainCacheServiceUtils.getSharedCacheValue(`knowledge.item.reindex_blocked.${id}`)
+    )
+    const blocked = expect.stringContaining('before reindexing')
+    expect(reasons).toEqual([blocked, blocked, blocked, undefined])
+    expect(enqueueMock).not.toHaveBeenCalled()
   })
 
   it('restores a failed base into a new base and enqueues indexing for restored roots', async () => {
@@ -396,6 +453,32 @@ describe('KnowledgeService integration', () => {
 
     const baseRows = () =>
       dbh.db.select().from(knowledgeItemTable).where(eq(knowledgeItemTable.baseId, COMPLETED_BASE_ID))
+
+    it('adds ten URLs as distinct processing rows in one batch', async () => {
+      await seedCompletedBaseWithNote()
+      dbh.db.delete(knowledgeItemTable).where(eq(knowledgeItemTable.id, EXISTING_NOTE_ID)).run()
+      const urls = Array.from({ length: 10 }, (_, i) => `https://example.com/source-${i}`)
+      const service = new KnowledgeService()
+
+      const result = await service.addItems(
+        COMPLETED_BASE_ID,
+        urls.map((url) => ({ type: 'url' as const, data: { source: url, url } })),
+        'detect'
+      )
+
+      expect(result).toEqual({ status: 'added' })
+      const rows = await baseRows()
+      expect(rows).toHaveLength(10)
+      expect(new Set(rows.map((row) => row.id)).size).toBe(10)
+      expect(rows.map((row) => (row.data as { url: string }).url).sort()).toEqual([...urls].sort())
+      expect(rows.map((row) => row.data).sort((a, b) => a.source.localeCompare(b.source))).toEqual(
+        urls.map((url) => ({ source: url, url })).sort((a, b) => a.source.localeCompare(b.source))
+      )
+      for (const row of rows) {
+        expect(row.type).toBe('url')
+        expect(row.status).toBe('processing')
+      }
+    })
 
     it('detect reports a same-name conflict and adds nothing', async () => {
       await seedCompletedBaseWithNote()

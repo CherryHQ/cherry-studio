@@ -24,8 +24,10 @@ export const GroupIdSchema = z.uuidv4()
  */
 export const GroupNameSchema = z.string().trim().min(1)
 
+export const GROUP_NAME_MAX_LENGTH = 64
+
 /** Name accepted by the regular create / rename group APIs. */
-export const GroupNameInputSchema = GroupNameSchema.max(64)
+export const GroupNameInputSchema = GroupNameSchema.max(GROUP_NAME_MAX_LENGTH)
 
 /**
  * Complete Group entity as returned by the API.

@@ -7,6 +7,7 @@ import { Button, ConfirmDialog, EmptyState, SegmentedControl, Skeleton } from '@
 import { loggerService } from '@logger'
 import { FilePreview } from '@renderer/components/FilePreview'
 import { FileTree, type FileTreeNode } from '@renderer/components/FileTree'
+import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { useDirectoryTree } from '@renderer/hooks/useDirectoryTree'
 import { useFileEditSession } from '@renderer/hooks/useFileEditSession'
 import { ipcApi } from '@renderer/ipc'
@@ -94,7 +95,6 @@ export const SkillFileBrowser = function SkillFileBrowser({
     [access, selectedFile]
   )
   const fileSession = useFileEditSession(editableHandle, `skill:${skillId}`)
-  const notifyExternalChange = fileSession.notifyExternalChange
   const reloadFile = fileSession.reload
   const keepCurrentDraft = fileSession.keepDraft
   const selectedFileRef = useRef<AbsoluteFilePath | null>(selectedFile)
@@ -128,14 +128,13 @@ export const SkillFileBrowser = function SkillFileBrowser({
   const handleTreeMutation = useCallback(
     (event: TreeMutationEvent) => {
       if (access !== 'read_write') return
-      notifyExternalChange()
       const activePath = selectedFileRef.current
       if (event.type === 'updated' && activePath === event.path) {
         return
       }
       void reconcileSkill().catch(() => undefined)
     },
-    [access, notifyExternalChange, reconcileSkill]
+    [access, reconcileSkill]
   )
 
   const { root, version, isLoading, error } = useDirectoryTree(rootPath, undefined, handleTreeMutation)
@@ -284,14 +283,7 @@ export const SkillFileBrowser = function SkillFileBrowser({
   }
 
   if (error) {
-    return (
-      <EmptyState
-        preset="no-resource"
-        title={t('library.skill_detail.no_files')}
-        description={error.message}
-        className="min-h-80"
-      />
-    )
+    return <EmptyState title={t('library.skill_detail.no_files')} description={error.message} className="min-h-80" />
   }
 
   const selectedFileName = selectedFile?.split('/').pop() ?? ''
@@ -330,7 +322,7 @@ export const SkillFileBrowser = function SkillFileBrowser({
   const previewHeader = (
     <>
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        <FileIcon path={selectedFileName} className="size-3.5 shrink-0" aria-hidden />
         <span className="truncate text-sm font-medium text-foreground">
           {selectedFileName || t('library.skill_detail.select_file')}
         </span>
@@ -371,11 +363,12 @@ export const SkillFileBrowser = function SkillFileBrowser({
       <div
         data-ui="skill-file-workspace"
         className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden lg:grid lg:grid-cols-[14rem_minmax(0,1fr)]">
-        <div className="flex h-40 min-h-0 shrink-0 flex-col overflow-hidden rounded-lg bg-background-subtle lg:h-full">
+        <div className="flex h-40 min-h-0 shrink-0 flex-col overflow-hidden rounded-lg bg-background-subtle p-2 lg:h-full">
           <div className="flex h-10 shrink-0 items-center px-3 text-xs font-medium text-muted-foreground">
             {t('library.skill_detail.source_files')}
           </div>
-          <div className="min-h-0 flex-1 overflow-hidden">
+          {/* Rows span the full width, so trade 3px of margin for padding to keep their halos inside both clips. */}
+          <div className="-mx-[3px] min-h-0 flex-1 overflow-hidden">
             {tree.length === 0 ? (
               <div className="flex h-full items-center justify-center px-4 text-center text-xs text-foreground-tertiary">
                 {t('library.skill_detail.no_files')}
@@ -391,6 +384,7 @@ export const SkillFileBrowser = function SkillFileBrowser({
                   if (id && filePaths.has(id)) void selectFile(AbsoluteFilePathSchema.parse(id))
                 }}
                 stickyFolders={false}
+                contentProps={{ className: 'px-[3px]' }}
               />
             )}
           </div>

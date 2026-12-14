@@ -2,14 +2,14 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import i18n from 'i18next'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import type { NormalToolResponse } from '@renderer/types/mcpTool'
-
 import MessageMetaTool from '../meta/MessageMetaTool'
+import type { ToolCallView } from '../model/toolCallView'
 
 const mockActions = vi.hoisted(() => vi.fn(() => ({})))
 
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
-  useOptionalMessageListActions: () => mockActions()
+  useOptionalMessageListActions: () => mockActions(),
+  useOptionalMessageListTopicId: () => undefined
 }))
 
 vi.mock('@renderer/hooks/useTimer', () => ({
@@ -20,19 +20,31 @@ vi.mock('@renderer/hooks/useCodeStyle', () => ({
   useCodeStyle: () => ({ highlightCode: vi.fn(async () => '') })
 }))
 
-const createMetaToolResponse = (overrides: Partial<NormalToolResponse> = {}): NormalToolResponse => ({
-  id: 'meta-call-1',
-  tool: {
-    id: 'tool_search',
-    name: 'tool_search',
-    type: 'builtin'
-  },
-  arguments: { query: 'browser', namespace: 'mcp:test' },
-  status: 'done',
-  response: { tools: [] },
-  toolCallId: 'meta-call-1',
-  ...overrides
-})
+function createMetaToolView(
+  overrides: {
+    name?: string
+    input?: unknown
+    output?: unknown
+  } = {}
+): ToolCallView {
+  const name = overrides.name ?? 'tool_search'
+  const raw = overrides.output !== undefined ? overrides.output : { tools: [] }
+  return {
+    id: 'meta-call-1',
+    identity: {
+      toolCallId: 'meta-call-1',
+      wireName: name,
+      displayName: name,
+      toolType: 'builtin'
+    },
+    input: overrides.input ?? { query: 'browser', namespace: 'mcp:test' },
+    execution: {
+      phase: 'done',
+      output: { storage: 'inline', raw, isError: false }
+    },
+    turnEnded: false
+  }
+}
 
 let originalLanguage: string
 
@@ -50,7 +62,7 @@ describe('MessageMetaTool', () => {
     const copyText = vi.fn()
     mockActions.mockReturnValue({ copyText })
 
-    render(<MessageMetaTool toolResponse={createMetaToolResponse()} />)
+    render(<MessageMetaTool view={createMetaToolView()} />)
 
     const copyButton = screen.getByRole('button', { name: '复制' })
     const triggerButton = screen.getByRole('button', { name: /tool_search/ })
@@ -76,11 +88,7 @@ describe('MessageMetaTool', () => {
   }
 
   it('shows tools loaded by native Pi search instead of an empty result', async () => {
-    render(
-      <MessageMetaTool
-        toolResponse={createMetaToolResponse({ response: { loaded: ['mcp__cherry_tools__web_search'] } })}
-      />
-    )
+    render(<MessageMetaTool view={createMetaToolView({ output: { loaded: ['mcp__cherry_tools__web_search'] } })} />)
     await expandCard(/tool_search/)
     expect(await screen.findByText('mcp__cherry_tools__web_search')).toBeTruthy()
     expect(screen.queryByText('没有匹配的工具。')).toBeNull()
@@ -89,10 +97,10 @@ describe('MessageMetaTool', () => {
   it('shows the native Code Mode script and its output', async () => {
     render(
       <MessageMetaTool
-        toolResponse={createMetaToolResponse({
-          tool: { id: 'codemode', name: 'codemode', type: 'builtin' },
-          arguments: { code: 'text(42)' },
-          response: 'Script completed\n42'
+        view={createMetaToolView({
+          name: 'codemode',
+          input: { code: 'text(42)' },
+          output: 'Script completed\n42'
         })}
       />
     )

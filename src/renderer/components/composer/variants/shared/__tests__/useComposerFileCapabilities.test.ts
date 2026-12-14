@@ -1,32 +1,19 @@
 import { renderHook } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { anyFileExt } from '@renderer/utils/file'
-import type { Model } from '@shared/data/types/model'
+import { type Model, ENDPOINT_TYPE, MODEL_CAPABILITY, type ModelCapability } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 import { audioExts, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
 
 import { useComposerFileCapabilities } from '../useComposerFileCapabilities'
 
-const mocks = vi.hoisted(() => ({
-  isAudioModel: vi.fn(),
-  isAudioModels: vi.fn(),
-  isVideoModel: vi.fn(),
-  isVideoModels: vi.fn()
-}))
+const { providers } = vi.hoisted(() => ({ providers: [] as Provider[] }))
+vi.mock('@renderer/hooks/useProvider', () => ({ useProviders: () => ({ providers }) }))
 
-vi.mock('@renderer/utils/model', () => mocks)
-
-const model = (id: string) => ({ id }) as unknown as Model
+const model = (id: string, capabilities: ModelCapability[] = []) => ({ id, capabilities }) as unknown as Model
 const containsAll = (haystack: string[], needles: readonly string[]) => needles.every((n) => haystack.includes(n))
 const ALL_EXTS = [...imageExts, ...audioExts, ...videoExts, ...documentExts, ...textExts]
-
-beforeEach(() => {
-  vi.clearAllMocks()
-  mocks.isAudioModel.mockReturnValue(false)
-  mocks.isAudioModels.mockReturnValue(false)
-  mocks.isVideoModel.mockReturnValue(false)
-  mocks.isVideoModels.mockReturnValue(false)
-})
 
 describe('useComposerFileCapabilities', () => {
   describe('agent surface (bare model)', () => {
@@ -68,22 +55,65 @@ describe('useComposerFileCapabilities', () => {
     })
 
     it('adds audio exts only when every mentioned model supports audio input', () => {
-      mocks.isAudioModels.mockReturnValue(true)
-      const models = [model('a'), model('b')]
+      const audio = MODEL_CAPABILITY.AUDIO_RECOGNITION
+      const models = [model('a', [audio]), model('b', [audio])]
 
       const { result } = renderHook(() => useComposerFileCapabilities({ models, fallbackModel: undefined }))
 
       expect(containsAll(result.current.supportedExts, audioExts)).toBe(true)
       expect(containsAll(result.current.supportedExts, videoExts)).toBe(false)
+
+      const mixed = [model('a', [audio]), model('b')]
+      const { result: mixedResult } = renderHook(() =>
+        useComposerFileCapabilities({ models: mixed, fallbackModel: undefined })
+      )
+
+      expect(containsAll(mixedResult.current.supportedExts, audioExts)).toBe(false)
     })
 
     it('falls back to the assistant model for audio when nothing is mentioned', () => {
-      mocks.isAudioModel.mockReturnValue(true)
-      const fallbackModel = model('assistant')
+      const fallbackModel = model('assistant', [MODEL_CAPABILITY.AUDIO_RECOGNITION])
 
       const { result } = renderHook(() => useComposerFileCapabilities({ models: [], fallbackModel }))
 
       expect(containsAll(result.current.supportedExts, audioExts)).toBe(true)
     })
   })
+})
+
+it('restricts Astra composer formats and accounts for base64 growth without restricting agent files', () => {
+  const astra = {
+    ...model('astra', [MODEL_CAPABILITY.AUDIO_RECOGNITION]),
+    apiModelId: 'gpt-6.3-astra',
+    endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+  }
+  const { result } = renderHook(() => useComposerFileCapabilities({ models: [astra], fallbackModel: undefined }))
+  expect(result.current.supportedExts).not.toContain('.aac')
+  expect(result.current.supportedExts).not.toContain('.flac')
+  expect(result.current.supportedExts).toContain('.wav')
+  expect(result.current.acceptsFile({ ext: '.wav', size: 40 * 1024 * 1024 })).toBe(false)
+  expect(result.current.acceptsFile({ ext: '.wav', size: 1024 })).toBe(true)
+  const { result: agent } = renderHook(() => useComposerFileCapabilities(astra))
+  expect(agent.current.acceptsFile({ ext: '.flac', size: 40 * 1024 * 1024 })).toBe(true)
+})
+
+it.each(['openai', 'aihubmix'])('validates synced %s Astra without endpoint metadata', (providerId) => {
+  providers.splice(0, providers.length, {
+    id: providerId,
+    presetProviderId: providerId,
+    defaultChatEndpoint:
+      providerId === 'aihubmix' ? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS : ENDPOINT_TYPE.OPENAI_RESPONSES,
+    endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://example.test' } }
+  } as Provider)
+  const astra = {
+    ...model('synced-astra', [MODEL_CAPABILITY.AUDIO_RECOGNITION]),
+    providerId,
+    apiModelId: 'gpt-6.3-astra'
+  }
+  const { result } = renderHook(() => useComposerFileCapabilities({ models: [], fallbackModel: astra }))
+  expect(result.current.acceptsFile({ ext: '.flac', size: 1024 })).toBe(false)
+  expect(result.current.acceptsFile({ ext: '.aac', size: 1024 })).toBe(false)
+  expect(result.current.acceptsFile({ ext: '.wav', size: 40 * 1024 * 1024 })).toBe(false)
+  expect(result.current.acceptsFile({ ext: '.wav', size: 1024 })).toBe(true)
+  providers.length = 0
 })

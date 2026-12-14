@@ -7,14 +7,14 @@ import { v4 as uuidv4 } from 'uuid'
 import {
   Badge,
   Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  HelpTooltip,
   InputGroup,
   InputGroupInput,
   Label,
-  MenuItem,
-  MenuList,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
   Tooltip
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
@@ -435,6 +435,7 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
                 <Label className="text-[13px] text-foreground" htmlFor={inputId}>
                   {label}
                 </Label>
+                {isDefault && <HelpTooltip content={t('settings.provider.api_host_drawer_hint')} />}
                 {isDefault ? (
                   <Badge
                     variant="secondary"
@@ -467,35 +468,26 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
                   autoComplete="off"
                 />
               </InputGroup>
-              {isDefault && (
-                <p className="text-xs leading-relaxed wrap-break-word text-muted-foreground">
-                  {t('settings.provider.api_host_drawer_hint')}
-                </p>
-              )}
             </div>
           )
         })}
 
         {addableEndpointTypes.length > 0 && (
-          <Popover open={addEndpointOpen} onOpenChange={setAddEndpointOpen}>
-            <PopoverTrigger asChild>
+          <DropdownMenu open={addEndpointOpen} onOpenChange={setAddEndpointOpen}>
+            <DropdownMenuTrigger asChild>
               <Button type="button" variant="ghost" className={customHeaderDrawerClasses.addRowButton}>
                 <Plus className="size-2.5 shrink-0" aria-hidden />
                 <span>{t('settings.provider.more_endpoints.add')}</span>
               </Button>
-            </PopoverTrigger>
-            <PopoverContent align="start" className="w-56 p-1.5">
-              <MenuList>
-                {addableEndpointTypes.map((type) => (
-                  <MenuItem
-                    key={type}
-                    label={t(ENDPOINT_TYPE_LABEL_KEYS[type]!)}
-                    onClick={() => handleAddEndpoint(type)}
-                  />
-                ))}
-              </MenuList>
-            </PopoverContent>
-          </Popover>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-56">
+              {addableEndpointTypes.map((type) => (
+                <DropdownMenuItem key={type} onSelect={() => handleAddEndpoint(type)}>
+                  {t(ENDPOINT_TYPE_LABEL_KEYS[type]!)}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
 
         <ProviderImageEndpointFields
@@ -510,6 +502,7 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
         <div className="space-y-2.5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
             <span className="text-xs text-muted-foreground">{t('settings.provider.copilot.custom_headers')}</span>
+            {headersUiMode === 'json' && <HelpTooltip content={t('settings.provider.copilot.headers_description')} />}
             <Tooltip content={toggleLabel}>
               <button
                 type="button"
@@ -599,9 +592,6 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
                 placeholder={t('settings.provider.copilot.headers_json_placeholder')}
                 className={customHeaderDrawerClasses.headersJsonEditor}
               />
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {t('settings.provider.copilot.headers_description')}
-              </p>
             </div>
           )}
         </div>

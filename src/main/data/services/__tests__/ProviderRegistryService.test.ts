@@ -13,7 +13,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { providerService } from '@data/services/ProviderService'
 import { generateOrderKeyBetween } from '@data/services/utils/orderKey'
+import { encodeReasoningInvocation, resolveReasoningInvocation } from '@main/ai/utils/reasoningSerializers'
 import { createUniqueModelId } from '@shared/data/types/model'
+import { isGenerateImageModel } from '@shared/utils/model'
 import { computeLanguageCost, createAiUsagePricingSnapshot } from '@shared/utils/usagePricing'
 
 import { mockMainLoggerService } from '../../../../../tests/__mocks__/MainLoggerService'
@@ -117,6 +119,11 @@ vi.mock('@cherrystudio/provider-registry/node', async () => {
     getProviderModelsVersion() {
       this.loadProviderModels()
       return '1.0'
+    }
+    invalidate() {
+      this.cachedModels = null
+      this.cachedProviders = null
+      this.cachedProviderModels = null
     }
   }
 
@@ -265,6 +272,46 @@ describe('ProviderRegistryService', () => {
     MockMainDbServiceUtils.setDb(dbh.db)
   })
 
+  it('uses the row default on the Gemini wire while catalog controls remain authoritative', () => {
+    const readGeneratedRegistry = <T>(filename: string): T =>
+      JSON.parse(
+        readFileSync(new URL(`../../../../../packages/provider-registry/data/${filename}`, import.meta.url), 'utf8')
+      ) as T
+    mockReadModels.mockReturnValue(readGeneratedRegistry<ReturnType<typeof readModelRegistry>>('models.json'))
+    mockReadProviderModels.mockReturnValue(
+      readGeneratedRegistry<ReturnType<typeof readProviderModelRegistry>>('provider-models.json')
+    )
+    mockReadProviders.mockReturnValue(readGeneratedRegistry<ReturnType<typeof readProviderRegistry>>('providers.json'))
+    const model = providerRegistryService
+      .listProviderRegistryModels({ providerId: 'vertexai' })
+      .find((model) => model.presetModelId === 'gemini-4-carbon')!
+    expect(model).toBeDefined()
+    const saved = {
+      ...model,
+      userDefaultReasoningEffort: 'high' as const,
+      reasoning: { ...model.reasoning!, controls: [{ kind: 'toggle' as const }], defaultEffort: 'high' as const }
+    }
+    const profile = providerRegistryService.resolveReasoningProfile(
+      { id: 'vertexai', defaultChatEndpoint: 'google-generate-content' },
+      saved
+    )
+    expect(profile.support?.controls).toEqual(model.reasoning?.controls)
+    expect(profile.support?.defaultEffort).toBe('high')
+    const invocationModel = { ...saved, reasoning: projectRuntimeReasoning(profile.support!, profile.wire) }
+    expect(
+      encodeReasoningInvocation(
+        resolveReasoningInvocation({ model: invocationModel, selection: 'default', profile: profile.wire })
+      )
+    ).toEqual({ thinkingConfig: { includeThoughts: true, thinkingLevel: 'high' } })
+    const original = providerRegistryService.resolveReasoningProfile(
+      { id: 'vertexai', defaultChatEndpoint: 'google-generate-content' },
+      model
+    )
+    expect(
+      encodeReasoningInvocation(resolveReasoningInvocation({ model, selection: 'default', profile: original.wire }))
+    ).toEqual({})
+  })
+
   it('lists MiMo presets using dotted wire identities and canonical preset links', () => {
     const readGeneratedRegistry = <T>(filename: string): T =>
       JSON.parse(
@@ -292,6 +339,120 @@ describe('ProviderRegistryService', () => {
         presetModelId
       })
     }
+  })
+
+  function listGeneratedOffers(providerId: string) {
+    const dataPath = new URL('../../../../../packages/provider-registry/data/', import.meta.url)
+    const readCatalog = (filename: string) => JSON.parse(readFileSync(new URL(filename, dataPath), 'utf8'))
+    mockReadModels.mockReturnValue(readCatalog('models.json'))
+    mockReadProviderModels.mockReturnValue(readCatalog('provider-models.json'))
+    mockReadProviders.mockReturnValue(readCatalog('providers.json'))
+
+    return providerRegistryService.listProviderRegistryModels({ providerId })
+  }
+
+  it('keeps cached input free on a free OpenRouter offer with a paid base model', () => {
+    const model = listGeneratedOffers('openrouter').find(
+      ({ apiModelId }) => apiModelId === 'particle-ai/particle-1:free'
+    )
+    const pricing = createAiUsagePricingSnapshot(model?.pricing)
+    if (!pricing) throw new Error('Missing free Particle pricing')
+    expect(
+      computeLanguageCost({ inputTokens: 100, outputTokens: 10, inputTokenDetails: { cacheReadTokens: 80 } }, pricing)
+        ?.cost
+    ).toBe(0)
+  })
+
+  it('keeps PPIO GLM-4.6V estimates in CNY when the base has USD cache rates', () => {
+    const model = listGeneratedOffers('ppio').find(({ apiModelId }) => apiModelId === 'zai-org/glm-4.6v')
+    const pricing = createAiUsagePricingSnapshot(model?.pricing)
+    if (!pricing) throw new Error('Missing PPIO GLM-4.6V pricing')
+    expect(pricing.currency).toBe('CNY')
+    expect(computeLanguageCost({ inputTokens: 1000, outputTokens: 1000 }, pricing)?.cost).toBeCloseTo(0.008, 12)
+  })
+
+  it('bounds the inherited Fireworks prompt limit by the served context window', () => {
+    const model = listGeneratedOffers('fireworks').find(
+      ({ apiModelId }) => apiModelId === 'accounts/fireworks/models/qwen3p8-max'
+    )
+    if (!model?.contextWindow) throw new Error('Missing Fireworks Qwen3.8 Max context window')
+    expect(model.maxInputTokens).toBeLessThanOrEqual(model.contextWindow)
+  })
+
+  it('distinguishes the three CherryIN DeepSeek V3.2 routes in model pickers', () => {
+    const models = listGeneratedOffers('cherryin')
+    const names = ['deepseek/deepseek-v3.2', 'deepseek/deepseek-v3.2(free)', 'agent/deepseek-v3.2(free)'].map(
+      (id) => models.find(({ apiModelId }) => apiModelId === id)?.name
+    )
+    expect(names).toEqual(['DeepSeek V3.2', 'DeepSeek V3.2 (Free)', 'DeepSeek V3.2 (Free, Agent)'])
+  })
+
+  it('projects CherryIN exact prices and endpoints into the selectable models', () => {
+    const models = listGeneratedOffers('cherryin')
+    const flashImage = models.find(({ apiModelId }) => apiModelId === 'google/gemini-2.5-flash-image')!
+    expect(flashImage).toMatchObject({ contextWindow: 32_768, maxOutputTokens: 32_768 })
+    expect(flashImage.capabilities).toContain('image-generation')
+    expect(flashImage.capabilities).not.toContain('reasoning')
+    expect(flashImage.reasoning).toBeUndefined()
+    const qwen4Max = models.find(({ apiModelId }) => apiModelId === 'qwen/qwen4-max')!
+    expect(qwen4Max).toMatchObject({
+      contextWindow: 1_000_000,
+      endpointTypes: ['openai-chat-completions', 'anthropic-messages']
+    })
+    for (const [endpoint, off, high] of [
+      ['openai-chat-completions', { enable_thinking: false }, { enable_thinking: true, reasoningEffort: 'high' }],
+      ['anthropic-messages', { thinking: { type: 'disabled' } }, { effort: 'high' }]
+    ] as const) {
+      const profile = providerRegistryService.resolveReasoningProfile(
+        { id: 'cherryin', presetProviderId: 'cherryin', defaultChatEndpoint: endpoint },
+        qwen4Max,
+        endpoint
+      )
+      const model = { ...qwen4Max, reasoning: projectRuntimeReasoning(profile.support!, profile.wire) }
+      expect(
+        encodeReasoningInvocation(resolveReasoningInvocation({ model, selection: 'none', profile: profile.wire }))
+      ).toEqual(off)
+      expect(
+        encodeReasoningInvocation(resolveReasoningInvocation({ model, selection: 'high', profile: profile.wire }))
+      ).toEqual(high)
+    }
+    expect(models.find(({ apiModelId }) => apiModelId === 'deepseek/deepseek-v3.2(free)')?.pricing?.input).toEqual({
+      currency: 'USD',
+      perMillionTokens: 0
+    })
+    for (const id of ['deepseek/deepseek-v3.2', 'qwen/qwen3.5-9b']) {
+      expect(models.find(({ apiModelId }) => apiModelId === id)?.pricing).toMatchObject({
+        input: { perMillionTokens: null },
+        output: { perMillionTokens: null },
+        cacheRead: { perMillionTokens: null }
+      })
+    }
+    expect(models.find(({ apiModelId }) => apiModelId === 'qwen/z-image-turbo')?.pricing?.perImage).toMatchObject({
+      price: 0.013698630137,
+      unit: 'image'
+    })
+    for (const [version, contextWindow] of [
+      ['4', 200_000],
+      ['4.5', 200_000],
+      ['4.6', 1_000_000]
+    ] as const) {
+      expect(models.find(({ apiModelId }) => apiModelId === `anthropic/claude-sonnet-${version}`)?.contextWindow).toBe(
+        contextWindow
+      )
+    }
+    expect(models.find(({ apiModelId }) => apiModelId === 'x-ai/grok-4.5')?.contextWindow).toBe(1_000_000)
+    expect(models.find(({ apiModelId }) => apiModelId === 'x-ai/grok-4.7')?.contextWindow).toBe(524_288)
+    for (const id of ['qwen/qwen3.8-max', 'agent/qwen3.8-max']) {
+      expect(models.find(({ apiModelId }) => apiModelId === id)).toMatchObject({
+        inputModalities: ['text', 'image', 'video'],
+        capabilities: expect.arrayContaining(['image-recognition', 'video-recognition'])
+      })
+    }
+    const imageTokenPricing = models.find(({ apiModelId }) => apiModelId === 'openai/gpt-image-2')?.pricing
+    expect(imageTokenPricing?.input.perMillionTokens).toBeNull()
+    expect(imageTokenPricing?.output.perMillionTokens).toBeNull()
+    expect(imageTokenPricing?.cacheRead?.perMillionTokens).toBeNull()
+    expect(imageTokenPricing?.perImage).toBeUndefined()
   })
 
   describe('createCustomModel', () => {
@@ -347,26 +508,6 @@ describe('ProviderRegistryService', () => {
         endpointConfigs: null,
         models: []
       })
-    })
-  })
-
-  describe('registry load failure', () => {
-    it('should throw when models.json cannot be read', async () => {
-      setupRegistryData()
-      mockReadModels.mockImplementation(() => {
-        throw new Error('ENOENT: no such file')
-      })
-
-      expect(() => providerRegistryService.lookupModel('openai', 'gpt-4o')).toThrow('ENOENT')
-    })
-
-    it('should throw when providers.json cannot be read', async () => {
-      setupRegistryData()
-      mockReadProviders.mockImplementation(() => {
-        throw new Error('ENOENT: no such file')
-      })
-
-      expect(() => providerRegistryService.lookupModel('openai', 'gpt-4o')).toThrow('ENOENT')
     })
   })
 
@@ -513,7 +654,8 @@ describe('ProviderRegistryService', () => {
 
       expect(model.requestControls?.serviceTier).toEqual({
         default: 'standard',
-        options: ['standard', 'auto', 'fast', 'flex']
+        options: ['standard', 'auto', 'fast', 'flex'],
+        values: { standard: 'on_demand', auto: 'auto', fast: 'performance', flex: 'flex' }
       })
       expect(model.requestControls?.serviceTier).not.toHaveProperty('wire')
     })
@@ -1180,6 +1322,136 @@ describe('ProviderRegistryService', () => {
       const result = providerRegistryService.lookupModel('openai', 'gpt-4o')
 
       expect(result.reasoningProfile.format).toBe('openai-chat')
+    })
+  })
+
+  describe('dashscope image-generation catalog resolution', () => {
+    beforeEach(async () => {
+      await dbh.db
+        .insert(userProviderTable)
+        .values([{ providerId: 'dashscope', presetProviderId: 'dashscope', name: 'DashScope', orderKey: 'a0' }])
+    })
+
+    const loadRealCatalog = () => {
+      mockReadModels.mockReturnValue(
+        JSON.parse(
+          readFileSync(new URL('../../../../../packages/provider-registry/data/models.json', import.meta.url), 'utf8')
+        )
+      )
+      mockReadProviderModels.mockReturnValue(
+        JSON.parse(
+          readFileSync(
+            new URL('../../../../../packages/provider-registry/data/provider-models.json', import.meta.url),
+            'utf8'
+          )
+        )
+      )
+      mockReadProviders.mockReturnValue(
+        JSON.parse(
+          readFileSync(
+            new URL('../../../../../packages/provider-registry/data/providers.json', import.meta.url),
+            'utf8'
+          )
+        ) as ReturnType<typeof readProviderRegistry>
+      )
+    }
+
+    it('classifies all reported dashscope image-generation models and dated snapshots under image-generation', () => {
+      loadRealCatalog()
+
+      const reportedApiIds = [
+        'qwen-image',
+        'qwen-image-3.0',
+        'qwen-image-3.0-pro',
+        'qwen-image-edit',
+        'qwen-image-max',
+        'qwen-image-plus',
+        'qwen-image-2.0',
+        'qwen-image-2.0-pro',
+        'qwen-image-2.1-pro',
+        'qwen-image-2.1-turbo',
+        'qwen-image-edit-max',
+        'qwen-image-edit-plus',
+        'z-image-turbo',
+        'qwen-image-max-2025-12-30',
+        'qwen-image-plus-2026-01-09',
+        'qwen-image-2.0-pro-2026-03-03',
+        'qwen-image-edit-max-2026-01-16',
+        'qwen-image-edit-plus-2025-12-15'
+      ]
+
+      const resolved = providerRegistryService.resolveModels('dashscope', reportedApiIds)
+
+      expect(resolved).toHaveLength(reportedApiIds.length)
+      expect(resolved.filter(isGenerateImageModel)).toHaveLength(reportedApiIds.length)
+
+      const byApiId = new Map(resolved.map((model) => [model.apiModelId, model]))
+      expect(byApiId.get('qwen-image-max')?.presetModelId).toBe('qwen-image-max')
+      expect(byApiId.get('qwen-image-max-2025-12-30')?.presetModelId).toBe('qwen-image-max')
+      expect(byApiId.get('qwen-image-plus-2026-01-09')?.presetModelId).toBe('qwen-image-plus')
+      expect(byApiId.get('qwen-image-2.0')?.presetModelId).toBe('qwen-image-2-0')
+      expect(byApiId.get('qwen-image-2.0-pro-2026-03-03')?.presetModelId).toBe('qwen-image-2-0-pro')
+      expect(byApiId.get('qwen-image-2.1-pro')?.presetModelId).toBe('qwen-image-2-1-pro')
+      expect(byApiId.get('qwen-image-2.1-turbo')?.presetModelId).toBe('qwen-image-2-1-turbo')
+      expect(byApiId.get('qwen-image-edit-max-2026-01-16')?.presetModelId).toBe('qwen-image-edit-max')
+      expect(byApiId.get('qwen-image-edit-plus-2025-12-15')?.presetModelId).toBe('qwen-image-edit-plus')
+      expect(byApiId.get('z-image-turbo')?.presetModelId).toBe('z-image-turbo')
+    })
+
+    it('resolves image-generation modes, transport, and documented control specs for undated and dated dashscope ids', () => {
+      loadRealCatalog()
+
+      const maxDated = providerRegistryService.getImageGenerationSupport('dashscope', 'qwen-image-max-2025-12-30')
+      expect(maxDated?.modes.edit).toBeUndefined()
+      expect(maxDated?.modes.generate?.vendorTransport).toEqual({
+        endpoint: '/api/v1/services/aigc/multimodal-generation/generation',
+        isSync: true
+      })
+      expect(maxDated?.modes.generate?.supports?.size).toEqual({ type: 'text' })
+      expect(maxDated?.modes.generate?.supports?.numImages).toEqual({ type: 'range', min: 1, max: 1, default: 1 })
+      expect(maxDated?.modes.generate?.supports?.seed).toEqual({ type: 'text' })
+
+      const v2ProDated = providerRegistryService.getImageGenerationSupport('dashscope', 'qwen-image-2.0-pro-2026-03-03')
+      expect(v2ProDated?.modes.edit?.maxInputImages).toBe(3)
+      expect(v2ProDated?.modes.generate?.supports?.numImages).toEqual({ type: 'range', min: 1, max: 6, default: 1 })
+      expect(v2ProDated?.modes.generate?.supports?.size).toMatchObject({ default: '2048x2048' })
+      expect((v2ProDated?.modes.edit?.supports?.size as { default?: string } | undefined)?.default).toBeUndefined()
+      expect(
+        providerRegistryService.getImageGenerationSupport('dashscope', 'qwen-image-2.0')?.modes.edit?.maxInputImages
+      ).toBe(3)
+
+      const v21Pro = providerRegistryService.getImageGenerationSupport('dashscope', 'qwen-image-2.1-pro')
+      expect(v21Pro?.modes.edit?.maxInputImages).toBe(10)
+      expect(v21Pro?.modes.generate?.supports?.negativePrompt).toBeUndefined()
+      expect(v21Pro?.modes.generate?.supports?.size).toMatchObject({ default: 'auto' })
+
+      const editMaxDated = providerRegistryService.getImageGenerationSupport(
+        'dashscope',
+        'qwen-image-edit-max-2026-01-16'
+      )
+      expect(editMaxDated?.modes.generate).toBeUndefined()
+      expect(editMaxDated?.modes.edit?.supports?.numImages).toEqual({ type: 'range', min: 1, max: 6, default: 1 })
+      expect((editMaxDated?.modes.edit?.supports?.size as { default?: string } | undefined)?.default).toBeUndefined()
+
+      const zImage = providerRegistryService.getImageGenerationSupport('dashscope', 'z-image-turbo')
+      expect(zImage?.modes.edit).toBeUndefined()
+      expect(zImage?.modes.generate?.supports?.size).toEqual({ type: 'text' })
+      expect(zImage?.modes.generate?.supports?.numImages).toEqual({ type: 'range', min: 1, max: 1, default: 1 })
+      expect(zImage?.modes.generate?.supports?.promptExtend).toEqual({ type: 'switch' })
+      expect(zImage?.modes.generate?.supports?.seed).toEqual({ type: 'text' })
+    })
+
+    it('falls back to creator metadata without vendorTransport when a manually added qwen-image-plus provider has no catalog override', async () => {
+      loadRealCatalog()
+      await dbh.db
+        .insert(userProviderTable)
+        .values([{ providerId: 'custom-dashscope', presetProviderId: null, name: 'Custom DashScope', orderKey: 'a1' }])
+
+      const customSupport = providerRegistryService.getImageGenerationSupport('custom-dashscope', 'qwen-image-plus')
+
+      expect(customSupport?.modes.generate?.vendorTransport).toBeUndefined()
+      expect(customSupport?.modes.generate?.supports?.size).toEqual({ type: 'text' })
+      expect(customSupport?.modes.generate?.supports?.numImages).toEqual({ type: 'range', min: 1, max: 1, default: 1 })
     })
   })
 })

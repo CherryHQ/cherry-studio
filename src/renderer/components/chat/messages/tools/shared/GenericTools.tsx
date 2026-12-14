@@ -6,16 +6,9 @@ import { useTranslation } from 'react-i18next'
 
 import { Tooltip } from '@cherrystudio/ui'
 import { SkeletonSpan } from '@renderer/components/Skeleton/InlineSkeleton'
-import type { McpToolResponseStatus } from '@renderer/types/mcpTool'
 import { formatFileSize } from '@renderer/utils/file'
 
-export {
-  getReadableToolActivity,
-  getReadableToolDescription,
-  type ToolActivity,
-  default as ToolHeader,
-  type ToolHeaderProps
-} from '../ToolHeader'
+import type { ToolExecutionState } from '../model/toolCallView'
 
 // Streaming context - 用于传递流式状态给子组件
 export const StreamingContext = createContext<boolean>(false)
@@ -66,36 +59,6 @@ export function StringInputTool({
   )
 }
 
-// 单字段输入工具 (pattern, query, file_path 等)
-export function SimpleFieldInputTool({
-  input,
-  label,
-  fieldName,
-  className = ''
-}: {
-  input: Record<string, any>
-  label: string
-  fieldName: string
-  className?: string
-}) {
-  return (
-    <div className={className}>
-      <div>{label}:</div>
-      <div>
-        <div>{input[fieldName]}</div>
-        {/* 显示其他字段（如 Grep 的 output_mode） */}
-        {Object.entries(input)
-          .filter(([key]) => key !== fieldName)
-          .map(([key, value]) => (
-            <span key={key}>
-              {key}: {String(value)}
-            </span>
-          ))}
-      </div>
-    </div>
-  )
-}
-
 // 字符串输出工具 (Read, Bash, Search, Glob, WebSearch, Grep 等)
 export function StringOutputTool({
   output,
@@ -116,17 +79,37 @@ export function StringOutputTool({
   )
 }
 
-// ToolStatus extends McpToolResponseStatus with UI-derived statuses
+export type RawToolStatus = 'pending' | 'streaming' | 'cancelled' | 'invoking' | 'done' | 'error'
+
+// ToolStatus extends RawToolStatus with UI-derived statuses
 // 'waiting' is a UI status derived from 'pending' + needs approval
-export type ToolStatus = McpToolResponseStatus | 'waiting'
+export type ToolStatus = RawToolStatus | 'waiting'
+
+export function toolPhaseToStatus(phase: ToolExecutionState['phase']): ToolStatus {
+  switch (phase) {
+    case 'streaming-input':
+      return 'streaming'
+    case 'running':
+      return 'invoking'
+    case 'awaiting-approval':
+      return 'waiting'
+    case 'done':
+      return 'done'
+    case 'error':
+      return 'error'
+    case 'denied':
+    case 'aborted':
+      return 'cancelled'
+  }
+}
 
 /**
  * Convert raw data layer status to UI display status
- * @param status - Raw status from McpToolResponseStatus
+ * @param status - Raw status from RawToolStatus
  * @param isWaiting - Whether the tool is waiting for user approval
  * @returns The effective UI status
  */
-export function getEffectiveStatus(status: McpToolResponseStatus | undefined, isWaiting: boolean): ToolStatus {
+export function getEffectiveStatus(status: RawToolStatus | undefined, isWaiting: boolean): ToolStatus {
   if (status === 'pending') {
     return isWaiting ? 'waiting' : 'invoking'
   }

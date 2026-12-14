@@ -10,7 +10,7 @@ Status: proposed
 
 Cherry 需要跨 harness 打开原生上下文、提交输入、独立于某次提交观察工作，并释放资源。要求所有 harness 采用 Cherry 的会话引擎，会重复实现原生调度和恢复；庞大的能力矩阵则会迫使每个消费者自行解释差异。
 
-本文接替栈中的 Runtime 所有权与行为设计，记录已实现的 v0 访问边界及其理由，以及接入时仍需履行的宿主责任。[公共类型](../../../../packages/agent-runtime/src/contracts.ts)、[Pi 适配器](../../../../packages/agent-runtime-pi/src/runtime.ts)和 [Pi Durable 适配器](../../../../packages/agent-runtime-pi-durable/src/runtime.ts)维护精确签名。Pi 和 Pi Durable 的桌面调用现已使用公共 Runtime 和独立 child 投影。下述完整验收仍未完成；接线已经交付不代表所有恢复或性能保证都已成立。[Harness 边界](2026-10-17-agent-harness-boundaries.md)维护更上层的职责划分。
+本文接替栈中的 Runtime 所有权与行为设计，记录已实现的 v0 访问边界及其理由，以及接入时仍需履行的宿主责任。[公共类型](../../../../packages/agent-runtime/src/contracts.ts)、Pi 适配器和 [Pi Durable 适配器](../../../../packages/agent-runtime-pi-durable/src/runtime.ts)维护精确签名。Pi 和 Pi Durable 的桌面调用现已使用公共 Runtime 和独立 child 投影。下述完整验收仍未完成；接线已经交付不代表所有恢复或性能保证都已成立。[Harness 边界](2026-10-17-agent-harness-boundaries.md)维护更上层的职责划分。
 
 [SDK 内容协议](../simplification/2026-10-29-agent-runtime-content-protocol.md)维护已实现的 `ContentItem` 替换，以及共享观察来源中的 SDK 内容累积。其 `RuntimeMessage` 契约取代下文的 item 事件和 Main reader 描述。访问、输入接纳、生命周期、原生恢复和产品所有权继续由本文维护。
 
@@ -60,7 +60,7 @@ interface Observation {
 
 异步工厂与 `create` 保留在具体适配器。Pi 接收 `AgentRuntimeSessionOptions`，包含原生 `ModelRuntime`、`Model` 和 `SessionManager`；Pi Durable 接收原生 `HarnessOptions`、独占存储工厂和 `ConversationCreateOptions`。这些都是强类型配置，不是任意 options 袋。初始化失败时清理已取得的资源；宿主共享模型服务仍是借用资源。
 
-Pi Durable 还提供 Runtime 级 `resume`、具体句柄上的 `lookupInput` 和 `retractInput`，以及 `input.submit` 的去重能力。原生命令发现、配置变更、上下文编辑和 fork 不属于公共强制方法。工具、审批和模型桥保留在现有适配器与宿主边界；只有消费者需要跨实现相同语义时才提取公共行为。
+Pi Durable 的具体 Runtime 提供 `resume` 和 `lookupInput`。线程句柄的 `input.submit` 按会话内的请求键去重。单笔输入撤回属于原生 SDK 能力。原生命令发现、配置变更、上下文编辑和 fork 不属于公共强制方法。工具、审批和模型桥保留在现有适配器与宿主边界；只有消费者需要跨实现相同语义时才提取公共行为。
 
 接口没有通用 `spawn`、精确任务取消、交互响应、历史分页或重放游标。可选的 `ThreadHandle.input` 表达只读访问，可选的 `Subagent.child` 表达没有可访问上下文的关系。当前 Pi 和 Durable 的具体句柄均提供输入。Pi 托管 child 的输入经过扩展所有者，只暴露 `steer`。[子智能体控制文档](2026-10-18-agent-runtime-subagent-control.md)记录本轮已实现部分及剩余控制方案。
 
@@ -84,9 +84,9 @@ Pi 托管 child 输入使用所有者的 `messageSubagent`：运行中的 child 
 
 提交回执报告证据：`accepted`、`queued`、`dispatch-started`、`locally-handled` 和 `placed` 是事实集合，不是线性状态机。排队、派发和放置均不证明模型已消费。确认接纳不证明执行完成或目标成功。通用操作返回 `confirmed`、`rejected`、`unsupported` 或 `unknown`；提交使用 `acknowledged` 表示已确认交接。预期失败通过结果表达；编程错误仍可抛出。v0 的错误码是字符串，不是穷尽的公共枚举。诊断消息不能携带密钥或原生对象；宿主把注入的错误回调接到 `loggerService`。
 
-只有明确未接纳时才返回拒绝。Main 在派发前保存用户消息与已捕获的 `inputContextId`，调用方停止等待后仍持有原生操作，并在证据确认时绑定 `nativeInputId`。原生 runtime 拥有回执和结果，连接消费它们，不持久化第二份回执日志。明确 `rejected` 或 `unsupported` 后解除本次绑定；未知结果保留目标，不自动重发。后续查询失败不能抹去已确认接纳。
+Main 在派发前保存用户消息和本次捕获的 `inputContextId`。原生目标负责记录接纳与终态。明确未接纳时释放本次绑定。投递不确定时保留原目标，不自动重发。
 
-同一 `InputId` 的文本、目标和 busy 策略不可变，变更时创建新的逻辑输入。Pi 没有持久的原生输入去重，未知结果不能触发自动重试。Durable 的原生去重键与查询允许采用不同的投递政策；对于有消息记录的输入，Main 可显式将消息 ID 作为 key 传入，并在重开后查询已捕获目标。任何获准重试都需要实际提交的原草稿，不能从编辑后的展示内容重建。原生同类型去重不会校验 payload 相等。查询未找到不证明没有副作用。撤回区分 `withdrawn`、`already-placed` 和 `already-settled`；撤回单个输入不是中断会话。
+同一 `InputId` 固定正文、目标和忙时策略。普通 Pi Durable 输入使用该 ID 作为原生请求键。子会话命令保留父会话决策选定的子提交键。对账只读原提交及其完成时的回答。子提交接纳前，父命令记录只能证明已开始派发。普通 Pi 和 Claude 缺少运行时证据时返回未知。调用方停止等待后，Main 仍持有在途提交。后续查询失败保留已确认的接纳。若允许重试，使用最初实际派发的草稿。调用方负责保证内容一致，原生只按键与提交类型去重。撤回单笔输入区分 `withdrawn`、`already-placed` 和 `already-settled`。
 
 ### 只公开消费者需要引用的身份
 
@@ -170,9 +170,9 @@ Pi 根会话的桌面路径现为 `AgentChatContextProvider → AgentSessionRunt
 | 位置 | 计划改动 | 继续保留的职责 |
 | --- | --- | --- |
 | [公共契约](../../../../packages/agent-runtime/src/contracts.ts) | 优先使用已有 Thread、可选输入、关系和观察契约。只有原生证据与消费者都需要时才增加字段。 | 不放产品行、投递日志、调度器或 UI lane。 |
-| [Pi Runtime](../../../../packages/agent-runtime-pi/src/runtime.ts)、[投影](../../../../packages/agent-runtime-pi/src/runtimeProjection.ts)和[子智能体所有者](https://github.com/CherryHQ/cherry-studio/blob/46d76e46c03d1d1f19da4ccf03cea27e24c11180/packages/agent-runtime-pi/src/subagent.ts) | 增加可验证的输入关联，并通过原生所有者恢复 child 访问。 | 原生会话、child 执行、结果交付和强类型 Pi 扩展。 |
+| Pi Runtime、投影和[子智能体所有者](https://github.com/CherryHQ/cherry-studio/blob/46d76e46c03d1d1f19da4ccf03cea27e24c11180/packages/agent-runtime-pi/src/subagent.ts) | 增加可验证的输入关联，并通过原生所有者恢复 child 访问。 | 原生会话、child 执行、结果交付和强类型 Pi 扩展。 |
 | [Durable Runtime](../../../../packages/agent-runtime-pi-durable/src/runtime.ts) | 激活调度前，依据原生 submission/task 对账持久输入映射和 child 所有权。 | 原生 Harness/storage 所有权与恢复语义。 |
-| [桌面 Pi 接入](../../../../src/main/ai/runtime/pi/README.md) | 复用宿主配置与装配，将原生 Pi provider 绑定到内部网关，逐步替换执行和输出路由。 | Prompt、skills、MCP、审批、shell 环境、模型政策、用量和 tracing。 |
+| 桌面 Pi 接入 | 复用宿主配置与装配，将原生 Pi provider 绑定到内部网关，逐步替换执行和输出路由。 | Prompt、skills、MCP、审批、shell 环境、模型政策、用量和 tracing。 |
 | [AgentSessionRuntimeService](../../../../src/main/ai/agentSession/AgentSessionRuntimeService.ts) 及其持久化模块 | 持有已配置 Runtime 实例、逻辑输入投递和每个 Thread 的投影。`ThreadProjection.ts` 在现有模块中转换实时内容。 | 产品生命周期、授权、持久化屏障，以及与投递、fork 操作的集成。 |
 | [数据 schema](../../../../src/main/data/db/schemas/agentSession.ts) 与[数据服务](../../../../src/main/data/services/README.md) | 用 `DbService` 增加上下文/child 关联及消息上两个输入身份，并追加 migration。 | 产品数据事务；不执行原生任务或解析 transcript。 |
 | [useAgentSessionParts](../../../../src/renderer/hooks/useAgentSessionParts.ts) 与共享 IPC 契约 | 独立于父 assistant 消息寻址某个上下文的投影。 | 展示和订阅；Main 继续负责持久化。 |
@@ -212,7 +212,7 @@ P0 现在已有包级终态和多输入归属证据。Pi 补丁在原生请求�
 
 ##### P3 起点与所有权
 
-P3 先用 Pi 验证后续 Durable 和 Claude Code 适配器共用的宿主路径。现有 [ThreadProjection](../../../../src/main/ai/agentSession/ThreadProjection.ts) 是只支持追加的 UI chunk 转换器：它把快照中的所有 Item 标为已结束，忽略删除/替换，并拒绝正文前缀变化。它尚不是这里定义的当前视图 reducer。[Pi child 观察](../../../../src/main/ai/runtime/pi/PiRuntimeConnection.ts)现已把 child 内容路由到独立投影；现有 root 转换器和小型任务卡片元数据继续使用各自的既有路径。
+P3 先用 Pi 验证后续 Durable 和 Claude Code 适配器共用的宿主路径。现有 [ThreadProjection](../../../../src/main/ai/agentSession/ThreadProjection.ts) 是只支持追加的 UI chunk 转换器：它把快照中的所有 Item 标为已结束，忽略删除/替换，并拒绝正文前缀变化。它尚不是这里定义的当前视图 reducer。Pi child 观察现已把 child 内容路由到独立投影；现有 root 转换器和小型任务卡片元数据继续使用各自的既有路径。
 
 P3-A 核心现已落在 [ThreadMessageProjection](../../../../src/main/ai/agentSession/ThreadMessageProjection.ts)。每个实例接收一个 Thread 的观察，提供已提交的 `CherryUIMessage` 基线，并发布变化的消息、删除项、顺序和状态。它串行处理更新与 observation 替换，隔离退役回调，复用逐消息 SDK reader，并在订阅者失败时仅移除该订阅者，不停止原生工作。关闭投影会停止其 observation 和 reader，不释放原生句柄或中断执行。消息 ID 仍是该 Thread 内的来源身份；产品归档 ID 与持久映射属于 P3-B。Pi 桌面 child 渲染现已围绕该 reducer 补齐 P3-B/C 的所有权、持久化与路由；root 已共享下文的桌面交付契约；Claude Code 原生 flow 的迁移仍单独处理。
 
@@ -309,7 +309,7 @@ ChildThreadProjection messages -> child view publisher -+-> shared projection IP
 | 共享契约 | 快照、补丁、排序与 revision 应用逻辑位于 [messageProjection.ts](../../../../src/shared/ai/messageProjection.ts)。保留 `CherryUIMessage`；所有者各自的活动、可用性和终态事实使用强类型状态传递，不从内容推导。 |
 | Main 发布 | 共享差异计算、批处理和订阅交付。Child 原生映射/对账及归档写入留在 `ChildThreadProjection`；root 执行与终态持久化留在 `AiStreamManager` 及其 listener。每个视图捕获自己的所有者和目标。 |
 | IPC | 使用 `ai.projection.*` 下统一的 attach/detach/changed 操作。按所有者权限解析既有 root/child 地址；`toolCallId` 仅为 child 查找入参。订阅身份是临时交付状态，不新增持久关系。输入、审批和中断仍通过所有者路由命令。 |
-| Renderer | 共享订阅 store 与补丁 reducer。让 `useAgentChildProjection` 和 `useExecutionOverlay` 封装各自的视图；保留引用稳定性、批量通知和终态到 DB 的交接。两个视图不能创建两套原生 reader 或 writer。 |
+| Renderer | 共享订阅 store 与补丁 reducer。通过 `useAgentChildProjection` 读子会话投影，通过 `useStreamCommands` 读 topic 投影；保留引用稳定性、批量通知和终态到 DB 的交接。两个视图不能创建两套原生 reader 或 writer。 |
 
 基线只在其声明的范围内完整：root 实时 overlay 不替换 topic 的已存历史，child 视图不包含父级或兄弟。Root 路由保留捕获的 topic、执行 attempt 和消息 anchor，覆盖多模型并发及续接。仅复用 model/execution ID，不能把迟到更新路由到新 attempt。所有者状态与其内容必须在一致的 revision 边界交付；观察到 idle、不可用或脱离状态，都不能证明输入成功完成。
 
@@ -322,7 +322,7 @@ ChildThreadProjection messages -> child view publisher -+-> shared projection IP
 
 先在 [#22413](https://github.com/CherryHQ/cherry-studio/pull/22413) 修复既有 replay/终态交接，覆盖终态附着响应，以及 replay buffer 已不覆盖排队 live chunk 的场景。共享投影交付不能修复仍使用旧路径的消费者。这项迁移放到 P3 child PR 之上的聚焦后续 PR，覆盖 AC17–AC18；仅给 child API 改名不算完成。
 
-两个真实生产端及其桌面消费者已使用共享路径。[ExecutionStreamOverlayService](../../../../src/renderer/services/aiTransport/ExecutionStreamOverlayService.ts) 消费 Main 快照；[useChatWithHistory](../../../../src/renderer/hooks/useChatWithHistory.ts)、快捷助手和划词窗口通过 [useStreamCommands](../../../../src/renderer/hooks/useStreamCommands.ts) 处理输入、停止和错误。旧 `IpcChatTransport`、`TopicStreamSubscription`、child 专用观察路由及 Renderer 重复 reader 已移除。保留 Main SDK 累积和仍有消费者的原始 listener。Claude Code 原生适配器迁移和 Durable 宿主接入仍是独立工作。
+两个真实生产端及其桌面消费者已使用共享路径。[MessageProjectionService](../../../../src/renderer/services/aiTransport/MessageProjectionService.ts) 消费 Main 快照；[useChatWithHistory](../../../../src/renderer/hooks/useChatWithHistory.ts)、快捷助手和划词窗口通过 [useStreamCommands](../../../../src/renderer/hooks/useStreamCommands.ts) 处理输入、停止和错误。旧 `IpcChatTransport`、`TopicStreamSubscription`、child 专用观察路由及 Renderer 重复 reader 已移除。保留 Main SDK 累积和仍有消费者的原始 listener。Claude Code 原生适配器迁移和 Durable 宿主接入仍是独立工作。
 
 本地实现验证覆盖发布 revision、基线/live 重叠、重复交付、gap 与溢出恢复、旧订阅隔离、共享租约、父子隔离、模型重试隔离、终态内容、宿主审批决定及持久化成功/失败屏障，也覆盖四个桌面消费者组件。新隔离 Electron 实例使用 Claude Sonnet 4.5 验证了普通对话（185 次更新、181 次追加）、Pi root 与父结束后的同一 child 续接（74 次 child 更新、70 次追加）、快捷助手、划词窗口、已保存历史刷新，以及停止后再次发送。这些观察验证交付行为，不构成比较性能结论。两条旧 `subagentWake` 测试在干净的 P3 父分支检出中也失败，单独保留为已知问题。P3 续接顺序、崩溃/恢复和比较性能门槛仍未关闭。
 
@@ -332,7 +332,7 @@ ChildThreadProjection messages -> child view publisher -+-> shared projection IP
 
 P1 使用 `DbService` 保存 Cherry 的上下文关联及消息上的两个输入身份，不新增 `agent_session_input` 或通用宿主输入日志。Pi 保留原生 session 文件；Pi Durable 使用独立文件中的原生 SQLite 存储。各 harness 拥有自己的序列化、提交和恢复语义，Cherry 负责位置、生命周期与产品关联。这些是 Main 私有的宿主记录，不增加公共 `agent-runtime` 接口。
 
-当前[消息 schema](../../../../src/main/data/db/schemas/agentSessionMessage.ts)已经保存展示内容、搜索文本、运行时 resume token 和跨会话投递字段。[会话 schema](../../../../src/main/data/db/schemas/agentSession.ts)尚无显式原生上下文关联。[旧 Pi loader](../../../../src/main/ai/runtime/pi/PiRuntimeConnection.ts)在 token 没有已落盘文件时可能初始化会话。P1 在保留既有历史的同时建立明确关联；已迁移上下文采用严格打开。
+当前[消息 schema](../../../../src/main/data/db/schemas/agentSessionMessage.ts)已经保存展示内容、搜索文本、运行时 resume token 和跨会话投递字段。[会话 schema](../../../../src/main/data/db/schemas/agentSession.ts)尚无显式原生上下文关联。旧 Pi loader在 token 没有已落盘文件时可能初始化会话。P1 在保留既有历史的同时建立明确关联；已迁移上下文采用严格打开。
 
 | 数据 | 权威所有者 | 物理存储与消费者 |
 | --- | --- | --- |
@@ -342,6 +342,8 @@ P1 使用 `DbService` 保存 Cherry 的上下文关联及消息上的两个输�
 | 流式片段、观察 revision 与当前 Item 映射 | Main 投影所有者 | 保留在内存，将合并后的更新写回同一展示行；不作为原生事件归档。 |
 
 部分文本同时存在于原生历史与展示消息中，因为二者的保留规则和消费者不同。原生压缩或分支不能删除产品归档；产品编辑也不能静默改写模型的原生上下文。不再保存第三份完整 transcript，不把 Durable entry/submission/task/commit 镜像到 Cherry 表。保持已提交消息版本稳定，不强制向独立输入记录复制正文。未来若有重试消费者需要保留消息无法重现的变换后载荷，应为该路径单独论证私有载荷快照，不能据此要求每条输入都存一份。
+
+更换 harness 或显式切换上下文时，用选中分支的产品消息构建有预算的参考历史，初始化新原生线程。Cherry 存储原生绑定和输入关联。[智能体会话 Timeline Spec](2026-11-19-agent-session-timeline-and-context-transfer.md) 负责切换、旧运行时释放和原生历史保留规则，并允许每个会话有多个根绑定。
 
 ```mermaid
 flowchart LR
@@ -382,7 +384,7 @@ Child 内容可以复用消息存储和树形渲染，但界面上嵌套到父�
 | 关注点 | 当前普通聊天 | 当前 Agent 路径 | 拟议边界 |
 | --- | --- | --- | --- |
 | 容器与导航 | `topic` 拥有 assistant 选择、名称、排序、活跃时间、回收站及 `activeNodeId`。 | `agent_session` 混合了会话元数据、agent/workspace 绑定、计划复用及 `conversation`/`background` 分类。 | Runtime 切换期间保留既有 ID 和导航所有者。显式用户会话成员关系由 [#20635](https://github.com/CherryHQ/cherry-studio/issues/20635) 拆分；能够访问 Runtime 不代表应进入侧栏。 |
-| 消息结构 | `message.parentId`、单个虚拟根、兄弟分组和选中路径查询。 | `agent_session_message.parentId` 和隐藏根定义前序，`agent_session.activeNodeId` 选择路径；Seeder 按 `(createdAt, id)` 串联旧平铺记录。 | Agent 归档复用消息树契约，不以原生 context 代替消息节点。 |
+| 消息结构 | `message.parentId`、单个虚拟根、兄弟分组和选中路径查询。 | `agent_session_message.parentId` 和隐藏根定义前序，`agent_session.activeNodeId` 选择路径；追加迁移按 `(createdAt, id)` 串联未改动的平铺记录；启动 Seeder 仅回填遗留投递回复锚点。 | Agent 归档复用消息树契约，不以原生 context 代替消息节点。 |
 | 编辑与 fork | 产品树操作选择或创建替代路径。 | [编辑](../../../../src/main/data/services/AgentSessionMessageService.ts)在发布原生 fork 后创建并选中兄弟输入，保留旧尾部；[fork](../../../../src/main/ai/agentSession/fork/AgentSessionForkOperations.ts)发布另一个产品会话并复制前缀。 | 已确认的目标行为是保留旧分支并选中编辑后的分支，随相应 UI/action 改动一起交付。“fork 为新会话”仍是另一项操作。 |
 | 原生位置 | 普通聊天根据选中路径组装模型历史。 | 消息保留原生来源；`agent_session_context` 将根/分支锚点关联到原生身份和 fork checkpoint 映射。 | 持久化经过验证的原生绑定，保留历史 checkpoint；不能从选中的展示路径重建 harness。 |
 | 可信产品状态 | 共享消息内容、snapshot、用量及附件。 | 另有 Main 写入的 `delivery*` 状态和原生 checkpoint 证据。 | 保留 Main 独占写入和跨会话投递语义；共享消息编辑不能接受这些字段。 |
@@ -449,7 +451,7 @@ P1/P2 保留稀疏锚点绑定与 fork checkpoint；分支末端由现有产品�
 | UI 操作 | 产品/Main 操作 | Harness 操作与边界 |
 | --- | --- | --- |
 | 创建空会话 | 创建/复用产品占位会话及 workspace 关联。 | 可到首次输入时才创建原生上下文，不为展示空会话预先创建文件。 |
-| 打开会话或窗口重连 | 读取归档、解析绑定，有条件时附加观察。 | 严格 `open` 后 `observe`；不隐式输入、fork 或 Durable `resume`。原生状态缺失不隐藏归档。 |
+| 打开会话或窗口重连 | 读取选中分支的归档页并订阅 Main 的 Timeline，空闲时也能收到后续变化。 | 浏览触发的原生打开和调度器恢复次数均为零。原生状态缺失时历史仍可读。详见[打开归档与启动执行](2026-11-19-agent-session-timeline-and-context-transfer.md#opening-an-archive-and-starting-work)。 |
 | 选择其他分支或历史节点 | 更新产品选择并加载该路径。 | 不修改原生状态。窗口切换后，活跃来源仍写入已捕获的分支。 |
 | 在当前原生末端发送 | 持久化用户消息及已捕获的输入 context；原生派发前捕获目标/锚点。 | 按支持的策略调用 `handle.input.submit`，回执与完成分别消费。 |
 | Busy 时发送 | 保持已捕获目标及所选、受支持的 `whenBusy` 策略。排队草稿不能跟随之后的分支切换。 | 原生接纳决定 reject/steer/follow-up；钩子和命令保留前文处理边界，不模拟原子 idle 接纳。 |
@@ -470,7 +472,7 @@ P1/P2 保留稀疏锚点绑定与 fork checkpoint；分支末端由现有产品�
 | 操作 | Pi | Pi Durable | 剩余接入工作 |
 | --- | --- | --- | --- |
 | 打开既有上下文 | 包内 `open` 校验 loader 返回的原生 session ID；宿主必须严格加载既有文件。 | 包内 `open` 查询 backend store 中已有 conversation。 | 恢复写入前验证位置/store 身份，绝不创建替代状态。 |
-| 从历史位置继续 | 原生 `SessionManager.branch()` 改变同一 session 的 leaf；当前 Cherry [piFork](../../../../src/main/ai/runtime/pi/piFork.ts)使用 `createBranchedSession` 并返回重映射 checkpoint。 | 原生 [`Conversation.fork(at, options, context)`](https://github.com/earendil-works/pi/blob/8efd314fa3d3232ce197d8d7a6a5660530b9d83e/packages/durable/src/harness/harness.ts)从 entry 创建另一 conversation，单独指定所有权。 | 两个新 Runtime 适配器都尚未暴露 fork。通过原生能力扩展强类型适配器历史路径；不增加公共强制 fork，也不在 Main 操作适配器私有 session。 |
+| 从历史位置继续 | 原生 `SessionManager.branch()` 改变同一 session 的 leaf；当前 Cherry piFork使用 `createBranchedSession` 并返回重映射 checkpoint。 | 原生 [`Conversation.fork(at, options, context)`](https://github.com/earendil-works/pi/blob/8efd314fa3d3232ce197d8d7a6a5660530b9d83e/packages/durable/src/harness/harness.ts)从 entry 创建另一 conversation，单独指定所有权。 | 两个新 Runtime 适配器都尚未暴露 fork。通过原生能力扩展强类型适配器历史路径；不增加公共强制 fork，也不在 Main 操作适配器私有 session。 |
 | 继续向 child 输入 | 所有者 controller 执行加载/停止/报告政策。 | Child conversation 可以接收输入，直接输入不创建 reporter。 | 允许控制前恢复所有权，结果回交与投影分开。 |
 | 退出后重开 | 可重开已保存原生上下文；打开不能恢复未完成执行及内存队列。 | 被动打开/查询先于显式启用调度；提交或中断可能启用整个 Harness。 | 仍需真实进程崩溃测试及产品生命周期验证。 |
 
@@ -501,9 +503,9 @@ Durable 的数字 conversation ID 只标识 store 内记录，不能标识 store
 | --- | --- | --- |
 | `agent_runtime_backend` | 稳定 backend ID、harness 类型、带版本的私有定位信息、创建意图和已确认的原生绑定。 | 原生存储只有一个 Main 所有者；位置变更保留身份，打开不初始化缺失的已绑定 store。 |
 | `agent_session_context` | 产品上下文 ID、`sessionId`、backend ID、单个可选的 `nativeThreadId`，以及显式的 `bindingState: pending | bound`。 | 身份按 `(sessionId, backendId, nativeThreadId)` 唯一；pending 记录可以预留 ID，bound 记录必须持有原生证据确认的 ID。它描述原生关联，不表达消息前序。 |
-| 既有用户消息及 Main 私有输入身份 | 复用消息 ID 作为 `InputId`，保留内容、已捕获的 `inputContextId` 和有证据的 `nativeInputId`；稳定 Durable key 由消息 ID 得出。 | 原生身份以 context 为作用域。两个字段都不证明接纳或完成。改变已派发输入时创建新消息/输入。 |
+| 既有用户消息及 Main 私有输入身份 | 消息 ID 即 `InputId`，`inputContextId` 记录派发目标。 | 恢复旧输入时只在原会话内使用已有的 `nativeInputId` 查证。 |
 
-使用 `Context` 表示原生关联，保留 `InputId` 作为逻辑 Runtime 身份，不另建输入实体。两个消息字段仅供 Main 使用，不进入可编辑 parts 或公开 DTO。`inputContextId` 在派发前固定路由；`nativeInputId` 将仅有原生 ref 的 Durable 冷启动排队快照与产品消息关联。不保存 `contentHash`、`whenBusy`、`facts`、`outcome` 或 `responseMessageId`。数据服务接收身份，不接受 runtime 回执类型或 harness 策略。
+产品输入事件携带原始 `InputId`。原生自主提交保留其原生身份。Main 在用户行上记录一次放置位置，用 `replyId` 表示 Run 归属。首次观察在一份快照中提供历史输入事实。后续原生输入发生变化时才发布增量事件。
 
 P1 不新增 `agent_session_input` 或 `agent_session_input_attempt`。原生 runtime 拥有持久接纳、队列和恢复状态；连接拥有临时 pending/steer 状态。Cherry 拥有消息、展示结果和跨存储身份。确认接纳不等于完成。未知接纳保留已捕获目标，不自动重试；查询不到不证明未接纳。两种存储不构成原子事务，宿主不承诺恰好执行一次。
 
@@ -526,8 +528,8 @@ P1 不新增 `agent_session_input` 或 `agent_session_input_attempt`。原生 ru
 [DbService.withWriteTx](../../../../src/main/data/db/DbService.ts)只执行同步数据库操作。数据服务组合 `*Tx` 写入；生命周期协调者在事务外执行 harness／文件操作，并在窗口停止等待后继续持有其 Promise。DataApi 端点不能把原生执行藏进数据库 mutation。
 
 1. 提交上下文创建意图，或将保留的用户消息绑定到已捕获的 `inputContextId`。准备失败时不调用 harness，也不遗留绑定。不需要第二份输入正文或永久哈希。
-2. 在事务外调用原生操作。派发前订阅来源，缓存那些早于回执提供原生身份的事实。只通过原生证据绑定，不按文本或到达顺序归属。按上下文串行处理宿主写入。
-3. 将新证实的 `nativeInputId` 绑定到已捕获 context。连接消费回执事实和终态，不向数据库镜像这些状态。只有明确未接纳时才解除本次绑定。
+2. 在派发前订阅。适配器在原生来源识别产品输入变化，异步投递仍携带原始目标。
+3. 按产品 ID 和原 context 处理放置、本地命令和终态。只有本次尝试明确未接纳才释放目标。
 4. 宣布产品投递完成前，保存最终展示及投影映射。完成由原生终态证据决定，foreground idle 或确认接纳都不充分。流式更新合并写回既有行。
 
 即使都使用 SQLite，原生提交与 Cherry 事务仍是两个独立故障边界。不实现分布式事务，也不承诺模型／工具恰好执行一次。
@@ -569,7 +571,7 @@ Pi 没有持久输入去重，不自动重试不确定的 Pi 调用。用户明�
 | 导航与成员关系 | 协同迁移收藏、保存的路由/标签页、排序、活跃时间、回收站及占位会话复用。保留 agent/workspace、task-schedule 和 channel 绑定；`agentId` 不能当作 `assistantId`。通用 topic 导航纳入 Agent 归档前，必须明确成员关系。 |
 | 备份与清理 | 一起捕获映射、产品元数据和原生关联；移除旧所有者前，恢复/永久删除必须理解新所有者。共享原生 store 仍受全部保留绑定保护。 |
 
-数据库回填通过已注册的 [AgentSessionContextSeeder](../../../../src/main/data/db/seeding/seeders/AgentSessionContextSeeder.ts) 执行，顺序在旧 runtime 迁移 seeder 之后。它采用 `run-on-change`，覆盖已有安装，并在 `DbService` 尚在初始化时，使用传入的 `db` 执行同步事务。对于已知 Pi 会话，收集去重后的 `runtimeResumeToken` 和编辑后的 `data.nativeSessionId` 候选；待执行的 DSH 转换仅提供预先分配的新 Pi 身份，不使用旧 DSH token。其他 harness 和无法确定所有者的孤立历史保留归档，不猜测 Pi 关联。保留已有关联不变；新候选将 ID 保留在 `nativeThreadId` 中，并设置 `bindingState: pending`。确认只改变绑定状态，不复制或改变身份。原生上下文迁移一次创建单 ID 和显式绑定状态的最终表结构。
+数据库回填通过已注册的 AgentSessionContextSeeder 执行，顺序在旧 runtime 迁移 seeder 之后。它采用 `run-on-change`，覆盖已有安装，并在 `DbService` 尚在初始化时，使用传入的 `db` 执行同步事务。对于已知 Pi 会话，收集去重后的 `runtimeResumeToken` 和编辑后的 `data.nativeSessionId` 候选；待执行的 DSH 转换仅提供预先分配的新 Pi 身份，不使用旧 DSH token。其他 harness 和无法确定所有者的孤立历史保留归档，不猜测 Pi 关联。保留已有关联不变；新候选将 ID 保留在 `nativeThreadId` 中，并设置 `bindingState: pending`。确认只改变绑定状态，不复制或改变身份。原生上下文迁移一次创建单 ID 和显式绑定状态的最终表结构。
 
 Seeder 事务只操作数据库，不读取原生文件、不创建 harness、不选择写入者、不改写消息历史，也不补造输入身份。Seeder journal 表示候选登记完成，不表示原生历史可用。事务失败不会留下部分回填；写入已提交但 journal 丢失时，重跑仍保留已有身份。
 
@@ -604,15 +606,15 @@ P1 沿用既有产品所有者，覆盖 backend/原生关联、消息上必要�
 | 终态先于确认接纳；两个输入共享一个响应 | 无需持久化回执事实或重复用户消息，原生/投影归属仍正确。 | 原生与投影集成测试；AC7、AC9。 |
 | 被动重开 Durable 并查询 | 不启动模型／工具工作；强制退出进程后的恢复另由 P4 验证。 | P1 真实 Harness fixture，P4 worker 进程崩溃测试；AC8、AC11。 |
 
-P1 基础现已包含 backend/context 的增量 migration、现有消息上的私有 `inputContextId` 和 `nativeInputId` 列、已提交内容保护、显式原生创建、严格打开和被动对账。[原生存储 fixture](../../../../src/main/ai/agentSession/__tests__/nativeContext.test.ts)、[消息提交测试](../../../../src/main/data/services/__tests__/AgentSessionSubmission.test.ts) 和[已有数据迁移 fixture](../../../../src/main/data/db/__tests__/agentNativeContextMigration.test.ts) 使用真实适配器和 SQLite。[Seeder 测试](../../../../src/main/data/db/seeding/seeders/__tests__/AgentSessionContextSeeder.test.ts) 覆盖已注册的升级路径、初始化时机、事务回滚、重复执行和待转换 DSH 的目标身份。原生 fixture 单独验证 Seeder 完成后的确认与重试。Durable 会话创建后的关联若丢失且无法恢复原生身份，则保留未解决的创建意图。
+P1 基础现已包含 backend/context 的增量 migration、现有消息上的私有 `inputContextId` 和 `nativeInputId` 列、已提交内容保护、显式原生创建、严格打开和被动对账。[原生存储 fixture](../../../../src/main/ai/agentSession/__tests__/nativeContext.test.ts)、[消息提交测试](../../../../src/main/data/services/__tests__/AgentSessionSubmission.test.ts) 和[已有数据迁移 fixture](../../../../src/main/data/db/__tests__/agentNativeContextMigration.test.ts) 使用真实适配器和 SQLite。Seeder 测试 覆盖已注册的升级路径、初始化时机、事务回滚、重复执行和待转换 DSH 的目标身份。原生 fixture 单独验证 Seeder 完成后的确认与重试。Durable 会话创建后的关联若丢失且无法恢复原生身份，则保留未解决的创建意图。
 
 严格打开通过固定版本依赖的小补丁实现：`SessionManager.openExisting` 验证当前格式的文件头，不初始化文件；`SqliteStorage.openExisting` 读取已有 schema，不执行 migration。Node SQLite 使用 [`mode=rw`](https://www.sqlite.org/uri.html)，缺失文件不会被创建。不支持的原生格式版本保持不可用，等待显式迁移。Runtime 所有者对账身份关联与投影写入；写入失败不能授权重新提交。原生创建与观察 fixture 保留在测试中，不再暴露并行的生产提交路径。初始输入路径接受保留的纯文本内容，拒绝其他 parts，不另存转换后的 payload 副本。
 
-Agent 树阶段现已增加追加式 schema migration 和注册的 `AgentSessionMessageTreeSeeder`。它保留消息 ID、时间戳、附件、用量及投递元数据，再选中迁移后的末端，不补造提交事实。待完成回复的投递会捕获发送分支。既有 context 行增加 `anchorMessageId` 和 `checkpointMapping.fork` 命名空间；共享前缀行保留原始原生来源。根会话展示映射使用强类型的 `checkpointMapping.root` 命名空间，保存来源范围与移除记录；根投影写入保留 fork checkpoint。
+Agent 树阶段现已通过追加式 schema migration 重构未改动的平铺归档并增加存储约束，详见[存储约束决策](../../implemented/bug-fix/2026-11-09-session-tree-storage-constraints.md)。这部分替代了原先的启动回填职责：注册的 `AgentSessionMessageTreeSeeder` 仅回填遗留投递回复锚点。迁移保留消息 ID、时间戳、附件、用量及投递元数据，再选中迁移后的末端，不补造提交事实；已有分支和选择状态保持不变。待完成回复的投递会捕获发送分支。既有 context 行增加 `anchorMessageId` 和 `checkpointMapping.fork` 命名空间；共享前缀行保留原始原生来源。根会话展示映射使用强类型的 `checkpointMapping.root` 命名空间，保存来源范围与移除记录；根投影写入保留 fork checkpoint。
 
-既有桌面 driver 路径复用共享兄弟分支导航。选择兄弟节点会选中其最新后代，不打开 harness；后续发送再解析该分支的原生目标。发送在异步校验前捕获父节点，父节点已被推进则拒绝，不跟随后来的 UI 选择。Runtime 输出、排队轮次及完成/失败回复保持所捕获的分支。Renderer 收到确认后刷新 Main 选中路径，不将其他分支的预留消息插入缓存。
+既有桌面 driver 路径复用共享兄弟分支导航。选择兄弟节点会逐层沿最新的直接子节点选中，不打开 harness；后续发送再解析该分支的原生目标。发送在异步校验前捕获父节点，父节点已被推进则拒绝，不跟随后来的 UI 选择。Runtime 输出、排队轮次及完成/失败回复保持所捕获的分支。Renderer 收到确认后刷新 Main 选中路径，不将其他分支的预留消息插入缓存。
 
-[树 fixture](../../../../src/main/data/services/__tests__/agentSessionMessageTree.test.ts) 验证可重复迁移、选中路径分页、分支隔离和迟到投递。[原生发布 fixture](../../../../src/main/ai/agentSession/fork/__tests__/branchPublication.sdkContract.test.ts) 使用真实 Pi 会话文件与 SQLite，验证反复编辑和独立绑定，不改写公共前缀。这些 fixture 不证明 provider 执行或应用崩溃恢复。另外，已在受跟踪的开发版 Electron 实例中，经真实 UI/Main/Pi 路径及本地脚本 HTTP 模型验证后续输入编辑、兄弟分支切换、分别继续两套原生历史，以及首条输入编辑；原生请求仅包含选中分支的输入。这是开发环境接入证据，不等于真实 provider、打包构建、Durable 或强制退出进程后的恢复验收。
+[树 fixture](../../../../src/main/data/services/__tests__/agentSessionMessageTree.test.ts) 验证可重复迁移、选中路径分页、分支隔离和迟到投递。原生发布 fixture 使用真实 Pi 会话文件与 SQLite，验证反复编辑和独立绑定，不改写公共前缀。这些 fixture 不证明 provider 执行或应用崩溃恢复。另外，已在受跟踪的开发版 Electron 实例中，经真实 UI/Main/Pi 路径及本地脚本 HTTP 模型验证后续输入编辑、兄弟分支切换、分别继续两套原生历史，以及首条输入编辑；原生请求仅包含选中分支的输入。这是开发环境接入证据，不等于真实 provider、打包构建、Durable 或强制退出进程后的恢复验收。
 
 文档仍为 proposed：独立 child 所有者/投影接线、Durable 桌面接入、原生备份/删除集成及强制退出进程后的崩溃验收仍未完成。原生正常关闭/重开和数据库故障注入不能替代应用崩溃门槛。
 
@@ -650,7 +652,7 @@ Pi 原生 provider 实现及 transcript；Cherry 不另行编码重放格式。�
 
 P2 切换前，把当前 `PiRuntimeConnection` 的各项职责逐一映射到替代实现。每次原生 Pi 模型请求必须经过内部网关和 Cherry provider 执行路径，不能重新进入 `AiService.streamText` 的 agent-session 分支，也不能增加第二套工具循环。网关是唯一的用量记账方；原生用量用于上下文及展示。保留审批与 MCP 行为、冻结/实时配置规则、身份 prompt、shell 装配、tracing、命令/压缩和原生编辑/fork checkpoint。在声称行为一致前，经选定的原生协议验证推理重放，并说明如何表达不支持的内容/附件。
 
-扩展现有 [Pi Runtime 测试](../../../../packages/agent-runtime-pi/tests/runtime.test.ts)、[Durable Runtime 测试](../../../../packages/agent-runtime-pi-durable/tests/runtime.test.ts)和[观察测试](../../../../packages/agent-runtime/tests/observation.test.ts)，走公共边界验证。宿主验证放在现有 Runtime、归档持久化、投递、消息 backend 与 `useAgentSessionParts` 测试旁；引入投影及私有输入身份路径时，再增加聚焦测试。SQLite 测试使用 `setupTestDatabase()` 和生产 migration。Durable 崩溃测试使用隔离 worker 进程与持久 store，在有证据的 checkpoint 后直接杀进程，不调用 `shutdown`，再用新进程验证恢复。不假定外部工具副作用恰好执行一次。
+扩展现有 Pi Runtime 测试、[Durable Runtime 测试](../../../../packages/agent-runtime-pi-durable/tests/runtime.test.ts)和[观察测试](../../../../packages/agent-runtime/tests/observation.test.ts)，走公共边界验证。宿主验证放在现有 Runtime、归档持久化、投递、消息 backend 与 `useAgentSessionParts` 测试旁；引入投影及私有输入身份路径时，再增加聚焦测试。SQLite 测试使用 `setupTestDatabase()` 和生产 migration。Durable 崩溃测试使用隔离 worker 进程与持久 store，在有证据的 checkpoint 后直接杀进程，不调用 `shutdown`，再用新进程验证恢复。不假定外部工具副作用恰好执行一次。
 
 实现改动只运行显式指定的受影响测试文件，并检查 `docs:affected`；仅在代码路径改变后更新当前参考文档。包级测试和有序 close/reopen 不能满足 Electron 或崩溃恢复门槛。P1 层还运行限定范围的宿主/原生 fixture、受影响消费者测试、Main 类型检查和 migration 检查。
 
@@ -668,7 +670,7 @@ P3-A 建立 reducer，P3-B 提供原生历史/存储交接，P3-C 切换 Pi chil
 
 P3-A 的[聚焦测试](../../../../src/main/ai/agentSession/__tests__/ThreadMessageProjection.test.ts)覆盖真实 SDK 累积、缩短/重排、替换/删除、输入关联、临时工具结果、已提交基线附着、退役回调、投影/订阅者失败和 `ThreadFeed` 溢出恢复。[集成测试](../../../../src/main/ai/agentSession/__tests__/ThreadMessageProjection.integration.test.ts)使用脚本化原生模型 Provider，运行真实 Pi/behavior 和 Durable 执行循环，覆盖两个 Pi 后台 child 在父结束/访问释放后继续运行、停止一个兄弟任务、同一 child 重附着后续接、前台 child 取消及父级后续轮次，以及 Durable 父/子/孙关系链与仅续接 child。这些测试不覆盖独立 child SQLite 归档、IPC/窗口、冷启动所有权恢复、强制崩溃或真实 Provider 验收。它们为 AC3、AC13 和 AC15 的观察部分提供证据；完整 P3 验收仍未完成。
 
-P3-B/C 现已把 [ChildThreadProjection](../../../../src/main/ai/agentSession/ChildThreadProjection.ts) 接到 Pi 所有者管理的 child 访问、既有 session/message 表，以及所有者范围的 IPC。[投影测试](../../../../src/main/ai/agentSession/__tests__/ChildThreadProjection.test.ts)覆盖从空 assistant 消息开始的已发布快照稳定性、增量文本、延迟提交的顺序、idle 前的工具结果，以及归档读写失败后仅恢复观察而不重执行。[存储测试](../../../../src/main/data/services/__tests__/AgentChildArchive.test.ts)覆盖有数据的向前迁移、child 身份隔离、独立 root 接纳拒绝、回收站/恢复、外键删除及原生文件保留。[桌面连接测试](../../../../src/main/ai/runtime/pi/PiRuntimeConnection.test.ts)证明同一 child 续接、有序重开所有者且不新增模型调用；[Renderer 测试](../../../../src/renderer/hooks/agent/__tests__/useAgentChildProjection.test.ts)覆盖快照/实时更新重叠、重复及缺失 revision、附着缓冲上限和退役订阅隔离。
+P3-B/C 现已把 [ChildThreadProjection](../../../../src/main/ai/agentSession/ChildThreadProjection.ts) 接到 Pi 所有者管理的 child 访问、既有 session/message 表，以及所有者范围的 IPC。[投影测试](../../../../src/main/ai/agentSession/__tests__/ChildThreadProjection.test.ts)覆盖从空 assistant 消息开始的已发布快照稳定性、增量文本、延迟提交的顺序、idle 前的工具结果，以及归档读写失败后仅恢复观察而不重执行。[存储测试](../../../../src/main/data/services/__tests__/AgentChildArchive.test.ts)覆盖有数据的向前迁移、child 身份隔离、独立 root 接纳拒绝、回收站/恢复、外键删除及原生文件保留。桌面连接测试证明同一 child 续接、有序重开所有者且不新增模型调用；[Renderer 测试](../../../../src/renderer/hooks/agent/__tests__/useAgentChildProjection.test.ts)覆盖快照/实时更新重叠、重复及缺失 revision、附着缓冲上限和退役订阅隔离。
 
 2026-10-26 的隔离 Electron 验收通过生产网关调用已配置的 Claude Sonnet 4.5 Provider，覆盖前台输出、父结束后两个后台兄弟任务、仅向 child 续接、双窗口观察、child 活跃时关闭一个窗口，以及冷启动历史展示。空消息回归曾导致桌面中间更新丢失；分开 SDK 可变 seed 与已发布视图后恢复了流式渲染。重复运行的 12 行场景交付 74 次更新，其中 70 次为文本追加补丁，结束前可见部分输出。这些是功能观察，不是旧 flow 的性能对比。强制崩溃恢复、迁移位置后的备份所有权和一/十个 child 性能矩阵仍未验证；完整 P3 验收保持未完成。
 
@@ -676,7 +678,7 @@ P3-B/C 现已把 [ChildThreadProjection](../../../../src/main/ai/agentSession/Ch
 
 产品消息落库后，已提交原生历史仍然决定消息顺序：沿用插入顺序可能把提前到达的流式回复放到提问前，并在重开后保留错误父链。对账重排有证据的消息，不改变消息 ID，也不删除未被覆盖的归档行。[投影回归测试](../../../../src/main/ai/agentSession/__tests__/ChildThreadProjection.test.ts)覆盖已提交提问与实时回复的边界，以及已保存错误顺序的修复。
 
-预热只尽力完成，因此 [child 附着](../../../../src/main/ai/agentSession/__tests__/AgentSessionRuntimeService.child.test.ts)等待共享连接任务，并在订阅前重新核对订阅及连接归属。根连接就绪不代表 child 的配置和原生构建已经完成：附着到执行中的 subagent 时，要等待其投影就绪或工具、归属会话终止，避免过早回退丢弃订阅。历史 child 的原生初始化失败不使健康的父会话或兄弟会话失效，不替换其模型，也不改写已完成任务的结果。[原生重开测试](../../../../packages/agent-runtime-pi/tests/behaviorRuntime.test.ts)保留关系身份，并允许后续重开时重试；[桌面连接测试](../../../../src/main/ai/runtime/pi/PiRuntimeConnection.test.ts)保留可读的产品历史，并防止可恢复的启动诊断导致父连接反复重建。这些聚焦检查不能替代 Electron 或强制崩溃验收。
+预热只尽力完成，因此 [child 附着](../../../../src/main/ai/agentSession/__tests__/AgentSessionRuntimeService.child.test.ts)等待共享连接任务，并在订阅前重新核对订阅及连接归属。根连接就绪不代表 child 的配置和原生构建已经完成：附着到执行中的 subagent 时，要等待其投影就绪或工具、归属会话终止，避免过早回退丢弃订阅。历史 child 的原生初始化失败不使健康的父会话或兄弟会话失效，不替换其模型，也不改写已完成任务的结果。原生重开测试保留关系身份，并允许后续重开时重试；桌面连接测试保留可读的产品历史，并防止可恢复的启动诊断导致父连接反复重建。这些聚焦检查不能替代 Electron 或强制崩溃验收。
 
 产品内容复用 `agent_session_message` 及其既有服务。首轮 child 归档采用独立 `agent_session` 容器和消息树根，仅沿用既有 `background` 分类使其不进入普通会话导航，不新增 `subagent` 会话类型。这是产品存储所有者，不是创建另一个原生 root、schedule 或跨会话投递。进入通用 session-open/input 路径前，先按 child 已保存的原生关系解析 Runtime 访问。不复制父消息前缀，也不把 child 节点合进父级普通选中路径。
 

@@ -14,11 +14,13 @@ import {
   type ResourceListGroupResolver,
   type ResourceListItemReorderPayload,
   type ResourceListTimeBucket,
-  sortRankedResourceItems,
   withResourceListGroupIdPrefix
 } from '@renderer/utils/chat/resourceListBase'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { TopicDisplayMode as PreferenceTopicDisplayMode } from '@shared/data/preference/preferenceTypes'
+import type { ConversationListSort } from '@shared/data/types/conversationList'
+
+import { compareConversationListItems } from './conversationListSort'
 
 export type TopicDisplayMode = PreferenceTopicDisplayMode
 
@@ -40,15 +42,18 @@ export type TopicDisplayGroupLabels = {
 
 export type TopicDisplayGroupOptions = {
   assistantById?: ReadonlyMap<string, TopicDisplayAssistant>
+  customGroupById?: ReadonlyMap<string, { id: string; name: string }>
   labels: TopicDisplayGroupLabels
   mode: TopicDisplayMode
   now?: Parameters<typeof getResourceTimeBucket>[1]
+  pinnedAsSection?: boolean
 }
 
 export type TopicDisplaySortOptions = {
+  sort?: ConversationListSort
+  sortLocale?: string
   assistantRankById?: ReadonlyMap<string, number>
-  /** Time mode only: order rows inside each time group by manual `orderKey` instead of recency. */
-  manualOrder?: boolean
+  customGroupRankById?: ReadonlyMap<string, number>
   mode: TopicDisplayMode
   now?: Parameters<typeof getResourceTimeBucket>[1]
 }
@@ -66,11 +71,28 @@ const TOPIC_TIME_BUCKET_RANK: Record<ResourceListTimeBucket, number> = {
 }
 
 export const TOPIC_PINNED_GROUP_ID = 'topic:pinned'
+export const TOPIC_PINNED_SECTION_ID = 'topic:section:pinned'
+export const TOPIC_CUSTOM_SECTION_ID = 'topic:section:custom'
 export const TOPIC_ASSISTANT_SECTION_ID = 'topic:section:assistant'
 export const TOPIC_UNLINKED_ASSISTANT_GROUP_ID = 'topic:assistant:unknown'
 
+const TOPIC_CUSTOM_GROUP_ID_PREFIX = 'topic:custom:'
 const TOPIC_ASSISTANT_GROUP_ID_PREFIX = 'topic:assistant:'
 const TOPIC_UNLINKED_ASSISTANT_RANK = Number.MAX_SAFE_INTEGER
+
+export function getTopicCustomGroupId(groupId: string): string {
+  return `${TOPIC_CUSTOM_GROUP_ID_PREFIX}${groupId}`
+}
+
+export function getCustomGroupIdFromTopicGroupId(groupId: string): string | undefined {
+  if (!groupId.startsWith(TOPIC_CUSTOM_GROUP_ID_PREFIX)) return undefined
+  const customGroupId = groupId.slice(TOPIC_CUSTOM_GROUP_ID_PREFIX.length)
+  return customGroupId || undefined
+}
+
+export function isTopicCustomGroupId(groupId: string): boolean {
+  return getCustomGroupIdFromTopicGroupId(groupId) !== undefined
+}
 
 export function moveTopicAfterDrop<T extends { id: string }>(
   topics: readonly T[],
@@ -96,19 +118,24 @@ export function applyOptimisticTopicDisplayMove<T extends TopicListItem>(
   topics: readonly T[],
   payload: ResourceListItemReorderPayload,
   targetAssistantId: string | null,
-  groupBy: ResourceListGroupResolver<T>
+  groupBy: ResourceListGroupResolver<T>,
+  targetGroupId?: string | null
 ): T[] {
   const activeIndex = topics.findIndex((topic) => topic.id === payload.activeId)
   if (activeIndex < 0) return [...topics]
 
   const activeTopic = topics[activeIndex]
   const currentAssistantId = activeTopic.assistantId ?? null
+  const nextAssistantId =
+    currentAssistantId === targetAssistantId ? activeTopic.assistantId : (targetAssistantId ?? undefined)
+  const nextGroupId = targetGroupId === undefined ? activeTopic.groupId : (targetGroupId ?? undefined)
   const movedTopic =
-    currentAssistantId === targetAssistantId
+    nextAssistantId === activeTopic.assistantId && nextGroupId === activeTopic.groupId
       ? activeTopic
       : ({
           ...activeTopic,
-          assistantId: targetAssistantId ?? undefined
+          assistantId: nextAssistantId,
+          groupId: nextGroupId
         } as T)
 
   const next = topics.filter((topic) => topic.id !== payload.activeId)
@@ -154,14 +181,6 @@ export function normalizeTopicDropPayload(payload: ResourceListItemReorderPayloa
   return payload
 }
 
-export function groupTopicByPinned(topic: Pick<Topic, 'pinned'>, pinnedLabel: string, topicLabel: string) {
-  if (topic.pinned) {
-    return { id: 'pinned', label: pinnedLabel }
-  }
-
-  return { id: 'topics', label: topicLabel }
-}
-
 export function getTopicTimeBucket(
   lastActivityAt: string,
   now?: Parameters<typeof getResourceTimeBucket>[1]
@@ -189,21 +208,34 @@ export function getTopicAssistantDisplayGroupId(topic: { assistantId?: string | 
   return topic.assistantId ? getTopicAssistantGroupId(topic.assistantId) : TOPIC_UNLINKED_ASSISTANT_GROUP_ID
 }
 
-export function createTopicDisplayGroupResolver<T extends Pick<Topic, 'assistantId' | 'lastActivityAt' | 'pinned'>>({
+export function createTopicDisplayGroupResolver<
+  T extends Pick<Topic, 'assistantId' | 'groupId' | 'lastActivityAt' | 'pinned'>
+>({
   assistantById,
+  customGroupById,
   labels,
   mode,
-  now
+  now,
+  pinnedAsSection = false
 }: TopicDisplayGroupOptions): ResourceListGroupResolver<T> {
   const pinnedResolver = createPinnedGroupResolver<T>({
     isPinned: (topic) => topic.pinned === true,
-    group: { id: 'pinned', label: labels.pinned } satisfies ResourceListGroup
+    group: {
+      id: 'pinned',
+      label: mode === 'time' || !pinnedAsSection ? labels.pinned : ''
+    } satisfies ResourceListGroup
   })
+  const customGroupResolver: ResourceListGroupResolver<T> = (topic) => {
+    if (!topic.groupId) return null
+    const group = customGroupById?.get(topic.groupId)
+    return group ? { id: `custom:${group.id}`, label: group.name } : null
+  }
 
   if (mode === 'time') {
     return withTopicGroupIdPrefix(
       composeResourceListGroupResolvers(
         pinnedResolver,
+        customGroupResolver,
         createTimeGroupResolver<T>({
           getTimestamp: (topic) => topic.lastActivityAt,
           labels: labels.time,
@@ -213,20 +245,22 @@ export function createTopicDisplayGroupResolver<T extends Pick<Topic, 'assistant
     )
   }
 
-  return withTopicGroupIdPrefix((topic) => {
-    const assistantId = topic.assistantId
+  return withTopicGroupIdPrefix(
+    composeResourceListGroupResolvers(pinnedResolver, customGroupResolver, (topic) => {
+      const assistantId = topic.assistantId
 
-    if (!assistantId) {
+      if (!assistantId) {
+        return { id: 'assistant:unknown', label: labels.assistant.unlinked }
+      }
+
+      const assistant = assistantById?.get(assistantId)
+      if (assistant) {
+        return { id: `assistant:${assistant.id}`, label: assistant.name }
+      }
+
       return { id: 'assistant:unknown', label: labels.assistant.unlinked }
-    }
-
-    const assistant = assistantById?.get(assistantId)
-    if (assistant) {
-      return { id: `assistant:${assistant.id}`, label: assistant.name }
-    }
-
-    return { id: 'assistant:unknown', label: labels.assistant.unlinked }
-  })
+    })
+  )
 }
 
 function getAssistantGroupRank<T extends Pick<Topic, 'assistantId'>>(
@@ -241,36 +275,72 @@ function getAssistantGroupRank<T extends Pick<Topic, 'assistantId'>>(
   return TOPIC_UNLINKED_ASSISTANT_RANK
 }
 
-function readOptionalOrderKey<T extends object>(item: T): string | undefined {
-  return 'orderKey' in item && typeof item.orderKey === 'string' ? item.orderKey : undefined
-}
-
-export function sortTopicsForDisplayGroups<T extends Pick<Topic, 'assistantId' | 'lastActivityAt' | 'pinned'>>(
-  topics: readonly T[],
-  options: TopicDisplaySortOptions
-): T[] {
+export function sortTopicsForDisplayGroups<
+  T extends Pick<Topic, 'id' | 'assistantId' | 'groupId' | 'lastActivityAt' | 'pinned' | 'createdAt'> & {
+    name?: string
+    orderKey?: string
+  }
+>(topics: readonly T[], options: TopicDisplaySortOptions): T[] {
   const isPinned = (topic: T) => topic.pinned === true
+  const compare = options.sort ? compareConversationListItems<T>(options.sort, options.sortLocale) : undefined
+  const customGroupCount = options.customGroupRankById?.size ?? 0
+  const getCustomGroupRank = (topic: T) => (topic.groupId ? options.customGroupRankById?.get(topic.groupId) : undefined)
 
   if (options.mode === 'assistant') {
     return topics
-      .map((topic, index) => ({ topic, index, rank: getAssistantGroupRank(topic, options.assistantRankById) }))
+      .map((topic, index) => {
+        if (isPinned(topic)) return { topic, index, rank: 0, inCustomGroup: false }
+        const customRank = getCustomGroupRank(topic)
+        if (customRank !== undefined) {
+          return { topic, index, rank: 1 + customRank, inCustomGroup: true }
+        }
+        const assistantRank = getAssistantGroupRank(topic, options.assistantRankById)
+        return {
+          topic,
+          index,
+          rank:
+            assistantRank === TOPIC_UNLINKED_ASSISTANT_RANK
+              ? TOPIC_UNLINKED_ASSISTANT_RANK
+              : 1 + customGroupCount + assistantRank,
+          inCustomGroup: false
+        }
+      })
       .sort((a, b) => {
         if (a.rank !== b.rank) return a.rank - b.rank
-        if (a.topic.pinned !== b.topic.pinned) return a.topic.pinned ? -1 : 1
         if (a.topic.pinned && b.topic.pinned) return a.index - b.index
+        if (a.inCustomGroup) {
+          return compareResourceOrderKey(a.topic.orderKey, b.topic.orderKey) || a.index - b.index
+        }
         return (
-          compareResourceOrderKey(readOptionalOrderKey(a.topic), readOptionalOrderKey(b.topic)) || a.index - b.index
+          (compare ? compare(a.topic, b.topic) : compareResourceOrderKey(a.topic.orderKey, b.topic.orderKey)) ||
+          a.index - b.index
         )
       })
       .map(({ topic }) => topic)
   }
 
-  return sortRankedResourceItems(topics, {
-    getRank: (topic) =>
-      topic.pinned === true ? 0 : TOPIC_TIME_BUCKET_RANK[getTopicTimeBucket(topic.lastActivityAt, options.now)],
-    isPinned,
-    compareWithinGroup: options.manualOrder
-      ? (a, b) => compareResourceOrderKey(readOptionalOrderKey(a), readOptionalOrderKey(b))
-      : compareResourceRecency((topic) => topic.lastActivityAt)
-  })
+  return topics
+    .map((topic, index) => {
+      if (isPinned(topic)) return { topic, index, rank: 0, inCustomGroup: false }
+      const customRank = getCustomGroupRank(topic)
+      if (customRank !== undefined) {
+        return { topic, index, rank: 1 + customRank, inCustomGroup: true }
+      }
+      return {
+        topic,
+        index,
+        rank: 1 + customGroupCount + TOPIC_TIME_BUCKET_RANK[getTopicTimeBucket(topic.lastActivityAt, options.now)],
+        inCustomGroup: false
+      }
+    })
+    .sort((a, b) => {
+      if (a.rank !== b.rank) return a.rank - b.rank
+      if (a.topic.pinned && b.topic.pinned) return a.index - b.index
+      if (a.inCustomGroup) {
+        return compareResourceOrderKey(a.topic.orderKey, b.topic.orderKey) || a.index - b.index
+      }
+      const withinDelta = (compare ?? compareResourceRecency((topic) => topic.lastActivityAt))(a.topic, b.topic)
+      return withinDelta || a.index - b.index
+    })
+    .map(({ topic }) => topic)
 }
