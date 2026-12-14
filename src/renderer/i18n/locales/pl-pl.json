@@ -2356,6 +2356,7 @@
   "knowledge.recall.searching": "Wyszukiwanie...",
   "knowledge.recall.submit": "Szukaj",
   "knowledge.recall.top_score": "Najwyższa: {{score}}",
+  "knowledge.reindex.directory_blocked": "Ten folder zawiera dokumenty dodane pojedynczo. Przed ponownym indeksowaniem przenieś je do katalogu głównego bazy wiedzy. Dokumenty pozostały na swoim miejscu.",
   "knowledge.rename_title": "Zmień nazwę bazy wiedzy",
   "knowledge.restore.action": "Odbuduj bazę wiedzy",
   "knowledge.restore.default_name": "{{name}}_bak",

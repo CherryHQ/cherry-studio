@@ -2330,6 +2330,7 @@
   "knowledge.recall.searching": "檢索中…",
   "knowledge.recall.submit": "檢索",
   "knowledge.recall.top_score": "最高: {{score}}",
+  "knowledge.reindex.directory_blocked": "此資料夾包含個別新增的文件。請先將這些文件移至知識庫根目錄，再重新建立索引。文件仍保留在原處。",
   "knowledge.rename_title": "重新命名知識庫",
   "knowledge.restore.action": "重建知識庫",
   "knowledge.restore.default_name": "{{name}}_複本",

@@ -2356,6 +2356,7 @@
   "knowledge.recall.searching": "Поиск...",
   "knowledge.recall.submit": "Поиск",
   "knowledge.recall.top_score": "Верх: {{score}}",
+  "knowledge.reindex.directory_blocked": "В этой папке есть документы, добавленные по отдельности. Перед переиндексацией переместите их в корень базы знаний. Документы остались на своих местах.",
   "knowledge.rename_title": "Переименовать базу знаний",
   "knowledge.restore.action": "Пересобрать базу знаний",
   "knowledge.restore.default_name": "{{name}}_bak",

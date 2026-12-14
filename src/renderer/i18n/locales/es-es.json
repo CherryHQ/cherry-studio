@@ -2330,6 +2330,7 @@
   "knowledge.recall.searching": "Buscando...",
   "knowledge.recall.submit": "Buscar",
   "knowledge.recall.top_score": "Arriba: {{score}}",
+  "knowledge.reindex.directory_blocked": "Esta carpeta contiene documentos añadidos individualmente. Muévelos a la raíz de la base de conocimiento antes de volver a indexar. Tus documentos siguen en su sitio.",
   "knowledge.rename_title": "Renombrar base de conocimientos",
   "knowledge.restore.action": "Reconstruir la base de conocimientos",
   "knowledge.restore.default_name": "{{name}}_bak",

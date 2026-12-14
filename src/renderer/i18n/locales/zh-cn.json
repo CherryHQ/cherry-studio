@@ -2330,6 +2330,7 @@
   "knowledge.recall.searching": "正在检索...",
   "knowledge.recall.submit": "检索",
   "knowledge.recall.top_score": "最高：{{score}}",
+  "knowledge.reindex.directory_blocked": "此文件夹包含单独添加的文档。请先将它们移动到知识库根目录，再重新索引。文档仍保留在原位置。",
   "knowledge.rename_title": "重命名知识库",
   "knowledge.restore.action": "重建知识库",
   "knowledge.restore.default_name": "{{name}}_副本",
