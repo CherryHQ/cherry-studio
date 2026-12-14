@@ -70,7 +70,8 @@ describe('knowledgeHandlers', () => {
     ).catch((cause) => cause)
 
     expect(error).toMatchObject({ code: knowledgeErrorCodes.DIRECTORY_REBUILD_BLOCKED })
-    expect(error.message).toContain('before reindexing')
+    expect(error.message).toContain('Open the folder and select individual documents before reindexing')
+    expect(error.message).not.toContain('Move them')
     expect(error.message).not.toContain('private-item-id')
   })
 

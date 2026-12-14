@@ -32,7 +32,7 @@ const SANDBOX_IMAGE = '![Chart](sandbox:/c.png)'
 
 describe('agent tool panels', () => {
   it('renders a plan containing an unlinkable download link without defacing it', () => {
-    const { container } = render(<>{ExitPlanModeTool({ input: { plan: SANDBOX_LINK } }).children}</>)
+    const { container } = render(<>{ExitPlanModeTool({ input: { plan: SANDBOX_LINK } }).renderBody?.()}</>)
 
     expect(container.textContent).toContain('Download deck')
     expect(container.innerHTML).not.toContain('blocked')
@@ -40,7 +40,7 @@ describe('agent tool panels', () => {
   })
 
   it('renders tool output containing an unloadable image without defacing it', () => {
-    const { container } = render(<>{NotebookEditTool({ output: SANDBOX_IMAGE }).children}</>)
+    const { container } = render(<>{NotebookEditTool({ output: SANDBOX_IMAGE }).renderBody?.()}</>)
 
     expect(container.textContent).toContain('Chart')
     expect(container.innerHTML).not.toContain('blocked')

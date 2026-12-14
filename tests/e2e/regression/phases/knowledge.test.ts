@@ -388,8 +388,9 @@ test(...caseDefinition('MP-60'), async ({ app, mainWindow: page }, testInfo) => 
     const dialog = page.getByRole('dialog', { name: 'New Knowledge Base' })
     await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(baseName)
     await dialog.getByRole('button', { name: 'Embedding Model', exact: true }).click()
-    const selector = page.getByTestId('model-selector-content')
-    await selector.getByTestId('model-selector-search').fill(upstream.model)
+    const selector = page.locator('[data-testid="model-selector-content"]:visible').last()
+    // Since #27155 the search field lives in the selector shell header, outside the testid content area.
+    await page.getByTestId('model-selector-search').last().fill(upstream.model)
     await selector.getByTestId(`model-selector-item-${createUniqueModelId(providerId, upstream.model)}`).click()
     await dialog.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(dialog).toBeHidden({ timeout: 120_000 })

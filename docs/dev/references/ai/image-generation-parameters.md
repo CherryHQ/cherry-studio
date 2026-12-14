@@ -187,9 +187,12 @@ registryOverride.imageGeneration  ??  presetModel.imageGeneration  ??  null   //
 A `size` enum that offers `auto` defaults to Auto in Paintings. Other fields
 use their registry defaults.
 
-Form edits write into **`painting.params`** — a flat canonical-keyed bag. Defaults
-are committed when the model is selected by `computeModelFieldReset`
+Form edits write into **`painting.params`** — a flat canonical-keyed bag. Other
+defaults are committed when the model is selected by `computeModelFieldReset`
 ([`.../utils/computeModelFieldReset.ts`](../../../../src/renderer/pages/paintings/utils/computeModelFieldReset.ts)).
+An untouched size stays unset across model changes. At submit, `canonicalGenerate`
+uses the same field default as the form. An explicitly selected size is retained
+while the next model supports it. An unsupported size returns to the implicit default.
 
 For models declaring `frameCount`, GIF output shows frame count and frame duration
 instead of the static-image size control. `canonicalGenerate` submits `size: 'auto'`

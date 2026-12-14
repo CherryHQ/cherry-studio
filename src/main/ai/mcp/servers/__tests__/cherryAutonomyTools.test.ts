@@ -676,6 +676,85 @@ describe('cherry-tools autonomy tools', () => {
       })
     })
 
+    it('propagates active environmentId from an isolated caller Session or target Agent latest Session and skips released ones', async () => {
+      const userWorkspace = { type: 'user' as const, workspaceId: 'ws-isolated' }
+      mockGetSession.mockReturnValue({
+        id: 'session_test',
+        agentId: 'agent_test',
+        workspaceId: 'ws-isolated',
+        environmentId: 'env-active',
+        environment: { id: 'env-active', releasedAt: null }
+      })
+      mockCreateSessionWithDelivery.mockReturnValue({
+        session: { id: 'session-new', agentId: 'agent_test', environmentId: 'env-active' },
+        message: { id: 'msg-1', sessionId: 'session-new', delivery: { id: 'delivery-1', status: 'accepted' } }
+      })
+
+      await callTool(
+        createServer('agent_test', WORKSPACE_PATH, 'ch1', userWorkspace),
+        { message: 'Keep isolated' },
+        'session_create'
+      )
+
+      expect(mockCreateSessionWithDelivery).toHaveBeenCalledWith({
+        senderAgentId: 'agent_test',
+        senderSessionId: 'session_test',
+        sessionName: '',
+        workspace: userWorkspace,
+        environmentId: 'env-active',
+        content: 'Keep isolated'
+      })
+
+      mockCreateSessionWithDelivery.mockClear()
+      mockGetAgent.mockReturnValue({ id: 'agent-target', name: 'Target', model: 'provider::model' })
+      mockGetLatestActive.mockReturnValue({
+        workspaceId: 'workspace-target',
+        workspace: { type: 'user' },
+        environmentId: 'env-target',
+        environment: { id: 'env-target', releasedAt: null }
+      })
+
+      await callTool(
+        createServer('agent_test', WORKSPACE_PATH, 'ch1', userWorkspace),
+        { message: 'Target isolated', target_agent_id: 'agent-target' },
+        'session_create'
+      )
+
+      expect(mockCreateSessionWithDelivery).toHaveBeenCalledWith({
+        senderAgentId: 'agent_test',
+        senderSessionId: 'session_test',
+        targetAgentId: 'agent-target',
+        sessionName: '',
+        workspace: { type: 'user', workspaceId: 'workspace-target' },
+        environmentId: 'env-target',
+        content: 'Target isolated'
+      })
+
+      mockCreateSessionWithDelivery.mockClear()
+      mockGetLatestActive.mockReturnValue(null)
+      mockGetSession.mockReturnValue({
+        id: 'session_test',
+        agentId: 'agent_test',
+        workspaceId: 'ws-isolated',
+        environmentId: 'env-released',
+        environment: { id: 'env-released', releasedAt: '2026-12-01T00:00:00.000Z' }
+      })
+
+      await callTool(
+        createServer('agent_test', WORKSPACE_PATH, 'ch1', userWorkspace),
+        { message: 'Released env fallback' },
+        'session_create'
+      )
+
+      expect(mockCreateSessionWithDelivery).toHaveBeenCalledWith({
+        senderAgentId: 'agent_test',
+        senderSessionId: 'session_test',
+        sessionName: '',
+        workspace: userWorkspace,
+        content: 'Released env fallback'
+      })
+    })
+
     it('creates a Session for an explicit target Agent while retaining the trusted sender', async () => {
       mockGetAgent.mockReturnValue({ id: 'agent-target', name: 'Target', model: 'provider::model' })
       mockCreateSessionWithDelivery.mockReturnValue({
