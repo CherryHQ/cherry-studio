@@ -343,6 +343,7 @@ describe('MessageGroup', () => {
   it('renders one process body while preserving member lookup, multi-selection and capture', () => {
     const messages = ['call', 'result'].map((id, index) => ({
       ...createMessage(id, index, 'vertical'),
+      isImportedHistory: true,
       historicalProcessGroupId: 'result'
     }))
     const parts = Object.fromEntries(
@@ -372,12 +373,16 @@ describe('MessageGroup', () => {
       <MessageGroup
         messages={messages.map((message) => ({ ...message }))}
         partsByMessageId={sparse}
+        isLatestAssistantGroup
+        aiDisclaimer="AI-generated content"
         registerMessageElement={registerMessageElement}
       />
     )
     expect(screen.getAllByTestId('message-parts-content')).toHaveLength(1)
     expect(screen.getByTestId('message-parts-content')).toHaveAttribute('data-tool-outputs', '["call","result"]')
     expect(screen.getByTestId('message-parts-content')).toHaveAttribute('data-part-text', 'Final answer')
+    expect(screen.getByText('AI-generated content')).toBeVisible()
+    expect(screen.queryByText('menubar')).not.toBeInTheDocument()
     expect(elements.get('call')).toBeInstanceOf(HTMLElement)
     expect(elements.get('result')).toBe(elements.get('call'))
     expect(screen.queryByText('menu')).toBeNull()

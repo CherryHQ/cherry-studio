@@ -306,6 +306,8 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       </HorizontalScrollContainer>
       <SiblingNavigator messageId={message.id} />
     </div>
+  ) : hideMenuBar && aiDisclaimer ? (
+    <div className="mt-1 text-end text-xs leading-5 text-muted-foreground">{aiDisclaimer}</div>
   ) : undefined
 
   return (
