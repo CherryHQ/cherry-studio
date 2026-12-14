@@ -6027,6 +6027,8 @@
   "settings.models.edit.classification_save_hint": "As definições podem vir do catálogo de modelos. As alterações são guardadas imediatamente. As modalidades de entrada dos modelos predefinidos que correspondem ao catálogo continuam a seguir as suas atualizações; os valores diferentes são guardados como definições próprias. Os modelos personalizados guardam explicitamente as modalidades de entrada apresentadas. Ative apenas entradas suportadas pelo seu fornecedor.",
   "settings.models.edit.default_reasoning_effort": "Esforço de raciocínio predefinido",
   "settings.models.empty": "Selecione um modelo",
+  "settings.models.empty_catalog": "Não há modelos de conversação disponíveis",
+  "settings.models.empty_catalog_hint": "Este fornecedor não devolveu nenhum modelo de conversação compatível. Verifique o ponto de extremidade ou a chave da API ou adicione um modelo manualmente.",
   "settings.models.empty_hint": "Clique em «Sincronizar modelos» acima para adicionar modelos.",
   "settings.models.expand_all": "Expandir tudo",
   "settings.models.filter.help_label": "Sobre os filtros de modelos",

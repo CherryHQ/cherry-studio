@@ -4,6 +4,7 @@ import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { clearEmptyProviderCatalog, useHasEmptySyncedCatalog } from '@renderer/hooks/useProviderEmptyCatalog'
 import { toast } from '@renderer/services/toast'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
@@ -98,6 +99,7 @@ function deferred<T>() {
 describe('useProviderModelPullReconcile', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    clearEmptyProviderCatalog('openai')
     MockUseDataApiUtils.resetMocks()
     MockUsePreferenceUtils.resetMocks()
     MockUseDataApiUtils.mockMutationWithTrigger('POST', '/providers/:providerId/models:reconcile', reconcileTriggerMock)
@@ -112,6 +114,98 @@ describe('useProviderModelPullReconcile', () => {
       provider: { id: 'openai', isEnabled: false },
       enableProvider: enableProviderMock
     })
+  })
+
+  function renderSync() {
+    return renderHook(() => {
+      const sync = useProviderModelPullReconcile('openai')
+      return { ...sync, empty: useHasEmptySyncedCatalog('openai', sync.provider) }
+    })
+  }
+
+  it('marks an empty remote catalog until a populated sync succeeds', async () => {
+    useModelsMock.mockReturnValue({ models: [] })
+    fetchResolvedProviderModelsMock.mockResolvedValueOnce({ models: [] })
+    const { result } = renderSync()
+
+    await act(async () => {
+      await result.current.reloadModels()
+    })
+    expect(result.current.empty).toBe(true)
+    await act(async () => {
+      await result.current.reloadModels()
+    })
+    expect(result.current.empty).toBe(false)
+  })
+
+  it('keeps local models when the remote catalog is empty', async () => {
+    fetchResolvedProviderModelsMock.mockResolvedValueOnce({ models: [] })
+    const { result } = renderSync()
+
+    await act(async () => {
+      await result.current.reloadModels()
+    })
+    expect(result.current.empty).toBe(true)
+    expect(result.current.allModels).toEqual([localModel])
+    expect(deleteModelsMock).not.toHaveBeenCalled()
+  })
+
+  it('clears a previous empty catalog when the next sync rejects', async () => {
+    useModelsMock.mockReturnValue({ models: [] })
+    fetchResolvedProviderModelsMock.mockResolvedValueOnce({ models: [] })
+    const { result } = renderSync()
+
+    await act(async () => {
+      await result.current.reloadModels()
+    })
+    expect(result.current.empty).toBe(true)
+    fetchResolvedProviderModelsMock.mockRejectedValueOnce(new Error('offline'))
+    await act(async () => {
+      await result.current.reloadModels()
+    })
+    expect(result.current.empty).toBe(false)
+    expect(result.current.loadErrorMessage).not.toBeNull()
+  })
+
+  it('does not mark a new endpoint empty when the old endpoint responds', async () => {
+    const pending = deferred<{ models: [] }>()
+    fetchResolvedProviderModelsMock.mockReturnValueOnce(pending.promise)
+    const providerAt = (baseUrl: string) => ({
+      id: 'openai',
+      endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl } }
+    })
+    const oldProvider = providerAt('https://old.example/v1')
+    useProviderMock.mockReturnValue({ provider: oldProvider })
+    const { result, rerender } = renderSync()
+    act(() => result.current.openPullReconcile())
+    useProviderMock.mockReturnValue({ provider: providerAt('https://new.example/v1') })
+    rerender()
+
+    await act(async () => {
+      pending.resolve({ models: [] })
+    })
+    expect(result.current.empty).toBe(false)
+    useProviderMock.mockReturnValue({ provider: oldProvider })
+    rerender()
+    expect(result.current.empty).toBe(true)
+  })
+
+  it('ignores a dismissed dialog response after a newer populated sync', async () => {
+    const pending = deferred<{ models: [] }>()
+    fetchResolvedProviderModelsMock.mockReturnValueOnce(pending.promise)
+    const dialog = renderSync()
+    act(() => dialog.result.current.openPullReconcile())
+    dialog.unmount()
+    const { result } = renderSync()
+    await act(async () => {
+      await result.current.reloadModels()
+    })
+    expect(result.current.allModels).toContainEqual(fetchedModel)
+
+    await act(async () => {
+      pending.resolve({ models: [] })
+    })
+    expect(result.current.empty).toBe(false)
   })
 
   it('opens the drawer using the resolved list and saved models without appending catalog entries', async () => {

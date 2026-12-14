@@ -6027,6 +6027,8 @@
   "settings.models.edit.classification_save_hint": "Các thiết lập có thể đến từ danh mục mô hình. Thay đổi được lưu ngay. Phương thức đầu vào của mô hình có sẵn trùng với danh mục vẫn theo các cập nhật của danh mục; giá trị khác được lưu thành thiết lập ghi đè. Mô hình tùy chỉnh lưu rõ ràng các phương thức đầu vào đang hiển thị. Chỉ bật đầu vào mà nhà cung cấp hỗ trợ.",
   "settings.models.edit.default_reasoning_effort": "Mức suy luận mặc định",
   "settings.models.empty": "Chọn mô hình",
+  "settings.models.empty_catalog": "Không có mô hình trò chuyện khả dụng",
+  "settings.models.empty_catalog_hint": "Nhà cung cấp này không trả về mô hình trò chuyện nào đáp ứng yêu cầu. Hãy kiểm tra điểm cuối hoặc khóa API, hoặc thêm mô hình theo cách thủ công.",
   "settings.models.empty_hint": "Nhấp vào “Đồng bộ mô hình” ở trên để thêm mô hình.",
   "settings.models.expand_all": "Mở rộng tất cả",
   "settings.models.filter.help_label": "Giới thiệu bộ lọc mô hình",

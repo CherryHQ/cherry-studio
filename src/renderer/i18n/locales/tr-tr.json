@@ -6027,6 +6027,8 @@
   "settings.models.edit.classification_save_hint": "Ayarlar model kataloğundan gelebilir. Değişiklikler hemen kaydedilir. Hazır modellerin katalogla eşleşen giriş türleri katalog güncellemelerini takip etmeye devam eder; farklı değerler kişisel ayar olarak kaydedilir. Özel modeller görüntülenen giriş türlerini açıkça kaydeder. Yalnızca sağlayıcınızın desteklediği girişleri etkinleştirin.",
   "settings.models.edit.default_reasoning_effort": "Varsayılan akıl yürütme düzeyi",
   "settings.models.empty": "Bir model seçin",
+  "settings.models.empty_catalog": "Kullanılabilir sohbet modeli yok",
+  "settings.models.empty_catalog_hint": "Bu sağlayıcı uygun bir sohbet modeli döndürmedi. Uç noktayı veya API anahtarını kontrol edin ya da elle bir model ekleyin.",
   "settings.models.empty_hint": "Model eklemek için yukarıdaki Modelleri eşitle seçeneğine tıklayın.",
   "settings.models.expand_all": "Tümünü genişlet",
   "settings.models.filter.help_label": "Model filtreleri hakkında",

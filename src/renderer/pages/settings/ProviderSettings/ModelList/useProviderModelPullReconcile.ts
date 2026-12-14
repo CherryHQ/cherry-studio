@@ -7,6 +7,12 @@ import { loggerService } from '@logger'
 import { useModelMutations, useModels } from '@renderer/hooks/useModel'
 import { useProvider } from '@renderer/hooks/useProvider'
 import {
+  beginProviderCatalogSync,
+  clearEmptyProviderCatalog,
+  getProviderCatalogConfigSignature,
+  markEmptyProviderCatalog
+} from '@renderer/hooks/useProviderEmptyCatalog'
+import {
   fetchResolvedProviderModels,
   resolveCreateModelEndpointTypes,
   toCreateModelDto
@@ -117,6 +123,8 @@ export function useProviderModelPullReconcile(providerId: string) {
   const staleModelIds = useMemo(() => staleModels.map((model) => model.id), [staleModels])
 
   const loadModels = useCallback(async (): Promise<ProviderModelLoadResult | null> => {
+    const requestSignature = getProviderCatalogConfigSignature(provider)
+    const requestToken = beginProviderCatalogSync(providerId)
     const sequence = ++loadModelsSequenceRef.current
     const isLatestLoad = () => sequence === loadModelsSequenceRef.current
     setIsLoadingModels(true)
@@ -127,6 +135,11 @@ export function useProviderModelPullReconcile(providerId: string) {
       if (!isLatestLoad()) return null
 
       const fetched = models.filter((model) => model.name?.trim())
+      if (fetched.length === 0) {
+        markEmptyProviderCatalog(providerId, requestSignature, requestToken)
+      } else {
+        clearEmptyProviderCatalog(providerId, requestToken)
+      }
       if (skippedModels.length > 0) {
         toast.warning({
           title: t('settings.models.manage.models_not_listed', { count: skippedModels.length }),
@@ -139,6 +152,7 @@ export function useProviderModelPullReconcile(providerId: string) {
     } catch (error) {
       if (!isLatestLoad()) return null
 
+      clearEmptyProviderCatalog(providerId, requestToken)
       const classification = classifyError(serializeHealthCheckError(error), providerId)
       logger.error('Failed to load provider models for manage drawer', {
         providerId,
@@ -152,7 +166,7 @@ export function useProviderModelPullReconcile(providerId: string) {
     } finally {
       if (isLatestLoad()) setIsLoadingModels(false)
     }
-  }, [providerId, t])
+  }, [provider, providerId, t])
 
   const openPullReconcile = useCallback(() => {
     setPullReconcileDrawerOpen(true)

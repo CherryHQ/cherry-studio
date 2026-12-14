@@ -34,7 +34,12 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
     },
     Tooltip: ({ children, content }: any) => <span data-tooltip-content={content}>{children}</span>,
     Spinner: () => <div data-testid="spinner" />,
-    EmptyState: ({ title }: any) => <div>{title}</div>
+    EmptyState: ({ title, description }: any) => (
+      <div>
+        <div>{title}</div>
+        <div>{description}</div>
+      </div>
+    )
   }
 })
 
@@ -158,6 +163,33 @@ function renderDrawer(props: Partial<React.ComponentProps<typeof ModelListSyncDr
 describe('ModelListSyncDrawer', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it('explains a successful empty sync and keeps the counts and disabled bulk action', () => {
+    renderDrawer({ allModels: [], localModels: [] })
+
+    expect(screen.getByText('settings.models.empty_catalog')).toBeInTheDocument()
+    expect(screen.getByText('settings.models.empty_catalog_hint')).toBeInTheDocument()
+    expect(screen.queryByText('settings.models.empty')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'settings.models.manage.add_listed.label' })).toBeDisabled()
+    expect(screen.getByRole('heading')).toHaveTextContent(/0$/)
+    for (const tab of screen.getAllByRole('tab')) {
+      expect(tab).toHaveTextContent(/0$/)
+    }
+  })
+
+  it('does not report a failed sync as an empty catalog', () => {
+    renderDrawer({ allModels: [], localModels: [], loadErrorMessage: 'settings.models.manage.sync_pull_failed' })
+
+    expect(screen.queryByText('settings.models.empty_catalog')).not.toBeInTheDocument()
+    expect(screen.queryByText('settings.models.empty_catalog_hint')).not.toBeInTheDocument()
+  })
+
+  it('shows the spinner instead of an empty catalog while loading', () => {
+    renderDrawer({ allModels: [], localModels: [], isLoading: true })
+
+    expect(screen.getByTestId('spinner')).toBeInTheDocument()
+    expect(screen.queryByText('settings.models.empty_catalog')).not.toBeInTheDocument()
   })
 
   it('hides model controls while loading', () => {

@@ -2,7 +2,7 @@ import { ListMinus, ListPlus, RefreshCw, Trash2 } from 'lucide-react'
 import { useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, Button, Tooltip } from '@cherrystudio/ui'
+import { Badge, Button, EmptyState, Tooltip } from '@cherrystudio/ui'
 import { popup } from '@renderer/services/popup'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -68,6 +68,7 @@ export default function ModelListSyncDrawer({
   )
   const busy = isLoading || isApplying
   const hasLoadError = Boolean(loadErrorMessage)
+  const hasEmptyCatalog = !isLoading && !hasLoadError && allModels.length === 0
   const drawerTitle = provider?.name
     ? `${provider.name} ${t('common.models')}`
     : t('settings.models.manage.drawer_title')
@@ -173,6 +174,16 @@ export default function ModelListSyncDrawer({
       contentClassName="w-[min(calc(100vw-24px),620px)]">
       <ModelListSyncContent
         mode="manage"
+        emptyState={
+          hasEmptyCatalog ? (
+            <EmptyState
+              compact
+              title={t('settings.models.empty_catalog')}
+              description={t('settings.models.empty_catalog_hint')}
+              className="min-h-52"
+            />
+          ) : undefined
+        }
         provider={provider}
         view={view}
         localModelIds={localModelIds}

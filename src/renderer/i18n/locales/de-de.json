@@ -6027,6 +6027,8 @@
   "settings.models.edit.classification_save_hint": "Die Einstellungen können aus dem Modellkatalog stammen. Änderungen werden sofort gespeichert. Eingabemodalitäten voreingestellter Modelle folgen weiterhin Katalogaktualisierungen, wenn sie mit dem Katalog übereinstimmen; abweichende Werte werden als eigene Vorgaben gespeichert. Benutzerdefinierte Modelle speichern die angezeigten Eingabemodalitäten ausdrücklich. Aktivieren Sie nur Eingaben, die Ihr Anbieter unterstützt.",
   "settings.models.edit.default_reasoning_effort": "Standard-Denkaufwand",
   "settings.models.empty": "Modell auswählen",
+  "settings.models.empty_catalog": "Keine Chatmodelle verfügbar",
+  "settings.models.empty_catalog_hint": "Dieser Anbieter hat keine geeigneten Chatmodelle zurückgegeben. Prüfen Sie den Endpunkt oder den API-Schlüssel oder fügen Sie manuell ein Modell hinzu.",
   "settings.models.empty_hint": "Klicken Sie oben auf „Modelle synchronisieren“, um Modelle hinzuzufügen.",
   "settings.models.expand_all": "Alle ausklappen",
   "settings.models.filter.help_label": "Über Modellfilter",

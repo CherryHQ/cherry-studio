@@ -6027,6 +6027,8 @@
   "settings.models.edit.classification_save_hint": "설정은 모델 카탈로그에서 가져올 수 있으며 변경 사항은 즉시 저장됩니다. 카탈로그와 일치하는 사전 설정 입력 유형은 계속 카탈로그 업데이트를 따르고, 다른 값은 재정의로 저장됩니다. 사용자 지정 모델은 표시된 입력 유형을 명시적으로 저장합니다. 제공자가 지원하는 입력만 활성화하세요.",
   "settings.models.edit.default_reasoning_effort": "기본 추론 강도",
   "settings.models.empty": "모델 선택",
+  "settings.models.empty_catalog": "사용 가능한 채팅 모델이 없습니다",
+  "settings.models.empty_catalog_hint": "이 제공자가 반환한 모델 중 사용 가능한 채팅 모델이 없습니다. 엔드포인트 또는 API 키를 확인하거나 모델을 수동으로 추가하세요.",
   "settings.models.empty_hint": "위의 모델 동기화를 클릭하여 모델을 추가하세요.",
   "settings.models.expand_all": "모두 펼치기",
   "settings.models.filter.help_label": "모델 필터 안내",

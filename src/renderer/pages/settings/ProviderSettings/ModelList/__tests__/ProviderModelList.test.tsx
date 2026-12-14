@@ -1,5 +1,13 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  beginProviderCatalogSync,
+  clearEmptyProviderCatalog,
+  getProviderCatalogConfigSignature,
+  markEmptyProviderCatalog
+} from '@renderer/hooks/useProviderEmptyCatalog'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import ProviderModelList from '../ProviderModelList'
 
@@ -98,10 +106,54 @@ vi.mock('../useProviderModelList', () => ({
 describe('ProviderModelList', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    clearEmptyProviderCatalog('openai')
     modelListStateMock.hasNoModels = false
     modelListStateMock.hasVisibleModels = true
     providerMetaState.provider = { id: 'openai', authOptional: false, apiKeys: [] }
     searchTextMock.value = ''
+  })
+
+  it('replaces setup guidance live after an empty sync and restores it when the endpoint changes', () => {
+    modelListStateMock.hasNoModels = true
+    modelListStateMock.hasVisibleModels = false
+    const providerAt = (baseUrl: string) => ({
+      id: 'openai',
+      authOptional: false,
+      apiKeys: [{ id: 'key-1', isEnabled: true }],
+      endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl } }
+    })
+    const provider = providerAt('https://old.example/v1')
+    providerMetaState.provider = provider
+    const onContinueApiSetup = vi.fn()
+    const { rerender } = render(
+      <ProviderModelList providerId="openai" disabled={false} onContinueApiSetup={onContinueApiSetup} />
+    )
+    const expectSetupGuidance = () => {
+      expect(screen.getByText('settings.models.empty')).toBeInTheDocument()
+      expect(screen.getByText('settings.provider.api_setup.models_empty_hint')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'settings.provider.api_setup.continue_models' })).toBeInTheDocument()
+    }
+    expectSetupGuidance()
+
+    act(() => {
+      markEmptyProviderCatalog(
+        'openai',
+        getProviderCatalogConfigSignature(provider),
+        beginProviderCatalogSync('openai')
+      )
+    })
+    expect(screen.getByText('settings.models.empty_catalog')).toBeInTheDocument()
+    expect(screen.getByText('settings.models.empty_catalog_hint')).toBeInTheDocument()
+    expect(screen.queryByText('settings.models.empty')).not.toBeInTheDocument()
+    expect(screen.queryByText('settings.provider.api_setup.models_empty_hint')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'settings.provider.api_setup.continue_models' })
+    ).not.toBeInTheDocument()
+
+    providerMetaState.provider = providerAt('https://new.example/v1')
+    rerender(<ProviderModelList providerId="openai" disabled={false} onContinueApiSetup={onContinueApiSetup} />)
+    expectSetupGuidance()
+    expect(screen.queryByText('settings.models.empty_catalog')).not.toBeInTheDocument()
   })
 
   it('shows guidance to get models when the provider has no models', () => {

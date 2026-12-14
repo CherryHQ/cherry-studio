@@ -6027,6 +6027,8 @@
   "settings.models.edit.classification_save_hint": "La configuración puede proceder del catálogo de modelos. Los cambios se guardan inmediatamente. Las modalidades de entrada de los modelos predefinidos que coinciden con el catálogo siguen sus actualizaciones; los valores diferentes se guardan como modificaciones propias. Los modelos personalizados guardan explícitamente las modalidades de entrada mostradas. Active solo entradas compatibles con su proveedor.",
   "settings.models.edit.default_reasoning_effort": "Esfuerzo de razonamiento predeterminado",
   "settings.models.empty": "Selecciona un modelo",
+  "settings.models.empty_catalog": "No hay modelos de chat disponibles",
+  "settings.models.empty_catalog_hint": "Este proveedor no devolvió ningún modelo de chat compatible. Revisa el punto de conexión o la clave de API, o añade un modelo manualmente.",
   "settings.models.empty_hint": "Haz clic en «Sincronizar modelos» arriba para añadir modelos.",
   "settings.models.expand_all": "Expandir todo",
   "settings.models.filter.help_label": "Acerca de los filtros de modelos",

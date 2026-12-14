@@ -1,6 +1,13 @@
-import { renderHook, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import {
+  beginProviderCatalogSync,
+  clearEmptyProviderCatalog,
+  getProviderCatalogConfigSignature,
+  markEmptyProviderCatalog,
+  useHasEmptySyncedCatalog
+} from '@renderer/hooks/useProviderEmptyCatalog'
 import { toast } from '@renderer/services/toast'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
@@ -213,5 +220,57 @@ describe('useProviderDeepLinkImport', () => {
     expect(addApiKeyTriggerMock).not.toHaveBeenCalled()
     expect(onSelectProvider).not.toHaveBeenCalled()
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/provider' })
+  })
+
+  describe('empty catalog invalidation', () => {
+    const baseUrl = 'https://api.anthropic.com'
+    const provider = {
+      authType: 'api-key',
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      endpointConfigs: { [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl } }
+    } as const
+    const signature = getProviderCatalogConfigSignature(provider)
+    const data = { id: 'anthropic', name: 'Anthropic', type: 'anthropic', apiKey: 'sk-anthropic-new' }
+
+    beforeEach(() => {
+      markEmptyProviderCatalog('anthropic', signature)
+      popupShowMock.mockResolvedValue({
+        updatedProvider: { ...data, apiHost: baseUrl },
+        isNew: false,
+        nameOnly: true,
+        displayName: 'Anthropic'
+      })
+    })
+
+    afterEach(() => clearEmptyProviderCatalog('anthropic'))
+
+    function renderImport() {
+      const onSelectProvider = vi.fn()
+      const { result } = renderHook(() => {
+        useProviderDeepLinkImport(JSON.stringify({ ...data, baseUrl }), onSelectProvider)
+        return { empty: useHasEmptySyncedCatalog('anthropic', provider) }
+      })
+      return { result, onSelectProvider }
+    }
+
+    it('clears the empty catalog and invalidates pending syncs after merging a new key', async () => {
+      const token = beginProviderCatalogSync('anthropic')
+      const { result, onSelectProvider } = renderImport()
+      expect(result.current.empty).toBe(true)
+
+      await waitFor(() => expect(onSelectProvider).toHaveBeenCalledWith('anthropic'))
+      expect(result.current.empty).toBe(false)
+
+      act(() => markEmptyProviderCatalog('anthropic', signature, token))
+      expect(result.current.empty).toBe(false)
+    })
+
+    it('preserves the empty catalog when saving the imported key fails', async () => {
+      addApiKeyTriggerMock.mockRejectedValueOnce(new Error('save failed'))
+      const { result } = renderImport()
+
+      await waitFor(() => expect(toast.error).toHaveBeenCalled())
+      expect(result.current.empty).toBe(true)
+    })
   })
 })

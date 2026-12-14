@@ -6027,6 +6027,8 @@
   "settings.models.edit.classification_save_hint": "Les paramètres peuvent provenir du catalogue de modèles. Les modifications sont enregistrées immédiatement. Les modalités d’entrée des modèles prédéfinis qui correspondent au catalogue continuent de suivre ses mises à jour ; les valeurs différentes sont enregistrées comme paramètres personnalisés. Les modèles personnalisés enregistrent explicitement les modalités d’entrée affichées. Activez uniquement les entrées prises en charge par votre fournisseur.",
   "settings.models.edit.default_reasoning_effort": "Effort de raisonnement par défaut",
   "settings.models.empty": "Sélectionnez un modèle",
+  "settings.models.empty_catalog": "Aucun modèle de discussion disponible",
+  "settings.models.empty_catalog_hint": "Ce fournisseur n’a renvoyé aucun modèle de discussion compatible. Vérifiez l’adresse du point de terminaison ou la clé API, ou ajoutez un modèle manuellement.",
   "settings.models.empty_hint": "Cliquez sur « Synchroniser les modèles » ci-dessus pour ajouter des modèles.",
   "settings.models.expand_all": "Tout développer",
   "settings.models.filter.help_label": "À propos des filtres de modèles",

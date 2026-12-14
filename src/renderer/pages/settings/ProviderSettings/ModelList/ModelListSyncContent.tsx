@@ -24,6 +24,7 @@ interface ModelListSyncContentCommonProps {
 
 interface ModelListSyncManageContentProps extends ModelListSyncContentCommonProps {
   mode: 'manage'
+  emptyState?: ReactNode
   localModelIds: Set<UniqueModelId>
   removableModelIds: Set<UniqueModelId>
   defaultModelIds: Set<UniqueModelId>
@@ -105,21 +106,23 @@ export default function ModelListSyncContent(props: ModelListSyncContentProps) {
       </div>
 
       {props.mode === 'manage' ? (
-        <ModelSyncPreviewPanel
-          mode="manage"
-          provider={provider}
-          modelGroups={view.filteredGroups}
-          localModelIds={props.localModelIds}
-          removableModelIds={props.removableModelIds}
-          defaultModelIds={props.defaultModelIds}
-          staleModelIds={view.staleModelIdSet}
-          isLoading={isLoading}
-          isApplying={interactionDisabled}
-          searchActive={Boolean(view.searchText.trim())}
-          flattenSingleGroup={flattenSingleGroup}
-          onAddModels={props.onAddModels}
-          onRemoveModels={props.onRemoveModels}
-        />
+        (props.emptyState ?? (
+          <ModelSyncPreviewPanel
+            mode="manage"
+            provider={provider}
+            modelGroups={view.filteredGroups}
+            localModelIds={props.localModelIds}
+            removableModelIds={props.removableModelIds}
+            defaultModelIds={props.defaultModelIds}
+            staleModelIds={view.staleModelIdSet}
+            isLoading={isLoading}
+            isApplying={interactionDisabled}
+            searchActive={Boolean(view.searchText.trim())}
+            flattenSingleGroup={flattenSingleGroup}
+            onAddModels={props.onAddModels}
+            onRemoveModels={props.onRemoveModels}
+          />
+        ))
       ) : (
         <ModelSyncPreviewPanel
           mode="select"
