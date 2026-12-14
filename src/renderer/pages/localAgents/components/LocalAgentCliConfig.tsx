@@ -155,12 +155,12 @@ export function LocalAgentCliConfig({ tool }: { tool: string }) {
       <Tooltip content={t('code.cli_config.title')} asChild>
         <Button
           variant="ghost"
-          size="icon-navbar"
+          size="icon-sm"
           className={workspaceToolClassName}
           aria-label={t('code.cli_config.title')}
           loading={loading}
           onClick={() => void load()}>
-          <FileCode2 />
+          <FileCode2 className="size-3.5" aria-hidden />
         </Button>
       </Tooltip>
       <Dialog

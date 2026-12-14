@@ -1176,12 +1176,12 @@ export function LocalAgentDetails({
                 <Tooltip content={t('common.advanced_settings')} asChild>
                   <Button
                     variant="ghost"
-                    size="icon-navbar"
+                    size="icon-sm"
                     className={workspaceToolClassName}
                     aria-label={t('common.advanced_settings')}
                     disabled={busy || (archived && !!preset)}
                     onClick={openEditor}>
-                    <Settings2 />
+                    <Settings2 className="size-3.5" aria-hidden />
                   </Button>
                 </Tooltip>
                 <Button

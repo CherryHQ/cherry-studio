@@ -70,11 +70,11 @@ export default function ProviderHeader({ providerId }: ProviderHeaderProps) {
                   <Button
                     type="button"
                     variant="ghost"
-                    size="icon-navbar"
+                    size="icon-sm"
                     className={workspaceToolClassName}
                     aria-label={t('settings.provider.api.options.label')}
                     onClick={() => setApiOptionsOpen(true)}>
-                    <Settings2 aria-hidden />
+                    <Settings2 className="size-3.5" aria-hidden />
                   </Button>
                 </Tooltip>
               )}
