@@ -1720,6 +1720,14 @@ export function ModelSelector(props: ModelSelectorProps) {
         trigger={trigger}
         open={open}
         onOpenChange={setOpen}
+        contentProps={{
+          onEscapeKeyDown: (event) => {
+            // Radix handles Escape during capture, before the detail panel can close itself and refocus search.
+            if (open && event.target instanceof Node && sidePanelRef.current?.contains(event.target)) {
+              event.preventDefault()
+            }
+          }
+        }}
         search={searchConfig}
         searchEnd={searchEnd}
         headerEnd={
