@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-14-gen-ui-reply-fence-and-core-module.md
+2026-12-14-gen-ui-reply-fence-and-core-module.md: cf6a5d3822557d90141f05e2078525fd741445f6
+2026-12-14-gen-ui-reply-fence-and-core-module.zh.md: b0e9d3c92857ca7ba6e2617ed2cfbe340ac5fa09
