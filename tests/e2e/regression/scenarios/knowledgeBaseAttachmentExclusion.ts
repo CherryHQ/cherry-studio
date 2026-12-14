@@ -382,10 +382,13 @@ export async function knowledgeBaseAttachmentExclusion(
     await page.mouse.move(0, 0)
     await page.keyboard.press('Escape')
     await expect(reason).toBeHidden()
+    // A synthetic drag can leave the pointer state stale, which swallows the next click on the toolbar.
+    await page.mouse.move(0, 0)
+    await editor.click()
     await composer.getByRole('button', { name: 'Input Quick Panel', exact: true }).click()
-    const launcher = quickPanel
-      .locator('[role="button"][aria-disabled="true"]')
-      .filter({ hasText: 'Retrieve from Knowledge Base' })
+    await expect(quickPanel, 'The quick panel opens while a file is attached').toBeVisible()
+    const launcher = quickPanel.locator('[role="button"]').filter({ hasText: 'Retrieve from Knowledge Base' })
+    await expect(launcher).toHaveAttribute('aria-disabled', 'true')
     await expect(launcher).toContainText('Remove attached files to use Knowledge Base')
     await page.keyboard.press('Escape')
     await expect(quickPanel).toBeHidden()
