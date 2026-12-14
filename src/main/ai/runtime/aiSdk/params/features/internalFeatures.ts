@@ -27,6 +27,7 @@ import { gatewayAnthropicCacheFeature, gatewayUsageNormalizeFeature } from './ga
 import { grokReasoningReplayFeature } from './grokReasoningReplay'
 import { inLoopCompactionFeature } from './inLoopCompaction'
 import { noThinkFeature } from './noThink'
+import { openaiVideoFeature } from './openaiVideo'
 import { openrouterReasoningFeature } from './openrouterReasoning'
 import { providerUrlContextFeature } from './providerUrlContext'
 import { providerWebSearchFeature } from './providerWebSearch'
@@ -76,6 +77,7 @@ export const INTERNAL_FEATURES: readonly RequestFeature[] = [
   stripReasoningReplayFeature,
   providerWebSearchFeature,
   providerUrlContextFeature,
+  openaiVideoFeature,
   qwenAnthropicWebToolsFeature,
   // Stop when a trusted local tool cannot succeed without an external change.
   terminalToolFailureFeature,

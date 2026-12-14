@@ -17,14 +17,6 @@ export {
   type SessionToolTarget
 } from './sessionToolResult'
 export {
-  getTaskActiveText,
-  getTaskId,
-  getTaskTitle,
-  isDeletedTaskStatus,
-  isTaskRecord,
-  normalizeTaskStatus
-} from './taskData'
-export {
   getCanonicalCoreDisplayToolName,
   isValidAgentToolsType,
   renderCanonicalTool,
@@ -32,5 +24,4 @@ export {
   toolRenderers
 } from './toolRendererRegistry'
 export { UnknownToolRenderer } from './UnknownToolRenderer'
-export { TaskListView } from './TaskTool'
 export { TerminalOutput } from './TerminalOutput'

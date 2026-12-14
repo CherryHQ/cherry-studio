@@ -691,7 +691,7 @@ const AgentComposerInner = ({
     !isStreaming &&
     !quotaExhaustion &&
     !(model && isManagedCherryCloudModel(model.providerId))
-  const { updateSession } = useUpdateSession()
+  const { updateSession, reassignSessionAgent } = useUpdateSession()
   const scope = TopicType.Session
   const config = getComposerToolConfig(scope)
   const { files, isExpanded, selectedKnowledgeBases } = useComposerToolState()
@@ -1355,9 +1355,9 @@ const AgentComposerInner = ({
         await onAgentChange(nextAgentId)
         return
       }
-      await updateSession({ id: sessionId, agentId: nextAgentId }, { showSuccessToast: false })
+      await reassignSessionAgent(sessionId, nextAgentId)
     },
-    [agentId, onAgentChange, sessionId, updateSession]
+    [agentId, onAgentChange, reassignSessionAgent, sessionId]
   )
 
   const handleCreateEmptySession = useCallback(() => {

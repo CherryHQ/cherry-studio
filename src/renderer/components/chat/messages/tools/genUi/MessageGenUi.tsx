@@ -5,7 +5,10 @@ import { Skeleton } from '@cherrystudio/ui'
 import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
 import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
+import ImageViewer from '@renderer/components/ImageViewer'
 import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { toFileUrl } from '@shared/utils/file'
 
 import { useMessagePartsScopeId } from '../../blocks/MessagePartsContext'
 import { useOptionalMessageListActions, useOptionalMessageListGenerating } from '../../MessageListProvider'
@@ -17,14 +20,31 @@ interface Props {
   toolResponse: McpToolResponse | NormalToolResponse
 }
 
+function isStreaming({ status }: McpToolResponse | NormalToolResponse): boolean {
+  return status === 'pending' || status === 'streaming'
+}
+
 /** A `render_ui` call drawn as part of the reply. */
 export function MessageGenUi({ toolResponse }: Props) {
   const { t } = useTranslation()
   const deferredResponse = useDeferredValue(toolResponse)
   const input = useMemo(() => readGenUiInput(deferredResponse), [deferredResponse])
-  const streaming = toolResponse.status === 'pending' || toolResponse.status === 'streaming'
 
-  const sendMessage = useOptionalMessageListActions()?.sendMessage
+  const actions = useOptionalMessageListActions()
+  const sendMessage = actions?.sendMessage
+  const resolvePath = actions?.resolvePath
+  const resolveImagePath = useMemo(
+    () =>
+      resolvePath &&
+      ((path: string) => {
+        try {
+          return toFileUrl(AbsoluteFilePathSchema.parse(resolvePath(path)))
+        } catch {
+          return undefined
+        }
+      }),
+    [resolvePath]
+  )
   const generating = useOptionalMessageListGenerating()
   const [sending, setSending] = useState(false)
   const onSend = useCallback(
@@ -55,10 +75,14 @@ export function MessageGenUi({ toolResponse }: Props) {
       input={input}
       interactive={toolResponse.status === 'done' && !generating && !sending && sendMessage !== undefined}
       missingFieldHint={t('chat.genUi.missingFieldHint')}
+      // The deferred response can still be a partial input after the call has finished.
+      streaming={isStreaming(deferredResponse)}
       onSend={onSend}
+      resolveImagePath={resolveImagePath}
+      imageComponent={ImageViewer}
       initialValues={initialValues}
       onValuesChange={saveDraft}
-      fallback={streaming ? <Skeleton className="my-2 h-24 w-full rounded-lg" /> : null}
+      fallback={isStreaming(toolResponse) ? <Skeleton className="my-2 h-24 w-full rounded-lg" /> : null}
     />
   )
 }
