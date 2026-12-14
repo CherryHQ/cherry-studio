@@ -17,7 +17,9 @@ import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentChannelTable, agentChannelTaskTable } from '@data/db/schemas/agentChannel'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
 import { jobTable } from '@data/db/schemas/job'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentProviderService } from '@data/services/AgentProviderService'
@@ -76,7 +78,9 @@ vi.mock('../runAgentTask', () => ({ runAgentTask: vi.fn(async () => ({})) }))
 
 import { AgentJobsService } from '../AgentJobsService'
 import { AgentLifecycleService } from '../AgentLifecycleService'
+import { AGENT_TASK_RUN_RETENTION_JOB, agentTaskRunRetentionJobHandler } from '../agentTaskRunRetentionJobHandler'
 import { runAgentTask } from '../runAgentTask'
+import { workspaceEnvironmentService } from '../WorkspaceEnvironmentService'
 
 const AGENT_ID = 'agent-1'
 const OTHER_AGENT_ID = 'agent-2'
@@ -99,7 +103,7 @@ describe('AgentJobsService', () => {
   let lifecycle: AgentLifecycleService
   const runtime = {
     isSessionBusy: () => false,
-    isSessionBusyForArchive: vi.fn(() => false),
+    isSessionBusyForArchive: vi.fn<(sessionId: string) => boolean>(() => false),
     closeSession: async () => {},
     closeSessionForArchive: vi.fn(async () => {}),
     cancelSessionForks: async () => {},
@@ -183,7 +187,8 @@ describe('AgentJobsService', () => {
             withDispatchLock: (_id: string, fn: () => unknown) => fn(),
             hasUnsettledTopicWork: () => false,
             pauseRuntimeTurn: () => {},
-            abortAndDrain: async () => {}
+            abortAndDrain: async () => {},
+            whenTerminalDispatchSettled: async () => {}
           }
         case 'AgentWorkspaceStorageService':
           return { restoreWorkspaces: async (_workspaces: unknown[], activate: () => unknown) => activate() }
@@ -1975,6 +1980,192 @@ describe('AgentJobsService', () => {
     it('run fires an owned task', async () => {
       const task = service.createTask(AGENT_ID, form)
       expect(await service.runTask(AGENT_ID, task.id)).toBe(true)
+    })
+  })
+
+  describe('run retention', () => {
+    const DAY = 86_400_000
+    const sessionRow = (id: string) => dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, id)).get()
+    const runRows = (taskId: string) =>
+      dbh.db.select().from(agentTaskRunTable).where(eq(agentTaskRunTable.taskId, taskId)).all()
+
+    function seedRunSession(taskId: string, workspaceId?: string) {
+      return agentSessionService.create(
+        {
+          agentId: AGENT_ID,
+          name: 'run',
+          workspace: workspaceId ? { type: 'shared', workspaceId } : { type: 'system' }
+        },
+        'background',
+        taskId
+      )
+    }
+
+    function seedRun(id: string, taskId: string, values: Partial<typeof agentTaskRunTable.$inferInsert> = {}) {
+      const at = Date.now() - DAY
+      dbh.db
+        .insert(agentTaskRunTable)
+        .values({
+          id,
+          taskId,
+          agentId: AGENT_ID,
+          trigger: 'schedule',
+          status: 'completed',
+          scheduledAt: at,
+          finishedAt: at,
+          ...values
+        })
+        .run()
+    }
+
+    // Catches a deleted task leaving run sessions or records behind, failing on a run still stopping, or taking report conversations.
+    it('deletes a task with its run sessions and records and keeps its report conversations (AC17)', async () => {
+      const task = service.createTask(AGENT_ID, form)
+      const bound = agentSessionService.create(
+        { agentId: AGENT_ID, name: 'bound', workspace: { type: 'system' } },
+        'conversation',
+        task.id
+      )
+      const run = seedRunSession(task.id, bound.workspaceId)
+      const report = agentSessionService.create({
+        agentId: AGENT_ID,
+        name: 'report',
+        workspace: { type: 'shared', workspaceId: run.workspaceId }
+      })
+      seedRun('run', task.id, { runSessionId: run.id, report: 'relayed', reportSessionId: report.id })
+      seedRun('missed', task.id, { status: 'missed', trigger: 'missed', missedCount: 2 })
+      runtime.isSessionBusyForArchive.mockImplementation((id) => id === run.id)
+
+      expect(await service.deleteTask(AGENT_ID, task.id)).toBe(true)
+
+      expect(sessionRow(run.id)).toBeUndefined()
+      expect(sessionRow(bound.id)?.deletedAt).toEqual(expect.any(Number))
+      expect(sessionRow(report.id)?.deletedAt).toBeNull()
+      expect(runRows(task.id)).toEqual([])
+    })
+
+    // Catches a completed run's session waiting for the sweep, a failed one lost before its 7 days, or a busy one torn down.
+    it('deletes a completed run session right after the run and keeps failed and busy ones', async () => {
+      const task = service.createTask(AGENT_ID, form)
+      const completed = seedRunSession(task.id)
+      const failed = seedRunSession(task.id)
+      const busy = seedRunSession(task.id)
+      seedRun('completed', task.id, { runSessionId: completed.id })
+      seedRun('failed', task.id, { runSessionId: failed.id, status: 'failed' })
+      seedRun('busy', task.id, { runSessionId: busy.id })
+      runtime.isSessionBusyForArchive.mockImplementation((id: string) => id === busy.id)
+
+      for (const runId of ['completed', 'failed', 'busy']) service.releaseRunSession(runId)
+      await service.drainInFlight({ timeoutMs: 5000 })
+
+      expect(sessionRow(completed.id)).toBeUndefined()
+      expect(sessionRow(failed.id)).toBeDefined()
+      expect(sessionRow(busy.id)).toBeDefined()
+      expect(new Map(runRows(task.id).map((row) => [row.id, row.runSessionId]))).toEqual(
+        new Map([
+          ['completed', null],
+          ['failed', failed.id],
+          ['busy', busy.id]
+        ])
+      )
+    })
+
+    // Catches a run session's environment outliving it: nobody is asked about it, unlike a user's deletion.
+    it('releases the environment of a deleted run session that no other session uses', async () => {
+      const release = vi.spyOn(workspaceEnvironmentService, 'releaseUnreferenced').mockResolvedValue()
+      const task = service.createTask(AGENT_ID, form)
+      const run = seedRunSession(task.id)
+      dbh.db
+        .insert(agentWorkspaceEnvironmentTable)
+        .values({
+          id: 'env-run',
+          workspaceId: run.workspaceId,
+          name: 'Env',
+          path: '/tmp/env/run',
+          pluginId: 'plugin',
+          provisionerId: 'provisioner'
+        })
+        .run()
+      dbh.db.update(agentSessionTable).set({ environmentId: 'env-run' }).where(eq(agentSessionTable.id, run.id)).run()
+      seedRun('completed', task.id, { runSessionId: run.id })
+
+      service.releaseRunSession('completed')
+      await service.drainInFlight({ timeoutMs: 5000 })
+
+      expect(sessionRow(run.id)).toBeUndefined()
+      expect(release).toHaveBeenCalledWith(['env-run'])
+      release.mockRestore()
+    })
+
+    // Catches the sweep deleting a session too early, stopping at a busy one, or keeping records forever.
+    it('sweeps expired run sessions one at a time and purges old records', async () => {
+      const task = service.createTask(AGENT_ID, form)
+      const sessions = Object.fromEntries(
+        ['leftover', 'busy', 'failedOld', 'failedNew'].map((name) => [name, seedRunSession(task.id).id])
+      )
+      seedRun('a-busy', task.id, { runSessionId: sessions.busy })
+      seedRun('b-leftover', task.id, { runSessionId: sessions.leftover })
+      seedRun('c-failed-old', task.id, {
+        runSessionId: sessions.failedOld,
+        status: 'failed',
+        finishedAt: Date.now() - 8 * DAY
+      })
+      seedRun('d-failed-new', task.id, {
+        runSessionId: sessions.failedNew,
+        status: 'failed',
+        finishedAt: Date.now() - 6 * DAY
+      })
+      seedRun('e-old', task.id, { scheduledAt: Date.now() - 181 * DAY })
+      runtime.isSessionBusyForArchive.mockImplementation((id: string) => id === sessions.busy)
+
+      await expect(
+        agentTaskRunRetentionJobHandler.execute({
+          jobId: 'sweep',
+          input: {},
+          signal: new AbortController().signal
+        } as never)
+      ).resolves.toEqual({ deletedSessions: 2, deferredSessions: 1, purgedRecords: 1 })
+
+      expect(sessionRow(sessions.leftover)).toBeUndefined()
+      expect(sessionRow(sessions.failedOld)).toBeUndefined()
+      expect(sessionRow(sessions.busy)).toBeDefined()
+      expect(sessionRow(sessions.failedNew)).toBeDefined()
+      expect(
+        runRows(task.id)
+          .map((row) => row.id)
+          .sort()
+      ).toEqual(['a-busy', 'b-leftover', 'c-failed-old', 'd-failed-new'])
+    })
+
+    // Catches a sweep that handles one batch a day while expired sessions pile up behind it.
+    it('sweeps past a full batch of expired run sessions', async () => {
+      const task = service.createTask(AGENT_ID, form)
+      const bound = agentSessionService.create(
+        { agentId: AGENT_ID, name: 'bound', workspace: { type: 'system' } },
+        'conversation',
+        task.id
+      )
+      for (let index = 0; index < 51; index++) {
+        const run = seedRunSession(task.id, bound.workspaceId)
+        seedRun(`run-${String(index).padStart(2, '0')}`, task.id, { runSessionId: run.id })
+      }
+
+      await expect(
+        agentTaskRunRetentionJobHandler.execute({
+          jobId: 'sweep',
+          input: {},
+          signal: new AbortController().signal
+        } as never)
+      ).resolves.toMatchObject({ deletedSessions: 51, deferredSessions: 0 })
+      expect(runRows(task.id).every((row) => row.runSessionId === null)).toBe(true)
+    })
+
+    // Catches one more sweep schedule row on every launch.
+    it('registers the daily sweep once across launches', () => {
+      const register = (service as unknown as { registerRunRetention(): void }).registerRunRetention.bind(service)
+      register()
+      register()
+      expect(jobScheduleService.listAll({ type: AGENT_TASK_RUN_RETENTION_JOB })).toHaveLength(1)
     })
   })
 })

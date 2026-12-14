@@ -13,6 +13,7 @@ sources:
   - src/main/ai/agents/runAgentTask.ts
   - src/main/ai/agents/taskRunSession.ts
   - src/main/ai/agents/taskRunResult.ts
+  - src/main/ai/agents/agentTaskRunRetentionJobHandler.ts
   - src/main/ai/agents/heartbeatSchedule.ts
   - src/shared/ai/agentHeartbeat.ts
   - src/main/ai/runtime/types.ts
@@ -214,6 +215,19 @@ invalidation when acceptance or settlement commits. A report whose delivery is n
 accepted is `undelivered` and stays only in the run session. Channels
 the task subscribes for its Agent receive the relay reply; the run's own stream
 reaches no channel. A run failure still sends the `[Task failed]` notice.
+
+Run sessions do not outlive their use. Once a run completes and its report is accepted,
+or it had none, `AgentJobsService.releaseRunSession` deletes its session through
+`AgentLifecycleService.deleteRunSessionsPermanently`. The delivery names its sender
+only by a soft reference, so it is still relayed and shown. The session of a run that
+did not complete, or whose report was `undelivered`, stays for 7 days so the failure
+can be read from the run record. A run replayed after a crash links a new session and
+deletes the one it replaces. The daily `agent.task-run-retention` job deletes those
+sessions and any completed run session that a busy runtime or a crash left behind. It
+deletes them one at a time, so a busy session waits for the next sweep without holding
+back the rest. It also deletes audit rows older than 180 days once their run session is
+gone, or when they point at a conversation from before run sessions. Retention only
+deletes background sessions, never a bound or report conversation.
 
 `AgentSessionService.listByCursor` also requires an internal `ordinary` or
 `all-conversations` scope. Desktop DataApi chooses ordinary discovery; remote

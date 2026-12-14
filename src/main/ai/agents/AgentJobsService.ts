@@ -32,6 +32,11 @@ import { KeyedMutex } from '@shared/utils/async'
 import { agentArchiveWorkspaceJobHandler } from './agentArchiveWorkspaceJobHandler'
 import { agentDataDirectoryPath, assertAgentStorageDirectory } from './agentDataDirectory'
 import { agentTaskJobHandler, runManualFire } from './agentTaskJobHandler'
+import {
+  AGENT_TASK_RUN_RETENTION_JOB,
+  agentTaskRunRetentionJobHandler,
+  deleteRunSession
+} from './agentTaskRunRetentionJobHandler'
 import { readHeartbeat } from './heartbeat'
 import { readHeartbeatDocument, writeHeartbeatDocument } from './heartbeatDocument'
 import {
@@ -203,6 +208,7 @@ export class AgentJobsService extends BaseService {
     this.heartbeatAbort = new AbortController()
     application.get('JobManager').registerHandler('agent.task', agentTaskJobHandler)
     application.get('JobManager').registerHandler('agent.archive-system-workspace', agentArchiveWorkspaceJobHandler)
+    application.get('JobManager').registerHandler(AGENT_TASK_RUN_RETENTION_JOB, agentTaskRunRetentionJobHandler)
 
     // Creation events cover both new agents and restored built-ins.
     this.registerDisposable(
@@ -231,6 +237,7 @@ export class AgentJobsService extends BaseService {
 
   protected override onAllReady(): void {
     this.reconcileRunAudit()
+    this.registerRunRetention()
     // Startup repair pass for migrated rows and producer-less agents (#19203) —
     // scheduled, not run: onAllReady is fire-and-forget for the framework.
     const handle = setTimeout(() => {
@@ -248,6 +255,34 @@ export class AgentJobsService extends BaseService {
     } catch (error) {
       logger.warn('Task run audit reconciliation failed', { error })
     }
+  }
+
+  private registerRunRetention(): void {
+    const jobs = application.get('JobManager')
+    // registerJobSchedule persists a row per call, so register only once.
+    if (jobs.getJobSchedule(AGENT_TASK_RUN_RETENTION_JOB)) return
+    jobs.registerJobSchedule({
+      type: AGENT_TASK_RUN_RETENTION_JOB,
+      trigger: { kind: 'cron', expr: '30 3 * * *' },
+      jobInputTemplate: {},
+      catchUpPolicy: { kind: 'after-startup', minutes: 5 }
+    })
+  }
+
+  /**
+   * Delete a completed run's session in the background once its report was accepted for
+   * delivery or the run ended without one. A busy session is left to the retention sweep.
+   */
+  releaseRunSession(runId: string): void {
+    if (this.isShuttingDown) return
+    const sessionId = agentTaskRunService.getReleasableRunSessionId(runId)
+    if (sessionId) this.trackWork(deleteRunSession(sessionId))
+  }
+
+  /** Delete a run session its run no longer links to. */
+  discardRunSession(sessionId: string): void {
+    if (this.isShuttingDown) return
+    this.trackWork(deleteRunSession(sessionId))
   }
 
   protected async onStop(): Promise<void> {

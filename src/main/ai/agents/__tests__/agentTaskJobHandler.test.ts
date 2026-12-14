@@ -88,6 +88,7 @@ describe('AgentTaskJobHandler', () => {
   const dbh = setupTestDatabase()
   const updateTxSpy = vi.fn((tx, id, patch) => jobScheduleService.updateTx(tx, id, patch))
   const syncTimerSpy = vi.fn()
+  const releaseRunSession = vi.fn()
 
   beforeEach(() => {
     vi.mocked(application.get).mockImplementation((name: string) => {
@@ -95,10 +96,12 @@ describe('AgentTaskJobHandler', () => {
       if (name === 'JobManager')
         return { updateJobScheduleTx: updateTxSpy, syncJobScheduleTimerById: syncTimerSpy } as never
       if (name === 'DbService') return MockMainDbServiceExport.dbService as never
+      if (name === 'AgentJobsService') return { releaseRunSession } as never
       throw new Error(`Unexpected application.get('${name}')`)
     })
     updateTxSpy.mockClear()
     syncTimerSpy.mockReset()
+    releaseRunSession.mockReset()
     dbh.db
       .insert(jobScheduleTable)
       .values({
@@ -377,6 +380,18 @@ describe('AgentTaskJobHandler', () => {
       await agentTaskJobHandler.onSettled?.(makeSettled({ status }))
 
       expect(vi.mocked(agentTaskService.notifyRunChange).mock.calls).toEqual([['s1', 'job-1', 'projection']])
+    })
+
+    // Catches a completed run's session waiting for the sweep, or a failed run's session lost before its 7 days.
+    it.each([
+      ['completed', true],
+      ['failed', false],
+      ['cancelled', false]
+    ] as const)('releases the run session of a %s run: %s', async (status, released) => {
+      vi.mocked(jobService.listRecentTerminalByScheduleId).mockReturnValueOnce([])
+      await agentTaskJobHandler.onSettled?.(makeSettled({ status }))
+
+      expect(releaseRunSession.mock.calls).toEqual(released ? [['job-1']] : [])
     })
 
     it('does not act when the failed job has no scheduleId (ad-hoc enqueue)', async () => {

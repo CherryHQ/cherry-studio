@@ -1,4 +1,4 @@
-import { setupTestDatabase } from '@test-helpers/db'
+import { seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 
@@ -204,6 +204,22 @@ describe('AgentTaskRunService', () => {
     expect(agentTaskRunService.isRunSession('heartbeat-session')).toBe(false)
   })
 
+  // Catches a crash replay that relinks its run and loses the first attempt's session to every sweep.
+  it('returns the run session a replayed run replaces', () => {
+    const taskId = seedTask()
+    seedSession('first-attempt', 'background')
+    seedSession('second-attempt', 'background')
+    const facts = agentTaskRunFactsFromJob(seedJob('job-1', taskId))!
+    dbh.db.transaction((tx) => agentTaskRunService.recordStartedTx(tx, facts, 2000))
+    const link = (sessionId: string) =>
+      dbh.db.transaction((tx) => agentTaskRunService.recordRunSessionTx(tx, 'job-1', sessionId, null))
+
+    expect(link('first-attempt')).toBeNull()
+    expect(link('first-attempt')).toBeNull()
+    expect(link('second-attempt')).toBe('first-attempt')
+    expect(records(taskId)[0].runSessionId).toBe('second-attempt')
+  })
+
   // AC8: catches overlapping runs of one task both starting, and a stale record blocking every later run.
   it('coalesces a start while another run of the task is running', () => {
     const taskId = seedTask()
@@ -388,5 +404,108 @@ describe('AgentTaskRunService', () => {
     expect(agentTaskRunFactsFromJob(heartbeat)).toBeNull()
     expect(dbh.db.transaction((tx) => agentTaskRunService.reconcileWithJobsTx(tx))).toBe(0)
     expect(records(taskId)).toEqual([])
+  })
+
+  describe('retention', () => {
+    const DAY = 86_400_000
+    const now = 1000 * DAY
+
+    function seedRun(id: string, taskId: string, values: Partial<typeof agentTaskRunTable.$inferInsert> = {}): void {
+      dbh.db
+        .insert(agentTaskRunTable)
+        .values({
+          id,
+          taskId,
+          agentId: 'agent-1',
+          trigger: 'schedule',
+          status: 'completed',
+          scheduledAt: now - DAY,
+          finishedAt: now - DAY,
+          ...values
+        })
+        .run()
+    }
+
+    function reportMessage(): string {
+      seedSession('report')
+      return seedSessionRoot(dbh.db, 'report')
+    }
+
+    type RunValues = Partial<typeof agentTaskRunTable.$inferInsert>
+    // Catches deleting the only copy of a report that never reached a conversation, and deleting a conversation.
+    it.each<[string, boolean, RunValues | (() => RunValues)]>([
+      ['a completed run without a report', true, {}],
+      ['a completed run whose report was accepted', true, { report: 'pending' }],
+      ['a completed run whose report was relayed', true, { report: 'relayed' }],
+      [
+        'a completed run whose accepted report failed to relay',
+        true,
+        () => ({ report: 'relay-failed', reportMessageId: reportMessage() })
+      ],
+      ['a completed run whose report was never accepted', false, { report: 'undelivered' }],
+      ['a failed run', false, { status: 'failed' }],
+      ['a run in a conversation', false, { runSessionId: 'conversation' }]
+    ])('releases the session of %s right away: %s', (_label, releasable, values) => {
+      const taskId = seedTask()
+      seedSession('run', 'background')
+      seedSession('conversation')
+      seedRun('run-1', taskId, { runSessionId: 'run', ...(typeof values === 'function' ? values() : values) })
+      expect(agentTaskRunService.getReleasableRunSessionId('run-1')).toBe(releasable ? 'run' : null)
+    })
+
+    // Catches retention deleting a session too early, never, or while its run is still going.
+    it('lists releasable run sessions and those of other settled runs past the retention window', () => {
+      const taskId = seedTask()
+      const cases: Array<[string, Partial<typeof agentTaskRunTable.$inferInsert>]> = [
+        ['completed', {}],
+        ['failed-old', { status: 'failed', finishedAt: now - 8 * DAY }],
+        ['failed-new', { status: 'failed', finishedAt: now - 6 * DAY }],
+        ['interrupted-old', { status: 'interrupted', finishedAt: null, scheduledAt: now - 8 * DAY }],
+        ['running-old', { status: 'running', finishedAt: null, scheduledAt: now - 8 * DAY }],
+        ['trashed-old', { status: 'failed', finishedAt: now - 8 * DAY }]
+      ]
+      for (const [id, values] of cases) {
+        seedSession(id, 'background')
+        seedRun(`run-${id}`, taskId, { runSessionId: id, ...values })
+      }
+      dbh.db.update(agentSessionTable).set({ deletedAt: now }).where(eq(agentSessionTable.id, 'trashed-old')).run()
+
+      const retainedBefore = now - 7 * DAY
+      expect(agentTaskRunService.listExpiredRunSessions(retainedBefore, { limit: 10 })).toEqual([
+        { runId: 'run-completed', sessionId: 'completed' },
+        { runId: 'run-failed-old', sessionId: 'failed-old' },
+        { runId: 'run-interrupted-old', sessionId: 'interrupted-old' }
+      ])
+      expect(
+        agentTaskRunService.listExpiredRunSessions(retainedBefore, { limit: 1, afterRunId: 'run-completed' })
+      ).toEqual([{ runId: 'run-failed-old', sessionId: 'failed-old' }])
+    })
+
+    // Catches the audit purge dropping recent records, orphaning a run session no sweep would find again,
+    // or keeping forever a record of a run from before run sessions.
+    it('purges records planned before the cutoff once their run session is gone', () => {
+      const taskId = seedTask()
+      seedSession('kept', 'background')
+      seedSession('legacy-conversation')
+      seedRun('old', taskId, { scheduledAt: now - 181 * DAY })
+      seedRun('old-with-session', taskId, { scheduledAt: now - 181 * DAY, runSessionId: 'kept' })
+      seedRun('old-in-conversation', taskId, { scheduledAt: now - 181 * DAY, runSessionId: 'legacy-conversation' })
+      seedRun('recent', taskId, { scheduledAt: now - 179 * DAY })
+
+      expect(
+        dbh.db
+          .transaction((tx) => agentTaskRunService.purgeExpiredTx(tx, now - 180 * DAY, 10))
+          .map((run) => run.id)
+          .sort()
+      ).toEqual(['old', 'old-in-conversation'])
+      expect(
+        dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'legacy-conversation')).get()
+      ).toBeDefined()
+      expect(
+        records(taskId)
+          .map((run) => run.id)
+          .sort()
+      ).toEqual(['old-with-session', 'recent'])
+    })
   })
 })

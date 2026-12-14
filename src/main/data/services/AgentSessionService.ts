@@ -670,13 +670,13 @@ export class AgentSessionService {
   }
 
   /** Read all task-owned sessions, including non-reusing runs whose jobs were collected. */
-  listTaskSessionIds(taskScheduleId: string): string[] {
+  listTaskSessionIds(taskScheduleId: string, type?: AgentSessionType): string[] {
     return application
       .get('DbService')
       .getDb()
       .select({ id: sessionsTable.id })
       .from(sessionsTable)
-      .where(eq(sessionsTable.taskId, taskScheduleId))
+      .where(and(eq(sessionsTable.taskId, taskScheduleId), type ? eq(sessionsTable.type, type) : undefined))
       .all()
       .map((row) => row.id)
   }

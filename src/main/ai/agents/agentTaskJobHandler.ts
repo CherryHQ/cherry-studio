@@ -174,6 +174,7 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput> = {
         .withWriteTx((tx) =>
           agentTaskService.completeMissedRunTx(tx, event.scheduleId!, event.jobId, Date.now(), event.output)
         )
+      application.get('AgentJobsService').releaseRunSession(event.jobId)
     }
     if (event.scheduleId) {
       agentTaskService.notifyRunChange(event.scheduleId, event.jobId, 'projection')

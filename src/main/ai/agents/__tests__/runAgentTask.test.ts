@@ -26,6 +26,7 @@ const {
   mockUpdateJobScheduleTx,
   mockSyncJobScheduleTimerById,
   mockAssertAgentStorageDirectory,
+  mockDiscardRunSession,
   captured
 } = vi.hoisted(() => {
   const captured: { listeners: Array<Record<string, (arg?: unknown) => void>> } = { listeners: [] }
@@ -38,6 +39,7 @@ const {
       return { mode: 'started' as const }
     }),
     mockOpenRunSession: vi.fn(),
+    mockDiscardRunSession: vi.fn(),
     mockAcceptDelivery: vi.fn(),
     mockAcceptWithNewSession: vi.fn(),
     mockUpdateJobScheduleTx: vi.fn(),
@@ -54,7 +56,7 @@ vi.mock('@application', async () => {
     // streaming path (post heartbeat-skip) reads both, so wire minimal stubs here.
     ChannelManager: { getAdapter: mockGetAdapter },
     AiStreamManager: { abort: mockAbort, removeListener: mockRemoveListener },
-    AgentJobsService: { syncHeartbeat: syncHeartbeatScheduleMock },
+    AgentJobsService: { syncHeartbeat: syncHeartbeatScheduleMock, discardRunSession: mockDiscardRunSession },
     AgentSessionDeliveryService: { accept: mockAcceptDelivery, acceptWithNewSession: mockAcceptWithNewSession },
     // An untrusted agent directory pauses its heartbeat schedule.
     JobManager: {
@@ -463,6 +465,16 @@ describe('runAgentTask', () => {
         `Task run session sess-new could not start (${reason})`
       )
       expect(mockAbort).not.toHaveBeenCalled()
+    })
+
+    // Catches a run replayed after a crash that leaves its first session for no sweep to find.
+    it('discards the session a replayed run replaces', async () => {
+      vi.mocked(agentTaskRunService.recordRunSessionTx).mockReturnValueOnce('first-attempt')
+      mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null })
+
+      await runToCompletion({})
+
+      expect(mockDiscardRunSession).toHaveBeenCalledWith('first-attempt')
     })
 
     // Catches a session opened for a run cancelled meanwhile that never reaches its audit row, so retention misses it.

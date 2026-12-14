@@ -438,9 +438,11 @@ function formatFireTime(iso: string): string {
 /** Best effort: the settled outcome links the session and its context again from job metadata. */
 function recordRunSession(jobId: string, sessionId: string, context: AgentTaskRunContext | null): void {
   try {
-    application
+    const replaced = application
       .get('DbService')
       .withWriteTx((tx) => agentTaskRunService.recordRunSessionTx(tx, jobId, sessionId, context))
+    // A run replayed after a crash replaces its first session, which nothing else would find again.
+    if (replaced) application.get('AgentJobsService').discardRunSession(replaced)
   } catch (error) {
     logger.warn('Failed to link the task run to its session', { jobId, sessionId, error })
   }
