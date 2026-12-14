@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   registryResolve: vi.fn(),
   remove: vi.fn(),
   reorder: vi.fn(),
+  openSettingsTab: vi.fn(),
   setSidebarWidth: vi.fn(),
   lastVisibleWidth: 50,
   setLastVisibleWidth: vi.fn(),
@@ -64,6 +65,7 @@ vi.mock('@renderer/hooks/useOpenReleaseNotes', () => ({ useOpenReleaseNotes: () 
 vi.mock('@renderer/hooks/useSidebarShortcuts', () => ({
   useSidebarShortcuts: () => ({ shortcuts: mocks.shortcuts, remove: mocks.remove, reorder: mocks.reorder })
 }))
+vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: mocks.openSettingsTab }))
 vi.mock('../sidebarShortcuts', () => ({
   useSidebarNavigationSnapshot: () => ({ url: '/' }),
   useResolvedSidebarShortcuts: () => mocks.resolutions,
@@ -284,28 +286,26 @@ describe('app Sidebar', () => {
     expect(screen.queryByLabelText('sidebar.account_menu')).not.toBeInTheDocument()
   })
 
-  it.each([
-    { isMac: false, isFullscreen: false, width: 170 },
-    { isMac: false, isFullscreen: false, width: 50 },
-    { isMac: false, isFullscreen: false, width: 0 },
-    { isMac: true, isFullscreen: true, width: 170 },
-    { isMac: true, isFullscreen: true, width: 50 },
-    { isMac: true, isFullscreen: true, width: 0 }
-  ])(
-    'keeps the account menu as the settings entry on macOS=$isMac fullscreen=$isFullscreen at sidebar width $width',
-    async ({ isMac, isFullscreen, width }) => {
-      mocks.isMac = isMac
-      mocks.isWin = !isMac
+  describe.each(['macOS', 'Windows', 'Linux'] as const)('%s sidebar settings', (platform) => {
+    it.each([170, 50, 0])('keeps the account menu and exposes settings as appropriate at width %s', async (width) => {
+      mocks.isMac = platform === 'macOS'
+      mocks.isWin = platform === 'Windows'
       mocks.sidebarWidth = width
       const user = userEvent.setup()
-      render(<Sidebar isFullscreen={isFullscreen} />)
+      render(<Sidebar isFullscreen={mocks.isMac} />)
       if (width === 0) fireEvent.mouseEnter(screen.getByTestId('docked-sidebar'))
       const sidebar = screen.getByTestId(width === 0 ? 'floating-sidebar' : 'docked-sidebar')
-      expect(within(sidebar).queryByRole('button', { name: 'settings.title' })).not.toBeInTheDocument()
+      if (mocks.isMac || width === 0) {
+        expect(within(sidebar).queryByRole('button', { name: 'settings.title' })).not.toBeInTheDocument()
+      } else {
+        const footer = within(sidebar).getByTestId('sidebar-footer-user')
+        await user.click(within(footer).getByRole('button', { name: 'settings.title' }))
+        expect(mocks.openSettingsTab).toHaveBeenCalledOnce()
+      }
       await user.click(within(sidebar).getByRole('button', { name: 'User' }))
       expect(screen.getByLabelText('sidebar.account_menu')).toBeVisible()
-    }
-  )
+    })
+  })
 
   it('shows unread state on the account trigger without clearing it when opening the menu', async () => {
     mocks.hasUnread = true

@@ -17,7 +17,7 @@ import { cn } from '@renderer/utils/style'
 import { getSidebarLayout } from '../Sidebar'
 import { WindowControls } from '../WindowControls'
 import { openLaunchpadInNewTab } from './launchpadTab'
-import { ShellTabBarActions } from './ShellTabBarActions'
+import { ShellTabBarActions, TabBarAccountMenu } from './ShellTabBarActions'
 import { TabIcon } from './TabIcon'
 import { useTabDrag } from './useTabDrag'
 
@@ -948,6 +948,7 @@ export const AppShellTabBar = ({
           isMacTransparentWindow ? 'bg-transparent' : 'shell-navigation-surface',
           'pl-0'
         )}>
+        {!isMac && isSidebarHidden && !isFocusedTab && <TabBarAccountMenu align="start" />}
         {/* Tab buttons are no-drag; empty tabbar space remains available for moving the window. */}
         <div
           ref={stripRef}

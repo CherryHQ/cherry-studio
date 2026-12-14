@@ -6,11 +6,13 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@data/CacheService'
+import type * as Platform from '@renderer/utils/platform'
 
 const { mocks, updateState } = vi.hoisted(() => ({
   mocks: {
     showSearchPopup: vi.fn(),
-    showUpdatePopup: vi.fn()
+    showUpdatePopup: vi.fn(),
+    isMac: true
   },
   updateState: {
     available: false,
@@ -32,6 +34,13 @@ vi.unmock('@data/hooks/useCache')
 
 vi.mock('@renderer/hooks/useAppUpdateState', () => ({
   useAppUpdateState: () => ({ appUpdateState: updateState, updateAppUpdateState: vi.fn() })
+}))
+
+vi.mock('@renderer/utils/platform', async (importOriginal) => ({
+  ...(await importOriginal<typeof Platform>()),
+  get isMac() {
+    return mocks.isMac
+  }
 }))
 
 vi.mock('@renderer/components/GlobalSearch/GlobalSearchPopup', () => ({
@@ -76,6 +85,7 @@ afterEach(() => {
   cleanup()
   vi.clearAllMocks()
   MockCacheUtils.resetMocks()
+  mocks.isMac = true
   updateState.available = false
   updateState.downloaded = false
   updateState.info = null
@@ -146,6 +156,14 @@ describe('ShellTabBarActions', () => {
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('menu', { name: 'Account menu' })).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()
+  })
+
+  it('leaves the non-macOS account menu out of the right action area when the sidebar is hidden', () => {
+    mocks.isMac = false
+    cacheService.setPersist('ui.sidebar.width', 0)
+    render(<ShellTabBarActions />)
+
+    expect(screen.queryByRole('button', { name: 'Account menu' })).not.toBeInTheDocument()
   })
 
   it.each([50, 170])('leaves the account menu to the sidebar at width %s', (width) => {

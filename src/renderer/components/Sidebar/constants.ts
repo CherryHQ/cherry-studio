@@ -1,4 +1,4 @@
-import { isMac, isWin } from '@renderer/utils/platform'
+import { isMac } from '@renderer/utils/platform'
 
 import type { SidebarLayout } from './types'
 
@@ -8,8 +8,13 @@ export const SIDEBAR_MAX_WIDTH = 280
 export const SIDEBAR_HIDDEN_THRESHOLD = 20
 export const SIDEBAR_FULL_THRESHOLD = 120
 
+export const SIDEBAR_ICON_PRESENTATION = {
+  full: { slotSize: 18, glyphSize: 16 },
+  icon: { slotSize: 24, glyphSize: 18 }
+} as const
+
 export function isSidebarAccountInFooter(): boolean {
-  return isMac || isWin
+  return isMac
 }
 
 export function getSidebarLayout(width: number): SidebarLayout {

@@ -11,6 +11,7 @@ import GlobalSearchPopup, { preloadGlobalSearchPanel } from '@renderer/component
 import { getSidebarLayout, UserAvatar } from '@renderer/components/Sidebar'
 import { useAppUpdateState } from '@renderer/hooks/useAppUpdateState'
 import useAvatar from '@renderer/hooks/useAvatar'
+import { isMac } from '@renderer/utils/platform'
 
 import { WindowControls } from '../WindowControls'
 import { UserAccountMenu } from './UserAccountMenu'
@@ -52,21 +53,21 @@ export function AppUpdateButton({ placement = 'bottom' }: { placement?: 'top' | 
   )
 }
 
-function TabBarAccountMenu() {
+export function TabBarAccountMenu({ align }: { align: 'start' | 'end' }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [userName] = usePreference('app.user.name')
   const avatar = useAvatar()
 
   return (
-    <UserAccountMenu open={open} onOpenChange={setOpen} align="end">
+    <UserAccountMenu open={open} onOpenChange={setOpen} align={align}>
       <DropdownMenuTrigger asChild data-notification-anchor="left" data-navigation-account="tabs">
         <Button
           type="button"
           variant="ghost"
           size="icon-sm"
           aria-label={t('sidebar.account_menu')}
-          className="shell-navigation-item size-8 rounded-full">
+          className="shell-navigation-item size-8 shrink-0 rounded-full [-webkit-app-region:no-drag]">
           <UserAvatar user={{ name: userName || t('settings.profile.title'), avatar }} className="size-6" />
         </Button>
       </DropdownMenuTrigger>
@@ -100,7 +101,7 @@ export function ShellTabBarActions() {
             <Search size={16} strokeWidth={1.8} />
           </Button>
         </CommandTooltip>
-        {sidebarLayout === 'hidden' && <TabBarAccountMenu />}
+        {isMac && sidebarLayout === 'hidden' && <TabBarAccountMenu align="end" />}
       </div>
 
       <WindowControls />

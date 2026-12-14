@@ -53,7 +53,6 @@ vi.mock('@cherrystudio/ui', async () => {
   const { Button } = await vi.importActual<typeof ButtonModule>('@cherrystudio/ui/components/primitives/button')
   return {
     Button,
-    ...(await vi.importActual('@cherrystudio/ui/components/primitives/separator')),
     Tooltip: (await vi.importActual<typeof TooltipModule>('@cherrystudio/ui/components/primitives/tooltip')).Tooltip,
     ...menuList,
     ...popover,
@@ -264,43 +263,45 @@ describe('Sidebar resize handle', () => {
     expect(setWidth).toHaveBeenLastCalledWith(SIDEBAR_FULL_THRESHOLD)
   })
 
-  it.each([
-    { name: 'icon', width: SIDEBAR_ICON_WIDTH, isFloating: false },
-    { name: 'full', width: SIDEBAR_FULL_THRESHOLD, isFloating: false },
-    { name: 'floating', width: 0, isFloating: true }
-  ])('renders the $name account entry as an accessible header button', async ({ width, isFloating }) => {
-    const user = userEvent.setup()
-    const onAccountClick = vi.fn()
-    render(
-      <Sidebar
-        width={width}
-        setWidth={vi.fn()}
-        entries={entries}
-        user={{ name: 'User', onClick: onAccountClick }}
-        isFloating={isFloating}
-        renderUserTrigger={(trigger: ReactElement) => <div data-testid="header-account-trigger">{trigger}</div>}
-      />
-    )
+  describe.each(['Windows', 'Linux'] as const)('%s account placement', (platform) => {
+    it.each([
+      { name: 'icon', width: SIDEBAR_ICON_WIDTH, isFloating: false },
+      { name: 'full', width: SIDEBAR_FULL_THRESHOLD, isFloating: false },
+      { name: 'floating', width: 0, isFloating: true }
+    ])('renders the $name account entry before shortcuts and footer actions', async ({ width, isFloating }) => {
+      uiMocks.isWin = platform === 'Windows'
+      const user = userEvent.setup()
+      const onAccountClick = vi.fn()
+      render(
+        <Sidebar
+          width={width}
+          setWidth={vi.fn()}
+          entries={entries}
+          user={{ name: 'User', onClick: onAccountClick }}
+          isFloating={isFloating}
+          actions={<button type="button">Settings</button>}
+          renderUserTrigger={(trigger: ReactElement) => <div data-testid="header-account-trigger">{trigger}</div>}
+        />
+      )
 
-    const accountButton = screen.getByRole('button', { name: 'User' })
-
-    expect(screen.getByTestId('header-account-trigger')).toContainElement(accountButton)
-    expect(
-      accountButton.compareDocumentPosition(screen.getByRole('button', { name: 'Chat' })) &
-        Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy()
-    await user.click(accountButton)
-    expect(onAccountClick).toHaveBeenCalledOnce()
+      const accountButton = screen.getByRole('button', { name: 'User' })
+      const shortcut = screen.getByRole('button', { name: 'Chat' })
+      expect(screen.getByTestId('header-account-trigger')).toContainElement(accountButton)
+      expect(accountButton).toAppearBefore(shortcut)
+      expect(shortcut).toAppearBefore(screen.getByRole('button', { name: 'Settings' }))
+      expect(screen.queryByRole('separator')).not.toBeInTheDocument()
+      await user.click(accountButton)
+      expect(onAccountClick).toHaveBeenCalledOnce()
+    })
   })
 
-  describe.each(['macOS', 'Windows'] as const)('%s account placement', (platform) => {
+  describe('macOS account placement', () => {
     it.each([
       { name: 'icon', width: SIDEBAR_ICON_WIDTH, isFloating: false },
       { name: 'full', width: SIDEBAR_FULL_THRESHOLD, isFloating: false },
       { name: 'floating', width: 0, isFloating: true }
     ])('keeps the $name account entry after navigation and settings', ({ width, isFloating }) => {
-      uiMocks.isMac = platform === 'macOS'
-      uiMocks.isWin = platform === 'Windows'
+      uiMocks.isMac = true
       const props = {
         width,
         setWidth: vi.fn(),
@@ -322,12 +323,10 @@ describe('Sidebar resize handle', () => {
       }
 
       expectFooterAccount()
-      if (platform === 'macOS') {
-        rerender(<Sidebar {...props} isFullscreen />)
-        expectFooterAccount()
-        rerender(<Sidebar {...props} />)
-        expectFooterAccount()
-      }
+      rerender(<Sidebar {...props} isFullscreen />)
+      expectFooterAccount()
+      rerender(<Sidebar {...props} />)
+      expectFooterAccount()
     })
   })
 

@@ -2,14 +2,19 @@ import '../layout/ShellNavigation.css'
 import { ChevronDown, Search } from 'lucide-react'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
-import { Button, Separator, Tooltip } from '@cherrystudio/ui'
+import { Button, MenuItem } from '@cherrystudio/ui'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useLeadingWindowControlsOverlay } from '@renderer/hooks/useLeadingWindowControlsOverlay'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 import { isMac, isWin } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 
-import { getSidebarDisplayWidth, getSidebarLayout, isSidebarAccountInFooter } from './constants'
+import {
+  getSidebarDisplayWidth,
+  getSidebarLayout,
+  isSidebarAccountInFooter,
+  SIDEBAR_ICON_PRESENTATION
+} from './constants'
 import { UserAvatar } from './primitives'
 import { SidebarFooter, type SidebarFooterActions } from './SidebarFooter'
 import { SidebarList } from './SidebarList'
@@ -40,6 +45,62 @@ export interface SidebarProps {
   renderUserTrigger?: (trigger: React.ReactElement) => React.ReactElement
   onEntriesReorder?: (event: { oldIndex: number; newIndex: number }) => void
   onDismiss?: () => void
+}
+
+function SidebarAccountHeader({
+  user,
+  iconOnly,
+  renderUserTrigger
+}: {
+  user: SidebarUser
+  iconOnly: boolean
+  renderUserTrigger?: SidebarProps['renderUserTrigger']
+}) {
+  const { slotSize } = SIDEBAR_ICON_PRESENTATION[iconOnly ? 'icon' : 'full']
+  const avatarSize = iconOnly ? 24 : 22
+  const avatar = (
+    <span
+      aria-hidden="true"
+      className="flex shrink-0 items-center justify-center"
+      style={{ width: slotSize, height: slotSize }}>
+      <span className="shrink-0" style={{ width: avatarSize, height: avatarSize }}>
+        <UserAvatar user={user} className="h-full w-full" />
+      </span>
+    </span>
+  )
+  const trigger = iconOnly ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      aria-label={user.name}
+      onClick={user.onClick}
+      className="shell-navigation-item rounded-full [-webkit-app-region:no-drag]">
+      {avatar}
+    </Button>
+  ) : (
+    <MenuItem
+      variant="ghost"
+      icon={avatar}
+      label={user.name}
+      aria-label={user.name}
+      onClick={user.onClick}
+      suffix={
+        <ChevronDown
+          aria-hidden="true"
+          className="size-3.5 group-data-[state=open]:rotate-180 motion-safe:transition-transform"
+          strokeWidth={1.6}
+        />
+      }
+      className="shell-navigation-item rounded-full border-[0.5px] [-webkit-app-region:no-drag]"
+    />
+  )
+
+  return (
+    <div className={cn('flex shrink-0 items-center pt-1', iconOnly ? 'justify-center pb-1' : 'px-2 pb-0.5')}>
+      {renderUserTrigger?.(trigger) ?? trigger}
+    </div>
+  )
 }
 
 export function Sidebar({
@@ -144,7 +205,6 @@ export function Sidebar({
   }
   const windowDragClassName = contextMenuOpen ? '[-webkit-app-region:no-drag]' : '[-webkit-app-region:drag]'
   const contentLayout = isFloating ? 'full' : layout
-  const showHeaderDivider = !showUserInFooter && contentLayout === 'icon' && (isFullscreen || !hasLeadingWindowControls)
   const emptyState =
     entries.length === 0 && contentLayout === 'full' && emptyHint ? (
       <p className="px-4 py-3 text-xs text-muted-foreground [-webkit-app-region:no-drag]">{emptyHint}</p>
@@ -159,48 +219,9 @@ export function Sidebar({
     onExtensionsClick,
     onOverlayOpenChange: handleFooterOverlayOpenChange
   }
-  const userButton = user ? (
-    <Button
-      variant="ghost"
-      aria-label={user.name}
-      onClick={user.onClick}
-      className={cn(
-        'flex min-w-0 max-w-full items-center gap-2 [-webkit-app-region:no-drag]',
-        contentLayout === 'full'
-          ? 'shell-navigation-item h-9 w-full justify-start rounded-full px-2 text-left'
-          : 'rounded-lg p-0 text-sidebar-foreground hover:bg-transparent hover:text-sidebar-foreground'
-      )}>
-      <span
-        className={cn(
-          'flex shrink-0 items-center justify-center overflow-hidden rounded-lg *:h-full *:w-full',
-          contentLayout === 'full' ? 'size-6' : 'size-7.5'
-        )}>
-        <UserAvatar user={user} className="h-full w-full" />
-      </span>
-      {contentLayout === 'full' && (
-        <>
-          <span className="min-w-0 flex-1 truncate text-[13px] text-sidebar-foreground">{user.name}</span>
-          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.6} />
-        </>
-      )}
-    </Button>
-  ) : null
   const header =
-    !showUserInFooter && user && userButton ? (
-      <div
-        className={cn(
-          'relative flex shrink-0',
-          showHeaderDivider && 'mb-2',
-          contentLayout === 'icon' ? 'h-11 items-center' : 'h-12 items-center',
-          contentLayout === 'full' ? 'px-2' : 'justify-center'
-        )}>
-        <Tooltip content={user.name} placement="right" delay={400} fullWidthTrigger={contentLayout === 'full'}>
-          {renderUserTrigger?.(userButton) ?? userButton}
-        </Tooltip>
-        {showHeaderDivider && (
-          <Separator className="absolute top-full left-1/2 -translate-x-1/2 data-[orientation=horizontal]:w-4" />
-        )}
-      </div>
+    !showUserInFooter && user ? (
+      <SidebarAccountHeader user={user} iconOnly={contentLayout === 'icon'} renderUserTrigger={renderUserTrigger} />
     ) : null
 
   // --- Floating sidebar ---
@@ -249,7 +270,7 @@ export function Sidebar({
             </div>
           )}
 
-          <div className="min-h-0 flex-1 overflow-y-auto py-1 [&::-webkit-scrollbar]:hidden">
+          <div className={cn('min-h-0 flex-1 overflow-y-auto pb-1 [&::-webkit-scrollbar]:hidden', !header && 'pt-1')}>
             <SidebarList layout="full" {...listProps} />
             {emptyState}
           </div>
@@ -337,7 +358,7 @@ export function Sidebar({
       <div
         className={cn(
           'min-h-0 flex-1 overflow-y-auto pb-1 [&::-webkit-scrollbar]:hidden',
-          alignWithTabs ? 'pt-(--shell-tab-top)' : showUserInFooter && 'pt-1'
+          alignWithTabs && !header ? 'pt-(--shell-tab-top)' : showUserInFooter && 'pt-1'
         )}>
         <SidebarList layout={layout} {...listProps} />
         {emptyState}

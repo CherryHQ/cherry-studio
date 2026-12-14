@@ -57,7 +57,9 @@ vi.mock('@renderer/utils/platform', () => ({
   get isMac() {
     return mocks.platformState.isMac
   },
-  isLinux: false,
+  get isLinux() {
+    return !mocks.platformState.isMac && !mocks.platformState.isWin
+  },
   get isWin() {
     return mocks.platformState.isWin
   },
@@ -94,7 +96,8 @@ vi.mock('@renderer/utils/error', () => ({
 }))
 
 vi.mock('../ShellTabBarActions', () => ({
-  ShellTabBarActions: () => <div data-testid="shell-tab-actions" />
+  ShellTabBarActions: () => <div data-testid="shell-tab-actions" />,
+  TabBarAccountMenu: () => <button type="button">Account menu</button>
 }))
 
 vi.mock('../../WindowControls', () => ({
@@ -213,6 +216,41 @@ describe('AppShellTabBar', () => {
     expect(document.querySelector<HTMLElement>('[data-ui="app.tab-bar"]')?.style.minHeight).toBe(
       'env(titlebar-area-height, 0px)'
     )
+  })
+
+  it.each(['Windows', 'Linux'] as const)(
+    'puts the %s account menu before pinned and unpinned tabs when the sidebar is hidden',
+    (platform) => {
+      mocks.platformState.isWin = platform === 'Windows'
+      renderTabBar({ tabs: [createTab('home', { isPinned: true }), createTab('a')] })
+
+      const accountMenu = screen.getByRole('button', { name: 'Account menu' })
+      expect(accountMenu).toAppearBefore(screen.getByRole('button', { name: 'Chat' }))
+      expect(accountMenu).toAppearBefore(screen.getByRole('button', { name: 'A' }))
+    }
+  )
+
+  it('reserves leading Linux window controls before the account menu and tabs', () => {
+    const overlay = Object.assign(new EventTarget(), {
+      visible: true,
+      getTitlebarAreaRect: () => new DOMRect(120, 0, 800, 40)
+    })
+    Object.defineProperty(navigator, 'windowControlsOverlay', { configurable: true, value: overlay })
+    renderTabBar()
+
+    const header = screen.getByRole('banner')
+    expect(header.style.paddingLeft).toContain('env(titlebar-area-x, 0px)')
+    expect(screen.getByRole('button', { name: 'Account menu' })).toAppearBefore(
+      screen.getByRole('button', { name: 'Chat' })
+    )
+  })
+
+  it('leaves the account menu in the Windows sidebar when it is visible', () => {
+    mocks.platformState.isWin = true
+    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 50)
+    renderTabBar()
+
+    expect(screen.queryByRole('button', { name: 'Account menu' })).not.toBeInTheDocument()
   })
 
   const renderTabBar = (

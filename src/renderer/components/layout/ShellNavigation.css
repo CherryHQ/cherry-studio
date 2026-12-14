@@ -130,7 +130,7 @@
   }
 
   /* The first tab and the pane share a straight left edge when clear of the window controls. */
-  [data-ui~='app.shell']:has(.shell-tab:first-child[data-active='true']) {
+  [data-ui~='app.shell']:has([data-ui~='app.tab-bar'] > :first-child .shell-tab:first-child[data-active='true']) {
     --tab-inset: max(0px, env(titlebar-area-x, 0px) - var(--sidebar-width, 0px));
 
     .shell-tab:first-child::before {
