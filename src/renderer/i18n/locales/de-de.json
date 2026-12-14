@@ -1779,6 +1779,7 @@
   "error.diagnosis.quota": "Kontoguthaben aufgebraucht, bitte aufladen oder Anbieter wechseln",
   "error.diagnosis.quota_insufficient_credit_max_tokens": "Das Restguthaben deckt nur {{affordable}} Output-Token ab, die Anfrage fordert jedoch {{requested}}. Senken Sie Max Tokens und versuchen Sie es erneut; laden Sie bei Bedarf Guthaben auf",
   "error.diagnosis.rate_limit": "Zu viele Anfragen in kurzer Zeit. Bitte kurz warten und erneut versuchen, oder zu einem Modell mit höherer Ratenbegrenzung wechseln",
+  "error.diagnosis.reasoning_off_unsupported": "Bei diesem Modell lässt sich der Denkmodus nicht deaktivieren. Aktivieren Sie ihn oder wechseln Sie das Modell (reasoning_off_unsupported).",
   "error.diagnosis.region": "Dienst in Ihrer Region nicht verfügbar. Konfigurieren Sie einen Proxy oder wechseln Sie zu einem Anbieter, der in Ihrem Gebiet verfügbar ist",
   "error.diagnosis.server": "Serverfehler, bitte später erneut versuchen",
   "error.diagnosis.stream": "Antwort unterbrochen, überprüfen Sie die Netzwerkstabilität oder versuchen Sie es erneut",

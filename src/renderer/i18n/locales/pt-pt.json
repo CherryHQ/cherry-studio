@@ -1779,6 +1779,7 @@
   "error.diagnosis.quota": "A quota da conta esgotou-se. Adicione saldo ou mude de fornecedor.",
   "error.diagnosis.quota_insufficient_credit_max_tokens": "O crédito restante cobre apenas {{affordable}} tokens de saída, mas o pedido exige {{requested}}. Reduza Max Tokens e tente novamente; recarregue se persistir",
   "error.diagnosis.rate_limit": "Demasiados pedidos num curto espaço de tempo. Aguarde um momento e tente novamente, ou mude para um modelo com um limite de taxa mais elevado",
+  "error.diagnosis.reasoning_off_unsupported": "Este modelo não permite desativar o raciocínio. Ative o raciocínio ou mude de modelo (reasoning_off_unsupported).",
   "error.diagnosis.region": "Serviço indisponível na sua região. Configure um proxy ou mude para um fornecedor disponível na sua área",
   "error.diagnosis.server": "Erro no servidor, tente novamente mais tarde",
   "error.diagnosis.stream": "Resposta interrompida, verifique a estabilidade da rede ou tente novamente",

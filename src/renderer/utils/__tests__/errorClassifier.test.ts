@@ -56,6 +56,38 @@ function makeCopiedRetry(
 }
 
 describe('classifyError', () => {
+  describe('unsupported thinking-off request (#22112)', () => {
+    function rejection(code: string, statusCode = 422) {
+      return serializeError(
+        new APICallError({
+          message: 'this model cannot preserve an explicit thinking-off request',
+          statusCode,
+          data: { error: { code, type: 'cpa_error', trace: 'private trace' } },
+          url: 'https://relay.example/v1/chat/completions',
+          requestBodyValues: { prompt: 'private prompt' }
+        })
+      )
+    }
+
+    const attempt = rejection('reasoning_off_unsupported')
+    it.each([attempt, makeCopiedRetry('request failed', [attempt])])(
+      'explains the rejected mode without exposing provider data',
+      (error) => {
+        expect(JSON.stringify(error)).not.toContain('private')
+        expect(classifyError(error, 'relay').i18nKey).toBe('error.diagnosis.reasoning_off_unsupported')
+      }
+    )
+
+    it.each([
+      rejection('private code'),
+      rejection('reasoning_off_unsupported', 401),
+      makeCopiedRetry('request failed', [attempt], { statusCode: 503 })
+    ])('requires the exact code and matching status', (error) => {
+      expect(JSON.stringify(error)).not.toContain('private')
+      expect(classifyError(error).i18nKey).not.toBe('error.diagnosis.reasoning_off_unsupported')
+    })
+  })
+
   describe('disabled Chat Completions endpoint (#27584)', () => {
     const responseBody = JSON.stringify({
       error: { code: 'chat_completions_disabled', message: '请使用 Responses API' }

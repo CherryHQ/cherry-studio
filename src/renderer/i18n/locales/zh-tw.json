@@ -1779,6 +1779,7 @@
   "error.diagnosis.quota": "帳戶額度已用完，請儲值或更換供應商",
   "error.diagnosis.quota_insufficient_credit_max_tokens": "剩餘額度僅能覆蓋 {{affordable}} 個輸出 token，但本次請求需要 {{requested}} 個。請降低 Max Tokens 後重試，仍失敗時再充值",
   "error.diagnosis.rate_limit": "請求過於頻繁，請稍等片刻再試，或更換為更高速率的模型",
+  "error.diagnosis.reasoning_off_unsupported": "此模型不支援關閉思考。請啟用思考或切換模型（reasoning_off_unsupported）。",
   "error.diagnosis.region": "服務在你所在的地區不可用，請設定代理或更換為可用的供應商",
   "error.diagnosis.server": "伺服器異常，建議稍後重試",
   "error.diagnosis.stream": "回應中斷，請檢查網路穩定性或重試",

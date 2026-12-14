@@ -1347,6 +1347,22 @@ required service tier.`
     expect(screen.queryByText(enUS['error.diagnosis.quota'])).not.toBeInTheDocument()
   })
 
+  it('shows the provider code and recovery guidance for unsupported thinking-off requests (#22112)', () => {
+    mocks.translations = new Map(Object.entries(enUS))
+    const error = serializeError(
+      new APICallError({
+        message: 'this model cannot preserve an explicit thinking-off request',
+        statusCode: 422,
+        data: { error: { code: 'reasoning_off_unsupported', type: 'cpa_error' } },
+        url: 'https://relay.example/v1/chat/completions',
+        requestBodyValues: {}
+      })
+    )
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+    expect(screen.getByText(/Enable thinking or switch models.*reasoning_off_unsupported/)).toBeVisible()
+    expect(screen.getByText(/this model cannot preserve/)).toBeVisible()
+  })
+
   it('explains a disabled Chat Completions endpoint and opens the rejected model provider settings', async () => {
     const navigateErrorTarget = vi.fn()
     mocks.actions = { navigateErrorTarget }

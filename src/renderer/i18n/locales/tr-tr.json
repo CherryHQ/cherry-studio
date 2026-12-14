@@ -1779,6 +1779,7 @@
   "error.diagnosis.quota": "Hesap kotası tükendi; bakiye yükleyin veya sağlayıcıyı değiştirin",
   "error.diagnosis.quota_insufficient_credit_max_tokens": "Kalan kredi yalnızca {{affordable}} çıkış tokenini karşılıyor, ancak istek {{requested}} istiyor. Max Tokens değerini düşürüp yeniden deneyin, sorun sürerse yükleme yapın",
   "error.diagnosis.rate_limit": "Kısa sürede çok fazla istek gönderildi. Bir süre bekleyip yeniden deneyin veya daha yüksek hız sınırına sahip bir modele geçin",
+  "error.diagnosis.reasoning_off_unsupported": "Bu modelde düşünme özelliği kapatılamaz. Düşünme özelliğini açın veya modeli değiştirin (reasoning_off_unsupported).",
   "error.diagnosis.region": "Hizmet bu bölgede kullanılamıyor. Bir proxy yapılandırın veya bölgede kullanılabilen bir sağlayıcıya geçin",
   "error.diagnosis.server": "Sunucu hatası; daha sonra yeniden deneyin",
   "error.diagnosis.stream": "Yanıt kesintiye uğradı; ağ kararlılığını kontrol edin veya yeniden deneyin",

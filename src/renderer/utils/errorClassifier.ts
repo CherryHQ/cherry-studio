@@ -266,6 +266,17 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
 
   const providerError = isSerializedAiSdkRetryError(error) ? unwrapNestedErrors(error)[0] : error
   if (
+    providerError?.providerErrorCode === 'reasoning_off_unsupported' &&
+    readStructuredStatus(providerError) === 422 &&
+    (readStructuredStatus(error) === undefined || readStructuredStatus(error) === 422)
+  ) {
+    return {
+      category: 'bad_request',
+      i18nKey: 'error.diagnosis.reasoning_off_unsupported',
+      navTarget: navTargetFor('bad_request', providerSuffix)
+    }
+  }
+  if (
     providerError &&
     (readStructuredStatus(error) === undefined || readStructuredStatus(error) === 400) &&
     isProviderBadRequest(providerError)
