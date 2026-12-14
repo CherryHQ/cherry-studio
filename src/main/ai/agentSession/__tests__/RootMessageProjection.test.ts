@@ -1517,3 +1517,168 @@ it('restores checkpoints with coexisting legacy/canonical sources or overlapping
     { type: 'text', text: 'Updated B1', state: 'done' }
   ])
 })
+
+it('synthesizes data-agent-plan for live todo_write and cross-turn TaskUpdate after reopen, and fills legacy history on read', () => {
+  const f = fixture()
+  const reply1 = f.reply()
+  f.projection.accept(
+    f.update([
+      {
+        id: 'turn-1',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'create-1',
+            toolName: 'TaskCreate',
+            state: 'output-available',
+            input: { subject: 'Build shared projector', activeForm: 'Building shared projector' },
+            output: { task: { id: '1', subject: 'Build shared projector' } }
+          } as unknown as CherryUIMessage['parts'][number]
+        ]
+      }
+    ]),
+    reply1
+  )
+  expect(f.projection.parts(reply1)).toContainEqual({
+    type: 'data-agent-plan',
+    id: 'task-plan',
+    data: {
+      entries: [
+        {
+          id: '1',
+          content: 'Build shared projector',
+          status: 'pending',
+          activeForm: 'Building shared projector'
+        }
+      ]
+    }
+  })
+  f.save(reply1)
+
+  const reopened = f.reopen()
+  const reply2 = f.reply()
+  reopened.accept(
+    f.update([
+      {
+        id: 'turn-2',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'update-1',
+            toolName: 'TaskUpdate',
+            state: 'output-available',
+            input: { taskId: '1', status: 'completed' },
+            output: { success: true }
+          } as unknown as CherryUIMessage['parts'][number]
+        ]
+      }
+    ]),
+    reply2
+  )
+  expect(reopened.parts(reply2)).toContainEqual({
+    type: 'data-agent-plan',
+    id: 'task-plan',
+    data: {
+      entries: [
+        {
+          id: '1',
+          content: 'Build shared projector',
+          status: 'completed',
+          activeForm: 'Building shared projector'
+        }
+      ]
+    }
+  })
+  saveProjection(f.sessionId, reply2, reopened)
+
+  const liveTodoReply = f.reply()
+  reopened.accept(
+    f.update([
+      {
+        id: 'turn-3',
+        role: 'assistant',
+        parts: []
+      }
+    ]),
+    liveTodoReply
+  )
+  const livePatches = reopened.changePart({
+    type: 'message.parts',
+    ref: {
+      session: { backendId: runtimeId<'backend'>('test'), id: runtimeId<'thread'>('thread') },
+      id: runtimeId<'item'>('turn-3')
+    },
+    changes: [
+      {
+        type: 'put',
+        part: 0,
+        value: {
+          type: 'dynamic-tool',
+          toolCallId: 'todo-live',
+          toolName: 'todo_write',
+          state: 'input-available',
+          input: { todos: [{ content: 'Live step', status: 'in_progress' }] },
+          callProviderMetadata: {
+            cherry: {
+              transport: 'acp',
+              canonicalTool: {
+                kind: 'todo_write',
+                rawName: 'todo_write',
+                todos: [{ content: 'Live step', status: 'in_progress', activeForm: 'Running live step' }]
+              }
+            }
+          }
+        }
+      }
+    ]
+  })
+  expect(livePatches.map((entry) => entry.patch)).toContainEqual(
+    expect.objectContaining({
+      type: 'part-add',
+      part: {
+        type: 'data-agent-plan',
+        id: 'task-plan',
+        data: {
+          entries: [
+            {
+              id: 'todo:0:Live step',
+              content: 'Live step',
+              status: 'in_progress',
+              activeForm: 'Running live step'
+            }
+          ]
+        }
+      }
+    })
+  )
+
+  const legacyReply = messages.saveMessage({
+    sessionId: f.sessionId,
+    message: {
+      role: 'assistant',
+      status: 'success',
+      data: {
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'legacy-todo',
+            toolName: 'TodoWrite',
+            state: 'output-available',
+            input: { todos: [{ content: 'Legacy step', status: 'completed' }] }
+          } as unknown as CherryUIMessage['parts'][number]
+        ]
+      }
+    }
+  }).id
+  const history = messages.listSessionMessages(f.sessionId, { deferToolOutputs: true })
+  const restoredLegacy = history.items.find((item) => item.id === legacyReply)
+  expect(restoredLegacy?.data.parts).toContainEqual({
+    type: 'data-agent-plan',
+    id: 'task-plan',
+    data: {
+      entries: [{ id: 'todo:0:Legacy step', content: 'Legacy step', status: 'completed' }]
+    }
+  })
+})

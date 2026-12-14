@@ -51,11 +51,13 @@ implement Agent lifecycle policy.
 ## Commands and transactions
 
 Existing `ai.agent.delete`, `ai.agent.sessions.delete`,
-`ai.agent.session.delete`, `ai.agent.session.restore`, and
-`ai.agent.workspace.delete` routes delegate to the lifecycle owner. The delete
-handlers translate their existing flags into explicit archive or purge methods.
-`ai.agent.restore` restores an Agent. Agent restore is not a DataApi mutation:
-it coordinates timers and Channel connections as well as SQLite state.
+`ai.agent.session.delete`, `ai.agent.session.restore`,
+`ai.agent.session.reassign`, and `ai.agent.workspace.delete` routes delegate to
+the lifecycle owner. The delete handlers translate their existing flags into
+explicit archive or purge methods. `ai.agent.restore` restores an Agent. Agent
+restore is not a DataApi mutation: it coordinates timers and Channel connections
+as well as SQLite state. Session reassignment is not one either: it closes live
+runtime connections, so `PATCH /agent-sessions/:sessionId` rejects `agentId`.
 
 An Agent archive or restore commits the Agent, optional Session archive changes,
 and schedule lifecycle changes in one synchronous `withWriteTx` transaction.

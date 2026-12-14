@@ -539,3 +539,17 @@ describe('mergePresetModel — edge cases', () => {
     expect(model.replaceWith).toContain('gpt-4o')
   })
 })
+
+it.each([
+  ['openrouter', true],
+  ['gateway', false]
+] as const)('keeps Astra media within the published %s route capabilities', (providerId, audio) => {
+  const preset = registryLoader.findModel('gpt-6-3-astra')!
+  const override = registryLoader.findOverride(providerId, 'openai/gpt-6.3-astra')!
+  expect(override).toBeTruthy()
+  const merged = mergePresetModel(preset, override, providerId)
+  expect(merged.capabilities).not.toContain('video-recognition')
+  expect(merged.inputModalities).not.toContain('video')
+  expect(merged.capabilities?.includes('audio-recognition')).toBe(audio)
+  expect(merged.inputModalities?.includes('audio')).toBe(audio)
+})

@@ -158,7 +158,7 @@ describe('cherry-tools render_ui', () => {
 
     const rendered = (await client.callTool({
       name: 'render_ui',
-      arguments: { elements: [{ id: 't', type: 'Text', props: { text: 'Hi' } }] }
+      arguments: { elements: [{ id: 'p', type: 'Image', props: { src: 'out/chart.png', alt: 'Chart' } }] }
     })) as Result
     expect(rendered.isError).toBeFalsy()
     expect(textOf(rendered)).toContain('The UI is now visible to the user.')

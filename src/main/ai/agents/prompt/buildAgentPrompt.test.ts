@@ -174,6 +174,46 @@ describe('Agent prompt onboarding', () => {
     })
   })
 
+  // Catches Markdown pictures sent to a chat channel as raw text, and guidance the session cannot act on.
+  describe('picture guidance through each runtime prompt entry point', () => {
+    const agent = {
+      name: 'Agent',
+      instructions: 'Help.',
+      configuration: { bootstrap_completed: true },
+      modelName: null
+    }
+    const offers = {
+      'claude-code': async ({ channelLinked = false, webTools = true }) =>
+        buildClaudeAgentPrompt({
+          agent: { ...agent, type: 'claude-code' },
+          cwd: workspacePath,
+          agentDataPath: workspacePath,
+          channelLinked,
+          genUiEnabled: false,
+          disallowedTools: webTools ? [] : ['mcp__cherry-tools__web_search', 'mcp__cherry-tools__web_fetch']
+        }),
+      'pi-durable': async ({ channelLinked = false, webTools = true }) =>
+        buildPiAgentPrompt({
+          agent: { ...agent, type: 'pi-durable' },
+          workspacePath,
+          agentDataPath: workspacePath,
+          channelLinked,
+          genUiEnabled: false,
+          disabledTools: new Set(webTools ? [] : ['mcp__cherry_tools__web_search', 'mcp__cherry_tools__web_fetch']),
+          knowledgeBaseScope: []
+        })
+    }
+
+    it.each(['claude-code', 'pi-durable'] as const)('%s', async (runtime) => {
+      const hasPictures = async (session: { channelLinked?: boolean; webTools?: boolean }) =>
+        (await offers[runtime](session)).blocks.some(({ key }) => key === 'pictures')
+
+      expect(await hasPictures({})).toBe(true)
+      expect(await hasPictures({ channelLinked: true })).toBe(false)
+      expect(await hasPictures({ webTools: false })).toBe(false)
+    })
+  })
+
   it('personalizes a new Agent with a configured role without replacing that role', async () => {
     const id = randomUUID()
     const agentDataPath = await createAgentDataDirectory(root, id)

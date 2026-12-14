@@ -1,5 +1,6 @@
 import { GEN_UI_FIELD_TYPES, type GenUiFieldType } from './catalog'
 import { genUiPlaceholders } from './form'
+import { genUiImageSource } from './image'
 import type { GenUiInput, GenUiInputElement } from './schema'
 
 const quoted = (values: readonly string[]) => values.map((value) => `"${value}"`).join(', ')
@@ -48,6 +49,9 @@ export function findGenUiIssues({ elements }: GenUiInput): string[] {
       for (const name of genUiPlaceholders(element.props.message)) {
         if (!fields.has(name)) issues.push(`Button "${element.id}" message references missing field {${name}}.`)
       }
+    }
+    if (element.type === 'Image' && !genUiImageSource(element.props.src)) {
+      issues.push(`Image "${element.id}" src must be an http(s) URL or the path of a local image file.`)
     }
     // A default outside the options shows nothing selected, yet a Button would send it.
     if ('options' in element.props && element.props.defaultValue !== undefined) {

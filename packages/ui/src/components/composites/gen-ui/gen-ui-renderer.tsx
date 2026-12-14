@@ -5,6 +5,7 @@ import { buildGenUiView } from '@cherrystudio/gen-ui-protocol'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
 import { GenUiContext, type GenUiContextValue } from './context'
+import type { GenUiImageComponent } from './image'
 import { genUiRegistry, toRenderSpec } from './registry'
 
 export interface GenUiRendererProps {
@@ -12,6 +13,8 @@ export interface GenUiRendererProps {
   input: unknown
   /** Whether fields and Buttons accept input. Pass false while the UI streams or a reply is generating. */
   interactive: boolean
+  /** Whether more input may follow. The picture being written then waits until its address is complete. */
+  streaming?: boolean
   /** Explains how to reply when a Button needs a missing field. */
   missingFieldHint?: string
   /** Sends a Button's filled message as the user's next message. */
@@ -20,6 +23,10 @@ export interface GenUiRendererProps {
   initialValues?: Readonly<Record<string, unknown>>
   /** Receives every field value after each change, for keeping the draft. */
   onValuesChange?: (values: Record<string, unknown>) => void
+  /** Turns an Image's file path into a URL the page can load. Without one, such an Image shows its alt text. */
+  resolveImagePath?: (path: string) => string | undefined
+  /** Draws Images in place of a plain `img`. */
+  imageComponent?: GenUiImageComponent
   /** Default accessible name for a Chart node's pie legend toggle group, used when the node omits `legendLabel`. */
   chartLegendLabel?: string
   /** Display name for unnamed pie categories. */
@@ -33,17 +40,20 @@ export interface GenUiRendererProps {
 export function GenUiRenderer({
   input,
   interactive,
+  streaming = false,
   missingFieldHint,
   onSend,
   initialValues,
   onValuesChange,
+  resolveImagePath,
+  imageComponent,
   chartLegendLabel,
   chartUnnamedCategoryLabel,
   fallback = null,
   className
 }: GenUiRendererProps) {
   const view = useMemo(() => buildGenUiView(input), [input])
-  const spec = useMemo(() => view && toRenderSpec(view), [view])
+  const spec = useMemo(() => view && toRenderSpec(view, streaming), [view, streaming])
 
   // A Map keeps model-chosen field names such as "constructor" from reading inherited properties.
   const [values, setValues] = useState(() => new Map(Object.entries(initialValues ?? {})))
@@ -62,6 +72,8 @@ export function GenUiRenderer({
     () => ({
       interactive,
       missingFieldHint,
+      imageComponent,
+      resolveImagePath,
       fields: view?.fields ?? new Map(),
       chartLegendLabel,
       chartUnnamedCategoryLabel,
@@ -69,7 +81,18 @@ export function GenUiRenderer({
       setValue,
       send: onSend
     }),
-    [interactive, missingFieldHint, view, values, setValue, onSend, chartLegendLabel, chartUnnamedCategoryLabel]
+    [
+      interactive,
+      missingFieldHint,
+      imageComponent,
+      resolveImagePath,
+      view,
+      values,
+      setValue,
+      onSend,
+      chartLegendLabel,
+      chartUnnamedCategoryLabel
+    ]
   )
 
   if (!spec) return fallback

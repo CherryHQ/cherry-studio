@@ -12,10 +12,11 @@ import { buildToolResponseFromPart } from '../../toolResponse'
 
 const list = vi.hoisted(() => ({
   sendMessage: undefined as ((text: string) => Promise<boolean>) | undefined,
+  resolvePath: undefined as ((path: string) => string) | undefined,
   generating: false
 }))
 vi.mock('../../../MessageListProvider', () => ({
-  useOptionalMessageListActions: () => ({ sendMessage: list.sendMessage }),
+  useOptionalMessageListActions: () => ({ sendMessage: list.sendMessage, resolvePath: list.resolvePath }),
   useOptionalMessageListGenerating: () => list.generating,
   useOptionalMessageListUi: () => ({}),
   useOptionalMessageListTopicId: () => 'topic',
@@ -49,6 +50,7 @@ const inMessage = (toolResponse: NormalToolResponse, messageId = 'message-1') =>
 beforeEach(async () => {
   await i18n.changeLanguage('en-US')
   list.sendMessage = vi.fn(async () => true)
+  list.resolvePath = undefined
   list.generating = false
 })
 
@@ -114,6 +116,34 @@ describe('render_ui in a message', () => {
 
     render(inMessage(call, 'message-b'))
     expect(screen.getByRole('textbox', { name: 'City' })).toHaveValue('')
+  })
+
+  describe('Image', () => {
+    const picture = (src: string) => ({
+      arguments: { elements: [{ id: 'p', type: 'Image', props: { src, alt: 'Sales chart' } }] }
+    })
+
+    it('loads a workspace picture and opens it on click', async () => {
+      const user = userEvent.setup()
+      list.resolvePath = (path) => `/workspace/${path}`
+      render(<MessageTools toolResponse={genUiCall(picture('out/sales 2026.png'))} />)
+
+      const image = screen.getByRole('img', { name: 'Sales chart' })
+      expect(image).toHaveAttribute('src', 'file:///workspace/out/sales%202026.png')
+      await user.click(image)
+      // The preview dialog is a test double here; its actions come from the app's image viewer.
+      expect(await screen.findByRole('button', { name: 'Save As' })).toBeInTheDocument()
+    })
+
+    // Catches one unresolvable path taking down the whole message.
+    it('shows the alt text when the path cannot be resolved', () => {
+      list.resolvePath = () => {
+        throw new Error('Cannot resolve')
+      }
+      render(<MessageTools toolResponse={genUiCall(picture('out/sales.png'))} />)
+
+      expect(screen.getByRole('img', { name: 'Sales chart' })).toHaveTextContent('Sales chart')
+    })
   })
 
   // Catches a runtime's wire name drawing the generic tool card, or a third-party render_ui drawing UI.

@@ -375,10 +375,13 @@ export const LocalAgentUninstallResultSchema = z.discriminatedUnion('ok', [
 export type LocalAgentUninstallResult = z.infer<typeof LocalAgentUninstallResultSchema>
 
 export const LocalAgentPlanEntrySchema = z.object({
+  id: z.string().optional(),
   content: z.string(),
-  priority: z.enum(['high', 'medium', 'low']),
-  status: z.enum(['pending', 'in_progress', 'completed'])
+  priority: z.enum(['high', 'medium', 'low']).optional(),
+  status: z.enum(['pending', 'in_progress', 'completed', 'error']),
+  activeForm: z.string().optional()
 })
+export type LocalAgentPlanEntry = z.infer<typeof LocalAgentPlanEntrySchema>
 
 export const LocalAgentPlanSchema = z.object({
   entries: z.array(LocalAgentPlanEntrySchema).optional(),

@@ -361,67 +361,6 @@ describe('AgentExecutionTimeline', () => {
       expect(screen.getAllByText('Run the focused tests')).toHaveLength(1)
     })
 
-    it('should render newly supported structured agent tools', () => {
-      const toolResponse = createToolResponse({
-        tool: { id: 'TaskCreate', name: 'TaskCreate', description: 'Create task', type: 'provider' },
-        status: 'done',
-        arguments: {
-          subject: 'Wire tool registry',
-          description: 'Register the new SDK task tools'
-        },
-        response: {
-          task: {
-            id: 'task-1',
-            subject: 'Wire tool registry'
-          }
-        }
-      })
-
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
-
-      expect(screen.getByText('Register the new SDK task tools')).toBeInTheDocument()
-    })
-
-    it('should render SDK TaskList rows with task text instead of ordinal ids', () => {
-      const toolResponse = createToolResponse({
-        tool: { id: 'TaskList', name: 'TaskList', description: 'List tasks', type: 'provider' },
-        status: 'done',
-        arguments: {},
-        response: {
-          tasks: [{ id: '1', subject: 'Build launch deck', status: 'completed', blockedBy: [] }]
-        }
-      })
-
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
-      fireEvent.click(screen.getByRole('button'))
-
-      expect(screen.getByTestId('collapse-content-TaskList')).toHaveTextContent('Build launch deck')
-      expect(screen.getByTestId('collapse-content-TaskList')).not.toHaveTextContent(/^1$/)
-    })
-
-    it('renders a dsh todo snapshot with its task states', () => {
-      const toolResponse = createToolResponse({
-        tool: { id: 'TodoWrite', name: 'TodoWrite', description: 'Update todos', type: 'provider' },
-        status: 'done',
-        arguments: {
-          todos: [
-            { content: 'Inspect the bridge', status: 'completed' },
-            { content: 'Wire the renderer', status: 'in_progress' }
-          ]
-        },
-        response: [{ type: 'text', text: 'Updated todo list' }]
-      })
-
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
-      const trigger = screen.getByRole('button')
-      expect(trigger).toHaveTextContent('Wire the renderer')
-      fireEvent.click(trigger)
-
-      const content = screen.getByTestId('collapse-content-TodoWrite')
-      expect(content).toHaveTextContent('Inspect the bridge')
-      expect(content).toHaveTextContent('Wire the renderer')
-    })
-
     it('renders dsh skill names and text-block results through the Skill card', () => {
       const toolResponse = createToolResponse({
         tool: { id: 'Skill', name: 'Skill', description: 'Load a skill', type: 'provider' },

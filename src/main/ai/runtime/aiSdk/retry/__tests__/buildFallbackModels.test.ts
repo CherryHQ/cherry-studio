@@ -79,6 +79,26 @@ describe('buildFallbackModels', () => {
     resolveLanguageModel.mockImplementation(async (_pid, _settings, modelId) => ({ modelId, _resolved: true }))
   })
 
+  it('skips an Astra video fallback because retry retains the primary tools', async () => {
+    getByProviderId.mockReturnValue(makeProvider({ id: 'openai' }))
+    getByKey.mockReturnValue(makeModel({ apiModelId: 'gpt-6.3-astra', capabilities: [VIDEO] }))
+    stubBuildAgentParams('gpt-6.3-astra')
+    const built = await buildAgentParams()
+    buildAgentParams.mockResolvedValue({
+      ...built,
+      endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      sdkConfig: { ...built.sdkConfig, providerId: 'openai' }
+    })
+    const [resolve] = buildFallbackModels({
+      ...baseArgs,
+      primaryUniqueModelId: 'google::gemini',
+      requiredNativeFileSupport: { ...NO_NATIVE_SUPPORT, video: true },
+      retryPolicy: policy(['openai::gpt-6.3-astra'])
+    })
+    expect(await resolve()).toBeNull()
+    expect(resolveLanguageModel).not.toHaveBeenCalled()
+  })
+
   it('returns [] when retry is disabled', () => {
     expect(
       buildFallbackModels({

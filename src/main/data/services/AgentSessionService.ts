@@ -82,6 +82,8 @@ const SQLITE_INARRAY_CHUNK = 500
 const conversationFilter = eq(sessionsTable.type, 'conversation')
 const ordinaryConversationFilter = isNull(sessionsTable.taskId)
 type SessionEntitySearchItem = Extract<EntitySearchItem, { type: 'session' }>
+// agentId is main-only: reassignment must go through AgentLifecycleService, which settles the live runtime first.
+type AgentSessionPatch = UpdateAgentSessionDto & { agentId?: string }
 export type SessionMetadataSearchMatch = {
   field: 'name' | 'description'
   snippet: string
@@ -1221,8 +1223,8 @@ export class AgentSessionService {
     return true
   }
 
-  update(id: string, dto: UpdateAgentSessionDto): AgentSessionEntity {
-    const patch: UpdateAgentSessionDto = {}
+  update(id: string, dto: AgentSessionPatch): AgentSessionEntity {
+    const patch: AgentSessionPatch = {}
     if (dto.name !== undefined) {
       patch.name = dto.name
       // Name-only patches are user/manual renames. Auto-namers must opt out explicitly.
@@ -1254,7 +1256,7 @@ export class AgentSessionService {
   updateTx(
     tx: DbOrTx,
     id: string,
-    patch: UpdateAgentSessionDto
+    patch: AgentSessionPatch
   ): { row: SessionRow | undefined; clearedTaskScheduleIds: string[]; artifactOwnershipChanged: boolean } {
     const [current] = tx
       .select({

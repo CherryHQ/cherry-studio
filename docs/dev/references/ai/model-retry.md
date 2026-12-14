@@ -95,7 +95,9 @@ in `buildAgentParams`, closed over that model). So for each configured fallback
    active model and duplicates, with diagnostics for each skipped entry.
 2. **Capability-gates** native image, PDF, audio, and video input plus active
    tools. A fallback reuses the primary's request shape and tools/system, so it
-   must support everything that the primary preserved natively.
+   must support everything that the primary preserved natively. Astra Responses
+   video fallbacks are skipped because retry cannot install their required hosted
+   `video_read` tool into the primary agent's tool set.
 3. Runs the **same `buildAgentParams` pipeline** as the primary for that model →
    `{ sdkConfig, plugins, options }`, resolves it via
    `resolveLanguageModel(providerId, settings, modelId, plugins)` (the `plugins`

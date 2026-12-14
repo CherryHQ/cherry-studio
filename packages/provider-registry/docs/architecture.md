@@ -21,7 +21,7 @@ Reasoning controls have an additional model-capability/request-encoding boundary
                                    buildProviderModels
 ```
 
-The pipeline never reads its own previous output — the JSON is a function of `src/**` plus the upstream catalogs (models.dev / OpenRouter, read **live**). It is deterministic for fixed inputs, but since upstream is live, regenerating on different days can absorb upstream metadata/pricing drift. The catalog is kept honest not by byte-reproducibility but by the [no-hand-edit guard](#the-no-hand-edit-guard).
+Full generation takes the source declarations, the upstream feeds, and the starting `data/models.json` and `data/provider-models.json`. It carries forward missing base models that offers still reference and exact offers for declared templates missing from a fresh listing. To replay a refresh, use the same starting files and capture the same upstream feeds. The [no-hand-edit guard](#the-no-hand-edit-guard) checks whether changes to generated files accompany source changes.
 
 ## The three output files
 

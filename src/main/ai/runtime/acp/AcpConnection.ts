@@ -1070,7 +1070,8 @@ export class AcpConnection extends LocalConnection {
           this.requireSession(params.sessionId)
           const id = randomUUID()
           const signal = AbortSignal.any([this.turnAbort.signal, requestSignal])
-          const terminalCwd = params.cwd ?? this.effectiveSessionCwd(params.sessionId, cwd)
+          const sessionCwd = this.effectiveSessionCwd(params.sessionId, cwd)
+          const terminalCwd = params.cwd ? path.resolve(sessionCwd, params.cwd) : sessionCwd
           const decision = evaluateAcpClientTerminal({
             mode: this.hostPermissionMode,
             grants: this.permissionGrants

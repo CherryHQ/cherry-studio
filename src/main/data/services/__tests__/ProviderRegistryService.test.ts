@@ -341,6 +341,120 @@ describe('ProviderRegistryService', () => {
     }
   })
 
+  function listGeneratedOffers(providerId: string) {
+    const dataPath = new URL('../../../../../packages/provider-registry/data/', import.meta.url)
+    const readCatalog = (filename: string) => JSON.parse(readFileSync(new URL(filename, dataPath), 'utf8'))
+    mockReadModels.mockReturnValue(readCatalog('models.json'))
+    mockReadProviderModels.mockReturnValue(readCatalog('provider-models.json'))
+    mockReadProviders.mockReturnValue(readCatalog('providers.json'))
+
+    return providerRegistryService.listProviderRegistryModels({ providerId })
+  }
+
+  it('keeps cached input free on a free OpenRouter offer with a paid base model', () => {
+    const model = listGeneratedOffers('openrouter').find(
+      ({ apiModelId }) => apiModelId === 'particle-ai/particle-1:free'
+    )
+    const pricing = createAiUsagePricingSnapshot(model?.pricing)
+    if (!pricing) throw new Error('Missing free Particle pricing')
+    expect(
+      computeLanguageCost({ inputTokens: 100, outputTokens: 10, inputTokenDetails: { cacheReadTokens: 80 } }, pricing)
+        ?.cost
+    ).toBe(0)
+  })
+
+  it('keeps PPIO GLM-4.6V estimates in CNY when the base has USD cache rates', () => {
+    const model = listGeneratedOffers('ppio').find(({ apiModelId }) => apiModelId === 'zai-org/glm-4.6v')
+    const pricing = createAiUsagePricingSnapshot(model?.pricing)
+    if (!pricing) throw new Error('Missing PPIO GLM-4.6V pricing')
+    expect(pricing.currency).toBe('CNY')
+    expect(computeLanguageCost({ inputTokens: 1000, outputTokens: 1000 }, pricing)?.cost).toBeCloseTo(0.008, 12)
+  })
+
+  it('bounds the inherited Fireworks prompt limit by the served context window', () => {
+    const model = listGeneratedOffers('fireworks').find(
+      ({ apiModelId }) => apiModelId === 'accounts/fireworks/models/qwen3p8-max'
+    )
+    if (!model?.contextWindow) throw new Error('Missing Fireworks Qwen3.8 Max context window')
+    expect(model.maxInputTokens).toBeLessThanOrEqual(model.contextWindow)
+  })
+
+  it('distinguishes the three CherryIN DeepSeek V3.2 routes in model pickers', () => {
+    const models = listGeneratedOffers('cherryin')
+    const names = ['deepseek/deepseek-v3.2', 'deepseek/deepseek-v3.2(free)', 'agent/deepseek-v3.2(free)'].map(
+      (id) => models.find(({ apiModelId }) => apiModelId === id)?.name
+    )
+    expect(names).toEqual(['DeepSeek V3.2', 'DeepSeek V3.2 (Free)', 'DeepSeek V3.2 (Free, Agent)'])
+  })
+
+  it('projects CherryIN exact prices and endpoints into the selectable models', () => {
+    const models = listGeneratedOffers('cherryin')
+    const flashImage = models.find(({ apiModelId }) => apiModelId === 'google/gemini-2.5-flash-image')!
+    expect(flashImage).toMatchObject({ contextWindow: 32_768, maxOutputTokens: 32_768 })
+    expect(flashImage.capabilities).toContain('image-generation')
+    expect(flashImage.capabilities).not.toContain('reasoning')
+    expect(flashImage.reasoning).toBeUndefined()
+    const qwen4Max = models.find(({ apiModelId }) => apiModelId === 'qwen/qwen4-max')!
+    expect(qwen4Max).toMatchObject({
+      contextWindow: 1_000_000,
+      endpointTypes: ['openai-chat-completions', 'anthropic-messages']
+    })
+    for (const [endpoint, off, high] of [
+      ['openai-chat-completions', { enable_thinking: false }, { enable_thinking: true, reasoningEffort: 'high' }],
+      ['anthropic-messages', { thinking: { type: 'disabled' } }, { effort: 'high' }]
+    ] as const) {
+      const profile = providerRegistryService.resolveReasoningProfile(
+        { id: 'cherryin', presetProviderId: 'cherryin', defaultChatEndpoint: endpoint },
+        qwen4Max,
+        endpoint
+      )
+      const model = { ...qwen4Max, reasoning: projectRuntimeReasoning(profile.support!, profile.wire) }
+      expect(
+        encodeReasoningInvocation(resolveReasoningInvocation({ model, selection: 'none', profile: profile.wire }))
+      ).toEqual(off)
+      expect(
+        encodeReasoningInvocation(resolveReasoningInvocation({ model, selection: 'high', profile: profile.wire }))
+      ).toEqual(high)
+    }
+    expect(models.find(({ apiModelId }) => apiModelId === 'deepseek/deepseek-v3.2(free)')?.pricing?.input).toEqual({
+      currency: 'USD',
+      perMillionTokens: 0
+    })
+    for (const id of ['deepseek/deepseek-v3.2', 'qwen/qwen3.5-9b']) {
+      expect(models.find(({ apiModelId }) => apiModelId === id)?.pricing).toMatchObject({
+        input: { perMillionTokens: null },
+        output: { perMillionTokens: null },
+        cacheRead: { perMillionTokens: null }
+      })
+    }
+    expect(models.find(({ apiModelId }) => apiModelId === 'qwen/z-image-turbo')?.pricing?.perImage).toMatchObject({
+      price: 0.013698630137,
+      unit: 'image'
+    })
+    for (const [version, contextWindow] of [
+      ['4', 200_000],
+      ['4.5', 200_000],
+      ['4.6', 1_000_000]
+    ] as const) {
+      expect(models.find(({ apiModelId }) => apiModelId === `anthropic/claude-sonnet-${version}`)?.contextWindow).toBe(
+        contextWindow
+      )
+    }
+    expect(models.find(({ apiModelId }) => apiModelId === 'x-ai/grok-4.5')?.contextWindow).toBe(1_000_000)
+    expect(models.find(({ apiModelId }) => apiModelId === 'x-ai/grok-4.7')?.contextWindow).toBe(524_288)
+    for (const id of ['qwen/qwen3.8-max', 'agent/qwen3.8-max']) {
+      expect(models.find(({ apiModelId }) => apiModelId === id)).toMatchObject({
+        inputModalities: ['text', 'image', 'video'],
+        capabilities: expect.arrayContaining(['image-recognition', 'video-recognition'])
+      })
+    }
+    const imageTokenPricing = models.find(({ apiModelId }) => apiModelId === 'openai/gpt-image-2')?.pricing
+    expect(imageTokenPricing?.input.perMillionTokens).toBeNull()
+    expect(imageTokenPricing?.output.perMillionTokens).toBeNull()
+    expect(imageTokenPricing?.cacheRead?.perMillionTokens).toBeNull()
+    expect(imageTokenPricing?.perImage).toBeUndefined()
+  })
+
   describe('createCustomModel', () => {
     it('exposes Qwen 3.8 Flash Next effort tiers for a compatible custom provider', () => {
       const model = createCustomModel('strata', 'qwen3.8-flash-next')

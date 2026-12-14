@@ -723,19 +723,91 @@ it('preserves imported reasoning and tool chronology outside the answer lane', (
   expect(indexes(inlineEntries(layout.items))).toEqual([4, 5])
 })
 
-it('groups markdown-only agent plans in process history and hides removed plans', () => {
+it('renders markdown agent plans inline while hiding entries-only and removed plans from the message stream', () => {
   const layout = projectCompletedMessageParts(
     entries([
       { type: 'data-agent-plan', data: { markdown: { content: '- Step 1', path: '/tmp/plan.md' } } },
+      {
+        type: 'data-agent-plan',
+        data: { entries: [{ content: 'Step 1', priority: 'medium', status: 'in_progress' }] }
+      },
       { type: 'data-agent-plan', data: { removed: true } },
       { type: 'text', text: 'Final answer' }
     ])
   )
-  expect(indexes(historyEntries(layout.items))).toEqual([0])
-  expect(indexes(inlineEntries(layout.items))).toEqual([2])
+  expect(indexes(historyEntries(layout.items))).toEqual([])
+  expect(indexes(inlineEntries(layout.items))).toEqual([0, 3])
 
-  const removedOnly = projectLiveMessageParts(entries([{ type: 'data-agent-plan', data: { removed: true } }]))
-  expect(removedOnly).toEqual([])
+  const liveHidden = projectLiveMessageParts(
+    entries([
+      {
+        type: 'data-agent-plan',
+        data: { entries: [{ content: 'Step 1', priority: 'medium', status: 'in_progress' }] }
+      },
+      { type: 'data-agent-plan', data: { removed: true } }
+    ])
+  )
+  expect(liveHidden).toEqual([])
+})
+
+it('hides task-list and todo tool calls from live and completed layouts while keeping approvals and TaskOutput/TaskStop visible', () => {
+  const hiddenTools = [
+    { type: 'dynamic-tool', toolCallId: 't1', toolName: 'TodoWrite', state: 'output-available', input: { todos: [] } },
+    {
+      type: 'dynamic-tool',
+      toolCallId: 't2',
+      toolName: 'todo_write',
+      state: 'input-available',
+      input: { steps: [] },
+      callProviderMetadata: { cherry: { canonicalTool: { kind: 'todo_write', todos: [] } } }
+    },
+    {
+      type: 'dynamic-tool',
+      toolCallId: 't3',
+      toolName: 'TaskCreate',
+      state: 'output-available',
+      input: { subject: 'A' }
+    },
+    {
+      type: 'dynamic-tool',
+      toolCallId: 't4',
+      toolName: 'TaskUpdate',
+      state: 'output-available',
+      input: { taskId: '1' }
+    },
+    { type: 'dynamic-tool', toolCallId: 't5', toolName: 'TaskList', state: 'output-available', input: {} },
+    { type: 'dynamic-tool', toolCallId: 't6', toolName: 'TaskGet', state: 'output-available', input: { taskId: '1' } }
+  ]
+  const approvalTodo = {
+    type: 'dynamic-tool',
+    toolCallId: 't-approval',
+    toolName: 'TodoWrite',
+    state: 'approval-requested',
+    approval: { id: 'apr-1' },
+    input: { todos: [] }
+  }
+  const taskOutput = {
+    type: 'dynamic-tool',
+    toolCallId: 't-output',
+    toolName: 'TaskOutput',
+    state: 'output-available',
+    input: { task_id: 'shell-1' }
+  }
+  const taskStop = {
+    type: 'dynamic-tool',
+    toolCallId: 't-stop',
+    toolName: 'TaskStop',
+    state: 'output-available',
+    input: { task_id: 'shell-1' }
+  }
+
+  const parts = entries([...hiddenTools, approvalTodo, taskOutput, taskStop, { type: 'text', text: 'Done' }])
+  const completed = projectCompletedMessageParts(parts)
+  expect(indexes(historyEntries(completed.items))).toEqual([6, 7, 8])
+  expect(indexes(inlineEntries(completed.items))).toEqual([9])
+
+  const live = projectLiveMessageParts(entries(hiddenTools))
+  expect(live).toEqual([])
 })
 
 it('folds session messages into process history when a main answer follows, without splitting tool groups, and keeps trailing ones inline otherwise', () => {

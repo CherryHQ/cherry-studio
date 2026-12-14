@@ -153,7 +153,7 @@ function registerGenUiTool(server: McpServer): void {
       _meta: { [MCP_ALWAYS_LOAD_META_KEY]: true }
     },
     (input) => {
-      const issues = describeGenUiIssues(input)
+      const issues = describeGenUiIssues(input, { localImages: true })
       return { content: [{ type: 'text', text: issues ?? GEN_UI_RENDERED_NOTE }], isError: issues !== undefined }
     }
   )

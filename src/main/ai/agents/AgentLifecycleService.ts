@@ -17,8 +17,7 @@ import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSe
 import type {
   AgentSessionEntity,
   ReusableAgentSessionPlaceholdersResponse,
-  ReuseOrCreateAgentSessionDto,
-  UpdateAgentSessionDto
+  ReuseOrCreateAgentSessionDto
 } from '@shared/data/api/schemas/agentSessions'
 import { KeyedMutex } from '@shared/utils/async'
 
@@ -84,15 +83,13 @@ export class AgentLifecycleService extends BaseService {
    * Reassign a settled Session to another Agent without mutating existing contexts, checkpoints, or messages.
    * Closes incompatible live runtime connections; actual harness cutover waits for the next committed turn.
    */
-  reassignSession(sessionId: string, patch: UpdateAgentSessionDto): Promise<AgentSessionEntity> {
+  reassignSession(sessionId: string, { agentId }: { agentId: string }): Promise<AgentSessionEntity> {
     return this.runOperation('reassign-session:' + sessionId, () =>
       this.sessionLocks.runExclusive(sessionId, async () => {
         const current = agentSessionService.getConversationById(sessionId)
-        if (patch.agentId === undefined || patch.agentId === current.agentId) {
-          return agentSessionService.update(sessionId, patch)
-        }
-        const targetAgent = agentService.getAgent(patch.agentId)
-        if (!targetAgent) throw DataApiErrorFactory.notFound('Agent', patch.agentId)
+        if (agentId === current.agentId) return current
+        const targetAgent = agentService.getAgent(agentId)
+        if (!targetAgent) throw DataApiErrorFactory.notFound('Agent', agentId)
 
         const runtimeService = application.isReady() ? application.get('AgentSessionRuntimeService') : undefined
         if (runtimeService?.assertSessionEditable) {
@@ -109,7 +106,7 @@ export class AgentLifecycleService extends BaseService {
         if (runtimeService?.closeSessionForArchive) {
           await runtimeService.closeSessionForArchive(sessionId)
         }
-        return agentSessionService.update(sessionId, patch)
+        return agentSessionService.update(sessionId, { agentId })
       })
     )
   }

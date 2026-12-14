@@ -8,6 +8,8 @@ export interface GenUiView {
   elements: Readonly<Record<string, GenUiElement>>
   /** Form fields by name, for Buttons to fill messages and check required fields. */
   fields: ReadonlyMap<string, GenUiField>
+  /** The element written last. While the input streams, its values may be cut short, such as half an Image URL. */
+  last?: string
 }
 
 function storedElements(input: unknown): unknown[] {
@@ -22,8 +24,10 @@ function storedElements(input: unknown): unknown[] {
  */
 export function buildGenUiView(input: unknown): GenUiView | undefined {
   const read = new Map<string, ReadElement>()
+  let last: string | undefined
   for (const raw of storedElements(input)) {
     const element = readElement(raw)
+    last = element?.id
     if (element && !read.has(element.id)) read.set(element.id, element)
   }
   const listed = new Set([...read.values()].flatMap((element) => element.children))
@@ -63,11 +67,11 @@ export function buildGenUiView(input: unknown): GenUiView | undefined {
   // A form the model left loose still reads as one unit; any Card means it grouped things itself.
   const hasCard = [...elements.values()].some((element) => element.type === 'Card')
   const wrapper = fields.size > 0 && !hasCard ? 'Card' : topLevel.length > 1 ? 'Stack' : undefined
-  if (!wrapper) return { root: topLevel[0], elements: Object.fromEntries(elements), fields }
+  if (!wrapper) return { root: topLevel[0], elements: Object.fromEntries(elements), fields, last }
 
   let root = '$root'
   while (read.has(root)) root = `$${root}`
   const synthetic = readElement({ id: root, type: wrapper, props: {}, children: topLevel })?.element
   if (synthetic) elements.set(root, synthetic)
-  return { root, elements: Object.fromEntries(elements), fields }
+  return { root, elements: Object.fromEntries(elements), fields, last }
 }

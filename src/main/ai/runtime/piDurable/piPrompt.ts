@@ -35,6 +35,7 @@ export function buildPiAgentPrompt({
   return buildAgentPrompt({
     ...prompt,
     agent,
+    channelLinked,
     ...resolvePiToolCallForm(disabledTools, { toolSearchLoadsMcp, allowsTool }),
     // Scripts cannot call render_ui, so the name is always the direct one.
     genUiTool: genUiOffered ? `\`${genUiName}\`` : undefined,

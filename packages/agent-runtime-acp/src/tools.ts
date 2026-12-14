@@ -85,7 +85,18 @@ export function resolveAcpSubagentSessionId(tool: AcpToolCallState, output?: unk
   return undefined
 }
 
-const RAW_INPUT_PATH_KEYS = ['path', 'Path', 'file_path', 'filePath', 'TargetFile', 'target_file'] as const
+const RAW_INPUT_PATH_KEYS = [
+  'path',
+  'Path',
+  'file_path',
+  'filePath',
+  'TargetFile',
+  'target_file',
+  'old_path',
+  'oldPath',
+  'new_path',
+  'newPath'
+] as const
 const RAW_INPUT_COMMAND_KEYS = ['CommandLine', 'command', 'cmd'] as const
 const ASK_USER_QUESTION_NAMES = new Set(['askuserquestion', 'askuser', 'askquestion', 'question'])
 
@@ -416,16 +427,18 @@ export function extractAcpTextFromOutput(value: unknown): string | undefined {
 export function normalizeAcpTodoItems(raw: unknown): ToolTodoItem[] {
   if (!Array.isArray(raw)) return []
   return raw.flatMap((entry) => {
-    if (!isPlainRecord(entry) || typeof entry.content !== 'string') return []
+    if (!isPlainRecord(entry)) return []
+    const content = nonEmptyString(entry.content) ?? nonEmptyString(entry.title) ?? nonEmptyString(entry.subject)
+    if (!content) return []
     const status =
       entry.status === 'in_progress' || entry.status === 'inProgress'
         ? 'in_progress'
-        : entry.status === 'completed'
+        : entry.status === 'completed' || entry.status === 'done'
           ? 'completed'
           : 'pending'
     return [
       {
-        content: entry.content,
+        content,
         status,
         ...(typeof entry.activeForm === 'string' && { activeForm: entry.activeForm }),
         ...(typeof entry.priority === 'string' && { priority: entry.priority })

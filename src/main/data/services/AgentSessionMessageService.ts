@@ -58,6 +58,7 @@ import { normalizeStoredMessagePartsWithIds } from '@main/utils/legacyPartNormal
 import { projectMessagePartForRenderer, projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
 import { asMessagePartId, MessagePartBody, type MessagePartId, newMessagePartId } from '@main/utils/MessagePartBody'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
+import { synthesizeLegacyHistoryTaskPlans } from '@main/utils/taskPlanProjection'
 import {
   extractFtsTokens,
   extractMatchTerms,
@@ -2433,26 +2434,49 @@ export class AgentSessionMessageService {
       else siblingsByParent.set(sibling.parentId, [sibling.id])
     }
     const hydratedRows = deferToolOutputs ? storedRows : hydrateAgentSessionMessageRowsTx(database, storedRows)
-    return hydratedRows.map((row) => {
+    const prepared = hydratedRows.map((row) => {
       const entity = this.rowToEntity(row)
       let partIds = row.partIds
       let partPositions = row.partPositions
-      if (deferToolOutputs && entity.data.parts) {
-        const normalized = normalizeStoredMessagePartsWithIds(entity.data.parts, row.partIds, row.partPositions)
+      let parts = entity.data.parts
+      if (deferToolOutputs && parts) {
+        const normalized = normalizeStoredMessagePartsWithIds(parts, row.partIds, row.partPositions)
+        parts = normalized.parts
         partIds = normalized.partIds
         partPositions = normalized.partPositions
-        const projected =
-          entity.role === 'assistant'
-            ? projectMessagePartsForRenderer(normalized.parts, buildAgentSessionTopicId(sessionId), entity.id, partIds)
-            : normalized.parts
+      }
+      return {
+        row,
+        entity,
+        historyItem: {
+          id: entity.id,
+          role: entity.role,
+          createdAt: row.createdAt,
+          parts,
+          partIds,
+          partPositions
+        }
+      }
+    })
+
+    const planItems = prepared.map(({ historyItem }) => historyItem)
+    synthesizeLegacyHistoryTaskPlans(planItems)
+
+    return prepared.map(({ row, entity }, index) => {
+      const item = planItems[index]
+      if (item.parts !== undefined) {
+        const parts =
+          deferToolOutputs && entity.role === 'assistant'
+            ? projectMessagePartsForRenderer(item.parts, buildAgentSessionTopicId(sessionId), entity.id, item.partIds)
+            : item.parts
         entity.data = {
           ...entity.data,
-          parts: projected
+          parts
         }
       }
       return {
         ...entity,
-        ...(partIds && { partIds, partPositions }),
+        ...(item.partIds && { partIds: item.partIds, partPositions: item.partPositions }),
         siblings: siblingsByParent.get(row.parentId) ?? []
       }
     })
