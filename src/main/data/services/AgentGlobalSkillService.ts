@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, or, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, or, type SQL, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
@@ -93,6 +93,11 @@ export class AgentGlobalSkillService {
       const agent = agentService.getAgent(query.agentId)
       if (!agent) throw DataApiErrorFactory.notFound('Agent', query.agentId)
       conditions.push(eq(agentGlobalSkillTable.isEnabled, true))
+      const pluginEnabledClause = or(
+        isNull(pluginInstallationTable.id),
+        eq(pluginInstallationTable.installState, 'installed-enabled')
+      )
+      if (pluginEnabledClause) conditions.push(pluginEnabledClause)
     }
 
     if (query.search) {
@@ -114,10 +119,9 @@ export class AgentGlobalSkillService {
     const skills = rows.map((row) => this.rowToInstalledSkill(row.skill, row.component, row.installation))
     if (!query.agentId) return skills
 
-    const enabledSkills = skills.filter((s) => s.isGlobalEnabled)
     const enabledMap = this.loadEnabledMap(query.agentId)
     const isLocalAgent = agentService.getAgent(query.agentId)?.type === 'local'
-    return enabledSkills.map((s) => ({
+    return skills.map((s) => ({
       ...s,
       isEnabled: enabledMap.get(s.id) ?? (isLocalAgent || s.source === 'builtin')
     }))

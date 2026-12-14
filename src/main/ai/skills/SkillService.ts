@@ -125,7 +125,7 @@ export class SkillService {
 
     agentGlobalSkillService.upsertJoin(options.agentId, options.skillId, options.isEnabled)
 
-    return { ...skill, isEnabled: options.isEnabled }
+    return { ...skill, isEnabled: skill.isGlobalEnabled && options.isEnabled }
   }
 
   /** Enable a skill across every existing agent. Used when a new builtin skill is installed. */
