@@ -3,6 +3,20 @@ import { useTranslation } from 'react-i18next'
 
 import { streamFrameService } from '@renderer/services/StreamFrameService'
 
+const fadingWaits = new Map<HTMLElement, DOMRect>()
+
+/** End only the fade that would cover this answer. Other streams may still be waiting. */
+export function clearWaitUnderText(range: Range) {
+  if (!fadingWaits.size) return
+  const text = range.getBoundingClientRect()
+  for (const [ghost, wait] of fadingWaits) {
+    if (text.left < wait.right && text.right > wait.left && text.top < wait.bottom && text.bottom > wait.top) {
+      fadingWaits.delete(ghost)
+      ghost.remove()
+    }
+  }
+}
+
 function rose(ctx: CanvasRenderingContext2D, angle: number, still: boolean) {
   const point = (theta: number) => {
     const radius = 26 * Math.cos(3 * theta)
@@ -52,14 +66,11 @@ export function StreamWait({ label }: { label?: string }) {
     const start = () => draw(performance.now())
     start()
     motion.addEventListener('change', start)
-    if (!motion.matches)
-      el.animate(
-        [
-          { opacity: 0, transform: 'scale(.9)' },
-          { opacity: 1, transform: 'scale(1)' }
-        ],
-        { duration: 280, easing: 'cubic-bezier(0,0,.2,1)' }
-      )
+    if (!motion.matches) {
+      const entry = { duration: 280, easing: 'cubic-bezier(0,0,.2,1)' }
+      el.animate([{ opacity: 0 }, { opacity: 1 }], entry)
+      canvas.animate([{ transform: 'scale(.9)' }, { transform: 'scale(1)' }], entry)
+    }
     return () => {
       motion.removeEventListener('change', start)
       streamFrameService.cancel(draw)
@@ -77,8 +88,12 @@ export function StreamWait({ label }: { label?: string }) {
         color: getComputedStyle(el).color
       })
       document.body.append(ghost)
+      fadingWaits.set(ghost, rect)
       const fade = ghost.animate([{ opacity: getComputedStyle(el).opacity }, { opacity: 0 }], 200)
-      fade.onfinish = fade.oncancel = () => ghost.remove()
+      fade.onfinish = fade.oncancel = () => {
+        fadingWaits.delete(ghost)
+        ghost.remove()
+      }
     }
   }, [visible])
   return visible ? (
@@ -86,7 +101,7 @@ export function StreamWait({ label }: { label?: string }) {
       ref={ref}
       role="status"
       data-testid="message-status-placeholder"
-      className="flex min-h-7 w-fit origin-left items-center gap-1.5 py-0.5 text-[13px] leading-5 select-none">
+      className="flex min-h-7 w-fit items-center gap-1.5 py-0.5 text-[13px] leading-5 select-none">
       <canvas aria-hidden="true" width={60} height={60} style={{ width: '1.5em', height: '1.5em' }} />
       <span
         data-testid="message-status-text"

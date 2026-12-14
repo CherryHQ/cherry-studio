@@ -3,6 +3,7 @@ import { graphemes } from '@renderer/utils/streamUnits'
 
 import { accent, ease, GlyphLayer } from './glyphs'
 import { sourceCode, type Settings } from './settings'
+import { clearWaitUnderText } from './StreamWait'
 
 interface Letter {
   range: Range
@@ -139,6 +140,8 @@ export class StreamPaint {
         this.births,
         this.settings.effect === 'blur' || this.settings.effect === 'rise'
       )
+      const first = this.letters.at(-1)
+      if (first) clearWaitUnderText(first.range)
       this.dirty = false
     }
     const dark = document.documentElement.classList.contains('dark') || !!this.root.closest('.dark')
