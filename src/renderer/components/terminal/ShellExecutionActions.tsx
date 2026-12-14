@@ -22,7 +22,7 @@ export function ShellExecutionActions({
   const sessionId = terminal?.sessionId
   const observeCall = terminal?.observeCall
   useEffect(() => {
-    return running && toolCallId && toolTaskId ? observeCall?.() : undefined
+    return toolCallId && toolTaskId ? observeCall?.(toolCallId, toolTaskId, !!running) : undefined
   }, [running, toolCallId, toolTaskId, observeCall])
   const listed = terminal?.resources.find(
     (item) => toolCallId && toolTaskId && item.toolCallId === toolCallId && item.toolTaskId === toolTaskId
