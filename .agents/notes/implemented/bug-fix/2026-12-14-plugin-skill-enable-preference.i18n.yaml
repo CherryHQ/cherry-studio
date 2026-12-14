@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-14-plugin-skill-enable-preference.md
+2026-12-14-plugin-skill-enable-preference.md: 97be92ae7d754eaf237bd452b4565af9a6773f9a
+2026-12-14-plugin-skill-enable-preference.zh.md: 493110a817785b0d45315df987389fe9018bdca0

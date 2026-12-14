@@ -433,8 +433,7 @@ export class SkillService {
                 source: rec.previous.source,
                 sourceUrl: rec.previous.sourceUrl,
                 sourcePluginId: rec.previous.sourcePluginId ?? null,
-                namespace: rec.previous.namespace,
-                isEnabled: rec.previous.isGlobalEnabled
+                namespace: rec.previous.namespace
               })
               if (rec.previousComponent && installationExists) {
                 pluginComponentService.upsertTx(tx, {
@@ -497,8 +496,7 @@ export class SkillService {
                 source: 'plugin',
                 sourceUrl: item.skill.sourceUrl,
                 sourcePluginId: pluginId,
-                namespace: item.skill.namespace ?? pluginId,
-                isEnabled: enabled
+                namespace: item.skill.namespace ?? pluginId
               })
               if (installationExists) {
                 pluginComponentService.upsertTx(tx, {
@@ -531,8 +529,7 @@ export class SkillService {
                 author: item.metadata.author ?? null,
                 version: item.metadata.version ?? null,
                 tags,
-                contentHash: item.contentHash,
-                isEnabled: enabled
+                contentHash: item.contentHash
               })
               insertedRecords.push({ id: row.id, destFolderName: item.destFolderName })
               if (installationExists) {
@@ -662,7 +659,7 @@ export class SkillService {
     await this.mutationLock.runExclusive(async () => {
       const skills = agentGlobalSkillService.listBySourcePluginId(pluginId)
       for (const skill of skills) {
-        agentGlobalSkillService.updateGlobalEnabled(skill.id, enabled)
+        agentGlobalSkillService.notifyGlobalEnabledChange(skill.id)
       }
       logger.info('Updated plugin skills enabled state', { pluginId, count: skills.length, enabled })
     })
