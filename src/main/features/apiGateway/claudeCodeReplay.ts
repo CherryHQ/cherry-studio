@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import type { SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import type { ContentBlockParam, MessageParam } from '@anthropic-ai/sdk/resources/messages'
 
-import type { ClaudeCodeReplayState } from '@data/db/schemas/agentSessionContext'
+import type { ClaudeCodeReplayState } from '@data/db/schemas/agentSessionClaudeCodeReplay'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { decideContinuationRoute, ToolContinuationRouteError } from '@main/ai/replay/routePolicy'
 import { type ActiveToolStep, maxReplayBinding, readReplayBinding, type ReplayBinding } from '@main/ai/replay/types'
@@ -125,11 +125,11 @@ export function readClaudeCodeReplay(
     }
   }
 
-  const states = incomingKeys.size ? agentSessionContextService.readClaudeCodeReplay(sessionId) : undefined
+  const states = incomingKeys.size ? agentSessionContextService.readClaudeCodeReplay(sessionId, [...seen]) : undefined
   const getState = (block: ContentBlockParam) => {
     const key = incomingKeys.get(block)
     if (!key) return undefined
-    const state = states?.[key]
+    const state = states?.get(key)
     return state && repeated.has(key) ? 'ambiguous' : state
   }
   const currentTurn = messages.findLastIndex(isUserTurnMessage)

@@ -175,7 +175,7 @@ agent_session (Product Thread: id, ownerSessionId, type, agentId, workspaceId, m
                 + status: 'pending' | 'active' | 'reclaimable' (CHECK: status != 'active' OR native_thread_id IS NOT NULL)
                 + handoffCutoffMessageId: text nullable (points to branch cutoff message for reference history)
                 + handoffStatus: 'none' | 'pending' | 'delivered'
-                ~ projectionState (renamed from checkpointMapping: 'root', 'child', 'claudeCodeReplay', 'referenceHistory')
+                ~ projectionState (renamed from checkpointMapping: 'root', 'child', 'referenceHistory'; 'claudeCodeReplay' moved to agent_session_claude_code_replay)
                 - dropped: backendId, anchorMessageId, bindingState, localModel
                 │
                 ├── 1:N ──▶ agent_session_context_checkpoint
