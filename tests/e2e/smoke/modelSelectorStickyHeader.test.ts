@@ -9,6 +9,7 @@ import {
   hit,
   jsonEvidence,
   namedRow,
+  naturalStart,
   prepareStickyShell,
   rowState,
   screenshot,
@@ -51,10 +52,8 @@ const test = base.extend<{ stickyProfile: string }>({
   }
 })
 
-// #22368 asked that an outgoing sticky header never covers the incoming one. Since #27155 the
-// selector groups models behind a provider rail, so switching providers is a rail change instead
-// of one long scroll: each open group's header must stay pinned while its models scroll, and the
-// rail must swap which group's models and header are rendered.
+// #22368 covers adjacent sticky headers in the shared search results.
+// The provider rail also needs to show the selected group's pinned header and models.
 test('ModelSelector keeps each provider group header pinned while its models scroll', async ({
   mainWindow: page
 }, info) => {
@@ -149,6 +148,44 @@ test('ModelSelector keeps each provider group header pinned while its models scr
     await selected.getByText(selectedName, { exact: true }).click()
     await expect(list).toBeHidden()
     await expect(trigger).toContainText(selectedName)
+
+    await trigger.click()
+    await page.getByTestId('model-selector-search').filter({ visible: true }).fill('Sticky Provider')
+    await expect(railA).toHaveAttribute('aria-pressed', 'false')
+    await expect(railB).toHaveAttribute('aria-pressed', 'false')
+    await scroll(list, 0)
+    const first = await hit(list, 4)
+    expect(first.text).toMatch(/Sticky Provider [AB]/)
+    const outgoing = first.text?.includes('Sticky Provider A') ? 'Sticky Provider A' : 'Sticky Provider B'
+    const incoming = outgoing === 'Sticky Provider A' ? 'Sticky Provider B' : 'Sticky Provider A'
+    const { a: boundary } = await naturalStart(list, incoming)
+    const outgoingHeader = namedRow(list, outgoing)
+    const header = namedRow(list, incoming)
+    const nextModel = namedRow(list, `${incoming} model 01`)
+    const headerHeight = (await rowState(header)).height
+
+    await scroll(list, Math.round(boundary - headerHeight - 4))
+    expect((await hit(list, 4)).text).toContain(outgoing)
+    for (const offset of [0, headerHeight + 1]) {
+      await scroll(list, Math.round(boundary + offset))
+      const incomingHeader = await rowState(header)
+      const incomingModel = await rowState(nextModel)
+      const headerHit = await hit(list, 4)
+      const exposedModelTop = Math.max(incomingHeader.top + incomingHeader.height, incomingModel.top)
+      const modelHit = await hit(list, exposedModelTop + 2)
+      positions.push({ outgoing, incoming, boundary, offset, incomingHeader, incomingModel, headerHit, modelHit })
+      expect(headerHit.index, 'The incoming provider owns the sticky header slot').toBe(incomingHeader.index)
+      if (await outgoingHeader.count()) {
+        const old = await rowState(outgoingHeader)
+        expect(old.top + old.height, 'The old header ends above the exposed part of the new model').toBeLessThanOrEqual(
+          exposedModelTop + 1
+        )
+      }
+      expect(modelHit.index, 'The outgoing header must leave the incoming provider’s first model reachable').toBe(
+        incomingModel.index
+      )
+    }
+    await screenshot(page, info, 'search-handoff')
   } finally {
     await jsonEvidence(info, 'model-selector-sticky', evidence)
   }

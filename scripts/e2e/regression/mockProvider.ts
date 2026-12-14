@@ -28,63 +28,53 @@ export function readMockRecord(paths: RunPaths): MockRecord {
   return JSON.parse(readFileSync(join(paths.root, 'mock.json'), 'utf8'))
 }
 
-interface MockIdentity {
-  pid: number
-  token: string
-}
+type MockHealth = 'unavailable' | 'mismatch' | 'verified'
 
-/** Identity the worker itself reports; undefined when it is unreachable or rejects our token. */
-async function fetchMockIdentity(record: MockRecord): Promise<MockIdentity | undefined> {
+async function checkMockHealth(record: MockRecord): Promise<MockHealth> {
   try {
     const response = await fetch(`http://127.0.0.1:${record.port}/__cherry_mock`, {
       headers: { Authorization: `Bearer ${record.token}` },
+      redirect: 'manual',
       signal: AbortSignal.timeout(2_000)
     })
-    if (!response.ok) return undefined
-    return (await response.json()) as MockIdentity
-  } catch {
-    return undefined
+    if (!response.ok) return 'mismatch'
+    const identity = (await response.json()) as Pick<MockRecord, 'pid' | 'token'> | null
+    return identity?.pid === record.pid && identity.token === record.token ? 'verified' : 'mismatch'
+  } catch (error) {
+    return error instanceof SyntaxError ? 'mismatch' : 'unavailable'
   }
 }
 
-function identityMatches(record: MockRecord, identity: MockIdentity | undefined): boolean {
-  return identity?.pid === record.pid && identity?.token === record.token
-}
-
-/** The worker's own answer proves ownership; the command probe is the fallback when it cannot be reached. */
-function commandMatches(record: MockRecord): boolean {
-  // An empty command line means the probe could not read the process, so it neither proves nor disproves ownership.
+async function inspectWorker(record: MockRecord) {
+  const unowned = `Refusing to control unowned mock PID ${record.pid}`
+  if (record.pid === process.pid) throw new Error(unowned)
+  const health = await checkMockHealth(record)
   const command = processCommand(record.pid, record.platform)
-  return command.includes(worker) && command.includes(record.token)
+  const commandVerified = command.includes(worker) && command.includes(record.token)
+  const listener = findListeningPid(record.platform, record.port)
+  if (command && !commandVerified) throw new Error(`${unowned}: worker command differs`)
+  if (listener !== undefined && listener !== record.pid)
+    throw new Error(`${unowned}: listener belongs to PID ${listener}`)
+  if (health === 'mismatch') throw new Error(`${unowned}: HTTP identity mismatch`)
+  return { commandVerified, health, listening: listener === record.pid }
 }
 
-/** Ownership is only ever asserted positively: an unreadable command line proves nothing on its own. */
-function ownsMock(record: MockRecord, identity: MockIdentity | undefined): boolean {
-  // The mock worker is always a separate process; a record naming the current process is never ours to control.
-  if (record.pid === process.pid) return false
-  return identityMatches(record, identity) || commandMatches(record)
-}
-
-async function assertWorker(record: MockRecord, identity?: MockIdentity): Promise<void> {
-  const resolved = identity ?? (await fetchMockIdentity(record))
-  if (ownsMock(record, resolved)) return
-  throw new Error(`Refusing to control unowned mock PID ${record.pid}`)
-}
-
-async function verifyRecord(record: MockRecord, identity?: MockIdentity): Promise<MockRecord> {
-  const resolved = identity ?? (await fetchMockIdentity(record))
-  await assertWorker(record, resolved)
-  // A confirmed identity already proves the recorded port is served by this worker, so the OS listener probe is only
-  // needed when the worker cannot be reached.
-  if (
-    record.version !== AIMOCK_VERSION ||
-    (!identityMatches(record, resolved) && findListeningPid(record.platform, record.port) !== record.pid)
-  ) {
+async function verifyRecord(record: MockRecord): Promise<MockRecord> {
+  const { health, listening } = await inspectWorker(record)
+  if (health !== 'verified') throw new Error('Mock provider health check failed')
+  if (record.version !== AIMOCK_VERSION || !listening) {
     throw new Error('Mock provider version or listener does not match its ownership record')
   }
-  if (!resolved) throw new Error('Mock provider health check failed')
-  if (!identityMatches(record, resolved)) throw new Error('Mock provider identity mismatch')
   return record
+}
+
+async function canGracefullyStop(record: MockRecord): Promise<boolean> {
+  const { commandVerified, health, listening } = await inspectWorker(record)
+  const authenticatedListener = health === 'verified' && listening
+  if (!commandVerified && !authenticatedListener) {
+    throw new Error(`Refusing to control unowned mock PID ${record.pid}: ownership could not be verified`)
+  }
+  return authenticatedListener
 }
 
 export async function verifyMockProvider(paths: RunPaths): Promise<MockRecord> {
@@ -95,18 +85,16 @@ export async function startMockProvider(paths: RunPaths, platform?: Platform): P
   const run = existsSync(paths.runState) ? readRun(paths.runState) : undefined
   platform ??= run?.metadata.platform
   if (!platform) throw new Error('Mock provider platform is required')
-  if (existsSync(join(paths.root, 'mock.json'))) {
+  const file = join(paths.root, 'mock.json')
+  if (existsSync(file)) {
     const previous = readMockRecord(paths)
     if (isAlive(previous.pid)) {
-      const identity = await fetchMockIdentity(previous)
-      if (ownsMock(previous, identity)) {
-        const record = await verifyRecord(previous, identity)
-        if (run) writeRun(paths.runState, updateRunMetadata(run, { mockVersion: record.version }))
-        return record
-      }
+      // Keep the record so a later attempt can verify ownership and collect the worker's journal.
+      const record = await verifyRecord(previous)
+      if (run) writeRun(paths.runState, updateRunMetadata(run, { mockVersion: record.version }))
+      return record
     }
-    // A dead or unconfirmed record is stale: drop it and start a fresh worker without touching the named process.
-    rmSync(join(paths.root, 'mock.json'), { force: true })
+    rmSync(file, { force: true })
   }
   const token = randomUUID()
   const log = openSync(join(paths.logs, 'aimock.log'), 'a', 0o600)
@@ -128,7 +116,7 @@ export async function startMockProvider(paths: RunPaths, platform?: Platform): P
     for (let attempt = 0; attempt < 100; attempt++) {
       if (spawnError) throw spawnError
       if (child.exitCode !== null || child.signalCode) throw new Error(`Mock worker exited; see aimock.log`)
-      if (existsSync(join(paths.root, 'mock.json'))) {
+      if (existsSync(file)) {
         const record = await verifyMockProvider(paths)
         if (run) writeRun(paths.runState, updateRunMetadata(readRun(paths.runState), { mockVersion: record.version }))
         return record
@@ -137,8 +125,8 @@ export async function startMockProvider(paths: RunPaths, platform?: Platform): P
     }
     throw new Error('Mock provider startup timed out; see aimock.log')
   } catch (error) {
-    // The spawn handle owns child.pid until the child reports an exit, which the command probe cannot confirm reliably.
-    if (child.pid && child.exitCode === null && child.signalCode === null && isAlive(child.pid)) {
+    // Once the worker publishes its record, leave it for cleanup to verify independently.
+    if (!existsSync(file) && child.pid && child.exitCode === null && child.signalCode === null && isAlive(child.pid)) {
       terminateExactProcess(child.pid, platform)
     }
     throw error
@@ -150,18 +138,18 @@ export async function stopMockProvider(paths: RunPaths): Promise<void> {
   if (!existsSync(file)) return
   const record = readMockRecord(paths)
   if (isAlive(record.pid)) {
-    await assertWorker(record)
-    if (findListeningPid(record.platform, record.port) === record.pid) {
+    if (await canGracefullyStop(record)) {
       await fetch(`http://127.0.0.1:${record.port}/__cherry_mock`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${record.token}` },
+        redirect: 'manual',
         signal: AbortSignal.timeout(2_000)
       }).catch(() => undefined)
     } else {
       terminateExactProcess(record.pid, record.platform)
     }
     if (!(await waitForExit(record.pid, 5_000))) {
-      await assertWorker(record)
+      await canGracefullyStop(record)
       if (record.platform === 'windows') terminateExactProcess(record.pid, record.platform)
       else process.kill(record.pid, 'SIGKILL')
       if (!(await waitForExit(record.pid))) throw new Error(`Mock PID ${record.pid} did not stop`)
