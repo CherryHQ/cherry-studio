@@ -11,7 +11,7 @@ import {
 import { type MouseEvent, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { EmojiIcon } from '@cherrystudio/ui'
+import { AvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import HighlightText from '@renderer/components/HighlightText'
 import { getSettingsSectionTitleKey } from '@renderer/components/settingsMenu'
 import { cn } from '@renderer/utils/style'
@@ -213,7 +213,7 @@ export function GlobalSearchRow({
           : 'hover:bg-resource-list-row-hover'
       )}>
       {emoji ? (
-        <EmojiIcon emoji={emoji} size={28} className="bg-background-subtle" />
+        <AvatarGlyph emoji={emoji} size={28} className="bg-background-subtle" />
       ) : (
         <span className="text-muted-foreground flex size-7 shrink-0 items-center justify-center rounded-lg bg-background-subtle">
           <Icon className="size-4" />

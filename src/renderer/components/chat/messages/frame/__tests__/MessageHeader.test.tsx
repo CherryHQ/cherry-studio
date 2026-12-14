@@ -73,6 +73,12 @@ vi.mock('../../MessageListProvider', () => ({
     ...providerState.meta
   }),
   useMessageListSelection: () => providerState.selection,
+  useOptionalMessageListItemActivityState: () => ({
+    isProcessing: false,
+    isStreamLive: false,
+    isAwaitingApproval: false,
+    awaitingApprovalAnchors: []
+  }),
   useMessageRenderConfig: () => ({
     userName: 'User',
     messageStyle: 'plain'
