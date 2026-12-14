@@ -1,6 +1,7 @@
 import {
   Bot,
-  ChevronRight,
+  ChevronDown,
+  ChevronUp,
   Code2,
   Import,
   Loader2,
@@ -54,7 +55,7 @@ const logger = loggerService.withContext('ExtensionsScanPage')
 
 type ScanCategoryTab = 'all' | 'plugins' | 'skills' | 'mcp'
 
-const ALL_TAB_PREVIEW_LIMIT = 3
+const ALL_TAB_INITIAL_VISIBLE = 2
 
 const MAX_VISIBLE_SOURCE_LOGOS = 3
 
@@ -153,17 +154,21 @@ function ScanCategorySection({
   title,
   count,
   showHeader,
-  hasMore,
-  viewAllLabel,
-  onViewAll,
+  collapsible,
+  expanded,
+  showMoreLabel,
+  showLessLabel,
+  onToggleExpand,
   children
 }: {
   title: string
   count: number
   showHeader: boolean
-  hasMore: boolean
-  viewAllLabel: string
-  onViewAll?: () => void
+  collapsible: boolean
+  expanded: boolean
+  showMoreLabel: string
+  showLessLabel: string
+  onToggleExpand?: () => void
   children: ReactNode
 }) {
   return (
@@ -178,14 +183,14 @@ function ScanCategorySection({
             <span>{title}</span>
             <span className="text-foreground-tertiary tabular-nums">({count})</span>
           </div>
-          {hasMore && onViewAll && (
+          {collapsible && expanded && onToggleExpand && (
             <Button
               variant="ghost"
               size="sm"
-              className="-mr-2 h-6 gap-0.5 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
-              onClick={onViewAll}>
-              <span>{viewAllLabel}</span>
-              <ChevronRight className="size-3.5" aria-hidden />
+              className="-mr-2 h-6 gap-1 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
+              onClick={onToggleExpand}>
+              <ChevronUp className="size-3.5" aria-hidden />
+              <span>{showLessLabel}</span>
             </Button>
           )}
         </div>
@@ -193,6 +198,27 @@ function ScanCategorySection({
       <div role="list" aria-label={title} className="[&>div:last-child_[role=separator]]:hidden">
         {children}
       </div>
+      {collapsible && onToggleExpand && (
+        <div className="pt-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="-ml-2 h-7 gap-1 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
+            onClick={onToggleExpand}>
+            {expanded ? (
+              <>
+                <ChevronUp className="size-3.5" aria-hidden />
+                <span>{showLessLabel}</span>
+              </>
+            ) : (
+              <>
+                <ChevronDown className="size-3.5" aria-hidden />
+                <span>{showMoreLabel}</span>
+              </>
+            )}
+          </Button>
+        </div>
+      )}
     </SettingGroup>
   )
 }
@@ -293,6 +319,11 @@ export function ExtensionsScanPage() {
   } = useSystemSkills(true)
 
   const [activeTab, setActiveTab] = useState<ScanCategoryTab>('all')
+  const [expandedSections, setExpandedSections] = useState<Record<'plugins' | 'skills' | 'mcp', boolean>>({
+    plugins: false,
+    skills: false,
+    mcp: false
+  })
   const [plugins, setPlugins] = useState<LocalPluginCandidate[]>([])
   const [pluginsLoading, setPluginsLoading] = useState(true)
   const [pluginsError, setPluginsError] = useState<string | null>(null)
@@ -444,9 +475,14 @@ export function ExtensionsScanPage() {
   const showMcp = (activeTab === 'all' || activeTab === 'mcp') && mcpCandidates.length > 0
   const visibleSectionCount = Number(showPlugins) + Number(showSkills) + Number(showMcp)
   const showSectionHeaders = activeTab === 'all' && visibleSectionCount > 1
-  const visiblePlugins = showSectionHeaders ? plugins.slice(0, ALL_TAB_PREVIEW_LIMIT) : plugins
-  const visibleSkills = showSectionHeaders ? skills.slice(0, ALL_TAB_PREVIEW_LIMIT) : skills
-  const visibleMcp = showSectionHeaders ? mcpCandidates.slice(0, ALL_TAB_PREVIEW_LIMIT) : mcpCandidates
+  const toggleSection = (key: 'plugins' | 'skills' | 'mcp') =>
+    setExpandedSections((prev) => ({ ...prev, [key]: !prev[key] }))
+  const visiblePlugins =
+    showSectionHeaders && !expandedSections.plugins ? plugins.slice(0, ALL_TAB_INITIAL_VISIBLE) : plugins
+  const visibleSkills =
+    showSectionHeaders && !expandedSections.skills ? skills.slice(0, ALL_TAB_INITIAL_VISIBLE) : skills
+  const visibleMcp =
+    showSectionHeaders && !expandedSections.mcp ? mcpCandidates.slice(0, ALL_TAB_INITIAL_VISIBLE) : mcpCandidates
 
   const activeTabLoading =
     activeTab === 'all'
@@ -525,7 +561,7 @@ export function ExtensionsScanPage() {
 
           <TabsContent
             value={activeTab}
-            className={cn('flex flex-col', showSectionHeaders ? 'mt-4 gap-5' : 'mt-2 gap-6')}>
+            className={cn('flex flex-col', showSectionHeaders ? 'mt-4 gap-4' : 'mt-2 gap-6')}>
             {activeTabLoading && visibleCount === 0 ? (
               <div className="flex flex-col gap-3">
                 <Skeleton className="h-14 w-full rounded-xl" />
@@ -545,9 +581,11 @@ export function ExtensionsScanPage() {
                     title={t('settings.plugins.title')}
                     count={plugins.length}
                     showHeader={showSectionHeaders}
-                    hasMore={plugins.length > visiblePlugins.length}
-                    viewAllLabel={t('marketplace.view_all')}
-                    onViewAll={() => setActiveTab('plugins')}>
+                    collapsible={showSectionHeaders && plugins.length > ALL_TAB_INITIAL_VISIBLE}
+                    expanded={expandedSections.plugins}
+                    showMoreLabel={t('settings.plugins.showMore', { count: plugins.length - ALL_TAB_INITIAL_VISIBLE })}
+                    showLessLabel={t('settings.plugins.showLess')}
+                    onToggleExpand={() => toggleSection('plugins')}>
                     {visiblePlugins.map((plugin) => (
                       <ScanCandidateRow
                         key={plugin.id}
@@ -577,9 +615,11 @@ export function ExtensionsScanPage() {
                     title={t('settings.skills.title')}
                     count={skills.length}
                     showHeader={showSectionHeaders}
-                    hasMore={skills.length > visibleSkills.length}
-                    viewAllLabel={t('marketplace.view_all')}
-                    onViewAll={() => setActiveTab('skills')}>
+                    collapsible={showSectionHeaders && skills.length > ALL_TAB_INITIAL_VISIBLE}
+                    expanded={expandedSections.skills}
+                    showMoreLabel={t('settings.plugins.showMore', { count: skills.length - ALL_TAB_INITIAL_VISIBLE })}
+                    showLessLabel={t('settings.plugins.showLess')}
+                    onToggleExpand={() => toggleSection('skills')}>
                     {visibleSkills.map((skill) => {
                       const statusLabel =
                         skill.status === 'conflict'
@@ -610,9 +650,13 @@ export function ExtensionsScanPage() {
                     title={t('settings.mcp.shortTitle')}
                     count={mcpCandidates.length}
                     showHeader={showSectionHeaders}
-                    hasMore={mcpCandidates.length > visibleMcp.length}
-                    viewAllLabel={t('marketplace.view_all')}
-                    onViewAll={() => setActiveTab('mcp')}>
+                    collapsible={showSectionHeaders && mcpCandidates.length > ALL_TAB_INITIAL_VISIBLE}
+                    expanded={expandedSections.mcp}
+                    showMoreLabel={t('settings.plugins.showMore', {
+                      count: mcpCandidates.length - ALL_TAB_INITIAL_VISIBLE
+                    })}
+                    showLessLabel={t('settings.plugins.showLess')}
+                    onToggleExpand={() => toggleSection('mcp')}>
                     {visibleMcp.map((candidate) => (
                       <ScanCandidateRow
                         key={candidate.id}

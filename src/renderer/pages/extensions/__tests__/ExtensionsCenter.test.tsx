@@ -678,7 +678,7 @@ describe('ExtensionsScanPage', () => {
     })
   })
 
-  it('collapses All-tab categories to 3 items and switches tab when clicking View all', async () => {
+  it('collapses All-tab categories to 2 items and expands/collapses in place via Show more / Show less', async () => {
     const user = userEvent.setup()
     const fourPlugins = [1, 2, 3, 4].map((n) => ({
       id: `plug-${n}`,
@@ -713,11 +713,17 @@ describe('ExtensionsScanPage', () => {
     render(<ExtensionsScanPage />)
 
     const pluginsList = await screen.findByRole('list', { name: 'Plugins' })
-    expect(within(pluginsList).getAllByRole('listitem')).toHaveLength(3)
+    expect(within(pluginsList).getAllByRole('listitem')).toHaveLength(2)
+    expect(within(pluginsList).queryByText('Local Plugin 3')).not.toBeInTheDocument()
     expect(within(pluginsList).queryByText('Local Plugin 4')).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /View all/i }))
+    await user.click(screen.getByRole('button', { name: 'Show 2 more' }))
+    expect(screen.getByRole('list', { name: 'Skills' })).toBeVisible()
     expect(within(screen.getByRole('list', { name: 'Plugins' })).getAllByRole('listitem')).toHaveLength(4)
     expect(screen.getByText('Local Plugin 4')).toBeVisible()
+
+    await user.click(screen.getAllByRole('button', { name: 'Show less' })[0])
+    expect(within(screen.getByRole('list', { name: 'Plugins' })).getAllByRole('listitem')).toHaveLength(2)
+    expect(within(screen.getByRole('list', { name: 'Plugins' })).queryByText('Local Plugin 4')).not.toBeInTheDocument()
   })
 })
