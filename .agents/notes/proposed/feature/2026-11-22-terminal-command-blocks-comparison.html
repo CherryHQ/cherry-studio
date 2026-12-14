@@ -1926,13 +1926,18 @@
         }
         $('#benchmark').disabled = true
         const samples = []
+        async function measure(mode, scenario, duration, dense) {
+          const sample = await runScenario(mode, scenario, duration, dense)
+          if (sample.errors.length) throw Error(`对照中止 · ${mode} · ${names[scenario]}：${sample.errors[0]}`)
+          return sample
+        }
         try {
-          for (const mode of ['dom', 'hic']) await runScenario(mode, 'scroll', 500)
+          for (const mode of ['dom', 'hic']) await measure(mode, 'scroll', 500)
           for (const scenario of ['scroll', 'fold', 'stream'])
             for (let round = 0; round < 5; round++) {
               for (const mode of round % 2 ? ['hic', 'dom'] : ['dom', 'hic']) {
                 message(`${names[scenario]} · ${round + 1}/5 · ${mode === 'dom' ? 'A' : 'B'}`)
-                samples.push(await runScenario(mode, scenario, 1200, $('#density').value === 'dense'))
+                samples.push(await measure(mode, scenario, 1200, $('#density').value === 'dense'))
               }
             }
           const summary = ['scroll', 'fold', 'stream'].map((scenario) => {
