@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "982af5b3-c2e5-4abf-93a1-13470ec7cdc1",
+  "id": "734ab270-20ec-4f18-80f5-e85b6900177e",
   "prevId": "84be0720-3ae6-45dd-a2c2-f33fc239e078",
   "tables": {
     "agent": {
@@ -6685,6 +6685,116 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "plugin_component": {
+      "name": "plugin_component",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "plugin_id": {
+          "name": "plugin_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "component_key": {
+          "name": "component_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "target_id": {
+          "name": "target_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "relative_path": {
+          "name": "relative_path",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "plugin_component_plugin_kind_key_unique": {
+          "name": "plugin_component_plugin_kind_key_unique",
+          "columns": [
+            "plugin_id",
+            "kind",
+            "component_key"
+          ],
+          "isUnique": true
+        },
+        "plugin_component_kind_target_unique": {
+          "name": "plugin_component_kind_target_unique",
+          "columns": [
+            "kind",
+            "target_id"
+          ],
+          "isUnique": true
+        },
+        "plugin_component_plugin_id_idx": {
+          "name": "plugin_component_plugin_id_idx",
+          "columns": [
+            "plugin_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "plugin_component_plugin_id_plugin_installation_id_fk": {
+          "name": "plugin_component_plugin_id_plugin_installation_id_fk",
+          "tableFrom": "plugin_component",
+          "tableTo": "plugin_installation",
+          "columnsFrom": [
+            "plugin_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "plugin_component_kind_check": {
+          "name": "plugin_component_kind_check",
+          "value": "\"plugin_component\".\"kind\" IN ('skill', 'mcp', 'mini_app')"
+        }
+      }
+    },
     "plugin_installation": {
       "name": "plugin_installation",
       "columns": {
@@ -6737,13 +6847,6 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'installed-enabled'"
-        },
-        "grants_json": {
-          "name": "grants_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         },
         "created_at": {
           "name": "created_at",

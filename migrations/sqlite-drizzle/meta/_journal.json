@@ -389,8 +389,22 @@
     {
       "idx": 55,
       "version": "6",
-      "when": 1797113129171,
-      "tag": "0055_plugin_installation_grants",
+      "when": 1797071594775,
+      "tag": "0055_plugin_component",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "6",
+      "when": 1797105784850,
+      "tag": "0056_agent_workspace_environment",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "6",
+      "when": 1797232107512,
+      "tag": "0057_plugin_installation_grants",
       "breakpoints": true
     }
   ],

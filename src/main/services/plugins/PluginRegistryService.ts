@@ -174,7 +174,10 @@ export class PluginRegistryService extends BaseService {
   private readonly plugins = new Map<string, PluginRecord>()
   private readonly hooks = new HookRegistry()
   private readonly rpcRouters = new PluginRpcRouterRegistry()
-  private readonly providers = new Map<string, Map<string, { pluginId: string; provider: unknown }>>()
+  private readonly providers = new Map<
+    string,
+    Map<string, { pluginId: string; providerId: string; provider: unknown }>
+  >()
   private readonly activeCalls = new Map<string, ActiveRpcCall>()
   private readonly generationHighWater = new Map<string, number>()
   private readonly pendingActivationAborts = new Map<string, AbortController>()
@@ -856,9 +859,32 @@ export class PluginRegistryService extends BaseService {
     return this.plugins.has(pluginId)
   }
 
-  getProvider<TProvider>(token: ProviderToken<TProvider>, id: string): TProvider | undefined {
+  getProvider<TProvider>(token: ProviderToken<TProvider>, id: string, pluginId?: string): TProvider | undefined {
     const bucket = this.providers.get(token.id)
-    return bucket?.get(id)?.provider as TProvider | undefined
+    if (!bucket) return undefined
+    if (pluginId !== undefined) {
+      return bucket.get(`${pluginId}\0${id}`)?.provider as TProvider | undefined
+    }
+    for (const entry of bucket.values()) {
+      if (entry.providerId === id) return entry.provider as TProvider
+    }
+    return undefined
+  }
+
+  /** Providers with the plugin that registered them, for host domains that must route calls back by plugin. */
+  getProviderEntries<TProvider>(
+    token: ProviderToken<TProvider>
+  ): ReadonlyArray<{ readonly pluginId: string; readonly provider: TProvider }> {
+    const bucket = this.providers.get(token.id)
+    if (!bucket) return []
+    return [...bucket.values()].map((entry) => ({ pluginId: entry.pluginId, provider: entry.provider as TProvider }))
+  }
+
+  /** Call context for a host-initiated call into a plugin's current generation. */
+  makeCallContext(pluginId: string, signal?: AbortSignal): CallContext {
+    const record = this.plugins.get(pluginId)
+    if (!record) throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
+    return this.makeHookContext(pluginId, record.generation, signal)
   }
 
   getProviders<TProvider>(token: ProviderToken<TProvider>): readonly TProvider[] {
@@ -1466,18 +1492,25 @@ export class PluginRegistryService extends BaseService {
         provider: TProvider
       ): Disposable => {
         const providerId = (provider as { id?: string }).id ?? pluginId
-        const bucket = this.providers.get(token.id) ?? new Map<string, { pluginId: string; provider: unknown }>()
-        if (bucket.has(providerId)) {
-          throw new PluginError(PluginErrorCode.CONFLICT, `Provider "${token.id}:${providerId}" is already registered`)
+        const entryKey = `${pluginId}\0${providerId}`
+        const bucket =
+          this.providers.get(token.id) ?? new Map<string, { pluginId: string; providerId: string; provider: unknown }>()
+        if (bucket.has(entryKey)) {
+          throw new PluginError(
+            PluginErrorCode.CONFLICT,
+            `Provider "${token.id}:${pluginId}:${providerId}" is already registered`
+          )
         }
-        bucket.set(providerId, { pluginId, provider })
+        bucket.set(entryKey, { pluginId, providerId, provider })
         this.providers.set(token.id, bucket)
-        return toDisposable(() => {
-          const current = this.providers.get(token.id)
-          if (current?.get(providerId)?.provider === provider) {
-            current.delete(providerId)
-          }
-        })
+        return session.store.add(
+          toDisposable(() => {
+            const current = this.providers.get(token.id)
+            if (current?.get(entryKey)?.provider === provider) {
+              current.delete(entryKey)
+            }
+          })
+        )
       },
       getProviders: <TProvider>(token: ProviderToken<TProvider>): readonly TProvider[] => {
         return this.getProviders(token)

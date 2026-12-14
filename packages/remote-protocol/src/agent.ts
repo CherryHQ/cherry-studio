@@ -50,8 +50,8 @@ export type {
   ContentRef,
   CommandReceipt
 } from './agent/resources'
-export { agentMethods } from './agent/methods'
-export type { AgentMethod, AgentMutation, AgentParams, AgentResult } from './agent/methods'
+export { agentAvatarSchema, agentMethods } from './agent/methods'
+export type { AgentAvatar, AgentMethod, AgentMutation, AgentParams, AgentResult } from './agent/methods'
 export {
   taskMethods,
   taskStatusSchema,

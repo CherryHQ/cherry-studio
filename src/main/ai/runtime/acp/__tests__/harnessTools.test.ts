@@ -11,6 +11,7 @@ import { createGrokAcpAdapter } from '@cherrystudio/agent-runtime-grok-acp'
 import { hermesPreset } from '@cherrystudio/agent-runtime-hermes-acp'
 import { kimiAcpAdapter } from '@cherrystudio/agent-runtime-kimi-acp'
 import { kiroAcpAdapter } from '@cherrystudio/agent-runtime-kiro-acp'
+import { minimaxPreset } from '@cherrystudio/agent-runtime-minimax-acp'
 import { ompAcpAdapter } from '@cherrystudio/agent-runtime-omp-acp'
 import { kiloAcpAdapter, openCodeAcpAdapter } from '@cherrystudio/agent-runtime-opencode-acp'
 import { piAcpAdapter } from '@cherrystudio/agent-runtime-pi-acp'
@@ -449,5 +450,77 @@ describe('ACP harness-specific tool projections', () => {
         })
       )
     ).toMatchObject({ kind: 'edit', filePath: '/repo/f.ts', oldString: 'a', newString: 'b', replaceAll: true })
+
+    expect(
+      CanonicalToolCallSchema.parse(
+        kimiAcpAdapter.projectToolCall?.({
+          title: 'Updating todo list',
+          name: 'SetTodoList',
+          rawInput: {
+            todos: [
+              { title: 'Step 1', status: 'done' },
+              { title: 'Step 2', status: 'in_progress' }
+            ]
+          }
+        })
+      )
+    ).toMatchObject({
+      kind: 'todo_write',
+      todos: [
+        { content: 'Step 1', status: 'completed' },
+        { content: 'Step 2', status: 'in_progress' }
+      ]
+    })
+
+    expect(
+      CanonicalToolCallSchema.parse(
+        codeBuddyPreset.protocol.projectToolCall?.({
+          title: 'TaskCreate',
+          name: 'TaskCreate',
+          rawInput: { subject: 'Read package.json', activeForm: 'Reading package.json', description: 'Details' }
+        })
+      )
+    ).toMatchObject({
+      kind: 'task_control',
+      action: 'create',
+      subject: 'Read package.json',
+      description: 'Details'
+    })
+
+    expect(
+      CanonicalToolCallSchema.parse(
+        codeBuddyPreset.protocol.projectToolCall?.({
+          title: 'TaskUpdate',
+          name: 'TaskUpdate',
+          rawInput: { taskId: '1', status: 'completed' }
+        })
+      )
+    ).toMatchObject({
+      kind: 'task_control',
+      action: 'update',
+      taskId: '1',
+      statusValue: 'completed'
+    })
+
+    expect(
+      CanonicalToolCallSchema.parse(
+        minimaxPreset.protocol.projectToolCall?.({
+          title: 'todowrite',
+          name: 'todowrite',
+          rawInput: {
+            todos: [
+              { content: 'Read package.json', status: 'in_progress', priority: 'high' },
+              { content: 'Read README', status: 'completed', priority: 'medium' }
+            ]
+          }
+        })
+      )
+    ).toMatchObject({
+      kind: 'todo_write',
+      todos: [
+        { content: 'Read package.json', status: 'in_progress', priority: 'high' },
+        { content: 'Read README', status: 'completed', priority: 'medium' }
+      ]
+    })
   })
 })

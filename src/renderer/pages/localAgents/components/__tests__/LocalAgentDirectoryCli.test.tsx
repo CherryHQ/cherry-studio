@@ -29,7 +29,7 @@ beforeEach(() => {
       ? []
       : route === 'ai.local_agents.detect'
         ? [{ presetId: 'claude', path: '/usr/local/bin/claude' }]
-        : ({ models: [] } as never)
+        : { models: [] }
   )
 })
 
@@ -52,15 +52,14 @@ it('keeps enabled Agents first and applies the saved order within each status', 
     total: 1,
     page: 1
   })
-  vi.mocked(ipcApi.request).mockImplementation(
-    async (route) =>
-      (route === 'ai.local_agents.detect'
-        ? [
-            { presetId: 'openclaw', source: 'system', path: '/usr/local/bin/openclaw' },
-            { presetId: 'codex', source: 'system', path: '/usr/local/bin/codex' },
-            { presetId: 'copilot', source: 'system', path: '/usr/local/bin/copilot' }
-          ]
-        : { models: [] }) as never
+  vi.mocked(ipcApi.request).mockImplementation(async (route) =>
+    route === 'ai.local_agents.detect'
+      ? [
+          { presetId: 'openclaw', source: 'system', path: '/usr/local/bin/openclaw' },
+          { presetId: 'codex', source: 'system', path: '/usr/local/bin/codex' },
+          { presetId: 'copilot', source: 'system', path: '/usr/local/bin/copilot' }
+        ]
+      : { models: [] }
   )
   render(<LocalAgentDirectory />)
   await waitFor(() => {

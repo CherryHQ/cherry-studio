@@ -154,6 +154,23 @@ describe('structural checks', () => {
     ])
   })
 
+  // Catches a source that no reader loads being reported as rendered.
+  it('reports an Image whose source is neither an http(s) URL nor a local file', () => {
+    const image = (src: string) => ({ id: `image:${src}`, type: 'Image', props: { src, alt: 'Chart' } })
+    const usable = [
+      'https://example.com/a.png',
+      'HTTP://example.com/a.png',
+      'out/a b.png',
+      '/tmp/a.png',
+      'C:\\out\\a.png'
+    ]
+    const unusable = ['data:image/png;base64,AAAA', 'file:///tmp/a.png', 'javascript:alert(1)', 'https://', '']
+    const reported = issues([...usable, ...unusable].map(image))
+    expect(reported).toEqual(
+      unusable.map((src) => `Image "image:${src}" src must be an http(s) URL or the path of a local image file.`)
+    )
+  })
+
   it('reports an element listed twice and a cycle once', () => {
     expect(
       issues([
