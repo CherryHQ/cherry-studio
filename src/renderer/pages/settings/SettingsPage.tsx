@@ -80,10 +80,10 @@ const SettingsPage: FC = () => {
                     <Button
                       type="button"
                       variant="ghost"
-                      size="icon-navbar"
+                      size="icon-sm"
                       aria-label={t('settings.search.placeholder')}
                       onClick={() => setSearchOpen(true)}
-                      className={workspaceToolClassName}>
+                      className={cn(workspaceToolClassName, 'size-7.5')}>
                       <Search />
                     </Button>
                   }

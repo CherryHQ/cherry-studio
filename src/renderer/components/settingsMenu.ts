@@ -86,7 +86,7 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
   {
     route: '/settings/mcp',
     titleKey: 'agent.settings.toolsMcp.mcp.tab',
-    icon: createElement(McpLogo, { width: 16, height: 16, className: 'text-foreground' }),
+    icon: createElement(McpLogo, { width: 16, height: 16, className: 'text-muted-foreground' }),
     groupKey: 'settings.menuGroups.capabilities'
   },
   {
