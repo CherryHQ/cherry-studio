@@ -261,13 +261,33 @@ describe('AboutSettings repository entry', () => {
   })
 
   it.each([
-    ['zh-CN', 'https://cherryai.com.cn', 'https://enterprise.cherry-ai.com'],
-    ['zh-TW', 'https://cherryai.com.cn', 'https://enterprise.cherry-ai.com'],
-    ['en-US', 'https://cherryai.com', 'https://enterprise.cherryai.com/'],
-    ['ja-JP', 'https://cherryai.com', 'https://enterprise.cherryai.com/']
+    [
+      'zh-CN',
+      'https://cherryai.com.cn',
+      'https://enterprise.cherry-ai.com',
+      'https://cherryai.com.cn/docs/contact-us/editions-comparison'
+    ],
+    [
+      'zh-TW',
+      'https://cherryai.com.cn',
+      'https://enterprise.cherry-ai.com',
+      'https://cherryai.com.cn/docs/contact-us/editions-comparison'
+    ],
+    [
+      'en-US',
+      'https://cherryai.com',
+      'https://enterprise.cherryai.com/',
+      'https://cherryai.com/docs/contact-us/editions-comparison'
+    ],
+    [
+      'ja-JP',
+      'https://cherryai.com',
+      'https://enterprise.cherryai.com/',
+      'https://cherryai.com/docs/contact-us/editions-comparison'
+    ]
   ])(
     'opens the language-specific official and enterprise websites for %s',
-    async (language, officialUrl, enterpriseUrl) => {
+    async (language, officialUrl, enterpriseUrl, comparisonUrl) => {
       const previousLanguage = i18n.language
       await i18n.changeLanguage(language)
       try {
@@ -276,8 +296,10 @@ describe('AboutSettings repository entry', () => {
 
         await user.click(screen.getByRole('button', { name: 'settings.about.website.title' }))
         await user.click(screen.getByRole('button', { name: 'settings.about.enterprise.title' }))
+        await user.click(screen.getByRole('button', { name: 'settings.about.editions.title' }))
         expect(mocks.request).toHaveBeenCalledWith('system.shell.open_external_website', officialUrl)
         expect(mocks.request).toHaveBeenCalledWith('system.shell.open_external_website', enterpriseUrl)
+        expect(mocks.request).toHaveBeenCalledWith('system.shell.open_external_website', comparisonUrl)
       } finally {
         await i18n.changeLanguage(previousLanguage)
       }

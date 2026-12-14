@@ -4709,6 +4709,7 @@
   "settings.about.diagnostics.upload.unknown.title": "Le résultat de l’envoi est inconnu",
   "settings.about.diagnostics.warning": "Certaines informations de diagnostic n'étaient pas disponibles. L'archive exportée est peut-être incomplète.",
   "settings.about.downloading": "Téléchargement de la mise à jour en cours...",
+  "settings.about.editions.title": "Community vs Enterprise",
   "settings.about.enterprise.title": "Entreprise",
   "settings.about.feedback.agent.description": "Obtenez de l’aide ou partagez vos retours.",
   "settings.about.feedback.agent.title": "Assistant de retour d’information",

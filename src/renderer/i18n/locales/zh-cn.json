@@ -4709,6 +4709,7 @@
   "settings.about.diagnostics.upload.unknown.title": "提交结果未知",
   "settings.about.diagnostics.warning": "部分诊断信息暂时不可用，导出的诊断包可能不完整。",
   "settings.about.downloading": "正在下载更新...",
+  "settings.about.editions.title": "社区版与企业版对比",
   "settings.about.enterprise.title": "企业版",
   "settings.about.feedback.agent.description": "获取使用帮助或反馈问题。",
   "settings.about.feedback.agent.title": "反馈助手",

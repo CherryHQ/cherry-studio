@@ -4713,6 +4713,7 @@
   "settings.about.diagnostics.upload.unknown.title": "Výsledek odeslání není znám",
   "settings.about.diagnostics.warning": "Některé diagnostické informace byly dočasně nedostupné. Exportovaný balíček nemusí být úplný.",
   "settings.about.downloading": "Stahuje se aktualizace…",
+  "settings.about.editions.title": "Community vs Enterprise",
   "settings.about.enterprise.title": "Firemní verze",
   "settings.about.feedback.agent.description": "Získejte pomoc nebo sdělte zpětnou vazbu.",
   "settings.about.feedback.agent.title": "Asistent zpětné vazby",

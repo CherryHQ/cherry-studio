@@ -4709,6 +4709,7 @@
   "settings.about.diagnostics.upload.unknown.title": "Không xác định được kết quả gửi",
   "settings.about.diagnostics.warning": "Một số thông tin chẩn đoán không khả dụng. Gói đã xuất có thể không đầy đủ.",
   "settings.about.downloading": "Đang tải xuống...",
+  "settings.about.editions.title": "Community vs Enterprise",
   "settings.about.enterprise.title": "Doanh nghiệp",
   "settings.about.feedback.agent.description": "Nhận trợ giúp hoặc gửi phản hồi.",
   "settings.about.feedback.agent.title": "Trợ lý phản hồi",

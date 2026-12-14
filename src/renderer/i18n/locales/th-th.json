@@ -4709,6 +4709,7 @@
   "settings.about.diagnostics.upload.unknown.title": "ผลการส่งไม่ทราบ",
   "settings.about.diagnostics.warning": "ข้อมูลวินิจฉัยบางอย่างไม่พร้อมใช้งาน ชุดส่งออกอาจไม่สมบูรณ์",
   "settings.about.downloading": "กำลังดาวน์โหลด...",
+  "settings.about.editions.title": "Community vs Enterprise",
   "settings.about.enterprise.title": "องค์กร",
   "settings.about.feedback.agent.description": "แชทกับ Cherry Support Agent ในตัวเพื่อขอความช่วยเหลือเกี่ยวกับ Cherry Studio หรือแชร์ข้อเสนอแนะ",
   "settings.about.feedback.agent.title": "ถาม Cherry Support",

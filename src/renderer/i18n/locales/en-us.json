@@ -4709,6 +4709,7 @@
   "settings.about.diagnostics.upload.unknown.title": "Submission result is unknown",
   "settings.about.diagnostics.warning": "Some diagnostic information was unavailable. The exported bundle may be incomplete.",
   "settings.about.downloading": "Downloading...",
+  "settings.about.editions.title": "Community vs Enterprise",
   "settings.about.enterprise.title": "Enterprise",
   "settings.about.feedback.agent.description": "Get help or share feedback.",
   "settings.about.feedback.agent.title": "Feedback assistant",

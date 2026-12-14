@@ -4709,6 +4709,7 @@
   "settings.about.diagnostics.upload.unknown.title": "送信結果が不明です",
   "settings.about.diagnostics.warning": "一部の診断情報を取得できなかったため、エクスポートされたバンドルが不完全な可能性があります。",
   "settings.about.downloading": "ダウンロード中...",
+  "settings.about.editions.title": "Community 版と Enterprise 版の比較",
   "settings.about.enterprise.title": "エンタープライズ",
   "settings.about.feedback.agent.description": "使い方の相談や問題の報告ができます。",
   "settings.about.feedback.agent.title": "フィードバックアシスタント",
