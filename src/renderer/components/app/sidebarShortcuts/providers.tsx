@@ -21,7 +21,7 @@ import {
   SIDEBAR_SHORTCUT_PROVIDER_IDS,
   tabBelongsToApp
 } from '@renderer/utils/sidebar'
-import { LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
+import { getLocalAgentCliToolId, LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
 import { createSidebarShortcutId, type SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 
@@ -90,10 +90,12 @@ function isActiveResourceUrl(url: string, pathname: string, param: string, resou
 }
 
 function isActiveLocalAgentUrl(url: string, param: 'id' | 'tool', resourceId: string): boolean {
-  return (
-    isActiveResourceUrl(url, '/settings/local-agents', param, resourceId) ||
-    isActiveResourceUrl(url, '/app/local-agents', param, resourceId)
-  )
+  const { pathname, searchParams } = new URL(url, 'app://cherry')
+  if (pathname !== '/settings/local-agents' && pathname !== '/app/local-agents') return false
+  const id = searchParams.get('id')
+  if (param === 'id') return id === resourceId
+  if (id !== null) return id === `cli:${resourceId}` || getLocalAgentCliToolId(id) === resourceId
+  return searchParams.get('tool') === resourceId
 }
 
 function collectionSubscription(

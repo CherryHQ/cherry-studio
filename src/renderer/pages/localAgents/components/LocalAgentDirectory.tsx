@@ -821,15 +821,18 @@ export function LocalAgentDetails({
       const url = sessionId
         ? app.conversationRoute!.urlForKey(sessionId)
         : `/app/agents?agentId=${encodeURIComponent(agent.id)}`
+      const keepDirectory = tabs.tabs.some((tab) => tab.id === currentTabId && tab.isPinned)
       const target =
         (sessionId && findConversationTab(tabs.tabs, { conversationType: 'agent', conversationId: sessionId })) ||
         tabs.tabs
-          .filter((tab) => tab.type === 'route' && tabBelongsToApp(app, tab.url))
+          .filter((tab) => !tab.isPinned && tab.type === 'route' && tabBelongsToApp(app, tab.url))
           .sort((a, b) => (b.lastAccessTime ?? 0) - (a.lastAccessTime ?? 0))[0]
       if (target) {
-        if (target.url !== url) tabs.updateTab(target.id, { url, title: agent.name })
-        tabs.closeTabs([currentTabId], target.id)
+        if (!target.isPinned && target.url !== url) tabs.updateTab(target.id, { url, title: agent.name })
+        if (!keepDirectory) tabs.closeTabs([currentTabId], target.id)
         tabs.setActiveTab(target.id)
+      } else if (keepDirectory) {
+        tabs.openTab(url, { title: agent.name })
       } else {
         tabs.updateTab(currentTabId, { url, title: agent.name })
       }

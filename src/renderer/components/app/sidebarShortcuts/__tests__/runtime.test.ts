@@ -249,19 +249,23 @@ describe('sidebar conversation navigation', () => {
     }
   )
 
-  it('opens the resolved shortcut in a fresh window without changing its source tab', async () => {
+  it.each([
+    ['core.knowledge-base', 'base-1', 'Handbook', '/app/knowledge?baseId=base-1'],
+    ['core.code-cli', 'pi', 'Pi', '/app/local-agents?tool=pi'],
+    ['core.local-agent', 'cursor', 'Cursor', '/app/local-agents?id=cursor']
+  ])('opens %s in a standalone window without changing its source tab', async (providerId, resourceId, title, url) => {
     const initial: Tab = { id: 'current', type: 'route', url: '/app/files', title: 'Files' }
     const { context: tabs, state } = statefulTabContext([initial])
     const wrapper = ({ children }: PropsWithChildren) => createElement(TabsContext, { value: tabs }, children)
     const { result } = renderHook(() => useSidebarShortcutActivation(), { wrapper })
-    const provider = CORE_SIDEBAR_SHORTCUT_PROVIDERS.find((candidate) => candidate.id === 'core.knowledge-base')!
+    const provider = CORE_SIDEBAR_SHORTCUT_PROVIDERS.find((candidate) => candidate.id === providerId)!
     const request = vi.spyOn(window.api.ipcApi, 'request').mockResolvedValue({ ok: true, data: undefined })
     try {
       await act(async () =>
         result.current(
           provider,
-          createSidebarShortcutTarget('core.knowledge-base', 'base-1'),
-          { label: 'Handbook', renderIcon: () => null },
+          createSidebarShortcutTarget(providerId, resourceId),
+          { label: title, renderIcon: () => null },
           'new-window'
         )
       )
@@ -270,8 +274,8 @@ describe('sidebar conversation navigation', () => {
         expect.objectContaining({
           id: expect.not.stringMatching(/^current$/),
           type: 'route',
-          url: '/app/knowledge?baseId=base-1',
-          title: 'Handbook'
+          url,
+          title
         })
       )
       expect(state.tabs).toEqual([initial])

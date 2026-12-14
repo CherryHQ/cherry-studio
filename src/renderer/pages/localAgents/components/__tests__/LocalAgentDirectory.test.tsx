@@ -945,19 +945,32 @@ describe('local agent settings navigation', () => {
     )
   })
 
-  it.each(['matching', 'other', 'none'])('closes settings and reuses an agent tab: %s', async (existing) => {
+  it.each([
+    ['matching', false],
+    ['other', false],
+    ['none', false],
+    ['matching', true],
+    ['none', true],
+    ['pinned-other', true]
+  ] as const)('opens the agent conversation with Work tab %s and pinned directory %s', async (existing, pinned) => {
+    const user = userEvent.setup()
     publishAgent(localAgent('Claude Code', { presetId: 'claude' }, 'local-claude'))
     MockDataApiUtils.setCustomResponse('/agent-sessions/latest', 'GET', { session: { id: 'target-session' } })
-    let tabs: Tab[] = [{ id: 'settings', type: 'route', title: 'Settings', url: '/settings/local-agents' }]
+    const source: Tab = pinned
+      ? { id: 'directory', type: 'route', title: 'Agents', url: '/app/local-agents', isPinned: true }
+      : { id: 'settings', type: 'route', title: 'Settings', url: '/settings/local-agents' }
+    let tabs: Tab[] = [source]
     if (existing !== 'none')
       tabs.push({
         id: 'agent-tab',
         type: 'route',
         title: 'Agent',
+        isPinned: existing === 'pinned-other',
         url: `/app/agents?sessionId=${existing === 'matching' ? 'target-session' : 'other-session'}`
       })
     tabs.push({ id: 'unrelated', type: 'route', title: 'Other', url: '/app/chat' })
-    let activeTabId = 'settings'
+    const pins = tabs.filter((tab) => tab.isPinned)
+    let activeTabId = source.id
     const context: TabsContextValue = {
       tabs,
       activeTabId,
@@ -975,7 +988,11 @@ describe('local agent settings navigation', () => {
       },
       addTab: vi.fn(),
       closeTab: vi.fn(),
-      openTab: vi.fn(),
+      openTab: (url, options) => {
+        activeTabId = 'new-work'
+        tabs.push({ id: activeTabId, type: 'route', title: options?.title ?? url, url })
+        return activeTabId
+      },
       pinTab: vi.fn(),
       unpinTab: vi.fn(),
       reorderTabs: vi.fn(),
@@ -984,15 +1001,18 @@ describe('local agent settings navigation', () => {
     }
     render(
       <TabsContext value={context}>
-        <TabIdContext value="settings">
-          <LocalAgentDirectory />
+        <TabIdContext value={source.id}>
+          <LocalAgentDirectory routePath={pinned ? '/app/local-agents' : undefined} />
         </TabIdContext>
       </TabsContext>
     )
-    await userEvent.click(await screen.findByRole('button', { name: '对话' }))
-    await waitFor(() => expect(tabs.some((tab) => tab.url.startsWith('/settings'))).toBe(false))
-    expect(tabs).toHaveLength(2)
-    expect(tabs.find((tab) => tab.id === activeTabId)?.url).toBe('/app/agents?sessionId=target-session')
+    await user.click(await screen.findByRole('button', { name: '对话' }))
+    await waitFor(() =>
+      expect(tabs.find((tab) => tab.id === activeTabId)?.url).toBe('/app/agents?sessionId=target-session')
+    )
+    expect(tabs.filter((tab) => tab.isPinned)).toEqual(pins)
+    expect(tabs.some((tab) => tab.url.startsWith('/settings'))).toBe(false)
+    expect(tabs).toHaveLength(2 + pins.length)
     expect(tabs.find((tab) => tab.id === 'unrelated')?.url).toBe('/app/chat')
   })
 

@@ -155,6 +155,13 @@ describe('core sidebar shortcut providers', () => {
     }
   })
 
+  it('highlights a pinned CLI when the directory selects its preset by id', () => {
+    const shortcut = provider('core.code-cli')
+    const target = createSidebarShortcutTarget('core.code-cli', CodeCli.OPENAI_CODEX)
+    expect(shortcut.isActive?.(target, { url: '/app/local-agents?id=codex' })).toBe(true)
+    expect(shortcut.isActive?.(target, { url: '/app/local-agents?id=claude' })).toBe(false)
+  })
+
   it('opens an ACP preset manager without requiring installation or a saved Agent', async () => {
     const target = createSidebarShortcutTarget('core.local-agent', 'cortex-code')
     const shortcutProvider = provider('core.local-agent')

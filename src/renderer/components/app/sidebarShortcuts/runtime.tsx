@@ -278,11 +278,12 @@ export function useSidebarActivationGateway(): SidebarActivationGateway {
 
   const openWorkspace = useCallback<SidebarActivationGateway['openWorkspace']>(
     (destination, mode = 'current') => {
+      const newTabUrl = destination.newTabUrl ?? destination.url
       if (mode === 'new-window') {
         void ipcApi
           .request('tab.detach', {
             id: crypto.randomUUID(),
-            url: destination.url,
+            url: newTabUrl,
             title: destination.title,
             icon: destination.icon,
             metadata: destination.metadata,
@@ -325,7 +326,7 @@ export function useSidebarActivationGateway(): SidebarActivationGateway {
           return
         }
       }
-      openTab(destination.newTabUrl ?? destination.url, {
+      openTab(newTabUrl, {
         forceNew: true,
         title: destination.title,
         icon: destination.icon,
