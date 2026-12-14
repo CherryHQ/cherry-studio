@@ -3749,6 +3749,7 @@
   "notes.metadata_sync_failed": "檔案已更新，但筆記狀態同步失敗，請重試該操作。",
   "notes.metadata_update_failed": "筆記狀態更新失敗",
   "notes.move_failed": "移動筆記失敗",
+  "notes.move_into_subtree_rejected": "無法將資料夾移動到自身或其子資料夾中",
   "notes.new_folder": "新增資料夾",
   "notes.new_note": "新增筆記",
   "notes.no_content_to_copy": "沒有內容可複製",

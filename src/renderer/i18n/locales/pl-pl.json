@@ -3811,6 +3811,7 @@
   "notes.metadata_sync_failed": "Zaktualizowano plik, ale synchronizacja stanu notatki nie powiodła się. Ponów operację.",
   "notes.metadata_update_failed": "Nie udało się zaktualizować stanu notatki",
   "notes.move_failed": "Nie udało się przenieść notatki",
+  "notes.move_into_subtree_rejected": "Nie można przenieść folderu do niego samego ani do żadnego z jego podfolderów",
   "notes.new_folder": "Nowy folder",
   "notes.new_note": "Utwórz nową notatkę",
   "notes.no_content_to_copy": "Brak treści do skopiowania",

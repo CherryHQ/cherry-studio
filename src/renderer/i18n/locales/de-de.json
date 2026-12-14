@@ -3749,6 +3749,7 @@
   "notes.metadata_sync_failed": "Datei aktualisiert, aber beachte: Status-Synchronisierung fehlgeschlagen. Bitte versuche die Operation erneut.",
   "notes.metadata_update_failed": "Fehler beim Aktualisieren des Notizstatus",
   "notes.move_failed": "Fehler beim Verschieben der Notiz",
+  "notes.move_into_subtree_rejected": "Ein Ordner kann nicht in sich selbst oder einen seiner Unterordner verschoben werden",
   "notes.new_folder": "Neuer Ordner",
   "notes.new_note": "Neue Notiz",
   "notes.no_content_to_copy": "Kein Inhalt zum Kopieren",

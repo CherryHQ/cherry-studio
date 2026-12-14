@@ -3749,6 +3749,7 @@
   "notes.metadata_sync_failed": "Fichier mis à jour, mais notez que la synchronisation d'état a échoué. Veuillez réessayer l'opération.",
   "notes.metadata_update_failed": "Échec de la mise à jour de l'état de la note",
   "notes.move_failed": "Échec du déplacement de la note",
+  "notes.move_into_subtree_rejected": "Impossible de déplacer un dossier dans lui-même ou dans l’un de ses sous-dossiers",
   "notes.new_folder": "Nouveau dossier",
   "notes.new_note": "Nouvelle note",
   "notes.no_content_to_copy": "Aucun contenu à copier",

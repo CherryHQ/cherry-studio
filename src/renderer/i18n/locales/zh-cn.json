@@ -3749,6 +3749,7 @@
   "notes.metadata_sync_failed": "文件已更新，但笔记状态同步失败，请重试该操作。",
   "notes.metadata_update_failed": "笔记状态更新失败",
   "notes.move_failed": "移动笔记失败",
+  "notes.move_into_subtree_rejected": "无法将文件夹移动到自身或其子文件夹中",
   "notes.new_folder": "新建文件夹",
   "notes.new_note": "新建笔记",
   "notes.no_content_to_copy": "没有内容可复制",

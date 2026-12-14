@@ -3753,6 +3753,7 @@
   "notes.metadata_sync_failed": "Fișierul a fost actualizat, dar sincronizarea stării notiței a eșuat. Încearcă din nou.",
   "notes.metadata_update_failed": "Nu s-a reușit actualizarea stării notei",
   "notes.move_failed": "Nu s-a reușit mutarea notei",
+  "notes.move_into_subtree_rejected": "Nu se poate muta un director în el însuși sau într-unul dintre subdirectoarele sale",
   "notes.new_folder": "director nou",
   "notes.new_note": "Creează o notiță nouă",
   "notes.no_content_to_copy": "Niciun conținut de copiat",
