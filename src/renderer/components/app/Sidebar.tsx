@@ -1,40 +1,24 @@
 import { arrayMove } from '@dnd-kit/helpers'
 import { CircleOff, ExternalLink, LoaderCircle, WifiOff } from 'lucide-react'
-import type { ReactElement, Ref } from 'react'
-import {
-  startTransition,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useId,
-  useMemo,
-  useOptimistic,
-  useState
-} from 'react'
+import type { Ref } from 'react'
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useOptimistic, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { DropdownMenuTrigger } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
-import { usePreference } from '@data/hooks/usePreference'
 import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
 import { OpenInNewWindowIcon } from '@renderer/components/icons/WindowIcons'
-import useAvatar from '@renderer/hooks/useAvatar'
-import { useCherryCloudSubscribeReminder } from '@renderer/hooks/useCherryCloudPlans'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import { toast } from '@renderer/services/toast'
 import { isLaunchpadSidebarShortcut } from '@renderer/utils/sidebar'
 
 import { AppUpdateButton } from '../layout/ShellTabBarActions'
-import { UserAccountMenu } from '../layout/UserAccountMenu'
-import { useNotificationCenter } from '../NotificationCenter'
+import { useAccountTrigger, UserAccountMenu } from '../layout/UserAccountMenu'
 import {
   getSidebarDisplayWidthCss,
   getSidebarLayout,
-  isSidebarAccountInFooter,
   normalizeSidebarWidth,
   type ResolvedSidebarEntry,
   type SidebarIconPresentation,
-  type SidebarUser,
   Sidebar as UISidebar
 } from '../Sidebar'
 import {
@@ -65,10 +49,7 @@ export default function Sidebar({
   isFullscreen?: boolean
 }) {
   const { t } = useTranslation()
-  const notificationCenter = useNotificationCenter()
-  const unreadDescriptionId = useId()
-  const showUserInFooter = isSidebarAccountInFooter()
-  const [userName] = usePreference('app.user.name')
+  const { user, renderUserTrigger } = useAccountTrigger('sidebar')
   const { shortcuts, remove, reorder } = useSidebarShortcuts()
   const registry = useSidebarShortcutRegistry()
   const resolutions = useResolvedSidebarShortcuts(shortcuts, registry)
@@ -102,48 +83,12 @@ export default function Sidebar({
     }
   }, [layout])
 
-  const avatar = useAvatar()
-  const showSubscribeDot = useCherryCloudSubscribeReminder()
   const handleUserMenuOpenChange = useCallback(
     (open: boolean) => {
       setUserMenuOpen(open)
       if (!open && layout === 'hidden') setHoverVisible(false)
     },
     [layout]
-  )
-
-  const sidebarUser = useMemo<SidebarUser>(
-    () => ({
-      name: userName || t('chat.user', { defaultValue: t('export.user', { defaultValue: 'User' }) }),
-      avatar: avatar || undefined,
-      indicator:
-        notificationCenter?.hasUnread || showSubscribeDot ? (
-          <span className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 rounded-full bg-destructive">
-            <span id={unreadDescriptionId} className="sr-only" aria-hidden="true">
-              {[
-                notificationCenter?.hasUnread && t('notification.center.unread'),
-                showSubscribeDot && t('settings.subscription.go_to_subscribe')
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </span>
-          </span>
-        ) : undefined
-    }),
-    [avatar, notificationCenter?.hasUnread, showSubscribeDot, unreadDescriptionId, t, userName]
-  )
-  const renderSidebarUserTrigger = useCallback(
-    (trigger: ReactElement) => (
-      <DropdownMenuTrigger
-        asChild
-        className="relative"
-        data-notification-anchor="left"
-        data-navigation-account="sidebar"
-        aria-describedby={notificationCenter?.hasUnread || showSubscribeDot ? unreadDescriptionId : undefined}>
-        {trigger}
-      </DropdownMenuTrigger>
-    ),
-    [notificationCenter?.hasUnread, showSubscribeDot, unreadDescriptionId]
   )
 
   const resolvedEntries = useMemo(
@@ -250,9 +195,9 @@ export default function Sidebar({
     isFullscreen,
     entries,
     emptyHint: t('sidebar.empty_hint', { launchpad: t('title.launchpad') }),
-    user: sidebarUser,
+    user,
     userAction: layout === 'full' ? <AppUpdateButton placement="top" /> : undefined,
-    renderUserTrigger: renderSidebarUserTrigger,
+    renderUserTrigger,
     onEntriesReorder: handleReorder
   }
 
@@ -261,7 +206,7 @@ export default function Sidebar({
       <UserAccountMenu
         open={userMenuOpen && (layout !== 'hidden' || hoverVisible)}
         onOpenChange={handleUserMenuOpenChange}
-        side={showUserInFooter ? 'top' : 'bottom'}>
+        side="top">
         <UISidebar
           width={activeSidebarWidth}
           setWidth={setSidebarWidth}

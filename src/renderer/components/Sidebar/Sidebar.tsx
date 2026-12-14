@@ -1,21 +1,15 @@
 import '../layout/ShellNavigation.css'
-import { ChevronDown, Search } from 'lucide-react'
+import { Search } from 'lucide-react'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
-import { Button, MenuItem } from '@cherrystudio/ui'
+import { Button } from '@cherrystudio/ui'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useLeadingWindowControlsOverlay } from '@renderer/hooks/useLeadingWindowControlsOverlay'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 
-import {
-  getSidebarDisplayWidthCss,
-  getSidebarLayout,
-  isSidebarAccountInFooter,
-  SIDEBAR_ICON_PRESENTATION
-} from './constants'
-import { UserAvatar } from './primitives'
+import { getSidebarDisplayWidthCss, getSidebarLayout } from './constants'
 import { SidebarFooter, type SidebarFooterActions } from './SidebarFooter'
 import { SidebarList } from './SidebarList'
 import { SidebarTooltip } from './Tooltip'
@@ -46,67 +40,6 @@ export interface SidebarProps {
   renderUserTrigger?: (trigger: React.ReactElement) => React.ReactElement
   onEntriesReorder?: (event: { oldIndex: number; newIndex: number }) => void
   onDismiss?: () => void
-}
-
-function SidebarAccountHeader({
-  user,
-  iconOnly,
-  renderUserTrigger
-}: {
-  user: SidebarUser
-  iconOnly: boolean
-  renderUserTrigger?: SidebarProps['renderUserTrigger']
-}) {
-  const { slotSize } = SIDEBAR_ICON_PRESENTATION[iconOnly ? 'compact' : 'full']
-  const avatarSize = iconOnly ? 24 : 22
-  const avatar = (
-    <span
-      aria-hidden="true"
-      className="flex shrink-0 items-center justify-center"
-      style={{ width: slotSize, height: slotSize }}>
-      <span className="shrink-0" style={{ width: avatarSize, height: avatarSize }}>
-        <UserAvatar user={user} className="h-full w-full" />
-      </span>
-    </span>
-  )
-  const trigger = iconOnly ? (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      aria-label={user.name}
-      onClick={user.onClick}
-      className="shell-navigation-item size-8.5 rounded-full [-webkit-app-region:no-drag]">
-      {avatar}
-    </Button>
-  ) : (
-    <MenuItem
-      variant="ghost"
-      icon={avatar}
-      label={user.name}
-      aria-label={user.name}
-      onClick={user.onClick}
-      suffix={
-        <ChevronDown
-          aria-hidden="true"
-          className="size-3.5 group-data-[state=open]:rotate-180 motion-safe:transition-transform"
-          strokeWidth={1.6}
-        />
-      }
-      className="shell-navigation-item rounded-full border-[0.5px] [-webkit-app-region:no-drag]"
-    />
-  )
-
-  return (
-    <div
-      className={cn(
-        'flex shrink-0 items-center',
-        SIDEBAR_TOP_PADDING,
-        iconOnly ? 'justify-center pb-1' : 'px-2 pb-0.5'
-      )}>
-      {renderUserTrigger?.(trigger) ?? trigger}
-    </div>
-  )
 }
 
 export function Sidebar({
@@ -144,10 +77,7 @@ export function Sidebar({
   const footerOverlayOpenRef = useRef(false)
   const floatingPointerInsideRef = useRef(false)
   const layout = getSidebarLayout(width)
-  const showUserInFooter = isSidebarAccountInFooter()
-  const showFooter = Boolean(
-    extensionsLabel || onExtensionsClick || actions || userAction || (showUserInFooter && user)
-  )
+  const showFooter = Boolean(extensionsLabel || onExtensionsClick || actions || userAction || user)
   const showSearch = Boolean(onSearchClick)
 
   const handleDismiss = useCallback(() => {
@@ -216,7 +146,7 @@ export function Sidebar({
     ) : null
 
   const footerProps = {
-    user: showUserInFooter ? user : undefined,
+    user,
     renderUserTrigger,
     userAction,
     actions,
@@ -224,10 +154,6 @@ export function Sidebar({
     onExtensionsClick,
     onOverlayOpenChange: handleFooterOverlayOpenChange
   }
-  const header =
-    !showUserInFooter && user ? (
-      <SidebarAccountHeader user={user} iconOnly={contentLayout === 'icon'} renderUserTrigger={renderUserTrigger} />
-    ) : null
 
   // --- Floating sidebar ---
   if (isFloating) {
@@ -259,7 +185,6 @@ export function Sidebar({
             floatingPointerInsideRef.current = true
             clearHoverDismiss()
           }}>
-          {header}
           {showSearch && (
             <div className="px-3 py-2">
               <Button
@@ -277,7 +202,7 @@ export function Sidebar({
             </div>
           )}
 
-          <div className={cn('min-h-0 flex-1 overflow-y-auto pb-1 [&::-webkit-scrollbar]:hidden', !header && 'pt-1')}>
+          <div className="min-h-0 flex-1 overflow-y-auto py-1 [&::-webkit-scrollbar]:hidden">
             <SidebarList layout="full" {...listProps} />
             {emptyState}
           </div>
@@ -328,7 +253,6 @@ export function Sidebar({
         windowDragClassName,
         isMacTransparentWindow ? 'bg-transparent' : 'shell-navigation-surface'
       )}>
-      {header}
       {/* Search */}
       {showSearch &&
         (layout === 'full' ? (

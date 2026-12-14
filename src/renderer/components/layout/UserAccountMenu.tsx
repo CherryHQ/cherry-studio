@@ -1,5 +1,15 @@
 import { PanelLeft, PanelTop } from 'lucide-react'
-import { lazy, type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  lazy,
+  type ReactElement,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -9,17 +19,58 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSub,
   DropdownMenuSubContent,
-  DropdownMenuSubTrigger
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger
 } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
+import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import useAvatar from '@renderer/hooks/useAvatar'
+import { useCherryCloudSubscribeReminder } from '@renderer/hooks/useCherryCloudPlans'
 
-import { getSidebarLayout, normalizeSidebarWidth } from '../Sidebar'
+import { useNotificationCenter } from '../NotificationCenter'
+import { getSidebarLayout, normalizeSidebarWidth, type SidebarUser } from '../Sidebar'
 import { UserAccountPanel } from '../UserAccountPanel'
 import { HelpMenu } from './HelpMenu'
 
 const FeedbackDialog = lazy(() => import('../feedback/FeedbackDialog'))
 const logger = loggerService.withContext('UserAccountMenu')
+
+export function useAccountTrigger(mode: 'sidebar' | 'tabs') {
+  const { t } = useTranslation()
+  const [userName] = usePreference('app.user.name')
+  const avatar = useAvatar()
+  const hasUnread = useNotificationCenter()?.hasUnread
+  const showSubscribeDot = useCherryCloudSubscribeReminder()
+  const descriptionId = useId()
+  const description = [
+    hasUnread && t('notification.center.unread'),
+    showSubscribeDot && t('settings.subscription.go_to_subscribe')
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const user: SidebarUser = {
+    name: userName || t('chat.user', { defaultValue: t('export.user', { defaultValue: 'User' }) }),
+    avatar,
+    indicator: description ? (
+      <span className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 rounded-full bg-destructive">
+        <span id={descriptionId} className="sr-only" aria-hidden="true">
+          {description}
+        </span>
+      </span>
+    ) : undefined
+  }
+  const renderUserTrigger = (trigger: ReactElement) => (
+    <DropdownMenuTrigger
+      asChild
+      data-notification-anchor="left"
+      data-navigation-account={mode}
+      aria-describedby={description ? descriptionId : undefined}>
+      {trigger}
+    </DropdownMenuTrigger>
+  )
+  return { user, renderUserTrigger }
+}
 
 function NavigationModeMenu({ runAfterClose }: { runAfterClose: (action: () => void) => void }) {
   const { t } = useTranslation()

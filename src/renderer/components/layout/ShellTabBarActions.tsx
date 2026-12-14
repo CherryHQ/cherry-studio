@@ -2,19 +2,17 @@ import { CircleArrowUp, Search } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, DropdownMenuTrigger, Tooltip } from '@cherrystudio/ui'
+import { Button, Tooltip } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
-import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { CommandTooltip } from '@renderer/components/command'
 import GlobalSearchPopup, { preloadGlobalSearchPanel } from '@renderer/components/GlobalSearch/GlobalSearchPopup'
 import { getSidebarLayout, UserAvatar } from '@renderer/components/Sidebar'
 import { useAppUpdateState } from '@renderer/hooks/useAppUpdateState'
-import useAvatar from '@renderer/hooks/useAvatar'
 import { isMac } from '@renderer/utils/platform'
 
 import { WindowControls } from '../WindowControls'
-import { UserAccountMenu } from './UserAccountMenu'
+import { useAccountTrigger, UserAccountMenu } from './UserAccountMenu'
 
 const logger = loggerService.withContext('ShellTabBarActions')
 
@@ -56,21 +54,20 @@ export function AppUpdateButton({ placement = 'bottom' }: { placement?: 'top' | 
 export function TabBarAccountMenu({ align }: { align: 'start' | 'end' }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const [userName] = usePreference('app.user.name')
-  const avatar = useAvatar()
+  const { user, renderUserTrigger } = useAccountTrigger('tabs')
 
   return (
     <UserAccountMenu open={open} onOpenChange={setOpen} align={align}>
-      <DropdownMenuTrigger asChild data-notification-anchor="left" data-navigation-account="tabs">
+      {renderUserTrigger(
         <Button
           type="button"
           variant="ghost"
           size="icon-sm"
           aria-label={t('sidebar.account_menu')}
           className="shell-navigation-item size-8 shrink-0 rounded-full [-webkit-app-region:no-drag]">
-          <UserAvatar user={{ name: userName || t('settings.profile.title'), avatar }} className="size-6" />
+          <UserAvatar user={user} className="size-6" />
         </Button>
-      </DropdownMenuTrigger>
+      )}
     </UserAccountMenu>
   )
 }

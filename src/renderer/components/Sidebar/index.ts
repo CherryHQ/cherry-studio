@@ -3,7 +3,6 @@ export {
   getSidebarDisplayWidthCss,
   getSidebarLayout,
   isIntermediateSidebarWidth,
-  isSidebarAccountInFooter,
   normalizeSidebarWidth,
   SIDEBAR_FULL_THRESHOLD,
   SIDEBAR_HIDDEN_THRESHOLD,

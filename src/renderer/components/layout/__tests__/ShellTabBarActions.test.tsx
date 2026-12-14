@@ -12,6 +12,8 @@ const { mocks, updateState } = vi.hoisted(() => ({
   mocks: {
     showSearchPopup: vi.fn(),
     showUpdatePopup: vi.fn(),
+    hasUnread: false,
+    subscribe: false,
     isMac: true
   },
   updateState: {
@@ -75,6 +77,8 @@ vi.mock('react-i18next', () => ({
 vi.mock('../../WindowControls', () => ({
   WindowControls: () => null
 }))
+vi.mock('../../NotificationCenter', () => ({ useNotificationCenter: () => ({ hasUnread: mocks.hasUnread }) }))
+vi.mock('@renderer/hooks/useCherryCloudPlans', () => ({ useCherryCloudSubscribeReminder: () => mocks.subscribe }))
 
 vi.mock('../../UserAccountPanel', () => ({ UserAccountPanel: () => <div>Account actions</div> }))
 vi.mock('../HelpMenu', () => ({ HelpMenu: () => null }))
@@ -86,6 +90,8 @@ afterEach(() => {
   vi.clearAllMocks()
   MockCacheUtils.resetMocks()
   mocks.isMac = true
+  mocks.hasUnread = false
+  mocks.subscribe = false
   updateState.available = false
   updateState.downloaded = false
   updateState.info = null
@@ -156,6 +162,20 @@ describe('ShellTabBarActions', () => {
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('menu', { name: 'Account menu' })).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()
+  })
+
+  it('announces outstanding reminders on the tab bar account button until each is cleared', () => {
+    cacheService.setPersist('ui.sidebar.width', 0)
+    mocks.hasUnread = mocks.subscribe = true
+    const { rerender } = render(<ShellTabBarActions />)
+    const trigger = screen.getByRole('button', { name: 'Account menu' })
+    expect(trigger).toHaveAccessibleDescription('notification.center.unread · settings.subscription.go_to_subscribe')
+    mocks.hasUnread = false
+    rerender(<ShellTabBarActions />)
+    expect(trigger).toHaveAccessibleDescription('settings.subscription.go_to_subscribe')
+    mocks.subscribe = false
+    rerender(<ShellTabBarActions />)
+    expect(trigger).not.toHaveAccessibleDescription()
   })
 
   it('leaves the non-macOS account menu out of the right action area when the sidebar is hidden', () => {

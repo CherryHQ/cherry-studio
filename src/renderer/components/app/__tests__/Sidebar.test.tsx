@@ -106,7 +106,6 @@ vi.mock('../../Sidebar', async () => {
     getSidebarDisplayWidthCss: constants.getSidebarDisplayWidthCss,
     getSidebarLayout: constants.getSidebarLayout,
     normalizeSidebarWidth: constants.normalizeSidebarWidth,
-    isSidebarAccountInFooter: constants.isSidebarAccountInFooter,
     SIDEBAR_ICON_WIDTH: constants.SIDEBAR_ICON_WIDTH,
     Sidebar: ({
       width = 170,
