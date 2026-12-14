@@ -69,7 +69,6 @@ const mocks = vi.hoisted(() => ({
   approvalRegister: vi.fn(),
   recordToolExecutionTiming: vi.fn(),
   getTurnTrustedNotifyChannels: vi.fn(),
-  rtkRewrite: vi.fn(),
   platform: { isLinux: false, isMac: false },
   isWin: false,
   sandboxAvailability: vi.fn()
@@ -233,10 +232,6 @@ vi.mock('@main/utils/commandResolver', () => ({
   autoDiscoverGitBash: vi.fn(() => null)
 }))
 
-vi.mock('@main/utils/rtk', () => ({
-  rtkRewrite: mocks.rtkRewrite
-}))
-
 vi.mock('@main/utils/shellEnv', () => ({
   getShellEnv: mocks.getShellEnv,
   refreshShellEnv: mocks.refreshShellEnv
@@ -350,7 +345,6 @@ describe('buildClaudeCodeSessionSettings', () => {
     mocks.ensureAgentDataDirectory.mockImplementation(async (root: string, agentId: string) => path.join(root, agentId))
     mocks.buildPrompt.mockResolvedValue({ base: { kind: 'native' }, context: 'soul prompt' })
     mocks.getAppLanguage.mockReturnValue('en-US')
-    mocks.rtkRewrite.mockResolvedValue(null)
     mocks.isWin = false
     mocks.listSkills.mockResolvedValue([])
     mocks.listLocalSkillFolderNames.mockResolvedValue([])
@@ -1002,6 +996,44 @@ describe('buildClaudeCodeSessionSettings', () => {
       const decide = fileDecision(await build())
 
       await expect(decide(tool, path.join(mirrored, 'reference.md'))).resolves.toBe('ask')
+    })
+
+    it('keeps enabled plugin-owned skills discoverable without granting write access to package directories', async () => {
+      const packagesRoot = path.join(root, 'packages')
+      const packageSkillDir = path.join(packagesRoot, 'acme-tools', 'skills', 'lint')
+      await mkdir(packageSkillDir, { recursive: true })
+      await writeFile(path.join(packageSkillDir, 'SKILL.md'), '# Lint')
+      mocks.applicationGetPath.mockImplementation((key: string, filename?: string) => {
+        const base =
+          key === 'feature.agents.skills'
+            ? library
+            : key === 'feature.agents.claude.skills'
+              ? mirror
+              : key === 'feature.plugins.packages'
+                ? packagesRoot
+                : `/app/${key}`
+        return filename ? path.join(base, filename) : base
+      })
+      mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), configuration: { permission_mode: 'bypassPermissions' } })
+      mocks.listSkills.mockResolvedValue([
+        {
+          folderName: 'acme-tools--lint',
+          isEnabled: true,
+          source: 'plugin',
+          sourcePluginId: 'acme-tools',
+          sourcePluginSkillPath: 'skills/lint'
+        }
+      ])
+
+      const settings = await build()
+      const options = createClaudeCodeQueryOptions({ modelId: 'claude-sonnet', settings })
+      const decide = fileDecision(settings)
+
+      expect(options.skills).toEqual(['acme-tools--lint'])
+      expect(options.additionalDirectories).toEqual([path.join('/app/feature.agents.data', 'agent-1')])
+      expect(JSON.stringify(settings.systemPrompt)).not.toContain('Managed Skill Directories')
+      await expect(decide('Write', path.join(packageSkillDir, 'SKILL.md'))).resolves.toBe('ask')
+      await expect(decide('Edit', path.join(packageSkillDir, 'SKILL.md'))).resolves.toBe('ask')
     })
 
     it('does not add host skill folders for sealed agents', async () => {
@@ -3307,30 +3339,6 @@ describe('buildClaudeCodeSessionSettings', () => {
       hookSpecificOutput: { additionalContext: '<agent_identity>Persona B</agent_identity>' }
     })
     expect(await submit()).toEqual({})
-  })
-
-  it('keeps RTK as the only Bash text rewrite', async () => {
-    mocks.rtkRewrite.mockResolvedValue('rtk eslint .')
-    const session = {
-      id: 'session-1',
-      agentId: 'agent-1',
-      workspace: { type: 'user', path: '/workspace/project' }
-    }
-    const settings = await buildClaudeCodeSessionSettings(session as never, {} as never)
-    const rtkRewriteHook = settings.hooks?.PreToolUse?.[0]?.hooks?.find((hook) => hook.name === 'rtkRewriteHook')
-
-    const output = await rtkRewriteHook?.(
-      { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'eslint .' } } as never,
-      'tool-use-1',
-      {} as never
-    )
-
-    expect(output).toEqual({
-      hookSpecificOutput: {
-        hookEventName: 'PreToolUse',
-        updatedInput: { command: 'rtk eslint .' }
-      }
-    })
   })
 
   it('does not inject an environment snapshot into the built-in Assistant prompt', async () => {

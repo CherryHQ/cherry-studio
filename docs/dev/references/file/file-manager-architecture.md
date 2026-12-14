@@ -182,14 +182,14 @@ codes and entry IDs where available. They do not log physical paths or raw files
 and removes the directory in `finally`. Cleanup failure is logged without replacing the caller's
 original error.
 
-## 3. External Entry Liveness Model
+## 3. Backing-File Presence
 
-`DanglingState` is runtime state, not a database column:
+`DanglingState` reports backing-file presence at runtime.
 
-- internal entries always return `present`;
-- external entries use a 30-minute cache and stat on a miss or expired observation;
-- `ENOENT` and `ENOTDIR` become `missing`;
-- permission and other indeterminate stat errors return `unknown` and are not cached.
+- External entries use `DanglingCache`, which retains observations for 30 minutes and stats the path on a miss or expired observation.
+- For internal entries, `FileManager.getDanglingState` and `batchGetDanglingStates` call `getPathStatus` on demand. Managed storage uses uncached probes and has no dangling-state watcher.
+- A successful stat returns `present`. `ENOENT` and `ENOTDIR` return `missing`.
+- Permission and other indeterminate stat errors return `unknown` and are not cached.
 
 The cache starts with a reverse index of external paths but does not stat every row at startup.
 Reads and metadata/hash/version operations record a missing observation when they encounter

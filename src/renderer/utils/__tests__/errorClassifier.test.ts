@@ -56,6 +56,83 @@ function makeCopiedRetry(
 }
 
 describe('classifyError', () => {
+  describe('image-fetch provider failures (#27372)', () => {
+    const imageDetail = 'Could not fetch the supplied image: connection reset by the image server'
+    const streamDetail = `400: ${imageDetail}`
+    const streamError = makeError({ name: null, message: streamDetail, streamStage: 'response-stream' })
+    const apiError = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { message: imageDetail } }),
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {}
+      })
+    )
+
+    it.each([
+      ['status-less mid-stream throw', streamError, undefined],
+      ['serialized HTTP 400', apiError, apiError],
+      ['retry wrapping HTTP 400', makeCopiedRetry(imageDetail, [apiError]), apiError]
+    ] as const)('classifies %s as a provider request failure', (_label, error, attempt) => {
+      if (attempt) expect(attempt).toMatchObject({ providerErrorCategory: 'stream' })
+
+      expect(classifyError(error, 'openai')).toEqual({
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.bad_request',
+        navTarget: '/settings/provider?id=openai'
+      })
+    })
+
+    it.each([
+      [
+        'nested HTTP 401',
+        { ...streamError, message: '400: Could not download supplied image: returned HTTP 401 Unauthorized' },
+        'auth'
+      ],
+      [
+        'nested HTTP 429',
+        { ...streamError, message: '400: The supplied image URL returned HTTP 429 Too Many Requests' },
+        'rate_limit'
+      ],
+      ['structured HTTP 401', { ...streamError, statusCode: 401 }, 'auth'],
+      ['structured HTTP 429', { ...streamError, statusCode: 429 }, 'rate_limit']
+    ] as const)('keeps the diagnosis for %s', (_label, error, category) => {
+      expect(classifyError(error, 'openai')).toEqual({
+        category,
+        i18nKey: `error.diagnosis.${category}`,
+        navTarget: '/settings/provider?id=openai'
+      })
+    })
+
+    it.each([
+      ['transport reset', { ...streamError, message: 'Upstream streaming connection reset by peer' }],
+      ['structured HTTP 200', { ...streamError, name: 'StreamError', statusCode: 200 }],
+      ['unanchored error code', { ...streamError, message: 'read ECONNRESET while logging invalid_request_error' }],
+      [
+        'status-less API call with a body-only 400 marker',
+        makeApiCallAttempt({
+          message: 'Cannot connect to API: ECONNRESET',
+          responseBody: '{"error":{"message":"400: nested"}}'
+        })
+      ],
+      [
+        'Claude Code process exit',
+        makeError({
+          name: 'ClaudeCodeProcessExitError',
+          message: '400: connection reset',
+          claudeCodeExitCategory: 'stream'
+        })
+      ]
+    ] as const)('keeps the stream diagnosis for %s', (_label, error) => {
+      expect(classifyError(error, 'openai')).toEqual({
+        category: 'stream',
+        i18nKey: 'error.diagnosis.stream',
+        navTarget: null
+      })
+    })
+  })
+
   it.each([
     'Response: content-type json, empty body, 0 bytes, request-id absent, server nginx.',
     'Response: content-type json, body is JSON but not a Message, 107 bytes, request-id absent.'
@@ -182,6 +259,59 @@ describe('classifyError', () => {
     const error = makeError({ i18nKey: 'missing_finish_reason', streamStage: 'response-stream' })
     expect(classifyError(error).category).toBe('unknown')
     expect(error.i18nKey).toBe('missing_finish_reason')
+  })
+
+  // #26943: the main-process Cherry AI refusal carries the provider sign-in identity; Cherry AI signs in
+  // from Account settings. The class sits behind `@application` (unresolvable here), so reproduce its `name`
+  // and the identity fields `serializeError` forwards.
+  const makeSignInRefusal = (providerId: string): SerializedError =>
+    JSON.parse(
+      JSON.stringify(
+        serializeError(
+          Object.assign(new Error('Sign in to Cherry AI to use this model'), {
+            name: 'ModelUnavailableError',
+            i18nKey: 'chat.provider_sign_in_required',
+            providerId
+          })
+        )
+      )
+    )
+
+  it('routes the built-in Cherry AI sign-in refusal to Account settings', () => {
+    const error = { ...makeSignInRefusal('cherryai'), streamStage: 'response-stream' }
+
+    expect(classifyError(error, 'cherryai')).toEqual({
+      category: 'auth',
+      i18nKey: 'chat.input.quota_notice.sign_in_required',
+      navTarget: '/settings/profile'
+    })
+  })
+
+  it.each(['copilot', 'openai-codex'])(
+    'keeps provider sign-in recovery for %s on its provider settings page',
+    (providerId) => {
+      const error = { ...makeSignInRefusal(providerId), streamStage: 'response-stream' }
+
+      expect(classifyError(error, providerId)).toEqual({
+        category: 'auth',
+        i18nKey: 'error.chat.provider_sign_in_required',
+        navTarget: `/settings/provider?id=${encodeURIComponent(providerId)}`
+      })
+    }
+  )
+
+  it('uses the neutral diagnosis for a sign-in refusal without provider identity', () => {
+    const error = makeError({
+      name: 'ModelUnavailableError',
+      message: 'Sign in to Cherry AI to use this model',
+      streamStage: 'response-stream'
+    })
+
+    expect(classifyError(error, 'cherryai')).toEqual({
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.unknown',
+      navTarget: null
+    })
   })
 
   const groqBody = `service_tier auto is not available for this org. You can check your plan at

@@ -111,6 +111,7 @@ import {
 } from '@renderer/utils/sidebar'
 import { classifyTurn } from '@shared/ai/transport'
 import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
+import { GROUP_NAME_MAX_LENGTH } from '@shared/data/types/group'
 import { isTrashTargetNotFoundError, isTrashTopicBusyError } from '@shared/ipc/errors/trash'
 
 import {
@@ -648,9 +649,11 @@ export function Topics({
       try {
         await updateTopicGroup(target.id, { name: trimmedName })
         toast.success(t('common.saved'))
+        return true
       } catch (err) {
         logger.error('Failed to rename topic custom group', { err, groupId: target.id })
-        toast.error(formatErrorMessageWithPrefix(err, t('chat.list.custom_groups.error.rename_failed')))
+        toast.error(t('chat.list.custom_groups.error.rename_failed'))
+        return false
       }
     },
     [renamingTopicGroup, t, updateTopicGroup]
@@ -2153,6 +2156,11 @@ export function Topics({
         title={t('chat.list.custom_groups.rename_title')}
         initialName={renamingTopicGroup?.name ?? ''}
         onSubmit={handleRenameTopicGroup}
+        validateName={(trimmedName) =>
+          trimmedName.length > GROUP_NAME_MAX_LENGTH
+            ? t('common.group.name_max_length', { max: GROUP_NAME_MAX_LENGTH })
+            : null
+        }
         onOpenChange={(open) => {
           if (!open) setRenamingTopicGroup(null)
         }}
