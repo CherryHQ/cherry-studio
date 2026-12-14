@@ -92,7 +92,10 @@ export const TOOL_HEADER_UI: Record<string, { icon: ReactNode; labelKey?: string
   [TO_MARKDOWN_RUNTIME_TOOL_NAME]: { icon: <FileType size={14} />, labelKey: 'message.tools.labels.toMarkdown' }
 }
 
-const getAgentToolIcon = (toolName: string): ReactNode => TOOL_HEADER_UI[toolName]?.icon ?? <Wrench size={14} />
+const DEFAULT_TOOL_ICON = <Wrench size={14} />
+const MCP_TOOL_ICON = <Wrench size={14} />
+
+const getAgentToolIcon = (toolName: string): ReactNode => TOOL_HEADER_UI[toolName]?.icon ?? DEFAULT_TOOL_ICON
 
 const getAgentToolLabel = (toolName: string, t: Translate): string => {
   const labelKey = TOOL_HEADER_UI[toolName]?.labelKey
@@ -601,7 +604,7 @@ interface McpToolHeaderProps {
   variant: ToolHeaderProps['variant']
 }
 
-const McpToolHeader: FC<McpToolHeaderProps> = ({
+const McpToolHeader: FC<McpToolHeaderProps> = memo(function McpToolHeader({
   identity,
   description,
   stats,
@@ -611,7 +614,7 @@ const McpToolHeader: FC<McpToolHeaderProps> = ({
   shimmer,
   Container,
   variant
-}) => {
+}) {
   const { t } = useTranslation()
   const { isToolAutoApproved } = useOptionalMessageListUiSelectors() ?? {}
   const mcp = identity.mcp!
@@ -626,9 +629,7 @@ const McpToolHeader: FC<McpToolHeaderProps> = ({
   return (
     <Container>
       <ToolName className={getToolNameClassName(variant)}>
-        <span className={getToolIconClassName(isIconBreathing)}>
-          <Wrench size={14} />
-        </span>
+        <span className={getToolIconClassName(isIconBreathing)}>{MCP_TOOL_ICON}</span>
         {shimmer ? (
           <PlaceholderShimmerText className="name min-w-0 max-w-full truncate">
             {mcp.serverName} : {mcp.toolName}
@@ -653,7 +654,7 @@ const McpToolHeader: FC<McpToolHeaderProps> = ({
       )}
     </Container>
   )
-}
+})
 
 // ============ Main Component ============
 

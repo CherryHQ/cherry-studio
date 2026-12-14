@@ -13,6 +13,7 @@ import type { ToolCallView, ToolExecutionState } from '../../tools/model/toolCal
 import type { ToolRenderItem } from '../../tools/toolResponse'
 import {
   classifyToolActivity,
+  digestToolItem,
   digestToolItems,
   EMPTY_TOOL_GROUP_DIGEST,
   foldToolItems,
@@ -343,6 +344,33 @@ describe('toolGroupDigest', () => {
       })
       expect(folds).toHaveLength(1)
       expect(folds[0].kind).toBe('single')
+    })
+
+    it('folds and digests 2,000 items with distinct and duplicate paths linearly and matches tree reduction', () => {
+      const count = 2000
+      const items = Array.from({ length: count }, (_, index) =>
+        index % 5 === 0
+          ? makeToolItem(`s-${index}`, { canonicalTool: { kind: 'grep', pattern: `q-${index}` } })
+          : makeToolItem(`r-${index}`, {
+              canonicalTool: { kind: 'read', filePath: `src/file-${index % 500}.ts` }
+            })
+      )
+
+      const start = performance.now()
+      const linearDigest = digestToolItems(items)
+      const folds = foldToolItems(items, { getIntentTitle: () => undefined })
+      const elapsedMs = performance.now() - start
+
+      const treeDigest = items.map(digestToolItem).reduce(mergeToolGroupDigest, EMPTY_TOOL_GROUP_DIGEST)
+
+      expect(linearDigest).toEqual(treeDigest)
+      expect(linearDigest.total).toBe(count)
+      expect(linearDigest.visibleCount).toBe(count)
+      expect(linearDigest.searchCount).toBe(400)
+      expect(linearDigest.readPaths.length).toBe(400) // indices % 5 !== 0 miss 1/5th of mod 500 = 400 unique paths
+      expect(folds).toHaveLength(1)
+      expect(folds[0].kind === 'explore' && folds[0].digest).toEqual(linearDigest)
+      expect(elapsedMs).toBeLessThan(1000)
     })
   })
 })

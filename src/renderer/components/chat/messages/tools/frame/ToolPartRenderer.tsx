@@ -1,6 +1,7 @@
 import React, { Suspense, useMemo } from 'react'
 
-import { agentInlineResultPresentationRegistry, MessageChannelConfigTool } from '../agent'
+import { agentInlineResultPresentationRegistry } from '../agent/agentInlineResultPresentationRegistry'
+import { MessageChannelConfigTool } from '../agent/MessageChannelConfigTool'
 import { MessageAutomationRepl } from '../automation/MessageAutomationRepl'
 import { MessageGenUi } from '../genUi/MessageGenUi'
 import { MessageKnowledgeSearchToolTitle } from '../knowledge/MessageKnowledgeSearch'
@@ -16,7 +17,6 @@ import { ToolRowFrame } from './ToolRowFrame'
 import { ToolStatusBadge } from './ToolStatusBadge'
 
 const LazyAgentExecutionTimeline = React.lazy(async () => {
-  // oxlint-disable-next-line barrel/closed -- this boundary is intentionally lazy-loaded.
   const module = await import('../agent/AgentExecutionTimeline')
   return { default: module.AgentExecutionTimeline }
 })

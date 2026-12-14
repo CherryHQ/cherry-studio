@@ -1,9 +1,8 @@
 import { ContentBlockSchema } from '@modelcontextprotocol/core'
-import { Bot, FileText, FolderSearch, Globe, ListTodo, Terminal, Wrench } from 'lucide-react'
 import { useEffect, useId, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { GenericToolCall, ToolCategory, ToolContentBlock } from '@cherrystudio/agent-runtime/tools'
+import type { GenericToolCall, ToolContentBlock } from '@cherrystudio/agent-runtime/tools'
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import { dataUrlToBlob } from '@renderer/utils/image'
 import { tryFileUrlToPath } from '@shared/utils/file'
@@ -17,6 +16,7 @@ import type { ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import { ArgsSectionTitle, formatArgValue } from '../shared/ArgsTable'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
 import { AgentFileDiffView } from './AgentFileDiffView'
+import { genericCategoryIcon } from './agentToolIcons'
 import { TerminalMetadataBadges, TerminalOutput } from './TerminalOutput'
 
 type GenericToolProps = {
@@ -345,24 +345,7 @@ function ToolMediaBlock({ content }: { content: unknown }) {
   return <StructuredValueSection title={t('message.tools.sections.output')} value={content} />
 }
 
-export function genericCategoryIcon(category?: ToolCategory) {
-  switch (category) {
-    case 'file':
-      return FileText
-    case 'shell':
-      return Terminal
-    case 'search':
-      return FolderSearch
-    case 'web':
-      return Globe
-    case 'plan':
-      return ListTodo
-    case 'subagent':
-      return Bot
-    default:
-      return Wrench
-  }
-}
+export { genericCategoryIcon }
 
 function GenericToolHeader({
   tool,

@@ -276,6 +276,7 @@ export function classifyToolActivity(view: ToolCallView): {
 function mergePaths(left: readonly string[], right: readonly string[]): readonly string[] {
   if (left.length === 0) return right
   if (right.length === 0) return left
+  if (right.length === 1 && left.includes(right[0])) return left
   const merged = new Set(left)
   let changed = false
   for (const path of right) {
@@ -285,6 +286,133 @@ function mergePaths(left: readonly string[], right: readonly string[]): readonly
     }
   }
   return changed ? Array.from(merged) : left
+}
+
+interface DigestBuilder {
+  total: number
+  visibleCount: number
+  errorCount: number
+  cancelledCount: number
+  readPathSet: Set<string>
+  readAnonCount: number
+  editedPathSet: Set<string>
+  editAnonCount: number
+  searchCount: number
+  shellCount: number
+  webCount: number
+  subagentCount: number
+  extensionCount: number
+  planCount: number
+  firstVisibleItem?: ToolRenderItem
+  lastVisibleItem?: ToolRenderItem
+  waitingItem?: ToolRenderItem
+  waitingCount: number
+  runningItem?: ToolRenderItem
+}
+
+function createDigestBuilder(): DigestBuilder {
+  return {
+    total: 0,
+    visibleCount: 0,
+    errorCount: 0,
+    cancelledCount: 0,
+    readPathSet: new Set(),
+    readAnonCount: 0,
+    editedPathSet: new Set(),
+    editAnonCount: 0,
+    searchCount: 0,
+    shellCount: 0,
+    webCount: 0,
+    subagentCount: 0,
+    extensionCount: 0,
+    planCount: 0,
+    waitingCount: 0
+  }
+}
+
+function appendItemToDigestBuilder(builder: DigestBuilder, item: ToolRenderItem): void {
+  const { view } = item
+  const { bucket, paths } = classifyToolActivity(view)
+  const effectiveStatus = getToolItemEffectiveStatus(item)
+  const isError = isToolCallError(view)
+  const isCancelled = effectiveStatus === 'cancelled'
+  const isWaiting = effectiveStatus === 'waiting'
+  const isRunning = effectiveStatus === 'invoking' || effectiveStatus === 'streaming'
+  const isVisible = bucket !== 'silent'
+
+  builder.total += 1
+  if (isVisible) {
+    builder.visibleCount += 1
+    builder.firstVisibleItem ??= item
+    builder.lastVisibleItem = item
+  }
+  if (isError) builder.errorCount += 1
+  if (isCancelled) builder.cancelledCount += 1
+  if (isWaiting) {
+    builder.waitingCount += 1
+    builder.waitingItem = item
+  }
+  if (isRunning) builder.runningItem = item
+
+  switch (bucket) {
+    case 'read':
+      if (paths.length === 0) {
+        builder.readAnonCount += 1
+      } else {
+        for (const path of paths) builder.readPathSet.add(path)
+      }
+      break
+    case 'edit':
+      if (paths.length === 0) {
+        builder.editAnonCount += 1
+      } else {
+        for (const path of paths) builder.editedPathSet.add(path)
+      }
+      break
+    case 'search':
+      builder.searchCount += 1
+      break
+    case 'shell':
+      builder.shellCount += 1
+      break
+    case 'web':
+      builder.webCount += 1
+      break
+    case 'subagent':
+      builder.subagentCount += 1
+      break
+    case 'extension':
+      builder.extensionCount += 1
+      break
+    case 'silent':
+      builder.planCount += 1
+      break
+  }
+}
+
+function finalizeDigestBuilder(builder: DigestBuilder): ToolGroupDigest {
+  if (builder.total === 0) return EMPTY_TOOL_GROUP_DIGEST
+  return {
+    total: builder.total,
+    visibleCount: builder.visibleCount,
+    errorCount: builder.errorCount,
+    cancelledCount: builder.cancelledCount,
+    readPaths: builder.readPathSet.size > 0 ? Array.from(builder.readPathSet) : EMPTY_PATHS,
+    readAnonCount: builder.readAnonCount,
+    editedPaths: builder.editedPathSet.size > 0 ? Array.from(builder.editedPathSet) : EMPTY_PATHS,
+    editAnonCount: builder.editAnonCount,
+    searchCount: builder.searchCount,
+    shellCount: builder.shellCount,
+    webCount: builder.webCount,
+    subagentCount: builder.subagentCount,
+    extensionCount: builder.extensionCount,
+    planCount: builder.planCount,
+    firstVisibleItem: builder.firstVisibleItem,
+    lastVisibleItem: builder.lastVisibleItem,
+    waitingItem: builder.waitingItem,
+    waitingCount: builder.waitingCount,
+    runningItem: builder.runningItem
+  }
 }
 
 export function isToolItemError(view: ToolCallView): boolean {
@@ -352,11 +480,12 @@ export function mergeToolGroupDigest(left: ToolGroupDigest, right: ToolGroupDige
 }
 
 export function digestToolItems(items: readonly ToolRenderItem[]): ToolGroupDigest {
-  let acc = EMPTY_TOOL_GROUP_DIGEST
+  if (items.length === 0) return EMPTY_TOOL_GROUP_DIGEST
+  const builder = createDigestBuilder()
   for (const item of items) {
-    acc = mergeToolGroupDigest(acc, digestToolItem(item))
+    appendItemToDigestBuilder(builder, item)
   }
-  return acc
+  return finalizeDigestBuilder(builder)
 }
 
 export function getDigestReadCount(digest: ToolGroupDigest): number {
@@ -518,7 +647,7 @@ export function foldToolItems(
 
   type Accumulator =
     | { kind: 'intent'; title: string; items: ToolRenderItem[] }
-    | { kind: 'explore'; digest: ToolGroupDigest; items: ToolRenderItem[] }
+    | { kind: 'explore'; builder: DigestBuilder; items: ToolRenderItem[] }
 
   let current: Accumulator | undefined
 
@@ -530,7 +659,12 @@ export function foldToolItems(
     } else if (current.kind === 'intent') {
       folds.push({ kind: 'intent', key: current.items[0].id, title: current.title, items: current.items })
     } else {
-      folds.push({ kind: 'explore', key: current.items[0].id, digest: current.digest, items: current.items })
+      folds.push({
+        kind: 'explore',
+        key: current.items[0].id,
+        digest: finalizeDigestBuilder(current.builder),
+        items: current.items
+      })
     }
     current = undefined
   }
@@ -548,13 +682,14 @@ export function foldToolItems(
     }
 
     if (isExploreFoldableTool(item, hasToolIntent)) {
-      const itemDigest = digestToolItem(item)
       if (current?.kind === 'explore') {
         current.items.push(item)
-        current.digest = mergeToolGroupDigest(current.digest, itemDigest)
+        appendItemToDigestBuilder(current.builder, item)
       } else {
         flush()
-        current = { kind: 'explore', digest: itemDigest, items: [item] }
+        const builder = createDigestBuilder()
+        appendItemToDigestBuilder(builder, item)
+        current = { kind: 'explore', builder, items: [item] }
       }
       continue
     }

@@ -7,7 +7,7 @@ import { AGENT_DELEGATE_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { CONVERSATION_ROUTES } from '@shared/utils/conversationRoute'
 
 import { useOptionalMessageListActions } from '../MessageListProvider'
-import { getSessionToolTargets, type SessionToolTarget } from './agent'
+import { getSessionToolTargets, type SessionToolTarget } from './agent/sessionToolResult'
 import { AgentDelegationCard } from './AgentDelegationCard'
 import { getToolCallRawOutput, type ToolCallView } from './model/toolCallView'
 import { useToolCallPreview } from './useToolCallPreview'

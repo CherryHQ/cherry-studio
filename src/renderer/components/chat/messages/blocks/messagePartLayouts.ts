@@ -5,7 +5,7 @@ import { REPORT_ARTIFACTS_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 
-import { agentInlineResultPresentationRegistry } from '../tools/agent'
+import { agentInlineResultPresentationRegistry } from '../tools/agent/agentInlineResultPresentationRegistry'
 import { isChannelAuthQrPart } from '../tools/channelConfigTool'
 import { isGenUiResultPart } from '../tools/genUi/genUiToolParts'
 import { isGeneratedImageResultPart } from '../tools/painting/generateImageTool'

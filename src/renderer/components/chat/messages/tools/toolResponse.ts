@@ -4,9 +4,8 @@ import { getToolName, isToolUIPart } from 'ai'
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import { extractOutputMetadata } from '@renderer/utils/message/toolOutput'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { readCherryCallMeta } from '@shared/data/types/uiParts'
 
-import { getCanonicalCoreDisplayToolName } from './model/projectToolCall'
+import { getCanonicalCoreDisplayToolName, projectToolCall } from './model/projectToolCall'
 import { getToolCallRawOutput, isToolCallError, type ToolCallView } from './model/toolCallView'
 import { AgentToolsType } from './shared/agentToolTypes'
 
@@ -44,10 +43,16 @@ function collectIdentifiersFromOutput(ids: Set<string>, output: unknown): void {
   addNonEmptyId(ids, output.id)
 }
 
+type ToolResponsePart = ToolUIPart<UITools> | DynamicToolUIPart
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 export function collectSubagentIdentifiersFromPart(part: CherryMessagePart): string[] {
   if (!isToolUIPart(part as UIMessagePart<UIDataTypes, UITools>)) return []
   const toolPart = part as unknown as ToolResponsePart
-  const canonical = extractCanonicalTool(toolPart)
+  const canonical = projectToolCall(part, '__subagent_ids__')?.canonical
   const toolName = getToolName(toolPart).trim()
   const isSubagent = canonical
     ? isSubagentCanonicalTool(canonical)
@@ -125,34 +130,23 @@ export function shouldAbsorbSubagentControlInStream(
 export const APPROVAL_REQUESTED = 'approval-requested'
 export const APPROVAL_RESPONDED = 'approval-responded'
 
-type ToolResponsePart = ToolUIPart<UITools> | DynamicToolUIPart
-
 export interface ToolRenderItem {
   part?: CherryMessagePart
   id: string
   view: ToolCallView
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function extractCanonicalTool(part: ToolResponsePart): CanonicalToolCall | undefined {
-  return readCherryCallMeta(part)?.canonicalTool
-}
-
 /**
- * Canonical tool identity for a tool part: reads `callProviderMetadata.cherry.canonicalTool`
+ * Canonical tool identity for a tool part: reads projected `canonical`
  * when attached by runtime/read-boundary adapters; otherwise falls back to wire name.
  */
 export function getCanonicalToolName(part: CherryMessagePart): string | undefined {
   if (!isToolUIPart(part as UIMessagePart<UIDataTypes, UITools>)) return undefined
-  const toolPart = part as unknown as ToolResponsePart
-  const canonical = extractCanonicalTool(toolPart)
+  const canonical = projectToolCall(part, '__canonical_name__')?.canonical
   if (canonical) {
     const coreDisplayName = getCanonicalCoreDisplayToolName(canonical)
     if (coreDisplayName) return coreDisplayName
   }
-  const toolName = getToolName(toolPart).trim()
+  const toolName = getToolName(part as unknown as ToolResponsePart).trim()
   return toolName || undefined
 }

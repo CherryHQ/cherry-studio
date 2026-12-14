@@ -1,9 +1,9 @@
-import { CallToolResultSchema } from '@modelcontextprotocol/core'
 import { getToolName, isToolUIPart } from 'ai'
 
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+import { parseCallToolResult } from './model/normalizeToolOutput'
 import { projectToolCall } from './model/projectToolCall'
 import { getToolCallRawOutput, type ToolCallView } from './model/toolCallView'
 
@@ -29,10 +29,10 @@ export function isChannelAuthQrRequest(view: ToolCallView): boolean {
 export function getChannelAuthQrResult(view: ToolCallView) {
   if (!isChannelAuthQrRequest(view)) return null
 
-  const result = CallToolResultSchema.safeParse(getToolCallRawOutput(view))
-  if (!result.success) return null
+  const result = parseCallToolResult(getToolCallRawOutput(view))
+  if (!result) return null
 
-  const images = result.data.content.flatMap((item) =>
+  const images = result.content.flatMap((item) =>
     item.type === 'image' && item.data
       ? [`data:${item.mimeType ?? 'image/png'};base64,${item.data}`]
       : item.type === 'resource_link' &&
@@ -46,8 +46,8 @@ export function getChannelAuthQrResult(view: ToolCallView) {
   return {
     images,
     responseWithoutImages: {
-      ...result.data,
-      content: result.data.content.filter(
+      ...result,
+      content: result.content.filter(
         (item) => item.type !== 'image' && !(item.type === 'resource_link' && images.includes(item.uri))
       )
     }

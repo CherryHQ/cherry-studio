@@ -11,8 +11,10 @@ import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { ToolBlockGroup } from '../../blocks/ToolBlockGroup'
-import { AgentExecutionTimeline, agentInlineResultPresentationRegistry, isValidAgentToolsType } from '../agent'
+import { AgentExecutionTimeline } from '../agent/AgentExecutionTimeline'
+import { agentInlineResultPresentationRegistry } from '../agent/agentInlineResultPresentationRegistry'
 import { AskUserQuestionOptimisticInputProvider } from '../agent/AskUserQuestionOptimisticContext'
+import { isValidAgentToolsType } from '../agent/toolRendererRegistry'
 import ToolPartRenderer from '../frame/ToolPartRenderer'
 import { projectToolCall } from '../model/projectToolCall'
 import type { ToolApprovalOutcome, ToolCallIdentity, ToolCallView, ToolExecutionState } from '../model/toolCallView'
@@ -1743,7 +1745,7 @@ describe('AgentExecutionTimeline', () => {
       expect(screen.queryByTestId('code-viewer')).not.toBeInTheDocument()
       const trigger = screen.getByRole('button', { expanded: false })
       await user.click(trigger)
-      expect(screen.getByTestId('code-viewer')).toHaveTextContent('export const lazyMarker = true')
+      expect(await screen.findByTestId('code-viewer')).toHaveTextContent('export const lazyMarker = true')
 
       await user.click(trigger)
       expect(screen.queryByTestId('code-viewer')).not.toBeInTheDocument()

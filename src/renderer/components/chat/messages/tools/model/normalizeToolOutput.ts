@@ -6,6 +6,43 @@ import { isPlainRecord } from '@shared/utils/type'
 
 import type { NormalizedContentBlock, NormalizedToolOutput } from './toolCallView'
 
+export type ParsedCallToolResult = ReturnType<typeof CallToolResultSchema.parse>
+
+const strictCallToolResultCache = new WeakMap<object, ParsedCallToolResult | null>()
+const unwrappedCallToolResultCache = new WeakMap<object, ParsedCallToolResult | null>()
+
+/**
+ * Parse an MCP `CallToolResult` envelope (optionally wrapping an array of blocks) once per object reference.
+ */
+export function parseCallToolResult(
+  output: unknown,
+  options?: { allowUnwrappedArray?: boolean }
+): ParsedCallToolResult | null {
+  if (!output || typeof output !== 'object') return null
+
+  const allowUnwrappedArray = options?.allowUnwrappedArray === true
+  const cache = allowUnwrappedArray ? unwrappedCallToolResultCache : strictCallToolResultCache
+  if (cache.has(output)) {
+    return cache.get(output) ?? null
+  }
+
+  const isArray = Array.isArray(output)
+  if (isArray && !allowUnwrappedArray) {
+    cache.set(output, null)
+    return null
+  }
+  if (!isArray && !('content' in output)) {
+    cache.set(output, null)
+    return null
+  }
+
+  const candidate = isArray ? { content: output } : output
+  const parsed = CallToolResultSchema.safeParse(candidate)
+  const value = parsed.success ? parsed.data : null
+  cache.set(output, value)
+  return value
+}
+
 function extractTextFromContentArray(content: unknown): string | undefined {
   if (typeof content === 'string') return content.trim() || undefined
   if (!Array.isArray(content)) return undefined
@@ -51,9 +88,8 @@ function normalizeCallToolBlocks(rawOutput: unknown): {
       return { isError: false }
     }
   }
-  const candidate = Array.isArray(rawOutput) ? { content: rawOutput } : rawOutput
-  const parsed = CallToolResultSchema.safeParse(candidate)
-  if (!parsed.success) {
+  const parsedData = parseCallToolResult(rawOutput, { allowUnwrappedArray: true })
+  if (!parsedData) {
     return {
       text: typeof rawOutput === 'string' ? rawOutput : undefined,
       isError: isPlainRecord(rawOutput) && rawOutput.isError === true
@@ -62,7 +98,7 @@ function normalizeCallToolBlocks(rawOutput: unknown): {
 
   const blocks: NormalizedContentBlock[] = []
   const texts: string[] = []
-  for (const item of parsed.data.content) {
+  for (const item of parsedData.content) {
     if (item.type === 'text') {
       blocks.push({ kind: 'text', text: item.text })
       if (item.text.trim()) texts.push(item.text)
@@ -86,7 +122,7 @@ function normalizeCallToolBlocks(rawOutput: unknown): {
   return {
     blocks: blocks.length > 0 ? blocks : undefined,
     text: texts.length > 0 ? texts.join('\n') : undefined,
-    isError: parsed.data.isError === true
+    isError: parsedData.isError === true
   }
 }
 
@@ -118,14 +154,13 @@ export function normalizeToolOutput({
   }
 
   if (isPiTransport && piResult !== undefined) {
-    const piCandidate = isPlainRecord(piResult)
-      ? piResult.structuredContent
+    const piParsed = isPlainRecord(piResult)
+      ? parseCallToolResult(piResult.structuredContent)
       : Array.isArray(piResult)
-        ? { content: piResult }
-        : undefined
-    const piParsed = CallToolResultSchema.safeParse(piCandidate)
-    if (piParsed.success) {
-      effectiveRaw = piParsed.data
+        ? parseCallToolResult(piResult, { allowUnwrappedArray: true })
+        : null
+    if (piParsed) {
+      effectiveRaw = piParsed
     }
   }
 

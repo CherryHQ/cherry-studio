@@ -1,8 +1,8 @@
-import { CallToolResultSchema } from '@modelcontextprotocol/core'
 import { useTranslation } from 'react-i18next'
 
 import { getFilePreviewFileName } from '@renderer/utils/filePreview'
 
+import { parseCallToolResult } from '../model/normalizeToolOutput'
 import { type ResolvedAgentToolPresentation, TO_MARKDOWN_RUNTIME_TOOL_NAME } from '../shared/agentToolTypes'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
 import { SkeletonValue } from '../shared/GenericTools'
@@ -16,10 +16,10 @@ function readSourcePath(input: unknown): string | undefined {
 
 /** The tool answers with a JSON receipt — the converted Markdown stays on disk, out of context. */
 function parseReceipt(output: unknown): { path: string; chars: number } | null {
-  const result = CallToolResultSchema.safeParse(output)
-  if (!result.success || result.data.isError) return null
+  const result = parseCallToolResult(output)
+  if (!result || result.isError) return null
 
-  const text = result.data.content.find((item) => item.type === 'text')?.text
+  const text = result.content.find((item) => item.type === 'text')?.text
   if (typeof text !== 'string') return null
   try {
     const parsed = JSON.parse(text) as { path?: unknown; chars?: unknown }

@@ -71,7 +71,7 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     )
     expect(screen.queryByTestId('code-viewer')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button'))
-    expect(screen.getByTestId('code-viewer')).toHaveTextContent('const ok = true')
+    expect(await screen.findByTestId('code-viewer')).toHaveTextContent('const ok = true')
     unmount()
 
     const { unmount: unmountEdit } = render(

@@ -14,14 +14,14 @@ import { Button, Kbd, Textarea } from '@cherrystudio/ui'
 import { useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { MessageDisclosure } from '@renderer/components/chat/messages/blocks/MessageDisclosure'
+import { TerminalOutput } from '@renderer/components/chat/messages/tools/agent/TerminalOutput'
 import {
-  getAgentConfigToolKind,
   isValidAgentToolsType,
   resolveAgentToolPresentation,
-  resolveCanonicalToolPresentation,
-  TerminalOutput,
-  UnknownToolRenderer
-} from '@renderer/components/chat/messages/tools/agent'
+  resolveCanonicalToolPresentation
+} from '@renderer/components/chat/messages/tools/agent/toolRendererRegistry'
+import { UnknownToolRenderer } from '@renderer/components/chat/messages/tools/agent/UnknownToolRenderer'
+import { getAgentConfigToolKind } from '@renderer/components/chat/messages/tools/model/agentConfigTool'
 import type { ToolCallView } from '@renderer/components/chat/messages/tools/model/toolCallView'
 import { AgentToolsType } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
 import { ToolArgsTable } from '@renderer/components/chat/messages/tools/shared/ArgsTable'

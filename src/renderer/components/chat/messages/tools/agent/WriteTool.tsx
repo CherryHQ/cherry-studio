@@ -1,4 +1,5 @@
-import CodeViewer from '@renderer/components/CodeViewer'
+import { lazy, Suspense } from 'react'
+
 import { getLanguageByFilePath } from '@renderer/utils/codeLanguage'
 import { getFilePreviewFileName } from '@renderer/utils/filePreview'
 
@@ -11,6 +12,8 @@ import {
 import { ClickableFilePath } from '../shared/ClickableFilePath'
 import { SkeletonValue } from '../shared/GenericTools'
 import ToolHeader from '../ToolHeader'
+
+const LazyCodeViewer = lazy(() => import('@renderer/components/CodeViewer'))
 
 function WriteToolHeader({
   input,
@@ -51,14 +54,16 @@ function WriteToolBody({ input }: { input?: WriteToolInput }) {
   }
   const language = getLanguageByFilePath(input.file_path ?? '')
   return (
-    <CodeViewer
-      value={input.content ?? ''}
-      language={language}
-      expanded={false}
-      wrapped={false}
-      maxHeight={240}
-      options={{ lineNumbers: true }}
-    />
+    <Suspense fallback={null}>
+      <LazyCodeViewer
+        value={input.content ?? ''}
+        language={language}
+        expanded={false}
+        wrapped={false}
+        maxHeight={240}
+        options={{ lineNumbers: true }}
+      />
+    </Suspense>
   )
 }
 

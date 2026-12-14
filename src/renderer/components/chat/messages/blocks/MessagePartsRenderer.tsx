@@ -70,10 +70,10 @@ import {
 } from '../MessageListProvider'
 import {
   getLocalWrittenFilePaths,
-  isCherrySessionToolResponse,
   isReportArtifactsToolResponse,
   MessageReportArtifacts
-} from '../tools/agent'
+} from '../tools/agent/ReportArtifacts'
+import { isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
 import ToolPartRenderer from '../tools/frame/ToolPartRenderer'
 import { McpAppResultCards } from '../tools/mcp/McpAppResultCards'
 import { projectToolCall } from '../tools/model/projectToolCall'

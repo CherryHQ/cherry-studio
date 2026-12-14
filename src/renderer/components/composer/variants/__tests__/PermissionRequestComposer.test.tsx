@@ -213,7 +213,7 @@ describe('PermissionRequestComposer', () => {
     })
     render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
     expect(screen.getByText('/tmp/report.txt')).toBeVisible()
-    expect(screen.getByText('report body')).toBeVisible()
+    expect(await screen.findByText('report body')).toBeVisible()
     expect(screen.queryByText('localAcpTool')).not.toBeInTheDocument()
     expect(screen.queryByText('localPermissionOptions')).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '允许一次' }))

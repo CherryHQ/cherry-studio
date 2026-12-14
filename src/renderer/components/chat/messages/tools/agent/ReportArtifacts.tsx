@@ -14,12 +14,12 @@ import { ipcApi } from '@renderer/ipc'
 import { normalizeInlineFilePath, resolveInlineFilePath } from '@renderer/utils/filePath'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { readCherryCallMeta } from '@shared/data/types/uiParts'
 import type { ExternalOpenTarget } from '@shared/types/externalApp'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { archiveExts, createFilePathHandle, getFileTypeByExt } from '@shared/utils/file'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
+import { projectToolCall } from '../model/projectToolCall'
 import type { ToolCallView } from '../model/toolCallView'
 
 const FILE_MANAGER_TARGET = { id: 'file_manager', kind: 'file_manager' } satisfies ExternalOpenTarget
@@ -84,7 +84,7 @@ export function getLocalWrittenFilePaths(parts: readonly CherryMessagePart[]): s
     const input = (part as { input?: unknown }).input
     const output = (part as { output?: unknown }).output
 
-    const canonical = readCherryCallMeta(part)?.canonicalTool
+    const canonical = projectToolCall(part, '__report_artifacts__')?.canonical
     if (canonical) {
       for (const written of extractCanonicalWrittenPaths(canonical)) addPath(written)
       continue

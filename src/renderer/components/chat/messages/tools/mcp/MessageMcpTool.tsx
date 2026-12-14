@@ -1,4 +1,3 @@
-import { CallToolResultSchema } from '@modelcontextprotocol/core'
 import { ShieldCheck } from 'lucide-react'
 import type { ComponentPropsWithoutRef, FC } from 'react'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
@@ -18,6 +17,7 @@ import {
   useOptionalMessageListUiSelectors
 } from '../../MessageListProvider'
 import { ToolRowFrame } from '../frame/ToolRowFrame'
+import { parseCallToolResult } from '../model/normalizeToolOutput'
 import {
   MAX_ARG_ARRAY_ITEMS,
   MAX_ARG_OBJECT_KEYS,
@@ -212,18 +212,15 @@ const extractPreviewContent = (response: unknown): ExtractedContent => {
 
   // Agent results may already have been unwrapped by the message adapter.
   const isUnwrapped = Array.isArray(response)
-  const candidate = isUnwrapped ? { content: response } : response
-  const hasMcpContent =
-    typeof candidate === 'object' && candidate !== null && Object.prototype.hasOwnProperty.call(candidate, 'content')
-  const result = hasMcpContent ? CallToolResultSchema.safeParse(candidate) : null
+  const result = parseCallToolResult(response, { allowUnwrappedArray: true })
   // Keep the JSON fallback for unwrapped results the image preview cannot fully display.
   if (
-    result?.success &&
+    result &&
     (!isUnwrapped ||
-      (result.data.content.some((item) => item.type === 'image') &&
-        result.data.content.every((item) => item.type === 'image' || item.type === 'text')))
+      (result.content.some((item) => item.type === 'image') &&
+        result.content.every((item) => item.type === 'image' || item.type === 'text')))
   ) {
-    const contents = result.data.content
+    const contents = result.content
     if (contents.length === 0) return { text: '', images: [], links: [] }
 
     const textParts: string[] = []

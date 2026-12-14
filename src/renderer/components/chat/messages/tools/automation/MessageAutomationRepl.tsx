@@ -1,9 +1,8 @@
 import { Braces, Check, ChevronRight, Copy, RotateCcw } from 'lucide-react'
-import { memo, useMemo } from 'react'
+import { lazy, memo, Suspense, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
-import CodeViewer from '@renderer/components/CodeViewer'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import { ToolRowFrame } from '../frame/ToolRowFrame'
@@ -18,6 +17,8 @@ import {
   parseAutomationReplOutput
 } from './automationRepl'
 import { ComputerUseAppIcons } from './ComputerUseAppIcons'
+
+const LazyCodeViewer = lazy(() => import('@renderer/components/CodeViewer'))
 
 export const MessageAutomationRepl = memo(({ view: originalView }: { view: ToolCallView }) => {
   const { view } = useToolCallPreview(originalView)
@@ -99,7 +100,9 @@ export const MessageAutomationRepl = memo(({ view: originalView }: { view: ToolC
                     </Button>
                   )}
                 </div>
-                <CodeViewer value={code} language="javascript" maxHeight={240} expanded={false} />
+                <Suspense fallback={null}>
+                  <LazyCodeViewer value={code} language="javascript" maxHeight={240} expanded={false} />
+                </Suspense>
               </section>
             )}
             {output && (

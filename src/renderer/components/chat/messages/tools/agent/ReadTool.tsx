@@ -1,6 +1,6 @@
+import { lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import CodeViewer from '@renderer/components/CodeViewer'
 import { getLanguageByFilePath } from '@renderer/utils/codeLanguage'
 import { formatFileSize } from '@renderer/utils/file'
 import { getFilePreviewFileName } from '@renderer/utils/filePreview'
@@ -17,6 +17,8 @@ import { SkeletonValue, TruncatedIndicator } from '../shared/GenericTools'
 import { truncateOutput } from '../shared/truncateOutput'
 import { extractToolErrorText } from '../toolError'
 import ToolHeader from '../ToolHeader'
+
+const LazyCodeViewer = lazy(() => import('@renderer/components/CodeViewer'))
 
 const removeSystemReminderTags = (text: string): string => {
   return text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, '')
@@ -163,14 +165,16 @@ function ReadToolBody({
     <div className="space-y-2">
       {strippedOutput && (
         <div>
-          <CodeViewer
-            value={strippedOutput}
-            language={errorText ? 'text' : language}
-            expanded={false}
-            wrapped={false}
-            maxHeight={240}
-            options={{ lineNumbers: true }}
-          />
+          <Suspense fallback={null}>
+            <LazyCodeViewer
+              value={strippedOutput}
+              language={errorText ? 'text' : language}
+              expanded={false}
+              wrapped={false}
+              maxHeight={240}
+              options={{ lineNumbers: true }}
+            />
+          </Suspense>
           {isTruncated && <TruncatedIndicator originalLength={originalLength} />}
         </div>
       )}

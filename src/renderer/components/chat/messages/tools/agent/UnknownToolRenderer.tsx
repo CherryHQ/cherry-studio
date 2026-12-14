@@ -1,6 +1,6 @@
-import { CallToolResultSchema } from '@modelcontextprotocol/core'
 import { useTranslation } from 'react-i18next'
 
+import { parseCallToolResult } from '../model/normalizeToolOutput'
 import type { ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import { ToolArgsTable } from '../shared/ArgsTable'
 import { ToolResultLinkList } from '../shared/ToolResultLinkList'
@@ -46,14 +46,13 @@ const normalizeArgs = (value: unknown): Record<string, unknown> | unknown[] | nu
 function extractMcpContent(
   output: unknown
 ): { text: string | null; images: Array<{ data: string; mimeType: string }>; links: ToolResultLinkData[] } | null {
-  if (!output || typeof output !== 'object' || !('content' in output)) return null
-  const result = CallToolResultSchema.safeParse(output)
-  if (!result.success) return null
+  const result = parseCallToolResult(output)
+  if (!result) return null
 
   const textParts: string[] = []
   const images: Array<{ data: string; mimeType: string }> = []
   const links: ToolResultLinkData[] = []
-  for (const item of result.data.content) {
+  for (const item of result.content) {
     if (item.type === 'text' && item.text) {
       const textLinks = getToolResultLinks(item)
       if (textLinks) {

@@ -28,7 +28,11 @@ import { PROVIDER_WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
-import { genericCategoryIcon, getSubagentControlActionIcon, getSubagentControlActionLabelKey } from '../tools/agent'
+import {
+  genericCategoryIcon,
+  getSubagentControlActionIcon,
+  getSubagentControlActionLabelKey
+} from '../tools/agent/agentToolIcons'
 import ToolPartRenderer from '../tools/frame/ToolPartRenderer'
 import { projectToolCall } from '../tools/model/projectToolCall'
 import {
@@ -117,6 +121,7 @@ const TOOL_GROUP_ICON_BY_NAME: Record<string, LucideIcon> = {
 }
 const TOOL_GROUP_ICON_CLASS_NAME =
   'size-3.5 text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground'
+const TOOL_GROUP_THINKING_ICON = <Brain aria-hidden="true" className={TOOL_GROUP_ICON_CLASS_NAME} />
 
 type ToolGroupTool = ToolCallIdentity
 type McpActivityAction = 'analyze' | 'create' | 'delete' | 'execute' | 'modify' | 'search' | 'send' | 'view'
@@ -506,14 +511,30 @@ const DynamicToolBlockGroupHeaderContent = React.memo(
         return { key: `summary:${String(fallbackLabel)}`, kind: 'summary', label: fallbackLabel }
       }
 
-      const waitingItems = items.filter((item) => getItemEffectiveStatus(item) === 'waiting')
-      const lastWaitingItem =
-        waitingItems[waitingItems.length - 1] ??
-        (computedDigest.waitingItem && getItemEffectiveStatus(computedDigest.waitingItem) === 'waiting'
-          ? computedDigest.waitingItem
-          : undefined)
+      let lastWaitingItem: ToolRenderItem | undefined
+      let waitingCount = 0
+      let lastRunningItem: ToolRenderItem | undefined
+      let lastRunningStatus: 'invoking' | 'streaming' | undefined
+      for (const item of items) {
+        const status = getItemEffectiveStatus(item)
+        if (status === 'waiting') {
+          lastWaitingItem = item
+          waitingCount += 1
+        } else if (status === 'invoking' || status === 'streaming') {
+          lastRunningItem = item
+          lastRunningStatus = status
+        }
+      }
+
+      if (
+        !lastWaitingItem &&
+        computedDigest.waitingItem &&
+        getItemEffectiveStatus(computedDigest.waitingItem) === 'waiting'
+      ) {
+        lastWaitingItem = computedDigest.waitingItem
+        waitingCount = Math.max(1, computedDigest.waitingCount)
+      }
       if (lastWaitingItem) {
-        const waitingCount = waitingItems.length > 0 ? waitingItems.length : Math.max(1, computedDigest.waitingCount)
         return {
           key: `${lastWaitingItem.id}:waiting:${waitingCount}`,
           kind: 'tool',
@@ -523,21 +544,14 @@ const DynamicToolBlockGroupHeaderContent = React.memo(
         }
       }
 
-      const runningItems = items.filter((item) => {
-        const status = getItemEffectiveStatus(item)
-        return status === 'invoking' || status === 'streaming'
-      })
-      const lastRunningItem =
-        runningItems[runningItems.length - 1] ??
-        (computedDigest.runningItem &&
-        (() => {
-          const status = getItemEffectiveStatus(computedDigest.runningItem)
-          return status === 'invoking' || status === 'streaming'
-        })()
-          ? computedDigest.runningItem
-          : undefined)
-      if (lastRunningItem) {
-        const lastRunningStatus = getItemEffectiveStatus(lastRunningItem)
+      if (!lastRunningItem && computedDigest.runningItem) {
+        const status = getItemEffectiveStatus(computedDigest.runningItem)
+        if (status === 'invoking' || status === 'streaming') {
+          lastRunningItem = computedDigest.runningItem
+          lastRunningStatus = status
+        }
+      }
+      if (lastRunningItem && lastRunningStatus) {
         return {
           key: `${lastRunningItem.id}:${lastRunningStatus}`,
           kind: 'tool',
@@ -775,7 +789,7 @@ interface ToolBlockGroupContentProps {
   flattenSingleExploreFold?: boolean
 }
 
-export const ToolBlockGroupRow = ({ item }: { item: ToolRenderItem }) => {
+export const ToolBlockGroupRow = React.memo(function ToolBlockGroupRow({ item }: { item: ToolRenderItem }) {
   const intent = getToolIntent(item.view.input)
   return (
     <div data-block-id={item.id} className="w-full">
@@ -790,7 +804,7 @@ export const ToolBlockGroupRow = ({ item }: { item: ToolRenderItem }) => {
       </ErrorBoundary>
     </div>
   )
-}
+})
 
 export const ExploreToolFold = React.memo(function ExploreToolFold({
   digest,
@@ -948,6 +962,16 @@ export const ToolBlockGroup = React.memo(
     const { anchorRef, withScrollAnchor } = useScrollAnchor<HTMLDivElement>()
     const allItemsCompleted = items.every((item) => isToolGroupItemCompleted(item.view))
     const isLiveProgress = isLiveProgressProp ?? items.some((item) => !isToolGroupItemCompleted(item.view))
+    const handleAccordionValueChange = React.useCallback(
+      (value: string) => {
+        const nextIsExpanded = value === 'tools'
+        withScrollAnchor(() => setIsExpanded(nextIsExpanded), {
+          enterReadingMode: nextIsExpanded,
+          settleAfterMs: 220
+        })
+      },
+      [setIsExpanded, withScrollAnchor]
+    )
 
     const disclosure = (
       <div ref={anchorRef} className="group/child-tool-group w-full max-w-full" data-testid="child-tool-group">
@@ -955,13 +979,7 @@ export const ToolBlockGroup = React.memo(
           type="single"
           collapsible
           value={isExpanded ? 'tools' : ''}
-          onValueChange={(value) => {
-            const nextIsExpanded = value === 'tools'
-            withScrollAnchor(() => setIsExpanded(nextIsExpanded), {
-              enterReadingMode: nextIsExpanded,
-              settleAfterMs: 220
-            })
-          }}>
+          onValueChange={handleAccordionValueChange}>
           <AccordionItem value="tools" className="border-0 first:border-t-0">
             <AccordionTrigger className="group/tool-group-trigger h-auto min-h-7 w-fit max-w-full flex-none justify-start gap-1.5 rounded bg-transparent px-0 py-0.5 text-left font-normal shadow-none select-none hover:no-underline focus-visible:bg-accent/50 [&>svg]:size-3.5 [&>svg]:-rotate-90 [&>svg]:opacity-0 [&>svg]:transition-[transform,opacity] hover:[&>svg]:opacity-60 focus-visible:[&>svg]:opacity-60 [&[data-state=open]>svg]:rotate-0 [&[data-state=open]>svg]:opacity-60">
               <div className="min-w-0 overflow-hidden">
@@ -970,9 +988,7 @@ export const ToolBlockGroup = React.memo(
                   count={header?.count}
                   digest={header?.digest}
                   activityLabel={isThinking ? t('message.tools.thinkingHeader') : undefined}
-                  activityIcon={
-                    isThinking ? <Brain aria-hidden="true" className={TOOL_GROUP_ICON_CLASS_NAME} /> : undefined
-                  }
+                  activityIcon={isThinking ? TOOL_GROUP_THINKING_ICON : undefined}
                   isLiveProgress={isLiveProgress}
                   summary={title}
                   preferSummary={title !== undefined}

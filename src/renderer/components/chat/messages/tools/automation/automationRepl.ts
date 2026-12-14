@@ -1,6 +1,6 @@
-import { CallToolResultSchema } from '@modelcontextprotocol/core'
 import * as z from 'zod'
 
+import { parseCallToolResult } from '../model/normalizeToolOutput'
 import type { ToolCallIdentity } from '../model/toolCallView'
 
 export function getAutomationReplKind(
@@ -31,16 +31,16 @@ export function getAutomationReplKind(
 }
 
 export function parseAutomationReplOutput(response: unknown): { text: string; isError: boolean } {
-  const parsed = CallToolResultSchema.safeParse(Array.isArray(response) ? { content: response } : response)
-  if (!parsed.success) return { text: typeof response === 'string' ? response : '', isError: false }
-  const [only] = parsed.data.content
+  const parsed = parseCallToolResult(response, { allowUnwrappedArray: true })
+  if (!parsed) return { text: typeof response === 'string' ? response : '', isError: false }
+  const [only] = parsed.content
   // Failed results arrive as one text block holding the serialized tool result.
-  if (parsed.data.isError && parsed.data.content.length === 1 && only.type === 'text') {
+  if (parsed.isError && parsed.content.length === 1 && only.type === 'text') {
     const inner = parseAutomationReplOutput(parseJson(only.text))
     if (inner.text) return { text: inner.text, isError: true }
   }
   return {
-    text: parsed.data.content
+    text: parsed.content
       .flatMap((part) =>
         part.type === 'text' &&
         !(part.annotations?.audience?.includes('assistant') && !part.annotations.audience.includes('user'))
@@ -48,7 +48,7 @@ export function parseAutomationReplOutput(response: unknown): { text: string; is
           : []
       )
       .join('\n'),
-    isError: parsed.data.isError === true
+    isError: parsed.isError === true
   }
 }
 
@@ -97,15 +97,15 @@ export function getAutomationCell(response: unknown): string | undefined {
     const context = cellContextSchema.safeParse(parseJson(footer.slice('REPL_CONTEXT '.length)))
     return context.success ? context.data.cell : undefined
   }
-  const parsed = CallToolResultSchema.safeParse(Array.isArray(response) ? { content: response } : response)
-  if (!parsed.success) return undefined
-  const structured = z.object({ replContext: cellContextSchema }).safeParse(parsed.data.structuredContent)
+  const parsed = parseCallToolResult(response, { allowUnwrappedArray: true })
+  if (!parsed) return undefined
+  const structured = z.object({ replContext: cellContextSchema }).safeParse(parsed.structuredContent)
   if (structured.success) return structured.data.replContext.cell
-  const [only] = parsed.data.content
-  if (parsed.data.isError && parsed.data.content.length === 1 && only.type === 'text') {
+  const [only] = parsed.content
+  if (parsed.isError && parsed.content.length === 1 && only.type === 'text') {
     const cell = getAutomationCell(parseJson(only.text))
     if (cell) return cell
   }
-  const last = parsed.data.content.at(-1)
+  const last = parsed.content.at(-1)
   return last?.type === 'text' ? getAutomationCell(last.text) : undefined
 }

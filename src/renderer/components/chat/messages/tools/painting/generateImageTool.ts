@@ -1,10 +1,10 @@
-import { CallToolResultSchema } from '@modelcontextprotocol/core'
 import { getToolName, isToolUIPart } from 'ai'
 
 import { GENERATE_IMAGE_TOOL_NAME, generateImageOutputSchema } from '@shared/ai/builtinTools'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+import { parseCallToolResult } from '../model/normalizeToolOutput'
 import { projectToolCall } from '../model/projectToolCall'
 import { getToolCallRawOutput } from '../model/toolCallView'
 
@@ -21,12 +21,12 @@ export function isGenerateImageToolName(toolName: string): boolean {
 
 export function parseGeneratedImageOutput(response: unknown) {
   const outputParse = generateImageOutputSchema.safeParse(response)
-  const mcpOutputParse = CallToolResultSchema.safeParse(Array.isArray(response) ? { content: response } : response)
+  const mcpOutputParse = parseCallToolResult(response, { allowUnwrappedArray: true })
   return {
     items: outputParse.success ? outputParse.data : [],
     inlineUrls:
-      mcpOutputParse.success && mcpOutputParse.data.isError !== true
-        ? mcpOutputParse.data.content.flatMap((item) =>
+      mcpOutputParse && mcpOutputParse.isError !== true
+        ? mcpOutputParse.content.flatMap((item) =>
             item.type === 'image' && item.data
               ? [`data:${item.mimeType ?? 'image/png'};base64,${item.data}`]
               : item.type === 'resource_link' &&
