@@ -35,7 +35,7 @@ import { parseJsonSortKey, selectNamePage } from '@main/utils/listOrdering'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
 import { type LocalAgentModelSelection, LocalAgentModelSelectionSchema } from '@shared/ai/localAgent'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { DataApiError, DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type {
@@ -82,6 +82,8 @@ const SQLITE_INARRAY_CHUNK = 500
 const conversationFilter = eq(sessionsTable.type, 'conversation')
 const ordinaryConversationFilter = isNull(sessionsTable.taskId)
 type SessionEntitySearchItem = Extract<EntitySearchItem, { type: 'session' }>
+// agentId is main-only: reassignment must go through AgentLifecycleService, which settles the live runtime first.
+type AgentSessionPatch = UpdateAgentSessionDto & { agentId?: string }
 export type SessionMetadataSearchMatch = {
   field: 'name' | 'description'
   snippet: string
@@ -878,6 +880,7 @@ export class AgentSessionService {
                 isNull(sessionsTable.deletedAt),
                 workspaceFilter,
                 dto.excludeSessionId ? notInArray(sessionsTable.id, [dto.excludeSessionId]) : undefined,
+                isNull(sessionsTable.model),
                 isNull(sessionsTable.localModel),
                 eq(sessionsTable.isNameManuallyEdited, false),
                 sql`trim(${sessionsTable.name}) = ''`,
@@ -1220,8 +1223,8 @@ export class AgentSessionService {
     return true
   }
 
-  update(id: string, dto: UpdateAgentSessionDto): AgentSessionEntity {
-    const patch: UpdateAgentSessionDto = {}
+  update(id: string, dto: AgentSessionPatch): AgentSessionEntity {
+    const patch: AgentSessionPatch = {}
     if (dto.name !== undefined) {
       patch.name = dto.name
       // Name-only patches are user/manual renames. Auto-namers must opt out explicitly.
@@ -1253,7 +1256,7 @@ export class AgentSessionService {
   updateTx(
     tx: DbOrTx,
     id: string,
-    patch: UpdateAgentSessionDto
+    patch: AgentSessionPatch
   ): { row: SessionRow | undefined; clearedTaskScheduleIds: string[]; artifactOwnershipChanged: boolean } {
     const [current] = tx
       .select({
@@ -2149,10 +2152,25 @@ export class AgentSessionService {
         tx.update(sessionsTable).set({ groupId: dto.groupId }).where(eq(sessionsTable.id, id)).run()
       }
 
-      applyMoves(tx, sessionsTable, [{ id, anchor: dto.order }], {
-        pkColumn: sessionsTable.id,
-        scope: isNull(sessionsTable.deletedAt)
-      })
+      try {
+        applyMoves(tx, sessionsTable, [{ id, anchor: dto.order }], {
+          pkColumn: sessionsTable.id,
+          scope: isNull(sessionsTable.deletedAt)
+        })
+      } catch (error) {
+        if (error instanceof DataApiError) throw error
+        if (
+          error instanceof Error &&
+          error.name === 'Error' &&
+          !('code' in error) &&
+          /^(?:invalid (?:integer part of )?order key|trailing zero$|cannot (?:in|de)crement any more$|[^\n]+ >= [^\n]+$)/.test(
+            error.message
+          )
+        ) {
+          throw DataApiErrorFactory.dataInconsistent('Session', error.message)
+        }
+        throw error
+      }
     })
 
     notifyDataApiDataChange(agentSessionReadModelEffects([id], 'projection'))

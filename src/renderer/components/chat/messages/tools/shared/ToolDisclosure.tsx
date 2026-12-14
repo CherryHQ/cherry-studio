@@ -59,9 +59,9 @@ export function ToolDisclosure({
   return (
     <div
       className={cn(
-        isLight
-          ? 'w-full overflow-hidden bg-transparent'
-          : 'w-full overflow-hidden rounded-[7px] border border-border bg-background',
+        // The clip margin keeps the flush header's halo visible.
+        'overflow-clip [overflow-clip-margin:3px]',
+        isLight ? 'w-full bg-transparent' : 'w-full rounded-[7px] border border-border bg-background',
         className
       )}>
       {items.map((item) => {
@@ -81,7 +81,7 @@ export function ToolDisclosure({
                 chevron="none"
                 expandable={canExpand}
                 className={cn(
-                  'min-h-0 w-fit justify-between rounded-md border-0 bg-transparent text-left outline-none focus-visible:bg-accent/50 disabled:pointer-events-none disabled:opacity-50',
+                  'min-h-0 w-fit justify-between rounded-md border-0 bg-transparent text-left focus-visible:bg-accent/50 disabled:pointer-events-none disabled:opacity-50',
                   isLight
                     ? 'min-h-7 justify-start gap-2 py-0.5 text-[13px] leading-5 font-normal text-muted-foreground hover:no-underline'
                     : 'items-center gap-4 px-2.5 py-2 text-sm leading-4 font-semibold text-foreground hover:no-underline',

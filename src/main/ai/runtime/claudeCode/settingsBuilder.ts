@@ -500,9 +500,10 @@ export async function buildClaudeSkillScope(
     return valid
   })
   const allowedNames = new Set(skills)
-  // Keep built-ins discoverable without granting write access to their shared mirrors.
+  // Keep built-ins and plugin-managed skills discoverable without granting write access to their immutable roots.
   const writableSkills = managedSkills.filter(
-    ({ folderName, source }) => source !== 'builtin' && allowedNames.has(folderName)
+    ({ folderName, source, sourcePluginId }) =>
+      source !== 'builtin' && source !== 'plugin' && !sourcePluginId && allowedNames.has(folderName)
   )
   const skillRoots = await resolveWritableSkillRoots(writableSkills)
   return { skills, skillRoots }
@@ -601,6 +602,12 @@ async function buildToolPermissions(
     // while the tool row is live, before approval or a headless denial settles the call.
     surfaceExitPlanModeInput(session.id, toolName, input, opts.toolUseID)
 
+    // acceptEdits edits inside the SDK's working directories never reach this callback, so one that
+    // arrives in acceptEdits was escalated by the SDK (outside them, or a sensitive file like .git/config).
+    const escalatedFromAcceptEdits =
+      CLAUDE_FILE_WRITE_TOOLS.has(toolName) &&
+      sessionState().getToolPolicySnapshot(session.id)?.getPermissionMode() === 'acceptEdits'
+
     const finalizeEvaluation = (
       snapshot: ToolPolicySnapshot,
       permissionMode: ReturnType<ToolPolicySnapshot['getPermissionMode']>,
@@ -611,15 +618,15 @@ async function buildToolPermissions(
       interactionState: ReturnType<
         ReturnType<typeof application.get<'AgentSessionRuntimeService'>>['getInteractionState']
       >,
-      shellGuard: Awaited<ReturnType<typeof evaluateToolGuards>> | undefined
+      guard: Awaited<ReturnType<typeof evaluateToolGuards>> | undefined
     ) => {
-      if (shellGuard?.effect === 'deny') {
+      if (guard?.effect === 'deny') {
         return {
           kind: 'deny' as const,
-          result: { behavior: 'deny', message: shellGuard.reason } satisfies PermissionResult
+          result: { behavior: 'deny', message: guard.reason } satisfies PermissionResult
         }
       }
-      const commandRequiresApproval = shellGuard?.effect === 'ask'
+      const commandRequiresApproval = guard?.effect === 'ask'
       const policy = findBuiltinToolPolicy(toolName, mountedServers, input)
       const delegationApproval =
         policy?.approval === 'delegation'
@@ -657,14 +664,16 @@ async function buildToolPermissions(
       // Mirror PreToolUse's `auto` shell allow when snapshot.resolve() does not auto-allow shell
       // tools, so safe Bash/PowerShell calls allow or settle on mode switch while keeping holds.
       const autoModeShellAllow =
-        commandPolicy !== undefined && permissionMode === 'auto' && !shellGuard && opts.matchedAskRule === undefined
+        commandPolicy !== undefined && permissionMode === 'auto' && !guard && opts.matchedAskRule === undefined
       // AskUserQuestion produces user-authored tool input; it is not an operation that a permission
       // mode can meaningfully approve on the user's behalf. Keep it on the response path even when
       // bypassPermissions marks every ordinary tool as auto-approved.
       if (
         toolName !== ASK_USER_QUESTION_TOOL_NAME &&
         !approvalHoldsInThisMode &&
-        (policy?.approval === 'auto' || access?.approval === 'auto' || autoModeShellAllow)
+        (policy?.approval === 'auto' ||
+          (access?.approval === 'auto' && !(escalatedFromAcceptEdits && permissionMode === 'acceptEdits')) ||
+          autoModeShellAllow)
       ) {
         return { kind: 'allow' as const, result: { behavior: 'allow', updatedInput: input } satisfies PermissionResult }
       }
@@ -707,7 +716,7 @@ async function buildToolPermissions(
         kind: 'ask' as const,
         snapshot,
         commandPolicy,
-        shellGuard,
+        guard,
         checkShell,
         presentation: !hasLiveTurnStream || isBackgroundAgent ? ('message' as const) : ('stream' as const)
       }
@@ -756,6 +765,21 @@ async function buildToolPermissions(
       // lifts it for `bypassApproval: 'lift'` tools — instead of relying on the SDK skipping
       // `canUseTool` under bypassPermissions.
       const interactionState = application.get('AgentSessionRuntimeService').getInteractionState(session.id)
+      const evaluateGuards = () =>
+        evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, {
+          toolName,
+          input,
+          permissionMode,
+          builtinRole,
+          mountedServers,
+          pluginDirectories,
+          cwd,
+          agentDataPath,
+          skillRoots,
+          interaction: interactionState,
+          sandboxed,
+          isDisabled: (name) => snapshot.isDisabled(name)
+        })
       if (dialect && typeof input.command === 'string') {
         const commandStr = input.command
         return checkShell(commandStr, permissionMode).then(async (commandPolicy) => {
@@ -767,19 +791,6 @@ async function buildToolPermissions(
             }
           }
           const installApprovalHolds = globalInstall && permissionMode !== 'bypassPermissions'
-          const shellGuard = await evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, {
-            toolName,
-            input,
-            permissionMode,
-            builtinRole,
-            mountedServers,
-            pluginDirectories,
-            cwd,
-            agentDataPath,
-            interaction: interactionState,
-            sandboxed,
-            isDisabled: (name) => snapshot.isDisabled(name)
-          })
           return finalizeEvaluation(
             snapshot,
             permissionMode,
@@ -788,9 +799,24 @@ async function buildToolPermissions(
             commandPolicy,
             installApprovalHolds,
             interactionState,
-            shellGuard
+            await evaluateGuards()
           )
         })
+      }
+
+      if (CLAUDE_FILE_WRITE_TOOLS.has(toolName)) {
+        return evaluateGuards().then((guard) =>
+          finalizeEvaluation(
+            snapshot,
+            permissionMode,
+            skillAccess,
+            checkShell,
+            undefined,
+            false,
+            interactionState,
+            guard
+          )
+        )
       }
 
       return finalizeEvaluation(
@@ -809,7 +835,7 @@ async function buildToolPermissions(
     const evaluated = initial instanceof Promise ? await initial : initial
     if (evaluated.kind !== 'ask') return evaluated.result
 
-    const { snapshot, commandPolicy, shellGuard, checkShell, presentation } = evaluated
+    const { snapshot, commandPolicy, guard, checkShell, presentation } = evaluated
     const originalInput = JSON.stringify(input)
     const approvalId = randomUUID()
     const emit = sessionState().peekToolApprovalEmitter(session.id)?.emit
@@ -886,7 +912,7 @@ async function buildToolPermissions(
                   commandPolicy: {
                     ...commandPolicy.evidence,
                     reason:
-                      shellGuard?.reason ??
+                      guard?.reason ??
                       commandPolicy.reason ??
                       opts.decisionReason ??
                       t('command_approval.permission_required')
@@ -1009,6 +1035,7 @@ export function buildClaudeAgentPrompt({
     workspacePath: cwd,
     agentDataPath,
     agent,
+    channelLinked,
     referenceTool(server, tool) {
       const name = toMcpRuntimeName({ serverName: server, toolName: tool })
       return allowsTool(server, tool) && !isToolDisallowed(name, disallowedTools) ? `\`${name}\`` : undefined

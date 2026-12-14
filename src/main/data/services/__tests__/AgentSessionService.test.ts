@@ -26,7 +26,7 @@ import { agentTaskService } from '@data/services/AgentTaskService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { pinService } from '@data/services/PinService'
-import { ErrorCode } from '@shared/data/api/errors'
+import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import { createUniqueModelId } from '@shared/data/types/model'
 import { CodeCli } from '@shared/types/codeCli'
@@ -665,6 +665,35 @@ describe('AgentSessionService', () => {
         deletedDuplicateSessionIds: ['system-empty-old']
       })
       expect(() => agentSessionService.getById('system-empty-old')).toThrow()
+    })
+
+    it('preserves an empty task with a model override and creates a default task', async () => {
+      const target = { agentId: 'agent-session-test', workspace: { type: 'system' } } as const
+      const override = createUniqueModelId('anthropic', 'claude-sonnet-4-5')
+      await dbh.db.insert(userProviderTable).values({ providerId: 'anthropic', name: 'Anthropic', orderKey: 'a0' })
+      await dbh.db.insert(userModelTable).values({
+        id: override,
+        providerId: 'anthropic',
+        modelId: 'claude-sonnet-4-5',
+        name: 'Claude Sonnet',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: 'a0'
+      })
+      const customized = agentSessionService.create({ ...target, name: '', model: override })
+
+      const fresh = agentSessionService.reuseOrCreatePlaceholderWithImpact(target)
+      expect(fresh.created).toBe(true)
+      expect(fresh.session.id).not.toBe(customized.id)
+      expect(fresh.session.model).toBeNull()
+
+      const reused = agentSessionService.reuseOrCreatePlaceholderWithImpact(target)
+      expect(reused).toMatchObject({
+        session: { id: fresh.session.id, model: null },
+        created: false,
+        deletedDuplicateSessionIds: []
+      })
+      expect(agentSessionService.getById(customized.id).model).toBe(override)
     })
 
     it('creates at most one reusable placeholder for repeated exact targets', async () => {
@@ -2308,6 +2337,41 @@ describe('AgentSessionService', () => {
         order: { position: 'first' }
       })
       expect(cleared.groupId).toBeNull()
+    })
+
+    it('rolls back a group move when the boundary order key is invalid', async () => {
+      await dbh.db
+        .insert(groupTable)
+        .values({ id: SESSION_GROUP_A, entityType: 'session', name: 'Session Group A', orderKey: 'a0' })
+
+      const workspace = await createWorkspace('group-move-invalid-order')
+      const sessionA = await createSession('Session A', workspace.id)
+      const sessionB = await createSession('Session B', workspace.id)
+      agentSessionService.update(sessionB.id, { groupId: SESSION_GROUP_A })
+      dbh.sqlite.prepare("UPDATE agent_session SET order_key = 'zz' WHERE id = ?").run(sessionB.id)
+      notifyDataApiDataChangeMock.mockClear()
+
+      const error = captureError(() =>
+        agentSessionService.move(sessionA.id, { groupId: SESSION_GROUP_A, order: { position: 'last' } })
+      )
+      expect(error).toBeInstanceOf(DataApiError)
+      expect(error).toMatchObject({
+        code: ErrorCode.DATA_INCONSISTENT,
+        status: 409,
+        isRetryable: false,
+        message: expect.stringMatching(/invalid order key: zz/i)
+      })
+      expect(agentSessionService.getById(sessionA.id)).toMatchObject({ groupId: null, orderKey: sessionA.orderKey })
+      expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
+
+      expect(
+        captureError(() =>
+          agentSessionService.move(sessionA.id, { groupId: SESSION_GROUP_A, order: { before: 'missing-session-id' } })
+        )
+      ).toMatchObject({ code: ErrorCode.NOT_FOUND })
+
+      agentSessionService.update(sessionA.id, { groupId: SESSION_GROUP_A })
+      expect(agentSessionService.getById(sessionA.id).groupId).toBe(SESSION_GROUP_A)
     })
   })
 })

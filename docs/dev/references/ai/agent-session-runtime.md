@@ -232,7 +232,7 @@ Do not add Cherry policy directly to one driver. Extend the common materializer,
 
 [Local CLI runtimes](./local-agent-runtime.md#ownership-and-routing) own their configuration and use a provider-free execution identity.
 
-Selecting a Cherry-managed model from the desktop conversation top bar updates the conversation override and the Agent default in one write transaction. The profile pane model selector updates the conversation override. Conversations that use the default and scheduled tasks pick up the new Agent default on their next turn.
+Selecting a Cherry-managed model from the desktop conversation composer updates the conversation override and the Agent default in one write transaction. The profile pane model selector updates the conversation override. Conversations that use the default and scheduled tasks pick up the new Agent default on their next turn.
 
 ## Fresh turn
 
@@ -1098,7 +1098,7 @@ The edit dialog shows its enable/disable control only on Windows. Both shell too
 share Cherry's binary execution environment, approval gate, global-install approval
 policy, direct-mise mutation block, and user-data SQLite guard. Detected global installs
 require approval outside Full Access and cannot run without a responder outside that
-mode. Only Bash commands use RTK rewriting. A failed command is not retried under a
+mode. A failed command is not retried under a
 different shell.
 
 Disallowed in v1 unless Cherry adds an explicit trust/import flow:

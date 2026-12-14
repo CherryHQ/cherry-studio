@@ -8,7 +8,7 @@ import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
 import { resolveBrowserToolPermission } from '@main/ai/toolApproval/browserToolPolicy'
 import { resolveMcpSkillToolAccess } from '@main/ai/toolApproval/builtinToolPolicy'
-import { type CommandCheck, checkCommand, commandContextChangedReason } from '@main/ai/toolApproval/commandPolicy'
+import { checkCommand, commandContextChangedReason } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
 import { evaluateToolGuards, runsInSandbox, SANDBOX_ESCAPE_GUARD_RULE } from '@main/ai/toolApproval/toolGuards'
@@ -27,7 +27,6 @@ export interface PiApprovalContext {
   getInteractionState(): ToolGuardInteractionState
   getPermissionMode(): AgentPermissionMode | undefined
   isDisabled(toolName: string): boolean
-  rewriteBashCommand?(command: string): Promise<string | null>
   autoApprovedTools: ReadonlySet<string>
   approvalRequiredTools: ReadonlySet<string>
   nonBypassableApprovalTools: ReadonlySet<string>
@@ -84,11 +83,16 @@ export async function readPiApprovalFacts(
   const dialect = name === 'powershell' ? 'powershell' : 'bash'
   const globalInstall = command ? ((await detectGlobalInstall(command, dialect)) ?? undefined) : undefined
   const miseMutation = command ? ((await detectMiseMutation(command, dialect)) ?? undefined) : undefined
-  const rewritten =
-    name === 'bash' && !disabled && !sqlite && !globalInstall && !miseMutation && command
-      ? await ctx.rewriteBashCommand?.(command)
+  const commandPolicy =
+    command && !disabled
+      ? await checkCommand({
+          dialect,
+          cwd: ctx.workspacePath,
+          builtinRole: ctx.builtinRole,
+          permissionMode: mode,
+          command
+        })
       : undefined
-  const commandPolicy = command && !disabled ? await checkPiCommand(ctx, name, mode, command, rewritten) : undefined
   const guard =
     ctx.builtinRole || ctx.sandboxed
       ? await evaluateToolGuards([SANDBOX_ESCAPE_GUARD_RULE, ...BUILTIN_AGENT_TOOL_GUARD_RULES], {
@@ -160,7 +164,6 @@ export async function readPiApprovalFacts(
           }
         }
       : {}),
-    ...(rewritten ? { rewrittenArgs: { ...input, command: rewritten } } : {}),
     ...(ctx.delegationTools.has(name)
       ? {
           delegation:
@@ -170,29 +173,6 @@ export async function readPiApprovalFacts(
         }
       : {})
   }
-}
-
-/** Check the command as written and after the rtk rewrite; the stricter result governs. */
-async function checkPiCommand(
-  ctx: PiApprovalContext,
-  name: string,
-  permissionMode: AgentPermissionMode,
-  command: string,
-  rewritten: string | null | undefined
-): Promise<CommandCheck> {
-  const input = {
-    dialect: name === 'powershell' ? ('powershell' as const) : ('bash' as const),
-    cwd: ctx.workspacePath,
-    builtinRole: ctx.builtinRole,
-    permissionMode
-  }
-  const checks = await Promise.all(
-    [command, ...(rewritten && rewritten !== command ? [rewritten] : [])].map((text) =>
-      checkCommand({ ...input, command: text })
-    )
-  )
-  const severity = { allow: 0, ask: 1, deny: 2 }
-  return checks.reduce((strictest, check) => (severity[check.effect] > severity[strictest.effect] ? check : strictest))
 }
 
 async function isToolPathInsideAllowedRoots(

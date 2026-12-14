@@ -344,7 +344,11 @@ const McpServersList: FC = () => {
       <div className="shrink-0 px-4">
         <SettingDivider className={settingsFlatDividerClassName} />
       </div>
-      <ScrollArea viewportProps={{ ref: scrollRef }} className="min-h-0 flex-1">
+      {/* The top padding keeps the first row's focus halo inside the scroll clip; the margin cancels it. */}
+      <ScrollArea
+        viewportProps={{ ref: scrollRef }}
+        className="-mt-[3px] min-h-0 flex-1"
+        contentProps={{ className: 'pt-[3px]' }}>
         <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
           {filteredMcpServers.length > 0 ? (
             <Sortable
@@ -354,7 +358,8 @@ const McpServersList: FC = () => {
               layout="list"
               horizontal={false}
               listStyle={{ gap: 0 }}
-              itemStyle={{ transition: 'none' }}
+              // The row wrapper is the keyboard drag stop; the radius keeps its focus halo from being square.
+              itemStyle={{ transition: 'none', borderRadius: 'var(--radius-md)' }}
               gap={0}
               restrictions={{ scrollableAncestor: true }}
               useDragOverlay

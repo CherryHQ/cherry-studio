@@ -1127,6 +1127,31 @@ describe('listModels — openRouterFetcher image models', () => {
     expect(models.map((model) => model.apiModelId)).toEqual(['anthropic/claude-sonnet-4'])
   })
 
+  it.each(['openrouter', undefined])(
+    'applies the Decisions-only filter to compatible listings only for the OpenRouter preset (%s)',
+    async (presetProviderId) => {
+      const baseUrl = 'http://127.0.0.1:8040/v1'
+      const provider = makeProvider({
+        id: 'openrouter-copy',
+        presetProviderId,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl } }
+      })
+      const textModelIds = ['typesafe/jev-router', 'other/jev-chat']
+      const decisionsModelIds = ['typesafe/jev-1.13', '~typesafe/jev-latest']
+      aiSdkGetFromApiMock.mockResolvedValue({
+        value: { data: [...textModelIds, ...decisionsModelIds].map((id) => ({ id })) }
+      })
+
+      const { models } = await listModels(provider)
+
+      expect(models.map(({ apiModelId }) => apiModelId)).toEqual(
+        presetProviderId === 'openrouter' ? textModelIds : [...textModelIds, ...decisionsModelIds]
+      )
+      expect(aiSdkGetFromApiMock.mock.calls.map(([request]) => request.url)).toEqual([`${baseUrl}/models`])
+    }
+  )
+
   it('unions the rerank catalog and marks rerank-only models', async () => {
     aiSdkGetFromApiMock
       .mockResolvedValueOnce({ value: { data: [] } })
