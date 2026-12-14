@@ -1,6 +1,6 @@
 export { colorizeShellOutput, shellColorPalettes, TERMINAL_SURFACE_CLASS } from '../shared/terminalOutputHelpers'
-export { readExternalTool } from '@shared/ai/externalTool'
-export { getExternalToolDisclosure } from './ExternalTool'
+export { genericCategoryIcon, getGenericToolDisclosure } from './GenericTool'
+export { getSubagentControlActionIcon, getSubagentControlActionLabelKey } from './SubagentControlTool'
 export { getAgentConfigToolKind } from './agentConfigTool'
 export { AgentExecutionTimeline } from './AgentExecutionTimeline'
 export { agentInlineResultPresentationRegistry } from './agentInlineResultPresentationRegistry'
@@ -17,14 +17,11 @@ export {
   type SessionToolTarget
 } from './sessionToolResult'
 export {
-  getTaskActiveText,
-  getTaskId,
-  getTaskTitle,
-  isDeletedTaskStatus,
-  isTaskRecord,
-  normalizeTaskStatus
-} from './taskData'
-export { isValidAgentToolsType, renderTool, toolRenderers } from './toolRendererRegistry'
+  getCanonicalCoreDisplayToolName,
+  isValidAgentToolsType,
+  renderCanonicalTool,
+  renderTool,
+  toolRenderers
+} from './toolRendererRegistry'
 export { UnknownToolRenderer } from './UnknownToolRenderer'
-export { TaskListView } from './TaskTool'
 export { TerminalOutput } from './TerminalOutput'

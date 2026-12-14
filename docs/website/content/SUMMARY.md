@@ -134,6 +134,7 @@
       * [通知](pre-basic/settings/notification.md)
       * [用量统计](pre-basic/settings/usage.md)
       * [快捷键设置](pre-basic/settings/key-shortcut.md)
+      * [设备互联](pre-basic/settings/device-connections.md)
     * **系统**
       * [系统](pre-basic/settings/general.md)
       * [环境依赖](pre-basic/settings/env-dependencies.md)
@@ -173,15 +174,13 @@
   * [MCP 排错](advanced-basic/extensions/mcp/troubleshooting.md)
   * [调用链与开发者模式](advanced-basic/developer-tools/trace.md)
   * [如何高效提问](question-contact/ask.md)
-  * [问题反馈与功能建议](question-contact/suggestions.md)
+  * [问题反馈](question-contact/suggestions.md)
 * **开发者与贡献**
   * [开发与诊断](advanced-basic/developer-tools/README.md)
   * [贡献代码](contribution/code.md)
   * [贡献文档](contribution/docs.md)
 * **关于**
   * [商务合作](contact-us/questions.md)
-  * [隐私政策](about/privacypolicy.md)
-  * [开源协议](contact-us/questions/license.md)
 
 ## 移动版
 

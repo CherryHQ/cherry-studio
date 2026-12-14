@@ -23,9 +23,9 @@ import { generateProfileStarters } from '@main/ai/profileStarters'
 import { AgentSessionForkError } from '@main/ai/runtime/fork'
 import { checkLocalAgent, listLocalAgentModels, readLocalAgentAccount } from '@main/ai/runtime/LocalRuntimeDriver'
 import { AiStreamAdmissionError, type MainDispatchRequest } from '@main/ai/streamManager'
-import { detectLocalAgents, openLocalAgentTerminal, selectLocalAgentModel } from '@main/services/codeCli'
 import { openRequestPath } from '@main/services/file'
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
+import { detectLocalAgents, openLocalAgentTerminal, selectLocalAgentModel } from '@main/services/localRuntime'
 import { PathStaleVersionError } from '@main/utils/file'
 import { isAgentSessionForkFailureReason } from '@shared/ai/agentSessionFork'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -141,6 +141,21 @@ async function restoreAgentSession(sessionId: string) {
   } catch (e) {
     if (isDataApiError(e) && e.code === ErrorCode.NOT_FOUND) {
       throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, e.message)
+    }
+    throw e
+  }
+}
+
+async function reassignAgentSession(sessionId: string, agentId: string) {
+  try {
+    return await application.get('AgentLifecycleService').reassignSession(sessionId, { agentId })
+  } catch (e) {
+    if (isDataApiResourceNotFoundError(e, 'Agent')) throw new IpcError(aiErrorCodes.AI_AGENT_NOT_FOUND, e.message)
+    if (isDataApiError(e) && e.code === ErrorCode.NOT_FOUND) {
+      throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, e.message)
+    }
+    if (isDataApiError(e) && (e.code === ErrorCode.RESOURCE_LOCKED || e.code === ErrorCode.INVALID_OPERATION)) {
+      throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_REASSIGN_REJECTED, e.message)
     }
     throw e
   }
@@ -450,6 +465,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     return { deletedIds: result.deletedIds }
   },
   'ai.agent.session.restore': ({ sessionId }) => restoreAgentSession(sessionId),
+  'ai.agent.session.reassign': ({ sessionId, agentId }) => reassignAgentSession(sessionId, agentId),
   'ai.agent.session.delete_permanently': async ({ sessionIds }) => {
     const result = await exposeAgentSessionArchiveError(() =>
       application.get('AgentLifecycleService').deleteActiveSessionsPermanently(sessionIds)

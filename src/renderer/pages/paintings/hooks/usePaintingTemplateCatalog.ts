@@ -1,4 +1,5 @@
 import { useBundledCatalog } from '@renderer/hooks/useBundledCatalog'
+import { readTextFile } from '@renderer/utils/file'
 import { joinPath } from '@renderer/utils/path'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { toFileUrl } from '@shared/utils/file'
@@ -61,8 +62,8 @@ function shuffleTemplates(templates: PaintingTemplatePreset[]) {
 async function loadPaintingTemplateCatalog(resourcesPath: string, language: string): Promise<PaintingTemplatePreset[]> {
   const resourceRoot = joinPath(resourcesPath, PAINTING_TEMPLATE_RESOURCE_DIRECTORY)
   const [manifestContent, translationContent] = await Promise.all([
-    window.api.fs.read(joinPath(resourceRoot, 'catalog.json'), 'utf-8'),
-    window.api.fs.read(joinPath(resourceRoot, `locales/${getLocaleFileName(language)}`), 'utf-8')
+    readTextFile(joinPath(resourceRoot, 'catalog.json')),
+    readTextFile(joinPath(resourceRoot, `locales/${getLocaleFileName(language)}`))
   ])
   const manifest = normalizeManifest(JSON.parse(manifestContent))
   const translations = normalizeTranslations(JSON.parse(translationContent))

@@ -7,7 +7,7 @@ import { expect, it, onTestFinished } from 'vitest'
 import { isLivePartInput, runtimeId, ThreadFeed, type RuntimeMessage } from '@cherrystudio/agent-runtime'
 import { createPiDurableRuntime } from '@cherrystudio/agent-runtime-pi-durable'
 
-import { buildToolResponseFromPart, PI_AGENT_TRANSPORT } from '../../toolResponse'
+import { buildToolResponseFromPart } from '../../toolResponse'
 import { getAutomationCell, parseAutomationReplOutput } from '../automationRepl'
 
 it.each([false, true])(
@@ -65,7 +65,17 @@ it.each([false, true])(
       if (!part || part.type !== 'dynamic-tool') throw new Error('Missing tool part')
       const response = buildToolResponseFromPart({
         ...part,
-        callProviderMetadata: { cherry: { transport: PI_AGENT_TRANSPORT } }
+        callProviderMetadata: {
+          cherry: {
+            transport: 'pi-agent',
+            canonicalTool: {
+              kind: 'custom',
+              customType: 'cherry:automation_repl',
+              payload: { toolName: part.toolName },
+              fallback: { kind: 'generic', name: part.toolName, title: part.toolName, category: 'web' }
+            }
+          }
+        }
       })?.response
       expect(getAutomationCell(response)).toBe(cell)
       expect(parseAutomationReplOutput(response)).toMatchObject({

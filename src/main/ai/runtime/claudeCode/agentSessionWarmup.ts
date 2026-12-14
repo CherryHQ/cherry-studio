@@ -323,10 +323,9 @@ export async function deriveConnectionConfig(
   fastMode = false,
   selectedKnowledgeBaseIds: readonly string[] = [],
   serviceTier: AgentRuntimeConnectInput['serviceTier'] = 'standard',
-  /** True for a headless (scheduled/responder-less) turn: it resolves against the agent
-   *  default while ignoring session overrides. */
   headless = false,
-  permissionModeOverride?: AgentPermissionMode
+  permissionModeOverride?: AgentPermissionMode,
+  useAgentDefaultModel = false
 ): Promise<DeriveConnectionConfigResult> {
   const unroutable = { ok: false, reason: 'unroutable' } as const
 
@@ -337,7 +336,7 @@ export async function deriveConnectionConfig(
   const agent = withPermissionMode(storedAgent, permissionModeOverride)
   // A cleared agent default still routes when the session carries its own
   // override — only a session with no effective model is unroutable.
-  const effectiveModel = connectionModelId ?? (headless ? agent.model : (session.model ?? agent.model))
+  const effectiveModel = connectionModelId ?? (useAgentDefaultModel ? agent.model : (session.model ?? agent.model))
   if (!effectiveModel) return unroutable
   try {
     return {
@@ -352,7 +351,8 @@ export async function deriveConnectionConfig(
         undefined,
         serviceTier,
         connectionModelId,
-        headless
+        headless,
+        useAgentDefaultModel
       )
     }
   } catch (error) {
@@ -393,7 +393,8 @@ async function deriveConnectionConfigFromSnapshot(
   materialized?: ConnectionMaterializationFacts,
   serviceTier: AgentRuntimeConnectInput['serviceTier'] = 'standard',
   connectionModelId?: UniqueModelId,
-  headless = false
+  headless = false,
+  useAgentDefaultModel = false
 ): Promise<ConnectionConfig> {
   const cwd = session.workspace?.path
   if (!cwd) throw new Error(`Agent session ${session.id} has no workspace path`)
@@ -411,7 +412,8 @@ async function deriveConnectionConfigFromSnapshot(
     // A stale primary capture must not inherit newer sub-model settings.
     // Compare against the dispatch mode's effective model so ordinary overrides keep their aliases.
     const pinSubModelsToPrimary =
-      connectionModelId !== undefined && connectionModelId !== (headless ? agent.model : (session.model ?? agent.model))
+      connectionModelId !== undefined &&
+      connectionModelId !== (useAgentDefaultModel ? agent.model : (session.model ?? agent.model))
     routeFacts = deriveRouteFacts(
       provider,
       model,
@@ -540,10 +542,9 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
   /** Composer knowledge selection frozen when the turn was submitted. */
   selectedKnowledgeBaseIds: readonly string[] = [],
   serviceTier: AgentRuntimeConnectInput['serviceTier'] = 'standard',
-  /** True for a headless (scheduled/responder-less) turn: it resolves against the agent
-   *  default while ignoring session overrides. */
   headless = false,
-  permissionModeOverride?: AgentPermissionMode
+  permissionModeOverride?: AgentPermissionMode,
+  useAgentDefaultModel = false
 ): Promise<ClaudeCodeAgentSessionQueryRequest | undefined> {
   const session = agentSessionService.getById(sessionId, { includeTaskReuse: true })
   if (!session?.agentId) return undefined
@@ -553,7 +554,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
   const agent = withPermissionMode(storedAgent, permissionModeOverride)
   // A cleared agent default still routes when the session carries its own
   // override — only a session with no effective model is unroutable.
-  const uniqueModelId = connectionModelId ?? (headless ? agent.model : (session.model ?? agent.model))
+  const uniqueModelId = connectionModelId ?? (useAgentDefaultModel ? agent.model : (session.model ?? agent.model))
   if (!uniqueModelId) return undefined
   const linkedChannelSnapshot = resolveLinkedNotifyChannel(session.id, agent.id)
   const notificationContext = resolveAgentNotificationContext(session.id, agent.id, linkedChannelSnapshot)
@@ -577,7 +578,8 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
   // A stale primary capture must not inherit newer sub-model settings.
   // Compare against the dispatch mode's effective model so ordinary overrides keep their aliases.
   const pinSubModelsToPrimary =
-    connectionModelId !== undefined && connectionModelId !== (headless ? agent.model : (session.model ?? agent.model))
+    connectionModelId !== undefined &&
+    connectionModelId !== (useAgentDefaultModel ? agent.model : (session.model ?? agent.model))
   const planModel = pinSubModelsToPrimary ? undefined : agent.planModel
   const smallModel = pinSubModelsToPrimary ? undefined : agent.smallModel
   const route = await resolveClaudeCodeRuntimeRoute(
@@ -656,7 +658,8 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     },
     serviceTier,
     connectionModelId,
-    headless
+    headless,
+    useAgentDefaultModel
   )
   const sdkModelId = route.modelIds.primary
   const options = createClaudeCodeQueryOptions({

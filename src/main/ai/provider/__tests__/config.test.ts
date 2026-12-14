@@ -1,3 +1,7 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+
+import { createOpenAI, type OpenAIProviderSettings } from '@ai-sdk/openai'
 import { createOpenAICompatible, type OpenAICompatibleProviderSettings } from '@ai-sdk/openai-compatible'
 import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -28,7 +32,6 @@ import type { AuthConfig } from '@shared/data/types/provider'
 
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
-import { customFetch } from '../../utils/customFetch'
 import { splitParamValues } from '../../utils/imageOptions'
 import { resolveImageTransport } from '../custom/imageTransportRegistry'
 import { createNewApi, type NewApiProviderSettings } from '../custom/newapiProvider'
@@ -98,7 +101,81 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+/**
+ * The shared tail of providerToAiSdkConfig wraps the proxy-aware customFetch
+ * with the reasoning-parameter fallback (#24593), so `settings.fetch` is never
+ * identical to customFetch anymore. Assert delegation instead: a passthrough
+ * request (200, no reasoning fields) must still land on net.fetch, Chromium's
+ * proxy-aware stack.
+ */
+async function expectFetchDelegatesToCustomFetch(fetchFn: unknown) {
+  expect(fetchFn).toEqual(expect.any(Function))
+  vi.mocked(net.fetch).mockResolvedValue(new Response('{}'))
+  await (fetchFn as typeof fetch)('https://example.com/v1/chat/completions', { method: 'POST', body: '{}' })
+  expect(net.fetch).toHaveBeenCalled()
+}
+
 describe('providerToAiSdkConfig — builder dispatch matrix', () => {
+  it.each([
+    { host: 'api.groq.com', implicitEndpoint: false },
+    { host: 'api.groq.com', implicitEndpoint: true },
+    { host: 'api.groq.com.example.test', implicitEndpoint: false },
+    { host: 'api.groq.com.example.test', implicitEndpoint: true }
+  ])(
+    'serializes reasoning history for $host with implicit endpoint=$implicitEndpoint',
+    async ({ host, implicitEndpoint }) => {
+      const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      const provider = makeProvider({
+        id: 'custom-openai',
+        ...(!implicitEndpoint && { defaultChatEndpoint: endpoint }),
+        endpointConfigs: { [endpoint]: { baseUrl: `https://${host}/openai/v1` } }
+      })
+      const configuredModel = makeModel({ providerId: provider.id, apiModelId: 'test-model' })
+      const resolvedEndpoint = resolveEffectiveEndpoint(provider, configuredModel)
+      const { sdkConfig: config } = await resolveSdkConfig(provider, configuredModel, resolvedEndpoint)
+      expect(config.providerId).toBe('openai-compatible')
+      if (config.providerId !== 'openai-compatible') throw new Error('Expected Chat Completions adapter')
+      let messages: unknown[] | undefined
+      let requestUrl: string | undefined
+      const model = createOpenAICompatible({
+        ...(config.providerSettings as OpenAICompatibleProviderSettings),
+        fetch: async (url, init) => {
+          requestUrl = String(url)
+          messages = JSON.parse(String(init?.body)).messages
+          throw new Error('request captured')
+        }
+      }).languageModel(config.modelId)
+
+      await expect(
+        model.doGenerate({
+          prompt: [
+            { role: 'user', content: [{ type: 'text', text: 'Earlier prompt' }] },
+            { role: 'assistant', content: [{ type: 'text', text: 'Previous answer' }] },
+            { role: 'user', content: [{ type: 'text', text: 'Follow-up' }] },
+            {
+              role: 'assistant',
+              content: [
+                { type: 'reasoning', text: 'Previous reasoning' },
+                { type: 'text', text: 'Second answer' }
+              ]
+            },
+            { role: 'user', content: [{ type: 'text', text: 'Another question' }] }
+          ]
+        })
+      ).rejects.toThrow('request captured')
+      expect(requestUrl).toBe(`https://${host}/openai/v1/chat/completions`)
+      expect(messages?.[1]).toMatchObject({ role: 'assistant', content: 'Previous answer' })
+      expect(messages?.[3]).toMatchObject({ role: 'assistant', content: 'Second answer' })
+      if (host === 'api.groq.com') {
+        expect(messages?.[1]).not.toHaveProperty('reasoning_content')
+        expect(messages?.[3]).not.toHaveProperty('reasoning_content')
+      } else {
+        expect(messages?.[1]).toHaveProperty('reasoning_content', '')
+        expect(messages?.[3]).toHaveProperty('reasoning_content', 'Previous reasoning')
+      }
+    }
+  )
+
   it.each([ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])(
     'passes managed Cherry Cloud %s models to its credential-free transport',
     async (endpointType) => {
@@ -872,7 +949,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(settings.baseURL).toBe('https://proxy.example.com/openai')
       expect(settings.apiVersion).toBe('2024-10-21')
       expect(settings.useDeploymentBasedUrls).toBe(true)
-      expect(settings.fetch).toBe(customFetch)
+      await expectFetchDelegatesToCustomFetch(settings.fetch)
     })
   })
 
@@ -1054,6 +1131,43 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       // The fix: relay base URLs come from THIS instance, not open.cherryin.net.
       expect(settings.geminiBaseURL).toBe(`${host}/v1beta`)
       expect(settings.anthropicBaseURL).toBe(`${host}/v1`)
+    })
+  })
+
+  describe('ZhiPu image routing (#22533)', () => {
+    const loader = new RegistryLoader({
+      models: 'packages/provider-registry/data/models.json',
+      providers: 'packages/provider-registry/data/providers.json',
+      providerModels: 'packages/provider-registry/data/provider-models.json'
+    })
+    it.each([
+      ['glm-image', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+      ['glm-image', ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+      ['cogview-4', ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    ] as const)('sends %s to the image API when chat uses %s', async (modelId, defaultChatEndpoint) => {
+      const preset = loader.findProvider('zhipu')!
+      const provider = makeProvider({ id: preset.id, endpointConfigs: preset.endpointConfigs, defaultChatEndpoint })
+      const model = mergePresetModel(loader.findModel(modelId)!, loader.findOverride('zhipu', modelId), 'zhipu')
+      const { sdkConfig } = await resolveSdkConfig(provider, model, resolveEffectiveEndpoint(provider, model))
+      expect(sdkConfig.providerId).toBe('openai-compatible')
+      const url = 'https://example.com/generated.png'
+      vi.mocked(net.fetch).mockResolvedValue(Response.json({ created: 1779799425, data: [{ url }] }))
+      const result = await createOpenAICompatible(sdkConfig.providerSettings as OpenAICompatibleProviderSettings)
+        .imageModel(sdkConfig.modelId)
+        .doGenerate({
+          prompt: 'a red circle',
+          n: 1,
+          size: undefined,
+          aspectRatio: undefined,
+          seed: undefined,
+          files: undefined,
+          mask: undefined,
+          providerOptions: {}
+        })
+      const [target, request] = vi.mocked(net.fetch).mock.calls[0]
+      expect(String(target)).toBe('https://open.bigmodel.cn/api/paas/v4/images/generations')
+      expect(JSON.parse(String(request?.body))).toMatchObject({ model: modelId, prompt: 'a red circle' })
+      expect(result.images).toEqual([url])
     })
   })
 
@@ -1430,6 +1544,11 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         )
 
         await expect(request).rejects.toThrow(ModelUnavailableError)
+        await expect(request).rejects.toMatchObject({
+          name: 'ModelUnavailableError',
+          i18nKey: 'chat.provider_sign_in_required',
+          providerId: CHERRYAI_PROVIDER_ID
+        })
         expect(net.fetch).not.toHaveBeenCalled()
       }
     )
@@ -1544,7 +1663,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(settings.apiKey).toBeUndefined()
       expect(resolveApiKeyMock).not.toHaveBeenCalled()
       // Still defaulted to the proxy-aware fetch by the shared tail of providerToAiSdkConfig.
-      expect(settings.fetch).toBe(customFetch)
+      await expectFetchDelegatesToCustomFetch(settings.fetch)
     })
   })
 
@@ -1695,8 +1814,8 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(settings.apiKey).toBe('sk-test-key')
       expect(settings.name).toBeUndefined()
       // A builder that installs no fetch of its own must default to the proxy-aware customFetch
-      // (the `settings.fetch ??= customFetch` in providerToAiSdkConfig — the point of this path).
-      expect(settings.fetch).toBe(customFetch)
+      // (the fetch-defaulting tail of providerToAiSdkConfig — the point of this path).
+      await expectFetchDelegatesToCustomFetch(settings.fetch)
     })
 
     it('routes a preset-derived DashScope instance (UUID id) through DashScope config', async () => {
@@ -2034,6 +2153,75 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
 
       const config = await providerToAiSdkConfig(provider, model)
       expect(config.providerId).toBe('openai-compatible')
+    })
+
+    it('replays DashScope Responses calls and outputs within the upstream call ID limit', async () => {
+      const prefix = 'x'.repeat(64)
+      const longId = `${prefix}a`
+      const existingId = createHash('sha256').update(longId).digest('hex')
+      const ids = [existingId, longId, `${prefix}b`, '']
+      const seen: Array<{ type: string; call_id: string }> = []
+      vi.mocked(net.fetch).mockImplementation(async (_input, init) => {
+        const { input } = JSON.parse(String(init?.body)) as { input: typeof seen }
+        seen.push(...input.filter((item) => item.type === 'function_call' || item.type === 'function_call_output'))
+        if (seen.some(({ call_id }) => typeof call_id !== 'string' || call_id.length < 1 || call_id.length > 64)) {
+          return Response.json(
+            { error: { message: "Invalid 'call_id': call_id must be a string with length between 1 and 64." } },
+            { status: 400 }
+          )
+        }
+        return Response.json({
+          id: 'resp_done',
+          created_at: 0,
+          model: 'qwen3.8-max',
+          status: 'completed',
+          output: [],
+          usage: { input_tokens: 1, output_tokens: 1 }
+        })
+      })
+      const provider = makeProvider({
+        id: 'dashscope',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+            baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1/',
+            adapterFamily: 'openai'
+          }
+        }
+      })
+      const model = makeModel({
+        providerId: 'dashscope',
+        apiModelId: 'qwen3.8-max',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+      })
+      const config = await providerToAiSdkConfig(provider, model)
+      assert(config.providerId === 'openai')
+      await createOpenAI(config.providerSettings as OpenAIProviderSettings)
+        .responses('qwen3.8-max')
+        .doGenerate({
+          prompt: [
+            {
+              role: 'assistant',
+              content: ids.map((toolCallId) => ({ type: 'tool-call', toolCallId, toolName: 'lookup', input: {} }))
+            },
+            {
+              role: 'tool',
+              content: ids.map((toolCallId) => ({
+                type: 'tool-result',
+                toolCallId,
+                toolName: 'lookup',
+                output: { type: 'text', value: 'result' }
+              }))
+            }
+          ],
+          providerOptions: { openai: { store: false } }
+        })
+
+      const calls = seen.filter(({ type }) => type === 'function_call').map(({ call_id }) => call_id)
+      const outputs = seen.filter(({ type }) => type === 'function_call_output').map(({ call_id }) => call_id)
+      expect(calls[0]).toBe(ids[0])
+      expect(new Set(calls).size).toBe(ids.length)
+      expect(outputs).toEqual(calls)
     })
 
     it('keeps the DashScope web_extractor fetch appender on the Responses route', async () => {

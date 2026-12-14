@@ -51,6 +51,7 @@ import {
   settingsSelectContentClassName
 } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
+import { getErrorMessage } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
 import type { OutputFor } from '@shared/ipc/types'
 import { isOfficialRelayOrigin } from '@shared/utils/officialRelay'
@@ -231,7 +232,7 @@ const DeviceConnectionsSettings: FC = () => {
       if (requestId === invitationRequestId.current && Date.parse(result.expiresAt) > Date.now()) setInvitation(result)
     } catch (error) {
       if (requestId === invitationRequestId.current) {
-        toast.error(t('deviceConnections.pairing.error') + ((error as Error).message || error))
+        toast.error(t('deviceConnections.pairing.error', { message: getErrorMessage(error) }))
       }
     } finally {
       if (requestId === invitationRequestId.current) setIsCreatingInvitation(false)
@@ -285,7 +286,7 @@ const DeviceConnectionsSettings: FC = () => {
       setClaims((current) => current.filter((item) => item.claimId !== claim.claimId))
       clearInvitation()
     } catch (error) {
-      toast.error(t('deviceConnections.claims.error') + ((error as Error).message || error))
+      toast.error(t('deviceConnections.claims.error', { message: getErrorMessage(error) }))
     } finally {
       setDecidingClaimId(undefined)
     }
@@ -314,7 +315,7 @@ const DeviceConnectionsSettings: FC = () => {
       if (enabled && !isGatewayAvailable && !(await startApiGateway())) return
       await ipcApi.request('api_gateway.lan.set_enabled', { enabled })
     } catch (error) {
-      toast.error(t('deviceConnections.lan.error') + ((error as Error).message || error))
+      toast.error(t('deviceConnections.lan.error', { message: getErrorMessage(error) }))
     } finally {
       setIsUpdatingLan(false)
     }

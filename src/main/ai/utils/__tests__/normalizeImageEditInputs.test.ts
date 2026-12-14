@@ -19,6 +19,24 @@ function photo() {
   return sharp({ create: { width: 32, height: 24, channels: 3, background: '#c85020' } })
 }
 
+function orientedWebp(orientation: number) {
+  const width = 200
+  const height = 160
+  const topRow = Buffer.concat([
+    Buffer.alloc(400, Buffer.from([255, 0, 0, 128])),
+    Buffer.alloc(400, Buffer.from([0, 255, 0, 128]))
+  ])
+  const bottomRow = Buffer.concat([
+    Buffer.alloc(400, Buffer.from([0, 0, 255, 128])),
+    Buffer.alloc(400, Buffer.from([255, 255, 0, 128]))
+  ])
+  const rgba = Buffer.concat([Buffer.alloc(topRow.length * 80, topRow), Buffer.alloc(bottomRow.length * 80, bottomRow)])
+  return sharp(rgba, { raw: { width, height, channels: 4 } })
+    .withMetadata({ orientation })
+    .webp({ lossless: true })
+    .toBuffer()
+}
+
 describe('normalizeImageEditInputs', () => {
   it('does not start reading an image when the request is already cancelled', async () => {
     const signal = AbortSignal.abort()
@@ -139,6 +157,40 @@ describe('normalizeImageEditInputs', () => {
 
     expect(result).toMatch(/^data:image\/png;base64,/)
     expect(await sharp(decodeDataUrl(result)).metadata()).toMatchObject({ format: 'png', channels: 3, hasAlpha: false })
+  })
+
+  it.each([2, 3, 4, 5, 6, 7, 8])(
+    'preserves WebP pixel coordinates when EXIF orientation is %i',
+    async (orientation) => {
+      const webp = await orientedWebp(orientation)
+      expect(await sharp(webp).metadata()).toMatchObject({ format: 'webp', hasAlpha: true, orientation })
+
+      const [result] = await normalizeImageEditInputs([dataUrl(webp, 'image/webp')], undefined, true)
+      const output = sharp(decodeDataUrl(result))
+      const metadata = await output.metadata()
+      expect(metadata).toMatchObject({ format: 'png', width: 200, height: 160, channels: 3, hasAlpha: false })
+      expect(metadata.orientation).toBeUndefined()
+      expect(metadata.exif).toBeUndefined()
+
+      const pixels = await output.raw().toBuffer()
+      const corners = [0, 199, 159 * 200, 160 * 200 - 1].map((index) => [...pixels.subarray(index * 3, index * 3 + 3)])
+      expect(
+        [127, 128].map((white) => [
+          [255, white, white],
+          [white, 255, white],
+          [white, white, 255],
+          [255, 255, white]
+        ])
+      ).toContainEqual(corners)
+    }
+  )
+
+  it('keeps actual WebP pixels unrotated when the declared MIME type is PNG', async () => {
+    const webp = await orientedWebp(6)
+
+    const [result] = await normalizeImageEditInputs([dataUrl(webp, 'image/png')], undefined, true)
+    const output = sharp(decodeDataUrl(result))
+    expect(await output.metadata()).toMatchObject({ format: 'png', width: 200, height: 160 })
   })
 
   it('rotates the RGBA base image pixels to their display orientation before flattening', async () => {

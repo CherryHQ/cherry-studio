@@ -38,6 +38,7 @@ import {
   meetsNanoBanana3Upscale8kInputSize
 } from '@shared/ai/nanoBanana3Upscale'
 import type { Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 import { FILE_TYPE } from '@shared/types/file'
 import { imageExts, toSafeFileUrl } from '@shared/utils/file'
 import { isEditImageModel } from '@shared/utils/model'
@@ -150,6 +151,11 @@ function paramsSummary(
 
 export interface PaintingComposerProps {
   painting: PaintingData
+  /**
+   * The selected provider's runtime row. Drives provider-scoped capabilities
+   * (endpoint families) the model id alone cannot answer.
+   */
+  provider?: Provider
   disabled?: boolean
   onFocusTargetChange?: ComposerSurfaceProps['onFocusTargetChange']
   /** Data-derived: a generation is running for this painting (possibly resumed). */
@@ -172,10 +178,11 @@ export interface PaintingComposerProps {
 /** Bottom-toolbar popover hosting the image-generation parameter list. */
 const PaintingParamsButton: FC<{
   painting: PaintingData
+  iconOnly: boolean
   upscale8kDisabled: boolean
   onConfigChange: (updates: Partial<PaintingData>) => void
   onGenerateRandomSeed?: (key: string) => void
-}> = ({ painting, upscale8kDisabled, onConfigChange, onGenerateRandomSeed }) => {
+}> = ({ painting, iconOnly, upscale8kDisabled, onConfigChange, onGenerateRandomSeed }) => {
   const { t } = useTranslation()
   const { files } = useComposerToolState()
   const imageCount = files.filter((file) => file.type === FILE_TYPE.IMAGE).length
@@ -197,10 +204,14 @@ const PaintingParamsButton: FC<{
           type="button"
           variant="ghost"
           size="sm"
-          className={cn(COMPOSER_SELECTOR_BUTTON_CLASS, 'text-muted-foreground')}
+          className={cn(
+            COMPOSER_SELECTOR_BUTTON_CLASS,
+            'text-muted-foreground',
+            iconOnly && COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS
+          )}
           aria-label={summary ? `${t('common.settings')}: ${summary}` : t('common.settings')}>
           <Settings2 className="size-4" />
-          {summary && (
+          {summary && !iconOnly && (
             <span className="max-w-55 truncate" title={summary}>
               {summary}
             </span>
@@ -229,6 +240,7 @@ interface PaintingComposerInnerProps extends PaintingComposerProps {
 
 const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   painting,
+  provider,
   disabled,
   onFocusTargetChange,
   generating,
@@ -349,7 +361,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   const maskBaseUrl = firstImage?.path
     ? toSafeFileUrl(firstImage.path, firstImage.ext.replace(/^\./, '').toLowerCase() || null)
     : undefined
-  const maskEditable = !upscaleActive && !!maskBaseUrl && supportsMaskedEditing(painting.model)
+  const maskEditable = !upscaleActive && !!maskBaseUrl && supportsMaskedEditing(painting.model, provider)
   const hasMask = !!painting.maskDataUrl
   const isSvgOutput =
     typeof painting.params?.outputFormat === 'string' && painting.params.outputFormat.toLowerCase() === 'svg'
@@ -422,7 +434,6 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
             />
           ) : undefined
         }
-        leadingContent={couldAddImageFile ? <PaintingImageAddButton /> : undefined}
         placeholder={placeholder}
         sendDisabled={
           generating ||
@@ -463,6 +474,8 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
           <ComposerToolbarControls
             inputAdapter={inputAdapter}
             unifiedPanelControl={unifiedPanelControl}
+            leading={couldAddImageFile ? <PaintingImageAddButton /> : undefined}
+            showToolMenu={!couldAddImageFile}
             renderContextControls={({ iconOnly }) => (
               <>
                 <PaintingModelSelector
@@ -485,6 +498,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
                 )}
                 <PaintingParamsButton
                   painting={painting}
+                  iconOnly={iconOnly}
                   upscale8kDisabled={upscale8kInputTooSmall}
                   onConfigChange={onConfigChange}
                   onGenerateRandomSeed={onGenerateRandomSeed}

@@ -52,7 +52,14 @@ describe('useMessageLeafCapabilities', () => {
     mockSafeOpen.mockResolvedValue(undefined)
     vi.stubGlobal(
       'window',
-      Object.assign(globalThis.window, { api: { file: { getPhysicalPath: mockGetPhysicalPath } } })
+      Object.assign(globalThis.window, {
+        api: {
+          ipcApi: {
+            request: async (route: string, input: unknown) =>
+              route === 'file.get_physical_path' ? { ok: true, data: await mockGetPhysicalPath(input) } : undefined
+          }
+        }
+      })
     )
   })
 

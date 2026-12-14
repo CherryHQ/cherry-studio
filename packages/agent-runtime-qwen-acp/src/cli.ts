@@ -5,7 +5,10 @@ export function qwenModelId(model: string): string {
 }
 
 export const qwenCli = {
-  modelConfig: { target: 'qwen-settings', overrides: [] },
+  legacyCliId: 'qwen-code',
+  modelConfig: { tool: 'qwen-code', target: 'qwen-settings', overrides: [] },
+  modelSupport: { endpoints: ['openai-chat-completions', 'openai-responses'] },
+  launchBinding: { kind: 'overlay-home', variable: 'QWEN_HOME' },
   id: 'qwen',
   permissionMode: {
     values: { default: 'default', plan: 'plan', 'auto-edit': 'acceptEdits', auto: 'auto', yolo: 'bypassPermissions' }
