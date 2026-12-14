@@ -109,6 +109,7 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
         : getPath(key, filename)
     )
     lifecycle = new AgentLifecycleService()
+    MockApplicationUtils.setService('AgentLifecycleService', lifecycle)
     dbh.db
       .insert(agentTable)
       .values({ id: 'agent', name: 'Agent', type: 'claude-code', instructions: '', orderKey: 'a0' })

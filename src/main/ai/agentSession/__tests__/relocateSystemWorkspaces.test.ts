@@ -45,15 +45,7 @@ const workerMocks = vi.hoisted(() => ({
   keys: undefined as { oldKey: string; newKey: string } | undefined
 }))
 
-vi.mock('@application', async () => {
-  const { mockApplicationFactory } = await import('@test-mocks/main/application')
-  return mockApplicationFactory({
-    AgentSessionRuntimeService: {
-      cancelSessionForks: vi.fn().mockResolvedValue(undefined),
-      closeSessionForArchive: vi.fn().mockResolvedValue(undefined)
-    }
-  })
-})
+const quiesce = async () => {}
 
 // Keep filesystem publication and database recovery real; isolate only the native SDK worker.
 vi.mock('../../runtime/claudeCode/relocationWorker?nodeWorker', async () => {
@@ -339,7 +331,7 @@ describe('system workspace relocation', () => {
         .set({ deletedAt: 123 })
         .where(eq(agentSessionTable.id, workspace.sessionId))
         .run()
-      await agentWorkspaceStorageService.archiveWorkspace({ id: workspace.sessionId, path: workspace.newPath })
+      await agentWorkspaceStorageService.archiveWorkspace({ id: workspace.sessionId, path: workspace.newPath }, quiesce)
       const archive = `${workspace.newPath}.tar.gz`
       const archiveContents = await readFile(archive)
 
@@ -359,7 +351,8 @@ describe('system workspace relocation', () => {
             .set({ deletedAt: null })
             .where(eq(agentSessionTable.id, workspace.sessionId))
             .run()
-        }
+        },
+        quiesce
       )
       expect(await readFile(path.join(workspace.newPath, 'output.bin'))).toEqual(output)
       expect(agentSessionMessageService.getLastRuntimeResumeToken(workspace.sessionId)).toBe(nativeId)
@@ -453,7 +446,7 @@ describe('system workspace relocation', () => {
         .spyOn(workspaceStorage, 'packWorkspaceDirectory')
         .mockRejectedValueOnce(new Error('packing interrupted'))
       await expect(
-        agentWorkspaceStorageService.archiveWorkspace({ id: workspace.sessionId, path: workspace.newPath })
+        agentWorkspaceStorageService.archiveWorkspace({ id: workspace.sessionId, path: workspace.newPath }, quiesce)
       ).rejects.toThrow('packing interrupted')
       packing.mockRestore()
       if (phase === 'restoring') {
@@ -467,7 +460,8 @@ describe('system workspace relocation', () => {
         await expect(
           agentWorkspaceStorageService.restoreWorkspaces(
             [{ id: workspace.sessionId, path: workspace.newPath }],
-            () => undefined
+            () => undefined,
+            quiesce
           )
         ).rejects.toThrow('restore interrupted')
         restoring.mockRestore()
@@ -537,13 +531,17 @@ describe('system workspace relocation', () => {
       } else expect(await readFile(`${relocated}.storage.json`)).toEqual(journal)
       await expect(readdir(relocated)).rejects.toMatchObject({ code: 'ENOENT' })
       expect(await relocateSystemWorkspaces()).toEqual(new Set())
-      await agentWorkspaceStorageService.restoreWorkspaces([{ id: workspace.sessionId, path: relocated }], () => {
-        dbh.db
-          .update(agentSessionTable)
-          .set({ deletedAt: null })
-          .where(eq(agentSessionTable.id, workspace.sessionId))
-          .run()
-      })
+      await agentWorkspaceStorageService.restoreWorkspaces(
+        [{ id: workspace.sessionId, path: relocated }],
+        () => {
+          dbh.db
+            .update(agentSessionTable)
+            .set({ deletedAt: null })
+            .where(eq(agentSessionTable.id, workspace.sessionId))
+            .run()
+        },
+        quiesce
+      )
       expect(await readFile(path.join(relocated, 'output.txt'), 'utf8')).toBe('recoverable output')
       expect(agentSessionMessageService.getLastRuntimeResumeToken(workspace.sessionId)).toBe(empty ? null : nativeId)
       await expect(readFile(`${relocated}.storage.json`)).rejects.toMatchObject({ code: 'ENOENT' })
@@ -571,7 +569,7 @@ describe('system workspace relocation', () => {
         data: { parts: [] }
       })
       await writeFile(path.join(workspace.newPath, 'output.txt'), 'preserved')
-      await agentWorkspaceStorageService.archiveWorkspace({ id: workspace.sessionId, path: workspace.newPath })
+      await agentWorkspaceStorageService.archiveWorkspace({ id: workspace.sessionId, path: workspace.newPath }, quiesce)
       const archive = `${workspace.newPath}.tar.gz`
       if (scenario === 'missing') await rm(archive)
       if (scenario === 'corrupt') await writeFile(archive, 'invalid archive')

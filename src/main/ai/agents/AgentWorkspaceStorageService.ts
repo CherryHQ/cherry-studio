@@ -17,7 +17,6 @@ import { loggerService } from '@logger'
 import { newestMtimeMs } from '@main/ai/runtime/orphanSessionReclaim'
 import type { OrphanSessionReclaimOptions } from '@main/ai/runtime/types'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import { terminalConversationId } from '@main/services/terminal/contracts'
 import {
   atomicWriteFile,
   createPathContainmentCheck,
@@ -37,6 +36,7 @@ import { KeyedMutex } from '@shared/utils/async'
 import * as storage from './agentWorkspaceStorage'
 
 const logger = loggerService.withContext('AgentWorkspaceStorageService')
+type Quiesce = (sessionId: string) => Promise<void>
 type Workspace = { id: string; path: string }
 type ArchiveRecord = Extract<storage.WorkspaceStorageRecord, { operation: 'archive' }>
 type RestoreRecord = Extract<storage.WorkspaceStorageRecord, { operation: 'restore' }>
@@ -395,14 +395,15 @@ export class AgentWorkspaceStorageService extends BaseService {
    */
   async archiveWorkspace(
     workspace: Workspace,
+    quiesce: Quiesce,
     isStillArchivable?: () => boolean
   ): Promise<'archived' | 'busy' | 'blocked' | 'skipped'> {
-    if (!existsSync(application.getPath('feature.agents.system_workspaces'))) await this.quiesce(workspace.id)
+    if (!existsSync(application.getPath('feature.agents.system_workspaces'))) await quiesce(workspace.id)
     const release = this.reserveWorkspaceStorage(this.workspaceStoragePaths(workspace.path), workspace.path)
     if (release === undefined) return 'archived' // no managed storage root: nothing to pack
     if (typeof release !== 'function') return release === 'claimed' ? 'blocked' : 'busy'
     try {
-      await this.quiesce(workspace.id)
+      await quiesce(workspace.id)
       // The strict close above can wait arbitrarily long; a purge committed
       // meanwhile must not be packed over. Revalidate the business state under
       // the reservation, after the close, before any packing starts (issue
@@ -420,11 +421,11 @@ export class AgentWorkspaceStorageService extends BaseService {
     }
   }
 
-  async restoreWorkspaces<T>(workspaces: Workspace[], activate: () => T): Promise<T> {
+  async restoreWorkspaces<T>(workspaces: Workspace[], activate: () => T, quiesce: Quiesce): Promise<T> {
     if (!workspaces.length) return activate()
     const root = application.getPath('feature.agents.system_workspaces')
     if (!existsSync(root)) {
-      for (const workspace of workspaces) await this.quiesce(workspace.id)
+      for (const workspace of workspaces) await quiesce(workspace.id)
       if (!existsSync(root)) return activate()
     }
     const paths = [...new Set(workspaces.map((workspace) => workspace.path))].sort()
@@ -442,7 +443,7 @@ export class AgentWorkspaceStorageService extends BaseService {
     try {
       const restored: Array<{ path: string; record: RestoreRecord }> = []
       for (const workspace of workspaces) {
-        await this.quiesce(workspace.id)
+        await quiesce(workspace.id)
         const record = await this.restore(root, workspace)
         if (record) restored.push({ path: workspace.path, record })
       }
@@ -471,6 +472,7 @@ export class AgentWorkspaceStorageService extends BaseService {
   async reconcileWorkspace(
     workspace: Workspace,
     lifecycle: 'active' | 'archived',
+    quiesce: Quiesce,
     options: { pack?: () => Promise<void> } = {}
   ): Promise<void> {
     let packNeeded = false
@@ -478,7 +480,7 @@ export class AgentWorkspaceStorageService extends BaseService {
       const root = application.getPath('feature.agents.system_workspaces')
       const state = await this.inspect(root, workspace)
       if (!state || (lifecycle === 'active' && !state.record)) return
-      if (lifecycle === 'archived') await this.quiesce(workspace.id)
+      if (lifecycle === 'archived') await quiesce(workspace.id)
       if (state.record?.operation === 'restore') {
         const record = await this.restore(root, workspace)
         if (record && lifecycle === 'active') await this.commitRestore(root, workspace.path, record)
@@ -496,7 +498,7 @@ export class AgentWorkspaceStorageService extends BaseService {
    * left for the orphan sweep. Callers that report reclamation success must
    * propagate this instead of silently claiming the files are gone.
    */
-  async purgeWorkspace(workspace: Workspace): Promise<boolean> {
+  async purgeWorkspace(workspace: Workspace, quiesce: Quiesce): Promise<boolean> {
     // Distinguish the two ways no reservation comes back: an absent managed
     // storage root means no workspace files exist at all — cleanup is COMPLETE,
     // not deferred (mirrors archiveWorkspace's 'archived' shortcut) — while
@@ -505,7 +507,7 @@ export class AgentWorkspaceStorageService extends BaseService {
     if (release === undefined) return true
     if (typeof release !== 'function') return false
     try {
-      await this.purge(workspace, 'session')
+      await this.purge(workspace, quiesce)
       return true
     } finally {
       release()
@@ -528,7 +530,7 @@ export class AgentWorkspaceStorageService extends BaseService {
               if (options.now - newest <= options.freshnessGateMs) return []
               artifacts.push(target)
             }
-            if (artifacts.length) await this.purge({ id: path.basename(workspacePath), path: workspacePath }, 'orphan')
+            if (artifacts.length) await this.purge({ id: path.basename(workspacePath), path: workspacePath })
             return artifacts
           },
           true
@@ -537,17 +539,6 @@ export class AgentWorkspaceStorageService extends BaseService {
     } finally {
       this.reclaiming = false
     }
-  }
-
-  private async quiesce(sessionId: string): Promise<void> {
-    const terminals = await application
-      .get('TerminalService')
-      .closeConversation(terminalConversationId.parse(sessionId))
-    const runtime = application.get('AgentSessionRuntimeService')
-    await runtime.cancelSessionForks(sessionId)
-    await runtime.closeSessionForArchive(sessionId)
-    if (terminals.some((state) => state.cleanup !== 'confirmed'))
-      throw new Error('Terminal cleanup remains unconfirmed')
   }
 
   private async inspect(root: string, workspace: Workspace) {
@@ -729,7 +720,7 @@ export class AgentWorkspaceStorageService extends BaseService {
     await storage.clearWorkspaceStorageRecord(workspace)
   }
 
-  private async purge(workspace: Workspace, owner: 'session' | 'orphan'): Promise<void> {
+  private async purge(workspace: Workspace, quiesce?: Quiesce): Promise<void> {
     const root = application.getPath('feature.agents.system_workspaces')
     const state = await this.inspect(root, workspace)
     if (!state || !this.workspaceStoragePaths(workspace.path).some(existsSync)) return
@@ -744,7 +735,7 @@ export class AgentWorkspaceStorageService extends BaseService {
             phase: 'deleting'
           }
     await storage.writeWorkspaceStorageRecord(workspace.path, record)
-    if (owner === 'session') await this.quiesce(record.sessionId)
+    await quiesce?.(record.sessionId)
     for (const target of this.workspaceStoragePaths(workspace.path)) {
       if (target !== `${workspace.path}.storage.json`) await storage.removeWorkspaceArtifact(root, target)
     }

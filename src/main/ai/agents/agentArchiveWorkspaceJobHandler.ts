@@ -58,6 +58,7 @@ export const agentArchiveWorkspaceJobHandler: JobHandler<{ sessionId: string }> 
     try {
       outcome = await agentWorkspaceStorageService.archiveWorkspace(
         workspace,
+        application.get('AgentLifecycleService').quiesceWorkspace,
         // Re-read after the worker's strict close: a purge committed while the
         // close was held must stop the pack, not be archived over (issue #21645).
         () => {
