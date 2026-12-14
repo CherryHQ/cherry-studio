@@ -48,8 +48,11 @@ vi.mock('electron', () => ({
 
 import { app } from 'electron'
 
+import { appRequestSchemas } from '@shared/ipc/schemas/app'
+
 import { appHandlers } from '../app'
 
+const quitService = { acknowledgePrompt: vi.fn(), respondPrompt: vi.fn() }
 const appUpdaterService = {
   checkForUpdates: vi.fn(),
   getReleaseHistory: vi.fn(),
@@ -65,6 +68,7 @@ beforeEach(() => {
   appGetPathMock.mockReturnValue('/mock/path')
   inspectTargetMock.mockReturnValue({ valid: true, targetEmpty: true })
   appGetMock.mockImplementation((name: string) => {
+    if (name === 'RuntimeQuitConfirmationService') return quitService
     if (name === 'AppUpdaterService') return appUpdaterService
     if (name === 'PreferenceService') return preferenceService
     throw new Error(`Unexpected application.get(${name})`)
@@ -74,6 +78,22 @@ beforeEach(() => {
 const ctx = { senderId: 'w1' }
 
 describe('appHandlers', () => {
+  it.each(['w1', null])('uses the trusted quit prompt sender %s', async (senderId) => {
+    const requestId = 'attempt'
+    quitService.acknowledgePrompt.mockReturnValue(senderId !== null)
+    await expect(appHandlers['app.quit_confirmation.ack']({ requestId }, { senderId })).resolves.toBe(senderId !== null)
+    expect(quitService.acknowledgePrompt).toHaveBeenCalledWith(requestId, senderId)
+    await appHandlers['app.quit_confirmation.respond']({ requestId, decision: 'quit' }, { senderId })
+    expect(quitService.respondPrompt).toHaveBeenCalledWith(requestId, 'quit', senderId)
+  })
+
+  it('rejects empty quit IDs and unknown decisions at the IPC boundary', () => {
+    expect(appRequestSchemas['app.quit_confirmation.ack'].input.safeParse({ requestId: '' }).success).toBe(false)
+    const { input } = appRequestSchemas['app.quit_confirmation.respond']
+    expect(input.safeParse({ requestId: '', decision: 'quit' }).success).toBe(false)
+    expect(input.safeParse({ requestId: 'attempt', decision: 'yes' }).success).toBe(false)
+  })
+
   it('path.resolve expands a leading tilde to the home directory and returns an absolute path', async () => {
     appGetPathMock.mockReturnValue('/home/tester')
 

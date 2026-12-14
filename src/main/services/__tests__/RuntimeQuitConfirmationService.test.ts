@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { setImmediate as nextImmediate } from 'node:timers/promises'
 
 import { app, dialog } from 'electron'
@@ -6,8 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Application } from '@main/core/application/Application'
 import { RuntimeActivityService } from '@main/core/application/RuntimeActivityService'
 import { BaseService, Injectable, LifecycleManager, Phase, ServiceContainer } from '@main/core/lifecycle'
+import { WindowType } from '@main/core/window/types'
+import type { AppQuitConfirmationRequestPayload } from '@shared/ipc/schemas/app'
 
-import { RuntimeQuitConfirmationService } from '../RuntimeQuitConfirmationService'
+import {
+  QUIT_CONFIRMATION_PRESENTATION_TIMEOUT_MS as deadline,
+  RuntimeQuitConfirmationService
+} from '../RuntimeQuitConfirmationService'
 
 vi.unmock('@application')
 vi.mock('@main/i18n', () => ({ t: (key: string) => key }))
@@ -19,7 +25,54 @@ class TestPowerService extends BaseService {
   }
 }
 
-type QuitEvent = { preventDefault: () => void }
+const send = vi.fn()
+const showMainWindow = vi.fn()
+const createWindow = () =>
+  Object.assign(new EventEmitter(), {
+    isVisible: vi.fn(() => true),
+    isMinimized: vi.fn(() => false),
+    isFocused: vi.fn(() => true),
+    isDestroyed: () => false,
+    webContents: Object.assign(new EventEmitter(), {
+      isDestroyed: () => false,
+      isCrashed: vi.fn(() => false)
+    })
+  })
+let win: ReturnType<typeof createWindow>
+let missing: boolean
+
+@Injectable('WindowManager')
+class TestWindowManager extends BaseService {
+  getWindowsByType(type: WindowType) {
+    return !missing && type === WindowType.Main ? [win] : []
+  }
+  getWindowId() {
+    return 'main'
+  }
+}
+
+@Injectable('MainWindowService')
+class TestMainWindowService extends BaseService {
+  showMainWindow = showMainWindow
+}
+
+@Injectable('IpcApiService')
+class TestIpcApiService extends BaseService {
+  send = send
+}
+
+async function drain() {
+  await nextImmediate()
+  await nextImmediate()
+}
+
+const requested = 'app.quit_confirmation.requested'
+const ended = 'app.quit_confirmation.ended'
+function latest(): AppQuitConfirmationRequestPayload {
+  const call = send.mock.calls.findLast(([, event]) => event === requested)
+  expect(call).toBeDefined()
+  return call![2]
+}
 
 function resetApplication() {
   LifecycleManager.reset()
@@ -31,13 +84,14 @@ function resetApplication() {
 describe('RuntimeQuitConfirmationService', () => {
   let application: Application
   let activity: RuntimeActivityService
-  let beforeQuit: (event: QuitEvent) => void
+  let events: EventEmitter
+  let service: RuntimeQuitConfirmationService
   let acceptedExits: number
   let prompt: ReturnType<typeof Promise.withResolvers<Electron.MessageBoxReturnValue>>
 
   const requestNativeQuit = () => {
     const event = { preventDefault: vi.fn() }
-    beforeQuit(event)
+    events.emit('before-quit', event)
     if (event.preventDefault.mock.calls.length === 0) acceptedExits++
   }
 
@@ -46,24 +100,34 @@ describe('RuntimeQuitConfirmationService', () => {
     resetApplication()
     acceptedExits = 0
     prompt = Promise.withResolvers<Electron.MessageBoxReturnValue>()
+    events = new EventEmitter()
+    win = createWindow()
+    missing = false
+    showMainWindow.mockReset()
     Object.assign(app, {
-      on: vi.fn((event: string, listener: (event: QuitEvent) => void) => {
-        if (event === 'before-quit') beforeQuit = listener
-      }),
+      on: events.on.bind(events),
+      off: events.off.bind(events),
       quit: vi.fn(requestNativeQuit)
     })
     vi.spyOn(dialog, 'showMessageBox').mockImplementation(() => prompt.promise)
     const container = ServiceContainer.getInstance()
+    container.register(TestWindowManager)
+    container.register(TestMainWindowService)
+    container.register(TestIpcApiService)
     container.register(TestPowerService)
     container.register(RuntimeActivityService)
     container.register(RuntimeQuitConfirmationService)
     application = Application.getInstance()
+    service = application.get('RuntimeQuitConfirmationService')
     activity = application.get('RuntimeActivityService')
     application['setupQuitHandlers']()
     await LifecycleManager.getInstance().startPhase(Phase.WhenReady)
   })
 
-  afterEach(() => {
+  afterEach(async () => {
+    vi.useRealTimers()
+    await service._doStop()
+    await drain()
     vi.restoreAllMocks()
     resetApplication()
   })
@@ -72,6 +136,8 @@ describe('RuntimeQuitConfirmationService', () => {
     requestNativeQuit()
     expect(acceptedExits).toBe(1)
     expect(application.isQuitting).toBe(true)
+    expect(showMainWindow).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
     expect(dialog.showMessageBox).not.toHaveBeenCalled()
   })
 
@@ -81,10 +147,20 @@ describe('RuntimeQuitConfirmationService', () => {
     else application.quit()
     expect(acceptedExits).toBe(0)
     expect(application.isQuitting).toBe(false)
-    expect(dialog.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({ defaultId: 0, cancelId: 0 }))
-    prompt.resolve({ response: 0, checkboxChecked: false })
-    await prompt.promise
-    await nextImmediate()
+    expect(send).toHaveBeenCalledWith('main', requested, {
+      requestId: expect.any(String),
+      title: 'dialog.quit_active_tasks.title',
+      message: 'dialog.quit_active_tasks.message',
+      detail: 'dialog.quit_active_tasks.detail',
+      continueLabel: 'dialog.quit_active_tasks.continue',
+      quitLabel: 'dialog.quit_active_tasks.quit'
+    })
+    expect(dialog.showMessageBox).not.toHaveBeenCalled()
+    const { requestId } = latest()
+    expect(service.acknowledgePrompt(requestId, 'main')).toBe(true)
+    service.respondPrompt(requestId, 'continue', 'main')
+    await drain()
+    expect(send).toHaveBeenCalledWith('main', ended, { requestId })
     expect(activity.hasActiveTasks()).toBe(true)
     expect(acceptedExits).toBe(0)
     hold.dispose()
@@ -95,9 +171,9 @@ describe('RuntimeQuitConfirmationService', () => {
     requestNativeQuit()
     requestNativeQuit()
     application.quit()
-    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledTimes(1)
     expect(acceptedExits).toBe(0)
-    prompt.resolve({ response: 1, checkboxChecked: false })
+    service.respondPrompt(latest().requestId, 'quit', 'main')
     await vi.waitFor(() => expect(acceptedExits).toBe(1))
     expect(application.isQuitting).toBe(true)
     expect(activity.hasActiveTasks()).toBe(true)
@@ -109,9 +185,8 @@ describe('RuntimeQuitConfirmationService', () => {
     hold.dispose()
     requestNativeQuit()
     expect(acceptedExits).toBe(0)
-    prompt.resolve({ response: 0, checkboxChecked: false })
-    await prompt.promise
-    await nextImmediate()
+    service.respondPrompt(latest().requestId, 'continue', 'main')
+    await drain()
     requestNativeQuit()
     expect(acceptedExits).toBe(1)
   })
@@ -120,23 +195,21 @@ describe('RuntimeQuitConfirmationService', () => {
     activity.begin('request')
     requestNativeQuit()
     const critical = application.preventQuit('migration')
-    prompt.resolve({ response: 1, checkboxChecked: false })
-    await prompt.promise
-    await nextImmediate()
+    const { requestId } = latest()
+    service.respondPrompt(requestId, 'quit', 'main')
+    await drain()
     expect(acceptedExits).toBe(0)
     expect(application.isQuitting).toBe(false)
     critical.dispose()
-    prompt = Promise.withResolvers<Electron.MessageBoxReturnValue>()
     requestNativeQuit()
-    expect(dialog.showMessageBox).toHaveBeenCalledTimes(2)
-    prompt.resolve({ response: 0, checkboxChecked: false })
-    await prompt.promise
-    await nextImmediate()
+    expect(latest().requestId).not.toBe(requestId)
   })
 
   it('leaves the app running if the dialog fails, and allows another attempt', async () => {
     activity.begin('request')
+    missing = true
     requestNativeQuit()
+    await drain()
     prompt.reject(new Error('dialog unavailable'))
     await prompt.promise.catch(() => {})
     await nextImmediate()
@@ -144,6 +217,7 @@ describe('RuntimeQuitConfirmationService', () => {
     expect(application.isQuitting).toBe(false)
     prompt = Promise.withResolvers<Electron.MessageBoxReturnValue>()
     requestNativeQuit()
+    await drain()
     expect(dialog.showMessageBox).toHaveBeenCalledTimes(2)
     prompt.resolve({ response: 0, checkboxChecked: false })
     await prompt.promise
@@ -166,10 +240,12 @@ describe('RuntimeQuitConfirmationService', () => {
     requestNativeQuit()
     application.quit('system-shutdown')
     expect(acceptedExits).toBe(1)
-    prompt.resolve({ response: 1, checkboxChecked: false })
-    await prompt.promise
-    await nextImmediate()
+    const { requestId } = latest()
+    expect(service.acknowledgePrompt(requestId, 'main')).toBe(false)
+    service.respondPrompt(requestId, 'quit', 'main')
+    await drain()
     expect(acceptedExits).toBe(1)
+    expect(dialog.showMessageBox).not.toHaveBeenCalled()
   })
 
   it('does not prompt again when the updater has already marked the app as quitting', () => {
@@ -194,19 +270,217 @@ describe('RuntimeQuitConfirmationService', () => {
     await service._doInit()
     activity.begin('request')
     requestNativeQuit()
-    prompt.resolve({ response: 1, checkboxChecked: false })
-    await nextImmediate()
+    expect(send).toHaveBeenCalledTimes(1)
+    service.respondPrompt(latest().requestId, 'quit', 'main')
+    await drain()
     expect(acceptedExits).toBe(1)
-    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1)
   })
 
-  it('does not quit from a dialog belonging to a stopped service', async () => {
+  it('ignores a late native approval after the guard is stopped', async () => {
+    activity.begin('request')
+    missing = true
+    requestNativeQuit()
+    await drain()
+    expect(dialog.showMessageBox).toHaveBeenCalledOnce()
+    await service._doStop()
+    prompt.resolve({ response: 1, checkboxChecked: false })
+    await drain()
+    expect(acceptedExits).toBe(0)
+  })
+
+  it('cancels the outstanding prompt on stop without fallback or stale approval', async () => {
     activity.begin('request')
     requestNativeQuit()
-    await application.get('RuntimeQuitConfirmationService')._doStop()
-    prompt.resolve({ response: 1, checkboxChecked: false })
-    await nextImmediate()
+    const { requestId } = latest()
+    await service._doStop()
+    expect(send).toHaveBeenCalledWith('main', ended, { requestId })
+    service.respondPrompt(requestId, 'quit', 'main')
+    win.emit('closed')
+    await drain()
     expect(acceptedExits).toBe(0)
-    expect(application.isQuitting).toBe(false)
+    expect(dialog.showMessageBox).not.toHaveBeenCalled()
+  })
+
+  it.each(['show', 'restore'])('waits for deferred %s and rejects hidden ACKs', (event) => {
+    activity.begin('agent')
+    win.isVisible.mockReturnValue(event !== 'show')
+    win.isMinimized.mockReturnValue(event === 'restore')
+    requestNativeQuit()
+    service.onMainRendererReady('main')
+    expect(showMainWindow).toHaveBeenCalledOnce()
+    expect(send).not.toHaveBeenCalled()
+    win.isVisible.mockReturnValue(true)
+    win.isMinimized.mockReturnValue(false)
+    win.emit(event)
+    const { requestId } = latest()
+    win.isVisible.mockReturnValue(false)
+    expect(service.acknowledgePrompt(requestId, 'main')).toBe(false)
+  })
+
+  it('replays an unacknowledged prompt only to the rebuilt Main on readiness', () => {
+    activity.begin('job')
+    missing = true
+    showMainWindow.mockImplementation(() => {
+      missing = false
+    })
+    requestNativeQuit()
+    const payload = latest()
+    win.webContents.emit('did-navigate')
+    service.onMainRendererReady('other')
+    expect(send).toHaveBeenCalledOnce()
+    service.onMainRendererReady('main')
+    expect(send).toHaveBeenNthCalledWith(2, 'main', requested, payload)
+    expect(service.acknowledgePrompt(payload.requestId, 'main')).toBe(true)
+    service.onMainRendererReady('main')
+    expect(send).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores mismatched IDs, foreign and untracked senders', async () => {
+    activity.begin('request')
+    requestNativeQuit()
+    const { requestId } = latest()
+    for (const [id, sender] of [
+      [requestId, null],
+      [requestId, 'other'],
+      ['wrong', 'main']
+    ] as const) {
+      expect(service.acknowledgePrompt(id, sender)).toBe(false)
+      service.respondPrompt(id, 'quit', sender)
+    }
+    await drain()
+    expect(acceptedExits).toBe(0)
+    expect(service.acknowledgePrompt(requestId, 'main')).toBe(true)
+  })
+
+  it('restores on repeat without extending the ACK deadline and ignores late decisions', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    activity.begin('request')
+    win.isFocused.mockReturnValue(false)
+    requestNativeQuit()
+    expect(showMainWindow).toHaveBeenCalledOnce()
+    const { requestId } = latest()
+    vi.advanceTimersByTime(deadline - 1)
+    requestNativeQuit()
+    expect(showMainWindow).toHaveBeenCalledTimes(2)
+    await drain()
+    expect(dialog.showMessageBox).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    await drain()
+    expect(send).toHaveBeenCalledWith('main', ended, { requestId })
+    expect(dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith({
+      type: 'warning',
+      title: 'dialog.quit_active_tasks.title',
+      message: 'dialog.quit_active_tasks.message',
+      detail: 'dialog.quit_active_tasks.detail',
+      buttons: ['dialog.quit_active_tasks.continue', 'dialog.quit_active_tasks.quit'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true
+    })
+    expect(service.acknowledgePrompt(requestId, 'main')).toBe(false)
+    service.respondPrompt(requestId, 'quit', 'main')
+    prompt.resolve({ response: 0, checkboxChecked: false })
+    await drain()
+    expect(acceptedExits).toBe(0)
+    expect(activity.hasActiveTasks()).toBe(true)
+  })
+
+  it('allows unlimited deliberation but bounds recovery if the host silently disappears', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    activity.begin('request')
+    requestNativeQuit()
+    const payload = latest()
+    expect(service.acknowledgePrompt(payload.requestId, 'main')).toBe(true)
+    vi.advanceTimersByTime(30_000)
+    await drain()
+    expect(dialog.showMessageBox).not.toHaveBeenCalled()
+    win.isVisible.mockReturnValue(false)
+    showMainWindow.mockImplementation(() => win.isVisible.mockReturnValue(true))
+    requestNativeQuit()
+    expect(send).toHaveBeenNthCalledWith(2, 'main', requested, payload)
+    vi.advanceTimersByTime(deadline)
+    await drain()
+    expect(dialog.showMessageBox).toHaveBeenCalledOnce()
+  })
+
+  it('preserves the next prompt when Main closes during a repeated quit after ACK', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    activity.begin('request')
+    requestNativeQuit()
+    const first = latest().requestId
+    expect(service.acknowledgePrompt(first, 'main')).toBe(true)
+    win.isVisible.mockReturnValue(false)
+    showMainWindow.mockImplementationOnce(() => win.emit('closed'))
+    requestNativeQuit()
+    await drain()
+    expect(dialog.showMessageBox).toHaveBeenCalledOnce()
+    prompt.resolve({ response: 0, checkboxChecked: false })
+    await drain()
+
+    win = createWindow()
+    requestNativeQuit()
+    const second = latest().requestId
+    expect(second).not.toBe(first)
+    expect(service.acknowledgePrompt(second, 'main')).toBe(true)
+    expect.soft(vi.getTimerCount()).toBe(0)
+    vi.advanceTimersByTime(deadline)
+    service.respondPrompt(second, 'quit', 'main')
+    await drain()
+    expect(acceptedExits).toBe(1)
+    expect(send.mock.calls.filter(([, event]) => event === ended).map(([, , payload]) => payload.requestId)).toEqual([
+      first,
+      second
+    ])
+  })
+
+  it.each(['closed', 'unresponsive', 'render-process-gone', 'did-navigate'])(
+    'falls back once on %s after ACK',
+    async (event) => {
+      activity.begin('request')
+      requestNativeQuit()
+      expect(service.acknowledgePrompt(latest().requestId, 'main')).toBe(true)
+      const target = event === 'closed' || event === 'unresponsive' ? win : win.webContents
+      target.emit(event)
+      win.emit('closed')
+      await drain()
+      expect(dialog.showMessageBox).toHaveBeenCalledOnce()
+      prompt.resolve({ response: 1, checkboxChecked: false })
+      await drain()
+      expect(acceptedExits).toBe(1)
+    }
+  )
+
+  it.each(['missing', 'crashed', 'throws'])('defers fallback for a %s Main', async (failure) => {
+    activity.begin('job')
+    missing = failure !== 'crashed'
+    win.webContents.isCrashed.mockReturnValue(failure === 'crashed')
+    if (failure === 'throws')
+      showMainWindow.mockImplementation(() => {
+        throw new Error('unavailable')
+      })
+    requestNativeQuit()
+    await Promise.resolve()
+    expect(dialog.showMessageBox).not.toHaveBeenCalled()
+    await drain()
+    expect(dialog.showMessageBox).toHaveBeenCalledOnce()
+  })
+
+  it.each(['stop', 'updater'])('suppresses deferred fallback after %s', async (mode) => {
+    activity.begin('request')
+    missing = true
+    requestNativeQuit()
+    if (mode === 'stop') await service._doStop()
+    else application.markQuitting()
+    await drain()
+    expect(dialog.showMessageBox).not.toHaveBeenCalled()
+  })
+
+  it('keeps a hard hold ahead of active task presentation', () => {
+    activity.begin('request')
+    application.preventQuit('migration')
+    requestNativeQuit()
+    expect(acceptedExits).toBe(0)
+    expect(send).not.toHaveBeenCalled()
+    expect(dialog.showMessageBox).not.toHaveBeenCalled()
   })
 })
