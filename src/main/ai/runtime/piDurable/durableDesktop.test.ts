@@ -165,13 +165,12 @@ describe('Pi Durable desktop tools of a user Agent', () => {
           name,
           {}
         )
-      for (const name of [dangerousPiName, safePiName]) {
-        expect(await authorizedFacts(name)).toMatchObject({
-          allowUnattended: true,
-          approvalRequired: false,
-          autoApproved: false
-        })
-      }
+      const safe = await authorizedFacts(safePiName)
+      expect(safe).toMatchObject({ allowUnattended: true, approvalRequired: false, autoApproved: false })
+      expect(safe).not.toHaveProperty('unattendedReason')
+      const dangerous = await authorizedFacts(dangerousPiName)
+      expect(dangerous).toMatchObject(restrictedFacts)
+      expect(dangerous).not.toHaveProperty('allowUnattended')
       for (const name of ['mcp__cherry_tools__kb_manage', 'mcp__cherry_tools__web_search', 'bash', 'x']) {
         expect(await authorizedFacts(name)).not.toHaveProperty('allowUnattended')
       }

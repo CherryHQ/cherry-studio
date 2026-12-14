@@ -2604,13 +2604,22 @@ describe('desktop Pi Durable connection', () => {
         await done(events, APPROVAL_WAIT.timeout)
         expect(events.filter((event) => event.type === 'error' || event.type === 'tool-approval-request')).toEqual([])
         expect(toolApprovalRegistry.size()).toBe(0)
-        expect.soft(counts).toEqual({ allowed: 1, restricted: 2 })
-        expect.soft(existsSync(join(directory, path))).toBe(true)
-        for (const toolCallId of ['allowed', 'restricted', 'nested', 'create', 'update']) {
-          const result = script.calls
-            .at(-1)!
-            .messages.find((m) => m.role === 'toolResult' && m.toolCallId === toolCallId)
-          expect.soft(result, JSON.stringify(result)).toMatchObject({ isError: false })
+        expect.soft(counts).toEqual({ allowed: 1, restricted: 0 })
+        const messages = script.calls.at(-1)!.messages
+        for (const toolCallId of ['allowed', 'create', 'update']) {
+          expect(messages).toContainEqual(expect.objectContaining({ role: 'toolResult', toolCallId, isError: false }))
+        }
+        for (const toolCallId of ['restricted', 'nested']) {
+          expect(messages).toContainEqual(
+            expect.objectContaining({
+              role: 'toolResult',
+              toolCallId,
+              isError: true,
+              content: expect.arrayContaining([
+                expect.objectContaining({ text: expect.stringContaining(MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL) })
+              ])
+            })
+          )
         }
         expect(readFileSync(join(directory, path), 'utf8')).toBe('edited')
         expect(mcpServerService.getById(server.id).disabledAutoApproveTools).toEqual(['restricted_tool'])

@@ -73,10 +73,9 @@ export async function readPiApprovalFacts(
     interaction.userResponse === 'unavailable' &&
     interaction.autoApproveHeadlessTools === true
   const externalMcpApproval = ctx.getExternalMcpApproval?.(name)
-  const isExternalMcp = externalMcpApproval !== undefined
   const isNativeFileTool = category === 'read' || category === 'edit'
-  const mcpApprovalRequired = externalMcpApproval === 'prompt' && !headlessToolsAuthorized
-  const allowUnattended = headlessToolsAuthorized && (isExternalMcp || isNativeFileTool)
+  const mcpApprovalRequired = externalMcpApproval === 'prompt'
+  const allowUnattended = headlessToolsAuthorized && (externalMcpApproval === 'auto' || isNativeFileTool)
   const disabled = ctx.isDisabled(name) || browser === 'deny' || skillAccess?.enabled === false
   const sqlite = disabled
     ? undefined

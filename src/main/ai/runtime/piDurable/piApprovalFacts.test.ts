@@ -771,15 +771,31 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       }
     )
 
+    it.each(['default', 'acceptEdits', 'auto'] as const)(
+      'preserves manual MCP approval on authorized headless turns in %s',
+      async (mode) => {
+        const { handler, emitted } = buildGate({
+          getInteractionState: authorized,
+          getPermissionMode: () => mode,
+          getExternalMcpApproval
+        })
+        const event = toolEvent(restricted, {})
+        for (const call of [event, { ...event, parentToolCallId: 'codemode-parent' }]) {
+          await expect(handler(call, extCtx)).resolves.toEqual({
+            block: true,
+            reason: MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL
+          })
+        }
+        expect(emitted).toHaveLength(0)
+      }
+    )
+
     it('denies tools without a live turn even if a stale grant is supplied', async () => {
       const { handler } = buildGate({
         getInteractionState: () => ({ ...authorized(), currentTurn: 'none' }),
         getExternalMcpApproval
       })
-      await expect(handler(toolEvent(restricted, {}), extCtx)).resolves.toEqual({
-        block: true,
-        reason: MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL
-      })
+      await expect(handler(toolEvent(allowed, {}), extCtx)).resolves.toMatchObject({ block: true })
       await expect(handler(toolEvent('write', { path: 'inside.txt' }), extCtx)).resolves.toMatchObject({ block: true })
     })
 
@@ -840,11 +856,15 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       expect(toolApprovalRegistry.size()).toBe(0)
     })
 
-    it.each([false, true])('allows manual-approval MCP tools in Full Access (headless=%s)', async (headless) => {
+    it.each([
+      ['interactive', undefined],
+      ['unattended', unattended],
+      ['authorized headless', authorized]
+    ] as const)('allows manual-approval MCP tools in Full Access (%s)', async (_, getInteractionState) => {
       const { context, handler, emitted } = buildGate({
         getPermissionMode: () => 'bypassPermissions',
         getExternalMcpApproval,
-        ...(headless ? { getInteractionState: unattended } : {})
+        ...(getInteractionState ? { getInteractionState } : {})
       })
       await expect(readPiApprovalFacts(context, restricted, {})).resolves.toMatchObject({
         approvalRequired: true,
