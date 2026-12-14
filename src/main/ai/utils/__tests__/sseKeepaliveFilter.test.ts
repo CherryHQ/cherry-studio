@@ -1,16 +1,33 @@
+import { createRequire } from 'node:module'
+
 import { describe, expect, it, vi } from 'vitest'
 
 import { HTTP_TRACE_FINAL_BODY_SLOT } from '../customFetch'
 import { withSseKeepaliveFilter } from '../sseKeepaliveFilter'
 
+const sdkRequire = createRequire(createRequire(import.meta.url).resolve('@ai-sdk/provider-utils'))
+const { EventSourceParserStream, ParseError } = sdkRequire('eventsource-parser/stream')
+const marker = ': <omitted keepalive>\n'
 const url = 'https://example.test/v1/chat/completions'
 const headers = { 'content-type': 'text/event-stream' }
 const wrapped = 'data: : keepalive'
 const encoder = new TextEncoder()
 
+function byteSplit(input: string) {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const byte of encoder.encode(input)) controller.enqueue(Uint8Array.of(byte))
+      controller.close()
+    }
+  })
+}
+
+function filteredResponse(body: BodyInit) {
+  return withSseKeepaliveFilter(async () => new Response(body, { headers }))(url)
+}
+
 async function filter(body: BodyInit) {
-  const response = await withSseKeepaliveFilter(async () => new Response(body, { headers }))(url)
-  return response.text()
+  return (await filteredResponse(body)).text()
 }
 
 describe('withSseKeepaliveFilter', () => {
@@ -21,13 +38,9 @@ describe('withSseKeepaliveFilter', () => {
     const done = 'data: [DONE]' + blank
     const commented = ': comment' + eol + 'data:: keepalive'
     const input = '\uFEFF' + blank + bare + wrapped + blank + literal + commented + blank + done + wrapped + blank
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        for (const byte of encoder.encode(input)) controller.enqueue(Uint8Array.of(byte))
-        controller.close()
-      }
-    })
-    expect(await filter(stream)).toBe(blank + bare + literal + done)
+    expect(await filter(byteSplit(input))).toBe(
+      blank + bare + marker + literal + ': comment' + eol + marker + done + marker
+    )
   })
 
   it.each([
@@ -49,6 +62,7 @@ describe('withSseKeepaliveFilter', () => {
   ])('preserves %j verbatim', async (line) => {
     const event = line + '\n\n'
     expect(await filter(event)).toBe(event)
+    expect(await filter(byteSplit(event))).toBe(event)
   })
 
   it.each(['', '\n', '\r', '\r\n', '\n: trailing'])('flushes unterminated events ending in %j', async (suffix) => {
@@ -79,7 +93,7 @@ describe('withSseKeepaliveFilter', () => {
     expect(response.headers.get('x-request-id')).toBe('test')
     expect(response.headers.has('content-length')).toBe(false)
     expect(response.headers.has('content-encoding')).toBe(false)
-    expect(await response.text()).toBe('')
+    expect(await response.text()).toBe(marker)
   })
 
   it.each([
@@ -99,21 +113,78 @@ describe('withSseKeepaliveFilter', () => {
     expect(response.bodyUsed).toBe(false)
   })
 
-  it('delivers complete events before EOF and propagates reader cancellation', async () => {
+  it.each([
+    ['data: {"a":1}\r\r' + wrapped + '\r\r', 'data: {"a":1}\r\r' + marker],
+    [wrapped + '\r\n\r\n', marker],
+    [wrapped + '\r\rdata: {"a":1}\r\r', marker + 'data: {"a":1}\r\r'],
+    ['data: 1\r\n' + wrapped + '\n\n', 'data: 1\r\n' + wrapped + '\n\n'],
+    [wrapped + '\r\n: trailing\r\n\r\n', marker]
+  ])('preserves CR boundaries for %j', async (input, expected) => {
+    expect(await filter(input)).toBe(expected)
+    expect(await filter(byteSplit(input))).toBe(expected)
+  })
+
+  it.each([
+    ['held candidate', 'data: 1\n\n' + wrapped, 'data: 1\n\n'],
+    ['partial JSON', 'data: {"choices":[{"delta":{"content":"', 'data: {"choices":[{"delta":{"content":"']
+  ])('streams before EOF and propagates cancellation during %s', async (_, input, expected) => {
     const cancelled = Promise.withResolvers<unknown>()
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(encoder.encode('data: 1\n\n' + wrapped))
+        controller.enqueue(encoder.encode(input))
       },
-      cancel(reason) {
-        cancelled.resolve(reason)
-      }
+      cancel: cancelled.resolve
     })
-    const response = await withSseKeepaliveFilter(async () => new Response(body, { headers }))(url)
-    const reader = response.body!.getReader()
-    expect((await reader.read()).value).toEqual(encoder.encode('data: 1\n\n'))
+    const reader = (await filteredResponse(body)).body!.getReader()
+    expect((await reader.read()).value).toEqual(encoder.encode(expected))
     await reader.cancel('stop')
     expect(await cancelled.promise).toBe('stop')
+  })
+
+  it.each([
+    ['fragmented data', 'data: ' + 'x'.repeat(1024)],
+    ['multiple data lines', 'data: ' + 'x'.repeat(1024) + '\n'],
+    ['joined heartbeats', (wrapped + '\n').repeat(60)],
+    ['fragmented comment', ':' + 'x'.repeat(1024)]
+  ])('lets the parser cancel oversized %s before EOF', async (_, fragment) => {
+    let pulls = 0
+    const cancelled = Promise.withResolvers<unknown>()
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(encoder.encode(fragment))
+        if (++pulls === 20) controller.close()
+      },
+      cancel: cancelled.resolve
+    })
+    const reader = (await filteredResponse(body))
+      .body!.pipeThrough(new TextDecoderStream())
+      .pipeThrough(new EventSourceParserStream({ maxBufferSize: 4096 }))
+      .getReader()
+    const read = reader.read()
+    await expect(read).rejects.toBeInstanceOf(ParseError)
+    await expect(read).rejects.toMatchObject({ type: 'max-buffer-size-exceeded' })
+    expect(pulls).toBeLessThan(20)
+    await expect(read).rejects.toBe(await cancelled.promise)
+  })
+
+  it.each([
+    ['leading padding', ':' + ' '.repeat(4096), '\n'],
+    ['leading comments', ': keepalive\n'.repeat(512), ''],
+    ['oversized trailing comment', wrapped + '\n:' + 'x'.repeat(257), '\n\n']
+  ])('streams %s immediately and filters the next heartbeat', async (_, prefix, delimiter) => {
+    let source: ReadableStreamDefaultController<Uint8Array>
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        source = controller
+        controller.enqueue(encoder.encode(prefix))
+      }
+    })
+    const reader = (await filteredResponse(body)).body!.pipeThrough(new TextDecoderStream()).getReader()
+    expect((await reader.read()).value).toBe(prefix)
+    source!.enqueue(encoder.encode(delimiter + wrapped + '\n\n'))
+    source!.close()
+    expect((await reader.read()).value).toBe(delimiter + marker)
+    expect((await reader.read()).done).toBe(true)
   })
 
   it('propagates the original upstream error', async () => {

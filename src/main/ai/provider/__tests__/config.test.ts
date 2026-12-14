@@ -116,8 +116,8 @@ describe('SSE keepalive routing', () => {
   const heartbeat = 'data: : keepalive\n\n'
 
   it.each([
-    [chat, undefined, 'openai-compatible', ''],
-    [undefined, undefined, 'openai-compatible', ''],
+    [chat, undefined, 'openai-compatible', ': <omitted keepalive>\n'],
+    [undefined, undefined, 'openai-compatible', ': <omitted keepalive>\n'],
     [chat, 'openai', 'openai-chat', heartbeat],
     [responses, 'openai', 'openai', heartbeat],
     [responses, undefined, 'open-responses', heartbeat],

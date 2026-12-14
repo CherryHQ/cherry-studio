@@ -6,7 +6,15 @@ import { JSONParseError, type UIMessageChunk } from 'ai'
 import { net } from 'electron'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import {
+  beginProviderExchangeAttempt,
+  clearHttpTracePayloads,
+  finishProviderExchangeAttempt,
+  readFailedHttpTrace,
+  type ProviderExchangeAttempt
+} from '@main/ai/observability/httpTracePayloads'
 import { Agent } from '@main/ai/runtime/aiSdk/Agent'
+import { buildAgentParams } from '@main/ai/runtime/aiSdk/params/buildAgentParams'
 import { pipeStreamLoop } from '@main/ai/streamManager/pipeStreamLoop'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
@@ -31,6 +39,8 @@ const versions = {
 }
 const bare = ': keepalive\n\n'
 const wrapped = 'data: : keepalive\n\n'
+const wrappedCr = 'data: : keepalive\r\r'
+const stopCr = 'data: {"choices":[{"index":0,"delta":{"content":"OK"},"finish_reason":"stop"}]}\r\r'
 const compact = 'data:: keepalive\n\n'
 const done = 'data: [DONE]\n\n'
 const stop = 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'
@@ -41,10 +51,11 @@ const first = delta('O')
 const second = delta('K')
 
 afterEach(() => {
+  clearHttpTracePayloads()
   vi.mocked(net.fetch).mockReset()
 })
 
-async function run(fixture: string, writes: string[]) {
+async function run(fixture: string, writes: string[], attempt?: ProviderExchangeAttempt) {
   const requests: unknown[] = []
   const server = createServer(async (req, res) => {
     let body = ''
@@ -67,7 +78,23 @@ async function run(fixture: string, writes: string[]) {
       endpointConfigs: { [endpoint]: { baseUrl: 'http://127.0.0.1:' + address.port + '/v1' } }
     })
     const model = makeModel({ id: 'fixture::test', providerId: provider.id, apiModelId: 'test' })
-    const { config } = await resolveProviderAiSdkConfig(provider, model)
+    const config = attempt
+      ? (
+          await buildAgentParams({
+            provider,
+            model,
+            signal: undefined,
+            providerExchangeAttempt: attempt,
+            request: {
+              conversation: { id: 'conversation', topicId: attempt.topicId },
+              messageId: attempt.messageId,
+              contextOwner: 'caller',
+              disableTools: true,
+              system: ''
+            }
+          })
+        ).sdkConfig
+      : (await resolveProviderAiSdkConfig(provider, model)).config
     const agent = new Agent({ ...config, modelId: 'test', messageId: 'assistant' })
     const signal = new AbortController().signal
     const chunks: UIMessageChunk[] = []
@@ -130,6 +157,7 @@ it.each([
 it.each([
   ['bare only', [bare]],
   ['wrapped only', [wrapped]],
+  ['wrapped only (CR)', [wrappedCr]],
   ['wrapped and DONE', [wrapped, done]],
   ['DONE only', [done]]
 ] as const)('rejects %s', async (name, frames) => {
@@ -165,4 +193,32 @@ it.each([
   expect(result.reasonCode).toBe('parse')
   expect(result.finish).toBeUndefined()
   if (partial) expect(result.text).toBe(partial)
+})
+
+it('dispatches a CR finish before a terminal heartbeat without DONE', async () => {
+  const result = await run('CR finish', [stopCr, wrappedCr])
+  expect(result.threw).toBeUndefined()
+  expect(result.text).toBe('OK')
+  expect(result.finish?.finishReason).toBe('stop')
+})
+
+it('reports malformed CR data after stop before a terminal heartbeat without DONE', async () => {
+  const result = await run('CR malformed', [stopCr, 'data: {broken\r\r', wrappedCr])
+  expect(result.error).toMatchObject({ name: 'AI_JSONParseError', text: '{broken' })
+  expect(result.serialized?.providerErrorCategory).toBe('parse')
+  expect(result.reasonCode).toBe('parse')
+  expect(result.finish).toBeUndefined()
+})
+
+it.each([
+  ['empty', '', { status: 'complete' }],
+  ['bare', bare, { status: 'complete', body: bare }],
+  ['wrapped', wrapped, { status: 'complete', body: ': <omitted keepalive>\n' }]
+] as const)('records a distinct failed HTTP trace for %s SSE', async (name, body, expected) => {
+  const attempt = beginProviderExchangeAttempt('topic', 'assistant', 'execution')
+  const result = await run(name + ' trace', [body], attempt)
+  expect(result.error).toMatchObject({ name: 'MissingFinishReasonError' })
+  finishProviderExchangeAttempt(attempt, true)
+  const trace = readFailedHttpTrace(attempt.topicId, attempt.messageId, attempt.reference)
+  expect(trace?.spans.map((span) => span.response)).toStrictEqual([expected])
 })

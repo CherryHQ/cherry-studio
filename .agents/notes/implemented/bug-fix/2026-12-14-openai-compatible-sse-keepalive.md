@@ -14,7 +14,9 @@ English | [中文](2026-12-14-openai-compatible-sse-keepalive.zh.md)
 
 The filter requires a 2xx response with a non-null body and a `Content-Type` whose media type before the first semicolon, trimmed and lowercased, equals `text/event-stream`. It returns the same `Response` otherwise. Rebuilt responses omit stale `content-length` and `content-encoding` headers.
 
-Between `TextDecoderStream` and `TextEncoderStream`, a Web Streams transform buffers one event, holding a trailing `\r` across chunks in case it starts CRLF. At a blank line it drops the entire event, including the delimiter, only if ignoring `:` comments leaves exactly one line equal to `data: : keepalive` or `data:: keepalive`. Bare comments, spelling variants, joined `data` lines, events with `event:` or `id:`, malformed JSON and unterminated events at EOF pass through unchanged.
+Between `TextDecoderStream` and `TextEncoderStream`, a five-state transform scans the input once. It holds only a candidate line of at most 17 characters and trailing comments, using `MAX_HELD_CHARS = 256` as the buffering threshold. It forwards everything else immediately, including whole chunks without line endings in the leading-comment and passthrough states. This lets `eventsource-parser@3.1.1` enforce the `maxBufferSize` of 67,108,864 set by `@ai-sdk/provider-utils@4.0.69` even if an event never ends.
+
+At a blank line, if the only non-comment line is exactly `data: : keepalive` or `data:: keepalive`, the transform replaces the held text and delimiter with one SSE comment, `: <omitted keepalive>\n`. Another field, oversized trailing comments or EOF before the delimiter causes the event to pass through unchanged.
 
 ## Alternatives considered
 
@@ -28,10 +30,11 @@ Chat replies complete with bare or standalone wrapped heartbeats interleaved. St
 
 Missing or non-SSE content types, nonliteral variants and named events remain outside the filter. Multi-backend extensions such as `newapi`, `aihubmix`, `dmxapi` and `cherryin` share their fetch function with Responses routes, so they remain untouched.
 
-We avoid synthetic bytes and cross-event delays for a rare case confined to CR-only streams (LF, CRLF and a subsequent `[DONE]` are unaffected) — when a CR-only (`\r\r`) stream ends with a discarded wrapped heartbeat and no `[DONE]`, `eventsource-parser@3.1.1` buffers the preceding event's final `\r` and leaves that event undispatched.
+The comment's leading `:` gives the parser enough lookahead to dispatch the preceding CR-delimited (`\r\r`) event even when the stream ends with a wrapped heartbeat and no `[DONE]`. Because `httpTracePayloads.serializeBody` preserves the comment, failed-message HTTP traces distinguish a wrapped-heartbeat-only response from an empty one.
 
 ## Verification
 
-- Regression — `pnpm test:main src/main/ai/provider/__tests__/sseKeepalive.integration.test.ts`: 21 real HTTP cases on `127.0.0.1` passed. Bare and wrapped heartbeats allow `OK`/`stop` (wrapped previously failed with `AI_JSONParseError` on `: keepalive`). Heartbeats alone trigger `MissingFinishReasonError`. Malformed frames, variants and joined events retain `AI_JSONParseError` (`parse`).
-- Regression — `pnpm test:main src/main/ai/utils/__tests__/sseKeepaliveFilter.test.ts src/main/ai/provider/__tests__/config.test.ts`: checks exact event boundaries across byte splits in LF, CRLF, CR, UTF-8 and BOM input, non-SSE passthrough, cancellation, error identity and isolation of other adapters and non-chat endpoints.
-- Regression — `pnpm test:main`: the focused 12-file suite passed `476/476`. Fault injection showed that bypassing the filter broke wrapped-heartbeat recovery and matching any colon prefix dropped `data: : error`.
+- Regression — `pnpm test:main`: all 251 tests passed across 3 files (`sseKeepaliveFilter.test.ts`, `config.test.ts` and `sseKeepalive.integration.test.ts`). Coverage includes event boundaries across chunks, passthrough on comment overflow, the parser's buffer limit and adapter isolation.
+- Regression — `sseKeepalive.integration.test.ts`: over real HTTP with CR-only delimiters and no `[DONE]`, the SDK receives `OK`/`stop` before a terminal wrapped heartbeat and reports `AI_JSONParseError` (`parse`) for a malformed frame after `stop`. With the production fetch wrappers, empty, bare-heartbeat-only and wrapped-heartbeat-only responses all trigger `MissingFinishReasonError` and produce distinct failed traces.
+- Regression — `pnpm test:main`: all 45 observability and `customFetch` tests passed across 3 files. `oxfmt --check`, `oxlint --deny-warnings`, `typecheck:node`, `docs:check` and `check --plan` all exited 0.
+- Regression — `pnpm test:main`: fault injection showed that bypassing the filter broke wrapped-heartbeat recovery and matching any colon prefix dropped `data: : error`.

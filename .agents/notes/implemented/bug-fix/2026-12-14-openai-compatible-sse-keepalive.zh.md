@@ -14,7 +14,9 @@ Status: implemented
 
 过滤器只处理响应体不为 null的 2xx 响应，且要求 `Content-Type` 中第一个分号前的媒体类型去除首尾空白并转为小写后严格等于 `text/event-stream`。其余情况直接返回原 `Response` 实例。重建响应时会移除可能失效的 `content-length` 和 `content-encoding` 响应头。
 
-在 `TextDecoderStream` 和 `TextEncoderStream` 之间，Web Streams 转换流每次缓冲一个事件，暂留分块末尾的 `\r`，以判断它是否与下一块组成 CRLF。遇到空行时，只有忽略 `:` 注释后恰好剩下一行且该行严格等于 `data: : keepalive` 或 `data:: keepalive`，才丢弃整个事件及其终止空行。裸注释、拼写变体、粘连的多行 `data`、含 `event:` 或 `id:` 的事件、畸形 JSON 以及流结束时尚未终止的事件均原样透传。
+在 `TextDecoderStream` 和 `TextEncoderStream` 之间，转换流用五个状态单次扫描输入。它只暂存最长 17 个字符的候选行和后续注释，按 `MAX_HELD_CHARS = 256` 限制暂存长度。其余内容立即转发，前置注释和透传状态下不含换行符的分块可整块转发。这样，即使事件迟迟没有结束，`eventsource-parser@3.1.1` 也能执行 `@ai-sdk/provider-utils@4.0.69` 设置的 `maxBufferSize` 限制（67,108,864）。
+
+遇到空行时，若唯一的非注释行严格等于 `data: : keepalive` 或 `data:: keepalive`，转换流就将暂存内容和终止空行替换为一行 SSE 注释 `: <omitted keepalive>\n`。若出现其他字段、后续注释超限或流结束时事件尚未终止，则原样透传。
 
 ## Alternatives considered
 
@@ -28,10 +30,11 @@ Status: implemented
 
 过滤器不处理缺少媒体类型或媒体类型并非 SSE 的响应，也不处理与字面量不符的变体和命名事件。`newapi`、`aihubmix`、`dmxapi` 和 `cherryin` 等多后端扩展与 Responses 路由共用同一个 fetch 函数，因此保持原样。
 
-仅用 CR（`\r\r`）分隔的流若以被丢弃的包装心跳结尾且没有 `[DONE]`，`eventsource-parser@3.1.1` 会缓冲前一事件末尾的 `\r`，导致该事件未派发，考虑到这种情况罕见且使用 LF、CRLF 或后续带有 `[DONE]` 的流均不受影响，过滤器不为此插入合成字节或跨事件延迟派发。
+即使流以包装心跳结束且没有 `[DONE]`，注释开头的 `:` 也能让解析器确认前一个仅用 CR（`\r\r`）分隔的事件边界并派发该事件。`httpTracePayloads.serializeBody` 保留这行注释，因此失败消息的 HTTP 跟踪记录可区分纯包装心跳响应和空响应。
 
 ## Verification
 
-- Regression — `pnpm test:main src/main/ai/provider/__tests__/sseKeepalive.integration.test.ts`: 在 `127.0.0.1` 上运行的 21 个真实 HTTP 用例全部通过。夹带裸心跳或包装心跳时均得到 `OK`/`stop`（修复前包装心跳会触发 `AI_JSONParseError`，出错文本为 `: keepalive`）。纯心跳流触发 `MissingFinishReasonError`。畸形帧、变体和粘连事件仍报 `AI_JSONParseError`（`parse`）。
-- Regression — `pnpm test:main src/main/ai/utils/__tests__/sseKeepaliveFilter.test.ts src/main/ai/provider/__tests__/config.test.ts`: 验证 LF、CRLF、CR、UTF-8 和 BOM 输入按字节拆分时的精确事件边界、非 SSE 响应透传、取消传递、错误对象引用不变，以及其他适配器和非聊天端点不受影响。
-- Regression — `pnpm test:main`: 覆盖 12 个文件的聚焦回归套件通过 `476/476`。故障注入证实，绕过过滤器会导致包装心跳再次中断回复，放宽为匹配任意冒号前缀则会误删 `data: : error`。
+- Regression — `pnpm test:main`: `sseKeepaliveFilter.test.ts`、`config.test.ts` 和 `sseKeepalive.integration.test.ts` 共 3 个文件，251 项测试全部通过。覆盖跨分块的事件边界、注释超限时原样透传、解析器缓冲上限和适配器隔离。
+- Regression — `sseKeepalive.integration.test.ts`: 在仅用 CR 分隔且没有 `[DONE]` 的真实 HTTP 流中，SDK 能在末尾包装心跳前收到 `OK`/`stop`，也能在 `stop` 后遇到畸形帧时报出 `AI_JSONParseError`（`parse`）。通过生产环境的 fetch 组合验证，空响应、纯裸心跳和纯包装心跳均触发 `MissingFinishReasonError`，且失败跟踪记录各不相同。
+- Regression — `pnpm test:main`: 可观测性和 `customFetch` 共 3 个文件，45 项测试全部通过。`oxfmt --check`、`oxlint --deny-warnings`、`typecheck:node`、`docs:check` 和 `check --plan` 均以 0 退出。
+- Regression — `pnpm test:main`: 故障注入证实，绕过过滤器会导致包装心跳再次中断回复，放宽为匹配任意冒号前缀则会误删 `data: : error`。
