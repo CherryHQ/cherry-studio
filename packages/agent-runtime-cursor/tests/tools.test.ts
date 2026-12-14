@@ -57,4 +57,43 @@ describe('@cherrystudio/agent-runtime-cursor/tools', () => {
       status: 'completed'
     })
   })
+
+  it('parses Cursor edit unified diffString into structured hunks and single-hunk oldString/newString', () => {
+    const singleEdit = projectCursorToolCall({
+      type: 'edit',
+      args: { path: '/repo/a.ts' },
+      result: {
+        status: 'success',
+        value: {
+          diffString: '--- a/repo/a.ts\n+++ b/repo/a.ts\n@@ -1,2 +1,2 @@\n const a = 1\n-const b = 2\n+const b = 3'
+        }
+      }
+    })
+    expect(singleEdit).toMatchObject({
+      kind: 'edit',
+      filePath: '/repo/a.ts',
+      oldString: 'const a = 1\nconst b = 2',
+      newString: 'const a = 1\nconst b = 3',
+      hunks: [{ oldString: 'const a = 1\nconst b = 2', newString: 'const a = 1\nconst b = 3' }]
+    })
+
+    const multiHunkEdit = projectCursorToolCall({
+      type: 'edit',
+      args: { path: '/repo/b.ts' },
+      result: {
+        status: 'success',
+        value: {
+          diffString: '@@ -1 +1 @@\n-old1\n+new1\n@@ -8 +8 @@\n-old2\n+new2'
+        }
+      }
+    })
+    expect(multiHunkEdit).toMatchObject({
+      kind: 'edit',
+      filePath: '/repo/b.ts',
+      hunks: [
+        { oldString: 'old1', newString: 'new1' },
+        { oldString: 'old2', newString: 'new2' }
+      ]
+    })
+  })
 })

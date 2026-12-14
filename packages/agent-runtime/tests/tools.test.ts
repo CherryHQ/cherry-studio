@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest'
 import {
   CanonicalToolCallSchema,
   extractCanonicalWrittenPaths,
+  flattenUnifiedDiffContent,
   formatShellCommandArgv,
   getCanonicalToolDisplayTitle,
+  parseUnifiedDiffHunks,
   patchCanonicalTerminalDelta,
   stripCanonicalToolOutput,
   ToolApprovalPromptSchema
@@ -220,5 +222,32 @@ describe('@cherrystudio/agent-runtime/tools', () => {
     expect(formatShellCommandArgv('sh', ['-c', "echo $HOME 'hi' && rm -rf /tmp/x"])).toBe(
       "sh -c 'echo $HOME '\\''hi'\\'' && rm -rf /tmp/x'"
     )
+  })
+
+  it('parses unified diff hunks cleanly across single-hunk, multi-hunk, delete, and raw inputs', () => {
+    const multiHunk = [
+      '--- a/src/foo.ts',
+      '+++ b/src/foo.ts',
+      '@@ -1,3 +1,3 @@',
+      ' const a = 1',
+      '-const b = 2',
+      '+const b = 20',
+      '@@ -10,2 +10,2 @@',
+      '-const c = 3',
+      '+const c = 30'
+    ].join('\n')
+
+    expect(parseUnifiedDiffHunks(multiHunk)).toEqual([
+      { oldString: 'const a = 1\nconst b = 2', newString: 'const a = 1\nconst b = 20' },
+      { oldString: 'const c = 3', newString: 'const c = 30' }
+    ])
+    expect(parseUnifiedDiffHunks('@@ -1 +0,0 @@\n-removed', { isDelete: true })).toEqual([
+      { oldString: 'removed', newString: '' }
+    ])
+    expect(parseUnifiedDiffHunks('plain replacement')).toEqual([{ newString: 'plain replacement' }])
+    expect(flattenUnifiedDiffContent(multiHunk)).toEqual({
+      oldText: 'const a = 1\nconst b = 2\nconst c = 3',
+      newText: 'const a = 1\nconst b = 20\nconst c = 30'
+    })
   })
 })

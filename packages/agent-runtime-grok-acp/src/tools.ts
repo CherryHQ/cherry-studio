@@ -1,4 +1,5 @@
 import {
+  type AcpToolCallContent,
   type AcpToolCallState,
   asBoolean,
   asNumber,
@@ -8,11 +9,13 @@ import {
   extractAcpAskUserQuestion,
   extractAcpFirstString,
   isPlainRecord,
+  mapAcpContentBlocks,
   nonEmptyString,
   normalizeAcpTodoItems,
   resolveAcpShellFields,
   resolveAcpSubagentSessionId,
-  resolveAcpToolName
+  resolveAcpToolName,
+  type ToolContentBlock
 } from '@cherrystudio/agent-runtime-acp/tools'
 
 export type GrokToolName =
@@ -64,12 +67,12 @@ const GROK_TOOL_NAMES = new Set<string>([
 
 function resolveGrokToolName(tool: AcpToolCallState): GrokToolName | undefined {
   const xaiTool = isPlainRecord(tool._meta?.['x.ai/tool']) ? tool._meta['x.ai/tool'] : undefined
-  const metaName = nonEmptyString(xaiTool?.name)
+  const metaName = nonEmptyString(xaiTool?.name)?.toLowerCase()
   if (metaName && GROK_TOOL_NAMES.has(metaName)) return metaName as GrokToolName
   if (xaiTool?.kind === 'task' || (isPlainRecord(tool.rawInput) && tool.rawInput.variant === 'Task')) {
     return 'spawn_subagent'
   }
-  const fallback = resolveAcpToolName(tool)
+  const fallback = resolveAcpToolName(tool)?.toLowerCase()
   return fallback && GROK_TOOL_NAMES.has(fallback) ? (fallback as GrokToolName) : undefined
 }
 
@@ -116,22 +119,50 @@ export function projectGrokToolCall(tool: AcpToolCallState, output?: unknown): C
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
     case 'edit_file':
-    case 'replace':
+    case 'replace': {
+      const oldString = asString(args.old_string ?? args.old_text ?? args.oldString)
+      const newString = asString(args.new_string ?? args.new_text ?? args.newString)
+      const replaceAll = asBoolean(args.replace_all ?? args.replaceAll)
+      if (oldString === undefined && newString === undefined) {
+        const blocks = mapAcpContentBlocks(
+          tool,
+          Array.isArray(resolvedOutput) && tool.rawOutput == null
+            ? (resolvedOutput as AcpToolCallContent[])
+            : tool.content
+        )
+        const diffBlocks = blocks.filter((b): b is Extract<ToolContentBlock, { type: 'diff' }> => b.type === 'diff')
+        if (diffBlocks.length > 1 && diffBlocks.every((d) => !filePath || d.path === filePath)) {
+          return {
+            kind: 'multi_edit',
+            ...common,
+            filePath: filePath ?? diffBlocks[0].path,
+            edits: diffBlocks.map((d) => ({ oldString: d.oldText ?? '', newString: d.newText })),
+            ...(resolvedOutput !== undefined && { output: resolvedOutput })
+          }
+        }
+        if (diffBlocks.length === 1) {
+          const only = diffBlocks[0]
+          return {
+            kind: 'edit',
+            ...common,
+            filePath: filePath ?? only.path,
+            ...(only.oldText != null && { oldString: only.oldText }),
+            newString: only.newText,
+            ...(replaceAll !== undefined && { replaceAll }),
+            ...(resolvedOutput !== undefined && { output: resolvedOutput })
+          }
+        }
+      }
       return {
         kind: 'edit',
         ...common,
         ...(filePath && { filePath }),
-        ...(asString(args.old_string ?? args.old_text ?? args.oldString) !== undefined && {
-          oldString: asString(args.old_string ?? args.old_text ?? args.oldString)
-        }),
-        ...(asString(args.new_string ?? args.new_text ?? args.newString) !== undefined && {
-          newString: asString(args.new_string ?? args.new_text ?? args.newString)
-        }),
-        ...(asBoolean(args.replace_all ?? args.replaceAll) !== undefined && {
-          replaceAll: asBoolean(args.replace_all ?? args.replaceAll)
-        }),
+        ...(oldString !== undefined && { oldString }),
+        ...(newString !== undefined && { newString }),
+        ...(replaceAll !== undefined && { replaceAll }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
+    }
     case 'glob':
     case 'find_files':
       return {

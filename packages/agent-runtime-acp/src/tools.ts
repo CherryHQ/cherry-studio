@@ -490,6 +490,12 @@ export function resolveAcpShellFields(tool: AcpToolCallState, output?: unknown) 
   }
 }
 
+function isTextContentToolBlock(block: ToolContentBlock): boolean {
+  return (
+    block.type === 'markdown' || (block.type === 'media' && isPlainRecord(block.block) && block.block.type === 'text')
+  )
+}
+
 export function projectAcpToolCall(tool: AcpToolCallState, output?: unknown): CanonicalToolCall {
   const resolvedOutput = output ?? tool.rawOutput ?? tool.content
   const rawArgs = isPlainRecord(tool.rawInput) ? tool.rawInput : undefined
@@ -510,6 +516,7 @@ export function projectAcpToolCall(tool: AcpToolCallState, output?: unknown): Ca
     Array.isArray(resolvedOutput) && tool.rawOutput == null ? (resolvedOutput as ToolCallContent[]) : tool.content
   )
   const diffBlocks = blocks.filter((b): b is Extract<ToolContentBlock, { type: 'diff' }> => b.type === 'diff')
+  const nonTextBlocks = blocks.filter((b) => !isTextContentToolBlock(b))
   const terminalBlocks = blocks.filter(
     (b): b is Extract<ToolContentBlock, { type: 'terminal' }> => b.type === 'terminal'
   )
@@ -551,24 +558,67 @@ export function projectAcpToolCall(tool: AcpToolCallState, output?: unknown): Ca
     }
   }
 
-  if (tool.kind === 'edit' && blocks.length === diffBlocks.length && diffBlocks.length === 1) {
-    const only = diffBlocks[0]
+  const specPath = nonEmptyString(tool.locations?.[0]?.path)
+  if (tool.kind === 'edit') {
+    if (diffBlocks.length === 1 && nonTextBlocks.length === 1) {
+      const only = diffBlocks[0]
+      return {
+        kind: 'edit',
+        ...common,
+        filePath: only.path,
+        ...(only.oldText != null && { oldString: only.oldText }),
+        newString: only.newText,
+        ...(resolvedOutput !== undefined && { output: resolvedOutput })
+      }
+    }
+    if (
+      diffBlocks.length > 1 &&
+      nonTextBlocks.length === diffBlocks.length &&
+      diffBlocks.every((d) => d.path === diffBlocks[0].path)
+    ) {
+      return {
+        kind: 'multi_edit',
+        ...common,
+        filePath: diffBlocks[0].path,
+        edits: diffBlocks.map((d) => ({ oldString: d.oldText ?? '', newString: d.newText })),
+        ...(resolvedOutput !== undefined && { output: resolvedOutput })
+      }
+    }
+    if (diffBlocks.length === 0 && nonTextBlocks.length === 0 && rawArgs) {
+      const editPath = specPath ?? extractAcpFirstString(rawArgs, ['path', 'file_path', 'filePath'])
+      const oldText = asString(rawArgs.old_string ?? rawArgs.oldText ?? rawArgs.oldString)
+      const newText = asString(rawArgs.new_string ?? rawArgs.newText ?? rawArgs.newString)
+      if (editPath && (oldText !== undefined || newText !== undefined)) {
+        return {
+          kind: 'edit',
+          ...common,
+          filePath: editPath,
+          ...(oldText !== undefined && { oldString: oldText }),
+          ...(newText !== undefined && { newString: newText }),
+          ...(resolvedOutput !== undefined && { output: resolvedOutput })
+        }
+      }
+    }
+  }
+
+  const readPath = specPath ?? (rawArgs ? extractAcpFirstString(rawArgs, ['path', 'file_path', 'filePath']) : undefined)
+  if (tool.kind === 'read' && readPath && blocks.every(isTextContentToolBlock)) {
     return {
-      kind: 'edit',
+      kind: 'read',
       ...common,
-      filePath: only.path,
-      ...(only.oldText != null && { oldString: only.oldText }),
-      newString: only.newText,
+      filePath: readPath,
       ...(resolvedOutput !== undefined && { output: resolvedOutput })
     }
   }
 
-  const specPath = nonEmptyString(tool.locations?.[0]?.path)
-  if (tool.kind === 'read' && specPath && blocks.length === 0) {
+  const fetchUrl = rawArgs ? nonEmptyString(rawArgs.url) : undefined
+  if (tool.kind === 'fetch' && fetchUrl) {
+    const prompt = rawArgs ? asString(rawArgs.prompt) : undefined
     return {
-      kind: 'read',
+      kind: 'web_fetch',
       ...common,
-      filePath: specPath,
+      url: fetchUrl,
+      ...(prompt !== undefined && { prompt }),
       ...(resolvedOutput !== undefined && { output: resolvedOutput })
     }
   }

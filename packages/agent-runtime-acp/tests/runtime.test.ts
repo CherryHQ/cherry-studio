@@ -895,7 +895,7 @@ describe('projection and observation', () => {
       ])
 
       const baseline = (await collect(handle)).events[0] as ThreadSnapshot
-      expect(baseline.messages[0].parts).toEqual([
+      expect(baseline.messages[0].parts).toMatchObject([
         {
           type: 'dynamic-tool',
           toolCallId: 't1',
@@ -905,6 +905,16 @@ describe('projection and observation', () => {
           output: {
             rawOutput: 'ok',
             content: [{ type: 'diff', path: '/a', oldText: 'old', newText: 'new' }]
+          },
+          callProviderMetadata: {
+            cherry: {
+              canonicalTool: {
+                kind: 'edit',
+                filePath: '/a',
+                oldString: 'old',
+                newString: 'new'
+              }
+            }
           }
         }
       ])

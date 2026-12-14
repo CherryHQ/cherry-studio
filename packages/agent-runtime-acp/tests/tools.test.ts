@@ -147,4 +147,77 @@ describe('@cherrystudio/agent-runtime-acp/tools', () => {
       { content: 'Summarize', status: 'completed', priority: 'high' }
     ])
   })
+
+  it('projects ACP read with text content/rawInput path, edit with text/multi-diff/rawInput, and fetch urls', () => {
+    expect(
+      projectAcpToolCall({
+        title: 'Read file',
+        kind: 'read',
+        rawInput: { file_path: '/repo/from-input.ts' },
+        content: [{ type: 'content', content: { type: 'text', text: 'file contents' } }]
+      })
+    ).toMatchObject({
+      kind: 'read',
+      filePath: '/repo/from-input.ts'
+    })
+
+    expect(
+      projectAcpToolCall({
+        title: 'Edit file',
+        kind: 'edit',
+        content: [
+          { type: 'diff', path: '/repo/a.ts', oldText: 'old', newText: 'new' },
+          { type: 'content', content: { type: 'text', text: 'Updated 1 hunk' } }
+        ]
+      })
+    ).toMatchObject({
+      kind: 'edit',
+      filePath: '/repo/a.ts',
+      oldString: 'old',
+      newString: 'new'
+    })
+
+    expect(
+      projectAcpToolCall({
+        title: 'Multi edit file',
+        kind: 'edit',
+        content: [
+          { type: 'diff', path: '/repo/a.ts', oldText: 'a', newText: 'b' },
+          { type: 'diff', path: '/repo/a.ts', oldText: 'c', newText: 'd' }
+        ]
+      })
+    ).toMatchObject({
+      kind: 'multi_edit',
+      filePath: '/repo/a.ts',
+      edits: [
+        { oldString: 'a', newString: 'b' },
+        { oldString: 'c', newString: 'd' }
+      ]
+    })
+
+    expect(
+      projectAcpToolCall({
+        title: 'Raw edit',
+        kind: 'edit',
+        rawInput: { path: '/repo/raw.ts', old_string: 'x', new_string: 'y' }
+      })
+    ).toMatchObject({
+      kind: 'edit',
+      filePath: '/repo/raw.ts',
+      oldString: 'x',
+      newString: 'y'
+    })
+
+    expect(
+      projectAcpToolCall({
+        title: 'Fetch page',
+        kind: 'fetch',
+        rawInput: { url: 'https://example.test', prompt: 'Summarize' }
+      })
+    ).toMatchObject({
+      kind: 'web_fetch',
+      url: 'https://example.test',
+      prompt: 'Summarize'
+    })
+  })
 })

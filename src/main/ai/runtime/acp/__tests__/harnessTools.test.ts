@@ -243,6 +243,46 @@ describe('ACP harness-specific tool projections', () => {
 
     expect(
       CanonicalToolCallSchema.parse(
+        grokAdapter.projectToolCall?.({
+          title: 'Read uppercase',
+          name: 'READ_FILE',
+          rawInput: { path: '/repo/upper.ts' }
+        })
+      )
+    ).toMatchObject({ kind: 'read', filePath: '/repo/upper.ts' })
+
+    expect(
+      CanonicalToolCallSchema.parse(
+        grokAdapter.projectToolCall?.({
+          title: 'Edit from diff block',
+          name: 'edit_file',
+          content: [{ type: 'diff', path: '/repo/diff.ts', oldText: 'old', newText: 'new' }]
+        })
+      )
+    ).toMatchObject({ kind: 'edit', filePath: '/repo/diff.ts', oldString: 'old', newString: 'new' })
+
+    expect(
+      CanonicalToolCallSchema.parse(
+        grokAdapter.projectToolCall?.({
+          title: 'Multi-diff from blocks',
+          name: 'replace',
+          content: [
+            { type: 'diff', path: '/repo/diff.ts', oldText: '1', newText: '2' },
+            { type: 'diff', path: '/repo/diff.ts', oldText: '3', newText: '4' }
+          ]
+        })
+      )
+    ).toMatchObject({
+      kind: 'multi_edit',
+      filePath: '/repo/diff.ts',
+      edits: [
+        { oldString: '1', newString: '2' },
+        { oldString: '3', newString: '4' }
+      ]
+    })
+
+    expect(
+      CanonicalToolCallSchema.parse(
         openCodeAcpAdapter.projectToolCall?.({
           title: 'Run tests',
           name: 'bash',

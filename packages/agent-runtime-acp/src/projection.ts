@@ -10,6 +10,7 @@ import type {
   ToolCallUpdate,
   UsageUpdate
 } from '@agentclientprotocol/sdk'
+import type { ProviderMetadata } from 'ai'
 
 import {
   applyMessageParts,
@@ -27,10 +28,12 @@ import {
   type Thread,
   type ThreadContextUsage
 } from '@cherrystudio/agent-runtime'
+import { stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
 
 import { updateAcpCompactionSummary } from './compactionSummary'
 import type { AcpSessionControls } from './configuration'
 import { unavailable } from './result'
+import { projectAcpToolCall, type AcpToolCallState } from './tools'
 import type { AcpNativeMessage, AcpSessionState, AcpSubagentState } from './types'
 
 type Chunk = Parameters<RuntimeMessageStream['append']>[0][number]
@@ -345,19 +348,32 @@ export class Projection {
       this.activeMessages.add(id)
       const toolName = tool.name ?? tool.title ?? 'ACP tool'
       const input = tool.rawInput ?? {}
+      const acpState: AcpToolCallState = {
+        title: tool.title ?? toolName,
+        ...(tool.name && { name: tool.name }),
+        ...(tool.kind !== undefined && { kind: tool.kind }),
+        ...(tool.status !== undefined && { status: tool.status }),
+        ...(tool.locations && { locations: tool.locations }),
+        ...(tool.content && { content: tool.content }),
+        ...(tool.rawInput !== undefined && { rawInput: tool.rawInput }),
+        ...(tool.rawOutput !== undefined && { rawOutput: tool.rawOutput }),
+        ...(tool._meta && { _meta: tool._meta })
+      }
       const previousInput = this.emittedToolInputs.get(update.toolCallId)
       const previousOutput = this.emittedToolOutputs.get(update.toolCallId)
       const inputChanged =
         !previousInput || previousInput.toolName !== toolName || !isDeepStrictEqual(previousInput.input, input)
       const chunks: Chunk[] = []
       if (inputChanged) {
+        const canonicalTool = stripCanonicalToolOutput(projectAcpToolCall(acpState))
         this.emittedToolInputs.set(update.toolCallId, { toolName, input })
         chunks.push({
           type: 'tool-input-available',
           toolCallId: update.toolCallId,
           toolName,
           input,
-          dynamic: true
+          dynamic: true,
+          providerMetadata: { cherry: { canonicalTool } } as ProviderMetadata
         })
       }
       if (tool.status === 'completed') {
@@ -367,12 +383,14 @@ export class Projection {
             : (tool.rawOutput ?? tool.content ?? null)
         const terminal = { status: 'completed' as const, output }
         if (inputChanged || !isDeepStrictEqual(previousOutput, terminal)) {
+          const canonicalTool = stripCanonicalToolOutput(projectAcpToolCall(acpState, output))
           this.emittedToolOutputs.set(update.toolCallId, terminal)
           chunks.push({
             type: 'tool-output-available',
             toolCallId: update.toolCallId,
             output,
-            dynamic: true
+            dynamic: true,
+            providerMetadata: { cherry: { canonicalTool } } as ProviderMetadata
           })
         }
       }

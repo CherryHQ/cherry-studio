@@ -1,4 +1,4 @@
-import { isPlainRecord, nonEmptyString } from '@cherrystudio/agent-runtime/tools'
+import { flattenUnifiedDiffContent, isPlainRecord, nonEmptyString } from '@cherrystudio/agent-runtime/tools'
 import type {
   CanonicalToolCall,
   GenericToolCall,
@@ -63,36 +63,7 @@ function codexFileChangeDiffContent(
   diff: string,
   kind: PatchChangeKind['type']
 ): { oldText?: string; newText: string } {
-  if (/^@@ /m.test(diff)) {
-    const lines = diff.split(/\r?\n/)
-    const start = lines.findIndex((line) => line.startsWith('@@ '))
-    const oldLines: string[] = []
-    const newLines: string[] = []
-    for (let i = start; i < lines.length; i++) {
-      const line = lines[i]
-      if (line.startsWith('@@ ') || line === '\\ No newline at end of file') {
-        continue
-      }
-      if (line.startsWith('-')) {
-        oldLines.push(line.slice(1))
-      } else if (line.startsWith('+')) {
-        newLines.push(line.slice(1))
-      } else if (line.startsWith(' ')) {
-        const text = line.slice(1)
-        oldLines.push(text)
-        newLines.push(text)
-      } else {
-        oldLines.push(line)
-        newLines.push(line)
-      }
-    }
-    return {
-      ...(oldLines.length > 0 && { oldText: oldLines.join('\n') }),
-      newText: kind === 'delete' ? '' : newLines.join('\n')
-    }
-  }
-  if (kind === 'delete') return { oldText: diff, newText: '' }
-  return { newText: diff }
+  return flattenUnifiedDiffContent(diff, { isDelete: kind === 'delete' })
 }
 
 function formatCommandExecution(
@@ -338,6 +309,18 @@ function formatWebSearch(
       : undefined
   const status = mapCodexStatus(undefined, options.complete || Boolean(outputItem?.results?.length), options.failed)
   const results = outputItem?.results ?? item.results
+
+  if (item.action && (item.action.type === 'openPage' || item.action.type === 'findInPage') && actionUrl) {
+    return {
+      kind: 'web_fetch',
+      rawName: 'webSearch',
+      title: truncateText(actionUrl ?? query) ?? 'Web Fetch',
+      status,
+      url: actionUrl,
+      ...(query && { prompt: query }),
+      ...(results != null && { output: results })
+    }
+  }
 
   return {
     kind: 'web_search',

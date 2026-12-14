@@ -4,6 +4,7 @@ import {
   type CanonicalToolCall,
   type GenericToolCall,
   nonEmptyString,
+  parseUnifiedDiffHunks,
   type ToolCallStatus,
   type ToolTodoItem
 } from '@cherrystudio/agent-runtime/tools'
@@ -75,12 +76,16 @@ export function projectCursorToolCall(toolCall: CursorToolCall): CanonicalToolCa
     case 'edit': {
       const filePath = nonEmptyString(toolCall.args.path)
       const diffString = toolCall.result?.status === 'success' ? toolCall.result.value.diffString : undefined
+      const hunks = diffString !== undefined ? parseUnifiedDiffHunks(diffString) : undefined
+      const singleHunk = hunks?.length === 1 ? hunks[0] : undefined
       return {
         kind: 'edit',
         rawName,
         ...(status && { status }),
         ...(filePath && { filePath }),
-        ...(diffString !== undefined && { hunks: [{ newString: diffString }] }),
+        ...(singleHunk?.oldString !== undefined && { oldString: singleHunk.oldString }),
+        ...(singleHunk && { newString: singleHunk.newString }),
+        ...(hunks && hunks.length > 0 && { hunks }),
         ...(output !== undefined && { output })
       }
     }
