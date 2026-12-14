@@ -19,12 +19,7 @@ import { doctorFixMeta } from '@shared/utils/doctor'
 import { isCredentialFieldKey, redactDeep, redactSecretText, redactSecretTokens } from '@shared/utils/redaction'
 
 /** Entities whose PATCH handlers already whitelist mutable fields and never accept credentials. */
-const DATA_API_PATCH_PATHS: readonly RegExp[] = [
-  /^\/providers\/[^/]+$/,
-  /^\/mcp-servers\/[^/]+$/,
-  /^\/assistants\/[^/]+$/,
-  /^\/agents\/[^/]+$/
-]
+const DATA_API_PATCH_PATHS: readonly RegExp[] = [/^\/providers\/[^/]+$/, /^\/mcp-servers\/[^/]+$/, /^\/agents\/[^/]+$/]
 
 const credentialFreeUrl = z.string().refine(
   (value) => {

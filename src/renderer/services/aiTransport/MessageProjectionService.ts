@@ -338,26 +338,22 @@ export class MessageProjectionService {
         : undefined
     }
     bindDetailOwner(null)
-    const stopDataChanges = dataApiService.onDataChanged(
-      ['/agent-sessions/:sessionId/messages', '/topics/:topicId/messages'],
-      (effects) => {
-        const owner = detailOwner
-        if (!owner) return
-        const endpoint = owner.sessionId ? '/agent-sessions/:sessionId/messages' : '/topics/:topicId/messages'
-        const ids = new Set<string>()
-        for (const effect of effects) {
-          if (effect.endpoint !== endpoint) continue
-          const scopedId = owner.sessionId ? effect.routeParams?.sessionId : effect.routeParams?.topicId
-          if (scopedId !== undefined && scopedId !== (owner.sessionId ?? owner.topicId)) continue
-          if (effect.kind !== 'projection' || !effect.entityIds) {
-            toolResultService.invalidateTopic(owner.topicId)
-            return
-          }
-          for (const id of effect.entityIds) ids.add(id)
+    const stopDataChanges = dataApiService.onDataChanged(['/agent-sessions/:sessionId/messages'], (effects) => {
+      const owner = detailOwner
+      if (!owner?.sessionId) return
+      const ids = new Set<string>()
+      for (const effect of effects) {
+        if (effect.endpoint !== '/agent-sessions/:sessionId/messages') continue
+        const scopedId = effect.routeParams?.sessionId
+        if (scopedId !== undefined && scopedId !== owner.sessionId) continue
+        if (effect.kind !== 'projection' || !effect.entityIds) {
+          toolResultService.invalidateTopic(owner.topicId)
+          return
         }
-        for (const id of ids) toolResultService.invalidateMessage(owner.topicId, id)
+        for (const id of effect.entityIds) ids.add(id)
       }
-    )
+      for (const id of ids) toolResultService.invalidateMessage(owner.topicId, id)
+    })
     let subscriptionId = ''
     let disposed = false
     let loading = false
