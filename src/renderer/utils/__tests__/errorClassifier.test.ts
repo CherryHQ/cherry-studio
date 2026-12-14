@@ -221,6 +221,56 @@ describe('classifyError', () => {
     })
   })
 
+  const piRefusal = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
+
+  it.each([
+    [null, `HTTP 400: ${piRefusal}`],
+    [null, `400: ${piRefusal}`],
+    ['StreamError', `Error code: 400 - ${piRefusal}`],
+    [
+      null,
+      'HTTP 400: Model "deepseek-flash" on provider "deepseek" cannot be routed through the internal gateway for pi agents'
+    ]
+  ] as const)('classifies a streamed provider rejection as bad_request (%s, %s)', (name, message) => {
+    const error = makeError({ name, message, streamStage: 'response-stream' })
+    expect(classifyError(error, 'openai')).toEqual({
+      category: 'bad_request',
+      i18nKey: 'error.diagnosis.bad_request',
+      navTarget: '/settings/provider?id=openai'
+    })
+  })
+
+  it.each([
+    { name: null, message: piRefusal },
+    {
+      name: 'StreamError',
+      message: 'Provider "network-proxy HTTP 400: local" cannot be routed through the internal gateway for pi agents'
+    },
+    { errorSource: 'local', message: `HTTP 400: ${piRefusal}` }
+  ] as const)('keeps local Pi refusals generic ($message)', (refusal) => {
+    const error = makeError({ ...refusal, streamStage: 'response-stream' })
+    expect(classifyError(error, 'openai')).toEqual({
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.unknown',
+      navTarget: null
+    })
+  })
+
+  it.each([
+    [401, 'auth'],
+    [403, 'permission'],
+    [404, 'model'],
+    [429, 'rate_limit'],
+    [503, 'server']
+  ] as const)('preserves structured HTTP %i over a 400-prefixed Pi refusal', (statusCode, category) => {
+    const error = makeError({ statusCode, message: `HTTP 400: ${piRefusal}`, streamStage: 'response-stream' })
+    expect(classifyError(error, 'openai')).toEqual({
+      category,
+      i18nKey: `error.diagnosis.${category}`,
+      navTarget: category === 'server' ? null : '/settings/provider?id=openai'
+    })
+  })
+
   it.each([
     [401, 'auth'],
     [429, 'rate_limit'],
