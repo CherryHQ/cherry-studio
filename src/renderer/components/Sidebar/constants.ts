@@ -1,4 +1,4 @@
-import { isMac } from '@renderer/utils/platform'
+import { isMac, isWin } from '@renderer/utils/platform'
 
 import type { SidebarLayout } from './types'
 
@@ -14,7 +14,7 @@ export const SIDEBAR_ICON_PRESENTATION = {
 } as const
 
 export function isSidebarAccountInFooter(): boolean {
-  return isMac
+  return isMac || isWin
 }
 
 export function getSidebarLayout(width: number): SidebarLayout {

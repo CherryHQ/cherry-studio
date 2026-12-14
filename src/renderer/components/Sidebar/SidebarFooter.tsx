@@ -2,6 +2,7 @@ import { Columns2 } from 'lucide-react'
 import React from 'react'
 
 import { Button } from '@cherrystudio/ui'
+import { isWin } from '@renderer/utils/platform'
 
 import { UserAvatar } from './primitives'
 import { SidebarTooltip } from './Tooltip'
@@ -47,6 +48,7 @@ function IconFooter({ user, userAction, actions, extensionsLabel, onExtensionsCl
       <UserAvatar user={user} className="size-6.5" />
     </Button>
   ) : null
+  const userTrigger = userButton ? (renderUserTrigger?.(userButton) ?? userButton) : null
 
   return (
     <div className="flex flex-col items-center gap-1 px-1.5 pt-2 pb-2.5 [-webkit-app-region:no-drag]">
@@ -65,9 +67,7 @@ function IconFooter({ user, userAction, actions, extensionsLabel, onExtensionsCl
       )}
       {actions}
       {userAction}
-      {userButton && user ? (
-        <SidebarTooltip content={user.name}>{renderUserTrigger?.(userButton) ?? userButton}</SidebarTooltip>
-      ) : null}
+      {user && userTrigger && !isWin ? <SidebarTooltip content={user.name}>{userTrigger}</SidebarTooltip> : userTrigger}
     </div>
   )
 }

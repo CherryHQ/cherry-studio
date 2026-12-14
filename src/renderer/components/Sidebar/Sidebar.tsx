@@ -6,7 +6,7 @@ import { Button, MenuItem } from '@cherrystudio/ui'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useLeadingWindowControlsOverlay } from '@renderer/hooks/useLeadingWindowControlsOverlay'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
-import { isMac, isWin } from '@renderer/utils/platform'
+import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 
 import {
@@ -23,6 +23,7 @@ import type { ResolvedSidebarEntry, SidebarUser } from './types'
 import { useSidebarResize } from './useSidebarResize'
 
 const FLOATING_SIDEBAR_ANIMATION_MS = 200
+const SIDEBAR_TOP_PADDING = 'pt-[var(--shell-content-inset,0.375rem)]'
 
 export interface SidebarProps {
   width: number
@@ -97,7 +98,12 @@ function SidebarAccountHeader({
   )
 
   return (
-    <div className={cn('flex shrink-0 items-center pt-1', iconOnly ? 'justify-center pb-1' : 'px-2 pb-0.5')}>
+    <div
+      className={cn(
+        'flex shrink-0 items-center',
+        SIDEBAR_TOP_PADDING,
+        iconOnly ? 'justify-center pb-1' : 'px-2 pb-0.5'
+      )}>
       {renderUserTrigger?.(trigger) ?? trigger}
     </div>
   )
@@ -139,7 +145,6 @@ export function Sidebar({
   const floatingPointerInsideRef = useRef(false)
   const layout = getSidebarLayout(width)
   const showUserInFooter = isSidebarAccountInFooter()
-  const alignWithTabs = isWin || (isMac && isFullscreen)
   const showFooter = Boolean(
     extensionsLabel || onExtensionsClick || actions || userAction || (showUserInFooter && user)
   )
@@ -358,7 +363,8 @@ export function Sidebar({
       <div
         className={cn(
           'min-h-0 flex-1 overflow-y-auto pb-1 [&::-webkit-scrollbar]:hidden',
-          alignWithTabs && !header ? 'pt-(--shell-tab-top)' : showUserInFooter && 'pt-1'
+          !isMac && !header && SIDEBAR_TOP_PADDING,
+          isMac && (isFullscreen ? 'pt-(--shell-tab-top)' : 'pt-1')
         )}>
         <SidebarList layout={layout} {...listProps} />
         {emptyState}

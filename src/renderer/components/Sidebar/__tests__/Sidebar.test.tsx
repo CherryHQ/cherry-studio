@@ -263,13 +263,12 @@ describe('Sidebar resize handle', () => {
     expect(setWidth).toHaveBeenLastCalledWith(SIDEBAR_FULL_THRESHOLD)
   })
 
-  describe.each(['Windows', 'Linux'] as const)('%s account placement', (platform) => {
+  describe('Linux account placement', () => {
     it.each([
       { name: 'icon', width: SIDEBAR_ICON_WIDTH, isFloating: false },
       { name: 'full', width: SIDEBAR_FULL_THRESHOLD, isFloating: false },
       { name: 'floating', width: 0, isFloating: true }
     ])('renders the $name account entry before shortcuts and footer actions', async ({ width, isFloating }) => {
-      uiMocks.isWin = platform === 'Windows'
       const user = userEvent.setup()
       const onAccountClick = vi.fn()
       render(
@@ -295,13 +294,14 @@ describe('Sidebar resize handle', () => {
     })
   })
 
-  describe('macOS account placement', () => {
+  describe.each(['macOS', 'Windows'] as const)('%s account placement', (platform) => {
     it.each([
       { name: 'icon', width: SIDEBAR_ICON_WIDTH, isFloating: false },
       { name: 'full', width: SIDEBAR_FULL_THRESHOLD, isFloating: false },
       { name: 'floating', width: 0, isFloating: true }
     ])('keeps the $name account entry after navigation and settings', ({ width, isFloating }) => {
-      uiMocks.isMac = true
+      uiMocks.isMac = platform === 'macOS'
+      uiMocks.isWin = platform === 'Windows'
       const props = {
         width,
         setWidth: vi.fn(),

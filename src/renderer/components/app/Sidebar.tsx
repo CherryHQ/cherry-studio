@@ -1,5 +1,5 @@
 import { arrayMove } from '@dnd-kit/helpers'
-import { CircleOff, ExternalLink, LoaderCircle, Settings, WifiOff } from 'lucide-react'
+import { CircleOff, ExternalLink, LoaderCircle, WifiOff } from 'lucide-react'
 import type { ReactElement, Ref } from 'react'
 import {
   startTransition,
@@ -13,7 +13,7 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, DropdownMenuTrigger, Tooltip } from '@cherrystudio/ui'
+import { DropdownMenuTrigger } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
 import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
@@ -21,7 +21,6 @@ import { OpenInNewWindowIcon } from '@renderer/components/icons/WindowIcons'
 import useAvatar from '@renderer/hooks/useAvatar'
 import { useCherryCloudSubscribeReminder } from '@renderer/hooks/useCherryCloudPlans'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { isLaunchpadSidebarShortcut } from '@renderer/utils/sidebar'
 
@@ -36,7 +35,6 @@ import {
   type ResolvedSidebarEntry,
   type SidebarIconPresentation,
   type SidebarUser,
-  type SidebarVisibleLayout,
   Sidebar as UISidebar
 } from '../Sidebar'
 import {
@@ -251,33 +249,11 @@ export default function Sidebar({
     [entries, reorder, setOptimisticEntryOrder, shortcuts]
   )
 
-  const settingsLabel = t('settings.title')
   const sidebarProps = {
     isFullscreen,
     entries,
     emptyHint: t('sidebar.empty_hint', { launchpad: t('title.launchpad') }),
     user: sidebarUser,
-    actions:
-      !showUserInFooter && layout !== 'hidden'
-        ? (footerLayout: SidebarVisibleLayout) => (
-            <Tooltip content={settingsLabel} placement="right" delay={400} fullWidthTrigger={footerLayout === 'full'}>
-              <Button
-                type="button"
-                variant="ghost"
-                size={footerLayout === 'icon' ? 'icon' : 'default'}
-                aria-label={settingsLabel}
-                onClick={() => openSettingsTab()}
-                className={
-                  footerLayout === 'icon'
-                    ? 'shell-navigation-item size-9 rounded-full'
-                    : 'shell-navigation-item flex w-full items-center justify-start gap-2.5 rounded-full px-2.5 py-1.75 text-[13px]'
-                }>
-                <Settings className="size-4.5" strokeWidth={1.6} />
-                {footerLayout === 'full' && <span>{settingsLabel}</span>}
-              </Button>
-            </Tooltip>
-          )
-        : undefined,
     userAction: layout === 'full' ? <AppUpdateButton placement="top" /> : undefined,
     renderUserTrigger: renderSidebarUserTrigger,
     onEntriesReorder: handleReorder

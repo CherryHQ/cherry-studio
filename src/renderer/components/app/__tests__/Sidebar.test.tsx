@@ -21,7 +21,6 @@ const mocks = vi.hoisted(() => ({
   registryResolve: vi.fn(),
   remove: vi.fn(),
   reorder: vi.fn(),
-  openSettingsTab: vi.fn(),
   setSidebarWidth: vi.fn(),
   lastVisibleWidth: 50,
   setLastVisibleWidth: vi.fn(),
@@ -65,7 +64,6 @@ vi.mock('@renderer/hooks/useOpenReleaseNotes', () => ({ useOpenReleaseNotes: () 
 vi.mock('@renderer/hooks/useSidebarShortcuts', () => ({
   useSidebarShortcuts: () => ({ shortcuts: mocks.shortcuts, remove: mocks.remove, reorder: mocks.reorder })
 }))
-vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: mocks.openSettingsTab }))
 vi.mock('../sidebarShortcuts', () => ({
   useSidebarNavigationSnapshot: () => ({ url: '/' }),
   useResolvedSidebarShortcuts: () => mocks.resolutions,
@@ -287,7 +285,7 @@ describe('app Sidebar', () => {
   })
 
   describe.each(['macOS', 'Windows', 'Linux'] as const)('%s sidebar settings', (platform) => {
-    it.each([170, 50, 0])('keeps the account menu and exposes settings as appropriate at width %s', async (width) => {
+    it.each([170, 50, 0])('uses the account menu without a separate settings button at width %s', async (width) => {
       mocks.isMac = platform === 'macOS'
       mocks.isWin = platform === 'Windows'
       mocks.sidebarWidth = width
@@ -295,13 +293,7 @@ describe('app Sidebar', () => {
       render(<Sidebar isFullscreen={mocks.isMac} />)
       if (width === 0) fireEvent.mouseEnter(screen.getByTestId('docked-sidebar'))
       const sidebar = screen.getByTestId(width === 0 ? 'floating-sidebar' : 'docked-sidebar')
-      if (mocks.isMac || width === 0) {
-        expect(within(sidebar).queryByRole('button', { name: 'settings.title' })).not.toBeInTheDocument()
-      } else {
-        const footer = within(sidebar).getByTestId('sidebar-footer-user')
-        await user.click(within(footer).getByRole('button', { name: 'settings.title' }))
-        expect(mocks.openSettingsTab).toHaveBeenCalledOnce()
-      }
+      expect(within(sidebar).queryByRole('button', { name: 'settings.title' })).not.toBeInTheDocument()
       await user.click(within(sidebar).getByRole('button', { name: 'User' }))
       expect(screen.getByLabelText('sidebar.account_menu')).toBeVisible()
     })
