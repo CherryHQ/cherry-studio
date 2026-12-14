@@ -9,7 +9,7 @@ export enum ProcessState {
   Crashed = 'crashed'
 }
 
-export interface ProcessLogLine {
+export interface ProcessLogChunk {
   processId: string
   stream: 'stdout' | 'stderr'
   data: string

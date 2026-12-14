@@ -878,7 +878,7 @@ describe('DeepSeekHarnessService', () => {
     expect(mocks.execFile).toHaveBeenCalledWith(
       'taskkill',
       ['/PID', String(child.pid), '/T', '/F'],
-      { windowsHide: true },
+      { windowsHide: true, timeout: expect.any(Number), killSignal: 'SIGKILL' },
       expect.any(Function)
     )
     expect(processKill).not.toHaveBeenCalled()

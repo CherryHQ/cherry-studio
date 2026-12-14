@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('child_process', () => ({ spawn: vi.fn() }))
 vi.mock('@main/utils/processRunner', () => ({
   crossPlatformSpawn: vi.fn(),
-  terminateProcessTree: vi.fn(),
+  terminateProcessTree: vi.fn(async () => {}),
   waitForProcessExit: vi.fn(
     (child: EventEmitter, timeoutMs: number) =>
       new Promise<boolean>((resolve) => {
@@ -230,32 +230,46 @@ describe('ChildProcessHandle', () => {
       expect(handle.pid).toBeUndefined()
     })
 
-    it('sets state to Crashed on error event', async () => {
-      const mockCp = createMockChildProcess()
-      mockSpawn.mockReturnValue(mockCp)
-
-      const handle = new ChildProcessHandle({ id: 'err-proc', command: 'bad' })
+    it('keeps ownership after a running or stopping error until the actual exit', async () => {
+      const child = createMockChildProcess()
+      mockSpawn.mockReturnValue(child)
+      const handle = new ChildProcessHandle({ id: 'send-error', command: 'node' })
+      handle.onExited = vi.fn()
+      handle.onError = vi.fn()
       await handle.start()
-
-      mockCp.emit('error', new Error('spawn failed'))
-
-      expect(handle.state).toBe('crashed')
-      expect(handle.pid).toBeUndefined()
+      child.emit('error', new Error('send failed'))
+      expect(handle.state).toBe('running')
+      expect(handle.pid).toBe(child.pid)
+      const stopped = handle.stop()
+      child.emit('error', new Error('kill failed'))
+      expect(handle.state).toBe('stopping')
+      expect(handle.onExited).not.toHaveBeenCalled()
+      expect(handle.onError).toHaveBeenCalledTimes(2)
+      child.emit('exit', null, 'SIGTERM')
+      await stopped
+      expect(handle.onExited).toHaveBeenCalledExactlyOnceWith(null, 'SIGTERM')
     })
 
-    it('calls onExited with (null, null) when error event fires', async () => {
-      const mockCp = createMockChildProcess()
-      mockSpawn.mockReturnValue(mockCp)
-
-      const handle = new ChildProcessHandle({ id: 'err-exited-proc', command: 'bad' })
-      const onExited = vi.fn()
-      handle.onExited = onExited
-
+    it('drains buffered output until restart and ignores late events from the previous child', async () => {
+      const old = createMockChildProcess(101)
+      const next = createMockChildProcess(102)
+      mockSpawn.mockReturnValueOnce(old).mockReturnValueOnce(next)
+      const handle = new ChildProcessHandle({ id: 'reuse', command: 'node' })
+      handle.onExited = vi.fn()
+      handle.onLog = vi.fn()
+      handle.onError = vi.fn()
       await handle.start()
-      mockCp.emit('error', new Error('ENOENT spawn failed'))
-
-      expect(onExited).toHaveBeenCalledOnce()
-      expect(onExited).toHaveBeenCalledWith(null, null)
+      old.emit('exit', 0, null)
+      old.stdout.emit('data', Buffer.from('tail'))
+      await handle.start()
+      old.stderr.emit('data', Buffer.from('stale'))
+      old.emit('error', new Error('late'))
+      old.emit('close', 0, null)
+      expect(handle.state).toBe('running')
+      expect(handle.pid).toBe(102)
+      expect(handle.onExited).toHaveBeenCalledOnce()
+      expect(handle.onError).not.toHaveBeenCalled()
+      expect(handle.onLog).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ data: 'tail' }))
     })
 
     it('delegates sensitive process errors to the consumer without logging them centrally', async () => {
@@ -343,10 +357,34 @@ describe('ChildProcessHandle', () => {
       await handle.start()
 
       const stopPromise = handle.stop()
-      expect(mockTerminateProcessTree).toHaveBeenCalledWith(mockCp, false, 'tree-proc')
+      expect(mockTerminateProcessTree).toHaveBeenCalledWith(mockCp, false, 'tree-proc', 3000)
 
       mockCp.emit('close', 0, null)
       await stopPromise
+    })
+
+    it('bounds a stuck tree signal and leaves the child available for retry', async () => {
+      vi.useFakeTimers()
+      const child = createMockChildProcess()
+      mockSpawn.mockReturnValueOnce(child)
+      const handle = new ChildProcessHandle({ id: 'stuck', command: 'node', detached: true, killTimeoutMs: 1000 })
+      await handle.start()
+      mockTerminateProcessTree.mockImplementation(() => new Promise(() => {}))
+      try {
+        const failed = vi.fn()
+        const stopped = handle.stop().catch(failed)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(failed).toHaveBeenCalledOnce()
+        await stopped
+        expect(handle.pid).toBe(child.pid)
+        expect(handle.state).toBe('stopping')
+      } finally {
+        mockTerminateProcessTree.mockReset()
+      }
+      const retry = handle.stop()
+      child.emit('exit', 0, null)
+      await retry
+      expect(handle.state).toBe('stopped')
     })
 
     it('sends SIGKILL after killTimeoutMs', async () => {
@@ -449,7 +487,7 @@ describe('ChildProcessHandle', () => {
   })
 
   describe('log events', () => {
-    it('emits log lines via onLog callback', async () => {
+    it('emits output chunks via onLog callback', async () => {
       const mockCp = createMockChildProcess()
       mockSpawn.mockReturnValue(mockCp)
 

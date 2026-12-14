@@ -4,35 +4,29 @@ import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 
 import { ChildProcessHandle } from './ChildProcessHandle'
+import { ProcessRegistry } from './ProcessRegistry'
 import type { ChildProcessOptions } from './types'
 import { ProcessState } from './types'
 
 @Injectable('ProcessManager')
 @ServicePhase(Phase.WhenReady)
 export class ProcessManager extends BaseService {
-  private readonly handles = new Map<string, ChildProcessHandle>()
+  private readonly handles = new ProcessRegistry<string, ChildProcessHandle>()
   private readonly logger = loggerService.withContext('ProcessManager')
-  private acceptingProcesses = true
 
   register(options: ChildProcessOptions): ChildProcessHandle {
-    if (!this.acceptingProcesses) {
-      throw new Error('ProcessManager is not accepting new processes')
-    }
-    if (this.handles.has(options.id)) {
-      throw new Error(`Process '${options.id}' is already registered`)
-    }
-
-    const handle = new ChildProcessHandle(options, () => this.acceptingProcesses)
-    this.handles.set(options.id, handle)
+    const { id } = options
+    const handle = new ChildProcessHandle(options, () => {
+      if (this.handles.sealed) throw new Error(`Process ${id} cannot start during shutdown`)
+      if (this.handles.get(id) !== handle) throw new Error(`Process ${id} is no longer registered`)
+    })
+    this.handles.register(id, handle)
     return handle
   }
 
   spawn(id: string, command: string, args: string[], options: SpawnOptions & { env: NodeJS.ProcessEnv }): ChildProcess {
     const handle = this.register({ id, command, args, detached: options.detached, forceOnWindows: true })
-    handle.onExited = () => {
-      if (this.handles.get(id) === handle) this.handles.delete(id)
-    }
-    return handle.spawnPrepared(options)
+    return handle.spawnPrepared(options, () => this.handles.release(id, handle))
   }
 
   get(id: string): ChildProcessHandle | undefined {
@@ -61,36 +55,17 @@ export class ProcessManager extends BaseService {
       throw new Error(`Cannot unregister process '${id}': process is currently active (${handle.state})`)
     }
 
-    this.handles.delete(id)
-  }
-
-  protected async onInit(): Promise<void> {
-    this.acceptingProcesses = true
-    this.logger.info('ProcessManager initialized')
+    this.handles.release(id, handle)
   }
 
   protected async onStop(): Promise<void> {
-    this.acceptingProcesses = false
-    const activeHandles = Array.from(this.handles.values()).filter(
-      (handle) =>
-        !handle.skipOnStop &&
-        (handle.state === ProcessState.Starting ||
-          handle.state === ProcessState.Running ||
-          handle.state === ProcessState.Stopping)
-    )
-
-    this.logger.info(`Stopping ${activeHandles.length} active process(es)`)
-
-    await Promise.all(
-      activeHandles.map(async (handle) => {
-        try {
-          await handle.stop()
-        } catch (err) {
-          this.logger.error(`Failed to stop process '${handle.id}'`, err as Error)
-        }
-      })
-    )
-
-    this.logger.info('All processes stopped')
+    await this.handles.seal(async (handle) => {
+      if (handle.skipOnStop) return
+      try {
+        await handle.stop()
+      } catch (err) {
+        this.logger.error(`Failed to stop process '${handle.id}'`, err as Error)
+      }
+    })
   }
 }

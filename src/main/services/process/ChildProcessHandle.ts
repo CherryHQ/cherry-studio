@@ -5,7 +5,7 @@ import { isWin } from '@main/core/platform'
 import { crossPlatformSpawn, terminateProcessTree, waitForProcessExit } from '@main/utils/processRunner'
 import { getShellEnv } from '@main/utils/shellEnv'
 
-import type { ChildProcessOptions, ProcessLogLine } from './types'
+import type { ChildProcessOptions, ProcessLogChunk } from './types'
 import { DEFAULT_KILL_TIMEOUT_MS, ProcessState } from './types'
 
 class ProcessStartCancelledError extends Error {}
@@ -16,23 +16,24 @@ export class ChildProcessHandle {
   private _state: ProcessState = ProcessState.Idle
   private _pid: number | undefined = undefined
   private _process: ChildProcess | undefined = undefined
-  private _exited = false
+  private generation = 0
   private _startPromise: Promise<void> | undefined = undefined
   private _cancelStart: (() => void) | undefined = undefined
   private _stopPromise: Promise<void> | undefined = undefined
   private readonly def: ChildProcessOptions
-  private readonly canStart: () => boolean
+  private readonly assertCanStart?: () => void
+  private releasePrepared?: () => void
   private readonly logger: ReturnType<typeof loggerService.withContext>
 
   onStarted: ((pid: number) => void) | undefined = undefined
   onExited: ((code: number | null, signal: NodeJS.Signals | null) => void) | undefined = undefined
   onError: ((error: Error) => void) | undefined = undefined
-  onLog: ((line: ProcessLogLine) => void) | undefined = undefined
+  onLog: ((chunk: ProcessLogChunk) => void) | undefined = undefined
 
-  constructor(def: ChildProcessOptions, canStart: () => boolean = () => true) {
+  constructor(def: ChildProcessOptions, assertCanStart?: () => void) {
     this.def = def
     this.id = def.id
-    this.canStart = canStart
+    this.assertCanStart = assertCanStart
     this.logger = loggerService.withContext(`Process:${def.id}`)
   }
 
@@ -55,13 +56,11 @@ export class ChildProcessHandle {
     if (this._state === ProcessState.Running || this._state === ProcessState.Stopping) {
       throw new Error(`Process ${this.id} is already running (state: ${this._state})`)
     }
-    if (!this.canStart()) {
-      throw new Error(`Process ${this.id} cannot start during shutdown`)
-    }
+    this.assertCanStart?.()
 
     this.logger.info(`Starting process: ${this.def.command}`)
     this._state = ProcessState.Starting
-    this._exited = false
+    this.generation++
 
     let cancelStart!: () => void
     const cancelled = new Promise<never>((_, reject) => {
@@ -81,104 +80,101 @@ export class ChildProcessHandle {
   }
 
   // Owners with a complete environment need the streams immediately for readiness probes.
-  spawnPrepared(options: SpawnOptions & { env: NodeJS.ProcessEnv }): ChildProcess {
-    if (!this.canStart() || this._state !== ProcessState.Idle) throw new Error(`Cannot spawn ${this.id}`)
+  spawnPrepared(options: SpawnOptions & { env: NodeJS.ProcessEnv }, release: () => void): ChildProcess {
+    this.assertCanStart?.()
+    if (this._state !== ProcessState.Idle) throw new Error(`Cannot spawn ${this.id}`)
+    this.releasePrepared = release
     this._state = ProcessState.Starting
-    try {
-      const child = this.spawnChild(options, true)
-      this._startPromise = this.waitForSpawn(child)
-      // The owner consumes startup errors through the child's error event.
-      void this._startPromise.catch(() => {})
-      return child
-    } catch (error) {
-      this.handleProcessExit(null, null)
-      throw error
-    }
-  }
-
-  private spawnChild(options: SpawnOptions & { env: NodeJS.ProcessEnv }, ownerObservesStreams = false): ChildProcess {
-    const child = crossPlatformSpawn(this.def.command, this.def.args ?? [], options)
-    this._process = child
-    this.registerProcessListeners(child, ownerObservesStreams)
+    const { child, started } = this.spawnChild(options, true)
+    this._startPromise = started
+    // The owner consumes startup errors through the child's error event.
+    void started.catch(() => {})
     return child
   }
 
   private async startProcess(cancelled: Promise<never>): Promise<void> {
-    let child: ChildProcess
+    let shellEnv: NodeJS.ProcessEnv
     try {
-      const shellEnv = await Promise.race([getShellEnv(), cancelled])
-      const env = this.def.env ? { ...shellEnv, ...this.def.env } : shellEnv
-      for (const name of Object.keys(env)) {
-        if (env[name] === undefined) delete env[name]
-      }
-      child = this.spawnChild({
+      shellEnv = await Promise.race([getShellEnv(), cancelled])
+    } catch (err) {
+      if (err instanceof ProcessStartCancelledError) this._state = ProcessState.Stopped
+      else this.failStartup(err as Error)
+      throw err
+    }
+    const env = { ...shellEnv, ...this.def.env }
+    for (const name of Object.keys(env)) {
+      if (env[name] === undefined) delete env[name]
+    }
+    const { child, started } = this.spawnChild(
+      {
         cwd: this.def.cwd,
         env,
         detached: this.def.detached,
         stdio: this.def.stdio
-      })
-      if (this.def.detached) child.unref()
-
-      await this.waitForSpawn(child)
-    } catch (err) {
-      if (err instanceof ProcessStartCancelledError) {
-        this._state = ProcessState.Stopped
-      } else if (!this._exited) {
-        this.handleProcessError(err as Error)
-      }
-      throw err
-    }
+      },
+      false
+    )
+    if (this.def.detached) child.unref()
+    await started
   }
 
-  private waitForSpawn(child: ChildProcess): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const onSpawn = () => {
-        child.off('error', onStartupError)
-        this._state = ProcessState.Running
-        const pid = child.pid
-        this._pid = pid
-        if (pid !== undefined) {
-          this.logger.info(`Process started with pid ${pid}`)
-          const onStarted = this.onStarted
-          this.invokeCallback('onStarted', onStarted ? () => onStarted(pid) : undefined)
+  private spawnChild(options: SpawnOptions & { env: NodeJS.ProcessEnv }, ownerObservesStreams: boolean) {
+    let child: ChildProcess
+    try {
+      child = crossPlatformSpawn(this.def.command, this.def.args ?? [], options)
+    } catch (error) {
+      this.failStartup(error as Error, ownerObservesStreams)
+      throw error
+    }
+
+    this._process = child
+    const generation = this.generation
+    if (!ownerObservesStreams) {
+      // A child may drain after exit, but its output must never enter a replacement's stream.
+      for (const stream of ['stdout', 'stderr'] as const) {
+        child[stream]?.on('data', (data: Buffer) => {
+          if (this.generation === generation) this.handleLog(stream, data)
+        })
+      }
+    }
+    const started = new Promise<void>((resolve, reject) => {
+      const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+        if (this._process !== child) return
+        if (this._state === ProcessState.Starting) reject(new Error(`Process ${this.id} exited before spawn`))
+        this.handleProcessExit(code, signal)
+      }
+      child.once('exit', onExit)
+      child.once('close', onExit)
+      child.on('error', (error) => {
+        if (this._process !== child) return
+        if (this._state === ProcessState.Starting) {
+          reject(error)
+          this.failStartup(error, ownerObservesStreams)
+        } else if (!ownerObservesStreams) {
+          // Failed sends and signals do not establish process exit.
+          this.reportError(error)
         }
-        resolve()
-      }
-      const onStartupError = (err: Error) => {
-        child.off('spawn', onSpawn)
-        reject(err)
-      }
-      child.once('spawn', onSpawn)
-      child.once('error', onStartupError)
-    })
-  }
-
-  private registerProcessListeners(child: ChildProcess, ownerObservesStreams: boolean): void {
-    child.once('exit', (code, signal) => this.handleProcessExit(code, signal))
-    child.once('close', (code, signal) => {
-      if (this._process === child) this.handleProcessExit(code, signal)
-    })
-    if (ownerObservesStreams) {
-      // The owner handles diagnostics. A failed send after spawn does not mean the child exited.
-      child.on('error', () => {
-        if (this._process === child && this._state === ProcessState.Starting) this.handleProcessExit(null, null)
       })
-      return
-    }
-    child.stdout?.on('data', (data: Buffer) => this.handleLog('stdout', data))
-    child.stderr?.on('data', (data: Buffer) => this.handleLog('stderr', data))
-    child.on('error', (err) => this.handleProcessError(err))
+      child.once('spawn', () => {
+        if (this._process !== child || this._state !== ProcessState.Starting) return
+        this._state = ProcessState.Running
+        this._pid = child.pid
+        const pid = child.pid
+        const onStarted = this.onStarted
+        if (pid !== undefined && onStarted) this.invokeCallback('onStarted', () => onStarted(pid))
+        resolve()
+      })
+    })
+    return { child, started }
   }
 
-  private handleLog(stream: ProcessLogLine['stream'], data: Buffer): void {
-    const line: ProcessLogLine = { processId: this.id, stream, data: data.toString(), timestamp: Date.now() }
+  private handleLog(stream: ProcessLogChunk['stream'], data: Buffer): void {
+    const chunk: ProcessLogChunk = { processId: this.id, stream, data: data.toString(), timestamp: Date.now() }
     const onLog = this.onLog
-    this.invokeCallback('onLog', onLog ? () => onLog(line) : undefined)
+    this.invokeCallback('onLog', onLog ? () => onLog(chunk) : undefined)
   }
 
   private handleProcessExit(code: number | null, signal: NodeJS.Signals | null): void {
-    if (this._exited) return
-    this._exited = true
     this._pid = undefined
     this._process = undefined
 
@@ -193,21 +189,21 @@ export class ChildProcessHandle {
       this.logger.info(`Process exited cleanly (code=${code})`)
     }
 
+    this.releasePrepared?.()
+    this.releasePrepared = undefined
     const onExited = this.onExited
     this.invokeCallback('onExited', onExited ? () => onExited(code, signal) : undefined)
   }
 
-  private handleProcessError(err: Error): void {
+  private reportError(error: Error): void {
     const onError = this.onError
-    this.invokeCallback('onError', onError ? () => onError(err) : undefined)
-    if (this._exited) return
-    this._exited = true
-    this._state = ProcessState.Crashed
-    this._pid = undefined
-    this._process = undefined
-    if (!onError) this.logger.error(`Process error: ${err.message}`, err)
-    const onExited = this.onExited
-    this.invokeCallback('onExited', onExited ? () => onExited(null, null) : undefined)
+    if (onError) this.invokeCallback('onError', () => onError(error))
+    else this.logger.error(`Process error: ${error.message}`, error)
+  }
+
+  private failStartup(error: Error, ownerObservesStreams = false): void {
+    if (!ownerObservesStreams) this.reportError(error)
+    this.handleProcessExit(null, null)
   }
 
   private invokeCallback(name: string, callback: (() => void) | undefined): void {
@@ -258,41 +254,40 @@ export class ChildProcessHandle {
   }
 
   private async stopProcess(child: ChildProcess): Promise<void> {
-    const killTimeoutMs = this.def.killTimeoutMs ?? DEFAULT_KILL_TIMEOUT_MS
-    const deadline = Date.now() + killTimeoutMs
-    if (isWin && this.def.forceOnWindows) {
-      const exited = waitForProcessExit(child, killTimeoutMs)
-      await this.signalProcess(child, true)
-      if (!(await exited)) throw new Error(`Process ${this.id} did not exit after forced termination`)
-      return
+    const budget = this.def.killTimeoutMs ?? DEFAULT_KILL_TIMEOUT_MS
+    const deadline = Date.now() + budget
+    if (!(isWin && this.def.forceOnWindows)) {
+      if (await this.signalAndWait(child, false, Math.floor(budget * 0.75))) return
     }
-    const gracefulTimeoutMs = Math.floor(killTimeoutMs * 0.75)
-
-    const gracefulExit = waitForProcessExit(child, gracefulTimeoutMs)
-    await this.signalProcess(child, false)
-    if (await gracefulExit) {
-      return
-    }
-
-    this.logger.warn(`Kill timeout reached, sending SIGKILL to pid=${this._pid ?? child.pid}`)
-    const forcedExit = waitForProcessExit(child, Math.max(0, deadline - Date.now()))
-    await this.signalProcess(child, true)
-    if (!(await forcedExit)) {
+    if (this._process !== child) return
+    const remaining = deadline - Date.now()
+    if (remaining <= 0 || !(await this.signalAndWait(child, true, remaining))) {
       throw new Error(`Process ${this.id} did not exit after forced termination`)
+    }
+  }
+
+  private async signalAndWait(child: ChildProcess, force: boolean, timeoutMs: number): Promise<boolean> {
+    const exited = waitForProcessExit(child, timeoutMs)
+    if (!isWin && !this.def.detached) {
+      child.kill(force ? 'SIGKILL' : 'SIGTERM')
+      return exited
+    }
+
+    // Bound delivery as well as exit, even if the helper's callback never arrives.
+    let timer: NodeJS.Timeout | undefined
+    const timeout = new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), timeoutMs)
+    })
+    try {
+      const delivery = terminateProcessTree(child, force, this.id, timeoutMs)
+      return await Promise.race([Promise.all([delivery, exited]).then(([, done]) => done), timeout])
+    } finally {
+      clearTimeout(timer)
     }
   }
 
   async restart(): Promise<void> {
     await this.stop()
     await this.start()
-  }
-
-  private async signalProcess(child: ChildProcess, force: boolean): Promise<void> {
-    if (isWin || this.def.detached) {
-      await terminateProcessTree(child, force, this.id)
-      return
-    }
-
-    child.kill(force ? 'SIGKILL' : 'SIGTERM')
   }
 }

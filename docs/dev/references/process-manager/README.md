@@ -16,12 +16,15 @@ Readiness probes, configuration rollback, diagnostics, and discovery of external
 
 ## Scope
 
-The current module has one process primitive:
+Each host owns a separate `ProcessRegistry`. The registry enforces unique IDs, releases only the matching entry, and closes admission before dispatching shutdown. It has no Electron or application-container dependencies. The owner supplies the stop operation and decides what confirms cleanup.
+
+Main uses the following layers:
 
 ```text
 ProcessManager (lifecycle service)
-  └── ChildProcessHandle
-        └── Node.js ChildProcess created through crossPlatformSpawn()
+  └── ProcessRegistry
+        └── ChildProcessHandle
+              └── Node.js ChildProcess created through crossPlatformSpawn()
 ```
 
 Current production owners are:
@@ -40,7 +43,7 @@ The module does not own processes whose lifecycle is already controlled by anoth
 Consumers import through the process barrel:
 
 ```ts
-import { type ChildProcessHandle, type ProcessLogLine, ProcessState } from '@main/services/process'
+import { type ChildProcessHandle, type ProcessLogChunk, ProcessState } from '@main/services/process'
 ```
 
 ### Services with a prepared environment
@@ -90,8 +93,10 @@ restart(): Promise<void>
 onStarted?: (pid: number) => void
 onExited?: (code: number | null, signal: NodeJS.Signals | null) => void
 onError?: (error: Error) => void
-onLog?: (line: ProcessLogLine) => void
+onLog?: (chunk: ProcessLogChunk) => void
 ```
+
+Each `ProcessLogChunk` carries one decoded stdout or stderr data event. It may contain part of a line or several lines. Output can drain after exit until the next start. Events from a previous launch cannot change the replacement process or feed its logs.
 
 Callbacks belong to the individual handle. `ProcessManager` does not publish a global process event hub. Registering
 `onError` also makes that consumer responsible for logging any error detail, so it can redact process-specific secrets.
@@ -130,7 +135,7 @@ const handle = pm.register({
   stdio: ['ignore', 'pipe', 'pipe']
 })
 
-handle.onLog = (line) => captureStartupDiagnostic(line)
+handle.onLog = (chunk) => captureStartupDiagnostic(chunk)
 handle.onExited = (code, signal) => handleUnexpectedExit(code, signal)
 
 try {
@@ -149,7 +154,7 @@ The registry is the ownership boundary:
 2. Once `ProcessManager` begins stopping, it rejects new registrations and registered handles reject new starts.
 3. The business service starts the handle and performs process-specific readiness checks.
 4. A failed spawn, failed readiness check, or normal service stop must end with the inactive handle unregistered.
-5. `unregister()` rejects `Starting`, `Running`, and `Stopping` handles. Stop the handle first.
+5. `unregister()` waits for a pending start. It rejects removal if the handle is still active and never removes a replacement with the same ID.
 6. `ProcessManager.onStop()` stops every active registered handle that is not marked `skipOnStop`.
 
 Do not leave a failed-readiness child registered. A later retry would correctly fail duplicate-ID registration even if the old child remained alive. A service may unregister an unexpected terminal exit immediately or clean up the terminal handle before its next registration attempt.
@@ -162,9 +167,9 @@ Do not leave a failed-readiness child registered. A later retry would correctly 
 2. Sends graceful termination and waits for 75% of `killTimeoutMs`.
 3. Sends forced termination if necessary.
 4. Uses only the remaining time in the original total deadline to confirm exit.
-5. Rejects when the child still has not exited by the deadline.
+5. Rejects if forced termination or exit remains unconfirmed at the deadline.
 
-The stop promise settles after the child emits `exit`, with `close` retained as a fallback. Lifecycle completion does not wait for inherited stdout or stderr held open by a descendant; buffered output can still arrive until those streams close. Terminal callbacks remain single-shot across `exit`, `close`, and `error`.
+The stop promise settles after the child emits `exit`, with `close` retained as a fallback. Lifecycle completion does not wait for inherited stdout or stderr held open by a descendant; buffered output can still arrive until those streams close. A startup error ends the launch. After spawn, an error reports a failed operation and the handle retains ownership until exit or close. A stop timeout leaves the handle available for retry. The deadline covers both signal delivery (including Windows `taskkill`) and the exit wait.
 
 On Windows, and for detached children on other platforms, termination targets the process tree. Prepared launches set `forceOnWindows` to skip the graceful wait for headless console trees. Non-detached Unix children receive `SIGTERM` followed by `SIGKILL`.
 

@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('child_process', () => ({ spawn: vi.fn() }))
 vi.mock('@main/utils/processRunner', () => ({
   crossPlatformSpawn: vi.fn(),
-  terminateProcessTree: vi.fn(),
+  terminateProcessTree: vi.fn(async () => {}),
   waitForProcessExit: vi.fn(
     (child: EventEmitter, timeoutMs: number) =>
       new Promise<boolean>((resolve) => {
@@ -78,6 +78,25 @@ describe('ProcessManager', () => {
     const next = manager.register({ id: 'dashboard', command: 'next' })
     child.emit('close', 0, null)
     expect(manager.get('dashboard')).toBe(next)
+  })
+
+  it('does not release a prepared process on a send error or let an old handle remove its replacement', async () => {
+    const { crossPlatformSpawn, ProcessManager } = await loadModules()
+    const manager = new ProcessManager()
+    const child = createMockChildProcess()
+    crossPlatformSpawn.mockReturnValueOnce(child)
+    manager.spawn('server', 'serve', [], { env: {} })
+    const old = manager.get('server')!
+    old.onExited = vi.fn()
+    const unregister = manager.unregister('server')
+    await Promise.resolve()
+    child.emit('error', new Error('send failed'))
+    expect(manager.get('server')?.pid).toBe(child.pid)
+    child.emit('exit', 1, null)
+    const replacement = manager.register({ id: 'server', command: 'serve' })
+    await unregister
+    expect(old.onExited).toHaveBeenCalledOnce()
+    expect(manager.get('server')).toBe(replacement)
   })
 
   it('allows retry after a prepared spawn throws', async () => {
@@ -271,10 +290,12 @@ describe('ProcessManager', () => {
       const { ProcessManager } = await loadModules()
       const manager = new ProcessManager()
 
-      manager.register({ id: 'idle-unreg', command: 'echo' })
+      const old = manager.register({ id: 'idle-unreg', command: 'echo' })
       await manager.unregister('idle-unreg')
 
       expect(manager.get('idle-unreg')).toBeUndefined()
+      manager.register({ id: 'idle-unreg', command: 'echo' })
+      await expect(old.start()).rejects.toThrow('no longer registered')
     })
 
     it('rejects unregistering a running process', async () => {
