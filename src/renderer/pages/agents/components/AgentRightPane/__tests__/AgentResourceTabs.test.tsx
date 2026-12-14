@@ -906,3 +906,30 @@ it('does not look up nested file tools when the terminal list is truncated', asy
   await act(async () => view.rerender(<App open={false} settled={['read', 'write']} />))
   expect(requests).not.toContain('terminal.list')
 })
+
+it('refreshes a cached running command when its settled Bash card mounts with the pane hidden', async () => {
+  const running = {
+    ...original,
+    kind: 'pipe',
+    shell: 'bash',
+    toolCallId: 'late-0',
+    toolTaskId: '0',
+    retention: { kind: 'turn', turnId: '1' }
+  } as const
+  resources = [running]
+  const view = render(<App open={false} />)
+  await waitFor(() => expect(screen.getByLabelText('Terminal control revision')).toHaveTextContent('0'))
+  resources = [
+    {
+      ...running,
+      revision: 2,
+      controlRevision: 1,
+      cleanup: 'confirmed',
+      process: { kind: 'exited', exitCode: 0, signal: null }
+    }
+  ]
+  view.rerender(<App open={false} settled={['bash']} />)
+  expect(screen.queryByRole('button', { name: t('terminal.run_background') })).not.toBeInTheDocument()
+  await waitFor(() => expect(screen.getByLabelText('Terminal control revision')).toHaveTextContent('1'))
+  expect(screen.getByRole('button', { name: t('terminal.output') })).toBeInTheDocument()
+})
