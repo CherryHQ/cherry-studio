@@ -1,0 +1,12 @@
+{
+  "tag": "candidate",
+  "startedAt": "2026-12-14T13:26:49.184Z",
+  "activeRailTestId": "model-selector-group-provider-cherryai",
+  "activeDescendantBeforeEnter": "_r_3l_-option-aimock-a-1797254810930%3A%3Amcv-list-34",
+  "optionId": "_r_3l_-option-aimock-a-1797254810930%3A%3Amcv-list-34",
+  "optionText": "A\nAimock List 34",
+  "listText": "A Aimock A A Aimock List 34 A Aimock List 340",
+  "contentVisibleAfterEnter": false,
+  "triggerTextAfterEnter": "A\nAimock List 34\nAimock A",
+  "selected": true
+}

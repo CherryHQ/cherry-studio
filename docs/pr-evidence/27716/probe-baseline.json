@@ -1,0 +1,12 @@
+{
+  "tag": "baseline",
+  "startedAt": "2026-12-14T13:26:42.249Z",
+  "activeRailTestId": "model-selector-group-provider-cherryai",
+  "activeDescendantBeforeEnter": null,
+  "optionId": "_r_3l_-option-aimock-a-1797254803504%3A%3Amcv-list-34",
+  "optionText": "A\nAimock List 34",
+  "listText": "A Aimock A A Aimock List 34 A Aimock List 340",
+  "contentVisibleAfterEnter": true,
+  "triggerTextAfterEnter": "Qwen\nCherryAI",
+  "selected": false
+}
