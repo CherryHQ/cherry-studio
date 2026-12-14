@@ -932,7 +932,7 @@ export const AppShellTabBar = ({
         className={cn(
           'shell-navigation relative flex h-(--app-top-chrome-height) w-full shrink-0 items-center gap-2 select-none [-webkit-app-region:drag]',
           isMacTransparentWindow ? 'bg-transparent' : 'shell-navigation-surface',
-          'pl-0'
+          isWin && !isSidebarHidden && !isFocusedTab ? 'shell-tab-bar-inset' : 'pl-0'
         )}>
         {!isMac && isSidebarHidden && !isFocusedTab && <TabBarAccountMenu align="start" />}
         {/* Tab buttons are no-drag; empty tabbar space remains available for moving the window. */}
