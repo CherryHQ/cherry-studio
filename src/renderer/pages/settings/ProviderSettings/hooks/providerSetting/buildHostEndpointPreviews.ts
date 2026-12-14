@@ -3,14 +3,32 @@
 import { formatApiHost, formatVertexApiHost, isWithTrailingSharp, validateApiHost } from '@renderer/utils/api'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { AuthConfig, Provider } from '@shared/data/types/provider'
-import { formatOllamaApiHost } from '@shared/utils/api'
+import {
+  formatApiHost as formatSharedApiHost,
+  formatOllamaApiHost,
+  withoutTrailingApiVersion,
+  withoutTrailingSlash
+} from '@shared/utils/api'
 import {
   isAzureOpenAIProvider,
   isCherryAIProvider,
-  isNewApiProvider,
   isPerplexityProvider,
   isVertexProvider
 } from '@shared/utils/provider'
+
+/**
+ * Mirrors `formatNewApiBaseURL` in `src/main/ai/provider/config.ts`: NewAPI
+ * multiplexes every protocol over one host, so the version belongs to the
+ * route (`/v1`, `/v1beta` for Gemini) and is re-derived per endpoint. A `#`
+ * terminator still opts out entirely (handled by the caller falling through
+ * to the verbatim path).
+ */
+function formatNewApiPreviewBaseURL(baseURL: string, endpointType: EndpointType): string {
+  const host = withoutTrailingApiVersion(baseURL)
+  return endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+    ? formatSharedApiHost(host, true, 'v1beta')
+    : formatSharedApiHost(host, true)
+}
 
 export function buildHostEndpointPreviews(params: {
   provider: Provider
@@ -23,15 +41,21 @@ export function buildHostEndpointPreviews(params: {
 }) {
   const { provider, authConfig, primaryEndpoint, apiHost, anthropicApiHost, providerAnthropicHost } = params
   const appendVersion = !isWithTrailingSharp(apiHost)
+  const adapterFamily = primaryEndpoint ? provider.endpointConfigs?.[primaryEndpoint]?.adapterFamily : undefined
+  const isNewApiAdapter = adapterFamily === 'newapi'
   let formattedHost: string
 
   if (primaryEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) {
     formattedHost = formatApiHost(anthropicApiHost || apiHost, appendVersion)
+  } else if (isNewApiAdapter && appendVersion) {
+    // Relay endpoints need newapi's version-prefix routing, not a verbatim host:
+    // `https://api.example.com` serves chat at `/v1/chat/completions` and
+    // Gemini at `/v1beta/...`, regardless of the version the user typed.
+    formattedHost = formatNewApiPreviewBaseURL(apiHost, primaryEndpoint)
   } else if (
     provider.id === 'copilot' ||
     isCherryAIProvider(provider) ||
     isPerplexityProvider(provider) ||
-    isNewApiProvider(provider) ||
     isAzureOpenAIProvider(provider)
   ) {
     formattedHost = formatApiHost(apiHost, false)
@@ -48,6 +72,13 @@ export function buildHostEndpointPreviews(params: {
     formattedHost = formatVertexApiHost({ apiHost, project, location })
   } else if (primaryEndpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
     formattedHost = formatApiHost(apiHost, appendVersion, 'v1beta')
+  } else if (
+    primaryEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+    withoutTrailingSlash(trim(apiHost)) === 'https://generativelanguage.googleapis.com/v1beta'
+  ) {
+    // Google serves OpenAI-compatible chat under a separate `/openai` prefix
+    // from native Gemini (`main/ai/provider/config.ts` `formatBaseURL`).
+    formattedHost = 'https://generativelanguage.googleapis.com/v1beta/openai'
   } else {
     formattedHost = formatApiHost(apiHost, appendVersion)
   }

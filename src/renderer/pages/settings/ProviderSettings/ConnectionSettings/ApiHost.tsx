@@ -2,6 +2,7 @@ import { useState } from 'react'
 
 import { useProvider, useProviderMutations, useProviderPreset } from '@renderer/hooks/useProvider'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import { isAIGatewayProvider, isAzureOpenAIProvider, isVertexProvider } from '@shared/utils/provider'
 import { getProviderHostTopology } from '@shared/utils/providerTopology'
 
 import { useProviderEndpointActions } from '../hooks/providerSetting/useProviderEndpointActions'
@@ -32,10 +33,18 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
   // Factory-default host for the primary endpoint (registry-sourced); '' for custom providers.
   const defaultApiHost = preset?.endpointConfigs?.[topology.primaryEndpoint]?.baseUrl ?? ''
   const isAnthropicPrimaryEndpoint = primaryEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+  // Azure, Vertex and the Vercel AI Gateway share the chat/responses protocol
+  // ids but own their URL contracts (deployment URLs, publisher base URLs,
+  // `/language-model`), so a generic `<host>/chat/completions` preview would
+  // mislead. Only show the preview where the path is derivable.
   const isHostPreviewable =
-    primaryEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ||
-    primaryEndpoint === ENDPOINT_TYPE.OPENAI_RESPONSES ||
-    primaryEndpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+    (primaryEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ||
+      primaryEndpoint === ENDPOINT_TYPE.OPENAI_RESPONSES ||
+      primaryEndpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) &&
+    provider !== undefined &&
+    !isAzureOpenAIProvider(provider) &&
+    !isVertexProvider(provider) &&
+    !isAIGatewayProvider(provider)
   const hostPreview = useProviderHostPreview({
     provider,
     apiHost,
