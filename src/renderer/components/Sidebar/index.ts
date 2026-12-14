@@ -1,5 +1,6 @@
 export {
   getSidebarDisplayWidth,
+  getSidebarDisplayWidthCss,
   getSidebarLayout,
   isIntermediateSidebarWidth,
   isSidebarAccountInFooter,

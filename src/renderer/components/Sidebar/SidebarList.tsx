@@ -2,6 +2,8 @@ import type { ReactNode } from 'react'
 
 import { Button, MenuItem, Tooltip } from '@cherrystudio/ui'
 import { CommandContextMenu } from '@renderer/components/command'
+import { isMac } from '@renderer/utils/platform'
+import { cn } from '@renderer/utils/style'
 
 import { SIDEBAR_ICON_PRESENTATION } from './constants'
 import type { SidebarClickGuard } from './SidebarSortableList'
@@ -108,8 +110,16 @@ function IconList({ entries, onReorder, onContextMenuOpenChange }: ListProps) {
                 onMouseDown={preventMiddleClickDefault}
                 onMouseUp={preventMiddleClickDefault}
                 onAuxClick={createAuxClickHandler(entry, guardClick)}
-                className="shell-navigation-item relative flex h-9 w-9 items-center justify-center rounded-full border-[0.5px] border-transparent [--app-nav-state-transition:none] aria-disabled:cursor-not-allowed [&_svg:not([class*='size-'])]:size-4.5">
-                <SidebarEntryIcon entry={entry} presentation={SIDEBAR_ICON_PRESENTATION.icon} />
+                className={cn(
+                  'shell-navigation-item relative flex items-center justify-center rounded-full border-[0.5px] border-transparent [--app-nav-state-transition:none] aria-disabled:cursor-not-allowed',
+                  isMac
+                    ? "size-9 [&_svg:not([class*='size-'])]:size-4.5"
+                    : "size-8.5 [&_svg:not([class*='size-'])]:size-4.25"
+                )}>
+                <SidebarEntryIcon
+                  entry={entry}
+                  presentation={isMac ? SIDEBAR_ICON_PRESENTATION.icon : SIDEBAR_ICON_PRESENTATION.compact}
+                />
               </Button>
             </EntryContextMenu>
           </SidebarTooltip>

@@ -10,7 +10,8 @@ export const SIDEBAR_FULL_THRESHOLD = 120
 
 export const SIDEBAR_ICON_PRESENTATION = {
   full: { slotSize: 18, glyphSize: 16 },
-  icon: { slotSize: 24, glyphSize: 18 }
+  icon: { slotSize: 24, glyphSize: 18 },
+  compact: { slotSize: 24, glyphSize: 17 }
 } as const
 
 export function isSidebarAccountInFooter(): boolean {
@@ -42,4 +43,9 @@ export function getSidebarDisplayWidth(width: number): number {
   if (isIntermediateSidebarWidth(width)) return width
   if (getSidebarLayout(width) === 'icon') return SIDEBAR_ICON_WIDTH
   return width
+}
+
+export function getSidebarDisplayWidthCss(width: number): string {
+  const displayWidth = getSidebarDisplayWidth(width)
+  return !isMac && displayWidth === SIDEBAR_ICON_WIDTH ? '46px' : `${displayWidth}px`
 }

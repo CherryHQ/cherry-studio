@@ -28,7 +28,7 @@ import { AppUpdateButton } from '../layout/ShellTabBarActions'
 import { UserAccountMenu } from '../layout/UserAccountMenu'
 import { useNotificationCenter } from '../NotificationCenter'
 import {
-  getSidebarDisplayWidth,
+  getSidebarDisplayWidthCss,
   getSidebarLayout,
   isSidebarAccountInFooter,
   normalizeSidebarWidth,
@@ -84,11 +84,9 @@ export default function Sidebar({
   const layout = getSidebarLayout(activeSidebarWidth)
 
   useLayoutEffect(() => {
-    document.documentElement.style.setProperty('--sidebar-width', `${getSidebarDisplayWidth(activeSidebarWidth)}px`)
-    document.documentElement.style.setProperty(
-      '--notification-left',
-      layout === 'hidden' ? '0px' : `${getSidebarDisplayWidth(activeSidebarWidth)}px`
-    )
+    const displayWidth = getSidebarDisplayWidthCss(activeSidebarWidth)
+    document.documentElement.style.setProperty('--sidebar-width', displayWidth)
+    document.documentElement.style.setProperty('--notification-left', layout === 'hidden' ? '0px' : displayWidth)
   }, [activeSidebarWidth, layout])
 
   useEffect(() => {

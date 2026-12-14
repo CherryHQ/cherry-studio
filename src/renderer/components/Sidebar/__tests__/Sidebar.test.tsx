@@ -784,13 +784,22 @@ describe('Sidebar resize handle', () => {
 
 describe('Sidebar icon presentation', () => {
   it.each([
-    [SIDEBAR_FULL_THRESHOLD, { slotSize: 18, glyphSize: 16 }],
-    [SIDEBAR_ICON_WIDTH, { slotSize: 24, glyphSize: 18 }]
-  ])('uses one fixed icon slot at width %s', (width, expectedPresentation) => {
+    { name: 'full sidebar', width: SIDEBAR_FULL_THRESHOLD, isMac: false, slotSize: 18, glyphSize: 16 },
+    {
+      name: 'compact sidebar on Windows and Linux',
+      width: SIDEBAR_ICON_WIDTH,
+      isMac: false,
+      slotSize: 24,
+      glyphSize: 17
+    },
+    { name: 'compact macOS sidebar', width: SIDEBAR_ICON_WIDTH, isMac: true, slotSize: 24, glyphSize: 18 }
+  ])('uses consistent icon sizing in the $name', ({ width, isMac, slotSize, glyphSize }) => {
+    uiMocks.isMac = isMac
+    const renderIcon = vi.fn(() => <span />)
     const mixedEntries: ResolvedSidebarEntry[] = ['glyph', 'avatar'].map((kind) => ({
       key: kind,
       label: kind,
-      renderIcon: () => <span>{kind}</span>,
+      renderIcon,
       isActive: false,
       onOpen: vi.fn()
     }))
@@ -801,9 +810,10 @@ describe('Sidebar icon presentation', () => {
     expect(slots).toHaveLength(2)
     for (const slot of slots) {
       expect(slot).toHaveStyle({
-        width: `${expectedPresentation.slotSize}px`,
-        height: `${expectedPresentation.slotSize}px`
+        width: `${slotSize}px`,
+        height: `${slotSize}px`
       })
     }
+    expect(renderIcon).toHaveBeenCalledWith({ slotSize, glyphSize, active: false })
   })
 })

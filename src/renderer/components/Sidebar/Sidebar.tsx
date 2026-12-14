@@ -10,7 +10,7 @@ import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 
 import {
-  getSidebarDisplayWidth,
+  getSidebarDisplayWidthCss,
   getSidebarLayout,
   isSidebarAccountInFooter,
   SIDEBAR_ICON_PRESENTATION
@@ -57,7 +57,7 @@ function SidebarAccountHeader({
   iconOnly: boolean
   renderUserTrigger?: SidebarProps['renderUserTrigger']
 }) {
-  const { slotSize } = SIDEBAR_ICON_PRESENTATION[iconOnly ? 'icon' : 'full']
+  const { slotSize } = SIDEBAR_ICON_PRESENTATION[iconOnly ? 'compact' : 'full']
   const avatarSize = iconOnly ? 24 : 22
   const avatar = (
     <span
@@ -76,7 +76,7 @@ function SidebarAccountHeader({
       size="icon"
       aria-label={user.name}
       onClick={user.onClick}
-      className="shell-navigation-item rounded-full [-webkit-app-region:no-drag]">
+      className="shell-navigation-item size-8.5 rounded-full [-webkit-app-region:no-drag]">
       {avatar}
     </Button>
   ) : (
@@ -317,12 +317,10 @@ export function Sidebar({
   }
 
   // --- Visible sidebar (icon / full) ---
-  const actualWidth = getSidebarDisplayWidth(width)
-
   return (
     <div
       ref={sidebarRef}
-      style={{ width: actualWidth }}
+      style={{ width: getSidebarDisplayWidthCss(width) }}
       className={cn(
         'shell-navigation group/sidebar relative z-20 flex h-full shrink-0 select-none flex-col',
         windowDragClassName,
@@ -352,7 +350,10 @@ export function Sidebar({
                 size="icon"
                 aria-label={searchLabel}
                 onClick={onSearchClick}
-                className="flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground">
+                className={cn(
+                  'flex items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground',
+                  isMac ? 'size-9' : 'size-8.5'
+                )}>
                 <Search size={16} strokeWidth={1.6} />
               </Button>
             </SidebarTooltip>

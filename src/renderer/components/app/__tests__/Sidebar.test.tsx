@@ -99,7 +99,7 @@ vi.mock('../../Sidebar', async () => {
   const { SidebarFooter } = await vi.importActual<typeof SidebarFooterModule>('../../Sidebar/SidebarFooter')
 
   return {
-    getSidebarDisplayWidth: constants.getSidebarDisplayWidth,
+    getSidebarDisplayWidthCss: constants.getSidebarDisplayWidthCss,
     getSidebarLayout: constants.getSidebarLayout,
     normalizeSidebarWidth: constants.normalizeSidebarWidth,
     isSidebarAccountInFooter: constants.isSidebarAccountInFooter,

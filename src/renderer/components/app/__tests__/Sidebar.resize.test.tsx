@@ -50,9 +50,14 @@ describe('app Sidebar continuous resize', () => {
   })
 
   it.each([
-    { name: 'hidden through icon width', startWidth: 0, firstMove: 25, previewWidth: 50 },
-    { name: 'hidden through an intermediate preview', startWidth: 0, firstMove: 80, previewWidth: 80 },
-    { name: 'full through hidden width', startWidth: 170, firstMove: 10, previewWidth: 0 }
+    {
+      name: 'hidden through icon width',
+      startWidth: 0,
+      firstMove: 25,
+      previewWidth: '46px'
+    },
+    { name: 'hidden through an intermediate preview', startWidth: 0, firstMove: 80, previewWidth: '80px' },
+    { name: 'full through hidden width', startWidth: 170, firstMove: 10, previewWidth: '0px' }
   ])('continues dragging from $name until release', ({ startWidth, firstMove, previewWidth }) => {
     cacheService.setPersist('ui.sidebar.width', startWidth)
     const { container } = render(<Sidebar />)
@@ -62,7 +67,7 @@ describe('app Sidebar continuous resize', () => {
     fireEvent.mouseMove(document, { clientX: firstMove })
 
     // The shell width must follow the drag across hidden, icon, and preview layouts.
-    expect(document.documentElement.style.getPropertyValue('--sidebar-width')).toBe(`${previewWidth}px`)
+    expect(document.documentElement.style.getPropertyValue('--sidebar-width')).toBe(previewWidth)
 
     fireEvent.mouseMove(document, { clientX: 170 })
     expect(document.documentElement.style.getPropertyValue('--sidebar-width')).toBe('170px')
