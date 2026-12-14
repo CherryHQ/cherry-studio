@@ -462,4 +462,59 @@ describe('ModelSelectorDetailCard', () => {
     expect(viewportLeft).toBeGreaterThanOrEqual(12)
     expect(viewportLeft + width).toBeLessThanOrEqual(1012)
   })
+
+  it.each([
+    { side: 'below', rowTop: 169, maxHeight: 383 },
+    { side: 'above', rowTop: 460, maxHeight: 448 }
+  ])(
+    'places inset details $side the hovered row to keep its favorite star clear at 960×600',
+    ({ side, rowTop, maxHeight }) => {
+      Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 960 })
+      Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, value: 600 })
+
+      const anchor = new DOMRect(176, 60, 608, 524)
+      const row = new DOMRect(224, rowTop, 560, 36)
+      const anchorEl = document.createElement('div')
+      const rowEl = document.createElement('div')
+      anchorEl.getBoundingClientRect = () => anchor
+      rowEl.getBoundingClientRect = () => row
+      const model = makeModel({ reasoning: { selectableEfforts: ['low', 'high'] } })
+
+      render(
+        <ModelSelectorDetailSidePanel anchorElement={anchorEl} targetElement={rowEl} open>
+          <ModelSelectorDetailCardContent
+            name={model.name}
+            modelIdentifier={makeItem(model).modelIdentifier}
+            providerName="OpenAI"
+            tags={[]}
+            model={model}
+            layout="panel"
+            reasoningSelection={{
+              options: ['default', 'low', 'high'],
+              currentValue: 'low',
+              isModelSelected: true,
+              onSelect: vi.fn()
+            }}
+          />
+        </ModelSelectorDetailSidePanel>
+      )
+
+      const panel = screen.getByTestId('model-selector-detail-panel')
+      expect(panel).toHaveAttribute('data-placement-mode', 'inset')
+      // The interactive card must stop at the row edge so it cannot intercept star clicks.
+      if (side === 'below') {
+        expect(panel.style.top).toBe(`${row.bottom - anchor.top}px`)
+      } else {
+        expect(panel.style.bottom).toBe(`${anchor.bottom - row.top}px`)
+      }
+      expect(panel.style.transform).toBe('')
+      expect(panel.style.maxHeight).toBe(`${maxHeight}px`)
+
+      const wrapper = panel.parentElement!
+      const left = anchor.left + Number.parseFloat(wrapper.style.left)
+      expect(left).toBeGreaterThanOrEqual(12)
+      expect(left + Number.parseFloat(wrapper.style.width)).toBeLessThanOrEqual(948)
+      expect(screen.getByTestId('model-selector-detail-reasoning')).toBeInTheDocument()
+    }
+  )
 })
