@@ -106,6 +106,32 @@ function validationIssueText(...containers: Array<Record<string, unknown> | null
   return ''
 }
 
+const NESTED_OPENAI_BAD_REQUEST_ENVELOPE = /^(?:litellm|\*{3})\.BadRequestError:\s*OpenAIException\s*-\s*(\{[\s\S]*\})$/
+
+function nestedOpenAiErrorText(candidate: unknown, decodeDepth: number): string {
+  if (typeof candidate !== 'string' || candidate.length > MAX_PROVIDER_ERROR_INPUT_LENGTH) return ''
+  // Unwrapping the exception and decoding its JSON each consume one level.
+  if (decodeDepth + 1 >= MAX_PROVIDER_ERROR_DECODE_DEPTH) return ''
+  const match = NESTED_OPENAI_BAD_REQUEST_ENVELOPE.exec(candidate.trim())
+  if (!match) return ''
+
+  try {
+    const parsed = JSON.parse(match[1]) as Record<string, unknown>
+    if (
+      !parsed.error ||
+      typeof parsed.error !== 'object' ||
+      Array.isArray(parsed.error) ||
+      Object.keys(parsed.error).length === 0
+    ) {
+      return ''
+    }
+    // Sibling fields may contain unrelated request data.
+    return payloadText({ error: parsed.error }, decodeDepth + 2)
+  } catch {
+    return ''
+  }
+}
+
 function payloadText(value: unknown, decodeDepth = 0): string {
   if (typeof value === 'string') {
     if (value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH || decodeDepth >= MAX_PROVIDER_ERROR_DECODE_DEPTH) return ''
@@ -128,7 +154,7 @@ function payloadText(value: unknown, decodeDepth = 0): string {
   if (issueText) return issueText
   return (
     [error?.message, payload.message, detailError?.message, detail?.message, payload.msg, payload.detail, payload.error]
-      .map(providerPayloadText)
+      .map((candidate) => providerPayloadText(candidate) || nestedOpenAiErrorText(candidate, decodeDepth))
       .find(Boolean) ?? ''
   )
 }
@@ -159,7 +185,7 @@ function providerErrorCodes(value: unknown, decodeDepth = 0): string {
 
 const CLAUDE_CODE_REJECTION_PREFIX = /^API Error: Request rejected \(\d{3}\) \u00b7 /
 const HTTP_STATUS_JSON_PREFIX =
-  /^(?:(?:Compaction failed:\s*)?Summarization failed:\s*[45]\d{2}:?\s+|API Error:\s*[45]\d{2}\s+|[45]\d{2}:\s*)/i
+  /^(?:(?:Compaction failed:\s*)?Summarization failed:\s*[45]\d{2}:?\s+|API Error:\s*[45]\d{2}\s+|(?:cherry-gateway(?:\/[0-9a-f]{64})?|openai)\s+API error \([45]\d{2}\):\s*|[45]\d{2}:\s*)/i
 
 /** Drops the `API Error: Request rejected (429) · ` prefix Claude Code puts before a provider's own rejection text. */
 export function stripClaudeCodeRejectionPrefix(text: string): string {

@@ -53,7 +53,7 @@ export function extractHttpStatus(text: string): number | undefined {
 
 /** Recover only a provider-request 400 prefix, never a status mentioned inside its diagnostic. */
 export function extractProviderRequestStatus(text: string): 400 | undefined {
-  return /^\s*(?:400:|HTTP(?:\/\d+(?:\.\d+)?)?\s+400\b|API Error:\s*400\b|Error code:\s*400(?=\s|:|$)|(?:Request rejected|API error) \(400\))/i.test(
+  return /^\s*(?:400:|HTTP(?:\/\d+(?:\.\d+)?)?\s+400\b|API Error:\s*400\b|Error code:\s*400(?=\s|:|$)|(?:Request rejected|API error) \(400\)|(?:cherry-gateway(?:\/[0-9a-f]{64})?|openai)\s+API error \(400\):)/i.test(
     text
   )
     ? 400
@@ -487,9 +487,11 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     return 'knowledge'
   }
 
-  // Response parse errors. A "failed to parse" that names the REQUEST is the upstream
-  // rejecting our payload ("Failed to parse request body" — #22164), not a malformed AI
-  // response, so it falls through to the request-failure branch instead.
+  // Providers can report invalid JSON while rejecting the request body.
+  const recoveredStatus = status ?? extractProviderRequestStatus(text ?? '')
+  const isRequestRejection =
+    recoveredStatus === 400 || (recoveredStatus === undefined && msg.includes('invalid_request_error'))
+  const requestDeserializationFailure = isRequestRejection && msg.includes('failed to deserialize the json body')
   const requestParseFailure = msg.includes('failed to parse') && msg.includes('request')
 
   if (
@@ -501,7 +503,9 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     (!requestParseFailure && msg.includes('failed to parse')) ||
     msg.includes('json parse') ||
     // Upstream "Invalid JSON payload received" (e.g. Google field rejections) is a request error, not a response parse failure.
-    (msg.includes('invalid json') && !msg.includes('invalid json payload received')) ||
+    (msg.includes('invalid json') &&
+      !msg.includes('invalid json payload received') &&
+      !requestDeserializationFailure) ||
     msg.includes('malformed json') ||
     msg.includes('invalid input: expected object, received undefined') ||
     msg.includes('type validation failed:') ||
@@ -512,10 +516,5 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     return 'parse'
   }
 
-  // Recover only a provider-request marker; HTTP codes inside a validation diagnostic name other resources.
-  // Without structured status, the provider's invalid_request_error type remains a request rejection.
-  const recoveredStatus = status ?? extractProviderRequestStatus(text ?? '')
-  return recoveredStatus === 400 || (recoveredStatus === undefined && msg.includes('invalid_request_error'))
-    ? 'bad_request'
-    : 'unknown'
+  return isRequestRejection ? 'bad_request' : 'unknown'
 }

@@ -5,6 +5,17 @@ import { executionFailureSchema } from '@cherrystudio/remote-protocol/failure'
 import { toExecutionFailure } from '../executionFailure'
 
 describe('execution failure projection', () => {
+  it('preserves the provider diagnostic and unknown reason for a Work request rejection', () => {
+    const diagnostic =
+      'Invalid JSON data: Failed to deserialize the JSON body into the target type: input: data did not match any variant of untagged enum ResponseInput at line 1 column 24177'
+    const nested = `litellm.BadRequestError: OpenAIException - ${JSON.stringify({ error: { message: diagnostic } })}`
+    const message = `cherry-gateway API error (400): ${JSON.stringify({ error: { message: nested } })}`
+    expect(toExecutionFailure({ name: 'Error', message, stack: null })).toMatchObject({
+      message: diagnostic,
+      failure: { source: { layer: 'provider' }, context: { statusCode: 400 }, reasonCode: 'unknown' }
+    })
+  })
+
   it('keeps a fresh Groq entitlement failure non-retryable with its HTTP status', () => {
     expect(
       toExecutionFailure(

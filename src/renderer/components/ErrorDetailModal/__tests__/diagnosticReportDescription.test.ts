@@ -18,6 +18,25 @@ const labels: DiagnosticReportDescriptionLabels = {
 }
 
 describe('buildDiagnosticReportDescription', () => {
+  it.each([
+    [
+      'OpenAIException',
+      'input: invalid ResponseInput',
+      'Work conversation\r\nError message: input: invalid ResponseInput'
+    ],
+    ['ValidationException', 'private text', 'Work conversation']
+  ])('limits Pi report prefill to recognized diagnostics (%s)', (exception, detail, expected) => {
+    const nested = `litellm.BadRequestError: ${exception} - ${JSON.stringify({ error: { message: detail } })}`
+    const message = `cherry-gateway/${'ab'.repeat(32)} API error (400): ${JSON.stringify({ error: { message: nested } })}`
+    expect(
+      buildDiagnosticReportDescription({
+        labels,
+        location: 'Work conversation',
+        error: { name: null, message, stack: null }
+      })
+    ).toBe(`Location: ${expected}`)
+  })
+
   it('projects normalized location, combined model, and combined error fields in display order', () => {
     const error = {
       name: ' ProviderError ',
