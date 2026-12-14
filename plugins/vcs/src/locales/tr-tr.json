@@ -40,6 +40,7 @@
   "worktree.ref.remote": "Uzak",
   "worktree.ref.worktree": "Çalışma ağacı",
   "worktree.release.delete_branch": "Dalı da sil",
+  "worktree.risk.submodules": "{{count}} adet başlatılmış Git alt modülü içeriyor; kaldırmak için zorunlu temizlik gerekiyor",
   "worktree.risk.uncommitted": "{{count}} commit edilmemiş veya izlenmeyen dosya",
   "worktree.risk.unpushed": "{{count}} push edilmemiş veya birleştirilmemiş commit"
 }

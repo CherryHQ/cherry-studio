@@ -40,6 +40,7 @@
   "worktree.ref.remote": "Từ xa",
   "worktree.ref.worktree": "Worktree",
   "worktree.release.delete_branch": "Xóa cả nhánh",
+  "worktree.risk.submodules": "Chứa {{count}} submodule Git đã khởi tạo; việc xóa yêu cầu dọn dẹp bắt buộc",
   "worktree.risk.uncommitted": "{{count}} tệp chưa commit hoặc chưa theo dõi",
   "worktree.risk.unpushed": "{{count}} commit chưa push hoặc chưa merge"
 }

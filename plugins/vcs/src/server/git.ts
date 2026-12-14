@@ -10,6 +10,35 @@ const DEFAULT_TIMEOUT_MS = 30_000
 const MAX_BUFFER = 10 * 1024 * 1024
 const MACOS_GIT_SHIM = '/usr/bin/git'
 
+// Inherited repository-selection variables from a user's login shell override `cwd`-based repo discovery.
+const GIT_REPO_SELECTOR_ENV_KEYS = new Set([
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_COMMON_DIR',
+  'GIT_INDEX_FILE',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_NAMESPACE',
+  'GIT_SUPER_PREFIX',
+  'GIT_PREFIX',
+  'GIT_SHALLOW_FILE',
+  'GIT_CEILING_DIRECTORIES',
+  'GIT_DISCOVERY_ACROSS_FILESYSTEM'
+])
+
+function sanitizeGitEnv(shellEnv: Readonly<Record<string, string>>): Record<string, string> {
+  const sanitized: Record<string, string> = {}
+  for (const [key, value] of Object.entries(shellEnv)) {
+    if (!GIT_REPO_SELECTOR_ENV_KEYS.has(key.toUpperCase())) {
+      sanitized[key] = value
+    }
+  }
+  sanitized.GIT_TERMINAL_PROMPT = '0'
+  sanitized.GIT_OPTIONAL_LOCKS = '0'
+  sanitized.LC_ALL = 'C'
+  return sanitized
+}
+
 export type GitUnavailableReason = 'not_found' | 'macos_clt_missing'
 
 export class GitUnavailableError extends Error {
@@ -94,7 +123,7 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
     try {
       const { stdout } = await execFileAsync(executable, finalArgs, {
         cwd: options.cwd,
-        env: { ...shellEnv, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' },
+        env: sanitizeGitEnv(shellEnv),
         timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         maxBuffer: MAX_BUFFER,
         signal: options.signal,

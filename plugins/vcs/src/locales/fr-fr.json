@@ -40,6 +40,7 @@
   "worktree.ref.remote": "Distante",
   "worktree.ref.worktree": "Worktree",
   "worktree.release.delete_branch": "Supprimer aussi la branche",
+  "worktree.risk.submodules": "Contient {{count}} sous-module(s) Git initialisé(s) ; la suppression nécessite un nettoyage forcé",
   "worktree.risk.uncommitted": "{{count}} fichiers non commités ou non suivis",
   "worktree.risk.unpushed": "{{count}} commits non poussés ou non fusionnés"
 }

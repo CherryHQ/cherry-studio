@@ -40,6 +40,7 @@
   "worktree.ref.remote": "Удалённая",
   "worktree.ref.worktree": "Рабочее дерево",
   "worktree.release.delete_branch": "Также удалить ветку",
+  "worktree.risk.submodules": "Содержит {{count}} инициализированных подмодулей Git; для удаления требуется принудительная очистка",
   "worktree.risk.uncommitted": "Незафиксированных или неотслеживаемых файлов: {{count}}",
   "worktree.risk.unpushed": "Неотправленных или неслитых коммитов: {{count}}"
 }

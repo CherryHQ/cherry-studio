@@ -20,7 +20,8 @@ export async function readRepo(git: Git, cwd: string, signal?: AbortSignal): Pro
     if (error instanceof GitCommandError && error.exitCode !== null) return null
     throw error
   }
-  const [root, gitDir, commonDir] = stdout.split('\n').map((line) => line.trim())
+  // Strip only line delimiters so directory names with leading or trailing spaces remain intact.
+  const [root, gitDir, commonDir] = stdout.replace(/\r?\n$/, '').split(/\r?\n/)
   if (!root || !gitDir || !commonDir) return null
   const resolvedGitDir = path.resolve(cwd, gitDir)
   const resolvedCommonDir = path.resolve(cwd, commonDir)
@@ -29,7 +30,19 @@ export async function readRepo(git: Git, cwd: string, signal?: AbortSignal): Pro
 
 export async function currentBranch(git: Git, cwd: string, signal?: AbortSignal): Promise<string | null> {
   try {
-    return (await git.run(['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd, signal })).trim() || null
+    return (
+      (await git.run(['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd, signal })).replace(/\r?\n$/, '') || null
+    )
+  } catch (error) {
+    if (error instanceof GitCommandError && error.exitCode !== null) return null
+    throw error
+  }
+}
+
+/** Fully qualified HEAD ref (e.g. `refs/heads/main`), or `null` when detached. */
+export async function currentHeadRef(git: Git, cwd: string, signal?: AbortSignal): Promise<string | null> {
+  try {
+    return (await git.run(['symbolic-ref', '--quiet', 'HEAD'], { cwd, signal })).replace(/\r?\n$/, '') || null
   } catch (error) {
     if (error instanceof GitCommandError && error.exitCode !== null) return null
     throw error

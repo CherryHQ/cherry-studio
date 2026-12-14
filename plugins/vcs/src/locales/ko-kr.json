@@ -40,6 +40,7 @@
   "worktree.ref.remote": "원격",
   "worktree.ref.worktree": "워크트리",
   "worktree.release.delete_branch": "브랜치도 삭제",
+  "worktree.risk.submodules": "초기화된 Git 하위 모듈 {{count}}개가 포함되어 있습니다. 제거하려면 강제 정리가 필요합니다",
   "worktree.risk.uncommitted": "커밋되지 않았거나 추적되지 않은 파일 {{count}}개",
   "worktree.risk.unpushed": "푸시 또는 병합되지 않은 커밋 {{count}}개"
 }

@@ -80,7 +80,7 @@ export function GitBranchStatusPill({ workspacePath, isIsolated }: AgentWorkspac
 
   const handleSelectBranch = async (item: GitRefItem) => {
     if (switching) return
-    if (item.kind === 'local' && item.ref === branch) return
+    if (item.kind === 'local' && item.name === branch) return
     setSwitching(true)
     try {
       const inspected = await rpc.branch.inspectSwitch({

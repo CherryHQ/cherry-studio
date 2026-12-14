@@ -26,6 +26,12 @@ export interface GroupedGitRefs {
 
 const DIRECT_FOLD_THRESHOLD = 8
 
+export function formatRefDisplayName(ref: string): string {
+  if (ref.startsWith('refs/heads/')) return ref.slice('refs/heads/'.length)
+  if (ref.startsWith('refs/remotes/')) return ref.slice('refs/remotes/'.length)
+  return ref
+}
+
 function refIdentity(item: GitRefItem): string {
   return `${item.kind}:${item.ref}`
 }
@@ -44,7 +50,7 @@ function collectPinned(items: readonly GitRefItem[], activeRef?: string): GitRef
   pushIfNew(items.find((item) => item.isCurrent))
   pushIfNew(items.find((item) => item.isDefault))
   if (activeRef) {
-    pushIfNew(items.find((item) => item.ref === activeRef))
+    pushIfNew(items.find((item) => item.ref === activeRef || item.name === activeRef))
   }
   return pinned
 }

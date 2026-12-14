@@ -40,6 +40,7 @@
   "worktree.ref.remote": "Remota",
   "worktree.ref.worktree": "Worktree",
   "worktree.release.delete_branch": "Eliminar também o ramo",
+  "worktree.risk.submodules": "Contém {{count}} submódulo(s) Git inicializado(s); a remoção requer limpeza forçada",
   "worktree.risk.uncommitted": "{{count}} ficheiros não confirmados ou não rastreados",
   "worktree.risk.unpushed": "{{count}} commits não enviados ou não integrados"
 }

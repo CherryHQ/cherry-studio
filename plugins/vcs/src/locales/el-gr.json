@@ -40,6 +40,7 @@
   "worktree.ref.remote": "Απομακρυσμένο",
   "worktree.ref.worktree": "Worktree",
   "worktree.release.delete_branch": "Διαγραφή και του κλάδου",
+  "worktree.risk.submodules": "Περιέχει {{count}} αρχικοποιημένες υπομονάδες Git· η αφαίρεση απαιτεί αναγκαστικό καθαρισμό",
   "worktree.risk.uncommitted": "{{count}} αρχεία χωρίς commit ή χωρίς παρακολούθηση",
   "worktree.risk.unpushed": "{{count}} commits που δεν έχουν σπρωχτεί ή συγχωνευτεί"
 }

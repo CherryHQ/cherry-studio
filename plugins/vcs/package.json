@@ -15,7 +15,8 @@
     }
   },
   "scripts": {
-    "test": "pnpm --workspace-root test:plugins"
+    "test": "pnpm --workspace-root test:plugins",
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p plugins/vcs/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit -p plugins/vcs/tsconfig.ui.json"
   },
   "dependencies": {
     "@cherrystudio/plugin-sdk": "workspace:*",

@@ -237,10 +237,38 @@ export default defineConfig({
       },
       {
         extends: true,
+        resolve: {
+          alias: [
+            {
+              find: '@cherrystudio/plugin-sdk/server/agent',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/server/agent/index.ts')
+            },
+            {
+              find: '@cherrystudio/plugin-sdk/server',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/server/index.ts')
+            },
+            {
+              find: '@cherrystudio/plugin-sdk/ui/agent',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/ui/agent/index.ts')
+            },
+            {
+              find: '@cherrystudio/plugin-sdk/ui',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/ui/index.ts')
+            },
+            {
+              find: '@cherrystudio/plugin-sdk',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/shared/index.ts')
+            },
+            { find: '@cherrystudio/ui', replacement: resolve(__dirname, 'packages/ui/src') }
+          ]
+        },
         test: {
           name: 'plugins',
           environment: 'node',
-          include: ['plugins/*/src/server/**/__tests__/**/*.test.ts', 'plugins/*/src/ui/**/__tests__/**/*.test.ts']
+          include: [
+            'plugins/*/src/server/**/__tests__/**/*.test.ts',
+            'plugins/*/src/ui/**/__tests__/**/*.test.{ts,tsx}'
+          ]
         }
       },
       ...[
