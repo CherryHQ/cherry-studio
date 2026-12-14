@@ -59,6 +59,7 @@ type SortedKnowledgeItemCursor = {
   sortBy: NonNullable<ListKnowledgeItemsQuery['sortBy']>
   sortOrder: 'asc' | 'desc'
   key: string | number
+  blockedIds?: string[]
   id: string
 }
 
@@ -73,6 +74,8 @@ function decodeSortedKnowledgeItemCursor(
     if (
       value.sortBy !== sortBy ||
       value.sortOrder !== sortOrder ||
+      (value.blockedIds !== undefined &&
+        (!Array.isArray(value.blockedIds) || !value.blockedIds.every((id) => typeof id === 'string'))) ||
       !value.id ||
       typeof value.id !== 'string' ||
       (sortBy === 'name' ? typeof value.key !== 'string' : typeof value.key !== 'number' || !Number.isFinite(value.key))
@@ -146,19 +149,21 @@ export class KnowledgeItemService {
     return dbService.getDb()
   }
 
-  private statusSortColumn(filters: SQL[]) {
+  private blockedDirectoryIds(filters: SQL[]) {
     const cache = application.get('CacheService')
-    const blockedIds = this.db
+    return this.db
       .select({ id: knowledgeItemTable.id })
       .from(knowledgeItemTable)
       .where(and(...filters, eq(knowledgeItemTable.type, 'directory')))
       .all()
       .filter(({ id }) => cache.getShared(`knowledge.item.reindex_blocked.${id}`))
       .map(({ id }) => id)
+  }
 
+  private statusSortColumn(blockedIds: string[]) {
     // Match the temporary Error badge without changing the indexed item's stored status.
     const status = blockedIds.length
-      ? sql`case when ${inArray(knowledgeItemTable.id, blockedIds)} then 'failed' else ${knowledgeItemTable.status} end`
+      ? sql`case when ${knowledgeItemTable.id} in (select value from json_each(${JSON.stringify(blockedIds)})) then 'failed' else ${knowledgeItemTable.status} end`
       : knowledgeItemTable.status
     return sql<number>`case ${status} when 'idle' then 0 when 'preparing' then 1 when 'processing' then 2 when 'reading' then 3 when 'embedding' then 4 when 'completed' then 5 else 6 end`
   }
@@ -184,16 +189,19 @@ export class KnowledgeItemService {
     // pagination cannot surface a later-page directory after an earlier-page file.
     const directoryRank = sql<number>`case when ${knowledgeItemTable.type} = 'directory' then 0 else 1 end`
     const conditions = [...filterConditions]
+    const sortedCursor = sortBy ? decodeSortedKnowledgeItemCursor(query.cursor, sortBy, sortOrder) : null
+    // Freeze temporary blocks across pages so a cache change cannot move a row across the cursor.
+    const blockedIds =
+      sortBy === 'status' ? (sortedCursor?.blockedIds ?? this.blockedDirectoryIds(filterConditions)) : undefined
     const sortColumn =
       sortBy === 'name'
         ? sql<string>`knowledge_item_name(${knowledgeItemTable.type}, ${knowledgeItemTable.data})`
         : sortBy === 'type'
           ? sql<number>`case ${knowledgeItemTable.type} when 'directory' then 0 when 'file' then 1 when 'note' then 2 else 3 end`
-          : sortBy === 'status'
-            ? this.statusSortColumn(filterConditions)
+          : blockedIds
+            ? this.statusSortColumn(blockedIds)
             : knowledgeItemTable.updatedAt
     const ordering = keysetOrdering(sortColumn, knowledgeItemTable.id, { major: sortOrder, tie: 'asc' })
-    const sortedCursor = sortBy ? decodeSortedKnowledgeItemCursor(query.cursor, sortBy, sortOrder) : null
     if (sortedCursor) conditions.push(ordering.where(sortedCursor))
     const cursor = sortBy ? null : decodeKnowledgeItemListCursor(query.cursor)
     if (cursor) {
@@ -238,6 +246,7 @@ export class KnowledgeItemService {
             ? encodeKnowledgeItemListCursor({
                 sortBy,
                 sortOrder,
+                blockedIds,
                 key: pageRows[pageRows.length - 1].sortValue,
                 id: pageRows[pageRows.length - 1].item.id
               })
