@@ -563,6 +563,17 @@ export class AgentSessionRuntimeService extends BaseService {
     return forking.finally(() => this.syncRuntimeActivity())
   }
 
+  canCompactDurableStore(ownEditOperationId?: string): boolean {
+    return (
+      !this.isShuttingDown &&
+      !this.isWriteQuiesced &&
+      !this.recovery &&
+      !this.replyRecoveries.size &&
+      !this.forks.pending.size &&
+      [...this.forks.edits.values()].every((edit) => edit.operationId === ownEditOperationId)
+    )
+  }
+
   cancelSessionForks(sourceSessionId: string): Promise<void> {
     return this.forks.cancel(sourceSessionId)
   }

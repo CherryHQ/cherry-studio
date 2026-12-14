@@ -21,6 +21,34 @@ import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from './agentSessionF
 import { getAgentSessionHead } from './agentSessionMessageTree'
 import { agentSessionService } from './AgentSessionService'
 
+export interface DurableStoreRetentionInput {
+  readonly messageId: string
+  readonly nativeInputId: string | null
+  readonly locallyHandled: boolean
+}
+
+export interface DurableStoreRetentionCheckpoint {
+  readonly messageId: string
+  readonly checkpoint: unknown
+}
+
+export interface DurableStoreRetentionContext {
+  readonly id: string
+  readonly sessionId: string
+  readonly sessionDeleted: boolean
+  readonly parentContextId: string | null
+  readonly status: 'pending' | 'active'
+  readonly nativeThreadId: string | null
+  readonly isSelectableHead: boolean
+  readonly survivingInputs: readonly DurableStoreRetentionInput[]
+  readonly checkpoints: readonly DurableStoreRetentionCheckpoint[]
+}
+
+export interface DurableStoreRetentionSnapshot {
+  readonly durableStoreId: string
+  readonly contexts: readonly DurableStoreRetentionContext[]
+}
+
 export interface RootProjectionCheckpoint {
   contextId: string
   root: NonNullable<AgentSessionProjectionState['root']>
@@ -346,6 +374,116 @@ class AgentSessionContextService {
       orphaned.push(this.markReclaimableTx(tx, candidate.id))
     }
     return orphaned
+  }
+
+  readDurableStoreRetentionTx(tx: DbOrTx, durableStoreId: string): DurableStoreRetentionSnapshot {
+    const claims = tx
+      .select({ context: contexts, deletedAt: sessions.deletedAt, activeNodeId: sessions.activeNodeId })
+      .from(contexts)
+      .innerJoin(sessions, eq(sessions.id, contexts.sessionId))
+      .where(and(eq(contexts.durableStoreId, durableStoreId), inArray(contexts.status, ['pending', 'active'])))
+      .orderBy(contexts.id)
+      .all()
+    const selectable = new Set<string>()
+    const visited = new Set<string>()
+    for (const {
+      context: { sessionId },
+      activeNodeId
+    } of claims) {
+      if (visited.has(sessionId)) continue
+      visited.add(sessionId)
+      const leaves = tx.all<{ id: string }>(sql`
+        SELECT m.id FROM agent_session_message m
+        WHERE m.session_id = ${sessionId} AND json_extract(m.data, '$.stagedFollowup') IS NULL
+        AND NOT EXISTS (SELECT 1 FROM agent_session_message child
+          WHERE child.parent_id = m.id AND child.session_id = m.session_id
+          AND json_extract(child.data, '$.stagedFollowup') IS NULL)
+      `)
+      const heads = new Set(leaves.map((row) => row.id))
+      if (activeNodeId) heads.add(activeNodeId)
+      for (const head of heads) {
+        for (const kind of [undefined, 'pi-durable'] as const) {
+          const selected = this.resolveBranchContextTx(tx, sessionId, head, kind).branchContext
+          if (selected) selectable.add(selected.row.id)
+        }
+      }
+    }
+    return {
+      durableStoreId,
+      contexts: claims.map(({ context, deletedAt }) => {
+        const { id, sessionId, parentContextId, nativeThreadId, status } = context
+        if (status === 'reclaimable') throw new Error('Unexpected reclaimable context')
+        return {
+          id,
+          sessionId,
+          parentContextId,
+          nativeThreadId,
+          status,
+          sessionDeleted: deletedAt !== null,
+          isSelectableHead: selectable.has(id) || context.handoffStatus === 'pending',
+          survivingInputs: tx
+            .select({
+              messageId: messages.id,
+              nativeInputId: messages.nativeInputId,
+              locallyHandled: sql<boolean>`coalesce(json_extract(${messages.data}, '$.locallyHandled'),0) != 0`.mapWith(
+                Boolean
+              )
+            })
+            .from(messages)
+            .where(and(eq(messages.inputContextId, id), eq(messages.role, 'user')))
+            .orderBy(messages.id)
+            .all(),
+          checkpoints: tx
+            .select({ messageId: contextCheckpoints.messageId, checkpoint: contextCheckpoints.checkpoint })
+            .from(contextCheckpoints)
+            .where(eq(contextCheckpoints.contextId, id))
+            .orderBy(contextCheckpoints.messageId)
+            .all()
+        }
+      })
+    }
+  }
+
+  swapDurableStoreFileNameTx(
+    tx: DbOrTx,
+    durableStoreId: string,
+    expectedFileName: string,
+    newFileName: string
+  ): boolean {
+    if (!/^[a-zA-Z0-9_-]+\.sqlite$/.test(newFileName)) throw new Error('Invalid durable store file name')
+    return (
+      tx
+        .update(durableStores)
+        .set({ fileName: newFileName, updatedAt: Date.now() })
+        .where(
+          and(
+            eq(durableStores.id, durableStoreId),
+            eq(durableStores.fileName, expectedFileName),
+            eq(durableStores.state, 'bound'),
+            eq(durableStores.needsRecoveryCheck, false)
+          )
+        )
+        .run().changes === 1
+    )
+  }
+
+  listCompactionCandidateStoreIds(): string[] {
+    return application
+      .get('DbService')
+      .getDb()
+      .select({ id: durableStores.id })
+      .from(durableStores)
+      .where(
+        and(
+          eq(durableStores.state, 'bound'),
+          eq(durableStores.needsRecoveryCheck, false),
+          sql`EXISTS (SELECT 1 FROM agent_session_context c WHERE c.durable_store_id = ${durableStores.id}
+        AND c.status IN ('pending','active'))`
+        )
+      )
+      .orderBy(durableStores.id)
+      .all()
+      .map((row) => row.id)
   }
 
   isDurableStoreClaimed(durableStoreId: string): boolean {

@@ -62,7 +62,7 @@ Shared-workspace editing remains the responsibility of the sessions using it.
 
 Pi Durable forks keep the source backend ID and use the SDK's ownerless same-storage fork. One Harness owns that backend, with separate root model, approval, extension and environment routing. A connection release cannot close a peer's owner. Checkpoints include backend identity because native conversation and entry IDs are local to a store. Prefix grouping delegates binding validation to the adapter, so equal conversation IDs across `/clear` contexts are not ambiguous.
 
-The operation journal records the intended native context before preparation. The native fork and its context marker share one commit, so an uncertain receipt can be reconciled. Product publication remains a separate atomic transaction. A failed or cancelled publication leaves no visible product fork; its prepared native conversation remains inert and identifiable. The SDK has no public conversation deletion API, so rollback retains it and never deletes or truncates the shared store. Source deletion also retains the ancestry required by surviving forks.
+The operation journal records the intended native context before preparation. The native fork and its context marker share one commit, so an uncertain receipt can be reconciled. Product publication remains a separate atomic transaction. A failed or cancelled publication leaves no visible product fork; its prepared native conversation remains inert and identifiable. The SDK has no public conversation deletion API, so rollback retains it and never deletes or truncates the shared store. Source deletion also retains the ancestry required by surviving forks. A later rebuild may omit an inert preparation once no surviving context or native dependency needs it.
 
 ## Edit and resend within a session
 
@@ -88,7 +88,9 @@ known unplaced inputs cannot produce an edit plan. Withdrawn inputs cannot suppl
 the preceding checkpoint. Product replacement consumes the read phase's opaque,
 readonly edit plan with its captured history version; a changed version rejects
 publication before any parent links or messages change. Unchanged links are not written.
-Pi Durable noninitial edits publish the native fork's allocated product context identity and remapped checkpoints in the replacement input transaction. First-input edits reserve a fresh empty backend/context and create native storage only on dispatch. Native numeric IDs are local to a store, so publication and recovery check the exact context rather than matching an unrelated backend's token.
+Pi Durable noninitial edits publish the native fork's allocated product context identity and remapped checkpoints in the replacement input transaction. The pending assistant resumes that reservation even before native input admission. First-input edits reserve a fresh empty backend/context and create native storage only on dispatch. Native numeric IDs are local to a store, so publication and recovery check the exact context rather than matching an unrelated backend's token.
+
+After publication, Pi Durable can reclaim discarded native history without changing the committed edit. It limits an active root only when a same-session replacement descends from it, no selectable head needs it, and valid checkpoints and surviving inputs establish a safe boundary. Independent forks can extend that boundary. Trashed sessions, pending contexts, child archives and roots with insufficient evidence retain their history. A failed rebuild leaves the original binding available for retry.
 Neither edit/resend nor branch selection restores workspace files.
 
 Public message PATCH and DELETE reject in-flight deliveries (`accepted` or

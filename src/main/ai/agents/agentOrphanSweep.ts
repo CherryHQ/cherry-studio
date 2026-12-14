@@ -171,6 +171,17 @@ async function reclaimRuntimeSessions(
     }
   }
 
+  if (piDurableDriver?.compactDurableBackend) {
+    for (const storeId of agentSessionContextService.listCompactionCandidateStoreIds()) {
+      signal?.throwIfAborted()
+      try {
+        await piDurableDriver.compactDurableBackend(storeId)
+      } catch (error) {
+        logger.warn('Durable compaction deferred until next sweep', { storeId, error })
+      }
+    }
+  }
+
   for (const driver of drivers) {
     signal?.throwIfAborted()
     try {

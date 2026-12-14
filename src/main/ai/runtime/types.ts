@@ -485,6 +485,7 @@ export interface AgentSessionRuntimeDriver {
   reclaimPurgedSessions?(purgedResumeTokens: ReadonlySet<string>): Promise<{ removed: string[] }>
   /** Scoped autoGC for an explicitly reclaimable Pi Durable store. */
   reclaimDurableBackend?(durableStoreId: string): Promise<string[]>
+  compactDurableBackend?(durableStoreId: string, ownEditOperationId?: string): Promise<void>
   /** Scoped autoGC for an explicitly reclaimable Claude Code transcript. */
   reclaimTranscript?(contextId: string, nativeThreadId: string, configDir?: string | null): Promise<string[]>
   /**

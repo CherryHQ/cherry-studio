@@ -1,4 +1,7 @@
+import { randomUUID } from 'node:crypto'
+import { lstatSync } from 'node:fs'
 import fs from 'node:fs/promises'
+import { isDeepStrictEqual } from 'node:util'
 
 import type { Cursor, Storage } from '@earendil-works/pi-durable'
 
@@ -31,6 +34,22 @@ import { recoverDurableFollowups } from './recoverDurableReplies'
 const logger = loggerService.withContext('PiDurableRuntimeDriver')
 type Slot = { owner?: DurableBackend; connections: Map<string, PiDurableRuntimeConnection> }
 type Adopt = (root: DurableRoot, connection: PiDurableRuntimeConnection) => void
+
+function safeSidecar(path: string, suffix: string) {
+  const stat = lstatSync(path + suffix, { throwIfNoEntry: false })
+  return !stat || (stat.isFile() && (suffix === '-shm' || (suffix === '-wal' && stat.size === 0)))
+}
+
+async function unlinkStoreFile(path: string) {
+  try {
+    await fs.unlink(path)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
+    logger.warn('Could not remove superseded or temporary durable file', { path, error })
+    return false
+  }
+}
 
 export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
   readonly type = 'pi-durable'
@@ -90,6 +109,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     return this.operations.queue(checkpoint.backendId, async () => {
       const slot = this.backends.get(checkpoint.backendId)
       input.signal.throwIfAborted()
+      const wasNeedingRecovery = contexts.durableStore(checkpoint.backendId).needsRecoveryCheck
       contexts.markDurableStoreRecoveryCheck(checkpoint.backendId, true)
       await input.recordNativePreparation?.(input.targetSessionId)
       if (slot?.owner) return forkDurable(slot.owner.runtime.durable, input)
@@ -98,11 +118,14 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
         import('@earendil-works/chord/context')
       ])
       const session = createSession(await openDurableStorage(contexts.durableStore(checkpoint.backendId)))
+      let result
       try {
-        return await forkDurable(session, input)
+        result = await forkDurable(session, input)
       } finally {
         await session.close(BACKGROUND_CONTEXT)
       }
+      if (!wasNeedingRecovery) contexts.markDurableStoreRecoveryCheck(checkpoint.backendId, false)
+      return result
     })
   }
 
@@ -395,6 +418,83 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     } finally {
       inPreparation = false
     }
+  }
+
+  async compactDurableBackend(durableStoreId: string, ownEditOperationId?: string): Promise<void> {
+    return this.operations.queue(durableStoreId, async () => {
+      const eligible = () =>
+        !hasPendingRestore() &&
+        !this.backends.get(durableStoreId)?.owner &&
+        application.get('AgentSessionRuntimeService').canCompactDurableStore(ownEditOperationId)
+      if (!eligible()) return
+      const store = contexts.durableStore(durableStoreId)
+      if (
+        store.state !== 'bound' ||
+        store.needsRecoveryCheck ||
+        !contexts.isDurableStoreClaimed(durableStoreId) ||
+        probeDurableStoreFile(store) !== 'present'
+      )
+        return
+      const oldPath = application.getPath('feature.agents.durable.stores', store.fileName)
+      // A read-only settlement probe can leave an empty WAL and shared memory after shutdown.
+      const suffixes = ['-wal', '-shm', '-journal']
+      if (!suffixes.every((suffix) => safeSidecar(oldPath, suffix))) return
+      const db = application.get('DbService')
+      const snapshot = db.withWriteTx((tx) => contexts.readDurableStoreRetentionTx(tx, durableStoreId))
+      const fileName = randomUUID() + '.sqlite'
+      const path = application.getPath('feature.agents.durable.stores', fileName)
+      if (['', ...suffixes].some((suffix) => lstatSync(path + suffix, { throwIfNoEntry: false }))) return
+      const { compactDurableStoreFile } = await import('./compactDurableStore')
+      let published = false
+      const absentSidecars = (['-wal', '-shm'] as const).filter(
+        (suffix) => !lstatSync(oldPath + suffix, { throwIfNoEntry: false })
+      )
+      try {
+        if (!(await compactDurableStoreFile(store, snapshot, fileName))) return
+        published = db.withWriteTx((tx) => {
+          if (!eligible()) return false
+          const current = contexts.durableStoreTx(tx, durableStoreId)
+          return (
+            current.state === 'bound' &&
+            !current.needsRecoveryCheck &&
+            current.fileName === store.fileName &&
+            isDeepStrictEqual(contexts.readDurableStoreRetentionTx(tx, durableStoreId), snapshot) &&
+            contexts.swapDurableStoreFileNameTx(tx, durableStoreId, store.fileName, fileName)
+          )
+        })
+      } finally {
+        if (!published) {
+          for (const suffix of ['', ...suffixes]) await unlinkStoreFile(path + suffix)
+          if (absentSidecars.length && !this.backends.get(durableStoreId)?.owner) {
+            try {
+              if (suffixes.every((suffix) => safeSidecar(oldPath, suffix))) {
+                const walPresent =
+                  absentSidecars.includes('-wal') && Boolean(lstatSync(oldPath + '-wal', { throwIfNoEntry: false }))
+                const walCleared = !walPresent || (await unlinkStoreFile(oldPath + '-wal'))
+                if (
+                  walCleared &&
+                  absentSidecars.includes('-shm') &&
+                  lstatSync(oldPath + '-shm', { throwIfNoEntry: false })
+                ) {
+                  await unlinkStoreFile(oldPath + '-shm')
+                }
+              }
+            } catch (error) {
+              logger.warn('Could not clean probe-created durable sidecar', { oldPath, error })
+            }
+          }
+        }
+      }
+      if (published && (await unlinkStoreFile(oldPath))) {
+        for (const suffix of ['-wal', '-shm']) {
+          try {
+            if (safeSidecar(oldPath, suffix)) await unlinkStoreFile(oldPath + suffix)
+          } catch (error) {
+            logger.warn('Could not inspect superseded durable sidecar', { oldPath, suffix, error })
+          }
+        }
+      }
+    })
   }
 
   async reclaimDurableBackend(durableStoreId: string): Promise<string[]> {

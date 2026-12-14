@@ -1,7 +1,10 @@
+import { and, eq, ne } from 'drizzle-orm'
 import { v4 as uuid } from 'uuid'
 
 import { application } from '@application'
+import { agentSessionContextTable as bindings } from '@data/db/schemas/agentSessionContext'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
+import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
@@ -72,7 +75,26 @@ export function prepareDurableBranch(sessionId: string, messageId?: string, miss
   let detached: AgentSessionContextRow | undefined
   const reserved = application.get('DbService').withWriteTx((tx) => {
     const root = ensureAgentSessionRootTx(tx, sessionId)
-    const branchHead = resolvePreTurnBranchHeadTx(tx, sessionId, messageId ?? root)
+    // A pending edit already owns its fork even before native submission binds the user.
+    const reservedHead =
+      messageId &&
+      !missingContextId &&
+      tx
+        .select({ id: messages.id })
+        .from(messages)
+        .innerJoin(bindings, eq(bindings.id, messages.contextId))
+        .where(
+          and(
+            eq(messages.id, messageId),
+            eq(messages.sessionId, sessionId),
+            eq(messages.role, 'assistant'),
+            eq(messages.status, 'pending'),
+            eq(bindings.runtimeKind, 'pi-durable'),
+            ne(bindings.status, 'reclaimable')
+          )
+        )
+        .get()
+    const branchHead = reservedHead ? reservedHead.id : resolvePreTurnBranchHeadTx(tx, sessionId, messageId ?? root)
     const resolution = resolveBranchOwnershipTx(tx, sessionId, branchHead, 'pi-durable')
     const existing = resolution.branchContext?.row
     if (existing) {
