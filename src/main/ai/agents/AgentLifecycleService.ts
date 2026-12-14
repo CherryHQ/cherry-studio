@@ -158,23 +158,27 @@ export class AgentLifecycleService extends BaseService {
               await application.get('TerminalService').prepareReopenConversation(terminalConversationId.parse(id))
             const { agent, scheduleIds, restoredSessionIds } = await application
               .get('AgentWorkspaceStorageService')
-              .restoreWorkspaces(workspaces, () => {
-                const settings = launchSettings && protectLocalAgentEnvironment(launchSettings, agentId)
-                return application.get('DbService').withWriteTx((tx) => {
-                  const { agent, restoredSessionIds } = agentService.restoreAgentTx(tx, agentId, settings)
-                  const enabled = agent.type !== 'local' || agent.localRuntime?.enabled
-                  return {
-                    agent,
-                    restoredSessionIds,
-                    scheduleIds: agentTaskService.setOwnerStateTx(
-                      tx,
-                      agentId,
-                      enabled ? 'active' : 'trashed',
-                      Date.now()
-                    ).scheduleIds
-                  }
-                })
-              })
+              .restoreWorkspaces(
+                workspaces,
+                () => {
+                  const settings = launchSettings && protectLocalAgentEnvironment(launchSettings, agentId)
+                  return application.get('DbService').withWriteTx((tx) => {
+                    const { agent, restoredSessionIds } = agentService.restoreAgentTx(tx, agentId, settings)
+                    const enabled = agent.type !== 'local' || agent.localRuntime?.enabled
+                    return {
+                      agent,
+                      restoredSessionIds,
+                      scheduleIds: agentTaskService.setOwnerStateTx(
+                        tx,
+                        agentId,
+                        enabled ? 'active' : 'trashed',
+                        Date.now()
+                      ).scheduleIds
+                    }
+                  })
+                },
+                this.quiesceWorkspace
+              )
             // Cancel the queued packs only after activation committed (see
             // restoreSession; issue #21645).
             await this.cancelQueuedWorkspaceArchives(workspaces, 'Workspace restored before its archive ran')
@@ -332,7 +336,7 @@ export class AgentLifecycleService extends BaseService {
           await application.get('TerminalService').prepareReopenConversation(terminalConversationId.parse(id))
           const restored = await application
             .get('AgentWorkspaceStorageService')
-            .restoreWorkspaces(workspaces, () => agentSessionService.restore(id))
+            .restoreWorkspaces(workspaces, () => agentSessionService.restore(id), this.quiesceWorkspace)
           // Cancel the queued packs only after activation committed: a rollback
           // leaves them replayable so the still-archived session packs later
           // (issue #21645).
@@ -398,6 +402,7 @@ export class AgentLifecycleService extends BaseService {
               await application.get('AgentWorkspaceStorageService').reconcileWorkspace(
                 workspace,
                 workspace.deletedAt === null ? 'active' : 'archived',
+                this.quiesceWorkspace,
                 workspace.deletedAt === null
                   ? {}
                   : {
@@ -870,7 +875,7 @@ export class AgentLifecycleService extends BaseService {
     const deferred: string[] = []
     for (const workspace of workspaces) {
       try {
-        if (!(await application.get('AgentWorkspaceStorageService').purgeWorkspace(workspace))) {
+        if (!(await application.get('AgentWorkspaceStorageService').purgeWorkspace(workspace, this.quiesceWorkspace))) {
           deferred.push(workspace.path)
           logger.warn('Workspace cleanup deferred to the orphan sweep', { workspacePath: workspace.path })
         }
@@ -926,6 +931,17 @@ export class AgentLifecycleService extends BaseService {
       },
       true
     )
+  }
+
+  readonly quiesceWorkspace = async (sessionId: string): Promise<void> => {
+    const terminals = await application
+      .get('TerminalService')
+      .closeConversation(terminalConversationId.parse(sessionId))
+    const runtime = application.get('AgentSessionRuntimeService')
+    await runtime.cancelSessionForks(sessionId)
+    await runtime.closeSessionForArchive(sessionId)
+    if (terminals.some((state) => state.cleanup !== 'confirmed'))
+      throw new Error('Terminal cleanup remains unconfirmed')
   }
 
   private async finishDeletion(

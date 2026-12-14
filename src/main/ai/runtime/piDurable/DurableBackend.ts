@@ -60,6 +60,7 @@ const logger = loggerService.withContext('DurableBackend')
 /** One Harness and its host resources for a native store; connections only borrow root accesses. */
 export class DurableBackend {
   runtime!: PiDurableRuntime
+  private readonly recoveryUsage = new Set<string>()
   private readonly roots = new Map<string, DurableRoot>()
   private readonly preparedRoots = new Map<string, { root: DurableRoot; attaching: boolean }>()
   private readonly nativeRoots = new Map<ThreadId, string>()
@@ -129,6 +130,15 @@ export class DurableBackend {
           binding.id === context.id && !recovery.executingRoots.has(nativeId)
             ? input
             : await DurableBackend.restoredInput(binding, root.storage)
+        // connect() already protects its requested root. Recovery can also start other roots in this store.
+        if (discovered || binding.id !== context.id) {
+          const usageId = await application.get('AgentWorkspaceStorageService').acquireUsage({
+            sessionId: binding.sessionId,
+            cwd: agentSessionService.getById(binding.sessionId).workspace.path,
+            owner: { kind: 'runtime', contextId: binding.id }
+          })
+          owner.recoveryUsage.add(usageId)
+        }
         const prepared = await owner.prepare(request, binding, recovery.modelRefs.get(nativeId))
         rootContexts.set(nativeId, binding.id)
         pending.push(prepared)
@@ -667,6 +677,11 @@ export class DurableBackend {
       }
     }
     if (errors.length) throw errors[0]
+    // The shared scheduler retains desktops across individual connection releases.
+    for (const id of this.recoveryUsage) {
+      await application.get('AgentWorkspaceStorageService').releaseUsage(id)
+      this.recoveryUsage.delete(id)
+    }
   }
 }
 

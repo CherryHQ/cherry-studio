@@ -23,6 +23,7 @@ import { agentArchiveWorkspaceJobHandler } from '../agentArchiveWorkspaceJobHand
 const listWorkspaces = vi.mocked(agentSessionService.listSystemWorkspaceSessions)
 const archiveWorkspace = vi.fn()
 beforeEach(() => {
+  MockApplicationUtils.setService('AgentLifecycleService', { quiesceWorkspace: vi.fn() })
   MockApplicationUtils.setService('AgentWorkspaceStorageService', { archiveWorkspace })
 })
 
@@ -54,7 +55,7 @@ describe('agentArchiveWorkspaceJobHandler', () => {
     await expect(agentArchiveWorkspaceJobHandler.execute(makeContext('session'))).resolves.toEqual({
       archived: '/workspaces/session'
     })
-    expect(archiveWorkspace).toHaveBeenCalledWith(archivedWorkspace, expect.any(Function))
+    expect(archiveWorkspace).toHaveBeenCalledWith(archivedWorkspace, expect.any(Function), expect.any(Function))
   })
 
   it('skips a workspace restored after the task was queued (AC3)', async () => {
@@ -91,7 +92,7 @@ describe('agentArchiveWorkspaceJobHandler', () => {
 
   it('stops the pack when a purge commits while the strict close is held', async () => {
     listWorkspaces.mockReturnValue([archivedWorkspace] as never)
-    archiveWorkspace.mockImplementationOnce(async (_workspace, isStillArchivable) => {
+    archiveWorkspace.mockImplementationOnce(async (_workspace, _quiesce, isStillArchivable) => {
       // The purge lands mid-close, under the storage reservation.
       listWorkspaces.mockReturnValue([] as never)
       return (isStillArchivable as () => boolean)() ? 'archived' : 'skipped'
