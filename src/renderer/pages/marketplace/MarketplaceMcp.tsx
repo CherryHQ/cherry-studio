@@ -87,12 +87,12 @@ function BuiltinMcpIcon({ name, large = false }: { name: McpServerPreset['name']
   const brandHost = builtinMcpBrandFaviconHosts[name]
   const glyph =
     name === BuiltinMcpServerNames.difyKnowledge ? (
-      <Dify className={large ? 'size-9' : 'size-6'} aria-hidden />
+      <Dify className="size-full" aria-hidden />
     ) : brandHost ? (
       <FallbackFavicon
         hostname={brandHost}
         alt=""
-        className={large ? 'size-9 rounded-lg' : 'size-6 rounded-md'}
+        fullBleed
         fallback={<Icon className={large ? 'size-10' : 'size-7'} strokeWidth={1.75} />}
       />
     ) : (

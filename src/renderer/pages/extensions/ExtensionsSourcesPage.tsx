@@ -54,14 +54,14 @@ type BuiltinSourceId = (typeof BUILTIN_SOURCES)[number]['id']
 
 function BuiltinSourceLogo({ id }: { id: BuiltinSourceId }) {
   return (
-    <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-background-subtle text-foreground">
+    <div className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-background-subtle text-foreground">
       {id === 'curated' ? (
-        <img src={AppLogo} alt="" className="size-5 rounded object-contain" aria-hidden />
+        <img src={AppLogo} alt="" className="size-full object-cover" aria-hidden />
       ) : (
         <FallbackFavicon
           hostname={id}
           alt=""
-          className="size-5 rounded"
+          fullBleed
           fallback={
             id === 'skills.sh' ? (
               <Terminal className="size-4" aria-hidden />

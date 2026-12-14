@@ -15,8 +15,13 @@ import { MarketplaceMcp } from '../MarketplaceMcp'
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 vi.mock('@renderer/hooks/useMcpServer', () => ({ useMcpServers: () => ({ addMcpServer: vi.fn() }) }))
 vi.mock('@renderer/components/icons/FallbackFavicon', () => ({
-  default: ({ hostname, alt }: { hostname: string; alt: string }) => (
-    <img data-testid={`favicon-${hostname}`} src={`https://favicon.test/${hostname}`} alt={alt} />
+  default: ({ hostname, alt, fullBleed }: { hostname: string; alt: string; fullBleed?: boolean }) => (
+    <img
+      data-testid={`favicon-${hostname}`}
+      data-full-bleed={String(Boolean(fullBleed))}
+      src={`https://favicon.test/${hostname}`}
+      alt={alt}
+    />
   )
 }))
 
@@ -102,10 +107,13 @@ it('renders brand favicons and bundled brand icons for third-party built-in MCP 
   const brandedPresets = PRESET_MCP_SERVERS.filter((preset) => targetNames.has(preset.name))
   render(<Catalog presets={brandedPresets} moreSources={false} />)
 
-  expect(screen.getByTestId('favicon-flomoapp.com')).toBeVisible()
-  expect(screen.getByTestId('favicon-mem.nowledge.co')).toBeVisible()
-  expect(screen.getByTestId('favicon-qveris.ai')).toBeVisible()
-  expect(screen.getByTestId('favicon-brave.com')).toBeVisible()
-  expect(screen.getByTestId('favicon-didichuxing.com')).toBeVisible()
-  expect(screen.getByText(BuiltinMcpServerNames.difyKnowledge)).toBeVisible()
+  expect(screen.getByTestId('favicon-flomoapp.com')).toHaveAttribute('data-full-bleed', 'true')
+  expect(screen.getByTestId('favicon-mem.nowledge.co')).toHaveAttribute('data-full-bleed', 'true')
+  expect(screen.getByTestId('favicon-qveris.ai')).toHaveAttribute('data-full-bleed', 'true')
+  expect(screen.getByTestId('favicon-brave.com')).toHaveAttribute('data-full-bleed', 'true')
+  expect(screen.getByTestId('favicon-didichuxing.com')).toHaveAttribute('data-full-bleed', 'true')
+  const difyCard =
+    screen.getByText(BuiltinMcpServerNames.difyKnowledge).closest('[data-testid="marketplace-card"]') ??
+    screen.getByText(BuiltinMcpServerNames.difyKnowledge).parentElement?.parentElement
+  expect(difyCard?.querySelector('svg')).toHaveClass('size-full')
 })

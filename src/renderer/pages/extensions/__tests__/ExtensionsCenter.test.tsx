@@ -116,8 +116,13 @@ vi.mock('@renderer/components/LazyCodeEditor', () => ({
 }))
 
 vi.mock('@renderer/components/icons/FallbackFavicon', () => ({
-  default: ({ hostname, alt }: { hostname: string; alt: string }) => (
-    <img data-testid={`favicon-${hostname}`} src={`https://favicon.test/${hostname}`} alt={alt} />
+  default: ({ hostname, alt, fullBleed }: { hostname: string; alt: string; fullBleed?: boolean }) => (
+    <img
+      data-testid={`favicon-${hostname}`}
+      data-full-bleed={String(Boolean(fullBleed))}
+      src={`https://favicon.test/${hostname}`}
+      alt={alt}
+    />
   )
 }))
 
@@ -486,9 +491,9 @@ describe('ExtensionsSourcesPage', () => {
     expect(screen.getByTestId('extensions-add-menu-trigger')).toHaveTextContent('Add subscription source')
     expect(screen.getByText('No custom sources added')).toBeVisible()
     expect(screen.getAllByRole('button', { name: 'Add subscription source' }).length).toBeGreaterThanOrEqual(2)
-    expect(screen.getByTestId('favicon-skills.sh')).toBeVisible()
-    expect(screen.getByTestId('favicon-claude-plugins.dev')).toBeVisible()
-    expect(screen.getByTestId('favicon-clawhub.ai')).toBeVisible()
+    expect(screen.getByTestId('favicon-skills.sh')).toHaveAttribute('data-full-bleed', 'true')
+    expect(screen.getByTestId('favicon-claude-plugins.dev')).toHaveAttribute('data-full-bleed', 'true')
+    expect(screen.getByTestId('favicon-clawhub.ai')).toHaveAttribute('data-full-bleed', 'true')
 
     const skillsRow = screen.getByText('skills.sh').closest('[role="button"]')
     expect(skillsRow).not.toBeNull()
