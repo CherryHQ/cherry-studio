@@ -31,8 +31,10 @@ import type { RetryPartData } from '@shared/data/types/uiParts'
 
 import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../replay/routePolicy'
 import { getTerminalModelError } from '../../../utils/retryError'
+import { isCloudGenerationConflict } from '../params/features/providerErrorBoundary'
 import { chatStreamOptionsRetry } from './chatStreamOptionsRetry'
 import { chatTokenFieldRetry } from './chatTokenFieldRetry'
+import { insufficientCreditRetry } from './insufficientCreditRetry'
 import { outputTokenRetry } from './outputTokenRetry'
 import { responsesDeveloperRoleRetry } from './responsesDeveloperRoleRetry'
 import { createModelRetryEvents } from './retryEvents'
@@ -132,7 +134,8 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
         chatTokenFieldRetry(options.requestRepairRetries),
         chatStreamOptionsRetry(options.requestRepairRetries),
         ...(options.repairResponsesDeveloperRole ? [responsesDeveloperRoleRetry] : []),
-        outputTokenRetry(options.requestRepairRetries)
+        outputTokenRetry(options.requestRepairRetries),
+        insufficientCreditRetry(options.requestRepairRetries)
       ]
     : []
   if (
@@ -176,7 +179,9 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
     ...(options.retryPolicy.enabled ? [retryTransient] : [])
   ]
   const canSwitchModel = error(
-    (_cause, { current }) => !getPendingReplayRoute(current.options.prompt, { targetRequiresPlainReasoning: false })
+    (cause, { current }) =>
+      !isCloudGenerationConflict(getTerminalModelError(cause)) &&
+      !getPendingReplayRoute(current.options.prompt, { targetRequiresPlainReasoning: false })
   )
   const crossModelRetries = options.retryPolicy.enabled
     ? fallbackResolvers.map<Retryable<LanguageModel>>((resolve) => async (context) => {
@@ -188,7 +193,28 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
         })
         if (required && required !== fallback.replayRouteId) return
         const model = withActivation(fallback.model, () => options.onFallbackActivated?.(fallback))
-        return { model, options: fallback.options }
+        const initialOptions = context.attempts[0].options
+        // ai-retry inherits unset options from the initial call.
+        const inheritedKeys = Object.keys(fallback.options ?? {}).filter(
+          (key) => fallback.options?.[key as keyof FallbackCallOptions] === undefined
+        ) as (keyof FallbackCallOptions & keyof LanguageModelV3CallOptions)[]
+        const isolatedModel = inheritedKeys.length
+          ? wrapLanguageModel({
+              model,
+              middleware: {
+                specificationVersion: 'v3',
+                transformParams: async ({ params: retryParams }) => ({
+                  ...retryParams,
+                  ...Object.fromEntries(
+                    inheritedKeys
+                      .filter((key) => Object.is(retryParams[key], initialOptions[key]))
+                      .map((key) => [key, undefined])
+                  )
+                })
+              }
+            })
+          : model
+        return { model: isolatedModel, options: fallback.options }
       })
     : []
 

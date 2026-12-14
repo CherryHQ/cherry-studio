@@ -11,6 +11,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentProviderTable } from '@data/db/schemas/agentProvider'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { userModelTable } from '@data/db/schemas/userModel'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
@@ -91,6 +92,35 @@ describe('local agents on migrated SQLite', () => {
     expect(database.db.select().from(userModelTable).all()).toHaveLength(0)
   })
 
+  it('changes the catalog fingerprint for credential and account changes in the same millisecond', async () => {
+    const agent = await createAgent(request())
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      const save = (encryptedEnv: string | null, accountId = 'account-one') =>
+        agentProviderService.setBindingTx(database.db, agent.id, {
+          encryptedEnv,
+          account: { methodId: 'native', accountId }
+        })
+      const first = save('sealed-first')
+      expect(save('sealed-first').providerCatalogFingerprint).toBe(first.providerCatalogFingerprint)
+      const rotated = save('sealed-second')
+      const signedIn = save('sealed-second', 'account-two')
+      const cleared = save(null, 'account-two')
+      const projections = [first, rotated, signedIn, cleared]
+      for (const projection of projections) expect(projection.providerId).toBe(first.providerId)
+      expect(new Set(projections.map((projection) => projection.providerCatalogFingerprint)).size).toBe(
+        projections.length
+      )
+      expect(agentProviderService.getProjection(agent.id)).toEqual(cleared)
+
+      const [provider] = database.db.select().from(agentProviderTable).all()
+      expect(provider.updatedAt).toBe(now)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('merges editor fields with the latest model and enable state inside the write transaction', async () => {
     const agent = await createAgent(request())
     agentService.updateAgent(agent.id, {
@@ -164,6 +194,33 @@ describe('local agents on migrated SQLite', () => {
     })
     expect(agentProviderService.getProviderConfiguration(originalProviderId)?.executableOverride).toBeUndefined()
     expect(agentProviderService.getBinding(second.id)?.providerId).toBe(originalProviderId)
+    expect(database.sqlite.pragma('foreign_key_check')).toEqual([])
+  })
+
+  it('drops a replaced connection and its protected environment once nothing references it', async () => {
+    const agent = await createAgent({ ...request(), localRuntime: { ...config, env: { PROFILE: 'a' } } })
+    const first = agent.localRuntime!.providerId
+    agentService.updateAgent(agent.id, { localRuntime: { env: { PROFILE: 'b' } } })
+    const second = agentProviderService.getBinding(agent.id)!.providerId
+    expect(second).not.toBe(first)
+    expect(agentProviderService.getProviderConfiguration(first)).toBeUndefined()
+
+    const session = agentSessionService.create({ name: 'Resumable', agentId: agent.id, workspace: { type: 'system' } })
+    agentSessionContextService.reserveBranchTx(database.db, {
+      sessionId: session.id,
+      runtimeKind: 'local',
+      localProviderId: second,
+      nativeThreadId: 'thread-1',
+      status: 'active'
+    })
+    agentService.updateAgent(agent.id, { localRuntime: { env: { PROFILE: 'c' } } })
+    const third = agentProviderService.getBinding(agent.id)!.providerId
+    expect(agentProviderService.getProviderConfiguration(second)?.env).toEqual({ PROFILE: 'b' })
+
+    agentService.deleteAgent(agent.id)
+    agentService.deleteAgent(agent.id, { permanent: true })
+    expect(agentProviderService.getProviderConfiguration(third)).toBeUndefined()
+    expect(agentProviderService.getProviderConfiguration(second)?.env).toEqual({ PROFILE: 'b' })
     expect(database.sqlite.pragma('foreign_key_check')).toEqual([])
   })
 
@@ -325,5 +382,77 @@ describe('local agents on migrated SQLite', () => {
     })
     expect(() => agentSessionService.setWorkspace(session.id, { type: 'system' })).toThrow('after messages')
     expect(agentService.getAgent(agent.id)?.localRuntime).toMatchObject(config)
+  })
+
+  it('resolves prompt variables in agent instructions before passing systemPrompt to runtime adapters', async () => {
+    database.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
+    database.db
+      .insert(userModelTable)
+      .values({
+        id: 'test::session-model',
+        providerId: 'test',
+        modelId: 'session-model',
+        name: 'Session Model',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: 'a0'
+      })
+      .run()
+    const agent = await createAgent({
+      type: 'local',
+      name: 'ACP Prompt Test',
+      model: null,
+      localRuntime: {
+        enabled: true,
+        executableOverride: process.execPath,
+        nativeModel: 'native-fallback',
+        args: [],
+        env: {}
+      }
+    })
+    agentService.updateAgent(agent.id, { instructions: 'Date {{date}} | Model {{model_name}}' })
+    const sessionId = crypto.randomUUID()
+    database.db.transaction((tx) =>
+      agentSessionService.createTx(
+        tx,
+        sessionId,
+        { name: 'Prompt Vars', agentId: agent.id, workspace: { type: 'system' } },
+        'conversation',
+        Date.now(),
+        null,
+        { kind: 'cherry', modelId: 'test::session-model' }
+      )
+    )
+    const session = agentSessionService.getById(sessionId)
+
+    const acpDriver = await import('@main/ai/runtime/acp/acpDriver')
+    const captured: Array<string | { mode: 'append' | 'override'; text: string } | undefined> = []
+    const capturedConfigs: LocalAgentConfiguration[] = []
+    using connectSpy = vi.spyOn(acpDriver, 'connect').mockImplementation(async (input, config) => {
+      captured.push(input.systemPrompt)
+      capturedConfigs.push(config)
+      return {} as never
+    })
+
+    const driver = new LocalRuntimeDriver()
+    await driver.connect({ sessionId: session.id, agentId: agent.id, modelId: `runtime:${agent.id}` })
+    await driver.connect({ sessionId: session.id, agentId: agent.id, modelId: `runtime:${agent.id}`, headless: true })
+
+    expect(connectSpy).toHaveBeenCalledTimes(2)
+    expect(typeof captured[0]).toBe('string')
+    expect(captured[0]).not.toContain('{{date}}')
+    expect(captured[0]).not.toContain('{{model_name}}')
+    expect(captured[0]).toContain('Model test::session-model')
+    expect(captured[1]).toContain('Model native-fallback')
+    expect(capturedConfigs[0]).toMatchObject({
+      sourceModelViaGateway: true,
+      sourceModelId: 'test::session-model',
+      nativeModel: undefined
+    })
+    expect(capturedConfigs[1]).toMatchObject({
+      nativeModel: 'native-fallback',
+      sourceModelId: undefined,
+      sourceModelViaGateway: undefined
+    })
   })
 })

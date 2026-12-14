@@ -1,12 +1,12 @@
 import { Loader2 } from 'lucide-react'
 import type { FC } from 'react'
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 
 import { ScrollArea } from '@cherrystudio/ui'
 import { useMessageListRenderConfig } from '@renderer/components/chat/messages/hooks/useMessageListRenderConfig'
 import { useMessagePlatformActions } from '@renderer/components/chat/messages/hooks/useMessagePlatformActions'
 import { MessageContentProvider } from '@renderer/components/chat/messages/MessageContentProvider'
-import type { MessageListItem } from '@renderer/components/chat/messages/types'
+import type { MessageListActions, MessageListItem } from '@renderer/components/chat/messages/types'
 import type { Assistant } from '@renderer/types/assistant'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
@@ -18,11 +18,13 @@ interface Props {
   isOutputted: boolean
   messages: MessageListItem[]
   partsByMessageId: Record<string, CherryMessagePart[]>
+  sendMessage?: MessageListActions['sendMessage']
 }
 
-const Messages: FC<Props> = ({ assistant, route, isOutputted, messages, partsByMessageId }) => {
+const Messages: FC<Props> = ({ assistant, route, isOutputted, messages, partsByMessageId, sendMessage }) => {
   const { renderConfig } = useMessageListRenderConfig()
   const platformActions = useMessagePlatformActions()
+  const actions = useMemo(() => ({ ...platformActions, sendMessage }), [platformActions, sendMessage])
   const viewportRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const followsLatest = useRef(true)
@@ -49,7 +51,7 @@ const Messages: FC<Props> = ({ assistant, route, isOutputted, messages, partsByM
       messages={messages}
       partsByMessageId={partsByMessageId}
       renderConfig={renderConfig}
-      actions={platformActions}>
+      actions={actions}>
       <ScrollArea
         key={scrollKey}
         type="hover"

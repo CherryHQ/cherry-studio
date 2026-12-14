@@ -138,10 +138,13 @@ describe('Session tree populated branch upgrade', () => {
     }
     expect(
       dbh.sqlite.prepare("SELECT native_thread_id FROM agent_session_context WHERE session_id = 'flat'").all()
-    ).toEqual([{ native_thread_id: 'native' }])
+    ).toEqual([])
     expect(dbh.sqlite.prepare("SELECT * FROM agent_session WHERE id = 'branched'").get()).toEqual({
       ...sessionBefore,
-      last_pos: 2
+      group_id: null,
+      last_pos: 2,
+      local_model: null,
+      environment_id: null
     })
     expect(dbh.db.select().from(sessions).where(eq(sessions.id, 'flat')).get()).toMatchObject({
       createdAt: 10,

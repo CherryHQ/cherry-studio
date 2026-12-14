@@ -20,8 +20,8 @@ describe('Agent citation links', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
-      if (route === 'citation.fetch_preview') return { content: 'Reference preview' } as never
-      return undefined as never
+      if (route === 'citation.fetch_preview') return { content: 'Reference preview' }
+      return undefined
     })
   })
 

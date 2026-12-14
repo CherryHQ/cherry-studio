@@ -14,6 +14,7 @@ import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { replacePromptVariables } from '@main/utils/prompt'
 import { AGENT_INSTRUCTIONS_SLOT } from '@shared/ai/agentPromptSections'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type {
   AgentPromptBlockPreview,
   AgentPromptInstructionsDraft,
@@ -22,9 +23,8 @@ import type {
 } from '@shared/ipc/schemas/agent'
 
 import { buildClaudeAgentPrompt } from './claudeCode'
-import { buildPiAgentPrompt } from './pi/piPrompt'
-import { loadPiSdk } from './pi/piSdk'
 import { buildDurablePrompt } from './piDurable/durablePrompt'
+import { loadPiSdk } from './piDurable/piSdk'
 
 /** A new Agent has no ID yet; its data directory is shown with this placeholder. */
 const NEW_AGENT_ID = '{agent-id}'
@@ -56,9 +56,10 @@ export function resolveAgentPromptInstructions({
 }
 
 async function resolvePreviewWorkspace(agentId: string | undefined, sessionId: string | undefined): Promise<string> {
-  if (sessionId) return getPreviewSession(agentId, sessionId).workspace.path
+  if (sessionId) return getSessionWorkingDirectory(getPreviewSession(agentId, sessionId))
 
-  const latest = agentId ? agentSessionService.getLatestActive({ agentId })?.workspace.path : undefined
+  const latestSession = agentId ? agentSessionService.getLatestActive({ agentId }) : null
+  const latest = latestSession ? getSessionWorkingDirectory(latestSession) : undefined
   if (latest && (await stat(latest).catch(() => undefined))?.isDirectory()) return latest
   const root = application.getPath('feature.agents.system_workspaces')
   await mkdir(root, { recursive: true })
@@ -70,8 +71,8 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
   if (draft.agentId && !stored) throw new Error(`Agent not found: ${draft.agentId}`)
 
   const agent = {
-    type: stored?.type ?? draft.agentType ?? 'pi-durable',
     name: stored?.name ?? '',
+    type: stored?.type ?? draft.agentType ?? 'pi-durable',
     disabledTools: draft.disabledTools,
     knowledgeBaseIds: draft.knowledgeBaseIds,
     instructions: draft.instructions,
@@ -92,6 +93,7 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
     agent,
     agentDataPath,
     effectiveLanguage: getEffectiveAgentLanguage(agent),
+    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
     instructionsSlot: AGENT_INSTRUCTIONS_SLOT
   }
   if (agent.type === 'claude-code') {
@@ -109,10 +111,6 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
     channelLinked: false,
     disabledTools: new Set(draft.disabledTools.map(normalizePiDisabledToolId)),
     knowledgeBaseScope: resolveKnowledgeBaseScope(draft.knowledgeBaseIds, undefined)
-  }
-  if (agent.type === 'pi') {
-    const { blocks } = await buildPiAgentPrompt({ ...piOptions, workspacePath: cwd })
-    return { blocks: [{ key: 'cwd', kind: 'live', text: cwd }, ...blocks], builtinInstructions }
   }
 
   const preferences = application.get('PreferenceService')
@@ -150,7 +148,10 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
   for (const section of prompt.sections) {
     const content = await section.render()
     const text = typeof content === 'object' ? content.text : content
-    if (text !== undefined) live.push({ key: section.key, kind: 'live', text })
+    const untagged = 'tag' in section && section.tag === false
+    if (text !== undefined && (!untagged || text.length > 0)) {
+      live.push({ key: section.key, kind: 'live', text })
+    }
   }
   return { blocks: [...live, ...prompt.blocks], builtinInstructions }
 }

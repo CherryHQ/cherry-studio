@@ -292,13 +292,16 @@ function StepHarness({ form }: { form: ReactHookForm.UseFormReturn<ResourceCreat
       <button type="button" onClick={() => form.setValue('modelId', 'provider::model')}>
         fill model
       </button>
-      <button type="button" onClick={() => form.setValue('avatar', '🦊')}>
+      <button type="button" onClick={() => form.setValue('avatar', '🦊', { shouldTouch: true })}>
         pick avatar
+      </button>
+      <button type="button" onClick={() => form.setValue('avatar', 'cherry-ip:sprout', { shouldTouch: true })}>
+        pick sprout
       </button>
       <button type="button" onClick={() => form.setValue('avatarImage', UPLOADED_AVATAR, { shouldDirty: true })}>
         upload avatar
       </button>
-      {(['pi', 'claude-code'] as const).map((runtime) => (
+      {(['pi-durable', 'claude-code'] as const).map((runtime) => (
         <button
           key={runtime}
           type="button"
@@ -840,7 +843,7 @@ describe('ResourceCreateWizard', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
-  it.each(['pi-durable', 'pi', 'claude-code'] as const)('submits the selected %s agent runtime', async (runtime) => {
+  it.each(['pi-durable', 'claude-code'] as const)('submits the selected %s agent runtime', async (runtime) => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
     render(
@@ -933,7 +936,7 @@ describe('ResourceCreateWizard', () => {
     expect(await screen.findByTestId('model-id')).toHaveTextContent('empty')
   })
 
-  it.each(['pi', 'claude-code'] as const)(
+  it.each(['pi-durable', 'claude-code'] as const)(
     'reselects a compatible default model after switching an agent to the %s runtime',
     async (agentType) => {
       const user = userEvent.setup()
@@ -954,7 +957,7 @@ describe('ResourceCreateWizard', () => {
       )
 
       expect(await screen.findByTestId('model-id')).toHaveTextContent('provider::default')
-      if (agentType === 'pi') {
+      if (agentType === 'pi-durable') {
         await user.click(screen.getByRole('button', { name: 'switch to claude-code' }))
       }
       await user.click(screen.getByRole('button', { name: `switch to ${agentType}` }))
@@ -1093,7 +1096,7 @@ describe('ResourceCreateWizard agent steps', () => {
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     const command = submittedCommand(onSubmit)
-    expect(command.configuration).toEqual({ avatar: '✨', permission_mode: 'auto' })
+    expect(command.configuration).toEqual({ avatar: 'cherry-ip:sprout', permission_mode: 'auto' })
     expect(command).not.toHaveProperty('disabledTools')
     expect(command).not.toHaveProperty('mcps')
     expect(command).not.toHaveProperty('channels')
@@ -1271,7 +1274,7 @@ describe('ResourceCreateWizard auto create', () => {
 
   it.each([
     ['assistant', '💬'],
-    ['agent', '✨']
+    ['agent', 'cherry-ip:sprout']
   ] as const)('starts a new %s with the %s avatar', (kind, avatar) => {
     render(
       <ResourceCreateWizard kind={kind} open onOpenChange={vi.fn()} onStartConversation={vi.fn()} onSubmit={vi.fn()} />
@@ -1364,6 +1367,19 @@ describe('ResourceCreateWizard auto create', () => {
       mcpServerIds: ['mcp-github'],
       enableWebSearch: false
     })
+  })
+
+  it('keeps an explicitly selected default preset when auto create suggests another avatar', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    autoConfigure.generate.mockResolvedValue(generated)
+    render(<ResourceCreateWizard kind="agent" open onOpenChange={vi.fn()} onSubmit={onSubmit} />)
+
+    await user.click(screen.getByRole('button', { name: 'fill basic' }))
+    await user.click(screen.getByRole('button', { name: 'pick sprout' }))
+    await user.click(screen.getByRole('button', { name: AUTO }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ avatar: 'cherry-ip:sprout' })))
   })
 
   it('keeps a name the user typed and an avatar they picked over the generated ones', async () => {

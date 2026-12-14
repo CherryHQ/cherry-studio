@@ -1,26 +1,20 @@
-import { Linter } from 'eslint'
+import { fileURLToPath } from 'node:url'
+
 import { describe, expect, it } from 'vitest'
 
-import plugin from '../ui-composition.mjs'
+import { lintFixture } from './lint-fixture'
 
-function lint(source: string, filename?: string) {
-  return new Linter().verify(
-    source,
-    {
-      files: ['**/*.{ts,tsx,js,jsx}'],
-      languageOptions: { ecmaVersion: 'latest', sourceType: 'module', parserOptions: { ecmaFeatures: { jsx: true } } },
-      plugins: { 'cherry-ui': plugin },
-      rules: {
-        'cherry-ui/no-popover-menu': 'error',
-        'cherry-ui/no-header-in-setting-group': 'error',
-        'cherry-ui/dropdown-consistent-inset': 'error',
-        'cherry-ui/no-dark-variant-shadowing': 'error'
-      }
-    },
-    filename
-  )
+function lint(source: string, filename = 'example.tsx') {
+  return lintFixture(source, filename, {
+    jsPlugins: [fileURLToPath(new URL('../ui-composition.mjs', import.meta.url))],
+    rules: {
+      'cherry-ui/no-popover-menu': 'error',
+      'cherry-ui/no-header-in-setting-group': 'error',
+      'cherry-ui/dropdown-consistent-inset': 'error',
+      'cherry-ui/no-dark-variant-shadowing': 'error'
+    }
+  })
 }
-
 describe('cherry-ui/no-popover-menu', () => {
   it('rejects MenuList and MenuItem nested inside PopoverContent', () => {
     const messages = lint(`

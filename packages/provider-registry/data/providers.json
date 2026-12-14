@@ -760,9 +760,9 @@
       "id": "radeon-cloud",
       "metadata": {
         "website": {
-          "apiKey": "https://developer.amd.com.cn/radeon/tokenfactory?source=cherry-studio",
+          "apiKey": "https://developer.amd.com.cn/login?source=pJDtMPfnY&returnUrl=https%3A%2F%2Fdeveloper.amd.com.cn%2Fradeon%2Ftokenfactory",
           "docs": "https://developer.amd.com.cn/radeon/",
-          "models": "https://developer.amd.com.cn/radeon/tokenfactory?source=cherry-studio",
+          "models": "https://developer.amd.com.cn/login?source=pJDtMPfnY&returnUrl=https%3A%2F%2Fdeveloper.amd.com.cn%2Fradeon%2Ftokenfactory",
           "official": "https://developer.amd.com.cn/radeon/"
         }
       },
@@ -1077,7 +1077,6 @@
           "official": "https://openai.com/codex"
         }
       },
-      "modelListSource": "registry",
       "name": "OpenAI Codex"
     },
     {
@@ -3024,5 +3023,5 @@
       "name": "Fluence"
     }
   ],
-  "version": "8b31a496e261c578"
+  "version": "8ce379054ac10c69"
 }

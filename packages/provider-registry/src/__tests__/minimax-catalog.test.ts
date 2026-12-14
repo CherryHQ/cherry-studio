@@ -94,7 +94,7 @@ describe('MiniMax M3.1 Flash catalog', () => {
   })
 
   it('pins the OpenCode Flash offer to Chat Completions with five-tier reasoning', () => {
-    expect(loader.findOverride('opencode', 'minimax-m3-1-flash')).toMatchObject({
+    expect(loader.findOverride('opencode', 'minimax-m3.1-flash-free')).toMatchObject({
       apiModelId: 'minimax-m3.1-flash-free',
       endpointTypes: ['openai-chat-completions'],
       reasoningContracts: {
@@ -103,5 +103,48 @@ describe('MiniMax M3.1 Flash catalog', () => {
         }
       }
     })
+  })
+
+  it.each(['minimax', 'minimax-global'])('offers MiniMax-H3-Image on OpenAI image endpoints for %s', (providerId) => {
+    expect(loader.findOverride(providerId, 'minimax-h3-image')).toMatchObject({
+      apiModelId: 'MiniMax-H3-Image',
+      endpointTypes: ['openai-image-generation', 'openai-image-edit']
+    })
+    expect(loader.findModel('MiniMax-H3-Image')).toMatchObject({
+      name: 'MiniMax-H3-Image',
+      capabilities: expect.arrayContaining(['image-generation']),
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      imageGeneration: {
+        modes: {
+          generate: { supports: { size: { default: '4096x4096' } } },
+          edit: { supports: { size: { default: '4096x4096' } } }
+        }
+      }
+    })
+  })
+})
+
+describe('MiniMax DeepSeek-Flash catalog', () => {
+  it('exposes DeepSeek-Flash with turn-offable thinking', () => {
+    // id must stay minimax-deepseek-flash: normalizeModelId('DeepSeek-Flash') collides with DeepSeek's deepseek-flash
+    expect(loader.findModel('minimax-deepseek-flash')).toMatchObject({
+      name: 'DeepSeek-Flash',
+      contextWindow: 1_000_000,
+      maxOutputTokens: 393_216,
+      inputModalities: ['text', 'image'],
+      outputModalities: ['text'],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['none', ...efforts], default: 'max' }]
+      }
+    })
+  })
+
+  it('maps minimax-deepseek-flash to DeepSeek-Flash on MiniMax providers', () => {
+    for (const providerId of ['minimax', 'minimax-global']) {
+      expect(loader.findOverride(providerId, 'minimax-deepseek-flash')).toMatchObject({
+        apiModelId: 'DeepSeek-Flash'
+      })
+    }
   })
 })

@@ -112,9 +112,9 @@ describe('agent thread model multi-version populated upgrade & dirty-data matrix
 
     assertUpgradeInvariants(sqlite, db)
 
-    // Token-only rows from pre-0031 schemas are promoted into retired pi contexts and attributed by context_id.
+    // Token-only rows from pre-0031 schemas are detached when 0049 removes retired pi contexts, preserving message payloads.
     expect(sqlite.prepare('SELECT context_id FROM agent_session_message WHERE id = ?').get('m-dsh-1')).toEqual({
-      context_id: expect.any(String)
+      context_id: null
     })
     expect(sqlite.prepare('SELECT context_id FROM agent_session_message WHERE id = ?').get('m-orph-1')).toEqual({
       context_id: null
@@ -364,7 +364,7 @@ describe('agent thread model multi-version populated upgrade & dirty-data matrix
       handoff_status: 'delivered'
     })
     expect(ctxRows['ctx-dangling']).toMatchObject({ status: 'reclaimable' })
-    expect(ctxRows['ctx-pi-ret']).toMatchObject({ status: 'reclaimable' })
+    expect(ctxRows['ctx-pi-ret']).toBeUndefined()
     expect(ctxRows['ctx-child']).toMatchObject({ status: 'active' })
 
     // Message context_id attribution:

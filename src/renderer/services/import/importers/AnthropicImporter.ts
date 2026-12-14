@@ -3,6 +3,7 @@ import i18n from '@renderer/i18n/resolver'
 import type { DynamicToolUIPart, ModelSnapshot, ReasoningUIPart } from '@shared/data/types/message'
 import { withCherryMeta } from '@shared/data/types/uiParts'
 
+import { importTimestamp } from '../importTimestamp'
 import type { ConversationImporter, ImportConversation, ImportMessageNode, ImportResult } from '../types'
 
 const logger = loggerService.withContext('AnthropicImporter')
@@ -62,6 +63,8 @@ type AnthropicContentBlock =
 
 interface AnthropicMessage {
   uuid: string
+  created_at?: string
+  updated_at?: string
   parent_message_uuid?: string | null
   text?: string
   content?: AnthropicContentBlock[]
@@ -73,6 +76,7 @@ interface AnthropicConversation {
   name: string
   summary: string
   created_at: string
+  updated_at?: string
   model?: string | null
   current_leaf_message_uuid?: string | null
   chat_messages: AnthropicMessage[]
@@ -322,6 +326,8 @@ export class AnthropicImporter implements ConversationImporter {
 
     return {
       sourceId: anthropicMessage.uuid,
+      createdAt: importTimestamp(anthropicMessage.created_at),
+      updatedAt: importTimestamp(anthropicMessage.updated_at),
       ...(parentSourceId ? { parentSourceId } : {}),
       role,
       parts,
@@ -382,6 +388,8 @@ export class AnthropicImporter implements ConversationImporter {
     return {
       name,
       messages,
+      createdAt: importTimestamp(conversation.created_at),
+      lastActivityAt: importTimestamp(conversation.updated_at),
       // API-style exports name the active branch leaf, which is not always the last
       // exported message; fall back to export order when it is missing or unusable.
       activeSourceId: resolveUsableSourceId(conversation.current_leaf_message_uuid) ?? messages.at(-1)?.sourceId

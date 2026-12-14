@@ -8,6 +8,8 @@ export const EDITABLE_PROMPT_SECTIONS = [
   'instruction_precedence',
   'report_artifacts',
   'config_tools',
+  'pictures',
+  'gen_ui',
   'bootstrap',
   'memories',
   'citations',

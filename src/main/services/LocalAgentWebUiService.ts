@@ -11,9 +11,12 @@ import { application } from '@application'
 import { resolveAcpLaunch } from '@main/ai/runtime/acp/acpLaunch'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { getEnvironmentValue } from '@main/utils/env'
-import { crossPlatformSpawn, terminateProcessTree, waitForProcessExit } from '@main/utils/processRunner'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 import { LOCAL_AGENT_WEB_UI_IDS, type LocalAgentWebUiId, type ManagedToolStatusState } from '@shared/types/managedTool'
+
+function processId(id: LocalAgentWebUiId) {
+  return `local-agent-web-ui:${id}`
+}
 
 interface WebUiProcess {
   mutex: Mutex
@@ -26,12 +29,13 @@ interface WebUiProcess {
 
 @Injectable('LocalAgentWebUiService')
 @ServicePhase(Phase.Background)
-@DependsOn(['BinaryManager', 'LocalAgentInstallService'])
+@DependsOn(['BinaryManager', 'LocalAgentInstallService', 'ProcessManager'])
 export class LocalAgentWebUiService extends BaseService {
   private readonly processes = new Map<LocalAgentWebUiId, WebUiProcess>()
   private closing = false
 
   protected onInit() {
+    this.closing = false
     const login = (
       event: Electron.Event,
       contents: Electron.WebContents | null,
@@ -85,7 +89,7 @@ export class LocalAgentWebUiService extends BaseService {
       instance.startup = abort
       this.publish(instance, { status: 'starting' })
       try {
-        await this.stopChild(instance)
+        await this.stopChild(id, instance)
         const launch = await resolveAcpLaunch(config, abort.signal)
         const port = await availablePort()
         abort.signal.throwIfAborted()
@@ -100,15 +104,24 @@ export class LocalAgentWebUiService extends BaseService {
           env.QWEN_SERVER_TOKEN = randomBytes(24).toString('base64url')
           url.hash = `token=${env.QWEN_SERVER_TOKEN}`
         }
-        const password = id === 'opencode' ? getEnvironmentValue(env, 'OPENCODE_SERVER_PASSWORD') : undefined
-        instance.authentication = password
-          ? {
-              origin: url.origin,
-              username: getEnvironmentValue(env, 'OPENCODE_SERVER_USERNAME') || 'opencode',
-              password
-            }
-          : undefined
-        const child = crossPlatformSpawn(launch.executable, args, {
+        instance.authentication = undefined
+        if (id === 'opencode' || id === 'kilo') {
+          const prefix = id.toUpperCase()
+          const passwordKey = `${prefix}_SERVER_PASSWORD`
+          // Older serve builds run unauthenticated without a password; Cherry must also know it to sign the page in.
+          const password =
+            getEnvironmentValue(env, passwordKey) || (env[passwordKey] = randomBytes(24).toString('base64url'))
+          const username = getEnvironmentValue(env, `${prefix}_SERVER_USERNAME`) || id
+          instance.authentication = { origin: url.origin, username, password }
+          if (id === 'kilo') {
+            // Kilo Console sends its own Basic header (default kilo:kilo) built from the `server` URL's userinfo.
+            const server = new URL(url.origin)
+            server.username = username
+            server.password = password
+            url.searchParams.set('server', server.href)
+          }
+        }
+        const child = application.get('ProcessManager').spawn(processId(id), launch.executable, args, {
           env,
           cwd: application.getPath('sys.home'),
           detached: process.platform !== 'win32',
@@ -124,7 +137,8 @@ export class LocalAgentWebUiService extends BaseService {
           this.publish(instance, { status: 'stopped' })
         }
         child.once('exit', exited)
-        child.once('error', exited)
+        child.once('close', exited)
+        child.on('error', (error) => abort.abort(error))
         if (id === 'kimi' && child.stdout) {
           createInterface({ input: child.stdout }).on('line', (line) => {
             const address = line.match(/http:\/\/127\.0\.0\.1:\d+\/#token=[a-zA-Z0-9._~%+-]+/)?.[0]
@@ -137,9 +151,7 @@ export class LocalAgentWebUiService extends BaseService {
           abort.signal.throwIfAborted()
           const response = await fetch(url, {
             headers: instance.authentication
-              ? {
-                  Authorization: `Basic ${Buffer.from(`${instance.authentication.username}:${instance.authentication.password}`).toString('base64')}`
-                }
+              ? { Authorization: basicAuthorization(instance.authentication) }
               : undefined,
             signal: AbortSignal.any([abort.signal, AbortSignal.timeout(1000)]),
             redirect: 'error'
@@ -158,7 +170,7 @@ export class LocalAgentWebUiService extends BaseService {
         }
         throw new Error('Web UI startup timed out')
       } catch (error) {
-        await this.stopChild(instance)
+        await this.stopChild(id, instance)
         this.publish(instance, { status: 'error' })
         throw error
       } finally {
@@ -167,34 +179,50 @@ export class LocalAgentWebUiService extends BaseService {
     })
   }
 
+  async openUrl(id: LocalAgentWebUiId): Promise<string> {
+    const entry = this.processes.get(id)
+    const url = entry?.status.status === 'running' ? entry.status.url : undefined
+    if (!entry?.child || !url) throw new Error('Web UI is not running')
+    const credentials = entry.authentication
+    if (id !== 'opencode' || !credentials) return url
+    // OpenCode 2.x's web app ignores Basic auth and signs in only through a single-use pairing link.
+    const response = await fetch(new URL('/api/pair', credentials.origin), {
+      method: 'POST',
+      headers: { Authorization: basicAuthorization(credentials) },
+      signal: AbortSignal.timeout(5000)
+    }).catch(() => undefined)
+    if (!response?.ok) {
+      await response?.body?.cancel()
+      return url
+    }
+    const { code } = ((await response.json().catch(() => undefined)) ?? {}) as { code?: unknown }
+    return typeof code === 'string'
+      ? new URL(`/auth/connect/${encodeURIComponent(code)}`, credentials.origin).href
+      : url
+  }
+
   async stop(id: LocalAgentWebUiId): Promise<void> {
     const entry = this.processes.get(id)
     if (!entry) return
     entry.revision++
     entry.startup?.abort()
     await entry.mutex.runExclusive(async () => {
-      await this.stopChild(entry)
+      await this.stopChild(id, entry)
       this.publish(entry, { status: 'stopped' })
     })
   }
 
-  private async stopChild(entry: WebUiProcess) {
+  private async stopChild(id: LocalAgentWebUiId, entry: WebUiProcess) {
     const child = entry.child
     if (!child) return
-    if (process.platform === 'win32') {
-      // Headless Windows console trees ignore non-forced taskkill /T, avoiding a 3s stall on every stop.
-      await terminateProcessTree(child, true, 'Agent Web UI')
-      if (!(await waitForProcessExit(child, 3000))) throw new Error('Web UI did not stop')
-    } else {
-      await terminateProcessTree(child, false, 'Agent Web UI')
-      if (!(await waitForProcessExit(child, 3000))) {
-        await terminateProcessTree(child, true, 'Agent Web UI')
-        if (!(await waitForProcessExit(child, 1000))) throw new Error('Web UI did not stop')
-      }
-    }
+    await application.get('ProcessManager').get(processId(id))?.stop()
     if (entry.child === child) entry.child = undefined
     entry.authentication = undefined
   }
+}
+
+function basicAuthorization({ username, password }: { username: string; password: string }) {
+  return `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`
 }
 
 async function availablePort(): Promise<number> {

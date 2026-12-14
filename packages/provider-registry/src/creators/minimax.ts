@@ -13,6 +13,7 @@ const m3Parameters = {
 }
 
 const adaptiveEfforts: ReasoningEffort[] = ['low', 'medium', 'high', 'xhigh', 'max']
+const flashEfforts: ReasoningEffort[] = ['none', 'low', 'medium', 'high', 'xhigh', 'max']
 
 export default defineCreator({
   id: 'minimax',
@@ -21,6 +22,7 @@ export default defineCreator({
   idPrefixes: ['minimax', 'abab'],
   reasoningFamilies: [
     { pattern: '^minimax-m(?:4|3[.-]1-flash)$', effort: adaptiveEfforts, toggle: false },
+    { pattern: '^minimax-deepseek-flash$', effort: flashEfforts, toggle: true },
     { pattern: 'minimax-m\\d' }
   ],
   models: [
@@ -44,11 +46,56 @@ export default defineCreator({
       parameterSupport: m3Parameters,
       reasoning: { controls: [{ kind: 'effort', values: adaptiveEfforts, default: 'max' }] }
     },
+    {
+      id: 'minimax-deepseek-flash',
+      name: 'DeepSeek-Flash',
+      capabilities: ['reasoning', 'function-call', 'image-recognition'],
+      inputModalities: ['text', 'image'],
+      outputModalities: ['text'],
+      contextWindow: 1_000_000,
+      maxOutputTokens: 393_216,
+      reasoning: { controls: [{ kind: 'effort', values: flashEfforts, default: 'max' }] }
+    },
     { id: 'minimax-m2-1' },
     {
       id: 'minimax-m3',
       maxOutputTokens: 524288,
       parameterSupport: m3Parameters
+    },
+    {
+      id: 'minimax-h3-image',
+      name: 'MiniMax-H3-Image',
+      capabilities: ['image-generation'],
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      endpointTypes: ['openai-image-generation', 'openai-image-edit'],
+      imageGeneration: {
+        modes: {
+          edit: {
+            maxInputImages: 16,
+            supports: {
+              numImages: { default: 1, max: 10, min: 1, type: 'range' },
+              size: {
+                default: '4096x4096',
+                options: ['auto', '1024x1024', '2048x2048', '4096x4096'],
+                render: 'chips',
+                type: 'enum'
+              }
+            }
+          },
+          generate: {
+            supports: {
+              numImages: { default: 1, max: 10, min: 1, type: 'range' },
+              size: {
+                default: '4096x4096',
+                options: ['auto', '1024x1024', '2048x2048', '4096x4096'],
+                render: 'chips',
+                type: 'enum'
+              }
+            }
+          }
+        }
+      }
     },
     {
       id: 'image-01',

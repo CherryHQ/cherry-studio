@@ -3,18 +3,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePersistCache } from '@data/hooks/useCache'
 import { ipcApi } from '@renderer/ipc'
 import type { LocalAgentConfiguration, LocalAgentModelCatalog } from '@shared/ai/localAgent'
+import type { AgentEntity } from '@shared/data/types/agent'
 
 export function useLocalAgentModelCatalog(
   identity: string,
   config: LocalAgentConfiguration | undefined,
   enabled: boolean,
-  agent?: { id: string; updatedAt: string }
+  agent?: Pick<AgentEntity, 'id' | 'localRuntime'>
 ) {
   const [catalogs, setCatalogs] = usePersistCache('local_agent.model_catalogs')
   const signature = JSON.stringify([
     identity,
     agent?.id,
-    agent?.updatedAt,
+    [agent?.localRuntime?.providerId, agent?.localRuntime?.providerCatalogFingerprint],
     config?.presetId,
     config?.executableOverride,
     config?.args,
@@ -75,7 +76,10 @@ export function useLocalAgentModelCatalog(
           )
         )
       } catch (error) {
-        if (pending.current?.key === key) setFailure({ key, message: String(error) })
+        if (pending.current?.key === key) {
+          setFresh((current) => (current?.key === key ? undefined : current))
+          setFailure({ key, message: String(error) })
+        }
         throw error
       } finally {
         if (pending.current?.key === key) pending.current = undefined
@@ -90,6 +94,8 @@ export function useLocalAgentModelCatalog(
     if (enabled) void refresh().catch(() => {})
   }, [enabled, refresh])
 
+  const clearFresh = useCallback(() => setFresh(undefined), [])
+
   const catalog = key ? catalogs[key]?.catalog : undefined
   return {
     catalog,
@@ -97,6 +103,7 @@ export function useLocalAgentModelCatalog(
     loading: !!key && loadingKey === key,
     refreshError: failure?.key === key ? failure?.message : undefined,
     error: !catalog && failure?.key === key ? failure?.message : undefined,
-    refresh
+    refresh,
+    clearFresh
   }
 }

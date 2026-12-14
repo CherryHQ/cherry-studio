@@ -19,6 +19,8 @@ const stopResultSchema: z.ZodType<ApiGatewayStopResult> = z.union([
   z.object({ success: z.literal(false), error: z.string() })
 ])
 
+const addressOptionsSchema = z.array(z.object({ address: z.string(), interfaceName: z.string() }))
+
 export const apiGatewayRequestSchemas = {
   'api_gateway.start': defineRoute({ input: z.void(), output: statusResultSchema }),
   'api_gateway.stop': defineRoute({ input: z.void(), output: stopResultSchema }),
@@ -30,6 +32,7 @@ export const apiGatewayRequestSchemas = {
     input: z.void(),
     output: z.array(z.object({ id: z.string(), owned_by: z.string(), name: z.string() }))
   }),
+  'api_gateway.remote.list_address_options': defineRoute({ input: z.void(), output: addressOptionsSchema }),
   'api_gateway.remote.create_invitation': defineRoute({
     input: z.void(),
     output: z.object({
@@ -42,7 +45,7 @@ export const apiGatewayRequestSchemas = {
       protocolVersions: z.array(z.number()),
       expiresAt: z.string(),
       addresses: z.array(z.string()).max(32),
-      addressOptions: z.array(z.object({ address: z.string(), interfaceName: z.string() })),
+      addressOptions: addressOptionsSchema,
       port: z.number(),
       hostname: z.string()
     })
