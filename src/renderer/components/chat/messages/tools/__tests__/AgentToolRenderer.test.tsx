@@ -1361,7 +1361,7 @@ describe('AgentExecutionTimeline', () => {
 
       const content = screen.getByTestId('collapse-content-Bash')
       expect(content).toHaveTextContent('Output')
-      expect(content).toHaveTextContent('/workspace')
+      await waitFor(() => expect(content).toHaveTextContent('/workspace'))
     })
 
     it('labels failed Bash execution details as an error instead of command output', async () => {
@@ -1380,13 +1380,13 @@ describe('AgentExecutionTimeline', () => {
 
       const content = screen.getByTestId('collapse-content-Bash')
       expect(content).toHaveTextContent('Error')
-      expect(content).toHaveTextContent(errorText)
+      await waitFor(() => expect(content).toHaveTextContent(errorText))
       expect(content).not.toHaveTextContent('Output')
     })
   })
 
   describe('Bash streaming', () => {
-    it('should render Bash dedicated renderer with partial command during streaming', () => {
+    it('should render Bash dedicated renderer with partial command during streaming', async () => {
       const toolResponse = createToolResponse({
         tool: { id: 'Bash', name: 'Bash', description: 'Execute command', type: 'provider' },
         status: 'streaming',
@@ -1400,7 +1400,7 @@ describe('AgentExecutionTimeline', () => {
       fireEvent.click(screen.getByRole('button'))
       // Command should be visible in the dedicated renderer once expanded (ANSI colorizer splits tokens across spans)
       const container = screen.getByTestId('collapse-content-Bash')
-      expect(container.textContent).toContain('npm install')
+      await waitFor(() => expect(container.textContent).toContain('npm install'))
     })
   })
 
