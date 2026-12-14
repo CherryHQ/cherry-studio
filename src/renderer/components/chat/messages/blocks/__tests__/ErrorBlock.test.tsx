@@ -214,6 +214,39 @@ describe('ErrorBlock', () => {
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
   })
 
+  it.each([
+    'HTTP 400: Provider "deepseek" cannot be routed through the internal gateway for pi agents',
+    'HTTP 400: unsupported request parameter'
+  ])(
+    'shows bad request guidance and reporting provider settings for a statusless stream: %s',
+    async (providerMessage) => {
+      const user = userEvent.setup()
+      const navigateErrorTarget = vi.fn()
+      mocks.actions = { navigateErrorTarget }
+      mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
+      mocks.translations.set('error.diagnosis.unknown', enUS['error.diagnosis.unknown'])
+      mocks.translations.set('HTTP 400', enUS['error.http.400'])
+      const error: SerializedError = {
+        ...serializeError({ message: providerMessage }),
+        streamStage: 'response-stream'
+      }
+      expect(error.statusCode).toBeUndefined()
+      expect(error.status).toBeUndefined()
+      expect(error.providerErrorCategory).toBeUndefined()
+
+      render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+      expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+      expect(screen.queryByText(enUS['error.diagnosis.unknown'])).not.toBeInTheDocument()
+      expect(screen.getByText(providerMessage)).toBeVisible()
+      expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
+      const settingsButton = screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL })
+      expect(settingsButton).toBeVisible()
+      await user.click(settingsButton)
+      expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=openai')
+    }
+  )
+
   it.each([false, true])('gates model requests on privacy and a user click (data collection: %s)', async (enabled) => {
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('app.privacy.data_collection.enabled', enabled)
@@ -1330,6 +1363,89 @@ required service tier.`
       )
     }
   )
+
+  it('shows a gateway pool balance rejection with its retry instruction instead of network or recharge advice', () => {
+    const providerMessage = 'No pool key with enough balance for this request. Retry shortly.'
+    const rejection = `400: ${JSON.stringify({ error: { message: providerMessage, type: 'server_error', code: 'bad_request' } })}`
+    const error = serializeError(new Error(rejection))
+    for (const key of ['error.diagnosis.bad_request', 'error.diagnosis.stream', 'error.diagnosis.quota'] as const) {
+      mocks.translations.set(key, enUS[key])
+    }
+
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+    expect(screen.getByText(providerMessage, { exact: false })).toBeVisible()
+    expect(screen.queryByText(enUS['error.diagnosis.stream'])).not.toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.diagnosis.quota'])).not.toBeInTheDocument()
+  })
+
+  it('shows the provider code and recovery guidance for unsupported thinking-off requests (#22112)', () => {
+    mocks.translations = new Map(Object.entries(enUS))
+    const error = serializeError(
+      new APICallError({
+        message: 'this model cannot preserve an explicit thinking-off request',
+        statusCode: 422,
+        data: { error: { code: 'reasoning_off_unsupported', type: 'cpa_error' } },
+        url: 'https://relay.example/v1/chat/completions',
+        requestBodyValues: {}
+      })
+    )
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+    expect(screen.getByText(/Enable thinking or switch models.*reasoning_off_unsupported/)).toBeVisible()
+    expect(screen.getByText(/this model cannot preserve/)).toBeVisible()
+  })
+
+  it('explains a disabled Chat Completions endpoint and opens the rejected model provider settings', async () => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations = new Map(Object.entries(enUS))
+    const error = serializeError(
+      new Error('400: {"error":{"code":"chat_completions_disabled","message":"请使用 Responses API"}}')
+    )
+    render(
+      <ErrorBlock
+        partId="part-1"
+        error={error}
+        message={{ ...message, model: { id: 'custom::model', name: 'Model', provider: 'custom' } }}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.diagnosis.chat_completions_disabled'])).toBeVisible()
+    await userEvent.setup().click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=custom')
+  })
+
+  it.each([
+    ['en', enUS],
+    ['zh-CN', zhCN]
+  ] as const)('shows image rejection remedies in %s while keeping provider detail', (_language, catalog) => {
+    const key = 'error.diagnosis.image_input_rejected'
+    mocks.translations.set(key, catalog[key])
+    const detail = 'The model is not a VLM (Vision Language Model). Please use text-only prompts.'
+    const error = serializeError(
+      new APICallError({
+        message: detail,
+        statusCode: 400,
+        responseBody: JSON.stringify({ code: 20041, message: detail }),
+        url: 'https://api.siliconflow.cn/v1/chat/completions',
+        requestBodyValues: {}
+      })
+    )
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+    expect(screen.getByText(catalog[key])).toBeVisible()
+    expect(screen.getByText(detail, { exact: false })).toBeVisible()
+  })
+
+  it('keeps the rejected document location alongside recovery guidance (#27613)', () => {
+    const key = 'error.diagnosis.document_input_rejected'
+    mocks.translations.set(key, enUS[key])
+    const detail =
+      'API Error: 400 input[9].content[1]: file_data only accepts images; upload documents and text files through the Files API'
+    render(<ErrorBlock partId="message-1-part-0" error={serializeError(new Error(detail))} message={message} />)
+    expect(screen.getByText(enUS[key])).toBeVisible()
+    expect(screen.getByText(/input\[9\]\.content\[1\]/)).toBeVisible()
+  })
 
   describe('image-fetch provider failures (#27372)', () => {
     const imageDetail = 'Could not fetch the supplied image: connection reset by the image server'

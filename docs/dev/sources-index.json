@@ -27,7 +27,7 @@
     },
     {
       "path": "docs/dev/references/ai/agent-lifecycle.md",
-      "sources": ["src/main/ai/agentSession/AgentSessionRuntimeService.ts","src/main/ai/agents/AgentJobsService.ts","src/main/ai/agents/AgentLifecycleService.ts","src/main/ai/agents/AgentWorkspaceStorageService.ts","src/main/ai/agents/agentOrphanSweep.ts","src/main/ai/agents/agentWorkspaceStorage.ts","src/main/ai/runtime/claudeCode/ClaudeCodeWarmQueryManager.ts","src/main/data/services/AgentService.ts","src/main/data/services/AgentSessionService.ts","src/main/data/services/AgentTaskService.ts","src/main/data/services/AgentWorkspaceService.ts","src/main/services/LegacyBackupManager.ts","src/main/utils/file/pathIdentity.ts"]
+      "sources": ["packages/plugin-sdk/src/server/agent/index.ts","src/main/ai/agentSession/AgentSessionRuntimeService.ts","src/main/ai/agents/AgentJobsService.ts","src/main/ai/agents/AgentLifecycleService.ts","src/main/ai/agents/AgentWorkspaceStorageService.ts","src/main/ai/agents/WorkspaceEnvironmentService.ts","src/main/ai/agents/agentOrphanSweep.ts","src/main/ai/agents/agentWorkspaceStorage.ts","src/main/ai/runtime/claudeCode/ClaudeCodeWarmQueryManager.ts","src/main/data/services/AgentService.ts","src/main/data/services/AgentSessionService.ts","src/main/data/services/AgentTaskService.ts","src/main/data/services/AgentWorkspaceEnvironmentService.ts","src/main/data/services/AgentWorkspaceService.ts","src/main/services/LegacyBackupManager.ts","src/main/utils/file/pathIdentity.ts"]
     },
     {
       "path": "docs/dev/references/ai/agent-loop.md",
@@ -63,7 +63,7 @@
     },
     {
       "path": "docs/dev/references/ai/chat-attachments.md",
-      "sources": ["src/main/ai/messages/attachmentBudget.ts","src/main/ai/messages/attachmentInlineBudget.ts","src/main/ai/messages/attachmentRouting.ts","src/main/ai/messages/attachmentTextExtraction.ts","src/main/ai/messages/attachmentWorkerClient.ts","src/main/ai/messages/fileProcessor.ts","src/main/ai/tools/adapters/aiSdk/builtin/ReadFileTool.ts","src/renderer/utils/file.ts","src/shared/utils/file/fileExtensions.ts"]
+      "sources": ["src/main/ai/messages/attachmentBudget.ts","src/main/ai/messages/attachmentInlineBudget.ts","src/main/ai/messages/attachmentRouting.ts","src/main/ai/messages/attachmentTextExtraction.ts","src/main/ai/messages/attachmentWorkerClient.ts","src/main/ai/messages/fileProcessor.ts","src/main/ai/runtime/aiSdk/params/features/openaiVideo.ts","src/main/ai/runtime/aiSdk/params/nativeFileSupport.ts","src/main/ai/tools/adapters/aiSdk/builtin/ReadFileTool.ts","src/renderer/utils/file.ts","src/shared/utils/file/fileExtensions.ts"]
     },
     {
       "path": "docs/dev/references/ai/core-architecture.md",
@@ -504,6 +504,10 @@
     {
       "path": "docs/dev/references/mini-app/theming.md",
       "sources": ["packages/ui/scripts/build-theme-css.ts","packages/ui/scripts/theme-contract.ts","src/main/features/miniApp/runtime/protocol.ts"]
+    },
+    {
+      "path": "docs/dev/references/process-manager/README.md",
+      "sources": ["src/main/services/CodeBuddyWebUiService.ts","src/main/services/HermesDashboardService.ts","src/main/services/LocalAgentWebUiService.ts","src/main/services/OpenClawService.ts","src/main/services/OvmsManager.ts","src/main/services/deepSeekHarness/DeepSeekHarnessService.ts","src/main/services/process/","src/main/utils/ProcessRegistry.ts"]
     },
     {
       "path": "docs/dev/references/provider-model/provider-registry.md",

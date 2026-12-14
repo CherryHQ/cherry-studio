@@ -280,6 +280,74 @@ describe('McpRuntimeService connection ownership', () => {
     expect(create).not.toHaveBeenCalled()
   })
 
+  it('cancels both pending resource lists when the user disables the server', async () => {
+    const service = new McpRuntimeService()
+    const resourcesStarted = createDeferred<void>()
+    const templatesStarted = createDeferred<void>()
+    const pending = createDeferred<[]>()
+    vi.spyOn(service as any, 'createConnection').mockResolvedValue({
+      listResources: () => {
+        resourcesStarted.resolve()
+        return pending.promise
+      },
+      listResourceTemplates: () => {
+        templatesStarted.resolve()
+        return pending.promise
+      },
+      close: async () => pending.reject(new Error('Connection closed'))
+    })
+
+    const lists = Promise.all([service.listResources(server.id), service.listResourceTemplates(server.id)])
+    await Promise.all([resourcesStarted.promise, templatesStarted.promise])
+    getByIdMock.mockReturnValue({ ...server, isActive: false })
+    await Promise.all([service.stopServer(server.id), expect(lists).resolves.toEqual([[], []])])
+  })
+
+  it.each(['listResources', 'listResourceTemplates'] as const)(
+    'propagates %s failures while active',
+    async (method) => {
+      const service = new McpRuntimeService()
+      const error = new Error('Connection closed')
+      vi.spyOn(service as any, 'createConnection').mockResolvedValue({
+        [method]: async () => {
+          throw error
+        }
+      })
+
+      await expect(service[method](server.id)).rejects.toBe(error)
+    }
+  )
+
+  it('keeps the original resource error when the server state cannot be read again', async () => {
+    const service = new McpRuntimeService()
+    const error = new Error('Connection closed')
+    vi.spyOn(service as any, 'createConnection').mockResolvedValue({
+      listResources: async () => {
+        getByIdMock.mockImplementationOnce(() => {
+          throw new Error('Server unavailable')
+        })
+        throw error
+      }
+    })
+
+    await expect(service.listResources(server.id)).rejects.toBe(error)
+  })
+
+  it('identifies the source server on both resource lists', async () => {
+    const service = new McpRuntimeService()
+    const resource = { name: 'Readme', uri: 'file:///README.md' }
+    const template = { name: 'File', uriTemplate: 'file:///{name}' }
+    vi.spyOn(service as any, 'createConnection').mockResolvedValue({
+      listResources: async () => [resource],
+      listResourceTemplates: async () => [template]
+    })
+
+    const source = { serverId: server.id, serverName: server.name }
+    await expect(
+      Promise.all([service.listResources(server.id), service.listResourceTemplates(server.id)])
+    ).resolves.toEqual([[{ ...resource, ...source }], [{ ...template, ...source }]])
+  })
+
   it('invalidates an in-flight Skill request and cached connection when only the package directory changes', async () => {
     const service = new McpRuntimeService()
     const started = createDeferred<void>()
