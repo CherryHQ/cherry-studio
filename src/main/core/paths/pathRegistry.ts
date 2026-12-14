@@ -116,8 +116,7 @@ export function buildPathRegistry() {
     ),
     'feature.terminal.ghostty': path.join(appRootResources, 'terminal', 'ghostty'),
     'feature.terminal.integration': path.join(
-      app.getAppPath().replace(/\.asar$/, '.asar.unpacked'),
-      'resources',
+      app.isPackaged ? appExtraResources : appRootResources,
       'terminal',
       'shellIntegration'
     ),
