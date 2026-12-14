@@ -4,7 +4,7 @@
  *
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
- * Generated at: 2026-12-08T20:36:22.185Z
+ * Generated at: 2026-12-11T08:45:21.525Z
  * Total icons: 177
  */
 import { type CompoundIcon } from '../types'

@@ -3,7 +3,7 @@
  * Each icon supports: <Icon /> (auto light/dark), <Icon variant="light" />, <Icon variant="dark" />, <Icon.Avatar />, Icon.colorPrimary
  * Do not edit manually
  *
- * Generated at: 2026-12-08T20:36:22.030Z
+ * Generated at: 2026-12-11T08:45:21.090Z
  * Total icons: 177
  */
 export { Ai302Icon as Ai302 } from './302ai'
