@@ -1637,3 +1637,22 @@ it('ignores stale keyboard layout requests after a newer layout arrives or the v
     else Reflect.deleteProperty(navigator, 'keyboard')
   }
 })
+
+it('retries a capacity-rejected resize before enabling input at unchanged dimensions', async () => {
+  const request = window.api.ipcApi.request
+  let attempts = 0
+  window.api.ipcApi.request = vi.fn(async (route, payload) => {
+    if (
+      route === 'terminal.action' &&
+      (payload as InputFor<'terminal.action'>).action.kind === 'resize' &&
+      ++attempts === 1
+    )
+      return { ok: true, data: { kind: 'rejected', reason: 'capacity_exceeded' } }
+    return request(route, payload)
+  })
+  render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+  const area = await input()
+  expect(attempts).toBe(2)
+  fireEvent.input(area, { target: { value: 'retry' } })
+  await waitFor(() => expect(stdin).toBe('retry'))
+})

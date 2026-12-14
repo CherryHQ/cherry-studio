@@ -52,6 +52,7 @@ const original: TerminalResourceView = {
 }
 let resources: TerminalResourceView[]
 let requests: string[]
+let bashRunning: boolean
 let creation: Promise<void> | undefined
 let limited: boolean
 let rejectCreation: boolean
@@ -66,6 +67,7 @@ beforeEach(() => {
   browser.declare('resource-tabs-test', 'resource-tab-owner')
   resources = [{ ...original }]
   requests = []
+  bashRunning = false
   creation = undefined
   limited = false
   rejectCreation = false
@@ -204,7 +206,8 @@ function Content({ attachment = false, emptyFiles = false }: { attachment?: bool
           return true
         }}
       />
-      <ShellExecutionActions toolCallId="pending-bash" toolTaskId="1" />
+      <ShellExecutionActions toolCallId="pending-bash" toolTaskId="1" running={bashRunning} />
+      <output aria-label="Cleanup warning">{Number(terminal.cleanupWarning)}</output>
       <ShellExecutionActions toolCallId="pending-bash" toolTaskId="2" />
       <output aria-label="Terminal error">{terminal.error}</output>
       <output aria-label="Terminal control revision">{terminal.resources[0]?.controlRevision}</output>
@@ -777,6 +780,7 @@ it('does not continuously poll an idle conversation while its pane is closed', a
   try {
     render(<App open={false} />)
     await act(async () => vi.advanceTimersByTimeAsync(100))
+    expect(requests.filter((route) => route === 'terminal.list')).toHaveLength(1)
     requests = []
     await act(async () => vi.advanceTimersByTimeAsync(4100))
     expect(requests).not.toContain('terminal.list')
@@ -784,4 +788,44 @@ it('does not continuously poll an idle conversation while its pane is closed', a
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('observes lost Host cleanup with the terminal pane hidden', async () => {
+  let notify = () => {}
+  vi.mocked(window.api.ipcApi.on).mockImplementation((event, listener) => {
+    if (event === 'agent.workspace.cleanup_changed') notify = () => listener(undefined)
+    return () => {}
+  })
+  render(<App open={false} />)
+  await waitFor(() => expect(screen.getByLabelText('Cleanup warning')).toHaveTextContent('0'))
+  resources = [
+    { ...original, cleanup: 'unconfirmed', process: { kind: 'lost', message: 'Host disconnected' }, revision: 2 }
+  ]
+  act(() => notify())
+  await waitFor(() => expect(screen.getByLabelText('Cleanup warning')).toHaveTextContent('1'))
+})
+
+it.each([true, false])('refreshes hidden Bash results on settlement (initial miss %s)', async (miss) => {
+  const running = {
+    ...original,
+    kind: 'pipe',
+    shell: 'bash',
+    toolCallId: 'pending-bash',
+    toolTaskId: '1',
+    retention: { kind: 'turn', turnId: '1' }
+  } as const
+  resources = miss ? [] : [running]
+  bashRunning = true
+  const view = render(<App open={false} />)
+  await waitFor(() => expect(screen.getByLabelText('Cleanup warning')).toHaveTextContent('0'))
+  if (!miss) expect(await screen.findByRole('button', { name: t('terminal.run_background') })).toBeInTheDocument()
+  resources = [
+    { ...running, revision: 2, cleanup: 'confirmed', process: { kind: 'exited', exitCode: 0, signal: null } }
+  ]
+  bashRunning = false
+  view.rerender(<App open={false} />)
+  expect(await screen.findByRole('button', { name: t('terminal.output') })).toBeInTheDocument()
+  await waitFor(() =>
+    expect(screen.queryByRole('button', { name: t('terminal.run_background') })).not.toBeInTheDocument()
+  )
 })

@@ -76,7 +76,10 @@ import type { ResourceListRevealRequest } from '@renderer/components/chat/resour
 import ComposerFloatingCapsule from '@renderer/components/composer/ComposerFloatingCapsule'
 import { FilePreviewNavigationProvider, hasRenderedFilePreview } from '@renderer/components/FilePreview'
 import { usePluginRightPanelCapabilities } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
-import { TerminalResourcesProvider } from '@renderer/components/terminal/TerminalResourcesProvider'
+import {
+  TerminalResourcesProvider,
+  useOptionalTerminalResources
+} from '@renderer/components/terminal/TerminalResourcesProvider'
 import type { WebviewAnnotationSavedPayload } from '@renderer/components/WebviewAnnotationControls'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { ProjectionReaderProvider } from '@renderer/hooks/agent/ProjectionReaderProvider'
@@ -2110,6 +2113,7 @@ const AgentRightPaneShortcuts = memo(function AgentRightPaneShortcuts({
   const { t } = useTranslation()
   const [browserControlEnabled] = usePreference('app.browser.agent_control.enabled')
 
+  const cleanupWarning = useOptionalTerminalResources()?.cleanupWarning
   return (
     <>
       <RightPanelShortcut
@@ -2126,8 +2130,8 @@ const AgentRightPaneShortcuts = memo(function AgentRightPaneShortcuts({
       )}
       <RightPanelShortcut
         tab={TERMINAL_PANE_ID}
-        label={t('terminal.title')}
-        icon={<TerminalSquare className="size-3.5" />}
+        label={t(cleanupWarning ? 'terminal.cleanup.unconfirmed' : 'terminal.title')}
+        icon={<TerminalSquare className={cleanupWarning ? 'size-3.5 text-warning' : 'size-3.5'} />}
       />
       <AgentSessionDetailsToggle>
         <AgentDetailsContent />

@@ -204,14 +204,20 @@ export class ContentProjection {
       for (const record of slot.nestedCalls?.calls ?? []) nested(slot.callId, projectNestedTool(record, providerResult))
     for (const slot of live.nestedTools ?? []) {
       if (slot.summary) continue
-      nested(slot.parentCallId, {
-        type: 'dynamic-tool',
-        toolName: slot.name,
-        toolCallId: slot.callId,
-        state: 'input-available',
-        input: slot.arguments,
-        callProviderMetadata: { pi: { parentToolCallId: slot.parentCallId, nested: true } }
-      })
+      nested(
+        slot.parentCallId,
+        withTask(
+          {
+            type: 'dynamic-tool',
+            toolName: slot.name,
+            toolCallId: slot.callId,
+            state: 'input-available',
+            input: slot.arguments,
+            callProviderMetadata: { pi: { parentToolCallId: slot.parentCallId, nested: true } }
+          },
+          slot.taskId
+        )
+      )
       if (slot.output !== undefined) progress(slot.callId, slot.output)
       for (const child of slot.nestedCalls?.calls ?? []) nested(slot.callId, projectNestedTool(child, providerResult))
     }

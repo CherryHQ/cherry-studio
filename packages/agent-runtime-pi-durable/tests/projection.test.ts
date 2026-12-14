@@ -454,7 +454,7 @@ describe('Durable preview identity', () => {
           parentTaskId: taskId,
           taskId: 8 as TaskId,
           callId: 'child',
-          name: 'read',
+          name: 'bash',
           status: 'running',
           arguments: {},
           output: 'first'
@@ -466,7 +466,11 @@ describe('Durable preview identity', () => {
       update(view([parent], { ...active, nestedTools: [{ ...active.nestedTools![0], output }] }))
       const parts = projection.feed.snapshot.messages[0].parts
       expect(parts).toHaveLength(2)
-      expect(parts[1]).toMatchObject({ toolCallId: 'child', output: { content: [{ text: output }] } })
+      expect(parts[1]).toMatchObject({
+        toolCallId: 'child',
+        callProviderMetadata: { pi: { toolTaskId: '8' } },
+        output: { content: [{ text: output }] }
+      })
     }
   })
 
@@ -483,7 +487,10 @@ describe('Durable preview identity', () => {
           toolCallId: 'parent',
           toolName: 'script',
           content: [{ type: 'text', text }],
-          nestedCalls: { complete: true, calls: [{ id: 'parent/key', name: 'read', status: 'ok', result: text }] },
+          nestedCalls: {
+            complete: true,
+            calls: [{ id: 'parent/key', toolTaskId: String(id), name: 'bash', status: 'ok', result: text }]
+          },
           isError: false,
           timestamp: 0
         }
@@ -500,7 +507,7 @@ describe('Durable preview identity', () => {
     expect(newer.parts).toMatchObject([
       { type: 'text', text: 'next' },
       { toolCallId: 'parent', state: 'output-available' },
-      { toolCallId: 'parent/key', output: 'second' }
+      { toolCallId: 'parent/key', callProviderMetadata: { pi: { toolTaskId: '4' } }, output: 'second' }
     ])
   })
 
