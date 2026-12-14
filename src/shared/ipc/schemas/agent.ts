@@ -7,7 +7,7 @@ import { AgentWorkspaceEnvironmentEntitySchema } from '@shared/data/api/schemas/
 import { UniqueModelIdSchema } from '@shared/data/types/model'
 
 import { defineRoute } from '../define'
-import { ImageBytesSchema } from './entityImage'
+import { CherryIpColorIdSchema, CherryIpOutfitIdSchema, ImageBytesSchema } from './entityImage'
 
 /**
  * Agent Filesystem IPC — read-only access to the identity/memory files that live
@@ -107,6 +107,11 @@ export const agentRequestSchemas = {
       avatar: z.discriminatedUnion('kind', [
         z.strictObject({ kind: z.literal('image'), data: ImageBytesSchema }),
         z.strictObject({ kind: z.literal('emoji'), emoji: z.emoji() }),
+        z.strictObject({
+          kind: z.literal('preset'),
+          preset: CherryIpOutfitIdSchema,
+          color: CherryIpColorIdSchema.optional()
+        }),
         z.strictObject({ kind: z.literal('default') })
       ])
     }),
@@ -198,7 +203,8 @@ export const agentRequestSchemas = {
       environmentId: IdSchema,
       keepFiles: z.boolean(),
       force: z.boolean(),
-      options: z.record(z.string(), z.boolean())
+      options: z.record(z.string(), z.boolean()),
+      confirmedRisks: z.array(WorkspaceEnvironmentReleaseRiskSchema).optional()
     }),
     output: z.void()
   })
@@ -206,4 +212,5 @@ export const agentRequestSchemas = {
 
 export type AgentEventSchemas = {
   'agent.workspace.environment.progress': { operationId: string; progress: WorkspaceEnvironmentProgress }
+  'agent.workspace.environment.changed': { workspaceId: string }
 }
