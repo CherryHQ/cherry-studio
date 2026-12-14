@@ -181,7 +181,7 @@
   "agent.import.title": "Importovat DeepSeek",
   "agent.input.goal_mode.blocked": "Zablokováno",
   "agent.input.goal_mode.title": "Režim cíle",
-  "agent.input.non_vision_image.blocked": "Tento model nepodporuje obrázky na vstupu. Před odesláním přepněte na model s podporou obrázků nebo obrázek odeberte.",
+  "agent.input.non_vision_image.blocked": "Tento model nedokáže zobrazit obrázky. Work odesílá cestu k souboru, takže s ním nástroje mohou dál pracovat. Chcete-li obrázek analyzovat, přepněte na model s podporou zpracování obrázků nebo vložte text z obrázku.",
   "agent.input.non_vision_image.remove_image": "Odebrat obrázek",
   "agent.input.placeholder": "Napište zprávu. Zadáním / vyhledáte cesty nebo příkazy, zadáním @ soubory a relace.",
   "agent.input.placeholder_steering": "Přidejte poznámku — bude doručena po aktuálním kroku",

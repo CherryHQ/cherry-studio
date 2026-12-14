@@ -181,7 +181,7 @@
   "agent.import.title": "DeepSeek içe aktar",
   "agent.input.goal_mode.blocked": "Engellendi",
   "agent.input.goal_mode.title": "Hedef modu",
-  "agent.input.non_vision_image.blocked": "Bu model görsel girişini desteklemiyor. Göndermeden önce görselleri tanıyabilen bir modele geçin veya görseli kaldırın.",
+  "agent.input.non_vision_image.blocked": "Bu model görselleri göremez. Work, araçların dosyayla çalışmaya devam edebilmesi için dosya yolunu gönderir. Görseli analiz etmek için görsel işleyebilen bir modele geçin veya görseldeki metni yapıştırın.",
   "agent.input.non_vision_image.remove_image": "Görseli kaldır",
   "agent.input.placeholder": "Bir mesaj yazın. Yolları veya komutları aramak için /, dosyalar ve oturumlar için @ yazın.",
   "agent.input.placeholder_steering": "Not ekleyin — mevcut adımdan sonra iletilecek",

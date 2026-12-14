@@ -181,7 +181,7 @@
   "agent.import.title": "Importa DeepSeek",
   "agent.input.goal_mode.blocked": "Bloccato",
   "agent.input.goal_mode.title": "Modalità obiettivo",
-  "agent.input.non_vision_image.blocked": "Questo modello non accetta immagini in ingresso. Prima di inviare, passa a un modello in grado di riconoscere le immagini o rimuovi l’immagine.",
+  "agent.input.non_vision_image.blocked": "Questo modello non può vedere le immagini. Work invia il percorso del file affinché gli strumenti possano continuare a usarlo. Per analizzare l’immagine, passa a un modello con capacità visive o incolla il testo dell’immagine.",
   "agent.input.non_vision_image.remove_image": "Rimuovi immagine",
   "agent.input.placeholder": "Scrivi un messaggio. Digita / per cercare percorsi o comandi, @ per file e sessioni.",
   "agent.input.placeholder_steering": "Aggiungi una nota: verrà recapitata dopo il passaggio corrente",

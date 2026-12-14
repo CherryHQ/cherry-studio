@@ -1145,7 +1145,7 @@ describe('AgentComposer', () => {
       })
     }
     const notice = () => <>{mocks.surfaceProps?.queueContent}</>
-    const blocked = 'agent.input.non_vision_image.blocked'
+    const noticeText = 'agent.input.non_vision_image.blocked'
     const switchModel = 'chat.input.quota_notice.switch_model'
     const remove = 'agent.input.non_vision_image.remove_image'
 
@@ -1160,21 +1160,73 @@ describe('AgentComposer', () => {
       mocks.executeCommand.mockClear()
     })
 
-    it('blocks a non-vision image draft and offers model selection', async () => {
+    it('sends a workspace PNG selected through @ for a checksum', async () => {
+      mocks.files = []
+      const path = '/workspace/probe.png'
+      mocks.listDirectoryEntries.mockResolvedValue([{ path, isDirectory: false }])
+      const request = mocks.ipcApiRequest.getMockImplementation()!
+      mocks.ipcApiRequest.mockImplementation((route, input) =>
+        route === 'file.batch_get_metadata'
+          ? Promise.resolve({ [path]: { kind: 'file', mime: 'image/png', size: 42, mtime: 0 } })
+          : request(route, input)
+      )
+      const view = render(composer())
+      const source = mocks.surfaceProps!.suggestionSources![0]
+      const { editor } = buildComposerEditorMock()
+      const items = await source.items({ query: 'probe', editor })
+      const item = items.find((candidate) => candidate.label === 'probe.png')
+      if (!item?.id) throw new Error('Expected a PNG suggestion')
+      item.command?.({ editor, range: { from: 0, to: 0 }, item, query: 'probe' })
+      view.rerender(composer())
+      const text = 'Compute the SHA-256 checksum of this file'
+      act(() => mocks.surfaceProps?.onTextChange(text))
+      render(notice())
+      expect(mocks.surfaceProps?.tokens).toMatchObject([
+        { kind: 'file', label: 'probe.png', payload: { type: FILE_TYPE.IMAGE } }
+      ])
+      expect(screen.getByText(noticeText)).toBeVisible()
+      expect.soft(mocks.surfaceProps?.sendDisabled).toBe(false)
+      expect.soft(mocks.surfaceProps?.sendBlockedReason).toBeUndefined()
+
+      await send()
+      expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+      expect(mocks.sendMessage.mock.calls[0][1].body.userMessageParts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: 'text', text }),
+          expect.objectContaining({
+            type: 'file',
+            url: 'file:///workspace/probe.png',
+            filename: 'probe.png',
+            mediaType: 'image/png'
+          })
+        ])
+      )
+      expect(mocks.createInternalEntry).not.toHaveBeenCalled()
+    })
+
+    it('offers model selection and sends an uploaded image by managed path', async () => {
       render(composer())
       act(() => mocks.surfaceProps?.onTextChange('hello'))
-      await send()
-      expect(mocks.sendMessage).not.toHaveBeenCalled()
       render(<SendMessageButton disabled={mocks.surfaceProps!.sendDisabled} sendMessage={send} shortcutLabel="Enter" />)
-      expect(screen.getByRole('button', { name: 'chat.input.send' })).toHaveAttribute('aria-disabled', 'true')
-      expect(mocks.surfaceProps?.sendBlockedReason).toBe(blocked)
+      expect(screen.getByRole('button', { name: 'chat.input.send' })).toHaveAttribute('aria-disabled', 'false')
+      expect(mocks.surfaceProps?.sendBlockedReason).toBeUndefined()
       render(notice())
-      expect(screen.getByText(blocked).closest('[role="status"]')).toHaveAttribute(
+      expect(screen.getByText(noticeText).closest('[role="status"]')).toHaveAttribute(
         'data-ui',
         'agent.composer.non-vision-image-notice'
       )
       fireEvent.click(screen.getByRole('button', { name: switchModel }))
       expect(mocks.executeCommand).toHaveBeenCalledWith('chat.model.select')
+      await send()
+      expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+      expect(mocks.sendMessage.mock.calls[0][1].body.userMessageParts).toContainEqual(
+        expect.objectContaining({
+          type: 'file',
+          url: 'file:///p/fe-1.png',
+          filename: 'photo.png',
+          mediaType: 'image/png'
+        })
+      )
     })
 
     it.each([
@@ -1202,7 +1254,7 @@ describe('AgentComposer', () => {
         fireEvent.click(screen.getByRole('button', { name: remove }))
         view.rerender(composer(props))
         slot.rerender(notice())
-        expect(screen.queryByText(blocked)).toBeNull()
+        expect(screen.queryByText(noticeText)).toBeNull()
         expect(mocks.surfaceProps?.tokens.map((token) => token.label)).toEqual(mixed ? ['notes.md'] : [])
         expect(mocks.surfaceProps?.text).toBe(text)
         expect(mocks.surfaceProps?.sendDisabled).toBe(!text)
@@ -1224,10 +1276,10 @@ describe('AgentComposer', () => {
     ])('keeps the image when switching to a vision model %j', async (vision) => {
       const view = render(composer())
       const slot = render(notice())
-      expect(screen.getByText(blocked)).toBeInTheDocument()
+      expect(screen.getByText(noticeText)).toBeInTheDocument()
       view.rerender(composer({ resolvedModel: { ...model, ...vision } }))
       slot.rerender(notice())
-      expect(screen.queryByText(blocked)).toBeNull()
+      expect(screen.queryByText(noticeText)).toBeNull()
       expect(mocks.surfaceProps?.sendDisabled).toBe(false)
       await send()
       expect(mocks.sendMessage.mock.calls[0][1].body.userMessageParts).toContainEqual(
@@ -1240,18 +1292,27 @@ describe('AgentComposer', () => {
       render(composer())
       act(() => mocks.surfaceProps?.onTextChange('hello'))
       render(notice())
-      expect(screen.queryByText(blocked)).toBeNull()
+      expect(screen.queryByText(noticeText)).toBeNull()
       expect(mocks.surfaceProps?.sendDisabled).toBe(false)
       await send()
       expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
     })
 
-    it.each([false, true])('neither queues nor sends a busy image draft (steer %s)', async (steer) => {
+    it('queues a busy image draft', async () => {
       render(composer({ isStreaming: true }))
-      await send(steer)
+      await send()
       expect(mocks.sendMessage).not.toHaveBeenCalled()
+      expect(getQueueDock()?.props.items).toHaveLength(1)
+    })
+
+    it('steers a busy image draft immediately', async () => {
+      render(composer({ isStreaming: true }))
+      await send(true)
       expect(getQueueDock()).toBeFalsy()
-      expect(mocks.surfaceProps?.tokens).toHaveLength(1)
+      expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+      expect(mocks.sendMessage.mock.calls[0][1].body.userMessageParts).toContainEqual(
+        expect.objectContaining({ filename: 'photo.png', mediaType: 'image/png' })
+      )
     })
 
     it.each(['claude-code', 'local'] as const)('allows images for %s', async (type) => {
@@ -1268,7 +1329,7 @@ describe('AgentComposer', () => {
         })
       )
       render(notice())
-      expect(screen.queryByText(blocked)).toBeNull()
+      expect(screen.queryByText(noticeText)).toBeNull()
       expect(mocks.surfaceProps?.sendDisabled).toBe(false)
       await send()
       expect(mocks.sendMessage).toHaveBeenCalledTimes(1)

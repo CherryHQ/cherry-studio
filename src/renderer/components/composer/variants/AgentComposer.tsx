@@ -913,7 +913,7 @@ const AgentComposerInner = ({
     enabled: knowledgeBasesDataEnabled
   })
 
-  const blocksNonVisionImageSend =
+  const showNonVisionImageNotice =
     agent?.type === 'pi-durable' &&
     model != null &&
     !isVisionModel(model) &&
@@ -2010,7 +2010,6 @@ const AgentComposerInner = ({
 
   const handleSendDraft = useCallback(
     async (draft: ComposerSerializedDraft, options?: { steer?: boolean }) => {
-      if (blocksNonVisionImageSend) return
       if (sendDisabled || (agent?.type === 'local' && !agent.localRuntime?.enabled)) return
       if (directSendInFlightRef.current) return
       if (!model && agent?.type !== 'local') {
@@ -2118,7 +2117,6 @@ const AgentComposerInner = ({
     [
       actionsRef,
       agent,
-      blocksNonVisionImageSend,
       buildQueuedPayload,
       clearCurrentDraft,
       commandIntentFor,
@@ -2408,15 +2406,11 @@ const AgentComposerInner = ({
             hasPendingReference ||
             modelPending ||
             !!missingModelMessage ||
-            blocksNonVisionImageSend ||
             quotaBlocksSend ||
             (text.trim().length === 0 && files.length === 0 && selectedSkills.length === 0)
           }
           sendBlockedReason={
-            sendDisabled || isDirectSending || hasPendingReference
-              ? t('common.loading')
-              : (missingModelMessage ??
-                (blocksNonVisionImageSend ? t('agent.input.non_vision_image.blocked') : undefined))
+            sendDisabled || isDirectSending || hasPendingReference ? t('common.loading') : missingModelMessage
           }
           isLoading={isStreaming}
           onSendDraft={handleSendDraft}
@@ -2428,7 +2422,7 @@ const AgentComposerInner = ({
           queueContent={
             <>
               {quotaExhaustion ? <CherryCloudQuotaNotice exhaustion={quotaExhaustion} /> : null}
-              {blocksNonVisionImageSend ? (
+              {showNonVisionImageNotice ? (
                 <AgentNonVisionImageNotice
                   canChangeModel={canChangeModel}
                   onRemoveImages={handleRemoveImageAttachments}

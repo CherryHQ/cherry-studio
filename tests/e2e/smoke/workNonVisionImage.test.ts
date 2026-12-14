@@ -229,7 +229,7 @@ async function rows(page: Page, sessionId: string) {
   })
 }
 
-test('Work blocks unsupported image drafts and explains upstream image rejection', async ({
+test('Work shows a non-vision image notice and explains upstream image rejection', async ({
   mainWindow: page,
   electronApp
 }, testInfo) => {
@@ -281,17 +281,14 @@ test('Work blocks unsupported image drafts and explains upstream image rejection
     const chat = await startSession(page, providerId, textModel)
     const notice = uiLocator(page, 'agent.composer.non-vision-image-notice')
     const chip = chat.editor.locator('[data-file-token-variant]')
-    await test.step('Block Enter before submission and remove the image without losing text', async () => {
+    await test.step('Keep Send enabled and allow image removal without losing text', async () => {
       await upload(chat, 'REMOVE_PROBE')
       await expect(notice).toBeVisible()
       await expect(notice).toContainText(en['agent.input.non_vision_image.blocked'])
-      await expect(chat.send).toHaveAttribute('aria-disabled', 'true')
+      await expect(chat.send).toBeEnabled()
       await expect(chip).toHaveCount(1)
       await expect(page.locator('body')).toHaveClass(/\blight\b/)
-      await capture('blocked-light')
-      await chat.editor.press('Enter')
-      await expect(chat.editor).toContainText('REMOVE_PROBE')
-      await expect(chip).toHaveCount(1)
+      await capture('notice-light')
       await expect(chat.messages).toHaveCount(0)
       expect(await rows(page, chat.sessionId)).toEqual([])
       expect(requests).toHaveLength(0)
@@ -313,7 +310,7 @@ test('Work blocks unsupported image drafts and explains upstream image rejection
       await expect(page.locator('body')).toHaveClass(/\bdark\b/)
       const notifications = page.getByRole('region', { name: 'notifications' })
       await expect(notifications).toBeHidden({ timeout: 15_000 })
-      await capture('blocked-dark-narrow')
+      await capture('notice-dark-narrow')
       await win.evaluate((w, [width, height]) => w.setSize(width, height), size)
       await notice.getByRole('button', { name: 'Switch model' }).click()
       await page.getByRole('option').filter({ hasText: visionModel }).click()

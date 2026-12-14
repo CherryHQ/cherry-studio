@@ -181,7 +181,7 @@
   "agent.import.title": "Nhập DeepSeek",
   "agent.input.goal_mode.blocked": "Bị chặn",
   "agent.input.goal_mode.title": "Chế độ mục tiêu",
-  "agent.input.non_vision_image.blocked": "Mô hình này không hỗ trợ hình ảnh đầu vào. Hãy chuyển sang mô hình có khả năng nhận dạng hình ảnh hoặc xóa hình ảnh trước khi gửi.",
+  "agent.input.non_vision_image.blocked": "Mô hình này không thể xem hình ảnh. Work gửi đường dẫn tệp để các công cụ vẫn có thể làm việc với tệp đó. Để phân tích hình ảnh, hãy chuyển sang mô hình có khả năng xử lý hình ảnh hoặc dán văn bản trong ảnh.",
   "agent.input.non_vision_image.remove_image": "Xóa hình ảnh",
   "agent.input.placeholder": "Nhập tin nhắn của bạn ở đây - @ chọn đường dẫn, / chọn lệnh",
   "agent.input.placeholder_steering": "Thêm ghi chú — sẽ được gửi sau bước hiện tại",

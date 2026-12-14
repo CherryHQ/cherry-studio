@@ -181,7 +181,7 @@
   "agent.import.title": "Import DeepSeek",
   "agent.input.goal_mode.blocked": "Blocked",
   "agent.input.goal_mode.title": "Goal Mode",
-  "agent.input.non_vision_image.blocked": "This model does not support image input. Switch to a vision-capable model or remove the image before sending.",
+  "agent.input.non_vision_image.blocked": "This model can't view images. Work sends the file path so tools can still work with the file. To analyze the image, switch to a vision-capable model or paste its text.",
   "agent.input.non_vision_image.remove_image": "Remove image",
   "agent.input.placeholder": "Type a message. Type / to search paths or commands, @ for files and sessions.",
   "agent.input.placeholder_steering": "Add a note — delivered after the current step",
