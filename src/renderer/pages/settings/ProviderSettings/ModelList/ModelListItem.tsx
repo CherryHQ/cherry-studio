@@ -27,6 +27,8 @@ interface ModelListItemProps {
   onToggleApiKey?: (keyId: string, enabled: boolean) => Promise<void>
   onEdit: (model: Model) => void
   onDelete: (model: Model) => Promise<void>
+  onViewAlternatives?: (model: Model) => void
+  onOpenProviderDetails?: (provider: Provider) => void
 }
 
 const ModelListItem: React.FC<ModelListItemProps> = ({
@@ -40,7 +42,9 @@ const ModelListItem: React.FC<ModelListItemProps> = ({
   savingKeyId = null,
   onToggleApiKey,
   onEdit,
-  onDelete
+  onDelete,
+  onViewAlternatives,
+  onOpenProviderDetails
 }) => {
   const { t } = useTranslation()
   const deleteTooltip = isDefaultModel
@@ -63,6 +67,10 @@ const ModelListItem: React.FC<ModelListItemProps> = ({
     })
   }, [model, onDelete, t])
 
+  const isCherryInUnavailable =
+    model.providerId === 'cherryin' &&
+    (model.isDeprecated === true || modelStatus?.kind === 'failed' || modelStatus?.kind === 'skipped')
+
   return (
     <ModelListRow ref={ref} model={model}>
       <div className={modelListClasses.rowActionsCluster}>
@@ -71,6 +79,11 @@ const ModelListItem: React.FC<ModelListItemProps> = ({
             <ModelTagsWithLabel model={model} provider={provider} size={12} style={{ flexWrap: 'nowrap' }} />
           </div>
           <FreeTrialModelTag modelId={model.id} providerId={model.providerId} />
+          {isCherryInUnavailable ? (
+            <span className="inline-flex h-5 items-center rounded-full border border-error/30 bg-error/10 px-2 font-medium text-error text-[11px]">
+              {t('settings.models.check.unavailable.badge')}
+            </span>
+          ) : null}
         </div>
         <div className={modelListClasses.rowInlineActions}>
           {modelStatus && onToggleApiKey ? (
@@ -79,6 +92,9 @@ const ModelListItem: React.FC<ModelListItemProps> = ({
               apiKeyEntries={apiKeyEntries}
               savingKeyId={savingKeyId}
               onToggleKey={onToggleApiKey}
+              provider={provider}
+              onViewAlternatives={onViewAlternatives}
+              onOpenProviderDetails={provider ? () => onOpenProviderDetails?.(provider) : undefined}
             />
           ) : null}
           <Tooltip content={t('common.settings')} placement="top">

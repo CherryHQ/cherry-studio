@@ -13,6 +13,11 @@ import ModelCheckStatus from '../ModelCheckStatus'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
+const mockUseModels = vi.hoisted(() => ({ models: [] as Model[] }))
+vi.mock('@renderer/hooks/useModel', () => ({
+  useModels: () => ({ models: mockUseModels.models, isLoading: false, error: undefined, refetch: vi.fn() })
+}))
+
 const translations: Record<string, string> = {
   'settings.models.check.failed': 'Failed',
   'settings.models.check.generation_output_image': 'an image',
@@ -22,7 +27,13 @@ const translations: Record<string, string> = {
   'settings.models.check.skip_reason_generation_cost':
     'Checking this model would generate {{output}} and consume quota, so it is skipped by default.',
   'settings.models.check.status_checking': 'Checking…',
-  'settings.models.check.status_skipped': 'Skipped'
+  'settings.models.check.status_skipped': 'Skipped',
+  'settings.models.check.unavailable.free_disclaimer': 'Third-party free availability can change at any time.',
+  'settings.models.check.unavailable.last_checked': 'Last checked {{time}}',
+  'settings.models.check.unavailable.retired': 'Retired by the provider.',
+  'settings.models.check.unavailable.title': 'This model is currently unavailable',
+  'settings.models.check.unavailable.view_alternatives': 'View alternatives',
+  'settings.models.check.unavailable.details': 'Provider details'
 }
 
 vi.mock('react-i18next', () => ({
@@ -33,7 +44,8 @@ vi.mock('react-i18next', () => ({
         (text, [name, value]) => text.replace(`{{${name}}}`, String(value)),
         template
       )
-    }
+    },
+    i18n: { language: 'en' }
   })
 }))
 
@@ -173,5 +185,60 @@ describe('ModelCheckStatus', () => {
         'Checking this model would generate an image and consume quota, so it is skipped by default.'
       )
     ).toBeInTheDocument()
+  })
+
+  it('explains an unavailable CherryIN model with reason, last checked, and alternatives', async () => {
+    const user = userEvent.setup()
+    const cherryInModel: Model = {
+      id: 'cherryin::stepfun-step-3-5-flash-free',
+      providerId: 'cherryin',
+      apiModelId: 'stepfun/step-3.5-flash:free',
+      name: 'Step 3.5 Flash (Free)',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    }
+    const alternative: Model = {
+      id: 'cherryin::qwen-free',
+      providerId: 'cherryin',
+      apiModelId: 'qwen/qwen3.5-9b(free)',
+      name: 'Qwen Free',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    }
+    mockUseModels.models = [cherryInModel, alternative]
+    const onViewAlternatives = vi.fn()
+    render(
+      <div data-testid="model-row">
+        <ModelCheckStatus
+          result={{
+            kind: 'failed',
+            model: cherryInModel,
+            status: HealthStatus.FAILED,
+            checking: false,
+            keyResults: [keyResult(apiKeyEntries[0], { kind: 'failed', error: error('model_not_found') })],
+            checkedAt: new Date('2026-12-01T10:00:00Z').getTime()
+          }}
+          apiKeyEntries={apiKeyEntries}
+          savingKeyId={null}
+          onToggleKey={vi.fn(async () => undefined)}
+          provider={{ websites: { models: 'https://open.cherryin.ai/pricing' } } as never}
+          onViewAlternatives={onViewAlternatives}
+          onOpenProviderDetails={vi.fn()}
+        />
+      </div>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Step 3.5 Flash (Free): Failed' }))
+    expect(await screen.findByText('This model is currently unavailable')).toBeInTheDocument()
+    expect(screen.getByText('Retired by the provider.')).toBeInTheDocument()
+    expect(screen.getByText('Third-party free availability can change at any time.')).toBeInTheDocument()
+    expect(screen.getByText(/Last checked /)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Qwen Free' }))
+    expect(onViewAlternatives).toHaveBeenCalledWith(alternative)
+    mockUseModels.models = []
   })
 })

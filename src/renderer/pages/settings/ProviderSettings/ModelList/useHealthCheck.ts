@@ -73,7 +73,8 @@ function createInitialStatuses(models: readonly Model[]) {
           checking: false,
           status: HealthStatus.NOT_CHECKED,
           keyResults: [],
-          skipReason
+          skipReason,
+          checkedAt: Date.now()
         }
       : {
           kind: 'checking',

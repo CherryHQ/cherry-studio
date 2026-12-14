@@ -44,6 +44,8 @@ interface ModelListSectionsProps {
   bulkActionDisabled?: boolean
   expansionCommand?: { expanded: boolean; version: number }
   onContinueApiSetup?: () => void
+  onViewAlternatives?: (model: Model) => void
+  onOpenProviderDetails?: () => void
 }
 
 type ModelListVirtualRow =
@@ -81,7 +83,9 @@ const ModelListSections: React.FC<ModelListSectionsProps> = ({
   onDeleteModels,
   bulkActionDisabled,
   expansionCommand,
-  onContinueApiSetup
+  onContinueApiSetup,
+  onViewAlternatives,
+  onOpenProviderDetails
 }) => {
   const { t } = useTranslation()
   const { apiKeyEntries, savingKeyId, toggleApiKey } = useModelListHealthRun()
@@ -216,6 +220,8 @@ const ModelListSections: React.FC<ModelListSectionsProps> = ({
               onDelete={onDeleteModel}
               disabled={disabled || pendingModelIds.has(row.model.id)}
               isDefaultModel={defaultModelIds.has(row.model.id)}
+              onViewAlternatives={onViewAlternatives}
+              onOpenProviderDetails={onOpenProviderDetails ? () => onOpenProviderDetails() : undefined}
             />
           </div>
         )

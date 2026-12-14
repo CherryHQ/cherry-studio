@@ -1,19 +1,116 @@
 import { CheckCircle2, CircleAlert, CircleX, Info, Loader2 } from 'lucide-react'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui'
+import { useModels } from '@renderer/hooks/useModel'
 import type { ModelWithStatus } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
 import { HealthStatus } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
 import { healthCheckErrorToDisplayString } from '@renderer/services/modelHealthCheck'
-import type { ApiKeyEntry } from '@shared/data/types/provider'
+import type { Model } from '@shared/data/types/model'
+import type { ApiKeyEntry, Provider } from '@shared/data/types/provider'
+import {
+  classifyCherryInUnavailable,
+  findCompatibleCherryInAlternatives,
+  isCherryInProviderId,
+  type CherryInUnavailableReason
+} from '@shared/utils/cherryInModelAvailability'
 
 import ApiKeyCheckResults from './ApiKeyCheckResults'
+
+const CHERRYIN_REASON_I18N_KEYS: Record<CherryInUnavailableReason, string> = {
+  retired: 'settings.models.check.unavailable.retired',
+  free_tier_changed: 'settings.models.check.unavailable.free_tier_changed',
+  temporary: 'settings.models.check.unavailable.temporary',
+  unsupported: 'settings.models.check.unavailable.unsupported',
+  unknown: 'settings.models.check.unavailable.unknown'
+}
 
 interface ModelCheckStatusProps {
   result: ModelWithStatus
   apiKeyEntries: readonly ApiKeyEntry[]
   savingKeyId: string | null
   onToggleKey: (keyId: string, enabled: boolean) => Promise<void>
+  provider?: Provider
+  onViewAlternatives?: (model: Model) => void
+  onOpenProviderDetails?: () => void
+}
+
+function CherryInUnavailableBlock({
+  result,
+  provider,
+  onViewAlternatives,
+  onOpenProviderDetails
+}: {
+  result: ModelWithStatus
+  provider?: Provider
+  onViewAlternatives?: (model: Model) => void
+  onOpenProviderDetails?: () => void
+}) {
+  const { t, i18n } = useTranslation()
+  const { models: providerModels } = useModels({ providerId: result.model.providerId }, { fetchEnabled: true })
+  const explanation = useMemo(() => {
+    const firstError = result.keyResults.find((key) => key.kind === 'failed')?.error
+    const rawText =
+      healthCheckErrorToDisplayString(firstError ?? (result.kind === 'failed' ? result.error : undefined)) ?? ''
+    const reason = classifyCherryInUnavailable({
+      errorText: rawText,
+      isDeprecated: result.model.isDeprecated,
+      hasReplaceWith: Boolean(result.model.replaceWith),
+      providerReachable: true
+    })
+    const alternatives = findCompatibleCherryInAlternatives({
+      unavailable: result.model,
+      candidates: providerModels,
+      failedModelIds: undefined
+    })
+    return { rawText, reason, alternatives }
+  }, [providerModels, result])
+  const lastCheckedLabel = useMemo(() => {
+    if (!result.checkedAt) return null
+    try {
+      const time = new Intl.DateTimeFormat(i18n?.language, { dateStyle: 'medium', timeStyle: 'short' }).format(
+        new Date(result.checkedAt)
+      )
+      return t('settings.models.check.unavailable.last_checked', { time })
+    } catch {
+      return null
+    }
+  }, [i18n?.language, result.checkedAt, t])
+
+  return (
+    <div className="mb-3 rounded-lg border border-border-subtle bg-muted/30 p-3">
+      <div className="font-medium text-xs">{t('settings.models.check.unavailable.title')}</div>
+      <p className="mt-1 text-muted-foreground text-xs">{t(CHERRYIN_REASON_I18N_KEYS[explanation.reason])}</p>
+      {lastCheckedLabel ? <p className="mt-1 text-muted-foreground text-xs">{lastCheckedLabel}</p> : null}
+      <p className="mt-1 text-muted-foreground text-xs">{t('settings.models.check.unavailable.free_disclaimer')}</p>
+      {explanation.alternatives.length > 0 ? (
+        <div className="mt-2">
+          <div className="mb-1 font-medium text-xs">{t('settings.models.check.unavailable.view_alternatives')}</div>
+          <div className="flex flex-wrap gap-1.5">
+            {explanation.alternatives.map((alternative) => (
+              <Button
+                key={alternative.id}
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-6 px-2 text-xs"
+                onClick={() => onViewAlternatives?.(alternative)}>
+                {alternative.name}
+              </Button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+      <div className="mt-2 flex gap-1.5">
+        {onOpenProviderDetails && provider?.websites?.models ? (
+          <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={onOpenProviderDetails}>
+            {t('settings.models.check.unavailable.details')}
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  )
 }
 
 function getSkipText(result: Extract<ModelWithStatus, { kind: 'skipped' }>, t: ReturnType<typeof useTranslation>['t']) {
@@ -29,11 +126,21 @@ function getSkipText(result: Extract<ModelWithStatus, { kind: 'skipped' }>, t: R
   })
 }
 
-export default function ModelCheckStatus({ result, apiKeyEntries, savingKeyId, onToggleKey }: ModelCheckStatusProps) {
+export default function ModelCheckStatus({
+  result,
+  apiKeyEntries,
+  savingKeyId,
+  onToggleKey,
+  provider,
+  onViewAlternatives,
+  onOpenProviderDetails
+}: ModelCheckStatusProps) {
   const { t } = useTranslation()
   const failedCount = result.keyResults.filter((key) => key.status === HealthStatus.FAILED).length
   const passedCount = result.keyResults.filter((key) => key.status === HealthStatus.SUCCESS).length
   const partial = failedCount > 0 && passedCount > 0
+  const isCherryInFailed =
+    isCherryInProviderId(result.model.providerId) && (result.kind === 'failed' || result.model.isDeprecated === true)
 
   if (result.kind === 'checking') {
     return (
@@ -79,6 +186,14 @@ export default function ModelCheckStatus({ result, apiKeyEntries, savingKeyId, o
       </PopoverTrigger>
       <PopoverContent align="end" className="max-h-96 w-96 overflow-y-auto p-3">
         <div className="mb-2 font-medium text-sm">{result.model.name}</div>
+        {isCherryInFailed ? (
+          <CherryInUnavailableBlock
+            result={result}
+            provider={provider}
+            onViewAlternatives={onViewAlternatives}
+            onOpenProviderDetails={onOpenProviderDetails}
+          />
+        ) : null}
         {result.kind === 'skipped' ? (
           <p className="whitespace-pre-wrap text-muted-foreground text-xs">{getSkipText(result, t)}</p>
         ) : (

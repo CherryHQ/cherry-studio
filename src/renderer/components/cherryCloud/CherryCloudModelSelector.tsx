@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { Avatar, AvatarFallback, Button, Tooltip } from '@cherrystudio/ui'
 import { useIcon } from '@cherrystudio/ui/icons'
 import { cn } from '@cherrystudio/ui/lib/utils'
+import { getCherryInSelectorPresentation } from '@renderer/components/cherryIn/cherryInModelPresentation'
 import {
   ModelSelector,
   ModelSelectorDetailCardContent,
@@ -141,6 +142,14 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
   const presentModel = useCallback(
     (model: Model, modelProvider: Provider) => {
       const presentation = getModelPresentation(model, modelProvider)
+      const cherryInUnavailable = getCherryInSelectorPresentation(model, modelProvider, t)
+      if (cherryInUnavailable) {
+        return {
+          ...presentation,
+          disabled: true,
+          description: cherryInUnavailable.description
+        }
+      }
       if (!signedOut || forUtilityTask || !isManagedCherryAiProviderId(model.providerId)) return presentation
       return {
         ...presentation,

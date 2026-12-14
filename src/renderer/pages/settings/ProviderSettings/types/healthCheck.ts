@@ -59,6 +59,7 @@ export type ModelWithStatus =
       checking: true
       latency?: never
       error?: never
+      checkedAt?: number
     }
   | {
       kind: 'ok'
@@ -68,6 +69,7 @@ export type ModelWithStatus =
       checking: false
       latency?: number
       error?: never
+      checkedAt?: number
     }
   | {
       kind: 'failed'
@@ -77,6 +79,7 @@ export type ModelWithStatus =
       checking: false
       latency?: number
       error?: SerializedError
+      checkedAt?: number
     }
   | {
       kind: 'skipped'
@@ -87,6 +90,7 @@ export type ModelWithStatus =
       latency?: never
       error?: never
       skipReason: ModelHealthCheckSkipReason
+      checkedAt?: number
     }
 
 export interface ModelCheckOptions {
