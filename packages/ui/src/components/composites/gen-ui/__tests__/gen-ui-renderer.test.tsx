@@ -184,15 +184,21 @@ describe('GenUiRenderer', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Plan' }).disabled).toBe(true)
   })
 
-  it('does not show a missing-field hint when not interactive', () => {
-    renderUi(
-      { elements: [{ id: 'visit', type: 'Button', props: { label: 'Visit', message: 'Visit {city}' } }] },
-      { interactive: false }
-    )
+  it.each([
+    { streaming: true, showHint: false },
+    { streaming: false, showHint: true }
+  ])(
+    'shows a missing-field hint only after input completes (interactive=false, streaming=$streaming)',
+    ({ streaming, showHint }) => {
+      renderUi(
+        { elements: [{ id: 'visit', type: 'Button', props: { label: 'Visit', message: 'Visit {city}' } }] },
+        { interactive: false, streaming }
+      )
 
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Visit' }).disabled).toBe(true)
-    expect(screen.queryByText(/a field this button needs is missing/i)).toBeNull()
-  })
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Visit' }).disabled).toBe(true)
+      expect(screen.queryByText(/a field this button needs is missing/i) !== null).toBe(showHint)
+    }
+  )
 
   it('restores a draft and reports every change', async () => {
     const user = userEvent.setup()

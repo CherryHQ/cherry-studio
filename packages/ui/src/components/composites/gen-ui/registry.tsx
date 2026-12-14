@@ -472,7 +472,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       const form = useGenUi()
       const message = composeGenUiMessage(props.message, form.fields, form.valueOf)
       const showMissingFieldHint =
-        form.interactive &&
+        !form.streaming &&
         message === undefined &&
         props.message !== undefined &&
         genUiPlaceholders(props.message).some((name) => !form.fields.has(name))
