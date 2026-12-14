@@ -1,10 +1,15 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ComponentProps, PropsWithChildren, ReactNode } from 'react'
+import { Activity, type ComponentProps, type PropsWithChildren, type ReactNode } from 'react'
 import type * as ReactI18next from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
+import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
+import type * as TabHooks from '@renderer/hooks/tab'
+import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 import AgentChat from '../AgentChat'
 
@@ -26,10 +31,11 @@ const activeModelMock = vi.hoisted(() => ({
   lookupId: undefined as string | null | undefined
 }))
 const updateAgentMock = vi.hoisted(() => ({
-  updateModel: vi.fn()
+  updateAgent: vi.fn()
 }))
 const updateSessionMock = vi.hoisted(() => ({
-  updateSession: vi.fn()
+  updateSession: vi.fn(),
+  reassignSessionAgent: vi.fn()
 }))
 const modelSwitchConfirmationCacheMock = vi.hoisted(() => ({
   value: false,
@@ -50,19 +56,36 @@ const conversationShellPropsMock = vi.hoisted(() => ({
   last: undefined as any
 }))
 const toolApprovalRespondMock = vi.hoisted(() => vi.fn())
+const refreshCommandCatalogMock = vi.hoisted(() => vi.fn())
+const ipcRequestOverrideMock = vi.hoisted(() => ({
+  fn: undefined as ((route: string, input: unknown) => Promise<unknown>) | undefined
+}))
+const currentTab = vi.hoisted(() => ({ id: undefined as string | undefined, active: true }))
 const agentSessionRefreshMock = vi.hoisted(() => vi.fn())
 const citationsPanelModuleLoads = vi.hoisted(() => ({ value: 0 }))
 
 // Tool-approval responses now go through ipcApi.request('ai.tool.respond_approval', …).
 vi.mock('@renderer/ipc', () => ({
   ipcApi: {
-    request: (route: string, input: unknown) =>
-      route === 'ai.tool.respond_approval'
-        ? toolApprovalRespondMock(input)
-        : Promise.resolve(route === 'ai.agent.attachment_selections.list' ? [] : undefined),
+    request: (route: string, input: unknown) => {
+      if (ipcRequestOverrideMock.fn) return ipcRequestOverrideMock.fn(route, input)
+      if (route === 'ai.tool.respond_approval') return toolApprovalRespondMock(input)
+      if (route === 'ai.agent.session.commands') return refreshCommandCatalogMock(input)
+      if (route === 'agent.workspace.environment.list_provisioners') return Promise.resolve([])
+      if (route === 'agent.workspace.environment.list_by_workspace') {
+        return Promise.resolve({ workspacePath: '/workspace', environments: [] })
+      }
+      return Promise.resolve(route === 'ai.agent.attachment_selections.list' ? [] : undefined)
+    },
     on: () => () => {}
   },
   useIpcOn: vi.fn()
+}))
+
+vi.mock('@renderer/hooks/tab', async (importOriginal) => ({
+  ...(await importOriginal<typeof TabHooks>()),
+  useCurrentTabId: () => currentTab.id,
+  useIsActiveTab: () => currentTab.active
 }))
 
 vi.mock('@renderer/components/chat/shell/ConversationCenterState', () => ({
@@ -131,15 +154,16 @@ vi.mock('@renderer/components/composer/ConversationComposerStage', () => ({
   )
 }))
 
-vi.mock('@renderer/data/hooks/useCache', () => ({
-  useCache: () => [false],
-  useSharedCache: (key: string) =>
-    key === 'agent.model_switch_confirmation.skipped'
-      ? [modelSwitchConfirmationCacheMock.value, modelSwitchConfirmationCacheMock.set]
-      : [null, vi.fn()],
-  useSharedCacheValue: () => undefined,
-  usePersistCache: () => [undefined, vi.fn()]
-}))
+vi.mock('@renderer/data/hooks/useCache', async () => {
+  const { MockUseCache } = await import('@test-mocks/renderer/useCache')
+  return {
+    ...MockUseCache,
+    useSharedCache: (key: string) =>
+      key === 'agent.model_switch_confirmation.skipped'
+        ? [modelSwitchConfirmationCacheMock.value, modelSwitchConfirmationCacheMock.set]
+        : [null, vi.fn()]
+  }
+})
 
 vi.mock('@renderer/data/hooks/useDataApi', () => ({
   useInvalidateCache: () => vi.fn(),
@@ -190,16 +214,36 @@ vi.mock('@renderer/components/composer/variants/agent/AgentConversationControls'
         data-testid="agent-conversation-controls"
         data-agent-trigger-mode={props.agentTriggerMode}
         data-can-change-workspace={String(Boolean(props.onWorkspaceChange))}
+        data-hide-workspace={String(Boolean(props.hideWorkspace))}
+        data-workspace-changing={String(Boolean(props.workspaceChanging))}
         data-can-change-model={String(Boolean(props.canChangeModel))}>
-        <button type="button" onClick={() => void props.onWorkspaceChange?.('workspace-next')}>
-          change topbar workspace
-        </button>
+        {!props.hideWorkspace ? (
+          <button
+            type="button"
+            disabled={Boolean(props.workspaceChanging)}
+            onClick={() => void props.onWorkspaceChange?.('workspace-next')}>
+            change topbar workspace
+          </button>
+        ) : null}
         <button type="button" onClick={() => void props.onModelSelect?.({ id: 'provider::model-2', name: 'Model 2' })}>
           change topbar model
         </button>
       </div>
     )
-  }
+  },
+  WorkspaceControl: (props: any) => (
+    <div
+      data-testid="composer-workspace-control"
+      data-can-change-workspace={String(Boolean(props.onWorkspaceChange))}
+      data-workspace-changing={String(Boolean(props.workspaceChanging))}>
+      <button
+        type="button"
+        disabled={!props.onWorkspaceChange || Boolean(props.workspaceChanging)}
+        onClick={() => void props.onWorkspaceChange?.('workspace-next')}>
+        change composer workspace
+      </button>
+    </div>
+  )
 }))
 
 vi.mock('@renderer/hooks/useAgentSessionParts', () => ({
@@ -226,22 +270,12 @@ vi.mock('@renderer/hooks/useChatWithHistory', () => ({
   })
 }))
 
-vi.mock('@renderer/hooks/useExecutionOverlay', () => ({
-  useExecutionOverlay: () => ({
-    overlay: {},
-    liveAssistants: [],
-    disposeOverlay: vi.fn(),
-    reset: vi.fn()
-  })
-}))
+vi.mock('@renderer/hooks/useHistoryReplies', () => ({ useHistoryReplies: () => [] }))
+vi.mock('@renderer/hooks/useTopicSpeech', () => ({ useTopicSpeech: () => {} }))
+vi.mock('@renderer/hooks/useTopicCompletion', () => ({ useTopicCompletion: () => {} }))
 
 vi.mock('@renderer/hooks/useTopicStreamStatus', () => ({
-  useTopicStreamStatus: () => ({ isPending: topicStreamStatusMock.isPending }),
-  useTopicOverlayHandoffOnTerminal: () => {}
-}))
-
-vi.mock('@renderer/utils/agentSession', () => ({
-  buildAgentSessionTopicId: (sessionId: string) => `agent-session:${sessionId}`
+  useTopicStreamStatus: () => ({ isPending: topicStreamStatusMock.isPending })
 }))
 
 vi.mock('react-i18next', async (importOriginal) => ({
@@ -290,8 +324,12 @@ vi.mock('@renderer/components/composer/variants/AgentComposer', () => ({
         data-testid="agent-composer"
         data-external-context-controls={String(Boolean(props.externalContextControls))}
         data-resolved-agent-id={props.resolvedAgent?.id}
-        data-resolved-model-id={props.resolvedModel?.id}
-      />
+        data-resolved-model-id={props.resolvedModel?.id}>
+        <button type="button" onClick={() => void props.sendMessage?.({ text: 'hello' })}>
+          send composer message
+        </button>
+        {props.aboveControls}
+      </div>
     )
   },
   AgentHomeComposer: () => <div data-testid="agent-home-composer" />,
@@ -315,10 +353,12 @@ vi.mock('@renderer/components/composer/variants/AgentComposer', () => ({
 vi.mock('../components/AgentSessionMessages', () => ({
   default: ({
     sessionId,
-    onOpenCitationsPanel
+    onOpenCitationsPanel,
+    onLocalRestoreChecked
   }: {
     sessionId: string
     onOpenCitationsPanel: (payload: { citations: unknown[] }) => void
+    onLocalRestoreChecked?: (unavailable: boolean) => void
   }) => (
     <div data-testid="agent-messages">
       <button
@@ -326,6 +366,16 @@ vi.mock('../components/AgentSessionMessages', () => ({
         onClick={() => onOpenCitationsPanel({ citations: [{ number: 1, url: `/tmp/${sessionId}.md` }] })}>
         open citations
       </button>
+      {onLocalRestoreChecked && (
+        <>
+          <button type="button" onClick={() => onLocalRestoreChecked(true)}>
+            Restore unavailable
+          </button>
+          <button type="button" onClick={() => onLocalRestoreChecked(false)}>
+            Restore available
+          </button>
+        </>
+      )}
     </div>
   )
 }))
@@ -356,7 +406,13 @@ vi.mock('@renderer/components/chat/citations/CitationsPanel', () => {
 })
 
 describe('AgentChat settings panel', () => {
-  const defaultSession = { id: 'session-1', agentId: 'agent-1', accessiblePaths: [] } as any
+  const defaultSession = {
+    id: 'session-1',
+    agentId: 'agent-1',
+    workspaceId: 'workspace-1',
+    workspace: { id: 'workspace-1', type: 'user', name: 'Workspace 1', path: '/workspace' },
+    accessiblePaths: []
+  } as any
   const createConversationBootstrap = (
     session: ComponentProps<typeof AgentChat>['conversationBootstrap']['session'] = defaultSession
   ): ComponentProps<typeof AgentChat>['conversationBootstrap'] => ({
@@ -376,6 +432,7 @@ describe('AgentChat settings panel', () => {
     )
 
   beforeEach(() => {
+    MockUseCacheUtils.resetMocks()
     partsByMessageIdMock.value = {}
     topicStreamStatusMock.isPending = false
     activeAgentMock.value = { id: 'agent-1', model: 'provider::model-1' }
@@ -393,19 +450,96 @@ describe('AgentChat settings panel', () => {
     agentComposerPropsMock.last = undefined
     agentConversationControlsPropsMock.last = undefined
     conversationShellPropsMock.last = undefined
-    updateAgentMock.updateModel.mockReset()
-    updateAgentMock.updateModel.mockResolvedValue({ id: 'agent-1' })
+    updateAgentMock.updateAgent.mockReset()
+    updateAgentMock.updateAgent.mockResolvedValue({ id: 'agent-1' })
     updateSessionMock.updateSession.mockReset()
+    updateSessionMock.updateSession.mockResolvedValue({ id: 'session-1' } as any)
+    updateSessionMock.reassignSessionAgent.mockReset()
+    updateSessionMock.reassignSessionAgent.mockResolvedValue({ id: 'session-1' } as any)
     agentRightPanePropsMock.openAgentToolFlow.mockReset()
     agentRightPanePropsMock.openArtifactFile.mockReset()
     toolApprovalRespondMock.mockReset()
     toolApprovalRespondMock.mockResolvedValue({ ok: true })
+    refreshCommandCatalogMock.mockReset().mockResolvedValue(undefined)
+    ipcRequestOverrideMock.fn = undefined
+    currentTab.id = undefined
+    currentTab.active = true
     agentSessionRefreshMock.mockReset()
     Object.defineProperty(window, 'api', {
       configurable: true,
       value: {}
     })
   })
+
+  it.each(['claude-code', 'claude', 'codex'] as const)(
+    'refreshes the %s command catalog when a writable conversation becomes active',
+    (runtime) => {
+      activeAgentMock.value = {
+        id: 'agent-1',
+        type: runtime === 'claude-code' ? 'claude-code' : 'local',
+        model: runtime === 'claude-code' ? 'provider::model-1' : null,
+        ...(runtime !== 'claude-code' && {
+          localRuntime: { providerId: 'local-provider', presetId: runtime, enabled: true, args: [], env: {} }
+        })
+      }
+      const conversationBootstrap = createConversationBootstrap({
+        ...defaultSession,
+        workspace: { id: 'workspace', type: 'user', path: '/workspace' }
+      })
+      currentTab.id = 'agent-tab'
+      currentTab.active = false
+      const view = renderAgentChat({ conversationBootstrap })
+      expect(refreshCommandCatalogMock).not.toHaveBeenCalled()
+
+      currentTab.active = true
+      view.rerender(<AgentChat conversationBootstrap={conversationBootstrap} />)
+      expect(refreshCommandCatalogMock).toHaveBeenCalledWith({ sessionId: 'session-1', refresh: true })
+
+      currentTab.active = false
+      view.rerender(<AgentChat conversationBootstrap={conversationBootstrap} />)
+      expect(refreshCommandCatalogMock).toHaveBeenCalledTimes(1)
+      currentTab.active = true
+      view.rerender(<AgentChat conversationBootstrap={conversationBootstrap} />)
+      expect(refreshCommandCatalogMock).toHaveBeenCalledTimes(2)
+
+      view.rerender(<AgentChat conversationBootstrap={conversationBootstrap} onStartNewTaskConversation={vi.fn()} />)
+      expect(refreshCommandCatalogMock).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it.each([true, false])(
+    'keeps ACP task history visible while checking whether it can be continued (%s)',
+    async (unavailable) => {
+      const user = userEvent.setup()
+      const openNew = vi.fn()
+      activeAgentMock.value = {
+        id: 'agent-1',
+        type: 'local',
+        localRuntime: {
+          providerId: 'custom-provider',
+          executableOverride: '/custom/acp',
+          enabled: true,
+          args: [],
+          env: {}
+        }
+      }
+      renderAgentChat({ onStartNewTaskConversation: openNew })
+
+      expect(screen.getByTestId('agent-messages')).toBeInTheDocument()
+      expect(screen.queryByTestId('agent-composer')).not.toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: unavailable ? 'Restore unavailable' : 'Restore available' }))
+
+      if (unavailable) {
+        expect(screen.queryByTestId('agent-composer')).not.toBeInTheDocument()
+        expect(screen.getByText('local_agents.no_resume')).toBeInTheDocument()
+        await user.click(screen.getByRole('button', { name: 'chat.add.topic.title' }))
+        expect(openNew).toHaveBeenCalledWith('agent-1')
+      } else {
+        expect(screen.getByTestId('agent-composer')).toBeInTheDocument()
+        expect(screen.queryByText('local_agents.no_resume')).not.toBeInTheDocument()
+      }
+    }
+  )
 
   it('loads citations on first open and keeps the panel mounted while closing', async () => {
     const user = userEvent.setup()
@@ -439,7 +573,7 @@ describe('AgentChat settings panel', () => {
     expect(screen.queryByText('/tmp/session-1.md')).not.toBeInTheDocument()
   })
 
-  it('resolves session context above the composer and changes an empty session workspace from the top bar', () => {
+  it('resolves session context above the composer and changes an empty session workspace from the composer bar', () => {
     const onSessionWorkspaceChange = vi.fn()
     const session = {
       id: 'session-1',
@@ -453,7 +587,8 @@ describe('AgentChat settings panel', () => {
       onSessionWorkspaceChange
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'change topbar workspace' }))
+    expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-hide-workspace', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'change composer workspace' }))
 
     expect(onSessionWorkspaceChange).toHaveBeenCalledWith('workspace-next')
   })
@@ -461,23 +596,26 @@ describe('AgentChat settings panel', () => {
   it('reassigns an unlinked existing session without replacing it', async () => {
     const user = userEvent.setup()
     let finishUpdate: (() => void) | undefined
-    updateSessionMock.updateSession.mockReturnValueOnce(
+    updateSessionMock.reassignSessionAgent.mockReturnValueOnce(
       new Promise<void>((resolve) => {
         finishUpdate = resolve
       })
     )
     activeAgentMock.value = undefined
-    const session = { id: 'session-unlinked', agentId: null, accessiblePaths: [] } as any
+    const session = {
+      id: 'session-unlinked',
+      agentId: null,
+      workspaceId: 'workspace-1',
+      workspace: { id: 'workspace-1', type: 'user', name: 'Workspace 1', path: '/workspace' },
+      accessiblePaths: []
+    } as any
 
     renderAgentChat({ conversationBootstrap: createConversationBootstrap(session) })
 
     const selectAgent = screen.getByRole('button', { name: 'select replacement agent' })
     await user.click(selectAgent)
 
-    expect(updateSessionMock.updateSession).toHaveBeenCalledWith(
-      { id: 'session-unlinked', agentId: 'agent-2' },
-      { showSuccessToast: false }
-    )
+    expect(updateSessionMock.reassignSessionAgent).toHaveBeenCalledWith('session-unlinked', 'agent-2')
     expect(selectAgent).toBeDisabled()
 
     finishUpdate?.()
@@ -487,13 +625,19 @@ describe('AgentChat settings panel', () => {
   it('re-enables agent selection when reassigning an unlinked session fails', async () => {
     const user = userEvent.setup()
     let failUpdate: ((error: Error) => void) | undefined
-    updateSessionMock.updateSession.mockReturnValueOnce(
+    updateSessionMock.reassignSessionAgent.mockReturnValueOnce(
       new Promise<void>((_resolve, reject) => {
         failUpdate = reject
       })
     )
     activeAgentMock.value = undefined
-    const session = { id: 'session-unlinked', agentId: null, accessiblePaths: [] } as any
+    const session = {
+      id: 'session-unlinked',
+      agentId: null,
+      workspaceId: 'workspace-1',
+      workspace: { id: 'workspace-1', type: 'user', name: 'Workspace 1', path: '/workspace' },
+      accessiblePaths: []
+    } as any
 
     renderAgentChat({ conversationBootstrap: createConversationBootstrap(session) })
 
@@ -541,17 +685,14 @@ describe('AgentChat settings panel', () => {
     expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-can-change-workspace', 'false')
   })
 
-  it('switches the model directly when the session has no messages', async () => {
+  it('switches the session and default model directly when the session has no messages', async () => {
     renderAgentChat()
 
     fireEvent.click(screen.getByRole('button', { name: 'change topbar model' }))
 
     await waitFor(() =>
-      expect(updateAgentMock.updateModel).toHaveBeenCalledWith(
-        {
-          agentId: 'agent-1',
-          modelId: 'provider::model-2'
-        },
+      expect(updateAgentMock.updateAgent).toHaveBeenCalledWith(
+        { id: 'agent-1', modelSessionId: 'session-1', model: 'provider::model-2' },
         { showSuccessToast: false }
       )
     )
@@ -567,13 +708,13 @@ describe('AgentChat settings panel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'change topbar model' }))
 
-    expect(screen.getByRole('dialog')).toHaveTextContent('agent.session.model_switch_confirm.description')
-    expect(updateAgentMock.updateModel).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toHaveTextContent('agent.session.model_switch_confirm.description_with_default')
+    expect(updateAgentMock.updateAgent).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'agent.session.model_switch_confirm.skip_for_app_run' }))
     fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(updateAgentMock.updateModel).not.toHaveBeenCalled()
+    expect(updateAgentMock.updateAgent).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'change topbar model' }))
     expect(
@@ -582,14 +723,33 @@ describe('AgentChat settings panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'agent.session.model_switch_confirm.confirm' }))
 
     await waitFor(() =>
-      expect(updateAgentMock.updateModel).toHaveBeenCalledWith(
-        {
-          agentId: 'agent-1',
-          modelId: 'provider::model-2'
-        },
+      expect(updateAgentMock.updateAgent).toHaveBeenCalledWith(
+        { id: 'agent-1', modelSessionId: 'session-1', model: 'provider::model-2' },
         { showSuccessToast: false }
       )
     )
+  })
+
+  it('asks the same confirmation when the profile pane switches the model of a session with messages', async () => {
+    partsByMessageIdMock.value = {
+      'message-1': [{ type: 'text', text: 'hello' }]
+    }
+
+    renderAgentChat()
+    const { onModelChange } = agentRightPanePropsMock.last as { onModelChange: (model: unknown) => Promise<void> }
+    await act(() => onModelChange({ id: 'provider::model-2', name: 'Model 2' }))
+
+    expect(screen.getByRole('dialog')).toHaveTextContent('agent.session.model_switch_confirm.description')
+    expect(updateSessionMock.updateSession).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'agent.session.model_switch_confirm.confirm' }))
+
+    await waitFor(() =>
+      expect(updateSessionMock.updateSession).toHaveBeenCalledWith(
+        { id: 'session-1', model: 'provider::model-2' },
+        { showSuccessToast: false }
+      )
+    )
+    expect(updateAgentMock.updateAgent).not.toHaveBeenCalled()
   })
 
   it('shares the model confirmation opt-out for the current app run when requested', async () => {
@@ -616,7 +776,7 @@ describe('AgentChat settings panel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'change topbar model' }))
 
-    await waitFor(() => expect(updateAgentMock.updateModel).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(updateAgentMock.updateAgent).toHaveBeenCalledTimes(1))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
@@ -684,5 +844,237 @@ describe('AgentChat settings panel', () => {
       topicId: 'agent-session:session-1',
       anchorId: 'message-1'
     })
+  })
+})
+
+describe('AgentChat workspace environment', () => {
+  const baseSession = {
+    id: 'session-1',
+    agentId: 'agent-1',
+    name: 'Session 1',
+    model: null,
+    workspaceId: 'workspace-1',
+    workspace: { id: 'workspace-1', type: 'user', name: 'Workspace 1', path: '/workspace' },
+    accessiblePaths: []
+  } as any
+
+  const makeBootstrap = (session = baseSession): ComponentProps<typeof AgentChat>['conversationBootstrap'] => ({
+    session,
+    sessionLoading: false,
+    sessionSource: 'query',
+    resources: {
+      agent: activeAgentMock.value,
+      agentLoading: false,
+      model: activeModelMock.value,
+      modelLoading: false
+    }
+  })
+
+  beforeEach(() => {
+    MockUseCacheUtils.resetMocks()
+    partsByMessageIdMock.value = {}
+    topicStreamStatusMock.isPending = false
+    activeAgentMock.value = { id: 'agent-1', model: 'provider::model-1' }
+    activeAgentMock.isLoading = false
+    activeModelMock.value = { id: 'provider::model-1', name: 'Model 1' }
+    activeModelMock.isLoading = false
+    ipcRequestOverrideMock.fn = undefined
+    currentTab.id = undefined
+    currentTab.active = true
+  })
+
+  // Catches React <Activity> hide/reveal resetting pendingProvision for the same session before first send.
+  it('preserves pendingProvision and options across Activity hide/reveal before first send', async () => {
+    const user = userEvent.setup()
+    const createCalls: Array<{ route: string; input: unknown }> = []
+    const streamOpenCalls: unknown[] = []
+    ipcRequestOverrideMock.fn = async (route, input) => {
+      if (route === 'agent.workspace.environment.list_provisioners') {
+        return [{ pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'New copy' }]
+      }
+      if (route === 'agent.workspace.environment.list_by_workspace') {
+        return { workspacePath: '/workspace', environments: [] }
+      }
+      if (route === 'agent.workspace.environment.create_session') {
+        createCalls.push({ route, input })
+        return { ...baseSession, environmentId: 'env-1' }
+      }
+      if (route === 'ai.stream.open') {
+        streamOpenCalls.push(input)
+        return { activeExecutions: [], reservedMessages: [] }
+      }
+      return route === 'ai.agent.attachment_selections.list' ? [] : undefined
+    }
+
+    const disposable = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'vcs',
+        setup(ctx) {
+          ctx.slots.register(agentWorkspaceProvisionerOptionsSlot, {
+            id: 'options',
+            provisionerId: 'worktree',
+            component: ({ value, onChange }) => (
+              <button type="button" onClick={() => onChange({ baseRef: 'origin/main' })}>
+                Base: {(value as { baseRef?: string } | null)?.baseRef ?? 'HEAD'}
+              </button>
+            )
+          })
+        }
+      })
+    )
+
+    try {
+      const renderTree = (mode: 'visible' | 'hidden') => (
+        <Activity mode={mode}>
+          <AgentChat conversationBootstrap={makeBootstrap()} onSessionWorkspaceChange={vi.fn()} />
+        </Activity>
+      )
+      const view = render(renderTree('visible'))
+
+      await user.click(await screen.findByRole('checkbox', { name: 'New copy' }))
+      await user.click(await screen.findByRole('button', { name: 'Base: HEAD' }))
+      expect(screen.getByRole('button', { name: 'Base: origin/main' })).toBeInTheDocument()
+
+      view.rerender(renderTree('hidden'))
+      view.rerender(renderTree('visible'))
+
+      expect(await screen.findByRole('button', { name: 'Base: origin/main' })).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'send composer message' }))
+
+      await waitFor(() => expect(streamOpenCalls).toHaveLength(1))
+      expect(createCalls).toHaveLength(1)
+      expect(createCalls[0].input).toMatchObject({
+        sessionId: 'session-1',
+        pluginId: 'vcs',
+        provisionerId: 'worktree',
+        options: { baseRef: 'origin/main' }
+      })
+      expect(streamOpenCalls[0]).toMatchObject({
+        trigger: 'submit-message',
+        topicId: 'agent-session:session-1'
+      })
+    } finally {
+      disposable.dispose()
+    }
+  })
+
+  // Catches stuck pendingProvision breaking sends after disabling the plugin that provided it.
+  it('clears pendingProvision when its plugin is disabled so sending uses the working copy', async () => {
+    const user = userEvent.setup()
+    let provisioners = [{ pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'New copy' }]
+    const createCalls: unknown[] = []
+    const streamOpenCalls: unknown[] = []
+    ipcRequestOverrideMock.fn = async (route, input) => {
+      if (route === 'agent.workspace.environment.list_provisioners') return provisioners
+      if (route === 'agent.workspace.environment.list_by_workspace') {
+        return { workspacePath: '/workspace', environments: [] }
+      }
+      if (route === 'agent.workspace.environment.create_session') {
+        createCalls.push(input)
+        return baseSession
+      }
+      if (route === 'ai.stream.open') {
+        streamOpenCalls.push(input)
+        return { activeExecutions: [], reservedMessages: [] }
+      }
+      return route === 'ai.agent.attachment_selections.list' ? [] : undefined
+    }
+
+    const disposable = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'vcs',
+        setup() {}
+      })
+    )
+
+    try {
+      render(<AgentChat conversationBootstrap={makeBootstrap()} onSessionWorkspaceChange={vi.fn()} />)
+
+      const checkbox = await screen.findByRole('checkbox', { name: 'New copy' })
+      await user.click(checkbox)
+      expect(checkbox).toBeChecked()
+
+      provisioners = []
+      act(() => {
+        uiPluginRegistry.disablePlugin('vcs')
+      })
+
+      await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'New copy' })).not.toBeInTheDocument())
+      await user.click(screen.getByRole('button', { name: 'send composer message' }))
+
+      await waitFor(() => expect(streamOpenCalls).toHaveLength(1))
+      expect(streamOpenCalls[0]).toMatchObject({
+        trigger: 'submit-message',
+        topicId: 'agent-session:session-1'
+      })
+      expect(createCalls).toEqual([])
+    } finally {
+      disposable.dispose()
+    }
+  })
+
+  // Catches topbar workspace selector staying enabled while workspace environment provisioning is in flight.
+  it('disables workspace switching while provisioning is in progress', async () => {
+    const user = userEvent.setup()
+    const onSessionWorkspaceChange = vi.fn()
+    let resolveCreate!: (value: unknown) => void
+    ipcRequestOverrideMock.fn = async (route) => {
+      if (route === 'agent.workspace.environment.list_provisioners') {
+        return [{ pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'New copy' }]
+      }
+      if (route === 'agent.workspace.environment.list_by_workspace') {
+        return { workspacePath: '/workspace', environments: [] }
+      }
+      if (route === 'agent.workspace.environment.create_session') {
+        return new Promise((resolve) => {
+          resolveCreate = resolve
+        })
+      }
+      return undefined
+    }
+
+    render(<AgentChat conversationBootstrap={makeBootstrap()} onSessionWorkspaceChange={onSessionWorkspaceChange} />)
+
+    await user.click(await screen.findByRole('checkbox', { name: 'New copy' }))
+    await user.click(screen.getByRole('button', { name: 'send composer message' }))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-workspace-changing', 'true')
+    )
+    expect(screen.getByTestId('composer-workspace-control')).toHaveAttribute('data-workspace-changing', 'true')
+    expect(screen.getByRole('button', { name: 'change composer workspace' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'change composer workspace' }))
+    expect(onSessionWorkspaceChange).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveCreate({ ...baseSession, environmentId: 'env-1' })
+    })
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-workspace-changing', 'false')
+    )
+    expect(screen.getByTestId('composer-workspace-control')).toHaveAttribute('data-workspace-changing', 'false')
+  })
+
+  // Catches status-only plugins failing to mount agentWorkspaceInlineStatusSlot when mode lists are empty.
+  it('mounts the environment bar when provisioners and environments are empty but a status slot is registered', async () => {
+    const disposable = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'status-plugin',
+        setup(ctx) {
+          ctx.slots.register(agentWorkspaceInlineStatusSlot, {
+            id: 'unborn-status',
+            component: ({ workspacePath }) => <span data-testid="unborn-branch-status">{workspacePath}:unborn</span>
+          })
+        }
+      })
+    )
+
+    try {
+      render(<AgentChat conversationBootstrap={makeBootstrap()} onSessionWorkspaceChange={vi.fn()} />)
+      expect(await screen.findByTestId('unborn-branch-status')).toHaveTextContent('/workspace:unborn')
+      expect(screen.queryByTestId('derived-workspace-mode-trigger')).not.toBeInTheDocument()
+    } finally {
+      disposable.dispose()
+    }
   })
 })

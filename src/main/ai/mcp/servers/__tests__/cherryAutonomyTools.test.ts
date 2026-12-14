@@ -247,14 +247,20 @@ describe('cherry-tools autonomy tools', () => {
           {
             id: 'agent-a',
             name: 'Builder',
+            emoji: '',
             description: 'Builds things',
+            model: 'p::m',
+            readOnly: false,
             runtime: { type: 'claude-code', available: false },
             modelConfigured: true
           },
           {
             id: 'agent-b',
             name: 'Unconfigured',
+            emoji: '',
             description: '',
+            model: null,
+            readOnly: false,
             runtime: { type: 'pi', available: false },
             modelConfigured: false
           }
@@ -359,6 +365,7 @@ describe('cherry-tools autonomy tools', () => {
             ]
           }
         }
+        // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
         const before = structuredClone(message)
         const exact = mode.startsWith('exact-') || mode === 'tool-result'
         const source = mode === 'tool-result' ? 'agent' : mode.replace('exact-', '')
@@ -669,6 +676,85 @@ describe('cherry-tools autonomy tools', () => {
       })
     })
 
+    it('propagates active environmentId from an isolated caller Session or target Agent latest Session and skips released ones', async () => {
+      const userWorkspace = { type: 'user' as const, workspaceId: 'ws-isolated' }
+      mockGetSession.mockReturnValue({
+        id: 'session_test',
+        agentId: 'agent_test',
+        workspaceId: 'ws-isolated',
+        environmentId: 'env-active',
+        environment: { id: 'env-active', releasedAt: null }
+      })
+      mockCreateSessionWithDelivery.mockReturnValue({
+        session: { id: 'session-new', agentId: 'agent_test', environmentId: 'env-active' },
+        message: { id: 'msg-1', sessionId: 'session-new', delivery: { id: 'delivery-1', status: 'accepted' } }
+      })
+
+      await callTool(
+        createServer('agent_test', WORKSPACE_PATH, 'ch1', userWorkspace),
+        { message: 'Keep isolated' },
+        'session_create'
+      )
+
+      expect(mockCreateSessionWithDelivery).toHaveBeenCalledWith({
+        senderAgentId: 'agent_test',
+        senderSessionId: 'session_test',
+        sessionName: '',
+        workspace: userWorkspace,
+        environmentId: 'env-active',
+        content: 'Keep isolated'
+      })
+
+      mockCreateSessionWithDelivery.mockClear()
+      mockGetAgent.mockReturnValue({ id: 'agent-target', name: 'Target', model: 'provider::model' })
+      mockGetLatestActive.mockReturnValue({
+        workspaceId: 'workspace-target',
+        workspace: { type: 'user' },
+        environmentId: 'env-target',
+        environment: { id: 'env-target', releasedAt: null }
+      })
+
+      await callTool(
+        createServer('agent_test', WORKSPACE_PATH, 'ch1', userWorkspace),
+        { message: 'Target isolated', target_agent_id: 'agent-target' },
+        'session_create'
+      )
+
+      expect(mockCreateSessionWithDelivery).toHaveBeenCalledWith({
+        senderAgentId: 'agent_test',
+        senderSessionId: 'session_test',
+        targetAgentId: 'agent-target',
+        sessionName: '',
+        workspace: { type: 'user', workspaceId: 'workspace-target' },
+        environmentId: 'env-target',
+        content: 'Target isolated'
+      })
+
+      mockCreateSessionWithDelivery.mockClear()
+      mockGetLatestActive.mockReturnValue(null)
+      mockGetSession.mockReturnValue({
+        id: 'session_test',
+        agentId: 'agent_test',
+        workspaceId: 'ws-isolated',
+        environmentId: 'env-released',
+        environment: { id: 'env-released', releasedAt: '2026-12-01T00:00:00.000Z' }
+      })
+
+      await callTool(
+        createServer('agent_test', WORKSPACE_PATH, 'ch1', userWorkspace),
+        { message: 'Released env fallback' },
+        'session_create'
+      )
+
+      expect(mockCreateSessionWithDelivery).toHaveBeenCalledWith({
+        senderAgentId: 'agent_test',
+        senderSessionId: 'session_test',
+        sessionName: '',
+        workspace: userWorkspace,
+        content: 'Released env fallback'
+      })
+    })
+
     it('creates a Session for an explicit target Agent while retaining the trusted sender', async () => {
       mockGetAgent.mockReturnValue({ id: 'agent-target', name: 'Target', model: 'provider::model' })
       mockCreateSessionWithDelivery.mockReturnValue({
@@ -817,24 +903,36 @@ describe('cherry-tools autonomy tools', () => {
       })
     })
 
-    it('should parse hour+minute durations', async () => {
+    it.each([
+      ['1h30m', 90 * 60_000],
+      ['1d', 24 * 60 * 60_000],
+      ['2d3h', 51 * 60 * 60_000],
+      ['1.5h', 90 * 60_000],
+      ['90s', 90_000],
+      ['1 h 15 M', 75 * 60_000]
+    ])('should parse every %j as %d ms', async (every, ms) => {
       mockCreateTask.mockReturnValue({ id: 'task_3' })
 
       const server = createServer('agent_test', WORKSPACE_PATH, null)
-      await callTool(server, {
-        action: 'add',
-        name: 'test',
-        message: 'test',
-        every: '1h30m'
-      })
+      const result = await callTool(server, { action: 'add', name: 'test', message: 'test', every })
 
+      expect(result.isError).not.toBe(true)
       expect(mockCreateTask).toHaveBeenCalledWith(
         'agent_test',
-        expect.objectContaining({
-          trigger: { kind: 'interval', ms: 90 * 60_000 }
-        })
+        expect.objectContaining({ trigger: { kind: 'interval', ms } })
       )
     })
+
+    it.each(['30s', '0m', '30', '1 month', '2ms', '1w', '1h foo', '.5h'])(
+      'should reject every %j instead of guessing an interval',
+      async (every) => {
+        const server = createServer()
+        const result = await callTool(server, { action: 'add', name: 'test', message: 'test', every })
+
+        expect(result.isError).toBe(true)
+        expect(mockCreateTask).not.toHaveBeenCalled()
+      }
+    )
 
     it('should create a one-time task with at', async () => {
       mockCreateTask.mockReturnValue({ id: 'task_4' })

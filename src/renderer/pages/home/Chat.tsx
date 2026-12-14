@@ -1,9 +1,10 @@
 import type { FC, ReactNode } from 'react'
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { usePreference } from '@data/hooks/usePreference'
 import { ChatLayoutModeProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
+import { useProfilePaneToggle } from '@renderer/components/chat/panes/profile'
 import {
   ResourcePaneCountButton,
   type ResourcePaneCountButtonProps,
@@ -13,7 +14,6 @@ import ConversationCenterState from '@renderer/components/chat/shell/Conversatio
 import ConversationShell from '@renderer/components/chat/shell/ConversationShell'
 import { useConversationTopBarPortalLayout } from '@renderer/components/chat/shell/ConversationTopBarPortal'
 import type { ChatPanePosition } from '@renderer/components/chat/shell/paneLayout'
-import { CherryCloudModelGuide } from '@renderer/components/cherryCloud/CherryCloudModelGuide'
 import {
   ChatConversationControls,
   type ChatConversationControlsProps
@@ -34,7 +34,6 @@ import type { ConversationCenterSlot, PaneManualToggleSignal } from '@renderer/t
 import type { Citation } from '@renderer/types/message'
 import type { Topic } from '@renderer/types/topic'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
-import type { Model } from '@shared/data/types/model'
 
 import ChatContent from './ChatContent'
 import ChatNavbar from './components/ChatNavbar'
@@ -54,23 +53,16 @@ type ChatTopBarControlsProps = Omit<ChatConversationControlsProps, 'iconOnly' | 
 
 function ChatTopBarControls(props: ChatTopBarControlsProps) {
   const { iconOnly } = useConversationTopBarPortalLayout()
-  const modelTriggerRef = useRef<HTMLButtonElement>(null)
-  const { onMentionedModelsSelect } = props
-  const handleGuideModelSelect = useCallback(
-    (model: Model) => onMentionedModelsSelect([model]),
-    [onMentionedModelsSelect]
-  )
+  const profilePane = useProfilePaneToggle()
 
   return (
-    <>
-      <ChatConversationControls {...props} side="bottom" iconOnly={iconOnly} modelTriggerRef={modelTriggerRef} />
-      <CherryCloudModelGuide
-        anchorRef={modelTriggerRef}
-        ready={!props.modelPending}
-        currentModelId={props.model?.id}
-        onSelectModel={handleGuideModelSelect}
-      />
-    </>
+    <ChatConversationControls
+      {...props}
+      side="bottom"
+      iconOnly={iconOnly}
+      onAvatarClick={profilePane?.toggle}
+      avatarActive={profilePane?.active}
+    />
   )
 }
 
@@ -109,7 +101,7 @@ const Chat: FC<Props> = (props) => {
   const [topicDisplayMode] = usePreference('topic.tab.display_mode')
   const [citationPanelState, setCitationPanelState] = useState<CitationPanelState | null>(null)
   const [shouldMountCitationsPanel, setShouldMountCitationsPanel] = useState(false)
-  const [branchLocateMessageId, setBranchLocateMessageId] = useState<string | undefined>()
+  const [branchLocateState, setBranchLocateState] = useState<{ topicId: string; messageId: string } | null>(null)
   const setTopicBranchLiveState = useTopicBranchLiveStateSetter()
   const rightPanelActions = useRightPanelActions()
 
@@ -155,7 +147,6 @@ const Chat: FC<Props> = (props) => {
   }, [activeTopicId])
 
   useEffect(() => {
-    setBranchLocateMessageId(undefined)
     if (!activeTopicId) return
 
     setTopicBranchLiveState(activeTopicId, null)
@@ -208,7 +199,7 @@ const Chat: FC<Props> = (props) => {
   const openCitationInBrowser = useCallback(
     (url: string) => {
       if (!activeTopicId) return
-      topicBrowserRuntimeService.ensure(activeTopicId, url)
+      topicBrowserRuntimeService.openPage(activeTopicId, url)
       rightPanelActions.tryOpen('browser', { userInitiated: true })
       setCitationPanelState(null)
     },
@@ -242,9 +233,18 @@ const Chat: FC<Props> = (props) => {
     },
     [activeTopicId, setTopicBranchLiveState]
   )
+  const branchLocateMessageId =
+    branchLocateState && branchLocateState.topicId === activeTopicId ? branchLocateState.messageId : undefined
   const locateMessageId = locateToEnd ? undefined : (locateMessageIdProp ?? branchLocateMessageId)
+  const handleLocateBranchMessage = useCallback(
+    (messageId: string) => {
+      if (!activeTopicId) return
+      setBranchLocateState({ topicId: activeTopicId, messageId })
+    },
+    [activeTopicId]
+  )
   const handleLocateMessageHandled = useCallback(() => {
-    setBranchLocateMessageId(undefined)
+    setBranchLocateState(null)
     if (locateMessageIdProp || locateToEnd) {
       onLocateMessageHandledProp?.()
     }
@@ -253,7 +253,6 @@ const Chat: FC<Props> = (props) => {
     centerSurface?.content ??
     (activeTopic ? (
       <ChatContent
-        key={activeTopic.id}
         topic={activeTopic}
         onOpenCitationsPanel={handleOpenCitationsPanel}
         onNewTopic={props.onNewTopic}
@@ -272,7 +271,7 @@ const Chat: FC<Props> = (props) => {
       // the empty center rather than spinning forever. Same split as AgentChat.
       <ConversationCenterState state={props.topicPending ? 'loading' : 'empty'} />
     ))
-  // ChatContent is keyed by topic; keep width-derived layout state outside that remount boundary.
+  // Keep width-derived layout state outside ChatContent so topic switches reuse it in-place.
   const center = <ChatLayoutModeProvider>{centerContent}</ChatLayoutModeProvider>
 
   return (
@@ -282,6 +281,7 @@ const Chat: FC<Props> = (props) => {
       pane={props.pane}
       paneOpen={props.paneOpen}
       panePosition={props.panePosition}
+      hideLeftPane={centerSurface?.hideLeftPane}
       onPaneCollapse={props.onPaneCollapse}
       onPaneAutoCollapseChange={props.onPaneAutoCollapseChange}
       paneManualToggle={props.paneManualToggle}
@@ -297,6 +297,7 @@ const Chat: FC<Props> = (props) => {
                     (assistantContext.isLoading ? t('common.loading') : t('button.select_assistant'))
                   }
                   assistantEmoji={assistantContext.assistant?.emoji}
+                  assistantAvatarSrc={assistantContext.assistant?.avatarSrc}
                   model={assistantContext.model}
                   modelPending={
                     assistantContext.isLoading || assistantContext.isModelPending || !activeConversationControlsSnapshot
@@ -313,6 +314,7 @@ const Chat: FC<Props> = (props) => {
                   }
                   selectModelLabel={assistantContext.isModelPending ? t('common.loading') : t('button.select_model')}
                   useMentionedModelSelector
+                  showModelControl={false}
                   shouldAutoSelectCreatedAssistant={false}
                   assistantTriggerAction={topicDisplayMode === 'assistant' ? 'edit' : 'select'}
                   onDialogCloseAutoFocus={handleRestoreComposerFocus}
@@ -363,7 +365,7 @@ const Chat: FC<Props> = (props) => {
         ) : undefined
       }
       center={center}
-      rightPane={<TopicRightPane.Viewport onLocateMessage={setBranchLocateMessageId} />}
+      rightPane={<TopicRightPane.Viewport onLocateMessage={handleLocateBranchMessage} />}
       centerId={centerSurface?.id ?? (showConversation ? 'chat-main' : undefined)}
       centerRef={centerSurface?.ref ?? (showConversation ? mainRef : undefined)}
       centerClassName={

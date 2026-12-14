@@ -1,5 +1,5 @@
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { ArrowLeft, FolderOpen, MoreHorizontal, Play, RefreshCw, Trash2 } from 'lucide-react'
+import { ArrowLeft, ExternalLink, FolderOpen, MoreHorizontal, Play, RefreshCw, Trash2 } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
@@ -42,7 +42,7 @@ export function SkillDetails({ skillId }: { skillId: string }) {
   const navigate = useNavigate()
   const launchSkill = useSkillLauncher()
   // Received from the list route; handed back on return so the list restores the active tab.
-  const { scope } = useSearch({ strict: false }) as { scope?: 'all' | 'system' | 'builtin' }
+  const { scope }: { scope?: 'all' | 'system' | 'builtin' } = useSearch({ strict: false })
   const { data: skill, isLoading, error, refetch } = useQuery('/skills/:skillId', { params: { skillId } })
   const { updateGlobalEnabled, setMirrorEnabled, uninstallSkill, isUpdating } = useSkillMutationsById(skillId)
   const [appExternalExportEnabled] = usePreference('agent.skills.external_export.enabled')
@@ -59,6 +59,8 @@ export function SkillDetails({ skillId }: { skillId: string }) {
   const folder = useSWR(['skill.folder.resolve', skillId], () => ipcApi.request('skill.folder.resolve', { skillId }))
 
   useDataChange('/skills/:skillId', () => void refetch())
+
+  const isPluginManaged = Boolean(skill?.sourcePluginId) || skill?.source === 'plugin'
 
   const goBack = () => void navigate({ to: '/settings/skills', search: { scope } })
 
@@ -186,7 +188,6 @@ export function SkillDetails({ skillId }: { skillId: string }) {
     return (
       <SettingsContentBody className="min-h-0 flex-1">
         <EmptyState
-          preset="no-resource"
           title={t('settings.skills.notFound')}
           description={error?.message}
           actionLabel={t('common.back')}
@@ -281,10 +282,24 @@ export function SkillDetails({ skillId }: { skillId: string }) {
                 <SettingDescription>{t('settings.skills.externalExportOverridden')}</SettingDescription>
               )}
               <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
-                <Trash2 size={14} />
-                {t('library.action.uninstall')}
-              </DropdownMenuItem>
+              {isPluginManaged ? (
+                <DropdownMenuItem
+                  onSelect={() =>
+                    void navigate(
+                      skill?.sourcePluginId
+                        ? { to: '/settings/plugins/$pluginId', params: { pluginId: skill.sourcePluginId } }
+                        : { to: '/settings/plugins' }
+                    )
+                  }>
+                  <ExternalLink size={14} />
+                  {t('settings.skills.manageInPlugins')}
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
+                  <Trash2 size={14} />
+                  {t('library.action.uninstall')}
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -304,7 +319,6 @@ export function SkillDetails({ skillId }: { skillId: string }) {
           />
         ) : (
           <EmptyState
-            preset="no-resource"
             title={t('library.skill_detail.no_files')}
             description={folder.error?.message}
             className="h-full min-h-80"

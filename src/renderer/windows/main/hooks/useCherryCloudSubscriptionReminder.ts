@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { dataApiService } from '@data/DataApiService'
+import { loggerService } from '@logger'
 import { useCherryCloudPlans } from '@renderer/hooks/useCherryCloudPlans'
 import { useCherryCloudReceipt } from '@renderer/hooks/useCherryCloudReceipt'
 import { ipcApi } from '@renderer/ipc'
-import { subscribeClickAttribution, trackSubscriptionEvent } from '@renderer/services/cherryCloudSubscriptionAnalytics'
+import { appEditionService } from '@renderer/services/AppEditionService'
 import { toast } from '@renderer/services/toast'
-import { getAppEdition } from '@renderer/utils/appEdition'
 import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
-import { createUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+import { createUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { CherryCloudAccountPlans, CherryCloudAccountReceipt } from '@shared/ipc/schemas/cherryCloud'
+
+const logger = loggerService.withContext('CherryCloudSubscriptionReminder')
 
 export interface CherryCloudPlanActivation {
   /** Chat models granted by the plan that are already synced locally, in plan order. */
@@ -48,17 +51,20 @@ export function useCherryCloudSubscriptionReminder(): {
     const paidId = activePaid?.id ?? null
     last.current = { scopeId: status.scopeId, paidId, observedRevision: plans.observedRevision }
     if (previous?.scopeId !== status.scopeId || previous.paidId !== null || !activePaid) return
-    if (receipt.reason === 'focus_refresh' || receipt.reason === 'notification') {
-      trackSubscriptionEvent(
-        {
-          event: 'subscription_entitlement_refresh_result',
-          result: 'succeeded',
-          planId: activePaid.plan.id,
-          detectedBy: receipt.reason,
-          ...subscribeClickAttribution()
-        },
-        status.scopeId
-      )
+    const defaultModelId = receipt.models.freshness === 'fresh' ? receipt.models.value.defaultModelId : null
+    if (defaultModelId) {
+      void ipcApi
+        .request('cherry_cloud.default_model.adopt', { modelId: defaultModelId })
+        .then(async (adopted) => {
+          if (!adopted) return
+          const model = await dataApiService.get(`/models/${defaultModelId}`).catch(() => undefined)
+          toast.info(
+            t('settings.subscription.default_model_switched', {
+              model: model?.name ?? parseUniqueModelId(defaultModelId).modelId
+            })
+          )
+        })
+        .catch((error: unknown) => logger.warn('Failed to adopt the Cherry Cloud default model', error as Error))
     }
     const modelIds = availablePlanModelIds(activePaid, receipt)
     // Monthly subscriptions carry no expires_at; their date is the current billing period's end.
@@ -94,6 +100,6 @@ function availablePlanModelIds(
 }
 
 async function notificationsAnnounceChanges(): Promise<boolean> {
-  if (getAppEdition() !== 'cn') return false
+  if (appEditionService.getEdition() !== 'cn') return false
   return ipcApi.request('cherry_cloud.notifications.active.get').catch(() => false)
 }

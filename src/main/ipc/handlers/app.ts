@@ -1,4 +1,5 @@
 import { arch } from 'node:os'
+import path from 'node:path'
 
 import { app, BrowserWindow } from 'electron'
 
@@ -6,9 +7,12 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { isWin } from '@main/core/platform'
 import { cacheCleanupService } from '@main/services/cacheCleanup'
-import { requestDataReset, requestV1Remigration } from '@main/services/dataReset'
+import { requestDataReset } from '@main/services/dataReset'
+import { desktopRegionService } from '@main/services/DesktopRegionService'
 import { regionService } from '@main/services/RegionService'
 import { inspectUserDataRelocationTarget, requestUserDataRelocation } from '@main/services/userDataRelocation'
+import { isSameOrInside } from '@main/utils/file'
+import { hasWritePermission, untildify } from '@main/utils/legacyFile'
 import { getAndroidDownloadUrl } from '@main/utils/mobileAppDownload'
 import { handleZoomFactor } from '@main/utils/zoom'
 import { IpcError } from '@shared/ipc/errors/IpcError'
@@ -16,6 +20,7 @@ import type { appRequestSchemas } from '@shared/ipc/schemas/app'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 
 export const appHandlers: IpcHandlersFor<typeof appRequestSchemas> = {
+  'app.edition.get': async () => desktopRegionService.getEdition(),
   'app.mobile.get_android_download_url': async () => getAndroidDownloadUrl(await regionService.getCountry()),
   'app.get_info': async () => ({
     version: app.getVersion(),
@@ -45,12 +50,14 @@ export const appHandlers: IpcHandlersFor<typeof appRequestSchemas> = {
   'app.cache_cleanup.inspect': async ({ groups }) => cacheCleanupService.inspect(groups),
   'app.cache_cleanup.run': async ({ groups }) => cacheCleanupService.run(groups),
   'app.relaunch': async () => application.relaunch(),
+  'app.path.resolve': async (filePath) => path.resolve(untildify(filePath)),
+  'app.path.is_inside': async ({ childPath, parentPath }) => isSameOrInside(childPath, parentPath),
+  'app.path.has_write_permission': async (filePath) => hasWritePermission(filePath),
   'app.adjust_zoom': async ({ delta, reset = false }) => {
     handleZoomFactor(BrowserWindow.getAllWindows(), delta, reset)
     return application.get('PreferenceService').get('app.zoom_factor')
   },
   'app.data_reset.request': async () => requestDataReset(),
-  'app.migration_v2.rerun': async () => requestV1Remigration(),
   'app.updater.check_for_update': async () => {
     await application.get('AppUpdaterService').checkForUpdates()
   },

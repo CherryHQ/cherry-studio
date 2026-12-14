@@ -61,14 +61,14 @@ beforeEach(() => {
 })
 
 describe('CherryCloudModelGuide', () => {
-  it('switches to the chosen model once even while the header handler changes identity', () => {
+  it('switches to the chosen model once even while the composer handler changes identity', () => {
     MockUseCacheUtils.setPersistCacheValue('ui.cherry_cloud.model_guide', {
       modelIds: [fast.id, coder.id],
       selectedModelId: coder.id,
       switchedModelId: null
     })
     const onSelectModel = vi.fn()
-    // The chat header recreates its handler on every state change while the switch is in flight.
+    // The chat composer recreates its handler on every state change while the switch is in flight.
     const { rerender } = render(<Harness currentModelId={fast.id} onSelectModel={(m) => onSelectModel(m)} />)
     rerender(<Harness currentModelId={fast.id} onSelectModel={(m) => onSelectModel(m)} />)
     rerender(<Harness currentModelId={fast.id} onSelectModel={(m) => onSelectModel(m)} />)

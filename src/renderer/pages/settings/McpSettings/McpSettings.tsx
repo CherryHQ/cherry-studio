@@ -9,29 +9,6 @@ import { Alert, Button, Flex, Form, ScrollArea, SegmentedControl, Switch, Tabs, 
 import { loggerService } from '@logger'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import DeleteIcon from '@renderer/components/icons/DeleteIcon'
-import { SettingContainer, SettingDivider, SettingTitle } from '@renderer/components/SettingsPrimitives'
-import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
-import { useMcpRuntimeStatus } from '@renderer/hooks/useMcpRuntimeStatus'
-import { useMcpServer, useMcpServerMutations } from '@renderer/hooks/useMcpServer'
-import { useTheme } from '@renderer/hooks/useTheme'
-import { ipcApi } from '@renderer/ipc'
-import McpDescription from '@renderer/pages/settings/McpSettings/McpDescription'
-import { popup } from '@renderer/services/popup'
-import { toast } from '@renderer/services/toast'
-import type { AppRouter } from '@renderer/types/router'
-import type { McpTool } from '@renderer/types/tool'
-import { formatMcpError } from '@renderer/utils/error'
-import { cn } from '@renderer/utils/style'
-import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
-import type { McpServer, McpServerType } from '@shared/data/types/mcpServer'
-import type { McpPrompt, McpResource, McpResourceTemplate } from '@shared/types/mcp'
-import { isInMemoryBuiltinMcpServer } from '@shared/utils/mcp'
-
-import McpInstructions from './McpInstructions'
-import McpLogsTab from './McpLogsTab'
-import McpPromptsSection from './McpPrompt'
-import McpResourcesSection from './McpResource'
-import McpResourceTemplateView from './McpResourceTemplate'
 import {
   buildMcpSchema,
   McpEndpointField,
@@ -44,16 +21,38 @@ import {
   toMcpFormDefaultValues,
   toMcpServerFields,
   useMcpRegistryState
-} from './McpServerFields'
+} from '@renderer/components/mcp/McpServerFields'
+import { SettingContainer, SettingDivider, SettingTitle } from '@renderer/components/SettingsPrimitives'
+import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
+import { useMcpRuntimeStatus } from '@renderer/hooks/useMcpRuntimeStatus'
+import { useMcpServer, useMcpServerMutations } from '@renderer/hooks/useMcpServer'
+import { useTheme } from '@renderer/hooks/useTheme'
+import { ipcApi } from '@renderer/ipc'
+import McpDescription from '@renderer/pages/settings/McpSettings/McpDescription'
+import { popup } from '@renderer/services/popup'
+import { toast } from '@renderer/services/toast'
+import type { AppRouter } from '@renderer/types/router'
+import { formatMcpError } from '@renderer/utils/error'
+import { cn } from '@renderer/utils/style'
+import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
+import type { McpServer, McpServerType } from '@shared/data/types/mcpServer'
+import type { McpPrompt, McpResource, McpResourceTemplate, McpTool } from '@shared/types/mcp'
+import { isInMemoryBuiltinMcpServer } from '@shared/utils/mcp'
+
+import McpInstructions from './McpInstructions'
+import McpLogsTab from './McpLogsTab'
+import McpPromptsSection from './McpPrompt'
+import McpResourcesSection from './McpResource'
+import McpResourceTemplateView from './McpResourceTemplate'
+import McpSkillsSection from './McpSkill'
 import McpToolsSection from './McpTool'
-import { isQVerisApiKeyMissing, QVerisApiKeyGuide } from './QVerisApiKeyGuide'
 import { useMcpServerTrust } from './useMcpServerTrust'
 import { toUpdateMcpServerDto } from './utils'
 
 const logger = loggerService.withContext('McpSettings')
 const mcpSettingsRouteApi = getRouteApi('/settings/mcp/settings/$serverId')
 
-type TabKey = 'settings' | 'description' | 'logs' | 'tools' | 'prompts' | 'resources' | 'instructions'
+type TabKey = 'settings' | 'description' | 'logs' | 'tools' | 'prompts' | 'resources' | 'instructions' | 'skills'
 type McpTabItem = {
   key: TabKey
   label: React.ReactNode
@@ -75,6 +74,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   const { t } = useTranslation()
   const search = mcpSettingsRouteApi.useSearch<AppRouter>()
   const serverId = server.id
+  const isPluginManaged = Boolean(server.sourcePluginId) || server.installSource === 'plugin'
   const [initialFormValues] = useState(() => toMcpFormDefaultValues(server))
 
   const updateServerBody = useCallback((body: UpdateMcpServerDto) => updateMcpServer({ body }), [updateMcpServer])
@@ -100,12 +100,19 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   const registryState = useMcpRegistryState(form, () => setIsFormChanged(true), server)
 
   const [serverVersion, setServerVersion] = useState<string | null>(null)
+  const removalSucceededRef = useRef<Promise<boolean> | null>(null)
   const handledAutoEnableServerIdRef = useRef<string | null>(null)
   const loadedCapabilityTabsRef = useRef<{ serverId: string; tabs: Set<TabKey> } | null>(null)
 
   const { theme } = useTheme()
 
   const navigate = useNavigate()
+  const handleManagePlugin = () =>
+    void navigate(
+      server.sourcePluginId
+        ? { to: '/settings/plugins/$pluginId', params: { pluginId: server.sourcePluginId } }
+        : { to: '/settings/plugins' }
+    )
 
   // Watch for serverType changes
   const watchedServerType = form.watch('serverType')
@@ -256,27 +263,31 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     if (!server) return
     setLoading(true)
     try {
-      const isValid = await form.trigger()
+      const isValid = isPluginManaged ? await form.trigger(['timeout', 'longRunning']) : await form.trigger()
       if (!isValid) {
         setLoading(false)
         return
       }
       const values = form.getValues()
 
-      const mcpServer: McpServer = {
-        ...server,
-        ...toMcpServerFields(values),
-        installSource: resolveMcpConfigInstallSource(server),
-        isActive: values.isActive ?? server.isActive,
-        timeout: values.timeout || server.timeout,
-        // Use nullish coalescing to allow empty strings (for deletion)
-        provider: values.provider ?? server.provider,
-        providerUrl: values.providerUrl ?? server.providerUrl,
-        logoUrl: values.logoUrl ?? server.logoUrl,
-        tags: values.tags ?? server.tags
-      }
-
-      const mcpServerDto = toUpdateMcpServerDto(mcpServer)
+      const mcpServerDto: UpdateMcpServerDto = isPluginManaged
+        ? {
+            timeout: values.timeout || server.timeout,
+            longRunning: values.longRunning ?? server.longRunning,
+            isActive: values.isActive ?? server.isActive
+          }
+        : toUpdateMcpServerDto({
+            ...server,
+            ...toMcpServerFields(values),
+            installSource: resolveMcpConfigInstallSource(server),
+            isActive: values.isActive ?? server.isActive,
+            timeout: values.timeout || server.timeout,
+            // Use nullish coalescing to allow empty strings (for deletion)
+            provider: values.provider ?? server.provider,
+            providerUrl: values.providerUrl ?? server.providerUrl,
+            logoUrl: values.logoUrl ?? server.logoUrl,
+            tags: values.tags ?? server.tags
+          })
 
       if (server.isActive) {
         try {
@@ -310,7 +321,12 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       })
       if (!confirmed) return
 
-      await removeMcpServer()
+      const removal = removeMcpServer()
+      removalSucceededRef.current = removal.then(
+        () => true,
+        () => false
+      )
+      await removal
       toast.success(t('settings.mcp.deleteSuccess'))
       void navigate({ to: '/settings/mcp' })
     } catch (error: any) {
@@ -322,15 +338,6 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     if (!server) return
     if (isFormChanged && active) {
       await onSave()
-      return
-    }
-
-    if (active && isQVerisApiKeyMissing(server)) {
-      void popup.error({
-        title: t('settings.mcp.startError'),
-        content: <QVerisApiKeyGuide />,
-        centered: true
-      })
       return
     }
 
@@ -372,6 +379,8 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
           markCapabilityLoaded('prompts')
           markCapabilityLoaded('resources')
         } catch (error: any) {
+          // Closing the connection can reject startup before the removal IPC settles.
+          if (removalSucceededRef.current && (await removalSucceededRef.current)) return
           void popup.error({
             title: t('settings.mcp.startError'),
             content: formatMcpError(error as { message: string }),
@@ -494,16 +503,32 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
             onChange={() => setIsFormChanged(true)}
             className="flex w-full min-w-0 flex-col gap-4 pb-6 [&_[data-slot=select-trigger]]:bg-background [&_input[data-slot=form-control]]:bg-background [&_textarea[data-slot=form-control]]:bg-background"
             id="mcp-settings-form">
-            <McpFormSection>
-              <McpIdentityFields {...fieldsProps} />
-            </McpFormSection>
+            {isPluginManaged && (
+              <Alert
+                type="info"
+                showIcon
+                message={t('settings.mcp.managedByPluginTitle')}
+                description={t('settings.mcp.managedByPluginDescription', { pluginId: server.sourcePluginId ?? '' })}
+                action={
+                  <Button type="button" variant="outline" size="sm" onClick={handleManagePlugin}>
+                    {t('settings.mcp.manageInPlugins')}
+                  </Button>
+                }
+              />
+            )}
 
-            <McpFormSection>
-              <McpFormGrid>
-                <McpEndpointField {...fieldsProps} />
-                <McpTransportFields {...fieldsProps} />
-              </McpFormGrid>
-            </McpFormSection>
+            <fieldset disabled={isPluginManaged} className="contents">
+              <McpFormSection>
+                <McpIdentityFields {...fieldsProps} />
+              </McpFormSection>
+
+              <McpFormSection>
+                <McpFormGrid>
+                  <McpEndpointField {...fieldsProps} />
+                  <McpTransportFields {...fieldsProps} />
+                </McpFormGrid>
+              </McpFormSection>
+            </fieldset>
 
             <McpFormSection>
               <McpRuntimeFields {...fieldsProps} />
@@ -546,6 +571,12 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
           )}
         </>
       )
+    })
+
+    tabs.push({
+      key: 'skills',
+      label: t('plugins.skills'),
+      children: activeTab === 'skills' ? <McpSkillsSection server={server} updateMcpServer={updateMcpServer} /> : null
     })
 
     tabs.push(
@@ -601,7 +632,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
           variant="line"
           className="flex min-h-0 flex-1 flex-col bg-transparent">
           <div className="shrink-0 px-6 pt-4">
-            <div className="mx-auto w-full max-w-3xl">
+            <div className="mx-auto w-full max-w-5xl">
               <SettingTitle className="min-w-0 flex-wrap gap-2">
                 <Flex className="min-w-0 flex-1 flex-wrap items-center gap-2">
                   <Button
@@ -683,7 +714,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
             contentProps={{ className: 'px-6 pt-2 pb-6' }}
 
             className="min-h-0 flex-1">
-            <div className="mx-auto w-full max-w-3xl">
+            <div className="mx-auto w-full max-w-5xl">
               {tabs.map((tab) => (
                 <TabsContent key={tab.key} value={tab.key} className="mt-0 min-h-0">
                   {tab.children}
@@ -693,15 +724,21 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
           </ScrollArea>
           {activeTabValue === 'settings' && (
             <div className="flex min-h-14 shrink-0 items-center border-border-subtle border-t px-6">
-              <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => void onDeleteMcpServer()}
-                  className="-ml-2 -mt-1 hover:!bg-destructive hover:!text-destructive-foreground rounded-full text-destructive opacity-60 hover:opacity-100 focus-visible:opacity-100 active:opacity-100">
-                  <DeleteIcon size={14} className="lucide-custom" />
-                  {t('common.delete')}
-                </Button>
+              <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3">
+                {isPluginManaged ? (
+                  <Button size="sm" variant="ghost" onClick={handleManagePlugin}>
+                    {t('settings.mcp.manageInPlugins')}
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => void onDeleteMcpServer()}
+                    className="-ml-2 -mt-1 hover:!bg-destructive hover:!text-destructive-foreground rounded-full text-destructive opacity-60 hover:opacity-100 focus-visible:opacity-100 active:opacity-100">
+                    <DeleteIcon size={14} className="lucide-custom" />
+                    {t('common.delete')}
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="default"

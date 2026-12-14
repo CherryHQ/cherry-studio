@@ -232,13 +232,59 @@ describe('AgentBrowserRuntimeHost', () => {
     expect(overlayPlane).toContainElement(runtime.get('session-a')?.overlays ?? null)
   })
 
-  it('clears only chat selections after an agent browser press', async () => {
+  it('tracks the favicon per page and clears it only for a new main document', async () => {
+    runtime.ensure('session-a', 'https://example.com/')
+    const view = render(<Harness visible />)
+    await waitFor(() => expect(bridge.binding).toBe(42))
+    const guest = view.getByTestId('webview-browser-guest')
+    const emit = (type: string, values: object) => {
+      act(() => {
+        guest.dispatchEvent(Object.assign(new Event(type), values))
+      })
+    }
+    emit('page-favicon-updated', { favicons: ['file:///private/icon.png', 'https://example.com/favicon.ico'] })
+    expect(runtime.get('session-a')?.favicon).toBe('https://example.com/favicon.ico')
+    emit('did-start-navigation', { isMainFrame: false, isInPlace: false })
+    emit('did-start-navigation', { isMainFrame: true, isInPlace: true })
+    expect(runtime.get('session-a')?.favicon).toBe('https://example.com/favicon.ico')
+    emit('did-start-navigation', { isMainFrame: true, isInPlace: false })
+    expect(runtime.get('session-a')?.favicon).toBeUndefined()
+    emit('page-favicon-updated', { favicons: ['https://next.test/icon.png'] })
+    expect(runtime.get('session-a')?.favicon).toBe('https://next.test/icon.png')
+    emit('page-favicon-updated', { favicons: [] })
+    expect(runtime.get('session-a')?.favicon).toBeUndefined()
+  })
+
+  it('ends loading when subframe loading stops after the main document finished', async () => {
+    runtime.ensure('session-a', 'https://example.com/')
+    const view = render(<Harness visible />)
+    await waitFor(() => expect(bridge.binding).toBe(42))
+    const guest = view.getByTestId('webview-browser-guest')
+    act(() => {
+      guest.dispatchEvent(new Event('did-finish-load'))
+    })
+    expect(runtime.get('session-a')?.loading).toBe(false)
+    act(() => {
+      guest.dispatchEvent(new Event('did-start-loading'))
+    })
+    expect(runtime.get('session-a')?.loading).toBe(true)
+    act(() => {
+      guest.dispatchEvent(new Event('did-stop-loading'))
+    })
+    expect(runtime.get('session-a')?.loading).toBe(false)
+  })
+
+  it('clears only chat selections after an agent browser press, even behind a hidden Activity #messages', async () => {
     const outside = document.createElement('div')
     outside.textContent = 'Outside selection'
+    const hiddenMessages = document.createElement('div')
+    hiddenMessages.id = 'messages'
+    hiddenMessages.style.display = 'none'
+    hiddenMessages.textContent = 'Hidden warm topic'
     const messages = document.createElement('div')
     messages.id = 'messages'
     messages.textContent = 'Chat selection'
-    document.body.append(outside, messages)
+    document.body.append(outside, hiddenMessages, messages)
 
     runtime.ensure('session-a', 'https://example.com/')
     const view = render(<Harness visible />)
@@ -283,7 +329,14 @@ describe('AgentBrowserRuntimeHost', () => {
     view.rerender(<Harness visible={false} />)
     act(() => runtime.reconcileOwners(new Set(bridge.tabs.map((tab) => tab.id))))
     act(() => cacheService.setShared(key, { ...status, status: 'awaiting-approval' }))
-    act(() => bridge.listeners.get('browser.guest.ensure_requested')?.({ sessionId: 'session-a' }))
+    act(() =>
+      bridge.listeners.get('browser.guest.ensure_requested')?.({
+        sessionId: 'session-a',
+        pageId: runtime.get('session-a')?.pageId,
+        action: 'create',
+        activate: false
+      })
+    )
 
     expect(view.getByTestId('webview-browser-guest')).toBe(guest)
     expect(bridge.binding).toBe(42)
@@ -302,7 +355,14 @@ describe('AgentBrowserRuntimeHost', () => {
     cacheService.setShared(key, { ...status, status: 'pending' })
     const view = render(<Harness visible={false} />)
     act(() => runtime.declare('session-b', 'tab-a'))
-    act(() => bridge.listeners.get('browser.guest.ensure_requested')?.({ sessionId: 'session-a' }))
+    act(() =>
+      bridge.listeners.get('browser.guest.ensure_requested')?.({
+        sessionId: 'session-a',
+        pageId: runtime.get('session-a')?.pageId,
+        action: 'create',
+        activate: false
+      })
+    )
     await waitFor(() => expect(bridge.binding).toBe(42))
     const guest = view.getByTestId('webview-browser-guest')
 
@@ -346,7 +406,14 @@ describe('AgentBrowserRuntimeHost', () => {
 
   it('creates an execution target on request without mounting the hidden panel', async () => {
     render(<Harness visible={false} />)
-    act(() => bridge.listeners.get('browser.guest.ensure_requested')?.({ sessionId: 'session-a' }))
+    act(() =>
+      bridge.listeners.get('browser.guest.ensure_requested')?.({
+        sessionId: 'session-a',
+        pageId: runtime.get('session-a')?.pageId,
+        action: 'create',
+        activate: false
+      })
+    )
     await waitFor(() => expect(bridge.binding).toBe(42))
     expect(livePresentation).toBe(0)
     expect(runtime.get('session-a')?.ready).toBe(true)

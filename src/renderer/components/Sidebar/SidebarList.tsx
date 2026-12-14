@@ -58,7 +58,8 @@ function createAuxClickHandler(entry: ResolvedSidebarEntry, guardClick: SidebarC
   })
 }
 
-function preventMiddleClickAutoscroll(e: React.MouseEvent) {
+// Cancel middle-button autoscroll on press and Linux primary-selection paste on release.
+function preventMiddleClickDefault(e: React.MouseEvent) {
   if (e.button === 1) e.preventDefault()
 }
 
@@ -106,9 +107,10 @@ function IconList({ entries, onReorder, onContextMenuOpenChange }: ListProps) {
                 data-active={isActive || undefined}
                 data-dnd-row-control
                 onClick={entry.disabled ? undefined : guardClick(entry.key, entry.onOpen)}
-                onMouseDown={preventMiddleClickAutoscroll}
+                onMouseDown={preventMiddleClickDefault}
+                onMouseUp={preventMiddleClickDefault}
                 onAuxClick={createAuxClickHandler(entry, guardClick)}
-                className="shell-navigation-item relative flex h-9 w-9 items-center justify-center rounded-full border-[0.5px] border-transparent aria-disabled:cursor-not-allowed [&_svg:not([class*='size-'])]:size-4.5">
+                className="shell-navigation-item relative flex h-9 w-9 items-center justify-center rounded-full border-[0.5px] border-transparent [--app-nav-state-transition:none] aria-disabled:cursor-not-allowed [&_svg:not([class*='size-'])]:size-4.5">
                 <SidebarEntryIcon entry={entry} presentation={ICON_ICON_PRESENTATION} />
               </Button>
             </EntryContextMenu>
@@ -149,9 +151,10 @@ function FullList({ entries, onReorder, onContextMenuOpenChange }: ListProps) {
                   aria-disabled={entry.disabled || undefined}
                   data-dnd-row-control
                   onClick={entry.disabled ? undefined : guardClick(entry.key, entry.onOpen)}
-                  onMouseDown={preventMiddleClickAutoscroll}
+                  onMouseDown={preventMiddleClickDefault}
+                  onMouseUp={preventMiddleClickDefault}
                   onAuxClick={createAuxClickHandler(entry, guardClick)}
-                  className="shell-navigation-item rounded-full border-[0.5px] aria-disabled:cursor-not-allowed"
+                  className="shell-navigation-item rounded-full border-[0.5px] [--app-nav-state-transition:none] aria-disabled:cursor-not-allowed"
                 />
               </EntryContextMenu>
             </Tooltip>

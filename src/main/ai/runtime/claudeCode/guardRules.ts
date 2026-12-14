@@ -15,17 +15,32 @@
 
 import path from 'node:path'
 
+import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
 import { resolveBrowserToolPermission } from '@main/ai/toolApproval/browserToolPolicy'
 import {
   findBuiltinToolPolicy,
   listBuiltinToolPolicies,
   resolveDelegationApproval,
+  resolveMcpSkillToolAccess,
   toMcpRuntimeName
 } from '@main/ai/toolApproval/builtinToolPolicy'
+import {
+  type CommandCheck,
+  checkCommand,
+  type CommandDialect,
+  isReadOnlyCommand
+} from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
-import type { GuardHit, ToolGuardContext, ToolGuardRule } from '@main/ai/toolApproval/toolGuards'
+import {
+  type GuardHit,
+  SANDBOX_ESCAPE_GUARD_RULE,
+  type ToolGuardContext,
+  type ToolGuardRule
+} from '@main/ai/toolApproval/toolGuards'
 import { evaluateUserDataSqliteGuard, USER_DATA_SQLITE_GUARD_REASON } from '@main/ai/toolApproval/userDataSqliteGuard'
+import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
+import { t } from '@main/i18n'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
 import { imageExts } from '@shared/utils/file'
 
@@ -38,12 +53,17 @@ export const HEADLESS_INTERACTIVE_TOOL_DENIAL =
   'This channel or scheduled turn has no interactive responder, so proceed without asking the user and state your assumptions instead.'
 export const GLOBAL_INSTALL_PLAN_DENIAL =
   'Plan mode is read-only: global package installation is not allowed. Exit plan mode before retrying.'
+export const FILE_WRITE_PLAN_DENIAL = 'Plan mode is read-only. Exit plan mode before editing files.'
+export const SHELL_PLAN_DENIAL =
+  'Plan mode is read-only: non-read-only shell commands are not allowed. Finish your plan and call ExitPlanMode before modifying files or state.'
+export const CLAUDE_FILE_WRITE_TOOLS: ReadonlySet<string> = new Set(['Edit', 'MultiEdit', 'NotebookEdit', 'Write'])
 export const GLOBAL_INSTALL_UNATTENDED_DENIAL =
   'Global package installation requires approval and cannot run without a responder. Retry interactively or use Full Access.'
 export const WORKSPACE_PATH_FIELDS = {
   Edit: 'file_path',
   Glob: 'path',
   Grep: 'path',
+  MultiEdit: 'file_path',
   NotebookEdit: 'notebook_path',
   Read: 'file_path',
   Write: 'file_path'
@@ -59,22 +79,25 @@ export function approvalRequiredRuntimeNames(mountedServers: ReadonlySet<string>
     .map(toMcpRuntimeName)
 }
 
-function bashCommand(ctx: ToolGuardContext): string | undefined {
+function shellCommand(ctx: ToolGuardContext): string | undefined {
+  if (!shellToolDialect(ctx.toolName)) return undefined
   const command = ctx.input?.command
   return typeof command === 'string' && command.trim() ? command : undefined
 }
 
-const globalInstallCommand = (ctx: ToolGuardContext): GuardHit | null => {
-  const command = bashCommand(ctx)
-  if (!command) return null
-  const reason = detectGlobalInstall(command)
+const globalInstallCommand = async (ctx: ToolGuardContext): Promise<GuardHit | null> => {
+  const command = shellCommand(ctx)
+  const dialect = shellToolDialect(ctx.toolName)
+  if (!command || !dialect) return null
+  const reason = await detectGlobalInstall(command, dialect)
   return reason ? { evidence: reason } : null
 }
 
-const miseMutationCommand = (ctx: ToolGuardContext): GuardHit | null => {
-  const command = bashCommand(ctx)
-  if (!command) return null
-  const reason = detectMiseMutation(command)
+const miseMutationCommand = async (ctx: ToolGuardContext): Promise<GuardHit | null> => {
+  const command = shellCommand(ctx)
+  const dialect = shellToolDialect(ctx.toolName)
+  if (!command || !dialect) return null
+  const reason = await detectMiseMutation(command, dialect)
   return reason ? { evidence: reason } : null
 }
 
@@ -104,7 +127,7 @@ const pathOutsideAllowedRoots = async (ctx: ToolGuardContext): Promise<GuardHit 
   // Glob/Grep intentionally omit `path` to search from cwd. Let the SDK validate missing or
   // malformed required fields for the other tools rather than duplicating their schemas here.
   if (typeof requestedPath !== 'string' || !requestedPath.trim()) return null
-  if (await isPathWithinAllowedRoots(ctx.cwd, ctx.agentDataPath, requestedPath)) return null
+  if (await isPathWithinAllowedRoots(ctx.cwd, ctx.agentDataPath, requestedPath, ctx.skillRoots)) return null
   return { evidence: requestedPath }
 }
 
@@ -116,7 +139,7 @@ const skillWithAbsentDependency = async (ctx: ToolGuardContext): Promise<GuardHi
 }
 
 const bashRepeatWithoutProgress = (ctx: ToolGuardContext): GuardHit | null => {
-  const command = bashCommand(ctx)
+  const command = shellCommand(ctx)
   if (!command) return null
   const run = ctx.bashNoProgressRun?.(command)
   // Hard tier only: the soft tier (a one-shot warning at BASH_NO_PROGRESS_THRESHOLD) lives in the
@@ -125,11 +148,56 @@ const bashRepeatWithoutProgress = (ctx: ToolGuardContext): GuardHit | null => {
 }
 
 const matchesRequiredApproval = (ctx: ToolGuardContext, bypassApproval: 'lift' | 'enforce'): GuardHit | null => {
-  const policy = findBuiltinToolPolicy(ctx.toolName, ctx.mountedServers)
+  const policy = findBuiltinToolPolicy(ctx.toolName, ctx.mountedServers, ctx.input)
   return policy?.approval === 'required' && policy.bypassApproval === bypassApproval ? {} : null
 }
 
+/** Claude Code's shell tools; on Windows it may run PowerShell instead of Git Bash. */
+export function shellToolDialect(toolName: string): CommandDialect | undefined {
+  return toolName === 'Bash' ? 'bash' : toolName === 'PowerShell' ? 'powershell' : undefined
+}
+
+function commandDecision(ctx: ToolGuardContext): Promise<CommandCheck> | undefined {
+  const command = shellCommand(ctx)
+  const dialect = shellToolDialect(ctx.toolName)
+  if (!dialect || !command) return undefined
+  return checkCommand({
+    command,
+    dialect,
+    cwd: ctx.cwd,
+    builtinRole: ctx.builtinRole,
+    permissionMode: ctx.permissionMode
+  })
+}
+
 const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
+  // First so its reason wins ties with other asks: the card must say the command leaves the sandbox.
+  SANDBOX_ESCAPE_GUARD_RULE,
+  {
+    id: 'command-policy-deny',
+    bypassBehavior: 'enforce',
+    match: {
+      when: async (ctx) => {
+        const decision = await commandDecision(ctx)
+        return decision?.effect === 'deny' ? { evidence: decision.reason } : null
+      }
+    },
+    effect: 'deny',
+    reason: (hit) => hit.evidence ?? t('command_approval.configuration_error')
+  },
+  {
+    id: 'command-policy-ask',
+    bypassBehavior: 'skipInteractiveEffect',
+    match: {
+      when: async (ctx) => {
+        const decision = await commandDecision(ctx)
+        return decision?.effect === 'ask' ? { evidence: decision.reason } : null
+      }
+    },
+    effect: 'ask',
+    reason: (hit) => hit.evidence ?? t('command_approval.incomplete'),
+    headless: { predicate: 'responder-unavailable', reason: HEADLESS_INTERACTIVE_TOOL_DENIAL }
+  },
   {
     id: 'browser-tool-disabled',
     bypassBehavior: 'enforce',
@@ -141,9 +209,21 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     reason: 'Agent browser control is disabled in Browser settings.'
   },
   {
+    id: 'gen-ui-subagent',
+    bypassBehavior: 'enforce',
+    match: { when: (ctx) => (ctx.fromSubagent && isGenUiToolName(ctx.toolName) ? {} : null) },
+    effect: 'deny',
+    reason: GEN_UI_SUBAGENT_DENIAL
+  },
+  {
     id: 'disabled-tool',
     bypassBehavior: 'enforce',
-    match: { when: (ctx) => (ctx.toolName && ctx.isDisabled(ctx.toolName) ? {} : null) },
+    match: {
+      when: (ctx) =>
+        ctx.isDisabled(ctx.toolName) || resolveMcpSkillToolAccess(ctx.toolName, ctx.input ?? {})?.enabled === false
+          ? {}
+          : null
+    },
     effect: 'deny',
     reason: (_hit, ctx) => `The ${ctx.toolName} tool is disabled for this agent.`
   },
@@ -167,21 +247,44 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     // direct mise mutations remain blocked in every mode.
     id: 'mise-mutation',
     bypassBehavior: 'enforce',
-    match: { tool: 'Bash', when: miseMutationCommand },
+    match: { when: miseMutationCommand },
     effect: 'deny',
     reason: 'Blocked: direct mise mutation (use cli_search / cli_install).'
   },
   {
+    id: 'file-write-plan',
+    bypassBehavior: 'enforce',
+    match: { when: (ctx) => (ctx.permissionMode === 'plan' && CLAUDE_FILE_WRITE_TOOLS.has(ctx.toolName) ? {} : null) },
+    effect: 'deny',
+    reason: FILE_WRITE_PLAN_DENIAL
+  },
+  {
     id: 'global-install-plan',
     bypassBehavior: 'enforce',
-    match: { tool: 'Bash', when: (ctx) => (ctx.permissionMode === 'plan' ? globalInstallCommand(ctx) : null) },
+    match: { when: (ctx) => (ctx.permissionMode === 'plan' ? globalInstallCommand(ctx) : null) },
     effect: 'deny',
     reason: GLOBAL_INSTALL_PLAN_DENIAL
   },
   {
+    id: 'shell-plan',
+    bypassBehavior: 'enforce',
+    match: {
+      when: async (ctx) => {
+        if (ctx.permissionMode !== 'plan') return null
+        const dialect = shellToolDialect(ctx.toolName)
+        if (!dialect) return null
+        const command = shellCommand(ctx)
+        if (!command) return {}
+        return (await isReadOnlyCommand(command, dialect)) ? null : {}
+      }
+    },
+    effect: 'deny',
+    reason: SHELL_PLAN_DENIAL
+  },
+  {
     id: 'global-install',
     bypassBehavior: 'skipInteractiveEffect',
-    match: { tool: 'Bash', when: globalInstallCommand },
+    match: { when: globalInstallCommand },
     effect: 'ask',
     reason: (hit) => `Global package installation requires user approval: ${hit.evidence}.`,
     headless: {
@@ -205,10 +308,10 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     // an approval — bypassPermissions does not lift it.
     id: 'bash-repeat-no-progress',
     bypassBehavior: 'enforce',
-    match: { tool: 'Bash', when: bashRepeatWithoutProgress },
+    match: { when: bashRepeatWithoutProgress },
     effect: 'deny',
-    reason: (hit) =>
-      `This exact Bash command already ran ${hit.evidence} times in a row with byte-identical output — repeating it yields no new information. Diagnose why the output is not changing, vary the command, or report the blocker instead of retrying.`
+    reason: (hit, ctx) =>
+      `This exact ${ctx.toolName} command already ran ${hit.evidence} times in a row with byte-identical output — repeating it yields no new information. Diagnose why the output is not changing, vary the command, or report the blocker instead of retrying.`
   },
   {
     id: 'interactive-headless',

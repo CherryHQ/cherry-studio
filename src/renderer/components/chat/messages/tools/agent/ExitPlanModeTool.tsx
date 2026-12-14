@@ -2,11 +2,47 @@ import { useTranslation } from 'react-i18next'
 
 import { StaticMarkdown } from '@renderer/components/markdown'
 
-import type { ExitPlanModeToolInput, ExitPlanModeToolOutput } from '../shared/agentToolTypes'
+import type {
+  ExitPlanModeToolInput,
+  ExitPlanModeToolOutput,
+  ResolvedAgentToolPresentation
+} from '../shared/agentToolTypes'
 import { AgentToolsType } from '../shared/agentToolTypes'
-import { ToolHeader, TruncatedIndicator } from '../shared/GenericTools'
-import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
+import { TruncatedIndicator } from '../shared/GenericTools'
 import { truncateOutput } from '../shared/truncateOutput'
+import ToolHeader from '../ToolHeader'
+
+function getCombinedPlanContent(input?: ExitPlanModeToolInput, output?: ExitPlanModeToolOutput): string {
+  const plan = input?.plan ?? ''
+  const outputContent = typeof output === 'string' ? output : (output?.plan ?? '')
+  // Deduplicate identical plan echoed in both permission input and tool result.
+  return Array.from(new Set([plan, outputContent].map((content) => content.trim()).filter(Boolean))).join('\n\n')
+}
+
+function ExitPlanModeHeader({ input, hasPlan }: { input?: ExitPlanModeToolInput; hasPlan: boolean }) {
+  const { t } = useTranslation()
+
+  return (
+    <ToolHeader
+      toolName={AgentToolsType.ExitPlanMode}
+      args={input}
+      stats={t('message.tools.units.plan', { count: hasPlan ? 1 : 0 })}
+      variant="collapse-label"
+      showStatus={false}
+    />
+  )
+}
+
+function ExitPlanModeBody({ combinedContent }: { combinedContent: string }) {
+  const { data: truncatedContent, isTruncated, originalLength } = truncateOutput(combinedContent)
+
+  return (
+    <div>
+      <StaticMarkdown>{truncatedContent}</StaticMarkdown>
+      {isTruncated && <TruncatedIndicator originalLength={originalLength} />}
+    </div>
+  )
+}
 
 export function ExitPlanModeTool({
   input,
@@ -14,34 +50,12 @@ export function ExitPlanModeTool({
 }: {
   input?: ExitPlanModeToolInput
   output?: ExitPlanModeToolOutput
-}): ToolDisclosureItem {
-  const { t } = useTranslation()
-  const plan = input?.plan ?? ''
-  const outputContent = typeof output === 'string' ? output : (output?.plan ?? '')
-  // The SDK returns the same normalized plan after approval. Keep distinct result text, but do not
-  // render an identical plan twice once both the permission input and tool output are available.
-  const combinedContent = Array.from(
-    new Set([plan, outputContent].map((content) => content.trim()).filter(Boolean))
-  ).join('\n\n')
-  const { data: truncatedContent, isTruncated, originalLength } = truncateOutput(combinedContent)
-  const planCount = combinedContent ? 1 : 0
+}): ResolvedAgentToolPresentation {
+  const combinedContent = getCombinedPlanContent(input, output)
 
   return {
     key: AgentToolsType.ExitPlanMode,
-    label: (
-      <ToolHeader
-        toolName={AgentToolsType.ExitPlanMode}
-        args={input}
-        stats={t('message.tools.units.plan', { count: planCount })}
-        variant="collapse-label"
-        showStatus={false}
-      />
-    ),
-    children: (
-      <div>
-        <StaticMarkdown>{truncatedContent}</StaticMarkdown>
-        {isTruncated && <TruncatedIndicator originalLength={originalLength} />}
-      </div>
-    )
+    header: <ExitPlanModeHeader input={input} hasPlan={Boolean(combinedContent)} />,
+    renderBody: combinedContent ? () => <ExitPlanModeBody combinedContent={combinedContent} /> : undefined
   }
 }

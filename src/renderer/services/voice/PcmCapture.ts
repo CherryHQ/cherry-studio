@@ -64,6 +64,8 @@ export class PcmCapture {
       if (this.closed) return
       if (data.type === 'limit') {
         this.limitFrames = data.frames
+        // The worklet has stopped and will not reply to a pending stop request.
+        this.resolveTail?.(data.frames)
         this.onLimit()
         return
       }

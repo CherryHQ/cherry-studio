@@ -20,6 +20,7 @@ type ResourceCatalogViewType = Extract<ResourceType, 'assistant' | 'agent' | 'sk
 export type ResourceCatalogViewProps = {
   className?: string
   onOpenAssistantChat?: (assistantId: string) => void
+  onOpenAgentChat?: (agentId: string) => void
   onOpenSkill?: (skill: InstalledSkill) => void
   onLaunchSkill?: (skill: InstalledSkill) => Promise<void>
   resourceType: ResourceCatalogViewType
@@ -28,14 +29,16 @@ export type ResourceCatalogViewProps = {
   variant?: 'library' | 'settings'
   title?: ReactNode
   description?: ReactNode
+  headerActions?: ReactNode
   toolbarFooter?: ReactNode
-  allowColumnToggle?: boolean
   filterResource?: (resource: ResourceItem) => boolean
+  onManagePlugin?: (pluginId?: string) => void
 }
 
 export function ResourceCatalogView({
   className,
   onOpenAssistantChat,
+  onOpenAgentChat,
   onOpenSkill,
   onLaunchSkill,
   resourceType,
@@ -43,9 +46,10 @@ export function ResourceCatalogView({
   variant = 'library',
   title,
   description,
+  headerActions,
   toolbarFooter,
-  allowColumnToggle,
-  filterResource
+  filterResource,
+  onManagePlugin
 }: ResourceCatalogViewProps) {
   const { t } = useTranslation()
   const { resourceError, refetch, gridProps, dialogs } = useResourceCatalogController(resourceType, {
@@ -110,9 +114,10 @@ export function ResourceCatalogView({
             {...gridProps}
             resources={visibleResources}
             hasHiddenResources={hasHiddenResources}
+            headerActions={headerActions}
             toolbarFooter={toolbarFooter}
-            allowColumnToggle={allowColumnToggle}
             onOpenSystemSkills={resourceType === 'skill' ? gridProps.onOpenSystemSkills : undefined}
+            onManagePlugin={onManagePlugin}
             toolbarLeading={toolbarLeading}
             variant={variant}
             title={title}
@@ -127,8 +132,10 @@ export function ResourceCatalogView({
           <ResourceCatalogDialogs
             dialogs={dialogs}
             onOpenAssistantChat={onOpenAssistantChat}
+            onOpenAgentChat={onOpenAgentChat}
             onRefetch={refetch}
             resourceType={resourceType}
+            settingsLayout={variant === 'settings'}
           />
         </Suspense>
       ) : null}

@@ -2,10 +2,11 @@ import { Download, RefreshCw, SquareCheckBig, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@cherrystudio/ui'
+import { Button, HelpTooltip } from '@cherrystudio/ui'
 import { LocalModelDownloadProgress } from '@renderer/components/LocalModelDownloadProgress'
-import { SettingHelpText, SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
+import { SettingDivider, SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
 import { useLocalModel } from '@renderer/hooks/useLocalModel'
+import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY, type LocalModelCapability } from '@shared/data/presets/localModel'
 
@@ -64,37 +65,33 @@ export function LocalModelRequirement({ capability, description, onReady }: Loca
   const downloading = status === 'downloading'
 
   return (
-    <div className="flex flex-col gap-3 border-border-subtle border-t pt-4">
-      <SettingRow className="items-start justify-start gap-2 py-1">
-        <SquareCheckBig size={13} className={ready ? 'mt-0.5 shrink-0 text-success' : 'mt-0.5 shrink-0 opacity-0'} />
-        <div className="min-w-0 flex-1">
-          {ready ? (
-            <SettingRowTitle className="text-success text-xs">
-              {t('settings.tool.file_processing.processors.local_paddleocr.status.local')}
-            </SettingRowTitle>
-          ) : (
-            <SettingRowTitle className="text-xs">{t(SUBTITLE_KEY[capability])}</SettingRowTitle>
-          )}
-          <SettingHelpText className="mt-1 text-xs">{description}</SettingHelpText>
-        </div>
-      </SettingRow>
-
-      {downloading ? (
-        <div className="space-y-1.5">
-          <LocalModelDownloadProgress percent={percent} />
-          <Button variant="outline" size="sm" className="h-7 w-full gap-1 text-xs" onClick={() => void cancel()}>
+    <>
+      <SettingRow>
+        {ready ? (
+          <SettingRowTitle className="text-success">
+            <SquareCheckBig className="size-3.5 shrink-0" aria-hidden />
+            {t('settings.tool.file_processing.processors.local_paddleocr.status.local')}
+          </SettingRowTitle>
+        ) : (
+          <SettingRowTitle>
+            {t(SUBTITLE_KEY[capability])} <HelpTooltip content={description} />
+          </SettingRowTitle>
+        )}
+        {downloading ? (
+          <Button variant="outline" size="sm" className="ml-auto h-8" onClick={() => void cancel()}>
             <X className="size-3.5" />
             {t('settings.dependencies.localModels.cancel')}
           </Button>
-        </div>
-      ) : null}
-
-      {!ready && !downloading ? (
-        <Button variant="outline" size="sm" className="h-7 w-full gap-1 text-xs" onClick={() => void handleDownload()}>
-          {status === 'error' ? <RefreshCw className="size-3.5" /> : <Download className="size-3.5" />}
-          {t(status === 'error' ? 'common.retry' : 'settings.dependencies.localModels.download')}
-        </Button>
-      ) : null}
-    </div>
+        ) : null}
+        {!ready && !downloading ? (
+          <Button variant="outline" size="sm" className="ml-auto h-8" onClick={() => void handleDownload()}>
+            {status === 'error' ? <RefreshCw className="size-3.5" /> : <Download className="size-3.5" />}
+            {t(status === 'error' ? 'common.retry' : 'settings.dependencies.localModels.download')}
+          </Button>
+        ) : null}
+      </SettingRow>
+      {downloading ? <LocalModelDownloadProgress percent={percent} className="mt-2" /> : null}
+      <SettingDivider className={settingsFlatDividerClassName} />
+    </>
   )
 }

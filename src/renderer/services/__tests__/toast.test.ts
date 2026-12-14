@@ -1,13 +1,16 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import enUS from '@renderer/i18n/locales/en-us.json'
 
 vi.mock('@renderer/services/toast', (importOriginal) => importOriginal())
 vi.mock('@cherrystudio/ui', async () => import('@cherrystudio/ui/components/primitives/toast'))
+vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: vi.fn() }))
 
 vi.mock('@renderer/i18n/resolver', () => ({
   default: { t: (key: string) => enUS[key as keyof typeof enUS] ?? key }
 }))
+
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 
 import { toast } from '../toast'
 
@@ -48,7 +51,7 @@ required service tier.`
     )
 
     expect(toast.getToastQueue().toasts.find((item) => item.key === key)).toMatchObject({
-      title: enUS['models.detail.quota_exhausted'],
+      title: enUS['models.detail.quota_insufficient_for_request'],
       details: planText,
       action: undefined
     })
@@ -66,4 +69,62 @@ it('keeps Cloud rate limits retryable even when their text mentions quota', asyn
   expect(shown.action?.label).toBe(enUS['toast.error.retry'])
   await shown.action!.onClick()
   expect(retry).toHaveBeenCalledOnce()
+})
+
+describe('DSH runtime startup toasts', () => {
+  it('renders the runtime-startup guidance and a retry action when the caller supplies one', () => {
+    const bareKey = toast.errorFromException({
+      name: 'Error',
+      message: 'DeepSeek Harness Web UI is unavailable'
+    })
+    const withRetryKey = toast.errorFromException(
+      { name: 'Error', message: 'DeepSeek Harness startup timed out' },
+      { actions: { retry: () => undefined } }
+    )
+    const { toasts } = toast.getToastQueue()
+    expect(toasts.find((item) => item.key === bareKey)).toMatchObject({
+      title: enUS['error.diagnosis.dsh'],
+      action: undefined
+    })
+    expect(toasts.find((item) => item.key === withRetryKey)).toMatchObject({
+      title: enUS['error.diagnosis.dsh'],
+      action: { label: enUS['toast.error.retry'], onClick: expect.any(Function) }
+    })
+  })
+})
+
+describe('provider sign-in toasts', () => {
+  // #26943: the Cherry AI pre-flight refusal carries the provider sign-in identity; its sign-in lives in
+  // Account settings, so the configure action follows the classification instead of the provider page.
+  const signInRefusal = (providerId: string) => ({
+    name: 'ModelUnavailableError',
+    message: 'Sign in to Cherry AI to use this model',
+    stack: null,
+    cause: null,
+    i18nKey: 'chat.provider_sign_in_required',
+    providerId,
+    streamStage: 'response-stream'
+  })
+
+  beforeEach(() => vi.mocked(openSettingsTab).mockClear())
+
+  it('sends a Cherry AI sign-in refusal to Account settings', async () => {
+    const key = toast.errorFromException(signInRefusal('cherryai'), { provider: { id: 'cherryai', name: 'CherryAI' } })
+
+    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+    expect(shown.title).toBe(enUS['chat.input.quota_notice.sign_in_required'])
+    expect(shown.action?.label).toBe(enUS['toast.error.configure'])
+    await shown.action!.onClick()
+    expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/profile')
+  })
+
+  it('keeps another provider sign-in refusal on its provider settings page', async () => {
+    const key = toast.errorFromException(signInRefusal('openai'), { provider: { id: 'openai', name: 'OpenAI' } })
+
+    await toast
+      .getToastQueue()
+      .toasts.find((item) => item.key === key)!
+      .action!.onClick()
+    expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=openai')
+  })
 })

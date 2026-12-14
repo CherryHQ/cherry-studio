@@ -61,6 +61,7 @@
   * [Agent Introduction](advanced-basic/agent.md)
   * [Agent Workspace](advanced-basic/agent-workspace/README.md)
     * [Creating Agents and Model Roles](advanced-basic/agent-workspace/create-agent.md)
+    * [Connect a Local Agent](advanced-basic/agent-workspace/local-agents.md)
     * [Working Directory, Tasks, and Files](advanced-basic/agent-workspace/workspaces-tasks-files.md)
     * [Model Roles and Agent Image Generation](advanced-basic/agent-workspace/models-image.md)
     * [Built-in Tools, Knowledge Bases, Skills, and MCP](advanced-basic/agent-workspace/tools-knowledge-skills-mcp.md)
@@ -72,7 +73,7 @@
   * [Automation and External Triggers](advanced-basic/automation/README.md)
     * [Channels](advanced-basic/automation/channels.md)
     * [Scheduled Tasks, Heartbeats, and Run History](advanced-basic/automation/scheduled-heartbeat.md)
-  * [Code Mate (Code CLI)](advanced-basic/developer-tools/code-cli.md)
+  * [Agent services (Code CLI)](advanced-basic/developer-tools/code-cli.md)
 * **Configuration & Data**
   * [Model Service Configuration](pre-basic/providers/README.md)
     * [Model Service Settings](pre-basic/settings/providers.md)
@@ -106,13 +107,13 @@
     * **Models**
       * [Default Model Settings](pre-basic/settings/default-models.md)
       * [Local Models](pre-basic/settings/local-models.md)
-      * [API Gateway](advanced-basic/developer-tools/api-gateway.md)
+      * [Unified Gateway](advanced-basic/developer-tools/api-gateway.md)
     * **Tools & Web Search**
       * [Network Access](pre-basic/websearch/README.md)
         * [Free Internet Mode](pre-basic/websearch/free-search.md)
         * [Web Search Blacklist Configuration](pre-basic/websearch/blacklist.md)
         * [SearXNG Local Deployment and Configuration](pre-basic/websearch/searxng.md)
-      * [Document Processing](pre-basic/settings/doc-process.md)
+      * [Doc Parsing](pre-basic/settings/doc-process.md)
       * [OCR](pre-basic/settings/ocr.md)
     * **Appearance & Productivity**
       * [Display Settings](pre-basic/settings/display.md)
@@ -121,6 +122,7 @@
       * [Notifications](pre-basic/settings/notification.md)
       * [Usage Statistics](pre-basic/settings/usage.md)
       * [Shortcut Settings](pre-basic/settings/key-shortcut.md)
+      * [Device Connections](pre-basic/settings/device-connections.md)
     * **System**
       * [General Settings](pre-basic/settings/general.md)
       * [Environment Dependencies](pre-basic/settings/env-dependencies.md)
@@ -148,23 +150,24 @@
     * [Text Leaderboard](other/model_rank/text.md)
     * [Search Leaderboard](other/model_rank/search.md)
     * [Vision Leaderboard](other/model_rank/vision.md)
+    * [Document Leaderboard](other/model_rank/document.md)
     * [Code / Web Development Leaderboard](other/model_rank/code-webdev.md)
     * [Text-to-Image Leaderboard](other/model_rank/text-to-image.md)
+    * [Single-Image Editing Leaderboard](other/model_rank/image-edit-single.md)
+    * [Text-to-Video Leaderboard](other/model_rank/text-to-video.md)
 * **Troubleshooting**
   * [Common Issues](question-contact/questions.md)
   * [Knowledge Base Troubleshooting](knowledge-base/troubleshooting.md)
   * [MCP Troubleshooting](advanced-basic/extensions/mcp/troubleshooting.md)
   * [Trace and Developer Mode](advanced-basic/developer-tools/trace.md)
   * [Effective Questioning Methods](question-contact/ask.md)
-  * [Feedback & Suggestions](question-contact/suggestions.md)
+  * [Feedback](question-contact/suggestions.md)
 * **Developers & Contribution**
   * [Development and Diagnostics](advanced-basic/developer-tools/README.md)
   * [Contribute Code](contribution/code.md)
   * [Contribute to Documentation](contribution/docs.md)
 * **About**
   * [Business Cooperation](contact-us/questions.md)
-  * [Privacy Policy](about/privacypolicy.md)
-  * [Open Source License](contact-us/questions/license.md)
 
 ## Mobile
 
@@ -172,8 +175,11 @@
   * [Mobile Overview](mobile/README.md)
   * [Download and Installation](mobile/installation.md)
   * [Quick Start](mobile/quick-start.md)
+  * [Accounts and Organization Spaces](mobile/accounts-and-organizations.md)
 * **Everyday Tasks**
   * [Chat and Files](mobile/chat-and-files.md)
+  * [Multiple Models and Conversation Branches](mobile/conversation-branches.md)
+  * [Voice and Audio Transcription](mobile/voice.md)
   * [Reply and Skill-Document Translation](mobile/translation.md)
   * [File Library and Shared Workspaces](mobile/file-library.md)
   * [Create and Edit Files](mobile/file-generation.md)
@@ -184,7 +190,9 @@
 * **Agents & Automation**
   * [Agents and Tools](mobile/agents-and-tools.md)
   * [Skills: Install and Reuse Workflows](mobile/skills.md)
-  * [Use Desktop Agents from Your Phone](mobile/remote-chat.md)
+  * [Desktop Agents and Scheduled-Task Results](mobile/remote-chat.md)
+  * [UU Remote Desktop](mobile/remote-desktop.md)
+  * [SSH Remote Servers](mobile/ssh.md)
   * [Let AI Use Tools](mobile/using-tools.md)
   * [Calendar and Reminders](mobile/calendar-and-reminders.md)
   * [Location and Health Records](mobile/location-and-health.md)
@@ -194,10 +202,12 @@
   * [Add, Edit, and Manage Models](mobile/model-management.md)
   * [Model Information and List Updates](mobile/model-updates.md)
   * [Import Configuration from Desktop](mobile/desktop-sync.md)
+  * [Import DeepSeek Conversations](mobile/deepseek-import.md)
   * [Backup and Restore](mobile/backup-and-restore.md)
   * [Data, Privacy, and Permissions](mobile/data-privacy.md)
   * [Settings, Usage, and Background Replies](mobile/settings-and-usage.md)
 * **Troubleshooting**
+  * [Error Checks and AI Diagnosis](mobile/diagnostics.md)
   * [Troubleshooting](mobile/troubleshooting.md)
 * **Developers & Contribution**
   * [Contribute to Mobile Documentation](mobile/development.md)

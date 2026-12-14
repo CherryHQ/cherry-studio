@@ -1,0 +1,318 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { CodexSession } from '@cherrystudio/agent-runtime-codex'
+import type { ToolApprovalOption } from '@cherrystudio/agent-runtime/tools'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { readCherryCallMeta } from '@shared/data/types/uiParts'
+
+import { localLaunch } from '../../__tests__/fixtures/localLaunch'
+import { finalObservedParts } from '../../__tests__/observedParts'
+import type { AgentRuntimeEvent, AgentRuntimeUserInput } from '../../types'
+import { CodexSessionHost } from '../CodexSessionHost'
+
+type CodexLaunchHost = Parameters<typeof CodexSession.launch>[2]
+
+vi.mock('../../../agentSession/localContext', () => ({
+  localContext: () => ({ id: 'local-context', runtimeKind: 'local', localProviderId: 'local-backend' }),
+  localBindingMatches: () => true,
+  bindLocalContext: (id: string, nativeThreadId: string) => ({
+    id,
+    runtimeKind: 'local',
+    localProviderId: 'local-backend',
+    nativeThreadId
+  })
+}))
+
+vi.mock('@application', async () => {
+  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  return mockApplicationFactory()
+})
+
+vi.mock('../codexLaunch', () => ({
+  resolveCodexLaunch: async () => ({
+    executable: 'codex',
+    args: ['app-server'],
+    env: {},
+    hasExplicitOpenAiEnvOverride: false
+  })
+}))
+
+vi.mock('../../../mcp/localAgentBrowserBridge', () => ({
+  LOCAL_AGENT_AUTOMATION_SERVER_NAME: 'cherry-automation',
+  acquireLocalAgentBrowserLease: async () => undefined
+}))
+
+const DEFAULT_APPROVAL_OPTIONS: ToolApprovalOption[] = [
+  { optionId: 'accept', name: 'Allow', decision: 'accept', label: 'allow' },
+  { optionId: 'decline', name: 'Deny', decision: 'decline', label: 'deny' }
+]
+
+async function startHostSession() {
+  let capturedHost: CodexLaunchHost | undefined
+  vi.spyOn(CodexSession, 'launch').mockImplementation(async (_launch, _options, host) => {
+    capturedHost = host
+    return {
+      id: 'root-thread',
+      info: {
+        mode: { id: 'codex-mode', name: 'Mode', currentValue: 'workspace', options: [] },
+        models: [],
+        commands: [],
+        supportsImages: false,
+        images: false,
+        supportsEffort: false
+      },
+      send: async () => {},
+      interrupt: async () => {},
+      close: async () => {}
+    } as unknown as CodexSession
+  })
+
+  const launch = localLaunch({
+    presetId: 'codex',
+    enabled: true,
+    executableOverride: 'codex',
+    args: ['app-server'],
+    env: {}
+  })
+  const connection = new CodexSessionHost('session-1', 'agent-1', launch.config, launch.target, false)
+  const events: AgentRuntimeEvent[] = []
+  const drained = (async () => {
+    for await (const event of connection.events) events.push(event)
+  })()
+
+  await connection.start('/repo')
+  await connection.send({
+    message: { id: 'user-msg-1', data: { parts: [{ type: 'text', text: 'Run task' }] } }
+  } as AgentRuntimeUserInput)
+
+  if (!capturedHost) throw new Error('Expected CodexSession.launch host callbacks')
+
+  return {
+    host: capturedHost,
+    events,
+    async waitForApprovalRequest(toolCallId: string) {
+      return vi.waitFor(() => {
+        const match = events.find(
+          (event): event is Extract<AgentRuntimeEvent, { type: 'tool-approval-request' }> =>
+            event.type === 'tool-approval-request' && event.request.toolCallId === toolCallId
+        )
+        expect(match).toBeDefined()
+        return match!
+      })
+    },
+    async cleanup() {
+      capturedHost?.emit({ type: 'finished', reason: 'stop' })
+      await connection.close()
+      await drained
+    }
+  }
+}
+
+describe('CodexSessionHost approval canonical tool projection', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('emits canonical shell tool metadata on standalone Codex: Command approval requests', async () => {
+    const session = await startHostSession()
+    const controller = new AbortController()
+    try {
+      const approvalPromise = session.host.approve(
+        {
+          itemId: 'cmd-1',
+          title: 'Codex: Command',
+          input: {
+            threadId: 't1',
+            turnId: 'turn-1',
+            itemId: 'cmd-1',
+            command: '/bin/zsh -lc "pnpm test"',
+            cwd: '/repo'
+          },
+          options: DEFAULT_APPROVAL_OPTIONS
+        },
+        controller.signal
+      )
+
+      const approval = await session.waitForApprovalRequest('cmd-1')
+      expect(approval.request.toolName).toBe('Codex: Command')
+      expect(readCherryCallMeta({ callProviderMetadata: approval.request.providerMetadata })).toMatchObject({
+        approval: { options: DEFAULT_APPROVAL_OPTIONS },
+        canonicalTool: {
+          kind: 'shell',
+          rawName: 'commandExecution',
+          title: 'pnpm test',
+          status: 'in_progress',
+          command: 'pnpm test',
+          cwd: '/repo'
+        }
+      })
+
+      const part = finalObservedParts(session.events).find(
+        (entry) => entry.type === 'dynamic-tool' && entry.toolCallId === 'cmd-1'
+      )
+      expect(part?.type === 'dynamic-tool' ? readCherryCallMeta(part)?.canonicalTool : undefined).toMatchObject({
+        kind: 'shell',
+        rawName: 'commandExecution',
+        command: 'pnpm test',
+        cwd: '/repo'
+      })
+
+      toolApprovalRegistry.dispatch(approval.request.approvalId, {
+        approved: true,
+        updatedInput: { localPermissionOption: 'accept' }
+      })
+      await expect(approvalPromise).resolves.toEqual({ approved: true, optionId: 'accept' })
+    } finally {
+      await session.cleanup()
+    }
+  })
+
+  it('emits canonical edit tool metadata on standalone Codex: File change approval requests', async () => {
+    const session = await startHostSession()
+    const controller = new AbortController()
+    try {
+      const approvalPromise = session.host.approve(
+        {
+          itemId: 'fc-1',
+          title: 'Codex: File change',
+          input: {
+            threadId: 't1',
+            turnId: 'turn-1',
+            itemId: 'fc-1',
+            changes: [
+              { path: '/repo/a.ts', kind: { type: 'update', move_path: null }, diff: '@@ -1 +1 @@\n-old\n+new' }
+            ]
+          },
+          options: DEFAULT_APPROVAL_OPTIONS
+        },
+        controller.signal
+      )
+
+      const approval = await session.waitForApprovalRequest('fc-1')
+      expect(approval.request.toolName).toBe('Codex: File change')
+      expect(readCherryCallMeta({ callProviderMetadata: approval.request.providerMetadata })).toMatchObject({
+        approval: { options: DEFAULT_APPROVAL_OPTIONS },
+        canonicalTool: {
+          kind: 'edit',
+          rawName: 'fileChange',
+          title: '/repo/a.ts',
+          status: 'in_progress',
+          filePath: '/repo/a.ts',
+          oldString: 'old',
+          newString: 'new'
+        }
+      })
+
+      const part = finalObservedParts(session.events).find(
+        (entry) => entry.type === 'dynamic-tool' && entry.toolCallId === 'fc-1'
+      )
+      expect(part?.type === 'dynamic-tool' ? readCherryCallMeta(part)?.canonicalTool : undefined).toMatchObject({
+        kind: 'edit',
+        rawName: 'fileChange',
+        filePath: '/repo/a.ts'
+      })
+
+      toolApprovalRegistry.dispatch(approval.request.approvalId, {
+        approved: true,
+        updatedInput: { localPermissionOption: 'accept' }
+      })
+      await expect(approvalPromise).resolves.toEqual({ approved: true, optionId: 'accept' })
+    } finally {
+      await session.cleanup()
+    }
+  })
+
+  it('updates canonicalTool from merged approval details after a preliminary item/started tool event', async () => {
+    const session = await startHostSession()
+    const controller = new AbortController()
+    try {
+      session.host.emit({
+        type: 'tool',
+        itemId: 'cmd-2',
+        name: 'commandExecution',
+        input: { id: 'cmd-2', type: 'commandExecution', command: '' }
+      })
+
+      const approvalPromise = session.host.approve(
+        {
+          itemId: 'cmd-2',
+          title: 'Codex: Command',
+          input: {
+            id: 'cmd-2',
+            type: 'commandExecution',
+            command: '/bin/zsh -lc "git status"',
+            cwd: '/repo',
+            threadId: 't1',
+            turnId: 'turn-1',
+            itemId: 'cmd-2'
+          },
+          options: DEFAULT_APPROVAL_OPTIONS
+        },
+        controller.signal
+      )
+
+      const approval = await session.waitForApprovalRequest('cmd-2')
+      expect(
+        readCherryCallMeta({ callProviderMetadata: approval.request.providerMetadata })?.canonicalTool
+      ).toMatchObject({
+        kind: 'shell',
+        rawName: 'commandExecution',
+        title: 'git status',
+        command: 'git status',
+        cwd: '/repo'
+      })
+
+      const part = finalObservedParts(session.events).find(
+        (entry) => entry.type === 'dynamic-tool' && entry.toolCallId === 'cmd-2'
+      )
+      expect(part?.type === 'dynamic-tool' ? readCherryCallMeta(part)?.canonicalTool : undefined).toMatchObject({
+        kind: 'shell',
+        command: 'git status',
+        cwd: '/repo'
+      })
+
+      toolApprovalRegistry.dispatch(approval.request.approvalId, {
+        approved: false,
+        updatedInput: { localPermissionOption: 'decline' }
+      })
+      await expect(approvalPromise).resolves.toEqual({ approved: false, optionId: 'decline' })
+    } finally {
+      await session.cleanup()
+    }
+  })
+
+  it('preserves Codex: Permissions approval options without inventing canonicalTool', async () => {
+    const session = await startHostSession()
+    const controller = new AbortController()
+    try {
+      const approvalPromise = session.host.approve(
+        {
+          itemId: 'perm-1',
+          title: 'Codex: Permissions',
+          input: {
+            threadId: 't1',
+            turnId: 'turn-1',
+            itemId: 'perm-1',
+            permissions: { network: { enabled: true } }
+          },
+          options: DEFAULT_APPROVAL_OPTIONS
+        },
+        controller.signal
+      )
+
+      const approval = await session.waitForApprovalRequest('perm-1')
+      expect(approval.request.toolName).toBe('Codex: Permissions')
+      const cherry = readCherryCallMeta({ callProviderMetadata: approval.request.providerMetadata })
+      expect(cherry?.approval).toEqual({ options: DEFAULT_APPROVAL_OPTIONS })
+      expect(cherry?.canonicalTool).toBeUndefined()
+
+      toolApprovalRegistry.dispatch(approval.request.approvalId, {
+        approved: true,
+        updatedInput: { localPermissionOption: 'accept' }
+      })
+      await expect(approvalPromise).resolves.toEqual({ approved: true, optionId: 'accept' })
+    } finally {
+      await session.cleanup()
+    }
+  })
+})

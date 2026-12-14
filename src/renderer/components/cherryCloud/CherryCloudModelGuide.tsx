@@ -25,7 +25,7 @@ interface CherryCloudModelGuideProps {
 
 /**
  * One-shot guide recorded by the plan activation dialog: applies the chosen model through the
- * chat header's own selection handler, then spotlights the header model trigger.
+ * chat composer's own selection handler, then spotlights the composer model trigger.
  */
 export function CherryCloudModelGuide({ anchorRef, ready, currentModelId, onSelectModel }: CherryCloudModelGuideProps) {
   const { t } = useTranslation()
@@ -46,7 +46,7 @@ export function CherryCloudModelGuide({ anchorRef, ready, currentModelId, onSele
       setGuide({ ...guide, selectedModelId: null, switchedModelId: model?.id ?? null })
       return
     }
-    // Apply once: the header recreates its handler while the switch is in flight, so re-calling it loops.
+    // Apply once: the composer recreates its handler while the switch is in flight, so re-calling it loops.
     if (attemptedModelIdRef.current === model.id) return
     attemptedModelIdRef.current = model.id
     onSelectModel(model)
@@ -85,12 +85,12 @@ export function CherryCloudModelGuide({ anchorRef, ready, currentModelId, onSele
       <Popover open onOpenChange={(open) => !open && dismiss()}>
         <PopoverAnchor virtualRef={virtualRef} />
         <PopoverContent
-          side="bottom"
-          align="start"
+          side="top"
+          align="end"
           // Line up with the spotlight cutout rather than the bare trigger.
           alignOffset={-SPOTLIGHT_PADDING}
           sideOffset={12}
-          className="w-76 overflow-hidden rounded-xl p-0"
+          className="w-76 overflow-hidden p-0"
           aria-labelledby="cherry-cloud-model-guide-title">
           <div className="border-border border-b bg-muted px-3.5 pt-2.5">
             <div className="rounded-t-lg bg-popover p-1 shadow-md ring-1 ring-border">

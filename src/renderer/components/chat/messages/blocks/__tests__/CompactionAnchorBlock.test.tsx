@@ -1,9 +1,15 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
+import type * as Ui from '@cherrystudio/ui'
 import type { CompactionAnchorData } from '@shared/ai/compaction'
 
 import CompactionAnchorBlock from '../CompactionAnchorBlock'
+
+vi.mock('@cherrystudio/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof Ui>()),
+  ...(await import('@cherrystudio/ui/components/primitives/hover-card'))
+}))
 
 const translations: Record<string, string> = {
   'chat.compaction.compacting': 'Compacting context…',
@@ -31,6 +37,34 @@ const anchor = (data: Partial<CompactionAnchorData>): CompactionAnchorData => ({
 })
 
 describe('CompactionAnchorBlock', () => {
+  it('renders the retained summary as Markdown when the completed marker receives keyboard focus', () => {
+    render(
+      <CompactionAnchorBlock
+        data={anchor({
+          phase: 'agent-session',
+          summary: '## Saved plan\n\n- Continue from the **north gallery**.\n- Check `inventory.md`.'
+        })}
+      />
+    )
+    const trigger = screen.getByText('Context compacted')
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    expect(trigger).toHaveAttribute('tabindex', '0')
+    vi.useFakeTimers()
+    try {
+      act(() => {
+        trigger.focus()
+        vi.runOnlyPendingTimers()
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    const preview = within(screen.getByRole('tooltip'))
+    expect(preview.getByRole('heading', { name: 'Saved plan' })).toBeInTheDocument()
+    const [first, second] = preview.getAllByRole('listitem')
+    expect(first).toHaveTextContent('Continue from the north gallery.')
+    expect(second).toHaveTextContent('Check inventory.md.')
+  })
+
   it('shows a spinner label while compacting', () => {
     render(<CompactionAnchorBlock data={anchor({ status: 'compacting' })} />)
     expect(screen.getByText('Compacting context…')).toBeInTheDocument()
@@ -54,4 +88,11 @@ describe('CompactionAnchorBlock', () => {
     const { container } = render(<CompactionAnchorBlock data={anchor({ status: 'skipped', phase: 'turn-start' })} />)
     expect(container).toBeEmptyDOMElement()
   })
+})
+
+it('keeps the same marker DOM when real compaction settles', () => {
+  const view = render(<CompactionAnchorBlock data={{ phase: 'agent-session', status: 'compacting' }} />)
+  const marker = screen.getByRole('status')
+  view.rerender(<CompactionAnchorBlock data={{ phase: 'agent-session', status: 'done' }} />)
+  expect(screen.getByRole('separator')).toBe(marker)
 })

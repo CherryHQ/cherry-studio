@@ -8,17 +8,21 @@ import {
   EMPTY_CITATION_PARTS_REGISTRY,
   getPriorCitationParts
 } from '@renderer/utils/message/citations'
+import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
+import type { ProjectionTarget } from '@shared/ai/messageProjection'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { PartsProvider } from './blocks/MessagePartsContext'
-import type {
-  MessageListActions,
-  MessageListItem,
-  MessageListMeta,
-  MessageListProviderValue,
-  MessageListSelectionState,
-  MessageListState,
-  MessageRenderConfig
+import { SubagentStatusProvider } from './blocks/SubagentStatusContext'
+import {
+  defaultMessageRenderConfig,
+  type MessageListActions,
+  type MessageListItem,
+  type MessageListMeta,
+  type MessageListProviderValue,
+  type MessageListSelectionState,
+  type MessageListState,
+  type MessageRenderConfig
 } from './types'
 
 /**
@@ -51,6 +55,7 @@ type MessageListDataValue = Pick<
   | 'topic'
   | 'beforeList'
   | 'afterMessages'
+  | 'messageHead'
   | 'messageTail'
   | 'activeTurnStatus'
   | 'isInitialLoading'
@@ -89,6 +94,8 @@ type MessageListUiValue = MessageListUiStaticValue &
   Pick<MessageListActivityValue, 'getMessageActivityState'>
 type MessageListDataLegacyValue = MessageListDataValue & { messages: MessageListItem[] }
 
+const MessageListTopicIdContext = createContext<string | undefined>(undefined)
+const MessageListToolFlowActiveContext = createContext<((toolCallId: string) => boolean) | undefined>(undefined)
 const MessageListDataContext = createContext<MessageListDataValue | null>(null)
 const MessageListMessagesContext = createContext<MessageListMessagesValue | null>(null)
 const MessageListActionsContext = createContext<MessageListActions | null>(null)
@@ -106,8 +113,7 @@ const MessageListCitationRegistryContext = createContext<CitationPartsRegistry |
  * parts layer (never the streaming overlay), so a streaming chunk does not
  * rebuild it; `previous` keeps the identity when nothing citable changed.
  */
-function useCitationPartsRegistry(state: MessageListState): CitationPartsRegistry {
-  const messageIds = useStableStringArray(useMemo(() => state.messages.map((message) => message.id), [state.messages]))
+function useCitationPartsRegistry(state: MessageListState, messageIds: readonly string[]): CitationPartsRegistry {
   const partsSource = state.streamingLayers?.historyPartsByMessageId ?? state.partsByMessageId
   const previousRef = useRef(EMPTY_CITATION_PARTS_REGISTRY)
   return useMemo(() => {
@@ -117,15 +123,28 @@ function useCitationPartsRegistry(state: MessageListState): CitationPartsRegistr
   }, [messageIds, partsSource])
 }
 
-export const MessageListProvider = ({ value, children }: { value: MessageListProviderValue; children: ReactNode }) => {
+export const MessageListProvider = ({
+  value,
+  taskRows,
+  taskTarget,
+  children
+}: {
+  value: MessageListProviderValue
+  taskRows?: MessagePartRows
+  taskTarget?: ProjectionTarget
+  children: ReactNode
+}) => {
   const { state, actions, meta } = value
-  const citationRegistry = useCitationPartsRegistry(state)
+  const defaultTarget = useMemo(() => ({ kind: 'topic' as const, topicId: state.topic.id }), [state.topic.id])
+  const messageIds = useStableStringArray(useMemo(() => state.messages.map((message) => message.id), [state.messages]))
+  const citationRegistry = useCitationPartsRegistry(state, messageIds)
 
   const data = useMemo<MessageListDataValue>(
     () => ({
       topic: state.topic,
       beforeList: state.beforeList,
       afterMessages: state.afterMessages,
+      messageHead: state.messageHead,
       messageTail: state.messageTail,
       activeTurnStatus: state.activeTurnStatus,
       isInitialLoading: state.isInitialLoading,
@@ -143,6 +162,7 @@ export const MessageListProvider = ({ value, children }: { value: MessageListPro
       state.topic,
       state.beforeList,
       state.afterMessages,
+      state.messageHead,
       state.messageTail,
       state.activeTurnStatus,
       state.isInitialLoading,
@@ -195,31 +215,40 @@ export const MessageListProvider = ({ value, children }: { value: MessageListPro
   )
 
   return (
-    <MessageListDataContext value={data}>
-      <MessageListMessagesContext value={state.messages}>
-        <PartsProvider value={state.partsByMessageId}>
-          <MessageListCitationRegistryContext value={citationRegistry}>
-            <MessageListActionsContext value={actions}>
-              <MessageListMetaContext value={meta}>
-                <MessageListRenderConfigContext value={state.renderConfig}>
-                  <MessageListSelectionContext value={state.selection}>
-                    <MessageListUiStaticContext value={uiStatic}>
-                      <MessageListUiSelectorsContext value={uiSelectors}>
-                        <MessageListActivityContext value={activity}>
-                          <MessageListEditingContext value={state.editingMessageId ?? null}>
-                            {children}
-                          </MessageListEditingContext>
-                        </MessageListActivityContext>
-                      </MessageListUiSelectorsContext>
-                    </MessageListUiStaticContext>
-                  </MessageListSelectionContext>
-                </MessageListRenderConfigContext>
-              </MessageListMetaContext>
-            </MessageListActionsContext>
-          </MessageListCitationRegistryContext>
-        </PartsProvider>
-      </MessageListMessagesContext>
-    </MessageListDataContext>
+    <MessageListTopicIdContext value={state.topic.id}>
+      <MessageListToolFlowActiveContext value={state.isAgentToolFlowActive ?? actions.isAgentToolFlowActive}>
+        <MessageListDataContext value={data}>
+          <MessageListMessagesContext value={state.messages}>
+            <SubagentStatusProvider
+              messageIds={messageIds}
+              rows={taskRows ?? state.partsByMessageId}
+              target={taskTarget ?? defaultTarget}>
+              <PartsProvider value={state.partsByMessageId}>
+                <MessageListCitationRegistryContext value={citationRegistry}>
+                  <MessageListActionsContext value={actions}>
+                    <MessageListMetaContext value={meta}>
+                      <MessageListRenderConfigContext value={state.renderConfig}>
+                        <MessageListSelectionContext value={state.selection}>
+                          <MessageListUiStaticContext value={uiStatic}>
+                            <MessageListUiSelectorsContext value={uiSelectors}>
+                              <MessageListActivityContext value={activity}>
+                                <MessageListEditingContext value={state.editingMessageId ?? null}>
+                                  {children}
+                                </MessageListEditingContext>
+                              </MessageListActivityContext>
+                            </MessageListUiSelectorsContext>
+                          </MessageListUiStaticContext>
+                        </MessageListSelectionContext>
+                      </MessageListRenderConfigContext>
+                    </MessageListMetaContext>
+                  </MessageListActionsContext>
+                </MessageListCitationRegistryContext>
+              </PartsProvider>
+            </SubagentStatusProvider>
+          </MessageListMessagesContext>
+        </MessageListDataContext>
+      </MessageListToolFlowActiveContext>
+    </MessageListTopicIdContext>
   )
 }
 
@@ -237,7 +266,16 @@ export const useOptionalMessageListActions = (): MessageListActions | undefined 
 
 /** Topic id of the surrounding message list; undefined in embeds without one. */
 export const useOptionalMessageListTopicId = (): string | undefined => {
-  return use(MessageListDataContext)?.topic.id
+  return use(MessageListTopicIdContext)
+}
+
+/** Narrow active-flow selector for subagent rows; undefined outside a provider. */
+export const useOptionalIsAgentToolFlowActive = (): ((toolCallId: string) => boolean) | undefined => {
+  return use(MessageListToolFlowActiveContext)
+}
+
+export const useOptionalMessageListUiSelectors = (): MessageListUiSelectorsValue | undefined => {
+  return use(MessageListUiSelectorsContext) ?? undefined
 }
 
 /**
@@ -289,9 +327,37 @@ export const useMessageListItemActivityState = (message: MessageListItem) => {
   return store ? snapshot : (activity.getMessageActivityState?.(message) ?? INACTIVE_MESSAGE_ACTIVITY_STATE)
 }
 
+/** Optional variant for components that may render outside MessageListActivityContext in tests/embeds. */
+export const useOptionalMessageListItemActivityState = (message: MessageListItem) => {
+  const activity = use(MessageListActivityContext)
+  const store = activity?.messageActivityStore
+  const subscribe = useCallback(
+    (listener: () => void) => store?.subscribe(message, listener) ?? (() => {}),
+    [message, store]
+  )
+  const getSnapshot = useCallback(
+    () => store?.getSnapshot(message) ?? INACTIVE_MESSAGE_ACTIVITY_STATE,
+    [message, store]
+  )
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+
+  if (!activity) return INACTIVE_MESSAGE_ACTIVITY_STATE
+  return store ? snapshot : (activity.getMessageActivityState?.(message) ?? INACTIVE_MESSAGE_ACTIVITY_STATE)
+}
+
 export const useAnyMessageListItemProcessing = (messages: readonly MessageListItem[]) => {
-  const activity = useRequiredContext(MessageListActivityContext, 'useAnyMessageListItemProcessing')
-  const store = activity.messageActivityStore
+  return useAnyProcessing(useRequiredContext(MessageListActivityContext, 'useAnyMessageListItemProcessing'), messages)
+}
+
+const NO_MESSAGES: readonly MessageListItem[] = []
+
+/** Whether a reply in the surrounding list is still generating; false in embeds without a list. */
+export const useOptionalMessageListGenerating = (): boolean => {
+  return useAnyProcessing(use(MessageListActivityContext), use(MessageListMessagesContext) ?? NO_MESSAGES)
+}
+
+function useAnyProcessing(activity: MessageListActivityValue | null, messages: readonly MessageListItem[]) {
+  const store = activity?.messageActivityStore
   const subscribe = useCallback(
     (listener: () => void) => {
       if (!store) return () => {}
@@ -303,7 +369,7 @@ export const useAnyMessageListItemProcessing = (messages: readonly MessageListIt
   const getSnapshot = useCallback(
     () =>
       messages.some((message) => {
-        const state = store?.getSnapshot(message) ?? activity.getMessageActivityState?.(message)
+        const state = store?.getSnapshot(message) ?? activity?.getMessageActivityState?.(message)
         return state?.isProcessing ?? message.status === 'pending'
       }),
     [activity, messages, store]
@@ -347,6 +413,10 @@ export const useMessageListMeta = (): MessageListMeta => {
 
 export const useMessageRenderConfig = (): MessageRenderConfig => {
   return useRequiredContext(MessageListRenderConfigContext, 'useMessageRenderConfig')
+}
+
+export const useOptionalMessageRenderConfig = (): MessageRenderConfig => {
+  return use(MessageListRenderConfigContext) ?? defaultMessageRenderConfig
 }
 
 export const useMessageListSelection = (): MessageListSelectionState | undefined => {

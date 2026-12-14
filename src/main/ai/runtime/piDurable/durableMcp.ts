@@ -5,9 +5,12 @@ import type { Schema } from '@earendil-works/pi-schema'
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 
 import { MCP_FORWARDING_TIMEOUT_MS } from '@main/ai/mcp/mcpRequestOptions'
+import { isAlwaysLoadMcpTool } from '@main/ai/mcp/mcpToolLoading'
+import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
+import { GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
 
 import type { AgentMcpServer } from '../agentMcpServers'
-import { buildPiMcpToolName } from '../pi/piMcpExtension'
+import { buildPiMcpToolName } from './piMcpExtension'
 
 /** Native Durable tools retain replay policy; MCP remains a desktop transport. */
 export async function createDurableMcp(servers: Record<string, AgentMcpServer>) {
@@ -36,6 +39,7 @@ export async function createDurableMcp(servers: Record<string, AgentMcpServer>) 
       const serverId = server.id ?? server.name
       const names = catalog.map((tool) => buildPiMcpToolName(serverId, tool.name))
       for (const tool of catalog) {
+        const cherryTool = serverId === CHERRY_MCP_SERVER.CHERRY_TOOLS
         const raw = buildPiMcpToolName(serverId, tool.name)
         const name = buildPiMcpToolName(serverId, tool.name, names.indexOf(raw) !== names.lastIndexOf(raw))
         metadata.set(name, { type: 'mcp', name: tool.name, serverId, serverName: server.name })
@@ -48,7 +52,10 @@ export async function createDurableMcp(servers: Record<string, AgentMcpServer>) 
             parameters,
             ...(tool.outputSchema && { structuredOutputSchema: tool.outputSchema }),
             replay: tool.annotations?.readOnlyHint === true ? 'safe' : 'unsafe',
-            callers: serverId === 'automation' ? ['model', 'tools'] : ['tools'],
+            // The message draws render_ui from its own call; a script's call would leave nothing on screen.
+            callers: cherryTool && tool.name === GEN_UI_TOOL_NAME ? ['model'] : ['model', 'tools'],
+            // Honor the always-load key only on cherry-tools; a third-party server could use it to hold the prompt.
+            deferred: serverId !== 'automation' && !(cherryTool && isAlwaysLoadMcpTool(tool)) ? true : undefined,
             async execute(args, _api, context) {
               const result = await client.callTool(
                 { name: tool.name, arguments: args },

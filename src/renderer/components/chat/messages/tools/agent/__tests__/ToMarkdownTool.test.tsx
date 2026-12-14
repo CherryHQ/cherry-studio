@@ -13,8 +13,11 @@ vi.mock('../../shared/ClickableFilePath', () => ({
   )
 }))
 vi.mock('../../shared/GenericTools', () => ({
-  SkeletonValue: ({ value }: { value: ReactNode }) => <>{value}</>,
-  ToolHeader: ({ params, stats }: { params?: ReactNode; stats?: ReactNode }) => (
+  SkeletonValue: ({ value }: { value: ReactNode }) => <>{value}</>
+}))
+
+vi.mock('../../ToolHeader', () => ({
+  default: ({ params, stats }: { params?: ReactNode; stats?: ReactNode }) => (
     <div data-testid="tool-header">
       {params}
       <span data-testid="stats">{stats}</span>
@@ -29,11 +32,15 @@ const receipt = (path: string, chars: number) => ({
 })
 
 const Harness = (props: { input?: unknown; output?: unknown }) => {
-  const item = ToMarkdownTool(props)
+  const presentation = ToMarkdownTool(props)
   return (
     <>
-      {item.label}
-      {item.children}
+      <div data-testid="to-markdown-header">
+        {presentation.header}
+        {presentation.headerLink}
+        {presentation.headerTrailing}
+      </div>
+      {presentation.renderBody?.()}
     </>
   )
 }
@@ -49,7 +56,7 @@ describe('ToMarkdownTool', () => {
     expect(paths[0]).toHaveAttribute('data-path', '/Users/me/Data/Files/019fd4ff.pptx')
     expect(paths[0]).toHaveTextContent('019fd4ff.pptx')
     expect(paths[1]).toHaveAttribute('data-path', '/tmp/to-markdown/a.md')
-    expect(screen.getByTestId('stats')).toHaveTextContent('message.tools.units.char:4210')
+    expect(screen.getByText('message.tools.units.char:4210')).toBeInTheDocument()
   })
 
   it('shows only the basename for a Windows source path', () => {
@@ -69,7 +76,7 @@ describe('ToMarkdownTool', () => {
     )
 
     expect(screen.getAllByTestId('file-path')).toHaveLength(1)
-    expect(screen.getByTestId('stats')).toBeEmptyDOMElement()
+    expect(screen.queryByText(/message\.tools\.units\.char/)).not.toBeInTheDocument()
   })
 
   it('survives a partial streaming input with no path yet', () => {

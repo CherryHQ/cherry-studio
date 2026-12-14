@@ -8,7 +8,16 @@ import type { PaintingData } from '../types/paintingData'
 
 const { prefetchMock, ipcRequestMock } = vi.hoisted(() => ({ prefetchMock: vi.fn(), ipcRequestMock: vi.fn() }))
 vi.mock('@data/hooks/useDataApi', () => ({ prefetch: prefetchMock }))
-vi.mock('@renderer/ipc', () => ({ ipcApi: { request: ipcRequestMock } }))
+vi.mock('@renderer/ipc', () => ({
+  ipcApi: {
+    request: (route: string, ...args: unknown[]) =>
+      route === 'file.get_physical_path'
+        ? Promise.resolve('/generated.png')
+        : route === 'file.read'
+          ? Promise.resolve({ content: new Uint8Array([1, 2, 3]), mime: 'image/png' })
+          : ipcRequestMock(route, ...args)
+  }
+}))
 
 const image = FileEntrySchema.parse({
   id: '00000000-0000-4000-8000-000000000001',
@@ -54,14 +63,6 @@ describe('paintingGenerate', () => {
   beforeEach(() => {
     prefetchMock.mockReset()
     ipcRequestMock.mockReset().mockResolvedValue({ files: [image] })
-    Object.assign(window, {
-      api: {
-        file: {
-          binaryImage: vi.fn().mockResolvedValue({ data: [1, 2, 3], mime: 'image/png' }),
-          getPhysicalPath: vi.fn().mockResolvedValue('/generated.png')
-        }
-      }
-    })
   })
 
   it('sends edit mode and encoded references despite a saved generate mode', async () => {
