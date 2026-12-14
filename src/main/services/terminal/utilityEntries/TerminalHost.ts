@@ -53,6 +53,8 @@ interface Resource {
   core?: GhosttyTerminalCore
   blocks?: TerminalBlockIndex
   mutationRevision: number
+  bashEditingAt?: number
+  bashReadyPrompt?: number
   boundary: 'initial' | 'prompt' | 'program' | 'unknown'
   searches: Map<string, TerminalSearch>
   searchRevisions: Map<string, number>
@@ -379,6 +381,10 @@ export class TerminalHost {
       if (Buffer.byteLength(data) > 64 * 1024) return rejected('capacity_exceeded')
       if (resource.writes) return rejected('busy')
       resource.state.editor = { kind: 'dirty', revision: resource.state.editor.revision + 1 }
+      if (resource.state.shell === 'bash') {
+        resource.bashEditingAt = undefined
+        resource.bashReadyPrompt = command.promptRevision + 2
+      }
       resource.blocks?.submitted(submitted)
       claim()
       resource.state.command = {
@@ -456,6 +462,13 @@ export class TerminalHost {
           if (!data.length) return { ...this.result(resource), inputHandled: false }
         } else if (command.kind === 'input') data = command.data
         else return rejected('unsupported')
+      }
+      if (data && resource.state.shell === 'bash') {
+        // Bash 3.2 cannot inspect readline's pending buffer. Trust only one submitted line and its exact B → P pair.
+        const line = data.toString()
+        resource.bashReadyPrompt =
+          resource.bashEditingAt !== undefined && /^[^\r\n]*[\r\n]$/.test(line) ? resource.bashEditingAt + 2 : undefined
+        if (/[\r\n]/.test(line)) resource.bashEditingAt = undefined
       }
       if (data && command.actor.kind === 'user' && resource.state.editor) {
         resource.state.editor = { kind: 'dirty', revision: resource.state.editor.revision + 1 }
@@ -559,6 +572,7 @@ export class TerminalHost {
       programRevision: 0,
       mutationRevision: 0,
       boundary: 'initial',
+      bashReadyPrompt: 1,
       searches: new Map(),
       searchRevisions: new Map(),
       views: new Map(),
@@ -719,6 +733,7 @@ export class TerminalHost {
       return
     }
     resource.blocks?.boundary(event)
+    if (resource.state.shell === 'bash') resource.bashEditingAt = event.kind === 'prompt' ? event.revision : undefined
     if (event.kind === 'unknown') {
       resource.state.shellFacts = { kind: 'unknown' }
       resource.state.editor = { kind: 'unknown', revision: (resource.state.editor?.revision ?? 0) + 1 }
@@ -743,7 +758,7 @@ export class TerminalHost {
         }
       if (resource.boundary === 'initial' || resource.boundary === 'program')
         resource.state.editor = {
-          kind: resource.state.shell === 'bash' && resource.state.editor?.kind !== 'dirty' ? 'empty' : 'unknown',
+          kind: resource.state.shell === 'bash' && resource.bashReadyPrompt === event.revision ? 'empty' : 'unknown',
           revision: (resource.state.editor?.revision ?? 0) + 1
         }
       resource.boundary = 'prompt'
@@ -843,7 +858,7 @@ export class TerminalHost {
           input.revision === view.revision &&
           view.geometryEpoch === resource.state.geometryEpoch &&
           view.offset === input.offset &&
-          view.layoutRevision === layoutRevision
+          isDeepStrictEqual(view.sourceRows, sourceRows)
             ? view.revision
             : null
         const dirtyRows = new Set<number>()

@@ -380,15 +380,16 @@ describe.skipIf(process.platform === 'win32').each([
         ).toBe(true)
         item.host.detachView(item.host.init.host, id, 'viewer')
         if (shell === 'bash') {
-          // A user write may leave typeahead. Only a new command boundary proves Bash is ready again.
+          // A fresh submission can establish readiness again, even when typed one key at a time.
           expect(state().editor?.kind).toBe('unknown')
-          await item.run({
-            kind: 'input',
-            id,
-            actor: { kind: 'user' },
-            controlRevision: state().controlRevision,
-            data: ':\r'
-          })
+          for (const data of [':', '\r'])
+            await item.run({
+              kind: 'input',
+              id,
+              actor: { kind: 'user' },
+              controlRevision: state().controlRevision,
+              data
+            })
           await waitForHost(() => expect(state().editor?.kind).toBe('empty'))
         }
         await control(actor)
@@ -396,6 +397,33 @@ describe.skipIf(process.platform === 'win32').each([
           shell === 'powershell'
             ? "[Console]::WriteLine('REOPENED 中文🙂')\n[Console]::WriteLine('SECOND')"
             : 'printf REOPENED'
+        const ref = { host: item.host.init.host, id, viewId: 'new-view' }
+        if (shell === 'bash') {
+          await command("printf 'https://%s\\n' example.org", 'link')
+          await waitForHost(() => expect(state().command).toMatchObject({ id: 'link', status: 'completed' }))
+          const current = item.host.view({ ...ref, rowStart: 0, offset: 0, revision: null })
+          const y = decodeTerminalRows(current.snapshot.rowData, current.styles).findIndex((row) =>
+            row.text.startsWith('https://example.org')
+          )
+          expect(y).toBeGreaterThanOrEqual(0)
+          const layout = {
+            revision: 1,
+            sourceRevision: current.nativeRevision!,
+            geometryEpoch: current.geometryEpoch,
+            spans: [{ sourceStart: current.sourceTotal! - current.snapshot.rows + y, targetStart: 0, count: 1 }]
+          }
+          const painted = item.host.view({ ...ref, rowStart: 0, offset: 0, revision: current.revision, layout })
+          item.host.view({
+            ...ref,
+            rowStart: 0,
+            offset: 0,
+            revision: painted.revision,
+            layout: { ...layout, revision: 2 }
+          })
+          expect(
+            item.host.link({ ...ref, revision: painted.revision, geometryEpoch: painted.geometryEpoch, x: 2, y: 0 })
+          ).toBe('https://example.org')
+        }
         await command(lastCommand, 'last')
         await waitForHost(() =>
           expect(state().command, output()).toMatchObject({ id: 'last', status: 'completed', exitCode: 0 })
@@ -404,7 +432,6 @@ describe.skipIf(process.platform === 'win32').each([
           item.host.view({ host: item.host.init.host, id, viewId: 'new-view', rowStart: 0, offset: 0, revision: null })
             .resource.id
         ).toBe(id)
-        const ref = { host: item.host.init.host, id, viewId: 'new-view' }
         const list = item.host.listBlocks({ ...ref, cursor: null, expectedIndexRevision: null, limit: 32 })
         expect(list.kind).toBe('blocks')
         if (list.kind !== 'blocks') throw new Error('No blocks')
@@ -474,6 +501,26 @@ describe.skipIf(process.platform === 'win32').each([
         )
         const after = item.host.listBlocks({ ...ref, cursor: null, expectedIndexRevision: null, limit: 32 })
         expect(after.kind === 'blocks' && after.blocks.length).toBe(list.blocks.length + 1)
+        if (shell === 'bash') {
+          await item.run({
+            kind: 'input',
+            id,
+            actor: { kind: 'user' },
+            controlRevision: state().controlRevision,
+            data: 'sleep 1\nx'
+          })
+          await waitForHost(() => expect(state().shellFacts?.kind).toBe('program'))
+          await waitForHost(() => expect(state().shellFacts?.kind).toBe('prompt'))
+          const facts = state().shellFacts
+          if (facts?.kind !== 'prompt' || repeat.command.kind !== 'rerun') throw new Error('Missing prompt')
+          expect(
+            await item.run({
+              ...repeat.command,
+              promptRevision: facts.revision,
+              draftRevision: state().editor!.revision
+            })
+          ).toEqual({ kind: 'rejected', reason: 'busy' })
+        }
         if (shell === 'zsh') {
           await waitForHost(() => expect(state().editor?.kind).toBe('empty'))
           const type = (data: string) =>

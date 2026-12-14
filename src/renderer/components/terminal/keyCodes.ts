@@ -33,7 +33,7 @@ export interface GhosttyKeyboardLayoutMap {
 export function observeKeyboardLayout(update: (map?: GhosttyKeyboardLayoutMap) => void) {
   const keyboard = (
     navigator as Navigator & {
-      keyboard?: EventTarget & { getLayoutMap(): Promise<GhosttyKeyboardLayoutMap> }
+      keyboard?: { getLayoutMap(): Promise<GhosttyKeyboardLayoutMap> }
     }
   ).keyboard
   if (!keyboard?.getLayoutMap) return
@@ -44,10 +44,12 @@ export function observeKeyboardLayout(update: (map?: GhosttyKeyboardLayoutMap) =
     if (revision === current) update(map)
   }
   void refresh()
-  keyboard.addEventListener('layoutchange', refresh)
+  window.addEventListener('focus', refresh)
+  if (keyboard instanceof EventTarget) keyboard.addEventListener('layoutchange', refresh)
   return () => {
     revision++
-    keyboard.removeEventListener('layoutchange', refresh)
+    window.removeEventListener('focus', refresh)
+    if (keyboard instanceof EventTarget) keyboard.removeEventListener('layoutchange', refresh)
   }
 }
 

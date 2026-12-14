@@ -1612,7 +1612,7 @@ it('clips block cursor text, retains the underline and never repaints concealed 
 })
 
 it('ignores stale keyboard layout requests after a newer layout arrives or the view detaches', async () => {
-  const keyboard = Object.assign(new EventTarget(), { getLayoutMap: vi.fn() })
+  const keyboard = { getLayoutMap: vi.fn() }
   const pending = Promise.withResolvers<Map<string, string>>()
   const current = new Map([['KeyQ', 'a']])
   keyboard.getLayoutMap.mockReturnValueOnce(pending.promise).mockResolvedValue(current)
@@ -1621,13 +1621,13 @@ it('ignores stale keyboard layout requests after a newer layout arrives or the v
   const update = vi.fn()
   const dispose = observeKeyboardLayout(update)
   try {
-    keyboard.dispatchEvent(new Event('layoutchange'))
+    window.dispatchEvent(new Event('focus'))
     await waitFor(() => expect(update).toHaveBeenCalledWith(current))
     pending.resolve(new Map([['KeyQ', 'q']]))
     await pending.promise
     await Promise.resolve()
     dispose?.()
-    keyboard.dispatchEvent(new Event('layoutchange'))
+    window.dispatchEvent(new Event('focus'))
     await Promise.resolve()
     expect(update).toHaveBeenCalledOnce()
     expect(keyboard.getLayoutMap).toHaveBeenCalledTimes(2)
