@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   on: vi.fn<(event: string, callback: (log: McpServerLogEntry & { serverId: string }) => void) => () => void>(() =>
     vi.fn()
   ),
+  popupError: vi.fn(),
   request: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
@@ -45,7 +46,7 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('@renderer/services/popup', () => ({
   popup: {
     confirm: mocks.confirm,
-    error: vi.fn()
+    error: mocks.popupError
   }
 }))
 
@@ -195,6 +196,78 @@ describe('McpSettings', () => {
     rerender(<McpSettings />)
 
     expect(screen.getByRole('textbox', { name: 'Server name' })).toHaveValue('Server B')
+  })
+
+  async function enableWithPendingResources() {
+    currentSearch = {}
+    currentServer = { id: 'server-a', name: 'Server A', type: 'stdio', command: 'server-a', isActive: false }
+    const resources = Promise.withResolvers<[]>()
+    const templates = Promise.withResolvers<[]>()
+    mocks.request.mockImplementation((channel: string) => {
+      if (channel === 'mcp.server.get_version') return Promise.resolve('1.2.3')
+      if (channel === 'mcp.server.list_resources') return resources.promise
+      if (channel === 'mcp.server.list_resource_templates') return templates.promise
+      return Promise.resolve([])
+    })
+
+    const user = userEvent.setup()
+    const { rerender } = render(<McpSettings />)
+    await user.click(screen.getByRole('switch'))
+    await waitFor(() => {
+      expect(mocks.request).toHaveBeenCalledWith('mcp.server.list_resources', { serverId: currentServer.id })
+      expect(mocks.request).toHaveBeenCalledWith('mcp.server.list_resource_templates', { serverId: currentServer.id })
+    })
+    currentServer = { ...currentServer, isActive: true }
+    rerender(<McpSettings />)
+    expect(await screen.findByText('1.2.3')).toBeInTheDocument()
+
+    async function disable() {
+      await user.click(screen.getByRole('switch'))
+      await waitFor(() => expect(mocks.request).toHaveBeenCalledWith('mcp.server.stop', { serverId: currentServer.id }))
+      expect(mocks.updateMcpServer).toHaveBeenCalledWith({ body: { isActive: false } })
+      currentServer = { ...currentServer, isActive: false }
+      rerender(<McpSettings />)
+      await waitFor(() => expect(screen.queryByText('1.2.3')).not.toBeInTheDocument())
+    }
+
+    return { resources, templates, disable }
+  }
+
+  it('keeps the version cleared when pending resource lists resolve after disabling', async () => {
+    const { resources, templates, disable } = await enableWithPendingResources()
+    await disable()
+    await act(async () => {
+      resources.resolve([])
+      templates.resolve([])
+    })
+
+    expect(screen.queryByText('1.2.3')).not.toBeInTheDocument()
+    expect(mocks.popupError).not.toHaveBeenCalled()
+    expect(screen.getByRole('switch')).not.toBeChecked()
+  })
+
+  it('ignores late resource errors after disabling', async () => {
+    const { resources, templates, disable } = await enableWithPendingResources()
+    await disable()
+    await act(async () => {
+      resources.reject(new Error('Connection closed'))
+      templates.reject(new Error('Connection closed'))
+    })
+
+    expect(mocks.popupError).not.toHaveBeenCalled()
+    expect(screen.getByRole('switch')).not.toBeChecked()
+  })
+
+  it('reports an unexpected resource connection failure while enabled', async () => {
+    const { resources, templates } = await enableWithPendingResources()
+    await act(async () => {
+      resources.reject(new Error('Connection closed'))
+      templates.resolve([])
+    })
+
+    expect(mocks.popupError).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'settings.mcp.startError', content: 'Connection closed' })
+    )
   })
 
   it('renders selectable MCP logs and copies them to the clipboard', async () => {

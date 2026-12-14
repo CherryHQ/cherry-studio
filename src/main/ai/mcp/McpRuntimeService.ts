@@ -313,6 +313,14 @@ export class McpRuntimeService extends BaseService {
     return mcpServerService.getById(serverId)
   }
 
+  private isServerDisabled(serverId: string): boolean {
+    try {
+      return this.getServerById(serverId).isActive === false
+    } catch {
+      return false
+    }
+  }
+
   public setServerStatus(serverId: string, state: McpRuntimeState, error?: unknown, authorizing?: boolean): void {
     if (this.removedServerIds.has(serverId)) return
 
@@ -1111,10 +1119,14 @@ export class McpRuntimeService extends BaseService {
     // startup work behind it, so answering with an empty list keeps that cancellation out
     // of the error path the settings page reports as a startup failure.
     if (!server.isActive) return []
-    const templates = await this.runRequest(server, 'mcp.resources.templates', async () =>
-      (await this.getOrCreateConnection(server, null)).listResourceTemplates(cacheMode)
-    )
-    return templates.map((template) => ({ ...template, serverId: server.id, serverName: server.name }))
+    try {
+      const templates = await (await this.getOrCreateConnection(server, null)).listResourceTemplates(cacheMode)
+      return templates.map((template) => ({ ...template, serverId: server.id, serverName: server.name }))
+    } catch (error) {
+      if (this.isServerDisabled(server.id)) return []
+      this.logFailure(server, 'mcp.resources.templates', error)
+      throw error
+    }
   }
 
   public async listResources(serverId: string, cacheMode: CacheMode = 'use'): Promise<McpResource[]> {
@@ -1130,6 +1142,7 @@ export class McpRuntimeService extends BaseService {
         serverName: server.name
       }))
     } catch (error) {
+      if (this.isServerDisabled(server.id)) return []
       this.logFailure(server, 'mcp.resources.list', error)
       throw error
     }

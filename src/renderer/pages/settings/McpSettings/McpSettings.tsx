@@ -102,6 +102,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
 
   const [serverVersion, setServerVersion] = useState<string | null>(null)
   const handledAutoEnableServerIdRef = useRef<string | null>(null)
+  const toggleSeqRef = useRef(0)
   const loadedCapabilityTabsRef = useRef<{ serverId: string; tabs: Set<TabKey> } | null>(null)
 
   const { theme } = useTheme()
@@ -350,6 +351,8 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       serverForUpdate = trustedServer
     }
 
+    const toggleSeq = ++toggleSeqRef.current
+    const isStale = () => toggleSeqRef.current !== toggleSeq
     setLoadingServer(serverForUpdate.id)
 
     try {
@@ -357,6 +360,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
         await updateMcpServer({ body: { isActive: true } })
         try {
           await ipcApi.request('mcp.server.refresh_tools', { serverId: serverForUpdate.id })
+          if (isStale()) return
 
           const serverId = serverForUpdate.id
           const [localPrompts, localResources, localTemplates, version] = await Promise.all([
@@ -365,6 +369,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
             ipcApi.request('mcp.server.list_resource_templates', { serverId }),
             ipcApi.request('mcp.server.get_version', { serverId })
           ])
+          if (isStale()) return
           setPrompts(localPrompts)
           setResources(localResources)
           setTemplates(localTemplates)
@@ -374,6 +379,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
           markCapabilityLoaded('prompts')
           markCapabilityLoaded('resources')
         } catch (error: any) {
+          if (isStale()) return
           void popup.error({
             title: t('settings.mcp.startError'),
             content: formatMcpError(error as { message: string }),
@@ -383,6 +389,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       } else {
         await updateMcpServer({ body: { isActive: false } })
         await ipcApi.request('mcp.server.stop', { serverId: serverForUpdate.id })
+        if (isStale()) return
         setPrompts([])
         setResources([])
         setServerVersion(null)
@@ -396,7 +403,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
         centered: true
       })
     } finally {
-      setLoadingServer(null)
+      if (!isStale()) setLoadingServer(null)
     }
   }
 

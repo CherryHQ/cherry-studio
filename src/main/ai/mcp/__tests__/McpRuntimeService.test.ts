@@ -280,6 +280,52 @@ describe('McpRuntimeService connection ownership', () => {
     expect(create).not.toHaveBeenCalled()
   })
 
+  it('returns empty lists when disabling closes both pending resource requests', async () => {
+    const service = new McpRuntimeService()
+    const resources = createDeferred<[]>()
+    const templates = createDeferred<[]>()
+    const error = new SdkError(SdkErrorCode.ConnectionClosed, 'Connection closed')
+    const connection = {
+      health: vi.fn().mockResolvedValue(undefined),
+      listResources: vi.fn(() => resources.promise),
+      listResourceTemplates: vi.fn(() => templates.promise),
+      close: async () => {
+        resources.reject(error)
+        templates.reject(error)
+      }
+    }
+    vi.spyOn(service as any, 'createConnection').mockResolvedValue(connection)
+
+    const results = Promise.allSettled([service.listResources(server.id), service.listResourceTemplates(server.id)])
+    await vi.waitFor(() => {
+      expect(connection.listResources).toHaveBeenCalled()
+      expect(connection.listResourceTemplates).toHaveBeenCalled()
+    })
+    getByIdMock.mockReturnValue({ ...server, isActive: false })
+    await service.stopServer(server.id)
+
+    expect(await results).toEqual([
+      { status: 'fulfilled', value: [] },
+      { status: 'fulfilled', value: [] }
+    ])
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${server.id}`)).toMatchObject({
+      state: 'disabled'
+    })
+  })
+
+  it('preserves unexpected connection errors for both resource lists while enabled', async () => {
+    const service = new McpRuntimeService()
+    const error = new SdkError(SdkErrorCode.ConnectionClosed, 'Connection closed')
+    vi.spyOn(service as any, 'createConnection').mockResolvedValue({
+      health: vi.fn().mockResolvedValue(undefined),
+      listResources: vi.fn().mockRejectedValue(error),
+      listResourceTemplates: vi.fn().mockRejectedValue(error)
+    })
+
+    await expect(service.listResources(server.id)).rejects.toBe(error)
+    await expect(service.listResourceTemplates(server.id)).rejects.toBe(error)
+  })
+
   it('invalidates an in-flight Skill request and cached connection when only the package directory changes', async () => {
     const service = new McpRuntimeService()
     const started = createDeferred<void>()
