@@ -257,9 +257,21 @@ describe('ModelCheckDialog', () => {
     })
   })
 
-  it('shows the main error card for the selected key failure', async () => {
+  it.each([
+    [undefined, 'Invalid API key', 'message.api.connection.failed'],
+    [
+      400,
+      'Engine protocol runtime llama-server exited before becoming healthy',
+      'settings.provider.api_setup.check_failed (HTTP 400)'
+    ],
+    [400, 'Engine startup timeout', 'settings.provider.api_setup.check_failed (HTTP 400)'],
+    [408, 'Request Timeout', 'settings.provider.api_setup.check_failed (HTTP 408)'],
+    [undefined, 'Check model timeout', 'message.api.connection.failed'],
+    [undefined, 'ECONNREFUSED', 'message.api.connection.failed'],
+    [200, 'Invalid JSON data in response', 'message.api.connection.failed']
+  ] as const)('shows the selected key failure and details for %s %s', async (statusCode, message, title) => {
     const user = userEvent.setup()
-    const error = { name: 'Error', message: 'Invalid API key', stack: null }
+    const error = { name: 'Error', message, stack: null, ...(statusCode !== undefined && { statusCode }) }
     const entry = health.apiKeyEntries[0]
     health.singleModelResult = {
       kind: 'failed',
@@ -280,8 +292,9 @@ describe('ModelCheckDialog', () => {
 
     render(<ModelCheckDialog />)
 
-    expect(screen.getByText('Invalid API key')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: /message.api.connection.failed/ }))
+    expect(screen.getByText(message)).toBeInTheDocument()
+    expect(screen.getByText(title)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: `${title}: ${message}. common.detail` }))
 
     expect(showErrorDetailPopup).toHaveBeenCalledWith({ error })
   })

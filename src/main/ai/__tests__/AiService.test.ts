@@ -16,6 +16,7 @@ import { net } from 'electron'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 
+import type { createAgent } from '@cherrystudio/ai-core'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { t } from '@main/i18n'
 import type * as ImageDownloadModule from '@main/utils/downloadAsBase64'
@@ -26,7 +27,7 @@ import { isGatewayRoutableModel } from '@shared/utils/model'
 
 import type * as ImageTransportRegistryModule from '../provider/custom/imageTransportRegistry'
 import type * as ListModelsModule from '../provider/listModels'
-import type { createRetryableWrap } from '../runtime/aiSdk/retry/createRetryableWrap'
+import type * as RetryWrapModule from '../runtime/aiSdk/retry/createRetryableWrap'
 import type { readRetryPolicy } from '../runtime/aiSdk/retry/retryPolicy'
 import type { AiStreamRequest } from '../types/requests'
 import type * as CustomFetchModule from '../utils/customFetch'
@@ -57,7 +58,7 @@ const mockProviderGetByProviderId = vi.fn()
 const mockProviderGetRotatedApiKey = vi.fn()
 const mockProviderResolveApiKey = vi.fn()
 const mockModelGetByKey = vi.fn()
-const mockCreateRetryableWrap = vi.fn<typeof createRetryableWrap>(() => undefined)
+const mockCreateRetryableWrap = vi.fn<typeof RetryWrapModule.createRetryableWrap>(() => undefined)
 const mockBuildFallbackModels = vi.fn((options?: unknown) => {
   void options
   return [] as unknown[]
@@ -3484,23 +3485,34 @@ describe('AiService tool approval', () => {
     )
   })
 
-  it.each([true, false])('completes the supported wire protocol (supportsStreaming=%s)', async (supportsStreaming) => {
+  async function setupWireProbe(supportsStreaming: boolean, respond?: (init?: RequestInit) => Promise<Response>) {
+    const { createRetryableWrap } = await vi.importActual<typeof RetryWrapModule>(
+      '../runtime/aiSdk/retry/createRetryableWrap'
+    )
+    mockCreateRetryableWrap.mockImplementationOnce(createRetryableWrap)
+    mockReadRetryPolicy.mockReturnValueOnce({
+      enabled: true,
+      maxAttempts: 3,
+      backoffEnabled: true,
+      fallbackModelIds: ['fallback::model']
+    })
     const service = createService()
     const model = makeModel({ supportsStreaming })
     mockModelGetByKey.mockReturnValue(model)
+    const requested: string[] = []
     const fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
       const body = JSON.parse(init?.body as string)
+      requested.push(body.model)
       expect(body.stream === true).toBe(supportsStreaming)
-      expect(body.model).toBe('gpt-4')
+      if (respond && body.model === 'gpt-4') return respond(init)
       return new Response(
         supportsStreaming
           ? 'data: {"choices":[{"index":0,"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
           : '{"choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}'
       )
     })
-    const sdkModel = createOpenAICompatible({ name: 'probe', baseURL: 'https://probe.invalid/v1', fetch }).chatModel(
-      'gpt-4'
-    )
+    const provider = createOpenAICompatible({ name: 'probe', baseURL: 'https://probe.invalid/v1', fetch })
+    const primary = provider.chatModel('gpt-4')
     vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
       sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'gpt-4' },
       credentialReceipt: { attribution: 'unknown' },
@@ -3513,34 +3525,101 @@ describe('AiService tool approval', () => {
       hookParts: [],
       nativeFileSupport: { image: false, pdf: false, audio: false, video: false }
     })
-    mockCreateAgent.mockResolvedValue({
-      generate: (options: Parameters<typeof generateText>[0]) => generateText({ ...options, model: sdkModel }),
-      stream: (options: Parameters<typeof streamText>[0]) =>
-        streamText({ ...options, model: sdkModel, onError: () => {} })
-    })
-    await expect(service.checkModel({ uniqueModelId: model.id, requestOptions: { maxRetries: 0 } })).resolves.toEqual({
-      latency: expect.any(Number)
-    })
+    mockCreateAgent.mockImplementation(
+      async ({ wrapModel, agentSettings: { maxRetries } }: Parameters<typeof createAgent>[0]) => {
+        const wrapped = wrapModel ? await wrapModel(primary) : primary
+        return {
+          generate: (options: Parameters<typeof generateText>[0]) =>
+            generateText({ ...options, maxRetries, model: wrapped }),
+          stream: (options: Parameters<typeof streamText>[0]) =>
+            streamText({ ...options, maxRetries, model: wrapped, onError: () => {} })
+        }
+      }
+    )
+    const check = (signal?: AbortSignal) =>
+      service.checkModel({ uniqueModelId: model.id, ...(signal && { requestOptions: { signal } }) })
+    return { check, requested, fetch, provider }
+  }
+
+  it.each([true, false])('completes the supported wire protocol (supportsStreaming=%s)', async (supportsStreaming) => {
+    const { check, requested, fetch } = await setupWireProbe(supportsStreaming)
+    await expect(check()).resolves.toEqual({ latency: expect.any(Number) })
+    expect(requested).toEqual(['gpt-4'])
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
-  it('aborts the streaming probe at the total deadline', async () => {
+  it.each([true, false])(
+    'reports the selected model failure even with a working fallback (supportsStreaming=%s)',
+    async (supportsStreaming) => {
+      const responseBody = 'Engine protocol runtime llama-server exited before becoming healthy'
+      const { check, requested, fetch, provider } = await setupWireProbe(
+        supportsStreaming,
+        async () => new Response(responseBody, { status: 400, statusText: 'Bad Request' })
+      )
+      await mockBuildFallbackModels.withImplementation(
+        () => [async () => ({ model: provider.chatModel('fallback') })],
+        async () => {
+          const result = await check().catch((error) => error)
+          expect.soft(requested).toEqual(['gpt-4'])
+          expect.soft(fetch).toHaveBeenCalledTimes(1)
+          expect(result).toMatchObject({ name: 'AI_APICallError', statusCode: 400, responseBody })
+        }
+      )
+    }
+  )
+
+  it('reports a delayed 503 before retries can consume the check deadline', async () => {
     vi.useFakeTimers()
     try {
-      const service = createService()
-      let probeSignal: AbortSignal | undefined
-      vi.spyOn(service as unknown as AiServicePrivate, 'generateTextWithMode').mockImplementation((input) => {
-        probeSignal = (input as { requestOptions: { signal: AbortSignal } }).requestOptions.signal
-        return new Promise((_, reject) =>
-          probeSignal!.addEventListener('abort', () => reject(probeSignal!.reason), { once: true })
-        )
+      const responseBody = 'Engine unavailable'
+      const { check, requested, fetch } = await setupWireProbe(true, async () => {
+        await new Promise((resolve) => setTimeout(resolve, 3000))
+        return new Response(responseBody, { status: 503, statusText: 'Service Unavailable' })
       })
-      const result = expect(service.checkModel({ uniqueModelId: 'test-provider::test-model' })).rejects.toThrow(
-        'Check model timeout'
-      )
+      const start = Date.now()
+      const result = check()
+        .catch((error) => error)
+        .then((outcome) => ({ outcome, elapsed: Date.now() - start }))
       await vi.advanceTimersByTimeAsync(15000)
-      await result
-      expect(probeSignal?.aborted).toBe(true)
+      expect.soft(requested).toEqual(['gpt-4'])
+      expect.soft(fetch).toHaveBeenCalledTimes(1)
+      expect(await result).toMatchObject({
+        elapsed: 3000,
+        outcome: { name: 'AI_APICallError', statusCode: 503, responseBody }
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['deadline', 'caller'])('aborts the pending streaming transport on %s cancellation', async (source) => {
+    vi.useFakeTimers()
+    try {
+      const caller = new AbortController()
+      const { check, fetch } = await setupWireProbe(
+        true,
+        (init) =>
+          new Promise((_, reject) => {
+            const signal = init!.signal!
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+          })
+      )
+      const settled = vi.fn()
+      const result = check(caller.signal)
+        .finally(settled)
+        .catch((error) => error)
+      await vi.advanceTimersByTimeAsync(14999)
+      expect(settled).not.toHaveBeenCalled()
+      const signal = fetch.mock.calls[0][1]?.signal
+      expect(signal?.aborted).toBe(false)
+      if (source === 'caller') {
+        caller.abort(new Error('Cancelled by caller'))
+        expect(await result).toBe(caller.signal.reason)
+      } else {
+        await vi.advanceTimersByTimeAsync(1)
+        expect(await result).toEqual(new Error('Check model timeout'))
+      }
+      expect(signal?.aborted).toBe(true)
       expect(vi.getTimerCount()).toBe(0)
     } finally {
       vi.useRealTimers()
@@ -3577,7 +3656,9 @@ describe('AiService tool approval', () => {
       uniqueModelId: 'test-provider::test-embedding'
     })
 
-    expect(embedSpy).toHaveBeenCalledWith(expect.objectContaining({ values: ['test'] }))
+    expect(embedSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ values: ['test'], requestOptions: expect.objectContaining({ maxRetries: 0 }) })
+    )
   })
 
   it('checks image-only models through the image endpoint, not chat', async () => {

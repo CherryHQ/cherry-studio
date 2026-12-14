@@ -481,6 +481,84 @@ describe('aiHandlers', () => {
     )
   })
 
+  const engineError = 'Engine protocol runtime llama-server exited before becoming healthy'
+
+  it.each([
+    [400, 'Bad Request', JSON.stringify({ error: { message: engineError } }), engineError],
+    [400, 'Bad Request', JSON.stringify({ error: engineError }), engineError],
+    [400, 'Bad Request', engineError, engineError],
+    [400, '', engineError, engineError],
+    [400, 'Bad Request', 'Engine startup timeout', 'Engine startup timeout'],
+    [503, 'Service Unavailable', 'Engine unavailable', 'Engine unavailable'],
+    [400, 'Bad Request', '<html><body>502</body></html>', 'Bad Request'],
+    [400, 'Bad Request', '{"token":"secret"}', 'Bad Request'],
+    [400, 'Bad Request', 'Provider failed: {"prompt":"private"', 'Bad Request'],
+    [400, 'Bad Request', 'x'.repeat(16385), 'Bad Request'],
+    [400, 'Bad Request', '', 'Bad Request'],
+    [400, 'Bad Request', 'x'.repeat(600), 'x'.repeat(500) + '…'],
+    [400, 'Bad Request', 'Authorization: Bearer sk-secret', expect.stringContaining('<redacted>')],
+    [400, 'Failed to parse request body', 'Bad Request', 'Failed to parse request body'],
+    [200, 'Invalid JSON data in response', engineError, 'Invalid JSON data in response']
+  ] as const)(
+    'exposes safe model check diagnostics for HTTP %i (%s, case %#)',
+    async (statusCode, message, responseBody, expected) => {
+      aiService.checkModel.mockRejectedValue(
+        new APICallError({
+          statusCode,
+          message,
+          responseBody,
+          url: 'https://example.test/?token=url-secret',
+          responseHeaders: { 'set-cookie': 'header-secret' },
+          requestBodyValues: { prompt: 'private prompt' },
+          data: { token: 'data-secret' }
+        })
+      )
+      const error = await aiHandlers['ai.provider.model.check']({ uniqueModelId: 'openai::gpt-4o' }, ctx).catch(
+        (e) => e
+      )
+      expect(error).toBeInstanceOf(IpcError)
+      expect(error.message).toEqual(expected)
+      if (responseBody === 'Engine startup timeout') expect(error.data.providerErrorCategory).toBe('bad_request')
+      expect(error.data).toMatchObject({
+        name: 'AI_APICallError',
+        message: expected,
+        statusCode,
+        url: '',
+        responseBody: null,
+        responseHeaders: null,
+        requestBodyValues: null,
+        data: null,
+        cause: null
+      })
+      expect(JSON.stringify(error)).not.toMatch(/secret|private prompt/)
+    }
+  )
+
+  it('keeps a genuine model check timeout status-less', async () => {
+    aiService.checkModel.mockRejectedValue(new Error('Check model timeout'))
+    const error = await aiHandlers['ai.provider.model.check']({ uniqueModelId: 'openai::gpt-4o' }, ctx).catch((e) => e)
+    expect(error.message).toBe('Check model timeout')
+    expect(error.data.statusCode).toBeUndefined()
+  })
+
+  it('keeps plain-text recovery out of text generation', async () => {
+    aiService.generateText.mockRejectedValue(
+      new APICallError({
+        statusCode: 400,
+        message: 'Bad Request',
+        responseBody: engineError,
+        url: 'https://example.test',
+        requestBodyValues: {}
+      })
+    )
+    await expect(
+      aiHandlers['ai.text.generate']({ uniqueModelId: 'openai::gpt-4o', prompt: 'hi' }, ctx)
+    ).rejects.toMatchObject({
+      message: 'Bad Request',
+      data: { message: 'Bad Request', responseBody: null }
+    })
+  })
+
   it('normalizes a non-Error throw into an AI_REQUEST_FAILED IpcError', async () => {
     aiService.checkModel.mockRejectedValue('boom')
 
