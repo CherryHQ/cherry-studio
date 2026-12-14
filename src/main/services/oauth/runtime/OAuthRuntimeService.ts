@@ -173,13 +173,22 @@ export class OAuthRuntimeService extends BaseService {
       operation.phase = 'callback'
       const codePromise = transport.waitForAuthorizationCode(state, signal)
       void codePromise.catch(() => undefined)
-      await transport.ready
+      const listeningRedirectUri = await transport.ready
       if (signal.aborted) throw new OAuthSignInCancelledError(definition.providerId)
-      await Promise.race([shell.openExternal(authUrl), codePromise.then(() => undefined)])
+      // The transport may have moved to another loopback port; authorize and exchange must name that port.
+      const movedRedirectUri =
+        listeningRedirectUri !== definition.transport.redirectUri ? listeningRedirectUri : undefined
+      let browserUrl = authUrl
+      if (movedRedirectUri) {
+        const url = new URL(authUrl)
+        url.searchParams.set('redirect_uri', movedRedirectUri)
+        browserUrl = url.toString()
+      }
+      await Promise.race([shell.openExternal(browserUrl), codePromise.then(() => undefined)])
       const code = await codePromise
 
       operation.phase = 'exchange'
-      const tokenData = await client.exchangeCode(code, codeVerifier)
+      const tokenData = await client.exchangeCode(code, codeVerifier, movedRedirectUri)
       if (this.stopping) {
         throw new OAuthServiceError(`${definition.providerId} sign-in stopped before tokens were persisted`)
       }

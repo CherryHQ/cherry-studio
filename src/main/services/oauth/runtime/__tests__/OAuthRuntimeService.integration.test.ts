@@ -1,4 +1,5 @@
-import type { Server } from 'node:http'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { net, shell } from 'electron'
@@ -11,7 +12,7 @@ import { BaseService } from '@main/core/lifecycle'
 import { OAuthSignInCancelledError } from '../../errors'
 import { LoopbackCallbackTransport } from '../LoopbackCallbackTransport'
 import { OAuthRuntimeService } from '../OAuthRuntimeService'
-import type * as ProviderDefinitions from '../providerDefinitions'
+import * as ProviderDefinitions from '../providerDefinitions'
 
 vi.mock('../providerDefinitions', async (importOriginal) => {
   const actual = await importOriginal<typeof ProviderDefinitions>()
@@ -89,6 +90,38 @@ describe('OAuth login with a real callback server and token store', () => {
       isEnabled: true,
       authConfig: { type: 'oauth', accessToken: 'private-token', refreshToken: 'private-refresh' }
     })
+  })
+
+  it('signs in to CherryIN through another loopback port when the registered port is unavailable', async () => {
+    const occupant = createServer()
+    await new Promise<void>((resolve) => occupant.listen(0, '127.0.0.1', resolve))
+    const takenPort = (occupant.address() as AddressInfo).port
+    const transportConfig = ProviderDefinitions.oauthProviderDefinitions.cherryin.transport
+    const registered = { port: transportConfig.port, redirectUri: transportConfig.redirectUri }
+    Object.assign(transportConfig, { port: takenPort, redirectUri: `http://127.0.0.1:${takenPort}/oauth/callback` })
+    try {
+      const login = service.signIn('window-a', 'cherryin', 'owner')
+      void login.catch(() => {})
+      await vi.waitFor(() => expect(shell.openExternal).toHaveBeenCalledOnce())
+      const authUrl = new URL(vi.mocked(shell.openExternal).mock.calls[0][0])
+      const redirectUri = authUrl.searchParams.get('redirect_uri')!
+      expect(new URL(redirectUri).port).not.toBe(String(takenPort))
+
+      // Follow the redirect the browser would, so a URI that names a closed port fails here.
+      const callback = new URL(redirectUri)
+      callback.searchParams.set('state', authUrl.searchParams.get('state')!)
+      callback.searchParams.set('code', 'test-code')
+      const response = await fetch(callback)
+      await response.text()
+      expect(response.status).toBe(200)
+
+      await expect(login).resolves.toEqual({ accountId: null, apiKeys: 'private-key' })
+      const tokenCall = vi.mocked(net.fetch).mock.calls.find(([input]) => String(input).endsWith('/oauth2/token'))
+      expect(new URLSearchParams(String(tokenCall?.[1]?.body)).get('redirect_uri')).toBe(redirectUri)
+    } finally {
+      Object.assign(transportConfig, registered)
+      occupant.close()
+    }
   })
 
   it('rejects a second CherryIN login to a different server without interrupting the first', async () => {

@@ -1,14 +1,22 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 
+import { loggerService } from '@logger'
+
 import { OAuthServiceError } from '../errors'
 import type { LoopbackCallbackConfig } from './types'
+
+const logger = loggerService.withContext('LoopbackCallbackTransport')
+const UNAVAILABLE_PORT_CODES = new Set(['EADDRINUSE', 'EACCES'])
 
 export class LoopbackCallbackTransport {
   private activeServers: Server[] = []
   private busy = false
-  ready: Promise<void> = Promise.resolve()
+  /** Resolves with the redirect URI to authorize and exchange with once every host is listening. */
+  ready: Promise<string>
 
-  constructor(private readonly config: LoopbackCallbackConfig) {}
+  constructor(private readonly config: LoopbackCallbackConfig) {
+    this.ready = Promise.resolve(config.redirectUri)
+  }
 
   get isActive(): boolean {
     return this.busy
@@ -94,12 +102,17 @@ export class LoopbackCallbackTransport {
         settleResolve(code)
       }
 
-      const listen = (host: string) =>
-        new Promise<void>((resolveListen, rejectListen) => {
+      let usedEphemeralPort = false
+      /** Resolves with the bound port, or `port` when an absent `::1` is skipped. */
+      const listen = (host: string, port: number, allowFallback: boolean) =>
+        new Promise<number>((resolveListen, rejectListen) => {
           const server = createServer(handleRequest)
           this.activeServers.push(server)
 
-          server.once('listening', resolveListen)
+          server.once('listening', () => {
+            const address = server.address()
+            resolveListen(address && typeof address === 'object' ? address.port : port)
+          })
           // Closing during bind must also release callers waiting on `ready`.
           server.once('close', () => {
             rejectListen(new OAuthServiceError(`OAuth callback server on ${host} closed before it started listening`))
@@ -107,23 +120,36 @@ export class LoopbackCallbackTransport {
           server.once('error', (err: NodeJS.ErrnoException) => {
             this.activeServers = this.activeServers.filter((activeServer) => activeServer !== server)
             if (host === '::1' && err.code === 'EADDRNOTAVAIL') {
-              resolveListen()
+              resolveListen(port)
+              server.close()
+              return
+            }
+            if (allowFallback && err.code && UNAVAILABLE_PORT_CODES.has(err.code)) {
+              usedEphemeralPort = true
+              logger.warn(`OAuth callback port ${host}:${port} is unavailable (${err.code}); using an ephemeral port`)
+              resolveListen(listen(host, 0, false))
               server.close()
               return
             }
             rejectListen(
-              new OAuthServiceError(
-                `Failed to start OAuth callback server on ${host}:${this.config.port}: ${err.message}`,
-                err
-              )
+              new OAuthServiceError(`Failed to start OAuth callback server on ${host}:${port}: ${err.message}`, err)
             )
             server.close()
           })
 
-          server.listen(this.config.port, host)
+          server.listen(port, host)
         })
 
-      this.ready = Promise.all(this.config.hosts.map(listen)).then(() => undefined)
+      const [primaryHost, ...otherHosts] = this.config.hosts
+      this.ready = listen(primaryHost, this.config.port, this.config.fallbackToEphemeralPort === true).then(
+        async (port) => {
+          await Promise.all(otherHosts.map((host) => listen(host, port, false)))
+          if (!usedEphemeralPort) return this.config.redirectUri
+          const redirectUri = new URL(this.config.redirectUri)
+          redirectUri.port = String(port)
+          return redirectUri.toString()
+        }
+      )
       void this.ready.catch(settleReject)
 
       const handleAbort = () => {

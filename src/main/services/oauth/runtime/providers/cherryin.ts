@@ -52,7 +52,9 @@ export const cherryInOAuthProvider = {
     hosts: ['127.0.0.1'],
     port: CHERRYIN_CONFIG.CALLBACK_PORT,
     path: CHERRYIN_CONFIG.CALLBACK_PATH,
-    redirectUri: CHERRYIN_CONFIG.REDIRECT_URI
+    redirectUri: CHERRYIN_CONFIG.REDIRECT_URI,
+    // Hydra matches loopback redirects by path only, so a reserved 29873 need not block sign-in.
+    fallbackToEphemeralPort: true
   },
   matchesSignInContext: (current, requested) =>
     current.oauthServer === requested.oauthServer && current.apiHost === requested.apiHost,

@@ -98,15 +98,22 @@ export class PkceOAuthClient {
     return { authUrl: url.toString(), state, codeVerifier }
   }
 
-  /** Exchange an authorization `code` (+ its PKCE verifier) for tokens. */
-  exchangeCode(code: string, codeVerifier: string): Promise<OAuthTokenResponse> {
+  /**
+   * Exchange an authorization `code` (+ its PKCE verifier) for tokens. Pass the
+   * redirect URI the code was issued for when it differs from the configured one.
+   */
+  exchangeCode(
+    code: string,
+    codeVerifier: string,
+    redirectUri: string = this.config.redirectUri
+  ): Promise<OAuthTokenResponse> {
     return this.postToken(
       {
         grant_type: 'authorization_code',
         client_id: this.config.clientId,
         code,
         code_verifier: codeVerifier,
-        redirect_uri: this.config.redirectUri
+        redirect_uri: redirectUri
       },
       'Failed to exchange code for token'
     )

@@ -55,12 +55,19 @@ export interface OAuthTokenStore {
 
 export interface LoopbackCallbackConfig {
   /** Loopback hosts to bind, in priority order (e.g. ['127.0.0.1', '::1']). */
-  hosts: readonly string[]
+  hosts: readonly [string, ...string[]]
   port: number
   /** Callback path the provider redirects to (e.g. '/auth/callback'). */
   path: string
   /** Full redirect URI registered with the provider's OAuth client. */
   redirectUri: string
+  /**
+   * Listen on an OS-assigned port when `port` is taken or reserved (Windows reserves
+   * ranges for Hyper-V/WSL). Enable only for authorization servers that accept any
+   * loopback port for the registered path (RFC 8252 §7.3). The first host picks the
+   * port; the other hosts bind the same one.
+   */
+  fallbackToEphemeralPort?: boolean
 }
 
 export interface OAuthRuntimeProviderContext {

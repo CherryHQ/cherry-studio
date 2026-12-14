@@ -1,4 +1,5 @@
-import type { Server } from 'node:http'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
@@ -93,6 +94,31 @@ describe('LoopbackCallbackTransport', () => {
       blocked.close()
       await fetch(`http://127.0.0.1:${port}/callback?code=ok&state=expected`)
       await first
+    }
+  })
+
+  it('moves to an ephemeral port and reports its redirect URI when fallback is enabled', async () => {
+    const occupant = createServer()
+    await new Promise<void>((resolve) => occupant.listen(0, '127.0.0.1', resolve))
+    const takenPort = (occupant.address() as AddressInfo).port
+    const moved = new LoopbackCallbackTransport({
+      ...CONFIG,
+      port: takenPort,
+      redirectUri: `http://127.0.0.1:${takenPort}/callback`,
+      fallbackToEphemeralPort: true
+    })
+    try {
+      const code = moved.waitForAuthorizationCode('expected', AbortSignal.timeout(5000))
+      const redirectUri = new URL(await moved.ready)
+      expect(redirectUri.port).not.toBe(String(takenPort))
+      expect(redirectUri.pathname).toBe('/callback')
+
+      const res = await fetch(`${redirectUri.origin}/callback?code=moved&state=expected`)
+      expect(res.status).toBe(200)
+      await expect(code).resolves.toBe('moved')
+    } finally {
+      moved.close()
+      occupant.close()
     }
   })
 

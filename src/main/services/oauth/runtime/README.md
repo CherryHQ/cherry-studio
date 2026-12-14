@@ -119,6 +119,10 @@ worth doing until a real second consumer appears (YAGNI):
 
 CherryIN uses `http://127.0.0.1:29873/oauth/callback`. Register this exact URI in
 Hydra before releasing the client. The listener must bind before the browser opens.
+When 29873 is taken or reserved (Windows reserves port ranges for Hyper-V and WSL),
+the transport listens on an OS-assigned port instead (`fallbackToEphemeralPort`).
+The authorize request and token exchange then use that port. Hydra accepts any port
+for a registered loopback redirect URI with the same path (RFC 8252 §7.3).
 `cherryin.sign_in` returns provisioned API keys only to the initiating window after
 token storage; access and refresh tokens remain in the main process. Other
 windows may observe completion through `oauth.sign_in.attach`, which returns only

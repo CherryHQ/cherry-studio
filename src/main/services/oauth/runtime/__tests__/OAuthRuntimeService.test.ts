@@ -1,6 +1,8 @@
 import { shell } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+const { REDIRECT_URI } = vi.hoisted(() => ({ REDIRECT_URI: 'http://127.0.0.1/cb' }))
+
 const h = vi.hoisted(() => {
   const providerStore = new Map<string, { authConfig?: unknown; isEnabled?: boolean }>()
   const refreshMock = vi.fn()
@@ -21,7 +23,7 @@ const h = vi.hoisted(() => {
     // One controllable fake OAuth client shared by every provider definition.
     clientMock,
     transportMock: {
-      ready: Promise.resolve(),
+      ready: Promise.resolve(REDIRECT_URI),
       tryAcquire: vi.fn(() => true),
       waitForAuthorizationCode: vi
         .fn<(state: string, signal: AbortSignal) => Promise<string>>()
@@ -61,14 +63,14 @@ vi.mock('../providerDefinitions', () => ({
       providerId: 'codex',
       clientId: 'codex-client',
       clearDisablesProvider: true,
-      transport: { hosts: ['127.0.0.1'], port: 0, path: '/cb', redirectUri: 'http://127.0.0.1/cb' },
+      transport: { hosts: ['127.0.0.1'], port: 0, path: '/cb', redirectUri: REDIRECT_URI },
       createClient: (context?: { signal?: AbortSignal }) => h.createClientMock(context),
       extractAccountId: () => null
     },
     cherryin: {
       providerId: 'cherryin',
       clientId: 'cherryin-client',
-      transport: { hosts: ['127.0.0.1'], port: 0, path: '/cb', redirectUri: 'http://127.0.0.1/cb' },
+      transport: { hosts: ['127.0.0.1'], port: 0, path: '/cb', redirectUri: REDIRECT_URI },
       createClient: () => h.clientMock,
       afterPersistTokens: (tokenData: unknown, context: unknown) => h.afterPersistMock(tokenData, context)
     }
@@ -108,7 +110,7 @@ describe('OAuthRuntimeService', () => {
     h.transportMock.tryAcquire.mockReset().mockReturnValue(true)
     h.transportMock.waitForAuthorizationCode.mockReset().mockResolvedValue('auth-code')
     h.transportMock.close.mockReset()
-    h.transportMock.ready = Promise.resolve()
+    h.transportMock.ready = Promise.resolve(REDIRECT_URI)
     vi.mocked(shell.openExternal).mockReset().mockResolvedValue()
     service = new TestOAuthRuntimeService()
     service.initializeForTest()
@@ -116,8 +118,8 @@ describe('OAuthRuntimeService', () => {
 
   it('does not open the browser until the callback port is listening', async () => {
     let listening!: () => void
-    h.transportMock.ready = new Promise<void>((resolve) => {
-      listening = resolve
+    h.transportMock.ready = new Promise<string>((resolve) => {
+      listening = () => resolve(REDIRECT_URI)
     })
     h.clientMock.exchangeCode.mockResolvedValue({ access_token: 'token' })
     const login = service.signIn('win-1', 'codex', 'ready-test')
