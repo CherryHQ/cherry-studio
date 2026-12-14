@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, type IpcMainEvent, nativeImage, nativeTheme } from 'electron'
+import { BrowserWindow, ipcMain, type IpcMainEvent, nativeTheme } from 'electron'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
@@ -14,16 +14,7 @@ import type { WindowId } from '@shared/ipc/types'
 import { IpcChannel } from '@shared/IpcChannel'
 import type { SubWindowInitData } from '@shared/types/subWindow'
 
-import iconPath from '../../../build/icon.png?asset'
-
 const logger = loggerService.withContext('SubWindowService')
-
-// Mirrors MainWindowService: Linux (especially Wayland) needs a NativeImage here —
-// a raw string path silently fails to populate the task switcher / taskbar icon
-// after packaging. macOS ignores the icon field (Dock reads the .app bundle);
-// Windows reads the taskbar icon from the exe manifest. So we only materialize
-// one on Linux and only pass it through on Linux; the field is omitted otherwise.
-const linuxIcon = isLinux ? nativeImage.createFromPath(iconPath) : undefined
 
 /** Default content-size cache for SubWindow (must match windowRegistry width/height) */
 const SUB_WINDOW_DEFAULT_WIDTH = 800
@@ -210,7 +201,6 @@ export class SubWindowService extends BaseService {
       title: title || 'Cherry Studio Tab',
       darkTheme: dark,
       ...(!isMac && { backgroundColor: dark ? '#181818' : '#FFFFFF' }),
-      ...(isLinux && { icon: linuxIcon }),
       ...(hasPosition && { x, y }),
       webPreferences: { zoomFactor }
     }

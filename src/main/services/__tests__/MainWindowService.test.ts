@@ -181,7 +181,6 @@ vi.mock('electron', () => ({
   },
   dialog: { showMessageBox: vi.fn() },
   BrowserWindow: { fromWebContents: vi.fn() },
-  nativeImage: { createFromPath: vi.fn(() => ({})) },
   nativeTheme: { shouldUseDarkColors: false, on: vi.fn(), removeListener: vi.fn() },
   session: { fromPartition: sessionFromPartitionMock, defaultSession: defaultSessionMock },
   shell: { openExternal: vi.fn(), openPath: vi.fn() },
@@ -197,9 +196,6 @@ vi.mock('@main/utils/windowUtil', () => ({
 
 vi.mock('../ContextMenu', () => ({ contextMenu: { contextMenu: vi.fn() } }))
 vi.mock('../../utils/externalUrlSafety', () => ({ isSafeExternalUrl: vi.fn(() => false) }))
-
-// `?asset` import resolves to a string at build time; in tests we just stub the path.
-vi.mock('../../../../build/icon.png?asset', () => ({ default: '/mock/icon.png' }))
 
 // BaseService.ipcHandle/ipcOn/registerDisposable rely on real ipc internals; bypass them here.
 vi.mock('@main/core/lifecycle', async () => {

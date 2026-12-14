@@ -39,7 +39,7 @@ export const DEFAULT_WINDOW_CONFIG: WindowOptions = {
 export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata>> = {
   // Main application window — singleton primary surface.
   // Managed by MainWindowService: dynamic options (theme-driven backgroundColor /
-  // backgroundMaterial / frame / icon / zoomFactor) are injected via wm.open({ options }).
+  // backgroundMaterial / frame / zoomFactor) are injected via wm.open({ options }).
   // Window position/size/maximized are restored by WindowManager via `rememberBounds`
   // (no longer injected by the service). showMode 'manual' lets MainWindowService decide
   // first show in the ready-to-show handler (so tray-on-launch can suppress it).
@@ -82,8 +82,7 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
           titleBarStyle: 'hidden',
           titleBarOverlay: { height: 44 }
         }
-        // linux: WCO vs system frame honors `app.use_system_title_bar`, icon is nativeImage
-        //        → both injected via args.options
+        // On Linux, args.options selects WCO or the system frame based on `app.use_system_title_bar`.
       },
       webPreferences: {
         contextIsolation: true,
@@ -248,7 +247,6 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
           // these static options only. Overlay colors follow the theme via SubWindowService.
           titleBarStyle: 'hidden',
           titleBarOverlay: { height: SUB_WINDOW_TITLE_BAR_HEIGHT }
-          // icon is a nativeImage (required for Wayland task switcher) → injected via args.options
         }
       },
       webPreferences: {
@@ -272,7 +270,6 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
     // NOTE: Fields intentionally NOT set here, injected per-call via wm.open({ options }):
     //   - title (per-tab dynamic)
     //   - backgroundColor / darkTheme (theme snapshot at create time)
-    //   - icon (Linux-only nativeImage; see SubWindowService.linuxIcon — mac/Windows omit)
     //   - x / y (only when Tab_Detach payload carries a drop position)
     //   - zoomFactor (PreferenceService snapshot at open; pre-warmed standbys are
     //     re-applied at pop — see SubWindowService.createWindow)
