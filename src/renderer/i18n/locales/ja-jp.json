@@ -1010,6 +1010,7 @@
   "chat.input.tools.reveal_in_file_manager": "ファイルマネージャーで表示",
   "chat.input.tools.reveal_in_finder": "Finderで表示",
   "chat.input.translating": "翻訳中...",
+  "chat.input.unsupported_audio_file": "このモデルはエンコード前に 37.5 MiB 未満の MP3、WAV、OGG 音声に対応しています。対応形式の小さいファイルを選択してください。",
   "chat.input.upload.attachment": "添付ファイルをアップロード",
   "chat.input.upload.document_only": "文書のみ",
   "chat.input.upload.image_not_supported": "このモデルは画像のアップロードに対応していません。ドキュメントのみです。",
