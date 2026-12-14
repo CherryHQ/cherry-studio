@@ -521,6 +521,8 @@
   "agent.session.workspace_selector.select_failed": "Nie udało się wybrać folderu.",
   "agent.session.workspace_status.inaccessible": "Ścieżka obszaru roboczego jest niedostępna: {{path}}",
   "agent.session_delivery.from": "Od {{agent}} / {{session}}",
+  "agent.session_delivery.scheduled_run.label": "Raport z zaplanowanego zadania {{task}} · {{time}}",
+  "agent.session_delivery.scheduled_run.open": "Pokaż uruchomienie",
   "agent.session_delivery.status.accepted": "Zaakceptowano",
   "agent.session_delivery.status.consumed": "Wykorzystano",
   "agent.session_delivery.status.delivering": "Dostarczanie",

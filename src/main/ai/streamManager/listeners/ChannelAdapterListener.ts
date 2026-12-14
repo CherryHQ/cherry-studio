@@ -27,12 +27,6 @@ export class ChannelAdapterListener implements StreamListener {
   constructor(
     private readonly adapter: ChannelAdapter,
     private readonly platformChatId: string,
-    /**
-     * Skip the generic `Error: …` channel message on failure. Scheduled-task runs
-     * deliver a richer `[Task failed] …` summary themselves (see `runAgentTask`), so
-     * leaving this on would double-notify every subscribed channel.
-     */
-    private readonly suppressErrorMessage = false,
     /** Response context for the inbound message, including thread placement where supported. */
     private readonly responseOptions?: SendMessageOptions
   ) {
@@ -119,10 +113,8 @@ export class ChannelAdapterListener implements StreamListener {
     this.settle()
     try {
       const error = sanitizeChannelOutput(result.error.message ?? t('common.channel_message_processing_error')).text
-      const handled = await this.adapter.onStreamError(this.platformChatId, error, this.responseOptions, {
-        suppressDelivery: this.suppressErrorMessage
-      })
-      if (!handled && !this.suppressErrorMessage) {
+      const handled = await this.adapter.onStreamError(this.platformChatId, error, this.responseOptions)
+      if (!handled) {
         await this.deliver(t('common.channel_error', { error }))
       }
     } catch (err) {

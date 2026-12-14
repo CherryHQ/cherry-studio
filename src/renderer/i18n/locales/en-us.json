@@ -503,6 +503,8 @@
   "agent.session.workspace_selector.select_failed": "Failed to select folder.",
   "agent.session.workspace_status.inaccessible": "Workspace path is not accessible: {{path}}",
   "agent.session_delivery.from": "From {{agent}} / {{session}}",
+  "agent.session_delivery.scheduled_run.label": "Report from scheduled task {{task}} · {{time}}",
+  "agent.session_delivery.scheduled_run.open": "View run",
   "agent.session_delivery.status.accepted": "Accepted",
   "agent.session_delivery.status.consumed": "Consumed",
   "agent.session_delivery.status.delivering": "Delivering",

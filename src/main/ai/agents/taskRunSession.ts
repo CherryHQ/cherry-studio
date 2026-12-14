@@ -28,6 +28,8 @@ export type TaskRunSession = {
   session: AgentSessionEntity
   /** Where an existing-session run's context came from; null for other runs. */
   context: AgentTaskRunContext | null
+  /** The conversation an existing-session run reports to; null for other runs. */
+  boundSessionId: string | null
 }
 
 export async function openTaskRunSession(params: {
@@ -43,7 +45,8 @@ export async function openTaskRunSession(params: {
   if (!reuseBinding) {
     return {
       session: agentSessionService.create({ agentId: agent.id, name, workspace }, 'background', scheduleId),
-      context: null
+      context: null,
+      boundSessionId: null
     }
   }
 
@@ -54,7 +57,7 @@ export async function openTaskRunSession(params: {
     const sessionId = await application
       .get('AgentSessionRuntimeService')
       .forkSession(bound.id, point.messageId, { taskId: reuseBinding.scheduleId, name })
-    return { session: agentSessionService.getById(sessionId), context: { source: 'fork' } }
+    return { session: agentSessionService.getById(sessionId), context: { source: 'fork' }, boundSessionId: bound.id }
   } catch (error) {
     // A cancelled run stops here instead of opening another session to start over.
     signal.throwIfAborted()
@@ -114,5 +117,5 @@ function openFreshRun(
     )
   )
   agentSessionService.notifyReadModelChange([id], 'membership')
-  return { session: agentSessionService.getById(id), context: { source: 'fresh', reason } }
+  return { session: agentSessionService.getById(id), context: { source: 'fresh', reason }, boundSessionId: bound.id }
 }

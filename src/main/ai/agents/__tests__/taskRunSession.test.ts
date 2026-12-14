@@ -112,9 +112,10 @@ describe('openTaskRunSession', () => {
   })
 
   it('runs a new-session task in a background session with its own workspace and no context source', async () => {
-    const { session, context } = await open(false)
+    const { session, context, boundSessionId } = await open(false)
 
     expect(context).toBeNull()
+    expect(boundSessionId).toBeNull()
     expect(row(session.id)).toMatchObject({ type: 'background', taskId, isTaskReuseTarget: false })
     expect(session.workspace.type).toBe('system')
     expect(mocks.forkPoint).not.toHaveBeenCalled()
@@ -130,8 +131,9 @@ describe('openTaskRunSession', () => {
     )
     mocks.forkSession.mockResolvedValue(forked.id)
 
-    const { session, context } = await open(true)
+    const { session, context, boundSessionId } = await open(true)
 
+    expect(boundSessionId).toBe('bound')
     expect(mocks.forkPoint).toHaveBeenCalledWith('bound', 'pi-durable')
     expect(mocks.forkSession).toHaveBeenCalledWith('bound', 'reply-7', { taskId, name: 'Digest' })
     expect(context).toEqual({ source: 'fork' })
@@ -149,9 +151,10 @@ describe('openTaskRunSession', () => {
       mocks.forkPoint.mockReturnValue(forkPoint)
       if (forkFails) mocks.forkSession.mockRejectedValue(new Error('native fork failed'))
 
-      const { session, context } = await open(true)
+      const { session, context, boundSessionId } = await open(true)
 
       expect(context).toEqual({ source: 'fresh', reason })
+      expect(boundSessionId).toBe('bound')
       expect(session.id).not.toBe('bound')
       expect(row(session.id)).toMatchObject({
         type: 'background',
@@ -190,9 +193,10 @@ describe('openTaskRunSession', () => {
   it('binds a new conversation when the bound one is gone, then starts fresh from it', async () => {
     mocks.forkPoint.mockReturnValue({ reason: 'no-forkable-reply' })
 
-    const { session, context } = await open(true)
+    const { session, context, boundSessionId } = await open(true)
 
     const [bound] = mocks.bindTaskSessionReuse.mock.calls.map((call) => (call as unknown as [{ sessionId: string }])[0])
+    expect(boundSessionId).toBe(bound.sessionId)
     expect(row(bound.sessionId)).toMatchObject({ type: 'conversation', taskId })
     expect(context).toEqual({ source: 'fresh', reason: 'no-forkable-reply' })
     expect(row(session.id)).toMatchObject({ type: 'background', workspaceId: row(bound.sessionId).workspaceId })

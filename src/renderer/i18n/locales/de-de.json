@@ -503,6 +503,8 @@
   "agent.session.workspace_selector.select_failed": "Ordnerauswahl fehlgeschlagen.",
   "agent.session.workspace_status.inaccessible": "Arbeitsbereichspfad ist nicht zugänglich: {{path}}",
   "agent.session_delivery.from": "Von {{agent}} / {{session}}",
+  "agent.session_delivery.scheduled_run.label": "Bericht der geplanten Aufgabe {{task}} · {{time}}",
+  "agent.session_delivery.scheduled_run.open": "Ausführung anzeigen",
   "agent.session_delivery.status.accepted": "Angenommen",
   "agent.session_delivery.status.consumed": "Verarbeitet",
   "agent.session_delivery.status.delivering": "Wird zugestellt",

@@ -503,6 +503,8 @@
   "agent.session.workspace_selector.select_failed": "Échec de la sélection du dossier.",
   "agent.session.workspace_status.inaccessible": "Le chemin de l'espace de travail n'est pas accessible : {{path}}",
   "agent.session_delivery.from": "De {{agent}} / {{session}}",
+  "agent.session_delivery.scheduled_run.label": "Rapport de la tâche planifiée {{task}} · {{time}}",
+  "agent.session_delivery.scheduled_run.open": "Voir l'exécution",
   "agent.session_delivery.status.accepted": "Accepté",
   "agent.session_delivery.status.consumed": "Traité",
   "agent.session_delivery.status.delivering": "En cours de livraison",

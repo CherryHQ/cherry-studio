@@ -503,6 +503,8 @@
   "agent.session.workspace_selector.select_failed": "Impossibile selezionare la cartella.",
   "agent.session.workspace_status.inaccessible": "Il percorso dell'area di lavoro non è accessibile: {{path}}",
   "agent.session_delivery.from": "Da {{agent}} / {{session}}",
+  "agent.session_delivery.scheduled_run.label": "Report dell'attività pianificata {{task}} · {{time}}",
+  "agent.session_delivery.scheduled_run.open": "Visualizza esecuzione",
   "agent.session_delivery.status.accepted": "Accettato",
   "agent.session_delivery.status.consumed": "Elaborato",
   "agent.session_delivery.status.delivering": "Consegna in corso",

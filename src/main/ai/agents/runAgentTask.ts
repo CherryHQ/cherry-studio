@@ -12,6 +12,11 @@
  * starts, so the run log keeps the link when the fire fails, times out, or is
  * cancelled; the bound conversation is read from the constrained relation,
  * never from there (job rows are GC'd).
+ *
+ * A completed run with a report delivers it as a session delivery: to the
+ * bound conversation, or to a new conversation that shares the run's
+ * workspace. The receiving Agent relays it in one turn, and that relay reply,
+ * not the run's stream, is what the task's channels receive.
  */
 
 import { application } from '@application'
@@ -33,11 +38,13 @@ import { pauseHeartbeatSchedule } from '@main/ai/agents/heartbeatSchedule'
 import { frameScheduledTrigger } from '@main/ai/agents/scheduledTriggerFraming'
 import { readTaskRunResult } from '@main/ai/agents/taskRunResult'
 import { openTaskRunSession } from '@main/ai/agents/taskRunSession'
-import { ChannelAdapterListener, startAgentSessionRun, type StreamListener } from '@main/ai/streamManager'
+import { startAgentSessionRun, type StreamListener } from '@main/ai/streamManager'
 import type { JobContext } from '@main/core/job/types'
 import { isHeartbeatEnabled } from '@shared/ai/agentHeartbeat'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import type { AgentSessionScheduledRun } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 
@@ -189,7 +196,7 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     currentReuse.enabled &&
     currentReuse.revision === expectedReuseRevision
   const reuseBinding = reuseIsCurrent && scheduleId ? { scheduleId, reuseRevision: expectedReuseRevision } : null
-  const { session, context } = await openTaskRunSession({
+  const { session, context, boundSessionId } = await openTaskRunSession({
     agent,
     scheduleId,
     name: taskName ?? 'Scheduled task',
@@ -208,14 +215,6 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
   const trustedNotifyChannels = subscribedChannels
     .map((channel) => ({ id: channel.id, type: channel.type }))
     .sort((left, right) => left.id.localeCompare(right.id))
-  const channelManager = application.get('ChannelManager')
-  const channelListeners: StreamListener[] = subscribedChannels.flatMap((channel) => {
-    const adapter = channelManager.getAdapter(channel.id)
-    if (!adapter) return []
-    // Suppress the listener's generic `Error: …` — `notifyTaskError` below sends a richer
-    // `[Task failed]` summary to the same chats, so leaving it on would double-notify.
-    return adapter.notifyChatIds.map((chatId) => new ChannelAdapterListener(adapter, chatId, true))
-  })
 
   const { signal: runSignal, dispose, timedOut } = makeRunSignal(ctx.signal, timeoutMinutes)
   const startTimeMs = Date.now()
@@ -233,8 +232,7 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     if (!completionActive) return
     completionActive = false
     // `startRuntimeTurn` carries ordinary listeners into a queued successor. Remove this fire's
-    // task/channel listeners synchronously, before the later runtime terminal listener can launch it.
-    for (const listener of channelListeners) application.get('AiStreamManager').removeListener(topicId, listener.id)
+    // task listener synchronously, before the later runtime terminal listener can launch it.
     application.get('AiStreamManager').removeListener(topicId, `agent-task:${scheduleId ?? ctx.jobId}`)
     settle()
   }
@@ -242,8 +240,6 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     id: `agent-task:${scheduleId ?? ctx.jobId}`,
     ownsTaskResult: true,
     onChunk() {},
-    // Stream manager already snapshots and invokes every listener, including the
-    // channel sinks. Re-invoking them here delivered each cron result twice.
     onDone(result) {
       complete(() =>
         resolveExecution(result.finalMessage?.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])) ?? [])
@@ -282,7 +278,6 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
   const onRunAbort = () => {
     if (!completionActive) return
     completionActive = false
-    for (const listener of channelListeners) application.get('AiStreamManager').removeListener(topicId, listener.id)
     application.get('AiStreamManager').removeListener(topicId, sentinel.id)
     const reason = runSignal.reason
     application
@@ -302,7 +297,7 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     const started = await startAgentSessionRun({
       sessionId: session.id,
       userParts: [{ type: 'text', text: effectivePrompt }],
-      listeners: [sentinel, ...channelListeners],
+      listeners: [sentinel],
       headless: true,
       autoApproveHeadlessTools: true,
       trustedNotifyChannels,
@@ -342,11 +337,84 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
   }
 
   const result = readTaskRunResult(replyParts)
+  if (result.report && scheduleId && !isHeartbeat) {
+    deliverReport({
+      agentId,
+      runSession: session,
+      boundSessionId,
+      taskName: taskName ?? 'Scheduled task',
+      report: result.report,
+      scheduledRun: {
+        taskId: scheduleId,
+        runId: ctx.jobId,
+        firedAt: new Date(jobSnapshot?.scheduledAt ?? startTimeMs).toISOString()
+      }
+    })
+  }
   return {
     kind: 'executed',
     result: (result.summary ?? result.report ?? '').slice(0, 200) || 'Completed',
     summary: result.summary
   }
+}
+
+/**
+ * Deliver a run's report to the bound conversation, or to a new conversation in the run's
+ * workspace. A failed acceptance leaves the run completed and records the report as undelivered.
+ */
+function deliverReport(params: {
+  agentId: string
+  runSession: AgentSessionEntity
+  boundSessionId: string | null
+  taskName: string
+  report: string
+  scheduledRun: AgentSessionScheduledRun
+}): void {
+  const { agentId, runSession, boundSessionId, report, scheduledRun } = params
+  const delivery = application.get('AgentSessionDeliveryService')
+  try {
+    if (boundSessionId) {
+      delivery.accept({
+        senderAgentId: agentId,
+        senderSessionId: runSession.id,
+        receiverSessionId: boundSessionId,
+        content: report,
+        replyPolicy: 'none',
+        scheduledRun
+      })
+      return
+    }
+    delivery.acceptWithNewSession({
+      senderAgentId: agentId,
+      senderSessionId: runSession.id,
+      sessionName: `${params.taskName} · ${formatFireTime(scheduledRun.firedAt)}`,
+      workspace: { type: 'shared', workspaceId: runSession.workspaceId },
+      environmentId: runSession.environmentId ?? null,
+      content: report,
+      replyPolicy: 'none',
+      scheduledRun
+    })
+  } catch (error) {
+    logger.warn('Failed to deliver the task run report', {
+      taskId: scheduledRun.taskId,
+      runId: scheduledRun.runId,
+      boundSessionId,
+      error
+    })
+    try {
+      application
+        .get('DbService')
+        .withWriteTx((tx) => agentTaskRunService.recordReportOutcomeTx(tx, scheduledRun.runId, 'undelivered'))
+    } catch (auditError) {
+      logger.warn('Failed to record the undelivered task run report', { runId: scheduledRun.runId, error: auditError })
+    }
+  }
+}
+
+function formatFireTime(iso: string): string {
+  const date = new Date(iso)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
 /** Best effort: the settled outcome links the session and its context again from job metadata. */

@@ -48,6 +48,8 @@ const mocks = vi.hoisted(() => ({
   purgeSystemWorkspace: vi.fn(),
   withDispatchLock: vi.fn(),
   hasUnsettledTopicWork: vi.fn(),
+  getSubscribedChannels: vi.fn(),
+  getAdapter: vi.fn(),
   logger: {
     info: vi.fn(),
     warn: vi.fn(),
@@ -88,6 +90,10 @@ vi.mock('@data/services/AgentSessionMessageService', () => ({
     listRuntimeResumeTokensBySession: mocks.listRuntimeResumeTokensBySession,
     resolveCrashOrphanedMessages: mocks.resolveCrash
   }
+}))
+
+vi.mock('@data/services/AgentChannelService', () => ({
+  agentChannelService: { getSubscribedChannels: mocks.getSubscribedChannels }
 }))
 
 vi.mock('@main/ai/runtime/agentSessionWorkspace', () => ({
@@ -223,6 +229,7 @@ vi.mock('@application', () => ({
         }
       if (name === 'ChannelManager')
         return {
+          getAdapter: mocks.getAdapter,
           pause: () => ({ dispose() {} }),
           reconcileAgent() {},
           listActiveWork: () => [],
@@ -437,6 +444,52 @@ describe('AgentSessionDeliveryService', () => {
     expect(mocks.claim).toHaveBeenCalledWith({}, 'target', 'delivery-1', 'assistant-1')
     expect(mocks.publishDispatchChanges).toHaveBeenCalledWith('target', [accepted, assistant])
     expect(mocks.send).toHaveBeenCalledOnce()
+  })
+
+  // AC15: a run's report reaches the task's channels as the relay reply of the receiving Agent.
+  it('streams the relay turn of a scheduled run report to the channels the task subscribes for its Agent', async () => {
+    const service = new AgentSessionDeliveryService()
+    await service._doInit()
+    const report = {
+      ...accepted,
+      delivery: {
+        ...accepted.delivery,
+        receiver: { agentId: 'agent-1', sessionId: 'target' },
+        scheduledRun: { taskId: 'task-1', runId: 'run-1', firedAt: now }
+      }
+    }
+    mocks.getMessage.mockReturnValue(report)
+    mocks.listAccepted.mockReturnValueOnce([report]).mockReturnValue([])
+    mocks.getSubscribedChannels.mockReturnValue([
+      { id: 'ch-1', agentId: 'agent-1' },
+      { id: 'ch-other-agent', agentId: 'agent-2' }
+    ])
+    mocks.getAdapter.mockImplementation((channelId: string) =>
+      channelId === 'ch-1' ? { channelId, notifyChatIds: ['chat-1', 'chat-2'] } : undefined
+    )
+
+    service.kick('target')
+    await service.drainInFlight({ timeoutMs: 100 })
+
+    expect(mocks.getSubscribedChannels).toHaveBeenCalledWith('task-1')
+    expect(mocks.getAdapter).not.toHaveBeenCalledWith('ch-other-agent')
+    const [{ listeners }] = mocks.send.mock.calls[0] as [{ listeners: Array<{ id: string }> }]
+    expect(listeners.map((listener) => listener.id)).toEqual([
+      'channel:ch-1:chat-1:unthreaded',
+      'channel:ch-1:chat-2:unthreaded'
+    ])
+  })
+
+  it('streams an ordinary delivery to no channel', async () => {
+    const service = new AgentSessionDeliveryService()
+    await service._doInit()
+    mocks.listAccepted.mockReturnValueOnce([accepted]).mockReturnValue([])
+
+    service.kick('target')
+    await service.drainInFlight({ timeoutMs: 100 })
+
+    expect(mocks.getSubscribedChannels).not.toHaveBeenCalled()
+    expect(mocks.send).toHaveBeenCalledWith(expect.objectContaining({ listeners: [] }))
   })
 
   it('starts a native CLI delivery without treating its runtime identity as a configured model', async () => {

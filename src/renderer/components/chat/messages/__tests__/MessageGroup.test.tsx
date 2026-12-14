@@ -1353,6 +1353,73 @@ describe('MessageGroup', () => {
     expect(screen.getByTestId('message-parts-content')).toBeVisible()
   })
 
+  // AC4: a run's report is written for the Agent; the user sees a marker linked to the run record.
+  it.each([
+    ['consumed', 'success', false, false],
+    ['failed', 'failed', true, false],
+    ['consumed', 'success', false, true]
+  ] as const)(
+    'renders a %s/%s scheduled run report as a marker without its text (failed: %s, multi-select: %s)',
+    (status, outcome, failed, multiSelect) => {
+      if (multiSelect) mocks.messageListSelection.mockReturnValue({ isMultiSelectMode: true, selectedMessageIds: [] })
+      const navigateToRoute = vi.fn()
+      mocks.messageListActions.mockReturnValue({ navigateToRoute, updateMessageUiState: vi.fn() })
+      mocks.settings.mockReturnValue({
+        multiModelMessageStyle: 'vertical',
+        gridColumns: 2,
+        gridPopoverTrigger: 'click',
+        messageFont: 'system',
+        fontSize: 14,
+        messageStyle: 'bubble',
+        showMessageOutline: false
+      })
+      const message = {
+        ...createMessage('report-1', 0, 'vertical'),
+        role: 'user',
+        delivery: {
+          version: 1,
+          scheduledRun: { taskId: 'task-1', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' },
+          sender: { agentId: 'agent-a', sessionId: 'run-session' },
+          receiver: { agentId: 'agent-a', sessionId: 'bound' },
+          senderSnapshot: { agentName: 'Agent A', sessionName: 'Digest' },
+          receiverSnapshot: { agentName: 'Agent A', sessionName: 'Bound' },
+          replyPolicy: 'none',
+          turnRef: null,
+          sourceMessageId: null,
+          outcome,
+          error: failed ? { code: 'TARGET_UNAVAILABLE', message: 'No model' } : null,
+          statusAt: new Date().toISOString(),
+          status,
+          inReplyTo: null
+        }
+      } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+
+      render(
+        <MessageGroup
+          messages={[message]}
+          partsByMessageId={{
+            'report-1': [{ type: 'text', text: 'PR #12 needs your review.' }] as CherryMessagePart[]
+          }}
+        />
+      )
+
+      expect(screen.queryByText(/PR #12 needs your review/)).not.toBeInTheDocument()
+      const marker = screen.getByTestId('scheduled-run-report-marker')
+      expect(marker).toHaveTextContent('agent.session_delivery.scheduled_run.label')
+      expect(screen.queryByTestId('delivered-agent-message')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('message-parts-content')).not.toBeInTheDocument()
+      expect(within(marker).queryByText('agent.session_delivery.status.failed') !== null).toBe(failed)
+
+      // Multi-select mode takes clicks for selection.
+      if (multiSelect) return
+      fireEvent.click(within(marker).getByRole('button', { name: 'agent.session_delivery.scheduled_run.open' }))
+      expect(navigateToRoute).toHaveBeenCalledWith({
+        path: '/app/scheduled-tasks',
+        query: { taskId: 'task-1', runId: 'run-1' }
+      })
+    }
+  )
+
   it('starts failed delivered agent messages expanded with failed badge', () => {
     mocks.settings.mockReturnValue({
       multiModelMessageStyle: 'vertical',

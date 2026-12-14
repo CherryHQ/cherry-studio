@@ -21,6 +21,8 @@ const {
   mockGetAdapter,
   mockStartRun,
   mockOpenRunSession,
+  mockAcceptDelivery,
+  mockAcceptWithNewSession,
   mockUpdateJobScheduleTx,
   mockSyncJobScheduleTimerById,
   mockAssertAgentStorageDirectory,
@@ -36,6 +38,8 @@ const {
       return { mode: 'started' as const }
     }),
     mockOpenRunSession: vi.fn(),
+    mockAcceptDelivery: vi.fn(),
+    mockAcceptWithNewSession: vi.fn(),
     mockUpdateJobScheduleTx: vi.fn(),
     mockSyncJobScheduleTimerById: vi.fn(),
     mockAssertAgentStorageDirectory: vi.fn(),
@@ -51,6 +55,7 @@ vi.mock('@application', async () => {
     ChannelManager: { getAdapter: mockGetAdapter },
     AiStreamManager: { abort: mockAbort, removeListener: mockRemoveListener },
     AgentJobsService: { syncHeartbeat: syncHeartbeatScheduleMock },
+    AgentSessionDeliveryService: { accept: mockAcceptDelivery, acceptWithNewSession: mockAcceptWithNewSession },
     // An untrusted agent directory pauses its heartbeat schedule.
     JobManager: {
       ...mod.defaultServiceInstances.JobManager,
@@ -73,7 +78,7 @@ vi.mock('@data/services/AgentService', () => ({
 }))
 vi.mock('@main/ai/agents/taskRunSession', () => ({ openTaskRunSession: mockOpenRunSession }))
 vi.mock('@data/services/AgentTaskRunService', () => ({
-  agentTaskRunService: { recordRunSessionTx: vi.fn() }
+  agentTaskRunService: { recordRunSessionTx: vi.fn(), recordReportOutcomeTx: vi.fn() }
 }))
 vi.mock('@data/services/JobScheduleService', () => ({
   jobScheduleService: { getById: vi.fn(), getByIdTx: vi.fn() }
@@ -235,6 +240,8 @@ describe('runAgentTask', () => {
     vi.mocked(jobScheduleService.getById).mockReset()
     vi.mocked(agentService.getAgent).mockReset()
     mockOpenRunSession.mockReset()
+    mockAcceptDelivery.mockReset()
+    mockAcceptWithNewSession.mockReset()
     vi.mocked(jobScheduleService.getByIdTx).mockReset()
     vi.mocked(readHeartbeat).mockReset()
     mockAssertAgentStorageDirectory.mockReset().mockResolvedValue(undefined)
@@ -534,122 +541,128 @@ describe('runAgentTask', () => {
     expect(agentTaskRunService.recordRunSessionTx).toHaveBeenCalledWith(expect.anything(), 'j1', 'sess-new', null)
   })
 
-  it('builds listeners only for subscribed channels owned by the task agent', async () => {
+  // AC15: channels receive the relay reply of the report's conversation, never the run's stream.
+  it.each(['done', 'paused'] as const)('sends nothing from a %s run stream to subscribed channels', async (end) => {
     vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot('s1'))
     vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
     vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-    mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null })
-    vi.mocked(agentChannelService.getSubscribedChannels).mockReturnValueOnce([
-      { id: 'ch-match', type: 'telegram', agentId: 'a1', isActive: true },
-      { id: 'ch-foreign', type: 'telegram', agentId: 'a2', isActive: true }
-    ] as never)
-
-    const adapter = {
-      channelId: 'ch-match',
-      connected: true,
-      notifyChatIds: ['chat-1'],
-      sendMessage: vi.fn(async () => {}),
-      onTextUpdate: vi.fn(async () => {}),
-      onStreamComplete: vi.fn(async () => true)
-    }
-    mockGetAdapter.mockReturnValue(adapter as never)
-
-    const promise = runAgentTask(makeCtx({ input: { agentId: 'a1', prompt: 'hi', timeoutMinutes: 0 } }))
-
-    await vi.waitFor(() => expect(mockStartRun).toHaveBeenCalled())
-    captured.listeners[0].onDone({ status: 'completed' })
-    await promise
-
-    expect(mockGetAdapter).toHaveBeenCalledTimes(1)
-    expect(mockGetAdapter).toHaveBeenCalledWith('ch-match')
-  })
-
-  // The stream manager snapshots listeners then invokes every onDone. The task sentinel
-  // must not fan the same terminal event out again — that double-delivers one cron result.
-  it('delivers a successful cron result to a subscribed channel exactly once', async () => {
-    vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot('s1'))
-    vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
-    vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-    mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null })
+    mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null, boundSessionId: null })
     vi.mocked(agentChannelService.getSubscribedChannels).mockReturnValueOnce([
       { id: 'ch1', type: 'telegram', agentId: 'a1', isActive: true }
     ] as never)
-
     const adapter = {
       channelId: 'ch1',
       connected: true,
       notifyChatIds: ['chat-1'],
-      sendMessage: vi.fn<(chatId: string, text: string) => Promise<void>>(async () => {}),
+      sendMessage: vi.fn(async () => {}),
       onTextUpdate: vi.fn(async () => {}),
       onStreamComplete: vi.fn(async () => false)
     }
     mockGetAdapter.mockReturnValue(adapter as never)
 
     const promise = runAgentTask(makeCtx({ input: { agentId: 'a1', prompt: 'hi', timeoutMinutes: 0 } }))
-
     await vi.waitFor(() => expect(mockStartRun).toHaveBeenCalled())
-    const chunk = { type: 'text-delta', delta: 'daily summary' }
-    for (const listener of captured.listeners) {
-      listener.onChunk?.(chunk)
+    const finalMessage = { id: 'reply', role: 'assistant', parts: [{ type: 'text', text: 'daily summary' }] }
+    if (end === 'done') {
+      captured.listeners[0].onDone({ status: 'success', finalMessage })
+      await promise
+    } else {
+      const rejected = expect(promise).rejects.toThrow('Task interrupted')
+      captured.listeners[0].onPaused({ status: 'paused', finalMessage })
+      await rejected
     }
-    const doneResult = {
-      status: 'success',
-      finalMessage: { id: 'reply', role: 'assistant', parts: [{ type: 'text', text: 'daily summary' }] }
-    }
-    await Promise.all(captured.listeners.map((listener) => Promise.resolve(listener.onDone?.(doneResult as never))))
 
-    await expect(promise).resolves.toEqual({ kind: 'executed', result: 'daily summary', summary: null })
-    expect(adapter.sendMessage).toHaveBeenCalledTimes(1)
-    expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', 'daily summary', undefined)
-    expect(adapter.onStreamComplete).toHaveBeenCalledTimes(1)
+    expect(captured.listeners).toHaveLength(1)
+    expect(adapter.sendMessage).not.toHaveBeenCalled()
+    expect(adapter.onStreamComplete).not.toHaveBeenCalled()
   })
 
-  it.each([undefined, 'user-requested', 'remote-cancel'])(
-    'settles paused cron runs without claiming success: %s',
-    async (reason) => {
+  describe('report delivery', () => {
+    const firedAt = '2026-05-20T00:00:00.000Z'
+    const result = (report: string | null) => JSON.stringify({ summary: 'Checked 3 PRs.', report })
+
+    async function completeRun(text: string, boundSessionId: string | null, prompt = 'hi') {
       vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot('s1'))
       vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
       vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-      mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null })
-      vi.mocked(agentChannelService.getSubscribedChannels).mockReturnValueOnce([
-        { id: 'ch1', type: 'telegram', agentId: 'a1', isActive: true }
-      ] as never)
-
-      const adapter = {
-        channelId: 'ch1',
-        connected: true,
-        notifyChatIds: ['chat-1'],
-        sendMessage: vi.fn<(chatId: string, text: string) => Promise<void>>(async () => {}),
-        onTextUpdate: vi.fn(async () => {}),
-        onStreamComplete: vi.fn(async () => false)
-      }
-      mockGetAdapter.mockReturnValue(adapter as never)
-
-      const ctx = makeCtx({ input: { agentId: 'a1', prompt: 'hi', timeoutMinutes: 0 } })
-      const promise = runAgentTask(ctx)
-
+      vi.mocked(readHeartbeat).mockResolvedValueOnce('check things')
+      mockOpenRunSession.mockResolvedValueOnce({
+        session: { ...makeSession('/ws/a'), environmentId: 'env-1' },
+        context: boundSessionId ? { source: 'fork' } : null,
+        boundSessionId
+      })
+      const promise = runAgentTask(makeCtx({ input: { agentId: 'a1', prompt, timeoutMinutes: 0 } }))
       await vi.waitFor(() => expect(mockStartRun).toHaveBeenCalled())
-      const chunk = { type: 'text-delta', delta: 'partial summary' }
-      for (const listener of captured.listeners) {
-        listener.onChunk?.(chunk)
-      }
-      const rejected = expect(promise).rejects.toThrow('Task interrupted')
-      const pausedResult = {
-        status: 'paused',
-        reason,
-        finalMessage: { id: 'reply', role: 'assistant', parts: [{ type: 'text', text: 'partial summary' }] }
-      }
-      await Promise.all(
-        captured.listeners.map((listener) => Promise.resolve(listener.onPaused?.(pausedResult as never)))
-      )
-
-      await rejected
-      expect(ctx.patchMetadata).toHaveBeenCalledWith({ taskResultStatus: reason ? 'cancelled' : 'interrupted' })
-      expect(adapter.sendMessage).toHaveBeenCalledTimes(1)
-      expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', 'partial summary\n\n_(Stopped)_', undefined)
-      expect(adapter.onStreamComplete).toHaveBeenCalledTimes(1)
+      captured.listeners[0].onDone({
+        status: 'success',
+        finalMessage: { id: 'reply', role: 'assistant', parts: text ? [{ type: 'text', text }] : [] }
+      })
+      return promise
     }
-  )
+
+    // AC4: an existing-session run reports to its bound conversation; the receiver relays it.
+    it('delivers the report of an existing-session run to the bound conversation', async () => {
+      await completeRun(result('PR #12 needs your review.'), 'bound-1')
+
+      expect(mockAcceptDelivery).toHaveBeenCalledWith({
+        senderAgentId: 'a1',
+        senderSessionId: 'sess-new',
+        receiverSessionId: 'bound-1',
+        content: 'PR #12 needs your review.',
+        replyPolicy: 'none',
+        scheduledRun: { taskId: 's1', runId: 'j1', firedAt }
+      })
+      expect(mockAcceptWithNewSession).not.toHaveBeenCalled()
+    })
+
+    // AC7: a new-session run's report creates its conversation in the run's workspace.
+    it('delivers the report of a new-session run to a new conversation in the run workspace', async () => {
+      await completeRun(result('PR #12 needs your review.'), null)
+
+      expect(mockAcceptWithNewSession).toHaveBeenCalledWith({
+        senderAgentId: 'a1',
+        senderSessionId: 'sess-new',
+        sessionName: expect.stringMatching(/^daily-summary · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/),
+        workspace: { type: 'shared', workspaceId: 'ws-1' },
+        environmentId: 'env-1',
+        content: 'PR #12 needs your review.',
+        replyPolicy: 'none',
+        scheduledRun: { taskId: 's1', runId: 'j1', firedAt }
+      })
+      expect(mockAcceptDelivery).not.toHaveBeenCalled()
+    })
+
+    // AC5: no report, no delivery and no conversation.
+    it.each([
+      ['a null report', result(null), 'bound-1'],
+      ['a null report of a new-session run', result(null), null],
+      ['an empty final reply', '', null]
+    ])('delivers nothing for %s', async (_case, text, boundSessionId) => {
+      await completeRun(text, boundSessionId)
+
+      expect(mockAcceptDelivery).not.toHaveBeenCalled()
+      expect(mockAcceptWithNewSession).not.toHaveBeenCalled()
+    })
+
+    it('delivers nothing from a heartbeat', async () => {
+      await completeRun(result('All good.'), null, '__heartbeat__')
+
+      expect(mockStartRun).toHaveBeenCalled()
+      expect(mockAcceptWithNewSession).not.toHaveBeenCalled()
+    })
+
+    it('completes a run whose report could not be accepted and records the report as undelivered', async () => {
+      mockAcceptDelivery.mockImplementationOnce(() => {
+        throw new Error('Target Session not found')
+      })
+
+      await expect(completeRun(result('PR #12 needs your review.'), 'bound-1')).resolves.toMatchObject({
+        kind: 'executed',
+        summary: 'Checked 3 PRs.'
+      })
+      expect(agentTaskRunService.recordReportOutcomeTx).toHaveBeenCalledWith(expect.anything(), 'j1', 'undelivered')
+    })
+  })
 
   it.each([
     [
@@ -683,9 +696,8 @@ describe('runAgentTask', () => {
     )
   })
 
-  // agents-jobs-4: on a non-abort error, a subscribed channel must be notified exactly
-  // once. The channel listener's generic `Error: …` is suppressed for task runs so only
-  // the richer `[Task failed]` summary from notifyTaskError is delivered (no double-send).
+  // agents-jobs-4: on a non-abort error, a subscribed channel gets exactly one `[Task failed]`
+  // summary, and a failed run delivers no report (AC5).
   it('notifies a subscribed channel exactly once on a non-abort run error', async () => {
     vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot('s1'))
     vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
@@ -716,9 +728,10 @@ describe('runAgentTask', () => {
 
     await expect(promise).rejects.toThrow('boom')
 
-    // Exactly one channel message, and it's the task-framed summary — not the bare `Error: …`.
-
-    expect(adapter.sendMessage.mock.calls[0][1]).not.toMatch(/^Error:/)
+    expect(adapter.sendMessage).toHaveBeenCalledTimes(1)
+    expect(adapter.sendMessage.mock.calls[0][1]).toMatch(/^\[Task failed\] daily-summary/)
+    expect(mockAcceptDelivery).not.toHaveBeenCalled()
+    expect(mockAcceptWithNewSession).not.toHaveBeenCalled()
   })
 
   // C2 (agents-jobs-1) + agents-jobs-7: aborting the run (JobManager cancel or

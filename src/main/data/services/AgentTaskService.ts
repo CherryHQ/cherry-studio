@@ -575,7 +575,9 @@ export class AgentTaskService {
   }
 
   private toTaskRunRecords(task: ScheduledTaskEntity, runs: AgentTaskRunRecord[]): TaskRunRecord[] {
-    const ids = [...new Set(runs.flatMap((run) => run.runSessionId ?? []))]
+    // A run's result is the conversation its report reached; runs from before reports ran in a conversation.
+    const resultSessionId = (run: AgentTaskRunRecord) => run.reportSessionId ?? run.runSessionId
+    const ids = [...new Set(runs.flatMap((run) => resultSessionId(run) ?? []))]
     const readable = new Set(
       ids.length === 0
         ? []
@@ -585,7 +587,7 @@ export class AgentTaskService {
     )
     return runs.flatMap((run): TaskRunRecord[] => {
       if (run.status === 'missed') return []
-      const sessionId = run.runSessionId
+      const sessionId = resultSessionId(run)
       return [
         {
           id: run.id,

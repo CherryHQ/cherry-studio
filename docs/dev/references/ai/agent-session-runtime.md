@@ -189,6 +189,24 @@ prompt turns, and Pi Durable through a root-only `onYield` hook that asks once m
 A final reply that is still not a valid result keeps its text as the report and
 stores no summary.
 
+A completed run with a report delivers it as a [cross-session delivery](#cross-session-delivery)
+from the run session, with `replyPolicy: 'none'` and a `scheduledRun` envelope
+discriminator naming the task, the run and the fire time. An existing-session run
+delivers to its bound conversation. A new-session run creates one ordinary conversation
+of the Agent, named after the task and the fire time, that references the run
+session's workspace and environment; the delivery is its first message. A null report
+or an empty final reply delivers nothing, and so does every run that did not
+complete. The receiving Agent relays the report in one turn. The renderer shows the
+delivery as a one-line marker linked to the run record, never the report text.
+
+The run's audit row links the delivery in the transaction that accepts it
+(`report: 'pending'`) and settles with the relay turn: `relayed` after a successful
+turn, otherwise `relay-failed`, which also covers a relay that failed admission and a
+conversation deleted before the relay. A report whose delivery is not accepted is
+`undelivered` and stays only in the run session. Channels
+the task subscribes for its Agent receive the relay reply; the run's own stream
+reaches no channel. A run failure still sends the `[Task failed]` notice.
+
 `AgentSessionService.listByCursor` also requires an internal `ordinary` or
 `all-conversations` scope. Desktop DataApi chooses ordinary discovery; remote
 session lists include scheduled-task conversations so their saved results remain
@@ -615,6 +633,11 @@ reply policy, optional display snapshots, result provenance, outcome, error, and
 timestamp live in the Main-authored `delivery` JSON. Names are display-only snapshots and never
 participate in routing or authorization.
 
+A scheduled task run's report also carries `scheduledRun` (`taskId`, `runId`,
+`firedAt`) in the envelope. Main frames it for the receiver as a report the user does
+not see, so the relay reply is what the user reads; the renderer reads the same
+field for its marker, so the marker survives deletion of the run session.
+
 Completion requests also retain a Main-private `deliveryReplyAnchor` in message
 data. Results and failure replies append to that sending branch's tip even if the
 caller later selects another branch. Public message reads omit this routing field.
@@ -774,12 +797,15 @@ execution is not exactly-once. There is no automatic replay after an ambiguous i
 there is no finite result-latency bound while the caller is blocked on interaction, and caller-side
 resubmission without a future idempotency key may create a distinct request.
 
-The Claude Code adapter prepends a versioned delivery envelope to the current SDK user input. Stable
+The Claude Code, Pi Durable and local runtime adapters (Codex, ACP and Cursor) prepend a versioned
+delivery envelope to the current user input. Stable
 delivery/content markers carry an unpredictable per-materialization boundary and an explicit notice
 that only the metadata is host-authored while the body is untrusted. Literal `system-reminder` tags
 are defanged without otherwise rewriting model-authored Unicode content. The envelope is
 informational context, not authority: database metadata remains the source of truth, and the random
-boundary prevents model text that imitates an envelope from changing trusted routing fields.
+boundary prevents model text that imitates an envelope from changing trusted routing fields. A
+scheduled run report adds a host-authored line telling the receiver that the user does not see the
+report.
 
 ## Starting the next runtime turn
 

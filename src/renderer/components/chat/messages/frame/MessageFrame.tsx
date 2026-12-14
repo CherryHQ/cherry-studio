@@ -126,8 +126,10 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const isApprovalAnchor = activityState.isApprovalAnchor
   const showMenuBar = !hideMenuBar && !isEditing && !isStreamTarget && !isApprovalAnchor
   const isDeliveredAgentMessage = isUserMessage && Boolean(message.delivery) && !isMultiSelectMode && !isEditing
+  // Every mode keeps the marker, so no layout falls back to showing the report text.
+  const scheduledRun = isUserMessage ? message.delivery?.scheduledRun : undefined
   const isUserBubbleMessage =
-    messageStyle === 'bubble' && isUserMessage && !isMultiSelectMode && !isDeliveredAgentMessage
+    messageStyle === 'bubble' && isUserMessage && !isMultiSelectMode && !isDeliveredAgentMessage && !scheduledRun
   const showAssistantFooterActions = showMenuBar && isAssistantMessage && message.isRunBoundary !== false
   const showUserFooterActions = showMenuBar && !isAssistantMessage && !isMultiSelectMode && !isUserBubbleMessage
   const keepAssistantFooterVisible = isLatestAssistantMessage || isMessageMenuOpen
@@ -336,7 +338,9 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       aria-disabled={isEditing ? true : undefined}
       ref={messageContainerRef}
       onClickCapture={handleMessageSelectClick}>
-      {isDeliveredAgentMessage && message.delivery ? (
+      {scheduledRun && message.delivery ? (
+        <ScheduledRunReportMarker message={message} delivery={message.delivery} scheduledRun={scheduledRun} />
+      ) : isDeliveredAgentMessage && message.delivery ? (
         <DeliveredAgentMessage
           message={message}
           delivery={message.delivery}
@@ -412,6 +416,54 @@ const UserMessageNotice: FC<{ message: MessageListItem }> = ({ message }) => {
       <Button variant="ghost" size="sm" onClick={() => editUnsentMessage(message)}>
         {t('agent.unsent_message.edit')}
       </Button>
+    </div>
+  )
+}
+
+/** A task run's report is written for the Agent, so the user sees only this marker and the relay reply. */
+const ScheduledRunReportMarker: FC<{
+  message: MessageListItem
+  delivery: NonNullable<MessageListItem['delivery']>
+  scheduledRun: NonNullable<NonNullable<MessageListItem['delivery']>['scheduledRun']>
+}> = ({ message, delivery, scheduledRun }) => {
+  const { t } = useTranslation()
+  const { navigateToRoute } = useMessageListActions()
+  const failed = delivery.status === 'failed' || delivery.outcome === 'failed'
+  const label = t('agent.session_delivery.scheduled_run.label', {
+    task: delivery.senderSnapshot?.sessionName.trim() || scheduledRun.taskId,
+    time: dayjs(scheduledRun.firedAt).format('MM/DD HH:mm')
+  })
+  return (
+    <div data-testid="scheduled-run-report-marker" className="my-1 flex w-full flex-col items-center">
+      <div className="flex w-full min-w-0 items-center gap-2 text-xs text-muted-foreground">
+        <span aria-hidden className="h-0 min-w-6 flex-1 border-t border-dashed border-border-subtle" />
+        <span className="min-w-0 truncate">{label}</span>
+        {failed && (
+          <Tooltip content={delivery.error?.message ?? label}>
+            <Badge
+              variant="outline"
+              className="h-5 shrink-0 border-error-border bg-error-subtle px-1.5 text-error-subtle-foreground">
+              {t('agent.session_delivery.status.failed')}
+            </Badge>
+          </Tooltip>
+        )}
+        {navigateToRoute && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="shrink-0"
+            onClick={() =>
+              void navigateToRoute({
+                path: '/app/scheduled-tasks',
+                query: { taskId: scheduledRun.taskId, runId: scheduledRun.runId }
+              })
+            }>
+            {t('agent.session_delivery.scheduled_run.open')}
+          </Button>
+        )}
+        <span aria-hidden className="h-0 min-w-6 flex-1 border-t border-dashed border-border-subtle" />
+      </div>
+      <UserMessageNotice message={message} />
     </div>
   )
 }

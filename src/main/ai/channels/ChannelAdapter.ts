@@ -51,7 +51,6 @@ export type SendMessageOptions = {
 }
 
 export type ChannelStreamOutcome = { status: 'success' | 'paused' }
-export type ChannelStreamErrorOptions = { suppressDelivery: boolean }
 
 export type ChannelQrLoginEvent =
   | { type: 'wechat'; data: ChannelEventSchemas['channel.wechat.qr_login'] }
@@ -278,12 +277,7 @@ export abstract class ChannelAdapter extends EventEmitter {
    * Called when the stream errors out. The adapter can update the streaming
    * UI to show an error state. Return true when error delivery is handled.
    */
-  async onStreamError(
-    _chatId: string,
-    _error: string,
-    _opts?: SendMessageOptions,
-    _options?: ChannelStreamErrorOptions
-  ): Promise<boolean> {
+  async onStreamError(_chatId: string, _error: string, _opts?: SendMessageOptions): Promise<boolean> {
     return false
   }
 

@@ -1,0 +1,167 @@
+import { setupTestDatabase } from '@test-helpers/db'
+import { eq } from 'drizzle-orm'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { jobScheduleTable } from '@data/db/schemas/job'
+import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+
+vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: vi.fn() }))
+
+const scheduledRun = { taskId: 'task-1', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
+const assistantId = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d090'
+
+describe('AgentSessionMessageService scheduled run reports', () => {
+  const dbh = setupTestDatabase()
+
+  beforeEach(async () => {
+    await dbh.db.insert(agentTable).values({
+      id: 'agent-a',
+      type: 'claude-code',
+      name: 'Agent A',
+      instructions: 'test',
+      orderKey: 'a'
+    })
+    await dbh.db.insert(agentWorkspaceTable).values([
+      { id: 'ws-run', name: 'Run', path: '/tmp/ws-run', type: 'user', orderKey: 'w0' },
+      { id: 'ws-bound', name: 'Bound', path: '/tmp/ws-bound', type: 'user', orderKey: 'w1' }
+    ])
+    await dbh.db.insert(jobScheduleTable).values({
+      id: 'task-1',
+      type: 'agent.task',
+      name: 'Digest',
+      trigger: { kind: 'interval', ms: 60_000 },
+      jobInputTemplate: {},
+      catchUpPolicy: { kind: 'skip-missed' }
+    })
+    await dbh.db.insert(agentSessionTable).values([
+      {
+        id: 'run-session',
+        agentId: 'agent-a',
+        name: 'Digest',
+        type: 'background',
+        taskId: 'task-1',
+        workspaceId: 'ws-run',
+        orderKey: 's0'
+      },
+      { id: 'bound', agentId: 'agent-a', name: 'Bound', workspaceId: 'ws-bound', orderKey: 's1' }
+    ])
+    await dbh.db.insert(agentTaskRunTable).values({
+      id: 'run-1',
+      taskId: 'task-1',
+      agentId: 'agent-a',
+      jobId: 'run-1',
+      trigger: 'schedule',
+      status: 'running',
+      scheduledAt: Date.parse(scheduledRun.firedAt)
+    })
+  })
+
+  const auditRow = () => dbh.db.select().from(agentTaskRunTable).where(eq(agentTaskRunTable.id, 'run-1')).get()
+
+  function acceptReport() {
+    return agentSessionMessageService.acceptSessionDelivery({
+      senderAgentId: 'agent-a',
+      senderSessionId: 'run-session',
+      receiverSessionId: 'bound',
+      content: 'PR #12 needs your review.',
+      replyPolicy: 'none',
+      scheduledRun
+    })
+  }
+
+  // AC4: the report is a durable delivery that names its run, linked from the run's audit record.
+  it('marks a report delivery with its run and links the run audit to it in one write', () => {
+    const report = acceptReport()
+
+    expect(report.delivery).toMatchObject({ scheduledRun, replyPolicy: 'none', status: 'accepted' })
+    expect(auditRow()).toMatchObject({ report: 'pending', reportSessionId: 'bound', reportMessageId: report.id })
+  })
+
+  // AC7: one ordinary conversation of the Agent, in the run's workspace, whose first message is the report.
+  it('creates one ordinary conversation in the run workspace for a new-session report', () => {
+    const created = agentSessionMessageService.createSessionWithDelivery({
+      senderAgentId: 'agent-a',
+      senderSessionId: 'run-session',
+      sessionName: 'Digest · 2026-12-14 16:00',
+      workspace: { type: 'shared', workspaceId: 'ws-run' },
+      content: 'PR #12 needs your review.',
+      replyPolicy: 'none',
+      scheduledRun
+    })
+
+    const session = dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, created.session.id)).get()
+    expect(session).toMatchObject({ type: 'conversation', taskId: null, agentId: 'agent-a', workspaceId: 'ws-run' })
+    expect(dbh.db.select().from(agentWorkspaceTable).all()).toHaveLength(2)
+    expect(agentSessionMessageService.listSessionMessages(created.session.id).items.map((m) => m.id)).toEqual([
+      created.message.id
+    ])
+    expect(created.message.delivery).toMatchObject({ scheduledRun, replyPolicy: 'none' })
+    expect(auditRow()).toMatchObject({
+      report: 'pending',
+      reportSessionId: created.session.id,
+      reportMessageId: created.message.id
+    })
+  })
+
+  function relay(status: 'success' | 'error') {
+    const report = acceptReport()
+    agentSessionMessageService.saveMessage({
+      sessionId: 'bound',
+      message: { id: assistantId, role: 'assistant', status, data: { parts: [{ type: 'text', text: 'Relayed' }] } }
+    })
+    agentSessionMessageService.transitionSessionDelivery('bound', report.id, 'delivering', {
+      expected: ['accepted'],
+      turnRef: assistantId
+    })
+    return report
+  }
+
+  it.each([
+    ['a relay turn that succeeds', 'success', 'relayed'],
+    ['a relay turn that fails', 'failed', 'relay-failed'],
+    ['a stopped relay turn', 'interrupted', 'relay-failed']
+  ] as const)('settles the report state with %s', (_case, outcome, expected) => {
+    const report = relay(outcome === 'success' ? 'success' : 'error')
+
+    agentSessionMessageService.finalizeSessionDelivery({
+      requestSessionId: 'bound',
+      requestMessageId: report.id,
+      assistantMessageId: assistantId,
+      outcome
+    })
+
+    expect(auditRow()?.report).toBe(expected)
+  })
+
+  it('records a report whose relay could not start as failed', () => {
+    const report = acceptReport()
+
+    agentSessionMessageService.failSessionDelivery(report, { code: 'TARGET_UNAVAILABLE', message: 'No model' })
+
+    expect(auditRow()?.report).toBe('relay-failed')
+  })
+
+  it('records a report whose conversation is deleted before its relay as failed', () => {
+    acceptReport()
+
+    application.get('DbService').withWriteTx((tx) => agentSessionMessageService.prepareSessionDeletionTx(tx, ['bound']))
+
+    expect(auditRow()?.report).toBe('relay-failed')
+  })
+
+  it('leaves the audit of an ordinary delivery alone', () => {
+    agentSessionMessageService.acceptSessionDelivery({
+      senderAgentId: 'agent-a',
+      senderSessionId: 'run-session',
+      receiverSessionId: 'bound',
+      content: 'Not a report'
+    })
+
+    expect(auditRow()).toMatchObject({ report: 'none', reportSessionId: null, reportMessageId: null })
+  })
+})

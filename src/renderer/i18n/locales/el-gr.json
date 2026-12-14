@@ -503,6 +503,8 @@
   "agent.session.workspace_selector.select_failed": "Αποτυχία επιλογής φακέλου.",
   "agent.session.workspace_status.inaccessible": "Η διαδρομή του χώρου εργασίας δεν είναι προσβάσιμη: {{path}}",
   "agent.session_delivery.from": "Από {{agent}} / {{session}}",
+  "agent.session_delivery.scheduled_run.label": "Αναφορά από την προγραμματισμένη εργασία {{task}} · {{time}}",
+  "agent.session_delivery.scheduled_run.open": "Προβολή εκτέλεσης",
   "agent.session_delivery.status.accepted": "Αποδεκτό",
   "agent.session_delivery.status.consumed": "Ολοκληρώθηκε",
   "agent.session_delivery.status.delivering": "Παραδίδεται",

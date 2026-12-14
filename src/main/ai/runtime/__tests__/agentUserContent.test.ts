@@ -33,6 +33,39 @@ describe('buildAgentUserContent', () => {
     expect(content).toContain(fileURLToPath(secondUrl))
   })
 
+  const delivery = {
+    sender: { agentId: 'agent-a', sessionId: 'run-session' },
+    receiver: { agentId: 'agent-a', sessionId: 'bound' },
+    inReplyTo: null,
+    outcome: null
+  }
+
+  // AC4: the receiver relays a report the user never sees, so it is told what the delivery is.
+  it('frames a scheduled run report with its run and asks the receiver to relay it', () => {
+    const scheduledRun = { taskId: 'task-1', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
+    const content = buildAgentUserContent({
+      id: 'report-1',
+      data: { parts: [{ type: 'text', text: 'PR #12 needs your review.' }] },
+      delivery: { ...delivery, scheduledRun }
+    } as unknown as AgentSessionMessageEntity)
+
+    expect(content).toContain('[SCHEDULED TASK REPORT:')
+    expect(content).toContain(`"scheduledRun":${JSON.stringify(scheduledRun)}`)
+    expect(content).toContain('PR #12 needs your review.')
+  })
+
+  it('frames an ordinary delivery without the report notice', () => {
+    const content = buildAgentUserContent({
+      id: 'delivery-1',
+      data: { parts: [{ type: 'text', text: 'Do the work.' }] },
+      delivery
+    } as unknown as AgentSessionMessageEntity)
+
+    expect(content).toContain('CHERRY_SESSION_DELIVERY')
+    expect(content).not.toContain('SCHEDULED TASK REPORT')
+    expect(content).not.toContain('scheduledRun')
+  })
+
   it('keeps path-only output for legacy file parts without a filename', () => {
     const url = 'file:///C:/managed/uuid-legacy'
     const content = buildAgentUserContent(message([filePart(url)]))

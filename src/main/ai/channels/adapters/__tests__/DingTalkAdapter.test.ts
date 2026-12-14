@@ -403,14 +403,8 @@ describe('DingTalk channel contract', () => {
     ])
   })
 
-  it('suppresses all terminal delivery when requested and avoids resending uncertain cards', async () => {
+  it('avoids resending uncertain cards', async () => {
     const { instance, client } = await adapter({ card_template_id: 'template' })
-    client.callback(frame('1'))
-    await tick()
-    await instance.sendTypingIndicator('dm:alice', reply('1'))
-    const count = requests.length
-    expect(await instance.onStreamError('dm:alice', 'error', reply('1'), { suppressDelivery: true })).toBe(true)
-    expect(requests.length).toBe(count)
     client.callback(frame('2'))
     await tick()
     vi.mocked(net.fetch).mockImplementation(async (url) =>

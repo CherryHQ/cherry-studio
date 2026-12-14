@@ -49,7 +49,12 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
 import { resolveAgentSessionRunHistory, type RunEditPlan } from '@data/services/agentSessionRunHistory'
-import { agentSessionReadModelEffects, agentSessionService } from '@data/services/AgentSessionService'
+import {
+  agentSessionReadModelEffects,
+  agentSessionService,
+  type CreateAgentSessionInput
+} from '@data/services/AgentSessionService'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
 import { timestampToISO } from '@data/services/utils/rowMappers'
 import { loggerService } from '@logger'
@@ -79,7 +84,8 @@ import {
   type AgentSessionDeliveryError,
   type AgentSessionDeliveryOutcome,
   type AgentSessionDeliveryReplyPolicy,
-  type AgentSessionDeliveryStatus
+  type AgentSessionDeliveryStatus,
+  type AgentSessionScheduledRun
 } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
@@ -105,7 +111,6 @@ import {
   AGENT_SESSION_MESSAGES_MAX_LIMIT
 } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
-import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import type { SessionMessageContentSearchItem } from '@shared/data/api/schemas/search'
 import type { CursorPaginationResponse } from '@shared/data/api/types'
 import type { MessageProvenance } from '@shared/data/types/conversationImport'
@@ -3759,6 +3764,7 @@ export class AgentSessionMessageService {
     receiverSessionId: string
     content: string
     replyPolicy?: AgentSessionDeliveryReplyPolicy
+    scheduledRun?: AgentSessionScheduledRun
   }): AgentSessionMessageEntity {
     const content = input.content.trim()
     if (!content) throw DataApiErrorFactory.validation({ content: ['must not be empty'] })
@@ -3782,9 +3788,11 @@ export class AgentSessionMessageService {
     senderMessageId?: string
     targetAgentId?: string
     sessionName: string
-    workspace: AgentSessionWorkspaceSource
+    workspace: CreateAgentSessionInput['workspace']
     environmentId?: string | null
     content: string
+    replyPolicy?: AgentSessionDeliveryReplyPolicy
+    scheduledRun?: AgentSessionScheduledRun
   }): { session: AgentSessionEntity; message: AgentSessionMessageEntity } {
     const content = input.content.trim()
     if (!content) throw DataApiErrorFactory.validation({ content: ['must not be empty'] })
@@ -3813,8 +3821,9 @@ export class AgentSessionMessageService {
             senderMessageId: input.senderMessageId,
             receiverSessionId: sessionId,
             content,
-            replyPolicy: 'completion',
-            ...(input.delegation ? { delegation: true as const } : {})
+            replyPolicy: input.replyPolicy ?? 'completion',
+            ...(input.delegation ? { delegation: true as const } : {}),
+            ...(input.scheduledRun ? { scheduledRun: input.scheduledRun } : {})
           })
         }),
       {
@@ -3844,6 +3853,7 @@ export class AgentSessionMessageService {
       receiverSessionId: string
       content: string
       replyPolicy?: AgentSessionDeliveryReplyPolicy
+      scheduledRun?: AgentSessionScheduledRun
     }
   ): AgentSessionMessageEntity {
     const [sender] = tx
@@ -3900,6 +3910,7 @@ export class AgentSessionMessageService {
     const delivery: AgentSessionDeliveryEnvelope = {
       version: 1,
       ...(input.delegation ? { delegation: true } : {}),
+      ...(input.scheduledRun ? { scheduledRun: input.scheduledRun } : {}),
       sender: senderIdentity,
       receiver: {
         agentId: receiverSession.agentId,
@@ -3925,7 +3936,7 @@ export class AgentSessionMessageService {
       getAgentSessionHead(tx, input.senderSessionId) ??
       ensureAgentSessionRootTx(tx, input.senderSessionId)
     validateAgentSessionParent(tx, input.senderSessionId, replyAnchor)
-    return this.saveMessageTx(tx, {
+    const saved = this.saveMessageTx(tx, {
       sessionId: input.receiverSessionId,
       deliveryReplyAnchor: replyAnchor,
       message: {
@@ -3939,6 +3950,27 @@ export class AgentSessionMessageService {
         deliverySenderSessionId: senderIdentity.sessionId
       }
     }).entity
+    if (input.scheduledRun) {
+      agentTaskRunService.recordReportAcceptedTx(tx, input.scheduledRun.runId, {
+        sessionId: saved.sessionId,
+        messageId: saved.id
+      })
+    }
+    return saved
+  }
+
+  /** A delivery that carries a task run's report settles the run's report state with it. */
+  private settleScheduledRunReportTx(
+    tx: DbOrTx,
+    delivery: AgentSessionDeliveryEnvelope,
+    outcome: AgentSessionDeliveryOutcome
+  ): void {
+    if (delivery.scheduledRun)
+      agentTaskRunService.recordReportOutcomeTx(
+        tx,
+        delivery.scheduledRun.runId,
+        outcome === 'success' ? 'relayed' : 'relay-failed'
+      )
   }
 
   listRecoverableSessionDeliveries(sessionId?: string): AgentSessionMessageEntity[] {
@@ -4155,6 +4187,7 @@ export class AgentSessionMessageService {
           })
           .where(eq(sessionMessagesTable.id, request.id))
           .run()
+        this.settleScheduledRunReportTx(tx, request.delivery, outcome)
         return {
           requestId: request.id,
           result:
@@ -4235,6 +4268,7 @@ export class AgentSessionMessageService {
         })
         .where(eq(sessionMessagesTable.id, request.id))
         .run()
+      this.settleScheduledRunReportTx(tx, request.delivery, outcome)
       return { requestId: request.id, result }
     })
 
@@ -4316,6 +4350,7 @@ export class AgentSessionMessageService {
         })
         .where(eq(sessionMessagesTable.id, request.id))
         .run()
+      this.settleScheduledRunReportTx(tx, request.delivery, 'failed')
       return { requestId: request.id, result }
     })
     this.publishDeliveryMutation(
@@ -4352,6 +4387,7 @@ export class AgentSessionMessageService {
     const error = { code: 'TARGET_SESSION_DELETED', message: 'Target Session was deleted' }
     for (const request of requests) {
       if (!request.delivery) continue
+      this.settleScheduledRunReportTx(tx, request.delivery, 'interrupted')
       tx.update(sessionMessagesTable)
         .set({
           deliveryStatus: 'failed',
@@ -4434,6 +4470,7 @@ export class AgentSessionMessageService {
     const error = { code: AGENT_SESSION_DELIVERY_ERROR_CODES.TARGET_AGENT_DELETED, message: 'Target Agent was deleted' }
     for (const request of requests) {
       if (!request.delivery) continue
+      this.settleScheduledRunReportTx(tx, request.delivery, 'interrupted')
       const failedRequest = tx
         .update(sessionMessagesTable)
         .set({

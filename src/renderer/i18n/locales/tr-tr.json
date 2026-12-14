@@ -503,6 +503,8 @@
   "agent.session.workspace_selector.select_failed": "Klasör seçilemedi.",
   "agent.session.workspace_status.inaccessible": "Çalışma alanı yoluna erişilemiyor: {{path}}",
   "agent.session_delivery.from": "Gönderen: {{agent}} / {{session}}",
+  "agent.session_delivery.scheduled_run.label": "Zamanlanmış görev raporu: {{task}} · {{time}}",
+  "agent.session_delivery.scheduled_run.open": "Çalıştırmayı görüntüle",
   "agent.session_delivery.status.accepted": "Kabul edildi",
   "agent.session_delivery.status.consumed": "Kullanıldı",
   "agent.session_delivery.status.delivering": "Teslim ediliyor",

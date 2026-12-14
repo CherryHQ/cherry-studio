@@ -313,6 +313,19 @@ export class AgentTaskRunService {
       .run()
   }
 
+  /** Link a run to the delivery that carries its report, in the transaction that accepts it. */
+  recordReportAcceptedTx(tx: DbOrTx, runId: string, report: { sessionId: string; messageId: string }): void {
+    tx.update(agentTaskRunTable)
+      .set({ report: 'pending', reportSessionId: report.sessionId, reportMessageId: report.messageId })
+      .where(eq(agentTaskRunTable.id, runId))
+      .run()
+  }
+
+  /** Settle a run's report once its relay turn ends, or as undelivered when its delivery was not accepted. */
+  recordReportOutcomeTx(tx: DbOrTx, runId: string, report: 'relayed' | 'relay-failed' | 'undelivered'): void {
+    tx.update(agentTaskRunTable).set({ report }).where(eq(agentTaskRunTable.id, runId)).run()
+  }
+
   /**
    * Whether a session is a task run's own background session. Runtimes enforce
    * the run result schema there; conversations a run once used are not run sessions.

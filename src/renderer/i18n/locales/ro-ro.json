@@ -503,6 +503,8 @@
   "agent.session.workspace_selector.select_failed": "Nu s-a reușit selectarea directorului.",
   "agent.session.workspace_status.inaccessible": "Calea către spațiul de lucru nu este accesibilă: {{path}}",
   "agent.session_delivery.from": "De la {{agent}} / {{session}}",
+  "agent.session_delivery.scheduled_run.label": "Raport de la sarcina programată {{task}} · {{time}}",
+  "agent.session_delivery.scheduled_run.open": "Vezi rularea",
   "agent.session_delivery.status.accepted": "Acceptat",
   "agent.session_delivery.status.consumed": "Procesat",
   "agent.session_delivery.status.delivering": "În curs de livrare",

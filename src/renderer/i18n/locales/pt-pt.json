@@ -503,6 +503,8 @@
   "agent.session.workspace_selector.select_failed": "Falha ao selecionar pasta.",
   "agent.session.workspace_status.inaccessible": "O caminho do workspace não está acessível: {{path}}",
   "agent.session_delivery.from": "De {{agent}} / {{session}}",
+  "agent.session_delivery.scheduled_run.label": "Relatório da tarefa agendada {{task}} · {{time}}",
+  "agent.session_delivery.scheduled_run.open": "Ver execução",
   "agent.session_delivery.status.accepted": "Aceite",
   "agent.session_delivery.status.consumed": "Processado",
   "agent.session_delivery.status.delivering": "A entregar",

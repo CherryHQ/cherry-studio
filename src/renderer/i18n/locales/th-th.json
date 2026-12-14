@@ -503,6 +503,8 @@
   "agent.session.workspace_selector.select_failed": "ไม่สามารถเลือกโฟลเดอร์ได้",
   "agent.session.workspace_status.inaccessible": "ไม่สามารถเข้าถึงเส้นทางเวิร์กสเปซ: {{path}}",
   "agent.session_delivery.from": "จาก {{agent}} / {{session}}",
+  "agent.session_delivery.scheduled_run.label": "รายงานจากงานที่ตั้งเวลาไว้ {{task}} · {{time}}",
+  "agent.session_delivery.scheduled_run.open": "ดูการทำงาน",
   "agent.session_delivery.status.accepted": "ยอมรับแล้ว",
   "agent.session_delivery.status.consumed": "ใช้งานแล้ว",
   "agent.session_delivery.status.delivering": "กำลังจัดส่ง",

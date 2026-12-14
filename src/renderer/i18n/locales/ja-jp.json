@@ -503,6 +503,8 @@
   "agent.session.workspace_selector.select_failed": "フォルダーを選択できませんでした。",
   "agent.session.workspace_status.inaccessible": "ワークスペースパスにアクセスできません: {{path}}",
   "agent.session_delivery.from": "{{agent}} / {{session}} から",
+  "agent.session_delivery.scheduled_run.label": "スケジュールタスク {{task}} のレポート · {{time}}",
+  "agent.session_delivery.scheduled_run.open": "実行を表示",
   "agent.session_delivery.status.accepted": "受付済み",
   "agent.session_delivery.status.consumed": "処理済み",
   "agent.session_delivery.status.delivering": "配信中",

@@ -503,6 +503,8 @@
   "agent.session.workspace_selector.select_failed": "選擇資料夾失敗。",
   "agent.session.workspace_status.inaccessible": "工作區路徑無法存取：{{path}}",
   "agent.session_delivery.from": "來自 {{agent}} / {{session}}",
+  "agent.session_delivery.scheduled_run.label": "排程任務 {{task}} 的報告 · {{time}}",
+  "agent.session_delivery.scheduled_run.open": "檢視執行",
   "agent.session_delivery.status.accepted": "已接受",
   "agent.session_delivery.status.consumed": "已處理",
   "agent.session_delivery.status.delivering": "投遞中",

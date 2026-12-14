@@ -503,6 +503,8 @@
   "agent.session.workspace_selector.select_failed": "Error al seleccionar la carpeta.",
   "agent.session.workspace_status.inaccessible": "La ruta del espacio de trabajo no es accesible: {{path}}",
   "agent.session_delivery.from": "De {{agent}} / {{session}}",
+  "agent.session_delivery.scheduled_run.label": "Informe de la tarea programada {{task}} · {{time}}",
+  "agent.session_delivery.scheduled_run.open": "Ver ejecución",
   "agent.session_delivery.status.accepted": "Aceptado",
   "agent.session_delivery.status.consumed": "Procesado",
   "agent.session_delivery.status.delivering": "Entregando",

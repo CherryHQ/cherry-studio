@@ -27,10 +27,19 @@ export type AgentSessionDeliveryReplyPolicy = z.infer<typeof AgentSessionDeliver
 export const AgentSessionDeliveryOutcomeSchema = z.enum(['success', 'failed', 'interrupted'])
 export type AgentSessionDeliveryOutcome = z.infer<typeof AgentSessionDeliveryOutcomeSchema>
 
+/** The scheduled task run whose report a delivery carries. */
+export const AgentSessionScheduledRunSchema = z.strictObject({
+  taskId: z.string().min(1),
+  runId: z.string().min(1),
+  firedAt: z.iso.datetime()
+})
+export type AgentSessionScheduledRun = z.infer<typeof AgentSessionScheduledRunSchema>
+
 /** Main-authored immutable routing plus current single-row lifecycle details. */
 export const AgentSessionDeliveryEnvelopeSchema = z.strictObject({
   version: z.literal(1),
   delegation: z.literal(true).optional(),
+  scheduledRun: AgentSessionScheduledRunSchema.optional(),
   sender: AgentSessionDeliveryIdentitySchema,
   receiver: AgentSessionDeliveryIdentitySchema,
   senderSnapshot: AgentSessionDeliverySnapshotSchema.optional(),

@@ -46,6 +46,31 @@ describe('localContent and acpContent', () => {
   })
 
   describe('localContent', () => {
+    // A local Agent relaying a task run's report gets the same host framing as built-in runtimes.
+    it('frames a session delivery with its host-authored envelope', async () => {
+      const result = await localContent(
+        {
+          message: {
+            id: 'report-1',
+            data: { parts: [{ type: 'text', text: 'PR #12 needs your review.' }] },
+            delivery: {
+              sender: { agentId: 'agent-a', sessionId: 'run-session' },
+              receiver: { agentId: 'agent-a', sessionId: 'bound' },
+              inReplyTo: null,
+              outcome: null,
+              scheduledRun: { taskId: 'task-1', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
+            }
+          }
+        } as unknown as AgentRuntimeUserInput,
+        false
+      )
+
+      expect(result).toHaveLength(1)
+      const [block] = result
+      expect(block.type === 'text' && block.text).toMatch(/^\[SECURITY NOTICE:[\s\S]*SCHEDULED TASK REPORT/)
+      expect(block.type === 'text' && block.text).toContain('PR #12 needs your review.')
+    })
+
     it('sends both Attached files path and native image block for local images when images=true', async () => {
       const imagePath = path.join(cwd, 'shot.png')
       await writeFile(imagePath, pngBytes)
