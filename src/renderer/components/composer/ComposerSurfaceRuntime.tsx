@@ -287,7 +287,7 @@ function EditingReasoningSection({ reasoning }: { reasoning: ComposerSurfaceEdit
           aria-controls={contentId}
           title={reasoning.actionLabel}
           onClick={() => setExpanded((value) => !value)}
-          className="text-muted-foreground flex min-w-0 items-center gap-1.5 rounded-md text-left text-xs transition-colors hover:text-foreground focus-visible:bg-accent/50 focus-visible:outline-none">
+          className="text-muted-foreground flex min-w-0 items-center gap-1.5 rounded-md text-left text-xs transition-colors hover:text-foreground focus-visible:bg-accent/50">
           <ChevronRight
             aria-hidden="true"
             className={cn('size-3.5 shrink-0 transition-transform', expanded && 'rotate-90')}
@@ -308,7 +308,7 @@ function EditingReasoningSection({ reasoning }: { reasoning: ComposerSurfaceEdit
             aria-label={reasoning.label}
             disabled={reasoning.disabled}
             rows={6}
-            className="placeholder:text-muted-foreground w-full resize-y rounded-lg border border-border bg-background p-2 text-xs leading-5 font-[var(--font-family)] text-foreground outline-none focus-visible:border-primary/50 disabled:cursor-not-allowed disabled:opacity-60"
+            className="placeholder:text-muted-foreground w-full resize-y rounded-lg border border-border bg-background p-2 text-xs leading-5 font-[var(--font-family)] text-foreground focus-visible:border-ring disabled:cursor-not-allowed disabled:opacity-60"
           />
           <p className="text-muted-foreground mt-1 text-[11px] leading-4">{reasoning.hint}</p>
         </div>
@@ -386,6 +386,10 @@ export interface ComposerSurfaceProps {
   onRootPanelOpen?: () => void
   onToolLauncherSelect?: ComposerUnifiedPanelSelectHandler
   renderLeftControls?: (
+    inputAdapter?: QuickPanelInputAdapter,
+    unifiedPanelControl?: ComposerUnifiedPanelControl
+  ) => React.ReactNode
+  renderAboveControls?: (
     inputAdapter?: QuickPanelInputAdapter,
     unifiedPanelControl?: ComposerUnifiedPanelControl
   ) => React.ReactNode
@@ -738,6 +742,7 @@ export default function ComposerSurfaceRuntime({
   onRootPanelOpen,
   onToolLauncherSelect,
   renderLeftControls,
+  renderAboveControls,
   renderBelowControls,
   topContent,
   embedded = false,
@@ -2641,6 +2646,7 @@ export default function ComposerSurfaceRuntime({
   const quickPanelElement = quickPanelReady && quickPanelEnabled ? <QuickPanelView inputAdapter={inputAdapter} /> : null
   const showPauseButton = isLoading && sendDisabled
   const leftControls = renderLeftControls?.(inputAdapter, unifiedPanelControl)
+  const aboveControls = renderAboveControls?.(inputAdapter, unifiedPanelControl)
   const belowControls = renderBelowControls?.(inputAdapter, unifiedPanelControl)
   const sendAccessoryElement =
     typeof sendAccessory === 'function' ? sendAccessory(inputAdapter, unifiedPanelControl) : sendAccessory
@@ -2740,6 +2746,7 @@ export default function ComposerSurfaceRuntime({
       )}>
       {!isCompact && !embedded ? (
         <>
+          {/* Keyboard focus traces the frame's top edge into its 20px corners, reaching past left-4/right-4 and the 0.5px border. */}
           <div
             data-composer-resize-handle=""
             data-resizing={isEditorResizing || undefined}
@@ -2752,8 +2759,8 @@ export default function ComposerSurfaceRuntime({
             tabIndex={0}
             onMouseDown={startEditorResize}
             onKeyDown={handleResizeKeyDown}
-            className="group/composer-resize-handle focus-visible:bg-border-strong absolute top-0 right-4 left-4 z-3 h-2 cursor-row-resize [-webkit-app-region:no-drag] focus-visible:outline-none">
-            <div className="group-data-[resizing=true]/composer-resize-handle:bg-border-strong absolute top-0 right-0 left-0 h-0.5 rounded-full bg-border opacity-0 transition-opacity group-hover/composer-resize-handle:opacity-100 group-focus/composer-resize-handle:opacity-100 group-data-[resizing=true]/composer-resize-handle:opacity-100" />
+            className="group/composer-resize-handle absolute top-0 right-4 left-4 z-3 h-2 cursor-row-resize [-webkit-app-region:no-drag] focus-visible:outline-none focus-visible:before:pointer-events-none focus-visible:before:absolute focus-visible:before:-inset-x-[16.5px] focus-visible:before:-top-[0.5px] focus-visible:before:h-5 focus-visible:before:rounded-t-[20px] focus-visible:before:border-t-2 focus-visible:before:border-ring">
+            <div className="group-data-[resizing=true]/composer-resize-handle:bg-border-strong absolute top-0 right-0 left-0 h-0.5 rounded-full bg-border opacity-0 transition-opacity group-hover/composer-resize-handle:opacity-100 group-focus/composer-resize-handle:opacity-100 group-focus-visible/composer-resize-handle:opacity-0 group-data-[resizing=true]/composer-resize-handle:opacity-100" />
           </div>
           {!editingState ? (
             <div data-composer-expand-corner="" className="group/expand-corner absolute top-px right-px z-4 size-8">
@@ -2820,31 +2827,36 @@ export default function ComposerSurfaceRuntime({
           )}
           <ComposerFocusShortcut focus={focusEditor} editable={editable} />
         </div>
-        {isCompact ? (
-          <div data-ui="part:composer-actions" className="flex shrink-0 flex-row items-center gap-1">
-            {compactControls}
-            {sendAccessoryElement}
-            {sendAction}
-          </div>
-        ) : null}
-      </div>
-
-      {!isCompact ? (
+        {/* Keep the trailing actions container mounted at one child index across compact transitions so
+            stateful composer controls (e.g. model pickers) preserve open popovers instead of remounting. */}
         <div
           data-ui="part:composer-actions"
-          data-composer-toolbar=""
-          className="relative z-2 flex h-10 shrink-0 flex-row justify-between gap-4 px-2 py-1.25">
-          <div className="flex min-w-0 flex-1 items-center overflow-hidden">{leftControls}</div>
-          <div className="flex flex-row items-center gap-1">
-            {sendAccessoryElement}
-            {sendAction}
+          data-composer-toolbar={isCompact ? undefined : ''}
+          className={
+            isCompact
+              ? 'flex shrink-0 flex-row items-center gap-1'
+              : 'relative z-2 flex h-10 shrink-0 flex-row justify-between gap-4 px-2 py-1.25'
+          }>
+          {isCompact ? null : (
+            <div className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">{leftControls}</div>
+          )}
+          <div className={cn('flex flex-row items-center gap-1', isCompact ? 'shrink-0' : 'min-w-0 shrink')}>
+            {isCompact ? compactControls : null}
+            <div
+              className={cn(
+                'flex items-center gap-1',
+                isCompact ? 'shrink-0' : '-m-[3px] min-w-0 shrink overflow-hidden p-[3px]'
+              )}>
+              {sendAccessoryElement}
+            </div>
+            <div className="flex shrink-0 items-center">{sendAction}</div>
           </div>
         </div>
-      ) : null}
+      </div>
     </div>
   )
   const inputbarStack = (
-    <div className="relative">
+    <div className="relative z-1">
       {quickPanelElement}
       {inputbarElement}
     </div>
@@ -2878,11 +2890,16 @@ export default function ComposerSurfaceRuntime({
           onDragLeave={handleDragLeave}
           onDragOver={handleDragOver}
           onDrop={handleDrop}>
+          {aboveControls ? (
+            <div className="relative z-0 mx-6 -mb-2.5 min-w-0 rounded-t-[14px] bg-muted/65 px-2.5 pt-1 pb-3.5 dark:bg-muted/35">
+              {aboveControls}
+            </div>
+          ) : null}
           {belowControls ? (
             <div className="mb-6 rounded-[20px] bg-muted/45 pb-1.5 dark:bg-muted/25">
               {queueContent}
               {inputbarStack}
-              <div className="min-w-0 overflow-hidden px-2 pt-0.5">{belowControls}</div>
+              <div className="min-w-0 px-2 pt-0.5">{belowControls}</div>
             </div>
           ) : (
             <>

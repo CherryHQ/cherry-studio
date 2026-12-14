@@ -11,6 +11,7 @@ import {
   type ModelMessage,
   NoImageGeneratedError
 } from 'ai'
+import { isPlainObject } from 'es-toolkit'
 import type { Metadata } from 'sharp'
 
 import { application } from '@application'
@@ -28,6 +29,7 @@ import {
   type AiUsageCaptureContext,
   aiUsageRecordService,
   type MessageRef,
+  type RecordAiInvocationInput,
   type SourceSnapshot
 } from '@data/services/AiUsageRecordService'
 import { assistantDataService } from '@data/services/AssistantService'
@@ -62,7 +64,7 @@ import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { type Assistant } from '@shared/data/types/assistant'
 import type { CleanupPolicy, FileEntry } from '@shared/data/types/file'
 import type { ImageGenerationMode, ListedModels } from '@shared/data/types/model'
-import { type Model, type UniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, type Model, type UniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { Base64String, CreateInternalEntryIpcParams, UrlString } from '@shared/types/file'
 import {
@@ -74,7 +76,7 @@ import {
   isRerankModel
 } from '@shared/utils/model'
 import { isExternalCliProvider, isOllamaProvider } from '@shared/utils/provider'
-import { getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
+import { CHERRYIN_GEMINI_MODALITY_VERSION, getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
 
 import { createAnalyticsHook } from './hooks/analyticsHook'
 import { createAiUsagePlugin } from './hooks/billingHook'
@@ -122,6 +124,12 @@ import type {
   InProcessUsageContext,
   ListModelsRequest
 } from './types'
+import {
+  computeCherryInGeminiModalityCost,
+  computeCherryInOpenAIImageCost,
+  readNativeGeminiTokenUsage,
+  readOpenAIImageTokenUsage
+} from './utils/cherryinModalityPricing'
 import { installProviderUserAgentInterceptor } from './utils/customFetch'
 import { type SplitImageParams, splitParamValues } from './utils/imageOptions'
 import { withMaskedGoogleInlineLimit } from './utils/maskedGoogleInlineLimit'
@@ -236,17 +244,17 @@ function createCaptureContext(input: {
     try {
       const provider = providerService.getByProviderId(input.provider.id)
       const model = modelService.getByKey(input.provider.id, modelId)
+      const defaultBilling = getDefaultProviderBilling(
+        input.provider,
+        model,
+        resolveEffectiveEndpoint(input.provider, input.model).baseUrl
+      )
       pricingSnapshot = createAiUsageCaptureContext({
         providerId: provider.id,
         modelId,
         pricing: model.pricing,
-        billing:
-          provider.settings.billing ??
-          getDefaultProviderBilling(
-            input.provider,
-            model,
-            resolveEffectiveEndpoint(input.provider, input.model).baseUrl
-          ),
+        billing: provider.settings.billing ?? defaultBilling,
+        defaultBilling,
         isFreeQuota: resolveUsageFreeQuota({
           providerId: provider.id,
           modelId,
@@ -271,7 +279,48 @@ function createCaptureContext(input: {
   }
 }
 
-function createProviderCallHandler(context: AiUsageCaptureContext): RuntimeProviderCallHandler {
+function imageUsageToRecord(
+  event: Extract<RuntimeProviderCallEvent, { modality: 'image' }>,
+  context: AiUsageCaptureContext,
+  hasInputImages: boolean
+): Pick<RecordAiInvocationInput, 'usage' | 'localEstimate'> {
+  const billing = context.pricingSnapshot?.billing
+  if (billing?.ruleVersion === CHERRYIN_GEMINI_MODALITY_VERSION) {
+    const metadata: unknown = event.providerMetadata?.google
+    const usage = isPlainObject(metadata) ? readNativeGeminiTokenUsage(metadata.usageMetadata) : undefined
+    if (usage) {
+      return {
+        usage: {
+          inputTokens: usage.input,
+          outputTokens: usage.output,
+          totalTokens: usage.output === undefined ? undefined : usage.input + usage.output,
+          reasoningTokens: usage.reasoning,
+          cacheReadTokens: usage.cached,
+          noCacheTokens: usage.input - usage.cached
+        },
+        localEstimate: computeCherryInGeminiModalityCost(context.modelId, usage.raw, billing.multiplier ?? 1) ?? null
+      }
+    }
+  } else {
+    const metadata: unknown = event.providerMetadata?.openaiCompatible
+    const usage = isPlainObject(metadata) ? readOpenAIImageTokenUsage(metadata.usage) : undefined
+    if (usage) {
+      return {
+        usage: {
+          inputTokens: usage.input,
+          outputTokens: usage.output,
+          totalTokens: usage.total,
+          cacheReadTokens: usage.cached,
+          noCacheTokens: usage.input - usage.cached
+        },
+        localEstimate: computeCherryInOpenAIImageCost(usage, hasInputImages, context.pricingSnapshot)
+      }
+    }
+  }
+  return { usage: event.usage }
+}
+
+function createProviderCallHandler(context: AiUsageCaptureContext, hasInputImages = false): RuntimeProviderCallHandler {
   return (event: RuntimeProviderCallEvent) => {
     aiUsageRecordService.recordInvocation({
       requestId: event.requestId,
@@ -279,16 +328,13 @@ function createProviderCallHandler(context: AiUsageCaptureContext): RuntimeProvi
       modality: event.modality,
       ...(event.modality === 'embedding' && event.usage
         ? { usage: { inputTokens: event.usage.tokens, totalTokens: event.usage.tokens } }
-        : event.modality === 'image' && event.usage
-          ? {
-              usage: {
-                ...(event.usage.inputTokens !== undefined ? { inputTokens: event.usage.inputTokens } : {}),
-                ...(event.usage.outputTokens !== undefined ? { outputTokens: event.usage.outputTokens } : {}),
-                ...(event.usage.totalTokens !== undefined ? { totalTokens: event.usage.totalTokens } : {})
-              }
-            }
-          : {}),
-      ...(event.modality === 'image' ? { imageCount: event.imageCount } : {}),
+        : {}),
+      ...(event.modality === 'image'
+        ? {
+            imageCount: event.imageCount,
+            ...imageUsageToRecord(event, context, hasInputImages)
+          }
+        : {}),
       metrics: event.metrics,
       completedAt: event.completedAt
     })
@@ -1497,7 +1543,7 @@ export class AiService extends BaseService {
         sdkConfig.providerSettings,
         {
           ...imageParams,
-          onProviderCallStart: () => createProviderCallHandler(imageUsageContext())
+          onProviderCallStart: () => createProviderCallHandler(imageUsageContext(), Boolean(inputImages?.length))
         }
       ).catch((error: unknown) => {
         if (
@@ -1949,15 +1995,19 @@ export class AiService extends BaseService {
           })
         }
       } else {
-        // Latency is the probe's measured output — thinking tokens would pollute it
-        // for reasoning-capable models whose provider default enables reasoning.
+        // Unregistered Chat Completions servers may reject an explicit reasoning-off value.
+        const endpointType = resolveEffectiveEndpoint(provider, model).endpointType
+        const useServerReasoningDefault =
+          (endpointType === undefined || endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) &&
+          (provider.presetProviderId === undefined ||
+            !providerRegistryService.isRegistryProvider(provider.presetProviderId))
         const textRequest = {
           ...probeRequest,
           // A health check has no topic; each probe is its own conversation.
           conversation: { id: `check:${randomUUID()}` },
           system: 'test',
           prompt: 'hi',
-          reasoningEffort: 'none' as const
+          reasoningEffort: useServerReasoningDefault ? undefined : ('none' as const)
         }
         probe = model.supportsStreaming
           ? this.generateTextWithMode(textRequest, [], 'stream')
@@ -2001,6 +2051,7 @@ export class AiService extends BaseService {
     const { provider, model, assistant } = this.getProviderAndModel(request)
     const built = await buildAgentParams({
       traceContext: request.usageContext?.traceContext,
+      providerExchangeAttempt: request.usageContext?.providerExchangeAttempt,
       request,
       signal,
       provider,

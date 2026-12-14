@@ -145,6 +145,14 @@ vi.mock('@data/services/AgentTaskService', () => ({
   }
 }))
 
+vi.mock('@data/services/AgentWorkspaceEnvironmentService', () => ({
+  agentWorkspaceEnvironmentService: {
+    listAllByPlugin: () => [],
+    listActiveByWorkspace: () => [],
+    listEnvironmentIdsBySessions: () => new Map<string, string>()
+  }
+}))
+
 vi.mock('../../streamManager/context/AgentChatContextProvider', () => ({
   agentChatContextProvider: {
     validateDispatch: mocks.validateDispatch,

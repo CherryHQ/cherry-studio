@@ -35,11 +35,7 @@ import { getComposerToolConfig } from '@renderer/components/composer/tools/regis
 import type { ToolContext } from '@renderer/components/composer/tools/types'
 import NewConversationIcon from '@renderer/components/icons/NewConversationIcon'
 import { McpLogo } from '@renderer/components/icons/SvgIcon'
-import {
-  ModelSpeedControl,
-  resolveSupportedReasoningEffort,
-  resolveSupportedServiceTier
-} from '@renderer/components/ModelSpeedControl'
+import { resolveSupportedReasoningEffort, resolveSupportedServiceTier } from '@renderer/components/ModelSpeedControl'
 import {
   type QuickPanelInputAdapter,
   type QuickPanelListItem,
@@ -137,7 +133,7 @@ import {
   renderAgentInputControls,
   renderAgentToolbarControls
 } from './agent/agentComposerControls'
-import { type AgentConversationWorkspace } from './agent/AgentConversationControls'
+import { type AgentConversationWorkspace, AgentModelControl } from './agent/AgentConversationControls'
 import {
   type AgentComposerDraftCache,
   type AgentComposerDraftCacheKey,
@@ -151,7 +147,6 @@ import {
   writeAgentDraftCache
 } from './agent/agentDraftCache'
 import { buildAgentFilePartsForAttachments, toAccessiblePaths } from './agent/agentFileParts'
-import { LocalAgentThoughtControl } from './agent/LocalAgentThoughtControl'
 import { useAgentPromptSuggestion } from './agent/useAgentPromptSuggestion'
 import { createAttachmentFromPath, useAgentResourceMentionSource } from './agent/useAgentResourceMentionSource'
 import {
@@ -205,6 +200,7 @@ const createSkillQuickPanelItems = (
 
 type AgentComposerSessionSnapshot = {
   workspace?: AgentConversationWorkspace | null
+  environment?: { path: string } | null
   workspaceId?: string | null
 }
 
@@ -248,6 +244,7 @@ type Props = {
   onWorkspaceChange?: (workspaceId: string | null) => void | Promise<void>
   workspaceChanging?: boolean
   canChangeModel?: boolean
+  onModelSelect?: (model: Model | undefined, reasoningEffort?: ThinkingOption) => void | Promise<void>
   isStreaming: boolean
   messages?: readonly CherryUIMessage[]
   sendDisabled?: boolean
@@ -259,6 +256,8 @@ type Props = {
   steerWhileBusy?: boolean
   /** The latest reply failed because a provider other than Cherry Cloud ran out of quota. */
   providerQuotaExhausted?: boolean
+  aboveControls?: React.ReactNode
+  belowControls?: React.ReactNode
 }
 
 type AgentComposerRootProps = Props & {
@@ -284,6 +283,7 @@ const AgentComposerRoot = ({
   onWorkspaceChange,
   workspaceChanging,
   canChangeModel = true,
+  onModelSelect,
   isStreaming,
   messages,
   sendDisabled = false,
@@ -293,6 +293,8 @@ const AgentComposerRoot = ({
   onEditQueuedFollowup,
   steerWhileBusy = false,
   providerQuotaExhausted = false,
+  aboveControls,
+  belowControls,
   renderControls,
   forceNarrowLayout = false,
   deferQuickPanel = false
@@ -461,7 +463,9 @@ const AgentComposerRoot = ({
   }, [agent, commands, compact, t])
   const sessionData = useMemo(() => {
     if (!session || !agent) return undefined
-    const accessiblePaths = toAccessiblePaths(session.workspace?.type === 'user' ? session.workspace.path : undefined)
+    const accessiblePaths = toAccessiblePaths(
+      session.workspace?.type === 'user' ? (session.environment?.path ?? session.workspace.path) : undefined
+    )
     return {
       agentId,
       sessionId,
@@ -508,6 +512,7 @@ const AgentComposerRoot = ({
         sessionData={sessionData}
         agentSlashCommands={sessionSlashCommands}
         workspace={session?.workspace ?? null}
+        workingDirectory={session?.environment?.path ?? session?.workspace?.path}
         workspaceId={resolvedWorkspaceId}
         actionsRef={actionsRef}
         chatSendMessage={sendMessage}
@@ -519,6 +524,7 @@ const AgentComposerRoot = ({
         onWorkspaceChange={onWorkspaceChange}
         workspaceChanging={workspaceChanging}
         canChangeModel={canChangeModel}
+        onModelSelectProp={onModelSelect}
         isStreaming={isStreaming}
         messages={messages}
         sendDisabled={sendDisabled}
@@ -528,6 +534,8 @@ const AgentComposerRoot = ({
         onEditQueuedFollowup={onEditQueuedFollowup}
         steerWhileBusy={steerWhileBusy}
         providerQuotaExhausted={providerQuotaExhausted}
+        aboveControls={aboveControls}
+        belowControls={belowControls}
         renderControls={renderControls}
         forceNarrowLayout={forceNarrowLayout}
         deferQuickPanel={deferQuickPanel}
@@ -562,6 +570,7 @@ interface InnerProps {
   sessionData?: ToolContext['session']
   agentSlashCommands?: ComposerSurfaceProps['agentSlashCommands']
   workspace?: AgentConversationWorkspace | null
+  workingDirectory?: string
   workspaceId?: string | null
   actionsRef: React.MutableRefObject<ProviderActionHandlers>
   chatSendMessage: Props['sendMessage']
@@ -573,6 +582,7 @@ interface InnerProps {
   onWorkspaceChange?: Props['onWorkspaceChange']
   workspaceChanging?: boolean
   canChangeModel: boolean
+  onModelSelectProp?: Props['onModelSelect']
   isStreaming: boolean
   messages?: readonly CherryUIMessage[]
   sendDisabled: boolean
@@ -582,6 +592,8 @@ interface InnerProps {
   onEditQueuedFollowup?: (topicId: string, item: AgentSessionFollowup) => void
   steerWhileBusy: boolean
   providerQuotaExhausted: boolean
+  aboveControls?: React.ReactNode
+  belowControls?: React.ReactNode
   renderControls: AgentComposerControlsRenderer
   forceNarrowLayout?: boolean
   deferQuickPanel?: boolean
@@ -657,6 +669,7 @@ const AgentComposerInner = ({
   sessionData,
   agentSlashCommands,
   workspace,
+  workingDirectory,
   workspaceId,
   actionsRef,
   chatSendMessage,
@@ -668,6 +681,7 @@ const AgentComposerInner = ({
   onWorkspaceChange,
   workspaceChanging,
   canChangeModel,
+  onModelSelectProp,
   isStreaming,
   messages,
   sendDisabled,
@@ -677,6 +691,8 @@ const AgentComposerInner = ({
   onEditQueuedFollowup,
   steerWhileBusy,
   providerQuotaExhausted,
+  aboveControls,
+  belowControls,
   renderControls,
   forceNarrowLayout = false,
   deferQuickPanel = false,
@@ -691,7 +707,7 @@ const AgentComposerInner = ({
     !isStreaming &&
     !quotaExhaustion &&
     !(model && isManagedCherryCloudModel(model.providerId))
-  const { updateSession } = useUpdateSession()
+  const { updateSession, reassignSessionAgent } = useUpdateSession()
   const scope = TopicType.Session
   const config = getComposerToolConfig(scope)
   const { files, isExpanded, selectedKnowledgeBases } = useComposerToolState()
@@ -850,7 +866,7 @@ const AgentComposerInner = ({
   })
   const accessiblePaths = sessionData?.accessiblePaths ?? EMPTY_ACCESSIBLE_PATHS
   const enableResourceMention = accessiblePaths.length > 0
-  const userWorkspacePath = workspace?.type === 'user' ? workspace.path : undefined
+  const userWorkspacePath = workspace?.type === 'user' ? (workingDirectory ?? workspace.path) : undefined
   const workspaceWarning = resolvedWorkspaceWarning ?? undefined
   const compaction = useAgentSessionCompaction(sessionId)
   const quickPanel = useOptionalQuickPanel()
@@ -916,14 +932,16 @@ const AgentComposerInner = ({
     (value: string): AgentCommandIntent | undefined => {
       const invocation = parseAgentSlashCommand(value)
       if (!invocation || isAgentSkillName(invocation.name)) return
-      if (commandIntentRef.current?.textName === invocation.name) return commandIntentRef.current
+      const generation = runtimeControls?.generation
+      const cached = commandIntentRef.current
+      if (cached?.textName === invocation.name && cached.generation === generation) return cached
       const item = findAgentSlashCommand(
         sessionData?.slashCommands ?? capabilities?.slashCommands,
         invocation.name,
         ({ command }) => command.slice(1)
       )
       if (!item) return
-      return { name: item.command.slice(1), textName: invocation.name, generation: runtimeControls?.generation }
+      return { name: item.command.slice(1), textName: invocation.name, generation }
     },
     [capabilities?.slashCommands, runtimeControls?.generation, sessionData?.slashCommands]
   )
@@ -1355,64 +1373,9 @@ const AgentComposerInner = ({
         await onAgentChange(nextAgentId)
         return
       }
-      await updateSession({ id: sessionId, agentId: nextAgentId }, { showSuccessToast: false })
+      await reassignSessionAgent(sessionId, nextAgentId)
     },
-    [agentId, onAgentChange, sessionId, updateSession]
-  )
-
-  const handleModelSelect = useCallback(
-    async (nextModel?: Model) => {
-      if (!agent || !canChangeModel || !nextModel || nextModel.id === model?.id) return
-
-      const nextReasoningEffort = resolveReasoningEffortForModel(nextModel, reasoningEffort) ?? 'default'
-      const pendingReasoningEdit =
-        pendingReasoningEditRef.current?.agentId === agent.id ? pendingReasoningEditRef.current : null
-      const previousReasoningOverride = activeReasoningOverride
-      const version = ++reasoningMutationVersionRef.current
-      setReasoningOverride({
-        agentId: agent.id,
-        value: nextReasoningEffort,
-        version
-      })
-
-      const updatedSession = await updateSession({ id: sessionId, model: nextModel.id }, { showSuccessToast: false })
-      if (!updatedSession) {
-        setReasoningOverride((current) => {
-          if (current?.agentId !== agent.id || current.version !== version) return current
-          if (!previousReasoningOverride || previousReasoningOverride.version === failedReasoningVersionRef.current) {
-            return null
-          }
-
-          const previousEditStillPending =
-            pendingReasoningEditRef.current?.agentId === previousReasoningOverride.agentId &&
-            pendingReasoningEditRef.current.version === previousReasoningOverride.version
-          return previousEditStillPending || previousReasoningOverride.canonicalAtMutationStart !== undefined
-            ? previousReasoningOverride
-            : { ...previousReasoningOverride, canonicalAtMutationStart: canonicalReasoningEffort }
-        })
-        return
-      }
-      // Replaying the selection-time Agent update could overwrite a newer setting from another surface;
-      // the agents API provides no conditional write to make that replay safe.
-      if (
-        pendingReasoningEdit &&
-        pendingReasoningEditRef.current?.agentId === pendingReasoningEdit.agentId &&
-        pendingReasoningEditRef.current?.version === pendingReasoningEdit.version
-      ) {
-        pendingReasoningEditRef.current = null
-      }
-      setReasoningOverride((current) => (current?.agentId === agent.id && current.version === version ? null : current))
-    },
-    [
-      activeReasoningOverride,
-      agent,
-      canChangeModel,
-      canonicalReasoningEffort,
-      model?.id,
-      reasoningEffort,
-      sessionId,
-      updateSession
-    ]
+    [agentId, onAgentChange, reassignSessionAgent, sessionId]
   )
 
   const handleCreateEmptySession = useCallback(() => {
@@ -1531,6 +1494,88 @@ const AgentComposerInner = ({
     },
     [agent, canonicalReasoningEffort, model?.id, updateAgent]
   )
+  const handleModelSelect = useCallback(
+    async (nextModel?: Model, explicitReasoningEffort?: ThinkingOption) => {
+      if (!agent || !canChangeModel || !nextModel) return
+      if (nextModel.id === model?.id) {
+        if (explicitReasoningEffort !== undefined) {
+          handleReasoningEffortChange(explicitReasoningEffort)
+        }
+        return
+      }
+
+      if (onModelSelectProp) {
+        await onModelSelectProp(nextModel, explicitReasoningEffort)
+        return
+      }
+
+      const nextReasoningEffort =
+        explicitReasoningEffort !== undefined
+          ? resolveSupportedReasoningEffort(nextModel, explicitReasoningEffort)
+          : (resolveReasoningEffortForModel(nextModel, reasoningEffort) ?? 'default')
+      const pendingReasoningEdit =
+        pendingReasoningEditRef.current?.agentId === agent.id ? pendingReasoningEditRef.current : null
+      const previousReasoningOverride = activeReasoningOverride
+      const version = ++reasoningMutationVersionRef.current
+      setReasoningOverride({
+        agentId: agent.id,
+        value: nextReasoningEffort,
+        version
+      })
+
+      const updatedSession = await updateSession({ id: sessionId, model: nextModel.id }, { showSuccessToast: false })
+      if (!updatedSession) {
+        setReasoningOverride((current) => {
+          if (current?.agentId !== agent.id || current.version !== version) return current
+          if (!previousReasoningOverride || previousReasoningOverride.version === failedReasoningVersionRef.current) {
+            return null
+          }
+
+          const previousEditStillPending =
+            pendingReasoningEditRef.current?.agentId === previousReasoningOverride.agentId &&
+            pendingReasoningEditRef.current.version === previousReasoningOverride.version
+          return previousEditStillPending || previousReasoningOverride.canonicalAtMutationStart !== undefined
+            ? previousReasoningOverride
+            : { ...previousReasoningOverride, canonicalAtMutationStart: canonicalReasoningEffort }
+        })
+        return
+      }
+      if (explicitReasoningEffort !== undefined && reasoningMutationVersionRef.current === version) {
+        await updateAgent(
+          {
+            id: agent.id,
+            configuration: { reasoning_effort: nextReasoningEffort },
+            reasoningValidationModelId: nextModel.id
+          },
+          { showSuccessToast: false }
+        )
+      }
+      // Replaying the selection-time Agent update could overwrite a newer setting from another surface;
+      // the agents API provides no conditional write to make that replay safe.
+      if (
+        pendingReasoningEdit &&
+        pendingReasoningEditRef.current?.agentId === pendingReasoningEdit.agentId &&
+        pendingReasoningEditRef.current?.version === pendingReasoningEdit.version
+      ) {
+        pendingReasoningEditRef.current = null
+      }
+      setReasoningOverride((current) => (current?.agentId === agent.id && current.version === version ? null : current))
+    },
+    [
+      activeReasoningOverride,
+      agent,
+      canChangeModel,
+      canonicalReasoningEffort,
+      handleReasoningEffortChange,
+      model?.id,
+      onModelSelectProp,
+      reasoningEffort,
+      sessionId,
+      updateAgent,
+      updateSession
+    ]
+  )
+
   const handleServiceTierChange = useCallback(
     (tier: ServiceTierSelection) => {
       if (!agent) return
@@ -2235,34 +2280,83 @@ const AgentComposerInner = ({
     workspaceChanging
   })
 
-  const sendAccessory: ComposerSurfaceProps['sendAccessory'] = (inputAdapter) => (
-    <>
-      {model ? (
-        <ModelSpeedControl
+  const modelReasoningConfig = useMemo(
+    () =>
+      agent && agent.type !== 'local' && canChangeModel
+        ? {
+            value: reasoningEffort,
+            onSelect: (nextModel: Model, nextEffort: ThinkingOption) => {
+              void handleModelSelect(nextModel, nextEffort)
+            }
+          }
+        : undefined,
+    [agent, canChangeModel, handleModelSelect, reasoningEffort]
+  )
+
+  const modelSpeedControl = useMemo(
+    () =>
+      model
+        ? {
+            model,
+            reasoningEffort,
+            serviceTier,
+            fastMode,
+            onReasoningEffortChange: handleReasoningEffortChange,
+            onServiceTierChange: handleServiceTierChange,
+            onFastModeChange: setFastMode
+          }
+        : undefined,
+    [fastMode, handleReasoningEffortChange, handleServiceTierChange, model, reasoningEffort, serviceTier]
+  )
+
+  const localThoughtControl = useMemo(
+    () =>
+      agent?.type === 'local' && !launchOptions?.editing && localEffort && localEffort.options.length > 1
+        ? {
+            sessionId,
+            selection: localEffort,
+            disabled: isStreaming
+          }
+        : undefined,
+    [agent?.type, isStreaming, launchOptions?.editing, localEffort, sessionId]
+  )
+
+  const sendAccessory: ComposerSurfaceProps['sendAccessory'] = useCallback(
+    (inputAdapter) => (
+      <>
+        <AgentModelControl
+          agent={agent}
           model={model}
-          reasoningEffort={reasoningEffort}
-          serviceTier={serviceTier}
-          fastMode={fastMode}
-          onReasoningEffortChange={handleReasoningEffortChange}
-          onServiceTierChange={handleServiceTierChange}
-          onFastModeChange={setFastMode}
+          localView={localView}
+          localSessionId={sessionId}
+          selectModelLabel={t('button.select_model')}
+          canChangeModel={canChangeModel}
+          side="top"
+          align="end"
+          compact
+          onModelSelect={handleModelSelect}
+          modelFilter={agentModelFilter}
+          reasoning={modelReasoningConfig}
+          speedControl={modelSpeedControl}
+          thoughtControl={localThoughtControl}
         />
-      ) : null}
-      {agent?.type === 'local' && !launchOptions?.editing ? (
-        <>
-          {localEffort && localEffort.options.length > 1 ? (
-            <LocalAgentThoughtControl
-              key={JSON.stringify([sessionId, localEffort.id, localEffort.modelId])}
-              sessionId={sessionId}
-              selection={localEffort}
-              disabled={isStreaming}
-            />
-          ) : null}
-        </>
-      ) : null}
-      <AgentComposerContextUsage model={model} sessionId={sessionId} />
-      <ComposerDictationButton inputAdapter={inputAdapter} />
-    </>
+        <AgentComposerContextUsage model={model} sessionId={sessionId} />
+        <ComposerDictationButton inputAdapter={inputAdapter} />
+      </>
+    ),
+    [
+      agent,
+      agentModelFilter,
+      canChangeModel,
+      handleModelSelect,
+      localThoughtControl,
+      localView,
+      model,
+      modelReasoningConfig,
+      modelSpeedControl,
+      sessionId,
+      t
+    ]
   )
 
   return (
@@ -2409,6 +2503,17 @@ const AgentComposerInner = ({
           previewInputFile={previewInputFile}
           deferQuickPanel={deferQuickPanel}
           {...controlSlots}
+          renderAboveControls={aboveControls ? () => aboveControls : undefined}
+          renderBelowControls={
+            belowControls || controlSlots.renderBelowControls
+              ? (inputAdapter, unifiedPanelControl) => (
+                  <>
+                    {belowControls}
+                    {controlSlots.renderBelowControls?.(inputAdapter, unifiedPanelControl)}
+                  </>
+                )
+              : undefined
+          }
         />
       </ComposerPinnedToolsProvider>
     </ComposerToolDerivedStateProvider>

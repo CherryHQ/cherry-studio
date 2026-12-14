@@ -31,43 +31,119 @@ export function findMessageSplitIndex(prefix: string): number {
   return prefix.length
 }
 
+const OPENING_BACKTICK_FENCE = /^( {0,3})(`{3,})([^`\r\n]*)\r?$/
+const CLOSING_BACKTICK_FENCE = /^( {0,3})(`{3,})[ \t]*\r?$/
+
+interface BacktickFence {
+  indent: string
+  marker: string
+  info: string
+}
+
+interface BacktickFenceEvent {
+  markerEnd: number
+  fence: BacktickFence | null
+}
+
+/** Collect CommonMark backtick fence transitions from complete source lines. */
+function collectBacktickFenceEvents(text: string): BacktickFenceEvent[] {
+  const events: BacktickFenceEvent[] = []
+  let openFence: BacktickFence | null = null
+  let lineStart = 0
+
+  while (lineStart <= text.length) {
+    const newlineIndex = text.indexOf('\n', lineStart)
+    const lineEnd = newlineIndex === -1 ? text.length : newlineIndex
+    const line = text.slice(lineStart, lineEnd)
+
+    if (openFence === null) {
+      const match = OPENING_BACKTICK_FENCE.exec(line)
+      if (match) {
+        openFence = { indent: match[1], marker: match[2], info: match[3].trim() }
+        events.push({ markerEnd: lineStart + match[1].length + match[2].length, fence: openFence })
+      }
+    } else {
+      const match = CLOSING_BACKTICK_FENCE.exec(line)
+      if (match && match[2].length >= openFence.marker.length) {
+        events.push({ markerEnd: lineStart + match[1].length + match[2].length, fence: null })
+        openFence = null
+      }
+    }
+
+    if (newlineIndex === -1) break
+    lineStart = newlineIndex + 1
+  }
+
+  return events
+}
+
+/** Split Markdown text into bounded chunks while keeping backtick fences balanced. */
 export function splitMarkdownMessage(text: string, maxLength: number): string[] {
-  if (text.length <= maxLength) return [text]
+  if (maxLength <= 0 || text.length <= maxLength) return [text]
+
+  const fenceEvents = collectBacktickFenceEvents(text)
+  let maxReopen = 0
+  let maxClose = 0
+  for (const event of fenceEvents) {
+    if (event.fence === null) continue
+    const nextReopen = Math.max(maxReopen, event.fence.indent.length + event.fence.marker.length + 1)
+    const nextClose = Math.max(maxClose, event.fence.marker.length + 1)
+    // Keep room for at least a surrogate pair and the opening fence marker itself.
+    if (nextReopen + nextClose + Math.max(2, nextReopen - 1) <= maxLength) {
+      maxReopen = nextReopen
+      maxClose = nextClose
+    }
+  }
 
   // Leave room to close and reopen a code fence so the SDK never splits a chunk itself.
-  const contentLimit = text.includes('```') ? maxLength - 8 : maxLength
-  const rawChunks: string[] = []
-  let remaining = text
-  while (remaining.length > contentLimit) {
-    let splitIndex = remaining.lastIndexOf('\n\n', contentLimit - 2)
-    if (splitIndex >= 0) splitIndex += 2
-    if (splitIndex <= 0) {
-      splitIndex = remaining.lastIndexOf('\n', contentLimit - 1)
-      if (splitIndex >= 0) splitIndex += 1
+  const contentLimit = maxLength - (maxReopen + maxClose)
+  const chunks: string[] = []
+  let openFence: BacktickFence | null = null
+  let eventIndex = 0
+  let offset = 0
+
+  while (offset < text.length) {
+    let end: number
+    if (text.length - offset <= contentLimit) {
+      end = text.length
+    } else {
+      const clamped = clampSurrogateBoundary(text, offset + contentLimit)
+      if (clamped <= offset) {
+        const step = (text.codePointAt(offset) ?? 0) > 0xffff ? 2 : 1
+        end = Math.min(text.length, offset + step)
+      } else {
+        end = offset + findMessageSplitIndex(text.slice(offset, clamped))
+      }
     }
-    if (splitIndex <= 0) {
-      splitIndex = remaining.lastIndexOf(' ', contentLimit - 1)
-      if (splitIndex >= 0) splitIndex += 1
+
+    const incomingFence = openFence
+    while (eventIndex < fenceEvents.length && fenceEvents[eventIndex].markerEnd <= end) {
+      const { fence } = fenceEvents[eventIndex++]
+      if (fence === null) {
+        openFence = null
+      } else if (fence.indent.length + fence.marker.length + 1 <= maxReopen && fence.marker.length + 1 <= maxClose) {
+        openFence = fence
+      }
     }
-    if (splitIndex <= 0) splitIndex = clampSurrogateBoundary(remaining, contentLimit)
-    rawChunks.push(remaining.slice(0, splitIndex))
-    remaining = remaining.slice(splitIndex)
+
+    const chunk = text.slice(offset, end)
+    offset = end
+    // Drop whitespace-only chunks outside fences, but keep literal whitespace inside an open fence.
+    if (!chunk.trim() && incomingFence === null && openFence === null) continue
+
+    const suffix = openFence === null ? '' : chunk.endsWith('\n') ? openFence.marker : `\n${openFence.marker}`
+    let prefix = ''
+    if (incomingFence !== null) {
+      const preferredPrefix = `${incomingFence.indent}${incomingFence.marker}${incomingFence.info}\n`
+      prefix =
+        preferredPrefix.length <= maxLength - chunk.length - suffix.length
+          ? preferredPrefix
+          : `${incomingFence.indent}${incomingFence.marker}\n`
+    }
+    chunks.push(`${prefix}${chunk}${suffix}`)
   }
-  rawChunks.push(remaining)
 
-  let fenceLanguage: string | null = null
-  return rawChunks.map((chunk) => {
-    const incomingFenceLanguage = fenceLanguage
-    for (const line of chunk.split('\n')) {
-      const match = /^```(\w*)\r?$/.exec(line)
-      if (match) fenceLanguage = fenceLanguage === null ? match[1] : null
-    }
-
-    const suffix = fenceLanguage === null ? '' : chunk.endsWith('\n') ? '```' : '\n```'
-    const preferredPrefix = incomingFenceLanguage === null ? '' : `\`\`\`${incomingFenceLanguage}\n`
-    const prefix = preferredPrefix.length <= maxLength - chunk.length - suffix.length ? preferredPrefix : '```\n'
-    return `${prefix}${chunk}${suffix}`
-  })
+  return chunks
 }
 
 /** Common MIME type lookup by file extension. */

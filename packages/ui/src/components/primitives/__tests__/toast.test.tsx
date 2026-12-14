@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -108,6 +108,20 @@ describe('Toast', () => {
     expect(screen.getByText('Saved')).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'notifications' })).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveAttribute('aria-live', 'polite')
+  })
+
+  it('wraps the title of a string error toast', () => {
+    render(<ToastViewport />)
+
+    // A single-line ellipsis hid the recovery option in #27032.
+    const message = 'Многослойный SVG без маски. Выберите «Авто».'
+    act(() => {
+      toast.error(message)
+    })
+
+    const title = within(screen.getByRole('alert')).getByTitle(message)
+    expect(title).toHaveClass('break-words')
+    expect(title).not.toHaveClass('truncate')
   })
 
   it('shows technical details only on request while preserving the recovery action', async () => {

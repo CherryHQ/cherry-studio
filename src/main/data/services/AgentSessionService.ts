@@ -14,17 +14,26 @@ import {
 } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { type AgentWorkspaceRow, agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import {
+  type AgentWorkspaceEnvironmentRow,
+  agentWorkspaceEnvironmentTable
+} from '@data/db/schemas/agentWorkspaceEnvironment'
 import { artifactTable } from '@data/db/schemas/artifact'
 import { pinTable } from '@data/db/schemas/pin'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentProviderService } from '@data/services/AgentProviderService'
+import {
+  agentWorkspaceEnvironmentService,
+  rowToAgentWorkspaceEnvironment
+} from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService, rowToAgentWorkspace } from '@data/services/AgentWorkspaceService'
 import { getDataService } from '@data/services/dataServiceRegistry'
 import { groupService } from '@data/services/GroupService'
 import { modelService } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import { providerService } from '@data/services/ProviderService'
 import { nullsToUndefined, timestampToISO } from '@data/services/utils/rowMappers'
 import { loggerService } from '@logger'
@@ -34,7 +43,7 @@ import { parseJsonSortKey, selectNamePage } from '@main/utils/listOrdering'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
 import { type LocalAgentModelSelection, LocalAgentModelSelectionSchema } from '@shared/ai/localAgent'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { DataApiError, DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type {
@@ -81,6 +90,8 @@ const SQLITE_INARRAY_CHUNK = 500
 const conversationFilter = eq(sessionsTable.type, 'conversation')
 const ordinaryConversationFilter = isNull(sessionsTable.taskId)
 type SessionEntitySearchItem = Extract<EntitySearchItem, { type: 'session' }>
+// agentId is main-only: reassignment must go through AgentLifecycleService, which settles the live runtime first.
+type AgentSessionPatch = UpdateAgentSessionDto & { agentId?: string }
 export type SessionMetadataSearchMatch = {
   field: 'name' | 'description'
   snippet: string
@@ -108,6 +119,7 @@ type JoinedSessionRow = {
   session: SessionRow
   importMetadata?: AgentSessionImportMetadata | null
   workspace: AgentWorkspaceRow
+  environment?: AgentWorkspaceEnvironmentRow | null
 }
 
 /**
@@ -144,6 +156,8 @@ function rowToSession(row: JoinedSessionRow): AgentSessionEntity {
     description: clean.description,
     workspaceId: clean.workspaceId,
     workspace: rowToAgentWorkspace(row.workspace),
+    ...(row.session.environmentId != null ? { environmentId: row.session.environmentId } : {}),
+    ...(row.environment ? { environment: rowToAgentWorkspaceEnvironment(row.environment) } : {}),
     traceId: clean.traceId,
     ...(row.importMetadata ? { importMetadata: row.importMetadata } : {}),
     orderKey: clean.orderKey,
@@ -229,6 +243,7 @@ export class AgentSessionService {
       type: 'background',
       name,
       workspaceId: owner.workspaceId,
+      environmentId: owner.environmentId,
       agentId: owner.agentId,
       createdAt: Date.now(),
       updatedAt: Date.now()
@@ -257,6 +272,11 @@ export class AgentSessionService {
 
   notifySessionUpdated(sessionId: string, messagesChanged = true): void {
     this.sessionUpdated.fire({ sessionId, messagesChanged })
+  }
+
+  notifyEnvironmentUpdated(sessionId: string): void {
+    this.notifyReadModelChange([sessionId], 'projection')
+    this.sessionUpdated.fire({ sessionId })
   }
 
   notifyReadModelChange(
@@ -413,7 +433,8 @@ export class AgentSessionService {
     type: AgentSessionType = 'conversation',
     createdAt = Date.now(),
     taskId: string | null = null,
-    localModel: LocalAgentModelSelection | null = null
+    localModel: LocalAgentModelSelection | null = null,
+    environmentId: string | null = null
   ): void {
     this.assertAgentExistsTx(tx, dto.agentId)
     if (dto.model !== undefined && dto.model !== null && !isUniqueModelId(dto.model)) {
@@ -467,6 +488,10 @@ export class AgentSessionService {
       }
     }
 
+    if (environmentId != null) {
+      agentWorkspaceEnvironmentService.assertBindableTx(tx, environmentId, workspaceId, 'create session')
+    }
+
     this.insertTx(tx, {
       id,
       type,
@@ -477,6 +502,7 @@ export class AgentSessionService {
       ...(localModel ? { localModel } : {}),
       taskId,
       workspaceId,
+      environmentId,
       createdAt,
       updatedAt: createdAt
     })
@@ -609,10 +635,12 @@ export class AgentSessionService {
       .select({
         session: sessionsTable,
         importMetadata: importedMetadataSql(sessionsTable.id),
-        workspace: agentWorkspaceTable
+        workspace: agentWorkspaceTable,
+        environment: agentWorkspaceEnvironmentTable
       })
       .from(sessionsTable)
       .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+      .leftJoin(agentWorkspaceEnvironmentTable, eq(sessionsTable.environmentId, agentWorkspaceEnvironmentTable.id))
       .where(and(eq(sessionsTable.id, id), scope, isNull(sessionsTable.deletedAt)))
       .limit(1)
       .all()
@@ -644,10 +672,12 @@ export class AgentSessionService {
       .select({
         session: sessionsTable,
         importMetadata: importedMetadataSql(sessionsTable.id),
-        workspace: agentWorkspaceTable
+        workspace: agentWorkspaceTable,
+        environment: agentWorkspaceEnvironmentTable
       })
       .from(sessionsTable)
       .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+      .leftJoin(agentWorkspaceEnvironmentTable, eq(sessionsTable.environmentId, agentWorkspaceEnvironmentTable.id))
       .innerJoin(agentsTable, and(eq(sessionsTable.agentId, agentsTable.id), isNull(agentsTable.deletedAt)))
       .where(
         and(
@@ -824,10 +854,12 @@ export class AgentSessionService {
       .select({
         session: sessionsTable,
         importMetadata: importedMetadataSql(sessionsTable.id),
-        workspace: agentWorkspaceTable
+        workspace: agentWorkspaceTable,
+        environment: agentWorkspaceEnvironmentTable
       })
       .from(sessionsTable)
       .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+      .leftJoin(agentWorkspaceEnvironmentTable, eq(sessionsTable.environmentId, agentWorkspaceEnvironmentTable.id))
       .leftJoin(agentsTable, and(eq(sessionsTable.agentId, agentsTable.id), isNull(agentsTable.deletedAt)))
       .where(and(conversationFilter, ordinaryConversationFilter, isNull(sessionsTable.deletedAt), ownerFilter))
       .orderBy(desc(sessionsTable.lastActivityAt), asc(sessionsTable.id))
@@ -858,7 +890,8 @@ export class AgentSessionService {
             }
             return and(
               eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.USER),
-              eq(sessionsTable.workspaceId, workspace.id)
+              eq(sessionsTable.workspaceId, workspace.id),
+              isNull(sessionsTable.environmentId)
             )
           })()
 
@@ -877,6 +910,7 @@ export class AgentSessionService {
                 isNull(sessionsTable.deletedAt),
                 workspaceFilter,
                 dto.excludeSessionId ? notInArray(sessionsTable.id, [dto.excludeSessionId]) : undefined,
+                isNull(sessionsTable.model),
                 isNull(sessionsTable.localModel),
                 eq(sessionsTable.isNameManuallyEdited, false),
                 sql`trim(${sessionsTable.name}) = ''`,
@@ -899,10 +933,15 @@ export class AgentSessionService {
               .select({
                 session: sessionsTable,
                 importMetadata: importedMetadataSql(sessionsTable.id),
-                workspace: agentWorkspaceTable
+                workspace: agentWorkspaceTable,
+                environment: agentWorkspaceEnvironmentTable
               })
               .from(sessionsTable)
               .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+              .leftJoin(
+                agentWorkspaceEnvironmentTable,
+                eq(sessionsTable.environmentId, agentWorkspaceEnvironmentTable.id)
+              )
               .where(eq(sessionsTable.id, reusable.session.id))
               .limit(1)
               .all()
@@ -929,10 +968,15 @@ export class AgentSessionService {
             .select({
               session: sessionsTable,
               importMetadata: importedMetadataSql(sessionsTable.id),
-              workspace: agentWorkspaceTable
+              workspace: agentWorkspaceTable,
+              environment: agentWorkspaceEnvironmentTable
             })
             .from(sessionsTable)
             .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+            .leftJoin(
+              agentWorkspaceEnvironmentTable,
+              eq(sessionsTable.environmentId, agentWorkspaceEnvironmentTable.id)
+            )
             .where(eq(sessionsTable.id, reservedId))
             .limit(1)
             .all()
@@ -1037,10 +1081,12 @@ export class AgentSessionService {
           session: sessionsTable,
           importMetadata: importedMetadataSql(sessionsTable.id),
           workspace: agentWorkspaceTable,
+          environment: agentWorkspaceEnvironmentTable,
           pinOrderKey: pinTable.orderKey
         })
         .from(sessionsTable)
         .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+        .leftJoin(agentWorkspaceEnvironmentTable, eq(sessionsTable.environmentId, agentWorkspaceEnvironmentTable.id))
         .leftJoin(agentsTable, and(eq(sessionsTable.agentId, agentsTable.id), isNull(agentsTable.deletedAt)))
         .innerJoin(pinTable, and(eq(pinTable.entityType, 'session'), eq(pinTable.entityId, sessionsTable.id)))
         .where(
@@ -1120,10 +1166,12 @@ export class AgentSessionService {
       .select({
         session: sessionsTable,
         importMetadata: importedMetadataSql(sessionsTable.id),
-        workspace: agentWorkspaceTable
+        workspace: agentWorkspaceTable,
+        environment: agentWorkspaceEnvironmentTable
       })
       .from(sessionsTable)
       .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+      .leftJoin(agentWorkspaceEnvironmentTable, eq(sessionsTable.environmentId, agentWorkspaceEnvironmentTable.id))
       .leftJoin(agentsTable, and(eq(sessionsTable.agentId, agentsTable.id), isNull(agentsTable.deletedAt)))
       .where(
         and(
@@ -1219,8 +1267,8 @@ export class AgentSessionService {
     return true
   }
 
-  update(id: string, dto: UpdateAgentSessionDto): AgentSessionEntity {
-    const patch: UpdateAgentSessionDto = {}
+  update(id: string, dto: AgentSessionPatch): AgentSessionEntity {
+    const patch: AgentSessionPatch = {}
     if (dto.name !== undefined) {
       patch.name = dto.name
       // Name-only patches are user/manual renames. Auto-namers must opt out explicitly.
@@ -1252,7 +1300,7 @@ export class AgentSessionService {
   updateTx(
     tx: DbOrTx,
     id: string,
-    patch: UpdateAgentSessionDto
+    patch: AgentSessionPatch
   ): { row: SessionRow | undefined; clearedTaskScheduleIds: string[]; artifactOwnershipChanged: boolean } {
     const [current] = tx
       .select({
@@ -1381,7 +1429,10 @@ export class AgentSessionService {
       const workspace = agentWorkspaceService.getRowByIdTx(tx, source.workspaceId)
       if (workspace.id === current.session.workspaceId) return
       // Repoint first, then drop the old system workspace so the session FK never dangles.
-      tx.update(sessionsTable).set({ workspaceId: workspace.id }).where(eq(sessionsTable.id, id)).run()
+      tx.update(sessionsTable)
+        .set({ workspaceId: workspace.id, environmentId: null })
+        .where(eq(sessionsTable.id, id))
+        .run()
       if (current.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM) {
         agentWorkspaceService.deleteByIdTx(tx, current.session.workspaceId)
       }
@@ -1394,7 +1445,49 @@ export class AgentSessionService {
       sessionId: id,
       createdAt: current.session.createdAt
     })
-    tx.update(sessionsTable).set({ workspaceId: workspace.id }).where(eq(sessionsTable.id, id)).run()
+    tx.update(sessionsTable)
+      .set({ workspaceId: workspace.id, environmentId: null })
+      .where(eq(sessionsTable.id, id))
+      .run()
+  }
+
+  assertEmptySession(id: string): void {
+    const db = application.get('DbService').getDb()
+    this.getJoinedSessionRowTx(db, id)
+    this.assertSessionHasNoMessagesTx(db, id)
+  }
+
+  setEnvironment(id: string, environmentId: string | null): AgentSessionEntity {
+    withSqliteErrors(
+      () => application.get('DbService').withWriteTx((tx) => this.setEnvironmentTx(tx, id, environmentId)),
+      defaultHandlersFor('Session', id)
+    )
+    this.notifyEnvironmentUpdated(id)
+    return this.getById(id)
+  }
+
+  setEnvironmentTx(tx: DbOrTx, id: string, environmentId: string | null): void {
+    const current = this.getJoinedSessionRowTx(tx, id)
+    this.assertSessionHasNoMessagesTx(tx, id)
+    if (environmentId === null) {
+      if (current.session.environmentId === null) return
+      tx.update(sessionsTable).set({ environmentId: null }).where(eq(sessionsTable.id, id)).run()
+      return
+    }
+    if (current.workspace.type !== AGENT_WORKSPACE_TYPE.USER) {
+      throw DataApiErrorFactory.invalidOperation(
+        'update session environment',
+        'workspace environment requires a user workspace'
+      )
+    }
+    const environment = agentWorkspaceEnvironmentService.assertBindableTx(
+      tx,
+      environmentId,
+      current.session.workspaceId,
+      'update session environment'
+    )
+    if (current.session.environmentId === environment.id) return
+    tx.update(sessionsTable).set({ environmentId: environment.id }).where(eq(sessionsTable.id, id)).run()
   }
 
   private getJoinedSessionRowTx(tx: DbOrTx, id: string): JoinedSessionRow {
@@ -1402,10 +1495,12 @@ export class AgentSessionService {
       .select({
         session: sessionsTable,
         importMetadata: importedMetadataSql(sessionsTable.id),
-        workspace: agentWorkspaceTable
+        workspace: agentWorkspaceTable,
+        environment: agentWorkspaceEnvironmentTable
       })
       .from(sessionsTable)
       .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+      .leftJoin(agentWorkspaceEnvironmentTable, eq(sessionsTable.environmentId, agentWorkspaceEnvironmentTable.id))
       .where(and(eq(sessionsTable.id, id), isNull(sessionsTable.deletedAt)))
       .limit(1)
       .all()
@@ -1440,6 +1535,7 @@ export class AgentSessionService {
       description?: string
       model?: UniqueModelId | null
       workspaceId: string
+      environmentId?: string | null
       createdAt: number
       updatedAt: number
     }
@@ -1775,16 +1871,19 @@ export class AgentSessionService {
     if (rows.length === 0) return []
 
     const purgedIds = rows.map((row) => row.session.id)
+    const descendantIds = this.collectDescendantSessionIdsTx(tx, purgedIds)
+    const allPurgedIds = Array.from(new Set([...purgedIds, ...descendantIds]))
     const systemWorkspaceIds = rows
       .filter((row) => row.session.ownerSessionId === null && row.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM)
       .map((row) => row.workspace.id)
     for (const idChunk of chunk(purgedIds, SQLITE_INARRAY_CHUNK)) {
       tx.delete(sessionsTable).where(inArray(sessionsTable.id, idChunk)).run()
     }
-    deleteImportedHistoryTx(tx, purgedIds)
-    pinService.purgeForEntitiesTx(tx, 'session', purgedIds)
+    deleteImportedHistoryTx(tx, allPurgedIds)
+    pinService.purgeForEntitiesTx(tx, 'session', allPurgedIds)
+    pluginStorageService.purgeForEntitiesTx(tx, 'session', allPurgedIds)
     for (const workspaceId of systemWorkspaceIds) agentWorkspaceService.deleteByIdTx(tx, workspaceId)
-    return purgedIds
+    return allPurgedIds
   }
 
   deleteWorkspaceCascade(workspaceId: string): DeleteAgentSessionsResult {
@@ -1827,15 +1926,22 @@ export class AgentSessionService {
   }
 
   deleteByWorkspaceTx(tx: DbOrTx, workspaceId: string): string[] {
-    const deletedSessions = tx
-      .delete(sessionsTable)
+    const workspaceSessionIds = tx
+      .select({ id: sessionsTable.id })
+      .from(sessionsTable)
       .where(eq(sessionsTable.workspaceId, workspaceId))
-      .returning({ id: sessionsTable.id })
       .all()
-    const sessionIds = deletedSessions.map((session) => session.id)
-    deleteImportedHistoryTx(tx, sessionIds)
-    pinService.purgeForEntitiesTx(tx, 'session', sessionIds)
-    return sessionIds
+      .map((session) => session.id)
+    if (workspaceSessionIds.length === 0) return []
+
+    // Collect pre-delete session IDs and descendants before DELETE because FK cascades can omit child rows from RETURNING.
+    const descendantIds = this.collectDescendantSessionIdsTx(tx, workspaceSessionIds)
+    const allSessionIds = Array.from(new Set([...workspaceSessionIds, ...descendantIds]))
+    tx.delete(sessionsTable).where(eq(sessionsTable.workspaceId, workspaceId)).run()
+    deleteImportedHistoryTx(tx, allSessionIds)
+    pinService.purgeForEntitiesTx(tx, 'session', allSessionIds)
+    pluginStorageService.purgeForEntitiesTx(tx, 'session', allSessionIds)
+    return allSessionIds
   }
 
   deleteByAgentId(agentId: string, options: { permanent?: boolean } = {}): DeleteAgentSessionsResult {
@@ -2043,22 +2149,56 @@ export class AgentSessionService {
       .flatMap((row) => (row.taskScheduleId ? [row.taskScheduleId] : []))
   }
 
+  private collectDescendantSessionIdsTx(tx: DbOrTx, seedIds: readonly string[]): string[] {
+    const rootSet = new Set(seedIds)
+    const descendants = new Set<string>()
+    let frontier = Array.from(rootSet)
+    while (frontier.length > 0) {
+      const nextFrontier: string[] = []
+      for (const idChunk of chunk(frontier, SQLITE_INARRAY_CHUNK)) {
+        const children = tx
+          .select({ id: sessionsTable.id })
+          .from(sessionsTable)
+          .where(inArray(sessionsTable.ownerSessionId, idChunk))
+          .all()
+        for (const child of children) {
+          if (!rootSet.has(child.id) && !descendants.has(child.id)) {
+            descendants.add(child.id)
+            nextFrontier.push(child.id)
+          }
+        }
+      }
+      frontier = nextFrontier
+    }
+    return Array.from(descendants)
+  }
+
   private deleteByIdsTx(tx: DbOrTx, ids: string[]): string[] {
     const uniqueIds = Array.from(new Set(ids))
     if (uniqueIds.length === 0) return []
 
-    const deletedIds = chunk(uniqueIds, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
+    // Collect pre-delete session IDs and descendants because SQLite FK cascades can delete children before RETURNING runs.
+    const existingRootIds = chunk(uniqueIds, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
       tx
-        .delete(sessionsTable)
+        .select({ id: sessionsTable.id })
+        .from(sessionsTable)
         .where(inArray(sessionsTable.id, idChunk))
-        .returning({ id: sessionsTable.id })
         .all()
         .map((row) => row.id)
     )
-    deleteImportedHistoryTx(tx, deletedIds)
+    if (existingRootIds.length === 0) return []
 
-    pinService.purgeForEntitiesTx(tx, 'session', deletedIds)
-    return deletedIds
+    const descendantIds = this.collectDescendantSessionIdsTx(tx, existingRootIds)
+    const allDeletedIds = Array.from(new Set([...existingRootIds, ...descendantIds]))
+
+    for (const idChunk of chunk(existingRootIds, SQLITE_INARRAY_CHUNK)) {
+      tx.delete(sessionsTable).where(inArray(sessionsTable.id, idChunk)).run()
+    }
+    deleteImportedHistoryTx(tx, allDeletedIds)
+
+    pinService.purgeForEntitiesTx(tx, 'session', allDeletedIds)
+    pluginStorageService.purgeForEntitiesTx(tx, 'session', allDeletedIds)
+    return allDeletedIds
   }
 
   /** Atomically update a session's custom group and/or global order. */
@@ -2104,10 +2244,25 @@ export class AgentSessionService {
         tx.update(sessionsTable).set({ groupId: dto.groupId }).where(eq(sessionsTable.id, id)).run()
       }
 
-      applyMoves(tx, sessionsTable, [{ id, anchor: dto.order }], {
-        pkColumn: sessionsTable.id,
-        scope: isNull(sessionsTable.deletedAt)
-      })
+      try {
+        applyMoves(tx, sessionsTable, [{ id, anchor: dto.order }], {
+          pkColumn: sessionsTable.id,
+          scope: isNull(sessionsTable.deletedAt)
+        })
+      } catch (error) {
+        if (error instanceof DataApiError) throw error
+        if (
+          error instanceof Error &&
+          error.name === 'Error' &&
+          !('code' in error) &&
+          /^(?:invalid (?:integer part of )?order key|trailing zero$|cannot (?:in|de)crement any more$|[^\n]+ >= [^\n]+$)/.test(
+            error.message
+          )
+        ) {
+          throw DataApiErrorFactory.dataInconsistent('Session', error.message)
+        }
+        throw error
+      }
     })
 
     notifyDataApiDataChange(agentSessionReadModelEffects([id], 'projection'))

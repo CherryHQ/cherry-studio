@@ -205,7 +205,7 @@ export const HistoryTitleButton = ({ title, onOpen }: HistoryTitleButtonProps) =
     data-history-record-title
     role="button"
     tabIndex={0}
-    className="text-muted-foreground -mx-1 block w-full max-w-full min-w-0 cursor-pointer truncate rounded-sm px-1 py-0 text-left font-medium transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
+    className="text-muted-foreground -mx-1 block w-full max-w-full min-w-0 cursor-pointer truncate rounded-sm px-1 py-0 text-left font-medium transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:outline-hidden"
     title={title}
     onClick={(event) => {
       event.stopPropagation()

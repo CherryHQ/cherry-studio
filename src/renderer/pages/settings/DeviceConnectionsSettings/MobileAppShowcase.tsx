@@ -2,9 +2,9 @@ import { useReducedMotion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import mobileAgent from '@renderer/assets/images/deviceConnections/mobile-agent.png'
-import mobileChat from '@renderer/assets/images/deviceConnections/mobile-chat.png'
-import mobileImage from '@renderer/assets/images/deviceConnections/mobile-image.png'
+import mobileAgent from '@renderer/assets/images/deviceConnections/mobile-agent.webp'
+import mobileChat from '@renderer/assets/images/deviceConnections/mobile-chat.webp'
+import mobileImage from '@renderer/assets/images/deviceConnections/mobile-image.webp'
 import scanEn from '@renderer/assets/images/deviceConnections/scan-en.webp'
 import scanZh from '@renderer/assets/images/deviceConnections/scan-zh.webp'
 import { cn } from '@renderer/utils/style'
@@ -47,10 +47,7 @@ export function MobileAppShowcase({ isScanning, className }: { isScanning: boole
       onMouseLeave={() => setIsHovered(false)}
       onFocus={() => setIsFocused(true)}
       onBlur={() => setIsFocused(false)}
-      className={cn(
-        'relative mx-auto aspect-[828/1800] w-full max-w-72 min-w-0 rounded-xl outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset',
-        className
-      )}>
+      className={cn('relative mx-auto aspect-[828/1800] w-full max-w-72 min-w-0 rounded-3xl', className)}>
       <div className="absolute inset-0" aria-live="off">
         {SLIDES.map((slide, index) => (
           <img

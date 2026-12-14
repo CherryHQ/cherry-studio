@@ -194,7 +194,9 @@ export const ClickableFilePath = memo(function ClickableFilePath({
             onClick={canOpen ? handleOpen : undefined}
             onKeyDown={canOpen ? handleKeyDown : undefined}
             className={`break-all [table_&]:break-normal ${
-              canOpen ? 'cursor-pointer text-link hover:underline' : 'cursor-default text-muted-foreground'
+              canOpen
+                ? 'cursor-pointer text-link hover:underline focus-visible:underline focus-visible:outline-hidden'
+                : 'cursor-default text-muted-foreground'
             }`}>
             <FileIcon path={displayPath} className="mr-1 inline-block align-text-top" style={{ fontSize: '1.1em' }} />
             {displayName ?? displayPath}
