@@ -786,6 +786,10 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(preview.manifestSource).toBe('manifest.json')
     expect(preview.mcpServers).toHaveLength(1)
 
+    const cjkPreview = await manager.previewInstallArchiveBuffer(arrayBuffer, '插件.dxt', 'win-1')
+    expect(cjkPreview.manifestSource).toBe('manifest.json')
+    expect(cjkPreview.mcpServers).toHaveLength(1)
+
     const installed = await manager.confirmInstall(preview.previewId, 'win-1')
     expect(installed.id).toBe('sample-dxt-tool')
     const projectedMcp = mcpServerService.listBySourcePluginId('sample-dxt-tool')[0]
