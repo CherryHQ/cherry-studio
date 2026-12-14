@@ -32,6 +32,7 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentAccount, LocalAgentConfiguration } from '@shared/ai/localAgent'
 import type { ProjectionNotification } from '@shared/ai/messageProjection'
 import { ErrorCode, isDataApiError, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { JOB_ERROR_CODES } from '@shared/data/api/schemas/jobs'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
@@ -141,6 +142,21 @@ async function restoreAgentSession(sessionId: string) {
   } catch (e) {
     if (isDataApiError(e) && e.code === ErrorCode.NOT_FOUND) {
       throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, e.message)
+    }
+    throw e
+  }
+}
+
+async function reassignAgentSession(sessionId: string, agentId: string) {
+  try {
+    return await application.get('AgentLifecycleService').reassignSession(sessionId, { agentId })
+  } catch (e) {
+    if (isDataApiResourceNotFoundError(e, 'Agent')) throw new IpcError(aiErrorCodes.AI_AGENT_NOT_FOUND, e.message)
+    if (isDataApiError(e) && e.code === ErrorCode.NOT_FOUND) {
+      throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, e.message)
+    }
+    if (isDataApiError(e) && (e.code === ErrorCode.RESOURCE_LOCKED || e.code === ErrorCode.INVALID_OPERATION)) {
+      throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_REASSIGN_REJECTED, e.message)
     }
     throw e
   }
@@ -450,6 +466,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     return { deletedIds: result.deletedIds }
   },
   'ai.agent.session.restore': ({ sessionId }) => restoreAgentSession(sessionId),
+  'ai.agent.session.reassign': ({ sessionId, agentId }) => reassignAgentSession(sessionId, agentId),
   'ai.agent.session.delete_permanently': async ({ sessionIds }) => {
     const result = await exposeAgentSessionArchiveError(() =>
       application.get('AgentLifecycleService').deleteActiveSessionsPermanently(sessionIds)
@@ -526,7 +543,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.agent.session.stop_background_task': ({ sessionId, taskId }) =>
     application.get('AgentSessionRuntimeService').stopBackgroundTask(sessionId, taskId),
   'ai.agent.session.open_path': async ({ sessionId, path }) => {
-    const workspacePath = agentSessionService.getById(sessionId).workspace.path
+    const workspacePath = getSessionWorkingDirectory(agentSessionService.getById(sessionId))
     await openRequestPath(path, AbsoluteFilePathSchema.safeParse(workspacePath).data, {
       channel: 'ai.agent.session.open_path'
     })

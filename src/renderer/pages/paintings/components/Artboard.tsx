@@ -275,6 +275,8 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
   const displayedImageIndex = painting.files.length > 0 ? Math.min(currentImageIndex, painting.files.length - 1) : 0
   const currentFile = painting.files[displayedImageIndex]
   const { sizeLabel } = usePaintingSizeInfo(painting)
+  const showDraftSize =
+    !outputModel || (outputModel.providerId === painting.providerId && outputModel.model === painting.model)
   // TODO(#15353): swap for `cherrystudio://file/internal/${id}.${ext}` once the
   // custom-protocol handler is registered and paintings consume `FileEntry` directly.
   const currentImageUrl = usePaintingFileDisplayUrl(currentFile)
@@ -585,7 +587,7 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
     painting.prompt || outputModel?.model || displayedNaturalSize ? (
       <ArtboardPromptBar
         prompt={painting.prompt}
-        sizeLabel={sizeLabel}
+        sizeLabel={showDraftSize ? sizeLabel : undefined}
         outputModel={outputModel}
         outputSize={displayedNaturalSize}
       />

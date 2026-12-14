@@ -83,7 +83,7 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
   })
 
   it('exposes only the documented sealed host-owned subpath exports', () => {
-    expect(Object.keys(manifest.exports ?? {})).toEqual(['.', './server', './ui', './ui/agent'])
+    expect(Object.keys(manifest.exports ?? {})).toEqual(['.', './server', './server/agent', './ui', './ui/agent'])
   })
 
   it('keeps src/shared free of runtime external dependencies after type erasure', () => {
@@ -104,7 +104,7 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
   })
 
   it('keeps src/server free of React, UI, protocol runtime, and host alias imports after type erasure', () => {
-    for (const entry of ['../../src/server/index.ts']) {
+    for (const entry of ['../../src/server/index.ts', '../../src/server/agent/index.ts']) {
       const specifiers = collectRuntimeImports(entry)
       for (const specifier of specifiers) {
         expect(specifier).not.toMatch(
@@ -120,6 +120,7 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     const coreFiles = [
       '../../src/shared/index.ts',
       '../../src/server/index.ts',
+      '../../src/server/agent/index.ts',
       '../../src/ui/index.ts',
       '../../src/ui/agent/index.ts',
       '../../../../src/main/data/db/schemas/pluginStorage.ts',

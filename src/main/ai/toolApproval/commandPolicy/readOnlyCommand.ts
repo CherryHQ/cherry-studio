@@ -441,11 +441,11 @@ function isReadOnlyCommandSemantics(command: CommandSemantics, dialect: CommandD
 export async function isReadOnlyCommand(command: string, dialect: CommandDialect): Promise<boolean> {
   if (!command.trim()) return false
   try {
-    const { commands, redirections, complete, hasPowerShellAssignment } = await resolveInvocationCommands(
+    const { commands, assignments, redirections, complete, hasPowerShellAssignment } = await resolveInvocationCommands(
       command,
       dialect
     )
-    if (!complete || hasPowerShellAssignment || commands.length === 0) return false
+    if (!complete || hasPowerShellAssignment || assignments.length > 0 || commands.length === 0) return false
     if (redirections.some((redirection) => !isReadOnlyRedirection(redirection, dialect))) return false
     return commands.every((entry) => isReadOnlyCommandSemantics(entry, dialect))
   } catch {
