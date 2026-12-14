@@ -770,6 +770,39 @@ required service tier.`
     expect(screen.getByText(GO_TO_SETTINGS_LABEL)).toBeInTheDocument()
   })
 
+  const providerMessage = 'Provider billing quota exhausted.'
+
+  it.each<[string, SerializedError]>([
+    [
+      'stream',
+      {
+        ...serializeError({ code: 400, type: 'insufficient_quota', message: providerMessage }),
+        streamStage: 'response-stream'
+      }
+    ],
+    [
+      'request',
+      serializeError(
+        new APICallError({
+          message: 'Bad Request',
+          url: 'https://gateway.example.com/v1/chat/completions',
+          requestBodyValues: {},
+          statusCode: 400,
+          responseBody: JSON.stringify({ error: { type: 'insufficient_quota', message: providerMessage } })
+        })
+      )
+    ]
+  ])('omits generic HTTP 400 advice for quota (%s)', (_case, error) => {
+    mocks.translations.set('error.diagnosis.quota', enUS['error.diagnosis.quota'])
+    mocks.translations.set('HTTP 400', enUS['error.http.400'])
+
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.quota'])).toBeVisible()
+    expect(screen.getByText(providerMessage, { exact: false })).toBeVisible()
+    expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
+  })
+
   const lowCreditText =
     'Your credit balance is running low for account organization, please recharge immediately to avoid service disruption.'
 
