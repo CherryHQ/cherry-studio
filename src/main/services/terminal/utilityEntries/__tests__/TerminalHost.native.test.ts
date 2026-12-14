@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 import {
   terminalConversationId,
@@ -15,6 +15,7 @@ import {
   type TerminalMutation,
   type TerminalResourceState
 } from '../../contracts'
+import { GhosttyRuntime } from '../../ghostty/GhosttyRuntime'
 import { TerminalHost } from '../TerminalHost'
 
 const context: TerminalContext = { contextId: 'runtime', bindingId: 'connection', revision: 0 }
@@ -78,6 +79,70 @@ function createHost(outputDelayMs = 0) {
 
 describe.skipIf(process.platform === 'win32')('TerminalHost real executions', { tags: ['native/macos'] }, () => {
   beforeAll(() => execFileSync('node', ['native/terminal-scope/build.cjs'], { cwd: root }))
+
+  it('invalidates detached history after a sticky VT failure without losing the sibling PTY', async () => {
+    const item = createHost()
+    const host = item.host.init.host
+    const start = async (script: string) => {
+      const id = terminalResourceId.parse(randomUUID())
+      await item.run({
+        kind: 'start',
+        id,
+        context,
+        retention: { kind: 'session' },
+        launch: {
+          kind: 'pty',
+          shell: 'bash',
+          file: '/bin/bash',
+          args: ['--noprofile', '--norc', '-c', script],
+          cwd: root,
+          env: { PATH: '/usr/bin:/bin' },
+          cols: 80,
+          rows: 24
+        }
+      })
+      return { host, id, viewId: randomUUID(), rowStart: 0, offset: 0, revision: null }
+    }
+    const call = GhosttyRuntime.prototype.call
+    let failed: number | bigint | undefined
+    const fault = vi.spyOn(GhosttyRuntime.prototype, 'call').mockImplementation(function (
+      this: GhosttyRuntime,
+      name,
+      ...args
+    ) {
+      const result = call.call(this, name, ...args)
+      if (
+        name === 'ghostty_terminal_vt_write' &&
+        Buffer.from(this.bytes(Number(args[1]), Number(args[2]))).includes('PRESSURE')
+      )
+        failed = args[0]
+      // An allocation failure inside Ghostty leaves vt_write successful and sets only the sticky flag.
+      if (name === 'ghostty_terminal_get' && args[0] === failed && args[1] === 33) this.bytes(Number(args[2]), 1)[0] = 1
+      return result
+    })
+    try {
+      await item.run({ kind: 'bind', context })
+      const sibling = await start('printf HEALTHY; sleep 10')
+      await expect.poll(() => item.host.view(sibling).snapshot.rowData[0].text).toContain('HEALTHY')
+      const broken = await start('printf PRESSURE; sleep 10')
+      await expect.poll(() => item.states.get(broken.id)?.screenAvailable).toBe(false)
+      expect(item.states.get(broken.id)?.stopReason).toBe('history_unavailable')
+      expect(() => item.host.view(broken)).toThrow('unavailable')
+      expect(() => item.host.listBlocks({ ...broken, cursor: null, expectedIndexRevision: null, limit: 32 })).toThrow(
+        'unavailable'
+      )
+      expect(() =>
+        item.host.setSearch({ ...broken, queryRevision: 1, scope: { kind: 'terminal' }, needle: 'PRESSURE' })
+      ).toThrow('unavailable')
+      await expect.poll(() => item.states.get(broken.id)?.cleanup).toBe('confirmed')
+      expect(item.host.view(sibling).snapshot.rowData[0].text).toContain('HEALTHY')
+      item.host.setSearch({ ...sibling, queryRevision: 1, scope: { kind: 'terminal' }, needle: 'HEALTHY' })
+      await expect.poll(() => item.host.view(sibling).search?.count).toBe(1)
+    } finally {
+      fault.mockRestore()
+      await item.dispose()
+    }
+  })
 
   it('preserves legacy mouse coordinates through PTY writes and wheel repetition', async () => {
     const item = createHost()

@@ -28,6 +28,7 @@ export type TerminalStopReason =
   | 'user'
   | 'conversation_closed'
   | 'host_stopped'
+  | 'history_unavailable'
   | 'root_exited'
 export interface TerminalResourceState {
   id: TerminalResourceId

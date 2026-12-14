@@ -40,7 +40,20 @@ export function TerminalPane({
           {terminal.error}
         </p>
       )}
-      {resource ? (
+      {resource?.stopReason === 'history_unavailable' ? (
+        <div role="alert" className="flex items-center gap-2 px-3 py-2 text-xs text-destructive">
+          <span className="flex-1">{t('terminal.unavailable')}</span>
+          {resource.cleanup === 'unconfirmed' && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={terminal.closingIds.includes(resource.id)}
+              onClick={() => void terminal.close(resource.id)}>
+              {t('terminal.retry_close')}
+            </Button>
+          )}
+        </div>
+      ) : resource ? (
         <>
           {resource.kind === 'pty' && (resource.cleanup !== 'confirmed' || resource.screenAvailable) ? (
             <TerminalCanvas

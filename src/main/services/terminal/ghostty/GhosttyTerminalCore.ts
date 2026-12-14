@@ -275,16 +275,26 @@ export class GhosttyTerminalCore {
     this.resize(cols, rows, cellWidth, cellHeight)
   }
 
+  private writeVT(pointer: number, length: number): void {
+    this.runtime.call('ghostty_terminal_vt_write', this.terminal, pointer, length)
+    // vt_write returns void even after dropped updates. VT_PROCESSING_ERROR (33) survives reset.
+    if (
+      this.runtime.call('ghostty_terminal_get', this.terminal, 33, this.scratch) !== GHOSTTY_SUCCESS ||
+      this.runtime.bytes(this.scratch, 1)[0] !== 0
+    )
+      throw new Error('Terminal history unavailable after VT processing failure')
+  }
+
   write(data: string | Uint8Array, onSynchronizedOutputEnd?: () => void): void {
     this.ensureActive()
     const bytes = typeof data === 'string' ? encoder.encode(data) : data
     if (bytes.length === 0) return
-    this.revision++
     const pointer = this.runtime.alloc(bytes.length)
     this.runtime.bytes(pointer, bytes.length).set(bytes)
     try {
       if (onSynchronizedOutputEnd === undefined) {
-        this.runtime.call('ghostty_terminal_vt_write', this.terminal, pointer, bytes.length)
+        this.writeVT(pointer, bytes.length)
+        this.revision++
         return
       }
       // Observe every synchronized-output end before a following escape can reopen it.
@@ -293,7 +303,8 @@ export class GhosttyTerminalCore {
       for (let start = 0; start < bytes.length;) {
         const nextEscape = bytes.indexOf(0x1b, start + 1)
         const end = nextEscape === -1 ? bytes.length : nextEscape
-        this.runtime.call('ghostty_terminal_vt_write', this.terminal, pointer + start, end - start)
+        this.writeVT(pointer + start, end - start)
+        if (start === 0) this.revision++
         start = end
         const nextSynchronized = this.isSynchronizedOutput()
         const ended = synchronized && !nextSynchronized

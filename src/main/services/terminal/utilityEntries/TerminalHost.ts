@@ -582,15 +582,7 @@ export class TerminalHost {
               (resource.sources.length > 1 && resource.sources[1].start <= capture.cursor - 2 * 1024 * 1024)
             )
               resource.sources.shift()
-            if (resource.core) {
-              const alternate = resource.core.isAlternateScreen()
-              resource.core.write(chunk)
-              resource.mutationRevision++
-              resource.blocks?.written()
-              this.scheduleSearch()
-              if (alternate !== resource.core.isAlternateScreen())
-                resource.state.geometryEpoch = (resource.state.geometryEpoch ?? 0) + 1
-            }
+            this.writeScreen(resource, chunk)
           }
           if (resource.integration) resource.integration.push(data, output)
           else output(data)
@@ -599,7 +591,7 @@ export class TerminalHost {
         onExit: (exitCode, signal) => {
           resource.integration?.finish((data) => {
             capture.append(data)
-            resource.core?.write(data)
+            this.writeScreen(resource, data)
           })
           resource.blocks?.boundary({ kind: 'unknown' })
           if (resource.state.command?.status === 'running')
@@ -687,6 +679,30 @@ export class TerminalHost {
     }
     this.changed(resource)
     return this.result(resource)
+  }
+
+  private writeScreen(resource: Resource, chunk: Uint8Array): void {
+    const core = resource.core
+    if (!core) return
+    const alternate = core.isAlternateScreen()
+    try {
+      core.write(chunk)
+    } catch (error) {
+      this.logger.warn('Terminal history unavailable', { resourceId: resource.state.id, error })
+      resource.state.screenAvailable = false
+      resource.views.clear()
+      resource.core = undefined
+      // Stop closes searches synchronously before their block anchors and native core are freed.
+      void this.stop(resource, 'history_unavailable')
+      resource.blocks?.dispose()
+      resource.blocks = undefined
+      core.dispose()
+      return
+    }
+    resource.mutationRevision++
+    resource.blocks?.written()
+    this.scheduleSearch()
+    if (alternate !== core.isAlternateScreen()) resource.state.geometryEpoch = (resource.state.geometryEpoch ?? 0) + 1
   }
 
   private shellEvent(resource: Resource, event: ShellIntegrationEvent): void {

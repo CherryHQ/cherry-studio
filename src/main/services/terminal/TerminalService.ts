@@ -1147,7 +1147,7 @@ export class TerminalService extends BaseService {
               if (!execution.state || execution.state.revision <= state.revision) execution.state = state
               this.updateUsage(execution)
               if (state.cleanup === 'confirmed' && state.outputCursor === execution.output.cursor) {
-                if (state.kind === 'pty' && !execution.screen) {
+                if (state.kind === 'pty' && state.screenAvailable !== false && !execution.screen) {
                   try {
                     const frames: TerminalViewFrame[] = []
                     let rowStart = 0
