@@ -132,6 +132,7 @@ const translations: Record<string, string> = {
   'error.name': 'Error name',
   'error.provider': 'Provider',
   'error.stack': 'Stack',
+  'error.code': 'Error code',
   'error.statusCode': 'Status code',
   'message.copied': 'Copied',
   'message.tools.units.item_one': '{{count}} item',
@@ -490,6 +491,38 @@ describe('ErrorDetailContent diagnostics', () => {
     expect(writeText).toHaveBeenCalledWith(
       ['Error name: ProviderError', 'Error message: failed', 'Stack: private stack'].join('\n')
     )
+  })
+
+  it.each([undefined, 'invalid_parameter_error'])('shows a provider code row only when present (%s)', async (code) => {
+    const user = userEvent.setup()
+    render(<PopupHost />)
+
+    act(() => {
+      showErrorDetailPopup({
+        subject: { kind: 'global' },
+        error: {
+          ...upstreamServerError,
+          cause: null,
+          url: '',
+          requestBodyValues: null,
+          responseHeaders: null,
+          responseBody: null,
+          isRetryable: false,
+          data: null,
+          ...(code ? { code } : {})
+        }
+      })
+    })
+
+    await user.click(screen.getByRole('button', { name: 'View Details' }))
+
+    expect(screen.getByText('Status code:')).toBeVisible()
+    if (code) {
+      expect(screen.getByText('Error code:')).toBeVisible()
+      expect(screen.getByText(code)).toBeVisible()
+    } else {
+      expect(screen.queryByText('Error code:')).not.toBeInTheDocument()
+    }
   })
 
   it('shows a non-JSON error cause as text instead of parsing it as HTML', async () => {

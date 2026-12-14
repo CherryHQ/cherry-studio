@@ -87,6 +87,25 @@ describe('redactToShape', () => {
     expect(Object.values(shape)).toEqual([REDACTED, REDACTED, REDACTED])
   })
 
+  it('keeps ordinary response codes and hides credential-shaped code and type values', () => {
+    const code = 'sk-proj-abcdefghijklmnopqrstuvwxyz'
+    const type = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'
+    const result = redactToShape(
+      {
+        code: 'invalid_parameter_error',
+        error: { code, type, message: 'private prompt' },
+        detail: 'private detail'
+      },
+      'response'
+    )
+
+    expect(result).toEqual({
+      code: 'invalid_parameter_error',
+      error: { code: `<string:${code.length}>`, type: `<string:${type.length}>`, message: '<string:14>' },
+      detail: '<string:14>'
+    })
+  })
+
   it('retains only allowlisted response headers, including token rate limits', () => {
     const shape = redactToShape(
       {

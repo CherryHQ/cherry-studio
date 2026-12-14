@@ -248,6 +248,15 @@ const AiSdkError = memo(({ error }: { error: SerializedAiSdkErrorUnion }) => {
         </ErrorDetailItem>
       )}
 
+      {(isSerializedAiSdkApiCallError(error) || isSerializedAiSdkDownloadError(error)) &&
+        typeof error.code === 'string' &&
+        error.code && (
+          <ErrorDetailItem>
+            <ErrorDetailLabel>{t('error.code')}:</ErrorDetailLabel>
+            <ErrorDetailValue className="selectable">{error.code}</ErrorDetailValue>
+          </ErrorDetailItem>
+        )}
+
       {isSerializedAiSdkApiCallError(error) && (
         <>
           {error.responseHeaders && (
