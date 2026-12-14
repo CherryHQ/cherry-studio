@@ -33,7 +33,9 @@ const autoConfigure = vi.hoisted(() => ({
 
 const modelHook = vi.hoisted(() => ({
   defaultModel: undefined as Model | undefined,
+  extraModels: [] as Model[],
   defaultProvider: { id: 'provider', name: 'Provider', isEnabled: true } as Provider | undefined,
+  cloudPhase: 'signed-in' as 'signed-out' | 'authorizing' | 'signed-in',
   agentModelFilter: vi.fn<(agentType: AgentType | undefined, model: Model, provider?: Provider) => boolean>(() => true),
   unavailableModelIds: new Set<string>()
 }))
@@ -61,7 +63,12 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@renderer/hooks/useModel', () => ({
   useDefaultModel: () => ({ defaultModel: modelHook.defaultModel, isDefaultModelLoading: false }),
-  useModels: () => ({ models: modelHook.defaultModel?.isEnabled ? [modelHook.defaultModel] : [] }),
+  useModels: () => ({
+    models: [
+      ...(modelHook.defaultModel?.isEnabled ? [modelHook.defaultModel] : []),
+      ...modelHook.extraModels.filter((model) => model.isEnabled)
+    ]
+  }),
   useModelById: (id: string | null) => ({ model: id === 'provider::model' ? { name: 'Picked model' } : undefined })
 }))
 
@@ -103,8 +110,23 @@ vi.mock('@renderer/hooks/useCherryCloudModelAvailability', () => ({
   })
 }))
 
+vi.mock('@renderer/hooks/useCherryCloudReceipt', () => ({
+  useCherryCloudReceipt: () => ({
+    receipt: {
+      status: {
+        scopeId: 'test',
+        revision: 1,
+        phase: modelHook.cloudPhase,
+        accountId: modelHook.cloudPhase === 'signed-in' ? 'acc-1' : null,
+        displayName: null
+      }
+    }
+  })
+}))
+
 vi.mock('@renderer/hooks/useProvider', () => ({
-  useProviderById: () => ({ provider: modelHook.defaultProvider })
+  useProviderById: () => ({ provider: modelHook.defaultProvider }),
+  useProviders: () => ({ providers: modelHook.defaultProvider ? [modelHook.defaultProvider] : [] })
 }))
 
 vi.mock('@renderer/hooks/agent/useAgentModelFilter', () => ({
@@ -427,7 +449,7 @@ function expectDraft() {
   expect(screen.getByTestId('knowledge-count')).toHaveTextContent('1')
 }
 
-function expectDefaults(kind: ResourceCreateWizardKind, name = '') {
+function expectDefaults(kind: ResourceCreateWizardKind, name = kind === 'agent' ? '李加加' : '') {
   expect(screen.getByRole('button', { name: MANUAL })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: BASIC })).not.toBeInTheDocument()
   expect(screen.getByRole('textbox', { name: 'draft name' })).toHaveValue(name)
@@ -443,7 +465,9 @@ afterEach(() => {
   cleanup()
   onSubmitSpy.mockReset()
   modelHook.defaultModel = undefined
+  modelHook.extraModels = []
   modelHook.defaultProvider = { id: 'provider', name: 'Provider', isEnabled: true } as Provider
+  modelHook.cloudPhase = 'signed-in'
   modelHook.agentModelFilter.mockReset()
   modelHook.agentModelFilter.mockReturnValue(true)
   modelHook.unavailableModelIds.clear()
@@ -1230,7 +1254,11 @@ describe('ResourceCreateWizard auto create', () => {
   /** Auto create needs a name; the purpose is optional. A name the test already typed is kept. */
   async function describeEntry(user: ReturnType<typeof userEvent.setup>, purpose = 'Review my GitHub PRs') {
     const name = screen.getByRole('textbox', { name: 'draft name' })
-    if (!(name as HTMLInputElement).value) await user.type(name, 'PR Reviewer')
+    const nameValue = (name as HTMLInputElement).value
+    if (!nameValue || nameValue === '李加加') {
+      if (nameValue) await user.clear(name)
+      await user.type(name, 'PR Reviewer')
+    }
     if (purpose) await describePurpose(user, purpose)
   }
 
@@ -1261,6 +1289,11 @@ describe('ResourceCreateWizard auto create', () => {
 
       await describePurpose(user)
       await user.click(screen.getByRole('button', { name: 'fill model' }))
+      if (kind === 'agent') {
+        expect(screen.getByRole('textbox', { name: 'draft name' })).toHaveValue('李加加')
+        expect(screen.getByRole('button', { name: AUTO })).toBeEnabled()
+        await user.clear(screen.getByRole('textbox', { name: 'draft name' }))
+      }
       expect(screen.getByRole('button', { name: AUTO })).toBeDisabled()
 
       await user.clear(screen.getByRole('textbox', { name: 'draft description' }))
@@ -1278,6 +1311,29 @@ describe('ResourceCreateWizard auto create', () => {
     )
 
     expect(screen.getByTestId('draft-avatar')).toHaveTextContent(avatar)
+  })
+
+  it('defaults Agent name to 李加加 and prefers a DeepSeek model when signed in', async () => {
+    modelHook.cloudPhase = 'signed-in'
+    modelHook.defaultModel = makeModel('provider::other')
+    modelHook.extraModels = [{ ...makeModel('provider::deepseek-v4'), name: 'DeepSeek V4.1 Flash' }]
+    render(
+      <ResourceCreateWizard kind="agent" open onOpenChange={vi.fn()} onStartConversation={vi.fn()} onSubmit={vi.fn()} />
+    )
+
+    expect(screen.getByRole('textbox', { name: 'draft name' })).toHaveValue('李加加')
+    await waitFor(() => expect(screen.getByTestId('model-id')).toHaveTextContent('provider::deepseek-v4'))
+  })
+
+  it('leaves Agent model empty when the user is signed out', async () => {
+    modelHook.cloudPhase = 'signed-out'
+    modelHook.defaultModel = makeModel('provider::deepseek-v4')
+    render(
+      <ResourceCreateWizard kind="agent" open onOpenChange={vi.fn()} onStartConversation={vi.fn()} onSubmit={vi.fn()} />
+    )
+
+    expect(screen.getByRole('textbox', { name: 'draft name' })).toHaveValue('李加加')
+    expect(screen.getByTestId('model-id')).toHaveTextContent('empty')
   })
 
   it('keeps Auto create disabled until the installed catalogs have loaded', async () => {
@@ -1300,7 +1356,9 @@ describe('ResourceCreateWizard auto create', () => {
     )
 
     await user.click(screen.getByRole('button', { name: 'pick avatar' }))
-    await user.type(screen.getByRole('textbox', { name: 'draft name' }), 'Reviewer')
+    const nameInput = screen.getByRole('textbox', { name: 'draft name' })
+    await user.clear(nameInput)
+    await user.type(nameInput, 'Reviewer')
     await describePurpose(user)
     await user.click(screen.getByRole('button', { name: 'fill model' }))
     await user.click(screen.getByRole('button', { name: MANUAL }))

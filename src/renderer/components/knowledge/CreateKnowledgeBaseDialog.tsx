@@ -36,6 +36,7 @@ interface CreateKnowledgeBaseDialogProps {
   initialGroupId?: string
   isCreating: boolean
   createBase: (input: CreateKnowledgeBaseInput) => Promise<KnowledgeBase>
+  showEmbeddingModel?: boolean
   onOpenChange: (open: boolean) => void
   onCreated: (base: KnowledgeBase) => void
 }
@@ -103,6 +104,7 @@ const CreateKnowledgeBaseDialogRoot = ({
   initialGroupId,
   isCreating,
   createBase,
+  showEmbeddingModel = true,
   onOpenChange,
   onCreated
 }: CreateKnowledgeBaseDialogProps) => {
@@ -142,6 +144,7 @@ const CreateKnowledgeBaseDialogRoot = ({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    event.stopPropagation()
     setHasAttemptedSubmit(true)
     setSubmitError(null)
 
@@ -185,7 +188,10 @@ const CreateKnowledgeBaseDialogRoot = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent closeOnOverlayClick={false} size="sm">
+      <DialogContent
+        closeOnOverlayClick={false}
+        size="sm"
+        className="[--ring:var(--foreground)] [&_input:focus]:outline-none [&_textarea:focus]:outline-none [&_[data-slot=input]:focus]:!border-foreground [&_[data-slot=input]:focus-visible]:!border-foreground [&_[data-slot=textarea-input]:focus]:!border-foreground [&_[data-slot=textarea-input]:focus-visible]:!border-foreground [&_[data-slot=input-group]:focus-within]:!border-foreground [&_[data-slot=input-group]:focus-within]:!outline-none [&_[data-slot=select-trigger]:focus]:!border-foreground [&_[data-slot=select-trigger]:focus-visible]:!border-foreground">
         <CreateKnowledgeBaseDialog.Header title={t('knowledge.add.title')} />
 
         <CreateKnowledgeBaseDialog.Form onSubmit={handleSubmit}>
@@ -204,17 +210,19 @@ const CreateKnowledgeBaseDialogRoot = ({
               ) : null}
             </KnowledgeDialogField>
 
-            <KnowledgeDialogField>
-              <Label>{t('knowledge.embedding_model')}</Label>
-              <KnowledgeEmbeddingModelSelect
-                aria-label={t('knowledge.embedding_model')}
-                value={values.embeddingModelId}
-                placeholder={t('knowledge.rag.rerank_disabled')}
-                noneOptionLabel={t('knowledge.rag.rerank_disabled')}
-                onSettingsNavigate={handleSettingsNavigate}
-                onChange={handleEmbeddingModelChange}
-              />
-            </KnowledgeDialogField>
+            {showEmbeddingModel ? (
+              <KnowledgeDialogField>
+                <Label>{t('knowledge.embedding_model')}</Label>
+                <KnowledgeEmbeddingModelSelect
+                  aria-label={t('knowledge.embedding_model')}
+                  value={values.embeddingModelId}
+                  placeholder={t('knowledge.rag.rerank_disabled')}
+                  noneOptionLabel={t('knowledge.rag.rerank_disabled')}
+                  onSettingsNavigate={handleSettingsNavigate}
+                  onChange={handleEmbeddingModelChange}
+                />
+              </KnowledgeDialogField>
+            ) : null}
 
             {groups.length > 0 ? (
               <KnowledgeDialogField>
