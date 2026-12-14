@@ -131,7 +131,9 @@ export async function resetAppData(app: RegressionApp, testInfo: TestInfo): Prom
     await resetButton.click()
     await expect(confirmDialog).toBeVisible()
     const { electronPid, mode, platform } = app.record
+    // Keep the rejection handled from the start: later awaits can outlast the timeout (seen on Windows).
     const closed = page.waitForEvent('close', { timeout: 60_000 })
+    void closed.catch(() => undefined)
     const nativeResetConfirmed = dismissNativeMessageBox(platform, app.paths, 'Reset App Data', 'Reset and Restart')
 
     await confirmDialog.getByRole('button', { name: 'Confirm', exact: true }).click()

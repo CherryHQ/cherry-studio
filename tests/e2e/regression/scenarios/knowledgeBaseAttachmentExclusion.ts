@@ -345,11 +345,12 @@ export async function knowledgeBaseAttachmentExclusion(
         expect(hit.baseId).toBe(baseId)
       })()
     ])
-    await expect(knowledgeTokens, 'Sending clears the composer').toHaveCount(0)
+    // ChatComposer.clearCurrentDraft keeps the conversation-scoped knowledge selection: only text clears.
+    await expect(knowledgeTokens, 'Knowledge base selection stays for the conversation').toHaveCount(1)
     await expect(editor).not.toContainText(QUESTION)
 
-    // Re-select the knowledge base, then swap it for a PDF attachment without the native file dialog.
-    await selectKnowledgeBase()
+    // Swap the knowledge base for a PDF attachment without the native file dialog.
+    if ((await knowledgeTokens.count()) === 0) await selectKnowledgeBase()
     await knowledgeTokens.first().hover()
     await knowledgeTokens.first().locator('[data-composer-token-remove]').click()
     await expect(knowledgeTokens).toHaveCount(0)
