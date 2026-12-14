@@ -320,7 +320,7 @@ describe('classifyError', () => {
     }
   )
 
-  it('keeps a message-only sign-in refusal on the stream diagnosis', () => {
+  it('uses the neutral diagnosis for a sign-in refusal without provider identity', () => {
     const error = makeError({
       name: 'ModelUnavailableError',
       message: 'Sign in to Cherry AI to use this model',
@@ -328,8 +328,8 @@ describe('classifyError', () => {
     })
 
     expect(classifyError(error, 'cherryai')).toEqual({
-      category: 'stream',
-      i18nKey: 'error.diagnosis.stream',
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.unknown',
       navTarget: null
     })
   })
