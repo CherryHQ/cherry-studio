@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-06-generative-ui.zh.md)
 
+Partly superseded by [One protocol core module and one offering rule for `render_ui`](../../proposed/architecture/2026-12-14-gen-ui-protocol-core-module.md): the protocol package now reads a UI through four entries into a document with every platform-neutral decision made, json-render maps that document onto components, and a Button waits only for the required fields its message references. The rest of this note still holds.
+
 ## Problem
 
 Models reply in Markdown. Markdown shows text, lists and tables well, but figures meant to be taken in at a glance, such as shares, trends and progress, and status overviews made of several parts read poorly in it. Asking the user to choose among options costs them a round of typing. Cherry Studio has a design system in `@cherrystudio/ui`, but a model cannot use it in a reply.
@@ -18,7 +20,7 @@ The Cherry Studio mobile app displays Agent session tool calls, with their full 
 
 The model calls a `render_ui` tool. Its input is `{ elements }`, a flat list of `{ id, type, props, children? }`, where `children` lists element IDs in display order. Elements that no other element lists as a child are top-level and stack vertically in order. The model lists every parent before its children, so a streaming UI grows from the top. Within a component, the tokens that set its look come before its content, and the tool input asks the model to write props in that order, so text does not change style after the user starts reading it.
 
-A Zod definition owns the catalog, and the tool's input schema, structural checks and rendering derive from it. It ships as `@cherrystudio/gen-ui-protocol`, a package under `packages/` published like `remote-protocol`, because mobile renders the same stored input: paired phones receive Agent `render_ui` calls. Desktop main and the renderer import the package, and mobile installs it from npm. The package holds the catalog, both schemas, the structural checks and the platform-neutral logic described below. It depends on Zod only, never on React or json-render. Tool descriptions and prompt text stay in main, and desktop rendering lives in `packages/ui`. json-render's Spec is an internal desktop rendering format that is never stored or transmitted. Only the tool is named `render_ui`; packages, directories and documentation use the feature name gen-ui.
+A Zod definition owns the catalog, and the tool's input schema, structural checks and rendering derive from it. It ships as `@cherrystudio/gen-ui-protocol`, a package under `packages/` published like `remote-protocol`, because mobile renders the same stored input: paired phones receive Agent `render_ui` calls. Desktop main and the renderer import the package, and mobile installs it from npm. The package holds the catalog, both schemas, the structural checks and the platform-neutral logic described below, including parsing input that is still streaming. It depends on Zod and partial-json, never on React or json-render. Tool descriptions and prompt text stay in main, and desktop rendering lives in `packages/ui`. json-render's Spec is an internal desktop rendering format that is never stored or transmitted. Only the tool is named `render_ui`; packages, directories and documentation use the feature name gen-ui.
 
 The catalog has 21 components:
 
@@ -73,6 +75,8 @@ The stored record is the tool input exactly as the model sent it, and it is neve
 - Writes are strict. The tool's input schema admits only the current catalog, so a model mistake comes back as an error the model can fix.
 - Reads are lenient. Rendering a stored input uses a schema derived from the same catalog. It ignores unknown props. It treats an unknown or invalid optional token as its default. It renders the children of an unknown container in place and skips an unknown leaf. A component missing a key prop degrades on its own terms: for example, a Button whose action the reader does not recognize renders disabled. One unreadable element never blanks the rest of the UI.
 - The catalog evolves only by addition. A new prop is optional, and its default reproduces the old behavior. An incompatible change requires a new component name. The protocol has no version field.
+- A required enum or a required numeric range cannot widen. An older reader rejects the unknown value and drops the whole element, so a Chart with a new `type` would vanish there. A wider choice needs a new optional prop or a new component.
+- A Button message cannot contain a literal `{…}`. Readers treat it as a placeholder, and no escape can be added that older readers would honor.
 - Retiring an entry is cheap. The catalog offered to models and the catalog readers recognize may differ, so a retired component or prop leaves the tool schema while readers keep rendering it.
 - Desktop and mobile release protocol changes together. How an older mobile app presents UI it cannot read is decided by mobile; this note does not design that fallback.
 
@@ -118,7 +122,7 @@ The package also owns the platform-neutral rendering logic, so that desktop and 
 - the Lucide icon that draws each icon name;
 - telling an Image's URL from a file path, and refusing other sources.
 
-Desktop rendering lives in `packages/ui`, beside the components it maps to. json-render turns protocol elements into `@cherrystudio/ui` components that follow the current theme. Only the desktop app consumes that package, because mobile has its own UI package, so taking on json-render and the protocol package costs no other consumer. For the same reason, the ECharts-based Chart moves from the app into `packages/ui`, and the usage statistics page imports it from there. The app keeps only the conversation wiring: parsing streamed input, holding drafts, sending messages and the message list.
+Desktop rendering lives in `packages/ui`, beside the components it maps to. json-render turns the protocol's document into `@cherrystudio/ui` components that follow the current theme. Only the desktop app consumes that package, because mobile has its own UI package, so taking on json-render and the protocol package costs no other consumer. For the same reason, the ECharts-based Chart moves from the app into `packages/ui`, and the usage statistics page imports it from there. The app keeps only the conversation wiring: passing on streamed input, holding drafts, sending messages and the message list.
 
 ### Documentation
 
@@ -135,7 +139,7 @@ The Storybook in `packages/ui` gains a Gen UI section with one page per catalog 
 Fields and Buttons form a lightweight form. Clicking a Button sends its `message` as the user's next message, with each `{name}` replaced by that field's value. In an Assistant topic it goes to the models selected in the top bar, as a typed message does. A CheckboxGroup contributes the selected options joined by ", ". The click may come several turns later, so the tool description requires a message that makes sense on its own.
 
 - Every UI in the conversation stays interactive. Controls are disabled only while the UI streams, while a reply is generating, and on surfaces that cannot send messages, such as read-only history and embedded message lists.
-- A Button stays disabled until every required field has a value. A UI can be submitted any number of times.
+- A Button stays disabled until every required field its message references has a value, so a Button that references no field, such as one that skips the question, is always enabled. A UI can be submitted any number of times.
 - Unsent input is held in the renderer's memory cache under the message ID and the tool call ID, since some providers number tool calls within each reply. It survives scrolling away, collapsing, and switching conversations, and it is lost when the app restarts.
 
 ### Delivery

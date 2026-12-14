@@ -1,11 +1,4 @@
-import { GEN_UI_FIELD_TYPES, type GenUiFieldType } from './catalog'
-import type { GenUiElement } from './read'
-
-export type GenUiField = Extract<GenUiElement, { type: GenUiFieldType }>
-
-export function isGenUiField(element: GenUiElement): element is GenUiField {
-  return (GEN_UI_FIELD_TYPES as readonly string[]).includes(element.type)
-}
+import type { GenUiDocument, GenUiFieldNode } from './document'
 
 const PLACEHOLDER = /\{([^{}]+)\}/g
 
@@ -15,34 +8,57 @@ export function genUiPlaceholders(message: string): string[] {
 }
 
 /** The text a field value contributes to a message; undefined when empty. CheckboxGroup joins its picks. */
-export function formatGenUiFieldValue(value: unknown): string | undefined {
+function formatValue(value: unknown): string | undefined {
   if (Array.isArray(value)) return value.length > 0 ? value.join(', ') : undefined
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
 }
 
-/**
- * Builds the message a Button sends. Returns undefined for an absent message, an empty required field,
- * or a reference to a missing field. `valueOf` returns a field's current value, undefined if untouched.
- */
-export function composeGenUiMessage(
+export interface GenUiButtonState {
+  /** The message a click sends; absent while the Button is disabled. */
+  message?: string
+  /** Whether the message references a field the form lacks, so no value can ever enable the Button. */
+  missingField: boolean
+}
+
+export interface GenUiFormState {
+  /** Each field's value as shown: the user's value, or its default while untouched. */
+  values: ReadonlyMap<string, unknown>
+  /** Each Button's state, by node ID. */
+  buttons: ReadonlyMap<string, GenUiButtonState>
+}
+
+function buttonState(
   message: string | undefined,
-  fields: ReadonlyMap<string, GenUiField>,
-  valueOf: (name: string) => unknown
-): string | undefined {
-  if (!message) return undefined
-  const text = (field: GenUiField) => formatGenUiFieldValue(valueOf(field.props.name) ?? field.props.defaultValue)
-  for (const field of fields.values()) {
-    if (field.props.required && text(field) === undefined) return undefined
-  }
-  let hasMissingField = false
-  // Empty optional fields fill in as nothing. A missing field blocks the entire message.
+  fields: ReadonlyMap<string, GenUiFieldNode>,
+  values: ReadonlyMap<string, unknown>
+): GenUiButtonState {
+  if (!message) return { missingField: false }
+  let missingField = false
+  let incomplete = false
+  // Empty optional fields fill in as nothing; only the required fields this message references must have a value.
   const filled = message.replace(PLACEHOLDER, (_placeholder, name: string) => {
     const field = fields.get(name)
     if (!field) {
-      hasMissingField = true
+      missingField = true
       return ''
     }
-    return text(field) ?? ''
+    const text = formatValue(values.get(name))
+    if (text === undefined && field.props.required) incomplete = true
+    return text ?? ''
   })
-  return hasMissingField ? undefined : filled
+  return missingField || incomplete ? { missingField } : { message: filled, missingField: false }
+}
+
+/**
+ * Resolves the form a document holds against the values the user has entered, by field name. A value that is
+ * undefined counts as untouched, so the field's default applies; an emptied field stays empty.
+ */
+export function resolveGenUiForm(document: GenUiDocument, entered: ReadonlyMap<string, unknown>): GenUiFormState {
+  const values = new Map<string, unknown>()
+  for (const [name, field] of document.fields) values.set(name, entered.get(name) ?? field.props.defaultValue)
+  const buttons = new Map<string, GenUiButtonState>()
+  for (const node of Object.values(document.nodes)) {
+    if (node.type === 'Button') buttons.set(node.id, buttonState(node.props.message, document.fields, values))
+  }
+  return { values, buttons }
 }

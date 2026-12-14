@@ -1,58 +1,79 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildGenUiView, composeGenUiMessage, genUiMetricTone, isGenUiToolName } from '../src'
+import { isGenUiToolName, readGenUi, resolveGenUiForm } from '../src'
 
-const { fields } = buildGenUiView({
-  elements: [
-    { id: 'card', type: 'Card', props: {}, children: ['city', 'pace', 'picks', 'note'] },
-    { id: 'city', type: 'Input', props: { name: 'city', required: true } },
-    { id: 'pace', type: 'RadioGroup', props: { name: 'pace', options: ['Slow', 'Fast'], defaultValue: 'Slow' } },
-    { id: 'picks', type: 'CheckboxGroup', props: { name: 'picks', options: ['Food', 'Art', 'Hiking'] } },
-    { id: 'note', type: 'Input', props: { name: 'note' } }
-  ]
-})!
+function form(buttons: Array<[id: string, message: string | undefined]>, values: Record<string, unknown> = {}) {
+  const document = readGenUi({
+    elements: [
+      {
+        id: 'card',
+        type: 'Card',
+        props: {},
+        children: ['city', 'pace', 'picks', 'note', ...buttons.map(([id]) => id)]
+      },
+      { id: 'city', type: 'Input', props: { name: 'city', required: true } },
+      { id: 'pace', type: 'RadioGroup', props: { name: 'pace', options: ['Slow', 'Fast'], defaultValue: 'Slow' } },
+      { id: 'picks', type: 'CheckboxGroup', props: { name: 'picks', options: ['Food', 'Art', 'Hiking'] } },
+      { id: 'note', type: 'Input', props: { name: 'note' } },
+      ...buttons.map(([id, message]) => ({ id, type: 'Button', props: { label: id, message } }))
+    ]
+  })
+  if (!document) throw new Error('Nothing renders')
+  return resolveGenUiForm(document, new Map(Object.entries(values)))
+}
 
 describe('Button messages', () => {
   it('fills placeholders, joins checkbox picks and falls back to defaults', () => {
-    const values: Record<string, unknown> = { city: ' Kyoto ', picks: ['Food', 'Hiking'] }
-    expect(composeGenUiMessage('Plan {city}: {pace}, {picks}. {note}', fields, (name) => values[name])).toBe(
-      'Plan Kyoto: Slow, Food, Hiking. '
-    )
+    const { buttons } = form([['go', 'Plan {city}: {pace}, {picks}. {note}']], {
+      city: ' Kyoto ',
+      picks: ['Food', 'Hiking']
+    })
+    expect(buttons.get('go')).toEqual({ message: 'Plan Kyoto: Slow, Food, Hiking. ', missingField: false })
   })
 
-  it('cannot send when a placeholder names a missing field', () => {
-    expect(composeGenUiMessage('{city} on {date}', fields, () => 'Kyoto')).toBeUndefined()
+  it('cannot send when a placeholder names a missing field, and says so', () => {
+    expect(form([['go', '{city} on {date}']], { city: 'Kyoto' }).buttons.get('go')).toEqual({ missingField: true })
   })
 
   it('preserves braces in a field value', () => {
-    expect(composeGenUiMessage('Visit {city}', fields, () => '{Kyoto}')).toBe('Visit {Kyoto}')
+    expect(form([['go', 'Visit {city}']], { city: '{Kyoto}' }).buttons.get('go')?.message).toBe('Visit {Kyoto}')
   })
 
-  it('cannot send while a required field is empty or the message is missing', () => {
-    expect(composeGenUiMessage('Go', fields, (name) => (name === 'city' ? '  ' : undefined))).toBeUndefined()
-    expect(composeGenUiMessage(undefined, fields, () => 'Kyoto')).toBeUndefined()
+  it('cannot send while a required field it references is empty, or without a message', () => {
+    const { buttons } = form(
+      [
+        ['go', 'Go to {city}'],
+        ['future', undefined]
+      ],
+      { city: '  ' }
+    )
+    expect(buttons.get('go')).toEqual({ missingField: false })
+    expect(buttons.get('future')).toEqual({ missingField: false })
+  })
+
+  // Catches a Skip button that stays disabled until the user fills in the question it skips.
+  it('sends a message that references no required field while a required field is empty', () => {
+    const { buttons } = form([
+      ['skip', 'Skip this, pick for me.'],
+      ['slow', 'Go {pace}']
+    ])
+    expect(buttons.get('skip')?.message).toBe('Skip this, pick for me.')
+    expect(buttons.get('slow')?.message).toBe('Go Slow')
   })
 
   it('lets a cleared field stay empty instead of restoring its default', () => {
-    const values: Record<string, unknown> = { city: 'Kyoto', pace: '' }
-    expect(composeGenUiMessage('{city} {pace}', fields, (name) => values[name])).toBe('Kyoto ')
-  })
-})
-
-describe('Metric trend colors', () => {
-  it.each([
-    ['up', 'success'],
-    ['down', 'error'],
-    ['flat', 'neutral'],
-    [undefined, 'neutral']
-  ] as const)('shows %s as %s', (trend, tone) => {
-    expect(genUiMetricTone({ trend })).toBe(tone)
+    const { values, buttons } = form([['go', '{city} {pace}']], { city: 'Kyoto', pace: '' })
+    expect(values.get('pace')).toBe('')
+    expect(buttons.get('go')?.message).toBe('Kyoto ')
   })
 
-  it('uses its own tone', () => {
-    expect(genUiMetricTone({ trend: 'up', tone: 'error' })).toBe('error')
-    expect(genUiMetricTone({ trend: 'down', tone: 'success' })).toBe('success')
-    expect(genUiMetricTone({ trend: 'down', tone: 'neutral' })).toBe('neutral')
+  it('shows defaults for untouched fields', () => {
+    expect(Object.fromEntries(form([]).values)).toEqual({
+      city: undefined,
+      pace: 'Slow',
+      picks: undefined,
+      note: undefined
+    })
   })
 })
 
