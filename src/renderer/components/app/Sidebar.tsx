@@ -175,8 +175,7 @@ export default function Sidebar({
           )
           setHoverVisible(false)
         }
-        const activateInNewTab =
-          isResolved && provider && resolution.resource.supportsNewTab ? () => activate('new-tab') : undefined
+        const activateInNewTab = isResolved && provider ? () => activate('new-tab') : undefined
 
         return {
           key: shortcut.id,
