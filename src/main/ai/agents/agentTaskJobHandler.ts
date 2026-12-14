@@ -66,11 +66,12 @@ export async function runManualFire<T>(scheduleId: string, trigger: () => Promis
   }
 }
 
-function writeRunAudit(operation: string, jobId: string | null, write: (tx: DbOrTx) => void): void {
+function writeRunAudit<T>(operation: string, jobId: string | null, write: (tx: DbOrTx) => T): T | undefined {
   try {
-    application.get('DbService').withWriteTx(write)
+    return application.get('DbService').withWriteTx(write)
   } catch (error) {
     logger.warn('Failed to write task run audit record', { operation, jobId, error })
+    return undefined
   }
 }
 
@@ -102,7 +103,7 @@ function recordRunsMissed(event: JobMissEvent): void {
   const agentId =
     typeof template === 'object' && template !== null ? (template as { agentId?: unknown }).agentId : undefined
   if (typeof agentId !== 'string') return
-  writeRunAudit('missed', null, (tx) =>
+  const runId = writeRunAudit('missed', null, (tx) =>
     agentTaskRunService.recordMissedTx(tx, {
       taskId: event.scheduleId,
       agentId,
@@ -111,6 +112,7 @@ function recordRunsMissed(event: JobMissEvent): void {
       detectedAt: Date.now()
     })
   )
+  if (runId) agentTaskService.notifyRunChange(event.scheduleId, runId, 'membership')
 }
 
 export const agentTaskJobHandler: JobHandler<AgentTaskInput> = {
