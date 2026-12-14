@@ -659,6 +659,49 @@ describe('SkillService', () => {
   })
 
   describe('list', () => {
+    it('filters disabled plugins in SQL only for the agent catalog', async () => {
+      const service = new SkillService()
+      await seedAgent()
+      seedPluginInstallation('disabled')
+      pluginInstallationService.setInstallStateTx(dbh.db, 'disabled', 'installed-disabled')
+      await dbh.db.insert(agentGlobalSkillTable).values([
+        { id: SKILL_ID_1, name: 'one', folderName: 'one', source: 'local', contentHash: 'one', isEnabled: true },
+        {
+          id: SKILL_ID_2,
+          name: 'two',
+          folderName: 'two',
+          source: 'plugin',
+          sourcePluginId: 'disabled',
+          contentHash: 'two',
+          isEnabled: true
+        }
+      ])
+
+      const counts: number[] = []
+      const prepare = dbh.sqlite.prepare.bind(dbh.sqlite)
+      const spy = vi.spyOn(dbh.sqlite, 'prepare').mockImplementation((source: string) => {
+        const statement = prepare(source)
+        if (!source.includes('agent_global_skill')) return statement
+        const all = statement.all.bind(statement)
+        statement.all = (...params: unknown[]) => {
+          const rows = all(...params)
+          counts.push(rows.length)
+          return rows
+        }
+        return statement
+      })
+      try {
+        expect(await service.list({ agentId: AGENT_ID })).toMatchObject([{ id: SKILL_ID_1 }])
+      } finally {
+        spy.mockRestore()
+      }
+
+      const global = await service.list()
+      expect(global).toHaveLength(2)
+      expect(global.find((skill) => skill.id === SKILL_ID_2)?.isGlobalEnabled).toBe(false)
+      expect(counts).toEqual([1])
+    })
+
     it('returns empty array when no skills installed', async () => {
       const skillService = new SkillService()
       await expect(skillService.list()).resolves.toEqual([])
@@ -1153,6 +1196,30 @@ describe('SkillService', () => {
       const [row] = await dbh.db.select().from(agentSkillTable).where(eq(agentSkillTable.skillId, SKILL_ID_1))
       expect(row?.isEnabled).toBe(true)
     })
+
+    it.each(['skill', 'plugin'])(
+      'stores the agent preference but reports inactive when the %s is disabled',
+      async (disabled) => {
+        await seedAgent()
+        await seedSkills()
+        if (disabled === 'skill') {
+          agentGlobalSkillService.updateGlobalEnabled(SKILL_ID_1, false)
+        } else {
+          seedPluginInstallation('disabled')
+          pluginInstallationService.setInstallStateTx(dbh.db, 'disabled', 'installed-disabled')
+          await dbh.db
+            .update(agentGlobalSkillTable)
+            .set({ source: 'plugin', sourcePluginId: 'disabled' })
+            .where(eq(agentGlobalSkillTable.id, SKILL_ID_1))
+        }
+
+        const result = skillService.toggle({ agentId: AGENT_ID, skillId: SKILL_ID_1, isEnabled: true })
+
+        const [row] = await dbh.db.select().from(agentSkillTable)
+        expect(row).toMatchObject({ agentId: AGENT_ID, skillId: SKILL_ID_1, isEnabled: true })
+        expect(result).toMatchObject({ isGlobalEnabled: false, isEnabled: false })
+      }
+    )
 
     it('updates existing agent_skill row when toggling off', async () => {
       await seedAgent()

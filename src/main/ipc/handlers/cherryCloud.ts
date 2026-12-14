@@ -5,6 +5,7 @@ import {
   CherryCloudPortalOpenError,
   CherryCloudUpgradeRequiredError
 } from '@main/services/cherryCloud/CherryCloudService'
+import { adoptCloudDefaultModel } from '@main/services/cherryCloud/defaultModelAdoption'
 import { cherryCloudErrorCodes } from '@shared/ipc/errors/cherryCloud'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { cherryCloudRequestSchemas } from '@shared/ipc/schemas/cherryCloud'
@@ -51,5 +52,6 @@ export const cherryCloudHandlers: IpcHandlersFor<typeof cherryCloudRequestSchema
     application.get('CherryCloudService').openAccountPortal(input, ctx.senderId),
   'cherry_cloud.public_plans.get': async () => application.get('CherryCloudService').getPublicPlans(),
   'cherry_cloud.amd_status.get': async () => application.get('CherryCloudService').getAmdStatus(),
-  'cherry_cloud.notifications.active.get': async () => application.get('CherryCloudNotificationService').isActive()
+  'cherry_cloud.notifications.active.get': async () => application.get('CherryCloudNotificationService').isActive(),
+  'cherry_cloud.default_model.adopt': async (input) => adoptCloudDefaultModel(input.modelId)
 }

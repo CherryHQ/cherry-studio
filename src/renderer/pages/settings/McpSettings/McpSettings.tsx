@@ -32,12 +32,11 @@ import McpDescription from '@renderer/pages/settings/McpSettings/McpDescription'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { AppRouter } from '@renderer/types/router'
-import type { McpTool } from '@renderer/types/tool'
 import { formatMcpError } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
 import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer, McpServerType } from '@shared/data/types/mcpServer'
-import type { McpPrompt, McpResource, McpResourceTemplate } from '@shared/types/mcp'
+import type { McpPrompt, McpResource, McpResourceTemplate, McpTool } from '@shared/types/mcp'
 import { isInMemoryBuiltinMcpServer } from '@shared/utils/mcp'
 
 import McpInstructions from './McpInstructions'
@@ -101,6 +100,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   const registryState = useMcpRegistryState(form, () => setIsFormChanged(true), server)
 
   const [serverVersion, setServerVersion] = useState<string | null>(null)
+  const removalSucceededRef = useRef<Promise<boolean> | null>(null)
   const handledAutoEnableServerIdRef = useRef<string | null>(null)
   const loadedCapabilityTabsRef = useRef<{ serverId: string; tabs: Set<TabKey> } | null>(null)
 
@@ -321,7 +321,12 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       })
       if (!confirmed) return
 
-      await removeMcpServer()
+      const removal = removeMcpServer()
+      removalSucceededRef.current = removal.then(
+        () => true,
+        () => false
+      )
+      await removal
       toast.success(t('settings.mcp.deleteSuccess'))
       void navigate({ to: '/settings/mcp' })
     } catch (error: any) {
@@ -374,6 +379,8 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
           markCapabilityLoaded('prompts')
           markCapabilityLoaded('resources')
         } catch (error: any) {
+          // Closing the connection can reject startup before the removal IPC settles.
+          if (removalSucceededRef.current && (await removalSucceededRef.current)) return
           void popup.error({
             title: t('settings.mcp.startError'),
             content: formatMcpError(error as { message: string }),

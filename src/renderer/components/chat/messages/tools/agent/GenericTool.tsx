@@ -1,11 +1,9 @@
 import { ContentBlockSchema } from '@modelcontextprotocol/core'
-import { Bot, FileText, FolderSearch, Globe, ListTodo, Terminal, Wrench } from 'lucide-react'
-import { useEffect, useId, useRef } from 'react'
+import { lazy, Suspense, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { GenericToolCall, ToolCategory, ToolContentBlock } from '@cherrystudio/agent-runtime/tools'
+import type { GenericToolCall, ToolContentBlock } from '@cherrystudio/agent-runtime/tools'
 import { Button, ScrollArea } from '@cherrystudio/ui'
-import { dataUrlToBlob } from '@renderer/utils/image'
 import { tryFileUrlToPath } from '@shared/utils/file'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
@@ -13,11 +11,18 @@ import MessageImageBlock from '../../blocks/MessageImageBlock'
 import ChatMarkdown from '../../markdown/ChatMarkdown'
 import Link from '../../markdown/Link'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
+import type { ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import { ArgsSectionTitle, formatArgValue } from '../shared/ArgsTable'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
-import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { AgentFileDiffView } from './AgentFileDiffView'
-import { TerminalMetadataBadges, TerminalOutput } from './TerminalOutput'
+import { genericCategoryIcon } from './agentToolIcons'
+import { LazyTerminalOutput } from './LazyTerminalOutput'
+import { TerminalMetadataBadges } from './TerminalChrome'
+
+const LazyToolAudioBlock = lazy(async () => {
+  const module = await import('./ToolAudioBlock')
+  return { default: module.ToolAudioBlock }
+})
 
 type GenericToolProps = {
   tool: GenericToolCall
@@ -285,16 +290,6 @@ function GenericArgsView({ args, title }: { args: unknown; title: string }) {
   )
 }
 
-function ToolAudioBlock({ data, mimeType }: { data: string; mimeType: string }) {
-  const ref = useRef<HTMLAudioElement>(null)
-  useEffect(() => {
-    const url = URL.createObjectURL(dataUrlToBlob(`data:${mimeType};base64,${data}`))
-    if (ref.current) ref.current.src = url
-    return () => URL.revokeObjectURL(url)
-  }, [data, mimeType])
-  return <audio ref={ref} controls preload="none" className="max-w-full" />
-}
-
 function ToolMarkdownBlock({ text }: { text: string }) {
   const id = useId()
   return <ChatMarkdown block={{ id, content: text, status: 'success' }} linkifyFilePaths />
@@ -309,7 +304,13 @@ function ToolMediaBlock({ content }: { content: unknown }) {
   if (block.type === 'image') {
     return <MessageImageBlock sources={[{ url: `data:${block.mimeType};base64,${block.data}` }]} isSingle />
   }
-  if (block.type === 'audio') return <ToolAudioBlock data={block.data} mimeType={block.mimeType} />
+  if (block.type === 'audio') {
+    return (
+      <Suspense fallback={null}>
+        <LazyToolAudioBlock data={block.data} mimeType={block.mimeType} />
+      </Suspense>
+    )
+  }
   if (block.type === 'resource_link' || block.type === 'resource') {
     const resource = block.type === 'resource' ? block.resource : block
     const name = block.type === 'resource_link' ? (block.title ?? block.name) : resource.uri
@@ -345,31 +346,32 @@ function ToolMediaBlock({ content }: { content: unknown }) {
   return <StructuredValueSection title={t('message.tools.sections.output')} value={content} />
 }
 
-export function genericCategoryIcon(category?: ToolCategory) {
-  switch (category) {
-    case 'file':
-      return FileText
-    case 'shell':
-      return Terminal
-    case 'search':
-      return FolderSearch
-    case 'web':
-      return Globe
-    case 'plan':
-      return ListTodo
-    case 'subagent':
-      return Bot
-    default:
-      return Wrench
-  }
+export { genericCategoryIcon }
+
+function GenericToolHeader({
+  tool,
+  labelText,
+  preview
+}: {
+  tool: GenericToolCall
+  labelText: string
+  preview?: string
+}) {
+  const Icon = genericCategoryIcon(tool.category)
+  return (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="truncate font-medium text-foreground">{labelText}</span>
+      {preview && <span className="truncate font-normal text-muted-foreground">{preview}</span>}
+    </span>
+  )
 }
 
-export function getGenericToolDisclosure({ tool, output, toolCallId }: GenericToolProps): ToolDisclosureItem {
+export function presentGenericTool({ tool, output, toolCallId }: GenericToolProps): ResolvedAgentToolPresentation {
   const command = extractCommand(tool.args)
   const effectiveOutput = output ?? tool.output
   const labelText = getHeaderTitle(tool)
   const preview = extractHeaderPreview(tool, labelText)
-  const Icon = genericCategoryIcon(tool.category)
 
   const hasLocations = Boolean(tool.locations && tool.locations.length > 0)
   const filteredEntries = isPlainRecord(tool.args) ? getFilteredArgEntries(tool.args, command?.key) : undefined
@@ -394,16 +396,10 @@ export function getGenericToolDisclosure({ tool, output, toolCallId }: GenericTo
 
   return {
     key: `generic:${tool.name ?? labelText}`,
-    label: (
-      <span className="flex min-w-0 items-center gap-1.5">
-        <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="truncate font-medium text-foreground">{labelText}</span>
-        {preview && <span className="truncate font-normal text-muted-foreground">{preview}</span>}
-      </span>
-    ),
-    children: hasDetails ? (
-      <GenericToolDetails tool={tool} output={effectiveOutput} command={command} toolCallId={toolCallId} />
-    ) : undefined
+    header: <GenericToolHeader tool={tool} labelText={labelText} preview={preview} />,
+    renderBody: hasDetails
+      ? () => <GenericToolDetails tool={tool} output={effectiveOutput} command={command} toolCallId={toolCallId} />
+      : undefined
   }
 }
 
@@ -445,7 +441,7 @@ function GenericToolBlockView({
     case 'terminal':
       return (
         <div className="space-y-1">
-          <TerminalOutput content={block.output ?? block.terminalId} maxHeight="16rem" />
+          <LazyTerminalOutput content={block.output ?? block.terminalId} maxHeight="16rem" />
           <TerminalMetadataBadges exitCode={block.exitCode} signal={block.signal} truncated={block.truncated} />
         </div>
       )
@@ -499,7 +495,7 @@ function GenericToolDetails({
       {command && (
         <div>
           <ArgsSectionTitle className="mb-1.5">{t('message.tools.sections.command')}</ArgsSectionTitle>
-          <TerminalOutput content={command.command} commandMode />
+          <LazyTerminalOutput content={command.command} commandMode />
         </div>
       )}
       {tool.locations && tool.locations.length > 0 && (
