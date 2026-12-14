@@ -15,7 +15,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   EmptyState,
-  Label,
   Skeleton,
   Switch,
   Tooltip
@@ -24,12 +23,14 @@ import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { SkillSourceBadge } from '@renderer/components/resourceCatalog/catalog'
-import { SettingDescription, SettingsContentBody } from '@renderer/components/SettingsPrimitives'
+import { settingsFlatDividerClassName } from '@renderer/components/settingsLayoutStyles'
+import { SettingDescription, SettingDivider, SettingsContentBody } from '@renderer/components/SettingsPrimitives'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useSkillMutationsById } from '@renderer/hooks/resourceCatalog'
 import { useSkillLauncher } from '@renderer/hooks/useSkillLauncher'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { cn } from '@renderer/utils/style'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { skillErrorCodes } from '@shared/ipc/errors/skill'
 import type { SkillRemoteUpdateCheck } from '@shared/types/skill'
@@ -53,7 +54,6 @@ export function SkillDetails({ skillId }: { skillId: string }) {
   )
   const [appExternalExportEnabled] = usePreference('agent.skills.external_export.enabled')
   const mirrorToggleId = useId()
-  const globalToggleId = useId()
   const [isUpdatingMirror, setIsUpdatingMirror] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -205,113 +205,129 @@ export function SkillDetails({ skillId }: { skillId: string }) {
     )
   }
 
+  const descriptionText = skill.description || t('library.skill_detail.no_description')
+
   return (
     <SettingsContentBody
-      className="min-h-0 flex-1 overflow-hidden pt-4"
+      className="min-h-0 flex-1 overflow-hidden pt-6"
       innerClassName="flex min-h-0 max-w-5xl flex-1 flex-col gap-4">
-      <div
-        data-ui="skill-detail-header"
-        className="grid min-w-0 shrink-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-3 lg:grid-cols-[auto_minmax(0,1fr)_auto]">
-        <Button variant="ghost" size="icon-sm" aria-label={t('common.back')} onClick={goBack} className="shrink-0">
-          <ArrowLeft size={18} />
-        </Button>
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <h1 className="truncate font-semibold text-foreground text-lg">{skill.name}</h1>
-            {skill.version && skill.version !== '0.0.0' ? (
-              <span className="text-foreground-tertiary text-xs">{skill.version}</span>
-            ) : null}
-            <SkillSourceBadge source={effectiveSkillSource ?? skill.source} sourceUrl={skill.sourceUrl} />
-            {folder.data?.access === 'read_only' ? (
-              <Badge variant="secondary" className="border-0 bg-secondary text-muted-foreground">
-                {t('settings.skills.readOnly')}
-              </Badge>
-            ) : null}
-            <div className="flex items-center gap-2">
-              <Label htmlFor={globalToggleId} className="text-xs text-muted-foreground">
-                {t('settings.skills.globalEnabled')}
-              </Label>
-              <Switch
-                id={globalToggleId}
-                size="sm"
-                checked={skill.isGlobalEnabled}
-                disabled={isUpdating}
-                aria-label={t('settings.skills.globalToggle', { name: skill.name })}
-                onCheckedChange={(checked) => void handleToggle(checked)}
-              />
+      <div data-ui="skill-detail-header" className="shrink-0">
+        <div className="flex items-start justify-between gap-4 pb-4">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t('common.back')}
+              onClick={goBack}
+              className="-ml-1.5 mt-0.5 size-8 shrink-0 text-muted-foreground hover:text-foreground">
+              <ArrowLeft className="size-4" />
+            </Button>
+            <div className="min-w-0 flex-1">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <h1 className="truncate font-semibold text-[22px] text-foreground leading-7 tracking-tight">
+                  {skill.name}
+                </h1>
+                {skill.version && skill.version !== '0.0.0' ? (
+                  <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{skill.version}</span>
+                ) : null}
+                <SkillSourceBadge source={effectiveSkillSource ?? skill.source} sourceUrl={skill.sourceUrl} />
+                {folder.data?.access === 'read_only' ? (
+                  <Badge
+                    variant="secondary"
+                    className="shrink-0 border-0 bg-secondary px-1.5 py-px font-normal text-muted-foreground text-xs">
+                    {t('settings.skills.readOnly')}
+                  </Badge>
+                ) : null}
+              </div>
+              <Tooltip title={descriptionText} placement="bottom" asChild>
+                <p className="mt-1 truncate text-[13px] text-muted-foreground leading-5">{descriptionText}</p>
+              </Tooltip>
             </div>
           </div>
-          <SettingDescription className="mt-1 line-clamp-2 text-sm leading-5">
-            {skill.description || t('library.skill_detail.no_description')}
-          </SettingDescription>
+          <div data-ui="skill-detail-actions" className="flex shrink-0 items-center gap-2">
+            <Tooltip title={t('settings.skills.globalEnabled')} placement="bottom" asChild>
+              <span>
+                <Switch
+                  size="sm"
+                  checked={skill.isGlobalEnabled}
+                  disabled={isUpdating}
+                  aria-label={t('settings.skills.globalToggle', { name: skill.name })}
+                  onCheckedChange={(checked) => void handleToggle(checked)}
+                />
+              </span>
+            </Tooltip>
+            <Button variant="outline" size="sm" onClick={() => void launchSkill(skill)} className="h-8 gap-1.5">
+              <Play size={13} />
+              {t('settings.skills.tryNow')}
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t('common.more')}
+                  className="size-8 text-muted-foreground hover:text-foreground">
+                  <MoreHorizontal className="size-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => void handleOpenFolder()}>
+                  <FolderOpen size={14} />
+                  {t('library.skill_detail.open_folder')}
+                </DropdownMenuItem>
+                {skill.source === 'marketplace' ? (
+                  <DropdownMenuItem
+                    disabled={checkingRemote || applyingRemote}
+                    onSelect={() => void checkRemoteUpdate()}>
+                    <RefreshCw className={checkingRemote ? 'animate-spin' : undefined} size={14} />
+                    {checkingRemote ? t('settings.skills.remote.checking') : t('settings.skills.remote.check')}
+                  </DropdownMenuItem>
+                ) : null}
+                <DropdownMenuSeparator />
+                <Tooltip
+                  title={t('settings.skills.externalAgentsDescription', { path: '~/.agents/skills' })}
+                  placement="right"
+                  asChild>
+                  <DropdownMenuCheckboxItem
+                    checked={appExternalExportEnabled && skill.mirrorEnabled}
+                    disabled={!appExternalExportEnabled || isUpdating || isUpdatingMirror}
+                    aria-label={t('settings.skills.externalAgents')}
+                    aria-describedby={`${mirrorToggleId}-description`}
+                    onSelect={(event) => event.preventDefault()}
+                    onCheckedChange={(checked) => void handleMirrorToggle(checked)}>
+                    {t('settings.skills.externalAgents')}
+                    <span id={`${mirrorToggleId}-description`} className="sr-only">
+                      {t('settings.skills.externalAgentsDescription', { path: '~/.agents/skills' })}
+                    </span>
+                  </DropdownMenuCheckboxItem>
+                </Tooltip>
+                {!appExternalExportEnabled && (
+                  <SettingDescription>{t('settings.skills.externalExportOverridden')}</SettingDescription>
+                )}
+                <DropdownMenuSeparator />
+                {isPluginManaged ? (
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      void navigate(
+                        skill?.sourcePluginId
+                          ? { to: '/app/marketplace/plugins/$pluginId', params: { pluginId: skill.sourcePluginId } }
+                          : { to: '/app/marketplace/plugins' }
+                      )
+                    }>
+                    <ExternalLink size={14} />
+                    {t('settings.skills.manageInPlugins')}
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
+                    <Trash2 size={14} />
+                    {t('library.action.uninstall')}
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
-        <div
-          data-ui="skill-detail-actions"
-          className="col-start-2 flex shrink-0 items-center gap-1.5 lg:col-start-3 lg:row-start-1">
-          <Button size="sm" onClick={() => void launchSkill(skill)} className="gap-1.5">
-            <Play size={13} />
-            {t('settings.skills.tryNow')}
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={t('common.more')} className="text-muted-foreground">
-                <MoreHorizontal size={16} />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem onSelect={() => void handleOpenFolder()}>
-                <FolderOpen size={14} />
-                {t('library.skill_detail.open_folder')}
-              </DropdownMenuItem>
-              {skill.source === 'marketplace' ? (
-                <DropdownMenuItem disabled={checkingRemote || applyingRemote} onSelect={() => void checkRemoteUpdate()}>
-                  <RefreshCw className={checkingRemote ? 'animate-spin' : undefined} size={14} />
-                  {checkingRemote ? t('settings.skills.remote.checking') : t('settings.skills.remote.check')}
-                </DropdownMenuItem>
-              ) : null}
-              <DropdownMenuSeparator />
-              <Tooltip
-                title={t('settings.skills.externalAgentsDescription', { path: '~/.agents/skills' })}
-                placement="right"
-                asChild>
-                <DropdownMenuCheckboxItem
-                  checked={appExternalExportEnabled && skill.mirrorEnabled}
-                  disabled={!appExternalExportEnabled || isUpdating || isUpdatingMirror}
-                  aria-label={t('settings.skills.externalAgents')}
-                  aria-describedby={`${mirrorToggleId}-description`}
-                  onSelect={(event) => event.preventDefault()}
-                  onCheckedChange={(checked) => void handleMirrorToggle(checked)}>
-                  {t('settings.skills.externalAgents')}
-                  <span id={`${mirrorToggleId}-description`} className="sr-only">
-                    {t('settings.skills.externalAgentsDescription', { path: '~/.agents/skills' })}
-                  </span>
-                </DropdownMenuCheckboxItem>
-              </Tooltip>
-              {!appExternalExportEnabled && (
-                <SettingDescription>{t('settings.skills.externalExportOverridden')}</SettingDescription>
-              )}
-              <DropdownMenuSeparator />
-              {isPluginManaged ? (
-                <DropdownMenuItem
-                  onSelect={() =>
-                    void navigate(
-                      skill?.sourcePluginId
-                        ? { to: '/app/marketplace/plugins/$pluginId', params: { pluginId: skill.sourcePluginId } }
-                        : { to: '/app/marketplace/plugins' }
-                    )
-                  }>
-                  <ExternalLink size={14} />
-                  {t('settings.skills.manageInPlugins')}
-                </DropdownMenuItem>
-              ) : (
-                <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
-                  <Trash2 size={14} />
-                  {t('library.action.uninstall')}
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+        <SettingDivider className={cn(settingsFlatDividerClassName, 'my-0')} />
       </div>
 
       <div className="flex min-h-0 flex-1">

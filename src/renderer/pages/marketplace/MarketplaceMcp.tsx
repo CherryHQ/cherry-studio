@@ -283,15 +283,8 @@ export function MarketplaceMcp({
               trigger.current = event.currentTarget
               setSelected(preset)
             }}
-            action={action(preset)}>
-            {catalog.findInstalled(preset) ? (
-              <span className="mt-1 block text-xs font-normal text-success">{t('marketplace.added')}</span>
-            ) : preset.shouldConfig ? (
-              <span className="mt-1 block text-xs font-normal text-foreground-tertiary">
-                {t('settings.mcp.requiresConfig')}
-              </span>
-            ) : null}
-          </MarketplaceCard>
+            action={action(preset)}
+          />
         )}
       />
       <Dialog
