@@ -1031,6 +1031,31 @@ describe('ModelService.list', () => {
 
   const dbh = setupTestDatabase()
 
+  it.each([
+    ['openrouter', null, 'typesafe/jev-1.13'],
+    ['renamed', 'openrouter', '~TypeSafe/JEV-Latest']
+  ] as const)('projects Decisions rows on %s without changing storage', (providerId, presetProviderId, modelId) => {
+    dbh.db
+      .insert(userProviderTable)
+      .values({ ...providerRow(providerId, providerId), presetProviderId })
+      .run()
+    const legacy = modelRow(providerId, modelId)
+    const router = modelRow(providerId, 'typesafe/jev-router')
+    const disabled = modelRow(providerId, 'custom', { isEnabled: false })
+    dbh.db.insert(userModelTable).values([legacy, router, disabled]).run()
+    const stored = () => dbh.db.select().from(userModelTable).all()
+    const before = stored()
+    const expected = { id: legacy.id, isEnabled: false, supportsChat: false }
+    expect(modelService.getByKey(providerId, modelId)).toMatchObject(expected)
+    expect(modelService.list({ providerId })).toContainEqual(expect.objectContaining(expected))
+    expect(modelService.list({ providerId, enabled: true }).map((m) => m.id)).toEqual([router.id])
+    const inactive = modelService.list({ providerId, enabled: false })
+    expect(inactive.map((m) => m.id).sort()).toEqual([legacy.id, disabled.id].sort())
+    expect(inactive.find((m) => m.id === disabled.id)?.supportsChat).toBeUndefined()
+    expect(stored()).toEqual(before)
+    expect(stored().find((row) => row.id === legacy.id)?.isEnabled).toBe(true)
+  })
+
   async function seedMultipleModels() {
     const [openaiOrderKey, anthropicOrderKey] = generateOrderKeySequence(2)
     await dbh.db
@@ -2785,6 +2810,36 @@ describe('ModelService.reconcileForProvider', () => {
 
   beforeEach(() => {
     resolveModelMock.mockClear()
+  })
+
+  it('only removes the requested non-default OpenRouter Decisions row', () => {
+    const providerId = 'renamed'
+    dbh.db
+      .insert(userProviderTable)
+      .values([
+        { ...providerRow(providerId, providerId), presetProviderId: 'openrouter' },
+        providerRow('compatible', 'Compatible')
+      ])
+      .run()
+    const legacy = modelRow(providerId, 'TypeSafe/JEV-1.13', { presetModelId: null })
+    const pinned = modelRow(providerId, '~typesafe/jev-latest')
+    const compatible = modelRow('compatible', legacy.modelId)
+    const router = modelRow(providerId, 'typesafe/jev-router')
+    const custom = modelRow(providerId, 'custom', { isEnabled: false })
+    dbh.db.insert(userModelTable).values([legacy, pinned, compatible, router, custom]).run()
+    vi.mocked(application.get('PreferenceService').get).mockImplementation((key) =>
+      key === 'chat.default_model_id' ? pinned.id : null
+    )
+    const stored = () => dbh.db.select().from(userModelTable).orderBy(userModelTable.id).all()
+    const before = stored()
+    expect(modelService.getByKey('compatible', legacy.modelId).isEnabled).toBe(true)
+    const remaining = modelService.reconcileForProvider(providerId, {
+      toAdd: [],
+      toRemove: [legacy.id, pinned.id, router.id, custom.id]
+    })
+    modelService.reconcileForProvider('compatible', { toAdd: [], toRemove: [compatible.id] })
+    expect(stored()).toEqual(before.filter((row) => row.id !== legacy.id))
+    expect(remaining.map((m) => m.id).sort()).toEqual([pinned.id, router.id, custom.id].sort())
   })
 
   it.each(['comfyui', 'ollama', 'openai'])(
