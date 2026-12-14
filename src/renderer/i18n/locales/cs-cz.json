@@ -3742,6 +3742,7 @@
   "notes.metadata_sync_failed": "Soubor byl aktualizován, ale synchronizace stavu poznámky selhala. Zkuste operaci znovu.",
   "notes.metadata_update_failed": "Aktualizace stavu poznámky se nezdařila",
   "notes.move_failed": "Přesun poznámky se nezdařil",
+  "notes.move_into_subtree_rejected": "Složku nelze přesunout do sebe ani do žádné z jejích podsložek",
   "notes.new_folder": "Nová složka",
   "notes.new_note": "Vytvořit novou poznámku",
   "notes.no_content_to_copy": "Není co kopírovat",

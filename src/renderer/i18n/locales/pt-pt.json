@@ -3738,6 +3738,7 @@
   "notes.metadata_sync_failed": "Ficheiro atualizado, mas observe que a sincronização de estado falhou. Por favor, tente novamente a operação.",
   "notes.metadata_update_failed": "Falha ao atualizar o estado da nota",
   "notes.move_failed": "Falha ao mover a nota",
+  "notes.move_into_subtree_rejected": "Não é possível mover uma pasta para dentro de si própria ou de uma das suas subpastas",
   "notes.new_folder": "Nova pasta",
   "notes.new_note": "Nova nota",
   "notes.no_content_to_copy": "Não há conteúdo para copiar",

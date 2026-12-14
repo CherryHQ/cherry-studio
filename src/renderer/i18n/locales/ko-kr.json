@@ -3738,6 +3738,7 @@
   "notes.metadata_sync_failed": "파일은 업데이트되었지만 노트 상태를 동기화하지 못했습니다. 다시 시도하세요.",
   "notes.metadata_update_failed": "노트 상태를 업데이트하지 못했습니다",
   "notes.move_failed": "노트를 이동하지 못했습니다",
+  "notes.move_into_subtree_rejected": "폴더를 자기 자신이나 하위 폴더로 이동할 수 없습니다",
   "notes.new_folder": "새 폴더",
   "notes.new_note": "새 노트 만들기",
   "notes.no_content_to_copy": "복사할 내용이 없습니다",

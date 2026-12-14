@@ -3738,6 +3738,7 @@
   "notes.metadata_sync_failed": "File updated, but note state sync failed. Please retry the operation.",
   "notes.metadata_update_failed": "Failed to update note state",
   "notes.move_failed": "Failed to move note",
+  "notes.move_into_subtree_rejected": "Cannot move a folder into itself or one of its subfolders",
   "notes.new_folder": "New Folder",
   "notes.new_note": "Create a new note",
   "notes.no_content_to_copy": "No content to copy",

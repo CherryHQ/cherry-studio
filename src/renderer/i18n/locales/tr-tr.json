@@ -3738,6 +3738,7 @@
   "notes.metadata_sync_failed": "Dosya güncellendi ancak not durumu eşitlenemedi. Lütfen işlemi yeniden deneyin.",
   "notes.metadata_update_failed": "Not durumu güncellenemedi",
   "notes.move_failed": "Not taşınamadı",
+  "notes.move_into_subtree_rejected": "Bir klasör kendi içine veya alt klasörlerinden birine taşınamaz",
   "notes.new_folder": "Yeni Klasör",
   "notes.new_note": "Yeni not oluştur",
   "notes.no_content_to_copy": "Kopyalanacak içerik yok",

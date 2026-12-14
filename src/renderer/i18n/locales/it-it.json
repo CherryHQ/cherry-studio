@@ -3738,6 +3738,7 @@
   "notes.metadata_sync_failed": "File aggiornato, ma la sincronizzazione dello stato della nota non è riuscita. Riprova l'operazione.",
   "notes.metadata_update_failed": "Impossibile aggiornare lo stato della nota",
   "notes.move_failed": "Impossibile spostare la nota",
+  "notes.move_into_subtree_rejected": "Impossibile spostare una cartella in se stessa o in una delle sue sottocartelle",
   "notes.new_folder": "Nuova cartella",
   "notes.new_note": "Crea una nuova nota",
   "notes.no_content_to_copy": "Nessun contenuto da copiare",

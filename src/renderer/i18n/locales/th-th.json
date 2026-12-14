@@ -3738,6 +3738,7 @@
   "notes.metadata_sync_failed": "อัปเดตไฟล์แล้ว แต่การซิงค์ข้อมูลเมตาของโน้ตล้มเหลว โปรดลองอีกครั้ง",
   "notes.metadata_update_failed": "ไม่สามารถอัปเดตข้อมูลเมตาของโน้ต",
   "notes.move_failed": "ไม่สามารถย้ายโน้ต",
+  "notes.move_into_subtree_rejected": "ไม่สามารถย้ายโฟลเดอร์ไปไว้ในตัวเองหรือโฟลเดอร์ย่อยของโฟลเดอร์นั้นได้",
   "notes.new_folder": "โฟลเดอร์ใหม่",
   "notes.new_note": "สร้างโน้ตใหม่",
   "notes.no_content_to_copy": "ไม่มีเนื้อหาที่จะคัดลอก",

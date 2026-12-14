@@ -3738,6 +3738,7 @@
   "notes.metadata_sync_failed": "Tệp đã được cập nhật, nhưng lưu ý đồng bộ trạng thái không thành công. Vui lòng thử lại thao tác.",
   "notes.metadata_update_failed": "Không thể cập nhật trạng thái ghi chú",
   "notes.move_failed": "Không thể di chuyển ghi chú",
+  "notes.move_into_subtree_rejected": "Không thể di chuyển thư mục vào chính nó hoặc một trong các thư mục con của nó",
   "notes.new_folder": "Thư mục mới",
   "notes.new_note": "Tạo một ghi chú mới",
   "notes.no_content_to_copy": "Không có nội dung để sao chép",

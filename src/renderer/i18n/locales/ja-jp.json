@@ -3738,6 +3738,7 @@
   "notes.metadata_sync_failed": "ファイルは更新されましたが、状態の同期に失敗しました。操作を再試行してください。",
   "notes.metadata_update_failed": "ノートの状態を更新できませんでした",
   "notes.move_failed": "ノートの移動に失敗しました",
+  "notes.move_into_subtree_rejected": "フォルダーをそのフォルダー自身または配下のサブフォルダーに移動することはできません",
   "notes.new_folder": "新しいフォルダーを作成する",
   "notes.new_note": "新規ノート作成",
   "notes.no_content_to_copy": "コピーするコンテンツはありません",
