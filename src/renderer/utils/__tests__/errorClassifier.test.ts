@@ -191,6 +191,85 @@ describe('classifyError', () => {
     })
   })
 
+  describe('image source HTTP 400 failures (#27701)', () => {
+    const timeout = 'Timeout while fetching the supplied image'
+    const certificate = 'image_url: unable to verify the first certificate'
+
+    function rejection(detail: string) {
+      return serializeError(
+        new APICallError({
+          message: 'Bad Request',
+          statusCode: 400,
+          responseBody: JSON.stringify({ error: { message: detail } }),
+          url: 'https://gateway.example.com/v1/chat/completions',
+          requestBodyValues: {}
+        })
+      )
+    }
+
+    const badRequest = {
+      category: 'bad_request',
+      i18nKey: 'error.diagnosis.bad_request',
+      navTarget: '/settings/provider?id=openai'
+    }
+    const chinese = '请求图片源时连接超时'
+
+    it.each([
+      [timeout, 'network'],
+      [certificate, 'proxy']
+    ])('corrects serialized %s', (detail, category) => {
+      const error = rejection(detail)
+      expect(error).toMatchObject({ providerErrorCategory: category })
+      expect(classifyError(error, 'openai')).toEqual(badRequest)
+    })
+
+    it.each([
+      ['Chinese provider response', rejection(chinese)],
+      [
+        'stored network diagnosis',
+        makeApiCallAttempt({ message: chinese, statusCode: 400, providerErrorCategory: 'network' })
+      ],
+      ['stream prefix', makeError({ message: '400: Timeout while downloading https://example.com/photo.jpg' })],
+      ['HTTP prefix', makeError({ message: `HTTP 400: ${certificate}` })],
+      ['structured stream status', makeError({ streamStage: 'response-stream', statusCode: 400, message: timeout })],
+      ['terminal retry attempt', makeCopiedRetry(certificate, [rejection(certificate)])]
+    ] as const)('routes %s to provider settings', (_label, error) => {
+      expect(classifyError(error, 'openai')).toEqual(badRequest)
+    })
+
+    it.each([
+      ['content moderation service timeout', 'network'],
+      ['Unable to connect to API (ConnectionRefused)', 'network'],
+      ['unable to verify the first certificate', 'proxy'],
+      ['image moderation service timeout', 'network'],
+      ['Read timeout while running image moderation', 'network']
+    ])('preserves the transport diagnosis for HTTP 400 with %s', (detail, category) => {
+      expect(classifyError(rejection(detail), 'openai')).toEqual({
+        category,
+        i18nKey: `error.diagnosis.${category}`,
+        navTarget: '/settings/general'
+      })
+    })
+
+    it.each([
+      [timeout, 'network'],
+      [certificate, 'proxy'],
+      ['Connection reset by the image server', 'stream']
+    ])('keeps transport failures without a 400: %s', (message, category) => {
+      expect(classifyError(makeError({ message }), 'openai').category).toBe(category)
+    })
+
+    it.each([
+      makeError({ message: `400: ${timeout}`, statusCode: 200 }),
+      makeApiCallAttempt({
+        message: 'Request timeout',
+        responseBody: JSON.stringify({ error: { message: `400: ${timeout}` } })
+      })
+    ])('requires a provider 400 even with image fetch evidence: $message', (error) => {
+      expect(classifyError(error, 'openai').category).toBe('network')
+    })
+  })
+
   describe('image-fetch provider failures (#27372)', () => {
     const imageDetail = 'Could not fetch the supplied image: connection reset by the image server'
     const streamDetail = `400: ${imageDetail}`

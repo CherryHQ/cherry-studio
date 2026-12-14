@@ -1447,6 +1447,74 @@ required service tier.`
     expect(screen.getByText(/input\[9\]\.content\[1\]/)).toBeVisible()
   })
 
+  describe('image source HTTP 400 failures (#27701)', () => {
+    const timeout = 'Timeout while fetching the supplied image'
+    const certificate = 'image_url: unable to verify the first certificate'
+
+    function rejection(detail: string) {
+      return serializeError(
+        new APICallError({
+          message: 'Bad Request',
+          statusCode: 400,
+          responseBody: JSON.stringify({ error: { message: detail } }),
+          url: 'https://gateway.example.com/v1/chat/completions',
+          requestBodyValues: {}
+        })
+      )
+    }
+
+    beforeEach(() => {
+      mocks.translations = new Map(Object.entries(enUS))
+      mocks.translations.set('HTTP 400', enUS['error.http.400'])
+    })
+
+    it.each([
+      [timeout, rejection(timeout)],
+      [certificate, rejection(certificate)],
+      [timeout, { name: null, message: `400: ${timeout}`, stack: null, streamStage: 'response-stream' }]
+    ] as const)('shows the provider rejection and preserves details for %s (#%#)', async (detail, error) => {
+      const user = userEvent.setup()
+      const openErrorDetail = vi.fn<NonNullable<MessageListActions['openErrorDetail']>>()
+      const navigateErrorTarget = vi.fn()
+      mocks.actions = { openErrorDetail, navigateErrorTarget }
+      render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+      const title = screen.getByText(enUS['error.diagnosis.bad_request'])
+      expect(title).toBeVisible()
+      expect(screen.getByText(detail, { exact: false })).toBeVisible()
+      expect(screen.queryByText(enUS['error.diagnosis.network'])).not.toBeInTheDocument()
+      expect(screen.queryByText(enUS['error.diagnosis.proxy'])).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+      expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
+      expect(navigateErrorTarget).not.toHaveBeenCalledWith('/settings/general')
+
+      await user.click(title)
+      const opened = openErrorDetail.mock.calls[0]?.[0].error
+      expect(opened).toBe(error)
+      if ('streamStage' in error) {
+        expect(opened?.message).toBe(`400: ${detail}`)
+      } else {
+        expect(opened).toMatchObject({ statusCode: 400, message: detail })
+      }
+    })
+
+    it.each([
+      [serializeError(new Error(timeout)), 'network'],
+      [serializeError(new Error(certificate)), 'proxy'],
+      [rejection('content moderation service timeout'), 'network']
+    ] as const)('keeps general settings for %s', async (error, category) => {
+      const user = userEvent.setup()
+      const navigateErrorTarget = vi.fn()
+      mocks.actions = { navigateErrorTarget }
+      render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+      expect(screen.getByText(enUS[`error.diagnosis.${category}`])).toBeVisible()
+      await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+      expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/general')
+    })
+  })
+
   describe('image-fetch provider failures (#27372)', () => {
     const imageDetail = 'Could not fetch the supplied image: connection reset by the image server'
     const streamDetail = `400: ${imageDetail}`
