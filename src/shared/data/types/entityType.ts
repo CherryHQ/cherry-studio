@@ -1,5 +1,8 @@
 import * as z from 'zod'
 
+import type { EntityType as ProtocolEntityType } from '@cherrystudio/protocol/domain/entity'
+
+import { CHERRY_SUPPORT_AGENT_ID } from '../../ai/builtinAgent'
 import { UniqueModelIdSchema } from './model'
 
 /**
@@ -22,8 +25,23 @@ import { UniqueModelIdSchema } from './model'
  *   so we trust the renderer-side contract instead of paying for a second layer
  *   of schema-level cross-field validation.
  */
-export const EntityTypeSchema = z.enum(['assistant', 'topic', 'model', 'agent', 'knowledge', 'session'])
-export type EntityType = z.infer<typeof EntityTypeSchema>
+const ENTITY_TYPE_VALUES = [
+  'assistant',
+  'topic',
+  'model',
+  'agent',
+  'knowledge',
+  'session',
+  'workspace'
+] as const satisfies readonly ProtocolEntityType[]
+
+type RequireAllProtocolEntityTypes<T extends readonly ProtocolEntityType[]> =
+  Exclude<ProtocolEntityType, T[number]> extends never ? T : never
+
+export const EntityTypeSchema = z.enum(
+  ENTITY_TYPE_VALUES satisfies RequireAllProtocolEntityTypes<typeof ENTITY_TYPE_VALUES>
+)
+export type EntityType = ProtocolEntityType
 
 /**
  * Canonical ID schema for any entity referenced polymorphically
@@ -34,8 +52,15 @@ export type EntityType = z.infer<typeof EntityTypeSchema>
  * - UUID v7 — used by tables that benefit from time-ordered inserts
  *   (`uuidPrimaryKeyOrdered()` helper);
  * - UniqueModelId — `providerId::modelId` composite for model pins
+ * - Built-in Agent id — the fixed `cherry-support` slug (not a UUID)
  *
  * See the design note on EntityTypeSchema above for why no `entityType ↔ entityId`
  * cross-check.
  */
-export const EntityIdSchema = z.union([z.uuidv4(), z.uuid({ version: 'v5' }), z.uuidv7(), UniqueModelIdSchema])
+export const EntityIdSchema = z.union([
+  z.uuidv4(),
+  z.uuid({ version: 'v5' }),
+  z.uuidv7(),
+  UniqueModelIdSchema,
+  z.literal(CHERRY_SUPPORT_AGENT_ID)
+])

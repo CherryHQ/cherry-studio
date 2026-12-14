@@ -66,7 +66,9 @@ const SearchResultsPage = () => {
   if (!results.length) {
     return (
       <SettingsContentColumn>
-        <p className="mt-16 text-center text-muted-foreground text-sm">{t('settings.search.noResults')}</p>
+        <p className="mt-16 text-center text-muted-foreground text-sm">
+          {t(!query.trim() ? 'settings.search.placeholder' : 'settings.search.noResults')}
+        </p>
       </SettingsContentColumn>
     )
   }
@@ -92,7 +94,8 @@ const SearchResultsPage = () => {
             aria-selected={index === activeIndex}
             className={cn(
               'flex flex-col items-start gap-0.5 rounded-[10px] border border-transparent px-3 py-2 text-left hover:bg-muted',
-              index === activeIndex && 'border-transparent bg-muted'
+              // Forced colors drop the background, so outline the active option there.
+              index === activeIndex && 'border-transparent bg-muted forced-colors:outline-2'
             )}
             onClick={() => goTo(index)}>
             <span className="flex w-full items-baseline justify-between gap-2">

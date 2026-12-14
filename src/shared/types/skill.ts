@@ -145,6 +145,8 @@ export const InstalledSkillSchema = z.object({
   folderName: z.string(),
   source: z.string(),
   sourceUrl: z.string().nullable(),
+  sourcePluginId: z.string().nullable().optional(),
+  sourcePluginSkillPath: z.string().nullable().optional(),
   namespace: z.string().nullable(),
   author: z.string().nullable(),
   version: z.string().nullable(),
@@ -152,10 +154,31 @@ export const InstalledSkillSchema = z.object({
   contentHash: z.string(),
   isGlobalEnabled: z.boolean(),
   isEnabled: z.boolean(),
+  /** Whether the skill is projected into ~/.agents/skills for external agents. */
+  mirrorEnabled: z.boolean(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime()
 })
 export type InstalledSkill = z.infer<typeof InstalledSkillSchema>
+
+export const SkillRemoteUpdateCheckSchema = z.discriminatedUnion('state', [
+  z.strictObject({
+    state: z.literal('unsupported'),
+    reason: z.enum(['not_remote', 'missing_provenance'])
+  }),
+  z.strictObject({
+    state: z.literal('up_to_date'),
+    localChanges: z.boolean(),
+    remoteVersion: z.string().nullable()
+  }),
+  z.strictObject({
+    state: z.literal('available'),
+    localChanges: z.boolean(),
+    remoteVersion: z.string().nullable(),
+    revision: z.string().min(1)
+  })
+])
+export type SkillRemoteUpdateCheck = z.infer<typeof SkillRemoteUpdateCheckSchema>
 
 // ============================================================================
 // IPC option types
@@ -184,17 +207,6 @@ export interface SkillImportSystemOptions {
 }
 
 export type SkillResult<T> = { success: true; data: T } | { success: false; error: unknown }
-
-// ============================================================================
-// File tree node (for skill detail file browser)
-// ============================================================================
-
-export interface SkillFileNode {
-  name: string
-  path: string // relative path from skill root
-  type: 'file' | 'directory'
-  children?: SkillFileNode[]
-}
 
 // ============================================================================
 // Workspace skill metadata (from .claude/skills)

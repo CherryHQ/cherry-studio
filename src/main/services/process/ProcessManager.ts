@@ -1,3 +1,5 @@
+import type { ChildProcess, SpawnOptions } from 'node:child_process'
+
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 
@@ -23,6 +25,14 @@ export class ProcessManager extends BaseService {
     const handle = new ChildProcessHandle(options, () => this.acceptingProcesses)
     this.handles.set(options.id, handle)
     return handle
+  }
+
+  spawn(id: string, command: string, args: string[], options: SpawnOptions & { env: NodeJS.ProcessEnv }): ChildProcess {
+    const handle = this.register({ id, command, args, detached: options.detached, forceOnWindows: true })
+    handle.onExited = () => {
+      if (this.handles.get(id) === handle) this.handles.delete(id)
+    }
+    return handle.spawnPrepared(options)
   }
 
   get(id: string): ChildProcessHandle | undefined {

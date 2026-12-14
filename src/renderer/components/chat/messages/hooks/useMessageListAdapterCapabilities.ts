@@ -1,5 +1,6 @@
 import type { ErrorDetailContentProps } from '@renderer/components/ErrorDetailModal'
-import type { CherryMessagePart } from '@shared/data/types/message'
+import type { ExportMessagesToObsidian } from '@renderer/types/messageExport'
+import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import type { DoctorSubjectRef } from '@shared/types/doctor'
 
 import type {
@@ -21,10 +22,12 @@ import { useMessageUiStateCache } from './useMessageUiStateCache'
 interface UseMessageListAdapterCapabilitiesOptions {
   topicId: string
   topicName: string
+  exportToObsidian: ExportMessagesToObsidian
   messages: MessageListItem[]
-  partsByMessageId: Record<string, CherryMessagePart[]>
+  partsByMessageId: MessagePartRows
   streamingLayers?: MessageStreamingLayers
   deleteMessage?: MessageListActions['deleteMessage']
+  canDeleteMessage?: MessageListActions['canDeleteMessage']
   diagnosticReport?: ErrorDetailContentProps['diagnosticReport']
   getDoctorSubject: (message: MessageListItem) => DoctorSubjectRef | undefined
   /** Load-all pagination handle for select-all; absent = fully loaded. */
@@ -39,27 +42,31 @@ interface UseMessageListAdapterCapabilitiesOptions {
 export function useMessageListAdapterCapabilities({
   topicId,
   topicName,
+  exportToObsidian,
   messages,
   partsByMessageId,
   streamingLayers,
   deleteMessage,
+  canDeleteMessage,
   diagnosticReport,
   getDoctorSubject,
   selectAllPagination
 }: UseMessageListAdapterCapabilitiesOptions) {
-  const messageActivity = useMessageActivityState(topicId, partsByMessageId)
+  const messageActivity = useMessageActivityState(topicId)
   const { renderConfig, updateRenderConfig } = useMessageListRenderConfig()
   const menuConfig = useMessageMenuConfig()
-  const exportActions = useMessageExportActions({ topicName })
+  const exportActions = useMessageExportActions({ topicName, exportToObsidian })
   const leafCapabilities = useMessageLeafCapabilities({ partsByMessageId, streamingLayers })
   const headerCapabilities = useMessageHeaderCapabilities()
   const messageUiStateCache = useMessageUiStateCache()
   const errorActions = useMessageErrorActions({ diagnosticReport, getDoctorSubject })
   const selectionController = useMessageSelectionController({
     topicId,
+    exportMessages: exportActions.exportMessages,
     messages,
     partsByMessageId,
     deleteMessage,
+    canDeleteMessage,
     saveTextFile: exportActions.saveTextFile,
     copyRichContent: leafCapabilities.copyRichContent,
     selectAllPagination

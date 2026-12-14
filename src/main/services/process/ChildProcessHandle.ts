@@ -1,4 +1,4 @@
-import type { ChildProcess } from 'child_process'
+import type { ChildProcess, SpawnOptions } from 'node:child_process'
 
 import { loggerService } from '@logger'
 import { isWin } from '@main/core/platform'
@@ -80,6 +80,29 @@ export class ChildProcessHandle {
     }
   }
 
+  // Owners with a complete environment need the streams immediately for readiness probes.
+  spawnPrepared(options: SpawnOptions & { env: NodeJS.ProcessEnv }): ChildProcess {
+    if (!this.canStart() || this._state !== ProcessState.Idle) throw new Error(`Cannot spawn ${this.id}`)
+    this._state = ProcessState.Starting
+    try {
+      const child = this.spawnChild(options, true)
+      this._startPromise = this.waitForSpawn(child)
+      // The owner consumes startup errors through the child's error event.
+      void this._startPromise.catch(() => {})
+      return child
+    } catch (error) {
+      this.handleProcessExit(null, null)
+      throw error
+    }
+  }
+
+  private spawnChild(options: SpawnOptions & { env: NodeJS.ProcessEnv }, ownerObservesStreams = false): ChildProcess {
+    const child = crossPlatformSpawn(this.def.command, this.def.args ?? [], options)
+    this._process = child
+    this.registerProcessListeners(child, ownerObservesStreams)
+    return child
+  }
+
   private async startProcess(cancelled: Promise<never>): Promise<void> {
     let child: ChildProcess
     try {
@@ -88,7 +111,7 @@ export class ChildProcessHandle {
       for (const name of Object.keys(env)) {
         if (env[name] === undefined) delete env[name]
       }
-      child = crossPlatformSpawn(this.def.command, this.def.args ?? [], {
+      child = this.spawnChild({
         cwd: this.def.cwd,
         env,
         detached: this.def.detached,
@@ -96,8 +119,6 @@ export class ChildProcessHandle {
       })
       if (this.def.detached) child.unref()
 
-      this._process = child
-      this.registerProcessListeners(child)
       await this.waitForSpawn(child)
     } catch (err) {
       if (err instanceof ProcessStartCancelledError) {
@@ -132,11 +153,20 @@ export class ChildProcessHandle {
     })
   }
 
-  private registerProcessListeners(child: ChildProcess): void {
+  private registerProcessListeners(child: ChildProcess, ownerObservesStreams: boolean): void {
+    child.once('exit', (code, signal) => this.handleProcessExit(code, signal))
+    child.once('close', (code, signal) => {
+      if (this._process === child) this.handleProcessExit(code, signal)
+    })
+    if (ownerObservesStreams) {
+      // The owner handles diagnostics. A failed send after spawn does not mean the child exited.
+      child.on('error', () => {
+        if (this._process === child && this._state === ProcessState.Starting) this.handleProcessExit(null, null)
+      })
+      return
+    }
     child.stdout?.on('data', (data: Buffer) => this.handleLog('stdout', data))
     child.stderr?.on('data', (data: Buffer) => this.handleLog('stderr', data))
-    child.on('exit', (code, signal) => this.handleProcessExit(code, signal))
-    child.on('close', (code, signal) => this.handleProcessExit(code, signal))
     child.on('error', (err) => this.handleProcessError(err))
   }
 
@@ -230,6 +260,12 @@ export class ChildProcessHandle {
   private async stopProcess(child: ChildProcess): Promise<void> {
     const killTimeoutMs = this.def.killTimeoutMs ?? DEFAULT_KILL_TIMEOUT_MS
     const deadline = Date.now() + killTimeoutMs
+    if (isWin && this.def.forceOnWindows) {
+      const exited = waitForProcessExit(child, killTimeoutMs)
+      await this.signalProcess(child, true)
+      if (!(await exited)) throw new Error(`Process ${this.id} did not exit after forced termination`)
+      return
+    }
     const gracefulTimeoutMs = Math.floor(killTimeoutMs * 0.75)
 
     const gracefulExit = waitForProcessExit(child, gracefulTimeoutMs)

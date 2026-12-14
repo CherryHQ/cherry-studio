@@ -173,6 +173,92 @@ describe('ClaudeCodeProcessManager', () => {
     expect(child.kill).not.toHaveBeenCalled()
   })
 
+  it('recovers repeated startup and cleanup after macOS rejects high pipe descriptors', async () => {
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')!
+    const getuidDescriptor = Object.getOwnPropertyDescriptor(process, 'getuid')
+    const recovered = createFakeChild()
+    const next = createFakeChild()
+    const spawnError = Object.assign(new Error('spawn EBADF'), { code: 'EBADF' })
+    const spawnProcess = vi
+      .fn<SpawnProcess>()
+      .mockImplementationOnce(() => {
+        throw spawnError
+      })
+      .mockReturnValueOnce(recovered.process)
+      .mockReturnValueOnce(next.process)
+    const manager = new TestProcessManager(spawnProcess)
+
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    Object.defineProperty(process, 'getuid', { value: () => 501, configurable: true })
+
+    try {
+      const diagnostics = createClaudeCodeProcessDiagnostics()
+      manager.spawn(spawnOptions, diagnostics)
+      let exited = false
+      void diagnostics.exited!.then(() => {
+        exited = true
+      })
+      expect(spawnProcess).toHaveBeenNthCalledWith(2, spawnOptions.command, spawnOptions.args, {
+        env: spawnOptions.env,
+        signal: spawnOptions.signal,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        uid: 501,
+        windowsHide: true
+      })
+      await Promise.resolve()
+      expect(exited).toBe(false)
+      recovered.emitExit()
+      await diagnostics.exited
+      expect(exited).toBe(true)
+
+      manager.spawn(spawnOptions)
+      next.emitExit()
+      manager.killAll('SIGTERM')
+
+      expect(recovered.kill).not.toHaveBeenCalled()
+      expect(next.kill).not.toHaveBeenCalled()
+    } finally {
+      Object.defineProperty(process, 'platform', platformDescriptor)
+      if (getuidDescriptor) Object.defineProperty(process, 'getuid', getuidDescriptor)
+      else Reflect.deleteProperty(process, 'getuid')
+    }
+  })
+
+  it('records a failed macOS fallback without logging the private executable path', () => {
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')!
+    const getuidDescriptor = Object.getOwnPropertyDescriptor(process, 'getuid')
+    const initialError = Object.assign(new Error('spawn EBADF'), { code: 'EBADF' })
+    const retryError = Object.assign(new Error('spawn /Users/alice/private/claude EBADF'), { code: 'EBADF' })
+    const spawnProcess = vi
+      .fn<SpawnProcess>()
+      .mockImplementationOnce(() => {
+        throw initialError
+      })
+      .mockImplementationOnce(() => {
+        throw retryError
+      })
+    const manager = new TestProcessManager(spawnProcess)
+    const diagnostics = createClaudeCodeProcessDiagnostics('diagnostic-ref')
+
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    Object.defineProperty(process, 'getuid', { value: () => 501, configurable: true })
+
+    try {
+      expect(() => manager.spawn(spawnOptions, diagnostics)).toThrow(retryError)
+
+      expect(diagnostics).toMatchObject({ category: 'unknown', spawnFailed: true })
+      const logged = mockMainLoggerService.warn.mock.calls.findLast(
+        ([message]) => message === 'Claude Code process failed'
+      )?.[1]
+      expect(logged).toMatchObject({ reference: 'diagnostic-ref', category: 'unknown', spawnFailed: true })
+      expect(JSON.stringify(logged)).not.toContain('/Users/alice/private')
+    } finally {
+      Object.defineProperty(process, 'platform', platformDescriptor)
+      if (getuidDescriptor) Object.defineProperty(process, 'getuid', getuidDescriptor)
+      else Reflect.deleteProperty(process, 'getuid')
+    }
+  })
+
   it('drains a bounded stderr tail before delivering exit diagnostics', async () => {
     const child = createFakeChild()
     const manager = new TestProcessManager(vi.fn(() => child.process))
@@ -184,6 +270,8 @@ describe('ClaudeCodeProcessManager', () => {
     child.stderr.write(`discarded-${'x'.repeat(2200)}\nAuthentication failed: api_key=sk-ant-private`)
     child.emitExit(1)
     expect(onExit).not.toHaveBeenCalled()
+    expect(diagnostics.exitCode).toBe(1)
+    expect(diagnostics.terminalReason).toBeUndefined()
 
     child.stderr.end()
     await vi.waitFor(() => expect(onExit).toHaveBeenCalledExactlyOnceWith(1, null))
@@ -234,11 +322,16 @@ describe('ClaudeCodeProcessManager', () => {
   it('leaves a clean exit unlogged', async () => {
     const child = createFakeChild()
     const manager = new TestProcessManager(vi.fn(() => child.process))
+    const diagnostics = createClaudeCodeProcessDiagnostics()
     const onExit = vi.fn()
-    manager.spawn(spawnOptions).once('exit', onExit)
+    manager.spawn(spawnOptions, diagnostics).once('exit', onExit)
+
+    child.emitExit(0)
+    expect(onExit).not.toHaveBeenCalled()
+    expect(diagnostics.exitCode).toBe(0)
+    expect(diagnostics.terminalReason).toBeUndefined()
 
     child.stderr.end()
-    child.emitExit(0)
     await vi.waitFor(() => expect(onExit).toHaveBeenCalled())
 
     expect(mockMainLoggerService.warn).not.toHaveBeenCalledWith('Claude Code process failed', expect.anything())

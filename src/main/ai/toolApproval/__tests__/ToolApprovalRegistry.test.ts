@@ -102,6 +102,67 @@ describe('ToolApprovalRegistry (driver-neutral)', () => {
     expect(toolApprovalRegistry.size()).toBe(0)
   })
 
+  // A parked card whose waiter was cancelled must still be retired by onAborted listeners.
+  it('notifies onAborted when a signal aborts, but not when the user decides', () => {
+    const aborted: string[] = []
+    const subscription = toolApprovalRegistry.onAborted((entry) => aborted.push(entry.approvalId))
+    const controller = new AbortController()
+    const cancelled = makeEntry({ signal: controller.signal, presentation: 'message' })
+    const answered = makeEntry({ signal: new AbortController().signal, presentation: 'message' })
+    toolApprovalRegistry.register(cancelled.entry)
+    toolApprovalRegistry.register(answered.entry)
+
+    controller.abort()
+    toolApprovalRegistry.dispatch(answered.approvalId, { approved: true })
+    subscription.dispose()
+
+    expect(aborted).toEqual([cancelled.approvalId])
+  })
+
+  it.each(['signal', 'session'] as const)('notifies once when %s cancellation arrives first', async (first) => {
+    const controller = new AbortController()
+    const { entry, result, approvalId } = makeEntry({ signal: controller.signal, presentation: 'message' })
+    const aborted: { approvalId: string; reason: string }[] = []
+    const subscription = toolApprovalRegistry.onAborted(({ approvalId, reason }) => {
+      aborted.push({ approvalId, reason })
+    })
+
+    try {
+      toolApprovalRegistry.register(entry)
+      if (first === 'signal') {
+        controller.abort()
+        expect(toolApprovalRegistry.abort(entry.sessionId)).toBe(0)
+      } else {
+        expect(toolApprovalRegistry.abort(entry.sessionId)).toBe(1)
+        controller.abort()
+      }
+
+      const reason = first === 'signal' ? 'aborted' : 'session-aborted'
+      expect(aborted).toEqual([{ approvalId, reason }])
+      await expect(result).resolves.toEqual({ approved: false, reason })
+      expect(toolApprovalRegistry.peek(approvalId)).toBeUndefined()
+    } finally {
+      subscription.dispose()
+    }
+  })
+
+  it('keeps the selected branch approval pending when another context closes', () => {
+    const resolve = vi.fn()
+    for (const id of ['active', 'background'])
+      toolApprovalRegistry.register({
+        approvalId: id,
+        sessionId: 'same-session',
+        contextId: id,
+        toolCallId: id,
+        toolName: 'read',
+        originalInput: {},
+        resolve
+      })
+    expect(toolApprovalRegistry.abort('same-session', 'closed', 'background')).toBe(1)
+    expect(toolApprovalRegistry.peek('active')).toBeDefined()
+    expect(toolApprovalRegistry.peek('background')).toBeUndefined()
+  })
+
   it('aborts only the matching session and reports the count', async () => {
     const a = makeEntry({ sessionId: 'sA' })
     const b = makeEntry({ sessionId: 'sA' })
@@ -131,7 +192,113 @@ describe('ToolApprovalRegistry (driver-neutral)', () => {
     expect(toolApprovalRegistry.size()).toBe(0)
   })
 
+  it('notifies after a clear sweep so listeners can register a new approval', async () => {
+    const first = makeEntry()
+    const second = makeEntry()
+    const replacement = makeEntry({ approvalId: second.approvalId })
+    toolApprovalRegistry.register(first.entry)
+    toolApprovalRegistry.register(second.entry)
+    const aborted: string[] = []
+    const subscription = toolApprovalRegistry.onAborted(({ approvalId }) => {
+      aborted.push(approvalId)
+      if (approvalId === first.approvalId) toolApprovalRegistry.register(replacement.entry)
+    })
+
+    try {
+      expect(toolApprovalRegistry.clear()).toBe(2)
+      expect(aborted).toEqual([first.approvalId, second.approvalId])
+      expect(toolApprovalRegistry.dispatch(second.approvalId, { approved: true })).toBeDefined()
+      await expect(replacement.result).resolves.toEqual({ approved: true })
+    } finally {
+      subscription.dispose()
+    }
+  })
+
   it('clear() is a no-op (returns 0) when nothing is pending', () => {
     expect(toolApprovalRegistry.clear()).toBe(0)
+  })
+
+  it('reevaluate() settles matching entries, emits onAutoResolved, and leaves un-reevaluable or still-pending entries untouched', async () => {
+    const resolved: unknown[] = []
+    const subscription = toolApprovalRegistry.onAutoResolved((entry) => resolved.push(entry))
+    const autoAllow = makeEntry({
+      sessionId: 's1',
+      contextId: 'ctx-1',
+      toolName: 'write',
+      presentation: 'stream',
+      reevaluate: async () => ({ approved: true, reevaluated: true })
+    })
+    const stillAsking = makeEntry({
+      sessionId: 's1',
+      contextId: 'ctx-1',
+      toolName: 'bash',
+      presentation: 'message',
+      reevaluate: async () => undefined
+    })
+    const question = makeEntry({
+      sessionId: 's1',
+      contextId: 'ctx-1',
+      toolName: 'AskUserQuestion',
+      presentation: 'stream'
+    })
+    const otherContext = makeEntry({
+      sessionId: 's1',
+      contextId: 'ctx-2',
+      toolName: 'write',
+      reevaluate: async () => ({ approved: true, reevaluated: true })
+    })
+
+    try {
+      toolApprovalRegistry.register(autoAllow.entry)
+      toolApprovalRegistry.register(stillAsking.entry)
+      toolApprovalRegistry.register(question.entry)
+      toolApprovalRegistry.register(otherContext.entry)
+
+      await expect(toolApprovalRegistry.reevaluate('s1', 'ctx-1')).resolves.toBe(1)
+      await expect(autoAllow.result).resolves.toEqual({ approved: true, reevaluated: true })
+      expect(resolved).toEqual([
+        {
+          approvalId: autoAllow.approvalId,
+          sessionId: 's1',
+          contextId: 'ctx-1',
+          toolCallId: 'tc1',
+          presentation: 'stream',
+          decision: { approved: true, reevaluated: true }
+        }
+      ])
+      expect(toolApprovalRegistry.peek(stillAsking.approvalId)).toBeDefined()
+      expect(toolApprovalRegistry.peek(question.approvalId)).toBeDefined()
+      expect(toolApprovalRegistry.peek(otherContext.approvalId)).toBeDefined()
+    } finally {
+      subscription.dispose()
+    }
+  })
+
+  it('reevaluate() skips entries already settled while evaluation was in flight', async () => {
+    const resolved: unknown[] = []
+    const subscription = toolApprovalRegistry.onAutoResolved((entry) => resolved.push(entry))
+    let finishEval!: (decision: DispatchDecision) => void
+    const racing = makeEntry({
+      sessionId: 's1',
+      reevaluate: () =>
+        new Promise<DispatchDecision | undefined>((res) => {
+          finishEval = res
+        })
+    })
+
+    try {
+      toolApprovalRegistry.register(racing.entry)
+      const pendingReeval = toolApprovalRegistry.reevaluate('s1')
+      await vi.waitFor(() => expect(finishEval).toBeDefined())
+
+      toolApprovalRegistry.dispatch(racing.approvalId, { approved: false, reasonSource: 'user', reason: 'no' })
+      finishEval({ approved: true, reevaluated: true })
+
+      await expect(pendingReeval).resolves.toBe(0)
+      await expect(racing.result).resolves.toEqual({ approved: false, reasonSource: 'user', reason: 'no' })
+      expect(resolved).toEqual([])
+    } finally {
+      subscription.dispose()
+    }
   })
 })

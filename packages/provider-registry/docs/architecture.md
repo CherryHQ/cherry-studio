@@ -21,7 +21,7 @@ Reasoning controls have an additional model-capability/request-encoding boundary
                                    buildProviderModels
 ```
 
-The pipeline never reads its own previous output — the JSON is a function of `src/**` plus the upstream catalogs (models.dev / OpenRouter, read **live**). It is deterministic for fixed inputs, but since upstream is live, regenerating on different days can absorb upstream metadata/pricing drift. The catalog is kept honest not by byte-reproducibility but by the [no-hand-edit guard](#the-no-hand-edit-guard).
+Full generation takes the source declarations, the upstream feeds, and the starting `data/models.json` and `data/provider-models.json`. It carries forward missing base models that offers still reference and exact offers for declared templates missing from a fresh listing. To replay a refresh, use the same starting files and capture the same upstream feeds. The [no-hand-edit guard](#the-no-hand-edit-guard) checks whether changes to generated files accompany source changes.
 
 ## The three output files
 
@@ -57,7 +57,8 @@ A provider declares how to connect + what it serves. Fields:
   `providers.json` (minus `description`, which is templated).
 - `modelsDevProvider` — models.dev key whose listing is this provider's served catalog (with per-model pricing). **Generation-only**, not emitted to `providers.json`.
 - `fetchModels()` — or pull the served list from the provider's own API.
-- `overrides[]` — manual `ProviderModelOverride`s for what the runtime can't derive: bedrock arns, `apiModelId` maps, pricing, image transport, endpoint-keyed reasoning contracts, `disabled`, and standalone models.
+- `overrides[]` — models the provider serves, each with its exact request `apiModelId` (type-required; `modelId` defaults to its canonical key), plus what the runtime can't derive: bedrock arns, pricing, image transport, endpoint-keyed reasoning contracts, `disabled`, and standalone models.
+- `modelTemplates[]` — metadata merged into `modelsDevProvider` listings by canonical `modelId`; the request id comes from the listing.
 
 `openaiCompatible({ id, name, baseUrl, … })` is the helper for the ~half of providers that are a plain OpenAI-compatible endpoint.
 
@@ -113,3 +114,21 @@ Source **correctness** (as opposed to "the JSON matches the source") is covered 
 ## Runtime side
 
 The app does **not** import the generation pipeline. It reads the JSON via `src/registry-loader.ts` (the `@cherrystudio/provider-registry/node` entry) + the `src/schemas/*` types, and resolves a model with `normalizeModelId`. `registry-loader` / `patterns` / `schemas` are the published surface; `creators` / `provider` / `scripts` are build-time only (not in `dist`).
+
+
+## Published runtime boundary
+
+The default entry exports schemas, catalog contracts and pure query helpers without
+loading JSON or Node code. `createRegistry` builds a query view over a validated
+catalog; `parseModelSnapshot` parses the two remotely replaceable model files.
+`registry-index.ts` owns model size and provider API ID matching for the portable
+core, legacy lookup helpers and Node loader.
+
+The `/data` entry provides a complete validated offline catalog. Individual data
+entries and explicit raw JSON exports support consumers that only need one catalog.
+The `/node` entry retains lazy file reads and idle cache expiry. Applications own
+networking, persistence, runtime capability projection and atomic snapshot activation.
+
+The manifest and schema constants live in `src/catalog.ts`. `/node` preserves its
+existing re-exports and Desktop compatibility policy. Moving the contract does not
+change the remote schema or any frozen validator.

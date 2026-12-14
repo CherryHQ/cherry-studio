@@ -4,8 +4,8 @@ import { SettingsContentColumn } from '@renderer/components/SettingsPrimitives'
 import EnvironmentDependencies from '@renderer/pages/settings/DependenciesSettings/EnvironmentDependencies'
 
 const McpInstallWrapper = () => (
-  <SettingsContentColumn className="bg-inherit pt-2">
-    <EnvironmentDependencies />
+  <SettingsContentColumn className="bg-inherit" contentProps={{ className: 'pt-8' }}>
+    <EnvironmentDependencies layout="grid" />
   </SettingsContentColumn>
 )
 

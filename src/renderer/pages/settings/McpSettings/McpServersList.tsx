@@ -1,39 +1,49 @@
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
-import { Check, ChevronDown, Filter, Plus } from 'lucide-react'
+import { ChevronDown, Filter, Plus } from 'lucide-react'
 import type { FC } from 'react'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
   Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
   EmptyState,
-  MenuItem,
-  MenuList,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-  Scrollbar,
+  ScrollArea,
   Sortable,
   useDndReorder
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
-import { SettingTitle } from '@renderer/components/SettingsPrimitives'
+import AddMcpServerModal from '@renderer/components/mcp/AddMcpServerModal'
+import QuickCreateMcpServerDialog from '@renderer/components/mcp/QuickCreateMcpServerDialog'
+import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
+import {
+  SettingDivider,
+  SettingGroup,
+  SettingsContentBody,
+  SettingsPageHeader
+} from '@renderer/components/SettingsPrimitives'
+import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { ipcApi } from '@renderer/ipc'
 import EnvironmentDependencies from '@renderer/pages/settings/DependenciesSettings/EnvironmentDependencies'
 import { toast } from '@renderer/services/toast'
 import type { AppRouter } from '@renderer/types/router'
 import { matchKeywordsInString } from '@renderer/utils/match'
+import { isExportableMcpServer, serializeMcpServersForExport } from '@renderer/utils/mcpTransfer'
+import { cn } from '@renderer/utils/style'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { ProtocolMcpInstallRequest } from '@shared/data/types/mcpProtocolInstall'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
 
-import AddMcpServerModal from './AddMcpServerModal'
 import McpProtocolInstallDialog from './McpProtocolInstallDialog'
 import McpServerCard from './McpServerCard'
-import QuickCreateMcpServerDialog from './QuickCreateMcpServerDialog'
 
 const logger = loggerService.withContext('McpServersList')
 const mcpServersRouteApi = getRouteApi('/settings/mcp/servers')
@@ -57,6 +67,7 @@ const McpServersList: FC = () => {
   const search = mcpServersRouteApi.useSearch<AppRouter>()
   const [isAddModalVisible, setIsAddModalVisible] = useState(false)
   const [isAddMenuOpen, setIsAddMenuOpen] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false)
   const [isQuickCreateOpen, setIsQuickCreateOpen] = useState(false)
   const [modalType, setModalType] = useState<ImportMethod>('json')
@@ -65,6 +76,11 @@ const McpServersList: FC = () => {
   const protocolInstallQueueRef = useRef<ProtocolMcpInstallRequest[]>([])
   const pendingAutoEnableServerIdRef = useRef<string | null>(null)
   const protocolInstallRequest = protocolInstallQueue[0]
+  const [displayedProtocolRequestId, setDisplayedProtocolRequestId] = useState<string | null>(null)
+  const displayedProtocolRequest = protocolInstallQueue.find(
+    (request) => request.requestId === displayedProtocolRequestId
+  )
+  const protocolDialog = useExitPresence(displayedProtocolRequest ?? null)
 
   const [searchText, setSearchText] = useState('')
   // Keep typing responsive: the list re-filters on the deferred value.
@@ -105,23 +121,27 @@ const McpServersList: FC = () => {
     [navigate]
   )
 
+  useEffect(() => {
+    if (protocolDialog.isPresent) return
+    setDisplayedProtocolRequestId(protocolInstallRequest?.requestId ?? null)
+    if (protocolInstallRequest || !pendingAutoEnableServerIdRef.current) return
+    const serverId = pendingAutoEnableServerIdRef.current
+    pendingAutoEnableServerIdRef.current = null
+    openProtocolServer(serverId)
+  }, [openProtocolServer, protocolDialog.isPresent, protocolInstallRequest])
+
   const handleProtocolInstallClose = useCallback(async () => {
-    if (!protocolInstallRequest) return
+    if (!displayedProtocolRequest) return
 
     try {
-      await ipcApi.request('mcp.protocol_install.cancel', { requestId: protocolInstallRequest.requestId })
+      await ipcApi.request('mcp.protocol_install.cancel', { requestId: displayedProtocolRequest.requestId })
     } catch (error) {
       logger.error('Failed to cancel MCP protocol install request', error as Error)
       return
     }
 
-    const remainingRequests = removeProtocolInstallRequest(protocolInstallRequest.requestId)
-    if (remainingRequests.length > 0 || !pendingAutoEnableServerIdRef.current) return
-
-    const serverId = pendingAutoEnableServerIdRef.current
-    pendingAutoEnableServerIdRef.current = null
-    openProtocolServer(serverId)
-  }, [openProtocolServer, protocolInstallRequest, removeProtocolInstallRequest])
+    removeProtocolInstallRequest(displayedProtocolRequest.requestId)
+  }, [displayedProtocolRequest, removeProtocolInstallRequest])
 
   const filteredMcpServers = useMemo(() => {
     const keywords = deferredSearchText.toLowerCase().split(/\s+/).filter(Boolean)
@@ -194,12 +214,12 @@ const McpServersList: FC = () => {
   )
 
   const handleProtocolInstall = useCallback(async () => {
-    if (!protocolInstallRequest) return
+    if (!displayedProtocolRequest) return
 
     let createdServers: McpServer[]
     try {
       createdServers = await ipcApi.request('mcp.protocol_install.install', {
-        requestId: protocolInstallRequest.requestId
+        requestId: displayedProtocolRequest.requestId
       })
     } catch (error) {
       logger.error('Failed to install MCP servers from protocol', error as Error)
@@ -213,16 +233,10 @@ const McpServersList: FC = () => {
     void refetch().catch((error) =>
       logger.error('Failed to refresh MCP servers after protocol install', error as Error)
     )
-    const remainingRequests = removeProtocolInstallRequest(protocolInstallRequest.requestId)
+    pendingAutoEnableServerIdRef.current = lastCreatedServer.id
+    removeProtocolInstallRequest(displayedProtocolRequest.requestId)
     toast.success(t('settings.mcp.addSuccess'))
-    if (remainingRequests.length > 0) {
-      pendingAutoEnableServerIdRef.current = lastCreatedServer.id
-      return
-    }
-
-    pendingAutoEnableServerIdRef.current = null
-    openProtocolServer(lastCreatedServer.id)
-  }, [openProtocolServer, protocolInstallRequest, refetch, removeProtocolInstallRequest, t])
+  }, [displayedProtocolRequest, refetch, removeProtocolInstallRequest, t])
 
   const handleManualAdd = useCallback(() => {
     setIsAddMenuOpen(false)
@@ -235,120 +249,138 @@ const McpServersList: FC = () => {
     setIsAddModalVisible(true)
   }, [])
 
+  const handleExport = useCallback(async () => {
+    setIsAddMenuOpen(false)
+    if (exporting) return
+    setExporting(true)
+    try {
+      const content = serializeMcpServersForExport(mcpServers)
+      await window.api.file.save('mcp-servers.json', new TextEncoder().encode(content), {
+        filters: [{ name: t('assistants.presets.import.file_filter'), extensions: ['json'] }]
+      })
+    } catch {
+      toast.error(t('settings.mcp.exportFailed'))
+    } finally {
+      setExporting(false)
+    }
+  }, [exporting, mcpServers, t])
+
   return (
-    <div className="flex h-[calc(100vh-var(--navbar-height))] w-full min-w-0 flex-1 flex-col gap-2 overflow-hidden px-6 pt-3 pb-6">
-      <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col">
-        <div className="mb-3 flex w-full flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-3">
-            <SettingTitle className="m-0">{t('settings.mcp.allServers')}</SettingTitle>
-            <div className="flex shrink-0 items-center gap-1">
-              <Popover open={isFilterMenuOpen} onOpenChange={setIsFilterMenuOpen}>
-                <PopoverTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label={t('settings.mcp.filter.label')}
-                    className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-accent">
-                    <Filter
-                      size={14}
-                      color={filter === 'all' ? 'var(--muted-foreground)' : undefined}
-                      className={filter === 'all' ? undefined : 'text-primary'}
-                    />
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent align="start" side="bottom" className="w-auto min-w-36 p-1">
-                  <MenuList className="gap-1">
-                    {FILTER_OPTIONS.map((option) => (
-                      <MenuItem
-                        key={option.value}
-                        label={option.label ?? t(option.labelKey!)}
-                        className="h-8 rounded-lg px-2.5 text-sm"
-                        icon={
-                          <Check className={filter === option.value ? 'size-3.5 opacity-100' : 'size-3.5 opacity-0'} />
-                        }
-                        onClick={() => {
-                          setFilter(option.value)
-                          setIsFilterMenuOpen(false)
-                        }}
-                      />
-                    ))}
-                  </MenuList>
-                </PopoverContent>
-              </Popover>
-              <CollapsibleSearchBar
-                onSearch={setSearchText}
-                placeholder={t('settings.mcp.search.placeholder')}
-                tooltip={t('settings.mcp.search.tooltip')}
-                maxWidth={200}
-                collapsedSize={28}
-                animated={false}
-                style={{ borderRadius: 14 }}
-              />
-            </div>
-          </div>
-          <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+    <SettingsContentBody
+      width="wide"
+      className="min-h-0 flex-1 overflow-hidden"
+      innerClassName="flex min-h-0 flex-1 flex-col">
+      <SettingsPageHeader
+        title={t('settings.mcp.shortTitle')}
+        help={t('settings.mcp.subtitle')}
+        className="mb-0"
+        actionLayout="toolbar"
+        action={
+          <>
             <EnvironmentDependencies mini />
-            <Popover open={isAddMenuOpen} onOpenChange={setIsAddMenuOpen}>
-              <PopoverTrigger asChild>
-                <Button type="button" size="sm">
-                  <Plus className="size-3" />
-                  {t('common.add')}
-                  <ChevronDown className="size-3" />
+            <DropdownMenu open={isFilterMenuOpen} onOpenChange={setIsFilterMenuOpen}>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={t('settings.mcp.filter.label')}
+                  title={t('settings.mcp.filter.label')}
+                  className={cn('size-8', filter === 'all' ? 'text-muted-foreground' : 'text-primary')}>
+                  <Filter className="size-3.25" aria-hidden />
                 </Button>
-              </PopoverTrigger>
-              <PopoverContent align="end" side="bottom" className="w-auto p-1">
-                <MenuList className="gap-1">
-                  <MenuItem label={t('settings.mcp.addServer.create')} onClick={handleManualAdd} />
-                  <MenuItem label={t('settings.mcp.addServer.importFrom.json')} onClick={() => handleImport('json')} />
-                  <MenuItem label={t('settings.mcp.addServer.importFrom.dxt')} onClick={() => handleImport('dxt')} />
-                  <MenuItem label={t('settings.mcp.addServer.importFrom.mcpb')} onClick={() => handleImport('mcpb')} />
-                </MenuList>
-              </PopoverContent>
-            </Popover>
-          </div>
-        </div>
-        <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden">
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
-              <Scrollbar ref={scrollRef} className="min-h-0 flex-1">
-                {filteredMcpServers.length > 0 ? (
-                  <Sortable
-                    className="[&>div:last-child_[data-slot=mcp-server-row]]:border-b-0"
-                    items={filteredMcpServers}
-                    itemKey="id"
-                    onSortEnd={onSortEnd}
-                    layout="list"
-                    horizontal={false}
-                    listStyle={{ gap: 0 }}
-                    itemStyle={{ transition: 'none' }}
-                    gap={0}
-                    restrictions={{ scrollableAncestor: true }}
-                    useDragOverlay
-                    showGhost
-                    renderItem={(server) => (
-                      <McpServerCard
-                        server={server}
-                        onEdit={() => navigate({ to: `/settings/mcp/settings/${server.id}` })}
-                      />
-                    )}
-                  />
-                ) : (
-                  <EmptyState
-                    compact
-                    preset="no-resource"
-                    description={mcpServers.length === 0 ? t('settings.mcp.noServers') : t('common.no_results')}
-                    className="py-12"
-                  />
-                )}
-              </Scrollbar>
-            </div>
-          </div>
-        </div>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-36">
+                <DropdownMenuRadioGroup
+                  value={filter}
+                  onValueChange={(value) => {
+                    setFilter(value as McpServerFilter)
+                    setIsFilterMenuOpen(false)
+                  }}>
+                  {FILTER_OPTIONS.map((option) => (
+                    <DropdownMenuRadioItem key={option.value} value={option.value}>
+                      {option.label ?? t(option.labelKey!)}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <CollapsibleSearchBar
+              onSearch={setSearchText}
+              value={searchText}
+              placeholder={t('common.search')}
+              tooltip={t('settings.mcp.search.tooltip')}
+              variant="settings"
+            />
+            <DropdownMenu open={isAddMenuOpen} onOpenChange={setIsAddMenuOpen}>
+              <DropdownMenuTrigger asChild>
+                <Button variant="default" size="sm" className="h-8">
+                  <Plus size={12} className="lucide-custom" />
+                  <span>{t('common.add')}</span>
+                  <ChevronDown size={12} />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-40">
+                <DropdownMenuItem onSelect={handleManualAdd}>{t('settings.mcp.addServer.create')}</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => handleImport('json')}>
+                  {t('settings.mcp.addServer.importFrom.json')}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => handleImport('dxt')}>
+                  {t('settings.mcp.addServer.importFrom.dxt')}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => handleImport('mcpb')}>
+                  {t('settings.mcp.addServer.importFrom.mcpb')}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => void handleExport()}
+                  disabled={exporting || !mcpServers.some(isExportableMcpServer)}>
+                  {t('settings.mcp.exportAsJson')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        }
+      />
+      <div className="shrink-0 px-4">
+        <SettingDivider className={settingsFlatDividerClassName} />
       </div>
+      {/* The top padding keeps the first row's focus halo inside the scroll clip; the margin cancels it. */}
+      <ScrollArea
+        viewportProps={{ ref: scrollRef }}
+        className="-mt-[3px] min-h-0 flex-1"
+        contentProps={{ className: 'pt-[3px]' }}>
+        <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
+          {filteredMcpServers.length > 0 ? (
+            <Sortable
+              items={filteredMcpServers}
+              itemKey="id"
+              onSortEnd={onSortEnd}
+              layout="list"
+              horizontal={false}
+              listStyle={{ gap: 0 }}
+              // The row wrapper is the keyboard drag stop; the radius keeps its focus halo from being square.
+              itemStyle={{ transition: 'none', borderRadius: 'var(--radius-md)' }}
+              gap={0}
+              restrictions={{ scrollableAncestor: true }}
+              useDragOverlay
+              showGhost
+              renderItem={(server) => (
+                <McpServerCard server={server} onEdit={() => navigate({ to: `/settings/mcp/settings/${server.id}` })} />
+              )}
+            />
+          ) : (
+            <EmptyState
+              compact
+              description={mcpServers.length === 0 ? t('settings.mcp.noServers') : t('common.no_results')}
+              className="py-12"
+            />
+          )}
+        </SettingGroup>
+      </ScrollArea>
 
       <QuickCreateMcpServerDialog
         open={isQuickCreateOpen}
         onOpenChange={setIsQuickCreateOpen}
-        existingServers={mcpServers}
         onCreate={handleQuickCreate}
       />
 
@@ -356,19 +388,19 @@ const McpServersList: FC = () => {
         visible={isAddModalVisible}
         onClose={() => setIsAddModalVisible(false)}
         onSuccess={handleAddServerSuccess}
-        existingServers={mcpServers} // 傳遞現有的伺服器列表
         initialImportMethod={modalType}
       />
 
-      {protocolInstallRequest && (
+      {protocolDialog.value && (
         <McpProtocolInstallDialog
-          key={protocolInstallRequest.requestId}
-          servers={protocolInstallRequest.servers}
+          key={protocolDialog.value.requestId}
+          open={displayedProtocolRequest !== undefined}
+          servers={protocolDialog.value.servers}
           onClose={handleProtocolInstallClose}
           onInstall={handleProtocolInstall}
         />
       )}
-    </div>
+    </SettingsContentBody>
   )
 }
 

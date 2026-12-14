@@ -103,7 +103,7 @@ vi.mock('react-i18next', async (importOriginal) => {
   }
 })
 
-import { WorkspaceSelector } from '../WorkspaceSelector'
+import { WorkspaceSelector } from '../../WorkspaceSelector'
 
 const WORKSPACES = [
   {
@@ -251,22 +251,17 @@ beforeEach(() => {
   })
   createWorkspaceMock.mockResolvedValue(CREATED_WORKSPACE)
   deleteWorkspaceMock.mockResolvedValue({ deletedIds: ['session-alpha-recent', 'session-alpha-older'] })
-  ipcRequestMock.mockImplementation((_route, input) =>
-    deleteWorkspaceMock({ params: { workspaceId: input.workspaceId } })
+  ipcRequestMock.mockImplementation((route, input) =>
+    route === 'file.select_folder'
+      ? selectFolderMock(input)
+      : route === 'ai.agent.workspace.register'
+        ? createWorkspaceMock(input)
+        : deleteWorkspaceMock({ params: { workspaceId: input.workspaceId } })
   )
   invalidateCacheMock.mockResolvedValue(undefined)
   refetchReferencesMock.mockResolvedValue(undefined)
   refetchWorkspacesMock.mockResolvedValue(undefined)
   selectFolderMock.mockResolvedValue(null)
-
-  Object.defineProperty(window, 'api', {
-    configurable: true,
-    value: {
-      file: {
-        selectFolder: selectFolderMock
-      }
-    }
-  })
 })
 
 afterEach(() => {
@@ -307,7 +302,6 @@ describe('WorkspaceSelector', () => {
     const options = screen.getAllByRole('option')
     expect(options[0]).toHaveTextContent('cherry-studio')
     expect(options[1]).toHaveTextContent('cherry-studio-1')
-    expect(screen.queryByText('/Users/jd/cherry-studio')).not.toBeInTheDocument()
   })
 
   it('renders and selects the no-project option', async () => {
@@ -317,9 +311,7 @@ describe('WorkspaceSelector', () => {
     )
     openPopover()
 
-    const addProjectButton = screen.getByRole('button', { name: 'Add new work directory' })
     const noProjectButton = screen.getByRole('button', { name: 'No work directory' })
-    expect(addProjectButton.compareDocumentPosition(noProjectButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     fireEvent.click(noProjectButton)
 
@@ -369,9 +361,7 @@ describe('WorkspaceSelector', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Add new work directory' }))
 
-    await waitFor(() =>
-      expect(selectFolderMock).toHaveBeenCalledWith({ properties: ['openDirectory', 'createDirectory'] })
-    )
+    await waitFor(() => expect(selectFolderMock).toHaveBeenCalledWith({ canCreateDirectory: true }))
     expect(createWorkspaceMock).not.toHaveBeenCalled()
     expect(onChange).not.toHaveBeenCalled()
   })
@@ -387,12 +377,25 @@ describe('WorkspaceSelector', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add new work directory' }))
 
     await waitFor(() =>
-      expect(createWorkspaceMock).toHaveBeenCalledWith({
-        body: { path: '/Users/jd/new-project' }
-      })
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.workspace.register', { path: '/Users/jd/new-project' })
     )
     expect(refetchWorkspacesMock).not.toHaveBeenCalled()
+    expect(invalidateCacheMock).toHaveBeenCalledWith('/agent-workspaces')
     expect(onChange).toHaveBeenCalledWith('workspace-created')
+  })
+
+  it('preserves the selection and allows retry after registration is rejected', async () => {
+    selectFolderMock.mockResolvedValue('/Users/jd/new-project')
+    createWorkspaceMock.mockRejectedValueOnce(new Error('Workspace storage is in use'))
+    const { onChange } = renderSelector()
+    openPopover()
+    fireEvent.click(screen.getByRole('button', { name: 'Add new work directory' }))
+    await waitFor(() => expect(toastErrorMock).toHaveBeenCalledWith('Failed to add work directory'))
+    expect(onChange).not.toHaveBeenCalled()
+    expect(invalidateCacheMock).not.toHaveBeenCalled()
+    openPopover()
+    fireEvent.click(screen.getByRole('button', { name: 'Add new work directory' }))
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith('workspace-created'))
   })
 
   it('previews capped affected resource summaries before deleting a workspace', async () => {

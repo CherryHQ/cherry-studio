@@ -6,7 +6,11 @@ import { Badge, Button } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import type { NormalToolResponse } from '@renderer/types/mcpTool'
 
-import { type AskUserQuestionItem, parseAskUserQuestionToolInput } from '../shared/agentToolTypes'
+import {
+  AskUserQuestionAnswerSchema,
+  type AskUserQuestionItem,
+  parseAskUserQuestionToolInput
+} from '../shared/agentToolTypes'
 import { SkeletonValue } from '../shared/GenericTools'
 import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { AgentToolDisclosure, AgentToolDisclosureLabel } from './AgentToolDisclosure'
@@ -47,6 +51,7 @@ interface CompletedContentProps {
 }
 
 function CompletedContent({ question, answer }: CompletedContentProps) {
+  const { t } = useTranslation()
   return (
     <div className="space-y-2">
       <div className="flex min-w-0 items-center gap-2">
@@ -59,8 +64,9 @@ function CompletedContent({ question, answer }: CompletedContentProps) {
       </div>
       {answer && (
         <div className="flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/10 p-2">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" />
-          <span className="text-sm text-primary">{answer}</span>
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+          <span className="shrink-0 text-foreground text-xs">{t('agent.askUserQuestion.answered')}</span>
+          <span className="text-primary text-sm">{answer}</span>
         </div>
       )}
     </div>
@@ -75,12 +81,21 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
   // Parse from available sources. Completed Claude Code AskUserQuestion
   // parts can keep the original questions in `input` and put user answers
   // in tool `output`, so read both sides.
-  const { questions, answers } = useMemo(() => {
+  const { questions, answers, interviewAction } = useMemo(() => {
     const parsedInput = parseAskUserQuestionToolInput(toolResponse.arguments)
     const parsedOutput = parseAskUserQuestionToolInput(toolResponse.response)
     const parsedOptimisticInput = parseAskUserQuestionToolInput(optimisticInput)
+    const fallbackResponseAnswers =
+      !parsedOutput &&
+      toolResponse.response &&
+      typeof toolResponse.response === 'object' &&
+      !Array.isArray(toolResponse.response) &&
+      'answers' in toolResponse.response
+        ? AskUserQuestionAnswerSchema.safeParse((toolResponse.response as Record<string, unknown>).answers).data
+        : undefined
     const questions = parsedInput?.questions ?? parsedOptimisticInput?.questions ?? parsedOutput?.questions ?? []
     const answers = {
+      ...fallbackResponseAnswers,
       ...parsedOutput?.answers,
       ...parsedInput?.answers,
       ...parsedOptimisticInput?.answers
@@ -93,7 +108,7 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
         hasResponse: !!toolResponse.response
       })
     }
-    return { questions, answers }
+    return { questions, answers, interviewAction: parsedOutput?.interviewAction }
   }, [optimisticInput, toolResponse.arguments, toolResponse.response, toolResponse.status])
 
   const [currentIndex, setCurrentIndex] = useState(0)
@@ -111,7 +126,7 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
 
   const content = (
     <div className="flex flex-col gap-3">
-      <CompletedContent question={currentQuestion} answer={answers[currentQuestion.question]} />
+      <CompletedContent question={currentQuestion} answer={answers[currentQuestion.id ?? currentQuestion.question]} />
 
       {totalQuestions > 1 && (
         <Navigation
@@ -137,7 +152,13 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
           </div>
         }
         trailing={
-          answeredCount > 0 ? (
+          interviewAction ? (
+            <span>
+              {interviewAction === 'discuss'
+                ? t('agent.askUserQuestion.discuss')
+                : t('agent.askUserQuestion.skipInterview')}
+            </span>
+          ) : answeredCount > 0 ? (
             <span className="rounded-full bg-muted px-1.5 py-0.5 text-xs leading-4 text-foreground-tertiary">
               {answeredCount} {t('agent.askUserQuestion.answered')}
             </span>

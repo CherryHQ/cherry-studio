@@ -25,6 +25,7 @@ export interface ChildProcessOptions {
   cwd?: string
   detached?: boolean
   env?: NodeJS.ProcessEnv
+  forceOnWindows?: boolean
   killTimeoutMs?: number
   stdio?: StdioOptions
   skipOnStop?: boolean

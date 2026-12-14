@@ -13,6 +13,7 @@ import {
   Input
 } from '@cherrystudio/ui'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
+import { GROUP_NAME_MAX_LENGTH } from '@shared/data/types/group'
 
 export interface CreateGroupDialogProps {
   open: boolean
@@ -45,7 +46,7 @@ export function CreateGroupDialog({
   const submitting = isSubmitting || isSubmittingInternally
 
   useEffect(() => {
-    if (open) return
+    if (!open) return
 
     setName('')
     setHasAttemptedSubmit(false)
@@ -60,7 +61,7 @@ export function CreateGroupDialog({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (submitting) return
+    if (!open || submitting) return
 
     const normalizedName = name.trim()
     setHasAttemptedSubmit(true)
@@ -88,7 +89,7 @@ export function CreateGroupDialog({
           <div>
             <Input
               autoFocus
-              maxLength={64}
+              maxLength={GROUP_NAME_MAX_LENGTH}
               value={name}
               aria-label={t('common.name')}
               aria-invalid={hasAttemptedSubmit && !name.trim()}

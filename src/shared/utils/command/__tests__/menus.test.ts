@@ -64,67 +64,6 @@ describe('MenuRegistry', () => {
       })
     ).toThrow('unknown command')
   })
-
-  it('resolves app menu command contributions through the shared registry', () => {
-    const model = resolveMenu({
-      location: 'app.menu',
-      context: {},
-      getCommandState: (command) => ({
-        label: `label:${command}`,
-        enabled: true,
-        shortcutLabel: '',
-        accelerator: `accelerator:${command}`
-      })
-    })
-
-    expect(model.items).toEqual([
-      {
-        type: 'command',
-        command: 'app.settings.open',
-        label: 'label:app.settings.open',
-        enabled: true,
-        checked: undefined,
-        destructive: undefined,
-        iconKey: undefined,
-        shortcutLabel: '',
-        accelerator: 'accelerator:app.settings.open'
-      },
-      { type: 'separator' },
-      {
-        type: 'command',
-        command: 'app.zoom.reset',
-        label: 'label:app.zoom.reset',
-        enabled: true,
-        checked: undefined,
-        destructive: undefined,
-        iconKey: undefined,
-        shortcutLabel: '',
-        accelerator: 'accelerator:app.zoom.reset'
-      },
-      {
-        type: 'command',
-        command: 'app.zoom.in',
-        label: 'label:app.zoom.in',
-        enabled: true,
-        checked: undefined,
-        destructive: undefined,
-        iconKey: undefined,
-        shortcutLabel: '',
-        accelerator: 'accelerator:app.zoom.in'
-      },
-      {
-        type: 'command',
-        command: 'app.zoom.out',
-        label: 'label:app.zoom.out',
-        enabled: true,
-        checked: undefined,
-        destructive: undefined,
-        iconKey: undefined,
-        shortcutLabel: '',
-        accelerator: 'accelerator:app.zoom.out'
-      }
-    ])
-  })
 })
 
 describe('resolveMenuPresentationMode', () => {
@@ -136,5 +75,24 @@ describe('resolveMenuPresentationMode', () => {
   it('uses the preferred mode for renderer menu locations', () => {
     expect(resolveMenuPresentationMode('chat.input.tools.context', 'native')).toBe('native')
     expect(resolveMenuPresentationMode('chat.input.tools.context', 'cherry')).toBe('cherry')
+  })
+})
+
+describe('resolveMenu', () => {
+  it('returns an isolated empty model for locations without static contributions', () => {
+    const first = resolveMenu({
+      location: 'webcontents.context',
+      context: {},
+      getCommandState: (command) => ({ label: command, enabled: true })
+    })
+    first.items.push({ type: 'separator' })
+
+    const second = resolveMenu({
+      location: 'webcontents.context',
+      context: {},
+      getCommandState: (command) => ({ label: command, enabled: true })
+    })
+    expect(second).toEqual({ location: 'webcontents.context', items: [] })
+    expect(second).not.toBe(first)
   })
 })

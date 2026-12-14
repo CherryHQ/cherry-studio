@@ -6,10 +6,11 @@ import type { WebviewTag } from 'electron'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { SWRConfig } from 'swr'
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
 import en from '@renderer/i18n/locales/en-us.json'
+import type { BrowserVisit } from '@shared/data/api/schemas/browserVisits'
 
 import { WebviewNavigation } from '../WebviewNavigation'
 
@@ -22,7 +23,7 @@ const i18n = createInstance()
 const visit = (url: string, title: string) => ({ id: title, title, url, visitedAt: 1, source: 'local' })
 const report = visit('http://internal.test/reports?lang=zh#latest', 'Monthly report')
 const recent = [report, { ...report, title: 'Old report title' }, visit('https://example.com/', 'Example')]
-const result = (items = recent) => ({ items, hasMore: false })
+const result = (items: BrowserVisit[] = recent) => ({ items, hasMore: false })
 
 beforeAll(async () => {
   await i18n.init({ lng: 'en', resources: { en: { translation: en } }, keySeparator: false })
@@ -59,6 +60,27 @@ function setup(historyEnabled = true, url = 'https://current.test/') {
 }
 
 describe('Browser address history', () => {
+  it('uses a cached website icon for suggestions without fetching an external favicon service', async () => {
+    const favicon = 'data:image/png;base64,cached-favicon'
+    class CachedImage {
+      complete = true
+      naturalWidth = 16
+      addEventListener() {}
+      removeEventListener() {}
+      set src(_value: string) {}
+    }
+    const originalImage = globalThis.Image
+    vi.stubGlobal('Image', CachedImage)
+    onTestFinished(() => {
+      globalThis.Image = originalImage
+    })
+    vi.mocked(dataApiService.get).mockResolvedValue(result([{ ...report, favicon }]))
+    const { address } = setup()
+    await userEvent.click(address)
+    await screen.findByRole('option', { name: /Monthly report/ })
+    await waitFor(() => expect(screen.getByRole('presentation')).toHaveAttribute('src', favicon))
+  })
+
   it('loads history only on focus, deduplicates URLs and opens a searched result with the keyboard', async () => {
     const user = userEvent.setup()
     const { address, loadURL } = setup()
@@ -104,6 +126,15 @@ describe('Browser address history', () => {
     expect(loadURL).toHaveBeenCalledWith('http://localhost:3000/new')
   })
 
+  it('navigates to a bare IPv6 loopback address', async () => {
+    const user = userEvent.setup()
+    const { address, loadURL } = setup(false)
+    await user.click(address)
+    await user.clear(address)
+    await user.type(address, '::1/status{Enter}')
+    expect(loadURL).toHaveBeenCalledWith('http://[::1]/status')
+  })
+
   it('dismisses suggestions with Escape and restores the current address without navigation', async () => {
     const user = userEvent.setup()
     const { address, loadURL } = setup()
@@ -147,6 +178,27 @@ describe('Browser address history', () => {
     expect(loadURL).toHaveBeenCalledWith('https://new.test/')
   })
 
+  it('keeps the last suggestions while the closing popover animates out', async () => {
+    const getComputedStyle = window.getComputedStyle
+    const styleSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const style = getComputedStyle(element, pseudo)
+      if (element.getAttribute('role') !== 'dialog') return style
+      // jsdom has no animations; Radix Presence keeps closing content mounted only while one runs.
+      return Object.defineProperty(style, 'animationName', {
+        get: () => (element.getAttribute('data-state') === 'closed' ? 'exit' : 'enter')
+      })
+    })
+    onTestFinished(() => styleSpy.mockRestore())
+    const user = userEvent.setup()
+    const { address } = setup()
+    await user.click(address)
+    await screen.findByRole('option', { name: /Monthly report/ })
+    await user.tab()
+    expect(screen.getByRole('dialog')).toHaveAttribute('data-state', 'closed')
+    expect(screen.getByRole('option', { name: /Monthly report/ })).toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
   it('does not expose ordinary browser history in preview surfaces', async () => {
     const user = userEvent.setup()
     const { address } = setup(false)
@@ -159,6 +211,19 @@ describe('Browser address history', () => {
 })
 
 describe('Browser address display', () => {
+  it('selects the whole URL when the focusing click drifts, then allows drag selection', async () => {
+    const user = userEvent.setup()
+    const url = 'https://github.com/maizzle/framework?tab=readme#start'
+    const { address } = setup(false, url)
+    const input = address as HTMLInputElement
+    const drag = [{ keys: '[MouseLeft>]', target: input, offset: 3 }, { offset: 12 }, { keys: '[/MouseLeft]' }]
+    await user.pointer(drag)
+    expect(input).toHaveFocus()
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, url.length])
+    await user.pointer(drag)
+    expect([input.selectionStart, input.selectionEnd]).toEqual([3, 12])
+  })
+
   it.each([
     ['https://github.com/maizzle/framework?tab=readme#start', 'github.com'],
     ['http://localhost:3000/reports?lang=zh#latest', 'localhost:3000'],
@@ -181,5 +246,90 @@ describe('Browser address display', () => {
     fireEvent.focus(address)
     expect(address).toHaveValue(url)
     expect(loadURL).not.toHaveBeenCalled()
+  })
+
+  it('keeps the history popover closed on programmatic auto-focus and shows empty-history wording on manual focus', async () => {
+    const user = userEvent.setup()
+    vi.mocked(dataApiService.get).mockResolvedValue(result([]))
+    const guest = {
+      getURL: () => 'about:blank',
+      canGoBack: () => false,
+      canGoForward: () => false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      loadURL: vi.fn()
+    } as unknown as WebviewTag
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <I18nextProvider i18n={i18n}>
+          <WebviewNavigation
+            initialUrl="about:blank"
+            autoFocusAddress
+            webviewRef={{ current: guest }}
+            webviewRevision={1}
+            historyEnabled
+            isWebviewReady
+            isHostActive
+            target={{ id: 'test-browser', label: 'Browser' }}
+          />
+        </I18nextProvider>
+      </SWRConfig>
+    )
+    const address = screen.getByRole('combobox', { name: 'Web address' })
+    expect(address).toHaveFocus()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(dataApiService.get).not.toHaveBeenCalled()
+
+    await user.click(address)
+    expect(await screen.findByText('No browsing history')).toBeVisible()
+  })
+
+  it('syncs the address bar and blurs when an auto-focused blank tab navigates programmatically', () => {
+    const listeners = new Map<string, Set<(event: Event) => void>>()
+    let current = 'about:blank'
+    const guest = {
+      getURL: () => current,
+      canGoBack: () => false,
+      canGoForward: () => false,
+      addEventListener: (type: string, cb: (event: Event) => void) => {
+        const set = listeners.get(type) ?? new Set()
+        set.add(cb)
+        listeners.set(type, set)
+      },
+      removeEventListener: (type: string, cb: (event: Event) => void) => {
+        listeners.get(type)?.delete(cb)
+      },
+      loadURL: vi.fn()
+    } as unknown as WebviewTag
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <I18nextProvider i18n={i18n}>
+          <WebviewNavigation
+            initialUrl="about:blank"
+            autoFocusAddress
+            webviewRef={{ current: guest }}
+            webviewRevision={1}
+            historyEnabled
+            isWebviewReady
+            isHostActive
+            target={{ id: 'test-browser', label: 'Browser' }}
+          />
+        </I18nextProvider>
+      </SWRConfig>
+    )
+    const address = screen.getByRole('combobox', { name: 'Web address' })
+    expect(address).toHaveFocus()
+    expect(address).toHaveValue('about:blank')
+
+    act(() => {
+      current = 'https://example.com/'
+      for (const cb of listeners.get('did-navigate') ?? []) {
+        cb(Object.assign(new Event('did-navigate'), { url: current, isMainFrame: true }))
+      }
+    })
+
+    expect(address).not.toHaveFocus()
+    expect(address).toHaveValue('example.com')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 })

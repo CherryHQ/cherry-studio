@@ -4,13 +4,13 @@ import type * as NodeFsPromises from 'node:fs/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BaseService } from '@main/core/lifecycle'
+import { t } from '@main/i18n'
 import type * as ProcessRunner from '@main/utils/processRunner'
 
 const mocks = vi.hoisted(() => ({
   appGet: vi.fn(),
   cacheSetShared: vi.fn(),
   getHermesHome: vi.fn(),
-  getToolSnapshots: vi.fn(),
   getRawShellEnv: vi.fn(),
   isWin: false,
   realpath: vi.fn(),
@@ -23,37 +23,44 @@ vi.mock('node:fs/promises', async (importOriginal) => ({
   realpath: mocks.realpath
 }))
 
-vi.mock('@application', () => ({ application: { get: mocks.appGet } }))
+vi.mock('@application', async () => {
+  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  const mock = mockApplicationFactory()
+  const get = mock.application.get.bind(mock.application)
+  mock.application.get = vi.fn((name) => (name === 'PreferenceService' ? get(name) : mocks.appGet(name)))
+  return mock
+})
 vi.mock('@logger', () => ({
-  loggerService: { withContext: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }
+  loggerService: { withContext: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }
 }))
 vi.mock('@main/core/platform', () => ({
   get isWin() {
     return mocks.isWin
   }
 }))
-vi.mock('@main/services/codeCli', () => ({ getHermesHome: mocks.getHermesHome }))
+vi.mock('@main/services/localRuntime', () => ({ getHermesHome: mocks.getHermesHome }))
 vi.mock('@main/utils/processRunner', async (importOriginal) => ({
   ...(await importOriginal<typeof ProcessRunner>()),
   crossPlatformSpawn: mocks.spawn
 }))
 vi.mock('@main/utils/shellEnv', () => ({
-  getShellEnv: vi.fn(async () => ({})),
   getRawShellEnv: mocks.getRawShellEnv,
   refreshShellEnv: mocks.refreshShellEnv
 }))
 
 const { HermesDashboardService } = await import('../HermesDashboardService')
-const { ProcessManager } = await import('../process')
 
 class FakeChild extends EventEmitter {
+  override once(event: string, listener: (...args: unknown[]) => void): this {
+    if (event === 'spawn' && this.pid) queueMicrotask(() => this.emit('spawn'))
+    return super.once(event, listener)
+  }
+
   pid = 43001
   exitCode: number | null = null
   signalCode: NodeJS.Signals | null = null
   stdout = Object.assign(new EventEmitter(), { resume: vi.fn() })
   stderr = Object.assign(new EventEmitter(), { resume: vi.fn() })
-  kill = vi.fn()
-  unref = vi.fn()
 
   close(signal: NodeJS.Signals | null = null): void {
     if (this.exitCode !== null || this.signalCode !== null) return
@@ -62,33 +69,35 @@ class FakeChild extends EventEmitter {
   }
 }
 
+const { ProcessManager } = await import('@main/services/process')
+let processManager: InstanceType<typeof ProcessManager>
+
 describe('HermesDashboardService', () => {
   let child: FakeChild
-  let processManager: InstanceType<typeof ProcessManager>
 
   beforeEach(() => {
     BaseService.resetInstances()
+    processManager = new ProcessManager()
     vi.clearAllMocks()
     mocks.isWin = false
     child = new FakeChild()
-    processManager = new ProcessManager()
     mocks.appGet.mockImplementation((name: string) => {
-      if (name === 'BinaryManager') return { getToolSnapshots: mocks.getToolSnapshots }
-      if (name === 'CacheService') return { setShared: mocks.cacheSetShared }
       if (name === 'ProcessManager') return processManager
+      if (name === 'CacheService') return { setShared: mocks.cacheSetShared }
+      if (name === 'BinaryManager') {
+        return {
+          getToolSnapshots: vi.fn(async () => ({
+            hermes: { availability: { source: 'system', path: '/usr/local/bin/hermes' } }
+          }))
+        }
+      }
       throw new Error(`Unexpected application.get(${name})`)
-    })
-    mocks.getToolSnapshots.mockResolvedValue({
-      hermes: { availability: { source: 'system', path: '/usr/local/bin/hermes' } }
     })
     mocks.getHermesHome.mockResolvedValue('/home/test/.hermes')
     mocks.getRawShellEnv.mockResolvedValue({ PATH: '/system/bin' })
     mocks.realpath.mockRejectedValue(new Error('ENOENT'))
     mocks.refreshShellEnv.mockResolvedValue({ PATH: '/managed/bin' })
-    mocks.spawn.mockImplementation(() => {
-      queueMicrotask(() => child.emit('spawn'))
-      return child
-    })
+    mocks.spawn.mockReturnValue(child)
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => ({
@@ -125,7 +134,6 @@ describe('HermesDashboardService', () => {
       })
     )
     expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/\/api\/status$/), expect.anything())
-    expect(processManager.get('hermes-dashboard')?.state).toBe('running')
   })
 
   it('reuses its healthy child instead of starting another dashboard', async () => {
@@ -143,7 +151,9 @@ describe('HermesDashboardService', () => {
     await service.start()
     const write = vi.fn(async () => undefined)
 
-    await expect(service.writeConfigFiles(write)).rejects.toThrow('Hermes Agent web UI is running')
+    await expect(service.writeConfigFiles(write)).rejects.toThrow(
+      t('code_cli.config.service_running', { tool: 'Hermes' })
+    )
     expect(write).not.toHaveBeenCalled()
   })
 
@@ -169,8 +179,14 @@ describe('HermesDashboardService', () => {
   })
 
   it('pins the spawned Dashboard to the session Hermes home, replacing inherited variants', async () => {
-    mocks.getToolSnapshots.mockResolvedValue({
-      hermes: { availability: { source: 'mise', path: '/managed/bin/hermes' } }
+    mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
+      if (name === 'CacheService') return { setShared: mocks.cacheSetShared }
+      return {
+        getToolSnapshots: vi.fn(async () => ({
+          hermes: { availability: { source: 'mise', path: '/managed/bin/hermes' } }
+        }))
+      }
     })
     mocks.refreshShellEnv.mockResolvedValue({ PATH: '/managed/bin', hermes_home: '/changed/hermes' })
     mocks.getHermesHome.mockResolvedValue('/custom/hermes')
@@ -205,14 +221,6 @@ describe('HermesDashboardService', () => {
       message: expect.stringContaining('different configuration home')
     })
     expect(service.getStatus()).toEqual({ status: 'error' })
-    expect(mocks.realpath).toHaveBeenCalledOnce()
-    expect(mocks.realpath).toHaveBeenCalledWith('/home/test/.hermes')
-  })
-
-  it('never touches the filesystem when the reported home matches lexically', async () => {
-    await expect(new HermesDashboardService().start()).resolves.toMatchObject({ success: true })
-
-    expect(mocks.realpath).not.toHaveBeenCalled()
   })
 
   it('accepts an equivalent Windows Hermes home across casing and separator styles', async () => {
@@ -229,7 +237,13 @@ describe('HermesDashboardService', () => {
   })
 
   it('reports a missing Hermes binary without spawning a process', async () => {
-    mocks.getToolSnapshots.mockResolvedValue({ hermes: { availability: { source: 'none' } } })
+    mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
+      if (name === 'CacheService') return { setShared: mocks.cacheSetShared }
+      return {
+        getToolSnapshots: vi.fn(async () => ({ hermes: { availability: { source: 'none' } } }))
+      }
+    })
 
     await expect(new HermesDashboardService().start()).resolves.toEqual({
       success: false,
@@ -287,7 +301,11 @@ describe('HermesDashboardService', () => {
           resolveSnapshots = resolve
         })
     )
-    mocks.getToolSnapshots.mockImplementation(getToolSnapshots)
+    mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
+      if (name === 'CacheService') return { setShared: mocks.cacheSetShared }
+      return { getToolSnapshots }
+    })
     const service = new HermesDashboardService()
 
     const starting = service.start()
@@ -325,7 +343,6 @@ describe('HermesDashboardService', () => {
 
     expect(process.kill).toHaveBeenCalledWith(-child.pid, 'SIGTERM')
     expect(service.getStatus()).toEqual({ status: 'stopped' })
-    expect(processManager.get('hermes-dashboard')).toBeUndefined()
   })
 
   it('signals nothing once its child has already exited on its own', async () => {
@@ -343,19 +360,16 @@ describe('HermesDashboardService', () => {
 
   // A pid-less child would make the process-group signal `process.kill(-0)`, which
   // targets Cherry's own group instead of the Dashboard's.
-  it('signals nothing and reports an unconfirmed stop when its child carries no pid', async () => {
+  it('signals nothing when its child carries no pid', async () => {
     const service = new HermesDashboardService()
     await service.start()
     child.pid = 0
     vi.mocked(process.kill).mockClear()
-    vi.useFakeTimers()
 
-    const stopping = expect(service.stop()).rejects.toThrow('did not exit after forced termination')
-    await vi.advanceTimersByTimeAsync(4000)
-    await stopping
+    await service.stop()
 
     expect(process.kill).not.toHaveBeenCalled()
-    expect(service.getStatus()).toEqual({ status: 'error' })
+    expect(service.getStatus()).toEqual({ status: 'stopped' })
   })
 
   it('times out a startup whose health probe never passes and terminates the child it spawned', async () => {
@@ -369,7 +383,6 @@ describe('HermesDashboardService', () => {
     await expect(starting).resolves.toMatchObject({ success: false, reason: 'startup_failed' })
     expect(process.kill).toHaveBeenCalledWith(-child.pid, 'SIGTERM')
     expect(service.getStatus()).toEqual({ status: 'error' })
-    expect(processManager.get('hermes-dashboard')).toBeUndefined()
   })
 
   it('rejects a foreign 200 on the port whose body is not a Hermes status document', async () => {

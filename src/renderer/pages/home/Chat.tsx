@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { usePreference } from '@data/hooks/usePreference'
 import { ChatLayoutModeProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
+import { useProfilePaneToggle } from '@renderer/components/chat/panes/profile'
 import {
   ResourcePaneCountButton,
   type ResourcePaneCountButtonProps,
@@ -52,8 +53,17 @@ type ChatTopBarControlsProps = Omit<ChatConversationControlsProps, 'iconOnly' | 
 
 function ChatTopBarControls(props: ChatTopBarControlsProps) {
   const { iconOnly } = useConversationTopBarPortalLayout()
+  const profilePane = useProfilePaneToggle()
 
-  return <ChatConversationControls {...props} side="bottom" iconOnly={iconOnly} />
+  return (
+    <ChatConversationControls
+      {...props}
+      side="bottom"
+      iconOnly={iconOnly}
+      onAvatarClick={profilePane?.toggle}
+      avatarActive={profilePane?.active}
+    />
+  )
 }
 
 interface Props {
@@ -70,6 +80,7 @@ interface Props {
   sidebarOpen?: boolean
   onSidebarToggle?: () => void
   locateMessageId?: string
+  locateToEnd?: boolean
   onLocateMessageHandled?: () => void
   onPaneCollapse?: () => void
   onPaneAutoCollapseChange?: (collapsed: boolean) => void
@@ -90,7 +101,7 @@ const Chat: FC<Props> = (props) => {
   const [topicDisplayMode] = usePreference('topic.tab.display_mode')
   const [citationPanelState, setCitationPanelState] = useState<CitationPanelState | null>(null)
   const [shouldMountCitationsPanel, setShouldMountCitationsPanel] = useState(false)
-  const [branchLocateMessageId, setBranchLocateMessageId] = useState<string | undefined>()
+  const [branchLocateState, setBranchLocateState] = useState<{ topicId: string; messageId: string } | null>(null)
   const setTopicBranchLiveState = useTopicBranchLiveStateSetter()
   const rightPanelActions = useRightPanelActions()
 
@@ -110,6 +121,12 @@ const Chat: FC<Props> = (props) => {
     useState<ChatConversationControlsSnapshot | null>(null)
   const activeConversationControlsSnapshot =
     conversationControlsSnapshot?.scopeKey === activeTopicId ? conversationControlsSnapshot : null
+  const composerModels = activeConversationControlsSnapshot
+    ? activeConversationControlsSnapshot.lockedMentionedModels.length > 1
+      ? activeConversationControlsSnapshot.lockedMentionedModels
+      : activeConversationControlsSnapshot.mentionedModelSelectorValue
+    : EMPTY_MODELS
+  const composerModelId = composerModels.length === 1 ? composerModels[0].id : undefined
   // Provider metadata supplies the user-facing name for both the single-model trigger and
   // selected-model details. Model entities only carry the provider id.
   const shouldLoadProviders = Boolean(
@@ -121,6 +138,7 @@ const Chat: FC<Props> = (props) => {
           activeConversationControlsSnapshot.lockedMentionedModels.length > 0)))
   )
   const { providers } = useProviders(undefined, { enabled: shouldLoadProviders })
+  const locateToEnd = props.locateToEnd
   const locateMessageIdProp = props.locateMessageId
   const onLocateMessageHandledProp = props.onLocateMessageHandled
 
@@ -129,7 +147,6 @@ const Chat: FC<Props> = (props) => {
   }, [activeTopicId])
 
   useEffect(() => {
-    setBranchLocateMessageId(undefined)
     if (!activeTopicId) return
 
     setTopicBranchLiveState(activeTopicId, null)
@@ -182,7 +199,7 @@ const Chat: FC<Props> = (props) => {
   const openCitationInBrowser = useCallback(
     (url: string) => {
       if (!activeTopicId) return
-      topicBrowserRuntimeService.ensure(activeTopicId, url)
+      topicBrowserRuntimeService.openPage(activeTopicId, url)
       rightPanelActions.tryOpen('browser', { userInitiated: true })
       setCitationPanelState(null)
     },
@@ -216,35 +233,45 @@ const Chat: FC<Props> = (props) => {
     },
     [activeTopicId, setTopicBranchLiveState]
   )
-  const locateMessageId = locateMessageIdProp ?? branchLocateMessageId
+  const branchLocateMessageId =
+    branchLocateState && branchLocateState.topicId === activeTopicId ? branchLocateState.messageId : undefined
+  const locateMessageId = locateToEnd ? undefined : (locateMessageIdProp ?? branchLocateMessageId)
+  const handleLocateBranchMessage = useCallback(
+    (messageId: string) => {
+      if (!activeTopicId) return
+      setBranchLocateState({ topicId: activeTopicId, messageId })
+    },
+    [activeTopicId]
+  )
   const handleLocateMessageHandled = useCallback(() => {
-    setBranchLocateMessageId(undefined)
-    if (locateMessageIdProp) {
+    setBranchLocateState(null)
+    if (locateMessageIdProp || locateToEnd) {
       onLocateMessageHandledProp?.()
     }
-  }, [locateMessageIdProp, onLocateMessageHandledProp])
+  }, [locateMessageIdProp, locateToEnd, onLocateMessageHandledProp])
   const centerContent =
     centerSurface?.content ??
     (activeTopic ? (
       <ChatContent
-        key={activeTopic.id}
         topic={activeTopic}
         onOpenCitationsPanel={handleOpenCitationsPanel}
         onNewTopic={props.onNewTopic}
         onCreateEmptyTopic={props.onCreateEmptyTopic}
         locateMessageId={locateMessageId}
+        locateToEnd={locateToEnd}
         onLocateMessageHandled={handleLocateMessageHandled}
         onBranchLiveStateChange={handleBranchLiveStateChange}
         assistantContext={assistantContext}
         providers={providers}
         onConversationControlsChange={setConversationControlsSnapshot}
+        composerModelId={composerModelId}
       />
     ) : (
       // Nothing left to resolve and still no topic: the library is genuinely empty, so settle on
       // the empty center rather than spinning forever. Same split as AgentChat.
       <ConversationCenterState state={props.topicPending ? 'loading' : 'empty'} />
     ))
-  // ChatContent is keyed by topic; keep width-derived layout state outside that remount boundary.
+  // Keep width-derived layout state outside ChatContent so topic switches reuse it in-place.
   const center = <ChatLayoutModeProvider>{centerContent}</ChatLayoutModeProvider>
 
   return (
@@ -254,6 +281,7 @@ const Chat: FC<Props> = (props) => {
       pane={props.pane}
       paneOpen={props.paneOpen}
       panePosition={props.panePosition}
+      hideLeftPane={centerSurface?.hideLeftPane}
       onPaneCollapse={props.onPaneCollapse}
       onPaneAutoCollapseChange={props.onPaneAutoCollapseChange}
       paneManualToggle={props.paneManualToggle}
@@ -269,6 +297,7 @@ const Chat: FC<Props> = (props) => {
                     (assistantContext.isLoading ? t('common.loading') : t('button.select_assistant'))
                   }
                   assistantEmoji={assistantContext.assistant?.emoji}
+                  assistantAvatarSrc={assistantContext.assistant?.avatarSrc}
                   model={assistantContext.model}
                   modelPending={
                     assistantContext.isLoading || assistantContext.isModelPending || !activeConversationControlsSnapshot
@@ -285,6 +314,7 @@ const Chat: FC<Props> = (props) => {
                   }
                   selectModelLabel={assistantContext.isModelPending ? t('common.loading') : t('button.select_model')}
                   useMentionedModelSelector
+                  showModelControl={false}
                   shouldAutoSelectCreatedAssistant={false}
                   assistantTriggerAction={topicDisplayMode === 'assistant' ? 'edit' : 'select'}
                   onDialogCloseAutoFocus={handleRestoreComposerFocus}
@@ -335,7 +365,7 @@ const Chat: FC<Props> = (props) => {
         ) : undefined
       }
       center={center}
-      rightPane={<TopicRightPane.Viewport onLocateMessage={setBranchLocateMessageId} />}
+      rightPane={<TopicRightPane.Viewport onLocateMessage={handleLocateBranchMessage} />}
       centerId={centerSurface?.id ?? (showConversation ? 'chat-main' : undefined)}
       centerRef={centerSurface?.ref ?? (showConversation ? mainRef : undefined)}
       centerClassName={

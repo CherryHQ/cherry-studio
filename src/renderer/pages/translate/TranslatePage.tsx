@@ -9,13 +9,16 @@ import { useIcon } from '@cherrystudio/ui/icons'
 import { useCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
-import { ModelSelector, type ModelSelectorFilter } from '@renderer/components/ModelSelector'
+import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/cherryCloud/CherryCloudModelSelector'
+import { type ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { ModelSpeedControl } from '@renderer/components/ModelSpeedControl'
 import { Navbar } from '@renderer/components/Navbar'
+import TranslateSettings from '@renderer/components/translate/TranslateSettings'
+import { useTranslateReasoningEffort } from '@renderer/components/translate/useTranslateReasoningEffort'
 import { detectLanguageOrUnknown, useDetectLang, useTranslate, useTranslateHistory } from '@renderer/hooks/translate'
 import { useDrag } from '@renderer/hooks/useDrag'
+import { useFileProcessingTask } from '@renderer/hooks/useFileProcessingTask'
 import { useFiles } from '@renderer/hooks/useFiles'
-import { useJob } from '@renderer/hooks/useJob'
 import { useModels } from '@renderer/hooks/useModel'
 import { useNotesSettings } from '@renderer/hooks/useNotesSettings'
 import { useSmoothStream } from '@renderer/hooks/useSmoothStream'
@@ -26,7 +29,7 @@ import { exportContentToNotes } from '@renderer/services/ExportService'
 import { toast } from '@renderer/services/toast'
 import { type FileMetadata, isImageFileMetadata } from '@renderer/types/file'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
-import { getFileExtension, isTextFile } from '@renderer/utils/file'
+import { getFileExtension, getFileMetadataByPath, isTextFile, readTextFile } from '@renderer/utils/file'
 import { getFilesFromDropEvent, getTextFromDropEvent } from '@renderer/utils/input'
 import { getModelLogoRef } from '@renderer/utils/model'
 import { cn } from '@renderer/utils/style'
@@ -43,7 +46,7 @@ import {
   getBabelDocInstallationStatus
 } from '@shared/data/presets/binaryTools'
 import { BUILTIN_LANGUAGE } from '@shared/data/presets/translateLanguages'
-import { FileProcessingJobOutputSchema } from '@shared/data/types/fileProcessing'
+import type { FileProcessingTaskId } from '@shared/data/types/fileProcessing'
 import { isUniqueModelId, type Model as SelectorModel, type UniqueModelId } from '@shared/data/types/model'
 import type { TranslateHistory } from '@shared/data/types/translate'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -51,6 +54,7 @@ import { MB } from '@shared/utils/constants'
 import { createFilePathHandle } from '@shared/utils/file'
 import { documentExts, imageExts, textExts } from '@shared/utils/file'
 import { isGatewayRoutableModel, isNonChatModel } from '@shared/utils/model'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import TranslateHistoryList from './components/TranslateHistory'
 import TranslateInputPane from './components/TranslateInputPane'
@@ -63,9 +67,7 @@ import type {
   PdfTranslationOutput,
   PdfTranslationStatus
 } from './pdf/PdfTranslationView'
-import TranslateSettings from './TranslateSettings'
 import type { TranslationFiles } from './translationFiles'
-import { useTranslateReasoningEffort } from './useTranslateReasoningEffort'
 
 const PdfTranslationView = lazy(() => import('./pdf/PdfTranslationView'))
 
@@ -132,24 +134,22 @@ const useBabelDoc = (enabled: boolean) => {
 
 const getModelInitial = (model: SelectorModel) => model.name.trim().charAt(0) || 'M'
 
-const getTitleFromTranslationResult = (translationResult: string) =>
-  translationResult.trim().split(/\r?\n/, 1)[0].slice(0, TRANSLATION_RESULT_TITLE_MAX_LENGTH)
-
-type OcrJob = {
-  jobId: string
+const getTitleFromTranslationResult = (translationResult: string) => {
+  const firstLine = translationResult.trim().split(/\r?\n/, 1)[0]
+  return firstLine.slice(0, clampSurrogateBoundary(firstLine, TRANSLATION_RESULT_TITLE_MAX_LENGTH))
 }
 
 /**
- * Observes a single image OCR job via `useJob` and reports its terminal result.
- * Mounted only while the translate page tracks an active job.
+ * Observes a single image OCR task and reports its terminal result.
+ * Mounted only while the translate page tracks an active task.
  */
-const OcrJobWatcher: FC<{
-  job: OcrJob
+const OcrTaskWatcher: FC<{
+  taskId: FileProcessingTaskId
   onCompleted: (text: string) => void
-  onSettled: (jobId: string) => void
-}> = ({ job, onCompleted, onSettled }) => {
+  onSettled: () => void
+}> = ({ taskId, onCompleted, onSettled }) => {
   const { t } = useTranslation()
-  const { data: snapshot, isTerminal, error } = useJob(job.jobId)
+  const { task, isSettled, isLoading, error } = useFileProcessingTask(taskId)
   const handledRef = useRef(false)
 
   useEffect(() => {
@@ -164,45 +164,40 @@ const OcrJobWatcher: FC<{
       return new Error(fallbackMessage)
     }
 
-    const rejectJob = (error: unknown, fallbackMessage: string) => {
+    const rejectTask = (error: unknown, fallbackMessage: string) => {
       const normalizedError = normalizeError(error, fallbackMessage)
       const prefix = t('translate.files.error.ocr')
       toast.error(formatErrorMessageWithPrefix(normalizedError, prefix))
     }
 
-    // Job became unobservable (post-GC 404 / DataApi fetch failure): surface it once
+    // Task became unobservable (garbage-collected / read failure): surface it once
     // and unlock the input pane instead of spinning behind the overlay forever.
-    if (error) {
+    if (error || (!isLoading && !task)) {
       handledRef.current = true
-      logger.error('Failed to observe OCR job.', error, { jobId: job.jobId })
-      rejectJob(error, 'Image OCR job became unobservable')
-      onSettled(job.jobId)
+      const failure = error ?? new Error('Image OCR task became unobservable')
+      logger.error('Failed to observe OCR task.', failure, { taskId })
+      rejectTask(failure, failure.message)
+      onSettled()
       return
     }
 
-    if (!isTerminal || !snapshot) return
+    if (!isSettled || !task) return
     handledRef.current = true
 
-    if (snapshot.status === 'completed') {
-      const parsedOutput = FileProcessingJobOutputSchema.safeParse(snapshot.output)
-      if (parsedOutput.success && parsedOutput.data.artifact.kind === 'text') {
-        onCompleted(parsedOutput.data.artifact.text)
+    if (task.status === 'completed') {
+      if (task.artifact.kind === 'text') {
+        onCompleted(task.artifact.text)
         toast.success(t('translate.files.ocr_completed'))
       } else {
-        const failure = new Error('Image OCR completed without a text artifact')
-        if (!parsedOutput.success) {
-          logger.warn('Image OCR job output failed schema validation.', parsedOutput.error, { jobId: job.jobId })
-        } else {
-          logger.warn('Image OCR job completed without a text artifact.', { jobId: job.jobId })
-        }
-        rejectJob(failure, failure.message)
+        logger.warn('Image OCR task completed without a text artifact.', { taskId })
+        rejectTask(null, 'Image OCR completed without a text artifact')
       }
-    } else {
-      rejectJob(snapshot.error, 'Image OCR failed')
+    } else if (task.status === 'failed' || task.status === 'cancelled') {
+      rejectTask({ message: task.error }, 'Image OCR failed')
     }
 
-    onSettled(job.jobId)
-  }, [isTerminal, snapshot, error, job, onCompleted, onSettled, t])
+    onSettled()
+  }, [isSettled, isLoading, task, error, taskId, onCompleted, onSettled, t])
 
   return null
 }
@@ -230,23 +225,35 @@ const TranslatePage: FC = () => {
   const [translateOutput, setTranslateOutput] = useCache('translate.output')
   const [isDetecting, setIsDetecting] = useCache('translate.detecting')
 
-  // Every output write goes through smoothReset: a direct setTranslateOutput is replayed over by the queue's next frame.
-  const { reset: smoothReset, update: smoothUpdate } = useSmoothStream({ onUpdate: setTranslateOutput })
   const {
     translate: runTranslate,
     isTranslating,
     cancel
   } = useTranslate({
     loggerContext: 'TranslatePage',
-    onResponse: smoothUpdate
+    onResponse: (text, isComplete) => smoothUpdate(text, isComplete)
   })
+
+  const { reset: resetOutputStream, update: smoothUpdate } = useSmoothStream({
+    onUpdate: setTranslateOutput,
+    streamDone: !isTranslating,
+    initialText: translateOutput
+  })
+  const [outputRevision, setOutputRevision] = useState(0)
+  const smoothReset = useCallback(
+    (text = '') => {
+      setOutputRevision((revision) => revision + 1)
+      resetOutputStream(text)
+    },
+    [resetOutputStream]
+  )
   const [inputCopied, setInputCopied] = useTemporaryValue(false, 2000)
   const [outputCopied, setOutputCopied] = useTemporaryValue(false, 2000)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [detectedLanguage, setDetectedLanguage] = useState<TranslateLangCode | null>(null)
   const [isProcessing, setIsProcessing] = useState(false)
-  const [ocrJob, setOcrJob] = useState<OcrJob | null>(null)
+  const [ocrTaskId, setOcrTaskId] = useState<FileProcessingTaskId | null>(null)
   const [pdfFile, setPdfFile] = useState<PdfTranslationFile | null>(null)
   /** Set only when reopening a finished translation from history; `key` remounts the view. */
   const [restoredPdf, setRestoredPdf] = useState<{ output: PdfTranslationOutput; key: string } | null>(null)
@@ -255,7 +262,7 @@ const TranslatePage: FC = () => {
   const [pdfTextFallbackActive, setPdfTextFallbackActive] = useState(false)
   const [pdfTextOcrRequired, setPdfTextOcrRequired] = useState(false)
   const [isPdfTextExtracting, setIsPdfTextExtracting] = useState(false)
-  const isOcrRunning = ocrJob !== null
+  const isOcrRunning = ocrTaskId !== null
   const isPdfMode = pdfFile !== null
   const isTranslationRunning = isTranslating || pdfStatus.running
   const babelDoc = useBabelDoc(isPdfMode)
@@ -408,7 +415,7 @@ const TranslatePage: FC = () => {
   //
   // Backfills for different history ids can overlap on this one template-path
   // mutation, which shares `isMutating`/`error` across them (see
-  // docs/references/data/data-api-in-renderer.md). Harmless today because
+  // docs/dev/references/data/data-api-in-renderer.md). Harmless today because
   // nothing here reads that state — revisit if this call site ever does.
   const backfillHistorySourceLanguage = useCallback(
     (historyId: string, rawText: string) => {
@@ -497,7 +504,9 @@ const TranslatePage: FC = () => {
     try {
       const cached = pdfTextCacheRef.current
       const extractedText =
-        cached?.filePath === pdfFile.path ? cached.text : await window.api.file.readExternal(pdfFile.path, true)
+        cached?.filePath === pdfFile.path
+          ? cached.text
+          : await ipcApi.request('file.extract_text', { path: AbsoluteFilePathSchema.parse(pdfFile.path) })
       if (pdfTextRequestIdRef.current !== requestId) return
       pdfTextCacheRef.current = { filePath: pdfFile.path, text: extractedText }
 
@@ -677,8 +686,8 @@ const TranslatePage: FC = () => {
 
         try {
           const result = isDocument
-            ? await window.api.file.readExternal(file.path, true)
-            : await window.api.fs.readText(file.path)
+            ? await ipcApi.request('file.extract_text', { path: AbsoluteFilePathSchema.parse(file.path) })
+            : await readTextFile(file.path, { detectEncoding: true })
           appendTranslateInput(result)
         } catch (error) {
           logger.error('Failed to read file.', error as Error)
@@ -692,27 +701,27 @@ const TranslatePage: FC = () => {
     [appendTranslateInput, t]
   )
 
-  // Renderer-local only: clears the tracked OCR job so the input pane unlocks.
-  // The backend File Processing job keeps running and its result is discarded
+  // Renderer-local only: clears the tracked OCR task so the input pane unlocks.
+  // The File Processing task keeps running and its result is discarded
   // (deliberate — Cancel/settle is a local "dismiss", not a backend cancel).
-  const clearOcrJob = useCallback(() => setOcrJob(null), [])
+  const clearOcrTask = useCallback(() => setOcrTaskId(null), [])
 
   const startOcr = useCallback(
     async (file: FileMetadata) => {
-      let jobId: string
+      let taskId: FileProcessingTaskId
       try {
-        const snapshot = await ipcApi.request('file_processing.start_job', {
+        const task = await ipcApi.request('file_processing.start_task', {
           feature: 'image_to_text',
           file: createFilePathHandle(AbsoluteFilePathSchema.parse(file.path))
         })
-        jobId = snapshot.id
+        taskId = task.id
       } catch (error) {
         logger.error('Failed to start image OCR.', error as Error)
         toast.error(formatErrorMessageWithPrefix(error, t('translate.files.error.ocr')))
         return
       }
 
-      setOcrJob({ jobId })
+      setOcrTaskId(taskId)
     },
     [t]
   )
@@ -841,9 +850,9 @@ const TranslatePage: FC = () => {
           const arrayBuffer = await file.arrayBuffer()
           const uint8Array = new Uint8Array(arrayBuffer)
           await window.api.file.write(tempFilePath, uint8Array)
-          selectedFile = await window.api.file.get(tempFilePath)
+          selectedFile = await getFileMetadataByPath(tempFilePath)
         } else {
-          selectedFile = await window.api.file.get(filePath)
+          selectedFile = await getFileMetadataByPath(filePath)
         }
 
         if (!selectedFile) {
@@ -889,8 +898,13 @@ const TranslatePage: FC = () => {
       onDragLeave={handleDragLeave}
       onDragOver={handleDragOver}
       onDrop={preventDrop}>
-      {ocrJob && (
-        <OcrJobWatcher key={ocrJob.jobId} job={ocrJob} onCompleted={appendTranslateInput} onSettled={clearOcrJob} />
+      {ocrTaskId && (
+        <OcrTaskWatcher
+          key={ocrTaskId}
+          taskId={ocrTaskId}
+          onCompleted={appendTranslateInput}
+          onSettled={clearOcrTask}
+        />
       )}
       <Navbar />
 
@@ -911,7 +925,7 @@ const TranslatePage: FC = () => {
             <button
               type="button"
               onClick={onAbort}
-              className="flex h-8 items-center gap-1.5 rounded-md bg-secondary px-3 text-secondary-foreground text-sm transition-all hover:bg-secondary-hover focus-visible:bg-secondary-hover focus-visible:outline-none">
+              className="flex h-8 items-center gap-1.5 rounded-md bg-secondary px-3 text-secondary-foreground text-sm transition-all hover:bg-secondary-hover focus-visible:bg-secondary-hover">
               <CirclePause size={14} className="lucide-custom" />
               <span>{t('common.stop')}</span>
             </button>
@@ -921,7 +935,7 @@ const TranslatePage: FC = () => {
               onClick={onTranslate}
               disabled={!couldTranslate}
               className={cn(
-                'flex h-8 items-center gap-1.5 rounded-md px-3 text-sm transition-all focus-visible:outline-none',
+                'flex h-8 items-center gap-1.5 rounded-md px-3 text-sm transition-all',
                 couldTranslate
                   ? 'bg-emerald-600 text-white hover:opacity-90'
                   : 'cursor-not-allowed bg-muted text-foreground-disabled'
@@ -938,6 +952,7 @@ const TranslatePage: FC = () => {
               value={selectedModelId}
               onSelect={handleModelIdSelect}
               filter={modelSelectorFilter}
+              forUtilityTask
               showTagFilter={false}
               showPinnedModels
               prioritizedProviderIds={PRIORITIZED_PROVIDER_IDS}
@@ -1030,6 +1045,7 @@ const TranslatePage: FC = () => {
                       ocrRequired: pdfTextOcrRequired,
                       content: (
                         <TranslateOutputPane
+                          key={outputRevision}
                           ref={outputTextRef}
                           translatedContent={translateOutput}
                           enableMarkdown={enableMarkdown}
@@ -1069,7 +1085,7 @@ const TranslatePage: FC = () => {
                 onSelectFile={handleSelectFile}
                 copied={inputCopied}
                 onCopy={onCopyInput}
-                onCancelOcr={clearOcrJob}
+                onCancelOcr={clearOcrTask}
                 disabled={isTranslating || isDetecting || isProcessing || isOcrRunning}
                 ocrProcessing={isOcrRunning}
                 selecting={selecting}
@@ -1077,6 +1093,7 @@ const TranslatePage: FC = () => {
             </section>
             <section className="flex min-h-0 min-w-0 flex-col border-border-subtle border-l">
               <TranslateOutputPane
+                key={outputRevision}
                 ref={outputTextRef}
                 translatedContent={translateOutput}
                 enableMarkdown={enableMarkdown}

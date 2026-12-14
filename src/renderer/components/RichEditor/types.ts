@@ -1,3 +1,5 @@
+import type { Editor } from '@tiptap/core'
+import type { LucideIcon } from 'lucide-react'
 export interface RichEditorProps {
   /** Initial markdown content for the editor */
   initialContent?: string
@@ -58,6 +60,8 @@ export interface RichEditorProps {
   enableSpellCheck?: boolean
   /** Accessible name for the editing surface, for editors with no visible label */
   ariaLabel?: string
+  /** Directory used to resolve relative image sources for display only. */
+  imageBaseDir?: string
   /** Whether users can insert images */
   enableImageInsertion?: boolean
   /** Toolbar and slash-menu commands hidden for this editor instance */
@@ -99,7 +103,11 @@ export interface RichEditorRef {
   getContent: () => string
   /** Get current editor content as Markdown */
   getMarkdown: () => string
-  /** Set editor Markdown content */
+  /** Get the current document selection and its plain text */
+  getSelection: () => { from: number; to: number; text: string } | null
+  /** Replace a document range with literal text; return false when editing is unavailable or the range is invalid. */
+  replaceRange: (range: { from: number; to: number }, text: string) => boolean
+  /** Load or synchronize Markdown content without firing content-change callbacks. */
   setMarkdown: (markdown: string) => void
   /** Focus the editor */
   focus: () => void
@@ -246,8 +254,6 @@ export interface ToolbarProps {
 }
 
 // Command System Types for Slash Commands
-import type { Editor } from '@tiptap/core'
-import type { LucideIcon } from 'lucide-react'
 
 export enum CommandCategory {
   TEXT = 'text',

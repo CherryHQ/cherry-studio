@@ -30,8 +30,8 @@ const SourceFilterTrigger = ({
     type="button"
     className={cn(
       'inline-flex h-8 w-fit max-w-[220px] min-w-[128px] items-center justify-between gap-2 whitespace-nowrap',
-      'rounded-md border border-border bg-transparent px-3 text-xs font-normal text-foreground transition-colors outline-none',
-      'hover:bg-accent/40 focus-visible:bg-accent/40',
+      'rounded-md border border-border bg-transparent px-3 text-xs font-normal text-foreground transition-colors',
+      'hover:bg-accent/40 focus-visible:border-ring focus-visible:bg-accent/40',
       'data-[state=open]:bg-accent/40',
       className
     )}
@@ -43,7 +43,8 @@ const SourceFilterTrigger = ({
     <ChevronDown
       className={cn(
         'size-4 shrink-0 text-muted-foreground',
-        hasValue && 'transition-opacity group-focus-within/source-select:opacity-0 group-hover/source-select:opacity-0'
+        hasValue &&
+          'transition-opacity group-focus-within/source-select:opacity-0 group-hover/source-select:opacity-0 no-hover:opacity-0'
       )}
     />
   </button>
@@ -73,7 +74,7 @@ export const HistorySourceFilterField = ({
           event.stopPropagation()
           onClear()
         }}
-        className="pointer-events-none absolute top-1/2 right-2 flex size-5 min-h-0 shrink-0 -translate-y-1/2 items-center justify-center rounded-full bg-transparent p-0 text-muted-foreground opacity-0 shadow-none transition-[background-color,color,opacity] group-focus-within/source-select:pointer-events-auto group-focus-within/source-select:opacity-100 group-hover/source-select:pointer-events-auto group-hover/source-select:opacity-100 hover:bg-muted hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100">
+        className="pointer-events-none absolute top-1/2 right-2 flex size-5 min-h-0 shrink-0 -translate-y-1/2 items-center justify-center rounded-full bg-transparent p-0 text-muted-foreground opacity-0 shadow-none transition-[background-color,color,opacity] group-focus-within/source-select:pointer-events-auto group-focus-within/source-select:opacity-100 group-hover/source-select:pointer-events-auto group-hover/source-select:opacity-100 hover:bg-muted hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 no-hover:pointer-events-auto no-hover:opacity-100">
         <X size={12} />
       </Button>
     ) : null}

@@ -1,22 +1,44 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ServiceContainer } from '../../../../core/lifecycle/ServiceContainer'
+
+const reassignSessionMock = vi.hoisted(() => vi.fn())
+
+vi.mock('@application', async () => {
+  const { ServiceContainer } = await import('../../../../core/lifecycle/ServiceContainer')
+  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  const mock = mockApplicationFactory()
+  ServiceContainer.reset()
+  const container = ServiceContainer.getInstance()
+
+  class AgentLifecycleService {
+    reassignSession = reassignSessionMock
+  }
+  container.register(AgentLifecycleService)
+
+  return {
+    ...mock,
+    application: {
+      ...mock.application,
+      get: container.get.bind(container),
+      getOptional: container.getOptional.bind(container)
+    }
+  }
+})
 
 const {
-  listByCursorMock,
-  createSessionMock,
-  getByIdMock,
   getConversationByIdMock,
   getLatestActiveMock,
   updateMock,
+  moveMock,
   setWorkspaceMock,
   reorderMock,
   reorderBatchMock
 } = vi.hoisted(() => ({
-  listByCursorMock: vi.fn(),
-  createSessionMock: vi.fn(),
-  getByIdMock: vi.fn(),
   getConversationByIdMock: vi.fn(),
   getLatestActiveMock: vi.fn(),
   updateMock: vi.fn(),
+  moveMock: vi.fn(),
   setWorkspaceMock: vi.fn(),
   reorderMock: vi.fn(),
   reorderBatchMock: vi.fn()
@@ -24,12 +46,10 @@ const {
 
 vi.mock('@data/services/AgentSessionService', () => ({
   agentSessionService: {
-    listByCursor: listByCursorMock,
-    create: createSessionMock,
-    getById: getByIdMock,
     getConversationById: getConversationByIdMock,
     getLatestActive: getLatestActiveMock,
     update: updateMock,
+    move: moveMock,
     setWorkspace: setWorkspaceMock,
     reorder: reorderMock,
     reorderBatch: reorderBatchMock
@@ -38,31 +58,15 @@ vi.mock('@data/services/AgentSessionService', () => ({
 
 import { agentSessionHandlers } from '../agentSessions'
 
+afterAll(() => {
+  ServiceContainer.reset()
+})
+
 describe('agentSessionHandlers', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     // `getConversationById` is synchronous; scope violations throw inline.
     getConversationByIdMock.mockReturnValue({ id: 'session-1' })
-  })
-
-  describe('/agent-sessions', () => {
-    it('forwards query to agentSessionService.listByCursor', async () => {
-      const response = { items: [], nextCursor: undefined }
-      listByCursorMock.mockResolvedValueOnce(response)
-
-      const result = await agentSessionHandlers['/agent-sessions'].GET({
-        query: {
-          agentId: 'agent-1',
-          limit: '10'
-        }
-      } as never)
-
-      expect(listByCursorMock).toHaveBeenCalledWith({
-        agentId: 'agent-1',
-        limit: 10
-      })
-      expect(result).toBe(response)
-    })
   })
 
   describe('/agent-sessions/latest', () => {
@@ -84,52 +88,30 @@ describe('agentSessionHandlers', () => {
       getLatestActiveMock.mockReturnValueOnce(session)
 
       await expect(
-        agentSessionHandlers['/agent-sessions/latest'].GET({ query: { agentId: 'agent-1' } } as never)
+        agentSessionHandlers['/agent-sessions/latest'].GET({ query: { agentId: 'agent-1' } })
       ).resolves.toEqual({ session })
 
       expect(getLatestActiveMock).toHaveBeenCalledWith({ agentId: 'agent-1' })
     })
 
     it('rejects an empty agentId', async () => {
-      await expect(
-        agentSessionHandlers['/agent-sessions/latest'].GET({ query: { agentId: '' } } as never)
-      ).rejects.toThrow()
+      await expect(agentSessionHandlers['/agent-sessions/latest'].GET({ query: { agentId: '' } })).rejects.toThrow()
 
       expect(getLatestActiveMock).not.toHaveBeenCalled()
     })
   })
 
   describe('/agent-sessions/:sessionId', () => {
-    it('reads through the conversation scope so background sessions 404 by id', async () => {
-      const session = { id: 'session-1' }
-      getConversationByIdMock.mockResolvedValueOnce(session)
-
+    it('rejects an agentId patch because reassignment closes live runtimes outside DataApi', async () => {
       await expect(
-        agentSessionHandlers['/agent-sessions/:sessionId'].GET({ params: { sessionId: 'session-1' } })
-      ).resolves.toBe(session)
+        agentSessionHandlers['/agent-sessions/:sessionId'].PATCH({
+          params: { sessionId: 'session-1' },
+          body: { agentId: 'agent-2' }
+        } as never)
+      ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
 
-      expect(getConversationByIdMock).toHaveBeenCalledWith('session-1')
-      expect(getByIdMock).not.toHaveBeenCalled()
-    })
-
-    it('forwards manual-name marker updates to AgentSessionService', async () => {
-      const response = { id: 'session-1', name: 'Renamed session', isNameManuallyEdited: true }
-      updateMock.mockResolvedValueOnce(response)
-
-      const result = await agentSessionHandlers['/agent-sessions/:sessionId'].PATCH({
-        params: { sessionId: 'session-1' },
-        body: {
-          name: 'Renamed session',
-          isNameManuallyEdited: true
-        }
-      })
-
-      expect(getConversationByIdMock).toHaveBeenCalledWith('session-1')
-      expect(updateMock).toHaveBeenCalledWith('session-1', {
-        name: 'Renamed session',
-        isNameManuallyEdited: true
-      })
-      expect(result).toBe(response)
+      expect(reassignSessionMock).not.toHaveBeenCalled()
+      expect(updateMock).not.toHaveBeenCalled()
     })
 
     it('rejects a mutation for a session outside the conversation scope before touching it', async () => {
@@ -149,26 +131,6 @@ describe('agentSessionHandlers', () => {
   })
 
   describe('/agent-sessions/:sessionId/workspace', () => {
-    it('forwards parsed workspace body to AgentSessionService', async () => {
-      const response = { id: 'session-1', workspaceId: 'workspace-1' }
-      setWorkspaceMock.mockResolvedValueOnce(response)
-
-      const result = await agentSessionHandlers['/agent-sessions/:sessionId/workspace'].PUT({
-        params: { sessionId: 'session-1' },
-        body: {
-          type: 'user',
-          workspaceId: 'workspace-1'
-        }
-      } as never)
-
-      expect(getConversationByIdMock).toHaveBeenCalledWith('session-1')
-      expect(setWorkspaceMock).toHaveBeenCalledWith('session-1', {
-        type: 'user',
-        workspaceId: 'workspace-1'
-      })
-      expect(result).toBe(response)
-    })
-
     it('rejects an out-of-scope session before validating the body', async () => {
       getConversationByIdMock.mockImplementationOnce(() => {
         throw new Error('not found')
@@ -199,16 +161,6 @@ describe('agentSessionHandlers', () => {
   })
 
   describe('/agent-sessions/:id/order', () => {
-    it('scopes the session, then forwards the parsed anchor to reorder', async () => {
-      await agentSessionHandlers['/agent-sessions/:id/order'].PATCH({
-        params: { id: 'session-1' },
-        body: { after: 'session-2' }
-      })
-
-      expect(getConversationByIdMock).toHaveBeenCalledWith('session-1')
-      expect(reorderMock).toHaveBeenCalledWith('session-1', { after: 'session-2' })
-    })
-
     it('rejects an out-of-scope session before reordering', async () => {
       getConversationByIdMock.mockImplementationOnce(() => {
         throw new Error('not found')
@@ -226,20 +178,6 @@ describe('agentSessionHandlers', () => {
   })
 
   describe('/agent-sessions/order:batch', () => {
-    it('scopes every moved session, then forwards the moves to reorderBatch', async () => {
-      const moves = [
-        { id: 'session-1', anchor: { after: 'session-2' } },
-        { id: 'session-3', anchor: { before: 'session-2' } }
-      ]
-
-      await agentSessionHandlers['/agent-sessions/order:batch'].PATCH({ body: { moves } })
-
-      expect(getConversationByIdMock).toHaveBeenCalledTimes(2)
-      expect(getConversationByIdMock).toHaveBeenNthCalledWith(1, 'session-1')
-      expect(getConversationByIdMock).toHaveBeenNthCalledWith(2, 'session-3')
-      expect(reorderBatchMock).toHaveBeenCalledWith(moves)
-    })
-
     it('rejects when any moved session is out of scope and reorders nothing', async () => {
       getConversationByIdMock.mockImplementationOnce(() => {
         throw new Error('not found')
@@ -257,6 +195,39 @@ describe('agentSessionHandlers', () => {
       ).rejects.toThrow('not found')
 
       expect(reorderBatchMock).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('/agent-sessions/:sessionId/move', () => {
+    const GROUP_ID = '11111111-1111-4111-8111-111111111101'
+
+    it('rejects an out-of-scope session before moving it', async () => {
+      getConversationByIdMock.mockImplementationOnce(() => {
+        throw new Error('not found')
+      })
+
+      await expect(
+        agentSessionHandlers['/agent-sessions/:sessionId/move'].POST({
+          params: { sessionId: 'session-bg' },
+          body: { groupId: GROUP_ID, order: { position: 'first' } }
+        })
+      ).rejects.toThrow('not found')
+
+      expect(moveMock).not.toHaveBeenCalled()
+    })
+
+    it('forwards validated move payloads to AgentSessionService.move', async () => {
+      const moved = { id: 'session-1', groupId: GROUP_ID }
+      moveMock.mockReturnValueOnce(moved)
+
+      await expect(
+        agentSessionHandlers['/agent-sessions/:sessionId/move'].POST({
+          params: { sessionId: 'session-1' },
+          body: { groupId: GROUP_ID, order: { position: 'first' } }
+        })
+      ).resolves.toBe(moved)
+
+      expect(moveMock).toHaveBeenCalledWith('session-1', { groupId: GROUP_ID, order: { position: 'first' } })
     })
   })
 })

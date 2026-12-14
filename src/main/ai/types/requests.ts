@@ -1,9 +1,12 @@
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
-import type { ChatTransport, ToolChoice, ToolSet, UIMessage } from 'ai'
+import type { ChatTransport, streamText, ToolChoice, ToolSet, UIMessage } from 'ai'
 
-import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
+import type { RecordAiInvocationInput, SourceSnapshot } from '@data/services/AiUsageRecordService'
 import type { RetainedContext } from '@main/ai/messages/retainedContext'
+import type { AgentRuntimeTraceContext } from '@main/ai/observability'
+import type { ProviderExchangeAttempt } from '@main/ai/observability'
 import type { ServiceTierSelection, UniqueModelId } from '@shared/data/types/model'
+import type { WindowId } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 /**
@@ -14,7 +17,7 @@ import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 export interface AiTransportOptions {
   /** Layered on top of provider-aware app attribution + `provider.settings.extraHeaders`; caller wins on conflict. */
   headers?: Record<string, string | undefined>
-  /** Idle-chunk timeout (ms) for streaming flows; resets per chunk. Falls back to `DEFAULT_TIMEOUT` (30 min). */
+  /** Idle-chunk timeout (ms); resets per chunk. Chat execution defaults to `CHAT_STREAM_IDLE_TIMEOUT_MS` (120 min). */
   timeout?: number
   /** AI SDK transparent-retry override. Defaults to 0 — retries can duplicate stream state in tool loops. */
   maxRetries?: number
@@ -23,13 +26,18 @@ export interface AiTransportOptions {
 /** In-process-only usage correlation; never accepted on renderer IPC schemas. */
 export interface InProcessUsageContext {
   agentSessionId: string
+  /** Trusted runtime parent for provider spans crossing the local HTTP gateway. */
+  traceContext?: AgentRuntimeTraceContext
   /** Assistant message that owns this request: a reserved steer continuation or the active turn. */
-  assistantMessageId: string
+  assistantMessageId?: string
+  providerExchangeAttempt?: ProviderExchangeAttempt
   /** Immutable source captured by the owning Agent turn. `null` means intentionally unavailable. */
   source: SourceSnapshot | null
+  /** Native correlation can arrive after the provider finishes. Captured prices and credentials stay immutable. */
+  recordInvocation?: (input: RecordAiInvocationInput) => void
 }
 
-/** Identifies which layer owns history shaping for an in-process AI request. */
+/** Identifies which layer owns prompts, tools, and history shaping for an in-process AI request. */
 export type ContextOwner = 'cherry' | 'caller'
 
 /**
@@ -47,6 +55,11 @@ export interface CallOverrides {
   topP?: number
   topK?: number
   stopSequences?: string[]
+  presencePenalty?: number
+  frequencyPenalty?: number
+  seed?: number
+  output?: Parameters<typeof streamText>[0]['output']
+  activeTools?: string[]
   /** Client tool definitions WITHOUT `execute` — the model emits the call and the gateway forwards it. */
   tools?: ToolSet
   toolChoice?: ToolChoice<ToolSet>
@@ -78,12 +91,16 @@ export interface AiRequest {
 export interface AiChatRequest extends AiRequest {
   conversation: ConversationRef
   mcpToolIds?: string[]
+  /** A utility task (naming, translation, diagnosis, prompt helpers) rather than a conversation turn. */
+  utilityTask?: boolean
   /** Canonical per-turn reasoning selection captured when the message was submitted. */
   reasoningEffort?: ReasoningEffortOption
   /** Canonical provider request tier captured when the message was submitted. */
   serviceTier?: ServiceTierSelection
   /** Whether the turn requests the provider-model pair's Fast transport. */
   fastMode?: boolean
+  /** The window shows this reply but cannot send another message, so inline UI is not offered. */
+  oneShot?: boolean
   /**
    * Knowledge bases selected for this turn. Scope is resolved by `resolveKnowledgeBaseScope`: when
    * the assistant has its own bound bases they are a ceiling — these ids may narrow that binding but
@@ -93,12 +110,21 @@ export interface AiChatRequest extends AiRequest {
   knowledgeBaseIds?: string[]
   /**
    * Main-internal context ownership. Omitted means Cherry-managed; caller-owned
-   * requests bypass Cherry's history truncation, pruning, and compaction.
+   * requests supply their own prompts/tools and use a single model invocation
+   * without Cherry's history shaping, tool execution, repair, or retries.
    * This field is intentionally absent from renderer IPC schemas.
    */
   contextOwner?: ContextOwner
+  /** Gateway-backed Claude Code supplies replay provenance while retaining history ownership. */
+  replayProviderState?: boolean
+  /** Trusted desktop gateway caller opting into model request repair. */
+  repairRejectedRequest?: boolean
   /** Per-request overrides (in-process only; assistant-less callers like the API gateway). */
   callOverrides?: CallOverrides
+  /** In-process caller identity used only for targeted embedded MCP authorization. */
+  interactionWindowId?: WindowId
+  /** In-process safety switch for MCP sampling; prevents tool recursion. */
+  disableTools?: boolean
 }
 
 /**

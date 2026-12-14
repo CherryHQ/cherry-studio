@@ -1,7 +1,7 @@
 import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, InfoTooltip, Input, RowFlex } from '@cherrystudio/ui'
+import { Button, HelpTooltip, Input, RowFlex } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import {
@@ -9,12 +9,20 @@ import {
   SettingGroup,
   SettingRow,
   SettingRowTitle,
-  SettingTitle
+  SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
+import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { formatErrorMessage } from '@renderer/utils/error'
+
+import {
+  dataSettingsFirstGroupClassName,
+  dataSettingsInputClassName,
+  dataSettingsFieldActionsClassName,
+  dataSettingsInlineInputClassName
+} from './dataSettingsStyles'
 
 const logger = loggerService.withContext('YuqueSettings')
 
@@ -90,50 +98,51 @@ const YuqueSettings: FC = () => {
   }
 
   return (
-    <SettingGroup theme={theme}>
-      <SettingTitle>{t('settings.data.yuque.title')}</SettingTitle>
-      <SettingDivider />
-      <SettingRow id="setting-data-yuque-repo-url" className="scroll-mt-6">
-        <SettingRowTitle>{t('settings.data.yuque.repo_url')}</SettingRowTitle>
-        <RowFlex className="w-78.75 max-w-full min-w-0 items-center gap-1.25">
+    <>
+      <SettingsPageHeader className="mb-5" title={t('settings.data.yuque.title')} />
+      <SettingGroup theme={theme} variant="plain" className={dataSettingsFirstGroupClassName}>
+        <SettingRow id="setting-data-yuque-repo-url" className="scroll-mt-6">
+          <SettingRowTitle>{t('settings.data.yuque.repo_url')}</SettingRowTitle>
           <Input
+            aria-label={t('settings.data.yuque.repo_url')}
+            className={dataSettingsInputClassName}
             type="text"
             value={yuqueUrl || ''}
             onChange={handleYuqueRepoUrlChange}
             placeholder={t('settings.data.yuque.repo_url_placeholder')}
           />
-        </RowFlex>
-      </SettingRow>
-      <SettingDivider />
-      <SettingRow id="setting-data-yuque-token" className="scroll-mt-6">
-        <SettingRowTitle>
-          {t('settings.data.yuque.token')}
-          <InfoTooltip
-            content={t('settings.data.yuque.help')}
-            placement="left"
-            iconProps={{
-              className: 'text-text-2 cursor-pointer ml-1'
-            }}
-            onClick={handleYuqueHelpClick}
-          />
-        </SettingRowTitle>
-        <RowFlex className="w-78.75 max-w-full min-w-0 items-center gap-1.25">
-          <RowFlex className="w-full min-w-0 items-center gap-1.25">
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-data-yuque-token" className="scroll-mt-6">
+          <SettingRowTitle>
+            {t('settings.data.yuque.token')}
+            <HelpTooltip
+              content={t('settings.data.yuque.help')}
+              placement="left"
+              iconProps={{
+                className: 'text-text-2 cursor-pointer'
+              }}
+              onClick={handleYuqueHelpClick}
+            />
+          </SettingRowTitle>
+          <RowFlex className={dataSettingsFieldActionsClassName}>
             <Input
+              aria-label={t('settings.data.yuque.token')}
               type="password"
               value={yuqueToken || ''}
               onChange={handleYuqueTokenChange}
               onBlur={handleYuqueTokenChange}
               placeholder={t('settings.data.yuque.token_placeholder')}
-              style={{ width: '100%' }}
+              className={dataSettingsInlineInputClassName}
             />
-            <Button onClick={handleYuqueConnectionCheck} variant="outline" className="h-9 shrink-0">
+            <Button onClick={handleYuqueConnectionCheck} variant="outline" className="h-8 shrink-0">
               {t('settings.data.yuque.check.button')}
             </Button>
           </RowFlex>
-        </RowFlex>
-      </SettingRow>
-    </SettingGroup>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+      </SettingGroup>
+    </>
   )
 }
 

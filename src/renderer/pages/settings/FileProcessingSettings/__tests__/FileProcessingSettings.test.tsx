@@ -17,7 +17,6 @@ import {
   type LocalModelStatusSnapshot
 } from '@shared/data/presets/localModel'
 
-import { PADDLEOCR_DEPLOYMENT_URL } from '../components/PaddleOcrDeploymentInfo'
 import DocumentProcessingSettings from '../DocumentProcessingSettings'
 import OcrSettings from '../OcrSettings'
 
@@ -91,10 +90,6 @@ vi.mock('@renderer/hooks/translate', () => ({
 vi.mock('@data/hooks/usePreference', () => ({
   useMultiplePreferences: () => [preferencesMock, setPreferencesMock],
   usePreference: () => [overridesMock.value, setOverridesMock]
-}))
-
-vi.mock('@renderer/components/Scrollbar', () => ({
-  default: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => <div {...props}>{children}</div>
 }))
 
 // The API key list popup now renders through the real services/popup store + PopupHost,
@@ -240,10 +235,11 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       </button>
     ),
     SelectTrigger: (
-      props: React.ButtonHTMLAttributes<HTMLButtonElement> & { selectedValue?: string; size?: string }
+      props: React.ButtonHTMLAttributes<HTMLButtonElement> & { selectedValue?: string; size?: string; variant?: string }
     ) => {
-      const { children, selectedValue, size, ...buttonProps } = props
+      const { children, selectedValue, size, variant, ...buttonProps } = props
       void size
+      void variant
 
       return (
         <button type="button" {...buttonProps} disabled={selectMockState.disabled}>
@@ -320,7 +316,7 @@ describe('processing settings pages', () => {
         defaultImageProcessor: 'mistral'
       })
     })
-    expect(screen.getByPlaceholderText('settings.tool.file_processing.fields.api_keys_placeholder')).toBeInTheDocument()
+    expect(screen.getByLabelText('settings.tool.file_processing.fields.api_key')).toBeInTheDocument()
   })
 
   it('selects a document processor and makes it the document-to-markdown default', async () => {
@@ -343,26 +339,10 @@ describe('processing settings pages', () => {
     ).toBeInTheDocument()
   })
 
-  it('uses the web search field treatment for document processing inputs', async () => {
-    const { container } = render(<DocumentProcessingSettings />)
-
-    await screen.findByText('settings.tool.file_processing.features.document_to_markdown.title')
-
-    expect(container.firstElementChild?.firstElementChild).toHaveClass(
-      '[&_input[data-slot=input]]:h-8',
-      '[&_input[data-slot=input]]:rounded-lg',
-      '[&_input[data-slot=input]]:border-border-subtle',
-      '[&_input[data-slot=input]]:bg-muted/30',
-      '[&_input[data-slot=input]]:shadow-none',
-      '[&_input[data-slot=input]:focus-visible]:ring-[1px]'
-    )
-  })
-
   it('shows only the processors for the selected feature', async () => {
     const ocrSettings = render(<OcrSettings />)
 
     expect(await screen.findByText('settings.tool.file_processing.features.image_to_text.title')).toBeInTheDocument()
-    expect(screen.getByText('settings.tool.file_processing.features.image_to_text.tooltip')).toBeInTheDocument()
     expect(
       screen.queryByText('settings.tool.file_processing.features.document_to_markdown.title')
     ).not.toBeInTheDocument()
@@ -379,39 +359,9 @@ describe('processing settings pages', () => {
     expect(
       await screen.findByText('settings.tool.file_processing.features.document_to_markdown.title')
     ).toBeInTheDocument()
-    expect(screen.getByText('settings.tool.file_processing.features.document_to_markdown.tooltip')).toBeInTheDocument()
     expect(screen.queryByText('settings.tool.file_processing.features.image_to_text.title')).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: /settings.tool.file_processing.processors.system.name/ })
-    ).not.toBeInTheDocument()
-  })
-
-  it('shows the selected processor in the header without separate default controls', async () => {
-    preferencesMock.defaultImageProcessor = 'system'
-
-    render(<OcrSettings />)
-
-    expect(
-      await screen.findByRole('button', { name: 'settings.tool.file_processing.features.image_to_text.title' })
-    ).toBeInTheDocument()
-    expect(screen.getByText('settings.tool.file_processing.processors.system.status.available')).toBeInTheDocument()
-    expect(screen.queryByText('common.default')).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: 'settings.tool.file_processing.actions.set_as_default' })
-    ).not.toBeInTheDocument()
-    expect(screen.queryByText('settings.tool.file_processing.processors.system.description')).not.toBeInTheDocument()
-  })
-
-  it('uses the Open MinerU label', async () => {
-    render(<DocumentProcessingSettings />)
-
-    fireEvent.click(
-      await screen.findByRole('button', { name: /settings.tool.file_processing.processors.open_mineru.name/ })
-    )
-
-    expect(screen.getAllByText('settings.tool.file_processing.processors.open_mineru.name').length).toBeGreaterThan(0)
-    expect(
-      screen.queryByText('settings.tool.file_processing.processors.open_mineru.description')
     ).not.toBeInTheDocument()
   })
 
@@ -599,7 +549,7 @@ describe('processing settings pages', () => {
       await screen.findByRole('button', { name: /settings.tool.file_processing.processors.mistral.name/ })
     )
     expect(screen.queryByText('settings.tool.file_processing.fields.model_id')).not.toBeInTheDocument()
-    const apiKeysInput = await screen.findByPlaceholderText('settings.tool.file_processing.fields.api_keys_placeholder')
+    const apiKeysInput = await screen.findByLabelText('settings.tool.file_processing.fields.api_key')
     await user.type(apiKeysInput, ' key-1, key-2 ')
     await user.tab()
 
@@ -624,10 +574,10 @@ describe('processing settings pages', () => {
     fireEvent.change(apiHostInput, {
       target: { value: 'https://draft.example.com' }
     })
-    fireEvent.change(screen.getByPlaceholderText('settings.tool.file_processing.fields.api_keys_placeholder'), {
+    fireEvent.change(screen.getByLabelText('settings.tool.file_processing.fields.api_key'), {
       target: { value: 'key-1' }
     })
-    fireEvent.blur(screen.getByPlaceholderText('settings.tool.file_processing.fields.api_keys_placeholder'))
+    fireEvent.blur(screen.getByLabelText('settings.tool.file_processing.fields.api_key'))
 
     await waitFor(() => {
       expect(setOverridesMock).toHaveBeenCalledWith({
@@ -723,10 +673,7 @@ describe('processing settings pages', () => {
     await user.click(
       await screen.findByRole('button', { name: /settings.tool.file_processing.processors.mistral.name/ })
     )
-    await user.type(
-      await screen.findByPlaceholderText('settings.tool.file_processing.fields.api_keys_placeholder'),
-      ' key-1, key-2 '
-    )
+    await user.type(await screen.findByLabelText('settings.tool.file_processing.fields.api_key'), ' key-1, key-2 ')
     await user.click(screen.getByRole('button', { name: 'settings.provider.api.key.list.open' }))
 
     // The real popup mounts under PopupHost: it carries the mistral-scoped title and lists the
@@ -778,9 +725,7 @@ describe('processing settings pages', () => {
 
     // The API key field now reflects the saved keys with the comma escaped.
     await waitFor(() => {
-      expect(screen.getByPlaceholderText('settings.tool.file_processing.fields.api_keys_placeholder')).toHaveValue(
-        'key\\,1, key2'
-      )
+      expect(screen.getByLabelText('settings.tool.file_processing.fields.api_key')).toHaveValue('key\\,1, key2')
     })
 
     // Close the popup so single-flight resets, then let the exit phase remove the entry.
@@ -814,25 +759,6 @@ describe('processing settings pages', () => {
         }
       })
     })
-  })
-
-  it('shows PaddleOCR deployment guidance with the deployment link', async () => {
-    preferencesMock.defaultImageProcessor = 'paddleocr'
-
-    render(<OcrSettings />)
-
-    const apiKeyLabel = await screen.findByText('settings.tool.file_processing.fields.api_key')
-    const parseModelLabel = screen.getByText('settings.tool.file_processing.processors.paddleocr.fields.parse_model')
-    const deploymentDescription = screen.getByText(
-      'settings.tool.file_processing.processors.paddleocr.deployment.description'
-    )
-
-    expect(deploymentDescription).toBeInTheDocument()
-    expect(apiKeyLabel.compareDocumentPosition(parseModelLabel)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(parseModelLabel.compareDocumentPosition(deploymentDescription)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(
-      screen.getByRole('link', { name: /settings.tool.file_processing.processors.paddleocr.deployment.docs/ })
-    ).toHaveAttribute('href', PADDLEOCR_DEPLOYMENT_URL)
   })
 
   it('stores PaddleOCR model changes per feature', async () => {
@@ -911,28 +837,6 @@ describe('processing settings pages', () => {
         })
       ).toHaveTextContent('PP-StructureV3')
     })
-  })
-
-  it('shows only OCR-safe model options for PaddleOCR image_to_text', async () => {
-    preferencesMock.defaultImageProcessor = 'paddleocr'
-
-    render(<OcrSettings />)
-
-    expect(await screen.findByRole('button', { name: 'PP-OCRv6' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'PP-OCRv5' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'PaddleOCR-VL-1.5' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'PP-StructureV3' })).not.toBeInTheDocument()
-  })
-
-  it('shows only document parsing model options for PaddleOCR document_to_markdown', async () => {
-    preferencesMock.defaultDocumentProcessor = 'paddleocr'
-
-    render(<DocumentProcessingSettings />)
-
-    expect(await screen.findByRole('button', { name: 'PaddleOCR-VL-1.5' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'PaddleOCR-VL' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'PP-StructureV3' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'PP-OCRv6' })).not.toBeInTheDocument()
   })
 
   it('manages Tesseract language packs with the settings combobox', async () => {

@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import artifactBuildCompleted, { normalizeArtifactFilePath } from '../artifact-build-completed'
+import artifactBuildCompleted, { normalizeArtifactFilePath } from '../packaging/artifact-build-completed'
 
 const PRODUCT_NAME = 'Cherry Studio'
 const VERSION = '2.0.9'
@@ -42,18 +42,6 @@ describe('normalizeArtifactFilePath', () => {
   it('is idempotent for an already normalized asset', () => {
     const file = path.join('dist', 'Cherry-Studio-2.0.9-linux-x64.AppImage')
     expect(normalizeArtifactFilePath(file, PRODUCT_NAME, VERSION, 'linux')).toBe(file)
-  })
-
-  it('uses the public CN prefix for a China edition artifact', () => {
-    expect(
-      normalizeArtifactFilePath(
-        path.join('dist', 'Cherry Studio-2.0.9-x64.dmg'),
-        PRODUCT_NAME,
-        VERSION,
-        'mac',
-        'Cherry Studio CN'
-      )
-    ).toBe(path.join('dist', 'Cherry-Studio-CN-2.0.9-mac-x64.dmg'))
   })
 
   it.each(['latest.yml', 'latest-linux.yml', 'release-history.json', 'other-product-2.0.9-x64.zip'])(

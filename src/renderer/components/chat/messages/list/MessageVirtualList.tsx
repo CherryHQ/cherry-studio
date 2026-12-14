@@ -16,10 +16,11 @@ import { type ReactNode, type Ref, useCallback, useEffect, useRef, useState } fr
 import { useTranslation } from 'react-i18next'
 import { Virtualizer } from 'virtua'
 
-import { Button, Scrollbar, Tooltip } from '@cherrystudio/ui'
+import { Button, ScrollArea, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
 import { type MessageVirtualListHandle, useChatVirtualizerRuntime } from './chatVirtualizerRuntime'
+import { MessageVirtualListContainer } from './MessageVirtualListContainer'
 import {
   canConsumeVerticalWheel,
   findNearestVerticalScrollContainer,
@@ -62,8 +63,8 @@ function hasIndependentKeyboardFocusOwner(target: EventTarget | null, scroller: 
   return owner instanceof HTMLElement && owner !== scroller
 }
 
-function focusScrollerForKeyboard(scroller: HTMLElement): void {
-  scroller.focus({ preventScroll: true })
+function focusScrollerForKeyboard(scroller: HTMLElement, focusVisible?: boolean): void {
+  scroller.focus({ preventScroll: true, focusVisible })
 }
 
 function isDocumentFocusUnowned(ownerDocument: Document): boolean {
@@ -185,7 +186,8 @@ export function MessageVirtualList<T>({
         isDocumentFocusUnowned(scrollerElement.ownerDocument) &&
         !hasIndependentKeyboardFocusOwner(event.target, scrollerElement)
       )
-        focusScrollerForKeyboard(scrollerElement)
+        // A wheel is pointer input, so this focus must not show the keyboard focus halo.
+        focusScrollerForKeyboard(scrollerElement, false)
       onWheel(event)
     }
     scrollerElement.addEventListener('wheel', handleWheel, { passive: true })
@@ -209,8 +211,6 @@ export function MessageVirtualList<T>({
         pointerType: event.pointerType,
         lastClientY: event.clientY
       }
-      if (!nestedScroller && !hasIndependentKeyboardFocusOwner(event.target, scrollerElement))
-        focusScrollerForKeyboard(scrollerElement)
       if (event.target === scrollerElement) beginScrollbarDrag()
     }
     const onPointerMove = (event: PointerEvent) => {
@@ -343,13 +343,22 @@ export function MessageVirtualList<T>({
 
   return (
     <div data-message-virtual-list-root className="relative flex min-h-0" style={style}>
-      <Scrollbar
-        ref={setScrollerRef}
-        data-message-virtual-list-scroller
-        tabIndex={0}
-        role="region"
-        aria-label={t('globalSearch.groups.message')}
-        className={cn('min-h-0 flex-1 overflow-y-auto overflow-x-hidden [overflow-anchor:none]', className)}>
+      <ScrollArea
+        onPointerDownCapture={(event) => {
+          if (event.button !== 0 || !(event.target instanceof Element)) return
+          const track = event.target.closest('[data-slot="scroll-area-scrollbar"]')
+          if (track?.parentElement === event.currentTarget) beginScrollbarDrag()
+        }}
+        viewportProps={{
+          ref: setScrollerRef,
+          'data-message-virtual-list-scroller': true,
+          tabIndex: 0,
+          role: 'region',
+          'aria-label': t('globalSearch.groups.message'),
+          className: 'rounded-lg [overflow-anchor:none]'
+        }}
+        // The margin keeps the region's halo inside the conversation panel's clip.
+        className={cn('m-[3px] min-h-0 flex-1', className)}>
         <div ref={runtime.contentRef}>
           <ScrollOwnershipProvider
             scrollContainerRef={runtime.scrollerRef}
@@ -360,11 +369,10 @@ export function MessageVirtualList<T>({
             {topPadding > 0 && (
               <div aria-hidden="true" data-message-virtual-list-top-spacer style={{ height: topPadding }} />
             )}
-            {/* Virtua reads an external scrollRef only when it mounts. Wait for
-                Scrollbar's ref callback so staged layouts cannot leave it
-                permanently unmeasured with data but no rendered items. */}
+            {/* Virtua reads the external scroll ref on mount, so wait for the viewport. */}
             {scrollerElement && (
               <Virtualizer
+                as={MessageVirtualListContainer}
                 ref={runtime.vlistHandleRef}
                 scrollRef={runtime.scrollerRef}
                 data={runtime.wrappedItems}
@@ -383,7 +391,7 @@ export function MessageVirtualList<T>({
         {/* Outside the content wrapper so runtime-owned freeze slack does not
             inflate the natural content size observed above. */}
         <div ref={runtime.freezeSpacerRef} aria-hidden="true" data-message-virtual-list-freeze-spacer />
-      </Scrollbar>
+      </ScrollArea>
       {shouldShowScrollToBottomButton && (
         <ScrollToBottomButton
           bottomOffset={scrollToBottomButtonBottomOffset}

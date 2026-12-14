@@ -9,7 +9,8 @@ const { apiGatewayService } = vi.hoisted(() => ({
     stop: vi.fn(),
     restart: vi.fn(),
     setLanEnabled: vi.fn(),
-    createPairingOffer: vi.fn()
+    getRemoteEndpoint: vi.fn(),
+    createRemoteInvitation: vi.fn()
   }
 }))
 vi.mock('@application', async () => {
@@ -26,6 +27,24 @@ beforeEach(() => {
 })
 
 describe('apiGatewayHandlers', () => {
+  it('lists interface choices without issuing a pairing invitation', async () => {
+    const addressOptions = [{ address: '192.168.1.2', interfaceName: 'en0' }]
+    apiGatewayService.getRemoteEndpoint.mockResolvedValueOnce({ addressOptions, hostname: 'desktop' })
+    const router = new IpcRouter(apiGatewayRequestSchemas, apiGatewayHandlers)
+    await expect(router.dispatch('api_gateway.remote.list_address_options', undefined, ctx)).resolves.toEqual(
+      addressOptions
+    )
+    expect(apiGatewayService.createRemoteInvitation).not.toHaveBeenCalled()
+  })
+
+  it('propagates address discovery failures through IPC', async () => {
+    apiGatewayService.getRemoteEndpoint.mockRejectedValueOnce(new Error('Interface unavailable'))
+    const router = new IpcRouter(apiGatewayRequestSchemas, apiGatewayHandlers)
+    await expect(router.dispatch('api_gateway.remote.list_address_options', undefined, ctx)).rejects.toThrow(
+      'Interface unavailable'
+    )
+  })
+
   it('propagates LAN startup failures through the IpcApi error channel', async () => {
     apiGatewayService.setLanEnabled.mockRejectedValueOnce(new Error('bind failed'))
     const router = new IpcRouter(apiGatewayRequestSchemas, apiGatewayHandlers)
@@ -33,13 +52,11 @@ describe('apiGatewayHandlers', () => {
     await expect(router.dispatch('api_gateway.lan.set_enabled', { enabled: true }, ctx)).rejects.toThrow('bind failed')
   })
 
-  it('propagates pairing failures to the IpcApi error channel', async () => {
-    apiGatewayService.createPairingOffer.mockImplementation(() => {
-      throw new Error('API Gateway is not running')
-    })
+  it('propagates invitation failures to the IpcApi error channel', async () => {
+    apiGatewayService.createRemoteInvitation.mockRejectedValueOnce(new Error('API Gateway is not running'))
     const router = new IpcRouter(apiGatewayRequestSchemas, apiGatewayHandlers)
 
-    await expect(router.dispatch('api_gateway.create_pairing_offer', undefined, ctx)).rejects.toThrow(
+    await expect(router.dispatch('api_gateway.remote.create_invitation', undefined, ctx)).rejects.toThrow(
       'API Gateway is not running'
     )
   })
@@ -57,10 +74,10 @@ describe('apiGatewayHandlers', () => {
     })
   })
 
-  it('stop reports deferred shutdown and restart reports success', async () => {
-    apiGatewayService.stop.mockResolvedValue('deferred')
+  it('stop and restart report success', async () => {
+    apiGatewayService.stop.mockResolvedValue('stopped')
     apiGatewayService.restart.mockResolvedValue(undefined)
-    expect(await apiGatewayHandlers['api_gateway.stop'](undefined, ctx)).toEqual({ success: true, outcome: 'deferred' })
+    expect(await apiGatewayHandlers['api_gateway.stop'](undefined, ctx)).toEqual({ success: true, outcome: 'stopped' })
     expect(await apiGatewayHandlers['api_gateway.restart'](undefined, ctx)).toEqual({ success: true })
   })
 

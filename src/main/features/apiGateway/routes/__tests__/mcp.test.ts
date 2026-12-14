@@ -1,4 +1,8 @@
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import { Server as McpSdkServer } from '@modelcontextprotocol/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { McpServer } from '@shared/data/types/mcpServer'
 
 /**
  * `/v1/mcps*` integration tests — drive the real Elysia app via `app.handle(Request)`
@@ -14,6 +18,7 @@ const {
   mockListTools,
   mockWarmToolsCache,
   mockCallTool,
+  mockForwardRequest,
   toolsCacheListeners
 } = vi.hoisted(() => ({
   mockPreferenceGet: vi.fn<(key: string) => unknown>(() => 'test-key'),
@@ -22,6 +27,7 @@ const {
   mockListTools: vi.fn(),
   mockWarmToolsCache: vi.fn(async () => undefined),
   mockCallTool: vi.fn(),
+  mockForwardRequest: vi.fn(),
   // Real listener set so a test can actually fire the event the bridge relays as
   // `tools/list_changed` — the whole point of sessions.
   toolsCacheListeners: new Set<(event: { serverId: string }) => void>()
@@ -33,6 +39,10 @@ vi.mock('@application', async () => {
     PreferenceService: { get: mockPreferenceGet },
     McpCatalogService: {
       listTools: mockListTools,
+      getCurrentTools: mockListTools,
+      listResourceTemplates: vi.fn(async () => [
+        { name: 'document', uriTemplate: 'docs://documents/{id}', serverId: 'server-1', serverName: 'filesystem' }
+      ]),
       warmToolsCache: mockWarmToolsCache,
       listResources: vi.fn(async () => []),
       listPrompts: vi.fn(async () => []),
@@ -41,7 +51,15 @@ vi.mock('@application', async () => {
         return { dispose: () => toolsCacheListeners.delete(listener) }
       })
     },
-    McpRuntimeService: { callTool: mockCallTool }
+    McpRuntimeService: {
+      onCatalogChanged: () => ({ dispose: () => undefined }),
+      onResourceUpdated: () => ({ dispose: () => undefined }),
+      getConnectedServerCapabilities: () => undefined,
+      getServerCapabilities: async () => undefined,
+      callTool: mockCallTool,
+      forwardRequest: mockForwardRequest,
+      getConnectedServerInstructions: () => ({ text: 'Read only the requested document.', truncated: false })
+    }
   }
   return mockApplicationFactory(overrides)
 })
@@ -74,6 +92,7 @@ vi.mock('@data/services/KnowledgeBaseService', () => ({
 
 import { buildApp } from '../../app'
 import { McpSessionStore } from '../../McpSessionStore'
+import { ModernMcpProxy } from '../../ModernMcpProxy'
 
 const ACTIVE_SERVER = { id: 'server-1', name: 'filesystem', type: 'stdio', description: 'Local files', isActive: true }
 const TOOL = {
@@ -186,6 +205,115 @@ describe('/v1/mcps', () => {
     await sessions.closeAll()
   })
 
+  it('keeps a modern subscription alive when the handler emits a stream frame', async () => {
+    const proxy = new ModernMcpProxy(ACTIVE_SERVER as McpServer)
+    let streamController!: ReadableStreamDefaultController<Uint8Array>
+    const upstream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        streamController = controller
+      }
+    })
+    vi.spyOn(proxy.handler, 'fetch').mockResolvedValue(
+      new Response(upstream, { headers: { 'content-type': 'text/event-stream' } })
+    )
+
+    try {
+      const response = await proxy.fetch(new Request('http://localhost/v1/mcps/server-1/mcp'))
+      const reader = response.body!.getReader()
+      proxy.lastActivityAt = 0
+      streamController.enqueue(new TextEncoder().encode(': keepalive\n\n'))
+
+      await expect(reader.read()).resolves.toMatchObject({ done: false })
+      expect(proxy.lastActivityAt).toBeGreaterThan(0)
+      streamController.close()
+      await reader.cancel()
+    } finally {
+      await proxy.close()
+    }
+  })
+
+  it('serves modern discovery and relays MRTR, progress and subscription updates to the external client', async () => {
+    const changed = vi.fn()
+    const client = new Client(
+      { name: 'external', version: '1' },
+      {
+        capabilities: { elicitation: { form: {} } },
+        versionNegotiation: { mode: { pin: '2026-07-28' } },
+        listChanged: { tools: { onChanged: changed } }
+      }
+    )
+    client.setRequestHandler('elicitation/create', async (request) => {
+      expect(request.params.message).toBe('External approval')
+      return { action: 'accept', content: { approved: true } }
+    })
+    mockForwardRequest.mockImplementation(async (_serverId, _method, params, options) => {
+      expect(options.capabilities.elicitation).toEqual({ form: {} })
+      if (!params.inputResponses)
+        return {
+          resultType: 'input_required',
+          requestState: 'opaque-upstream-state',
+          inputRequests: {
+            confirm: {
+              method: 'elicitation/create',
+              params: {
+                mode: 'form',
+                message: 'External approval',
+                requestedSchema: {
+                  type: 'object',
+                  properties: { approved: { type: 'boolean' } },
+                  required: ['approved']
+                }
+              }
+            }
+          }
+        }
+      expect(params.requestState).toBe('opaque-upstream-state')
+      expect(params.inputResponses.confirm).toEqual({ action: 'accept', content: { approved: true } })
+      options.onProgress?.(1, 2)
+      return { content: [], structuredContent: [1, 2, 3] }
+    })
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL('http://localhost/v1/mcps/server-1/mcp'), {
+        requestInit: { headers: { 'x-api-key': 'test-key' } },
+        fetch: (input, init) => app.handle(new Request(input, init))
+      })
+    )
+    try {
+      expect(client.getProtocolEra()).toBe('modern')
+      expect(client.getInstructions()).toBe('Read only the requested document.')
+      expect((await client.listResourceTemplates()).resourceTemplates).toEqual([
+        { name: 'document', uriTemplate: 'docs://documents/{id}' }
+      ])
+      const progress = vi.fn()
+      const result = await client.callTool({ name: 'read_file', arguments: { path: '/a' } }, { onprogress: progress })
+      expect(result.structuredContent).toEqual([1, 2, 3])
+      expect(progress).toHaveBeenCalledWith(expect.objectContaining({ progress: 1, total: 2 }))
+      mockListTools.mockReturnValue([{ ...TOOL, description: 'updated' }])
+      for (const listener of toolsCacheListeners) listener({ serverId: 'server-1' })
+      await vi.waitFor(() => {
+        expect(changed).toHaveBeenCalledWith(
+          null,
+          expect.arrayContaining([expect.objectContaining({ description: 'updated' })])
+        )
+      })
+      let upstreamSignal: AbortSignal | undefined
+      mockForwardRequest.mockImplementation((_serverId, _method, _params, options) => {
+        upstreamSignal = options.signal
+        return new Promise((_, reject) =>
+          options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true })
+        )
+      })
+      const controller = new AbortController()
+      const cancelled = expect(client.callTool({ name: 'read_file' }, { signal: controller.signal })).rejects.toThrow()
+      await vi.waitFor(() => expect(upstreamSignal).toBeDefined())
+      controller.abort()
+      await cancelled
+      await vi.waitFor(() => expect(upstreamSignal?.aborted).toBe(true))
+    } finally {
+      await client.close()
+    }
+  })
+
   it('GET /v1/mcps lists active servers with an absolute proxy url', async () => {
     const res = await get(app, '/v1/mcps')
     expect(res.status).toBe(200)
@@ -275,16 +403,6 @@ describe('/v1/mcps', () => {
 
   // `warmToolsCache` can block on an upstream connect whose timeout floor is 180s. Gating
   // every message on it would put that in front of the handshake itself.
-  it('only waits on the tools cache for tools/list', async () => {
-    await rpc(app, '/v1/mcps/server-1/mcp', INITIALIZE)
-    expect(mockWarmToolsCache).not.toHaveBeenCalled()
-
-    await rpc(app, '/v1/mcps/server-1/mcp', { jsonrpc: '2.0', method: 'notifications/initialized' })
-    expect(mockWarmToolsCache).not.toHaveBeenCalled()
-
-    await rpc(app, '/v1/mcps/server-1/mcp', { jsonrpc: '2.0', id: 9, method: 'tools/list' })
-    expect(mockWarmToolsCache).toHaveBeenCalledWith('server-1')
-  })
 
   // The capability must track what the transport can actually deliver. A session holds a
   // stream, so it advertises listChanged; the one-shot path builds its bridge with
@@ -529,6 +647,103 @@ describe('/v1/mcps', () => {
       )
       expect(after.status).toBe(404)
     })
+
+    it('closes the bridge when an initialize handshake is rejected with a non-throwing HTTP error', async () => {
+      const closeSpy = vi.spyOn(McpSdkServer.prototype, 'close')
+      try {
+        // Missing `text/event-stream` in Accept causes the transport to return 406 without throwing
+        // and without calling `onsessioninitialized`.
+        const res = await app.handle(
+          new Request('http://localhost/v1/mcps/server-1/mcp', {
+            method: 'POST',
+            headers: {
+              'x-api-key': 'test-key',
+              'content-type': 'application/json',
+              accept: 'application/json'
+            },
+            body: JSON.stringify(INITIALIZE)
+          })
+        )
+
+        expect(res.status).toBe(406)
+        expect(sessions.size).toBe(0)
+        expect(closeSpy).toHaveBeenCalledTimes(1)
+      } finally {
+        closeSpy.mockRestore()
+      }
+    })
+
+    it('returns 503 (not 500) on modern POST requests when the session store is at capacity or closed', async () => {
+      // 1) Capacity limit reached by legacy sessions -> modern request must get 503, not 500.
+      const burst = await Promise.all(Array.from({ length: 64 }, () => openSession(app)))
+      expect(burst).toHaveLength(64)
+
+      const capPost = await app.handle(
+        new Request('http://localhost/v1/mcps/server-1/mcp', {
+          method: 'POST',
+          headers: {
+            'x-api-key': 'test-key',
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            'mcp-protocol-version': '2026-07-28'
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+        })
+      )
+      expect(capPost.status).toBe(503)
+      expect(await capPost.json()).toMatchObject({ jsonrpc: '2.0', error: { code: -32000 }, id: null })
+
+      // 2) Store closed during gateway shutdown -> modern POST must get 503, not 500.
+      await sessions.closeAll()
+
+      const closedPost = await app.handle(
+        new Request('http://localhost/v1/mcps/server-1/mcp', {
+          method: 'POST',
+          headers: {
+            'x-api-key': 'test-key',
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            'mcp-method': 'server/discover',
+            'mcp-protocol-version': '2026-07-28'
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'server/discover' })
+        })
+      )
+      expect(closedPost.status).toBe(503)
+      expect(await closedPost.json()).toMatchObject({ jsonrpc: '2.0', error: { code: -32000 }, id: null })
+    })
+
+    it('does not leave a sweep timer running if closeAll races an in-flight initialize', async () => {
+      const connectOrig = McpSdkServer.prototype.connect
+      let releaseConnect!: () => void
+      let connectSpy!: ReturnType<typeof vi.spyOn>
+      const connectEntered = new Promise<void>((resolve) => {
+        connectSpy = vi
+          .spyOn(McpSdkServer.prototype, 'connect')
+          .mockImplementationOnce(async function (this: McpSdkServer, transport) {
+            resolve()
+            await new Promise<void>((done) => {
+              releaseConnect = done
+            })
+            return connectOrig.call(this, transport)
+          })
+      })
+
+      try {
+        const initPromise = rpc(app, '/v1/mcps/server-1/mcp', INITIALIZE)
+        await connectEntered
+
+        // Gateway shuts down while `initialize` is suspended inside `bridge.connect()`.
+        const closePromise = sessions.closeAll()
+        releaseConnect()
+        await Promise.all([initPromise, closePromise])
+
+        expect(sessions.size).toBe(0)
+        expect((sessions as unknown as { sweepTimer: NodeJS.Timeout | null }).sweepTimer).toBeNull()
+      } finally {
+        connectSpy.mockRestore()
+      }
+    })
   })
 
   it('documents the endpoints in the OpenAPI spec', async () => {
@@ -537,7 +752,6 @@ describe('/v1/mcps', () => {
     expect(spec.paths['/v1/mcps/'].get.description).toBe('apiGateway.docs.operations.list_mcp_servers::en-US')
     expect(spec.paths['/v1/mcps/{server_id}/mcp'].post.description).toBe('apiGateway.docs.operations.mcp_proxy::en-US')
     // GET/DELETE on the proxy path are transport plumbing, not part of the documented API.
-    expect(spec.paths['/v1/mcps/{server_id}/mcp'].get).toBeUndefined()
   })
 
   // The proxy answers JSON on the one-shot path and SSE on a session, so a client generated

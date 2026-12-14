@@ -62,6 +62,34 @@ beforeEach(async () => {
 })
 
 describe('ProcessManager', () => {
+  it('preserves the prepared environment and retires the handle on exit before stream close', async () => {
+    const { crossPlatformSpawn, ProcessManager } = await loadModules()
+    const manager = new ProcessManager()
+    const child = createMockChildProcess()
+    crossPlatformSpawn.mockReturnValueOnce(child)
+    const options = { env: { HOME: '/workspace' }, detached: true }
+    const launched = manager.spawn('dashboard', 'dashboard', [], options)
+    expect(launched).toBe(child)
+    expect(crossPlatformSpawn).toHaveBeenCalledWith('dashboard', [], options)
+    await Promise.resolve()
+    expect(manager.get('dashboard')?.pid).toBe(child.pid)
+    child.emit('exit', 0, null)
+    expect(manager.get('dashboard')).toBeUndefined()
+    const next = manager.register({ id: 'dashboard', command: 'next' })
+    child.emit('close', 0, null)
+    expect(manager.get('dashboard')).toBe(next)
+  })
+
+  it('allows retry after a prepared spawn throws', async () => {
+    const { crossPlatformSpawn, ProcessManager } = await loadModules()
+    const manager = new ProcessManager()
+    crossPlatformSpawn.mockImplementationOnce(() => {
+      throw new Error('spawn failed')
+    })
+    expect(() => manager.spawn('dashboard', 'missing', [], { env: {} })).toThrow('spawn failed')
+    expect(manager.get('dashboard')).toBeUndefined()
+  })
+
   describe('register()', () => {
     it('rejects duplicate ids', async () => {
       const { ProcessManager } = await loadModules()

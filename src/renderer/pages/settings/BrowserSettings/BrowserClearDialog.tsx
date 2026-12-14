@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Button,
   Checkbox,
+  ControlRow,
   DialogClose,
   DialogContent,
   DialogDescription,
@@ -13,6 +14,7 @@ import {
   DialogTitle,
   Label
 } from '@cherrystudio/ui'
+import { cacheService } from '@renderer/data/CacheService'
 import { ipcApi } from '@renderer/ipc'
 
 const categories = [
@@ -55,9 +57,14 @@ function BrowserClearContent({
     setBusy(true)
     setError(false)
     try {
+      let rememberedPagesCleared = false
       for (const { kind } of categories) {
         if (!selected[kind]) continue
         await ipcApi.request('browser.data.clear', { kind })
+        if (!rememberedPagesCleared && (kind === 'history' || kind === 'site_data')) {
+          cacheService.setPersist('ui.browser.last_urls', {})
+          rememberedPagesCleared = true
+        }
         setSelected((current) => ({ ...current, [kind]: false }))
       }
       onDone()
@@ -75,22 +82,26 @@ function BrowserClearContent({
       </DialogHeader>
       <div className="space-y-5 py-2">
         {categories.map(({ kind, label, help }) => (
-          <div key={kind} className="flex items-start gap-3">
-            <Checkbox
-              className="mt-0.5"
-              id={`browser-clear-${kind}`}
-              aria-describedby={`browser-clear-${kind}-help`}
-              checked={selected[kind]}
-              disabled={busy}
-              onCheckedChange={(value) => setSelected((current) => ({ ...current, [kind]: value === true }))}
-            />
+          <ControlRow
+            key={kind}
+            as="div"
+            className="gap-3"
+            control={
+              <Checkbox
+                id={`browser-clear-${kind}`}
+                aria-describedby={`browser-clear-${kind}-help`}
+                checked={selected[kind]}
+                disabled={busy}
+                onCheckedChange={(value) => setSelected((current) => ({ ...current, [kind]: value === true }))}
+              />
+            }>
             <div className="space-y-1">
               <Label htmlFor={`browser-clear-${kind}`}>{t(label)}</Label>
               <p id={`browser-clear-${kind}-help`} className="text-muted-foreground text-sm leading-relaxed">
                 {t(help)}
               </p>
             </div>
-          </div>
+          </ControlRow>
         ))}
       </div>
       {error && (

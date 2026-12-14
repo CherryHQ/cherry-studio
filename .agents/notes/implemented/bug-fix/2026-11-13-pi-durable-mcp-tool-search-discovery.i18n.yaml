@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-13-pi-durable-mcp-tool-search-discovery.md
+2026-11-13-pi-durable-mcp-tool-search-discovery.md: 03303b0a1345d1ca7b3f32eb934252dda449ca5c
+2026-11-13-pi-durable-mcp-tool-search-discovery.zh.md: 850cf40dd93dbfeaae6d47977ed0b5eb04d9e798

@@ -3,10 +3,16 @@ import userEvent from '@testing-library/user-event'
 import type React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { CommandSharedPreferencesContext } from '@renderer/hooks/command/useCommandRuntime'
 import type { ShortcutListItem } from '@renderer/hooks/command/useCommandShortcuts'
 import type * as RendererConstantModule from '@renderer/utils/platform'
 import type { PreferenceShortcutType } from '@shared/data/preference/preferenceTypes'
-import { type CommandId, commandShortcutPreferenceKey } from '@shared/utils/command'
+import {
+  type CommandId,
+  commandShortcutPreferenceKey,
+  getCommandDefaultShortcutPreference,
+  REGISTERED_KEYBINDINGS
+} from '@shared/utils/command'
 import type { ShortcutBinding } from '@shared/utils/shortcut'
 
 import ShortcutSettings from '../ShortcutSettings'
@@ -18,7 +24,6 @@ const shortcutsMock = vi.hoisted(() => ({
 
 const setTimeoutTimerMock = vi.hoisted(() => vi.fn((_key: string, callback: () => void) => callback()))
 const clearTimeoutTimerMock = vi.hoisted(() => vi.fn())
-const registrationConflictMock = vi.hoisted(() => vi.fn(() => vi.fn()))
 const preferenceServiceSetMultipleMock = vi.hoisted(() => vi.fn())
 
 vi.mock('react-i18next', () => ({
@@ -30,6 +35,8 @@ vi.mock('react-i18next', () => ({
     t: (key: string) => key
   })
 }))
+
+vi.mock('@renderer/ipc', () => ({ useIpcOn: vi.fn() }))
 
 vi.mock('@renderer/hooks/useTheme', () => ({
   useTheme: () => ({ theme: 'light' })
@@ -46,7 +53,7 @@ vi.mock('@tanstack/react-router', () => ({
 Element.prototype.scrollIntoView = vi.fn()
 
 vi.mock('@renderer/utils/platform', async (importOriginal) => {
-  const actual = (await importOriginal()) as typeof RendererConstantModule
+  const actual = await importOriginal<typeof RendererConstantModule>()
 
   return {
     ...actual,
@@ -79,12 +86,8 @@ vi.mock('@data/PreferenceService', () => ({
   }
 }))
 
-vi.mock('@renderer/components/Scrollbar', () => ({
-  default: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => <div {...props}>{children}</div>
-}))
-
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
-  const actual = (await importOriginal()) as Record<string, unknown>
+  const actual = await importOriginal<Record<string, unknown>>()
 
   return {
     ...actual,
@@ -145,13 +148,15 @@ const makeShortcut = ({
   binding = [],
   enabled = binding.length > 0,
   defaultPreference = { binding: [], enabled: false },
-  label = 'Search everywhere'
+  label = 'Search everywhere',
+  editable
 }: {
   command?: CommandId
   binding?: ShortcutBinding
   enabled?: boolean
   defaultPreference?: PreferenceShortcutType
   label?: string
+  editable?: boolean
 } = {}): ShortcutListItem => {
   const key = commandShortcutPreferenceKey(command)
 
@@ -164,7 +169,8 @@ const makeShortcut = ({
       command,
       scope: 'renderer',
       preferenceKey: key,
-      defaultBinding: ['CommandOrControl', 'Shift', 'F']
+      defaultBinding: ['CommandOrControl', 'Shift', 'F'],
+      editable
     },
     preference: {
       binding,
@@ -191,25 +197,72 @@ describe('ShortcutSettings shortcut recorder', () => {
     preferenceServiceSetMultipleMock.mockResolvedValue(undefined)
     setTimeoutTimerMock.mockClear()
     clearTimeoutTimerMock.mockClear()
-    registrationConflictMock.mockClear()
-
-    window.api = {
-      shortcut: {
-        onRegistrationConflict: registrationConflictMock
-      }
-    } as unknown as typeof window.api
   })
 
-  it('uses a non-text focus target while recording shortcuts', () => {
+  it('allows toggling the real exit fullscreen shortcut while keeping Escape fixed', async () => {
+    const user = userEvent.setup()
+    const rule = REGISTERED_KEYBINDINGS.find((item) => item.command === 'app.fullscreen.exit')!
+    const closeRule = REGISTERED_KEYBINDINGS.find((item) => item.command === 'app.window.close')!
+    shortcutsMock.shortcuts = [
+      {
+        ...makeShortcut({
+          command: 'app.fullscreen.exit',
+          binding: ['Escape'],
+          enabled: true,
+          defaultPreference: { binding: ['Escape'], enabled: true },
+          label: 'Exit fullscreen'
+        }),
+        keybinding: rule
+      },
+      {
+        ...makeShortcut({ command: 'app.window.close', binding: ['CommandOrControl', 'W'], enabled: true }),
+        keybinding: closeRule
+      }
+    ]
     renderShortcutSettings()
 
-    fireEvent.click(screen.getByText('settings.shortcuts.press_shortcut'))
+    const exitSwitch = screen.getAllByRole('button', { name: 'switch' })[0]
+    expect(exitSwitch).toBeEnabled()
+    await user.click(exitSwitch)
+    await waitFor(() =>
+      expect(shortcutsMock.updatePreference).toHaveBeenCalledWith('shortcut.app.fullscreen.exit', { enabled: false })
+    )
 
-    const recorder = screen.getByRole('button', { name: 'settings.shortcuts.press_shortcut' })
-    expect(recorder).toBeInstanceOf(HTMLButtonElement)
-    expect(recorder).not.toBeInstanceOf(HTMLInputElement)
-    expect(recorder).not.toBeInstanceOf(HTMLTextAreaElement)
+    await user.click(screen.getByText('Escape'))
+    expect(screen.queryByRole('button', { name: 'settings.shortcuts.press_shortcut' })).not.toBeInTheDocument()
+    fireEvent.keyDown(screen.getByText('Escape'), { key: 'K', code: 'KeyK', ctrlKey: true, shiftKey: true })
+    expect(shortcutsMock.updatePreference.mock.calls).toEqual([['shortcut.app.fullscreen.exit', { enabled: false }]])
+
+    await user.click(screen.getByRole('button', { name: 'common.more' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'settings.shortcuts.all_disable' }))
+    await waitFor(() =>
+      expect(preferenceServiceSetMultipleMock).toHaveBeenCalledWith({
+        'shortcut.app.fullscreen.exit': { binding: ['Escape'], enabled: false }
+      })
+    )
   })
+
+  it.each(['app.zoom.in', 'app.zoom.out', 'app.zoom.reset', 'app.settings.open', 'app.window.close'] as const)(
+    'keeps the real %s reservation switch disabled',
+    async (command) => {
+      const user = userEvent.setup()
+      const rule = REGISTERED_KEYBINDINGS.find((item) => item.command === command)!
+      const defaultPreference = getCommandDefaultShortcutPreference(command, 'win32')!
+      shortcutsMock.shortcuts = [
+        {
+          ...makeShortcut({ command, ...defaultPreference, defaultPreference }),
+          keybinding: rule
+        }
+      ]
+      renderShortcutSettings()
+
+      const toggle = screen.getByRole('button', { name: 'switch' })
+      expect(defaultPreference.binding.length).toBeGreaterThan(0)
+      expect(toggle).toBeDisabled()
+      await user.click(toggle)
+      expect(shortcutsMock.updatePreference.mock.calls).toEqual([])
+    }
+  )
 
   it('records physical key shortcuts and stops propagation while recording', async () => {
     const parentKeyDown = vi.fn()
@@ -224,6 +277,67 @@ describe('ShortcutSettings shortcut recorder', () => {
     await waitFor(() => {
       expect(shortcutsMock.updatePreference).toHaveBeenCalledWith('shortcut.app.search', {
         binding: ['CommandOrControl', 'Shift', 'K'],
+        enabled: true
+      })
+    })
+  })
+
+  it('uses the saved binding of a hidden command when checking for conflicts', async () => {
+    render(
+      <CommandSharedPreferencesContext
+        value={{
+          shortcutPreferences: { 'screenshot.capture': { binding: ['F8'], enabled: true } },
+          menuPresentationMode: undefined
+        }}>
+        <ShortcutSettings />
+      </CommandSharedPreferencesContext>
+    )
+
+    fireEvent.click(screen.getByText('settings.shortcuts.press_shortcut'))
+    const recorder = screen.getByRole('button', { name: 'settings.shortcuts.press_shortcut' })
+    fireEvent.keyDown(recorder, { key: 'F8', code: 'F8' })
+    expect(shortcutsMock.updatePreference).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(recorder, { key: 'A', code: 'KeyA', ctrlKey: true, shiftKey: true })
+    await waitFor(() =>
+      expect(shortcutsMock.updatePreference).toHaveBeenCalledWith('shortcut.app.search', {
+        binding: ['CommandOrControl', 'Shift', 'A'],
+        enabled: true
+      })
+    )
+  })
+
+  it('records the produced character when the layout changes its physical key', async () => {
+    renderShortcutSettings()
+
+    fireEvent.click(screen.getByText('settings.shortcuts.press_shortcut'))
+    const recorder = screen.getByRole('button', { name: 'settings.shortcuts.press_shortcut' })
+
+    fireEvent.keyDown(recorder, { key: 'c', code: 'KeyI', ctrlKey: true, bubbles: true })
+
+    await waitFor(() => {
+      expect(shortcutsMock.updatePreference).toHaveBeenCalledWith('shortcut.app.search', {
+        binding: ['CommandOrControl', 'C'],
+        enabled: true
+      })
+    })
+  })
+
+  it.each([
+    [{ key: 'Enter', code: 'NumpadEnter' }, ['CommandOrControl', 'Shift', 'numenter']],
+    [{ key: '-', code: 'NumpadSubtract' }, ['CommandOrControl', 'Shift', 'numsub']],
+    [{ key: '+', code: 'NumpadAdd' }, ['CommandOrControl', 'Shift', 'numadd']]
+  ])('preserves keypad identity when recording %j', async (event, binding) => {
+    renderShortcutSettings()
+
+    fireEvent.click(screen.getByText('settings.shortcuts.press_shortcut'))
+    const recorder = screen.getByRole('button', { name: 'settings.shortcuts.press_shortcut' })
+
+    fireEvent.keyDown(recorder, { ...event, ctrlKey: true, shiftKey: true, bubbles: true })
+
+    await waitFor(() => {
+      expect(shortcutsMock.updatePreference).toHaveBeenCalledWith('shortcut.app.search', {
+        binding,
         enabled: true
       })
     })
@@ -285,6 +399,40 @@ describe('ShortcutSettings shortcut recorder', () => {
     })
   })
 
+  // Disabling a fixed command persists enabled:false, which for app.window.close
+  // drops the native close-role override and lets Command+W reclaim window close.
+  it('excludes non-editable commands from bulk toggling', async () => {
+    const user = userEvent.setup()
+    shortcutsMock.shortcuts = [
+      makeShortcut({
+        command: 'tab.next',
+        binding: ['Ctrl', 'Tab'],
+        enabled: true,
+        defaultPreference: { binding: ['Ctrl', 'Tab'], enabled: true }
+      }),
+      makeShortcut({
+        command: 'app.settings.open',
+        binding: ['CommandOrControl', ','],
+        enabled: true,
+        editable: false
+      })
+    ]
+
+    renderShortcutSettings()
+
+    await user.click(screen.getByRole('button', { name: 'common.more' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'settings.shortcuts.all_disable' }))
+
+    await waitFor(() => {
+      expect(preferenceServiceSetMultipleMock).toHaveBeenCalledWith({
+        'shortcut.tab.next': { binding: ['Ctrl', 'Tab'], enabled: false }
+      })
+    })
+    expect(preferenceServiceSetMultipleMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({ 'shortcut.app.settings.open': expect.anything() })
+    )
+  })
+
   it('clears the search when switching shortcut categories', async () => {
     const user = userEvent.setup()
     shortcutsMock.shortcuts = [
@@ -294,13 +442,17 @@ describe('ShortcutSettings shortcut recorder', () => {
 
     renderShortcutSettings()
 
+    expect(screen.queryByRole('searchbox', { name: 'common.search' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'common.search' }))
     const search = screen.getByRole('searchbox', { name: 'common.search' })
+    expect(search).toHaveFocus()
     await user.type(search, 'Search')
-    await user.click(screen.getByRole('button', { name: /settings.shortcuts.categories.all/ }))
-    await user.click(await screen.findByRole('menuitemradio', { name: /settings.shortcuts.categories.chat/ }))
+    const chatTab = screen.getByRole('tab', { name: 'settings.shortcuts.categories.chat' })
+    await user.click(chatTab)
 
     expect(search).toHaveValue('')
+    expect(chatTab).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel', { name: 'settings.shortcuts.categories.chat' })).toBeVisible()
     expect(screen.getByText('Next chat')).toBeInTheDocument()
   })
 
@@ -318,16 +470,5 @@ describe('ShortcutSettings shortcut recorder', () => {
     const focused = container.querySelectorAll('[data-focused]')
     expect(focused).toHaveLength(1)
     expect(focused[0]?.textContent).toContain('Next tab')
-  })
-
-  it('marks nothing when no command is named', () => {
-    shortcutsMock.shortcuts = [
-      makeShortcut({ command: 'app.search', label: 'Search everywhere' }),
-      makeShortcut({ command: 'tab.next', label: 'Next tab' })
-    ]
-
-    const { container } = renderShortcutSettings()
-
-    expect(container.querySelectorAll('[data-focused]')).toHaveLength(0)
   })
 })

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-responses-usage-details.md
+2026-12-12-responses-usage-details.md: f09d1c79f3e5a5e5011a758c9a931c142a9443b3
+2026-12-12-responses-usage-details.zh.md: 5dac564f3dfbfa39a367ca9c24c0229307cd5197

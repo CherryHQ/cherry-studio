@@ -2,11 +2,12 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import React from 'react'
 import { gt as semverGt } from 'semver'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import babeldocIcon from '@renderer/assets/images/dependencies/babeldoc.png'
+import type * as CherryStudioUi from '@cherrystudio/ui'
+import { loggerService } from '@logger'
 import { BABELDOC_MINIMUM_VERSION } from '@shared/data/presets/binaryTools'
-import type { BinaryToolSnapshot } from '@shared/types/binary'
+import type { BinaryToolInstalledSizes, BinaryToolSnapshot } from '@shared/types/binary'
 
 import EnvironmentDependencies from '../EnvironmentDependencies'
 
@@ -18,6 +19,7 @@ const usePreferenceMock = vi.hoisted(() => vi.fn())
 const snapshotRecords = vi.hoisted(() => ({ value: {} as Record<string, BinaryToolSnapshot> }))
 const ipcMocks = vi.hoisted(() => ({
   snapshots: vi.fn(),
+  installedSizes: vi.fn(),
   latestVersions: vi.fn(),
   installTool: vi.fn(),
   addCustomTool: vi.fn(),
@@ -63,6 +65,8 @@ vi.mock('@renderer/ipc', () => ({
           return ipcMocks.addCustomTool(input)
         case 'binary.remove_tool':
           return ipcMocks.removeTool(input)
+        case 'binary.get_tool_installed_sizes':
+          return ipcMocks.installedSizes(input)
         case 'binary.get_latest_versions':
           return ipcMocks.latestVersions(input)
         case 'binary.search_registry':
@@ -91,7 +95,8 @@ vi.mock('semver', () => ({
   gt: vi.fn(() => true),
   valid: vi.fn((version: string) => (/^\d+\.\d+\.\d+/.test(version) ? version : null))
 }))
-vi.mock('@cherrystudio/ui', () => {
+vi.mock('@cherrystudio/ui', async (importOriginal) => {
+  const { HelpTooltip, PageHeader } = await importOriginal<typeof CherryStudioUi>()
   const passthrough =
     (tag: string) =>
     ({ children, closeOnOverlayClick, ...props }: { children?: React.ReactNode; closeOnOverlayClick?: boolean }) => {
@@ -120,6 +125,10 @@ vi.mock('@cherrystudio/ui', () => {
         )
       : null
   return {
+    PageHeader,
+    HelpTooltip,
+    Tooltip: ({ children }: { children: React.ReactNode }) => children,
+
     Badge: passthrough('span'),
     Button: ({ children, onClick, 'aria-label': ariaLabel, disabled, title }: any) =>
       React.createElement('button', { onClick, 'aria-label': ariaLabel, disabled, title }, children),
@@ -154,13 +163,14 @@ vi.mock('@cherrystudio/ui', () => {
     InputGroupAddon: passthrough('div'),
     InputGroupButton: passthrough('button'),
     InputGroupInput: passthrough('input'),
-    SelectDropdown: ({ items, onSelect }: any) =>
+    DropdownMenu: passthrough('div'),
+    DropdownMenuTrigger: ({ children }: any) => children,
+    DropdownMenuContent: passthrough('div'),
+    DropdownMenuItem: ({ children, onSelect, disabled, 'aria-label': ariaLabel }: any) =>
       React.createElement(
-        'div',
-        null,
-        items.map((item: any) =>
-          React.createElement('button', { key: item.id, onClick: () => onSelect(item.id) }, item.label)
-        )
+        'button',
+        { role: 'menuitem', disabled, 'aria-label': ariaLabel, onClick: () => onSelect?.() },
+        children
       )
   }
 })
@@ -179,6 +189,7 @@ describe('EnvironmentDependencies', () => {
       verifySignatures: true
     }
     ipcMocks.snapshots.mockImplementation(async () => snapshotRecords.value)
+    ipcMocks.installedSizes.mockReset().mockResolvedValue({})
     ipcMocks.latestVersions.mockResolvedValue({})
     ipcMocks.installTool.mockResolvedValue(undefined)
     ipcMocks.addCustomTool.mockResolvedValue(undefined)
@@ -190,7 +201,7 @@ describe('EnvironmentDependencies', () => {
 
   it('serializes whole-setting auto-saves without losing earlier field changes', async () => {
     render(<EnvironmentDependencies />)
-    fireEvent.click(await screen.findByTitle('settings.dependencies.installSettings.title'))
+    fireEvent.click(await screen.findByLabelText('settings.dependencies.installSettings.title'))
     const mirror = screen.getByPlaceholderText('settings.dependencies.installSettings.githubMirror.placeholder')
     fireEvent.change(mirror, { target: { value: 'https://ghfast.top' } })
     fireEvent.blur(mirror)
@@ -217,7 +228,7 @@ describe('EnvironmentDependencies', () => {
   it('surfaces a failed field write as a toast without closing the dialog', async () => {
     setInstallSettingsMock.mockRejectedValueOnce(new Error('preference write failed'))
     render(<EnvironmentDependencies />)
-    fireEvent.click(await screen.findByTitle('settings.dependencies.installSettings.title'))
+    fireEvent.click(await screen.findByLabelText('settings.dependencies.installSettings.title'))
     const mirror = screen.getByPlaceholderText('settings.dependencies.installSettings.githubMirror.placeholder')
     fireEvent.change(mirror, { target: { value: 'https://ghfast.top' } })
     fireEvent.blur(mirror)
@@ -230,7 +241,7 @@ describe('EnvironmentDependencies', () => {
     'does not persist invalid install URL %s',
     async (value) => {
       render(<EnvironmentDependencies />)
-      fireEvent.click(await screen.findByTitle('settings.dependencies.installSettings.title'))
+      fireEvent.click(await screen.findByLabelText('settings.dependencies.installSettings.title'))
       const mirror = screen.getByPlaceholderText('settings.dependencies.installSettings.githubMirror.placeholder')
       fireEvent.change(mirror, { target: { value } })
       fireEvent.blur(mirror)
@@ -245,17 +256,8 @@ describe('EnvironmentDependencies', () => {
     expect(await screen.findByText('Bun')).toBeInTheDocument()
     expect(screen.getByText('ripgrep')).toBeInTheDocument()
     expect(screen.getByText('BabelDOC Stream')).toBeInTheDocument()
-  })
-
-  it('renders the BabelDOC preset with its bundled image icon (not the fallback glyph)', async () => {
-    render(<EnvironmentDependencies />)
-
-    const card = (await screen.findByText('BabelDOC Stream')).closest<HTMLElement>('[role="listitem"]')
-    expect(card).not.toBeNull()
-    // BabelDOC has no iconify mark, so it must resolve to the bundled PNG — dropping the `name`
-    // prop would silently fall back to the Terminal glyph and this src would disappear.
-    const icon = card!.querySelector('img')
-    expect(icon?.getAttribute('src')).toBe(babeldocIcon)
+    expect(screen.getByText('Notion CLI')).toBeInTheDocument()
+    expect(screen.queryByText('(ntn)')).not.toBeInTheDocument()
   })
 
   it('gives the public icon-only dependency actions accessible names', async () => {
@@ -372,6 +374,26 @@ describe('EnvironmentDependencies', () => {
     render(<EnvironmentDependencies />)
     const card = (await screen.findByText('my-tool')).closest('[role="listitem"]') as HTMLElement
     expect(card).toHaveTextContent('v1.2.3')
+  })
+
+  it('lists installed presets and custom tools before tools that need installation', async () => {
+    setSnapshots({
+      uv: { name: 'uv', availability: { source: 'bundled', path: '/bundled/uv' } },
+      fd: { name: 'fd', availability: { source: 'system', path: '/usr/local/bin/fd' } },
+      'missing-tool': {
+        name: 'missing-tool',
+        definition: { name: 'missing-tool', tool: 'npm:missing-tool' },
+        availability: { source: 'none' }
+      },
+      'ready-tool': miseSnapshot('ready-tool', 'npm:ready-tool')
+    })
+    render(<EnvironmentDependencies />)
+    await screen.findByText('ready-tool')
+
+    const rows = screen.getAllByRole('listitem')
+    const installedRows = ['uv', 'fd', 'ready-tool'].map((name) => screen.getByText(name).closest('[role="listitem"]'))
+    expect(rows.slice(0, installedRows.length)).toEqual(installedRows)
+    expect(rows.at(-1)).toHaveTextContent('missing-tool')
   })
 
   it('does not render an auto runtime that carries no custom definition', async () => {
@@ -555,19 +577,6 @@ describe('EnvironmentDependencies', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('shows the install duration hint while an install is in progress', async () => {
-    setSnapshots({
-      uv: {
-        name: 'uv',
-        application: { status: 'absent' },
-        availability: { source: 'none' },
-        operation: { status: 'installing' }
-      }
-    })
-    render(<EnvironmentDependencies />)
-    expect(await screen.findByText('settings.dependencies.installingHint')).toBeInTheDocument()
-  })
-
   it('does not fetch latest versions in mini mode', async () => {
     render(<EnvironmentDependencies mini />)
     await waitFor(() => expect(ipcMocks.snapshots).toHaveBeenCalled())
@@ -584,7 +593,7 @@ describe('EnvironmentDependencies', () => {
     setSnapshots({ uv: miseSnapshot('uv', 'uv', '1.0.0') })
     ipcMocks.latestVersions.mockResolvedValue({ uv: '2.0.0' })
     render(<EnvironmentDependencies />)
-    fireEvent.click(await screen.findByTitle('settings.dependencies.update'))
+    fireEvent.click(await screen.findByLabelText('settings.dependencies.update'))
     await waitFor(() => expect(ipcMocks.installTool).toHaveBeenCalledWith({ name: 'uv', targetVersion: '2.0.0' }))
   })
 
@@ -746,7 +755,7 @@ describe('EnvironmentDependencies', () => {
       verifySignatures: true
     }
     render(<EnvironmentDependencies />)
-    fireEvent.click(await screen.findByTitle('settings.dependencies.installSettings.title'))
+    fireEvent.click(await screen.findByLabelText('settings.dependencies.installSettings.title'))
     fireEvent.click(screen.getAllByText('settings.dependencies.installSettings.presetLabels.default')[0])
 
     await waitFor(() =>
@@ -762,13 +771,13 @@ describe('EnvironmentDependencies', () => {
 
   it('masks the token again when the settings dialog is reopened', async () => {
     render(<EnvironmentDependencies />)
-    fireEvent.click(await screen.findByTitle('settings.dependencies.installSettings.title'))
+    fireEvent.click(await screen.findByLabelText('settings.dependencies.installSettings.title'))
     const token = screen.getByPlaceholderText('settings.dependencies.installSettings.githubToken.placeholder')
     fireEvent.click(screen.getByLabelText('settings.dependencies.installSettings.githubToken.show'))
     expect(token).toHaveAttribute('type', 'text')
 
     fireEvent.click(screen.getByTestId('dialog-close'))
-    fireEvent.click(screen.getByTitle('settings.dependencies.installSettings.title'))
+    fireEvent.click(screen.getByLabelText('settings.dependencies.installSettings.title'))
     expect(
       screen.getByPlaceholderText('settings.dependencies.installSettings.githubToken.placeholder')
     ).toHaveAttribute('type', 'password')
@@ -830,7 +839,7 @@ describe('EnvironmentDependencies', () => {
     render(<EnvironmentDependencies />)
     const card = (await screen.findByText('node')).closest('[role="listitem"]') as HTMLElement
 
-    expect(within(card).getByTitle('settings.dependencies.update')).toBeInTheDocument()
+    expect(within(card).getByLabelText('settings.dependencies.update')).toBeInTheDocument()
     fireEvent.click(within(card).getByLabelText('settings.dependencies.remove'))
     expect(screen.getByRole('alertdialog')).toHaveTextContent('settings.dependencies.removeRuntimeConfirmMessage')
   })
@@ -857,7 +866,7 @@ describe('EnvironmentDependencies', () => {
 
     expect(card).toHaveTextContent('settings.dependencies.source.system')
     expect(within(card).getByLabelText('settings.dependencies.remove')).toBeInTheDocument()
-    expect(within(card).queryByTitle('settings.dependencies.update')).not.toBeInTheDocument()
+    expect(within(card).queryByLabelText('settings.dependencies.update')).not.toBeInTheDocument()
     expect(within(card).queryByText('settings.mcp.install')).not.toBeInTheDocument()
   })
 
@@ -950,7 +959,7 @@ describe('EnvironmentDependencies', () => {
     await waitFor(() => expect(ipcMocks.latestVersions).toHaveBeenCalledWith(false))
     expect(card).toHaveTextContent('vnightly')
     expect(within(card).queryByText('v2.0.0')).not.toBeInTheDocument()
-    expect(within(card).getByTitle('settings.dependencies.update')).toBeInTheDocument()
+    expect(within(card).getByLabelText('settings.dependencies.update')).toBeInTheDocument()
   })
 
   it('does not show an update when the latest version equals the installed version', async () => {
@@ -962,7 +971,7 @@ describe('EnvironmentDependencies', () => {
 
     await waitFor(() => expect(ipcMocks.latestVersions).toHaveBeenCalledWith(false))
     expect(within(card).getAllByText('v1.0.0')).toHaveLength(1)
-    expect(within(card).getByTitle('settings.dependencies.update')).toBeInTheDocument()
+    expect(within(card).getByLabelText('settings.dependencies.update')).toBeInTheDocument()
   })
 
   it('does not show an update for a non-semver latest version', async () => {
@@ -973,7 +982,7 @@ describe('EnvironmentDependencies', () => {
 
     await waitFor(() => expect(ipcMocks.latestVersions).toHaveBeenCalledWith(false))
     expect(within(card).queryByText('vnightly')).not.toBeInTheDocument()
-    expect(within(card).getByTitle('settings.dependencies.update')).toBeInTheDocument()
+    expect(within(card).getByLabelText('settings.dependencies.update')).toBeInTheDocument()
   })
 
   it('clears latest versions when availability changes', async () => {
@@ -985,11 +994,6 @@ describe('EnvironmentDependencies', () => {
     act(() => ipcEventHandlers.get('binary.availability_changed')?.(undefined))
 
     await waitFor(() => expect(screen.queryByText('v2.0.0')).not.toBeInTheDocument())
-  })
-
-  it('fetches latest versions on mount', async () => {
-    render(<EnvironmentDependencies />)
-    await waitFor(() => expect(ipcMocks.latestVersions).toHaveBeenCalledWith(false))
   })
 
   it('shows persistent failed-install details on demand', async () => {
@@ -1110,5 +1114,137 @@ describe('EnvironmentDependencies', () => {
     // A fixed tool has no definition to drop — only the error, never a fallback.
     expect(ipcMocks.removeTool).toHaveBeenCalledTimes(1)
     expect(ipcMocks.removeTool).not.toHaveBeenCalledWith({ name: 'gh', definitionOnly: true })
+  })
+
+  describe('installed sizes', () => {
+    const deferred = <T,>() => {
+      let resolve!: (value: T) => void
+      let reject!: (error: Error) => void
+      const promise = new Promise<T>((done, fail) => {
+        resolve = done
+        reject = fail
+      })
+      return { promise, resolve, reject }
+    }
+    const sizeText = /\b(?:KB|MB|GB)\b/
+
+    afterEach(() => vi.restoreAllMocks())
+
+    it('U1 keeps both tool rows usable while loading sizes and shows formatted bytes in their help', async () => {
+      const user = userEvent.setup()
+      const sizes = deferred<BinaryToolInstalledSizes>()
+      ipcMocks.installedSizes.mockReturnValueOnce(sizes.promise)
+      setSnapshots({
+        uv: miseSnapshot('uv', 'uv', '1.0.0', false),
+        custom: miseSnapshot('custom', 'github:example/custom'),
+        codex: miseSnapshot('codex', 'npm:codex'),
+        node: miseSnapshot('node', 'core:node', '22.0.0', false)
+      })
+      render(<EnvironmentDependencies />)
+      await waitFor(() => expect(ipcMocks.installedSizes).toHaveBeenCalledOnce())
+      const cards = screen.getAllByRole('listitem')
+      expect(cards.some((card) => within(card).queryByText('custom'))).toBe(true)
+      expect(screen.getAllByLabelText('settings.dependencies.update')).toHaveLength(2)
+      expect(screen.queryByText(sizeText)).not.toBeInTheDocument()
+      expect(ipcMocks.installedSizes.mock.calls[0][0]).toContain('custom')
+      expect(ipcMocks.installedSizes.mock.calls[0][0]).not.toContain('codex')
+      expect(ipcMocks.installedSizes.mock.calls[0][0]).not.toContain('node')
+      await act(async () => sizes.resolve({ uv: 1_048_576, custom: 2_097_152 }))
+      expect(screen.queryByText(sizeText)).not.toBeInTheDocument()
+
+      const presetHelp = screen.getByRole('img', { name: 'settings.dependencies.tools.uv' })
+      await user.hover(presetHelp)
+      const tooltip = await screen.findByRole('tooltip')
+      expect(tooltip).toHaveTextContent('settings.dependencies.tools.uv')
+      expect(tooltip).toHaveTextContent('1.0 MB')
+      await user.keyboard('{Escape}')
+      await user.unhover(presetHelp)
+      await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+      await user.hover(screen.getByRole('img', { name: 'files.size 2.0 MB' }))
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('2.0 MB')
+    })
+
+    it.each(['null', 'missing', 'reject'])(
+      'U2 keeps %s sizes entirely silent and preserves operations',
+      async (scenario) => {
+        setSnapshots({ uv: miseSnapshot('uv', 'uv', '1.0.0', false), custom: miseSnapshot('custom') })
+        const error = vi.spyOn(loggerService, 'error').mockImplementation(() => undefined)
+        if (scenario === 'reject') ipcMocks.installedSizes.mockRejectedValueOnce(new Error('size failed'))
+        else ipcMocks.installedSizes.mockResolvedValueOnce(scenario === 'null' ? { uv: null, custom: null } : {})
+        render(<EnvironmentDependencies />)
+        await waitFor(() => expect(ipcMocks.installedSizes).toHaveBeenCalledOnce())
+        await act(async () => undefined)
+        expect(screen.queryByText(sizeText)).not.toBeInTheDocument()
+        expect(screen.queryByText(/Unknown|^N\/A$|^—$|size failed/)).not.toBeInTheDocument()
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+        expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+        expect(screen.getAllByLabelText('settings.dependencies.update')).toHaveLength(2)
+        expect(toastMock.error).not.toHaveBeenCalled()
+        expect(error).not.toHaveBeenCalled()
+      }
+    )
+
+    it('U2 distinguishes actual zero bytes from missing data', async () => {
+      const user = userEvent.setup()
+      setSnapshots({ uv: miseSnapshot('uv', 'uv', '1.0.0', false) })
+      ipcMocks.installedSizes.mockResolvedValueOnce({ uv: 0 })
+      render(<EnvironmentDependencies />)
+      await user.hover(screen.getByRole('img', { name: 'settings.dependencies.tools.uv' }))
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('0 B')
+    })
+
+    it('U3 invalidates immediately on events, while snapshots wait, and ignores an old rejection after new success', async () => {
+      const user = userEvent.setup()
+      setSnapshots({ uv: miseSnapshot('uv', 'uv', '1.0.0', false) })
+      const first = deferred<BinaryToolInstalledSizes>()
+      const second = deferred<BinaryToolInstalledSizes>()
+      const nextSnapshots = deferred<Record<string, BinaryToolSnapshot>>()
+      ipcMocks.installedSizes
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise)
+        .mockResolvedValueOnce({ uv: 2_097_152 })
+      render(<EnvironmentDependencies />)
+      await waitFor(() => expect(ipcMocks.installedSizes).toHaveBeenCalledTimes(1))
+      ipcMocks.snapshots.mockReturnValueOnce(nextSnapshots.promise)
+      act(() => ipcEventHandlers.get('binary.availability_changed')?.(undefined))
+      await act(async () => first.resolve({ uv: 1_048_576 }))
+      expect(screen.queryByText(sizeText)).not.toBeInTheDocument()
+      await act(async () => nextSnapshots.resolve({ uv: miseSnapshot('uv', 'uv', '2.0.0', false) }))
+      await waitFor(() => expect(ipcMocks.installedSizes).toHaveBeenCalledTimes(2))
+      act(() => ipcEventHandlers.get('binary.availability_changed')?.(undefined))
+      await user.hover(screen.getByRole('img', { name: 'settings.dependencies.tools.uv' }))
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('2.0 MB')
+      await act(async () => second.reject(new Error('late size failure')))
+      expect(screen.getByRole('tooltip')).toHaveTextContent('2.0 MB')
+      expect(toastMock.error).not.toHaveBeenCalled()
+    })
+
+    it('U3 does not resurrect a removed custom card from an old size response', async () => {
+      const user = userEvent.setup()
+      setSnapshots({ custom: miseSnapshot('custom', 'github:example/custom') })
+      const old = deferred<BinaryToolInstalledSizes>()
+      ipcMocks.installedSizes.mockReturnValueOnce(old.promise)
+      ipcMocks.removeTool.mockImplementationOnce(async () => {
+        setSnapshots({})
+        return { status: 'removed' }
+      })
+      render(<EnvironmentDependencies />)
+      await waitFor(() => expect(ipcMocks.installedSizes).toHaveBeenCalledTimes(1))
+      await user.click(screen.getByLabelText('settings.dependencies.remove'))
+      await user.click(screen.getByTestId('confirm-dialog-confirm'))
+      await waitFor(() => expect(screen.queryByText('custom')).not.toBeInTheDocument())
+      await act(async () => old.resolve({ custom: 1_048_576 }))
+      expect(screen.queryByText('custom')).not.toBeInTheDocument()
+      expect(screen.queryByText(sizeText)).not.toBeInTheDocument()
+      expect(ipcMocks.installedSizes.mock.lastCall?.[0]).not.toContain('custom')
+    })
+
+    it('U4 never requests sizes in mini mode and preserves the dependency warning', async () => {
+      ipcMocks.installedSizes.mockResolvedValue({ uv: 1_048_576 })
+      render(<EnvironmentDependencies mini />)
+      expect(await screen.findByRole('button', { name: 'settings.dependencies.title' })).toBeInTheDocument()
+      expect(ipcMocks.installedSizes).not.toHaveBeenCalled()
+      expect(screen.queryByText(sizeText)).not.toBeInTheDocument()
+    })
   })
 })

@@ -2,7 +2,7 @@ import type { ReasoningEffort } from '../schemas/enums'
 import type { ReasoningSupport } from '../schemas/model'
 import type { ProviderModelOverride } from '../schemas/provider-models'
 import type { ReasoningWireProfile } from '../schemas/reasoningWire'
-import { defineProvider } from './types'
+import { defineProvider, type ProviderModelTemplate } from './types'
 import { modeWire, openaiResponsesSummaryWire } from './wires'
 
 const fixedSupport: ReasoningSupport = { controls: [] }
@@ -34,6 +34,8 @@ const chatFixedModels = [
   'kimi-k2-7-code',
   'mimo-v2-5',
   'mimo-v2-5-pro',
+  'mimo-v2-6-flash',
+  'mimo-v2-6-pro',
   'mimo-v2-omni',
   'mimo-v2-pro'
 ]
@@ -47,6 +49,9 @@ const chatEffortModels: Array<{
   { modelId: 'deepseek-flash', values: ['high', 'max'] },
   { modelId: 'deepseek-v4-flash', values: ['high', 'max'] },
   { modelId: 'deepseek-v4-flash-vision-exp', values: ['high', 'max'] },
+  // models.dev leaves this SKU unclassified (no provider.npm); it prints a
+  // chat/completions effort ladder, so pin chat like the family above.
+  { modelId: 'deepseek-v4-1-flash', values: ['low', 'high', 'max'] },
   { modelId: 'deepseek-v4-pro', values: ['high', 'max'] },
   { modelId: 'glm-5-2', values: ['high', 'max'] },
   { modelId: 'glm-5-3', values: ['low', 'high', 'max'], defaultEffort: 'max' },
@@ -60,8 +65,10 @@ const chatEffortModels: Array<{
       output: { currency: 'USD', perMillionTokens: 0.5 }
     }
   },
+  { modelId: 'glm-5-4', values: ['low', 'high', 'max'], defaultEffort: 'max' },
   { modelId: 'hy3', values: ['none', 'low', 'high'] },
   { modelId: 'kimi-k3', values: ['max'] },
+  { modelId: 'minimax-m3-1-flash', values: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'max' },
   // Stealth model, no creator entry: models.dev routes it through `@ai-sdk/openai-compatible`
   // and prints an effort ladder, so pin chat/completions rather than let it fall back unpinned.
   { modelId: 'ox-alpha', values: ['low', 'high', 'max'] },
@@ -80,7 +87,7 @@ const qwenBudgetModels = [
   { max: 262_144, modelId: 'qwen3-8-max' }
 ]
 
-const endpointOverrides: Partial<ProviderModelOverride>[] = [
+const endpointOverrides: ProviderModelTemplate[] = [
   ...chatFixedModels.map((modelId) => ({
     modelId,
     endpointTypes: ['openai-chat-completions' as const],
@@ -97,6 +104,7 @@ const endpointOverrides: Partial<ProviderModelOverride>[] = [
     }
   })),
   { modelId: 'longcat-2-0', endpointTypes: ['openai-chat-completions'] },
+  { modelId: 'step-5', endpointTypes: ['openai-chat-completions'] },
   // models.dev routes Zen Go's Grok 4.5 through `@ai-sdk/openai` (Responses); the Go endpoint table
   // still prints chat/completions, so Chat stays selectable behind the Responses default (#17860).
   {
@@ -109,6 +117,13 @@ const endpointOverrides: Partial<ProviderModelOverride>[] = [
   },
   {
     modelId: 'grok-4-6',
+    endpointTypes: ['openai-responses'],
+    reasoningContracts: {
+      'openai-responses': { support: effortSupport(['low', 'medium', 'high', 'xhigh']) }
+    }
+  },
+  {
+    modelId: 'grok-4-7',
     endpointTypes: ['openai-responses'],
     reasoningContracts: {
       'openai-responses': { support: effortSupport(['low', 'medium', 'high', 'xhigh']) }
@@ -197,5 +212,15 @@ export default defineProvider({
     }
   },
   modelsDevProvider: 'opencode-go',
-  overrides: endpointOverrides
+  modelsDevEndpoint: (sdk) => {
+    switch (sdk) {
+      case '@ai-sdk/anthropic':
+        return 'anthropic-messages'
+      case '@ai-sdk/openai':
+        return 'openai-responses'
+      default:
+        return 'openai-chat-completions'
+    }
+  },
+  modelTemplates: endpointOverrides
 })

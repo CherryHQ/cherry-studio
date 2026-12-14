@@ -2,8 +2,8 @@ import { motion } from 'motion/react'
 import type { ReactNode, Ref, RefObject } from 'react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { usePersistCache } from '@data/hooks/useCache'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { useWindowScopedPersistCache } from '@renderer/hooks/useWindowScopedPersistCache'
 import type { PaneManualToggleSignal } from '@renderer/types/conversationLayout'
 import { cn } from '@renderer/utils/style'
 
@@ -14,6 +14,8 @@ import {
   CHAT_SHELL_TRANSITION,
   type ChatPanePosition,
   getRightPaneWidthPolicy,
+  RESOURCE_LIST_PANE_CACHE_KEY,
+  RESOURCE_LIST_PANE_WINDOW_CACHE_KEY,
   type RightPaneWidthPolicy
 } from './paneLayout'
 import { evaluateAutoCollapse, predictCenterWidth } from './paneWidthPolicy'
@@ -25,6 +27,7 @@ interface ChatAppShellBaseProps {
   pane?: ReactNode
   paneOpen?: boolean
   panePosition?: ChatPanePosition
+  hideLeftPane?: boolean
   sidePanel?: ReactNode
   centerOverlay?: ReactNode
   /** Overlay scoped to the center area but rendered above the center's transform/stacking layer. */
@@ -91,11 +94,14 @@ function useResourceListAutoCollapse({
   rootRef: RefObject<HTMLDivElement | null>
 }) {
   const rightPanelState = useOptionalRightPanelState()
-  const [storedListWidth] = usePersistCache('ui.chat.sidebar.width')
+  const [storedListWidth] = useWindowScopedPersistCache(
+    RESOURCE_LIST_PANE_CACHE_KEY,
+    RESOURCE_LIST_PANE_WINDOW_CACHE_KEY
+  )
   // The prediction must size the pane that is actually presented; a list and an artifact
   // have different widths, and reading the wrong one strands the list collapsed.
   const paneProfile = rightPanelState?.activePaneWidth ?? getRightPaneWidthPolicy()
-  const [storedPaneWidth] = usePersistCache(paneProfile.cacheKey)
+  const [storedPaneWidth] = useWindowScopedPersistCache(paneProfile.cacheKey, paneProfile.windowCacheKey)
 
   const dockedPaneOpen = Boolean(rightPanelState?.presentationOpen && !rightPanelState.presentationMaximized)
   // `fullWidthActive` is host-reported one commit late; `presentationMaximized` and
@@ -270,6 +276,7 @@ export function ChatAppShell({
   pane,
   paneOpen,
   panePosition = 'left',
+  hideLeftPane,
   main,
   centerContent,
   bottomComposer,
@@ -290,6 +297,7 @@ export function ChatAppShell({
 }: ChatAppShellProps) {
   const hasCenterContent = centerContent !== undefined
   const leftPaneOpen = Boolean(paneOpen && panePosition === 'left')
+  const rightPaneOpen = Boolean(paneOpen && panePosition === 'right')
   const rightPanelState = useOptionalRightPanelState()
   const composerElevated = useRightPanelComposerElevated()
   // While the right pane maximizes/minimizes, its docked spacer snaps under the
@@ -298,6 +306,16 @@ export function ChatAppShell({
   const centerTransition = rightPanelState?.layoutAnimationPending ? { duration: 0 } : CHAT_SHELL_TRANSITION
   const rootRef = useRef<HTMLDivElement>(null)
   const [listResizing, setListResizing] = useState(false)
+  const centerLayoutDependency = [
+    leftPaneOpen,
+    rightPaneOpen,
+    listResizing,
+    rightPanelState?.presentationOpen,
+    rightPanelState?.presentationMaximized,
+    rightPanelState?.layoutAnimationPending,
+    rightPanelState?.fullWidthActive,
+    rightPanelState?.activePaneWidth?.cacheKey
+  ].join(':')
 
   useResourceListAutoCollapse({
     leftPaneOpen,
@@ -314,7 +332,11 @@ export function ChatAppShell({
       id={rootId}
       className={cn('relative flex min-w-0 flex-1 flex-col overflow-hidden', rootClassName)}>
       <div id={contentId} className="flex min-w-0 flex-1 shrink flex-row overflow-hidden">
-        <PageSidebar open={leftPaneOpen} onPaneCollapse={onPaneCollapse} onResizingChange={setListResizing}>
+        <PageSidebar
+          open={leftPaneOpen}
+          hidden={hideLeftPane}
+          onPaneCollapse={onPaneCollapse}
+          onResizingChange={setListResizing}>
           {panePosition === 'left' ? pane : undefined}
         </PageSidebar>
 
@@ -325,10 +347,12 @@ export function ChatAppShell({
               data-ui="part:conversation-main"
               data-chat-app-shell-center
               id={centerId}
-              layout
+              // Live splitter movement must reflow content without scaling its text and icons.
+              layout={!listResizing && !hideLeftPane}
+              layoutDependency={centerLayoutDependency}
               transition={centerTransition}
               className={cn(
-                'relative flex min-w-0 flex-1 flex-col overflow-hidden',
+                'relative flex min-w-0 flex-1 flex-col overflow-hidden bg-chat-message-well',
                 centerClassName,
                 // Let the elevated composer escape the center stacking context and paint
                 // above the full-height maximized panel without replacing its editor DOM.
@@ -357,7 +381,7 @@ export function ChatAppShell({
           {rightPane}
         </div>
 
-        <RightPaneHost open={Boolean(paneOpen && panePosition === 'right')}>{pane}</RightPaneHost>
+        <RightPaneHost open={rightPaneOpen}>{pane}</RightPaneHost>
       </div>
 
       {sidePanel && (

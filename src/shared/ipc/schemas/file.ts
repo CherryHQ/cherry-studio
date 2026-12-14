@@ -22,6 +22,7 @@ import { type CreateTreeIpcResult, DirectoryTreeOptionsSchema, type TreeMutation
 
 import { defineRoute } from '../define'
 import { uint8ArraySchema } from './common'
+import { fileEditRequestSchemas } from './fileEdit'
 
 /** Maximum entry ids accepted by one file batch IPC call. */
 export const FILE_IPC_MAX_BATCH_IDS = 500
@@ -97,8 +98,7 @@ const createInternalEntryBaseSchema = z.strictObject({ cleanupPolicy: CleanupPol
 // `UrlString`, `Base64String`), so the two can finally be collapsed onto one
 // source of truth; see the matching TODO there for what remains to check.
 //
-// Exported: the legacy single-create channel (`File_CreateInternalEntry`,
-// registered in FileManager) parses with this same schema — one source of truth.
+// Shared by the single and batch create routes — one source of truth.
 export const createInternalEntryInputSchema = z.discriminatedUnion('source', [
   createInternalEntryBaseSchema.extend({ source: z.literal('path'), path: AbsoluteFilePathSchema }),
   createInternalEntryBaseSchema.extend({ source: z.literal('url'), url: UrlStringSchema }),
@@ -117,11 +117,22 @@ export const createInternalEntryInputSchema = z.discriminatedUnion('source', [
 
 export type CreateInternalEntryInput = z.infer<typeof createInternalEntryInputSchema>
 
+const ensureExternalEntryInputSchema = z.strictObject({
+  externalPath: AbsoluteFilePathSchema,
+  cleanupPolicy: CleanupPolicySchema
+})
+
 const batchCreateInternalEntriesInputSchema = z.strictObject({
   items: z.array(createInternalEntryInputSchema).min(1).max(FILE_IPC_MAX_BATCH_CREATE_ITEMS)
 })
 
 const treeIdSchema = z.string().min(1)
+
+/** Availability probe result for file.copy_to_clipboard: ready or unavailable. */
+const clipboardCopyStatusSchema = z.union([
+  z.strictObject({ ok: z.literal(true) }),
+  z.strictObject({ ok: z.literal(false), reason: z.enum(['missing', 'inaccessible']) })
+])
 
 /**
  * File IPC schemas — filesystem-backed FileManager operations.
@@ -130,7 +141,15 @@ const treeIdSchema = z.string().min(1)
  * live FS metadata and mutations / system actions that must run in main.
  */
 export const fileRequestSchemas = {
+  ...fileEditRequestSchemas,
   'file.read': defineRoute({ input: binaryReadInputSchema, output: binaryReadResultSchema }),
+  // Plain-text read of an arbitrary path: UTF-8, or the detected encoding when asked.
+  'file.read_text': defineRoute({
+    input: z.strictObject({ path: AbsoluteFilePathSchema, detectEncoding: z.boolean().optional() }),
+    output: z.string()
+  }),
+  // Text of an office or PDF document; any other file is read as text in its detected encoding.
+  'file.extract_text': defineRoute({ input: z.strictObject({ path: AbsoluteFilePathSchema }), output: z.string() }),
   'file.write_if_unchanged': defineRoute({ input: writeIfUnchangedInputSchema, output: FileVersionSchema }),
   'file.batch_get_metadata': defineRoute({
     input: batchGetMetadataInputSchema,
@@ -145,6 +164,14 @@ export const fileRequestSchemas = {
     input: fileEntryIdsInputSchema,
     output: z.record(z.string(), DanglingStateSchema)
   }),
+  // Throws for an unknown id; the batch form maps it to `null` instead.
+  'file.get_physical_path': defineRoute({
+    input: z.strictObject({ id: FileEntryIdSchema }),
+    output: AbsoluteFilePathSchema
+  }),
+  'file.create_internal_entry': defineRoute({ input: createInternalEntryInputSchema, output: FileEntrySchema }),
+  // Pure upsert keyed by `externalPath`; an absent file yields a dangling entry.
+  'file.ensure_external_entry': defineRoute({ input: ensureExternalEntryInputSchema, output: FileEntrySchema }),
   'file.batch_create_internal_entries': defineRoute({
     input: batchCreateInternalEntriesInputSchema,
     output: batchCreateResultSchema
@@ -170,13 +197,28 @@ export const fileRequestSchemas = {
     output: z.void()
   }),
   'file.open': defineRoute({ input: FileHandleSchema, output: z.void() }),
+  'file.select_folder': defineRoute({
+    input: z.strictObject({
+      defaultPath: AbsoluteFilePathSchema.optional(),
+      title: z.string().min(1).optional(),
+      canCreateDirectory: z.boolean().optional()
+    }),
+    output: AbsoluteFilePathSchema.nullable()
+  }),
   'file.show_in_folder': defineRoute({ input: FileHandleSchema, output: z.void() }),
+  'file.get_clipboard_status': defineRoute({ input: FileHandleSchema, output: clipboardCopyStatusSchema }),
+  'file.copy_to_clipboard': defineRoute({ input: FileHandleSchema, output: z.void() }),
+  'file.validate_notes_directory': defineRoute({ input: AbsoluteFilePathSchema, output: z.boolean() }),
 
   // DirectoryTreeBuilder primitive. `create` returns the snapshot with its revision;
   // `activate` releases the buffered mutations once the renderer mirror is listening.
-  // See docs/references/file/directory-tree.md.
+  // See docs/dev/references/file/directory-tree.md.
   'file.tree.create': defineRoute({
-    input: z.strictObject({ rootPath: AbsoluteFilePathSchema, options: DirectoryTreeOptionsSchema.optional() }),
+    input: z.strictObject({
+      rootPath: AbsoluteFilePathSchema,
+      options: DirectoryTreeOptionsSchema.optional(),
+      refresh: z.boolean().optional()
+    }),
     // Output schemas are not parsed at runtime, and `SerializedTreeNode` is recursive —
     // mirror it as a type instead of hand-writing a `z.lazy` shape nobody validates.
     output: z.custom<CreateTreeIpcResult>()

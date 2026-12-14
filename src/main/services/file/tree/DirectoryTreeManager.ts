@@ -182,7 +182,7 @@ function canonicalizeOptions(options: DirectoryTreeOptions | undefined): string 
 
 @Injectable('DirectoryTreeManager')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['WindowManager'])
+@DependsOn(['WindowManager', 'FileObservationService'])
 export class DirectoryTreeManager extends BaseService {
   /** treeId → consumer. One row per `file.tree.create` call still alive. */
   private readonly consumers = new Map<string, Consumer>()
@@ -268,10 +268,29 @@ export class DirectoryTreeManager extends BaseService {
   async create(
     owner: TreeOwner,
     rootPath: string,
-    options: DirectoryTreeOptions | undefined
+    options: DirectoryTreeOptions | undefined,
+    refresh = false
   ): Promise<CreateTreeIpcResult> {
     const { windowId, webContents: sender } = owner
     const key = builderKey(rootPath, options)
+    if (refresh) {
+      const pending = this.inflight.get(key)
+      if (pending) await pending
+      const cached = this.sharedBuilders.get(key)
+      if (cached) {
+        for (const consumer of cached.consumers.values()) {
+          if (consumer.phase === 'active' && !consumer.sender.isDestroyed()) {
+            sendMutation(consumer.sender, {
+              treeId: consumer.treeId,
+              revision: ++consumer.revision,
+              event: { type: 'status', coverage: 'stale' }
+            })
+          }
+        }
+        this.evictDisposedBuilder(cached)
+        cached.builder.dispose()
+      }
+    }
     await this.acquireBuilder(key, rootPath, options)
     // Re-read the canonical record rather than trusting the awaited one. Every create
     // waiting on the same in-flight acquisition receives the record as it was, and
@@ -429,13 +448,14 @@ export class DirectoryTreeManager extends BaseService {
     options: DirectoryTreeOptions | undefined
   ): Promise<SharedBuilder> {
     const existing = this.sharedBuilders.get(key)
-    if (existing) return existing
+    if (existing && !existing.builder.isDisposed) return existing
+    if (existing) this.evictDisposedBuilder(existing)
     const pending = this.inflight.get(key)
     if (pending) return pending
 
     const promise = (async () => {
       try {
-        const builder = await createDirectoryTree(rootPath, options)
+        const builder = await createDirectoryTree(rootPath, options, application.get('FileObservationService'))
         // If the registry was torn down while we were awaiting the build,
         // dispose the freshly-created builder so its watcher / FDs don't
         // outlive `onStop` and surface as an orphan.
@@ -449,10 +469,11 @@ export class DirectoryTreeManager extends BaseService {
         // ahead of us — fold into theirs and discard the duplicate
         // builder so we don't leak a watcher.
         const winner = this.sharedBuilders.get(key)
-        if (winner) {
+        if (winner && !winner.builder.isDisposed) {
           builder.dispose()
           return winner
         }
+        if (winner) this.evictDisposedBuilder(winner)
         const shared: SharedBuilder = {
           key,
           builder,
@@ -468,6 +489,25 @@ export class DirectoryTreeManager extends BaseService {
 
     this.inflight.set(key, promise)
     return promise
+  }
+
+  /**
+   * Remove a builder that terminated itself after a watcher failure, including
+   * the consumers whose streams can no longer deliver mutations. The next
+   * create receives a fresh snapshot and watcher instead of reusing the
+   * disposed cache entry.
+   */
+  private evictDisposedBuilder(shared: SharedBuilder): void {
+    if (shared.state === 'draining') clearTimeout(shared.disposeTimer)
+    for (const consumer of shared.consumers.values()) {
+      consumer.forwardSubscription?.dispose()
+      this.consumers.delete(consumer.treeId)
+      const bucket = this.byWindow.get(consumer.windowId)
+      bucket?.delete(consumer.treeId)
+      if (bucket && bucket.size === 0) this.byWindow.delete(consumer.windowId)
+    }
+    shared.consumers.clear()
+    this.sharedBuilders.delete(shared.key)
   }
 
   /**
