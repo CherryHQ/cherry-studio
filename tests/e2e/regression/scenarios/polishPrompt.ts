@@ -2,14 +2,18 @@ import { writeFile } from 'node:fs/promises'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
 import { createUniqueModelId } from '@shared/data/types/model'
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
-import { selectSidebarApp } from '../helpers/navigation'
+import {
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  findAgentGroupHeader
+} from '../helpers/chat'
+import { selectSidebarApp, showConversationSidebar } from '../helpers/navigation'
 import { revealVirtualized } from '../helpers/virtualList'
 import type { RegressionApp } from '../RegressionApp'
 
@@ -84,18 +88,13 @@ export async function polishPrompt(app: RegressionApp, page: Page, testInfo: Tes
       expect(models.status).toBe(201)
       modelIds.push(createUniqueModelId(providerId, config.chatModel))
     }
-    const created = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'mp16-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name, modelId: modelIds[0] }
-    )
-    expect(created.status).toBe(201)
-    assistantId = AssistantSchema.parse(created.data).id
+    const agent = await createRegressionAgent(page, { name, model: modelIds[0] })
+    assistantId = agent.id
+    await createRegressionSession(page, {
+      agentId: assistantId,
+      name: app.resourceName('Polish prompt session'),
+      model: modelIds[0]
+    })
     await page.evaluate(
       (modelId) =>
         window.api.preference.setMultiple({
@@ -105,19 +104,17 @@ export async function polishPrompt(app: RegressionApp, page: Page, testInfo: Tes
       modelIds[0]
     )
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    const topics = chat.locator('[data-ui~="chat.topic-list"]:visible')
-    if (!(await topics.isVisible())) await chat.getByRole('button', { name: 'Show Sidebar', exact: true }).click()
-    await expect(topics).toBeVisible()
-    const row = page.locator('[data-ui~="chat.group-header"]').filter({ hasText: name }).first()
-    const dialog = page.getByRole('dialog', { name: /^(Edit Assistant|System Prompt)$/ })
+    await selectSidebarApp(page, 'Work')
+    const chat = page.locator('[data-ui~="agent.view"]:visible')
+    await showConversationSidebar(chat)
+    const row = findAgentGroupHeader(chat, name)
+    const dialog = page.getByRole('dialog', { name: /^(Edit Agent|System Prompt)$/ })
     const openEditor = async () => {
       await revealVirtualized(page, chat.locator('[data-virtual-scrolling]').first(), row)
       await expect(row).toBeVisible()
       await expect(async () => {
         await row.click({ button: 'right' })
-        await page.getByRole('menuitem', { name: 'Edit Assistant', exact: true }).click()
+        await page.getByRole('menuitem', { name: 'Edit Agent', exact: true }).click()
         await expect(dialog).toBeVisible()
       }).toPass({ timeout: 30_000 })
       await dialog.getByRole('button', { name: /^System Prompt:/ }).click()
@@ -196,12 +193,12 @@ export async function polishPrompt(app: RegressionApp, page: Page, testInfo: Tes
           window.api.dataApi.request({
             id: 'mp16-read',
             method: 'GET',
-            path: `/assistants/${id}`
+            path: `/agents/${id}`
           }),
         assistantId!
       )
       expect(saved.status).toBe(200)
-      return AssistantSchema.parse(saved.data).prompt
+      return (saved.data as { instructions?: string }).instructions ?? ''
     }
     await expect.poll(readPrompt).toBe(withVariable)
     await openEditor()
@@ -212,19 +209,11 @@ export async function polishPrompt(app: RegressionApp, page: Page, testInfo: Tes
   } finally {
     await server.close()
     await page.evaluate(
-      async ({ preferences, assistantId, providerIds }) => {
+      async ({ preferences, providerIds }) => {
         await window.api.preference.setMultiple({
           'chat.default_model_id': preferences.defaultModel,
           'menu.presentation_mode': preferences.menuMode
         })
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
         for (const id of providerIds)
           await window.api.dataApi.request({
             id: 'mp16-cleanup-provider',
@@ -232,7 +221,8 @@ export async function polishPrompt(app: RegressionApp, page: Page, testInfo: Tes
             path: `/providers/${id}`
           })
       },
-      { preferences, assistantId, providerIds }
+      { preferences, providerIds }
     )
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
   }
 }

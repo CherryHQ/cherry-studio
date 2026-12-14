@@ -4,15 +4,18 @@ import { createServer } from 'node:http'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
 import { KnowledgeBaseSchema } from '@shared/data/types/knowledge'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
-import { sendChatMarker } from '../helpers/chat'
+import {
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  openRegressionSessionInSidebar,
+  sendChatMarker
+} from '../helpers/chat'
 import { selectSidebarApp } from '../helpers/navigation'
 import type { RegressionApp } from '../RegressionApp'
 
@@ -43,7 +46,11 @@ export async function knowledgeNotes(app: RegressionApp, page: Page, testInfo: T
   const base = KnowledgeBaseSchema.parse(created.data)
   const providerId = `mp63-${suffix}`
   let assistantId: string | undefined
-  const requests: Array<{ messages: Array<{ role: string; content?: unknown }>; tools?: unknown[] }> = []
+  const requests: Array<{
+    messages: Array<{ role: string; content?: unknown }>
+    tools?: Array<{ function?: { name?: string } }>
+    stream?: boolean
+  }> = []
   // Only the model is scripted; kb_search must retrieve both real indexed note bodies.
   testInfo.annotations.push({
     type: 'data-source',
@@ -56,6 +63,8 @@ export async function knowledgeNotes(app: RegressionApp, page: Page, testInfo: T
     const body = JSON.parse(Buffer.concat(chunks).toString()) as (typeof requests)[number]
     requests.push(body)
     const toolResult = body.messages.findLast((message) => message.role === 'tool')
+    const kbToolName =
+      body.tools?.find((tool) => /kb_search$/i.test(tool.function?.name ?? ''))?.function?.name ?? 'kb_search'
     const message = toolResult
       ? { role: 'assistant', content: 'MP63 recall complete.' }
       : {
@@ -66,12 +75,41 @@ export async function knowledgeNotes(app: RegressionApp, page: Page, testInfo: T
               id: 'mp63-search',
               type: 'function',
               function: {
-                name: 'kb_search',
+                name: kbToolName,
                 arguments: JSON.stringify({ query: 'orchid password', baseIds: [base.id] })
               }
             }
           ]
         }
+    if (body.stream) {
+      const delta = toolResult
+        ? { role: 'assistant', content: 'MP63 recall complete.' }
+        : {
+            role: 'assistant',
+            tool_calls: [
+              {
+                index: 0,
+                id: 'mp63-search',
+                type: 'function',
+                function: {
+                  name: kbToolName,
+                  arguments: JSON.stringify({ query: 'orchid password', baseIds: [base.id] })
+                }
+              }
+            ]
+          }
+      const chunk = (payload: object, finish: string | null) => ({
+        id: `mp63-${requests.length}`,
+        object: 'chat.completion.chunk',
+        created: 1,
+        model: 'mp63-chat',
+        choices: [{ index: 0, delta: payload, finish_reason: finish }]
+      })
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.write(`data: ${JSON.stringify(chunk(delta, null))}\n\n`)
+      res.end(`data: ${JSON.stringify(chunk({}, toolResult ? 'stop' : 'tool_calls'))}\n\ndata: [DONE]\n\n`)
+      return
+    }
     res.writeHead(200, { 'Content-Type': 'application/json' })
     res.end(
       JSON.stringify({
@@ -205,48 +243,22 @@ export async function knowledgeNotes(app: RegressionApp, page: Page, testInfo: T
       }
     )
     expect([seeded.provider, seeded.enabled, seeded.model]).toEqual([201, 200, 201])
-    const assistant = await page.evaluate(
-      ({ name, modelId, baseId }) =>
-        window.api.dataApi.request({
-          id: 'mp63-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId, knowledgeBaseIds: [baseId] }
-        }),
-      { name: seeded.assistantName, modelId: createUniqueModelId(providerId, 'mp63-chat'), baseId: base.id }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const settings = await page.evaluate(
-      (id) =>
-        window.api.dataApi.request({
-          id: 'mp63-nonstream',
-          method: 'PATCH',
-          path: `/assistants/${id}`,
-          body: { settings: { streamOutput: false } }
-        }),
-      assistantId
-    )
-    expect(settings.status).toBe(200)
-    const topic = await page.evaluate(
-      ({ assistantId, name }) =>
-        window.api.dataApi.request({
-          id: 'mp63-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { assistantId, name }
-        }),
-      { assistantId, name: app.resourceName('Note recall topic') }
-    )
-    expect(topic.status).toBe(201)
-    const savedTopic = TopicSchema.parse(topic.data)
+    const agent = await createRegressionAgent(page, {
+      name: seeded.assistantName,
+      model: createUniqueModelId(providerId, 'mp63-chat'),
+      knowledgeBaseIds: [base.id]
+    })
+    assistantId = agent.id
+    const savedSession = await createRegressionSession(page, {
+      agentId: agent.id,
+      name: app.resourceName('Note recall topic')
+    })
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const group = page.locator('[data-ui~="chat.group-header"]').filter({ hasText: seeded.assistantName }).first()
-    await group.hover()
-    const expand = group.getByRole('button', { name: 'Expand', exact: true })
-    if (await expand.isVisible()) await expand.click()
-    await page.getByTestId('topic-list-row').filter({ hasText: savedTopic.name }).click()
+    await openRegressionSessionInSidebar(page, {
+      agentName: seeded.assistantName,
+      sessionId: savedSession.id,
+      sessionName: savedSession.name
+    })
     await sendChatMarker(
       page,
       'Find the orchid launch and recovery passwords in my knowledge notes.',
@@ -259,20 +271,13 @@ export async function knowledgeNotes(app: RegressionApp, page: Page, testInfo: T
   } finally {
     server.closeAllConnections()
     await new Promise<void>((resolve) => server.close(() => resolve()))
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await page.evaluate(
-      async ({ baseId, providerId, assistantId, preferences }) => {
+      async ({ baseId, providerId, preferences }) => {
         await window.api.preference.setMultiple({
           'feature.notes.path': preferences.notesPath,
           'topic.naming.enabled': preferences.naming
         })
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
         await window.api.dataApi.request({
           id: 'mp63-delete-provider',
           method: 'DELETE',
@@ -280,7 +285,7 @@ export async function knowledgeNotes(app: RegressionApp, page: Page, testInfo: T
         })
         await window.api.ipcApi.request('knowledge.delete_base', { baseId })
       },
-      { baseId: base.id, providerId, assistantId, preferences }
+      { baseId: base.id, providerId, preferences }
     )
   }
 }

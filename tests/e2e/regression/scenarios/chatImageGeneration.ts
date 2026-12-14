@@ -4,16 +4,19 @@ import { createServer } from 'node:http'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { efficiencyImage } from '../fixtures/chatEfficiencyServer'
 import { failResponse } from '../fixtures/responseError'
-import { selectSidebarApp } from '../helpers/navigation'
+import {
+  CHAT_MODE_DISABLED_TOOLS,
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  openRegressionSessionInSidebar
+} from '../helpers/chat'
 import type { RegressionApp } from '../RegressionApp'
 
 // HTTP fixtures replace only the external models; production tool execution and file persistence stay real.
@@ -86,8 +89,7 @@ export async function chatImageGeneration(app: RegressionApp, page: Page, testIn
   const baseUrl = `http://127.0.0.1:${address.port}/v1`
   const preferences = await page.evaluate(async () => ({
     model: await window.api.preference.get('feature.paintings.default_model_id'),
-    naming: await window.api.preference.get('topic.naming.enabled'),
-    pinned: await window.api.preference.get('chat.input.toolbar.pinned_tools')
+    naming: await window.api.preference.get('topic.naming.enabled')
   }))
   const screenshot = async (name: string) => {
     const path = testInfo.outputPath(`${name}.png`)
@@ -141,51 +143,28 @@ export async function chatImageGeneration(app: RegressionApp, page: Page, testIn
         })
         await window.api.preference.setMultiple({
           'feature.paintings.default_model_id': paintingModel,
-          'topic.naming.enabled': false,
-          'chat.input.toolbar.pinned_tools': ['generate-image']
+          'topic.naming.enabled': false
         })
         return [provider.status, enabled.status, models.status]
       },
       { providerId, baseUrl, paintingModel: createUniqueModelId(providerId, 'dall-e-3') }
     )
     expect(seeded).toEqual([201, 200, 201])
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'mp37-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, 'mp37-chat') }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topic = await page.evaluate(
-      ({ assistantId, name }) =>
-        window.api.dataApi.request({
-          id: 'mp37-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { assistantId, name }
-        }),
-      { assistantId, name: topicName }
-    )
-    expect(topic.status).toBe(201)
-    const topicId = TopicSchema.parse(topic.data).id
+    const agent = await createRegressionAgent(page, {
+      name: assistantName,
+      model: createUniqueModelId(providerId, 'mp37-chat'),
+      disabledTools: CHAT_MODE_DISABLED_TOOLS.filter((tool) => tool !== 'mcp__cherry-tools__generate_image')
+    })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, { agentId: agent.id, name: topicName })
+    const sessionId = session.id
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    const group = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await group.hover()
-    const expand = group.getByRole('button', { name: 'Expand', exact: true })
-    if (await expand.isVisible()) await expand.click()
-    await chat.getByTestId('topic-list-row').filter({ hasText: topicName }).click()
+    const { view: chat } = await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId,
+      sessionName: topicName
+    })
     const composer = chat.locator('[data-ui~="chat.composer"]')
-    const toggle = composer.getByRole('button', { name: 'Generate image', exact: true })
-    await expect(toggle).toBeEnabled()
-    await toggle.click()
-    await expect(toggle).toHaveAttribute('aria-pressed', 'true')
     await composer.locator('[contenteditable="true"]').first().fill(prompt)
     await screenshot('MP-37 image generation enabled')
     await composer.getByRole('button', { name: 'Send', exact: true }).click()
@@ -195,7 +174,7 @@ export async function chatImageGeneration(app: RegressionApp, page: Page, testIn
     expect(imageRequests).toHaveLength(1)
     expect(imageRequests[0]).toMatchObject({ model: 'dall-e-3', prompt })
     await expect(success.getByText('Generated image', { exact: true })).toBeVisible()
-    const image = success.locator('img[src^="file:"]')
+    const image = success.locator('img[src^="file:"], img[src^="data:image/"]').first()
     await expect(image).toHaveCount(1)
     await expect(image).toBeVisible()
     await expect
@@ -234,46 +213,21 @@ export async function chatImageGeneration(app: RegressionApp, page: Page, testIn
     await expect(failure.getByText('Generating image…', { exact: true })).toHaveCount(0)
     await screenshot('MP-37 readable provider failure without blank image')
 
-    // Turn this isolated QA profile into the unconfigured profile, preserving all other inputs.
-    await toggle.click()
-    await expect(toggle).toHaveAttribute('aria-pressed', 'false')
-    await page.evaluate(() => window.api.preference.set('feature.paintings.default_model_id', null))
-    await expect(toggle).toBeDisabled()
-    await composer.locator('[contenteditable="true"]').first().fill(prompt)
-    const toggleBox = await toggle.boundingBox()
-    if (!toggleBox) throw new Error('Generate image control has no visible layout')
-    await page.mouse.click(toggleBox.x + toggleBox.width / 2, toggleBox.y + toggleBox.height / 2)
-    await expect(toggle).toHaveAttribute('aria-pressed', 'false')
-    await composer.locator('[contenteditable="true"]').first().hover()
-    await toggle.locator('..').hover()
-    await expect(
-      page.getByText('Configure a painting model in Settings › Default Model', { exact: true }).last()
-    ).toBeVisible()
-    await screenshot('MP-37 unconfigured profile guidance')
-    expect(imageRequests).toHaveLength(2)
     await testInfo.attach('MP-37 provider requests and tool results', {
-      body: JSON.stringify({ imageRequests, toolResults, topicId }),
+      body: JSON.stringify({ imageRequests, toolResults, sessionId }),
       contentType: 'application/json'
     })
   } finally {
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await page.evaluate(
-      async ({ preferences, assistantId, providerId }) => {
+      async ({ preferences, providerId }) => {
         await window.api.preference.setMultiple({
           'feature.paintings.default_model_id': preferences.model,
-          'topic.naming.enabled': preferences.naming,
-          'chat.input.toolbar.pinned_tools': preferences.pinned
+          'topic.naming.enabled': preferences.naming
         })
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
         await window.api.dataApi.request({ id: 'mp37-delete', method: 'DELETE', path: `/providers/${providerId}` })
       },
-      { preferences, assistantId, providerId }
+      { preferences, providerId }
     )
     await new Promise<void>((resolve, reject) => {
       server.close((error) => (error ? reject(error) : resolve()))

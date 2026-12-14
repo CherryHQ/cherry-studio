@@ -2,17 +2,20 @@ import { writeFile } from 'node:fs/promises'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
 import { createUniqueModelId, type Model } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
 import type { IpcResult } from '@shared/ipc/errors/IpcError'
 import type { OutputFor } from '@shared/ipc/types'
 import { isVisionModel } from '@shared/utils/model'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
-import { selectChatModel } from '../helpers/chat'
-import { selectSidebarApp } from '../helpers/navigation'
+import {
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  openRegressionSessionInSidebar,
+  selectChatModel
+} from '../helpers/chat'
 import type { RegressionApp } from '../RegressionApp'
 
 export async function imageAttachments(app: RegressionApp, page: Page, testInfo: TestInfo): Promise<void> {
@@ -127,43 +130,20 @@ export async function imageAttachments(app: RegressionApp, page: Page, testInfo:
       { providerId, modelId: visionModelId, textModelId }
     )
     expect(models.status).toBe(201)
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'mp32-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, visionModelId) }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topic = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({
-          id: 'mp32-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { name, assistantId }
-        }),
-      { name: topicName, assistantId }
-    )
-    expect(topic.status).toBe(201)
-    TopicSchema.parse(topic.data)
+    const agent = await createRegressionAgent(page, {
+      name: assistantName,
+      model: createUniqueModelId(providerId, visionModelId)
+    })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, { agentId: agent.id, name: topicName })
+    const sessionId = session.id
 
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    await expect(chat).toBeVisible({ timeout: 30_000 })
-    const assistantRow = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await expect(assistantRow).toBeVisible({ timeout: 30_000 })
-    await assistantRow.hover()
-    const expandButton = assistantRow.getByRole('button', { name: 'Expand', exact: true })
-    if (await expandButton.isVisible().catch(() => false)) await expandButton.click()
-    const topicRow = chat.getByTestId('topic-list-row').filter({ hasText: topicName })
-    await expect(topicRow).toBeVisible({ timeout: 30_000 })
-    await topicRow.click()
+    const { view: chat } = await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId,
+      sessionName: topicName
+    })
     await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText('MP32 Vision')
     const composer = chat.locator('[data-ui~="chat.composer"] [contenteditable="true"]').first()
     // Real PNG transport with fixture model output; no OCR model quality evidence.
@@ -215,8 +195,13 @@ export async function imageAttachments(app: RegressionApp, page: Page, testInfo:
       .poll(
         async () => {
           const result = await page.evaluate(
-            (id) => window.api.dataApi.request({ id: 'mp32-answer', method: 'GET', path: `/messages/${id}` }),
-            answerId
+            ({ sessionId, id }) =>
+              window.api.dataApi.request({
+                id: 'mp32-answer',
+                method: 'GET',
+                path: `/agent-sessions/${sessionId}/messages/${id}`
+              }),
+            { sessionId, id: answerId! }
           )
           expect(result.status).toBe(200)
           return (result.data as { status: string }).status
@@ -273,8 +258,13 @@ export async function imageAttachments(app: RegressionApp, page: Page, testInfo:
     await expect
       .poll(async () => {
         const result = await page.evaluate(
-          (id) => window.api.dataApi.request({ id: 'mp32-fallback-result', method: 'GET', path: `/messages/${id}` }),
-          fallbackId
+          ({ sessionId, id }) =>
+            window.api.dataApi.request({
+              id: 'mp32-fallback-result',
+              method: 'GET',
+              path: `/agent-sessions/${sessionId}/messages/${id}`
+            }),
+          { sessionId, id: fallbackId! }
         )
         expect(result.status).toBe(200)
         return (result.data as { status: string }).status
@@ -282,29 +272,22 @@ export async function imageAttachments(app: RegressionApp, page: Page, testInfo:
       .toBe('success')
     await attachScreenshot('MP-32 non-vision model reads System OCR text')
   } finally {
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await page.evaluate(
-      async ({ assistantId, providerId, preferences }) => {
+      async ({ providerId, preferences }) => {
         await window.api.preference.setMultiple({
           'app.language': preferences.language,
           'feature.file_processing.default_image_to_text': preferences.ocr,
           'topic.naming.enabled': preferences.namingEnabled,
           'menu.presentation_mode': preferences.menuMode
         })
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
         await window.api.dataApi.request({
           id: `${providerId}-delete`,
           method: 'DELETE',
           path: `/providers/${providerId}`
         })
       },
-      { assistantId, providerId, preferences }
+      { providerId, preferences }
     )
   }
 }

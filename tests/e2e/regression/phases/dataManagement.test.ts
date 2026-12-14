@@ -4,11 +4,9 @@ import { join } from 'node:path'
 
 import JSZip from 'jszip'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
-import type { BranchMessagesResponse } from '@shared/data/types/message'
+import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
+import { AgentSessionEntitySchema } from '@shared/data/api/schemas/agentSessions'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { caseDefinition } from '../../../../scripts/e2e/regression/cases'
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
@@ -18,7 +16,14 @@ import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/scre
 import { chooseNativeFile, dismissNativeMessageBox } from '../../../../scripts/e2e/regression/systemAutomation'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
 import { test, expect } from '../fixture'
-import { sendChatMarker } from '../helpers/chat'
+import {
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  deleteRegressionSessionsPermanently,
+  findAgentGroupHeader,
+  sendChatMarker
+} from '../helpers/chat'
 import { selectSidebarApp, showConversationSidebar } from '../helpers/navigation'
 import { openSettingsSection } from '../helpers/settings'
 import { revealVirtualized } from '../helpers/virtualList'
@@ -100,23 +105,21 @@ test(...caseDefinition('MP-115'), async ({ app, mainWindow: page }, testInfo) =>
       { providerId, baseUrl: server.baseUrl, modelId: server.modelId }
     )
     expect(providerStatuses).toEqual([201, 200, 201])
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'mp115-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, server.modelId) }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
+    const uniqueModelId = createUniqueModelId(providerId, server.modelId)
+    const agent = await createRegressionAgent(page, { name: assistantName, model: uniqueModelId })
+    assistantId = agent.id
+    await createRegressionSession(page, {
+      agentId: assistantId,
+      name: app.resourceName('Backup history'),
+      model: uniqueModelId
+    })
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const group = page.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
+    await selectSidebarApp(page, 'Work')
+    const view = page.locator('[data-ui~="agent.view"]:visible')
+    await showConversationSidebar(view)
+    const group = findAgentGroupHeader(view, assistantName)
     await group.hover()
-    await group.getByRole('button', { name: 'New Chat', exact: true }).press('Enter')
+    await group.getByRole('button', { name: 'New task', exact: true }).press('Enter')
     await Promise.all([
       sendChatMarker(page, 'MP115 preserve this conversation in the backup.', 'MP115 backup history ready.'),
       server.nextRequest().then((request) => request.complete('MP115 backup history ready.'))
@@ -189,7 +192,7 @@ test(...caseDefinition('MP-115'), async ({ app, mainWindow: page }, testInfo) =>
       contentType: 'application/json'
     })
 
-    await selectSidebarApp(page, 'Chat')
+    await selectSidebarApp(page, 'Work')
     await page
       .locator('[data-ui~="chat.composer"] [contenteditable="true"]')
       .first()
@@ -215,20 +218,13 @@ test(...caseDefinition('MP-115'), async ({ app, mainWindow: page }, testInfo) =>
   } finally {
     await server.close()
     await page.keyboard.press('Escape')
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await page.evaluate(
-      async ({ previous, assistantId, providerId }) => {
+      async ({ previous, providerId }) => {
         await window.api.preference.setMultiple(previous)
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
         await window.api.dataApi.request({ id: 'mp115-cleanup', method: 'DELETE', path: `/providers/${providerId}` })
       },
-      { previous, assistantId, providerId }
+      { previous, providerId }
     )
   }
 })
@@ -259,37 +255,17 @@ test(...caseDefinition('MP-116'), async ({ app, mainWindow: page }, testInfo) =>
       'topic.naming.enabled': false
     })
   }, backupDir)
-  const assistant = await page.evaluate(
-    (name) =>
-      window.api.dataApi.request({
-        id: 'mp116-assistant',
-        method: 'POST',
-        path: '/assistants',
-        body: { name }
-      }),
-    assistantName
-  )
-  expect(assistant.status).toBe(201)
-  const assistantId = AssistantSchema.parse(assistant.data).id
-  const topic = await page.evaluate(
-    ({ name, assistantId }) =>
-      window.api.dataApi.request({
-        id: 'mp116-topic',
-        method: 'POST',
-        path: '/topics',
-        body: { name, assistantId }
-      }),
-    { name: topicName, assistantId }
-  )
-  expect(topic.status).toBe(201)
-  const topicId = TopicSchema.parse(topic.data).id
+  const agent = await createRegressionAgent(page, { name: assistantName })
+  const assistantId = agent.id
+  const session = await createRegressionSession(page, { agentId: assistantId, name: topicName })
+  const topicId = session.id
   const readTopic = () =>
     page.evaluate(
       (id) =>
         window.api.dataApi.request({
           id: 'mp116-read',
           method: 'GET',
-          path: `/topics/${id}`
+          path: `/agent-sessions/${id}`
         }),
       topicId
     )
@@ -313,14 +289,10 @@ test(...caseDefinition('MP-116'), async ({ app, mainWindow: page }, testInfo) =>
     await writeFile(join(backupDir, 'MP-116-newer.zip'), await zip.generateAsync({ type: 'nodebuffer' }))
     await writeFile(join(backupDir, 'MP-116-broken.zip'), 'This is not a ZIP backup')
 
-    await page.evaluate(async (topicId) => {
-      const permanentlyDeletedTopics = (await window.api.ipcApi.request('trash.topic.delete_permanently', {
-        topicIds: [topicId]
-      })) as IpcResult<{ deletedCount: number }>
-      if (!permanentlyDeletedTopics.ok || permanentlyDeletedTopics.data.deletedCount !== new Set([topicId]).size)
-        throw new Error('cleanup left case topics in the trash')
+    await deleteRegressionSessionsPermanently(page, [topicId])
+    await page.evaluate(async () => {
       await window.api.preference.set('topic.naming.enabled', true)
-    }, topicId)
+    })
     expect((await readTopic()).status).toBe(404)
     expect(await page.evaluate(() => window.api.preference.get('topic.naming.enabled'))).toBe(true)
     await page.getByRole('button', { name: /^(Restore|Restore from Local)$/ }).click()
@@ -439,14 +411,18 @@ test(...caseDefinition('MP-116'), async ({ app, mainWindow: page }, testInfo) =>
       // The packaged build relaunches itself; take ownership of the replacement before asserting.
       page = await app.adoptRelaunch()
     }
-    await selectSidebarApp(page, 'Chat')
+    await selectSidebarApp(page, 'Work')
     await expect(page.locator('#app-sidebar')).toBeVisible()
     const restored = await readTopic()
     expect(restored.status).toBe(200)
-    expect(TopicSchema.parse(restored.data)).toMatchObject({ id: topicId, name: topicName, assistantId })
+    expect(AgentSessionEntitySchema.parse(restored.data)).toMatchObject({
+      id: topicId,
+      name: topicName,
+      agentId: assistantId
+    })
     expect(await page.evaluate(() => window.api.preference.get('topic.naming.enabled'))).toBe(false)
-    const topics = await showConversationSidebar(page.locator('[data-ui~="chat.view"]:visible').first())
-    const header = topics.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
+    const topics = await showConversationSidebar(page.locator('[data-ui~="agent.view"]:visible').first())
+    const header = findAgentGroupHeader(topics, assistantName)
     await header.hover()
     const expand = header.getByRole('button', { name: 'Expand', exact: true })
     if (await expand.isVisible()) await expand.click()
@@ -473,26 +449,20 @@ test(...caseDefinition('MP-116'), async ({ app, mainWindow: page }, testInfo) =>
     if (!page.isClosed()) {
       let cleanupTimer: ReturnType<typeof setTimeout> | undefined
       try {
-        const cleanup = page.evaluate(
-          async ({ assistantId, originalPreferences }) => {
-            await window.api.preference.setMultiple({
-              'data.backup.local.dir': originalPreferences.dir,
-              'data.backup.local.auto_sync': originalPreferences.autoSync,
-              'data.backup.local.skip_backup_file': originalPreferences.slim,
-              'topic.naming.enabled': originalPreferences.naming
-            })
-            const permanentlyDeletedAssistant2 = (await window.api.ipcApi.request(
-              'trash.assistant.delete_permanently',
-              {
-                assistantId,
-                deleteTopics: true
-              }
-            )) as IpcResult<{ deleted: boolean }>
-            if (!permanentlyDeletedAssistant2.ok || !permanentlyDeletedAssistant2.data.deleted)
-              throw new Error('cleanup left the case assistant in the trash')
-          },
-          { assistantId, originalPreferences }
-        )
+        const cleanup = (async () => {
+          await page.evaluate(
+            async ({ originalPreferences }) => {
+              await window.api.preference.setMultiple({
+                'data.backup.local.dir': originalPreferences.dir,
+                'data.backup.local.auto_sync': originalPreferences.autoSync,
+                'data.backup.local.skip_backup_file': originalPreferences.slim,
+                'topic.naming.enabled': originalPreferences.naming
+              })
+            },
+            { originalPreferences }
+          )
+          await deleteRegressionAgentPermanently(page, assistantId)
+        })()
         if (app.record.platform === 'windows') {
           await Promise.race([
             cleanup,
@@ -661,31 +631,32 @@ test(...caseDefinition('MP-120'), async ({ app, mainWindow: page }, testInfo) =>
   }
   const readState = () =>
     page.evaluate(async () => {
-      const assistants = await window.api.dataApi.request({
-        id: 'mp120-assistants',
+      const agents = await window.api.dataApi.request({
+        id: 'mp120-agents',
         method: 'GET',
-        path: '/assistants',
+        path: '/agents',
         params: { limit: 200 }
       })
-      const topics = await window.api.dataApi.request({
-        id: 'mp120-topics',
+      const sessions = await window.api.dataApi.request({
+        id: 'mp120-sessions',
         method: 'GET',
-        path: '/topics',
+        path: '/agent-sessions',
         params: { limit: 200 }
       })
-      if (assistants.status !== 200 || topics.status !== 200) throw new Error('Cannot read import state')
-      const a = assistants.data as { items: { id: string; name: string }[]; total: number }
-      const t = topics.data as { items: { id: string; name: string; assistantId?: string }[]; nextCursor?: string }
+      if (agents.status !== 200 || sessions.status !== 200) throw new Error('Cannot read import state')
+      const a = agents.data as { items: { id: string; name: string }[]; total: number }
+      const t = sessions.data as { items: { id: string; name: string; agentId?: string }[]; nextCursor?: string }
       if (a.total > a.items.length || t.nextCursor) throw new Error('Import state exceeds one page')
       const messages = await Promise.all(
-        t.items.map(async (topic) => {
+        t.items.map(async (session) => {
           const response = await window.api.dataApi.request({
-            id: `mp120-messages-${topic.id}`,
+            id: `mp120-messages-${session.id}`,
             method: 'GET',
-            path: `/topics/${topic.id}/messages`
+            path: `/agent-sessions/${session.id}/messages`,
+            params: { limit: 200 }
           })
           if (response.status !== 200) throw new Error('Cannot read imported messages')
-          return { topicId: topic.id, data: response.data }
+          return { topicId: session.id, data: response.data }
         })
       )
       return { assistants: a.items, topics: t.items, messages }
@@ -730,15 +701,13 @@ test(...caseDefinition('MP-120'), async ({ app, mainWindow: page }, testInfo) =>
       importedIds.push(...newAssistants.map((a) => a.id))
       expect(newAssistants).toHaveLength(1)
       expect(newAssistants[0].name).toBe(`${source} Import`)
-      const topics = after.topics.filter((t) => t.assistantId === newAssistants[0].id)
+      const topics = after.topics.filter((t) => t.agentId === newAssistants[0].id)
       expect(topics.map((t) => t.name).sort()).toEqual(fixtures.conversations.map((c) => c.name).sort())
-      await selectSidebarApp(page, 'Chat')
-      const chat = page.locator('[data-ui~="chat.view"]:visible')
+      await selectSidebarApp(page, 'Work')
+      const chat = page.locator('[data-ui~="agent.view"]:visible')
+      await showConversationSidebar(chat)
       const scroller = chat.locator('[data-virtual-scrolling]').first()
-      const header = chat
-        .locator('[data-ui~="chat.group-header"]')
-        .filter({ hasText: `${source} Import` })
-        .first()
+      const header = findAgentGroupHeader(chat, `${source} Import`)
       await revealVirtualized(page, scroller, header)
       await expect(header).toBeVisible()
       await header.hover()
@@ -746,20 +715,26 @@ test(...caseDefinition('MP-120'), async ({ app, mainWindow: page }, testInfo) =>
       if (await expand.isVisible()) await expand.click()
       for (const conversation of fixtures.conversations) {
         const topic = topics.find((t) => t.name === conversation.name)!
-        const stored = after.messages.find((m) => m.topicId === topic.id)!.data as BranchMessagesResponse
+        const stored = after.messages.find((m) => m.topicId === topic.id)!.data as {
+          items: AgentSessionMessageEntity[]
+          nextCursor?: string
+        }
         expect(stored.nextCursor).toBeUndefined()
         expect(
-          stored.items.map(({ message }) => ({
-            role: message.role,
-            parts: message.data.parts
-          }))
+          stored.items
+            .slice()
+            .reverse()
+            .map((message) => ({
+              role: message.role,
+              parts: message.data.parts
+            }))
         ).toEqual(
           conversation.messages.map((text, i) => ({
             role: i % 2 ? 'assistant' : 'user',
-            parts: [{ type: 'text', text }]
+            parts: [expect.objectContaining({ type: 'text', text })]
           }))
         )
-        const topicRow = chat.getByTestId('topic-list-row').filter({ hasText: conversation.name })
+        const topicRow = chat.getByTestId('agent-session-row').filter({ hasText: conversation.name })
         await revealVirtualized(page, scroller, topicRow)
         await topicRow.click()
         const messages = page.locator('[data-ui~="chat.message"][data-message-id]:visible')
@@ -785,14 +760,7 @@ test(...caseDefinition('MP-120'), async ({ app, mainWindow: page }, testInfo) =>
       ...current.assistants.filter((a) => !original.assistants.some((old) => old.id === a.id)).map((a) => a.id)
     ])
     for (const assistantId of ids) {
-      await page.evaluate(async (assistantId) => {
-        const permanentlyDeletedAssistant3 = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-          assistantId,
-          deleteTopics: true
-        })) as IpcResult<{ deleted: boolean }>
-        if (!permanentlyDeletedAssistant3.ok || !permanentlyDeletedAssistant3.data.deleted)
-          throw new Error('cleanup left the case assistant in the trash')
-      }, assistantId)
+      await deleteRegressionAgentPermanently(page, assistantId)
     }
   }
 })

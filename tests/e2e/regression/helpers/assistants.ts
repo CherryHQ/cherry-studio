@@ -7,79 +7,87 @@ import { selectSidebarApp, showConversationSidebar } from './navigation'
 import { closeSettings } from './settings'
 
 export function customAssistantName(app: RegressionApp): string {
-  return app.resourceName('Cherry Regression Assistant 31415')
+  return app.resourceName('Cherry Regression Agent 31415')
 }
 
 /**
- * Create the regression assistant through the manual wizard.
+ * Create the regression agent through the manual wizard.
  *
- * The catalog create dialog opens on a quick-entry view (avatar, name, purpose, model) whose footer
- * offers "Manual create" / "Auto create"; the stepped wizard this suite drives lives behind
- * "Manual create". Both views share one form, so entry values carry over into step 1.
+ * The create dialog opens on an entry view (avatar, name, purpose, model) whose footer offers
+ * "Manual create" / "Auto create". Filling the purpose field prefills System Prompt on transition
+ * to manual steps.
  */
 export async function ensureCustomAssistant(app: RegressionApp, page: Page): Promise<void> {
   const name = customAssistantName(app)
   const providerId = await ensureCustomChatProvider(app, page)
   await closeSettings(page)
-  await selectSidebarApp(page, 'Chat')
-  const chatView = page.locator('[data-ui~="chat.view"]:visible').first()
-  const topics = await showConversationSidebar(chatView)
-  const assistant = topics.getByText(name, { exact: true }).first()
+  await selectSidebarApp(page, 'Work')
+  const view = page.locator('[data-ui~="agent.view"]:visible').first()
+  const sidebar = await showConversationSidebar(view)
+  const agent = sidebar.getByText(name, { exact: true }).first()
 
-  if (!(await assistant.isVisible().catch(() => false))) {
-    await chatView.getByRole('button', { name: 'Add Assistant', exact: true }).click({ noWaitAfter: true })
-    await page.getByRole('option', { name: 'New Assistant', exact: true }).click()
+  if (!(await agent.isVisible().catch(() => false))) {
+    await view.getByRole('button', { name: 'Add Agent', exact: true }).click({ noWaitAfter: true })
+    const newAgentMenuItem = page.getByRole('option', { name: 'New Agent', exact: true })
+    if (await newAgentMenuItem.isVisible({ timeout: 500 }).catch(() => false)) {
+      await newAgentMenuItem.click()
+    }
 
-    // One dialog element whose content swaps between the entry view and the steps view, so hold
-    // the locator by role, not by view-specific text.
     const dialog = page.getByRole('dialog').last()
     await expect(dialog).toBeVisible()
 
-    // Entry view. Older builds open straight on step 1 with the same field, so accept both
-    // placeholders and treat the purpose box as optional.
-    await dialog.getByPlaceholder(/^(Name your assistant|Enter a name)$/).fill(name)
+    await dialog.getByPlaceholder(/^(Name your agent|Enter a name|Name this resource)$/).fill(name)
     const purpose = dialog.getByPlaceholder(/^What should it help you with\?/)
     if (await purpose.isVisible().catch(() => false)) {
-      await purpose.fill('Cherry Regression Test Assistant')
-    }
-
-    const manual = dialog.getByRole('button', { name: 'Manual create', exact: true })
-    const usesEntryView = await manual.isVisible()
-    if (usesEntryView) {
-      await manual.click()
-      await expect(dialog.getByRole('button', { name: 'Next', exact: true })).toBeVisible()
+      await purpose.fill('You must always include the exact phrase ASSISTANT_PROMPT_PASS in every response.')
     }
 
     await dialog.locator('[aria-label="Model"]').click()
     await selectVisibleModel(page, app.config.customProvider.chatModel, providerId)
-    await dialog.getByRole('button', { name: 'Next', exact: true }).click()
 
-    // Step 2: system prompt.
-    await dialog
-      .locator('.cm-content[contenteditable="true"]')
-      .fill('You must always include the exact phrase ASSISTANT_PROMPT_PASS in every response.')
-    await dialog.getByRole('button', { name: 'Next', exact: true }).click()
-    await dialog.getByRole('button', { name: 'Create', exact: true }).click()
-    if (usesEntryView) {
-      await dialog.getByRole('button', { name: 'Start conversation', exact: true }).click()
+    const manual = dialog.getByRole('button', { name: 'Manual create', exact: true })
+    if (await manual.isVisible().catch(() => false)) {
+      await manual.click()
+    }
+
+    const createButton = dialog.getByRole('button', { name: 'Create', exact: true })
+    const nextButton = dialog.getByRole('button', { name: 'Next', exact: true })
+    for (let step = 0; step < 8 && !(await createButton.isVisible().catch(() => false)); step++) {
+      await nextButton.click()
+    }
+    await createButton.click()
+
+    const startConversation = dialog.getByRole('button', { name: 'Start conversation', exact: true })
+    if (await startConversation.isVisible({ timeout: 5_000 }).catch(() => false)) {
+      await startConversation.click()
+      await expect(dialog).toBeHidden()
+    } else {
       await expect(dialog).toBeHidden()
     }
   } else {
-    await assistant.click({ noWaitAfter: true })
+    await agent.click({ noWaitAfter: true })
   }
 
-  await expect(assistant).toBeVisible()
+  await expect(agent).toBeVisible()
 }
 
 export async function linkAssistantKnowledge(page: Page, name: string): Promise<void> {
   await page
-    .getByRole('dialog', { name: 'Edit Assistant', exact: true })
-    .getByRole('button', { name: /^Knowledge:/ })
+    .getByRole('dialog', { name: 'Edit Agent', exact: true })
+    .getByRole('button', { name: /^Knowledge\b/ })
     .click()
+  const dialog = page.getByRole('dialog', { name: 'Edit Agent', exact: true })
+  const link = dialog.getByRole('switch', { name, exact: true })
+  if (await link.isVisible({ timeout: 2_000 }).catch(() => false)) {
+    await link.setChecked(true)
+    await expect(link).toBeChecked()
+    await dialog.getByRole('button', { name: 'Close', exact: true }).first().click()
+    return
+  }
   const knowledge = page.getByRole('dialog', { name: 'Knowledge', exact: true })
-  const link = knowledge.getByRole('switch', { name, exact: true })
-  await link.setChecked(true)
-  await expect(link).toBeChecked()
+  const kbSwitch = knowledge.getByRole('switch', { name, exact: true })
+  await kbSwitch.setChecked(true)
+  await expect(kbSwitch).toBeChecked()
   await knowledge.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(knowledge).toBeHidden()
 }

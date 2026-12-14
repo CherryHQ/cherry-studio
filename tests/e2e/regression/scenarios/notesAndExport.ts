@@ -4,15 +4,20 @@ import { join, resolve } from 'node:path'
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
 import { createUniqueModelId } from '@shared/data/types/model'
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { chooseNativeFile } from '../../../../scripts/e2e/regression/systemAutomation'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
-import { openAttachmentPicker, submitChatMarker } from '../helpers/chat'
+import {
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  openAttachmentPicker,
+  openRegressionSessionInSidebar,
+  submitChatMarker
+} from '../helpers/chat'
 import { selectSidebarApp } from '../helpers/navigation'
-import { revealVirtualized } from '../helpers/virtualList'
 import type { RegressionApp } from '../RegressionApp'
 
 export async function notesAndExport(app: RegressionApp, initialPage: Page, testInfo: TestInfo): Promise<void> {
@@ -96,13 +101,13 @@ export async function notesAndExport(app: RegressionApp, initialPage: Page, test
     await language.getByRole('option', { name: 'python', exact: true }).click()
     await expect.poll(() => readFile(join(notesDirectory, `${title}.md`), 'utf8')).toContain('```python')
     await page.evaluate(() => window.api.preference.set('feature.notes.default_edit_mode', 'preview'))
-    await selectSidebarApp(page, 'Chat')
+    await selectSidebarApp(page, 'Work')
     await openNote()
     await screenshot('MP-11 saved note reopened')
 
     // Mock supplies deterministic content; the real UI, persistence and exporter remain under test.
-    const setup = await page.evaluate(
-      async ({ providerId, baseUrl, modelId, assistantName, topicName, uniqueModel }) => {
+    const setupStatuses = await page.evaluate(
+      async ({ providerId, baseUrl, modelId }) => {
         const request = window.api.dataApi.request
         const provider = await request({
           id: 'mp11-provider',
@@ -130,47 +135,27 @@ export async function notesAndExport(app: RegressionApp, initialPage: Page, test
             { providerId, modelId, endpointTypes: ['openai-chat-completions'], inputModalities: ['text', 'image'] }
           ]
         })
-        const assistant = await request({
-          id: 'mp11-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name: assistantName, modelId: uniqueModel }
-        })
-        const assistantId = (assistant.data as { id: string }).id
-        const topic = await request({
-          id: 'mp11-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { name: topicName, assistantId }
-        })
-        return {
-          statuses: [provider.status, enabled.status, model.status, assistant.status, topic.status],
-          assistantId
-        }
+        return [provider.status, enabled.status, model.status]
       },
       {
         providerId,
         baseUrl: server.baseUrl,
-        modelId: server.modelId,
-        assistantName,
-        topicName,
-        uniqueModel: createUniqueModelId(providerId, server.modelId)
+        modelId: server.modelId
       }
     )
-    assistantId = setup.assistantId
-    expect(setup.statuses).toEqual([201, 200, 201, 201, 201])
+    expect(setupStatuses).toEqual([201, 200, 201])
+    const agent = await createRegressionAgent(page, {
+      name: assistantName,
+      model: createUniqueModelId(providerId, server.modelId)
+    })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, { agentId: agent.id, name: topicName })
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    const showSidebar = chat.getByRole('button', { name: 'Show Sidebar', exact: true })
-    if (await showSidebar.isVisible()) await showSidebar.click()
-    const group = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await revealVirtualized(page, chat.locator('[data-virtual-scrolling]').first(), group)
-    await group.hover()
-    const expand = group.getByRole('button', { name: 'Expand', exact: true })
-    if (await expand.isVisible()) await expand.click()
-    const topicRow = chat.getByTestId('topic-list-row').filter({ hasText: topicName })
-    await topicRow.click()
+    const { view: chat, row: topicRow } = await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId: session.id,
+      sessionName: topicName
+    })
     const imageName = 'mp11-export-image.png'
     const imagePath = join(app.paths.fixtures, imageName)
     await writeFile(imagePath, Buffer.from(png, 'base64'))
@@ -240,7 +225,7 @@ export async function notesAndExport(app: RegressionApp, initialPage: Page, test
       await rm(exportDirectory, { recursive: true, force: true })
       await mkdir(exportDirectory, { recursive: true })
       await page.evaluate((path) => window.api.preference.set('data.export.markdown.path', path), exportDirectory)
-      await selectSidebarApp(page, 'Chat')
+      await selectSidebarApp(page, 'Work')
       await topicRow.click({ button: 'right' })
       await page.getByRole('menuitem', { name: 'Export', exact: true }).hover()
       await page.getByRole('menuitem', { name: 'Export as Markdown', exact: true }).click()
@@ -319,8 +304,9 @@ export async function notesAndExport(app: RegressionApp, initialPage: Page, test
     await screenshot('MP-11 persisted and editable after restart')
   } finally {
     await server.close()
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await page.evaluate(
-      async ({ original, assistantId, providerId }) => {
+      async ({ original, providerId }) => {
         await window.api.preference.setMultiple({
           'feature.notes.path': original.path,
           'feature.notes.default_view_mode': original.view,
@@ -329,16 +315,9 @@ export async function notesAndExport(app: RegressionApp, initialPage: Page, test
           'topic.naming.enabled': original.naming,
           'menu.presentation_mode': original.menu
         })
-        if (assistantId) {
-          const deleted = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<unknown>
-          if (!deleted.ok) throw new Error(deleted.error.message)
-        }
         await window.api.dataApi.request({ id: 'mp11-delete', method: 'DELETE', path: `/providers/${providerId}` })
       },
-      { original, assistantId, providerId }
+      { original, providerId }
     )
   }
 }

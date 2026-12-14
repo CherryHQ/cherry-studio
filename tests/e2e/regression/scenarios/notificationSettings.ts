@@ -3,11 +3,7 @@ import { writeFile } from 'node:fs/promises'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
-import type { BranchMessagesResponse } from '@shared/data/types/message'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import {
@@ -25,6 +21,13 @@ import {
 } from '../../../../scripts/e2e/regression/systemAutomation'
 import { cleanupWindowsNotificationShortcut } from '../../../../scripts/e2e/regression/windowsNotificationShortcut'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
+import {
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  openRegressionSessionInSidebar,
+  readSessionMessages
+} from '../helpers/chat'
 import { selectSidebarApp } from '../helpers/navigation'
 import { openSettingsSection } from '../helpers/settings'
 import { inspectStartup } from '../helpers/startupInspection'
@@ -156,46 +159,22 @@ export async function notificationSettings(app: RegressionApp, initialPage: Page
       { providerId, modelId: server.modelId }
     )
     expect(models.status).toBe(201)
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'notification-settings-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, server.modelId) }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topic = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({
-          id: 'notification-settings-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { name, assistantId }
-        }),
-      { name: topicName, assistantId }
-    )
-    expect(topic.status).toBe(201)
-    const topicId = TopicSchema.parse(topic.data).id
+    const uniqueModelId = createUniqueModelId(providerId, server.modelId)
+    const agent = await createRegressionAgent(page, { name: assistantName, model: uniqueModelId })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, {
+      agentId: assistantId,
+      name: topicName,
+      model: uniqueModelId
+    })
+    const topicId = session.id
 
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    const topics = chat.locator('[data-ui~="chat.topic-list"]:visible').first()
-    const showSidebar = chat.getByRole('button', { name: 'Show Sidebar', exact: true })
-    await expect(topics.or(showSidebar).first()).toBeVisible({ timeout: 20_000 })
-    if (!(await topics.isVisible())) await showSidebar.click()
-    await expect(topics).toBeVisible({ timeout: 20_000 })
-    const assistantRow = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await expect(assistantRow).toBeVisible()
-    await assistantRow.hover()
-    const expand = assistantRow.getByRole('button', { name: 'Expand', exact: true })
-    if (await expand.isVisible().catch(() => false)) await expand.click()
-    const topicRow = chat.getByTestId('topic-list-row').filter({ hasText: topicName })
-    await topicRow.click()
+    const { view: chat, row: topicRow } = await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId: topicId,
+      sessionName: topicName
+    })
     await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText(server.modelId)
 
     for (const enabled of [true, false]) {
@@ -203,7 +182,7 @@ export async function notificationSettings(app: RegressionApp, initialPage: Page
         await openSettingsSection(page, 'Notifications')
         await page.locator('#setting-notifications-assistant-notification').getByRole('switch').setChecked(false)
         await expect.poll(readPreferences).toEqual([false, ...changed.slice(1)])
-        await selectSidebarApp(page, 'Chat')
+        await selectSidebarApp(page, 'Work')
         await topicRow.click()
       }
       const prompt = `MP-110 ${enabled ? 'enabled' : 'disabled'} ${Date.now()}`
@@ -245,26 +224,13 @@ export async function notificationSettings(app: RegressionApp, initialPage: Page
       await new Promise((resolve) => setTimeout(resolve, 1500))
       request.complete(answer)
       await expect
-        .poll(async () =>
-          page.evaluate(
-            async ({ topicId, answer }) => {
-              const response = await window.api.dataApi.request({
-                id: 'notification-read',
-                method: 'GET',
-                path: `/topics/${topicId}/messages`
-              })
-              if (response.status !== 200) throw new Error('Could not read completed conversation')
-              const branch = response.data as BranchMessagesResponse
-              return branch.items.some(
-                ({ message }) =>
-                  message.role === 'assistant' &&
-                  message.status === 'success' &&
-                  message.searchableText.includes(answer)
-              )
-            },
-            { topicId, answer }
+        .poll(async () => {
+          const messages = await readSessionMessages(page, topicId)
+          return messages.some(
+            (message) =>
+              message.role === 'assistant' && message.status === 'success' && message.searchableText.includes(answer)
           )
-        )
+        })
         .toBe(true)
       if (app.record.platform === 'windows') setWindowsNotificationCenterOpen(app.paths, true)
       if (enabled) {
@@ -304,7 +270,7 @@ export async function notificationSettings(app: RegressionApp, initialPage: Page
             { timeout: 10_000 }
           )
         }
-        await selectSidebarApp(page, 'Chat')
+        await selectSidebarApp(page, 'Work')
         await topicRow.click()
         await expect(chat.getByText(answer, { exact: true })).toBeVisible()
         await openSettingsSection(page, 'Notifications')
@@ -340,26 +306,21 @@ export async function notificationSettings(app: RegressionApp, initialPage: Page
     else restoreAppVisibility(app.record.electronPid)
     await page
       .evaluate(
-        async ({ keys, original, namingEnabled, assistantId, providerId }) => {
+        async ({ keys, original, namingEnabled, providerId }) => {
           for (const [index, key] of keys.entries()) await window.api.preference.set(key, original[index])
           await window.api.preference.set('topic.naming.enabled', namingEnabled)
-          if (assistantId) {
-            const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-              assistantId,
-              deleteTopics: true
-            })) as IpcResult<{ deleted: boolean }>
-            if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-              throw new Error('cleanup left the case assistant in the trash')
-          }
           await window.api.dataApi.request({
             id: 'notification-cleanup',
             method: 'DELETE',
             path: `/providers/${providerId}`
           })
         },
-        { keys, original, namingEnabled, assistantId, providerId }
+        { keys, original, namingEnabled, providerId }
       )
       .catch((error) => cleanupErrors.push(String(error)))
+    if (assistantId) {
+      await deleteRegressionAgentPermanently(page, assistantId).catch((error) => cleanupErrors.push(String(error)))
+    }
     expect
       .soft(cleanupErrors, 'Notification cleanup must restore the app without masking the original failure')
       .toEqual([])

@@ -182,7 +182,7 @@ export async function agentSessionList(app: RegressionApp, page: Page, testInfo:
           panels: [...document.querySelectorAll('[data-testid="resource-list-session"]')].map((panel) => ({
             visible: panel.getClientRects().length > 0,
             width: panel.getBoundingClientRect().width,
-            groupHeaders: panel.querySelectorAll('[data-ui~="chat.group-header"]').length,
+            groupHeaders: panel.querySelectorAll('div[class~="group/resource-list-group"]').length,
             searchInputs: panel.querySelectorAll('input').length
           }))
         })),
@@ -191,7 +191,10 @@ export async function agentSessionList(app: RegressionApp, page: Page, testInfo:
       ),
       contentType: 'application/json'
     })
-    const agentHeader = list().locator('[data-ui~="chat.group-header"]').filter({ hasText: agent!.name }).first()
+    const agentHeader = list()
+      .locator('div[class~="group/resource-list-group"]')
+      .filter({ hasText: agent!.name })
+      .first()
     await revealVirtualized(page, list().getByRole('listbox'), agentHeader)
     await agentHeader.hover()
     const expand = agentHeader.getByRole('button', { name: 'Expand', exact: true })
@@ -226,7 +229,10 @@ export async function agentSessionList(app: RegressionApp, page: Page, testInfo:
       })
       .toEqual(desired)
     await expect.soft(list().getByTestId('agent-session-row').first()).toContainText(secondName, { timeout: 2000 })
-    const restartedHeader = list().locator('[data-ui~="chat.group-header"]').filter({ hasText: agent!.name }).first()
+    const restartedHeader = list()
+      .locator('div[class~="group/resource-list-group"]')
+      .filter({ hasText: agent!.name })
+      .first()
     await revealVirtualized(page, list().getByRole('listbox'), restartedHeader)
     await restartedHeader.hover()
     const restartedExpand = restartedHeader.getByRole('button', { name: 'Expand', exact: true })

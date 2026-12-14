@@ -2,14 +2,19 @@ import { writeFile } from 'node:fs/promises'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
 import { createUniqueModelId } from '@shared/data/types/model'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { chooseNativeFile } from '../../../../scripts/e2e/regression/systemAutomation'
-import { openAttachmentPicker, submitChatMarker } from '../helpers/chat'
-import { selectSidebarApp } from '../helpers/navigation'
+import {
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  openAttachmentPicker,
+  openRegressionSessionInSidebar,
+  submitChatMarker
+} from '../helpers/chat'
 import type { RegressionApp } from '../RegressionApp'
 
 // Kept in sync with FIXTURE_MARKERS.attachmentPdf; importing fixtureFiles here breaks Playwright's loader.
@@ -74,34 +79,19 @@ export async function documentAttachments(app: RegressionApp, page: Page, testIn
       { providerId, config }
     )
     expect(created, 'MP-31 real chat provider and model must be available').toEqual([201, 200, 201])
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'mp31-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, config.chatModel) }
-    )
-    expect(assistant.status, 'MP-31 assistant must be created').toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topic = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({ id: 'mp31-topic', method: 'POST', path: '/topics', body: { name, assistantId } }),
-      { name: topicName, assistantId }
-    )
-    expect(topic.status, 'MP-31 conversation must be created').toBe(201)
+    const agent = await createRegressionAgent(page, {
+      name: assistantName,
+      model: createUniqueModelId(providerId, config.chatModel)
+    })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, { agentId: agent.id, name: topicName })
 
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    const group = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await expect(group, 'MP-31 assistant must appear in Chat').toBeVisible()
-    await group.hover()
-    const expand = group.getByRole('button', { name: 'Expand', exact: true })
-    if (await expand.isVisible()) await expand.click()
-    await chat.getByTestId('topic-list-row').filter({ hasText: topicName }).click()
+    const { view: chat } = await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId: session.id,
+      sessionName: topicName
+    })
     await expect(
       page.getByRole('button', { name: 'Selected models', exact: true }),
       'MP-31 must use the real provider'
@@ -135,25 +125,22 @@ export async function documentAttachments(app: RegressionApp, page: Page, testIn
     // The DOCX half of MP-31 stays uncovered: generating a .docx fixture through the `docx` package
     // breaks Playwright's module loader, and the suite ships no static .docx fixture.
   } finally {
-    await page.evaluate(
-      async ({ assistantId, providerId, previous }) => {
-        try {
+    try {
+      if (assistantId) {
+        await deleteRegressionAgentPermanently(page, assistantId).catch(() => undefined)
+      }
+      await page.evaluate(
+        async ({ providerId, previous }) => {
           await window.api.preference.setMultiple({
             'topic.naming.enabled': previous.naming,
             'menu.presentation_mode': previous.menu
           })
-          if (assistantId) {
-            try {
-              await window.api.ipcApi.request('trash.assistant.delete_permanently', { assistantId, deleteTopics: true })
-            } catch {
-              // Unsettled topic work can prevent assistant deletion.
-            }
-          }
-        } finally {
           await window.api.dataApi.request({ id: 'mp31-cleanup', method: 'DELETE', path: `/providers/${providerId}` })
-        }
-      },
-      { assistantId, providerId, previous }
-    )
+        },
+        { providerId, previous }
+      )
+    } catch {
+      // Best-effort cleanup.
+    }
   }
 }

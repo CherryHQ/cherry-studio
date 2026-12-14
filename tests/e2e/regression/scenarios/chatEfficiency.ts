@@ -3,17 +3,23 @@ import { join } from 'node:path'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { chooseNativeFile } from '../../../../scripts/e2e/regression/systemAutomation'
 import { efficiencyImage, startChatEfficiencyServer } from '../fixtures/chatEfficiencyServer'
-import { openAttachmentPicker, sendChatMarker, submitChatMarker } from '../helpers/chat'
-import { selectSidebarApp } from '../helpers/navigation'
+import {
+  CHAT_MODE_DISABLED_TOOLS,
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  openAttachmentPicker,
+  openRegressionSessionInSidebar,
+  readSessionMessages,
+  sendChatMarker,
+  submitChatMarker
+} from '../helpers/chat'
 import type { RegressionApp } from '../RegressionApp'
 
 // Catch dropped/duplicated queued drafts and broken attachment/tool-result interactions in the real app.
@@ -27,7 +33,7 @@ export async function chatEfficiency(app: RegressionApp, page: Page, testInfo: T
   const preferences = await page.evaluate(async () => ({
     naming: await window.api.preference.get('topic.naming.enabled'),
     menu: await window.api.preference.get('menu.presentation_mode'),
-    pinned: await window.api.preference.get('chat.input.toolbar.pinned_tools')
+    pinned: await window.api.preference.get('agent.input.toolbar.pinned_tools')
   }))
   const screenshot = async (name: string) => {
     const path = testInfo.outputPath(`${name}.png`)
@@ -45,7 +51,7 @@ export async function chatEfficiency(app: RegressionApp, page: Page, testInfo: T
         await window.api.preference.setMultiple({
           'topic.naming.enabled': false,
           'menu.presentation_mode': 'cherry',
-          'chat.input.toolbar.pinned_tools': ['attachment']
+          'agent.input.toolbar.pinned_tools': ['attachment']
         })
         const provider = await window.api.dataApi.request({
           id: 'mp18-provider',
@@ -90,45 +96,23 @@ export async function chatEfficiency(app: RegressionApp, page: Page, testInfo: T
     )
     serverId = (seeded.mcp as { id: string }).id
     expect(seeded.statuses).toEqual([201, 200, 201, 201])
-    const assistant = await page.evaluate(
-      ({ name, modelId, serverId }) =>
-        window.api.dataApi.request({
-          id: 'mp18-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId, mcpServerIds: [serverId] }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, server.modelId), serverId }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topic = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({ id: 'mp18-topic', method: 'POST', path: '/topics', body: { name, assistantId } }),
-      { name: topicName, assistantId }
-    )
-    expect(topic.status).toBe(201)
-    const topicId = TopicSchema.parse(topic.data).id
-    const readMessages = async () => {
-      const response = await page.evaluate(
-        (topicId) =>
-          window.api.dataApi.request({ id: 'mp18-messages', method: 'GET', path: `/topics/${topicId}/messages` }),
-        topicId
-      )
-      expect(response.status).toBe(200)
-      return (
-        response.data as { items: { message: { role: string; status: string; data?: { parts: unknown[] } } }[] }
-      ).items.map(({ message }) => message)
-    }
+    const agent = await createRegressionAgent(page, {
+      name: assistantName,
+      model: createUniqueModelId(providerId, server.modelId),
+      mcps: [serverId!],
+      disabledTools: CHAT_MODE_DISABLED_TOOLS,
+      configuration: { mcp_mode: 'manual' }
+    })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, { agentId: agent.id, name: topicName })
+    const sessionId = session.id
+    const readMessages = () => readSessionMessages(page, sessionId)
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    const group = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await group.hover()
-    const expand = group.getByRole('button', { name: 'Expand', exact: true })
-    if (await expand.isVisible()) await expand.click()
-    const row = chat.locator(`#resource-list-option-${topicId}`)
-    await row.click()
+    const { view: chat, row } = await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId,
+      sessionName: topicName
+    })
     const composer = chat.locator('[data-ui~="chat.composer"]')
     const editor = composer.locator('[contenteditable="true"]').first()
     const send = async (text: string) => {
@@ -212,7 +196,7 @@ export async function chatEfficiency(app: RegressionApp, page: Page, testInfo: T
         request.complete('MP18_ATTACHMENT_DONE')
       })()
     ])
-    const attachment = chat.locator('[data-ui~="chat.message"] [data-ui~="chat.image-block"]').getByRole('img').last()
+    const attachment = chat.locator('[data-ui~="chat.message"] img').last()
     await expect(attachment).toBeVisible()
     const attachmentSource = await attachment.getAttribute('src')
     await attachment.click()
@@ -250,7 +234,7 @@ export async function chatEfficiency(app: RegressionApp, page: Page, testInfo: T
     const message = chat.locator(`[data-message-id="${messageId}"]`)
     await message.getByTestId('completed-process-trigger').click()
     await message.getByTestId('child-tool-group').getByRole('button', { expanded: false }).first().click()
-    const tool = message.locator('[data-ui~="chat.tool"]')
+    const tool = message.getByTestId('child-tool-group').first()
     await expect(tool).toBeVisible()
     const disclosure = tool.getByRole('button', { expanded: false }).first()
     if (await disclosure.isVisible()) await disclosure.click()
@@ -289,25 +273,18 @@ export async function chatEfficiency(app: RegressionApp, page: Page, testInfo: T
     await screenshot('MP-18 efficiency workflow complete')
   } finally {
     await server.close()
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await page.evaluate(
-      async ({ preferences, assistantId, providerId, serverId }) => {
+      async ({ preferences, providerId, serverId }) => {
         await window.api.preference.setMultiple({
           'topic.naming.enabled': preferences.naming,
           'menu.presentation_mode': preferences.menu,
-          'chat.input.toolbar.pinned_tools': preferences.pinned
+          'agent.input.toolbar.pinned_tools': preferences.pinned
         })
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
         if (serverId) await window.api.ipcApi.request('mcp.server.remove', { serverId })
         await window.api.dataApi.request({ id: 'mp18-cleanup', method: 'DELETE', path: `/providers/${providerId}` })
       },
-      { preferences, assistantId, providerId, serverId }
+      { preferences, providerId, serverId }
     )
   }
 }

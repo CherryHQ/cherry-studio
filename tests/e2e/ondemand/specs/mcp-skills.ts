@@ -236,7 +236,7 @@ export default async function mcpSkillsScenario(context: ScenarioContext) {
       }
     }
   } finally {
-    await selectSidebarApp(page, 'Chat')
+    await selectSidebarApp(page, 'Work')
     for (const agentId of agentIds)
       await page.evaluate(
         (agentId) => window.api.ipcApi.request('ai.agent.delete_permanently', { agentId, deleteSessions: true }),

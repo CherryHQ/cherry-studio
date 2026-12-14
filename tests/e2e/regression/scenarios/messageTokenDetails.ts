@@ -5,15 +5,18 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
-import { MessageSchema } from '@shared/data/types/message'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
-import { sendChatMarker } from '../helpers/chat'
+import {
+  CHAT_MODE_DISABLED_TOOLS,
+  deleteRegressionAgentPermanently,
+  openRegressionSessionInSidebar,
+  readSessionMessages,
+  seedRegressionConversation,
+  sendChatMarker
+} from '../helpers/chat'
 import { selectSidebarApp } from '../helpers/navigation'
 import { openSettingsSection } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
@@ -126,63 +129,70 @@ export async function messageTokenDetails(app: RegressionApp, page: Page, testIn
       { providerId, modelId }
     )
     expect(models.status).toBe(201)
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
+    const seed = await seedRegressionConversation(page, {
+      agent: {
+        name: assistantName
+      },
+      conversations: [
+        {
+          name: topicName,
+          activeSourceId: 'a-old',
+          messages: [
+            {
+              sourceId: 'a-old',
+              role: 'assistant',
+              parts: [{ type: 'text', text: 'MP39 old reply without statistics.', state: 'done' }]
+            }
+          ]
+        }
+      ]
+    })
+    assistantId = seed.agentId
+    const sessionId = seed.sessionIds[0]
+    const configured = await page.evaluate(
+      ({ assistantId, uniqueModelId, disabledTools }) =>
         window.api.dataApi.request({
-          id: 'mp39-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, modelId) }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topic = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({
-          id: 'mp39-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { name, assistantId }
-        }),
-      { name: topicName, assistantId }
-    )
-    expect(topic.status).toBe(201)
-    const topicId = TopicSchema.parse(topic.data).id
-    const old = await page.evaluate(
-      (topicId) =>
-        window.api.dataApi.request({
-          id: 'mp39-old-message',
-          method: 'POST',
-          path: `/topics/${topicId}/messages`,
+          id: 'mp39-agent-model',
+          method: 'PATCH',
+          path: `/agents/${assistantId}`,
           body: {
-            role: 'assistant',
-            status: 'success',
-            data: { parts: [{ type: 'text', text: 'MP39 old reply without statistics.', state: 'done' }] }
+            model: uniqueModelId,
+            disabledTools,
+            configuration: {
+              bootstrap_completed: true,
+              permission_mode: 'bypassPermissions',
+              prompt_mode: 'instructions-only'
+            }
           }
         }),
-      topicId
+      {
+        assistantId,
+        uniqueModelId: createUniqueModelId(providerId, modelId),
+        disabledTools: CHAT_MODE_DISABLED_TOOLS
+      }
     )
-    expect(old.status).toBe(201)
-    const oldMessage = MessageSchema.parse(old.data)
+    expect(configured.status).toBe(200)
+    const oldMessage = (await readSessionMessages(page, sessionId))[0]
+    expect(oldMessage).toBeDefined()
     expect(oldMessage.stats?.inputTokens).toBeUndefined()
     expect(oldMessage.stats?.outputTokens).toBeUndefined()
 
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    const group = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await expect(group).toBeVisible()
-    await group.hover()
-    const expand = group.getByRole('button', { name: 'Expand', exact: true })
-    if (await expand.isVisible()) await expand.click()
-    await chat.getByTestId('topic-list-row').filter({ hasText: topicName }).click()
-    const messageId = await sendChatMarker(page, 'Explain the token details briefly.', answer)
+    const { view: chat } = await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId,
+      sessionName: topicName
+    })
+    const messageId = await sendChatMarker(page, 'Explain the token details briefly.', answer, true, sessionId)
     expect(serverErrors).toEqual([])
     const reply = chat.locator(`[data-ui~="chat.message"][data-message-id="${messageId}"]`)
     await reply.getByRole('button', { name: /160 Tokens/ }).hover()
     const card = page.locator('[data-slot="hover-card-content"]:visible')
+    await expect(card).toContainText('120')
+    await expect(card).toContainText('40')
+    await expect(card).toContainText('160')
+    await expect(card).toContainText('$0.0020')
+    await expect(card).toContainText(modelId)
     await expect(card.getByTestId('message-metric-input')).toHaveText('Input120 Tokens')
     await expect(card.getByTestId('message-metric-output')).toHaveText('Output40 Tokens')
     const speedText = await card.getByTestId('message-metric-speed').locator('dd').innerText()
@@ -240,7 +250,7 @@ export async function messageTokenDetails(app: RegressionApp, page: Page, testIn
       contentType: 'application/json'
     })
 
-    await selectSidebarApp(page, 'Chat')
+    await selectSidebarApp(page, 'Work')
     const oldReply = chat.locator(`[data-ui~="chat.message"][data-message-id="${oldMessage.id}"]`)
     await oldReply.scrollIntoViewIfNeeded()
     await expect(oldReply.getByText('MP39 old reply without statistics.', { exact: true })).toBeVisible()
@@ -259,23 +269,16 @@ export async function messageTokenDetails(app: RegressionApp, page: Page, testIn
     server.closeAllConnections()
     await new Promise<void>((resolve) => server.close(() => resolve()))
     await page.evaluate(
-      async ({ assistantId, providerId, namingEnabled }) => {
+      async ({ providerId, namingEnabled }) => {
         await window.api.preference.set('topic.naming.enabled', namingEnabled)
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
         await window.api.dataApi.request({
           id: 'mp39-delete-provider',
           method: 'DELETE',
           path: `/providers/${providerId}`
         })
       },
-      { assistantId, providerId, namingEnabled }
+      { providerId, namingEnabled }
     )
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
   }
 }

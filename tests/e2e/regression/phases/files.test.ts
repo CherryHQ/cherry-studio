@@ -8,10 +8,8 @@ import { PDFDocument, StandardFonts } from 'pdf-lib'
 import sharp from 'sharp'
 
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
-import { AssistantSchema } from '@shared/data/types/assistant'
 import { FileEntrySchema, InternalEntrySchema } from '@shared/data/types/file'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
 import type { IpcResult } from '@shared/ipc/errors/IpcError'
 import type { InputFor, OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -25,8 +23,15 @@ import { chooseNativeFile, chooseNativeFiles } from '../../../../scripts/e2e/reg
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
 import { expect, test } from '../fixture'
 import { createRtfPreviewFixtures } from '../fixtures/rtfPreviewFixtures'
-import { openAttachmentPicker, submitChatMarker } from '../helpers/chat'
-import { selectSidebarApp, showConversationSidebar } from '../helpers/navigation'
+import {
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  openAttachmentPicker,
+  openRegressionSessionInSidebar,
+  submitChatMarker
+} from '../helpers/chat'
+import { selectSidebarApp } from '../helpers/navigation'
 import { openSettingsSection } from '../helpers/settings'
 import { collectVirtualizedText } from '../helpers/virtualList'
 
@@ -164,13 +169,8 @@ test(...caseDefinition('MP-150'), async ({ app, mainWindow }, testInfo) => {
               { providerId, modelId, endpointTypes: ['openai-chat-completions'], capabilities: ['image-recognition'] }
             ]
           })
-          const assistant = await request({
-            id: 'mp150-assistant',
-            method: 'POST',
-            path: '/assistants',
-            body: { name: 'MP150 RTF assistant', modelId: `${providerId}::${modelId}` }
-          })
-          return { provider, enabled, models, assistant }
+          await window.api.preference.set('topic.naming.enabled', false)
+          return { provider, enabled, models }
         },
         { providerId, baseUrl: server.baseUrl, modelId: server.modelId }
       )
@@ -178,29 +178,21 @@ test(...caseDefinition('MP-150'), async ({ app, mainWindow }, testInfo) => {
       expect(seeded.enabled.status).toBe(200)
       expect((seeded.enabled.data as { isEnabled: boolean }).isEnabled).toBe(true)
       expect(seeded.models.status).toBe(201)
-      expect(createUniqueModelId(providerId, server.modelId)).toBe(`${providerId}::${server.modelId}`)
-      assistantId = AssistantSchema.parse(seeded.assistant.data).id
-      const topic = await page.evaluate(async (assistantId) => {
-        await window.api.preference.set('topic.naming.enabled', false)
-        return window.api.dataApi.request({
-          id: 'mp150-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { name: 'MP150 RTF topic', assistantId }
-        })
-      }, assistantId)
-      expect(topic.status).toBe(201)
-      TopicSchema.parse(topic.data)
+      const uniqueModelId = createUniqueModelId(providerId, server.modelId)
+      expect(uniqueModelId).toBe(`${providerId}::${server.modelId}`)
+      const agent = await createRegressionAgent(page, { name: 'MP150 RTF assistant', model: uniqueModelId })
+      assistantId = agent.id
+      const session = await createRegressionSession(page, {
+        agentId: assistantId,
+        name: 'MP150 RTF topic',
+        model: uniqueModelId
+      })
       await page.reload()
-      await selectSidebarApp(page, 'Chat')
-      const topics = await showConversationSidebar(page.locator('[data-ui~="chat.view"]:visible').first())
-      const group = topics
-        .locator('[data-ui~="chat.group-header"][data-ui~="part:context-menu-trigger"]')
-        .filter({ hasText: 'MP150 RTF assistant' })
-      await group.hover()
-      const expand = group.getByRole('button', { name: 'Expand', exact: true })
-      if (await expand.isVisible()) await expand.click()
-      await page.getByTestId('topic-list-row').filter({ hasText: 'MP150 RTF topic' }).click()
+      await openRegressionSessionInSidebar(page, {
+        agentName: 'MP150 RTF assistant',
+        sessionId: session.id,
+        sessionName: 'MP150 RTF topic'
+      })
       await page
         .locator('[data-ui~="chat.composer"]:visible [contenteditable="true"]')
         .fill('Read the attached documents.')
@@ -210,7 +202,7 @@ test(...caseDefinition('MP-150'), async ({ app, mainWindow }, testInfo) => {
         await expect(page.locator('[data-ui~="chat.composer"]').getByText(name, { exact: true })).toBeVisible()
       }
       await Promise.all([
-        submitChatMarker(page, 'MP150 attachments received'),
+        submitChatMarker(page, 'MP150 attachments received', true, session.id),
         (async () => {
           const request = await server.nextRequest()
           expect(JSON.stringify(request.body.messages), 'The sent draft must retain its image attachment').toContain(
@@ -343,27 +335,21 @@ test(...caseDefinition('MP-150'), async ({ app, mainWindow }, testInfo) => {
           `(() => { if (globalThis.__mp150) { process.mainModule.require('electron').shell.openExternal = globalThis.__mp150.original; delete globalThis.__mp150 } })()`
         )
     ])
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await page.evaluate(
-      async ({ preferences, assistantId, providerId }) => {
+      async ({ preferences, providerId }) => {
         await window.api.preference.setMultiple({
           'ui.theme_mode': preferences.theme,
           'topic.naming.enabled': preferences.naming,
           'app.browser.open_links_in_browser': preferences.browser
         })
-        if (assistantId) {
-          const deleted = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<unknown>
-          if (!deleted.ok) throw new Error(deleted.error.message)
-        }
         await window.api.dataApi.request({
           id: 'mp150-delete-provider',
           method: 'DELETE',
           path: `/providers/${providerId}`
         })
       },
-      { preferences, assistantId, providerId }
+      { preferences, providerId }
     )
     // Files-page uploads are internal entries, so automatic cleanup never removes them.
     const owned = (await entries()).filter(({ id }) => !originalIds.has(id)).map(({ id }) => id)

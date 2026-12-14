@@ -2,15 +2,15 @@ import { writeFile } from 'node:fs/promises'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
-import { MessageSchema } from '@shared/data/types/message'
-import { TopicSchema } from '@shared/data/types/topic'
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
-
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
+import {
+  deleteRegressionAgentPermanently,
+  openRegressionSessionInSidebar,
+  readSessionMessages,
+  seedRegressionConversation
+} from '../helpers/chat'
 import { dismissOnboarding, selectSidebarApp } from '../helpers/navigation'
-import { revealVirtualized } from '../helpers/virtualList'
 import type { RegressionApp } from '../RegressionApp'
 
 export async function longUserMessageExpansion(
@@ -49,60 +49,55 @@ export async function longUserMessageExpansion(
     await page.locator('#setting-appearance-user-message-default-expanded [data-slot="tooltip-trigger"]').hover()
     await expect(page.getByRole('tooltip')).toHaveText(description)
   }
+  let primarySessionId = ''
+  let otherSessionId = ''
   const openTopic = async (name = topicName) => {
     await page.evaluate(() => window.api.preference.set('app.language', 'en-US'))
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    const showSidebar = chat.getByRole('button', { name: 'Show Sidebar', exact: true })
-    if (await showSidebar.isVisible()) await showSidebar.click()
-    const group = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await revealVirtualized(page, chat.locator('[data-virtual-scrolling]').first(), group)
-    await group.hover()
-    const expand = group.getByRole('button', { name: 'Expand', exact: true })
-    if (await expand.isVisible()) await expand.click()
-    await chat.getByTestId('topic-list-row').filter({ hasText: name }).click()
+    await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId: name === otherTopicName ? otherSessionId : primarySessionId,
+      sessionName: name
+    })
     await page.evaluate(() => window.api.preference.set('app.language', 'zh-CN'))
   }
 
   try {
     // Persisted messages exercise the real renderer; no model request or UI state is mocked.
-    const assistant = await page.evaluate(
-      (name) =>
-        window.api.dataApi.request({ id: 'mp147-assistant', method: 'POST', path: '/assistants', body: { name } }),
-      assistantName
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    let topicId = ''
-    for (const name of [topicName, otherTopicName]) {
-      const topic = await page.evaluate(
-        ({ name, assistantId }) =>
-          window.api.dataApi.request({
-            id: 'mp147-topic',
-            method: 'POST',
-            path: '/topics',
-            body: { name, assistantId }
-          }),
-        { name, assistantId }
-      )
-      expect(topic.status).toBe(201)
-      if (name === topicName) topicId = TopicSchema.parse(topic.data).id
-    }
-    const messageIds: string[] = []
-    for (const text of texts) {
-      const message = await page.evaluate(
-        ({ topicId, text }) =>
-          window.api.dataApi.request({
-            id: 'mp147-message',
-            method: 'POST',
-            path: `/topics/${topicId}/messages`,
-            body: { role: 'user', data: { parts: [{ type: 'text', text }] }, status: 'success' }
-          }),
-        { topicId, text }
-      )
-      expect(message.status).toBe(201)
-      messageIds.push(MessageSchema.parse(message.data).id)
-    }
+    const now = Date.now()
+    const seeded = await seedRegressionConversation(page, {
+      agent: { name: assistantName },
+      conversations: [
+        {
+          name: topicName,
+          activeSourceId: 'u-2',
+          messages: [
+            {
+              sourceId: 'u-1',
+              role: 'user',
+              parts: [{ type: 'text', text: texts[0] }],
+              createdAt: new Date(now - 2000).toISOString(),
+              updatedAt: new Date(now - 2000).toISOString()
+            },
+            {
+              sourceId: 'u-2',
+              parentSourceId: 'u-1',
+              role: 'user',
+              parts: [{ type: 'text', text: texts[1] }],
+              createdAt: new Date(now - 1000).toISOString(),
+              updatedAt: new Date(now - 1000).toISOString()
+            }
+          ]
+        },
+        {
+          name: otherTopicName,
+          messages: []
+        }
+      ]
+    })
+    assistantId = seeded.agentId
+    primarySessionId = seeded.sessionIds[0]
+    otherSessionId = seeded.sessionIds[1]
+    const messageIds = (await readSessionMessages(page, primarySessionId)).map((message) => message.id)
     await page.reload()
     await openSettings()
     await expect(toggle(), 'The default must be off before any toggle interaction').toHaveAttribute(
@@ -175,19 +170,12 @@ export async function longUserMessageExpansion(
       await toggle().click()
       await expect(toggle()).toHaveAttribute('data-state', 'unchecked')
     }
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await page.evaluate(
-      async ({ assistantId, language }) => {
+      async ({ language }) => {
         await window.api.preference.set('app.language', language)
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
       },
-      { assistantId, language }
+      { language }
     )
   }
 }

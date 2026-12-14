@@ -2,18 +2,23 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
-import { type BranchMessagesResponse, type Message, MessageSchema } from '@shared/data/types/message'
+import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
+import { type AgentSessionEntity, AgentSessionEntitySchema } from '@shared/data/api/schemas/agentSessions'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { type Topic, TopicSchema } from '@shared/data/types/topic'
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { caseDefinition } from '../../../../scripts/e2e/regression/cases'
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
 import { expect, test } from '../fixture'
-import { sendChatMarker } from '../helpers/chat'
+import {
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  findAgentGroupHeader,
+  readSessionMessages,
+  sendChatMarker
+} from '../helpers/chat'
 import {
   dismissOnboarding,
   selectConversationListOption,
@@ -43,35 +48,27 @@ test(...caseDefinition('MP-05'), async ({ app, mainWindow }, testInfo) => {
     await writeFile(path, await captureMaskedScreenshot(page, getSensitiveConfigValues()))
     await testInfo.attach(name, { path, contentType: 'image/png' })
   }
-  const chat = () => page.locator('[data-ui~="chat.view"]:visible')
-  const rows = () => chat().getByTestId('topic-list-row')
+  const chat = () => page.locator('[data-ui~="agent.view"]:visible')
+  const rows = () => chat().getByTestId('agent-session-row')
   const row = (name: string) => rows().filter({ has: page.getByText(name, { exact: true }) })
   const messages = () => chat().locator('[data-ui~="chat.message"][data-message-id]:visible')
   const expandAssistant = async () => {
-    const header = chat().locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
+    const header = findAgentGroupHeader(chat(), assistantName)
     await expect(header).toBeVisible()
     await header.hover()
     const expand = header.getByRole('button', { name: 'Expand', exact: true })
     if (await expand.isVisible()) await expand.click()
   }
-  const readMessages = async (topicId: string) => {
-    const response = await page.evaluate(
-      (topicId) => window.api.dataApi.request({ id: 'mp05-read', method: 'GET', path: `/topics/${topicId}/messages` }),
-      topicId
-    )
-    expect(response.status).toBe(200)
-    const branch = response.data as BranchMessagesResponse
-    expect(branch.nextCursor).toBeUndefined()
-    return branch.items.map(({ message }) => MessageSchema.parse(message))
-  }
+  const readMessages = (sessionId: string) => readSessionMessages(page, sessionId)
   // Only the provider boundary is mocked; UI actions, SQLite and process restart are real.
   const send = async (
+    sessionId: string,
     prompt: string,
     answer: string,
     history: { role: string; content: string; reasoning_content?: string }[]
   ) => {
     await Promise.all([
-      sendChatMarker(page, prompt, answer),
+      sendChatMarker(page, prompt, answer, true, sessionId),
       (async () => {
         const request = await server.nextRequest()
         expect(request.body.model).toBe(server.modelId)
@@ -99,9 +96,14 @@ test(...caseDefinition('MP-05'), async ({ app, mainWindow }, testInfo) => {
       database.close()
     }
   }
-  const checkAgentSessions = async () => {
-    const sessions = query(
-      "SELECT id, name FROM agent_session WHERE deleted_at IS NULL AND type = 'conversation' ORDER BY id"
+  const checkAgentSessions = async (excludedAgentId?: string) => {
+    const sessions = (
+      excludedAgentId
+        ? query(
+            "SELECT id, name FROM agent_session WHERE deleted_at IS NULL AND type = 'conversation' AND (agent_id IS NULL OR agent_id != ?) ORDER BY id",
+            [excludedAgentId]
+          )
+        : query("SELECT id, name FROM agent_session WHERE deleted_at IS NULL AND type = 'conversation' ORDER BY id")
     ) as { id: string; name: string }[]
     await selectSidebarApp(page, 'Work')
     const view = page.locator('[data-ui~="agent.view"]:visible')
@@ -140,7 +142,6 @@ test(...caseDefinition('MP-05'), async ({ app, mainWindow }, testInfo) => {
     } else {
       expect(sessions, 'Sessions must be listed once the store holds any').toEqual([])
     }
-    await selectSidebarApp(page, 'Chat')
     return sessions
   }
 
@@ -187,36 +188,23 @@ test(...caseDefinition('MP-05'), async ({ app, mainWindow }, testInfo) => {
       { providerId, modelId: server.modelId }
     )
     expect(models.status).toBe(201)
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'mp05-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, server.modelId) }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topics: Topic[] = []
+    const uniqueModelId = createUniqueModelId(providerId, server.modelId)
+    await page.reload()
+    const initialSessions = await checkAgentSessions()
+    const agent = await createRegressionAgent(page, { name: assistantName, model: uniqueModelId })
+    assistantId = agent.id
+    const topics: AgentSessionEntity[] = []
     for (const label of ['Existing', 'A', 'B', 'C']) {
-      const response = await page.evaluate(
-        ({ name, assistantId }) =>
-          window.api.dataApi.request({
-            id: 'mp05-topic',
-            method: 'POST',
-            path: '/topics',
-            body: { name, assistantId }
-          }),
-        { name: app.resourceName(`QA-${label}`), assistantId }
+      topics.push(
+        await createRegressionSession(page, {
+          agentId: assistantId,
+          name: app.resourceName(`QA-${label}`),
+          model: uniqueModelId
+        })
       )
-      expect(response.status).toBe(201)
-      topics.push(TopicSchema.parse(response.data))
     }
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const initialSessions = await checkAgentSessions()
+    await selectSidebarApp(page, 'Work')
     await expandAssistant()
     const turns = ['A', 'B', 'C'].map((label, index) => ({
       topic: topics[index + 1],
@@ -226,16 +214,16 @@ test(...caseDefinition('MP-05'), async ({ app, mainWindow }, testInfo) => {
     for (const turn of turns) {
       await row(turn.topic.name).click()
       await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText(server.modelId)
-      await send(turn.prompt, turn.answer, [])
+      await send(turn.topic.id, turn.prompt, turn.answer, [])
       await expect(messages()).toHaveCount(2)
     }
     await row(turns[1].topic.name).getByText(turns[1].topic.name, { exact: true }).dblclick()
-    const rename = page.getByRole('textbox', { name: 'Edit conversation name', exact: true })
+    const rename = page.getByRole('textbox', { name: 'Edit task name', exact: true })
     await rename.fill('QA-renamed')
     await rename.press('Enter')
     await expect(row('QA-renamed')).toBeVisible()
     await row(turns[2].topic.name).click({ button: 'right' })
-    await page.getByRole('menuitem', { name: 'Pin Conversation', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Pin task', exact: true }).click()
     const ownedRows = () => rows().filter({ hasText: /QA-(?:Existing|A|B|C).*MP-05|QA-renamed/ })
     await expect(ownedRows().first()).toContainText(turns[2].topic.name)
     const assertTurn = async (turn: (typeof turns)[number]) => {
@@ -258,7 +246,7 @@ test(...caseDefinition('MP-05'), async ({ app, mainWindow }, testInfo) => {
             .join('')
         )
       ).toEqual([turn.prompt, turn.answer])
-      expect(stored.every((message) => message.topicId === turn.topic.id)).toBe(true)
+      expect(stored.every((message) => message.sessionId === turn.topic.id)).toBe(true)
       return stored
     }
     await screenshot('MP-05 renamed and pinned topics using mock provider')
@@ -269,17 +257,18 @@ test(...caseDefinition('MP-05'), async ({ app, mainWindow }, testInfo) => {
     const beforeOrder = await ownedRows().allTextContents()
     expect(beforeOrder).toHaveLength(3)
     const survivors = [turns[2], turns[0]]
-    const beforeMessages: Message[][] = []
+    const beforeMessages: AgentSessionMessageEntity[][] = []
     for (const turn of survivors) beforeMessages.push(await assertTurn(turn))
-    const beforeTopics = query('SELECT id, name, order_key, deleted_at FROM topic WHERE assistant_id = ? ORDER BY id', [
-      assistantId
-    ])
+    const beforeTopics = query(
+      'SELECT id, name, order_key, deleted_at FROM agent_session WHERE agent_id = ? ORDER BY id',
+      [assistantId]
+    )
     expect(beforeTopics.filter((topic) => topic.deleted_at === null)).toHaveLength(3)
     expect(beforeTopics.find((topic) => topic.id === turns[1].topic.id)).toMatchObject({
       name: 'QA-renamed',
       deleted_at: expect.any(Number)
     })
-    const beforePins = query("SELECT * FROM pin WHERE entity_type = 'topic' AND entity_id = ?", [turns[2].topic.id])
+    const beforePins = query("SELECT * FROM pin WHERE entity_type = 'session' AND entity_id = ?", [turns[2].topic.id])
     expect(beforePins).toHaveLength(1)
     const beforePath = databasePath()
     const beforeRecord = app.record
@@ -288,23 +277,23 @@ test(...caseDefinition('MP-05'), async ({ app, mainWindow }, testInfo) => {
     page = await app.restart()
     expect(app.record.electronPid).not.toBe(beforeRecord.electronPid)
     expect(databasePath()).toBe(beforePath)
-    expect(await checkAgentSessions()).toEqual(initialSessions)
+    expect(await checkAgentSessions(assistantId)).toEqual(initialSessions)
     await expandAssistant()
     await expect(ownedRows()).toHaveCount(3)
     expect(await ownedRows().allTextContents()).toEqual(beforeOrder)
     await expect(ownedRows().first()).toContainText(turns[2].topic.name)
     await expect(row('QA-renamed')).toHaveCount(0)
     expect(
-      query('SELECT id, name, order_key, deleted_at FROM topic WHERE assistant_id = ? ORDER BY id', [assistantId])
+      query('SELECT id, name, order_key, deleted_at FROM agent_session WHERE agent_id = ? ORDER BY id', [assistantId])
     ).toEqual(beforeTopics)
-    expect(query("SELECT * FROM pin WHERE entity_type = 'topic' AND entity_id = ?", [turns[2].topic.id])).toEqual(
+    expect(query("SELECT * FROM pin WHERE entity_type = 'session' AND entity_id = ?", [turns[2].topic.id])).toEqual(
       beforePins
     )
     for (const [index, turn] of survivors.entries()) expect(await assertTurn(turn)).toEqual(beforeMessages[index])
     await assertTurn(turns[2])
     await assertTurn(turns[0])
     await screenshot('MP-05 restored history and topic order')
-    await send('MP-05 A continue after restart', 'MP-05 A continued reply', [
+    await send(turns[0].topic.id, 'MP-05 A continue after restart', 'MP-05 A continued reply', [
       { role: 'user', content: turns[0].prompt },
       { role: 'assistant', content: turns[0].answer, reasoning_content: '' }
     ])
@@ -327,40 +316,16 @@ test(...caseDefinition('MP-05'), async ({ app, mainWindow }, testInfo) => {
   } finally {
     await server.close()
     page = await app.mainWindow()
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await page.evaluate(
-      async ({ assistantId, providerId, preferences }) => {
+      async ({ providerId, preferences }) => {
         await window.api.preference.setMultiple({
           'topic.naming.enabled': preferences.namingEnabled,
           'menu.presentation_mode': preferences.menuMode
         })
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok) {
-            // This case archived the assistant itself, and the trash route deletes active rows only.
-            // The trash route only removes active rows, so purge the archived assistant through its
-            // DataApi route: the query belongs in `params`, and the handler reports the removal.
-            const purge = await window.api.dataApi.request({
-              id: 'cleanup-assistant-purge',
-              method: 'DELETE',
-              path: `/assistants/${assistantId}`,
-              params: { permanent: true }
-            })
-            if (purge.status !== 200 || (purge.data as { deleted?: boolean } | null)?.deleted !== true)
-              throw new Error('cleanup left the case assistant in the trash')
-            const reread = await window.api.dataApi.request({
-              id: 'cleanup-assistant-verify',
-              method: 'GET',
-              path: `/assistants/${assistantId}`
-            })
-            if (reread.status !== 404) throw new Error('cleanup left the case assistant readable')
-          }
-        }
         await window.api.dataApi.request({ id: 'mp05-cleanup', method: 'DELETE', path: `/providers/${providerId}` })
       },
-      { assistantId, providerId, preferences }
+      { providerId, preferences }
     )
   }
 })
@@ -393,9 +358,11 @@ test(...caseDefinition('MP-43'), async ({ app, mainWindow }, testInfo) => {
     await testInfo.attach(name, { path, contentType: 'image/png' })
   }
   const showTopics = async () => {
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    const group = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
+    await selectSidebarApp(page, 'Work')
+    const chat = page.locator('[data-ui~="agent.view"]:visible')
+    const showSidebar = chat.getByRole('button', { name: 'Show Sidebar', exact: true })
+    if (await showSidebar.isVisible()) await showSidebar.click()
+    const group = findAgentGroupHeader(chat, assistantName)
     await expect(group).toBeVisible()
     await group.hover()
     const expand = group.getByRole('button', { name: 'Expand', exact: true })
@@ -446,63 +413,42 @@ test(...caseDefinition('MP-43'), async ({ app, mainWindow }, testInfo) => {
       { providerId, modelIds: [server.modelId, quickModel, invalidModel] }
     )
     expect(models.status).toBe(201)
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'mp43-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, server.modelId) }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topic = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({
-          id: 'mp43-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { name, assistantId }
-        }),
-      { name: initialName, assistantId }
-    )
-    expect(topic.status).toBe(201)
-    const topicId = TopicSchema.parse(topic.data).id
-    const other = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({
-          id: 'mp43-other',
-          method: 'POST',
-          path: '/topics',
-          body: { name, assistantId }
-        }),
-      { name: otherName, assistantId }
-    )
-    expect(other.status).toBe(201)
+    const uniqueModelId = createUniqueModelId(providerId, server.modelId)
+    const agent = await createRegressionAgent(page, { name: assistantName, model: uniqueModelId })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, {
+      agentId: assistantId,
+      name: initialName,
+      model: uniqueModelId
+    })
+    const topicId = session.id
+    await createRegressionSession(page, {
+      agentId: assistantId,
+      name: otherName,
+      model: uniqueModelId
+    })
     const readTopic = async () => {
       const response = await page.evaluate(
         (topicId) =>
           window.api.dataApi.request({
             id: 'mp43-read',
             method: 'GET',
-            path: `/topics/${topicId}`
+            path: `/agent-sessions/${topicId}`
           }),
         topicId
       )
       expect(response.status).toBe(200)
-      return TopicSchema.parse(response.data)
+      return AgentSessionEntitySchema.parse(response.data)
     }
 
     await page.reload()
     let chat = await showTopics()
-    let row = chat.getByTestId('topic-list-row').filter({ hasText: initialName })
+    let row = chat.getByTestId('agent-session-row').filter({ hasText: initialName })
     await row.click()
     const prompt = 'Plan a three-day autumn itinerary in Kyoto with temples and maple leaves.'
     const answer = 'Visit Kiyomizu-dera, Arashiyama and Tofuku-ji to enjoy Kyoto autumn maple leaves.'
     await Promise.all([
-      sendChatMarker(page, prompt, answer),
+      sendChatMarker(page, prompt, answer, true, topicId),
       (async () => {
         const request = await server.nextRequest()
         expect(request.body.model).toBe(server.modelId)
@@ -510,16 +456,16 @@ test(...caseDefinition('MP-43'), async ({ app, mainWindow }, testInfo) => {
       })()
     ])
     await row.getByText(initialName, { exact: true }).dblclick()
-    let inputs = page.getByRole('textbox', { name: 'Edit conversation name', exact: true })
+    let inputs = page.getByRole('textbox', { name: 'Edit task name', exact: true })
     await expect(inputs).toHaveCount(1)
-    await chat.getByTestId('topic-list-row').getByText(otherName, { exact: true }).dblclick()
+    await chat.getByTestId('agent-session-row').getByText(otherName, { exact: true }).dblclick()
     await expect(inputs).toHaveCount(1)
     await row.getByText(initialName, { exact: true }).dblclick()
     await expect(inputs).toHaveCount(1)
     await inputs.fill('QA-改名')
     await inputs.press('Enter')
     await expect(inputs).toHaveCount(0)
-    row = chat.getByTestId('topic-list-row').filter({ hasText: 'QA-改名' })
+    row = chat.getByTestId('agent-session-row').filter({ hasText: 'QA-改名' })
     await expect(row.getByText('QA-改名', { exact: true })).toBeVisible()
     await expect.poll(readTopic).toMatchObject({ name: 'QA-改名', isNameManuallyEdited: true })
     await screenshot('MP-43 inline rename')
@@ -527,7 +473,7 @@ test(...caseDefinition('MP-43'), async ({ app, mainWindow }, testInfo) => {
     page = await app.restart()
     await dismissOnboarding(page)
     chat = await showTopics()
-    row = chat.getByTestId('topic-list-row').filter({ hasText: 'QA-改名' })
+    row = chat.getByTestId('agent-session-row').filter({ hasText: 'QA-改名' })
     await expect(row.getByText('QA-改名', { exact: true })).toBeVisible()
     expect((await readTopic()).name).toBe('QA-改名')
     await page.evaluate(
@@ -535,14 +481,14 @@ test(...caseDefinition('MP-43'), async ({ app, mainWindow }, testInfo) => {
       createUniqueModelId(providerId, quickModel)
     )
     await row.click({ button: 'right' })
-    await page.getByRole('menuitem', { name: 'Generate conversation name', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Generate task name', exact: true }).click()
     const namingRequest = await server.nextRequest()
     // The mock only supplies text; the real request must use the quick model and carry the conversation.
     expect(namingRequest.body.model).toBe(quickModel)
     expect(JSON.stringify(namingRequest.body.messages)).toContain(prompt)
     expect(JSON.stringify(namingRequest.body.messages)).toContain(answer)
     namingRequest.complete(generatedName)
-    row = chat.getByTestId('topic-list-row').filter({ hasText: generatedName })
+    row = chat.getByTestId('agent-session-row').filter({ hasText: generatedName })
     await expect(row.getByText(generatedName, { exact: true })).toBeVisible()
     await expect.poll(readTopic).toMatchObject({ name: generatedName })
     await screenshot('MP-43 quick model generated name')
@@ -550,7 +496,7 @@ test(...caseDefinition('MP-43'), async ({ app, mainWindow }, testInfo) => {
     page = await app.restart()
     await dismissOnboarding(page)
     chat = await showTopics()
-    row = chat.getByTestId('topic-list-row').filter({ hasText: generatedName })
+    row = chat.getByTestId('agent-session-row').filter({ hasText: generatedName })
     await expect(row.getByText(generatedName, { exact: true })).toBeVisible()
     expect((await readTopic()).name).toBe(generatedName)
     await page.evaluate(
@@ -558,54 +504,30 @@ test(...caseDefinition('MP-43'), async ({ app, mainWindow }, testInfo) => {
       createUniqueModelId(providerId, invalidModel)
     )
     await row.click({ button: 'right' })
-    await page.getByRole('menuitem', { name: 'Generate conversation name', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Generate task name', exact: true }).click()
     const failedRequest = await server.nextRequest()
     expect(failedRequest.body.model).toBe(invalidModel)
     failedRequest.fail('MP-43 invalid quick model: model does not exist')
     await expect(page.getByText(/Failed to name the conversation/)).toBeVisible()
     await expect(row.getByText(generatedName, { exact: true })).toBeVisible()
     expect((await readTopic()).name).toBe(generatedName)
-    inputs = page.getByRole('textbox', { name: 'Edit conversation name', exact: true })
+    inputs = page.getByRole('textbox', { name: 'Edit task name', exact: true })
     await expect(inputs).toHaveCount(0)
     await screenshot('MP-43 failure preserves name')
   } finally {
     await server.close()
     page = await app.mainWindow()
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await page.evaluate(
-      async ({ assistantId, providerId, preferences }) => {
+      async ({ providerId, preferences }) => {
         await window.api.preference.setMultiple({
           'topic.naming.enabled': preferences.namingEnabled,
           'feature.quick_assistant.model_id': preferences.quickModel,
           'menu.presentation_mode': preferences.menuMode
         })
-        if (assistantId) {
-          const permanentlyDeletedAssistant2 = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant2.ok) {
-            // This case archived the assistant itself, and the trash route deletes active rows only.
-            // The trash route only removes active rows, so purge the archived assistant through its
-            // DataApi route: the query belongs in `params`, and the handler reports the removal.
-            const purge = await window.api.dataApi.request({
-              id: 'cleanup-assistant-purge',
-              method: 'DELETE',
-              path: `/assistants/${assistantId}`,
-              params: { permanent: true }
-            })
-            if (purge.status !== 200 || (purge.data as { deleted?: boolean } | null)?.deleted !== true)
-              throw new Error('cleanup left the case assistant in the trash')
-            const reread = await window.api.dataApi.request({
-              id: 'cleanup-assistant-verify',
-              method: 'GET',
-              path: `/assistants/${assistantId}`
-            })
-            if (reread.status !== 404) throw new Error('cleanup left the case assistant readable')
-          }
-        }
         await window.api.dataApi.request({ id: 'mp43-delete', method: 'DELETE', path: `/providers/${providerId}` })
       },
-      { assistantId, providerId, preferences }
+      { providerId, preferences }
     )
   }
 })
@@ -614,8 +536,8 @@ test(...caseDefinition('MP-44'), async ({ app, mainWindow }, testInfo) => {
   let page = mainWindow
   const assistantName = app.resourceName('Topic ordering assistant')
   const preferences = await page.evaluate(async () => ({
-    displayMode: await window.api.preference.get('topic.tab.display_mode'),
-    sort: await window.api.preference.get('chat.topics.sort'),
+    displayMode: await window.api.preference.get('agent.session.display_mode'),
+    sort: await window.api.preference.get('agent.session.sort'),
     menuMode: await window.api.preference.get('menu.presentation_mode')
   }))
   let assistantId: string | undefined
@@ -624,11 +546,13 @@ test(...caseDefinition('MP-44'), async ({ app, mainWindow }, testInfo) => {
     await writeFile(path, await captureMaskedScreenshot(page, getSensitiveConfigValues()))
     await testInfo.attach(name, { path, contentType: 'image/png' })
   }
-  const chat = () => page.locator('[data-ui~="chat.view"]:visible')
-  const rows = () => chat().getByTestId('topic-list-row').filter({ hasText: 'MP-44' })
+  const chat = () => page.locator('[data-ui~="agent.view"]:visible')
+  const rows = () => chat().getByTestId('agent-session-row').filter({ hasText: 'MP-44' })
   const row = (name: string) => rows().filter({ hasText: name })
   const expandAssistant = async () => {
-    const header = chat().locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
+    const showSidebar = chat().getByRole('button', { name: 'Show Sidebar', exact: true })
+    if (await showSidebar.isVisible()) await showSidebar.click()
+    const header = findAgentGroupHeader(chat(), assistantName)
     await expect(header).toBeVisible()
     await header.hover()
     const expand = header.getByRole('button', { name: 'Expand', exact: true })
@@ -638,60 +562,51 @@ test(...caseDefinition('MP-44'), async ({ app, mainWindow }, testInfo) => {
   try {
     await page.evaluate(() =>
       window.api.preference.setMultiple({
-        'topic.tab.display_mode': 'time',
-        'chat.topics.sort': { by: 'createdAt', direction: 'desc' },
+        'agent.session.display_mode': 'time',
+        'agent.session.sort': { by: 'createdAt', direction: 'desc' },
         'menu.presentation_mode': 'cherry'
       })
     )
-    const assistant = await page.evaluate(
-      (name) =>
-        window.api.dataApi.request({ id: 'mp44-assistant', method: 'POST', path: '/assistants', body: { name } }),
-      assistantName
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topics: Topic[] = []
+    const agent = await createRegressionAgent(page, { name: assistantName })
+    assistantId = agent.id
+    const topics: AgentSessionEntity[] = []
     for (let index = 1; index <= 4; index++) {
-      const response = await page.evaluate(
-        ({ name, assistantId }) =>
-          window.api.dataApi.request({
-            id: 'mp44-topic',
-            method: 'POST',
-            path: '/topics',
-            body: { name, assistantId }
-          }),
-        { name: app.resourceName(`Ordering topic ${index}`), assistantId }
+      topics.push(
+        await createRegressionSession(page, {
+          agentId: assistantId,
+          name: app.resourceName(`Ordering topic ${index}`)
+        })
       )
-      expect(response.status).toBe(201)
-      topics.push(TopicSchema.parse(response.data))
     }
     const chronologicalNames = topics.toReversed().map(({ name }) => name)
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
+    await selectSidebarApp(page, 'Work')
+    const showSidebar = chat().getByRole('button', { name: 'Show Sidebar', exact: true })
+    if (await showSidebar.isVisible()) await showSidebar.click()
     await expect(rows()).toHaveText(chronologicalNames)
     const oldest = topics[0].name
     await row(oldest).click({ button: 'right' })
-    await page.getByRole('menuitem', { name: 'Pin Conversation', exact: true }).click()
-    await expect(chat().getByTestId('topic-list-row').first()).toContainText(oldest)
-    const pinIndicator = row(oldest).getByRole('button', { name: 'Unpin Conversation', exact: true })
+    await page.getByRole('menuitem', { name: 'Pin task', exact: true }).click()
+    await expect(chat().getByTestId('agent-session-row').first()).toContainText(oldest)
+    const pinIndicator = row(oldest).getByRole('button', { name: 'Unpin task', exact: true })
     await expect(pinIndicator).toBeVisible()
     await expect(pinIndicator).toHaveAttribute('aria-pressed', 'true')
     await attachScreenshot('MP-44 pinned conversation at top')
 
     await row(oldest).click({ button: 'right' })
-    await page.getByRole('menuitem', { name: 'Unpin Conversation', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Unpin task', exact: true }).click()
     await expect(rows()).toHaveText(chronologicalNames)
-    await expect(row(oldest).getByRole('button', { name: 'Pin Conversation', exact: true })).toHaveAttribute(
+    await expect(row(oldest).getByRole('button', { name: 'Pin task', exact: true })).toHaveAttribute(
       'aria-pressed',
       'false'
     )
     await attachScreenshot('MP-44 unpinned chronological position')
 
-    await page.evaluate(() => window.api.preference.set('topic.tab.display_mode', 'assistant'))
+    await page.evaluate(() => window.api.preference.set('agent.session.display_mode', 'agent'))
     await expandAssistant()
     await selectConversationListOption(chat(), 'Sort by', 'Manually')
     await expect
-      .poll(() => page.evaluate(() => window.api.preference.get('chat.topics.sort')))
+      .poll(() => page.evaluate(() => window.api.preference.get('agent.session.sort')))
       .toEqual({ by: 'orderKey' })
     await expect(rows()).toHaveCount(4)
     const before = await rows().allTextContents()
@@ -705,7 +620,7 @@ test(...caseDefinition('MP-44'), async ({ app, mainWindow }, testInfo) => {
     await sourceLabel.hover()
     const sourceBox = await sourceLabel.boundingBox()
     const targetBox = await target.boundingBox()
-    if (!sourceBox || !targetBox) throw new Error('Topic drag rows have no visible bounds')
+    if (!sourceBox || !targetBox) throw new Error('Session drag rows have no visible bounds')
     const x = sourceBox.x + sourceBox.width / 2
     await page.mouse.move(x, sourceBox.y + sourceBox.height / 2)
     await page.mouse.down()
@@ -729,46 +644,22 @@ test(...caseDefinition('MP-44'), async ({ app, mainWindow }, testInfo) => {
 
     page = await app.restart('authenticated')
     await dismissOnboarding(page)
-    await selectSidebarApp(page, 'Chat')
+    await selectSidebarApp(page, 'Work')
     await expandAssistant()
     await expect(rows()).toHaveText(reordered)
     await attachScreenshot('MP-44 order preserved after restart')
   } finally {
     page = await app.mainWindow()
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await page.evaluate(
-      async ({ assistantId, preferences }) => {
+      async ({ preferences }) => {
         await window.api.preference.setMultiple({
-          'topic.tab.display_mode': preferences.displayMode,
-          'chat.topics.sort': preferences.sort,
+          'agent.session.display_mode': preferences.displayMode,
+          'agent.session.sort': preferences.sort,
           'menu.presentation_mode': preferences.menuMode
         })
-        if (assistantId) {
-          const permanentlyDeletedAssistant3 = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant3.ok) {
-            // This case archived the assistant itself, and the trash route deletes active rows only.
-            // The trash route only removes active rows, so purge the archived assistant through its
-            // DataApi route: the query belongs in `params`, and the handler reports the removal.
-            const purge = await window.api.dataApi.request({
-              id: 'cleanup-assistant-purge',
-              method: 'DELETE',
-              path: `/assistants/${assistantId}`,
-              params: { permanent: true }
-            })
-            if (purge.status !== 200 || (purge.data as { deleted?: boolean } | null)?.deleted !== true)
-              throw new Error('cleanup left the case assistant in the trash')
-            const reread = await window.api.dataApi.request({
-              id: 'cleanup-assistant-verify',
-              method: 'GET',
-              path: `/assistants/${assistantId}`
-            })
-            if (reread.status !== 404) throw new Error('cleanup left the case assistant readable')
-          }
-        }
       },
-      { assistantId, preferences }
+      { preferences }
     )
   }
 })
@@ -785,90 +676,49 @@ test(...caseDefinition('MP-46'), async ({ app, mainWindow }, testInfo) => {
   }
   const readTopic = (id: string) =>
     page.evaluate(
-      (id) => window.api.dataApi.request({ id: 'mp46-read-topic', method: 'GET', path: `/topics/${id}` }),
+      (id) => window.api.dataApi.request({ id: 'mp46-read-topic', method: 'GET', path: `/agent-sessions/${id}` }),
       id
     )
-  const readMessages = async (id: string) => {
-    const response = await page.evaluate(
-      (id) => window.api.dataApi.request({ id: 'mp46-read-messages', method: 'GET', path: `/topics/${id}/messages` }),
-      id
-    )
-    expect(response.status).toBe(200)
-    const branch = response.data as BranchMessagesResponse
-    expect(branch.nextCursor).toBeUndefined()
-    return branch.items.map(({ message }) => MessageSchema.parse(message))
-  }
   const history = () => page.getByRole('region', { name: 'History', exact: true })
   const openHistory = async () => {
-    await selectSidebarApp(page, 'Chat')
-    await openConversationListOptions(page.locator('[data-ui~="chat.view"]:visible'))
+    await selectSidebarApp(page, 'Work')
+    await openConversationListOptions(page.locator('[data-ui~="agent.view"]:visible'))
     await page.getByRole('menuitem', { name: 'History', exact: true }).click()
     await expect(history()).toBeVisible()
-    await history().getByPlaceholder('Search conversations...', { exact: true }).fill(prefix)
+    await history().getByPlaceholder('Search tasks...', { exact: true }).fill(prefix)
   }
   const selectPair = async (pair: typeof topics) => {
     for (const [index, topic] of pair.entries()) {
       const checkbox = history().getByRole('checkbox', { name: `Select ${topic.name}`, exact: true })
       await checkbox.check()
       await expect(checkbox).toBeChecked()
-      await expect(history().getByRole('button', { name: `Batch Move (${index + 1})`, exact: true })).toBeEnabled()
       await expect(history().getByRole('button', { name: `Batch Archive (${index + 1})`, exact: true })).toBeEnabled()
     }
     await expect(history().getByRole('checkbox', { checked: true })).toHaveCount(2)
   }
-  const openMoveDialog = async () => {
-    await history().getByRole('button', { name: 'Batch Move (2)', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Move selected conversations', exact: true })
-    await expect(dialog).toBeVisible()
-    await dialog.getByRole('button', { expanded: false }).click()
-    await page
-      .getByRole('dialog')
-      .last()
-      .getByRole('button')
-      .filter({ hasText: `${prefix} destination` })
-      .click()
-    return dialog
-  }
 
   try {
     // Seed persisted fixtures only; batch actions and their feedback use the real UI.
-    for (const name of [`${prefix} source`, `${prefix} destination`]) {
-      const response = await page.evaluate(
-        (name) =>
-          window.api.dataApi.request({ id: 'mp46-assistant', method: 'POST', path: '/assistants', body: { name } }),
-        name
-      )
-      expect(response.status).toBe(201)
-      assistantIds.push(AssistantSchema.parse(response.data).id)
-    }
-    for (let index = 0; index < 6; index++) {
+    const agent = await createRegressionAgent(page, { name: `${prefix} source` })
+    assistantIds.push(agent.id)
+    for (let index = 0; index < 4; index++) {
       const name = `${prefix} topic ${index + 1}`
-      const response = await page.evaluate(
-        ({ name, assistantId }) =>
-          window.api.dataApi.request({
-            id: 'mp46-topic',
-            method: 'POST',
-            path: '/topics',
-            body: { name, assistantId }
-          }),
-        { name, assistantId: assistantIds[0] }
-      )
-      expect(response.status).toBe(201)
-      const topicId = TopicSchema.parse(response.data).id
+      const session = await createRegressionSession(page, { agentId: assistantIds[0], name })
+      const topicId = session.id
       for (const role of ['user', 'assistant'] as const) {
         const message = await page.evaluate(
-          ({ topicId, role, text }) =>
+          ({ sessionId, role, text }) =>
             window.api.dataApi.request({
               id: 'mp46-body',
               method: 'POST',
-              path: `/topics/${topicId}/messages`,
+              path: `/agent-sessions/${sessionId}/messages`,
               body: { role, data: { parts: [{ type: 'text', text }] }, status: 'success' }
             }),
-          { topicId, role, text: `${name}: ${role} 正文\nSecond line with **formatting** and code 731.` }
+          { sessionId: topicId, role, text: `${name}: ${role} 正文\nSecond line with **formatting** and code 731.` }
         )
         expect(message.status).toBe(201)
       }
-      const messages = await readMessages(topicId)
+      const messages = await readSessionMessages(page, topicId)
       expect(messages.map(({ role }) => role)).toEqual(['user', 'assistant'])
       topics.push({ id: topicId, name, messages })
     }
@@ -894,7 +744,7 @@ test(...caseDefinition('MP-46'), async ({ app, mainWindow }, testInfo) => {
           window.api.dataApi.request({
             id: 'mp46-archived-storage',
             method: 'GET',
-            path: '/topics',
+            path: '/agent-sessions',
             params: { ids, inTrash: true }
           }),
         archived.map(({ id }) => id)
@@ -934,7 +784,7 @@ test(...caseDefinition('MP-46'), async ({ app, mainWindow }, testInfo) => {
                 window.api.dataApi.request({
                   id: 'mp46-purged-storage',
                   method: 'GET',
-                  path: '/topics',
+                  path: '/agent-sessions',
                   params: { ids, inTrash: true }
                 }),
               archived.map(({ id }) => id)
@@ -946,94 +796,9 @@ test(...caseDefinition('MP-46'), async ({ app, mainWindow }, testInfo) => {
         .toBe(0)
       await attachScreenshot('MP-46 recycle bin emptied')
     })
-
-    await test.step('Move two conversations and preserve their full message records across restart', async () => {
-      await selectPair(topics.slice(2, 4))
-      const dialog = await openMoveDialog()
-      await dialog.getByRole('button', { name: 'Move', exact: true }).click()
-      await expect(dialog).toBeHidden()
-      for (const topic of topics.slice(2, 4)) {
-        const response = await readTopic(topic.id)
-        expect(response.status).toBe(200)
-        expect(TopicSchema.parse(response.data).assistantId).toBe(assistantIds[1])
-        expect(await readMessages(topic.id)).toEqual(topic.messages)
-        await expect(history().getByRole('row').filter({ hasText: topic.name })).toContainText(`${prefix} destination`)
-      }
-      page = await app.restart()
-      await openHistory()
-      for (const topic of topics.slice(0, 2)) {
-        expect((await readTopic(topic.id)).status).toBe(404)
-        await expect(history().getByRole('checkbox', { name: `Select ${topic.name}`, exact: true })).toHaveCount(0)
-      }
-      for (const topic of topics.slice(2, 4)) {
-        const response = await readTopic(topic.id)
-        expect(response.status).toBe(200)
-        expect(TopicSchema.parse(response.data).assistantId).toBe(assistantIds[1])
-        expect(await readMessages(topic.id)).toEqual(topic.messages)
-        await expect(history().getByRole('row').filter({ hasText: topic.name })).toContainText(`${prefix} destination`)
-      }
-      await attachScreenshot('MP-46 moved conversations after restart')
-    })
-
-    await test.step('A failed batch move preserves selected conversations for retry', async () => {
-      const failed = topics.slice(4, 6)
-      await selectPair(failed)
-      const dialog = await openMoveDialog()
-      // Reproduce a destination deleted concurrently, submitting before React replaces the stale target.
-      const archived = await dialog
-        .getByRole('button', { name: 'Move', exact: true })
-        .evaluate(async (button, assistantId) => {
-          const result = await window.api.ipcApi.request('trash.assistant.archive', {
-            assistantId,
-            deleteTopics: false
-          })
-          ;(button as HTMLButtonElement).click()
-          return result
-        }, assistantIds[1])
-      expect(archived).toMatchObject({ ok: true, data: { deleted: true } })
-      await expect(dialog).toBeHidden()
-      await expect(page.getByRole('region', { name: 'notifications' }).getByRole('alert')).toBeVisible()
-      await attachScreenshot('MP-46 failed batch move feedback')
-      for (const topic of failed) {
-        const response = await readTopic(topic.id)
-        expect(response.status).toBe(200)
-        expect(TopicSchema.parse(response.data).assistantId).toBe(assistantIds[0])
-        expect(await readMessages(topic.id)).toEqual(topic.messages)
-        await expect(
-          history().getByRole('checkbox', { name: `Select ${topic.name}`, exact: true }),
-          'A failed move must retain the conversation selection for retry'
-        ).toBeChecked()
-      }
-    })
   } finally {
     if (!page.isClosed()) {
-      await page.evaluate(async (assistantIds) => {
-        for (const assistantId of assistantIds) {
-          const permanentlyDeletedAssistant4 = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant4.ok) {
-            // This case archived the assistant itself, and the trash route deletes active rows only.
-            // The trash route only removes active rows, so purge the archived assistant through its
-            // DataApi route: the query belongs in `params`, and the handler reports the removal.
-            const purge = await window.api.dataApi.request({
-              id: 'cleanup-assistant-purge',
-              method: 'DELETE',
-              path: `/assistants/${assistantId}`,
-              params: { permanent: true }
-            })
-            if (purge.status !== 200 || (purge.data as { deleted?: boolean } | null)?.deleted !== true)
-              throw new Error('cleanup left the case assistant in the trash')
-            const reread = await window.api.dataApi.request({
-              id: 'cleanup-assistant-verify',
-              method: 'GET',
-              path: `/assistants/${assistantId}`
-            })
-            if (reread.status !== 404) throw new Error('cleanup left the case assistant readable')
-          }
-        }
-      }, assistantIds)
+      for (const assistantId of assistantIds) await deleteRegressionAgentPermanently(page, assistantId)
     }
   }
 })
@@ -1056,11 +821,11 @@ test(...caseDefinition('MP-48'), async ({ app, mainWindow }, testInfo) => {
   const answer = 'MP-48 draft received successfully.'
   let assistantId: string | undefined
   const namingEnabled = await page.evaluate(() => window.api.preference.get('topic.naming.enabled'))
-  const chat = () => page.locator('[data-ui~="chat.view"]:visible')
+  const chat = () => page.locator('[data-ui~="agent.view"]:visible')
   const composer = () => chat().locator('[data-ui~="chat.composer"] [contenteditable="true"]').first()
   const row = (name: string) =>
     chat()
-      .getByTestId('topic-list-row')
+      .getByTestId('agent-session-row')
       .filter({ has: page.getByText(name, { exact: true }) })
   const screenshot = async (name: string) => {
     const path = testInfo.outputPath(`${name}.png`)
@@ -1068,23 +833,16 @@ test(...caseDefinition('MP-48'), async ({ app, mainWindow }, testInfo) => {
     await testInfo.attach(name, { path, contentType: 'image/png' })
   }
   const openTopics = async () => {
-    await selectSidebarApp(page, 'Chat')
-    const header = chat().locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
+    await selectSidebarApp(page, 'Work')
+    const showSidebar = chat().getByRole('button', { name: 'Show Sidebar', exact: true })
+    if (await showSidebar.isVisible()) await showSidebar.click()
+    const header = findAgentGroupHeader(chat(), assistantName)
     await expect(header).toBeVisible()
     await header.hover()
     const expand = header.getByRole('button', { name: 'Expand', exact: true })
     if (await expand.isVisible()) await expand.click()
   }
-  const readMessages = async (topicId: string) => {
-    const response = await page.evaluate(
-      (topicId) => window.api.dataApi.request({ id: 'mp48-read', method: 'GET', path: `/topics/${topicId}/messages` }),
-      topicId
-    )
-    expect(response.status).toBe(200)
-    const branch = response.data as BranchMessagesResponse
-    expect(branch.nextCursor).toBeUndefined()
-    return branch.items.map(({ message }) => MessageSchema.parse(message))
-  }
+  const readMessages = (sessionId: string) => readSessionMessages(page, sessionId)
 
   try {
     await page.evaluate(() => window.api.preference.set('topic.naming.enabled', false))
@@ -1128,32 +886,18 @@ test(...caseDefinition('MP-48'), async ({ app, mainWindow }, testInfo) => {
       { providerId, modelId: server.modelId }
     )
     expect(models.status).toBe(201)
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'mp48-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, server.modelId) }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topics: Topic[] = []
+    const uniqueModelId = createUniqueModelId(providerId, server.modelId)
+    const agent = await createRegressionAgent(page, { name: assistantName, model: uniqueModelId })
+    assistantId = agent.id
+    const topics: AgentSessionEntity[] = []
     for (const label of ['Existing draft topic', 'Other topic']) {
-      const response = await page.evaluate(
-        ({ name, assistantId }) =>
-          window.api.dataApi.request({
-            id: 'mp48-topic',
-            method: 'POST',
-            path: '/topics',
-            body: { name, assistantId }
-          }),
-        { name: app.resourceName(label), assistantId }
+      topics.push(
+        await createRegressionSession(page, {
+          agentId: assistantId,
+          name: app.resourceName(label),
+          model: uniqueModelId
+        })
       )
-      expect(response.status).toBe(201)
-      topics.push(TopicSchema.parse(response.data))
     }
     const [topic, otherTopic] = topics
     await page.reload()
@@ -1166,7 +910,6 @@ test(...caseDefinition('MP-48'), async ({ app, mainWindow }, testInfo) => {
 
     await row(otherTopic.name).click()
     await expect(composer()).toHaveText('')
-    await expect(row(topic.name).getByRole('img', { name: 'Draft', exact: true })).toBeVisible()
     await row(topic.name).click()
     await expect(composer()).toHaveText(draft)
     await composer().focus()
@@ -1208,7 +951,6 @@ test(...caseDefinition('MP-48'), async ({ app, mainWindow }, testInfo) => {
     ).toEqual([draft, answer])
     await expect(composer()).toHaveText('')
     await row(otherTopic.name).click()
-    await expect(row(topic.name).getByRole('img', { name: 'Draft', exact: true })).toHaveCount(0)
     expect(await readMessages(otherTopic.id)).toEqual([])
     await row(topic.name).click()
     await expect(composer()).toHaveText('')
@@ -1217,37 +959,13 @@ test(...caseDefinition('MP-48'), async ({ app, mainWindow }, testInfo) => {
   } finally {
     await server.close()
     page = await app.mainWindow()
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await page.evaluate(
-      async ({ assistantId, providerId, namingEnabled }) => {
+      async ({ providerId, namingEnabled }) => {
         await window.api.preference.set('topic.naming.enabled', namingEnabled)
-        if (assistantId) {
-          const permanentlyDeletedAssistant5 = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant5.ok) {
-            // This case archived the assistant itself, and the trash route deletes active rows only.
-            // The trash route only removes active rows, so purge the archived assistant through its
-            // DataApi route: the query belongs in `params`, and the handler reports the removal.
-            const purge = await window.api.dataApi.request({
-              id: 'cleanup-assistant-purge',
-              method: 'DELETE',
-              path: `/assistants/${assistantId}`,
-              params: { permanent: true }
-            })
-            if (purge.status !== 200 || (purge.data as { deleted?: boolean } | null)?.deleted !== true)
-              throw new Error('cleanup left the case assistant in the trash')
-            const reread = await window.api.dataApi.request({
-              id: 'cleanup-assistant-verify',
-              method: 'GET',
-              path: `/assistants/${assistantId}`
-            })
-            if (reread.status !== 404) throw new Error('cleanup left the case assistant readable')
-          }
-        }
         await window.api.dataApi.request({ id: 'mp48-cleanup', method: 'DELETE', path: `/providers/${providerId}` })
       },
-      { assistantId, providerId, namingEnabled }
+      { providerId, namingEnabled }
     )
   }
 })
