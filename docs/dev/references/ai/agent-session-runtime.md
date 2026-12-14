@@ -145,22 +145,28 @@ MCP classification uses explicit origin metadata. Codemode-only tools are deferr
 bodies subsequently loaded through tools count as messages. Reads use committed provenance,
 not a new filesystem scan or prompt render. Older unannotated sections remain prompt estimates.
 
-## Heartbeat execution deadline
+## Retired heartbeat
 
-In the agent's heartbeat settings, **Maximum Execution Time (minutes)** controls
-one heartbeat turn, independently of the interval between ticks. The saved
-`configuration.heartbeat_timeout_minutes` accepts 1–1440 minutes; existing
-agents retain the two-minute default. Schedule creation and startup repair derive
-`jobInputTemplate.timeoutMinutes` from this configuration, and `runAgentTask`
-enforces that deadline. Editing the schedule row directly is not a persistent
-configuration change. Updating the deadline preserves a circuit-breaker pause;
-use the heartbeat toggle off/on to reset that pause explicitly.
+Agents have no heartbeat. At startup, before JobManager's recovery,
+`heartbeatConversion.ts` converts each schedule whose template still carries the
+reserved `__heartbeat__` prompt into an ordinary task in place:
+
+- The Agent's `heartbeat.md` checklist, without HTML comments, becomes the prompt.
+- The task is named "Heartbeat · <Agent name>", made unique, and runs from one
+  bound conversation in the system workspace.
+- Its id, interval, timeout, enabled state and pause metadata are kept.
+
+A schedule whose checklist is empty, missing or unreadable, or whose Agent row is
+gone, is deleted. Unfinished jobs that carry the reserved prompt are cancelled.
+`heartbeat.md` stays on disk unread, and stored `heartbeat_*` configuration keys
+are ignored. A converted schedule no longer carries the reserved prompt, so a later
+startup finds nothing to convert.
 
 ## Background sessions and conversation navigation
 
 `agent_session.type` distinguishes `conversation` from `background`. Every
-scheduled run, heartbeat or task, runs in a new background session owned by its
-task (`taskId`); owned child archives also use this classification and an
+scheduled task run executes in a new background session owned by its task
+(`taskId`); owned child archives also use this classification and an
 `ownerSessionId` pointing to the root product session. The type is internal
 to Main and is not a renderer-controlled visibility flag.
 

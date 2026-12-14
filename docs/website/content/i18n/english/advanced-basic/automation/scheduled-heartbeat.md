@@ -1,7 +1,7 @@
 ---
 icon: clock
 ---
-# Scheduled Tasks, Heartbeats, and Run History
+# Scheduled Tasks and Run History
 
 <details>
 

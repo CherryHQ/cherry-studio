@@ -1,21 +1,22 @@
 ---
-description: Channels, scheduled tasks, heartbeats, and execution logs
+description: Channels, scheduled tasks, and execution logs
 icon: gears
 ---
 # Automation and External Triggers
 
-Cherry Studio's automation is not a standalone set of "bot settings." The Agent handles the work, channels manage sending and receiving messages from external platforms, scheduled tasks start the Agent at specified times, and heartbeats allow the Agent to periodically check its ongoing work.
+Cherry Studio's automation is not a standalone set of "bot settings." The Agent handles the work, channels manage sending and receiving messages from external platforms, and scheduled tasks start the Agent on a schedule.
 
 <figure><img src="../../../../assets/9192f8151da563f9e9df7ba3.webp" alt="Automation relationship diagram: scheduled tasks, heartbeats, or channels trigger Agent execution and send results"><figcaption><p>Triggering, execution, notification, and run history are distinct stages; first run the Agent manually, then integrate components step by step. </p></figcaption></figure>
 
-## How the Four Components Work Together
+<a id="how-the-four-components-work-together"></a>
+
+## How the Three Components Work Together
 
 | Capability | Responsibility | Typical Use Cases |
 | ----- | --------------- | ------------------ |
 | Agent | Executes tasks and generates results | Summarization, checking, writing, file processing |
 | Channel | Receives external messages and sends notifications | Slack channel bot, Telegram private chat |
-| Scheduled Task | Runs the Agent at specific times | Daily reports, weekly reports, one-time reminders |
-| Heartbeat | Agent checks ongoing work at intervals | Monitoring long processes, checking pending items |
+| Scheduled Task | Runs the Agent at set times or intervals | Daily reports, weekly reports, one-time reminders, periodic checks |
 
 ## Correct Configuration Order
 
@@ -59,8 +60,8 @@ The "Operations Daily Report" Agent reads data from the working directory and ge
 
 <details>
 
-<summary>What is the difference between heartbeats and scheduled tasks? </summary>
+<summary>Where did heartbeats go?</summary>
 
-Heartbeats allow the Agent to check ongoing work at intervals, suitable for "are there any new developments"; scheduled tasks have explicit execution plans and run logs, suitable for "what to do at what time every day." Use scheduled tasks for fixed daily reports.
+Heartbeats are now scheduled tasks. After the upgrade, each heartbeat with a checklist becomes a scheduled task named "Heartbeat · <Agent name>". It keeps its interval, timeout and paused state, and you manage it in [Settings] → [Scheduled Tasks], where you can pause or delete it if you do not need it. A heartbeat with an empty checklist is not kept.
 
 </details>
