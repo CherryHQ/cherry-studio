@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 
+import { createAnthropic } from '@ai-sdk/anthropic'
 import { createOpenAI, type OpenAIProviderSettings } from '@ai-sdk/openai'
 import { createOpenAICompatible, type OpenAICompatibleProviderSettings } from '@ai-sdk/openai-compatible'
 import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
@@ -2893,7 +2894,7 @@ it('uses native Ace Messages with the selected Bearer key and an actual caller t
   )
   const config = await providerToAiSdkConfig(provider, model, { apiKeyOverride: 'ace-selected-key' })
   expect(config.providerId).toBe('anthropic')
-  expect(config.providerSettings).toMatchObject({ authToken: 'ace-selected-key', fetch: customFetch })
+  expect(config.providerSettings).toMatchObject({ authToken: 'ace-selected-key' })
   expect(config.providerSettings).not.toHaveProperty('apiKey')
   const client = createAnthropic(config.providerSettings as Parameters<typeof createAnthropic>[0])
   const result = await generateText({
@@ -2933,6 +2934,7 @@ it('sends the selected Ace Responses key through the standard bearer authenticat
   })
   const model = makeModel({ providerId: 'acedatacloud', endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES] })
   const config = await providerToAiSdkConfig(provider, model, { apiKeyOverride: 'ace-selected-key' })
-  expect(config.providerSettings).toMatchObject({ apiKey: 'ace-selected-key', fetch: customFetch })
+  expect(config.providerSettings).toMatchObject({ apiKey: 'ace-selected-key' })
+  await expectFetchDelegatesToCustomFetch(config.providerSettings.fetch)
   expect(config.providerSettings).not.toHaveProperty(['headers', 'X-Api-Key'])
 })
