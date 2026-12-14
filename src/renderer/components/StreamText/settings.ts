@@ -1,7 +1,7 @@
 import { DEFAULT_STREAM_SPEED } from '@renderer/hooks/useSmoothStream'
 import type { RevealUnit } from '@renderer/utils/streamUnits'
 
-type Effect = 'blur' | 'rise' | 'soft' | 'decode' | 'pixel'
+type Effect = 'blur' | 'rise' | 'soft' | 'decode'
 
 const streamDefaults = {
   speed: DEFAULT_STREAM_SPEED,
@@ -11,10 +11,6 @@ const streamDefaults = {
   tail: 7,
   flicker: 55,
   strength: 55,
-  width: 8,
-  pixel: 3,
-  tone: 45,
-  particles: 2,
   duration: 400,
   blur: 1.5,
   distance: 2
@@ -30,5 +26,5 @@ export const chat = defaults('blur', 'word')
 export const writing = defaults('soft', 'phrase')
 export const translation = defaults('blur', 'phrase')
 export const technical = defaults('decode')
-export const sourceCode = defaults('pixel')
 export const letters = defaults('blur')
+export const sourceCode: Settings = { ...letters, duration: 150, blur: 0 }

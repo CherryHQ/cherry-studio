@@ -12,7 +12,7 @@ The initial message snapshot and final queued text could appear in a single fram
 
 Live Markdown and plain text share a renderer clock. Each answer queues whole graphemes, words or phrases. The display rate follows the backlog and the remaining queue drains over at most about 300 ms when generation ends. The original source stays available to persistence and tool execution.
 
-Transient highlights use source offsets and ranges over existing text nodes. A canvas draws substitute glyphs and pixels. Completed history renders immediately. The renderer preserves the [idle translation contract](../bug-fix/2026-11-27-translate-idle-rendering.md).
+Transient highlights use source offsets and ranges over existing text nodes. In chat, inline and fenced code fade in over 150 ms per grapheme using the existing syntax colors. Decode draws substitute glyphs on a canvas. Completed history renders immediately. The renderer preserves the [idle translation contract](../bug-fix/2026-11-27-translate-idle-rendering.md).
 
 ## Alternatives considered
 

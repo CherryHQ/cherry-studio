@@ -145,14 +145,13 @@ export class StreamPaint {
       this.dirty = false
     }
     const dark = document.documentElement.classList.contains('dark') || !!this.root.closest('.dark')
-    const pixels: {
+    let needsFrame = this.finished !== undefined
+    const standIns: {
       rect: DOMRect
       style: CSSStyleDeclaration
       text: string
       index: number
       d: number
-      age: number
-      s: Settings
     }[] = []
     const groups = new Map<string, Range[]>()
     let distance = 0
@@ -175,11 +174,11 @@ export class StreamPaint {
         const tint = accent(300 + s.colours * (0.5 - u), dark)
         const mix = `color-mix(in oklab,${tint} ${s.tint * (1 - u * u)}%,${style.color})`
         rule = `color:color-mix(in oklab,${mix} ${Math.min(100, (d / s.edge) * 100)}%,transparent)`
-      } else if (s.effect === 'decode' || s.effect === 'pixel') {
-        if (d >= (s.effect === 'decode' ? s.tail : s.width + Math.ceil(s.width / 2))) continue
+      } else if (s.effect === 'decode') {
+        if (d >= s.tail) continue
         const rect = range.getBoundingClientRect()
         if (!rect.width || !rect.height || rect.bottom < 0 || rect.top > innerHeight) continue
-        pixels.push({ rect, style, text, index, d, age, s })
+        standIns.push({ rect, style, text, index, d })
         rule = 'color:transparent'
       } else {
         const t = age / s.duration
@@ -193,6 +192,7 @@ export class StreamPaint {
             ? `color: transparent;text-shadow:0 ${rise ? (s.distance / 16) * (1 - progress) : 0}em ${blur}em ${ink}`
             : `color:${ink}`
       }
+      if (s.effect !== 'soft') needsFrame = true
       active.add(index)
       const ranges = groups.get(rule) ?? []
       ranges.push(range)
@@ -221,22 +221,16 @@ export class StreamPaint {
     if (!this.style.isConnected) document.head.append(this.style)
     const css = rules.join('')
     if (css !== this.style.textContent) this.style.textContent = css
-    if (pixels.length) {
+    if (standIns.length) {
       if (!this.layer) {
         this.layer = new GlyphLayer()
         window.addEventListener('scroll', this.invalidate, true)
         window.addEventListener('resize', this.invalidate)
       }
       const layer = this.layer
-      layer.fit(pixels.map((p) => p.rect))
-      for (const p of pixels) layer.draw(p.rect, p.style, p.text, p.index, p.d, p.age, now, p.s, dark)
+      layer.fit(standIns.map((p) => p.rect))
+      for (const p of standIns) layer.draw(p.rect, p.style, p.text, p.index, p.d, now, this.settings, dark)
     }
-    if (
-      this.finished !== undefined ||
-      pixels.some((p) => p.s.effect === 'decode' || p.age < 240) ||
-      this.settings.effect === 'blur' ||
-      this.settings.effect === 'rise'
-    )
-      streamFrameService.request(this.draw)
+    if (needsFrame) streamFrameService.request(this.draw)
   }
 }

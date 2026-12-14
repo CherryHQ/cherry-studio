@@ -22,13 +22,11 @@ export function accent(hue: number, dark: boolean) {
 export class GlyphLayer {
   private canvas = document.createElement('canvas')
   private context = this.canvas.getContext('2d')!
-  private glyph = document.createElement('canvas')
-  private mask = this.glyph.getContext('2d', { willReadFrequently: true })!
   private ratio = 1
 
   constructor() {
     this.canvas.setAttribute('aria-hidden', 'true')
-    this.canvas.className = 'pointer-events-none fixed z-10 [image-rendering:pixelated]'
+    this.canvas.className = 'pointer-events-none fixed z-10'
     document.body.append(this.canvas)
   }
 
@@ -66,7 +64,6 @@ export class GlyphLayer {
     letter: string,
     position: number,
     distance: number,
-    age: number,
     now: number,
     settings: Settings,
     dark: boolean
@@ -85,53 +82,15 @@ export class GlyphLayer {
     const x = Math.round(rect.left * ratio)
     const y = Math.round(rect.top * ratio + ctx.measureText(letter).fontBoundingBoxAscent)
     ctx.textAlign = 'center'
-    if (settings.effect === 'decode') {
-      const pool = cjk.test(letter)
-        ? '日月山川木水火天地人中大小文字时光风云'
-        : /^[ijlftrI1!.,;:'"|()[\]-]$/.test(letter)
-          ? 'il1!:;|.'
-          : 'acenorsuvxz0235689=+*'
-      const char = pool[hash(position, Math.floor(now / settings.flicker)) % pool.length]
-      const t = distance / settings.tail
-      ctx.fillStyle = accent(300 + 120 * (0.5 - t), dark)
-      ctx.globalAlpha = (settings.strength / 100) * (0.55 + 0.45 * t)
-      ctx.fillText(char, x + width / 2, y, width * 0.96)
-      return
-    }
-    const p = Math.max(2, Math.round((size * settings.pixel) / 16 / (distance < settings.width ? 1 : 2)))
-    const cols = Math.ceil(width / p) + 2,
-      rows = Math.ceil(height / p) + 2
-    this.glyph.width = cols
-    this.glyph.height = rows
-    const mask = this.mask
-    mask.font = font(size / p)
-    mask.textAlign = 'center'
-    const ascent = Math.ceil(mask.measureText(letter).fontBoundingBoxAscent)
-    mask.fillText(letter, cols / 2, ascent)
-    const pixels = mask.getImageData(0, 0, cols, rows).data
-    const blocks: number[] = []
-    ctx.fillStyle = style.color
-    this.canvas.style.opacity = String(settings.tone / 100)
-    ctx.globalAlpha = 1
-    const left = Math.round(x + (width - cols * p) / 2),
-      top = y - ascent * p
-    for (let i = 0; i < cols * rows; i++)
-      if (pixels[i * 4 + 3] > 105) {
-        blocks.push(i)
-        ctx.fillRect(left + (i % cols) * p, top + Math.floor(i / cols) * p, p, p)
-      }
-    if (!blocks.length || age >= 240) return
-    const step = ease(age / 240)
-    const side = age < 120 ? p : Math.ceil(p / 2)
-    for (let n = 0; n < settings.particles; n++) {
-      const seed = hash(position, n)
-      const block = blocks[seed % blocks.length]
-      ctx.fillRect(
-        left + (block % cols) * p - Math.round((2 + (seed % 4)) * p * step),
-        top + Math.floor(block / cols) * p - Math.round((1 + (seed % 3)) * p * step),
-        side,
-        side
-      )
-    }
+    const pool = cjk.test(letter)
+      ? '日月山川木水火天地人中大小文字时光风云'
+      : /^[ijlftrI1!.,;:'"|()[\]-]$/.test(letter)
+        ? 'il1!:;|.'
+        : 'acenorsuvxz0235689=+*'
+    const char = pool[hash(position, Math.floor(now / settings.flicker)) % pool.length]
+    const t = distance / settings.tail
+    ctx.fillStyle = accent(300 + 120 * (0.5 - t), dark)
+    ctx.globalAlpha = (settings.strength / 100) * (0.55 + 0.45 * t)
+    ctx.fillText(char, x + width / 2, y, width * 0.96)
   }
 }
