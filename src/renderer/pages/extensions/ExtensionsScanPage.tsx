@@ -1,4 +1,4 @@
-import { Import, Loader2, Puzzle, RefreshCw, Server, Sparkles } from 'lucide-react'
+import { Bot, Code2, Import, Loader2, Puzzle, RefreshCw, Server, Sparkles, Terminal, Wind } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -13,9 +13,12 @@ import {
   TabsTrigger,
   Tooltip
 } from '@cherrystudio/ui'
+import { GeminiCli } from '@cherrystudio/ui/icons'
+import { Anthropic } from '@cherrystudio/ui/icons/providers'
 import { useInvalidateCache } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
+import { CliIcon } from '@renderer/components/icons/CliIcon'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
 import {
   SettingDivider,
@@ -33,31 +36,92 @@ import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import type { LocalMcpCandidate } from '@shared/ipc/schemas/mcp'
 import type { LocalPluginCandidate } from '@shared/ipc/schemas/plugin'
+import { CodeCli } from '@shared/types/codeCli'
 import type { SystemSkillCandidate } from '@shared/types/skill'
 
 const logger = loggerService.withContext('ExtensionsScanPage')
 
 type ScanCategoryTab = 'all' | 'plugins' | 'skills' | 'mcp'
 
-const MAX_VISIBLE_SOURCE_BADGES = 2
+const MAX_VISIBLE_SOURCE_LOGOS = 3
+
+const SOURCE_CLI_ICON_IDS: Record<string, string> = {
+  'Claude Code': CodeCli.CLAUDE_CODE,
+  Codex: CodeCli.OPENAI_CODEX,
+  Cursor: 'cursor',
+  'GitHub Copilot': CodeCli.GITHUB_COPILOT_CLI,
+  OpenCode: CodeCli.OPEN_CODE,
+  OpenClaw: CodeCli.OPENCLAW,
+  Qoder: CodeCli.QODER_CLI,
+  'Qoder CN': CodeCli.QODER_CLI,
+  'Qwen Code': CodeCli.QWEN_CODE,
+  'MiniMax Code': CodeCli.MINIMAX_CODE,
+  'Kimi Code': CodeCli.KIMI_CODE
+}
 
 const countBadgeClassName =
   'border-0 bg-secondary px-1.5 py-0 text-[11px] font-normal text-muted-foreground tabular-nums'
 const neutralBadgeClassName = 'shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground'
 
+function renderSourceGlyph(sourceName: string): ReactNode {
+  const cliId = Object.hasOwn(SOURCE_CLI_ICON_IDS, sourceName) ? SOURCE_CLI_ICON_IDS[sourceName] : undefined
+  if (cliId) {
+    return <CliIcon id={cliId} size={18} shape="rounded" />
+  }
+  if (sourceName === 'Claude Desktop') {
+    return (
+      <span className="inline-flex size-[18px] items-center justify-center overflow-hidden rounded-[32%] bg-muted text-foreground">
+        <Anthropic className="size-3" aria-hidden />
+      </span>
+    )
+  }
+  if (sourceName === 'Gemini CLI') {
+    return (
+      <span className="inline-flex size-[18px] items-center justify-center overflow-hidden rounded-[32%] bg-muted text-foreground">
+        <GeminiCli className="size-3.5" aria-hidden />
+      </span>
+    )
+  }
+  const FallbackIcon =
+    sourceName === 'Agent Skills' || sourceName === 'Agent Plugins'
+      ? Bot
+      : sourceName === 'VS Code'
+        ? Code2
+        : sourceName === 'Windsurf'
+          ? Wind
+          : Terminal
+  return (
+    <span className="inline-flex size-[18px] items-center justify-center rounded-[32%] bg-secondary text-muted-foreground">
+      <FallbackIcon className="size-3" aria-hidden />
+    </span>
+  )
+}
+
+function SourceToolLogo({ sourceName }: { sourceName: string }) {
+  return (
+    <Tooltip title={sourceName} placement="top" asChild>
+      <span
+        role="img"
+        aria-label={sourceName}
+        tabIndex={0}
+        className="inline-flex shrink-0 items-center justify-center">
+        {renderSourceGlyph(sourceName)}
+      </span>
+    </Tooltip>
+  )
+}
+
 function SourceToolBadges({ sources }: { sources: readonly string[] }) {
   const unique = useMemo(() => [...new Set(sources.filter(Boolean))], [sources])
   if (unique.length === 0) return null
 
-  const visible = unique.slice(0, MAX_VISIBLE_SOURCE_BADGES)
+  const visible = unique.slice(0, MAX_VISIBLE_SOURCE_LOGOS)
   const overflowCount = unique.length - visible.length
 
   return (
-    <div className="flex flex-wrap items-center gap-1">
+    <div className="flex items-center gap-1">
       {visible.map((sourceName) => (
-        <Badge key={sourceName} variant="secondary" className={neutralBadgeClassName}>
-          {sourceName}
-        </Badge>
+        <SourceToolLogo key={sourceName} sourceName={sourceName} />
       ))}
       {overflowCount > 0 && (
         <Tooltip title={unique.join(', ')} placement="top" asChild>
@@ -69,6 +133,37 @@ function SourceToolBadges({ sources }: { sources: readonly string[] }) {
         </Tooltip>
       )}
     </div>
+  )
+}
+
+function ScanCategorySection({
+  title,
+  count,
+  showHeader,
+  children
+}: {
+  title: string
+  count: number
+  showHeader: boolean
+  children: ReactNode
+}) {
+  return (
+    <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'px-0')}>
+      {showHeader && (
+        <>
+          <SettingTitle role="heading" aria-level={2} aria-label={title}>
+            <span>{title}</span>
+            <Badge variant="secondary" className={countBadgeClassName}>
+              {count}
+            </Badge>
+          </SettingTitle>
+          <SettingDivider className={settingsFlatDividerClassName} />
+        </>
+      )}
+      <div role="list" aria-label={title}>
+        {children}
+      </div>
+    </SettingGroup>
   )
 }
 
@@ -317,6 +412,8 @@ export function ExtensionsScanPage() {
   const showPlugins = (activeTab === 'all' || activeTab === 'plugins') && plugins.length > 0
   const showSkills = (activeTab === 'all' || activeTab === 'skills') && skills.length > 0
   const showMcp = (activeTab === 'all' || activeTab === 'mcp') && mcpCandidates.length > 0
+  const visibleSectionCount = Number(showPlugins) + Number(showSkills) + Number(showMcp)
+  const showSectionHeaders = activeTab === 'all' && visibleSectionCount > 1
 
   const activeTabLoading =
     activeTab === 'all'
@@ -393,7 +490,7 @@ export function ExtensionsScanPage() {
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent value={activeTab} className="mt-5 flex flex-col gap-6">
+          <TabsContent value={activeTab} className={cn('flex flex-col gap-6', showSectionHeaders ? 'mt-5' : 'mt-2')}>
             {activeTabLoading && visibleCount === 0 ? (
               <div className="flex flex-col gap-3">
                 <Skeleton className="h-14 w-full rounded-xl" />
@@ -409,107 +506,89 @@ export function ExtensionsScanPage() {
             ) : (
               <>
                 {showPlugins && (
-                  <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'px-0')}>
-                    <SettingTitle role="heading" aria-level={2} aria-label={t('settings.plugins.title')}>
-                      <span>{t('settings.plugins.title')}</span>
-                      <Badge variant="secondary" className={countBadgeClassName}>
-                        {plugins.length}
-                      </Badge>
-                    </SettingTitle>
-                    <SettingDivider className={settingsFlatDividerClassName} />
-                    <div role="list" aria-label={t('settings.plugins.title')}>
-                      {plugins.map((plugin) => (
-                        <ScanCandidateRow
-                          key={plugin.id}
-                          icon={<Puzzle className="size-4" aria-hidden />}
-                          title={plugin.name}
-                          metaBadge={
-                            plugin.version && plugin.version !== '0.0.0' ? (
-                              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                                {plugin.version}
-                              </span>
-                            ) : null
-                          }
-                          sources={plugin.placements.map((placement) => placement.sourceName)}
-                          description={plugin.description}
-                          detailPath={plugin.directoryPath}
-                          statusBadge={plugin.status === 'installed' ? t('library.system_skill.imported') : null}
-                          importing={importingPluginIds.has(plugin.id)}
-                          importLabel={t('library.system_skill.import')}
-                          onImport={() => void handleImportPlugin(plugin)}
-                        />
-                      ))}
-                    </div>
-                  </SettingGroup>
+                  <ScanCategorySection
+                    title={t('settings.plugins.title')}
+                    count={plugins.length}
+                    showHeader={showSectionHeaders}>
+                    {plugins.map((plugin) => (
+                      <ScanCandidateRow
+                        key={plugin.id}
+                        icon={<Puzzle className="size-4" aria-hidden />}
+                        title={plugin.name}
+                        metaBadge={
+                          plugin.version && plugin.version !== '0.0.0' ? (
+                            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                              {plugin.version}
+                            </span>
+                          ) : null
+                        }
+                        sources={plugin.placements.map((placement) => placement.sourceName)}
+                        description={plugin.description}
+                        detailPath={plugin.directoryPath}
+                        statusBadge={plugin.status === 'installed' ? t('library.system_skill.imported') : null}
+                        importing={importingPluginIds.has(plugin.id)}
+                        importLabel={t('library.system_skill.import')}
+                        onImport={() => void handleImportPlugin(plugin)}
+                      />
+                    ))}
+                  </ScanCategorySection>
                 )}
 
                 {showSkills && (
-                  <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'px-0')}>
-                    <SettingTitle role="heading" aria-level={2} aria-label={t('settings.skills.title')}>
-                      <span>{t('settings.skills.title')}</span>
-                      <Badge variant="secondary" className={countBadgeClassName}>
-                        {skills.length}
-                      </Badge>
-                    </SettingTitle>
-                    <SettingDivider className={settingsFlatDividerClassName} />
-                    <div role="list" aria-label={t('settings.skills.title')}>
-                      {skills.map((skill) => {
-                        const statusLabel =
-                          skill.status === 'conflict'
-                            ? t('library.system_skill.conflict')
-                            : skill.status !== 'available'
-                              ? t('library.system_skill.imported')
-                              : null
-                        return (
-                          <ScanCandidateRow
-                            key={skill.id}
-                            icon={<Sparkles className="size-4" aria-hidden />}
-                            title={skill.name}
-                            sources={skill.placements.map((placement) => placement.sourceName)}
-                            description={skill.description}
-                            detailPath={skill.directoryPath}
-                            statusBadge={statusLabel}
-                            importing={importingSkillIds.has(skill.id)}
-                            importLabel={t('library.system_skill.import')}
-                            onImport={() => void handleImportSkill(skill)}
-                          />
-                        )
-                      })}
-                    </div>
-                  </SettingGroup>
+                  <ScanCategorySection
+                    title={t('settings.skills.title')}
+                    count={skills.length}
+                    showHeader={showSectionHeaders}>
+                    {skills.map((skill) => {
+                      const statusLabel =
+                        skill.status === 'conflict'
+                          ? t('library.system_skill.conflict')
+                          : skill.status !== 'available'
+                            ? t('library.system_skill.imported')
+                            : null
+                      return (
+                        <ScanCandidateRow
+                          key={skill.id}
+                          icon={<Sparkles className="size-4" aria-hidden />}
+                          title={skill.name}
+                          sources={skill.placements.map((placement) => placement.sourceName)}
+                          description={skill.description}
+                          detailPath={skill.directoryPath}
+                          statusBadge={statusLabel}
+                          importing={importingSkillIds.has(skill.id)}
+                          importLabel={t('library.system_skill.import')}
+                          onImport={() => void handleImportSkill(skill)}
+                        />
+                      )
+                    })}
+                  </ScanCategorySection>
                 )}
 
                 {showMcp && (
-                  <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'px-0')}>
-                    <SettingTitle role="heading" aria-level={2} aria-label={t('settings.mcp.shortTitle')}>
-                      <span>{t('settings.mcp.shortTitle')}</span>
-                      <Badge variant="secondary" className={countBadgeClassName}>
-                        {mcpCandidates.length}
-                      </Badge>
-                    </SettingTitle>
-                    <SettingDivider className={settingsFlatDividerClassName} />
-                    <div role="list" aria-label={t('settings.mcp.shortTitle')}>
-                      {mcpCandidates.map((candidate) => (
-                        <ScanCandidateRow
-                          key={candidate.id}
-                          icon={<Server className="size-4" aria-hidden />}
-                          title={candidate.name}
-                          metaBadge={
-                            <Badge variant="secondary" className={neutralBadgeClassName}>
-                              {formatMcpTransportLabel(candidate.type)}
-                            </Badge>
-                          }
-                          sources={candidate.placements.map((placement) => placement.sourceName)}
-                          description={formatMcpSummary(candidate)}
-                          detailPath={candidate.placements[0]?.configPath}
-                          statusBadge={candidate.status === 'installed' ? t('library.system_skill.imported') : null}
-                          importing={importingMcpIds.has(candidate.id)}
-                          importLabel={t('library.system_skill.import')}
-                          onImport={() => void handleImportMcp(candidate)}
-                        />
-                      ))}
-                    </div>
-                  </SettingGroup>
+                  <ScanCategorySection
+                    title={t('settings.mcp.shortTitle')}
+                    count={mcpCandidates.length}
+                    showHeader={showSectionHeaders}>
+                    {mcpCandidates.map((candidate) => (
+                      <ScanCandidateRow
+                        key={candidate.id}
+                        icon={<Server className="size-4" aria-hidden />}
+                        title={candidate.name}
+                        metaBadge={
+                          <Badge variant="secondary" className={neutralBadgeClassName}>
+                            {formatMcpTransportLabel(candidate.type)}
+                          </Badge>
+                        }
+                        sources={candidate.placements.map((placement) => placement.sourceName)}
+                        description={formatMcpSummary(candidate)}
+                        detailPath={candidate.placements[0]?.configPath}
+                        statusBadge={candidate.status === 'installed' ? t('library.system_skill.imported') : null}
+                        importing={importingMcpIds.has(candidate.id)}
+                        importLabel={t('library.system_skill.import')}
+                        onImport={() => void handleImportMcp(candidate)}
+                      />
+                    ))}
+                  </ScanCategorySection>
                 )}
               </>
             )}

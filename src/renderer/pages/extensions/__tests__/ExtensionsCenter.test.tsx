@@ -594,19 +594,23 @@ describe('ExtensionsScanPage', () => {
     expect(screen.getByText('claude-helper')).toBeVisible()
     expect(screen.getByText('filesystem')).toBeVisible()
 
-    // Tabs replace comma-joined source tool headings.
+    // Tabs and multi-category section headings render on All tab without comma-joined headers.
     expect(screen.getByRole('tab', { name: /All/i })).toBeVisible()
     expect(screen.getByRole('tab', { name: /Plugins/i })).toBeVisible()
     expect(screen.getByRole('tab', { name: /Skills/i })).toBeVisible()
     expect(screen.getByRole('tab', { name: /MCP/i })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Plugins' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Skills' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'MCP' })).toBeVisible()
     expect(screen.queryByRole('heading', { name: /Agent Skills, Claude Code/i })).not.toBeInTheDocument()
 
-    // Item with 4 source placements caps visible badges at 2 and displays +2 overflow badge.
+    // Source tools render as accessible logos capped at 3 + +1 overflow badge.
     const skillsList = screen.getByRole('list', { name: 'Skills' })
-    expect(within(skillsList).getByText('Agent Skills')).toBeVisible()
-    expect(within(skillsList).getByText('Claude Code')).toBeVisible()
-    expect(within(skillsList).getByText('+2')).toBeVisible()
-    expect(within(skillsList).queryByText('GitHub Copilot')).not.toBeInTheDocument()
+    expect(within(skillsList).getByRole('img', { name: 'Agent Skills' })).toBeVisible()
+    expect(within(skillsList).getByRole('img', { name: 'Claude Code' })).toBeVisible()
+    expect(within(skillsList).getByRole('img', { name: 'GitHub Copilot' })).toBeVisible()
+    expect(within(skillsList).getByText('+1')).toBeVisible()
+    expect(within(skillsList).queryByRole('img', { name: 'Qwen Code' })).not.toBeInTheDocument()
 
     // Import Plugin via preview + confirm.
     const pluginsList = screen.getByRole('list', { name: 'Plugins' })
@@ -642,9 +646,10 @@ describe('ExtensionsScanPage', () => {
       )
     })
 
-    // Tab switching filters sections cleanly.
+    // Single-category tab hides the redundant section heading while keeping its list visible.
     await user.click(screen.getByRole('tab', { name: /MCP/i }))
     expect(screen.queryByRole('list', { name: 'Plugins' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'MCP' })).not.toBeInTheDocument()
     expect(screen.getByRole('list', { name: 'MCP' })).toBeVisible()
 
     // Refresh re-triggers all three discovery channels.
