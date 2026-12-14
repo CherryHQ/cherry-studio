@@ -117,6 +117,17 @@ function isProviderBadRequest(error: SerializedError): boolean {
   return typeof error.message === 'string' && extractProviderRequestStatus(error.message) === 400
 }
 
+const IMAGE_SOURCE_SIGNAL =
+  /\b(?:image[_ -]?(?:url|source|uri|link|host|server)|input_image)\b|图片(?:源|地址|链接|服务器|主机)/i
+const IMAGE_FETCH_SIGNAL =
+  /\b(?:fetch(?:ed|ing)?|download(?:ed|ing)?|retriev(?:e|ed|ing)|load(?:ed|ing)?)\b|(?:请求|获取|下载|拉取|加载|读取|访问)图片/i
+const IMAGE_SIGNAL = /\bimages?\b|https?:\/\/\S+\.(?:png|jpe?g|webp|gif|bmp|avif|svg)\b|图片/i
+
+function isImageSourceFetchError(error: SerializedError): boolean {
+  const text = getSafeProviderErrorMessage(error)
+  return IMAGE_SOURCE_SIGNAL.test(text) || (IMAGE_FETCH_SIGNAL.test(text) && IMAGE_SIGNAL.test(text))
+}
+
 /**
  * The model / provider ids from a locally raised resolution failure ("Cannot resolve modelId…",
  * "Model with id '…' not found", or "Provider with id '…' not found"). Main rejects those before
@@ -359,8 +370,12 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     }
   }
 
-  const resolveProviderCategory = (category: ErrorCategory, source: SerializedError = error): ErrorCategory =>
-    category === 'stream' && isProviderBadRequest(source) ? 'bad_request' : category
+  const resolveProviderCategory = (category: ErrorCategory, source: SerializedError = error): ErrorCategory => {
+    if (!isProviderBadRequest(source)) return category
+    if (category === 'stream') return 'bad_request'
+    if ((category === 'network' || category === 'proxy') && isImageSourceFetchError(source)) return 'bad_request'
+    return category
+  }
 
   const errorBag = error as Record<string, unknown>
   if (isErrorCategory(errorBag.providerErrorCategory) && errorBag.providerErrorCategory !== 'unknown') {
