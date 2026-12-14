@@ -212,10 +212,11 @@ agent_session (Product Thread: id, ownerSessionId, type, agentId, workspaceId, m
 
 `claude-code`、`pi-durable` 与 `local` 智能体/provider 之间的改绑采用“发送时延迟切换 + 切过即刻定向回收”策略：
 
-1. **在 `PATCH /agent-sessions/:sessionId`（及内部 `agentSessionService.update` / [AgentLifecycleService](../../../../src/main/ai/agents/AgentLifecycleService.ts) `reassignSession`）阶段：**
+1. **在 `ai.agent.session.reassign` IpcApi 命令（[AgentLifecycleService](../../../../src/main/ai/agents/AgentLifecycleService.ts) `reassignSession`，经 `agentSessionService.update` 落库）阶段：**
+   - `PATCH /agent-sessions/:sessionId` 拒绝 `agentId`：关闭活跃运行时连接属于非数据副作用，不得挂在 DataApi 写操作上。
    - 获取 Session 锁，校验不存在未结算的活跃 Run、排队输入或跨会话投递，并关闭运行时（或 `local` provider）不再匹配目标智能体的活跃连接。
    - 允许已有消息的非空会话在 `pi-durable`、`claude-code`、`local` 智能体之间自由更新 `agentId`；当智能体类型或 provider 改变时清除不兼容的 `agent_session.model` 覆盖。
-   - **`PATCH` 阶段不修改任何 `agent_session_context`、`agent_session_context_checkpoint` 或 `agent_session_message`。** 若用户在发送前切回原智能体，可无损继续原 `active` 上下文；若目标运行时首轮初始化或提交失败，旧原生线程依然完好无损。
+   - **改绑阶段不修改任何 `agent_session_context`、`agent_session_context_checkpoint` 或 `agent_session_message`。** 若用户在发送前切回原智能体，可无损继续原 `active` 上下文；若目标运行时首轮初始化或提交失败，旧原生线程依然完好无损。
 2. **在改绑后的首次真实发送阶段：**
    - `resolveExecutionTransition` 返回 `create_fresh(handoffCutoffMessageId = branchHead)`。
    - 主进程创建新上下文 `H2`（`status = 'pending'`、`handoffStatus = 'pending'`、`handoffCutoffMessageId = branchHead`），将新用户输入以 `contextId = H2.id` 落库，并通过 `readSessionHistory(sessionId, H2.handoffCutoffMessageId)` 将参考历史提供给目标驱动。

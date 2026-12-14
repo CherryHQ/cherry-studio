@@ -119,6 +119,7 @@ vi.mock('@main/core/lifecycle', () => {
 vi.mock('@application', () => ({
   application: {
     get: vi.fn((name: string) => {
+      if (name === 'ProcessManager') return processManager
       if (name === 'MainWindowService') {
         return {
           getMainWindow: vi.fn(() => ({
@@ -239,6 +240,9 @@ function createModel(overrides: Partial<DataModel> = {}): DataModel {
   }
 }
 
+const { ProcessManager } = await import('@main/services/process')
+let processManager: InstanceType<typeof ProcessManager>
+
 describe('OpenClawService gateway status state machine', () => {
   let service: Awaited<ReturnType<typeof createService>>
   let checkHealthSpy: ReturnType<typeof vi.spyOn>
@@ -250,6 +254,7 @@ describe('OpenClawService gateway status state machine', () => {
   let validateConfigSpy: ReturnType<typeof vi.spyOn>
 
   beforeEach(async () => {
+    processManager = new ProcessManager()
     vi.clearAllMocks()
     execSyncMock.mockReset().mockReturnValue('')
     execFileSyncMock.mockReset().mockReturnValue('')
@@ -1506,12 +1511,7 @@ describe('OpenClawService gateway status state machine', () => {
 
     it('launches a system OpenClaw .cmd through the process runner on Windows', async () => {
       platformMock.isWin = true
-      const child = {
-        stdout: { on: vi.fn() },
-        stderr: { on: vi.fn() },
-        on: vi.fn(),
-        unref: vi.fn()
-      }
+      const child = createSpawnChild()
       crossPlatformSpawnMock.mockReturnValue(child)
       vi.spyOn(service as any, 'checkGatewayHealthWithError').mockResolvedValue({
         status: 'healthy',

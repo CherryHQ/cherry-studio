@@ -31,6 +31,9 @@ const { buildSelectionPanel, sourcePath: selectionPanelSource } = createRequire(
 const { buildExternalApp, sourceFiles: externalAppSources } = createRequire(import.meta.url)(
   './native/external-app/build.cjs'
 )
+const { buildTerminalScope, sourceFiles: terminalScopeSources } = createRequire(import.meta.url)(
+  './native/terminal-scope/build.cjs'
+)
 
 const visualizerPlugin = (type: 'renderer' | 'main') => {
   return process.env[`VISUALIZER_${type.toUpperCase()}`] ? [visualizer({ open: true })] : []
@@ -188,6 +191,7 @@ export const mainResolveAlias = {
   '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
   '@cherrystudio/protocol/domain/agent-session': resolve('packages/protocol/src/domain/agentSession.ts'),
   '@cherrystudio/protocol/domain/entity': resolve('packages/protocol/src/domain/entity.ts'),
+  '@cherrystudio/plugin-sdk/server/agent': resolve('packages/plugin-sdk/src/server/agent/index.ts'),
   '@cherrystudio/plugin-sdk/server': resolve('packages/plugin-sdk/src/server/index.ts'),
   '@cherrystudio/plugin-sdk': resolve('packages/plugin-sdk/src/shared/index.ts'),
   '@test-mocks': resolve('tests/__mocks__'),
@@ -298,6 +302,13 @@ const allConfigs: UserConfig = {
       selectionPanelPlugin(),
       externalAppPlugin(),
       chunkExportGuardPlugin(),
+      {
+        name: 'cherry-terminal-scope',
+        buildStart() {
+          for (const file of terminalScopeSources) this.addWatchFile(file)
+          if (process.env.CHERRY_RELEASE_JS_ONLY !== 'true') buildTerminalScope()
+        }
+      },
       miniAppThemeAssetPlugin(),
       commandParserAssetsPlugin(),
       remoteAgentAvatarsPlugin(),

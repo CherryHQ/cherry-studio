@@ -12,6 +12,9 @@ sources:
   - src/main/ai/agents/agentWorkspaceStorage.ts
   - src/main/ai/agents/AgentWorkspaceStorageService.ts
   - src/main/data/services/AgentWorkspaceService.ts
+  - src/main/data/services/AgentWorkspaceEnvironmentService.ts
+  - src/main/ai/agents/WorkspaceEnvironmentService.ts
+  - packages/plugin-sdk/src/server/agent/index.ts
   - src/main/utils/file/pathIdentity.ts
   - src/main/services/LegacyBackupManager.ts
 ---
@@ -51,11 +54,13 @@ implement Agent lifecycle policy.
 ## Commands and transactions
 
 Existing `ai.agent.delete`, `ai.agent.sessions.delete`,
-`ai.agent.session.delete`, `ai.agent.session.restore`, and
-`ai.agent.workspace.delete` routes delegate to the lifecycle owner. The delete
-handlers translate their existing flags into explicit archive or purge methods.
-`ai.agent.restore` restores an Agent. Agent restore is not a DataApi mutation:
-it coordinates timers and Channel connections as well as SQLite state.
+`ai.agent.session.delete`, `ai.agent.session.restore`,
+`ai.agent.session.reassign`, and `ai.agent.workspace.delete` routes delegate to
+the lifecycle owner. The delete handlers translate their existing flags into
+explicit archive or purge methods. `ai.agent.restore` restores an Agent. Agent
+restore is not a DataApi mutation: it coordinates timers and Channel connections
+as well as SQLite state. Session reassignment is not one either: it closes live
+runtime connections, so `PATCH /agent-sessions/:sessionId` rejects `agentId`.
 
 An Agent archive or restore commits the Agent, optional Session archive changes,
 and schedule lifecycle changes in one synchronous `withWriteTx` transaction.
@@ -233,6 +238,59 @@ shutdown before removal. Orphan sweep reclaims each workspace's artifacts as one
 group, preserves the group if any member is fresh or claimed by a user workspace,
 and removes the operation record last. Runtime transcripts and Durable stores remain owned by the
 driver orphan sweep, post-cutover scoped autoGC, and active context/runtime token claims.
+
+## Workspace environments
+
+A workspace environment (`agent_workspace_environment`) is an isolated execution
+directory a plugin provisioned from a user workspace (such as a Git worktree for
+a Session). The row records `workspaceId`, `name`, `path`, `pluginId`,
+`provisionerId`, `provisionerStateJson`, and `releasedAt`, keeping
+`agent_workspace` strictly for logical user and system workspaces. The
+provisioner's own opaque lifecycle/release `state` is stored on the host row in
+`provisioner_state_json` (validated with its `stateSchema`, surviving
+`plugin.clear_data` until `releasedAt` is set), while optional plugin-owned
+annotations live in `plugin_entity_state` on entity type
+`workspace_environment` (purged on `plugin.clear_data` or environment deletion).
+Plugins contribute an `AgentWorkspaceProvisioner` through
+`agentWorkspaceProvisionerToken` (`@cherrystudio/plugin-sdk/server/agent`); the
+host never interprets the directory.
+
+`WorkspaceEnvironmentService` owns creation, binding, and release behind the
+`agent.workspace.environment.*` IPC routes:
+
+- **Create** validates the provisioner options, runs `provision` outside any
+  transaction (progress goes out as `agent.workspace.environment.progress`), then
+  inserts the `agent_workspace_environment` row with `provisioner_state_json`,
+  creates or binds the Session (`workspaceId` stays on the logical workspace while
+  `environmentId` points to the environment), and applies optional `entityWrites`
+  (`created-environment`) through `applyEntityWriteIntentsTx` in one
+  `withWriteTx`. Cancellation or a failed commit calls `rollback`.
+- **Session binding & working directory** keep `agent_session.workspace_id` on
+  the logical workspace so grouping and selectors need no filtering, while
+  `getSessionWorkingDirectory(session)` resolves `session.environment?.path ??
+  session.workspace.path` for runtimes, MCP servers, prompts, and file views.
+  Changing an empty Session's workspace clears `environment_id`. Released or
+  releasing environments reject new bindings.
+- **Release & path containment**: both `keepFiles` and file-removal releases
+  require zero remaining non-permanently-deleted Session bindings (including
+  trashed/archived restorable Sessions) and hold an in-memory environment-ID
+  release reservation (`releasingIds`) across the operation. File-removal
+  releases (`keepFiles: false`) additionally require zero ordinary
+  `agent_workspace` claims at or beneath the environment's canonical directory
+  (evaluated outside `withWriteTx` with per-path permission isolation) and hold
+  a workspace storage path reservation across async provider checks and
+  deletion. Release clears `provisioner_state_json` and sets `releasedAt` in
+  one transaction. With `keepFiles` the host only stops tracking the directory
+  and leaves it to the user, which also works while the provisioning plugin is
+  inactive. Otherwise the provisioner's `release` removes it; without `force`
+  the host refuses while `inspectRelease` reports risks.
+- **Bulk purge** paths (`purgeSessions`, retention purge, permanent Agent
+  deletion with its Sessions, and parent `agent_workspace` deletion) then sweep
+  only the environment IDs owned by the deleted Sessions or workspace, releasing
+  those left without Sessions whose provisioner reports no risks and whose
+  directory contains no ordinary workspace. Risky ones stay unreleased on disk.
+  Permanently deleting an active Session skips the sweep: its confirmation
+  dialog asks the user to remove or keep the directory.
 
 ## Backup and shutdown
 
