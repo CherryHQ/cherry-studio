@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-14-openai-compatible-sse-keepalive.md
+2026-12-14-openai-compatible-sse-keepalive.md: 0c96f2f77548c8b3b029e0d5312acb45049d170a
+2026-12-14-openai-compatible-sse-keepalive.zh.md: 316b68f7b24461f0987f6fb436d1fb2f74d1bfb2

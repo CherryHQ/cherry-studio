@@ -1,0 +1,168 @@
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
+
+import { JSONParseError, type UIMessageChunk } from 'ai'
+import { net } from 'electron'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { Agent } from '@main/ai/runtime/aiSdk/Agent'
+import { pipeStreamLoop } from '@main/ai/streamManager/pipeStreamLoop'
+import { serializeError } from '@main/ai/utils/serializeError'
+import { toExecutionFailure } from '@shared/ai/executionFailure'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
+
+import { makeModel } from '../../__tests__/fixtures/model'
+import { makeProvider } from '../../__tests__/fixtures/provider'
+import { resolveProviderAiSdkConfig } from '../config'
+
+vi.mock('@main/data/services/ProviderService', () => ({
+  providerService: { resolveApiKey: () => ({ value: 'fixture-key', apiKeySelection: { attribution: 'unknown' } }) }
+}))
+
+const localRequire = createRequire(import.meta.url)
+const versions = {
+  node: process.version,
+  ai: localRequire('ai/package.json').version,
+  compatible: localRequire('@ai-sdk/openai-compatible/package.json').version,
+  openai: localRequire('@ai-sdk/openai/package.json').version,
+  providerUtils: localRequire('@ai-sdk/provider-utils/package.json').version,
+  parser: createRequire(localRequire.resolve('@ai-sdk/provider-utils'))('eventsource-parser/package.json').version
+}
+const bare = ': keepalive\n\n'
+const wrapped = 'data: : keepalive\n\n'
+const compact = 'data:: keepalive\n\n'
+const done = 'data: [DONE]\n\n'
+const stop = 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'
+function delta(content: string) {
+  return 'data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content }, finish_reason: null }] }) + '\n\n'
+}
+const first = delta('O')
+const second = delta('K')
+
+afterEach(() => {
+  vi.mocked(net.fetch).mockReset()
+})
+
+async function run(fixture: string, writes: string[]) {
+  const requests: unknown[] = []
+  const server = createServer(async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    requests.push({ method: req.method, path: req.url, stream: JSON.parse(body).stream })
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' })
+    for (const write of writes) res.write(write)
+    res.end()
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  try {
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Missing HTTP address')
+    vi.mocked(net.fetch).mockImplementation(globalThis.fetch)
+    const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    const provider = makeProvider({
+      id: 'fixture',
+      defaultChatEndpoint: endpoint,
+      endpointConfigs: { [endpoint]: { baseUrl: 'http://127.0.0.1:' + address.port + '/v1' } }
+    })
+    const model = makeModel({ id: 'fixture::test', providerId: provider.id, apiModelId: 'test' })
+    const { config } = await resolveProviderAiSdkConfig(provider, model)
+    const agent = new Agent({ ...config, modelId: 'test', messageId: 'assistant' })
+    const signal = new AbortController().signal
+    const chunks: UIMessageChunk[] = []
+    const result = await pipeStreamLoop(
+      agent.stream([{ id: 'user', role: 'user', parts: [{ type: 'text', text: 'hi' }] }], signal),
+      signal,
+      {
+        onChunk(chunk) {
+          chunks.push(chunk)
+        }
+      }
+    )
+    const deltas = chunks.filter((c) => c.type === 'text-delta').map((c) => c.delta)
+    const text = result.finalMessage?.parts
+      .filter((p) => p.type === 'text')
+      .map((p) => p.text)
+      .join('')
+    const finish = chunks.find((c) => c.type === 'finish')
+    const error = result.threw?.error
+    const serialized = error ? serializeError(error) : undefined
+    const reasonCode = serialized ? toExecutionFailure(serialized, model.id).failure.reasonCode : undefined
+    console.info(
+      JSON.stringify({
+        versions,
+        fixture,
+        requests,
+        deltas,
+        text: text ?? null,
+        finishReason: finish?.finishReason ?? null,
+        error: { name: serialized?.name ?? null, text: JSONParseError.isInstance(error) ? error.text : null },
+        category: serialized?.providerErrorCategory ?? null,
+        reasonCode: reasonCode ?? null
+      })
+    )
+    expect(requests).toEqual([{ method: 'POST', path: '/v1/chat/completions', stream: true }])
+    return { ...result, deltas, text, finish, error, serialized, reasonCode }
+  } finally {
+    server.close()
+    server.closeAllConnections()
+  }
+}
+
+it.each([
+  ['bare', [bare, first, bare, second], ['O', 'K']],
+  ['wrapped', [wrapped, first, wrapped, second], ['O', 'K']],
+  ['mixed', [bare, first, wrapped, second], ['O', 'K']],
+  ['compact', [compact, first, compact, second], ['O', 'K']],
+  ['split CRLF and literal', ['data: : keep', 'alive\r', '\n\r', '\n', delta('你好 : keepalive')], ['你好 : keepalive']]
+] as const)('completes %s', async (name, frames, expected) => {
+  const result = await run(name, [...frames, stop, done])
+  expect(result.threw).toBeUndefined()
+  expect(result.streamErrorText).toBeUndefined()
+  expect(result.accumulationError).toBeUndefined()
+  expect(result.deltas).toEqual(expected)
+  expect(result.text).toBe(expected.join(''))
+  expect(result.finish?.finishReason).toBe('stop')
+  if (name !== 'split CRLF and literal') expect(JSON.stringify(result.finalMessage?.parts)).not.toContain(': keepalive')
+})
+
+it.each([
+  ['bare only', [bare]],
+  ['wrapped only', [wrapped]],
+  ['wrapped and DONE', [wrapped, done]],
+  ['DONE only', [done]]
+] as const)('rejects %s', async (name, frames) => {
+  const result = await run(name, [...frames])
+  expect(result.error).toMatchObject({
+    name: 'MissingFinishReasonError',
+    message: 'Response stream ended without a finish reason.'
+  })
+  expect(result.finish).toBeUndefined()
+})
+
+it.each([
+  ['{broken', ''],
+  ['not-json', ''],
+  [': error', ''],
+  ['keepalive', ''],
+  [':keepalive', ''],
+  [': KEEPALIVE', ''],
+  [': keep-alive', ''],
+  [': keep alive', ''],
+  [' : keepalive', ''],
+  [': keepalive ', ''],
+  [': keepalive\n' + first.trimEnd(), ''],
+  ['{broken', 'O']
+])('preserves parse failure for %j after "%s"', async (payload, partial) => {
+  const result = await run(partial + ': ' + payload, [partial ? first : '', 'data: ' + payload + '\n\n', stop, done])
+  expect(result.error).toMatchObject({ name: 'AI_JSONParseError', text: payload.replace('\ndata: ', '\n') })
+  expect(result.serialized).toMatchObject({
+    providerErrorCategory: 'parse',
+    message: 'Invalid JSON data. Retry or check the provider endpoint and model.'
+  })
+  expect(JSON.stringify(result.serialized)).not.toContain(payload)
+  expect(result.reasonCode).toBe('parse')
+  expect(result.finish).toBeUndefined()
+  if (partial) expect(result.text).toBe(partial)
+})
