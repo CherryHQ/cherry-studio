@@ -54,24 +54,14 @@ function MainContentReady(): null {
     }
     void ipcApi.request('window.main.report_startup_state', 'mounted')
     // Let Chromium paint the committed screen before revealing the native window.
-    // A hidden window (launch-to-tray) throttles requestAnimationFrame, so the
-    // nested rAF below may never fire while hidden (see #26960). The timeout
-    // guarantees `painted` is still reported so an explicit tray restore can
-    // show the window; duplicate reports are idempotent in the main process.
-    let painted = false
-    const reportPainted = () => {
-      if (painted) return
-      painted = true
-      void ipcApi.request('window.main.report_startup_state', 'painted')
-    }
+    // `painted` stays tied to frame callbacks: an explicit tray restore that
+    // arrives while frames are throttled is handled by the main-process
+    // explicit-restore path (mounted + timeout) instead of a renderer fallback,
+    // so the upgrade panel keeps focus until genuine presentation (see #26960).
     let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(reportPainted)
+      frame = requestAnimationFrame(() => void ipcApi.request('window.main.report_startup_state', 'painted'))
     })
-    const fallback = setTimeout(reportPainted, 1500)
-    return () => {
-      cancelAnimationFrame(frame)
-      clearTimeout(fallback)
-    }
+    return () => cancelAnimationFrame(frame)
   }, [])
   return null
 }

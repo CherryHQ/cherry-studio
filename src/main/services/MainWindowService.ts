@@ -588,10 +588,16 @@ export class MainWindowService extends BaseService {
       } else if (drawable && content === 'painted') {
         show()
         stop()
-      } else if (explicitShowRequested && drawable && content === 'mounted' && !application.startupPanel) {
-        // #26960: a hidden window throttles requestAnimationFrame, so the renderer's
-        // `painted` signal may never arrive while `mounted` already did. An explicit
-        // restore must not wait for it — `mounted` proves the page committed.
+      } else if (
+        explicitShowRequested &&
+        drawable &&
+        content === 'mounted' &&
+        presentation === 'hidden' &&
+        !application.startupPanel
+      ) {
+        // #26960: explicit restore must not wait indefinitely for a missing
+        // startup signal — `mounted` proves the page committed while `painted`
+        // may never arrive (e.g. throttled rAF in a hidden window).
         logger.warn('Showing main window on explicit restore without waiting for first paint')
         show()
         stop()
@@ -626,11 +632,12 @@ export class MainWindowService extends BaseService {
         if (panel) focusNativeWindow(panel)
         update()
         // Guarantee restoration even when `ready-to-show`/`painted` never arrives
-        // (slow boot, throttled rAF in a hidden window). The timer re-checks the
+        // (slow boot or another missing startup signal). The timer re-checks the
         // upgrade panel so an in-progress upgrade keeps focus instead of being
         // covered by the main window.
         if (presentation === 'hidden' && !explicitShowTimer) {
           explicitShowTimer = setTimeout(() => {
+            explicitShowTimer = undefined
             if (presentation !== 'hidden') return
             if (this.pendingMainContent?.window !== main) return
             if (main.isDestroyed()) {
@@ -645,7 +652,12 @@ export class MainWindowService extends BaseService {
             }
             logger.warn('Forcing main window show after explicit restore timed out waiting for first paint')
             show()
-            stop()
+            // Keep failure monitoring armed after the forced show: a late
+            // did-fail-load / preload-error or renderer `failed` report must
+            // still surface the Restart/Quit dialog. Cleanup happens on
+            // `painted` (success), `failed` (error dialog), or window close.
+            clearTimeout(logoTimer)
+            logoTimer = undefined
           }, 2000)
         }
         return true

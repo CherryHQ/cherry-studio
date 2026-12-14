@@ -1947,6 +1947,8 @@ describe('MainWindowService', () => {
       onTestFinished(() => {
         vi.useRealTimers()
       })
+      vi.mocked(dialog.showMessageBox).mockResolvedValue({ response: 1, checkboxChecked: false })
+      vi.mocked(dialog.showMessageBox).mockClear()
       const { created } = await bootWith(true)
       const initial = createMockWindow()
       windowManagerMock.getWindow.mockReturnValue(initial)
@@ -1958,6 +1960,12 @@ describe('MainWindowService', () => {
       await vi.advanceTimersByTimeAsync(2000)
 
       expect(initial.show).toHaveBeenCalledTimes(1)
+      // Failure recovery must stay armed after the forced show: a late startup
+      // failure still surfaces exactly one Restart/Quit dialog.
+      svc.reportStartupState('main', 'failed')
+      expect(dialog.showMessageBox).toHaveBeenCalledTimes(1)
+      expect(initial.webContents.removeListener).not.toHaveBeenCalledWith('did-fail-load', expect.anything())
+      expect(initial.webContents.removeListener).not.toHaveBeenCalledWith('preload-error', expect.anything())
     })
   })
 

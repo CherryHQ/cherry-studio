@@ -6,10 +6,12 @@ const mocks = vi.hoisted(() => ({
   createFromPath: vi.fn(),
   normalizedExecutablePath: vi.fn(() => 'C:\\Program Files\\Cherry Studio\\Cherry Studio.exe'),
   platform: { isLinux: false, isMac: false, isPortable: false, isWin: true },
-  preferenceGet: vi.fn(() => false),
+  preferenceGet: vi.fn((key: string) => key === '__never__'),
   resizeImage: vi.fn(),
   runningExecutableSigned: vi.fn(() => true),
   setTemplateImage: vi.fn(),
+  showMainWindow: vi.fn(),
+  showQuickAssistant: vi.fn(),
   trayConstructor: vi.fn(),
   trayInstances: [] as Array<{ on: ReturnType<typeof vi.fn> }>,
   traySetImage: vi.fn()
@@ -42,7 +44,11 @@ vi.mock('@application', () => ({
         ? { get: mocks.preferenceGet }
         : name === 'ComputerUseService'
           ? { getControls: () => [], onControlsChanged: () => ({ dispose() {} }) }
-          : {}
+          : name === 'MainWindowService'
+            ? { showMainWindow: mocks.showMainWindow }
+            : name === 'QuickAssistantService'
+              ? { showQuickAssistant: mocks.showQuickAssistant }
+              : {}
     )
   }
 }))
@@ -76,6 +82,7 @@ describe('TrayService', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.trayInstances.length = 0
+    mocks.preferenceGet.mockImplementation((key: string) => key === '__never__')
     const resized = { setTemplateImage: mocks.setTemplateImage }
     mocks.resizeImage.mockReturnValue(resized)
     mocks.createFromPath.mockReturnValue({ resize: mocks.resizeImage })
@@ -208,8 +215,32 @@ describe('TrayService', () => {
 
     const tray = mocks.trayInstances.at(-1)
     expect(tray).toBeDefined()
-    const events = tray!.on.mock.calls.map(([event]) => event)
+    const calls = tray!.on.mock.calls as Array<[string, (...args: unknown[]) => void]>
+    const events = calls.map(([event]) => event)
     expect(events).toContain('click')
     expect(events).toContain('double-click')
+
+    const click = calls.find(([event]) => event === 'click')?.[1]
+    const doubleClick = calls.find(([event]) => event === 'double-click')?.[1]
+    expect(click).toBeDefined()
+    expect(doubleClick).toBeDefined()
+
+    // Default preferences: tray click restores the main window.
+    mocks.preferenceGet.mockImplementation(() => false)
+    mocks.showMainWindow.mockClear()
+    mocks.showQuickAssistant.mockClear()
+    click!()
+    expect(mocks.showMainWindow).toHaveBeenCalledTimes(1)
+    expect(mocks.showQuickAssistant).not.toHaveBeenCalled()
+
+    // Quick Assistant routing: tray click opens the assistant instead.
+    mocks.preferenceGet.mockImplementation((key: string) =>
+      key === 'feature.quick_assistant.enabled' || key === 'feature.quick_assistant.click_tray_to_show' ? true : false
+    )
+    mocks.showMainWindow.mockClear()
+    mocks.showQuickAssistant.mockClear()
+    doubleClick!()
+    expect(mocks.showQuickAssistant).toHaveBeenCalledTimes(1)
+    expect(mocks.showMainWindow).not.toHaveBeenCalled()
   })
 })
