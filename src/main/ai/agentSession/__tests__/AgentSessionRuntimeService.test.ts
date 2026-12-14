@@ -5020,6 +5020,23 @@ describe('AgentSessionRuntimeService', () => {
     expect(releaseUsage).toHaveBeenCalledWith('local-attempt')
   })
 
+  it('finishes an adopted entry after workspace cleanup retries its failed archive close', async () => {
+    const service = new AgentSessionRuntimeService()
+    service.beginTurn(baseTurnInput)
+    const connection = {
+      ...createAsyncQueue<AgentRuntimeEvent>(),
+      send: vi.fn(),
+      ownsRecoveryUsage: (id: string) => id === 'adopted'
+    }
+    getEntry(service).connection = connection
+    connection.close.mockRejectedValueOnce(new Error('release failed'))
+    await expect(service.closeSessionForArchive('session-1')).rejects.toThrow('close_failed')
+    expect(await service.retryWorkspaceCleanup('adopted')).toBe(true)
+    await vi.waitFor(() => expect(() => service.assertSessionEditable('session-1')).not.toThrow())
+    expect(service.beginTurn({ ...baseTurnInput, assistantMessageId: 'next' }).turnId).toBeTruthy()
+    await service.closeSession('session-1')
+  })
+
   it('routes a recovered root cleanup retry to the last connection of its backend', async () => {
     const service = new AgentSessionRuntimeService()
     const connection = {

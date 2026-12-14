@@ -2953,13 +2953,7 @@ export class AgentSessionRuntimeService extends BaseService {
       nativeSessionId: agentSessionMessageService.getNativeSessionId(entry.sessionId, entry.branchHead),
       branchHead: entry.branchHead,
       ...this.inputCallbacks(entry, attemptId),
-      // The owner's entry may still be closing; passing it lets a successful retry finish that close.
-      retryClose: (connection, sessionId) =>
-        this.closeRuntimeConnection(
-          connection,
-          [...this.allEntries()].find((owner) => this.currentConnection(owner) === connection) ?? sessionId,
-          true
-        )
+      retryClose: (connection, sessionId) => this.retryConnectionClose(connection, sessionId)
     }
     const workspace = agentSessionService.getById(entry.sessionId).workspace
     const storage = application.get('AgentWorkspaceStorageService')
@@ -5668,13 +5662,22 @@ export class AgentSessionRuntimeService extends BaseService {
     void this.closeRuntimeConnection(connection, entry)
   }
 
+  private retryConnectionClose(connection: AgentRuntimeConnection, sessionId: string) {
+    // A retained archive close needs its original entry to finish after the connection drains.
+    const entry = [...this.allEntries()].find((owner) => this.currentConnection(owner) === connection)
+    return this.closeRuntimeConnection(connection, entry ?? sessionId, true)
+  }
+
   async retryWorkspaceCleanup(usageId: string): Promise<boolean> {
     for (const [sessionId, connections] of this.failedClosures) {
       for (const connection of connections) {
         if (this.workspaceUsage.get(connection) !== usageId && !connection.ownsRecoveryUsage?.(usageId)) continue
-        await this.closeRuntimeConnection(connection, sessionId, true)
+        await this.retryConnectionClose(connection, sessionId)
         return true
       }
+    }
+    for (const driver of runtimeDriverRegistry.getAgentSessionDrivers()) {
+      if (await driver.retryWorkspaceCleanup?.(usageId)) return true
     }
     return false
   }
