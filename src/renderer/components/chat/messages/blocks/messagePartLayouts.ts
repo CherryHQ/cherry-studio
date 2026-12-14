@@ -1,12 +1,12 @@
 import { getToolName, isToolUIPart } from 'ai'
 
 import { getDisplayComposerTokens } from '@renderer/utils/message/composerTokens'
+import { isGenUiResultPart } from '@renderer/utils/message/genUiText'
 import { REPORT_ARTIFACTS_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { agentInlineResultPresentationRegistry } from '../tools/agent/agentInlineResultPresentationRegistry'
 import { isChannelAuthQrPart } from '../tools/channelConfigTool'
-import { isGenUiResultPart } from '../tools/genUi/genUiToolParts'
 import { readCachedCherryMeta } from '../tools/model/cherryMetaCache'
 import { isGeneratedImageResultPart } from '../tools/painting/generateImageTool'
 import { isAskUserQuestionToolName } from '../tools/shared/agentToolTypes'

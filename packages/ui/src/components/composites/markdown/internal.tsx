@@ -52,12 +52,12 @@ const STREAMDOWN_DEFAULT_REMARK_PLUGINS = Object.entries(defaultRemarkPlugins).m
   return [gfmPlugin, { ...(options as Record<string, unknown>), singleTilde: false }] as Pluggable
 })
 
-function MarkdownBlock({ content, ...props }: BlockProps): ReactElement {
-  const markdownCtx = useMemo(() => ({ content }), [content])
+function MarkdownBlock({ content, index, ...props }: BlockProps): ReactElement {
+  const markdownCtx = useMemo(() => ({ content, index }), [content, index])
 
   return (
     <MarkdownBlockContext value={markdownCtx}>
-      <Block content={content} {...props} />
+      <Block content={content} index={index} {...props} />
     </MarkdownBlockContext>
   )
 }

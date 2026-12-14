@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { ExportableMessage } from '@renderer/types/messageExport'
 
-import { CONTENT_TYPES, processMessageContent } from '../knowledge'
+import { analyzeMessageContent, CONTENT_TYPES, processMessageContent } from '../knowledge'
 
 vi.mock('@renderer/utils/message/getTopicMessages', () => ({
   getTopicMessages: vi.fn()
@@ -61,5 +61,21 @@ describe('processMessageContent', () => {
     )
 
     expect(result.text).toBe('answer')
+  })
+
+  it('saves a stored render_ui part as text, in its Markdown form', () => {
+    const ui = message([
+      {
+        type: 'tool-render_ui',
+        toolCallId: 'call-1',
+        state: 'output-available',
+        input: { elements: [{ id: 'm', type: 'Metric', props: { label: 'Revenue', value: '$1.2M' } }] },
+        output: 'ok'
+      }
+    ])
+
+    expect(analyzeMessageContent(ui)).toMatchObject({ text: 1, tools: 0 })
+    expect(processMessageContent(ui, [CONTENT_TYPES.TEXT]).text).toBe('Revenue: $1.2M')
+    expect(processMessageContent(ui, [CONTENT_TYPES.TOOL_USE]).text).toBe('')
   })
 })

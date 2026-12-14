@@ -1,7 +1,4 @@
-import { getToolName, isToolUIPart } from 'ai'
-
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
-import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { MAX_PARTIAL_JSON_LENGTH } from '../model/textBudget'
 import type { ToolCallView } from '../model/toolCallView'
@@ -9,11 +6,6 @@ import type { ToolCallView } from '../model/toolCallView'
 export function isGenUiToolResponse(view: ToolCallView): boolean {
   const { wireName, mcp } = view.identity
   return isGenUiToolName(mcp?.toolName ?? wireName, mcp?.serverId)
-}
-
-/** A `render_ui` part the reply shows inline; a failed call stays with the other tool calls. */
-export function isGenUiResultPart(part: CherryMessagePart): boolean {
-  return isToolUIPart(part) && part.state !== 'output-error' && isGenUiToolName(getToolName(part))
 }
 
 /** The tool input, as text while it is still arriving; the renderer reads it leniently. */

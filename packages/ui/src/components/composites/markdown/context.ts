@@ -8,6 +8,8 @@ import { createContext, use } from 'react'
  */
 export interface MarkdownBlockContextValue {
   content: string
+  /** Inside one block, its position in the document; it stays fixed while later blocks stream in. */
+  index?: number
 }
 
 export const MarkdownBlockContext = createContext<MarkdownBlockContextValue | null>(null)

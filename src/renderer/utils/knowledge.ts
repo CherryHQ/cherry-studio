@@ -1,6 +1,7 @@
 import type { FileMetadata } from '@renderer/types/file'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import { getRenderableTextContent } from '@renderer/utils/message/find'
+import { isGenUiResultPart } from '@renderer/utils/message/genUiText'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { CodePartData } from '@shared/data/types/uiParts'
 
@@ -143,7 +144,8 @@ export function analyzeMessageContent(message: ExportableMessage): MessageConten
         break
       }
       default:
-        if (isToolPart(part.type)) stats.tools++
+        if (isGenUiResultPart(part)) stats.text++
+        else if (isToolPart(part.type)) stats.tools++
         break
     }
   }
@@ -207,7 +209,7 @@ function processTextlikePart(
 ): string {
   const partId = `${messageId}-part-${index}`
 
-  const canonicalContentType = CANONICAL_PART_CONTENT_TYPES[part.type]
+  const canonicalContentType = isGenUiResultPart(part) ? CONTENT_TYPES.TEXT : CANONICAL_PART_CONTENT_TYPES[part.type]
   if (canonicalContentType) {
     return selectedTypes.has(canonicalContentType) ? getRenderableTextContent(part) : ''
   }

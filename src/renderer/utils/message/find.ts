@@ -13,6 +13,7 @@ import type { CodePartData, ErrorPartData, TranslationPartData } from '@shared/d
 import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import { toExportableCitations } from './citations'
+import { genUiFencesToMarkdown, genUiPartToMarkdown } from './genUiText'
 
 function getParts(message: ExportableMessage): CherryMessagePart[] {
   return message.parts ?? []
@@ -39,13 +40,14 @@ function formatErrorPart(data: Partial<ErrorPartData> | undefined): string {
 
 /**
  * Canonical part → Markdown serialization for the text-like part types
- * (`text` / `data-code` / `data-translation` / `data-error`). Every export path
- * must go through this so a code part keeps its fences and language tag.
+ * (`text` / `data-code` / `data-translation` / `data-error`) and stored `render_ui`
+ * parts. Every export path must go through this so a code part keeps its fences
+ * and language tag, and a generative UI becomes its Markdown form.
  */
 export function getRenderableTextContent(part: CherryMessagePart): string {
   switch (part.type) {
     case 'text':
-      return part.text ?? ''
+      return genUiFencesToMarkdown(part.text ?? '')
     case 'data-code':
       return formatCodePart(getDataPart<CodePartData>(part))
     case 'data-translation':
@@ -53,7 +55,7 @@ export function getRenderableTextContent(part: CherryMessagePart): string {
     case 'data-error':
       return formatErrorPart(getDataPart<ErrorPartData>(part))
     default:
-      return ''
+      return genUiPartToMarkdown(part) ?? ''
   }
 }
 

@@ -20,10 +20,12 @@ sources:
 
 Code block rendering has two separate responsibilities:
 
-- `CodeBlock` classifies Markdown content and routes inline code, file paths, HTML artifacts, and ordinary fenced code. File references preserve source coordinates through the [file preview navigation contract](../../../../src/renderer/components/FilePreview/README.md#source-locations).
+- `CodeBlock` classifies Markdown content and routes inline code, file paths, HTML artifacts, `gen-ui` fences, and ordinary fenced code. File references preserve source coordinates through the [file preview navigation contract](../../../../src/renderer/components/FilePreview/README.md#source-locations).
 - `CodeBlockView` owns the workbench for ordinary fenced code and special-language previews.
 
 HTML artifacts keep their own preview, security, and consent pipeline. They are not modes of `CodeBlockView`.
+
+A `gen-ui` fence draws a [generative UI](../../../../packages/gen-ui-protocol/README.md) at its place in the reply. It reads leniently while the reply streams, and once the reply ends a fence that draws nothing falls back to `CodeBlockView`.
 
 ## Component Structure
 
@@ -33,6 +35,7 @@ graph TD
     B --> C[CodeBlock classifier]
     C --> D[Inline code or file path]
     C --> E[HTML artifact pipeline]
+    C --> GU[Generative UI fence]
     C --> F[CodeBlockView workbench]
 
     F --> G[Header]

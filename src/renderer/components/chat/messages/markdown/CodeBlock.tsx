@@ -1,7 +1,10 @@
 import type { Node } from 'mdast'
 import React, { memo, type ReactNode, useCallback, useMemo } from 'react'
 
+import { GEN_UI_FENCE_LANGUAGE } from '@cherrystudio/gen-ui-protocol'
+import { useMarkdownBlockContext } from '@cherrystudio/ui'
 import { MessageHtmlArtifact } from '@renderer/components/chat/messages/blocks/MessageHtmlArtifact'
+import { MessageGenUiFence } from '@renderer/components/chat/messages/tools/genUi/MessageGenUiFence'
 import { CodeBlockView } from '@renderer/components/CodeBlockView/CodeBlockView'
 import { MAX_COLLAPSED_CODE_HEIGHT } from '@renderer/components/CodeBlockView/constants'
 import HtmlArtifactsCard from '@renderer/components/CodeBlockView/HtmlArtifactsCard'
@@ -41,6 +44,7 @@ const CodeBlock: React.FC<Props> = ({
   const children = rawChildren ?? ''
   const { text, language, isIncomplete } = useMarkdownCode(children, className, sourceFormat)
   const { codeFancyBlock } = useOptionalMessageRenderConfig()
+  const blockIndex = useMarkdownBlockContext()?.index
 
   // 代码块 id
   const id = useMemo(() => getCodeBlockId(node?.position?.start), [node?.position?.start])
@@ -62,6 +66,20 @@ const CodeBlock: React.FC<Props> = ({
   )
 
   if (language !== null) {
+    if (language.toLowerCase() === GEN_UI_FENCE_LANGUAGE && id !== null) {
+      return (
+        <MessageGenUiFence
+          text={text}
+          language={language}
+          // Streamdown only flags an unclosed fence while it animates, which long replies skip; once the
+          // reply ends, a fence left unclosed reads as complete and can fall back to code.
+          open={isStreaming}
+          // Positions restart in each Markdown block, so the block index keeps two fences apart.
+          fenceId={`${blockId}:${blockIndex ?? 0}:${id}`}
+        />
+      )
+    }
+
     // Fancy code block
     if (codeFancyBlock) {
       if (language.toLowerCase() === 'html') {

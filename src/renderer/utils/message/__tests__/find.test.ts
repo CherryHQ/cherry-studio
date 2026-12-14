@@ -215,4 +215,17 @@ describe('getToolCitationExport across turns', () => {
     expect(content).toBe('Prices rose. [1]')
     expect(citation).toBe('[1] [Second](https://b.com/y)')
   })
+
+  // Catches a text boundary that drops a generative UI, which left copies, exports and topic names empty.
+  it('takes gen-ui fences and stored render_ui parts as their Markdown', () => {
+    const elements = [{ id: 'm', type: 'Metric', props: { label: 'Revenue', value: '$1.2M' } }]
+    const message = createExportView([
+      { type: 'text', text: `Before.\n\n\`\`\`gen-ui\n${JSON.stringify({ elements })}\n\`\`\`` },
+      { type: 'tool-render_ui', toolCallId: 'call-1', state: 'output-available', input: { elements }, output: 'ok' }
+    ] as MessageExportView['parts'])
+
+    const expected = 'Before.\n\nRevenue: $1.2M\n\nRevenue: $1.2M'
+    expect(getMainTextContent(message)).toBe(expected)
+    expect(getNamingTextContent(message)).toBe(expected)
+  })
 })

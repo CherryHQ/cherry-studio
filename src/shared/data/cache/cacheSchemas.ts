@@ -149,8 +149,8 @@ export type UseCacheSchema = {
   'chat.web_search.searching': boolean
   // Per-topic composer draft. Renderer memory only; app restart discards it.
   'chat.composer_draft.${topicId}': CacheValueTypes.CacheChatComposerDraft
-  // Unsent field values of a render_ui call, keyed by message and tool call. Renderer memory only; restart discards them.
-  'chat.gen_ui.draft.${messageId}.${toolCallId}': Record<string, unknown> | null
+  // Unsent field values of a generative UI, keyed by message and by the tool call or fence position. Renderer memory only; restart discards them.
+  'chat.gen_ui.draft.${messageId}.${uiId}': Record<string, unknown> | null
   // Message-list scroll position memory, keyed per topic / agent session.
   // `null` = follow the latest message (at bottom or never scrolled).
   'chat.scroll_anchor.${topicId}': CacheValueTypes.ChatScrollAnchor | null
@@ -256,7 +256,7 @@ export const DefaultUseCache: UseCacheSchema = {
     mentionedModelIds: [],
     modelMultiSelectMode: false
   },
-  'chat.gen_ui.draft.${messageId}.${toolCallId}': null,
+  'chat.gen_ui.draft.${messageId}.${uiId}': null,
   'chat.scroll_anchor.${topicId}': null,
   'ui.window.chat.sidebar.width': 275,
   'ui.window.chat.artifact_pane.width': 460,
