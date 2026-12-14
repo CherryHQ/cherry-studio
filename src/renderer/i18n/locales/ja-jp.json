@@ -5742,6 +5742,8 @@
   "settings.mcp.builtinServersDescriptions.fetch": "URLのウェブページコンテンツを取得するためのMCPサーバー",
   "settings.mcp.builtinServersDescriptions.filesystem": "Node.jsサーバーによるファイルシステム操作を実現するモデルコンテキストプロトコル（MCP）。アクセスを許可するフォルダーの設定が必要です",
   "settings.mcp.builtinServersDescriptions.flomo": "flomoに接続して、AIを通じてメモやアイデアを素早くキャプチャします。flomoアカウントの認可が必要です。",
+  "settings.mcp.builtinServersDescriptions.kling": "Kling AI のグローバル版アカウントでログインし、画像や動画を生成します。生成にはクレジットを消費します。",
+  "settings.mcp.builtinServersDescriptions.kling_cn": "Kling AI の中国本土版アカウントでログインし、画像や動画を生成します。生成にはクレジットを消費します。",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "MCPサービスの自動インストール（ベータ版）",
   "settings.mcp.builtinServersDescriptions.memory": "ローカルのナレッジグラフに基づく永続的なメモリの基本的な実装です。これにより、モデルは異なる会話間でユーザーの関連情報を記憶できるようになります。MEMORY_FILE_PATH 環境変数の設定が必要です。",
   "settings.mcp.builtinServersDescriptions.no": "説明なし",

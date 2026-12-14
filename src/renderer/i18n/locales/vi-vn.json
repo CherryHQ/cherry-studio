@@ -5742,6 +5742,8 @@
   "settings.mcp.builtinServersDescriptions.fetch": "MCP server để lấy nội dung web từ URL",
   "settings.mcp.builtinServersDescriptions.filesystem": "Một máy chủ Node.js triển khai Giao thức Ngữ cảnh Mô hình (MCP) cho các thao tác hệ thống tệp. Yêu cầu cấu hình các thư mục được phép truy cập.",
   "settings.mcp.builtinServersDescriptions.flomo": "Kết nối với flomo để nhanh chóng ghi lại ghi chú và ý tưởng qua AI. Yêu cầu ủy quyền tài khoản flomo.",
+  "settings.mcp.builtinServersDescriptions.kling": "Đăng nhập bằng tài khoản Kling AI toàn cầu để tạo hình ảnh và video. Việc tạo nội dung sẽ tiêu tốn tín dụng.",
+  "settings.mcp.builtinServersDescriptions.kling_cn": "Đăng nhập bằng tài khoản Kling AI dành cho Trung Quốc đại lục để tạo hình ảnh và video. Việc tạo nội dung sẽ tiêu tốn tín dụng.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "Tự động cài đặt dịch vụ MCP (beta)",
   "settings.mcp.builtinServersDescriptions.memory": "Triển khai bộ nhớ liên tục dựa trên đồ thị tri thức cục bộ. Điều này cho phép mô hình ghi nhớ thông tin liên quan đến người dùng trên các cuộc trò chuyện khác nhau. Yêu cầu cấu hình biến môi trường MEMORY_FILE_PATH.",
   "settings.mcp.builtinServersDescriptions.no": "Không có mô tả",

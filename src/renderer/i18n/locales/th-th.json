@@ -5742,6 +5742,8 @@
   "settings.mcp.builtinServersDescriptions.fetch": "MCP server สำหรับดึงเนื้อหาเว็บจาก URL",
   "settings.mcp.builtinServersDescriptions.filesystem": "เซิร์ฟเวอร์ Node.js ที่ใช้ Model Context Protocol (MCP) สำหรับการดำเนินการระบบไฟล์ ต้องกำหนดค่าไดเรกทอรีที่อนุญาตให้เข้าถึง",
   "settings.mcp.builtinServersDescriptions.flomo": "เชื่อมต่อกับ flomo เพื่อบันทึกโน้ตและแนวคิดผ่าน AI อย่างรวดเร็ว ต้องอนุญาตบัญชี flomo",
+  "settings.mcp.builtinServersDescriptions.kling": "เข้าสู่ระบบด้วยบัญชี Kling AI เวอร์ชันสากลเพื่อสร้างรูปภาพและวิดีโอ การสร้างเนื้อหาจะใช้เครดิต",
+  "settings.mcp.builtinServersDescriptions.kling_cn": "เข้าสู่ระบบด้วยบัญชี Kling AI สำหรับจีนแผ่นดินใหญ่เพื่อสร้างรูปภาพและวิดีโอ การสร้างเนื้อหาจะใช้เครดิต",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "ติดตั้ง MCP service อัตโนมัติ (เบต้า)",
   "settings.mcp.builtinServersDescriptions.memory": "หน่วยความจำถาวรตามกราฟความรู้ในเครื่อง ช่วยให้โมเดลจดจำข้อมูลที่เกี่ยวข้องกับผู้ใช้ข้ามการสนทนาต่าง ๆ ต้องกำหนดค่าตัวแปรสภาพแวดล้อม MEMORY_FILE_PATH",
   "settings.mcp.builtinServersDescriptions.no": "ไม่มีคำอธิบาย",

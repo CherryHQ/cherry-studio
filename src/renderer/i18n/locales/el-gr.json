@@ -5742,6 +5742,8 @@
   "settings.mcp.builtinServersDescriptions.fetch": "Εξυπηρετητής MCP για λήψη περιεχομένου ιστοσελίδας URL",
   "settings.mcp.builtinServersDescriptions.filesystem": "Εξυπηρετητής Node.js για το πρωτόκολλο περιβάλλοντος μοντέλου (MCP) που εφαρμόζει λειτουργίες συστήματος αρχείων. Απαιτείται διαμόρφωση για την επιτροπή πρόσβασης σε καταλόγους",
   "settings.mcp.builtinServersDescriptions.flomo": "Συνδέσου με το flomo για να συλλαμβάνεις γρήγορα σημειώσεις και ιδέες μέσω AI. Απαιτείται έγκριση λογαριασμού flomo.",
+  "settings.mcp.builtinServersDescriptions.kling": "Συνδεθείτε με τον λογαριασμό σας στο Kling AI (διεθνής έκδοση) για να δημιουργήσετε εικόνες και βίντεο. Η δημιουργία καταναλώνει μονάδες.",
+  "settings.mcp.builtinServersDescriptions.kling_cn": "Συνδεθείτε με τον λογαριασμό σας στο Kling AI (έκδοση για την ηπειρωτική Κίνα) για να δημιουργήσετε εικόνες και βίντεο. Η δημιουργία καταναλώνει μονάδες.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "Αυτόματη εγκατάσταση υπηρεσίας MCP (προβολή)",
   "settings.mcp.builtinServersDescriptions.memory": "Βασική υλοποίηση μόνιμης μνήμης με βάση τοπικό γράφημα γνώσης. Αυτό επιτρέπει στο μοντέλο να θυμάται πληροφορίες σχετικές με τον χρήστη ανάμεσα σε διαφορετικές συνομιλίες. Απαιτείται η ρύθμιση της μεταβλητής περιβάλλοντος MEMORY_FILE_PATH.",
   "settings.mcp.builtinServersDescriptions.no": "Χωρίς περιγραφή",

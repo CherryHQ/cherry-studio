@@ -5742,6 +5742,8 @@
   "settings.mcp.builtinServersDescriptions.fetch": "Servidor MCP para obtener el contenido de la página web de una URL",
   "settings.mcp.builtinServersDescriptions.filesystem": "Servidor Node.js que implementa el Protocolo de Contexto de Modelo (MCP) para operaciones del sistema de archivos. Es necesario configurar la carpeta a la que se permite acceder",
   "settings.mcp.builtinServersDescriptions.flomo": "Conéctate a flomo para capturar rápidamente notas e ideas mediante IA. Requiere autorización de cuenta de flomo.",
+  "settings.mcp.builtinServersDescriptions.kling": "Inicia sesión con una cuenta global de Kling AI para generar imágenes y vídeos. La generación consume créditos.",
+  "settings.mcp.builtinServersDescriptions.kling_cn": "Inicia sesión con una cuenta de China continental de Kling AI para generar imágenes y vídeos. La generación consume créditos.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "Instalación automática del servicio MCP (versión beta)",
   "settings.mcp.builtinServersDescriptions.memory": "Implementación básica de memoria persistente basada en un grafo de conocimiento local. Esto permite que el modelo recuerde información relevante del usuario entre diferentes conversaciones. Es necesario configurar la variable de entorno MEMORY_FILE_PATH.",
   "settings.mcp.builtinServersDescriptions.no": "sin descripción",

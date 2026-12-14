@@ -5742,6 +5742,8 @@
   "settings.mcp.builtinServersDescriptions.fetch": "MCP-Server zum Abrufen von Webseiteninhalten",
   "settings.mcp.builtinServersDescriptions.filesystem": "MCP-Server für Dateisystemoperationen (Node.js), der den Zugriff auf bestimmte Verzeichnisse ermöglicht",
   "settings.mcp.builtinServersDescriptions.flomo": "Verbinden Sie flomo, um Notizen und Ideen schnell per KI zu erfassen. Eine Autorisierung des flomo-Kontos ist erforderlich.",
+  "settings.mcp.builtinServersDescriptions.kling": "Melden Sie sich mit einem globalen Konto bei Kling AI an, um Bilder und Videos zu erstellen. Die Erstellung verbraucht Credits.",
+  "settings.mcp.builtinServersDescriptions.kling_cn": "Melden Sie sich mit einem Kling-AI-Konto für Festlandchina an, um Bilder und Videos zu erstellen. Die Erstellung verbraucht Credits.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "MCP-Service automatisch installieren (Beta-Version)",
   "settings.mcp.builtinServersDescriptions.memory": "MCP-Server mit persistenter Erinnerungsbasis auf lokalem Wissensgraphen, der Informationen über verschiedene Dialoge hinweg speichert. MEMORY_FILE_PATH-Umgebungsvariable muss konfiguriert werden",
   "settings.mcp.builtinServersDescriptions.no": "Keine Beschreibung",

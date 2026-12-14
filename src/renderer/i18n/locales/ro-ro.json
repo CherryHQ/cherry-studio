@@ -5746,6 +5746,8 @@
   "settings.mcp.builtinServersDescriptions.fetch": "Server MCP pentru preluarea conținutului web de la URL",
   "settings.mcp.builtinServersDescriptions.filesystem": "Un server Node.js care implementează Protocolul de Context Model (MCP) pentru operațiuni în sistemul de fișiere. Necesită configurarea directoarelor permise pentru acces.",
   "settings.mcp.builtinServersDescriptions.flomo": "Conectează-te la flomo pentru a captura rapid notițe și idei prin AI. Necesită autorizarea contului flomo.",
+  "settings.mcp.builtinServersDescriptions.kling": "Autentifică-te cu un cont Kling AI global pentru a genera imagini și videoclipuri. Generarea consumă credite.",
+  "settings.mcp.builtinServersDescriptions.kling_cn": "Autentifică-te cu un cont Kling AI pentru China continentală pentru a genera imagini și videoclipuri. Generarea consumă credite.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "Instalează automat serviciul MCP (beta)",
   "settings.mcp.builtinServersDescriptions.memory": "Implementare de memorie persistentă bazată pe un graf de cunoștințe local. Aceasta permite modelului să rețină informații legate de utilizator între conversații diferite. Necesită configurarea variabilei de mediu MEMORY_FILE_PATH.",
   "settings.mcp.builtinServersDescriptions.no": "Fără descriere",
