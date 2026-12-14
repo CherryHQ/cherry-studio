@@ -232,6 +232,24 @@ export async function mcpConversation(app: RegressionApp, page: Page, testInfo: 
       await expect(toolCard).toBeVisible()
       const disclosureId = await toolCard.getAttribute('aria-controls')
       expect(disclosureId).toBeTruthy()
+      // The message re-renders while its animated parts settle, so wait until
+      // the trigger actually owns its own click point before clicking; a
+      // failure here names the element that keeps covering it.
+      await expect
+        .poll(
+          () =>
+            toolCard.evaluate((element) => {
+              const box = element.getBoundingClientRect()
+              const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+              return top === element || element.contains(top)
+                ? 'ready'
+                : `covered by <${top?.tagName.toLowerCase()}${
+                    top?.getAttribute('data-ui') ? ` data-ui="${top.getAttribute('data-ui')}"` : ''
+                  }>`
+            }),
+          { timeout: 15_000 }
+        )
+        .toBe('ready')
       await toolCard.click()
       const disclosure = messageView.locator(`[id="${disclosureId}"]`)
       await expect(disclosure).toBeVisible()
