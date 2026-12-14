@@ -324,6 +324,57 @@ describe('response processing diagnostics', () => {
       ...options
     })
 
+  describe('DashScope moderation errors', () => {
+    const sentence = 'Input text data may contain inappropriate content.'
+    const code = 'data_inspection_failed'
+    const body = JSON.stringify({
+      error: { code, param: null, message: sentence, type: code },
+      id: 'chatcmpl-<redacted>'
+    })
+    const frame = `data: ${body}`
+    const workError = `400: ${JSON.stringify({ message: frame, error: { message: frame, type: 'invalid_request_error', code: 'bad_request' } })}`
+
+    it('extracts the provider explanation from the Work envelope', () => {
+      expect(getSafeProviderErrorMessage({ message: workError })).toBe(sentence)
+    })
+
+    it.each([
+      [body, sentence, 'content'],
+      [frame, sentence, 'content'],
+      [
+        `data: ${JSON.stringify({ error: { type: code, message: 'Request declined.' } })}`,
+        'Request declined.',
+        'content'
+      ],
+      ['data: {"error":{"message":"Invalid parameter: timeout"}}', 'Bad Request', 'bad_request']
+    ])('preserves the diagnosis and safe message for %s', (responseBody, message, providerErrorCategory) => {
+      const error = wrapper({ message: 'Bad Request', statusCode: 400, responseBody })
+      expect(serializeNestedProviderError(error)).toMatchObject({
+        message,
+        providerErrorCategory,
+        statusCode: 400,
+        responseBody: null,
+        data: null,
+        requestBodyValues: null
+      })
+    })
+
+    it.each([
+      'data: {"error":{"code":"data_inspection_failed",',
+      'data: {"prompt":"private"}',
+      `data: ${JSON.stringify({ error: { code, message: JSON.stringify({ prompt: 'private' }) } })}`
+    ])('does not expose malformed or private frames for %s', (responseBody) => {
+      expect(getSafeProviderErrorMessage({ responseBody })).toBe('')
+    })
+
+    it('redacts credentials in framed explanations', () => {
+      const responseBody = `data: ${JSON.stringify({ error: { message: sentence + ' Authorization: Bearer secret-token' } })}`
+      const text = getSafeProviderErrorMessage({ responseBody })
+      expect(text).toContain(sentence)
+      expect(text).not.toContain('secret-token')
+    })
+  })
+
   it.each([
     ['empty SDK body', () => wrapper({ cause: new EmptyResponseBodyError({ message: sentinel }) }), empty],
     [

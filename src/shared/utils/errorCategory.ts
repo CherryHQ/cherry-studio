@@ -190,6 +190,13 @@ export function isProxyErrorMessage(message: string): boolean {
   )
 }
 
+export function isDashScopeModerationError(msg: string): boolean {
+  return (
+    /\binput text data may contain inappropriate content\b/.test(msg) ||
+    /(?:^|"(?:code|type)\\?"\s*:\s*\\?")data_inspection_failed(?=$|\\?")/m.test(msg)
+  )
+}
+
 export interface ErrorCategoryInput {
   /** Message, response body and provider data joined; case-insensitive. */
   text?: string
@@ -343,6 +350,7 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('prohibited_content') ||
     msg.includes('responsible_ai') ||
     msg.includes('output_blocked') ||
+    isDashScopeModerationError(msg) ||
     msg.includes('finishreason: safety') ||
     msg.includes('"safety"') ||
     msg.includes('recitation') ||
