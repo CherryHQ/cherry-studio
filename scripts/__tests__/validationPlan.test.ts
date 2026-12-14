@@ -149,6 +149,7 @@ describe('validation selection', () => {
     const plan = createPlan(['native/apple-calendar/native/Sources/AppleCalendarHelper/CalendarService.swift'])
     expect(plan.projects).toEqual(['apple-calendar'])
     expect(plan.tasks).toContain('types-apple-calendar')
+    // CI's platform jobs run sandbox tests on Linux and Windows, which cannot exercise the Swift helper.
     expect(selectedGroups(plan).platform).toBe(false)
   })
   it('selects the portable web search typecheck alongside its Desktop consumers', () => {
@@ -377,6 +378,15 @@ describe('validation execution', () => {
       'sandbox',
       ...(platform === 'win32' ? ['packages/sandbox/tests/contracts/'] : [])
     ])
+    expect(commands.filter((command) => command.includes('@cherrystudio/apple-calendar'))).toEqual(
+      platform === 'darwin'
+        ? ['build:native', 'smoke:macos', 'test:native'].map((script) => [
+            '--filter',
+            '@cherrystudio/apple-calendar',
+            script
+          ])
+        : []
+    )
   })
 
   it('does not prepare dependencies or run native tests for an unselected platform group', () => {

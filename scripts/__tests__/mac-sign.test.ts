@@ -12,6 +12,8 @@ const projectRoot = path.resolve(import.meta.dirname, '../..')
 const appPath = '/tmp/Cherry Studio.app'
 const helperPath = path.join(appPath, 'Contents', 'Helpers', 'cherry-system-speech')
 const helperEntitlements = path.join(projectRoot, 'build', 'entitlements.system-speech.plist')
+const calendarHelperPath = path.join(appPath, 'Contents', 'Helpers', 'cherry-apple-calendar')
+const calendarHelperEntitlements = path.join(projectRoot, 'build', 'entitlements.apple-calendar.plist')
 
 describe('macOS signing policy', () => {
   it('allows microphone capture in hardened Electron processes', () => {
@@ -57,6 +59,40 @@ describe('macOS signing policy', () => {
       to: 'Helpers/cherry-system-speech'
     })
     expect(JSON.stringify(builder.mac.extraResources ?? [])).not.toContain('cherry-system-speech')
+  })
+
+  it('packages the Apple Calendar helper in Contents/Helpers on macOS only', () => {
+    const builder = parse(readFileSync(path.join(projectRoot, 'electron-builder.yml'), 'utf8'))
+
+    expect(builder.mac.extraFiles).toContainEqual({
+      from: 'native/apple-calendar/dist/native/darwin-${arch}/cherry-apple-calendar',
+      to: 'Helpers/cherry-apple-calendar'
+    })
+    // The helper adapts MIT-licensed iMCP code, so its license ships wherever the helper does.
+    expect(builder.mac.extraResources).toContainEqual({
+      from: 'native/apple-calendar/LICENSE-iMCP.md',
+      to: 'licenses/apple-calendar/LICENSE-iMCP.md'
+    })
+    expect(readFileSync(path.join(projectRoot, 'native/apple-calendar/LICENSE-iMCP.md'), 'utf8')).toContain('Mattt')
+    for (const target of [builder.win, builder.linux, builder]) {
+      expect(JSON.stringify([target.extraFiles ?? [], target.extraResources ?? []])).not.toContain('apple-calendar')
+    }
+  })
+
+  it('gives the Apple Calendar helper only the calendar entitlement', () => {
+    const optionsForFile = createOptionsForFile(appPath, () => ({
+      entitlements: 'build/entitlements.mac.plist',
+      hardenedRuntime: true
+    }))
+    const entitlements = readFileSync(calendarHelperEntitlements, 'utf8')
+
+    expect(optionsForFile(calendarHelperPath)).toEqual({
+      entitlements: calendarHelperEntitlements,
+      hardenedRuntime: true
+    })
+    expect([...entitlements.matchAll(/<key>([^<]+)<\/key>\s*<(\w+)\s*\/>/g)].map((match) => match.slice(1))).toEqual([
+      ['com.apple.security.personal-information.calendars', 'true']
+    ])
   })
 
   it('uses dedicated empty entitlements only for the packaged system-speech helper', () => {

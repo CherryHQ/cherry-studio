@@ -17,6 +17,7 @@ import {
   assertPrebuiltPackages,
   getNativeModuleFilters,
   keepPackages,
+  prepareAppleCalendarHelper,
   prepareNativeModulesForElectron,
   prepareSystemSpeechHelper
 } from '../packaging/before-pack'
@@ -60,6 +61,31 @@ describe('prepareSystemSpeechHelper', () => {
     expect(config.win.extraResources.some((resource: { to: string }) => resource.to.startsWith('system-speech/'))).toBe(
       false
     )
+  })
+})
+
+describe('prepareAppleCalendarHelper', () => {
+  it('builds the helper for the macOS architecture being packaged', () => {
+    const build = vi.fn()
+
+    prepareAppleCalendarHelper({ arch: Arch.x64, packager: { platform: { name: 'mac' } } }, build)
+    prepareAppleCalendarHelper({ arch: Arch.arm64, packager: { platform: { name: 'mac' } } }, build)
+    expect(build.mock.calls).toEqual([['x64'], ['arm64']])
+  })
+
+  it.each(['windows', 'linux'])('never builds it for %s', (name) => {
+    const build = vi.fn()
+
+    prepareAppleCalendarHelper({ arch: Arch.x64, packager: { platform: { name } } }, build)
+    expect(build).not.toHaveBeenCalled()
+  })
+
+  it('fails a macOS package when the helper does not compile', () => {
+    expect(() =>
+      prepareAppleCalendarHelper({ arch: Arch.arm64, packager: { platform: { name: 'mac' } } }, () => {
+        throw new Error('Apple Calendar helper compilation failed')
+      })
+    ).toThrow('Apple Calendar helper compilation failed')
   })
 })
 

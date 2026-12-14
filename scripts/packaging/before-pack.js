@@ -291,6 +291,14 @@ function stageOpenCv({ config, projectDir, info }) {
 }
 exports.stageOpenCv = stageOpenCv
 
+function prepareAppleCalendarHelper(
+  context,
+  buildNativeHelper = require('../../native/apple-calendar/scripts/build-native.cjs').buildNativeHelper
+) {
+  if (platformToArch[context.packager.platform.name] === 'darwin') buildNativeHelper(Arch[context.arch])
+}
+exports.prepareAppleCalendarHelper = prepareAppleCalendarHelper
+
 const CURSOR_SDK_NATIVE_PACKAGES = [
   '@cursor/sdk-darwin-arm64',
   '@cursor/sdk-darwin-x64',
@@ -344,6 +352,7 @@ exports.default = async function (context) {
   const platform = platformToArch[platformName]
 
   prepareSystemSpeechHelper(context)
+  prepareAppleCalendarHelper(context)
 
   await prepareNativeModulesForElectron(context)
   buildSelectionPanel({ platform, arch })

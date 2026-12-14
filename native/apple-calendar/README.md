@@ -38,7 +38,32 @@ pnpm --filter @cherrystudio/apple-calendar build:native -- --arch arm64
 ```
 
 Maintainers need Xcode 26 or later to compile the Swift package. Pull-request CI has no macOS
-runner, so run `test:native` locally after changing the Swift sources.
+runner, so run `test:native` locally after changing the Swift sources. On macOS,
+`pnpm check --all --group platform` also builds, probes and tests the helper.
+
+Packaging builds the helper in `before-pack` and copies it to `Contents/Helpers/`. The helper
+runs with the hardened runtime, so `scripts/packaging/mac-sign.js` signs it with
+`build/entitlements.apple-calendar.plist`, which holds only the calendar entitlement. Two smoke
+checks speak MCP over stdio to the real executable:
+
+```sh
+pnpm --filter @cherrystudio/apple-calendar smoke:macos
+pnpm --filter @cherrystudio/apple-calendar smoke:packaged "/path/to/Cherry Studio.app"
+```
+
+The first checks the helper in `dist`. The second also verifies the package's signatures, the
+helper's entitlements and architectures, and the calendar usage description. Started from a
+terminal, both see the terminal's calendar access, not Cherry Studio's.
 
 During `pnpm dev`, macOS attributes the calendar prompt to the terminal that started the app,
 not to Cherry Studio. The prompt shows the Cherry Studio name only in a packaged build.
+
+The terminal's own `Info.plist` therefore decides whether the request can succeed. Full access
+on macOS 14 needs `NSCalendarsFullAccessUsageDescription`. Terminal.app declares no calendar key,
+and some terminals declare only the older `NSCalendarsUsageDescription`, so a request from them
+can fail without showing a prompt. Develop from a terminal that declares the full-access key, or
+test access on a packaged build:
+
+```sh
+plutil -extract NSCalendarsFullAccessUsageDescription raw "/Applications/<Terminal>.app/Contents/Info.plist"
+```
