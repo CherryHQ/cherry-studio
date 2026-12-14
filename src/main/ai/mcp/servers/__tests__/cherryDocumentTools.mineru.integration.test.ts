@@ -139,7 +139,7 @@ describe('to_markdown with MinerU as default processor', () => {
     )
     const jobs = remoteJobs()
     expect(jobs).toMatchObject([{ status: 'completed', input: { processorId: 'mineru' } }])
-    expect(jobs[0].input).not.toHaveProperty('context')
+    expect(jobs[0].input).toHaveProperty('context.dataId', expect.toSatisfy(isUuid))
   })
 
   it('preserves the caller data_id in the batch request and job input', async () => {

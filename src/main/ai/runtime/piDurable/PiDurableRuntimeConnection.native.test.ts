@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
@@ -73,13 +73,17 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { ensureAgentSessionRootTx, readAgentSessionMessagePartIdsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { mcpServerService } from '@data/services/McpServerService'
-import { runScopedAutoGc } from '@main/ai/agents/agentOrphanSweep'
+import { runScopedAutoGc, sweepAgentOrphans } from '@main/ai/agents/agentOrphanSweep'
 import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
-import { createDurableBackend, openDurableStorage } from '@main/ai/agentSession/durableNativeContext'
+import {
+  createDurableBackend,
+  durableContextIdentity,
+  openDurableStorage
+} from '@main/ai/agentSession/durableNativeContext'
 import { AgentSessionForkOperations } from '@main/ai/agentSession/fork/AgentSessionForkOperations'
 import { readForkResources } from '@main/ai/agentSession/fork/resources'
 import { bindNativeInput, lookupNativeInput, prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
@@ -172,6 +176,7 @@ vi.mock('@application', async () => {
       })
     },
     AgentSessionRuntimeService: {
+      canCompactDurableStore: () => true,
       getInteractionState: mocks.interaction,
       adoptDurableConnection: mocks.adopt,
       getTurnTrustedNotifyChannels: () => undefined
@@ -947,7 +952,7 @@ describe('desktop Pi Durable connection', () => {
     })
     runtimeDriverRegistry.register(driver)
   }
-  async function savedAnswer(current: Awaited<ReturnType<typeof connect>>, timeout?: number) {
+  async function savedAnswer(current: Awaited<ReturnType<typeof connect>>, timeout?: number, replyId = uuid()) {
     await done(current.events, timeout)
     const complete = current.events.findLast((event) => event.type === 'turn-complete')!
     if (complete.type !== 'turn-complete' || !complete.forkAnchor) throw new Error('Missing committed checkpoint')
@@ -957,7 +962,7 @@ describe('desktop Pi Durable connection', () => {
       nativeThreadId: current.handle.thread.id,
       runtimeAnchor: complete.forkAnchor,
       message: {
-        id: uuid(),
+        id: replyId,
         role: 'assistant',
         status: 'success',
         data: { parts: [{ type: 'text', text: text(current.events) }] }
@@ -965,13 +970,21 @@ describe('desktop Pi Durable connection', () => {
     })
   }
 
-  async function editInput(messageId: string, replacement: string, fail?: 'close' | 'commit') {
+  async function editInput(
+    messageId: string,
+    replacement: string,
+    fail?: 'close' | 'commit' | 'cancel',
+    closeSource?: () => Promise<void>
+  ) {
     const target = { messageId, version: messages.readEditSnapshotTx(dbh.db, input.sessionId, messageId).version }
-    return new AgentSessionForkOperations().edit(
+    const operations = new AgentSessionForkOperations()
+    return operations.edit(
       input.sessionId,
       target,
       async () => {
         if (fail === 'close') throw new Error('close failed')
+        if (fail === 'cancel') void operations.cancel(input.sessionId)
+        if (closeSource) return closeSource()
         for (const connection of connections) await connection.close()
       },
       (tx, nativeId, contextId) => {
@@ -986,6 +999,171 @@ describe('desktop Pi Durable connection', () => {
       }
     )
   }
+
+  it('defers while a peer is open and restores its longer inherited prefix after sweep', async () => {
+    sharedHosts()
+    const source = await connect()
+    const sourceId = input.sessionId
+    await source.connection.send({ message: message('shared prefix') })
+    await savedAnswer(source)
+    const old = message('fork-only boundary')
+    source.events.length = 0
+    setScript([assistantReply('fork-only answer')])
+    await source.connection.send({ message: old })
+    const answer = await savedAnswer(source)
+    const forkId = await new AgentSessionForkOperations().fork(sourceId, answer.id)
+    source.events.length = 0
+    setScript([assistantReply('unclaimed tail')])
+    await source.connection.send({ message: message('unclaimed suffix') })
+    await savedAnswer(source)
+    const storeId = contexts.context(source.connection.contextId!).durableStoreId!
+    const file = () => application.getPath('feature.agents.durable.stores', contexts.durableStore(storeId).fileName)
+    const original = file()
+    input = { ...input, sessionId: forkId }
+    const peer = await connect()
+    input = { ...input, sessionId: sourceId }
+    await editInput(old.id, 'short replacement', undefined, () => source.connection.close())
+    expect(file()).toBe(original)
+    input = { ...input, sessionId: forkId }
+    setScript([assistantReply('live peer answer')])
+    await peer.connection.send({ message: message('live peer input') })
+    await savedAnswer(peer)
+    await peer.connection.close()
+    dbh.db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(eq(agentSessionTable.id, forkId)).run()
+    expect(contexts.readDurableStoreRetentionTx(dbh.db, storeId).contexts).toContainEqual(
+      expect.objectContaining({ sessionId: forkId, sessionDeleted: true })
+    )
+    expect((await sweepAgentOrphans()).removed).not.toContain(original)
+    expect(file()).not.toBe(original)
+    expect(existsSync(original)).toBe(false)
+    expect(readFileSync(file()).includes('unclaimed suffix')).toBe(false)
+    dbh.db.update(agentSessionTable).set({ deletedAt: null }).where(eq(agentSessionTable.id, forkId)).run()
+    const resumed = await connect()
+    setScript([assistantReply('restored')])
+    await resumed.connection.send({ message: message('resume peer') })
+    await savedAnswer(resumed)
+    const history = JSON.stringify(script.calls[0].messages)
+    expect(history).toContain('fork-only answer')
+    expect(history).toContain('live peer answer')
+    expect(history).not.toContain('unclaimed suffix')
+  })
+
+  it('keeps a committed edit after copy failure, retries and reclaims the compacted file on purge', async () => {
+    sharedHosts()
+    const source = await connect()
+    await source.connection.send({ message: message('prefix') })
+    await savedAnswer(source)
+    source.events.length = 0
+    const old = message('discard')
+    await source.connection.send({ message: old })
+    await savedAnswer(source)
+    const storeId = contexts.context(source.connection.contextId!).durableStoreId!
+    const original = contexts.durableStore(storeId).fileName
+    const failure = vi.spyOn(driver, 'compactDurableBackend').mockRejectedValueOnce(new Error('copy failed'))
+    const replacement = await editInput(old.id, 'new input')
+    expect(failure).toHaveBeenCalledOnce()
+    failure.mockRestore()
+    expect(messages.getSessionMessage(input.sessionId, replacement.id).id).toBe(replacement.id)
+    expect(contexts.durableStore(storeId).fileName).toBe(original)
+    await sweepAgentOrphans()
+    const name = contexts.durableStore(storeId).fileName
+    expect(name).not.toBe(original)
+    const path = application.getPath('feature.agents.durable.stores', name)
+    expect(existsSync(path)).toBe(true)
+    for (const suffix of ['-wal', '-shm', '-journal']) expect(existsSync(path + suffix)).toBe(false)
+    await sweepAgentOrphans()
+    expect(contexts.durableStore(storeId).fileName).toBe(name)
+    for (const suffix of ['-wal', '-shm', '-journal']) expect(existsSync(path + suffix)).toBe(false)
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, input.sessionId)).run()
+    expect((await sweepAgentOrphans()).removed).toContain(path)
+    expect(existsSync(path)).toBe(false)
+    expect(() => contexts.durableStore(storeId)).toThrow()
+  })
+
+  it('blocks compaction during pause, publication and shutdown', async () => {
+    const service = new AgentSessionRuntimeService()
+    const hold = service.pause('backup')
+    expect(service.canCompactDurableStore()).toBe(false)
+    hold.dispose()
+    expect(service.canCompactDurableStore()).toBe(true)
+    const publication = service['forks'].fork(input.sessionId, uuid())
+    expect(service.canCompactDurableStore()).toBe(false)
+    await expect(publication).rejects.toThrow()
+    expect(service.canCompactDurableStore()).toBe(true)
+    MockApplicationUtils.setService('AiStreamManager', { abort: vi.fn() })
+    onTestFinished(() => MockApplicationUtils.resetServices())
+    await service['onStop']()
+    expect(service.canCompactDurableStore()).toBe(false)
+  })
+
+  async function compactWithOrphan(contextId: string) {
+    const id = contexts.context(contextId).durableStoreId!
+    const before = contexts.durableStore(id)
+    const native = createSession(await openDurableStorage(before))
+    try {
+      await native.commit((tx) => tx.createConversation({ ownership: { kind: 'ownerless' } }), BACKGROUND_CONTEXT)
+    } finally {
+      await native.close(BACKGROUND_CONTEXT)
+    }
+    const claim = contexts.context(contextId)
+    if (claim.parentContextId) {
+      // Native subagents lack the product marker required for a verified rebuild.
+      await driver.compactDurableBackend(id)
+      expect(contexts.durableStore(id).fileName).toBe(before.fileName)
+      const marked = createSession(await openDurableStorage(before))
+      try {
+        const identity = await durableContextIdentity()
+        await marked.commit(async (tx) => {
+          ;(await tx.doc(identity, Number(claim.nativeThreadId) as ConversationId)).contextId = contextId
+        }, BACKGROUND_CONTEXT)
+      } finally {
+        await marked.close(BACKGROUND_CONTEXT)
+      }
+    }
+    await driver.compactDurableBackend(id)
+    expect(contexts.durableStore(id).fileName).not.toBe(before.fileName)
+  }
+
+  it('preserves an uncheckpointed failed submission and its original outcome across rebuild', async () => {
+    sharedHosts()
+    const source = await connect()
+    await source.connection.send({ message: message('prefix') })
+    await savedAnswer(source)
+    const complete = source.events.findLast((event) => event.type === 'turn-complete')!
+    if (complete.type !== 'turn-complete' || !complete.forkAnchor) throw new Error('Missing checkpoint')
+    const checkpoint = complete.forkAnchor.checkpoint
+    source.events.length = 0
+    const failed = message('failed after checkpoint')
+    script = respondingModel(() => ({ ...assistantReply([], 'error'), errorMessage: '429: CONCURRENCY_LIMITED' }))
+    await source.connection.send({ message: failed })
+    await done(source.events)
+    const id = source.connection.contextId!
+    await source.connection.close()
+    const lookup = () => lookupNativeInput(input.sessionId, id, failed.id)
+    const receipt = await lookup()
+    expect(receipt).toMatchObject({ status: 'confirmed', value: { found: true, input: { outcome: 'failed' } } })
+    const storeId = contexts.context(id).durableStoreId!
+    const fork = await driver.fork({
+      sourceSessionId: input.sessionId,
+      sourceBackendId: storeId,
+      checkpoint,
+      checkpoints: [checkpoint],
+      targetSessionId: uuid(),
+      targetCwd: directory,
+      artifactDirectory: directory,
+      signal: new AbortController().signal
+    })
+    const next = message('replacement')
+    application.get('DbService').withWriteTx((tx) => {
+      const reserved = reserveDurableBranchTx(tx, input.sessionId, next.id, fork.resumeToken, fork.contextId)
+      messages.stampMessageContextTx(tx, input.sessionId, [next.id], reserved.id)
+    })
+    const claim = contexts.readDurableStoreRetentionTx(dbh.db, storeId).contexts.find((row) => row.id === id)!
+    expect(claim.isSelectableHead).toBe(false)
+    expect(claim.survivingInputs.map((row) => row.messageId)).toContain(failed.id)
+    await compactWithOrphan(id)
+    expect(await lookup()).toEqual(receipt)
+  })
 
   // Editing the first input must neither recover its original prompt nor guess a numeric native identity.
   it('edits the first input into a fresh durable context and survives reopening', async () => {
@@ -1090,7 +1268,7 @@ describe('desktop Pi Durable connection', () => {
   })
 
   // Prepared native forks must stay inert when close, publication, or receipt delivery fails.
-  it.each(['close', 'commit', 'receipt'] as const)(
+  it.each(['close', 'commit', 'receipt', 'cancel'] as const)(
     'keeps the original durable branch after failed edit: %s',
     async (fail) => {
       sharedHosts()
@@ -1126,7 +1304,13 @@ describe('desktop Pi Durable connection', () => {
         })
       }
       await expect(editInput(old.id, 'unpublished replacement', fail === 'receipt' ? undefined : fail)).rejects.toThrow(
-        fail === 'receipt' ? 'receipt lost' : fail === 'close' ? 'close failed' : 'product commit failed'
+        fail === 'receipt'
+          ? 'receipt lost'
+          : fail === 'close'
+            ? 'close failed'
+            : fail === 'cancel'
+              ? 'cancelled'
+              : 'product commit failed'
       )
       expect(messages.listSessionMessages(input.sessionId).items).toEqual(before)
       const records = await readForkResources()
@@ -1138,6 +1322,18 @@ describe('desktop Pi Durable connection', () => {
       await new AgentSessionForkOperations().recover()
       expect(script.calls).toHaveLength(calls)
       for (const connection of connections) await connection.close()
+      const store = contexts.durableStore(prepared.backendId)
+      await driver.compactDurableBackend(store.id)
+      const rebuilt = contexts.durableStore(store.id)
+      expect(rebuilt.fileName).not.toBe(store.fileName)
+      const storage = await openDurableStorage(rebuilt)
+      try {
+        expect(
+          (await storage.scanConversations({}, 256, undefined, BACKGROUND_CONTEXT)).items.map((row) => String(row.id))
+        ).toEqual([parent.handle.thread.id])
+      } finally {
+        await storage.close(BACKGROUND_CONTEXT)
+      }
       input = { ...input, branchHead: answer.id }
       const reopened = await connect()
       setScript([assistantReply('original survived edit failure')])
@@ -2511,6 +2707,91 @@ describe('desktop Pi Durable connection', () => {
 
     const callTool = (id: string, name: string, args = {}) => assistantReply([toolCallPart(id, name, args)], 'toolUse')
 
+    it('compacts five discarded tool results and dispatches each pending assistant on its edit fork', async () => {
+      sharedHosts()
+      BaseService.resetInstances()
+      onTestFinished(() => BaseService.resetInstances())
+      const service = new AgentSessionRuntimeService()
+      const eligibility = vi
+        .spyOn(application.get('AgentSessionRuntimeService'), 'canCompactDurableStore')
+        .mockImplementation((ownEditOperationId) => service.canCompactDurableStore(ownEditOperationId))
+      onTestFinished(() => eligibility.mockRestore())
+      const { allowedPiName, search } = mountApprovalTools()
+      let current = await connect()
+      await current.connection.send({ message: message('retain prefix') })
+      const prefix = await savedAnswer(current)
+      const storeId = contexts.context(current.connection.contextId!).durableStoreId!
+      const file = () => application.getPath('feature.agents.durable.stores', contexts.durableStore(storeId).fileName)
+      let user = message('large result')
+      let replyId = uuid()
+      for (let i = 0; i < 5; i++) {
+        const marker = 'discarded-tool-result-' + i
+        vi.mocked(application.get('McpRuntimeService').callTool).mockResolvedValue({
+          content: [{ type: 'text', text: marker }]
+        })
+        current.events.length = 0
+        setScript([search, callTool('large-' + i, allowedPiName), assistantReply('large answer')])
+        await current.connection.send({ message: user })
+        await savedAnswer(current, 10000, replyId)
+        const target = {
+          messageId: user.id,
+          version: messages.readEditSnapshotTx(dbh.db, input.sessionId, user.id).version
+        }
+        replyId = uuid()
+        let before = 0
+        const edited = await service['forks'].edit(
+          input.sessionId,
+          target,
+          async () => {
+            expect(service.canCompactDurableStore()).toBe(false)
+            expect(service.canCompactDurableStore('other')).toBe(false)
+            await current.connection.close()
+            // Seed the persisted tool entry directly so MCP output limits cannot shrink the fixture.
+            const native = new DatabaseSync(file())
+            try {
+              const payload = marker + 'x'.repeat(2 * 1024 * 1024)
+              expect(
+                native
+                  .prepare('UPDATE entries SET record = replace(record, ?, ?) WHERE instr(record, ?) > 0')
+                  .run(marker, payload, marker).changes
+              ).toBe(1)
+            } finally {
+              native.close()
+            }
+            before = statSync(file()).size
+            expect(readFileSync(file()).includes(marker)).toBe(true)
+          },
+          (tx, nativeId, contextId) => {
+            const [row] = messages.saveMessagesTx(tx, {
+              sessionId: input.sessionId,
+              messages: [
+                { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'replacement ' + i }] } },
+                { id: replyId, role: 'assistant', status: 'pending', data: { parts: [] } }
+              ]
+            })
+            const reserved = reserveDurableBranchTx(tx, input.sessionId, row.id, nativeId, contextId)
+            messages.stampMessageContextTx(tx, input.sessionId, [row.id, replyId], reserved.id)
+            return { row, reserved }
+          }
+        )
+        const after = statSync(file()).size
+        const discarded = readFileSync(file()).includes('discarded-tool-result-')
+        input = { ...input, branchHead: replyId }
+        current = await connect()
+        expect(current.connection.contextId).toBe(edited.reserved.id)
+        expect(discarded).toBe(false)
+        expect(after).toBeLessThan(before - 2 * 1024 * 1024)
+        expect(after).toBeLessThan(1024 * 1024)
+        user = edited.row
+      }
+      setScript([assistantReply('resumed')])
+      await current.connection.send({ message: user })
+      await savedAnswer(current, 10000, replyId)
+      expect(JSON.stringify(script.calls[0].messages)).toContain('retain prefix')
+      const fork = await new AgentSessionForkOperations().fork(input.sessionId, prefix.id)
+      expect(messages.listSessionMessages(fork).items).toHaveLength(2)
+    }, 60000)
+
     it('executes only approved MCP calls and applies saved policy changes on the same connection', async () => {
       const { server, allowed, counts, allowedPiName, restrictedPiName, search } = mountApprovalTools()
       setScript([
@@ -3144,6 +3425,7 @@ describe('desktop Pi Durable connection', () => {
     const childIdentity = contexts.context(contextId).nativeThreadId
     await connection.messageChild(contextId, 'continue research')
     await expect.poll(() => JSON.stringify(view!.snapshot().messages), CHILD_WAIT).toContain('child continued answer')
+    await expect.poll(() => view!.snapshot().active, CHILD_WAIT).toBe(false)
     expect(contexts.context(contextId).nativeThreadId).toBe(childIdentity)
     const childMessage = view!
       .snapshot()
@@ -3174,6 +3456,12 @@ describe('desktop Pi Durable connection', () => {
     expect(firstReceipt).toMatchObject({
       status: 'confirmed',
       value: { found: true, input: { inputId: continuedInput.id, outcome: 'completed' } }
+    })
+    await compactWithOrphan(contextId)
+    expect(contexts.context(contextId)).toMatchObject({
+      parentContextId: connection.contextId,
+      spawnToolCallId: 'spawn',
+      nativeThreadId: childIdentity
     })
     setScript([assistantReply('child answer after reopen')])
     const reopened = await connect()

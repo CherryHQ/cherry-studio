@@ -180,6 +180,14 @@ Successful foreground completion carries a backend/conversation/entry checkpoint
 
 Native fork creation and its new product-context identity commit together. The operation journal records that identity before native preparation; replay reconciles it instead of duplicating the fork. Product session, messages and bindings publish atomically afterward. Failed publication leaves an identifiable inert native orphan because the SDK has no public conversation deletion API. Neither rollback nor source deletion removes shared native ancestry. Edit and resend keeps the existing sibling-message branches. Noninitial edits publish the native fork's context identity, input and checkpoint mapping atomically; first-input edits reserve a fresh empty backend/context. Recovery uses the prepared context identity because numeric native IDs may repeat across stores. File rewind and `vcc_recall` remain unavailable.
 
+### Closed-store compaction
+
+After a noninitial edit commits, the driver tries to compact the shared store. The periodic orphan sweep retries claimed stores after reclaiming unclaimed files. Rollback leaves native data alone. A pending assistant with an explicit edit reservation uses that context on dispatch.
+
+`compactDurableStore.ts` reads settled schema-v2 stores only. Unresolved native work, recovery hints, missing identities, a rollback journal or a nonempty WAL defer the copy. A settlement probe can leave an empty WAL and shared memory. The driver accepts regular files in that state.
+
+The rebuild keeps the [edit prefix and surviving claims](../../../../../docs/dev/references/ai/agent-session-fork.md#edit-and-resend-within-a-session), follows fork and owner dependencies, and preserves retained document revisions, record IDs and allocation counters. If records can be dropped, SQLite copies the retained rows to a fresh SDK database. The driver verifies identities and checkpoints, closes the destination without sidecars and rechecks the product snapshot before swapping only the filename. Cleanup targets the unpublished destination on failure or the old file after publication. A crash or persistent file lock can leave an unused file behind.
+
 ## Verification
 
 `PiDurableRuntimeConnection.native.test.ts` uses the real runtime and SQLite with a scripted
