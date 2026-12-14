@@ -1,5 +1,5 @@
 ---
-description: Immutable ai_usage_record analytics — capture ownership, frozen attribution snapshots, and MessageStats projection
+description: AI usage records, frozen attribution, explicit cost recalculation, and MessageStats projection
 sources:
   - src/shared/ai/localAgentUsage.ts
   - src/main/data/db/schemas/aiUsageRecord.ts
@@ -16,11 +16,12 @@ sources:
 
 # AI Usage Records
 
-`ai_usage_record` is the best-effort fact source with immutable amounts for observable AI
+`ai_usage_record` stores quantities and costs for observable AI
 provider invocations. One successful provider/model invocation produces one
 `invocation` row. During v1 migration, one usage-bearing historical assistant
 message produces one `legacy-aggregate` row whose `requestCount` is estimated
-from its block sequence.
+from its block sequence. Stored quantities and provider charges stay fixed.
+Users can explicitly recalculate local estimates across all history.
 
 The records drive two read models:
 
@@ -37,7 +38,7 @@ provider/model/credential selection
         v
       ai_usage_record
         |             |
-        |             +--> read-only DataApi --> Settings > Usage
+        |             +--> DataApi <--> Settings and Launchpad > Usage
         |
         +--> SUM by messageKind/messageId --> MessageStats usage/cost
                                       and providerPerformance
@@ -49,7 +50,7 @@ tool execution / approval lifecycle
 records + runtimeTiming --> message performance view model
 ```
 
-This is analytics, not an invoice ledger. Writes are best effort and SDK retry
+This is analytics, not an invoice ledger. Capture writes are best effort and SDK retry
 attempts that are not observable to Cherry Studio are not counted. Provider
 invoices remain authoritative.
 
@@ -57,10 +58,12 @@ invoices remain authoritative.
 - Service and capture contract: `src/main/data/services/AiUsageRecordService.ts`
 - Capture factories: `src/main/ai/utils/usageCapture.ts`
 - Capture coverage: `src/main/ai/hooks/billingHook.ts`
-- Read-only DataApi:
+- Usage DataApi:
   - `GET /ai-usage-records`
   - `GET /ai-usage-records/stats`
   - `GET /ai-usage-records/timeline`
+  - `GET /ai-usage-records/cost-recalculation` previews changes
+  - `POST /ai-usage-records/cost-recalculation` applies current prices after confirmation
 
 ## Local Agent observations
 
@@ -91,8 +94,9 @@ requests retain unknown attribution.
 - Provider invocation usage and cost come from `ai_usage_record`. ACP cumulative
   costs are local diagnostic snapshots. See
   [Local Agent Runtime](./local-agent-runtime.md#protocol-behavior).
-- Invocation amounts and request-time snapshots are insert-only. A duplicate
-  `requestId` is ignored; a different payload logs an integrity warning.
+- Invocation capture only inserts records. It ignores duplicate `requestId` values
+  and logs an integrity warning for a different payload. Only explicit cost
+  recalculation can replace a stored estimate and its pricing snapshot.
 - Native response correlation can fill an initially unknown message link, including
   a child message. It never changes tokens,
   cost, pricing, credential, or source snapshots and never inserts another charge.
@@ -167,7 +171,7 @@ settings; Save applies them, Cancel discards edits, and Reset removes only
 - Each observable invocation freezes its pricing inputs before the provider call.
   User-defined schedules and DeepSeek defaults select their periods at invocation
   start. Later tool calls, retries and fallback models resolve again. Settings
-  edits leave historical estimates intact.
+  edits alone leave historical estimates intact.
 
 DeepSeek's first-party Flash, Pro and the two retired Flash aliases inherit the
 weekday schedule when no provider billing override or stored model-price override
@@ -215,8 +219,8 @@ The settings preview accepts a date and highlights the current period for today.
 It uses the same default eligibility
 and multiplier resolver as capture. Model price overrides remain undiscounted
 unless the user explicitly saves provider billing rules. Turning off the calendar
-or schedule persists that choice. No currency conversion, historical recalculation
-or discount on separately billed search, file and speech APIs is performed.
+or schedule persists that choice. The preview leaves historical costs unchanged.
+Discounts do not apply to separately billed search, file and speech APIs.
 
 | Invocation path | Pricing capture |
 | --- | --- |
@@ -227,7 +231,7 @@ or discount on separately billed search, file and speech APIs is performed.
 
 Missing required prices remain unpriced. Billing is stored in provider JSON and
 preserved by duplication and backup. Older snapshots and billing settings remain
-readable. Currency conversion, historical recalculation and per-key schedules
+readable. Currency conversion and per-key schedules
 are outside this contract.
 
 Provider/model/key selection constructs `AiUsageCaptureContext` immediately
@@ -414,7 +418,7 @@ Temporary message append reads the current projection. Promotion only rebuilds
 that projection; it does not create a record. Agent message upsert follows the
 same rule.
 
-After commit, the service publishes changes for all three usage endpoints and
+After capture commits, the service publishes changes for the three usage queries and
 for any affected chat/agent message read model. A write failure is logged and
 never changes the AI result.
 
@@ -528,7 +532,38 @@ available in the general invocation list.
 
 ## Historical migration
 
-Previously imported usage records remain in SQLite. New v1 imports require the [intermediate upgrade release](../data/v2-migration-guide.md); the current application does not rerun conversion or recompute historical costs.
+Previously imported usage records remain in SQLite. New v1 imports require the [intermediate upgrade release](../data/v2-migration-guide.md). The current application does not rerun conversion.
+Explicit recalculation can price imported aggregates once using their stored quantities.
+
+## Explicit cost recalculation
+
+**Recalculate costs** in Settings or Launchpad checks all historical provider
+usage, independent of dashboard filters and the 366-day query limit. GET returns
+`affectedCount`, the number of physical rows whose amount, currency, source or
+breakdown would change. A zero count opens an informational popup. Cancellation
+leaves storage unchanged. POST rechecks eligibility using current prices and
+returns the actual count, which can differ if records or prices changed.
+
+The service matches the exact raw model ID within the recorded provider, including
+disabled configurations. It can strip a matching legacy provider prefix and try
+a `models/` prefix only for an effective Google Generate Content endpoint.
+Start-based schedules use the recorded billing instant, then the snapshot time,
+then completion. An explicitly unknown start retains peak fallback. Scheduled
+CherryIN billing uses completion. Historical free-quota attribution stays intact.
+
+The service preserves provider charges (including zero), local-agent observations,
+missing models, incomplete rates and mixed-currency pricing. It skips rerank,
+pixel pricing, multi-request tiered aggregates and rules requiring discarded
+modality splits or cache-write durations. Fixed GPT Image 1 rates can use stored
+token counts. Explicit zero rates can replace a missing estimate with zero.
+
+One transaction updates only `cost`, `costCurrency`, `costSource` (set to
+`computed`), `costBreakdown` and `pricingSnapshot`. A snapshot change alone
+does not trigger a write. Errors roll back the transaction. Only a nonempty
+commit publishes changes for the usage list, stats and timeline. Recalculation
+never signals new invocations or rebuilds `message.stats` or
+`agent_session_message.stats`. Message details may therefore show an earlier
+estimate after Usage totals change.
 
 ## Query API and freshness
 
@@ -581,9 +616,9 @@ global SWR focus/reconnect revalidation is disabled.
 | File | Role |
 | --- | --- |
 | `src/shared/data/types/aiUsageRecord.ts` | Entity and snapshot schemas |
-| `src/shared/data/api/schemas/aiUsageRecords.ts` | Bounded read contracts |
+| `src/shared/data/api/schemas/aiUsageRecords.ts` | Bounded queries and all-history cost recalculation |
 | `src/main/data/db/schemas/aiUsageRecord.ts` | SQLite table and constraints |
-| `src/main/data/services/AiUsageRecordService.ts` | Capture contracts, insert owner, projection, queries, cursors, and message-stats merge policy |
+| `src/main/data/services/AiUsageRecordService.ts` | Capture contracts, insert owner, cost recalculation, projection, queries, cursors, and message-stats merge policy |
 | `src/main/ai/utils/usageCapture.ts` | Immutable provider/model/key/pricing capture factories |
 | `src/main/ai/runtime/types.ts` | Agent runtime capture-owner contract |
 | `src/main/ai/hooks/billingHook.ts` | Language middleware and operation coverage |

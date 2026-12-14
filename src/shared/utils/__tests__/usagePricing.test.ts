@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { CHERRY_CLOUD_PROVIDER_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import type { AiUsageRecordEntry } from '@shared/data/types/aiUsageRecord'
 
-import { hasFreeVariantModelId, isFreeUsageRecord } from '../usagePricing'
+import { computeCherryInFixedImageCost, hasFreeVariantModelId, isFreeUsageRecord } from '../usagePricing'
 
 function makeEntry(
   overrides: Partial<Pick<AiUsageRecordEntry, 'providerId' | 'modelId' | 'costSource' | 'pricingSnapshot'>> = {}
@@ -143,5 +143,20 @@ describe('isFreeUsageRecord', () => {
         { isCherryCloudModelFree: () => undefined }
       )
     ).toBe(true)
+  })
+})
+
+it('charges cached image input once and assigns output to the image bucket only with complete rates', () => {
+  const usage = { inputTokens: 100, outputTokens: 5, cacheReadTokens: 20 }
+  const pricing = {
+    currency: 'USD' as const,
+    capturedAt: '2026-01-01T00:00:00Z',
+    inputPerMillionTokens: 10,
+    cacheReadPerMillionTokens: 2
+  }
+  expect(computeCherryInFixedImageCost(usage, pricing)).toBeUndefined()
+  expect(computeCherryInFixedImageCost(usage, { ...pricing, outputPerMillionTokens: 20 })).toEqual({
+    amount: expect.closeTo(0.00094, 12),
+    breakdown: { input: 0.0008, cacheRead: 0.00004, image: 0.0001 }
   })
 })

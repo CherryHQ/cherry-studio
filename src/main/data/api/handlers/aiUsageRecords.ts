@@ -1,4 +1,4 @@
-/** Read-only DataApi handlers for internally captured AI usage records. */
+/** Queries and explicit cost recalculation for internally captured AI usage records. */
 
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import { LocalAgentUsageQuerySchema } from '@shared/ai/localAgentUsage'
@@ -8,9 +8,13 @@ import {
   AiUsageRecordStatsQuerySchema,
   AiUsageRecordTimelineQuerySchema
 } from '@shared/data/api/schemas/aiUsageRecords'
-import type { HandlersFor } from '@shared/data/api/types'
+import { type HandlersFor, SuccessStatus } from '@shared/data/api/types'
 
 export const aiUsageRecordHandlers: HandlersFor<AiUsageRecordSchemas> = {
+  '/ai-usage-records/cost-recalculation': {
+    GET: async () => aiUsageRecordService.previewCostRecalculation(),
+    POST: async () => ({ data: aiUsageRecordService.recalculateCosts(), status: SuccessStatus.OK })
+  },
   '/ai-usage-records/local': {
     GET: async ({ query }) => aiUsageRecordService.listLocalUsage(LocalAgentUsageQuerySchema.parse(query))
   },

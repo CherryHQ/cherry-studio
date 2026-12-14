@@ -1,13 +1,21 @@
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
-import { setupTestDatabase, withRoot } from '@test-helpers/db'
+import { seedSessionRoot, setupTestDatabase, withRoot } from '@test-helpers/db'
 import type { LanguageModelMiddleware } from 'ai'
 import { eq } from 'drizzle-orm'
+import { omit } from 'es-toolkit'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { aiUsageRecordHandlers } from '@data/api/handlers/aiUsageRecords'
+import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
 import { assistantTable } from '@data/db/schemas/assistant'
 import { messageTable } from '@data/db/schemas/message'
 import { topicTable } from '@data/db/schemas/topic'
+import { userModelTable } from '@data/db/schemas/userModel'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import {
   aiUsageRecordService,
   mergeMessageRuntimeStats,
@@ -19,6 +27,7 @@ import { createLanguageUsageMiddleware } from '@main/ai/hooks/billingHook'
 import { gatewayUsageNormalizeFeature } from '@main/ai/runtime/aiSdk/params/features/gatewayUsageNormalize'
 import { createAiUsageCaptureContext, createAiUsagePricingSnapshot } from '@main/ai/utils/usageCapture'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
+import { ENDPOINT_TYPE, type EndpointType, type RuntimeModelPricing } from '@shared/data/types/model'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({
   notifyDataApiDataChangeMock: vi.fn()
@@ -143,6 +152,379 @@ describe('AiUsageRecordService', () => {
         ])
       )
       .run()
+  })
+
+  describe('historical cost recalculation', () => {
+    const api = aiUsageRecordHandlers['/ai-usage-records/cost-recalculation']
+    const rows = () => dbh.db.select().from(aiUsageRecordTable).orderBy(aiUsageRecordTable.requestId).all()
+    const rate = (perMillionTokens: number | null) => ({ perMillionTokens, currency: 'USD' as const })
+    const prices = { input: rate(10), output: rate(20) }
+    const usage = { inputTokens: 120, outputTokens: 40, totalTokens: 160 }
+    const base = {
+      requestId: 'original',
+      recordKind: 'invocation',
+      requestCount: 1,
+      providerId: 'provider-1',
+      modelId: 'model-1',
+      modality: 'language',
+      apiKeyAttribution: 'unknown',
+      ...usage,
+      createdAt: 1000
+    } as const
+
+    function provider(providerId = 'provider-1') {
+      dbh.db
+        .insert(userProviderTable)
+        .values({
+          providerId,
+          name: providerId,
+          orderKey: providerId,
+          isEnabled: false,
+          apiKeys: [{ id: 'key-1', key: 'fixture-key', isEnabled: true }],
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://billing.test/v1' },
+            [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl: 'https://billing.test/google' }
+          }
+        })
+        .run()
+    }
+
+    function model(
+      modelId = 'model-1',
+      pricing: RuntimeModelPricing | null = prices,
+      providerId = 'provider-1',
+      endpoint: EndpointType = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    ) {
+      dbh.db
+        .insert(userModelTable)
+        .values({
+          id: `${providerId}::${modelId}`,
+          modelId,
+          providerId,
+          name: modelId,
+          orderKey: modelId,
+          isEnabled: false,
+          capabilities: [],
+          supportsStreaming: true,
+          pricing,
+          endpointTypes: [endpoint]
+        })
+        .run()
+    }
+
+    beforeEach(() => provider())
+
+    it('previews without writing and updates old costs, totals and timeline only after confirmation', async () => {
+      aiUsageRecordService.recordInvocation(invocation({ context: context({ pricingSnapshot: null }), usage }))
+      model()
+      const before = rows()
+      expect(before[0].cost).toBeNull()
+      notifyDataApiDataChangeMock.mockClear()
+      const query = { from: 1, to: 2000, metric: 'cost', currency: 'USD', groupBy: 'model', limit: 10 } as const
+      expect(aiUsageRecordService.stats(query).totals.unpricedRequestCount).toBe(1)
+      for (const [factor, amount] of [
+        [1, 0.002],
+        [2, 0.004],
+        [0, 0]
+      ] as const) {
+        dbh.db
+          .update(userModelTable)
+          .set({ pricing: { input: rate(10 * factor), output: rate(20 * factor) } })
+          .run()
+        const original = rows()
+        await expect(api.GET({})).resolves.toEqual({ affectedCount: 1 })
+        expect(rows()).toEqual(original)
+        expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
+        await expect(api.POST({})).resolves.toEqual({ status: 200, data: { affectedCount: 1 } })
+        expect(rows()[0]).toMatchObject({
+          cost: expect.closeTo(amount, 12),
+          costCurrency: 'USD',
+          costSource: 'computed',
+          pricingSnapshot: { capturedAt: '1970-01-01T00:00:01.000Z', inputPerMillionTokens: 10 * factor }
+        })
+        expect(aiUsageRecordService.stats(query).totals).toMatchObject({
+          totalCost: expect.closeTo(amount, 12),
+          unpricedRequestCount: 0
+        })
+        expect(aiUsageRecordService.timeline(query).buckets[0].totalCost).toBeCloseTo(amount, 12)
+        expect(notifyDataApiDataChangeMock).toHaveBeenCalledExactlyOnceWith([
+          { endpoint: '/ai-usage-records', kind: 'membership' },
+          { endpoint: '/ai-usage-records/stats' },
+          { endpoint: '/ai-usage-records/timeline' }
+        ])
+        notifyDataApiDataChangeMock.mockClear()
+        const changes = dbh.sqlite.prepare('select total_changes()').pluck()
+        const committed = changes.get()
+        await expect(api.GET({})).resolves.toEqual({ affectedCount: 0 })
+        await expect(api.POST({})).resolves.toEqual({ status: 200, data: { affectedCount: 0 } })
+        expect(changes.get()).toBe(committed)
+        expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
+      }
+    })
+
+    it('uses capture time when billing is added later and rechecks rates after preview', async () => {
+      model()
+      const capturedAt = '2025-01-02T01:00:00.000Z'
+      dbh.db
+        .insert(aiUsageRecordTable)
+        .values({
+          ...base,
+          createdAt: Date.parse('2025-01-02T12:00:00Z'),
+          pricingSnapshot: { currency: 'USD', capturedAt }
+        })
+        .run()
+      await expect(api.GET({})).resolves.toEqual({ affectedCount: 1 })
+      dbh.db
+        .update(userProviderTable)
+        .set({
+          providerSettings: {
+            billing: {
+              scheduleEnabled: true,
+              defaultMultiplier: 1,
+              timeZone: 'UTC',
+              periods: [
+                { id: 'night', name: 'Night', start: '00:00', end: '06:00', mode: 'multiplier', multiplier: 0.5 }
+              ]
+            }
+          }
+        })
+        .run()
+      await expect(api.POST({})).resolves.toMatchObject({ data: { affectedCount: 1 } })
+      expect(rows()[0]).toMatchObject({
+        cost: 0.001,
+        pricingSnapshot: { capturedAt, billing: { pricedAt: capturedAt, periodId: 'night' } }
+      })
+      await expect(api.GET({})).resolves.toEqual({ affectedCount: 0 })
+    })
+
+    it('counts currency and breakdown changes but ignores snapshot metadata alone', async () => {
+      model()
+      const priced = {
+        ...base,
+        cost: 0.002,
+        costSource: 'computed',
+        costCurrency: 'USD',
+        costBreakdown: { input: 0.0012, output: 0.0008 }
+      } as const
+      dbh.db
+        .insert(aiUsageRecordTable)
+        .values([
+          { ...priced, requestId: 'currency', costCurrency: 'CNY' },
+          { ...priced, requestId: 'breakdown', costBreakdown: { input: 0.002 } },
+          { ...priced, requestId: 'unchanged' }
+        ])
+        .run()
+      const unchanged = rows()[2]
+      await expect(api.GET({})).resolves.toEqual({ affectedCount: 2 })
+      await expect(api.POST({})).resolves.toMatchObject({ data: { affectedCount: 2 } })
+      expect(rows()[2]).toEqual(unchanged)
+      expect(rows().map((row) => row.costCurrency)).toEqual(['USD', 'USD', 'USD'])
+      expect(rows().map((row) => row.costBreakdown)).toEqual(Array(3).fill(priced.costBreakdown))
+    })
+
+    it('preserves message projections, ownership, credentials, quantities and historical quota without budget events', async () => {
+      model()
+      dbh.db
+        .insert(agentTable)
+        .values({ id: 'agent', type: 'claude-code', name: 'Agent', instructions: 'test', orderKey: 'a0' })
+        .run()
+      dbh.db
+        .insert(agentWorkspaceTable)
+        .values({ id: 'workspace', name: 'Workspace', path: '/tmp/workspace', type: 'user', orderKey: 'a0' })
+        .run()
+      dbh.db
+        .insert(agentSessionTable)
+        .values({ id: 'session', name: 'Session', workspaceId: 'workspace', orderKey: 'a0' })
+        .run()
+      dbh.db
+        .insert(agentSessionMessageTable)
+        .values({
+          id: 'reply',
+          sessionId: 'session',
+          parentId: seedSessionRoot(dbh.db, 'session'),
+          role: 'assistant',
+          data: {},
+          status: 'success',
+          stats: { totalTokens: 160 }
+        })
+        .run()
+      aiUsageRecordService.recordInvocation(invocation({ usage }))
+      dbh.db
+        .insert(aiUsageRecordTable)
+        .values({
+          ...base,
+          messageKind: 'agent-session',
+          messageId: 'reply',
+          pricingSnapshot: { currency: 'USD', capturedAt: '2025-01-01T00:00:00.000Z', isFreeQuota: true }
+        })
+        .run()
+      const unrelated = () =>
+        [
+          messageTable,
+          agentSessionMessageTable,
+          agentSessionTable,
+          agentTable,
+          assistantTable,
+          topicTable,
+          userProviderTable,
+          userModelTable
+        ].map((table) => dbh.db.select().from(table).all())
+      const before = unrelated()
+      const facts = () =>
+        rows().map((row) => omit(row, ['cost', 'costCurrency', 'costSource', 'costBreakdown', 'pricingSnapshot']))
+      const original = facts()
+      const recorded = vi.fn()
+      const subscription = aiUsageRecordService.onInvocationsRecorded(recorded)
+      try {
+        await expect(api.POST({})).resolves.toMatchObject({ data: { affectedCount: 2 } })
+        expect(recorded).not.toHaveBeenCalled()
+        expect(facts()).toEqual(original)
+        expect(unrelated()).toEqual(before)
+        expect(rows()[0].pricingSnapshot?.isFreeQuota).toBe(true)
+      } finally {
+        subscription.dispose()
+      }
+    })
+
+    it('matches raw IDs first, strips only the owning prefix and requires the effective Google endpoint', async () => {
+      provider('other')
+      model()
+      model('model-1', { input: rate(20), output: rate(40) }, 'other')
+      model('raw::model-1', { input: rate(30), output: rate(60) })
+      model('models/foo')
+      model('models/gemini-2.5-pro', prices, 'provider-1', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
+      const ids = ['model-1', 'provider-1::model-1', 'raw::model-1', 'other::model-1', 'foo', 'gemini-2.5-pro']
+      dbh.db
+        .insert(aiUsageRecordTable)
+        .values([
+          ...ids.map((modelId) => ({ ...base, modelId, requestId: modelId })),
+          { ...base, providerId: 'other', requestId: 'other' }
+        ])
+        .run()
+      await expect(api.POST({})).resolves.toMatchObject({ data: { affectedCount: 5 } })
+      expect(Object.fromEntries(rows().map((row) => [row.requestId, row.cost]))).toEqual({
+        'model-1': 0.002,
+        'provider-1::model-1': 0.002,
+        'raw::model-1': 0.006,
+        'other::model-1': null,
+        foo: null,
+        'gemini-2.5-pro': 0.002,
+        other: 0.004
+      })
+    })
+
+    it('prices cache buckets, tier boundaries, embeddings, images and flat aggregates once per physical record', async () => {
+      model()
+      model('cache', { ...prices, cacheRead: rate(2), cacheWrite: rate(4) })
+      model('tier', { ...prices, inputTokenTiers: [{ minInputTokens: 120, input: rate(20), output: rate(40) }] })
+      model('embedding', { input: rate(10), output: rate(null) })
+      model('image', { ...prices, perImage: { price: 0.04, unit: 'image' } })
+      dbh.db
+        .insert(aiUsageRecordTable)
+        .values([
+          {
+            ...base,
+            requestId: 'cache',
+            modelId: 'cache',
+            inputTokens: 100,
+            outputTokens: 5,
+            totalTokens: 105,
+            cacheReadTokens: 20,
+            cacheWriteTokens: 10
+          },
+          { ...base, requestId: 'tier', modelId: 'tier' },
+          {
+            ...base,
+            requestId: 'embedding',
+            modelId: 'embedding',
+            modality: 'embedding',
+            outputTokens: null,
+            totalTokens: 120
+          },
+          { ...base, requestId: 'image', modelId: 'image', modality: 'image', imageCount: 3 },
+          {
+            ...base,
+            requestId: 'legacy',
+            recordKind: 'legacy-aggregate',
+            messageKind: 'chat',
+            messageId,
+            requestCount: 3
+          }
+        ])
+        .run()
+      await expect(api.GET({})).resolves.toEqual({ affectedCount: 5 })
+      await api.POST({})
+      expect(rows().map((row) => row.cost)).toEqual([expect.closeTo(0.00088, 12), 0.0012, 0.12, 0.002, 0.004])
+    })
+
+    it('leaves provider charges, unresolved pricing, incomplete tiers and unsupported usage intact', async () => {
+      model()
+      provider('local-agent:test')
+      model('model-1', prices, 'local-agent:test')
+      model('missing', null)
+      model('currency', { input: { perMillionTokens: 10 }, output: { perMillionTokens: 20 } })
+      model('mixed', { ...prices, output: { ...rate(20), currency: 'CNY' } })
+      model('partial', { ...prices, output: rate(null) })
+      model('pixel', { ...prices, perImage: { price: 1, unit: 'pixel' } })
+      model('tier', { ...prices, inputTokenTiers: [{ minInputTokens: 120, ...prices }] })
+      const old = {
+        ...base,
+        cost: 1,
+        costCurrency: 'USD',
+        costSource: 'computed',
+        costBreakdown: { input: 1 }
+      } as const
+      const legacy = {
+        ...old,
+        recordKind: 'legacy-aggregate',
+        messageKind: 'chat',
+        messageId,
+        requestCount: 3
+      } as const
+      dbh.db
+        .insert(aiUsageRecordTable)
+        .values([
+          ...['deleted', 'missing', 'currency', 'mixed', 'partial'].map((modelId) => ({
+            ...old,
+            modelId,
+            requestId: modelId
+          })),
+          { ...old, requestId: 'paid', costSource: 'provider' },
+          { ...old, requestId: 'free', costSource: 'provider', cost: 0, costBreakdown: null },
+          { ...old, requestId: 'provider', providerId: 'gone' },
+          { ...old, requestId: 'local', providerId: 'local-agent:test' },
+          { ...old, requestId: 'pixel', modelId: 'pixel', modality: 'image', imageCount: 3 },
+          { ...old, requestId: 'rerank', modality: 'rerank' },
+          { ...old, requestId: 'input', modelId: 'tier', inputTokens: null },
+          { ...legacy, requestId: 'aggregate', modelId: 'tier' },
+          { ...legacy, requestId: 'unknown', modelId: null, providerId: null }
+        ])
+        .run()
+      const before = rows()
+      await expect(api.GET({})).resolves.toEqual({ affectedCount: 0 })
+      await expect(api.POST({})).resolves.toMatchObject({ data: { affectedCount: 0 } })
+      expect(rows()).toEqual(before)
+      expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
+    })
+
+    it('rolls back the first cost when a later update fails and publishes nothing', async () => {
+      model()
+      dbh.db
+        .insert(aiUsageRecordTable)
+        .values([base, { ...base, requestId: 'second' }])
+        .run()
+      dbh.sqlite.exec(`CREATE TEMP TRIGGER reject_second BEFORE UPDATE OF cost ON ai_usage_record
+        WHEN EXISTS (SELECT 1 FROM ai_usage_record WHERE cost IS NOT NULL)
+        BEGIN SELECT RAISE(ABORT, 'second update failed'); END`)
+      try {
+        await expect(api.POST({})).rejects.toThrow('second update failed')
+        expect(rows().map((row) => row.cost)).toEqual([null, null])
+        expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
+      } finally {
+        dbh.sqlite.exec('DROP TRIGGER reject_second')
+      }
+    })
   })
 
   it('inserts one immutable invocation and materializes message usage without overwriting message timing', () => {

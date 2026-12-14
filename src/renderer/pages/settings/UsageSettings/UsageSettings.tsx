@@ -1,5 +1,5 @@
-import { ChartColumn, ChartLine, ChartPie, type LucideIcon } from 'lucide-react'
-import { memo, useCallback, useMemo, useState } from 'react'
+import { ChartColumn, ChartLine, ChartPie, type LucideIcon, RefreshCw } from 'lucide-react'
+import { memo, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -14,12 +14,17 @@ import {
   SelectValue,
   Skeleton
 } from '@cherrystudio/ui'
+import { dataApiService } from '@data/DataApiService'
 import { usePersistCache } from '@data/hooks/useCache'
+import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
 import { SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useCherryCloudModelAvailability } from '@renderer/hooks/useCherryCloudModelAvailability'
 import { useCherryCloudReceipt } from '@renderer/hooks/useCherryCloudReceipt'
 import { useCurrentDayStart } from '@renderer/hooks/useCurrentDayStart'
 import { useProviders } from '@renderer/hooks/useProvider'
+import { popup } from '@renderer/services/popup'
+import { toast } from '@renderer/services/toast'
+import { formatErrorMessage } from '@renderer/utils/error'
 import { formatCompactNumber } from '@renderer/utils/number'
 import { cn } from '@renderer/utils/style'
 import type {
@@ -181,6 +186,46 @@ const UsageEntriesSection = memo(function UsageEntriesSection({
 
 function UsageSettings() {
   const { t, i18n } = useTranslation()
+  const recalculatingRef = useRef(false)
+  const [isPreviewingRecalculation, setIsPreviewingRecalculation] = useState(false)
+
+  async function handleRecalculateCosts() {
+    if (recalculatingRef.current) return
+    recalculatingRef.current = true
+    const path = '/ai-usage-records/cost-recalculation'
+    try {
+      setIsPreviewingRecalculation(true)
+      let count: number
+      try {
+        count = (await dataApiService.get(path)).affectedCount
+      } catch (error) {
+        toast.error({ title: t('settings.usage.recalculate.previewError'), description: formatErrorMessage(error) })
+        return
+      } finally {
+        setIsPreviewingRecalculation(false)
+      }
+
+      const title = t('settings.usage.recalculate.title')
+      const noChanges = t('settings.usage.recalculate.noChanges')
+      if (count === 0) {
+        await popup.info({ title, content: noChanges })
+        return
+      }
+      await ConfirmActionPopup.show({
+        title,
+        content: `${t('settings.usage.recalculate.previewCount', { count })} ${t('settings.usage.recalculate.scopeNote')}`,
+        okText: t('settings.usage.recalculate.confirm'),
+        action: async () => {
+          const result = await dataApiService.post(path, {})
+          if (result.affectedCount === 0) toast.info(noChanges)
+          else toast.success(t('settings.usage.recalculate.success', { count: result.affectedCount }))
+        }
+      })
+    } finally {
+      recalculatingRef.current = false
+    }
+  }
+
   const [windowKey, setWindowKey] = usePersistCache('settings.usage.window')
   const [groupBy, setGroupBy] = usePersistCache('settings.usage.group_by')
   const [chartMetric, setChartMetric] = usePersistCache('settings.usage.chart_metric')
@@ -494,8 +539,9 @@ function UsageSettings() {
               tokens: formatCompactNumber(totalTokens),
               requests: formatCompactNumber(totalRequests)
             })}
+            actionLayout="toolbar"
             action={
-              <>
+              <div className="flex max-w-full flex-wrap items-center gap-2">
                 {currencyOptions.length > 1 && (
                   <SegmentedControl
                     aria-label={t('settings.usage.currency')}
@@ -506,7 +552,17 @@ function UsageSettings() {
                   />
                 )}
                 <SegmentedControl options={windowOptions} value={windowKey} onValueChange={setWindowKey} size="sm" />
-              </>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  loading={isPreviewingRecalculation}
+                  disabled={isPreviewingRecalculation}
+                  onClick={() => void handleRecalculateCosts()}>
+                  {!isPreviewingRecalculation && <RefreshCw aria-hidden className="size-3.5" />}
+                  {t('settings.usage.recalculate.action')}
+                </Button>
+              </div>
             }
           />
         </div>
