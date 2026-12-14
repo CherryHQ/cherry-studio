@@ -288,6 +288,7 @@ describe('paddleocr handlers', () => {
         getStatus: getStatusMock,
         submitDocumentParsing: submitDocumentParsingMock,
         waitDocumentParsingResult: waitDocumentParsingResultMock,
+        parseDocument: parseDocumentMock,
         ocr: ocrMock
       }
     })
@@ -374,8 +375,9 @@ describe('paddleocr handlers', () => {
 
       return {
         getStatus: getStatusMock,
-        submitDocumentParsing: vi.fn(),
+        submitDocumentParsing: submitDocumentParsingMock,
         waitDocumentParsingResult: waitDocumentParsingResultMock,
+        parseDocument: parseDocumentMock,
         ocr: ocrMock
       }
     })
