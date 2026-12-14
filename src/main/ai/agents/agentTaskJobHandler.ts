@@ -8,14 +8,26 @@
  * `jobTable` rows are the single source of truth — no in-memory counter
  * (the legacy `SchedulerService.consecutiveErrors` map reset on every process
  * restart, making the breaker effectively unreachable in practice).
+ *
+ * Every lifecycle step also writes the run's audit record (`agent_task_run`),
+ * which outlives job GC. Audit writes are best-effort: a failure is logged and
+ * repaired by `AgentTaskRunService.reconcileWithJobsTx` at the next startup.
  */
 
 import { application } from '@application'
+import type { DbOrTx } from '@data/db/types'
+import {
+  agentTaskRunFactsFromJob,
+  agentTaskRunOutcomeFromJob,
+  agentTaskRunService,
+  isHeartbeatTaskInput
+} from '@data/services/AgentTaskRunService'
 import { agentTaskService, writeCircuitBreakerPaused } from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
-import type { JobHandler } from '@main/core/job/types'
+import type { JobHandler, JobMissEvent } from '@main/core/job/types'
+import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
 
 import { publishScheduledTaskResult } from './agentTaskNotification'
 import { type AgentTaskInput, runAgentTask } from './runAgentTask'
@@ -38,6 +50,69 @@ const logger = loggerService.withContext('agentTaskJobHandler')
 
 const RECENT_TERMINAL_WINDOW = 3
 
+const pendingManualFires = new Set<string>()
+
+/**
+ * Run `trigger` so that the job it enqueues for `scheduleId` is audited as a
+ * manual run. The schedule fire path cannot tell a manual fire apart, and both
+ * callers serialize triggers per schedule.
+ */
+export async function runManualFire<T>(scheduleId: string, trigger: () => Promise<T>): Promise<T> {
+  pendingManualFires.add(scheduleId)
+  try {
+    return await trigger()
+  } finally {
+    pendingManualFires.delete(scheduleId)
+  }
+}
+
+function writeRunAudit(operation: string, jobId: string | null, write: (tx: DbOrTx) => void): void {
+  try {
+    application.get('DbService').withWriteTx(write)
+  } catch (error) {
+    logger.warn('Failed to write task run audit record', { operation, jobId, error })
+  }
+}
+
+function recordRunQueued(snapshot: JobSnapshot): void {
+  const manual = snapshot.scheduleId !== null && pendingManualFires.delete(snapshot.scheduleId)
+  const facts = agentTaskRunFactsFromJob(snapshot, manual ? 'manual' : undefined)
+  if (!facts) return
+  writeRunAudit('enqueue', snapshot.id, (tx) => agentTaskRunService.recordQueuedTx(tx, facts))
+}
+
+function recordRunStarted(job: JobSnapshot): void {
+  const facts = agentTaskRunFactsFromJob(job)
+  if (!facts) return
+  writeRunAudit('start', job.id, (tx) => agentTaskRunService.recordStartedTx(tx, facts, Date.now()))
+}
+
+function recordRunSettled(jobId: string): void {
+  const job = jobService.getById(jobId)
+  const facts = job && agentTaskRunFactsFromJob(job)
+  if (!job || !facts) return
+  writeRunAudit('settle', jobId, (tx) =>
+    agentTaskRunService.recordOutcomeTx(tx, facts, agentTaskRunOutcomeFromJob(job))
+  )
+}
+
+function recordRunsMissed(event: JobMissEvent): void {
+  const template = jobScheduleService.getById(event.scheduleId)?.jobInputTemplate
+  if (isHeartbeatTaskInput(template)) return
+  const agentId =
+    typeof template === 'object' && template !== null ? (template as { agentId?: unknown }).agentId : undefined
+  if (typeof agentId !== 'string') return
+  writeRunAudit('missed', null, (tx) =>
+    agentTaskRunService.recordMissedTx(tx, {
+      taskId: event.scheduleId,
+      agentId,
+      missedCount: event.missedCount,
+      lastFireAt: event.lastFireAt,
+      detectedAt: Date.now()
+    })
+  )
+}
+
 export const agentTaskJobHandler: JobHandler<AgentTaskInput> = {
   /** Preserve the existing at-least-once recovery contract; reuse mode inherits its crash-replay limitation. */
   recovery: 'retry',
@@ -58,6 +133,7 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput> = {
 
   onEnqueued(snapshot) {
     if (snapshot.scheduleId) {
+      recordRunQueued(snapshot)
       agentTaskService.notifyRunChange(snapshot.scheduleId, snapshot.id, 'membership')
     }
   },
@@ -65,14 +141,22 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput> = {
   async execute(ctx) {
     // The row is already `running` here; publish so open task lists leave the
     // previous run's state. JobContext carries no scheduleId — resolve the row.
-    const scheduleId = jobService.getById(ctx.jobId)?.scheduleId
+    const job = jobService.getById(ctx.jobId)
+    if (job) recordRunStarted(job)
+    const scheduleId = job?.scheduleId
     if (scheduleId) {
       agentTaskService.notifyRunChange(scheduleId, ctx.jobId, 'projection')
     }
     return await runAgentTask(ctx)
   },
 
+  /** Records missed fires only; `skip-missed` never runs them. */
+  onMissed(event) {
+    recordRunsMissed(event)
+  },
+
   async onSettled(event) {
+    recordRunSettled(event.jobId)
     if (event.status === 'completed' && event.scheduleId) {
       application
         .get('DbService')

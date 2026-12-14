@@ -1,0 +1,268 @@
+import { setupTestDatabase } from '@test-helpers/db'
+import { eq } from 'drizzle-orm'
+import { describe, expect, it } from 'vitest'
+
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
+import {
+  agentTaskRunFactsFromJob,
+  agentTaskRunOutcomeFromJob,
+  agentTaskRunService
+} from '@data/services/AgentTaskRunService'
+import { jobScheduleService } from '@data/services/JobScheduleService'
+import { jobService } from '@data/services/JobService'
+import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
+
+describe('AgentTaskRunService', () => {
+  const dbh = setupTestDatabase()
+
+  function seedTask(name = 'task'): string {
+    return jobScheduleService.create({
+      type: 'agent.task',
+      name,
+      trigger: { kind: 'interval', ms: 60_000 },
+      jobInputTemplate: { agentId: 'agent-1', prompt: 'Do it', timeoutMinutes: 2, workspace: { type: 'system' } },
+      catchUpPolicy: { kind: 'skip-missed' }
+    }).id
+  }
+
+  function seedJob(id: string, taskId: string, values: Partial<typeof jobTable.$inferInsert> = {}): JobSnapshot {
+    dbh.db
+      .insert(jobTable)
+      .values({
+        id,
+        type: 'agent.task',
+        scheduleId: taskId,
+        queue: 'agent:agent-1',
+        status: 'pending',
+        scheduledAt: 1000,
+        input: { agentId: 'agent-1', prompt: 'Do it', timeoutMinutes: 2, reuseRevision: 0 },
+        createdAt: 1000,
+        ...values
+      })
+      .run()
+    return jobService.getById(id)!
+  }
+
+  function seedSession(id: string): void {
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: `ws-${id}`, name: 'ws', type: 'system', path: `/tmp/${id}`, orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id, workspaceId: `ws-${id}`, name: 'run', orderKey: 'a0' })
+      .run()
+  }
+
+  function records(taskId: string) {
+    return dbh.db.select().from(agentTaskRunTable).where(eq(agentTaskRunTable.taskId, taskId)).all()
+  }
+
+  // Catches duplicate records per job and a late start write reopening a settled run.
+  it('keeps one record per job through enqueue, start and settlement', () => {
+    const taskId = seedTask()
+    const queued = seedJob('job-1', taskId)
+    const facts = agentTaskRunFactsFromJob(queued)!
+    dbh.db.transaction((tx) => {
+      agentTaskRunService.recordQueuedTx(tx, facts)
+      agentTaskRunService.recordQueuedTx(tx, facts)
+      agentTaskRunService.recordStartedTx(tx, facts, 2000)
+    })
+    expect(records(taskId)).toMatchObject([{ jobId: 'job-1', status: 'running', startedAt: 2000, trigger: 'schedule' }])
+
+    dbh.db
+      .update(jobTable)
+      .set({ status: 'completed', startedAt: 2000, finishedAt: 3000, output: { kind: 'executed', result: 'ok' } })
+      .where(eq(jobTable.id, 'job-1'))
+      .run()
+    dbh.db.transaction((tx) => {
+      agentTaskRunService.recordOutcomeTx(tx, facts, agentTaskRunOutcomeFromJob(jobService.getById('job-1')!))
+      agentTaskRunService.recordStartedTx(tx, facts, 4000)
+    })
+    expect(records(taskId)).toMatchObject([{ status: 'completed', startedAt: 2000, finishedAt: 3000 }])
+  })
+
+  // Catches an outcome mapping that loses why a run did not complete.
+  it('maps skipped, interrupted, timed-out and cancelled jobs to their audit status and reason', () => {
+    const taskId = seedTask()
+    const outcome = (values: Partial<typeof jobTable.$inferInsert>) =>
+      agentTaskRunOutcomeFromJob(seedJob(`job-${Math.random()}`, taskId, values))
+
+    expect(
+      outcome({
+        status: 'completed',
+        output: { kind: 'skipped', result: 'Skipped (session busy)', reasonCode: 'session-busy' }
+      })
+    ).toMatchObject({ status: 'skipped', reasonCode: 'session-busy', reason: 'Skipped (session busy)' })
+    expect(
+      outcome({
+        status: 'failed',
+        metadata: { taskResultStatus: 'interrupted' },
+        error: { code: 'HANDLER_THREW', message: 'Task interrupted', retryable: false }
+      })
+    ).toMatchObject({ status: 'interrupted', reason: 'Task interrupted' })
+    expect(
+      outcome({
+        status: 'failed',
+        metadata: { taskResultStatus: 'cancelled' },
+        error: { code: 'HANDLER_THREW', message: 'Task interrupted', retryable: false }
+      })
+    ).toMatchObject({ status: 'cancelled' })
+    expect(
+      outcome({
+        status: 'failed',
+        metadata: { taskFailureReason: 'timeout' },
+        error: { code: 'HANDLER_THREW', message: 'Task timed out after 2 minute(s)', retryable: false }
+      })
+    ).toMatchObject({ status: 'failed', reasonCode: 'timeout' })
+    expect(
+      outcome({ status: 'cancelled', cancelRequested: true, cancelRequestedAt: 5000, finishedAt: 9000 })
+    ).toMatchObject({ status: 'cancelled', finishedAt: 5000 })
+    expect(outcome({ status: 'cancelled', finishedAt: 9000 })).toMatchObject({ status: 'interrupted' })
+  })
+
+  // Catches a dangling session id failing the write through the run session FK.
+  it('keeps the run session only while the session exists', () => {
+    const taskId = seedTask()
+    seedSession('live-session')
+    for (const [jobId, sessionId] of [
+      ['job-live', 'live-session'],
+      ['job-gone', 'deleted-session']
+    ]) {
+      const job = seedJob(jobId, taskId, { status: 'failed', metadata: { sessionId }, finishedAt: 2000 })
+      dbh.db.transaction((tx) =>
+        agentTaskRunService.recordOutcomeTx(tx, agentTaskRunFactsFromJob(job)!, agentTaskRunOutcomeFromJob(job))
+      )
+    }
+    const byJob = new Map(records(taskId).map((record) => [record.jobId, record.runSessionId]))
+    expect(byJob).toEqual(
+      new Map([
+        ['job-live', 'live-session'],
+        ['job-gone', null]
+      ])
+    )
+  })
+
+  // Catches lost terminal writes that would leave a run shown as running forever.
+  it('reconciles records with surviving job rows at startup', () => {
+    const taskId = seedTask()
+    seedJob('job-untracked', taskId, {
+      status: 'completed',
+      startedAt: 1500,
+      finishedAt: 2000,
+      output: null,
+      createdAt: 900
+    })
+    const settled = seedJob('job-settled-late', taskId, { status: 'running', startedAt: 1500 })
+    const gone = seedJob('job-gone', taskId, { status: 'running', startedAt: 1500 })
+    seedJob('job-still-running', taskId, { status: 'running', startedAt: 1500 })
+    dbh.db.transaction((tx) => {
+      agentTaskRunService.recordStartedTx(tx, agentTaskRunFactsFromJob(settled)!, 1500)
+      agentTaskRunService.recordStartedTx(tx, agentTaskRunFactsFromJob(gone)!, 1500)
+      agentTaskRunService.recordStartedTx(tx, agentTaskRunFactsFromJob(jobService.getById('job-still-running')!)!, 1500)
+    })
+    dbh.db
+      .update(jobTable)
+      .set({ status: 'failed', finishedAt: 2500, error: { code: 'X', message: 'boom', retryable: false } })
+      .where(eq(jobTable.id, 'job-settled-late'))
+      .run()
+    dbh.db.delete(jobTable).where(eq(jobTable.id, 'job-gone')).run()
+
+    const changed = dbh.db.transaction((tx) => agentTaskRunService.reconcileWithJobsTx(tx))
+
+    expect(changed).toBe(3)
+    const byJob = new Map(records(taskId).map((record) => [record.jobId, record]))
+    expect(byJob.get('job-untracked')).toMatchObject({ status: 'completed', finishedAt: 2000, createdAt: 900 })
+    expect(byJob.get('job-settled-late')).toMatchObject({ status: 'failed', reason: 'boom' })
+    expect(byJob.get('job-gone')).toMatchObject({ status: 'interrupted', reasonCode: 'job-lost' })
+    expect(byJob.get('job-still-running')).toMatchObject({ status: 'running' })
+    expect(dbh.db.transaction((tx) => agentTaskRunService.reconcileWithJobsTx(tx))).toBe(0)
+  })
+
+  // Catches a reconciliation that binds one parameter per retained job, which fails past SQLite's variable limit.
+  it('reconciles more retained jobs than one statement can bind', () => {
+    const taskId = seedTask()
+    const ids = Array.from({ length: 33_000 }, (_, index) => `job-${index}`)
+    dbh.db.transaction((tx) => {
+      for (let start = 0; start < ids.length; start += 500) {
+        const chunk = ids.slice(start, start + 500)
+        tx.insert(jobTable)
+          .values(
+            chunk.map((id) => ({
+              id,
+              type: 'agent.task',
+              scheduleId: taskId,
+              queue: 'agent:agent-1',
+              status: 'completed' as const,
+              scheduledAt: 1000,
+              input: { agentId: 'agent-1', prompt: 'Do it', timeoutMinutes: 2, reuseRevision: 0 },
+              createdAt: 1000
+            }))
+          )
+          .run()
+        tx.insert(agentTaskRunTable)
+          .values(
+            chunk.map((id) => ({
+              id,
+              taskId,
+              agentId: 'agent-1',
+              jobId: id,
+              trigger: 'schedule' as const,
+              status: 'completed' as const,
+              scheduledAt: 1000
+            }))
+          )
+          .run()
+      }
+    })
+    seedJob('job-untracked', taskId, { status: 'completed', startedAt: 1500, finishedAt: 2000 })
+
+    expect(dbh.db.transaction((tx) => agentTaskRunService.reconcileWithJobsTx(tx))).toBe(1)
+  })
+
+  // Catches a miss detection that runs work or drops the missed count, and audit rows outliving their task.
+  it('records one missed row per detection and drops records with their task', () => {
+    const taskId = seedTask()
+    dbh.db.transaction((tx) =>
+      agentTaskRunService.recordMissedTx(tx, {
+        taskId,
+        agentId: 'agent-1',
+        missedCount: 168,
+        lastFireAt: 1000,
+        detectedAt: 9000
+      })
+    )
+    expect(records(taskId)).toMatchObject([
+      { jobId: null, trigger: 'missed', status: 'missed', missedCount: 168, lastFireAt: 1000, scheduledAt: 9000 }
+    ])
+    expect(dbh.db.select().from(jobTable).all()).toEqual([])
+
+    dbh.db.delete(jobScheduleTable).where(eq(jobScheduleTable.id, taskId)).run()
+    expect(records(taskId)).toEqual([])
+  })
+
+  it('derives the trigger of manual and catch-up jobs', () => {
+    const taskId = seedTask()
+    const missedRetry = seedJob('job-manual', taskId, { idempotencyKey: `agent-task-missed:${taskId}:1` })
+    const catchUp = seedJob('job-catch-up', taskId, { status: 'delayed' })
+    expect(agentTaskRunFactsFromJob(missedRetry)?.trigger).toBe('manual')
+    expect(agentTaskRunFactsFromJob(catchUp)?.trigger).toBe('catch-up')
+    expect(agentTaskRunFactsFromJob({ ...catchUp, scheduleId: null })).toBeNull()
+  })
+
+  // Catches heartbeat runs, every few minutes per agent, filling the task audit.
+  it('does not audit heartbeat jobs, including at reconciliation', () => {
+    const taskId = seedTask()
+    const heartbeat = seedJob('job-heartbeat', taskId, {
+      status: 'completed',
+      finishedAt: 2000,
+      input: { agentId: 'agent-1', prompt: '__heartbeat__', timeoutMinutes: 2, reuseRevision: 0 }
+    })
+    expect(agentTaskRunFactsFromJob(heartbeat)).toBeNull()
+    expect(dbh.db.transaction((tx) => agentTaskRunService.reconcileWithJobsTx(tx))).toBe(0)
+    expect(records(taskId)).toEqual([])
+  })
+})
