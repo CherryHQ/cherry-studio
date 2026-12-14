@@ -40,6 +40,9 @@ beforeAll(async () => {
 })
 afterEach(() => vi.restoreAllMocks())
 
+const skippedOneTimeResult =
+  "Skipped (guard: command pending user approval). This one-time task won't run again. Create a new one-time task for a future time, then approve its exact command from the new task's menu before it fires."
+
 const statuses = ['active', 'paused', 'completed', 'missed'] as const
 function task(status: ScheduledTaskListItem['status'], index = 0): ScheduledTaskListItem {
   return {
@@ -48,6 +51,8 @@ function task(status: ScheduledTaskListItem['status'], index = 0): ScheduledTask
     name: `${status} task ${index}`,
     prompt: 'Report',
     trigger: { kind: 'once', at: 1 },
+    guard: { type: 'always' },
+    guardApproval: null,
     timeoutMinutes: 5,
     workspace: { type: 'system' },
     reuseSession: false,
@@ -135,6 +140,18 @@ async function openPage(
         id: path.split('/').at(-1),
         name: path.endsWith('older-session') ? 'Older report' : 'Recent report'
       } as never
+    if (path === '/jobs/one-time-skipped') {
+      return {
+        id: 'one-time-skipped',
+        status: 'completed',
+        output: { kind: 'skipped', result: skippedOneTimeResult },
+        error: null,
+        type: 'agent.task',
+        scheduleId: 'completed-0',
+        metadata: {},
+        startedAt: '2026-01-01T00:00:00Z'
+      } as never
+    }
     if (path === '/jobs/older' || path === '/jobs/recent' || path === '/jobs/outside')
       return {
         id: path.split('/').at(-1),
@@ -324,5 +341,15 @@ it('renders mixed legacy and executed history rows and opens the legacy result w
   await user.click(options[1])
   expect(await screen.findByText('old sentinel', { exact: false })).toHaveTextContent('old sentinel')
   expect(router.state.location.search).toMatchObject({ runId: 'older' })
+  expect(screen.getByRole('status', { name: 'Conversation' })).toBeEmptyDOMElement()
+})
+
+it('shows one-time guard recovery instructions in the skipped run result without a conversation', async () => {
+  const { router } = await openPage(false)
+  await act(async () =>
+    router.navigate({ to: '/app/scheduled-tasks', search: { taskId: 'completed-0', runId: 'one-time-skipped' } })
+  )
+  expect(await screen.findByText(skippedOneTimeResult)).toBeVisible()
+  expect(screen.getByText('Status:', { exact: false })).toHaveTextContent('Skipped')
   expect(screen.getByRole('status', { name: 'Conversation' })).toBeEmptyDOMElement()
 })
