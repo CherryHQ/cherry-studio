@@ -2558,6 +2558,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       const input = { message: 'Delegate this task' }
       const emit = vi.fn()
       settings.approvalEmitter!.emit = emit
+      settings.approvalEmitter!.launchingCallOf = (id) => (id === 'subagent-1' ? 'launch-call' : undefined)
 
       for (const matchedAskRule of [undefined, { source: 'projectSettings', toolName }]) {
         for (const approved of [false, true]) {
@@ -2576,6 +2577,9 @@ describe('buildClaudeCodeSessionSettings', () => {
           expect(settled).toBe(false)
           expect(emit).toHaveBeenCalledWith(
             expect.objectContaining({ toolName, presentation: agentID ? 'message' : 'stream' })
+          )
+          expect(emit.mock.lastCall![0].providerMetadata.cherry.parentToolCallId).toBe(
+            agentID ? 'launch-call' : undefined
           )
 
           mocks.approvalRegister.mock.lastCall![0].resolve({ approved })
