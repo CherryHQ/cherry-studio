@@ -1,3 +1,5 @@
+import { isPlainObject } from 'es-toolkit'
+
 import { application } from '@application'
 import {
   runtimeId,
@@ -60,6 +62,20 @@ export function markLocalInput(sessionId: string, contextId: string, inputId: st
     .withWriteTx((tx) => messages.markInputLocallyHandledTx(tx, sessionId, inputId, contextId))
 }
 
+export function extractGatewayNetworkCategory(message?: string): 'network' | undefined {
+  if (typeof message !== 'string') return undefined
+  const prefix = /^503:\s*/.exec(message)
+  if (!prefix) return undefined
+  try {
+    const body: unknown = JSON.parse(message.slice(prefix[0].length))
+    return isPlainObject(body) && isPlainObject(body.error) && body.error.providerErrorCategory === 'network'
+      ? 'network'
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * The product terminal for a Durable input outcome; the live turn and every host settle path share it.
  * @returns `undefined` while the input has no outcome.
@@ -73,17 +89,20 @@ export function nativeOutcomeTerminal(
     case 'aborted':
       return { status: 'paused' }
     case 'failed':
-    case 'unanswered':
+    case 'unanswered': {
+      const providerErrorCategory = extractGatewayNetworkCategory(input.error?.message)
       return {
         status: 'error',
         error: Object.assign(new Error(input.error?.message ?? input.outcome), {
           reason: input.error?.code,
+          ...(providerErrorCategory && { providerErrorCategory }),
           ...(input.error?.code === 'output-truncated' && {
             finishReason: 'length',
             i18nKey: 'output_token_limit_reached'
           })
         })
       }
+    }
     default:
       return undefined
   }

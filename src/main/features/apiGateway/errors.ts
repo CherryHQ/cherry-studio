@@ -111,6 +111,11 @@ export function objectGatewayError(error: unknown, fallback: SerializedError, fo
       : format === 'gemini'
         ? transformGoogleError(retained)
         : transformOpenAiError(retained)
+  const envelope: Record<string, unknown> = errorResponse
+  delete envelope.providerErrorCategory
+  const detail: Record<string, unknown> = errorResponse.error
+  delete detail.providerErrorCategory
+  if (omitCause) detail.providerErrorCategory = 'network'
   return Object.assign(new Error(errorResponse.error.message), {
     status: statusCode,
     error: errorResponse,

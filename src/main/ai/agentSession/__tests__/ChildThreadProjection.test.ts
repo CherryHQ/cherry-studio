@@ -133,9 +133,18 @@ it('schedules child message refreshes only for content or state changes', async 
   }
 })
 
-it.each(['', 'partial answer'])(
-  'keeps a failed child reply and its cause through archive recovery (%j)',
-  async (text) => {
+it.each([
+  { text: '', message: '429: CONCURRENCY_LIMITED', category: undefined },
+  { text: 'partial answer', message: '429: CONCURRENCY_LIMITED', category: undefined },
+  {
+    text: 'partial answer',
+    message:
+      '503: {"error":{"message":"无法连接到 Cherry Cloud。请检查网络连接，然后重试发送消息。","type":"server_error","code":"internal_error","providerErrorCategory":"network"}}',
+    category: 'network'
+  }
+])(
+  'keeps a failed child reply and its cause through archive recovery ($text, $message)',
+  async ({ text, message, category }) => {
     const f = fixture()
     await f.projection.attach()
     const failed = {
@@ -143,7 +152,7 @@ it.each(['', 'partial answer'])(
       parts: text ? f.item('failure', text).parts : [],
       metadata: {
         completeness: 'complete' as const,
-        error: { operation: 'input', code: 'model-error', message: '429: CONCURRENCY_LIMITED' }
+        error: { operation: 'input', code: 'model-error', message }
       }
     }
     await f.send({ type: 'message.reconcile', message: failed })
@@ -151,20 +160,26 @@ it.each(['', 'partial answer'])(
     const expected = {
       parts: [
         ...(text ? [{ type: 'text', text, state: 'done' }] : []),
-        { type: 'data-error', data: { message: '429: CONCURRENCY_LIMITED', reason: 'model-error' } }
+        { type: 'data-error', data: { message, reason: 'model-error' } }
       ]
     }
-    expect(f.projection.snapshot().messages).toMatchObject([expected])
+    function expectFailure(messages: ReturnType<ChildThreadProjection['snapshot']>['messages']) {
+      expect(messages).toMatchObject([expected])
+      const part = messages[0].parts.find((part) => part.type === 'data-error')
+      if (category) expect.soft(part).toHaveProperty('data.providerErrorCategory', category)
+      else expect(part).not.toHaveProperty('data.providerErrorCategory')
+    }
+    expectFailure(f.projection.snapshot().messages)
     f.archive.messages = [failed]
     f.archive.aliases = { failure: 'failure' }
     await f.send({ type: 'activity.changed', activity: { state: 'idle' } })
     await f.projection.flush()
-    expect(savedChildView(contexts.context(f.context.id)).messages).toMatchObject([expected])
+    expectFailure(savedChildView(contexts.context(f.context.id)).messages)
     await f.projection.stop()
     const reopened = new ChildThreadProjection(contexts.context(f.context.id), f.handle, () => f.archive)
     projections.push(reopened)
     await reopened.attach()
-    expect(reopened.snapshot().messages).toMatchObject([expected])
+    expectFailure(reopened.snapshot().messages)
   }
 )
 

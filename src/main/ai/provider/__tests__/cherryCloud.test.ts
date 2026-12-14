@@ -1,18 +1,15 @@
+import { createAnthropic } from '@ai-sdk/anthropic'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
-import { formatProviderError, normalizeProviderError } from '@earendil-works/pi-ai/utils/error-body'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
-import { generateText, streamText } from 'ai'
+import { APICallError, generateText, RetryError, streamText, wrapLanguageModel } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { recoverableModelTransportFailure } from '@main/ai/runtime/aiSdk/failureFacts'
+import { providerErrorBoundaryMiddleware } from '@main/ai/runtime/aiSdk/params/features/providerErrorBoundary'
 import { createRetryableWrap } from '@main/ai/runtime/aiSdk/retry/createRetryableWrap'
+import { getTerminalModelError } from '@main/ai/utils/retryError'
 import { serializeError } from '@main/ai/utils/serializeError'
-import { objectGatewayError } from '@main/features/apiGateway/errors'
 import enUS from '@main/i18n/locales/en-us.json'
-import zhCN from '@main/i18n/locales/zh-cn.json'
-// oxlint-disable-next-line no-restricted-imports -- Assert real renderer classification for the gateway/Pi error end-to-end.
-import { classifyError } from '@renderer/utils/errorClassifier'
-import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
 import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
@@ -177,78 +174,146 @@ describe('Cherry Cloud provider transport', () => {
         body: '{}'
       })
     ).rejects.toMatchObject({ name: 'ModelUnavailableError', cause })
+    expect(mocks.modelFetch).not.toHaveBeenCalled()
   })
 
   describe('availability refresh failures', () => {
-    async function refreshFailure(
-      cause: unknown,
-      format: 'openai' | 'anthropic' = 'openai',
-      language: 'en-US' | 'zh-CN' = 'en-US'
-    ) {
-      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', language)
-      mocks.syncEntitledModelsIfStale.mockRejectedValueOnce(cause)
+    beforeEach(() => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'en-US')
+    })
+
+    function sdkModel(format: 'openai' | 'anthropic') {
       const anthropic = format === 'anthropic'
       const endpoint = anthropic ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES : ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
-      const path = anthropic ? '/v1/messages' : '/v1/chat/completions'
-      const config = buildCherryCloudProviderConfig(endpoint, undefined, MODEL_ID)
-      const error = await config.providerSettings.fetch!(`https://cloud.cherryai.com.cn${path}`, {
-        method: 'POST',
-        body: '{}'
-      }).catch((err: unknown) => err)
+      const { providerSettings } = buildCherryCloudProviderConfig(endpoint, undefined, MODEL_ID)
+      const settings = {
+        apiKey: 'test',
+        baseURL: 'https://cloud.cherryai.com.cn/v1',
+        fetch: providerSettings.fetch
+      }
+      return anthropic
+        ? createAnthropic(settings)('cloud-model')
+        : createOpenAICompatible({ ...settings, name: 'cloud' }).chatModel('cloud-model')
+    }
+
+    async function refreshFailure(cause: Error) {
+      mocks.syncEntitledModelsIfStale.mockRejectedValueOnce(cause)
+      const { providerSettings } = buildCherryCloudProviderConfig(
+        ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        undefined,
+        MODEL_ID
+      )
+      const error = await providerSettings.fetch!('https://cloud.cherryai.com.cn/v1/chat/completions').catch(
+        (err: unknown) => err
+      )
+      expect(mocks.modelFetch).not.toHaveBeenCalled()
       expect(error).toBeInstanceOf(ModelUnavailableError)
       expect(error).toHaveProperty('cause', cause)
-      expect(mocks.modelFetch).not.toHaveBeenCalled()
       return error
     }
 
-    function workFailure(error: unknown, format: 'openai' | 'anthropic') {
-      const gatewayError = objectGatewayError(error, serializeError(error), format)
-      const message = formatProviderError(normalizeProviderError(gatewayError))
-      expect(gatewayError).toHaveProperty('status', 503)
-      expect(gatewayError).not.toHaveProperty('error.error.cause')
-      const workError = {
-        name: 'Error',
-        message,
-        stack: null,
-        reason: 'model-error',
-        streamStage: 'response-stream'
-      } as const
-      return {
-        message: getSafeProviderErrorMessage({ message }),
-        diagnosis: classifyError(workError, CHERRY_CLOUD_PROVIDER_ID)
-      }
-    }
-
-    describe.each(['openai', 'anthropic'] as const)('Work via %s', (format) => {
-      it.each([
-        new Error('net::ERR_SOCKET_NOT_CONNECTED'),
-        new Error('net::ERR_CONNECTION_RESET'),
-        new Error('net::ERR_NETWORK_IO_SUSPENDED'),
-        new DOMException('Request timed out', 'TimeoutError'),
-        new TypeError('fetch failed'),
-        Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
-      ])('offers a network retry for $message', async (cause) => {
-        const error = await refreshFailure(cause, format)
-        const { message, diagnosis } = workFailure(error, format)
-        expect(message).toBe(enUS['chat.cherry_cloud.unreachable'])
-        expect(message).toMatch(/Cherry Cloud is unreachable.*retry/)
-        expect(diagnosis).toMatchObject({ category: 'network', i18nKey: 'error.diagnosis.network' })
+    it.each(['openai', 'anthropic'] as const)('unwraps the %s SDK refresh error for Chat', async (format) => {
+      const cause = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
+      mocks.syncEntitledModelsIfStale.mockRejectedValueOnce(cause)
+      const model = sdkModel(format)
+      const wrapped = await generateText({ model, prompt: 'hello', maxRetries: 0 }).catch((err: unknown) => err)
+      expect(mocks.modelFetch).not.toHaveBeenCalled()
+      expect(APICallError.isInstance(wrapped)).toBe(true)
+      expect(wrapped).toMatchObject({
+        statusCode: undefined,
+        isRetryable: true,
+        cause: expect.any(ModelUnavailableError)
       })
+
+      const terminal = getTerminalModelError(wrapped)
+      expect(terminal).toBeInstanceOf(ModelUnavailableError)
+      expect(terminal).toHaveProperty('cause', cause)
+      expect(serializeError(terminal)).toMatchObject({
+        statusCode: 503,
+        providerErrorCategory: 'network',
+        message: enUS['chat.cherry_cloud.unreachable']
+      })
+      expect(recoverableModelTransportFailure(terminal)).toBe('interrupted')
     })
 
-    it('shows the Chinese retry message without diagnosing a stream interruption in Work', async () => {
-      const error = await refreshFailure(new Error('net::ERR_CONNECTION_RESET'), 'openai', 'zh-CN')
-      const { message, diagnosis } = workFailure(error, 'openai')
-      expect(message).toBe(zhCN['chat.cherry_cloud.unreachable'])
-      expect(message).toMatch(/Cherry Cloud.*重试/)
-      expect(diagnosis.category).not.toBe('stream')
-      expect(diagnosis.i18nKey).not.toBe('error.diagnosis.stream')
+    it.each([
+      [503, { statusCode: 503, providerErrorCategory: 'network' }],
+      [undefined, { statusCode: 500, providerErrorCategory: 'network' }],
+      [undefined, { statusCode: 503, providerErrorCategory: 'auth' }]
+    ] as const)('preserves an unrelated API error (case %#)', (statusCode, fields) => {
+      const error = new APICallError({
+        message: 'API failure',
+        url: 'https://example.com',
+        requestBodyValues: {},
+        statusCode,
+        cause: Object.assign(new ModelUnavailableError('Unavailable'), fields)
+      })
+      expect(getTerminalModelError(error)).toBe(error)
+    })
+
+    it.each(['recovered', 'exhausted'])('preserves enabled retries before terminal handling (%s)', async (outcome) => {
+      const cause = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
+      mocks.syncEntitledModelsIfStale.mockRejectedValueOnce(cause)
+      if (outcome === 'exhausted') mocks.syncEntitledModelsIfStale.mockRejectedValue(cause)
+      else
+        mocks.modelFetch.mockResolvedValueOnce(
+          Response.json({
+            id: 'reply',
+            object: 'chat.completion',
+            created: 1,
+            model: 'cloud-model',
+            choices: [{ index: 0, message: { role: 'assistant', content: 'Recovered' }, finish_reason: 'stop' }]
+          })
+        )
+      const wrap = createRetryableWrap({
+        retryPolicy: { enabled: true, maxAttempts: 1, backoffEnabled: false, fallbackModelIds: [] },
+        fallbacks: []
+      })!
+      const model = wrap(wrapLanguageModel({ model: sdkModel('openai'), middleware: providerErrorBoundaryMiddleware }))
+      vi.useFakeTimers()
+      try {
+        const result = generateText({ model, prompt: 'hello', maxRetries: 0 }).catch((err: unknown) => err)
+        await vi.advanceTimersByTimeAsync(2_000)
+        const value = await result
+        expect(mocks.syncEntitledModelsIfStale).toHaveBeenCalledTimes(2)
+        if (outcome === 'recovered') {
+          expect(value).toMatchObject({ text: 'Recovered' })
+          expect(mocks.modelFetch).toHaveBeenCalledOnce()
+        } else {
+          expect(RetryError.isInstance(value)).toBe(true)
+          const terminal = getTerminalModelError(value)
+          expect(terminal).toBeInstanceOf(ModelUnavailableError)
+          expect(terminal).toMatchObject({ statusCode: 503, providerErrorCategory: 'network', cause })
+          expect(mocks.modelFetch).not.toHaveBeenCalled()
+        }
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    describe.each([
+      ['en-US', enUS['chat.cherry_cloud.unreachable']],
+      ['zh-CN', '无法连接到 Cherry Cloud。请检查网络连接，然后重试发送消息。']
+    ] as const)('%s', (language, message) => {
+      it.each([
+        new Error('net::ERR_NAME_NOT_RESOLVED'),
+        new Error('net::ERR_SOCKET_NOT_CONNECTED'),
+        new DOMException('Request timed out', 'TimeoutError'),
+        new TypeError('fetch failed')
+      ])('localizes $message', async (cause) => {
+        MockMainPreferenceServiceUtils.setPreferenceValue('app.language', language)
+        expect(await refreshFailure(cause)).toMatchObject({
+          statusCode: 503,
+          providerErrorCategory: 'network',
+          message
+        })
+      })
     })
 
     it.each([
       ['net::ERR_CONNECTION_RESET', 'interrupted'],
       ['net::ERR_NETWORK_IO_SUSPENDED', 'network-unavailable']
-    ])('preserves recovery and directs Chat to network settings for %s', async (message, recovery) => {
+    ])('preserves Chat recovery and network classification for %s', async (message, recovery) => {
       const error = await refreshFailure(new Error(message))
       expect(recoverableModelTransportFailure(error)).toBe(recovery)
       const serialized = serializeError(error)
@@ -257,14 +322,22 @@ describe('Cherry Cloud provider transport', () => {
         providerErrorCategory: 'network',
         message: enUS['chat.cherry_cloud.unreachable']
       })
-      expect(classifyError({ ...serialized, streamStage: 'response-stream' }, CHERRY_CLOUD_PROVIDER_ID)).toMatchObject({
-        category: 'network',
-        i18nKey: 'error.diagnosis.network',
-        navTarget: '/settings/general'
-      })
     })
 
     it.each([
+      new Error('net::ERR_CERT_AUTHORITY_INVALID'),
+      new Error('net::ERR_SSL_PROTOCOL_ERROR'),
+      new Error('net::ERR_PROXY_CONNECTION_FAILED'),
+      new Error('net::ERR_TUNNEL_CONNECTION_FAILED'),
+      new TypeError('fetch failed', {
+        cause: Object.assign(new Error('unable to verify the first certificate'), {
+          code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE'
+        })
+      }),
+      new TypeError('fetch failed', { cause: Object.assign(new Error('TLS'), { code: 'CERT_HAS_EXPIRED' }) }),
+      new TypeError('fetch failed', { cause: new DOMException('Cancelled', 'AbortError') }),
+      new TypeError('fetch failed', { cause: new Error('net::ERR_ABORTED') }),
+      new TypeError('fetch failed', { cause: Object.assign(new Error('Unauthorized'), { status: 401 }) }),
       new Error('Cherry Cloud request failed (401)'),
       Object.assign(new Error('Unauthorized'), { status: 401 }),
       Object.assign(new Error('Unauthorized'), { statusCode: 401 }),

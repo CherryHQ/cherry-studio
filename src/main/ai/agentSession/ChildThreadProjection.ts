@@ -39,7 +39,7 @@ import type { CherryUIMessage } from '@shared/data/types/message'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
 import { childTimelines } from './childTimelines'
-import { markLocalInput } from './nativeSubmission'
+import { extractGatewayNetworkCategory, markLocalInput } from './nativeSubmission'
 import { ThreadMessageProjection, type MessageDecorator } from './ThreadMessageProjection'
 
 const logger = loggerService.withContext('ChildThreadProjection')
@@ -709,17 +709,25 @@ export class ChildThreadProjection {
     unchangedParts?: ReadonlySet<number>
   ): CherryUIMessage {
     const error = source.metadata?.error
-    if (error)
+    if (error) {
+      const providerErrorCategory = extractGatewayNetworkCategory(error.message)
       message = {
         ...message,
         parts: [
           ...message.parts,
           {
             type: 'data-error',
-            data: { name: 'AgentRuntimeError', message: error.message, stack: null, reason: error.code }
+            data: {
+              name: 'AgentRuntimeError',
+              message: error.message,
+              stack: null,
+              reason: error.code,
+              ...(providerErrorCategory && { providerErrorCategory })
+            }
           }
         ]
       }
+    }
     return this.decorate?.(message, source, unchangedParts) ?? message
   }
 

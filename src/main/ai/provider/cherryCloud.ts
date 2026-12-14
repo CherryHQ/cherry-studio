@@ -2,6 +2,7 @@ import { application } from '@application'
 import { t } from '@main/i18n'
 import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { ENDPOINT_TYPE, type EndpointType, type UniqueModelId } from '@shared/data/types/model'
+import { classifyErrorCategory } from '@shared/utils/errorCategory'
 
 import type { ProviderConfig } from '../types'
 
@@ -57,7 +58,15 @@ function hasHttpStatus(
 
 function isSyncTransportError(error: unknown): boolean {
   if (!(error instanceof Error)) return false
-  if (error.name === 'AbortError' || error.message === 'net::ERR_ABORTED' || hasHttpStatus(error)) return false
+  const { cause } = error
+  for (const candidate of [error, cause]) {
+    if (!(candidate instanceof Error)) continue
+    if (candidate.name === 'AbortError' || candidate.message === 'net::ERR_ABORTED' || hasHttpStatus(candidate))
+      return false
+    const code = 'code' in candidate && typeof candidate.code === 'string' ? candidate.code : ''
+    if (classifyErrorCategory({ text: code ? `${candidate.message}\n${code}` : candidate.message }) === 'proxy')
+      return false
+  }
   if (error.name === 'TimeoutError') return true
   if (error.name === 'TypeError' && /^(?:fetch failed|failed to fetch)$/i.test(error.message)) return true
 
@@ -65,15 +74,7 @@ function isSyncTransportError(error: unknown): boolean {
     (candidate.name === 'Error' && /^net::ERR_[A-Z0-9_]+$/.test(candidate.message)) ||
     ('code' in candidate && typeof candidate.code === 'string' && RETRYABLE_TRANSPORT_CODES.has(candidate.code))
 
-  if (isTransport(error)) return true
-  const { cause } = error
-  return (
-    cause instanceof Error &&
-    cause.name !== 'AbortError' &&
-    cause.message !== 'net::ERR_ABORTED' &&
-    !hasHttpStatus(cause) &&
-    isTransport(cause)
-  )
+  return isTransport(error) || (cause instanceof Error && isTransport(cause))
 }
 
 export class ModelUnavailableError extends Error {
