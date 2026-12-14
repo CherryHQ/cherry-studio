@@ -4,7 +4,14 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
-import { SdkError, SdkErrorCode, SseError, UnauthorizedError, type Tool } from '@modelcontextprotocol/client'
+import {
+  InsufficientScopeError,
+  SdkError,
+  SdkErrorCode,
+  SseError,
+  UnauthorizedError,
+  type Tool
+} from '@modelcontextprotocol/client'
 import { createMcpHandler, Server } from '@modelcontextprotocol/server'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { net } from 'electron'
@@ -29,7 +36,8 @@ const interactionMocks = vi.hoisted(() => ({
   broadcastToType: vi.fn()
 }))
 const connectionFactoryMocks = vi.hoisted(() => ({
-  createExternal: vi.fn()
+  createExternal: vi.fn(),
+  authorizeExternalScope: vi.fn()
 }))
 
 vi.mock('@application', async () => {
@@ -42,7 +50,8 @@ vi.mock('@application', async () => {
 })
 
 vi.mock('../connections/ExternalMcpConnection', () => ({
-  createExternalMcpConnection: connectionFactoryMocks.createExternal
+  createExternalMcpConnection: connectionFactoryMocks.createExternal,
+  authorizeExternalMcpScope: connectionFactoryMocks.authorizeExternalScope
 }))
 
 const getByIdMock = vi.fn<(id: string) => McpServer>()
@@ -697,6 +706,7 @@ describe('McpRuntimeService tools/list legacy fallback', () => {
     deleteServerMock.mockReset()
     onServerChangedMock.mockReset().mockReturnValue({ dispose: vi.fn() })
     connectionFactoryMocks.createExternal.mockReset()
+    connectionFactoryMocks.authorizeExternalScope.mockReset()
   })
 
   it.each([true, false])('lists and calls tools over HTTP (malformed modern list: %s)', async (malformed) => {
@@ -1049,6 +1059,7 @@ describe('McpRuntimeService connect retry gate', () => {
     mcpCatalogMock.refreshTools.mockReset().mockResolvedValue(undefined)
     getByIdMock.mockReturnValue(server)
     connectionFactoryMocks.createExternal.mockReset()
+    connectionFactoryMocks.authorizeExternalScope.mockReset()
   })
 
   it('does not reconnect after a non-retryable failure until restart or a config change', async () => {
@@ -1143,10 +1154,70 @@ describe('McpRuntimeService connect retry gate', () => {
     )
 
     await expect(service.restartServer(server.id, null)).rejects.toBeInstanceOf(UnauthorizedError)
-    await expect(service.restartServer(server.id)).resolves.toBeUndefined()
+    await expect(service.restartServer(server.id)).rejects.toBeInstanceOf(UnauthorizedError)
+    await expect(service.restartServer(server.id, { allowInteractiveAuthorization: true })).resolves.toBeUndefined()
     expect(
       connectionFactoryMocks.createExternal.mock.calls.map(([options]) => options.allowInteractiveAuthorization)
-    ).toEqual([false, true])
+    ).toEqual([false, false, true])
+  })
+
+  it('preserves requiredScope on 403 insufficient_scope tool errors and runs explicit step-up OAuth on authorizeServer', async () => {
+    const service = new McpRuntimeService()
+    const resourceMetadataUrl = new URL('https://example.com/.well-known/oauth-protected-resource')
+    const scopeError = new InsufficientScopeError({
+      requiredScope: 'write:repo',
+      resourceMetadataUrl
+    })
+    const initialConnection = {
+      era: 'modern' as const,
+      serverVersion: '1.0.0',
+      callTool: vi.fn().mockRejectedValueOnce(scopeError),
+      health: vi.fn().mockResolvedValue(undefined),
+      close: vi.fn().mockResolvedValue(undefined)
+    }
+    const upgradedConnection = {
+      era: 'modern' as const,
+      serverVersion: '1.0.0',
+      callTool: vi.fn().mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] }),
+      health: vi.fn().mockResolvedValue(undefined),
+      close: vi.fn().mockResolvedValue(undefined)
+    }
+
+    connectionFactoryMocks.createExternal.mockResolvedValueOnce(initialConnection).mockResolvedValue(upgradedConnection)
+    connectionFactoryMocks.authorizeExternalScope.mockImplementation(
+      async ({ onAuthorizationStarted }: { onAuthorizationStarted?: () => void }) => {
+        onAuthorizationStarted?.()
+      }
+    )
+
+    await expect(service.callTool({ serverId: server.id, name: 'write_file', args: {} })).rejects.toBe(scopeError)
+
+    const status = () => MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${server.id}`)
+    expect(status()).toMatchObject({ state: 'error', authRequired: true })
+    expect(connectionFactoryMocks.authorizeExternalScope).not.toHaveBeenCalled()
+
+    await expect(service.authorizeServer(server.id, 'window-1')).resolves.toBeUndefined()
+    expect(connectionFactoryMocks.authorizeExternalScope).toHaveBeenCalledTimes(1)
+    expect(connectionFactoryMocks.authorizeExternalScope).toHaveBeenCalledWith(
+      expect.objectContaining({
+        server: expect.objectContaining({ id: server.id, baseUrl: server.baseUrl }),
+        authorizationWindowId: 'window-1',
+        requiredScope: 'write:repo',
+        resourceMetadataUrl
+      })
+    )
+    expect(initialConnection.close).toHaveBeenCalledTimes(1)
+    expect(status()).toMatchObject({ state: 'connected' })
+    expect(status()).not.toHaveProperty('authRequired')
+    expect(mcpCatalogMock.refreshTools).toHaveBeenCalledWith(server.id)
+
+    await expect(service.callTool({ serverId: server.id, name: 'write_file', args: {} })).resolves.toMatchObject({
+      content: [{ type: 'text', text: 'ok' }]
+    })
+
+    // Step-up challenge is cleared after success so a subsequent authorizeServer reconnects normally.
+    await expect(service.authorizeServer(server.id, 'window-1')).resolves.toBeUndefined()
+    expect(connectionFactoryMocks.authorizeExternalScope).toHaveBeenCalledTimes(1)
   })
 
   it('reads a version passively without connecting or starting sign-in', async () => {
@@ -1430,6 +1501,7 @@ describe('McpRuntimeService.getServerLogs (mcp-env)', () => {
     getByIdMock.mockReset()
     interactionMocks.broadcastToType.mockClear()
     connectionFactoryMocks.createExternal.mockReset()
+    connectionFactoryMocks.authorizeExternalScope.mockReset()
   })
 
   it('redacts server notification credentials before buffering and broadcasting the log', async () => {

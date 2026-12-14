@@ -31,6 +31,7 @@ import { Anthropic } from '@cherrystudio/ui/icons/providers'
 import { useInvalidateCache } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
+import { PluginInstallReviewDialog } from '@renderer/components/extensions/PluginInstallReviewDialog'
 import { CliIcon } from '@renderer/components/icons/CliIcon'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
 import {
@@ -47,7 +48,7 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import type { LocalMcpCandidate } from '@shared/ipc/schemas/mcp'
-import type { LocalPluginCandidate } from '@shared/ipc/schemas/plugin'
+import type { LocalPluginCandidate, PluginInstallPreview } from '@shared/ipc/schemas/plugin'
 import { CodeCli } from '@shared/types/codeCli'
 import type { SystemSkillCandidate } from '@shared/types/skill'
 
@@ -230,6 +231,7 @@ interface ScanCandidateRowProps {
   sources: readonly string[]
   description?: string
   detailPath?: string
+  warningNote?: string
   statusBadge?: string | null
   importing: boolean
   importLabel: string
@@ -243,6 +245,7 @@ function ScanCandidateRow({
   sources,
   description,
   detailPath,
+  warningNote,
   statusBadge,
   importing,
   importLabel,
@@ -265,6 +268,7 @@ function ScanCandidateRow({
             {detailPath && (
               <p className="mt-0.5 truncate font-mono text-[11px] text-foreground-tertiary">{detailPath}</p>
             )}
+            {warningNote && <p className="mt-0.5 text-xs text-warning">{warningNote}</p>}
           </div>
         </div>
 
@@ -327,8 +331,14 @@ export function ExtensionsScanPage() {
   const [mcpError, setMcpError] = useState<string | null>(null)
   const [importingPluginIds, setImportingPluginIds] = useState<Set<string>>(() => new Set())
   const [importingMcpIds, setImportingMcpIds] = useState<Set<string>>(() => new Set())
+  const [pendingPluginReview, setPendingPluginReview] = useState<{
+    candidate: LocalPluginCandidate
+    preview: PluginInstallPreview
+  } | null>(null)
+  const [confirmingPluginReview, setConfirmingPluginReview] = useState(false)
 
   const mountedRef = useRef(true)
+  const activePreviewIdRef = useRef<string | null>(null)
   const pluginRequestSeqRef = useRef(0)
   const mcpRequestSeqRef = useRef(0)
 
@@ -336,6 +346,11 @@ export function ExtensionsScanPage() {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      const previewId = activePreviewIdRef.current
+      if (previewId) {
+        activePreviewIdRef.current = null
+        void ipcApi.request('plugin.install.cancel', { previewId }).catch(() => undefined)
+      }
     }
   }, [])
 
@@ -391,25 +406,22 @@ export function ExtensionsScanPage() {
   }, [loadLocalPlugins, loadLocalMcp, refreshSkills])
 
   const handleImportPlugin = async (plugin: LocalPluginCandidate) => {
+    if (importingPluginIds.has(plugin.id) || confirmingPluginReview) return
     setImportingPluginIds((prev) => new Set(prev).add(plugin.id))
     try {
       const preview = await ipcApi.request('plugin.install.preview', {
         kind: 'local_dir',
         target: plugin.directoryPath
       })
-      try {
-        const installed = await ipcApi.request('plugin.install.confirm', { previewId: preview.previewId })
-        await Promise.allSettled([
-          invalidateCache('/mcp-servers'),
-          installed.skills.length > 0 ? invalidateSkills() : Promise.resolve(),
-          extensionsCtx?.refreshPluginsCatalog() ?? Promise.resolve()
-        ])
-        toast.success(t('extensions.scan.import_plugin_success', { name: plugin.name }))
-        await loadLocalPlugins()
-      } catch (err) {
-        await ipcApi.request('plugin.install.cancel', { previewId: preview.previewId }).catch(() => undefined)
-        throw err
+      if (!mountedRef.current) {
+        void ipcApi.request('plugin.install.cancel', { previewId: preview.previewId }).catch(() => undefined)
+        return
       }
+      if (activePreviewIdRef.current && activePreviewIdRef.current !== preview.previewId) {
+        void ipcApi.request('plugin.install.cancel', { previewId: activePreviewIdRef.current }).catch(() => undefined)
+      }
+      activePreviewIdRef.current = preview.previewId
+      setPendingPluginReview({ candidate: plugin, preview })
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('settings.plugins.installFailed'))
     } finally {
@@ -419,6 +431,45 @@ export function ExtensionsScanPage() {
           next.delete(plugin.id)
           return next
         })
+      }
+    }
+  }
+
+  const handleCancelPluginReview = useCallback(() => {
+    if (confirmingPluginReview || !pendingPluginReview) return
+    const previewId = pendingPluginReview.preview.previewId
+    activePreviewIdRef.current = null
+    setPendingPluginReview(null)
+    void ipcApi.request('plugin.install.cancel', { previewId }).catch(() => undefined)
+  }, [confirmingPluginReview, pendingPluginReview])
+
+  const handleConfirmPluginReview = async () => {
+    if (!pendingPluginReview || confirmingPluginReview) return
+    const { candidate, preview } = pendingPluginReview
+    setConfirmingPluginReview(true)
+    try {
+      const installed = await ipcApi.request('plugin.install.confirm', { previewId: preview.previewId })
+      activePreviewIdRef.current = null
+      if (mountedRef.current) {
+        setPendingPluginReview(null)
+      }
+      await Promise.allSettled([
+        invalidateCache('/mcp-servers'),
+        installed.skills.length > 0 ? invalidateSkills() : Promise.resolve(),
+        extensionsCtx?.refreshPluginsCatalog() ?? Promise.resolve()
+      ])
+      toast.success(t('extensions.scan.import_plugin_success', { name: candidate.name }))
+      await loadLocalPlugins()
+    } catch (error) {
+      activePreviewIdRef.current = null
+      if (mountedRef.current) {
+        setPendingPluginReview(null)
+      }
+      void ipcApi.request('plugin.install.cancel', { previewId: preview.previewId }).catch(() => undefined)
+      toast.error(error instanceof Error ? error.message : t('settings.plugins.installFailed'))
+    } finally {
+      if (mountedRef.current) {
+        setConfirmingPluginReview(false)
       }
     }
   }
@@ -449,7 +500,16 @@ export function ExtensionsScanPage() {
         installSource: 'manual',
         installedAt: Date.now()
       })
-      toast.success(t('extensions.scan.import_mcp_success', { name: candidate.name }))
+      if (candidate.manualAuthEnvVars?.length) {
+        toast.warning(
+          t('extensions.scan.import_mcp_manual_auth_warning', {
+            name: candidate.name,
+            envVars: candidate.manualAuthEnvVars.join(', ')
+          })
+        )
+      } else {
+        toast.success(t('extensions.scan.import_mcp_success', { name: candidate.name }))
+      }
       await loadLocalMcp()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('settings.mcp.addError'))
@@ -660,6 +720,13 @@ export function ExtensionsScanPage() {
                         sources={candidate.placements.map((placement) => placement.sourceName)}
                         description={formatMcpSummary(candidate)}
                         detailPath={candidate.placements[0]?.configPath}
+                        warningNote={
+                          candidate.manualAuthEnvVars?.length
+                            ? t('extensions.scan.manual_auth_required', {
+                                envVars: candidate.manualAuthEnvVars.join(', ')
+                              })
+                            : undefined
+                        }
                         statusBadge={candidate.status === 'installed' ? t('library.system_skill.imported') : null}
                         importing={importingMcpIds.has(candidate.id)}
                         importLabel={t('library.system_skill.import')}
@@ -673,6 +740,14 @@ export function ExtensionsScanPage() {
           </TabsContent>
         </Tabs>
       </div>
+
+      <PluginInstallReviewDialog
+        open={Boolean(pendingPluginReview)}
+        preview={pendingPluginReview?.preview ?? null}
+        confirming={confirmingPluginReview}
+        onConfirm={() => void handleConfirmPluginReview()}
+        onCancel={handleCancelPluginReview}
+      />
     </SettingsContentColumn>
   )
 }

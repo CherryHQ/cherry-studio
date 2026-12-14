@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   installSkill: vi.fn(),
   launchSkill: vi.fn(),
   toastSuccess: vi.fn(),
+  toastWarning: vi.fn(),
   toastError: vi.fn(),
   fileSave: vi.fn(),
   importSystemSkill: vi.fn(),
@@ -91,7 +92,7 @@ vi.mock('@renderer/hooks/useSkillLauncher', () => ({
 }))
 
 vi.mock('@renderer/services/toast', () => ({
-  toast: { success: mocks.toastSuccess, error: mocks.toastError }
+  toast: { success: mocks.toastSuccess, warning: mocks.toastWarning, error: mocks.toastError }
 }))
 
 vi.mock('@renderer/components/dependencies/EnvironmentDependencies', () => ({
@@ -630,7 +631,33 @@ describe('ExtensionsScanPage', () => {
       if (route === 'plugin.catalog') return mocks.pluginsCatalog
       if (route === 'plugin.discover_local') return discoveredPlugins
       if (route === 'mcp.server.discover_local') return discoveredMcp
-      if (route === 'plugin.install.preview') return { previewId: 'prev-scan-1' }
+      if (route === 'plugin.install.preview') {
+        return {
+          previewId: 'prev-scan-1',
+          pluginId: 'alpha-tools',
+          name: 'Alpha Tools',
+          version: '1.2.0',
+          digest: 'sha256:alpha',
+          source: 'local',
+          sourceUrl: null,
+          manifestSource: 'plugin.json',
+          isUpgrade: false,
+          existingVersion: null,
+          display: { displayName: 'Alpha Tools', shortDescription: 'Local plugin bundle' },
+          skills: [{ id: 'alpha-skill', name: 'Alpha Skill', relativeDir: 'skills/alpha' }],
+          mcpServers: [
+            {
+              key: 'alpha-runner',
+              name: 'alpha-runner',
+              type: 'stdio',
+              command: 'npx',
+              args: ['-y', '@acme/mcp'],
+              sourceFile: 'mcp.json'
+            }
+          ],
+          diagnostics: [{ level: 'warning', code: 'UNREVIEWED_STDIO', message: 'Runs local stdio command' }]
+        }
+      }
       if (route === 'plugin.install.confirm') {
         return {
           ...mocks.pluginsCatalog[0],
@@ -666,7 +693,7 @@ describe('ExtensionsScanPage', () => {
     expect(within(skillsList).getByText('+1')).toBeVisible()
     expect(within(skillsList).queryByRole('img', { name: 'Qwen Code' })).not.toBeInTheDocument()
 
-    // Import Plugin via preview + confirm.
+    // Import Plugin opens the review dialog (showing stdio command + diagnostics) before confirming.
     const pluginsList = screen.getByRole('list', { name: 'Plugins' })
     await user.click(within(pluginsList).getByRole('button', { name: 'Import' }))
     await waitFor(() => {
@@ -674,6 +701,13 @@ describe('ExtensionsScanPage', () => {
         kind: 'local_dir',
         target: '/Users/demo/.claude/plugins/alpha-tools'
       })
+    })
+    expect(mocks.ipcRequest).not.toHaveBeenCalledWith('plugin.install.confirm', expect.anything())
+    const reviewDialog = await screen.findByTestId('plugin-install-review-dialog')
+    expect(within(reviewDialog).getByText('npx -y @acme/mcp')).toBeVisible()
+    expect(within(reviewDialog).getByText('Runs local stdio command')).toBeVisible()
+    await user.click(within(reviewDialog).getByRole('button', { name: 'Install' }))
+    await waitFor(() => {
       expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.confirm', { previewId: 'prev-scan-1' })
     })
 
@@ -771,5 +805,114 @@ describe('ExtensionsScanPage', () => {
     await user.click(screen.getAllByRole('button', { name: 'Show less' })[0])
     expect(within(screen.getByRole('list', { name: 'Plugins' })).getAllByRole('listitem')).toHaveLength(2)
     expect(within(screen.getByRole('list', { name: 'Plugins' })).queryByText('Local Plugin 4')).not.toBeInTheDocument()
+  })
+
+  it('cancels staged preview when dismissing plugin review dialog on scan page', async () => {
+    const user = userEvent.setup()
+    mocks.systemSkillsState.skills = []
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.discover_local') {
+        return [
+          {
+            id: 'beta-tools',
+            name: 'Beta Tools',
+            version: '1.0.0',
+            description: 'Beta local plugin',
+            directoryPath: '/Users/demo/.claude/plugins/beta-tools',
+            skillCount: 0,
+            mcpServerCount: 1,
+            status: 'available',
+            placements: [{ sourceName: 'Claude Code', directoryPath: '/Users/demo/.claude/plugins/beta-tools' }]
+          }
+        ]
+      }
+      if (route === 'mcp.server.discover_local') return []
+      if (route === 'plugin.install.preview') {
+        return {
+          previewId: 'prev-scan-cancel',
+          pluginId: 'beta-tools',
+          name: 'Beta Tools',
+          version: '1.0.0',
+          digest: 'sha256:beta',
+          source: 'local',
+          sourceUrl: null,
+          manifestSource: 'plugin.json',
+          isUpgrade: false,
+          existingVersion: null,
+          display: { displayName: 'Beta Tools' },
+          skills: [],
+          mcpServers: [
+            {
+              key: 'beta-srv',
+              name: 'beta-srv',
+              type: 'stdio',
+              command: 'node',
+              args: ['server.js'],
+              sourceFile: 'mcp.json'
+            }
+          ],
+          diagnostics: []
+        }
+      }
+      return undefined
+    })
+
+    render(<ExtensionsScanPage />)
+    const pluginsList = await screen.findByRole('list', { name: 'Plugins' })
+    await user.click(within(pluginsList).getByRole('button', { name: 'Import' }))
+
+    const reviewDialog = await screen.findByTestId('plugin-install-review-dialog')
+    expect(within(reviewDialog).getByText('node server.js')).toBeVisible()
+    await user.click(within(reviewDialog).getByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() => {
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: 'prev-scan-cancel' })
+    })
+    expect(mocks.ipcRequest).not.toHaveBeenCalledWith('plugin.install.confirm', expect.anything())
+  })
+
+  it('flags Codex MCP candidates requiring manual env-based auth and warns on import', async () => {
+    const user = userEvent.setup()
+    mocks.toastWarning.mockReset()
+    mocks.toastSuccess.mockReset()
+    mocks.addMcpServer.mockResolvedValue({ id: 'mcp-codex-1', name: 'codex-api' })
+    mocks.systemSkillsState.skills = []
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.discover_local') return []
+      if (route === 'mcp.server.discover_local') {
+        return [
+          {
+            id: 'local-mcp-codex',
+            name: 'codex-api',
+            type: 'streamableHttp',
+            baseUrl: 'https://api.example.com/mcp',
+            manualAuthEnvVars: ['API_TOKEN', 'ORG_HEADER_KEY'],
+            status: 'available',
+            placements: [{ sourceName: 'Codex', configPath: '/Users/demo/.codex/config.toml' }]
+          }
+        ]
+      }
+      return undefined
+    })
+
+    render(<ExtensionsScanPage />)
+
+    expect(await screen.findByText(/Auth relies on env vars \(API_TOKEN, ORG_HEADER_KEY\)/)).toBeVisible()
+
+    const mcpList = screen.getByRole('list', { name: 'MCP' })
+    await user.click(within(mcpList).getByRole('button', { name: 'Import' }))
+
+    await waitFor(() => {
+      expect(mocks.addMcpServer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'codex-api',
+          baseUrl: 'https://api.example.com/mcp',
+          isActive: false,
+          isTrusted: false
+        })
+      )
+      expect(mocks.toastWarning).toHaveBeenCalledWith(expect.stringContaining('API_TOKEN, ORG_HEADER_KEY'))
+    })
+    expect(mocks.toastSuccess).not.toHaveBeenCalled()
   })
 })

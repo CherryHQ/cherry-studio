@@ -46,6 +46,7 @@ export const localMcpCandidateSchema = z.object({
   cwd: z.string().optional(),
   baseUrl: z.string().optional(),
   headers: z.record(z.string(), z.string()).optional(),
+  manualAuthEnvVars: z.array(z.string()).optional(),
   status: z.enum(['available', 'installed']),
   placements: z.array(localMcpPlacementSchema)
 })

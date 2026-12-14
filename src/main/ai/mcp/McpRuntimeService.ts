@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 
 import {
+  InsufficientScopeError,
   isInputRequiredResult,
   SdkError,
   SdkErrorCode,
@@ -49,7 +50,7 @@ import type { BuiltinMcpServerName } from '@shared/utils/mcp'
 import { isSensitiveKey, REDACTED, redactSecretText } from '@shared/utils/redaction'
 import { safeSerialize } from '@shared/utils/serialize'
 
-import { createExternalMcpConnection } from './connections/ExternalMcpConnection'
+import { authorizeExternalMcpScope, createExternalMcpConnection } from './connections/ExternalMcpConnection'
 import { createInProcessMcpConnection } from './connections/InProcessMcpConnection'
 import type { McpConnection, McpConnectionEvents, McpInteractionContext } from './connections/McpConnection'
 import type { McpForwardMethod, McpForwardOptions, McpForwardResult } from './connections/McpConnection'
@@ -144,9 +145,16 @@ function canAuthorizeInteractively(requestContext?: McpInteractionContext | null
   return Boolean(requestContext?.allowInteractiveAuthorization)
 }
 
+function findInsufficientScopeError(error: unknown): InsufficientScopeError | undefined {
+  for (let cause = error, depth = 0; cause && depth < 5; cause = (cause as Error).cause, depth++) {
+    if (InsufficientScopeError.isInstance(cause)) return cause
+  }
+  return undefined
+}
+
 function isAuthorizationRequiredError(error: unknown): boolean {
   for (let cause = error, depth = 0; cause && depth < 5; cause = (cause as Error).cause, depth++) {
-    if (UnauthorizedError.isInstance(cause)) return true
+    if (UnauthorizedError.isInstance(cause) || InsufficientScopeError.isInstance(cause)) return true
   }
   return false
 }
@@ -155,7 +163,7 @@ function isAuthorizationRequiredError(error: unknown): boolean {
 export function connectRetryDelayMs(error: unknown, attempts: number): number {
   if (attempts >= MCP_CONNECT_MAX_ATTEMPTS) return Infinity
   for (let cause = error, depth = 0; cause && depth < 5; cause = (cause as Error).cause, depth++) {
-    if (UnauthorizedError.isInstance(cause)) return Infinity
+    if (UnauthorizedError.isInstance(cause) || InsufficientScopeError.isInstance(cause)) return Infinity
     const status = SseError.isInstance(cause) ? cause.code : SdkHttpError.isInstance(cause) ? cause.status : undefined
     if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429) return Infinity
   }
@@ -249,6 +257,7 @@ export class McpRuntimeService extends BaseService {
   private pendingProbes = new Map<string, Promise<McpConnection | undefined>>()
   // Keyed by server key, so a config change starts fresh; restart/stop/remove clear it.
   private connectFailures = new Map<string, ConnectFailure>()
+  private readonly pendingScopeChallenges = new Map<string, { requiredScope?: string; resourceMetadataUrl?: URL }>()
   // An explicit auto entry records an attempted fallback that has yet to succeed.
   private readonly connectionVersionModes = new Map<string, 'auto' | 'legacy'>()
   private removedServerIds = new Set<string>()
@@ -274,16 +283,15 @@ export class McpRuntimeService extends BaseService {
     this.registerDisposable(
       mcpServerService.onChanged((serverId) => {
         const server = mcpServerService.findByIdOrName(serverId)
+        const currentKey = server ? this.getServerKey(server) : undefined
         const keys = [
           ...this.connections.keys(),
           ...this.pendingConnections.keys(),
-          ...this.connectionVersionModes.keys()
+          ...this.connectionVersionModes.keys(),
+          ...this.pendingScopeChallenges.keys()
         ]
-        if (
-          server?.isActive &&
-          !keys.some((key) => this.isServerKeyForId(key, serverId) && key !== this.getServerKey(server))
-        )
-          return
+        if (server?.isActive && !keys.some((key) => this.isServerKeyForId(key, serverId) && key !== currentKey)) return
+        this.deleteScopeChallengesForServer(serverId)
         void this.closeConnectionsForServer(serverId).catch((error) => {
           logger.warn('Failed to close changed MCP server connection', { serverId, error })
         })
@@ -306,6 +314,7 @@ export class McpRuntimeService extends BaseService {
     this.pendingConnectionControllers.clear()
     this.pendingProbes.clear()
     this.connectFailures.clear()
+    this.pendingScopeChallenges.clear()
     this.connectionVersionModes.clear()
     this.connections.clear()
     this.serverLogs.clear()
@@ -498,6 +507,29 @@ export class McpRuntimeService extends BaseService {
     )
   }
 
+  private deleteScopeChallengesForServer(serverId: string): void {
+    for (const key of this.pendingScopeChallenges.keys()) {
+      if (this.isServerKeyForId(key, serverId)) {
+        this.pendingScopeChallenges.delete(key)
+      }
+    }
+  }
+
+  private recordAuthorizationChallenge(server: McpServer, error: unknown): void {
+    const insufficient = findInsufficientScopeError(error)
+    if (insufficient) {
+      this.pendingScopeChallenges.set(this.getServerKey(server), {
+        requiredScope: insufficient.requiredScope,
+        resourceMetadataUrl: insufficient.resourceMetadataUrl
+      })
+      this.setServerStatus(server.id, 'error', error)
+      return
+    }
+    if (isAuthorizationRequiredError(error)) {
+      this.setServerStatus(server.id, 'error', error)
+    }
+  }
+
   private async runRequest<T>(
     server: McpServer,
     operation: string,
@@ -508,6 +540,7 @@ export class McpRuntimeService extends BaseService {
       return await run()
     } catch (error) {
       this.logFailure(server, operation, error, signal)
+      this.recordAuthorizationChallenge(server, error)
       throw error
     }
   }
@@ -970,6 +1003,7 @@ export class McpRuntimeService extends BaseService {
         return clampToolResultImages(response, getServerLogger(server, { tool: name, callId: toolCallId }))
       } catch (error) {
         this.logFailure(server, 'mcp.tools.call', error, effectiveSignal)
+        this.recordAuthorizationChallenge(server, error)
         throw error
       } finally {
         const registered = this.activeToolCalls.get(registrationKey)
@@ -1203,8 +1237,40 @@ export class McpRuntimeService extends BaseService {
       this.setServerStatus(server.id, 'disabled')
       throw new McpConfigurationError(`MCP server ${server.name} is disabled`)
     }
+    const serverKey = this.getServerKey(server)
+    const scopeChallenge = this.pendingScopeChallenges.get(serverKey)
     await this.closeConnectionsForServer(server.id)
-    this.connectFailures.delete(this.getServerKey(server))
+    this.connectFailures.delete(serverKey)
+    if (scopeChallenge) {
+      this.setServerStatus(server.id, 'connecting')
+      const controller = new AbortController()
+      this.pendingConnectionControllers.set(serverKey, controller)
+      try {
+        await authorizeExternalMcpScope({
+          server: resolveBuiltinExternalMcpServer(server),
+          oauthCoordinator: this.oauthCoordinator,
+          authorizationWindowId: windowId,
+          requiredScope: scopeChallenge.requiredScope,
+          resourceMetadataUrl: scopeChallenge.resourceMetadataUrl,
+          onAuthorizationStarted: () => this.setServerStatus(server.id, 'connecting', undefined, true),
+          signal: controller.signal,
+          log: {
+            info: (message, data) => getServerLogger(server).info(message, { data }),
+            warn: (message, data) => getServerLogger(server).warn(message, { data }),
+            stdio: () => undefined
+          }
+        })
+        this.pendingScopeChallenges.delete(serverKey)
+      } catch (error) {
+        this.logFailure(server, 'mcp.authorize', error, controller.signal)
+        this.setServerStatus(server.id, 'error', error)
+        throw error
+      } finally {
+        if (this.pendingConnectionControllers.get(serverKey) === controller) {
+          this.pendingConnectionControllers.delete(serverKey)
+        }
+      }
+    }
     await this.getOrCreateConnection(server, {
       ...(windowId ? { windowId } : {}),
       allowInteractiveAuthorization: true
@@ -1579,6 +1645,7 @@ export class McpRuntimeService extends BaseService {
 
   private async cleanupPostRemovalCaches(server: McpServer, rowDeleted: boolean): Promise<void> {
     try {
+      this.deleteScopeChallengesForServer(server.id)
       application.get('McpCatalogService').clearSharedToolsCache(server.id)
     } catch (error) {
       getServerLogger(server).error('Post-removal tools cache cleanup failed', error as Error)

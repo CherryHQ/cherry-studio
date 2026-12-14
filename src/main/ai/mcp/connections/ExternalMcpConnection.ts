@@ -4,6 +4,10 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 
 import {
+  auth,
+  type AuthResult,
+  computeScopeUnion,
+  isStrictScopeSuperset,
   SdkError,
   SdkErrorCode,
   SdkHttpError,
@@ -98,6 +102,201 @@ function createClient(
   )
 }
 
+function createOAuthCallbackPreparer(
+  authProvider: McpOAuthClientProvider,
+  getCallbackServer: () => CallBackServer | undefined,
+  setCallbackServer: (next: CallBackServer | undefined) => void
+): () => Promise<void> {
+  return async () => {
+    const server =
+      getCallbackServer() ??
+      new CallBackServer({
+        port: authProvider.config.callbackPort,
+        path: authProvider.config.callbackPath,
+        events: new EventEmitter()
+      })
+    setCallbackServer(server)
+    try {
+      await server.getServer
+    } catch (error) {
+      if (getCallbackServer() === server) setCallbackServer(undefined)
+      await server.close().catch(() => undefined)
+      const code = (error as NodeJS.ErrnoException)?.code
+      throw new Error(
+        t('settings.mcp.oauth.callback.listen_error', {
+          port: authProvider.config.callbackPort,
+          reason: code ?? (error instanceof Error ? error.message : String(error))
+        }),
+        { cause: error }
+      )
+    }
+  }
+}
+
+function createOAuthFetch(
+  serverUrl: URL,
+  fallbackAuthorization?: string
+): (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> {
+  return async (input: RequestInfo | URL, init?: RequestInit) => {
+    const target = input.toString()
+    let requestInit = init
+    if (fallbackAuthorization && target === serverUrl.href) {
+      const merged = new Headers(init?.headers)
+      if (!merged.has('authorization')) {
+        merged.set('authorization', fallbackAuthorization)
+        requestInit = { ...init, headers: merged }
+      }
+    }
+    try {
+      return await net.fetch(target, requestInit)
+    } catch (error) {
+      throw normalizeMcpTransportError(error)
+    }
+  }
+}
+
+async function acquireWindowAuthLease(
+  oauthCoordinator: McpOAuthCoordinator,
+  serverUrlHash: string,
+  signal: AbortSignal,
+  windowId: string | undefined,
+  requireWindowWhenMissing: boolean
+): Promise<McpAuthorizationLease> {
+  const window = windowId ? application.get('WindowManager').getWindow(windowId) : undefined
+  if ((requireWindowWhenMissing && !window) || (!requireWindowWhenMissing && Boolean(windowId) && !window)) {
+    throw new UnauthorizedError(t('settings.mcp.oauth.required'))
+  }
+  const windowClosed = new AbortController()
+  const close = () => windowClosed.abort(new Error('MCP authorization window closed'))
+  window?.once('closed', close)
+  try {
+    const lease = await oauthCoordinator.begin(serverUrlHash, AbortSignal.any([signal, windowClosed.signal]))
+    lease.signal.addEventListener('abort', () => window?.removeListener('closed', close), { once: true })
+    return lease
+  } catch (error) {
+    window?.removeListener('closed', close)
+    throw error
+  }
+}
+
+/** Runs explicit OAuth scope step-up after a connected server tool call rejects with `403 insufficient_scope`. */
+export async function authorizeExternalMcpScope({
+  server,
+  oauthCoordinator = new McpOAuthCoordinator(),
+  authorizationWindowId,
+  requiredScope,
+  resourceMetadataUrl,
+  onAuthorizationStarted,
+  signal,
+  log
+}: {
+  server: McpServer
+  oauthCoordinator?: McpOAuthCoordinator
+  authorizationWindowId?: string
+  requiredScope?: string
+  resourceMetadataUrl?: URL
+  onAuthorizationStarted?: () => void
+  signal?: AbortSignal
+  log?: ExternalMcpConnectionLog
+}): Promise<void> {
+  if (!server.baseUrl) {
+    throw new McpConfigurationError(`MCP server ${server.name} does not configure an HTTP endpoint for OAuth`)
+  }
+  const serverUrl = new URL(server.baseUrl)
+  const authProvider = new McpOAuthClientProvider({
+    serverUrlHash: oauthServerUrlHash(server.baseUrl)
+  })
+  const operation: { signal: AbortSignal; lease?: McpAuthorizationLease } = {
+    signal: AbortSignal.any([AbortSignal.timeout(300_000), ...(signal ? [signal] : [])])
+  }
+  let callbackServer: CallBackServer | undefined
+  authProvider.prepareAuthorization = createOAuthCallbackPreparer(
+    authProvider,
+    () => callbackServer,
+    (next) => {
+      callbackServer = next
+    }
+  )
+  authProvider.beginAuthorization = async () => {
+    operation.lease = await acquireWindowAuthLease(
+      oauthCoordinator,
+      authProvider.config.serverUrlHash,
+      operation.signal,
+      authorizationWindowId,
+      false
+    )
+    onAuthorizationStarted?.()
+  }
+
+  const headers = mergeHeaders(defaultAppHeaders(), server.headers)
+  const fallbackAuthorization = prefersOAuth(server) ? headers.authorization : undefined
+  const fetchFn = createOAuthFetch(serverUrl, fallbackAuthorization)
+  let authError: unknown
+  try {
+    const existingTokens = await authProvider.tokens()
+    const scope = computeScopeUnion(existingTokens?.scope, requiredScope)
+    const forceReauthorization = isStrictScopeSuperset(scope, existingTokens?.scope) || Boolean(requiredScope)
+    await authProvider.withAuthorizationFlow(async () => {
+      let result: AuthResult
+      try {
+        result = await auth(authProvider, {
+          serverUrl,
+          scope,
+          resourceMetadataUrl,
+          forceReauthorization,
+          fetchFn
+        })
+      } catch (error) {
+        if (error instanceof McpAuthorizationCompleted) {
+          authProvider.reloadCredentials()
+          return
+        }
+        throw error
+      }
+      if (result === 'AUTHORIZED') {
+        return
+      }
+      const callback = callbackServer
+      const lease = operation.lease
+      if (!callback || !lease) throw new UnauthorizedError(t('settings.mcp.oauth.required'))
+      const params = await callback.waitForAuthCallback(300_000, lease.signal)
+      await authProvider.validateCallbackState(params)
+      lease.signal.throwIfAborted()
+      const code = params.get('code')
+      if (!code) throw new UnauthorizedError(t('settings.mcp.oauth.not_completed'))
+      const iss = params.get('iss') ?? undefined
+      await authProvider.withAuthorizationCallback(() =>
+        auth(authProvider, {
+          serverUrl,
+          authorizationCode: code,
+          iss,
+          scope,
+          resourceMetadataUrl,
+          fetchFn
+        })
+      )
+    })
+    log?.info('Completed OAuth scope step-up authorization', {
+      requiredScope: requiredScope ?? null,
+      grantedScope: (await authProvider.tokens())?.scope ?? null
+    })
+  } catch (error) {
+    authError = error
+    throw error
+  } finally {
+    authProvider.prepareAuthorization = undefined
+    authProvider.beginAuthorization = undefined
+    const callback = callbackServer
+    callbackServer = undefined
+    await callback?.close().catch(() => undefined)
+    if (operation.lease) {
+      const lease = operation.lease
+      operation.lease = undefined
+      lease.finish(authError)
+    }
+  }
+}
+
 export async function createExternalMcpConnection({
   server,
   appVersion,
@@ -150,55 +349,29 @@ export async function createExternalMcpConnection({
     const operation = authOperations.getStore() ?? initialAuthorization
     const interactionContext = connecting ? undefined : activeConnection?.getInteractionContext()
     const windowId = connecting ? authorizationWindowId : interactionContext?.windowId
-    const window = windowId ? application.get('WindowManager').getWindow(windowId) : undefined
-    if (
-      connecting
-        ? !interactiveAuthAvailable || (Boolean(windowId) && !window)
-        : !interactionContext?.allowInteractiveAuthorization || !window
-    )
+    if (connecting ? !interactiveAuthAvailable : !interactionContext?.allowInteractiveAuthorization)
       throw new UnauthorizedError(t('settings.mcp.oauth.required'))
-    const windowClosed = new AbortController()
-    const close = () => windowClosed.abort(new Error('MCP authorization window closed'))
-    window?.once('closed', close)
-    try {
-      operation.lease = await oauthCoordinator.begin(
-        authProvider.config.serverUrlHash,
-        AbortSignal.any([operation.signal, windowClosed.signal])
-      )
-      operation.lease.signal.addEventListener('abort', () => window?.removeListener('closed', close), { once: true })
-      if (connecting) onAuthorizationStarted?.()
-    } catch (error) {
-      window?.removeListener('closed', close)
-      throw error
-    }
+    operation.lease = await acquireWindowAuthLease(
+      oauthCoordinator,
+      authProvider.config.serverUrlHash,
+      operation.signal,
+      windowId,
+      !connecting
+    )
+    if (connecting) onAuthorizationStarted?.()
   }
 
   const createTransport = async (typeOverride?: McpServerType): Promise<Transport> => {
     if (server.baseUrl) {
       const serverUrl = new URL(server.baseUrl)
-      const fetchUrl = async (input: RequestInfo | URL, init?: RequestInit) => {
-        const target = input.toString()
-        let requestInit = init
-        if (fallbackAuthorization && target === serverUrl.href) {
-          const merged = new Headers(init?.headers)
-          if (!merged.has('authorization')) {
-            merged.set('authorization', fallbackAuthorization)
-            requestInit = { ...init, headers: merged }
-          }
-        }
-        try {
-          return await net.fetch(target, requestInit)
-        } catch (error) {
-          throw normalizeMcpTransportError(error)
-        }
-      }
+      const fetchUrl = createOAuthFetch(serverUrl, fallbackAuthorization)
       const type = typeOverride ?? server.type ?? 'sse'
       if (type === 'streamableHttp') {
         return wrapOAuthTransport(
           new StreamableHTTPClientTransport(serverUrl, {
             fetch: fetchUrl,
             requestInit: { headers: requestHeaders },
-            ...(useOAuth ? { authProvider } : {})
+            ...(useOAuth ? { authProvider, onInsufficientScope: 'throw' as const } : {})
           })
         )
       }
@@ -254,27 +427,13 @@ export async function createExternalMcpConnection({
   }
 
   let callbackServer: CallBackServer | undefined
-  authProvider.prepareAuthorization = async () => {
-    const server = (callbackServer ??= new CallBackServer({
-      port: authProvider.config.callbackPort,
-      path: authProvider.config.callbackPath,
-      events: new EventEmitter()
-    }))
-    try {
-      await server.getServer
-    } catch (error) {
-      if (callbackServer === server) callbackServer = undefined
-      await server.close().catch(() => undefined)
-      const code = (error as NodeJS.ErrnoException)?.code
-      throw new Error(
-        t('settings.mcp.oauth.callback.listen_error', {
-          port: authProvider.config.callbackPort,
-          reason: code ?? (error instanceof Error ? error.message : String(error))
-        }),
-        { cause: error }
-      )
+  authProvider.prepareAuthorization = createOAuthCallbackPreparer(
+    authProvider,
+    () => callbackServer,
+    (next) => {
+      callbackServer = next
     }
-  }
+  )
 
   const releasePendingAuthorization = async (operation: AuthOperation, reason: unknown): Promise<void> => {
     const callback = callbackServer

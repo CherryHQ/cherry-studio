@@ -28,7 +28,10 @@ export interface DiscoverLocalMcpOptions {
   readonly env?: NodeJS.ProcessEnv
   readonly platform?: NodeJS.Platform
   readonly sources?: readonly LocalMcpSource[]
-  readonly existingServers?: readonly Pick<McpServer, 'name' | 'type' | 'command' | 'args' | 'baseUrl'>[]
+  readonly existingServers?: readonly (Pick<McpServer, 'name'> &
+    Partial<Pick<McpServer, 'type' | 'command' | 'args' | 'env' | 'cwd' | 'baseUrl' | 'headers'>> & {
+      manualAuthEnvVars?: readonly string[]
+    })[]
 }
 
 interface NormalizedMcpEntry {
@@ -41,6 +44,7 @@ interface NormalizedMcpEntry {
   readonly cwd?: string
   readonly baseUrl?: string
   readonly headers?: Record<string, string>
+  readonly manualAuthEnvVars?: string[]
 }
 
 function resolveHomePath(rawPath: string | undefined, home: string): string | null {
@@ -175,6 +179,19 @@ function normalizeCodexEntry(name: string, raw: Record<string, unknown>): Normal
 
   const command = normalizeOptionalString(raw.command)
   const baseUrl = normalizeOptionalString(raw.url) ?? normalizeOptionalString(raw.baseUrl)
+  const manualAuthSet = new Set<string>()
+  const bearerTokenEnvVar = normalizeOptionalString(raw.bearer_token_env_var)
+  if (bearerTokenEnvVar) {
+    manualAuthSet.add(bearerTokenEnvVar)
+  }
+  const envHttpHeaders = normalizeStringRecord(raw.env_http_headers)
+  if (envHttpHeaders) {
+    for (const envVar of Object.values(envHttpHeaders)) {
+      const trimmedVar = envVar.trim()
+      if (trimmedVar) manualAuthSet.add(trimmedVar)
+    }
+  }
+  const manualAuthEnvVars = manualAuthSet.size > 0 ? [...manualAuthSet].sort() : undefined
 
   if (command) {
     return {
@@ -184,7 +201,8 @@ function normalizeCodexEntry(name: string, raw: Record<string, unknown>): Normal
       command,
       args: normalizeStringArray(raw.args),
       env: normalizeStringRecord(raw.env),
-      cwd: normalizeOptionalString(raw.cwd)
+      cwd: normalizeOptionalString(raw.cwd),
+      ...(manualAuthEnvVars ? { manualAuthEnvVars } : {})
     }
   }
 
@@ -194,7 +212,8 @@ function normalizeCodexEntry(name: string, raw: Record<string, unknown>): Normal
       description: normalizeOptionalString(raw.description),
       type: 'streamableHttp',
       baseUrl,
-      headers: normalizeStringRecord(raw.http_headers) ?? normalizeStringRecord(raw.headers)
+      headers: normalizeStringRecord(raw.http_headers) ?? normalizeStringRecord(raw.headers),
+      ...(manualAuthEnvVars ? { manualAuthEnvVars } : {})
     }
   }
 
@@ -259,23 +278,59 @@ async function readSourceEntries(source: LocalMcpSource): Promise<NormalizedMcpE
   }
 }
 
+function canonicalizeRecord(record?: Record<string, string>): [string, string][] {
+  if (!record) return []
+  return Object.entries(record).sort(([a], [b]) => a.localeCompare(b))
+}
+
+function canonicalizeUrlForFingerprint(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl)
+    const origin =
+      parsed.origin !== 'null'
+        ? parsed.origin.toLowerCase()
+        : `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}`
+    const pathname = parsed.pathname.length > 1 ? parsed.pathname.replace(/\/+$/, '') : parsed.pathname
+    return `${origin}${pathname || '/'}${parsed.search}`
+  } catch {
+    return rawUrl.replace(/\/+$/, '')
+  }
+}
+
 function buildServerFingerprint(server: {
   type?: McpServer['type']
   command?: string
   args?: string[]
+  env?: Record<string, string>
+  cwd?: string
   baseUrl?: string
+  headers?: Record<string, string>
+  manualAuthEnvVars?: readonly string[]
 }): string | null {
   if (server.type === 'inMemory') return null
   const command = server.command?.trim()
   const baseUrl = server.baseUrl?.trim()
+  const manualAuth = server.manualAuthEnvVars ? [...server.manualAuthEnvVars].sort() : []
 
   if ((server.type === 'stdio' || (!server.type && command && !baseUrl)) && command) {
-    return `stdio|${command}|${(server.args ?? []).join('\0')}`
+    return JSON.stringify([
+      'stdio',
+      command,
+      server.args ?? [],
+      server.cwd?.trim() ?? '',
+      canonicalizeRecord(server.env),
+      manualAuth
+    ])
   }
 
   if (baseUrl) {
     const resolvedType = server.type === 'sse' ? 'sse' : 'streamableHttp'
-    return `${resolvedType}|${baseUrl.replace(/\/+$/, '').toLowerCase()}`
+    return JSON.stringify([
+      resolvedType,
+      canonicalizeUrlForFingerprint(baseUrl),
+      canonicalizeRecord(server.headers),
+      manualAuth
+    ])
   }
 
   return null
@@ -372,9 +427,7 @@ export async function discoverLocalMcpServers(options: DiscoverLocalMcpOptions =
   const existingServers = options.existingServers ?? mcpServerService.list({}).items
 
   const installedFingerprints = new Set<string>()
-  const installedNames = new Set<string>()
   for (const server of existingServers) {
-    installedNames.add(server.name.trim().toLowerCase())
     const fp = buildServerFingerprint(server)
     if (fp) installedFingerprints.add(fp)
   }
@@ -422,7 +475,7 @@ export async function discoverLocalMcpServers(options: DiscoverLocalMcpOptions =
 
   return [...byFingerprint.entries()]
     .map(([fingerprint, { entry, placements }]): LocalMcpCandidate => {
-      const isInstalled = installedFingerprints.has(fingerprint) || installedNames.has(entry.name.toLowerCase())
+      const isInstalled = installedFingerprints.has(fingerprint)
       return {
         id: deriveCandidateId(fingerprint),
         name: entry.name,
@@ -434,6 +487,7 @@ export async function discoverLocalMcpServers(options: DiscoverLocalMcpOptions =
         cwd: entry.cwd,
         baseUrl: entry.baseUrl,
         headers: entry.headers,
+        ...(entry.manualAuthEnvVars?.length ? { manualAuthEnvVars: entry.manualAuthEnvVars } : {}),
         status: isInstalled ? 'installed' : 'available',
         placements
       }

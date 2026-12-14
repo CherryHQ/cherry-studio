@@ -68,7 +68,8 @@ describe('localMcpDiscovery', () => {
           'fs-alias': {
             type: 'stdio',
             command: 'npx',
-            args: ['-y', '@modelcontextprotocol/server-filesystem', '/tmp']
+            args: ['-y', '@modelcontextprotocol/server-filesystem', '/tmp'],
+            env: { NODE_ENV: 'production' }
           },
           linear: {
             url: 'https://mcp.linear.app/sse',
@@ -113,7 +114,8 @@ describe('localMcpDiscovery', () => {
         {
           name: 'existing-linear',
           type: 'sse',
-          baseUrl: 'https://mcp.linear.app/sse'
+          baseUrl: 'https://mcp.linear.app/sse',
+          headers: { Authorization: 'Bearer token' }
         }
       ]
     })
@@ -166,5 +168,81 @@ describe('localMcpDiscovery', () => {
     })
 
     expect(result).toEqual([])
+  })
+
+  it('distinguishes servers by env, cwd, headers, and case-sensitive paths instead of installed name collisions', async () => {
+    const root = await makeTempDir()
+    const claudePath = path.join(root, 'claude.json')
+    const codexPath = path.join(root, 'codex.toml')
+
+    await fs.promises.writeFile(
+      claudePath,
+      JSON.stringify({
+        mcpServers: {
+          filesystem: {
+            command: 'npx',
+            args: ['mcp-fs'],
+            env: { ROOT: '/work/b' },
+            cwd: '/work/b'
+          },
+          mixedCaseA: {
+            type: 'streamableHttp',
+            url: 'https://API.Example.com/Mcp/Alpha?Env=Prod',
+            headers: { 'X-Tenant': 'alpha' }
+          },
+          mixedCaseB: {
+            type: 'streamableHttp',
+            url: 'https://api.example.com/mcp/alpha?Env=Prod',
+            headers: { 'X-Tenant': 'alpha' }
+          }
+        }
+      })
+    )
+
+    await fs.promises.writeFile(
+      codexPath,
+      [
+        '[mcp_servers.filesystem]',
+        'command = "npx"',
+        'args = ["mcp-fs"]',
+        'cwd = "/work/a"',
+        '[mcp_servers.filesystem.env]',
+        'ROOT = "/work/a"',
+        '',
+        '[mcp_servers.secureApi]',
+        'url = "https://api.example.com/v1"',
+        'bearer_token_env_var = "CODEX_API_TOKEN"',
+        '[mcp_servers.secureApi.env_http_headers]',
+        'X-Workspace = "CODEX_WORKSPACE_KEY"'
+      ].join('\n')
+    )
+
+    const result = await discoverLocalMcpServers({
+      home: root,
+      sources: [
+        { id: 'claude', name: 'Claude Code', configPath: claudePath, format: 'json-mcpServers' },
+        { id: 'codex', name: 'Codex', configPath: codexPath, format: 'codex-toml' }
+      ],
+      existingServers: [
+        // Same name "filesystem" with different command does NOT suppress import.
+        { name: 'filesystem', type: 'stdio', command: 'other-cmd' },
+        // Same baseUrl without the Codex manual env auth headers does NOT suppress secureApi.
+        { name: 'secureApi', type: 'streamableHttp', baseUrl: 'https://api.example.com/v1' },
+        // Different header value does NOT match mixedCaseA.
+        {
+          name: 'mixedCaseA',
+          type: 'streamableHttp',
+          baseUrl: 'https://api.example.com/Mcp/Alpha?Env=Prod',
+          headers: { 'X-Tenant': 'other' }
+        }
+      ]
+    })
+
+    // None of these collapse into each other or match the mismatched installed servers.
+    expect(result).toHaveLength(5)
+    expect(result.every((item) => item.status === 'available')).toBe(true)
+
+    const secureApi = result.find((item) => item.name === 'secureApi')
+    expect(secureApi?.manualAuthEnvVars).toEqual(['CODEX_API_TOKEN', 'CODEX_WORKSPACE_KEY'])
   })
 })
