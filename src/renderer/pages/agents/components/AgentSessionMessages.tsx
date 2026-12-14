@@ -209,7 +209,7 @@ const AgentSessionMessages = ({
     navigateToForkSource,
     scrollToBottomOnSend: true,
     messageNavigation,
-    workspacePath: workspacePath ?? session?.workspace?.path,
+    workspacePath: workspacePath ?? (session ? (session.environment?.path ?? session.workspace?.path) : undefined),
     messageTail,
     afterMessages
   })
