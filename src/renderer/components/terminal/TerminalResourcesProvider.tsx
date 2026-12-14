@@ -97,13 +97,37 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
     refreshInterval: visible ? 2000 : 0
   })
   useIpcOn('agent.workspace.cleanup_changed', () => void cleanup.mutate())
-  const observeCall = useCallback(() => {
-    setLiveCalls((count) => count + 1)
-    return () => {
-      setLiveCalls((count) => count - 1)
-      if (currentSession.current === sessionId && present.current) void mutate()
-    }
-  }, [sessionId, mutate])
+  const completeList = useRef(false)
+  completeList.current = !!data && !data.truncated
+  const queuedRefresh = useRef<string | null>(null)
+  const observeCall = useCallback(
+    (toolCallId: string, toolTaskId: string, running: boolean) => {
+      // Lazy timelines can mount many settled cards after the initial list request.
+      const refresh = () => {
+        if (queuedRefresh.current === sessionId || currentSession.current !== sessionId) return
+        queuedRefresh.current = sessionId
+        queueMicrotask(() => {
+          if (queuedRefresh.current !== sessionId) return
+          queuedRefresh.current = null
+          if (currentSession.current === sessionId && present.current) void mutate()
+        })
+      }
+      if (!running) {
+        if (
+          completeList.current &&
+          !observed.current.some((item) => item.toolCallId === toolCallId && item.toolTaskId === toolTaskId)
+        )
+          refresh()
+        return
+      }
+      setLiveCalls((count) => count + 1)
+      return () => {
+        setLiveCalls((count) => count - 1)
+        refresh()
+      }
+    },
+    [sessionId, mutate]
+  )
   const resources = data?.resources ?? []
   observed.current = resources
   useEffect(() => {
