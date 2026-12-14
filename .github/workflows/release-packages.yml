@@ -14,6 +14,7 @@ on:
       - "packages/file-preview/**"
       - "packages/remote-protocol/**"
       - "packages/remote-transport/**"
+      - "packages/gen-ui-protocol/**"
   workflow_dispatch:
 
 concurrency:

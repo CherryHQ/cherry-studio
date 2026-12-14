@@ -17,6 +17,7 @@ import { getTitleBarOverlay, syncTitleBarOverlayWithTheme } from '@main/core/win
 import { WindowType } from '@main/core/window/types'
 import { isMiniAppPartition } from '@main/features/miniApp/runtime/partition'
 import { t } from '@main/i18n'
+import { desktopRegionService } from '@main/services/DesktopRegionService'
 import { openRequestPath } from '@main/services/file'
 import { fitMainWindowBounds, resolveMainWindowOptions } from '@main/services/mainWindowBounds'
 import { openTabInMainWindow, resetMainRendererTabAttachDelivery } from '@main/services/mainWindowNavigation'
@@ -28,8 +29,7 @@ import {
 } from '@main/utils/agentWebviewRequest'
 import { isAllowedHtmlArtifactRequest } from '@main/utils/htmlArtifactRequest'
 import { getWindowsBackgroundMaterial, replaceDevtoolsFont } from '@main/utils/windowUtil'
-import type { InputFor } from '@shared/ipc/types'
-import { IpcChannel } from '@shared/IpcChannel'
+import type { InputFor, WindowId } from '@shared/ipc/types'
 import type { MainWindowInitData } from '@shared/types/mainWindow'
 import { normalizeBrowserEntryUrl, normalizeBrowserUrl } from '@shared/utils/browserUrl'
 import { resolveSafeExternalUrl } from '@shared/utils/externalUrlSafety'
@@ -52,7 +52,7 @@ type MainStartupState = InputFor<'window.main.report_startup_state'>
 
 @Injectable('MainWindowService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['WindowManager', 'DesktopRegionService'])
+@DependsOn(['WindowManager'])
 export class MainWindowService extends BaseService {
   private readonly _onMainWindowCreated: Emitter<BrowserWindow>
   public readonly onMainWindowCreated: Event<BrowserWindow>
@@ -64,6 +64,7 @@ export class MainWindowService extends BaseService {
   // should NOT touch this field — use WindowManager.broadcastToType() / showMainWindow()
   // / getWindowsByType().
   private mainWindow: BrowserWindow | null = null
+  private hiddenToTrayWindow: BrowserWindow | null = null
   private lastRendererProcessCrashTime: number = 0
   private readonly agentDevPreviewRequestPolicy = new AgentDevPreviewRequestPolicy()
   private readonly agentHtmlArtifactRequestPolicy = new AgentHtmlArtifactRequestPolicy()
@@ -112,6 +113,7 @@ export class MainWindowService extends BaseService {
     this.registerDisposable(
       windowManager.onWindowCreatedByType(WindowType.Main, ({ window }) => {
         this.mainWindow = window
+        this.hiddenToTrayWindow = null
         this.setupMainWindow(window)
         this._onMainWindowCreated.fire(window)
         // Tab attach delivery is only valid while the renderer's listener is
@@ -126,13 +128,13 @@ export class MainWindowService extends BaseService {
     this.registerDisposable(
       windowManager.onWindowDestroyedByType(WindowType.Main, () => {
         this.mainWindow = null
+        this.hiddenToTrayWindow = null
         resetMainRendererTabAttachDelivery()
       })
     )
 
     this.registerWindowShortcuts()
     this.registerContextMenu()
-    this.registerIpcHandlers()
   }
 
   private registerWindowShortcuts() {
@@ -177,6 +179,7 @@ export class MainWindowService extends BaseService {
   }
 
   protected async onDestroy() {
+    this.hiddenToTrayWindow = null
     this._onMainWindowCreated.dispose()
   }
 
@@ -186,12 +189,6 @@ export class MainWindowService extends BaseService {
       throw new Error('Main window does not exist or has been destroyed')
     }
     return mainWindow
-  }
-
-  private registerIpcHandlers() {
-    this.ipcHandle(IpcChannel.App_QuoteToMain, (event, text: string) => {
-      this.quoteToMainWindow(text, event.sender)
-    })
   }
 
   /** Set the main window's minimum size (window.main.set_minimum_size). */
@@ -520,7 +517,7 @@ export class MainWindowService extends BaseService {
     })
     if (response === 0) {
       await shell.openExternal(
-        application.get('DesktopRegionService').getEdition() === 'cn'
+        desktopRegionService.getEdition() === 'cn'
           ? 'https://cherryai.com.cn/download'
           : 'https://cherryai.com/download'
       )
@@ -609,7 +606,11 @@ export class MainWindowService extends BaseService {
     main.webContents.on('did-fail-load', onLoadError)
     main.webContents.on('preload-error', onPreloadError)
     main.once('closed', onClosed)
-    if (application.startupPanel) main.once('show', () => application.dismissStartupPanel())
+    if (application.startupPanel) {
+      // Tray launches keep Main hidden, so dismiss the completed upgrade panel before Dock sync.
+      if (launch === 'tray') application.dismissStartupPanel()
+      else main.once('show', () => application.dismissStartupPanel())
+    }
     main.once('ready-to-show', () => {
       drawable = true
       if (this.pendingMainContent?.window === main) update()
@@ -652,6 +653,9 @@ export class MainWindowService extends BaseService {
     if (isWin) {
       const restoreOpacity = () => {
         if (!mainWindow.isDestroyed()) {
+          if (this.hiddenToTrayWindow === mainWindow) {
+            this.hiddenToTrayWindow = null
+          }
           mainWindow.setOpacity(1)
           mainWindow.setSkipTaskbar(false)
         }
@@ -882,14 +886,28 @@ export class MainWindowService extends BaseService {
         this.pushMainWindowInitData(initData)
         return
       }
+      const isMinimized = mainWindow.isMinimized()
+      const wasHiddenToTray = this.hiddenToTrayWindow === mainWindow
+      if (wasHiddenToTray) {
+        this.hiddenToTrayWindow = null
+      }
+      const minimumSize = isWin && isMinimized && wasHiddenToTray ? mainWindow.getMinimumSize() : undefined
+      if (minimumSize) {
+        // Avoid applying the minimum at the wrong DPI during Windows tray recovery.
+        mainWindow.setMinimumSize(0, 0)
+      }
       // Repair tray appearance before exposing the window; listeners cover out-of-band restores.
       if (isWin) {
         mainWindow.setOpacity(1)
         mainWindow.setSkipTaskbar(false)
       }
-      if (mainWindow.isMinimized()) {
+      if (isMinimized) {
         mainWindow.restore()
         if (isWin) mainWindow.show()
+        if (minimumSize) {
+          const [width, height] = minimumSize
+          mainWindow.setMinimumSize(width, height)
+        }
         mainWindow.focus()
         if (isMac) app.focus({ steal: true })
         this.pushMainWindowInitData(initData)
@@ -995,45 +1013,43 @@ export class MainWindowService extends BaseService {
     win.setSkipTaskbar(true)
     win.minimize()
     win.hide()
+    this.hiddenToTrayWindow = win
   }
 
   /**
    * Quote text into the window that asked for it, or into the main window.
    * @param text Raw, unformatted text
-   * @param sourceWebContents The IPC caller. When it belongs to a window with its own composer
+   * @param sourceWindowId The IPC caller's window. When that window has its own composer
    *   (a detached SubWindow or a selection agent window), the quote lands in that composer;
    *   every other caller (main window, selection toolbar, …) quotes into the main window.
    */
-  public quoteToMainWindow(text: string, sourceWebContents?: Electron.WebContents): void {
+  public quoteToMainWindow(text: string, sourceWindowId?: WindowId | null): void {
     // Track the intended landing spot so a failure log names the right window:
     // quotes either go to a detached SubWindow (identified by id) or fall back
     // to the main window — debugging them requires telling the two paths apart.
     let quoteTarget = 'main window'
     try {
-      const sourceWindow = this.resolveQuoteSourceWindow(sourceWebContents)
-      if (sourceWindow) {
-        quoteTarget = `source window ${sourceWindow.id}`
-        // The source window already has a composer mounted with the same App_QuoteToMain
-        // listener, so sending here inserts the quote into that window.
+      const ipcApi = application.get('IpcApiService')
+      const composerWindowId = this.resolveQuoteSourceWindowId(sourceWindowId)
+      if (composerWindowId) {
+        quoteTarget = `source window ${composerWindowId}`
+        // The source window already has a composer mounted with the same
+        // `window.quote_received` listener, so sending here inserts the quote into that window.
         // Deliberately no Dock-visibility side effects: quoting into a detached
         // window must not undo the user's close-to-tray choice (macOS keeps the
         // Dock icon hidden while Main stays hidden; the tray still shows the app).
-        sourceWindow.webContents.send(IpcChannel.App_QuoteToMain, text)
+        ipcApi.send(composerWindowId, 'window.quote_received', text)
         return
       }
 
       this.showMainWindow()
 
       const mainWindow = this.mainWindow
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        setTimeout(() => {
-          // Re-check at fire time: the window can be destroyed during the 100ms
-          // gap (e.g. user quits via tray), and sending to destroyed webContents
-          // would throw outside the enclosing try/catch.
-          if (!mainWindow.isDestroyed()) {
-            mainWindow.webContents.send(IpcChannel.App_QuoteToMain, text)
-          }
-        }, 100)
+      const mainWindowId = mainWindow && application.get('WindowManager').getWindowId(mainWindow)
+      if (mainWindowId) {
+        // `send` re-checks at fire time: the window can be destroyed during the 100ms
+        // gap (e.g. user quits via tray), and it skips a gone or destroyed window.
+        setTimeout(() => ipcApi.send(mainWindowId, 'window.quote_received', text), 100)
       }
     } catch (error) {
       logger.error(`Failed to quote to ${quoteTarget}:`, error as Error)
@@ -1041,18 +1057,16 @@ export class MainWindowService extends BaseService {
   }
 
   /**
-   * Resolve the BrowserWindow that hosts a quote IPC sender, when it is a window with its own
+   * Resolve the id of the window that sent a quote request, when it is a window with its own
    * composer. Returns null otherwise — including when that window is already destroyed — so
    * callers need no further liveness check on the result.
    */
-  private resolveQuoteSourceWindow(sourceWebContents?: Electron.WebContents): BrowserWindow | null {
-    if (!sourceWebContents) return null
-    const windowManager = application.get('WindowManager')
-    const sourceWindowId = windowManager.getWindowIdByWebContents(sourceWebContents)
+  private resolveQuoteSourceWindowId(sourceWindowId?: WindowId | null): WindowId | null {
     if (!sourceWindowId) return null
+    const windowManager = application.get('WindowManager')
     const sourceWindowType = windowManager.getWindowType(sourceWindowId)
     if (sourceWindowType !== WindowType.SubWindow && sourceWindowType !== WindowType.SelectionAgent) return null
     const sourceWindow = windowManager.getWindow(sourceWindowId)
-    return sourceWindow && !sourceWindow.isDestroyed() ? sourceWindow : null
+    return sourceWindow && !sourceWindow.isDestroyed() ? sourceWindowId : null
   }
 }

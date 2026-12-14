@@ -3,6 +3,11 @@ import { createHash } from 'node:crypto'
 import * as z from 'zod'
 
 import {
+  isAllowApprovalDecision,
+  ToolApprovalOptionSchema,
+  type ToolApprovalOption
+} from '@cherrystudio/agent-runtime/tools'
+import {
   type AgentInteraction,
   type AgentInteractionResponse,
   type AgentInteractionSummary,
@@ -26,15 +31,18 @@ import {
   elicitationChoices,
   elicitationValidator
 } from '@shared/ai/elicitation'
-import { getLocalAcpToolDisplayName, isLocalAllowDecision, LocalPermissionOptionsSchema } from '@shared/ai/localAgent'
 import { InterviewActionSchema, type NativeQuestionReply } from '@shared/ai/nativeInteraction'
 import { getPermissionRiskEffects } from '@shared/ai/permissionRisk'
+import { readCherryCallMeta } from '@shared/data/types/uiParts'
+
+import { formatRemoteExternalToolName } from './agentQueries'
 
 type InteractionStatus = AgentInteractionSummary['status']
 type Submit = Extract<AgentInteractionResponse, { kind: 'submit' }>
 
 const question = questionInputSchema.shape.questions.element.extend({
   id: z.string().optional(),
+  allowCustomAnswer: z.boolean().optional(),
   options: z.array(
     questionInputSchema.shape.questions.element.shape.options.element.extend({ id: z.string().optional() })
   )
@@ -86,6 +94,7 @@ const internalArgs = new Set([
   'availableDecisions',
   'commandPolicy',
   'cherryApprovalExecution',
+  'externalTool',
   'localAcpTool',
   'risk'
 ])
@@ -113,18 +122,21 @@ export function describeInteraction(
   identity: Pick<AgentInteraction, 'interactionId' | 'revision' | 'executionId' | 'toolCallId' | 'status'>,
   toolName: string | undefined,
   input: unknown,
-  commandPolicy?: ReturnType<typeof interactionCommandPolicy>
+  commandPolicy?: ReturnType<typeof interactionCommandPolicy>,
+  providerMetadata?: unknown
 ) {
   const preview = identity.status === 'pending' ? previewAgentConfigChange(identity.interactionId) : undefined
   const sanitizedPreview = preview?.ok ? stripUndefined(preview) : undefined
   const form =
-    identity.status === 'pending' ? projectInteractionForm(toolName, input, preview, commandPolicy) : undefined
+    identity.status === 'pending'
+      ? projectInteractionForm(toolName, input, preview, commandPolicy, providerMetadata)
+      : undefined
   const resolvedToolName = toolName?.slice(0, 1024).toWellFormed()
   const summary: AgentInteractionSummary = {
     ...identity,
     kind: interactionKind(toolName),
     ...(resolvedToolName !== undefined && { toolName: resolvedToolName }),
-    summary: (toolName ? getLocalAcpToolDisplayName(toolName, input) : t('remote.interaction.tool'))
+    summary: (toolName ? formatRemoteExternalToolName(toolName, input, providerMetadata) : t('remote.interaction.tool'))
       .slice(0, 2048)
       .toWellFormed(),
     hasForm: Boolean(form),
@@ -155,12 +167,20 @@ function recordOf(input: unknown): Record<string, unknown> {
   return input && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>) : {}
 }
 
-function permissionOptions(input: unknown) {
-  return LocalPermissionOptionsSchema.safeParse(input).data?.localPermissionOptions ?? []
+const LegacyPermissionOptionsSchema = z.object({
+  localPermissionOptions: z.array(ToolApprovalOptionSchema)
+})
+
+function permissionOptions(input: unknown, providerMetadata?: unknown): ToolApprovalOption[] {
+  const canonical = readCherryCallMeta({ callProviderMetadata: providerMetadata })?.approval?.options
+  if (canonical?.length) return canonical
+  return LegacyPermissionOptionsSchema.safeParse(input).data?.localPermissionOptions ?? []
 }
 
 function approvalBlocks(input: Record<string, unknown>): InteractionBlock[] {
-  const display = { ...recordOf(input.localAcpTool), ...input }
+  const external = recordOf(input.externalTool ?? input.localAcpTool)
+  const hasDirectArgs = Object.keys(input).some((key) => !internalArgs.has(key) && input[key] !== undefined)
+  const display = hasDirectArgs ? input : { ...external, ...input }
   const blocks: InteractionBlock[] = []
   const entries: [string, unknown][] = []
   for (const [key, value] of Object.entries(display)) {
@@ -279,7 +299,8 @@ export function projectInteractionForm(
   toolName: string | undefined,
   rawInput: unknown,
   configPreview?: AgentConfigChangePreview,
-  commandPolicy?: ReturnType<typeof interactionCommandPolicy>
+  commandPolicy?: ReturnType<typeof interactionCommandPolicy>,
+  providerMetadata?: unknown
 ): InteractionForm | undefined {
   if (!toolName) return undefined
   if (interactionKind(toolName) === 'question') {
@@ -319,7 +340,7 @@ export function projectInteractionForm(
         label: option.label,
         ...(option.description !== undefined && { description: option.description })
       })),
-      customText: { mode: 'note' }
+      ...(item.allowCustomAnswer !== false && { customText: { mode: 'note' } })
     }))
     const stepper = fields.length > 1
     const subtitle = !stepper ? input.questions[0]?.header || undefined : undefined
@@ -347,7 +368,7 @@ export function projectInteractionForm(
   }
 
   const input = recordOf(rawInput)
-  const options = permissionOptions(input)
+  const options = permissionOptions(input, providerMetadata)
   if (Object.hasOwn(input, 'localPermissionOptions') && !options.length) return undefined
   const notices: InteractionNotice[] = []
   const policy = commandPolicy ?? commandPolicySchema.safeParse(input.commandPolicy).data
@@ -371,12 +392,12 @@ export function projectInteractionForm(
   const primary =
     options.find((option) => option.decision === 'accept') ??
     options.find((option) => option.decision === 'acceptForSession') ??
-    options.find((option) => isLocalAllowDecision(option.decision))
+    options.find((option) => isAllowApprovalDecision(option.decision))
   const dismissActionId = options.length ? options.find((option) => option.decision === 'cancel')?.optionId : 'deny'
   return {
     version: 1,
     formType: configPreview?.ok ? 'config-change' : options.length ? 'local-permission' : 'tool-approval',
-    title: getLocalAcpToolDisplayName(toolName, rawInput),
+    title: formatRemoteExternalToolName(toolName, rawInput, providerMetadata),
     blocks: configPreview?.ok ? configPreviewBlocks(configPreview) : approvalBlocks(input),
     ...(notices.length > 0 && { notices }),
     fields: [
@@ -404,7 +425,7 @@ export function projectInteractionForm(
             tone:
               option === primary
                 ? 'primary'
-                : isLocalAllowDecision(option.decision) || option.decision === 'cancel'
+                : isAllowApprovalDecision(option.decision) || option.decision === 'cancel'
                   ? 'secondary'
                   : 'destructive',
             submitMode: 'always',
@@ -536,12 +557,17 @@ export function resolveInteractionSubmission(
   }
 
   const option = permissionOptions(rawInput).find(({ optionId }) => optionId === actionId)
-  const approved = option ? isLocalAllowDecision(option.decision) : actionId === 'allow'
+  const approved = option
+    ? isAllowApprovalDecision(option.decision)
+    : form.formType === 'local-permission'
+      ? !chosen.isDismiss && chosen.tone !== 'destructive'
+      : actionId === 'allow'
   const reason = Object.hasOwn(values, 'reason') ? values.reason : undefined
   if (reason !== undefined && (typeof reason !== 'string' || reason.length > 4096)) invalidField('reason')
+  const selectedOptionId = option?.optionId ?? (form.formType === 'local-permission' ? chosen.id : undefined)
   return {
     ...(approved ? { approved } : denial(typeof reason === 'string' ? reason.trim() || undefined : undefined)),
-    ...(option && { updatedInput: { localPermissionOption: option.optionId } })
+    ...(selectedOptionId !== undefined && { updatedInput: { localPermissionOption: selectedOptionId } })
   }
 }
 

@@ -127,6 +127,7 @@ describe('remote skills MCP tools', () => {
     })
     const interactions = createPiInteractionPorts({
       input: { sessionId, agentId, modelId: 'test::model' },
+      root: () => thread,
       approval: {
         sessionId,
         workspacePath: '/tmp',

@@ -16,6 +16,7 @@ export const PluginMetadataSchema = z.object({
   tools: z.array(z.string()).optional(), // from frontmatter (for agents and skills)
   context: z.string().optional(), // skill execution context (for example, "fork")
   agent: z.string().optional(), // subagent selected by a forked skill
+  disableModelInvocation: z.boolean().optional(),
 
   // Organization
   category: z.string(), // derived from parent folder name

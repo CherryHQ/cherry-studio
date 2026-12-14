@@ -1,3 +1,5 @@
+import * as z from 'zod'
+
 import type { AcpCliOptions } from '@cherrystudio/agent-runtime-acp/profile'
 import { ampCli } from '@cherrystudio/agent-runtime-amp-acp/cli'
 import { antigravityCli } from '@cherrystudio/agent-runtime-antigravity-acp/cli'
@@ -41,7 +43,21 @@ import {
 import type { CompactionSummaryCapability } from '@shared/ai/compaction'
 import type { PromptSuggestionCapability } from '@shared/ai/promptSuggestion'
 
+import { CodeCli } from '../../types/codeCli'
+
 export type LocalAgentProtocol = 'acp' | 'claude' | 'codex' | 'cursor'
+
+export const LocalRuntimeModelPickerCapabilitiesSchema = z.strictObject({
+  hideWhenCurrentOnly: z.boolean().optional(),
+  ignoreLiveModelsInCatalogPicker: z.boolean().optional()
+})
+
+export const LocalRuntimeCapabilitiesSchema = z.strictObject({
+  supportsSessionRestoreCheck: z.boolean(),
+  requiresActiveModelForSubscriptionUsage: z.boolean().optional(),
+  modelPicker: LocalRuntimeModelPickerCapabilitiesSchema.optional()
+})
+export type LocalRuntimeCapabilities = z.infer<typeof LocalRuntimeCapabilitiesSchema>
 
 type LocalAgentCliOptions = CliPresetOptions & AcpCliOptions
 
@@ -59,6 +75,9 @@ export type LocalAgentPreset = (LocalCliAgentPreset | CursorPreset) & {
   skillCommands: LocalAgentSkillCommands
   compactionSummary: CompactionSummaryCapability
   promptSuggestion: PromptSuggestionCapability
+  supportsSessionRestoreCheck?: boolean
+  requiresActiveModelForSubscriptionUsage?: boolean
+  modelPicker?: z.infer<typeof LocalRuntimeModelPickerCapabilitiesSchema>
 }
 
 const ACP_PROMPT_SUGGESTION_UNAVAILABLE = {
@@ -76,7 +95,8 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     ...claudeCli,
     compactionSummary: 'available',
     skillCommands: { source: 'sdk', invocation: 'slash' },
-    promptSuggestion: { source: 'sdk' }
+    promptSuggestion: { source: 'sdk' },
+    supportsSessionRestoreCheck: false
   },
   {
     ...codexCli,
@@ -85,7 +105,8 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     promptSuggestion: {
       source: 'unavailable',
       reason: 'Codex App Server exposes no native prompt suggestion protocol'
-    }
+    },
+    supportsSessionRestoreCheck: false
   },
   {
     ...copilotCli,
@@ -97,13 +118,15 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     ...minimaxCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'acp', invocation: 'slash' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    requiresActiveModelForSubscriptionUsage: true
   },
   {
     ...cursorPreset,
     compactionSummary: 'available',
     skillCommands: { source: 'workspace', invocation: 'namespaced' },
-    promptSuggestion: { source: 'unavailable', reason: 'Cursor SDK exposes no native prompt suggestion API' }
+    promptSuggestion: { source: 'unavailable', reason: 'Cursor SDK exposes no native prompt suggestion API' },
+    supportsSessionRestoreCheck: true
   },
   {
     ...kimiCli,
@@ -115,7 +138,8 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     ...qwenCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'acp', invocation: 'slash' },
-    promptSuggestion: { source: 'acp' }
+    promptSuggestion: { source: 'acp' },
+    modelPicker: { hideWhenCurrentOnly: true, ignoreLiveModelsInCatalogPicker: true }
   },
   {
     ...openCodeCli,
@@ -176,6 +200,11 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     compactionSummary: 'if-reported',
     skillCommands: { source: 'cli', invocation: 'slash' },
     promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    modelConfig: { tool: 'kilo', target: 'kilo-config', overrides: ['KILO_CONFIG', 'KILO_CONFIG_CONTENT'] },
+    modelSupport: {
+      endpoints: ['anthropic-messages', 'google-generate-content', 'openai-chat-completions', 'openai-responses']
+    },
+    launchBinding: { kind: 'config-content', variable: 'KILO_CONFIG_CONTENT' },
     permissionMode: {
       values: { code: 'default', plan: 'plan' },
       workflowValues: { ask: 'read-only', debug: 'work', orchestrator: 'work' }
@@ -421,4 +450,16 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
 
 export function getLocalAgentPreset(presetId: string | undefined): LocalAgentPreset | undefined {
   return LOCAL_AGENT_PRESETS.find((preset) => preset.id === presetId)
+}
+
+const CODE_CLI_VALUES: ReadonlySet<string> = new Set(Object.values(CodeCli))
+
+export function getLocalAgentCliToolId(presetId: string | undefined): CodeCli | undefined {
+  const preset = getLocalAgentPreset(presetId)
+  if (!preset || !('legacyCliId' in preset) || typeof preset.legacyCliId !== 'string') return undefined
+  return CODE_CLI_VALUES.has(preset.legacyCliId) ? (preset.legacyCliId as CodeCli) : undefined
+}
+
+export function resolveLocalAgentIconId(presetId: string | undefined): string | undefined {
+  return getLocalAgentCliToolId(presetId) ?? getLocalAgentPreset(presetId)?.id
 }

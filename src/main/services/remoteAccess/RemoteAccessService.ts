@@ -30,6 +30,7 @@ import { isOfficialRelayOrigin } from '@shared/utils/officialRelay'
 
 import { RemoteAgentHub } from './agentJournal'
 import { loadDesktopIdentity } from './deviceIdentity'
+import { clearLocalAgentModelCache } from './localAgentModels'
 import { answerP2p } from './p2pConnection'
 import { type OfficialRelayRoute, type RelayAdmissionFailure } from './relayAdmission'
 import { maintainRelayConnection } from './relayConnection'
@@ -185,6 +186,7 @@ export class RemoteAccessService extends BaseService {
       for (const [stream, entry] of this.connections) {
         this.terminate(stream, entry, 1001, 'Service stopping')
       }
+      clearLocalAgentModelCache()
       this.advertisementRefresh = this.sweepTimer = undefined
     })
   }
@@ -193,6 +195,7 @@ export class RemoteAccessService extends BaseService {
     this.relayController?.abort()
     this.closeIngress()
     for (const [stream, entry] of this.connections) this.terminate(stream, entry, 1001, 'Service stopping')
+    clearLocalAgentModelCache()
   }
 
   /** Gateway pushes its actual listener; temporary local API leases never enable discovery. */

@@ -55,7 +55,9 @@ import type {
   PiDurableThreadHandle
 } from '@cherrystudio/agent-runtime-pi-durable'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { fileEntryTable } from '@data/db/schemas/file'
@@ -63,6 +65,7 @@ import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
+import { savedChildView } from '@data/services/agentSessionChildArchive'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx, readAgentSessionMessagePartIdsTx } from '@data/services/agentSessionMessageTree'
@@ -73,7 +76,6 @@ import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDe
 import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
-import { savedChildView } from '@main/ai/agentSession/childArchive'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
 import { createDurableBackend, openDurableStorage } from '@main/ai/agentSession/durableNativeContext'
 import { AgentSessionForkOperations } from '@main/ai/agentSession/fork/AgentSessionForkOperations'
@@ -91,9 +93,13 @@ import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards
 import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { ConversationImportService } from '@main/services/conversationImport/ConversationImportService'
+import * as commandResolver from '@main/utils/commandResolver'
 import { getShellEnv } from '@main/utils/shellEnv'
 // oxlint-disable-next-line no-restricted-imports -- Run the renderer reducer against real Main and native events in the integration test.
 import { MessageProjectionService } from '@renderer/services/aiTransport/MessageProjectionService'
+import { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY } from '@shared/ai/agentSessionContextUsage'
+import { AGENT_SESSION_FOLLOWUPS_CACHE_KEY } from '@shared/ai/agentSessionFollowups'
+import { AGENT_SESSION_GOAL_CACHE_KEY } from '@shared/ai/agentSessionGoal'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { McpServerSchema } from '@shared/data/types/mcpServer'
@@ -109,7 +115,7 @@ import { prepareClaudeBranch } from '../claudeCode/claudeContext'
 import { listCursorSkillCommands } from '../cursor/cursorSkillCommands'
 import { registerRuntimeDrivers } from '../registerDrivers'
 import { runtimeDriverRegistry } from '../registry'
-import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
+import type { AgentRuntimeConnection, AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { allocateDurableBackendTx, prepareDurableBranch, reserveDurableBranchTx } from './durableContext'
 import { prepareDurableDesktop } from './durableDesktop'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
@@ -233,11 +239,7 @@ describe('desktop Pi Durable connection', () => {
     directory = await realpath(tempDir('desktop-pi'))
     vi.mocked(application.getPath).mockImplementation((key, file) => {
       const dir = join(directory, key)
-      if (
-        key !== 'external.pi.settings_file' &&
-        key !== 'feature.agents.pi.sessions' &&
-        key !== 'feature.backup.restore.file'
-      )
+      if (!existsSync(dir) && key !== 'feature.agents.pi.sessions' && key !== 'feature.backup.restore.file')
         mkdirSync(dir, { recursive: true })
       return file ? join(dir, file) : dir
     })
@@ -1973,9 +1975,13 @@ describe('desktop Pi Durable connection', () => {
   })
 
   it.runIf(process.platform === 'win32')(
-    'runs PowerShell file commands with Unicode paths and preserves the configured PATH',
+    'runs PowerShell with Unicode paths and the configured PATH despite an invalid standalone Pi shell',
     { tags: ['native/windows'] },
     async () => {
+      const externalSettings = join(directory, 'external.pi.settings_file')
+      const settings = JSON.stringify({ shellPath: 'powershell.exe' })
+      writeFileSync(externalSettings, settings)
+      vi.spyOn(commandResolver, 'autoDiscoverGitBash').mockReturnValue(null)
       const binDirectory = join(directory, 'test bin')
       mkdirSync(binDirectory)
       writeFileSync(join(binDirectory, 'cherry-path-probe.cmd'), '@echo off\r\necho PATH probe succeeded\r\n')
@@ -2014,6 +2020,7 @@ describe('desktop Pi Durable connection', () => {
       expect(JSON.stringify(output)).toContain('PATH probe succeeded')
       expect(JSON.stringify(output)).toContain('PowerShell 正常')
       expect(output).toMatchObject({ state: 'output-available' })
+      expect(readFileSync(externalSettings, 'utf8')).toBe(settings)
     }
   )
 
@@ -2192,24 +2199,34 @@ describe('desktop Pi Durable connection', () => {
     }
   })
 
-  it('confirms a written summary for standalone compaction of a longer conversation', async () => {
-    mocks.binding.mockImplementation(async () =>
-      createTestBinding({ model: { ...MODEL, contextWindow: 1_000_000 }, stream: script.model })
-    )
-    setScript([assistantReply('First answer'), assistantReply('Second answer'), assistantReply('Compacted history')])
-    const { connection, events } = await connect()
-    await connection.send({ message: message('Original objective') })
-    await done(events)
-    events.length = 0
-    await connection.send({ message: message('Recent context '.repeat(8000)) })
-    await done(events)
+  it.each([
+    { modelLimit: 0, summaryBudget: 13_107 },
+    { modelLimit: 4096, summaryBudget: 4096 }
+  ])(
+    'writes a standalone compaction summary with a model limit of $modelLimit',
+    async ({ modelLimit, summaryBudget }) => {
+      mocks.binding.mockImplementation(async () =>
+        createTestBinding({
+          model: { ...MODEL, contextWindow: 1_000_000, maxTokens: modelLimit },
+          stream: script.model
+        })
+      )
+      setScript([assistantReply('First answer'), assistantReply('Second answer'), assistantReply('Compacted history')])
+      const { connection, events } = await connect()
+      await connection.send({ message: message('Original objective') })
+      await done(events)
+      events.length = 0
+      await connection.send({ message: message('Recent context '.repeat(8000)) })
+      await done(events)
 
-    await expect(connection.compact!()).resolves.toEqual({
-      status: 'confirmed',
-      value: { compacted: true, summary: 'Compacted history' }
-    })
-    expect(script.calls).toHaveLength(3)
-  })
+      await expect(connection.compact!()).resolves.toEqual({
+        status: 'confirmed',
+        value: { compacted: true, summary: 'Compacted history' }
+      })
+      expect(script.calls).toHaveLength(3)
+      expect(script.calls[2].maxTokens).toBe(summaryBudget)
+    }
+  )
 
   it('shows an unchanged-history reply when manual compaction has no summary to commit', async () => {
     const { connection, events } = await connect()
@@ -2625,6 +2642,88 @@ describe('desktop Pi Durable connection', () => {
     expect(events.filter((event) => event.type === 'error')).toEqual([])
     expect(approvals()).toHaveLength(asksForWrite ? 2 : 1)
     expect(readFileSync(join(directory, 'after-switch.txt'), 'utf8')).toBe('written')
+  })
+
+  it('releases a parked write approval when switching default → bypassPermissions mid-turn', async () => {
+    snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'default' }
+    setScript([
+      assistantReply([toolCallPart('write-1', 'write', { path: 'durable-released.txt', content: 'ok' })], 'toolUse'),
+      assistantReply('durable write completed')
+    ])
+    const { connection, events } = await connect()
+    await connection.send({ message: message('write file') })
+    const approvals = () => events.filter((event) => event.type === 'tool-approval-request')
+    await expect.poll(() => approvals().length, APPROVAL_WAIT).toBe(1)
+    expect(existsSync(join(directory, 'durable-released.txt'))).toBe(false)
+    expect(toolApprovalRegistry.size()).toBe(1)
+
+    snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'bypassPermissions' }
+    expect(await connection.reconcile({ modelId: input.modelId })).toBe('patched')
+
+    await done(events, APPROVAL_WAIT.timeout)
+    expect(events.filter((event) => event.type === 'error')).toEqual([])
+    expect(toolApprovalRegistry.size()).toBe(0)
+    expect(readFileSync(join(directory, 'durable-released.txt'), 'utf8')).toBe('ok')
+  })
+
+  it('leaves a parked bash approval pending when switching default → acceptEdits mid-turn', async () => {
+    snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'default' }
+    setScript([
+      assistantReply([toolCallPart('bash-stay', 'bash', { command: 'printf kept > durable-kept.txt' })], 'toolUse'),
+      assistantReply('done')
+    ])
+    const { connection, events } = await connect()
+    await connection.send({ message: message('run bash') })
+    const approvals = () => events.filter((event) => event.type === 'tool-approval-request')
+    await expect.poll(() => approvals().length, APPROVAL_WAIT).toBe(1)
+
+    snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'acceptEdits' }
+    expect(await connection.reconcile({ modelId: input.modelId })).toBe('patched')
+
+    expect(toolApprovalRegistry.size()).toBe(1)
+    expect(toolApprovalRegistry.peek(approvals()[0].request.approvalId)).toBeDefined()
+    expect(existsSync(join(directory, 'durable-kept.txt'))).toBe(false)
+  })
+
+  it('keeps AskUserQuestion pending when switching default → bypassPermissions mid-turn', async () => {
+    snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'default' }
+    setScript([
+      assistantReply(
+        [
+          toolCallPart('ask-keep', 'AskUserQuestion', {
+            questions: [
+              {
+                question: 'Which option?',
+                header: 'Option',
+                options: [
+                  { label: 'A', description: 'First' },
+                  { label: 'B', description: 'Second' }
+                ]
+              }
+            ]
+          })
+        ],
+        'toolUse'
+      ),
+      assistantReply('answered A')
+    ])
+    const { connection, events } = await connect()
+    await connection.send({ message: message('ask me') })
+    const approvals = () => events.filter((event) => event.type === 'tool-approval-request')
+    await expect.poll(() => approvals().length, APPROVAL_WAIT).toBe(1)
+
+    snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'bypassPermissions' }
+    expect(await connection.reconcile({ modelId: input.modelId })).toBe('patched')
+
+    expect(toolApprovalRegistry.size()).toBe(1)
+    expect(toolApprovalRegistry.peek(approvals()[0].request.approvalId)).toBeDefined()
+
+    toolApprovalRegistry.dispatch(approvals()[0].request.approvalId, {
+      approved: true,
+      updatedInput: { answers: { 'Which option?': 'A' } }
+    })
+    await done(events, APPROVAL_WAIT.timeout)
+    expect(JSON.stringify(script.calls.at(-1)!.messages)).toContain('A')
   })
 
   it('applies a channel override for its turn and restores Agent permissions for the next turn', async () => {
@@ -3518,6 +3617,70 @@ describe('desktop Pi Durable connection', () => {
     flushing.open()
     await closing
     expect(view.snapshot().available).toBe(false)
+  })
+
+  // Catches a failed release handing its half-closed connection to the next connect.
+  it.each([
+    [
+      'owner shutdown',
+      (connection: PiDurableRuntimeConnection) =>
+        vi.spyOn(connection['access']!.owner, 'shutdown').mockRejectedValueOnce(new Error('release failed'))
+    ],
+    [
+      'access flush',
+      () =>
+        vi.spyOn(toolApprovalRegistry, 'abort').mockImplementationOnce(() => {
+          throw new Error('release failed')
+        })
+    ]
+  ] as const)('reopens a working connection after %s fails during close', async (_, failRelease) => {
+    const first = await connect()
+    failRelease(first.connection)
+    await expect(first.connection.close()).rejects.toThrow('release failed')
+
+    const second = await connect()
+    expect(second.connection).not.toBe(first.connection)
+    const prompt = message('After failed close')
+    await second.connection.send({ message: prompt, context: await readSessionHistory(input.sessionId, prompt.id) })
+    await savedAnswer(second)
+  })
+
+  it('rejects reconnect while a failed release keeps failing', async () => {
+    const first = await connect()
+    const shutdown = vi
+      .spyOn(first.connection['access']!.owner, 'shutdown')
+      .mockRejectedValue(new Error('release failed'))
+    try {
+      await expect(first.connection.close()).rejects.toThrow('release failed')
+      await expect(driver.connect(input)).rejects.toThrow('release failed')
+    } finally {
+      shutdown.mockRestore()
+    }
+  })
+
+  // Catches a sibling connect queued behind a release that stopped the shared owner and then failed its flush.
+  it('opens a sibling context after a queued release stops the owner and fails its flush', async () => {
+    sharedHosts()
+    const parent = await connect()
+    await parent.connection.send({ message: message('remember original') })
+    const answer = await savedAnswer(parent)
+    const forkId = await new AgentSessionForkOperations().fork(input.sessionId, answer.id)
+    vi.spyOn(toolApprovalRegistry, 'abort').mockImplementationOnce(() => {
+      throw new Error('release failed')
+    })
+    const closing = expect(parent.connection.close()).rejects.toThrow('release failed')
+    const parentSessionId = input.sessionId
+    const retryClose = vi.fn(async (connection: AgentRuntimeConnection) => connection.close())
+    input = { ...input, sessionId: forkId, retryClose }
+    const child = await connect()
+    await closing
+    expect(retryClose).toHaveBeenLastCalledWith(parent.connection, parentSessionId)
+
+    setScript([assistantReply('fork answer')])
+    await child.connection.send({ message: message('fork followup') })
+    await done(child.events)
+    expect(text(child.events)).toContain('fork answer')
+    expect(child.events.filter((event) => event.type === 'error')).toEqual([])
   })
 
   it.each(['shutdown', 'stop'] as const)('distinguishes %s from durable cancellation', async (action) => {
@@ -4549,6 +4712,75 @@ describe('desktop Pi Durable connection', () => {
     expect(script.calls).toHaveLength(2)
   })
 
+  it('expands an explicit skill chip for Pi while keeping the user-only skill out of discovery', async () => {
+    const { sessionId } = input
+    const skills = [
+      { name: 'ask-matt', userOnly: true },
+      { name: 'ordinary', userOnly: false }
+    ]
+    snapshot.additionalSkillPaths = skills.map(({ name, userOnly }) => {
+      const dir = join(directory, '.claude', 'skills', name)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(
+        join(dir, 'SKILL.md'),
+        `---
+name: ${name}
+description: A native test skill.
+disable-model-invocation: ${userOnly}
+---
+Instructions.
+`
+      )
+      return dir
+    })
+    setScript([assistantReply('Selected skill reply'), assistantReply('Plain text reply')])
+    const promptText = 'Use the ask-matt skill.'
+    const prompt = `${promptText} Help with this type.`
+    const descriptor = join(snapshot.additionalSkillPaths[0], 'SKILL.md')
+    const selected = messages.saveMessage({
+      sessionId,
+      message: {
+        role: 'user',
+        data: {
+          parts: [
+            {
+              type: 'text',
+              text: prompt,
+              providerMetadata: {
+                cherry: {
+                  composer: {
+                    version: 1,
+                    tokens: [
+                      { kind: 'skill', id: 'skill:ask-matt', label: 'ask-matt', promptText, index: 0, textOffset: 0 }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    })
+    const plain = message(prompt)
+    const { connection, events } = await connect()
+    await connection.send({ message: selected })
+    await done(events, 5000)
+    expect(events.filter((event) => event.type === 'error')).toEqual([])
+    const first = script.calls[0]
+    const selectedContent = first.messages.findLast(({ role }) => role === 'user')?.content
+    expect(selectedContent).toContain(JSON.stringify(descriptor))
+    expect(selectedContent).toContain('Help with this type.')
+    const available = first.systemPrompt.match(/<available_skills>([\s\S]*?)<\/available_skills>/)?.[1]
+    expect(available).toContain('<name>ordinary</name>')
+    expect(available).not.toContain('ask-matt')
+
+    await connection.send({ message: plain })
+    await expect.poll(() => events.filter((event) => event.type === 'turn-complete').length, { timeout: 5000 }).toBe(2)
+    expect(script.calls[1].messages.findLast(({ role }) => role === 'user')?.content).toBe(prompt)
+    expect(messages.getSessionMessage(sessionId, selected.id).data.parts).toEqual(selected.data.parts)
+    expect(messages.getSessionMessage(sessionId, plain.id).data.parts).toEqual(plain.data.parts)
+  })
+
   it('saves a truncated Skill reply and completes its queued follow-up independently', async () => {
     const { sessionId } = input
     const skillDir = join(directory, '.agents', 'skills', 'review')
@@ -5278,5 +5510,392 @@ describe('desktop Pi Durable connection', () => {
     } finally {
       held.open()
     }
+  })
+
+  describe('/clear slash command', () => {
+    function setupServiceTurnHarness() {
+      BaseService.resetInstances()
+      const service = new AgentSessionRuntimeService()
+      const replies = new Map<string, Promise<void>>()
+      function persist(id: string, turnId: string, signal: AbortSignal, listeners: StartRuntimeTurnInput['listeners']) {
+        const source = service.openTurnStream({ sessionId: input.sessionId, turnId, signal })
+        const finished = pipeMessageStream(
+          source,
+          signal,
+          { id, role: 'assistant' },
+          () => {},
+          () => {},
+          () => {}
+        ).then(async ({ finalMessage, threw }) => {
+          for (const listener of listeners) {
+            if (threw) {
+              const error = threw.error
+              await listener.onError({ status: 'error', finalMessage, error: serializeError(error) }, error)
+            } else {
+              await listener.onDone({ status: 'success', finalMessage })
+            }
+          }
+        })
+        replies.set(id, finished)
+      }
+      MockApplicationUtils.setService('AiStreamManager', {
+        startRuntimeTurn: ({ request, abortController, listeners }: StartRuntimeTurnInput) =>
+          persist(request.messageId!, request.runtime!.turnId, abortController!.signal, listeners),
+        drainRuntimeReply: async (_topicId: string, id: string) => {
+          await replies.get(id)
+        },
+        pauseRuntimeTurn: () => {}
+      })
+      const sendTurn = async (promptText: string) => {
+        const user = message(promptText)
+        const assistant = messages.saveMessage({
+          sessionId: input.sessionId,
+          parentId: user.id,
+          message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+        })
+        const run = service.beginTurn({
+          ...input,
+          agentType: 'pi-durable',
+          topicId: `agent-session:${input.sessionId}`,
+          assistantMessageId: assistant.id,
+          userMessage: user
+        })
+        persist(assistant.id, run.turnId, run.abortController.signal, run.listeners)
+        await replies.get(assistant.id)
+        return { user, assistant }
+      }
+      return { service, sendTurn, persist, replies }
+    }
+
+    it('creates a data-clear boundary, clears caches, starts the next turn in a fresh context, and preserves pre-clear history', async () => {
+      setScript([assistantReply('Remembered alpha'), assistantReply('Clean beta')])
+      const { service, sendTurn } = setupServiceTurnHarness()
+      const cache = application.get('CacheService')
+      try {
+        await service._doInit()
+        registerRuntimeDrivers()
+        sharedHosts()
+
+        await sendTurn('Secret pre-clear alpha')
+        const firstContext = contexts.resolveBranchContext(
+          input.sessionId,
+          messages.captureHead(input.sessionId),
+          'pi-durable'
+        ).branchContext?.row!
+        expect(firstContext).toBeDefined()
+        expect(firstContext.status).toBe('active')
+
+        cache.setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(input.sessionId), {
+          modelId,
+          result: { status: 'confirmed', value: { model: 'test-model', revision: 'r1', basis: 'current-context' } }
+        })
+        cache.setShared(AGENT_SESSION_GOAL_CACHE_KEY(input.sessionId), {
+          contextId: firstContext.id,
+          status: { id: 'g1', objective: 'Old goal', phase: 'active', canResume: false }
+        })
+
+        const clearResult = await service.runSlashCommand(input.sessionId, '/clear')
+        expect(clearResult).toMatchObject({
+          accepted: true,
+          commandName: 'clear',
+          notice: { severity: 'info' }
+        })
+
+        const headAfterClear = messages.captureHead(input.sessionId)
+        const boundary = messages.getSessionMessage(input.sessionId, headAfterClear)
+        expect(boundary).toMatchObject({
+          role: 'system',
+          data: { parts: [{ type: 'data-clear', data: {} }] }
+        })
+        expect(
+          dbh.db
+            .select()
+            .from(agentSessionMessageTable)
+            .where(eq(agentSessionMessageTable.sessionId, input.sessionId))
+            .all()
+            .some((row) => JSON.stringify(row.data).includes('/clear'))
+        ).toBe(false)
+        await expect.poll(() => cache.getShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(input.sessionId))).toBeUndefined()
+        await expect.poll(() => cache.getShared(AGENT_SESSION_GOAL_CACHE_KEY(input.sessionId))).toBeUndefined()
+
+        const clearedContext = contexts.resolveBranchContext(input.sessionId, headAfterClear, 'pi-durable')
+          .branchContext?.row!
+        expect(clearedContext.id).not.toBe(firstContext.id)
+        expect(clearedContext.durableStoreId).toBe(firstContext.durableStoreId)
+        expect(clearedContext.nativeThreadId).not.toBe(firstContext.nativeThreadId)
+        expect(clearedContext.status).toBe('active')
+        expect(clearedContext.handoffCutoffMessageId).toBe(headAfterClear)
+        expect(clearedContext.handoffStatus).toBe('delivered')
+        expect(contexts.context(firstContext.id)).toMatchObject({
+          status: 'active',
+          nativeThreadId: firstContext.nativeThreadId
+        })
+
+        await sendTurn('Fresh post-clear beta')
+        const secondHead = messages.captureHead(input.sessionId)
+        const secondContext = contexts.resolveBranchContext(input.sessionId, secondHead, 'pi-durable').branchContext
+          ?.row!
+        expect(secondContext.id).toBe(clearedContext.id)
+        expect(contexts.context(firstContext.id).status).toBe('active')
+
+        expect(script.calls).toHaveLength(2)
+        expect(JSON.stringify(script.calls[1].messages)).toContain('Fresh post-clear beta')
+        expect(JSON.stringify(script.calls[1].messages)).not.toContain('Secret pre-clear alpha')
+        expect(JSON.stringify(script.calls[1].messages)).not.toContain('Remembered alpha')
+
+        await service.closeSession(input.sessionId)
+        expect(
+          contexts.resolveBranchContext(input.sessionId, messages.captureHead(input.sessionId), 'pi-durable')
+            .branchContext?.row.id
+        ).toBe(clearedContext.id)
+      } finally {
+        if (service.isReady) await service._doDestroy()
+        MockApplicationUtils.resetServices()
+      }
+    })
+
+    it('handles consecutive /clear calls in the same durable store and binds the latest context across reopen', async () => {
+      setScript([assistantReply('Before clear'), assistantReply('After double clear')])
+      const { service, sendTurn } = setupServiceTurnHarness()
+      try {
+        await service._doInit()
+        registerRuntimeDrivers()
+        sharedHosts()
+
+        await sendTurn('First message')
+        const storesBefore = dbh.db.select().from(agentDurableStoreTable).all().length
+
+        await expect(service.runSlashCommand(input.sessionId, '/clear')).resolves.toMatchObject({ accepted: true })
+        const firstBoundary = messages.captureHead(input.sessionId)
+        const afterFirst = contexts.resolveBranchContext(input.sessionId, firstBoundary, 'pi-durable').branchContext
+          ?.row!
+        expect(afterFirst).toMatchObject({
+          status: 'active',
+          handoffCutoffMessageId: firstBoundary,
+          handoffStatus: 'delivered'
+        })
+
+        await expect(service.runSlashCommand(input.sessionId, '/clear')).resolves.toMatchObject({ accepted: true })
+        const secondBoundary = messages.captureHead(input.sessionId)
+        expect(secondBoundary).not.toBe(firstBoundary)
+        expect(
+          dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, secondBoundary)).get()
+        ).toMatchObject({
+          role: 'system',
+          parentId: firstBoundary
+        })
+        expect(messages.getSessionMessage(input.sessionId, secondBoundary)).toMatchObject({
+          role: 'system',
+          data: { parts: [{ type: 'data-clear', data: {} }] }
+        })
+        const afterSecond = contexts.resolveBranchContext(input.sessionId, secondBoundary, 'pi-durable').branchContext
+          ?.row!
+        expect(afterSecond.id).not.toBe(afterFirst.id)
+        expect(afterSecond.nativeThreadId).not.toBe(afterFirst.nativeThreadId)
+        expect(afterSecond).toMatchObject({
+          durableStoreId: afterFirst.durableStoreId,
+          status: 'active',
+          handoffCutoffMessageId: secondBoundary,
+          handoffStatus: 'delivered'
+        })
+        expect(dbh.db.select().from(agentDurableStoreTable).all()).toHaveLength(storesBefore)
+
+        const allContexts = dbh.db
+          .select()
+          .from(agentSessionContextTable)
+          .where(eq(agentSessionContextTable.sessionId, input.sessionId))
+          .all()
+        expect(new Set(allContexts.map((row) => row.durableStoreId)).size).toBe(1)
+
+        await service.closeSession(input.sessionId)
+        expect(contexts.resolveBranchContext(input.sessionId, secondBoundary, 'pi-durable').branchContext?.row.id).toBe(
+          afterSecond.id
+        )
+
+        await sendTurn('Second message')
+        expect(script.calls).toHaveLength(2)
+        expect(JSON.stringify(script.calls[1].messages)).not.toContain('First message')
+      } finally {
+        if (service.isReady) await service._doDestroy()
+        MockApplicationUtils.resetServices()
+      }
+    })
+
+    it('clears an active /goal on /clear so the goal does not resurrect after reopen', async () => {
+      const { service } = setupServiceTurnHarness()
+      const cache = application.get('CacheService')
+      try {
+        await service._doInit()
+        registerRuntimeDrivers()
+        sharedHosts()
+
+        await expect(service.runSlashCommand(input.sessionId, '/goal Track empty session goal')).resolves.toMatchObject(
+          {
+            accepted: true
+          }
+        )
+        await expect
+          .poll(() => cache.getShared(AGENT_SESSION_GOAL_CACHE_KEY(input.sessionId)))
+          .toMatchObject({ status: { objective: 'Track empty session goal' } })
+
+        await expect(service.runSlashCommand(input.sessionId, '/clear')).resolves.toMatchObject({ accepted: true })
+        await expect.poll(() => cache.getShared(AGENT_SESSION_GOAL_CACHE_KEY(input.sessionId)) ?? null).toBeNull()
+
+        const goalStatus = await service.runSlashCommand(input.sessionId, '/goal')
+        expect(goalStatus).toMatchObject({
+          accepted: true,
+          notice: { title: 'No goal is set. Use /goal <objective> to create one.' }
+        })
+
+        const clearedContext = contexts.resolveBranchContext(
+          input.sessionId,
+          messages.captureHead(input.sessionId),
+          'pi-durable'
+        ).branchContext?.row!
+        await service.closeSession(input.sessionId)
+        await service.refreshSessionGoal(input.sessionId)
+        expect(cache.getShared(AGENT_SESSION_GOAL_CACHE_KEY(input.sessionId)) ?? null).toBeNull()
+        await expect(driver.readGoalStatus(clearedContext)).resolves.toBeNull()
+      } finally {
+        if (service.isReady) await service._doDestroy()
+        MockApplicationUtils.resetServices()
+      }
+    })
+
+    it('rejects /clear while a turn is active and rejects /clear from mid-turn threadInput', async () => {
+      const held = gate()
+      script = respondingModel(() => held.wait(assistantReply('Finished active turn')))
+      const { service, persist, replies } = setupServiceTurnHarness()
+      let liveConnection: PiDurableRuntimeConnection | undefined
+      const originalConnect = PiDurableRuntimeDriver.prototype.connect
+      const connectSpy = vi
+        .spyOn(PiDurableRuntimeDriver.prototype, 'connect')
+        .mockImplementation(async function (this: PiDurableRuntimeDriver, arg) {
+          const connection = await originalConnect.call(this, arg)
+          liveConnection = connection
+          return connection
+        })
+      try {
+        await service._doInit()
+        registerRuntimeDrivers()
+        sharedHosts()
+
+        const user = message('Long running prompt')
+        const assistant = messages.saveMessage({
+          sessionId: input.sessionId,
+          parentId: user.id,
+          message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+        })
+        const run = service.beginTurn({
+          ...input,
+          agentType: 'pi-durable',
+          topicId: `agent-session:${input.sessionId}`,
+          assistantMessageId: assistant.id,
+          userMessage: user
+        })
+        persist(assistant.id, run.turnId, run.abortController.signal, run.listeners)
+        await held.reached
+
+        const clearResult = await service.runSlashCommand(input.sessionId, '/clear')
+        expect(clearResult).toMatchObject({
+          accepted: false,
+          notice: { severity: 'error' }
+        })
+        expect(messages.captureHead(input.sessionId)).toBe(assistant.id)
+
+        const midClearSteer = messages.saveMessage({
+          sessionId: input.sessionId,
+          stageFollowup: true,
+          message: { role: 'user', data: { parts: [{ type: 'text', text: '/clear' }] } }
+        })
+        await expect(submitBusy(liveConnection!, 'steer', midClearSteer)).resolves.toMatchObject({
+          status: 'rejected',
+          error: { code: 'unavailable' }
+        })
+        const midClearFollowUp = messages.saveMessage({
+          sessionId: input.sessionId,
+          stageFollowup: true,
+          message: { role: 'user', data: { parts: [{ type: 'text', text: '/clear' }] } }
+        })
+        await expect(submitBusy(liveConnection!, 'followUp', midClearFollowUp)).resolves.toMatchObject({
+          status: 'rejected',
+          error: { code: 'unavailable' }
+        })
+
+        held.open()
+        await replies.get(assistant.id)
+        expect(messages.getSessionMessage(input.sessionId, assistant.id)).toMatchObject({
+          status: 'success',
+          data: {
+            parts: expect.arrayContaining([expect.objectContaining({ type: 'text', text: 'Finished active turn' })])
+          }
+        })
+      } finally {
+        connectSpy.mockRestore()
+        held.open()
+        if (service.isReady) await service._doDestroy()
+        MockApplicationUtils.resetServices()
+      }
+    })
+
+    it('withdraws paused durable follow-ups on /clear and starts the next turn clean', async () => {
+      const held = gate()
+      script = respondingModel((call) => {
+        const last = JSON.stringify(call.messages.findLast((entry) => entry.role === 'user'))
+        if (last.includes('After clear prompt')) return assistantReply('Clean after paused clear')
+        return held.wait(assistantReply('Stopped mid-turn'))
+      })
+      const { service, persist, replies, sendTurn } = setupServiceTurnHarness()
+      const cache = application.get('CacheService')
+      const topicId = `agent-session:${input.sessionId}`
+      try {
+        await service._doInit()
+        registerRuntimeDrivers()
+        sharedHosts()
+
+        const user = message('Initial prompt')
+        const assistant = messages.saveMessage({
+          sessionId: input.sessionId,
+          parentId: user.id,
+          message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+        })
+        const run = service.beginTurn({
+          ...input,
+          agentType: 'pi-durable',
+          topicId,
+          assistantMessageId: assistant.id,
+          userMessage: user
+        })
+        persist(assistant.id, run.turnId, run.abortController.signal, run.listeners)
+        await held.reached
+
+        const queued = message('Paused followup prompt')
+        service.enqueueUserMessage(input.sessionId, queued, { followUp: true })
+        await expect
+          .poll(() => cache.getShared(AGENT_SESSION_FOLLOWUPS_CACHE_KEY(topicId))?.items.map(({ id }) => id))
+          .toEqual([queued.id])
+
+        await Promise.all([service.stopSession(input.sessionId, 'user-requested'), replies.get(assistant.id)])
+        await expect
+          .poll(() => cache.getShared(AGENT_SESSION_FOLLOWUPS_CACHE_KEY(topicId)))
+          .toMatchObject({ paused: true, items: [{ id: queued.id }] })
+
+        const clearResult = await service.runSlashCommand(input.sessionId, '/clear')
+        expect(clearResult).toMatchObject({ accepted: true, notice: { severity: 'info' } })
+        await expect
+          .poll(() => cache.getShared(AGENT_SESSION_FOLLOWUPS_CACHE_KEY(topicId)))
+          .toEqual({ items: [], paused: false })
+
+        await sendTurn('After clear prompt')
+        const lastCall = script.calls.at(-1)!
+        expect(JSON.stringify(lastCall.messages)).toContain('After clear prompt')
+        expect(JSON.stringify(lastCall.messages)).not.toContain('Paused followup prompt')
+        expect(JSON.stringify(lastCall.messages)).not.toContain('Initial prompt')
+      } finally {
+        held.open()
+        if (service.isReady) await service._doDestroy()
+        MockApplicationUtils.resetServices()
+      }
+    }, 20_000)
   })
 })

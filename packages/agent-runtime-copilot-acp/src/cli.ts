@@ -2,6 +2,14 @@ import type { AcpCliPreset } from '@cherrystudio/agent-runtime-acp/profile'
 
 export const copilotCli = {
   id: 'copilot',
+  legacyCliId: 'github-copilot-cli',
+  modelConfig: {
+    tool: 'github-copilot-cli',
+    target: 'copilot-settings',
+    overrides: ['COPILOT_HOME', 'COPILOT_PROVIDERS_CONFIG', 'COPILOT_MODEL']
+  },
+  modelSupport: { endpoints: ['anthropic-messages', 'openai-chat-completions', 'openai-responses'] },
+  launchBinding: { kind: 'overlay-home', variable: 'COPILOT_HOME' },
   account: { canReadAccount: true, methods: [] },
   loginArgs: ['login'],
   registryId: 'github-copilot-cli',
@@ -29,4 +37,4 @@ export const copilotCli = {
   executable: 'copilot',
   args: ['--acp'],
   helpUrl: 'https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server'
-} as const satisfies AcpCliPreset
+} as const satisfies AcpCliPreset<'copilot-settings'>

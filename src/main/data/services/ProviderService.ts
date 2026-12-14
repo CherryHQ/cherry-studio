@@ -17,8 +17,13 @@ import { type StoredEndpointConfigOverride, userProviderTable } from '@data/db/s
 import { type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbType } from '@data/db/types'
 import { getDataService, registerDataService } from '@data/services/dataServiceRegistry'
-import { notifyModelsDeleted, selectSessionsUsingModelsTx } from '@data/services/modelDeletionEffects'
+import {
+  clearSessionsUsingLocalModelsTx,
+  notifyModelsDeleted,
+  selectSessionsUsingModelsTx
+} from '@data/services/modelDeletionEffects'
 import { pinService } from '@data/services/PinService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import type { ProviderDisplayMetadata, ReasoningProviderContext } from '@data/services/ProviderRegistryService'
 import { applyMoves, insertManyWithOrderKey, insertWithOrderKey } from '@data/services/utils/orderKey'
 import {
@@ -963,14 +968,14 @@ class ProviderService {
         .all()
 
       providerModelIds.push(...models.map((model) => model.id))
-      pinService.purgeForEntitiesTx(
-        tx,
-        'model',
-        models.map((model) => model.id)
-      )
+      pinService.purgeForEntitiesTx(tx, 'model', providerModelIds)
+      pluginStorageService.purgeForEntitiesTx(tx, 'model', providerModelIds)
       // Read affected session overrides before the provider-row delete: the FK
       // cascade clears agent_session.model (via user_model) inside this same tx.
-      affectedSessionIds = selectSessionsUsingModelsTx(tx, providerModelIds)
+      affectedSessionIds = [
+        ...selectSessionsUsingModelsTx(tx, providerModelIds),
+        ...clearSessionsUsingLocalModelsTx(tx, providerModelIds)
+      ]
 
       // DB-only: drop the logo slot's ref (the file is preserved per the
       // file layer's policy). The FK cascade would also clear it on row delete;

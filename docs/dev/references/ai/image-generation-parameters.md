@@ -184,6 +184,9 @@ registryOverride.imageGeneration  ??  presetModel.imageGeneration  ??  null   //
 
 3. **Label** — `KEY_LABELS` (same file) maps each `CanonicalParamKey` → i18n title/tooltip (exhaustive over the key set).
 
+A `size` enum that offers `auto` defaults to Auto in Paintings. Other fields
+use their registry defaults.
+
 Form edits write into **`painting.params`** — a flat canonical-keyed bag. Defaults
 are committed when the model is selected by `computeModelFieldReset`
 ([`.../utils/computeModelFieldReset.ts`](../../../../src/renderer/pages/paintings/utils/computeModelFieldReset.ts)).
@@ -200,7 +203,7 @@ and merge modes retain their meaning. Controls come from the resulting mode's
 support, so generation-only animation settings disappear when reference images
 select an edit mode without them. Submit drops stale GIF format and timing for such a static-only edit mode.
 
-The public catalog retains API capabilities. Main projects support through each selected endpoint adapter before returning it to Desktop consumers: OpenAI 3.0.137 allows GIF generation with 20–2000 ms timing but rejects GIF edits. This projection never mutates the catalog or narrows other adapters. GIF export preserves original bytes even after display-only preview rotation or flipping.
+The public catalog retains API capabilities. Main projects support through each selected endpoint adapter before returning it to Desktop consumers: OpenAI 3.0.149 allows GIF generation with 20–2000 ms timing but rejects GIF edits. This projection never mutates the catalog or narrows other adapters. GIF export preserves original bytes even after display-only preview rotation or flipping.
 
 ---
 

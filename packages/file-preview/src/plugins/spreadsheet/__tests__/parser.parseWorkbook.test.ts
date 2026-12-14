@@ -547,7 +547,10 @@ describe('parseWorkbook — formulas: shared formula text is translated per cell
 })
 
 describe('parseWorkbook — number formats', () => {
-  it.each([false, true])('preserves elapsed time in a workbook with date1904=%s', async (date1904) => {
+  it.each([
+    { date1904: false, expectedUncachedFormula: { formulaState: 'evaluated', raw: 36 } },
+    { date1904: true, expectedUncachedFormula: { formulaState: 'unevaluated' } }
+  ])('preserves elapsed time in a workbook with date1904=$date1904', async ({ date1904, expectedUncachedFormula }) => {
     const workbook = new ExcelJS.Workbook()
     workbook.properties.date1904 = date1904
     const sheet = workbook.addWorksheet('Timesheet')
@@ -563,7 +566,7 @@ describe('parseWorkbook — number formats', () => {
     expect(cells['1:1'].text).toBe('6:00')
     expect(cells['2:1'].text).toBe('36:00')
     expect(cells['1:2'].text).toBe('360:00')
-    if (!date1904) expect(cells['2:2'].raw).toBe(36)
+    expect(cells['2:2']).toMatchObject(expectedUncachedFormula)
   })
 
   let model: WorkbookRenderModel

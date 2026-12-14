@@ -12,6 +12,7 @@ export type {
   PromptCapabilities as AcpPromptCapabilities,
   SessionMessage as AcpSessionMessage,
   SessionMessageChunk as AcpSessionMessageChunk,
+  SessionNotification as AcpSessionNotification,
   SessionUpdate as AcpSessionUpdate,
   SubagentUpdate as AcpSubagentUpdate
 } from '@agentclientprotocol/sdk'
@@ -25,17 +26,19 @@ export {
 } from './host'
 export type {
   AcpAccountReader,
+  AcpBackgroundTask,
   AcpHarnessAdapter,
   AcpHarnessSession,
   AcpModelCatalogReader,
+  AcpPostSettleContinuationOptions,
   AcpSubscriptionUsageReader,
   AcpNativeTurn
 } from './harness'
+export type { AcpTerminalDetail, AcpToolCallState } from './tools'
 export { acpCommandCatalog, type AcpDesktopEvents } from './desktopUpdates'
 export { updateAcpCompactionSummary } from './compactionSummary'
 export { acpPermissionChoice, acpPermissionControl } from './permissionMode'
 export { mapAcpPermissionOptions, type AcpPermissionOption, type AcpPermissionRequest } from './permissions'
-export { encodeAcpAttachment, type AcpAttachmentSource } from './prompt'
 export { createAcpRuntime } from './runtime'
 export { launchAcpStdio } from './stdioLauncher'
 export type {

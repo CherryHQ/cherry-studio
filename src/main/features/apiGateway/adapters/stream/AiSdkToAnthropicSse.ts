@@ -191,7 +191,8 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
         this.handleToolCall({
           toolCallId: chunk.toolCallId,
           toolName: chunk.toolName,
-          args: chunk.input
+          args: chunk.input,
+          allowRawString: chunk.type === 'tool-input-error'
         })
         this.captureReplayMetadata(this.state.toolBlocks.get(chunk.toolCallId), chunk.providerMetadata)
         break
@@ -203,10 +204,14 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
 
       case 'finish':
         if (this.captureReplay) {
-          const blocks = this.buildNonStreamingResponse().content
-          this.captureReplay(
-            blocks.map((block, index) => ({ block, metadata: this.state.blocks.get(index)?.providerMetadata }))
-          )
+          try {
+            const blocks = this.buildNonStreamingResponse().content
+            this.captureReplay(
+              blocks.map((block, index) => ({ block, metadata: this.state.blocks.get(index)?.providerMetadata }))
+            )
+          } catch {
+            // Malformed tool arguments cannot be replayed as a JSON object.
+          }
         }
         this.handleFinish(chunk)
         break
@@ -479,16 +484,18 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
   private handleToolCall({
     toolCallId,
     toolName,
-    args
+    args,
+    allowRawString
   }: {
     toolCallId: string
     toolName: string
     args: unknown
+    allowRawString: boolean
   }): void {
     const index = this.startToolCall(toolCallId, toolName)
     const block = this.state.blocks.get(index)!
     if (block.toolInput !== undefined) return
-    this.appendToolArguments(toolCallId, remainingToolArguments(block.content, args))
+    this.appendToolArguments(toolCallId, remainingToolArguments(block.content, args, allowRawString))
     block.toolInput = block.content
     this.emit({ type: 'content_block_stop', index })
     this.state.stopReason = 'tool_use'
@@ -605,15 +612,25 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
             signature: block.signature ?? ''
           })
           break
-        case 'tool_use':
+        case 'tool_use': {
           if (block.toolInput === undefined) break
+          let parsedInput: unknown
+          try {
+            parsedInput = JSON.parse(block.toolInput || '{}')
+          } catch {
+            throw new Error(`Invalid tool arguments for ${block.toolName}: expected an object`)
+          }
+          if (parsedInput === null || typeof parsedInput !== 'object' || Array.isArray(parsedInput)) {
+            throw new Error(`Invalid tool arguments for ${block.toolName}: expected an object`)
+          }
           content.push({
             type: 'tool_use',
             id: block.toolId!,
             name: block.toolName!,
-            input: JSON.parse(block.toolInput || '{}')
+            input: parsedInput
           } as ToolUseBlock)
           break
+        }
       }
     }
 

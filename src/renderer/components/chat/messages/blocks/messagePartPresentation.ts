@@ -1,5 +1,8 @@
-import type { LocalAcpSessionMessage, LocalAgentPlan } from '@shared/ai/localAgent'
+import { getToolName, isToolUIPart } from 'ai'
+
+import type { LocalAgentPlan } from '@shared/ai/localAgent'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { readCherryCallMeta } from '@shared/data/types/uiParts'
 
 const HIDDEN_PART_TYPES = new Set([
   'step-start',
@@ -11,13 +14,36 @@ const HIDDEN_PART_TYPES = new Set([
   'data-clear'
 ])
 
-export function isVisibleAgentPlan(plan: LocalAgentPlan | undefined): boolean {
-  if (!plan || plan.removed) return false
-  return Boolean(plan.entries?.length || plan.markdown?.content.trim())
+const HIDDEN_TASK_PLAN_TOOL_NAMES = new Set([
+  'TodoWrite',
+  'todo_write',
+  'TaskCreate',
+  'TaskUpdate',
+  'TaskList',
+  'TaskGet'
+])
+
+function isHiddenTaskPlanToolPart(part: CherryMessagePart): boolean {
+  if (!isToolUIPart(part) || part.state === 'approval-requested') return false
+  const canonical = readCherryCallMeta(part)?.canonicalTool
+  if (canonical) {
+    if (canonical.kind === 'todo_write') return true
+    if (canonical.kind === 'task_control') {
+      return (
+        canonical.action === 'create' ||
+        canonical.action === 'update' ||
+        canonical.action === 'list' ||
+        canonical.action === 'get'
+      )
+    }
+    return false
+  }
+  return HIDDEN_TASK_PLAN_TOOL_NAMES.has(getToolName(part))
 }
 
-export function isVisibleSessionMessage(message: LocalAcpSessionMessage | undefined): boolean {
-  return Boolean(message?.content?.length)
+export function isVisibleAgentPlan(plan: LocalAgentPlan | undefined): boolean {
+  if (!plan || plan.removed) return false
+  return Boolean(plan.markdown?.content.trim())
 }
 
 export function isTimelineMarkerPart(part: CherryMessagePart): boolean {
@@ -25,7 +51,13 @@ export function isTimelineMarkerPart(part: CherryMessagePart): boolean {
 }
 
 export function isHiddenPart(part: CherryMessagePart): boolean {
+  const meta = 'providerMetadata' in part ? part.providerMetadata : undefined
+  const cherry =
+    meta && typeof meta === 'object' && 'cherry' in meta
+      ? (meta as { cherry?: { hidden?: boolean } }).cherry
+      : undefined
+  if (cherry?.hidden === true) return true
   if (part.type === 'data-agent-plan') return !isVisibleAgentPlan(part.data)
-  if (part.type === 'data-acp-session-message') return !isVisibleSessionMessage(part.data)
+  if (isHiddenTaskPlanToolPart(part)) return true
   return HIDDEN_PART_TYPES.has(part.type)
 }

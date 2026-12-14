@@ -5,6 +5,7 @@ import { open, stat } from 'node:fs/promises'
 import { getToolName, isToolUIPart } from 'ai'
 
 import { application } from '@application'
+import { getCanonicalToolDisplayTitle } from '@cherrystudio/agent-runtime/tools'
 import { modelOptionSchema, modelSummarySchema } from '@cherrystudio/remote-protocol/agent'
 import type {
   AgentInteraction,
@@ -18,6 +19,7 @@ import type {
 } from '@cherrystudio/remote-protocol/agent'
 import { RemoteRpcError } from '@cherrystudio/remote-transport'
 import type { DbOrTx } from '@data/db/types'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
@@ -27,20 +29,31 @@ import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
-import { getLocalAcpToolDisplayName } from '@shared/ai/localAgent'
+import { getLocalAgentPreset, type LocalAgentModelSelection, type LocalAgentRuntime } from '@shared/ai/localAgent'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import type { AgentType } from '@shared/data/types/agent'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { type UniqueModelId, UniqueModelIdSchema, parseUniqueModelId } from '@shared/data/types/model'
-import { type CherryFileMeta, readCherryMeta } from '@shared/data/types/uiParts'
+import { type CherryFileMeta, readCherryCallMeta, readCherryMeta } from '@shared/data/types/uiParts'
+import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
 import type { SerializedError } from '@shared/types/error'
 import { createCherryCloudModelAccess } from '@shared/utils/cherryCloudModelAvailability'
 
 import { DEFAULT_PAGE, pageOf, queryPage } from './agentPagination'
 import { toMessageUsage } from './agentUsage'
 import { describeInteraction, interactionCommandPolicy } from './interactionProjection'
+import { resolveRemoteAgentAvatar } from './localAgentAvatars'
+import {
+  isLocalAgentGatewayModelEligible,
+  isLocalNativeProviderId,
+  localNativeProviderId,
+  probeLocalNativeModels,
+  supportsLocalAgentGatewayModels,
+  type VerifiedLocalNativeModel
+} from './localAgentModels'
 
 export { inputDigest } from './interactionProjection'
 
@@ -341,6 +354,72 @@ export function wireToolName(name: string): string {
   )
 }
 
+function legacyExternalRecord(input: unknown): Record<string, unknown> | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined
+  const record = input as Record<string, unknown>
+  const candidate = record.externalTool ?? record.localAcpTool
+  return candidate && typeof candidate === 'object' && !Array.isArray(candidate)
+    ? (candidate as Record<string, unknown>)
+    : undefined
+}
+
+function isMobileExternalCanonical(providerMetadata: unknown): boolean {
+  const cherry = readCherryCallMeta({ callProviderMetadata: providerMetadata })
+  if (!cherry?.canonicalTool) return false
+  if (cherry.canonicalTool.kind === 'ask_user_question' || cherry.canonicalTool.kind === 'custom') return false
+  if (cherry.canonicalTool.kind === 'generic') return true
+  return cherry.transport !== 'claude-agent' && cherry.transport !== 'pi-agent'
+}
+
+/** Mobile clients still display `ACP: <caption>` as the generic external tool card heading. */
+export function formatRemoteExternalToolName(toolName: string, input: unknown, providerMetadata?: unknown): string {
+  const cherry = readCherryCallMeta({ callProviderMetadata: providerMetadata })
+  if (cherry?.canonicalTool && isMobileExternalCanonical(providerMetadata)) {
+    const title = getCanonicalToolDisplayTitle(cherry.canonicalTool)
+    if (title) return `ACP: ${title}`
+  }
+  const legacy = legacyExternalRecord(input)
+  const legacyTitle = typeof legacy?.title === 'string' ? legacy.title.trim() : undefined
+  if (legacyTitle) return `ACP: ${legacyTitle}`
+  if (toolName.startsWith('ACP: ')) {
+    const stripped = toolName.slice(5).trim()
+    return stripped ? `ACP: ${stripped}` : toolName
+  }
+  return toolName
+}
+
+/** Mobile clients expect external tool payloads under the legacy `localAcpTool` key. */
+export function formatRemoteExternalToolInput(input: unknown, providerMetadata?: unknown): unknown {
+  if (input && typeof input === 'object' && !Array.isArray(input)) {
+    const record = input as Record<string, unknown>
+    if ('externalTool' in record && !('localAcpTool' in record)) {
+      const { externalTool, ...rest } = record
+      return { ...rest, localAcpTool: externalTool }
+    }
+    if ('localAcpTool' in record) return input
+  }
+  if (isMobileExternalCanonical(providerMetadata)) {
+    const canonical = readCherryCallMeta({ callProviderMetadata: providerMetadata })?.canonicalTool
+    if (canonical) {
+      const name =
+        canonical.kind === 'generic'
+          ? canonical.name
+          : canonical.kind === 'custom'
+            ? canonical.fallback.name
+            : canonical.rawName
+      const title = getCanonicalToolDisplayTitle(canonical)
+      return {
+        localAcpTool: {
+          ...(name && { name }),
+          ...(title && { title }),
+          ...(input !== undefined && { rawInput: input })
+        }
+      }
+    }
+  }
+  return input ?? null
+}
+
 function dataPart(
   partId: string,
   revision: string,
@@ -396,6 +475,38 @@ export function projectMessageParts(
   )
 }
 
+function isHiddenRemotePart(part: CherryMessagePart): boolean {
+  if (!('providerMetadata' in part) || !part.providerMetadata || typeof part.providerMetadata !== 'object') {
+    return false
+  }
+  const cherry = (part.providerMetadata as { cherry?: unknown }).cherry
+  return Boolean(cherry && typeof cherry === 'object' && (cherry as { hidden?: unknown }).hidden === true)
+}
+
+function defaultInlineFileName(mediaType: string | undefined): string {
+  if (!mediaType) return 'file'
+  const [kind, rawSubtype] = mediaType.split('/', 2)
+  const subtype = rawSubtype?.split(';', 1)[0]?.replaceAll(/[^a-z0-9.+-]/gi, '')
+  if (kind && subtype) return `${kind}.${subtype}`
+  return 'file'
+}
+
+export function decodeInlineDataUrl(url: string | undefined): Uint8Array | undefined {
+  if (!url || !url.startsWith('data:')) return undefined
+  const comma = url.indexOf(',')
+  if (comma < 0) return undefined
+  const header = url.slice(5, comma)
+  const payload = url.slice(comma + 1)
+  if (header.split(';').includes('base64')) {
+    return new Uint8Array(Buffer.from(payload, 'base64'))
+  }
+  try {
+    return utf8(decodeURIComponent(payload))
+  } catch {
+    return undefined
+  }
+}
+
 export function projectMessagePart(
   part: CherryMessagePart,
   partId: string,
@@ -406,6 +517,9 @@ export function projectMessagePart(
   precomputedFileRefs?: Map<string, ResolvedManagedFileRef>
 ): ProjectedPart[] {
   const projected: ProjectedPart[] = []
+  if (isHiddenRemotePart(part)) {
+    return projected
+  }
   if (part.type === 'text' || part.type === 'reasoning') {
     projected.push({
       part: {
@@ -419,8 +533,10 @@ export function projectMessagePart(
     })
   } else if (isToolUIPart(part)) {
     // Older clients display toolName as the card heading.
-    const toolName = wireToolName(getLocalAcpToolDisplayName(getToolName(part), part.input))
-    const input = JSON.stringify(part.input ?? null)
+    const toolName = wireToolName(
+      formatRemoteExternalToolName(getToolName(part), part.input, part.callProviderMetadata)
+    )
+    const input = JSON.stringify(formatRemoteExternalToolInput(part.input, part.callProviderMetadata))
     projected.push({
       part: {
         partId: `${partId}:in`,
@@ -472,6 +588,7 @@ export function projectMessagePart(
       : precomputedFileRefs
         ? (meta?.remoteAttachment ?? (meta?.fileEntryId ? precomputedFileRefs.get(meta.fileEntryId) : undefined))
         : resolveManagedFileRef(meta)
+    const inlineBytes = !fileRef && part.url ? decodeInlineDataUrl(part.url) : undefined
     if (fileRef) {
       projected.push({
         text: '',
@@ -486,6 +603,23 @@ export function projectMessagePart(
             byteLength: String(fileRef.byteLength),
             mediaType: part.mediaType,
             sha256: fileRef.sha256
+          }
+        }
+      })
+    } else if (inlineBytes) {
+      projected.push({
+        text: '',
+        part: {
+          partId,
+          revision,
+          kind: 'file',
+          name: part.filename || defaultInlineFileName(part.mediaType),
+          ref: {
+            contentId: partId,
+            revision,
+            byteLength: String(inlineBytes.byteLength),
+            mediaType: part.mediaType,
+            sha256: sha256(inlineBytes)
           }
         }
       })
@@ -555,11 +689,12 @@ export function listMessages(
   cursor?: string,
   limit?: number,
   partsMode?: 'paged'
-): { items: AgentMessageListItem[]; nextCursor: string | null } {
+): { items: AgentMessageListItem[]; nextCursor: string | null; userTurnCount?: number } {
   const session = getSession(sessionId)
   if (revisionOf(session.updatedAt) !== historyRevision)
     throw new RemoteRpcError('REVISION_EXPIRED', 'History revision expired')
-  return queryPage((attemptLimit) => {
+  const userTurnCount = cursor ? undefined : notFound(() => agentSessionMessageService.countSessionUserTurns(sessionId))
+  const page = queryPage<AgentMessageListItem>((attemptLimit) => {
     const page = notFound(() =>
       agentSessionMessageService.listSessionMessages(sessionId, { cursor, limit: attemptLimit })
     )
@@ -570,6 +705,7 @@ export function listMessages(
       nextCursor: page.nextCursor ?? null
     }
   }, limit)
+  return userTurnCount === undefined ? page : { ...page, userTurnCount }
 }
 
 export async function listParts(
@@ -615,6 +751,9 @@ export function readPersistedContent(sessionId: string, contentId: string, revis
   if (!Number.isInteger(index) || index < 0 || String(index) !== indexText) return undefined
   const source = message.data.parts?.[index]
   if (!source) return undefined
+  if (source.type === 'file' && !readCherryMeta(source)?.fileEntryId) {
+    return decodeInlineDataUrl(source.url)
+  }
   const projected = projectMessagePart(
     source,
     `${message.id}:${index}`,
@@ -644,7 +783,8 @@ function describePersistedInteraction(
     { interactionId: approvalId, revision, executionId: messageId, toolCallId: part.toolCallId, status },
     getToolName(part),
     part.input,
-    interactionCommandPolicy(part)
+    interactionCommandPolicy(part),
+    part.callProviderMetadata
   )
 }
 
@@ -671,17 +811,78 @@ export function listPersistedInteractions(sessionId: string, includeForm = true)
   return interactions
 }
 
-export function listAgents(cursor?: string, limit?: number) {
+function effectiveLocalAgentGatewayModelId(runtime: LocalAgentRuntime): UniqueModelId | undefined {
+  if (runtime.sourceModelViaGateway && runtime.sourceModelId) {
+    return UniqueModelIdSchema.safeParse(runtime.sourceModelId).data
+  }
+  if (
+    !runtime.nativeModel &&
+    runtime.presetId === CodeCli.DEEPSEEK_HARNESS &&
+    supportsLocalAgentGatewayModels(runtime)
+  ) {
+    const dshState = application.getExisting?.('PreferenceService')?.get?.('feature.code_cli.configs')?.[
+      CodeCli.DEEPSEEK_HARNESS
+    ]
+    if (dshState?.current === CLI_API_GATEWAY_PROVIDER_ID) {
+      return UniqueModelIdSchema.safeParse(dshState.providers?.[CLI_API_GATEWAY_PROVIDER_ID]?.modelId).data
+    }
+  }
+  return undefined
+}
+
+export async function listAgents(cursor?: string, limit?: number) {
   const { agents } = agentService.listAgents()
+  const localGatewayModelIds = new Map<string, UniqueModelId>()
+  for (const agent of agents) {
+    if (agent.type !== 'local' || !agent.localRuntime?.enabled) continue
+    const modelId = effectiveLocalAgentGatewayModelId(agent.localRuntime)
+    if (modelId) localGatewayModelIds.set(agent.id, modelId)
+  }
+  const gatewayModelNames = modelService.getNamesByUniqueIdsTx(application.get('DbService').getDb(), [
+    ...localGatewayModelIds.values()
+  ])
   return pageOf(
-    agents.map((agent) => {
-      const emoji = agent.configuration?.avatar?.trim() || '🤖'
-      const identity = toMessageModel({ modelId: agent.model })
-      const named =
-        identity && modelSummarySchema.safeParse({ ...identity, name: agent.modelName?.trim() || identity.name })
-      const model = named?.success ? named.data : (identity ?? null)
-      return { agentId: agent.id, name: agent.name, emoji: emoji.length <= 64 ? emoji : '🤖', model }
-    }),
+    await Promise.all(
+      agents.map(async (agent) => {
+        const emoji = agent.configuration?.avatar?.trim() || '🤖'
+        let model: NonNullable<AgentMessage['model']> | null = null
+        if (agent.type === 'local') {
+          const runtime = agent.localRuntime
+          if (runtime?.enabled) {
+            const gatewayModelId = localGatewayModelIds.get(agent.id)
+            if (gatewayModelId) {
+              const identity = parseUniqueModelId(gatewayModelId)
+              const gatewayName = gatewayModelNames.get(gatewayModelId)?.trim() || identity.modelId
+              const summary = modelSummarySchema.safeParse({
+                ...identity,
+                name: wireLabel(gatewayName, identity.modelId, 2048)
+              })
+              model = summary.success ? summary.data : null
+            } else if (runtime.nativeModel) {
+              const summary = modelSummarySchema.safeParse({
+                providerId: localNativeProviderId(runtime.providerId),
+                modelId: runtime.nativeModel,
+                name: wireLabel(runtime.nativeModel, runtime.nativeModel, 2048)
+              })
+              model = summary.success ? summary.data : null
+            }
+          }
+        } else {
+          const identity = toMessageModel({ modelId: agent.model })
+          const named =
+            identity && modelSummarySchema.safeParse({ ...identity, name: agent.modelName?.trim() || identity.name })
+          model = named?.success ? named.data : (identity ?? null)
+        }
+        const avatar = await resolveRemoteAgentAvatar(agent)
+        return {
+          agentId: agent.id,
+          name: agent.name,
+          emoji: emoji.length <= 64 ? emoji : '🤖',
+          model,
+          ...(avatar && { avatar })
+        }
+      })
+    ),
     cursor,
     limit
   )
@@ -697,36 +898,90 @@ function wireLabel(raw: string, fallback: string, maxLength: number): string {
   return sanitize(raw.trim()) || sanitize(fallback)
 }
 
-function selectableModels(
-  agentId: string,
-  selected?: { providerId: string; modelId: string }
-): Array<{
+type SelectableModelEntry = {
   id: UniqueModelId
   identity: ReturnType<typeof parseUniqueModelId>
   name: string
   providerName: string
-}> {
-  const agent = agentService.getAgent(agentId)
-  if (!agent) throw new RemoteRpcError('NOT_FOUND', 'Agent not found')
+}
+
+function enabledProviderContext() {
   const providers = new Map(providerService.list({ enabled: true }).map((provider) => [provider.id, provider]))
   const cloud = createCherryCloudModelAccess(application.get('CherryCloudService').getAccountReceipt().models)
+  return { providers, cloud }
+}
+
+function selectableModels(
+  agentType: AgentType,
+  selected?: { providerId: string; modelId: string }
+): SelectableModelEntry[] {
+  const { providers, cloud } = enabledProviderContext()
   return modelService.list({ enabled: true, providerId: selected?.providerId }).flatMap((model) => {
     const provider = providers.get(model.providerId)
-    if (!provider || !isAgentModelSelectable(agent.type, model, provider) || !cloud.isSelectable(model, true)) return []
+    if (!provider || !isAgentModelSelectable(agentType, model, provider) || !cloud.isSelectable(model, true)) return []
     const identity = parseUniqueModelId(model.id)
     if (selected && identity.modelId !== selected.modelId) return []
     return [{ id: model.id, identity, name: model.name, providerName: provider.name }]
   })
 }
 
-export function listModels({ agentId, cursor, limit, search }: AgentParams<'agent.models.list'>) {
+function selectableLocalGatewayModels(
+  binding: Pick<LocalAgentRuntime, 'presetId'>,
+  selected?: { providerId: string; modelId: string }
+): SelectableModelEntry[] {
+  const { providers, cloud } = enabledProviderContext()
+  return modelService.list({ enabled: true, providerId: selected?.providerId }).flatMap((model) => {
+    const provider = providers.get(model.providerId)
+    if (!provider || !isLocalAgentGatewayModelEligible(binding, model, provider, cloud)) return []
+    const identity = parseUniqueModelId(model.id)
+    if (selected && identity.modelId !== selected.modelId) return []
+    return [{ id: model.id, identity, name: model.name, providerName: provider.name }]
+  })
+}
+
+export async function listModels({ agentId, cursor, limit, search }: AgentParams<'agent.models.list'>) {
+  const agent = agentService.getAgent(agentId)
+  if (!agent) throw new RemoteRpcError('NOT_FOUND', 'Agent not found')
   const keywords = search?.toLowerCase().trim().split(/\s+/) ?? []
-  const items = selectableModels(agentId)
-    .flatMap(({ identity, name, providerName }) => {
+  let rawOptions: Array<{ providerId: string; modelId: string; name: string; providerName: string }>
+
+  if (agent.type === 'local') {
+    const binding = agentProviderService.getBinding(agentId)
+    if (!binding?.enabled) return pageOf([], cursor, limit)
+    const probe = await probeLocalNativeModels(binding, { bypassCache: false })
+    const nativeProviderId = localNativeProviderId(binding.providerId)
+    const nativeProviderName = getLocalAgentPreset(binding.presetId)?.name ?? agent.name
+    const nativeOptions = probe.ok
+      ? probe.models.map((model) => ({
+          providerId: nativeProviderId,
+          modelId: model.id,
+          name: model.name || model.id,
+          providerName: nativeProviderName
+        }))
+      : []
+    const gatewayOptions = supportsLocalAgentGatewayModels(binding)
+      ? selectableLocalGatewayModels(binding).map(({ identity, name, providerName }) => ({
+          ...identity,
+          name,
+          providerName
+        }))
+      : []
+    rawOptions = [...nativeOptions, ...gatewayOptions]
+  } else {
+    rawOptions = selectableModels(agent.type).map(({ identity, name, providerName }) => ({
+      ...identity,
+      name,
+      providerName
+    }))
+  }
+
+  const items = rawOptions
+    .flatMap(({ providerId, modelId, name, providerName }) => {
       const summary = modelOptionSchema.safeParse({
-        ...identity,
-        name: wireLabel(name, identity.modelId, 2048),
-        providerName: wireLabel(providerName, identity.providerId, 4096)
+        providerId,
+        modelId,
+        name: wireLabel(name, modelId, 2048),
+        providerName: wireLabel(providerName, providerId, 4096)
       })
       return summary.success ? [summary.data] : []
     })
@@ -774,29 +1029,72 @@ export function createSessionTx(
   tx: DbOrTx,
   sessionId: string,
   input: AgentParams<'agent.sessions.create'>,
-  options?: { cloudRefreshFailed?: boolean }
+  options?: { cloudRefreshFailed?: boolean; verifiedLocalNative?: VerifiedLocalNativeModel }
 ): void {
   let model: UniqueModelId | undefined
+  let localModel: LocalAgentModelSelection | null = null
   if (input.model) {
-    if (options?.cloudRefreshFailed) {
-      notFound(() => agentService.assertActiveTx(tx, input.agentId))
-      throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Cherry Cloud model availability could not be refreshed')
+    const agentType = notFound(() => agentService.getActiveTypeTx(tx, input.agentId))
+    if (agentType === 'local') {
+      const txBinding = agentProviderService.getBindingTx(tx, input.agentId)
+      if (!txBinding?.enabled) {
+        throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Selected session model is no longer available')
+      }
+      if (isLocalNativeProviderId(input.model.providerId)) {
+        const verified = options?.verifiedLocalNative
+        if (
+          verified?.status !== 'ok' ||
+          verified.providerId !== txBinding.providerId ||
+          verified.catalogFingerprint !== txBinding.providerCatalogFingerprint ||
+          verified.modelId !== input.model.modelId
+        ) {
+          throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Selected session model is no longer available')
+        }
+        localModel = { kind: 'native', modelId: input.model.modelId }
+      } else {
+        if (options?.cloudRefreshFailed) {
+          throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Cherry Cloud model availability could not be refreshed')
+        }
+        if (!supportsLocalAgentGatewayModels(txBinding)) {
+          throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Selected session model is no longer available')
+        }
+        const matched = selectableLocalGatewayModels(txBinding, input.model)[0]
+        if (!matched) {
+          throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Selected session model is no longer available')
+        }
+        localModel = { kind: 'cherry', modelId: matched.id }
+      }
+    } else {
+      if (isLocalNativeProviderId(input.model.providerId)) {
+        throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Selected session model is no longer available')
+      }
+      if (options?.cloudRefreshFailed) {
+        throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Cherry Cloud model availability could not be refreshed')
+      }
+      model = selectableModels(agentType, input.model)[0]?.id
+      if (!model) throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Selected session model is no longer available')
     }
-    model = selectableModels(input.agentId, input.model)[0]?.id
-    if (!model) throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Selected session model is no longer available')
   }
   notFound(() =>
-    agentSessionService.createTx(tx, sessionId, {
-      agentId: input.agentId,
-      name: input.title ?? '',
-      model,
-      workspace:
-        'workspace' in input
-          ? input.workspace.kind === 'system'
-            ? { type: 'system' }
-            : { type: 'user', workspaceId: input.workspace.id }
-          : { type: 'user', workspaceId: input.workspaceId }
-    })
+    agentSessionService.createTx(
+      tx,
+      sessionId,
+      {
+        agentId: input.agentId,
+        name: input.title ?? '',
+        model,
+        workspace:
+          'workspace' in input
+            ? input.workspace.kind === 'system'
+              ? { type: 'system' }
+              : { type: 'user', workspaceId: input.workspace.id }
+            : { type: 'user', workspaceId: input.workspaceId }
+      },
+      'conversation',
+      Date.now(),
+      null,
+      localModel
+    )
   )
 }
 

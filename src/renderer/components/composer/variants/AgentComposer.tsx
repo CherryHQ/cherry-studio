@@ -35,11 +35,7 @@ import { getComposerToolConfig } from '@renderer/components/composer/tools/regis
 import type { ToolContext } from '@renderer/components/composer/tools/types'
 import NewConversationIcon from '@renderer/components/icons/NewConversationIcon'
 import { McpLogo } from '@renderer/components/icons/SvgIcon'
-import {
-  ModelSpeedControl,
-  resolveSupportedReasoningEffort,
-  resolveSupportedServiceTier
-} from '@renderer/components/ModelSpeedControl'
+import { resolveSupportedReasoningEffort, resolveSupportedServiceTier } from '@renderer/components/ModelSpeedControl'
 import {
   type QuickPanelInputAdapter,
   type QuickPanelListItem,
@@ -73,7 +69,7 @@ import { TopicType } from '@renderer/types/topic'
 import { findLocalPlanModeOption, isUnifiedLocalPermissionMode } from '@renderer/utils/agent/localAgentLabels'
 import { buildAgentFileWorkspaceKey } from '@renderer/utils/agentSession'
 import { isComposerSkillCommandToken } from '@renderer/utils/composerTokenPolicy'
-import { anyFileExt, excludeFileExt, isSupportedExtension } from '@renderer/utils/file'
+import { anyFileExt, isSupportedExtension } from '@renderer/utils/file'
 import {
   getComposerShortcutLabel,
   resolveNewlineShortcut,
@@ -96,7 +92,7 @@ import {
 } from '@shared/ai/agentSessionSlashCommands'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY, type ComposerFollowupQueueItem } from '@shared/ai/composerFollowups'
-import { getLocalAgentProtocol, getLocalSessionPermission } from '@shared/ai/localAgent'
+import { getLocalSessionPermission } from '@shared/ai/localAgent'
 import { supportsPromptSuggestion } from '@shared/ai/promptSuggestion'
 import type { ComposerQueuedMessagePayload } from '@shared/ai/transport'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
@@ -137,7 +133,7 @@ import {
   renderAgentInputControls,
   renderAgentToolbarControls
 } from './agent/agentComposerControls'
-import { type AgentConversationWorkspace } from './agent/AgentConversationControls'
+import { type AgentConversationWorkspace, AgentModelControl } from './agent/AgentConversationControls'
 import {
   type AgentComposerDraftCache,
   type AgentComposerDraftCacheKey,
@@ -151,7 +147,6 @@ import {
   writeAgentDraftCache
 } from './agent/agentDraftCache'
 import { buildAgentFilePartsForAttachments, toAccessiblePaths } from './agent/agentFileParts'
-import { LocalAgentThoughtControl } from './agent/LocalAgentThoughtControl'
 import { useAgentPromptSuggestion } from './agent/useAgentPromptSuggestion'
 import { createAttachmentFromPath, useAgentResourceMentionSource } from './agent/useAgentResourceMentionSource'
 import {
@@ -248,6 +243,7 @@ type Props = {
   onWorkspaceChange?: (workspaceId: string | null) => void | Promise<void>
   workspaceChanging?: boolean
   canChangeModel?: boolean
+  onModelSelect?: (model: Model | undefined, reasoningEffort?: ThinkingOption) => void | Promise<void>
   isStreaming: boolean
   messages?: readonly CherryUIMessage[]
   sendDisabled?: boolean
@@ -284,6 +280,7 @@ const AgentComposerRoot = ({
   onWorkspaceChange,
   workspaceChanging,
   canChangeModel = true,
+  onModelSelect,
   isStreaming,
   messages,
   sendDisabled = false,
@@ -519,6 +516,7 @@ const AgentComposerRoot = ({
         onWorkspaceChange={onWorkspaceChange}
         workspaceChanging={workspaceChanging}
         canChangeModel={canChangeModel}
+        onModelSelectProp={onModelSelect}
         isStreaming={isStreaming}
         messages={messages}
         sendDisabled={sendDisabled}
@@ -573,6 +571,7 @@ interface InnerProps {
   onWorkspaceChange?: Props['onWorkspaceChange']
   workspaceChanging?: boolean
   canChangeModel: boolean
+  onModelSelectProp?: Props['onModelSelect']
   isStreaming: boolean
   messages?: readonly CherryUIMessage[]
   sendDisabled: boolean
@@ -668,6 +667,7 @@ const AgentComposerInner = ({
   onWorkspaceChange,
   workspaceChanging,
   canChangeModel,
+  onModelSelectProp,
   isStreaming,
   messages,
   sendDisabled,
@@ -691,7 +691,7 @@ const AgentComposerInner = ({
     !isStreaming &&
     !quotaExhaustion &&
     !(model && isManagedCherryCloudModel(model.providerId))
-  const { updateSession } = useUpdateSession()
+  const { updateSession, reassignSessionAgent } = useUpdateSession()
   const scope = TopicType.Session
   const config = getComposerToolConfig(scope)
   const { files, isExpanded, selectedKnowledgeBases } = useComposerToolState()
@@ -896,24 +896,13 @@ const AgentComposerInner = ({
   })
 
   const fileCapabilities = useComposerFileCapabilities(model)
-  const localProtocol = localRuntime && getLocalAgentProtocol(localPresetId)
-  const reportsLocalAudio = localProtocol === 'acp' || localProtocol === 'cursor'
-  const canAddImageFile = agent?.type === 'local' ? localInfo?.images !== false : fileCapabilities.canAddImageFile
-  const canAddAudioFile = !reportsLocalAudio || localInfo?.audio === true
+  const canAddImageFile = agent?.type === 'local' ? true : fileCapabilities.canAddImageFile
   const supportedExts = useMemo(
     () =>
       agent?.type === 'local'
-        ? [
-            ...textExts,
-            ...documentExts,
-            ...archiveExts,
-            ...videoExts,
-            ...(canAddImageFile ? imageExts : imageExts.map(excludeFileExt)),
-            ...(canAddAudioFile ? audioExts : audioExts.map(excludeFileExt)),
-            anyFileExt
-          ]
+        ? [...textExts, ...documentExts, ...archiveExts, ...videoExts, ...imageExts, ...audioExts, anyFileExt]
         : fileCapabilities.supportedExts,
-    [agent?.type, canAddAudioFile, canAddImageFile, fileCapabilities.supportedExts]
+    [agent?.type, fileCapabilities.supportedExts]
   )
   const supportedExtsRef = useLatest(supportedExts)
   const goalCommand = agentSlashCommands?.find(({ goalStatus, builtin }) => goalStatus && builtin)
@@ -927,14 +916,16 @@ const AgentComposerInner = ({
     (value: string): AgentCommandIntent | undefined => {
       const invocation = parseAgentSlashCommand(value)
       if (!invocation || isAgentSkillName(invocation.name)) return
-      if (commandIntentRef.current?.textName === invocation.name) return commandIntentRef.current
+      const generation = runtimeControls?.generation
+      const cached = commandIntentRef.current
+      if (cached?.textName === invocation.name && cached.generation === generation) return cached
       const item = findAgentSlashCommand(
         sessionData?.slashCommands ?? capabilities?.slashCommands,
         invocation.name,
         ({ command }) => command.slice(1)
       )
       if (!item) return
-      return { name: item.command.slice(1), textName: invocation.name, generation: runtimeControls?.generation }
+      return { name: item.command.slice(1), textName: invocation.name, generation }
     },
     [capabilities?.slashCommands, runtimeControls?.generation, sessionData?.slashCommands]
   )
@@ -1366,64 +1357,9 @@ const AgentComposerInner = ({
         await onAgentChange(nextAgentId)
         return
       }
-      await updateSession({ id: sessionId, agentId: nextAgentId }, { showSuccessToast: false })
+      await reassignSessionAgent(sessionId, nextAgentId)
     },
-    [agentId, onAgentChange, sessionId, updateSession]
-  )
-
-  const handleModelSelect = useCallback(
-    async (nextModel?: Model) => {
-      if (!agent || !canChangeModel || !nextModel || nextModel.id === model?.id) return
-
-      const nextReasoningEffort = resolveReasoningEffortForModel(nextModel, reasoningEffort) ?? 'default'
-      const pendingReasoningEdit =
-        pendingReasoningEditRef.current?.agentId === agent.id ? pendingReasoningEditRef.current : null
-      const previousReasoningOverride = activeReasoningOverride
-      const version = ++reasoningMutationVersionRef.current
-      setReasoningOverride({
-        agentId: agent.id,
-        value: nextReasoningEffort,
-        version
-      })
-
-      const updatedSession = await updateSession({ id: sessionId, model: nextModel.id }, { showSuccessToast: false })
-      if (!updatedSession) {
-        setReasoningOverride((current) => {
-          if (current?.agentId !== agent.id || current.version !== version) return current
-          if (!previousReasoningOverride || previousReasoningOverride.version === failedReasoningVersionRef.current) {
-            return null
-          }
-
-          const previousEditStillPending =
-            pendingReasoningEditRef.current?.agentId === previousReasoningOverride.agentId &&
-            pendingReasoningEditRef.current.version === previousReasoningOverride.version
-          return previousEditStillPending || previousReasoningOverride.canonicalAtMutationStart !== undefined
-            ? previousReasoningOverride
-            : { ...previousReasoningOverride, canonicalAtMutationStart: canonicalReasoningEffort }
-        })
-        return
-      }
-      // Replaying the selection-time Agent update could overwrite a newer setting from another surface;
-      // the agents API provides no conditional write to make that replay safe.
-      if (
-        pendingReasoningEdit &&
-        pendingReasoningEditRef.current?.agentId === pendingReasoningEdit.agentId &&
-        pendingReasoningEditRef.current?.version === pendingReasoningEdit.version
-      ) {
-        pendingReasoningEditRef.current = null
-      }
-      setReasoningOverride((current) => (current?.agentId === agent.id && current.version === version ? null : current))
-    },
-    [
-      activeReasoningOverride,
-      agent,
-      canChangeModel,
-      canonicalReasoningEffort,
-      model?.id,
-      reasoningEffort,
-      sessionId,
-      updateSession
-    ]
+    [agentId, onAgentChange, reassignSessionAgent, sessionId]
   )
 
   const handleCreateEmptySession = useCallback(() => {
@@ -1542,6 +1478,88 @@ const AgentComposerInner = ({
     },
     [agent, canonicalReasoningEffort, model?.id, updateAgent]
   )
+  const handleModelSelect = useCallback(
+    async (nextModel?: Model, explicitReasoningEffort?: ThinkingOption) => {
+      if (!agent || !canChangeModel || !nextModel) return
+      if (nextModel.id === model?.id) {
+        if (explicitReasoningEffort !== undefined) {
+          handleReasoningEffortChange(explicitReasoningEffort)
+        }
+        return
+      }
+
+      if (onModelSelectProp) {
+        await onModelSelectProp(nextModel, explicitReasoningEffort)
+        return
+      }
+
+      const nextReasoningEffort =
+        explicitReasoningEffort !== undefined
+          ? resolveSupportedReasoningEffort(nextModel, explicitReasoningEffort)
+          : (resolveReasoningEffortForModel(nextModel, reasoningEffort) ?? 'default')
+      const pendingReasoningEdit =
+        pendingReasoningEditRef.current?.agentId === agent.id ? pendingReasoningEditRef.current : null
+      const previousReasoningOverride = activeReasoningOverride
+      const version = ++reasoningMutationVersionRef.current
+      setReasoningOverride({
+        agentId: agent.id,
+        value: nextReasoningEffort,
+        version
+      })
+
+      const updatedSession = await updateSession({ id: sessionId, model: nextModel.id }, { showSuccessToast: false })
+      if (!updatedSession) {
+        setReasoningOverride((current) => {
+          if (current?.agentId !== agent.id || current.version !== version) return current
+          if (!previousReasoningOverride || previousReasoningOverride.version === failedReasoningVersionRef.current) {
+            return null
+          }
+
+          const previousEditStillPending =
+            pendingReasoningEditRef.current?.agentId === previousReasoningOverride.agentId &&
+            pendingReasoningEditRef.current.version === previousReasoningOverride.version
+          return previousEditStillPending || previousReasoningOverride.canonicalAtMutationStart !== undefined
+            ? previousReasoningOverride
+            : { ...previousReasoningOverride, canonicalAtMutationStart: canonicalReasoningEffort }
+        })
+        return
+      }
+      if (explicitReasoningEffort !== undefined && reasoningMutationVersionRef.current === version) {
+        await updateAgent(
+          {
+            id: agent.id,
+            configuration: { reasoning_effort: nextReasoningEffort },
+            reasoningValidationModelId: nextModel.id
+          },
+          { showSuccessToast: false }
+        )
+      }
+      // Replaying the selection-time Agent update could overwrite a newer setting from another surface;
+      // the agents API provides no conditional write to make that replay safe.
+      if (
+        pendingReasoningEdit &&
+        pendingReasoningEditRef.current?.agentId === pendingReasoningEdit.agentId &&
+        pendingReasoningEditRef.current?.version === pendingReasoningEdit.version
+      ) {
+        pendingReasoningEditRef.current = null
+      }
+      setReasoningOverride((current) => (current?.agentId === agent.id && current.version === version ? null : current))
+    },
+    [
+      activeReasoningOverride,
+      agent,
+      canChangeModel,
+      canonicalReasoningEffort,
+      handleReasoningEffortChange,
+      model?.id,
+      onModelSelectProp,
+      reasoningEffort,
+      sessionId,
+      updateAgent,
+      updateSession
+    ]
+  )
+
   const handleServiceTierChange = useCallback(
     (tier: ServiceTierSelection) => {
       if (!agent) return
@@ -1598,16 +1616,14 @@ const AgentComposerInner = ({
 
   const resolvedNewlineShortcut = resolveNewlineShortcut(newlineShortcut, sendMessageShortcut)
   const resolvedSteerShortcut = resolveSteerShortcut(steerShortcut, sendMessageShortcut, resolvedNewlineShortcut)
-  // The `resolve*` helpers hand back a fresh array each render, so the memo keys on the labels.
   const sendKeyLabel = getComposerShortcutLabel(sendMessageShortcut)
   const steerKeyLabel = getComposerShortcutLabel(resolvedSteerShortcut)
 
-  const placeholderText = useMemo(() => {
-    if (!isStreaming) return t('agent.input.placeholder')
-    return steerWhileBusy
+  const placeholderText = !isStreaming
+    ? t('agent.input.placeholder')
+    : steerWhileBusy
       ? t('agent.input.placeholder_steering')
       : t('agent.input.placeholder_streaming', { sendKey: sendKeyLabel, steerKey: steerKeyLabel })
-  }, [isStreaming, sendKeyLabel, steerKeyLabel, steerWhileBusy, t])
 
   const buildQueuedPayload = useCallback(
     (draft: ComposerSerializedDraft): ComposerQueuedMessagePayload | null => {
@@ -2248,34 +2264,83 @@ const AgentComposerInner = ({
     workspaceChanging
   })
 
-  const sendAccessory: ComposerSurfaceProps['sendAccessory'] = (inputAdapter) => (
-    <>
-      {model ? (
-        <ModelSpeedControl
+  const modelReasoningConfig = useMemo(
+    () =>
+      agent && agent.type !== 'local' && canChangeModel
+        ? {
+            value: reasoningEffort,
+            onSelect: (nextModel: Model, nextEffort: ThinkingOption) => {
+              void handleModelSelect(nextModel, nextEffort)
+            }
+          }
+        : undefined,
+    [agent, canChangeModel, handleModelSelect, reasoningEffort]
+  )
+
+  const modelSpeedControl = useMemo(
+    () =>
+      model
+        ? {
+            model,
+            reasoningEffort,
+            serviceTier,
+            fastMode,
+            onReasoningEffortChange: handleReasoningEffortChange,
+            onServiceTierChange: handleServiceTierChange,
+            onFastModeChange: setFastMode
+          }
+        : undefined,
+    [fastMode, handleReasoningEffortChange, handleServiceTierChange, model, reasoningEffort, serviceTier]
+  )
+
+  const localThoughtControl = useMemo(
+    () =>
+      agent?.type === 'local' && !launchOptions?.editing && localEffort && localEffort.options.length > 1
+        ? {
+            sessionId,
+            selection: localEffort,
+            disabled: isStreaming
+          }
+        : undefined,
+    [agent?.type, isStreaming, launchOptions?.editing, localEffort, sessionId]
+  )
+
+  const sendAccessory: ComposerSurfaceProps['sendAccessory'] = useCallback(
+    (inputAdapter) => (
+      <>
+        <AgentModelControl
+          agent={agent}
           model={model}
-          reasoningEffort={reasoningEffort}
-          serviceTier={serviceTier}
-          fastMode={fastMode}
-          onReasoningEffortChange={handleReasoningEffortChange}
-          onServiceTierChange={handleServiceTierChange}
-          onFastModeChange={setFastMode}
+          localView={localView}
+          localSessionId={sessionId}
+          selectModelLabel={t('button.select_model')}
+          canChangeModel={canChangeModel}
+          side="top"
+          align="end"
+          compact
+          onModelSelect={handleModelSelect}
+          modelFilter={agentModelFilter}
+          reasoning={modelReasoningConfig}
+          speedControl={modelSpeedControl}
+          thoughtControl={localThoughtControl}
         />
-      ) : null}
-      {agent?.type === 'local' && !launchOptions?.editing ? (
-        <>
-          {localEffort && localEffort.options.length > 1 ? (
-            <LocalAgentThoughtControl
-              key={JSON.stringify([sessionId, localEffort.id, localEffort.modelId])}
-              sessionId={sessionId}
-              selection={localEffort}
-              disabled={isStreaming}
-            />
-          ) : null}
-        </>
-      ) : null}
-      <AgentComposerContextUsage model={model} sessionId={sessionId} />
-      <ComposerDictationButton inputAdapter={inputAdapter} />
-    </>
+        <AgentComposerContextUsage model={model} sessionId={sessionId} />
+        <ComposerDictationButton inputAdapter={inputAdapter} />
+      </>
+    ),
+    [
+      agent,
+      agentModelFilter,
+      canChangeModel,
+      handleModelSelect,
+      localThoughtControl,
+      localView,
+      model,
+      modelReasoningConfig,
+      modelSpeedControl,
+      sessionId,
+      t
+    ]
   )
 
   return (

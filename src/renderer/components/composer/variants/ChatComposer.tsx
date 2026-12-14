@@ -3,7 +3,7 @@ import mime from 'mime'
 import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { NormalTooltip } from '@cherrystudio/ui'
+import { Button, NormalTooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ContextUsageMeter, ContextUsageSummary } from '@renderer/components/chat/contextUsage'
 import { MessageEditingProvider, useMessageEditing } from '@renderer/components/chat/editing/MessageEditingContext'
@@ -29,11 +29,7 @@ import { isMcpToolbarActive } from '@renderer/components/composer/tools/definiti
 import { getComposerToolConfig } from '@renderer/components/composer/tools/registry'
 import NewConversationIcon from '@renderer/components/icons/NewConversationIcon'
 import { McpLogo } from '@renderer/components/icons/SvgIcon'
-import {
-  ModelSpeedControl,
-  resolveSupportedReasoningEffort,
-  resolveSupportedServiceTier
-} from '@renderer/components/ModelSpeedControl'
+import { resolveSupportedReasoningEffort, resolveSupportedServiceTier } from '@renderer/components/ModelSpeedControl'
 import { type QuickPanelListItem, useOptionalQuickPanel } from '@renderer/components/QuickPanel'
 import { useCache } from '@renderer/data/hooks/useCache'
 import { usePreference } from '@renderer/data/hooks/usePreference'
@@ -49,7 +45,9 @@ import { useProviders } from '@renderer/hooks/useProvider'
 import { useTopicMutations } from '@renderer/hooks/useTopic'
 import { useTopicAwaitingApproval, useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
+import type { ThinkingOption } from '@renderer/types/reasoning'
 import { type Topic, TopicType } from '@renderer/types/topic'
 import { removeFileExtension, removeSpecialCharactersForFileName } from '@renderer/utils/file'
 import { buildFilePartsForAttachments, withComposerFilePartMeta } from '@renderer/utils/file/buildFileParts'
@@ -61,6 +59,7 @@ import { canEditAssistantMessageParts } from '@renderer/utils/message/partsHelpe
 import { isOpenAIWebSearchModel, resolveReasoningEffortForModel } from '@renderer/utils/model'
 import type { ComposerChatTarget, ComposerQueuedMessagePayload } from '@shared/ai/transport'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
+import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import {
@@ -97,6 +96,7 @@ import {
   renderChatInputControls,
   renderChatToolbarControls
 } from './chat/chatComposerControls'
+import { ChatModelControl } from './chat/ChatConversationControls'
 import { type ChatComposerDraftCache, readChatDraftCache, writeChatDraftCache } from './chat/chatDraftCache'
 import {
   createEditableMessageDraft,
@@ -152,6 +152,8 @@ export interface ChatConversationControlsSnapshot {
   mentionedModels: Model[]
   mentionedModelSelectorValue: Model[]
   lockedMentionedModels: Model[]
+  /** The models a send from the composer requests; empty leaves the choice to the topic's assistant. */
+  submittedMentionedModels: Model[]
   mentionedModelMultiSelectMode: boolean
   onModelSelect: (model: Model | undefined) => void
   onMentionedModelsSelect: (models: Model[]) => void
@@ -254,6 +256,7 @@ function ChatComposerContextUsage({ usage }: { usage?: ChatContextUsageSource | 
 }
 
 interface ChatComposerPresentationProps {
+  placement: 'home' | 'docked'
   compactWhenSingleLine?: boolean
 }
 
@@ -290,6 +293,7 @@ const ChatComposerRoot = ({
   onSend,
   chatTarget,
   sendDisabled,
+  placement,
   compactWhenSingleLine = false,
   useMentionedModelSelector,
   onDraftAssistantChange,
@@ -352,6 +356,7 @@ const ChatComposerRoot = ({
             onSend={onSend}
             chatTarget={chatTarget}
             sendDisabled={sendDisabled}
+            placement={placement}
             compactWhenSingleLine={compactWhenSingleLine}
             useMentionedModelSelector={useMentionedModelSelector}
             onDraftAssistantChange={onDraftAssistantChange}
@@ -396,6 +401,7 @@ const ChatComposerInner = ({
   onSend,
   chatTarget,
   sendDisabled = false,
+  placement,
   compactWhenSingleLine = false,
   useMentionedModelSelector,
   onDraftAssistantChange,
@@ -635,11 +641,14 @@ const ChatComposerInner = ({
   }, [selectedAssistantId])
 
   const handleModelSelect = useCallback(
-    (nextModel: Model | undefined) => {
+    (nextModel: Model | undefined, explicitReasoningEffort?: ThinkingOption) => {
       if (!nextModel) return
       if (!assistant) return
 
-      const nextReasoningEffort = resolveReasoningEffortForModel(nextModel, reasoningEffort)
+      const nextReasoningEffort =
+        explicitReasoningEffort !== undefined
+          ? resolveSupportedReasoningEffort(nextModel, explicitReasoningEffort)
+          : resolveReasoningEffortForModel(nextModel, reasoningEffort)
       const version = ++reasoningMutationVersionRef.current
       setReasoningOverride({
         assistantId: assistant.id,
@@ -652,7 +661,7 @@ const ChatComposerInner = ({
       const extraSettings: {
         reasoning_effort?: ReasoningEffortOption
       } = {}
-      if (reasoningOverride?.assistantId === assistant.id) {
+      if (explicitReasoningEffort !== undefined || reasoningOverride?.assistantId === assistant.id) {
         extraSettings.reasoning_effort = nextReasoningEffort
       }
       const update = setModel(nextModel, extraSettings)
@@ -773,9 +782,9 @@ const ChatComposerInner = ({
     })
   }, [actionsRef, draftCacheScopeKey, exitInputHistoryPreview, filesRef, knowledgeBaseIdsRef])
   const handleMentionedModelsSelect = useCallback(
-    (nextModels: Model[]) => {
+    (nextModels: Model[], options?: { reasoningEffort?: ThinkingOption }) => {
       exitInputHistoryPreviewForModelChange()
-      selectMentionedModels(nextModels)
+      selectMentionedModels(nextModels, options)
     },
     [exitInputHistoryPreviewForModelChange, selectMentionedModels]
   )
@@ -798,7 +807,7 @@ const ChatComposerInner = ({
       ? editingMessageForCurrentTopic.lockedMentionedModels
       : EMPTY_MODELS
   const shouldLoadProviders =
-    !externalContextControls &&
+    !resolvedProviders &&
     Boolean(
       runtimeModel ||
       mentionedModels.length > 0 ||
@@ -820,6 +829,12 @@ const ChatComposerInner = ({
   const supportsImageInput = effectiveSubmittedModels.length > 0 && effectiveSubmittedModels.every(isVisionModel)
   const supportsImageInputRef = useLatest(supportsImageInput)
   const effectiveSubmittedModel = effectiveSubmittedModels.length === 1 ? effectiveSubmittedModels[0] : undefined
+  // Multi-select submits to every selected model, so any Codex model in the set can hit the sign-in wall (#26931).
+  const codexProvider =
+    placement === 'docked' && effectiveSubmittedModels.some((model) => model.providerId === OPENAI_CODEX_PROVIDER_ID)
+      ? providers.find((provider) => provider.id === OPENAI_CODEX_PROVIDER_ID)
+      : undefined
+  const codexSignInRequired = codexProvider?.authType === 'api-key'
   // Persisted assistant refreshes may clear transient mentions; submit the visible selector
   // snapshot so the next turn cannot fall back to stale assistant state.
   // Without an assistant or topic history, the visible selection can still differ from what the default
@@ -874,6 +889,44 @@ const ChatComposerInner = ({
     },
     [assistant?.settings.enableWebSearch, effectiveSubmittedModel, selectedAssistantId, t, updateAssistantSettings]
   )
+  const handleModelReasoningSelect = useCallback(
+    (nextModel: Model, nextEffort: ThinkingOption) => {
+      if (
+        nextEffort === 'minimal' &&
+        isOpenAIWebSearchModel(nextModel) &&
+        isGPT5SeriesReasoningModel(nextModel) &&
+        assistant?.settings.enableWebSearch
+      ) {
+        toast.warning(t('chat.web_search.warning.openai'))
+        return
+      }
+      if (
+        nextModel.id === effectiveSubmittedModel?.id &&
+        (!useMentionedModelSelector || mentionedModelSelectorValue.length === 1)
+      ) {
+        handleReasoningEffortChange(nextEffort)
+        return
+      }
+      if (useMentionedModelSelector) {
+        exitInputHistoryPreviewForModelChange()
+        selectMentionedModels([nextModel], { reasoningEffort: nextEffort })
+        return
+      }
+      void handleModelSelect(nextModel, nextEffort)
+    },
+    [
+      assistant?.settings.enableWebSearch,
+      effectiveSubmittedModel?.id,
+      exitInputHistoryPreviewForModelChange,
+      handleModelSelect,
+      handleReasoningEffortChange,
+      mentionedModelSelectorValue.length,
+      selectMentionedModels,
+      t,
+      useMentionedModelSelector
+    ]
+  )
+
   const handleReasoningSummaryChange = useCallback(
     (summary: ReasoningSummary) => {
       void updateAssistantSettings({ reasoning_summary: summary }).catch((error) => {
@@ -905,6 +958,7 @@ const ChatComposerInner = ({
       mentionedModels,
       mentionedModelSelectorValue,
       lockedMentionedModels,
+      submittedMentionedModels,
       mentionedModelMultiSelectMode,
       onModelSelect: handleModelSelect,
       onMentionedModelsSelect: handleMentionedModelsSelect,
@@ -920,6 +974,7 @@ const ChatComposerInner = ({
       mentionedModelMultiSelectMode,
       mentionedModelSelectorValue,
       mentionedModels,
+      submittedMentionedModels,
       supportsImageInput,
       scopeKey
     ]
@@ -970,7 +1025,7 @@ const ChatComposerInner = ({
   // follow-up rather than blocked — the main process persists it and yields/chains a continuation.
   const canSteer = isPending && !awaitingApproval
   const assistantName = displayAssistant?.name ?? (isAssistantLoading ? t('common.loading') : selectAssistantMessage)
-  const { canAddImageFile, supportedExts } = useComposerFileCapabilities({
+  const { canAddImageFile, supportedExts, acceptsFile } = useComposerFileCapabilities({
     models: effectiveSubmittedModels,
     fallbackModel: runtimeModel
   })
@@ -1541,6 +1596,10 @@ const ChatComposerInner = ({
         })
       })
       if (!payload) return null
+      if (payload.attachments?.some((file) => !acceptsFile(file))) {
+        toast.error(t('chat.input.unsupported_audio_file'))
+        return null
+      }
 
       const tokenIds = getComposerTokenIds(draft.tokens)
       const knowledgeBaseIds = selectedKnowledgeBasesInScope
@@ -1552,6 +1611,8 @@ const ChatComposerInner = ({
       }
     },
     [
+      acceptsFile,
+      t,
       assistantId,
       chatTarget,
       fastMode,
@@ -1732,6 +1793,10 @@ const ChatComposerInner = ({
       const originalFilePartsByTokenId = editingOriginalFilePartsByTokenIdRef.current
 
       const newFiles = payloadFiles.filter((file) => !originalFilePartsByTokenId.has(chatComposerTokenId.file(file)))
+      if (newFiles.some((file) => !acceptsFile(file))) {
+        toast.error(t('chat.input.unsupported_audio_file'))
+        return null
+      }
       const [textPart] = createComposerUserMessageParts(normalizedDraft)
       const newFileParts = await buildFilePartsForAttachments(newFiles)
       const rebuiltFileParts = new Map<string, CherryMessagePart>()
@@ -1757,7 +1822,7 @@ const ChatComposerInner = ({
         .map((base) => base.id)
       return { draft: normalizedDraft, parts: withKnowledgeScopePart(messageParts, knowledgeBaseIds) }
     },
-    [files, selectedKnowledgeBasesInScope]
+    [files, selectedKnowledgeBasesInScope, acceptsFile, t]
   )
 
   /** `resend` = fork the user message and regenerate; otherwise save the edit in place. */
@@ -2020,6 +2085,91 @@ const ChatComposerInner = ({
     ]
   )
 
+  const modelReasoningConfig = useMemo(
+    () =>
+      selectedAssistantId
+        ? {
+            value: reasoningEffort,
+            onSelect: handleModelReasoningSelect
+          }
+        : undefined,
+    [handleModelReasoningSelect, reasoningEffort, selectedAssistantId]
+  )
+
+  const speedControlConfig = useMemo(
+    () =>
+      speedControlModel
+        ? {
+            model: speedControlModel,
+            reasoningEffort,
+            reasoningSummary: assistant?.settings.reasoning_summary,
+            serviceTier,
+            fastMode,
+            onReasoningEffortChange: handleReasoningEffortChange,
+            onReasoningSummaryChange: handleReasoningSummaryChange,
+            onServiceTierChange: handleServiceTierChange,
+            onFastModeChange: setFastMode
+          }
+        : undefined,
+    [
+      assistant?.settings.reasoning_summary,
+      fastMode,
+      handleReasoningEffortChange,
+      handleReasoningSummaryChange,
+      handleServiceTierChange,
+      reasoningEffort,
+      serviceTier,
+      speedControlModel
+    ]
+  )
+
+  const sendAccessory: ComposerSurfaceProps['sendAccessory'] = useCallback(
+    (inputAdapter) => (
+      <>
+        <ChatModelControl
+          model={runtimeModel}
+          modelPending={runtimeModelPending}
+          providers={providers}
+          mentionedModels={mentionedModels}
+          mentionedModelSelectorValue={mentionedModelSelectorValue}
+          lockedMentionedModels={lockedMentionedModels}
+          mentionedModelMultiSelectMode={mentionedModelMultiSelectMode}
+          useMentionedModelSelector={useMentionedModelSelector}
+          selectModelLabel={runtimeModelPending ? t('common.loading') : t('button.select_model')}
+          side="top"
+          align="end"
+          compact
+          reasoning={modelReasoningConfig}
+          speedControl={speedControlConfig}
+          onModelSelect={handleModelSelect}
+          onMentionedModelsSelect={handleMentionedModelsSelect}
+          onMentionedModelMultiSelectModeChange={handleMentionedModelMultiSelectModeChange}
+          onMentionedModelSelectorRestore={handleMentionedModelSelectorRestore}
+        />
+        <ChatComposerContextUsage usage={contextUsage} />
+        <ComposerDictationButton inputAdapter={inputAdapter} />
+      </>
+    ),
+    [
+      contextUsage,
+      handleMentionedModelMultiSelectModeChange,
+      handleMentionedModelSelectorRestore,
+      handleMentionedModelsSelect,
+      handleModelSelect,
+      lockedMentionedModels,
+      mentionedModelMultiSelectMode,
+      mentionedModelSelectorValue,
+      mentionedModels,
+      modelReasoningConfig,
+      providers,
+      runtimeModel,
+      runtimeModelPending,
+      speedControlConfig,
+      t,
+      useMentionedModelSelector
+    ]
+  )
+
   if (isMultiSelectMode) return null
 
   const controlSlots = renderControls({
@@ -2046,25 +2196,6 @@ const ChatComposerInner = ({
     onMentionedModelMultiSelectModeChange: handleMentionedModelMultiSelectModeChange,
     onMentionedModelSelectorRestore: handleMentionedModelSelectorRestore
   })
-  const sendAccessory: ComposerSurfaceProps['sendAccessory'] = (inputAdapter) => (
-    <>
-      {speedControlModel ? (
-        <ModelSpeedControl
-          model={speedControlModel}
-          reasoningEffort={reasoningEffort}
-          reasoningSummary={assistant?.settings.reasoning_summary}
-          serviceTier={serviceTier}
-          fastMode={fastMode}
-          onReasoningEffortChange={handleReasoningEffortChange}
-          onReasoningSummaryChange={handleReasoningSummaryChange}
-          onServiceTierChange={handleServiceTierChange}
-          onFastModeChange={setFastMode}
-        />
-      ) : null}
-      <ChatComposerContextUsage usage={contextUsage} />
-      <ComposerDictationButton inputAdapter={inputAdapter} />
-    </>
-  )
 
   const followupsDock =
     queuedFollowups.length > 0 ? (
@@ -2088,6 +2219,23 @@ const ChatComposerInner = ({
         isSteerDisabled={isQueuedFollowupSteerDisabled}
       />
     ) : undefined
+
+  const codexSignInNotice = codexSignInRequired ? (
+    <div
+      role="status"
+      className="mx-2 mb-1.5 flex items-center gap-2 rounded-xl border border-border bg-background p-1.5 pl-3">
+      <span className="flex-1 text-xs">
+        {t('error.chat.provider_sign_in_required', { provider: codexProvider.name })}
+      </span>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        onClick={() => openSettingsTab(`/settings/provider?id=${OPENAI_CODEX_PROVIDER_ID}`)}>
+        {t('code.open_provider_settings')}
+      </Button>
+    </div>
+  ) : null
 
   return (
     <ComposerToolDerivedStateProvider
@@ -2165,14 +2313,15 @@ const ChatComposerInner = ({
           }
           onPause={onPause}
           queueContent={
-            quotaExhaustion || showProviderQuotaNotice ? (
-              <>
-                {quotaExhaustion ? <CherryCloudQuotaNotice exhaustion={quotaExhaustion} /> : <ProviderQuotaNotice />}
-                {followupsDock}
-              </>
-            ) : (
-              followupsDock
-            )
+            <>
+              {quotaExhaustion ? (
+                <CherryCloudQuotaNotice exhaustion={quotaExhaustion} />
+              ) : showProviderQuotaNotice ? (
+                <ProviderQuotaNotice />
+              ) : null}
+              {followupsDock}
+              {codexSignInNotice}
+            </>
           }
           supportedExts={supportedExts}
           setFiles={setFiles}
@@ -2211,6 +2360,7 @@ const ChatComposer = (props: ChatComposerProps) => {
   return (
     <ChatComposerRoot
       {...props}
+      placement="docked"
       renderControls={props.externalContextControls ? renderChatInputControls : renderChatToolbarControls}
     />
   )
@@ -2220,6 +2370,7 @@ export const ChatHomeComposer = (props: ChatComposerProps) => {
   return (
     <ChatComposerRoot
       {...props}
+      placement="home"
       useMentionedModelSelector
       forceNarrowLayout
       renderControls={props.externalContextControls ? renderChatHomeInputControls : renderChatHomeControls}
@@ -2234,6 +2385,7 @@ export const ChatPlacementComposer = (props: ChatPlacementComposerProps) => {
     return (
       <ChatComposerRoot
         {...composerProps}
+        placement={placement}
         useMentionedModelSelector
         forceNarrowLayout
         deferQuickPanel
@@ -2245,6 +2397,7 @@ export const ChatPlacementComposer = (props: ChatPlacementComposerProps) => {
   return (
     <ChatComposerRoot
       {...composerProps}
+      placement={placement}
       useMentionedModelSelector
       deferQuickPanel
       renderControls={composerProps.externalContextControls ? renderChatInputControls : renderChatToolbarControls}

@@ -542,6 +542,36 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         sessionUpdate: 'available_commands_update',
         availableCommands: [
           { name: 'review', description: 'Review changes', ...entries[preset] },
+          ...(preset === 'grok-build'
+            ? [
+                {
+                  name: 'ship',
+                  description: 'Run ship workflow',
+                  _meta: {
+                    bareName: 'ship',
+                    qualifiedName: 'project:ship',
+                    path: '/fixture/ship.md',
+                    workflowSource: 'project'
+                  }
+                },
+                {
+                  name: 'deep-research',
+                  description: 'Built-in Grok research workflow',
+                  _meta: {
+                    workflowSource: 'builtin',
+                    workflowPath: null
+                  }
+                },
+                {
+                  name: 'feature-dev',
+                  description: 'Plugin command',
+                  _meta: {
+                    scope: 'plugin',
+                    path: '/fixture/plugins/feature-dev/commands/feature-dev.md'
+                  }
+                }
+              ]
+            : []),
           { name: 'compact', description: 'Compact conversation history' },
           { name: 'plan', description: 'Plan the task' }
         ]
@@ -646,10 +676,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
             }
           }
         : {}),
-      ...(scenario === 'legacy-models' || scenario === 'both-models'
+      ...(scenario === 'legacy-models' || scenario === 'both-models' || scenario === 'legacy-models-no-active'
         ? {
             models: {
-              currentModelId: 'legacy-default',
+              currentModelId: scenario === 'legacy-models-no-active' ? '' : 'legacy-default',
               availableModels: [
                 {
                   modelId: 'legacy-model',
@@ -705,6 +735,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
                   : scenario === 'mode-legacy-empty' ||
                       scenario === 'no-models' ||
                       scenario === 'legacy-models' ||
+                      scenario === 'legacy-models-no-active' ||
                       scenario === 'initial-updates'
                     ? []
                     : [
@@ -833,6 +864,46 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     reply(id, {
       configOptions: [fixtureModelConfig(message.params.value)]
     })
+  } else if (method === 'thread/read') {
+    if (message.params?.threadId === 'child-codex-1') {
+      reply(id, {
+        thread: {
+          id: 'child-codex-1',
+          turns: [
+            {
+              id: 'child-turn-1',
+              status: 'completed',
+              items: [
+                {
+                  type: 'reasoning',
+                  id: 'child-r1',
+                  summary: ['Inspecting main process files'],
+                  content: []
+                },
+                {
+                  type: 'commandExecution',
+                  id: 'child-cmd-1',
+                  command: '/bin/zsh -lc "cat README.md"',
+                  cwd,
+                  commandActions: [{ type: 'read', command: 'cat README.md', name: 'cat', path: 'README.md' }],
+                  status: 'completed',
+                  aggregatedOutput: '# Cherry Studio',
+                  exitCode: 0,
+                  durationMs: 5
+                },
+                {
+                  type: 'agentMessage',
+                  id: 'child-msg-1',
+                  text: 'Main process layout verified.'
+                }
+              ]
+            }
+          ]
+        }
+      })
+    } else {
+      reply(id, { thread: { id: message.params?.threadId ?? 'native-session', turns: [] } })
+    }
   } else if (method === 'model/list') {
     const efforts = [
       { reasoningEffort: 'low', description: 'Fast' },
@@ -862,6 +933,16 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       (scenario === 'no-rollout' || (scenario === 'lost-rollout' && message.params.threadId === 'lost-thread'))
     ) {
       return emit({ id, error: { code: -32600, message: `no rollout found for thread id ${message.params.threadId}` } })
+    }
+    if (
+      method === 'thread/resume' &&
+      scenario === 'codex-provider-mismatch' &&
+      message.params.modelProvider === 'cherry-studio'
+    ) {
+      return emit({
+        id,
+        error: { code: -32602, message: 'thread/resume: model_provider mismatch: thread uses a different provider' }
+      })
     }
     cwd = message.params.cwd
     const threadMode =
@@ -1095,9 +1176,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
               ? 'process.kill(process.pid,"SIGTERM")'
               : scenario.startsWith('terminal-limit:')
                 ? 'process.stdout.write("prefix你好🌸!")'
-                : 'process.stdout.write("prefix你好🌸")'
+                : scenario === 'terminal-relative-cwd'
+                  ? 'process.stdout.write(process.cwd())'
+                  : 'process.stdout.write("prefix你好🌸")'
         const created = await requestClient('terminal/create', {
           sessionId: 'native-session',
+          ...(scenario === 'terminal-relative-cwd' && { cwd: 'sub' }),
           command:
             scenario === 'terminal-command'
               ? 'echo command result'
@@ -1157,6 +1241,83 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       frame('item/completed', { item: { type: 'agentMessage', id: 'a', phase: 'commentary', text: 'Working.' } })
       frame('item/completed', { item: { type: 'agentMessage', id: 'b', phase: 'final_answer', text: 'Finished.' } })
       finish()
+      return
+    }
+    if (scenario === 'codex-tools-and-subagent') {
+      const frame = (method, payload) =>
+        emit({ method, params: { threadId: 'native-session', turnId: 'turn', ...payload } })
+      frame('item/started', {
+        item: {
+          type: 'commandExecution',
+          id: 'cmd-1',
+          command: '/bin/zsh -lc "ls src"',
+          cwd,
+          commandActions: [{ type: 'unknown', command: 'ls src' }],
+          status: 'inProgress',
+          aggregatedOutput: null,
+          exitCode: null,
+          durationMs: null
+        }
+      })
+      frame('item/commandExecution/outputDelta', { itemId: 'cmd-1', delta: 'main/\n' })
+      frame('item/completed', {
+        item: {
+          type: 'commandExecution',
+          id: 'cmd-1',
+          command: '/bin/zsh -lc "ls src"',
+          cwd,
+          commandActions: [{ type: 'unknown', command: 'ls src' }],
+          status: 'completed',
+          aggregatedOutput: 'main/\nrenderer/',
+          exitCode: 0,
+          durationMs: 14
+        }
+      })
+      frame('item/completed', {
+        item: {
+          type: 'fileChange',
+          id: 'fc-1',
+          changes: [{ path: 'src/out.ts', kind: { type: 'add' }, diff: '+export const ok = true' }],
+          status: 'completed'
+        }
+      })
+      frame('item/started', {
+        item: {
+          type: 'collabAgentToolCall',
+          id: 'collab-1',
+          tool: 'spawnAgent',
+          status: 'inProgress',
+          senderThreadId: 'native-session',
+          receiverThreadIds: ['child-codex-1'],
+          prompt: 'Inspect README and summarize',
+          model: 'gpt-5-codex',
+          agentsStates: { 'child-codex-1': { status: 'running', message: null } }
+        }
+      })
+      frame('item/completed', {
+        item: {
+          type: 'subAgentActivity',
+          id: 'act-1',
+          kind: 'started',
+          agentThreadId: 'child-codex-1',
+          agentPath: '/root/explorer',
+          model: 'gpt-5-codex'
+        }
+      })
+      frame('item/completed', {
+        item: {
+          type: 'collabAgentToolCall',
+          id: 'collab-1',
+          tool: 'spawnAgent',
+          status: 'completed',
+          senderThreadId: 'native-session',
+          receiverThreadIds: ['child-codex-1'],
+          prompt: 'Inspect README and summarize',
+          model: 'gpt-5-codex',
+          agentsStates: { 'child-codex-1': { status: 'completed', message: 'Summary ready.' } }
+        }
+      })
+      setTimeout(() => finish(), 40)
       return
     }
     if (scenario === 'acp-policy-yolo' || scenario === 'acp-policy-plan') {
@@ -2123,6 +2284,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       })
     } else if (
       scenario === 'permission' ||
+      scenario === 'slow-permission-close' ||
       scenario === 'standalone-permission' ||
       (scenario === 'codex-full-access' && turn === 1)
     ) {
@@ -2266,5 +2428,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   } else if (method === 'session/cancel' || method === 'turn/interrupt') {
     if (id) reply(id, {})
     finish()
+    // A peer may finish the prompt before reading the buffered permission response.
+    if (scenario === 'slow-permission-close') {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 75)
+    }
   } else if (id) reply(id, {})
 })

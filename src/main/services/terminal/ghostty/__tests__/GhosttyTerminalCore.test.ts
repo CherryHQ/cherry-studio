@@ -1,0 +1,265 @@
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
+
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+
+import manifest from '../../../../../../resources/terminal/ghostty/manifest.json'
+import { GhosttyRuntime, type GhosttyRuntimeOptions } from '../GhosttyRuntime'
+import { GHOSTTY_CELL_WIDE, GhosttyTerminalCore, type GhosttySnapshot } from '../GhosttyTerminalCore'
+
+let assets: GhosttyRuntimeOptions
+let runtime: GhosttyRuntime
+const terminals: GhosttyTerminalCore[] = []
+const theme = {
+  foreground: { r: 255, g: 255, b: 255 },
+  background: { r: 0, g: 0, b: 0 },
+  cursor: { r: 255, g: 255, b: 255 }
+}
+const arrowUp = { key: 78, mods: 0, consumedMods: 0, composing: false, unshiftedCodepoint: 0, text: '', repeat: false }
+
+beforeAll(async () => {
+  const assetDir = path.resolve(__dirname, '../../../../../../resources/terminal/ghostty')
+  const [wasm, writePtyWasm] = await Promise.all(
+    ['ghostty-vt.wasm', 'ghostty-write-pty.wasm'].map((file) => readFile(path.join(assetDir, file)))
+  )
+  assets = {
+    wasm: Uint8Array.from(wasm),
+    writePtyWasm: Uint8Array.from(writePtyWasm),
+    revision: manifest.ghosttyRevision,
+    onLog: () => {}
+  }
+  runtime = await GhosttyRuntime.create(assets)
+})
+
+afterEach(() => {
+  for (const terminal of terminals.splice(0)) terminal.dispose()
+})
+
+function terminal(onPtyData: (data: string) => void = () => {}, owner = runtime) {
+  const core = GhosttyTerminalCore.create({
+    runtime: owner,
+    cols: 20,
+    rows: 4,
+    cellWidth: 8,
+    cellHeight: 16,
+    scrollbackBytes: 8 * 1024 * 1024,
+    theme,
+    onPtyData
+  })
+  terminals.push(core)
+  return core
+}
+
+function rowText(screen: GhosttySnapshot, row: number) {
+  return screen.rowData[row].text
+}
+
+describe('headless Ghostty engine', () => {
+  it('loads the pinned assets and rejects an ABI source revision mismatch', async () => {
+    expect(createHash('sha256').update(assets.wasm).digest('hex')).toBe(manifest.sha256['ghostty-vt.wasm'])
+    expect(createHash('sha256').update(assets.writePtyWasm).digest('hex')).toBe(
+      manifest.sha256['ghostty-write-pty.wasm']
+    )
+    await expect(GhosttyRuntime.create({ ...assets, revision: 'wrong-revision' })).rejects.toThrow('revision mismatch')
+  })
+
+  it('parses split UTF-8 and VT sequences into Unicode cells and styles without DOM', () => {
+    const core = terminal()
+    const bytes = new TextEncoder().encode('A世界e\u0301')
+    core.write(bytes.subarray(0, 3))
+    core.write(bytes.subarray(3))
+    core.write('\r\n\x1b[')
+    core.write('1;38;2;10;20;30mB\x1b[0m')
+    const screen = core.snapshot()
+    expect(rowText(screen, 0)).toBe('A世界e\u0301')
+    expect(screen.rowData[0].cells.filter((cell) => cell.wide === GHOSTTY_CELL_WIDE.spacerTail)).toHaveLength(2)
+    expect(screen.rowData[1].cells[0]).toMatchObject({ text: 'B', bold: true, foreground: { r: 10, g: 20, b: 30 } })
+  })
+
+  it('answers terminal queries immediately and routes replies only to their owning terminal', () => {
+    const firstReplies: string[] = []
+    const secondReplies: string[] = []
+    const first = terminal((data) => firstReplies.push(data))
+    const second = terminal((data) => secondReplies.push(data))
+    first.write('hello\r\n世界\x1b[6n')
+    second.write('\x1b[5n')
+    expect(firstReplies).toEqual(['\x1b[2;5R'])
+    expect(secondReplies).toEqual(['\x1b[0n'])
+    first.dispose()
+    second.write('\x1b[6n')
+    expect(secondReplies).toEqual(['\x1b[0n', '\x1b[1;1R'])
+    expect(() => first.write('stale')).toThrow('disposed')
+  })
+
+  it('encodes keys and paste using current terminal modes', () => {
+    const core = terminal()
+    expect(core.encodeKey(arrowUp)).toBe('\x1b[A')
+    expect(core.encodePaste('中文\nx')).toBe('中文\rx')
+    core.write('\x1b[?1h\x1b[?2004h')
+    expect(core.encodeKey(arrowUp)).toBe('\x1bOA')
+    expect(core.encodePaste('中文\nx')).toBe('\x1b[200~中文\nx\x1b[201~')
+  })
+
+  it('preserves the primary screen across alternate-screen programs and resizing', () => {
+    const core = terminal()
+    core.write('primary\x1b[?1049h\x1b[HALT')
+    expect(core.isAlternateScreen()).toBe(true)
+    expect(rowText(core.snapshot(), 0)).toBe('ALT')
+    core.resize(10, 6, 8, 16)
+    expect(core.snapshot()).toMatchObject({ cols: 10, rows: 6 })
+    core.write('\x1b[?1049l')
+    expect(core.isAlternateScreen()).toBe(false)
+    expect(rowText(core.snapshot(), 0)).toBe('primary')
+  })
+
+  it('keeps prior snapshots stable while scrolling and later output changes the screen', () => {
+    const core = terminal()
+    core.write('one\r\ntwo\r\nthree\r\nfour\r\nfive')
+    const bottom = core.snapshot()
+    expect(rowText(bottom, 0)).toBe('two')
+    core.scroll(-1)
+    expect(rowText(core.snapshot(), 0)).toBe('one')
+    core.scrollToBottom()
+    core.write('\r\nsix')
+    expect(rowText(core.snapshot(), 0)).toBe('three')
+    expect(rowText(bottom, 0)).toBe('two')
+  })
+
+  it('extracts selection text from the authoritative grid', () => {
+    const core = terminal()
+    core.write('hello world')
+    core.setSelection({ x: 0, y: 0 }, { x: 4, y: 0 })
+    expect(core.selectionText()).toBe('hello')
+    core.clearSelection()
+    expect(core.selectionText()).toBe('')
+  })
+
+  it('reports the applied geometry independently for sibling terminals', () => {
+    const first: string[] = []
+    const second: string[] = []
+    const core = terminal((data) => first.push(data))
+    const sibling = terminal((data) => second.push(data))
+    const query = '\x1b[14t\x1b[16t\x1b[18t'
+    core.write(query)
+    core.resize(128, 24, 9, 18)
+    core.write(query)
+    core.dispose()
+    sibling.write(query)
+    const initial = '\x1b[4;64;160t\x1b[6;16;8t\x1b[8;4;20t'
+    expect(first.join('')).toBe(initial + '\x1b[4;432;1152t\x1b[6;18;9t\x1b[8;24;128t')
+    expect(second.join('')).toBe(initial)
+  })
+
+  it('preserves legacy mouse bytes and suppresses redundant cell motion only outside pixel mode', () => {
+    const core = terminal()
+    const input = {
+      action: 'press' as const,
+      button: 1,
+      mods: 0,
+      x: 8,
+      y: 16,
+      screenWidth: 160,
+      screenHeight: 64,
+      cellWidth: 8,
+      cellHeight: 16,
+      paddingLeft: 0,
+      paddingRight: 0,
+      paddingTop: 0,
+      paddingBottom: 0,
+      anyButtonPressed: false
+    }
+    core.resize(128, 24, 8, 16)
+    core.write('\x1b[?1000h')
+    const reports = [95, 96, 97].map((column) =>
+      core.encodeMouse({ ...input, screenWidth: 1024, x: (column - 1) * 8 + 1 })
+    )
+    expect(reports.map((report) => report.toString('hex'))).toEqual(['1b5b4d207f22', '1b5b4d208022', '1b5b4d208122'])
+    core.write('\x1b[?1000l')
+    expect(core.encodeMouse(input).toString()).toBe('')
+    core.write('\x1b[?1000h\x1b[?1006h')
+    expect(core.encodeMouse(input).toString()).toBe('\x1b[<0;2;2M')
+    core.write('\x1b[?1016l\x1b[?1003h\x1b[?1006h')
+    const move = (x: number) => core.encodeMouse({ ...input, action: 'motion', x, anyButtonPressed: true }).toString()
+    expect([move(24), move(25), move(32)]).toEqual(['\x1b[<32;4;2M', '', '\x1b[<32;5;2M'])
+    core.write('\x1b[?1016h')
+    expect(move(33)).not.toBe('')
+    expect(move(34)).not.toBe('')
+  })
+
+  it('refreshes WASM views after memory growth', () => {
+    const core = terminal()
+    core.write('before')
+    core.snapshot()
+    runtime.memory.grow(1)
+    core.write('\rafter!')
+    expect(rowText(core.snapshot(), 0)).toBe('after!')
+  })
+
+  it('isolates separate owner runtimes and terminal modes', async () => {
+    const otherRuntime = await GhosttyRuntime.create(assets)
+    const first = terminal()
+    const second = terminal(() => {}, otherRuntime)
+    first.write('private\x1b[?1h')
+    second.write('other')
+    expect(otherRuntime.memory).not.toBe(runtime.memory)
+    expect(rowText(second.snapshot(), 0)).toBe('other')
+    expect(second.encodeKey(arrowUp)).toBe('\x1b[A')
+    expect(first.encodeKey(arrowUp)).toBe('\x1bOA')
+  })
+
+  it('observes synchronized-output ends opened and reopened within a single write', () => {
+    const core = terminal()
+    const frames: Array<{ text: string; synchronized: boolean }> = []
+    const recordFrame = () => {
+      frames.push({
+        text: rowText(core.snapshot(), 0),
+        synchronized: core.isSynchronizedOutput()
+      })
+    }
+
+    core.write('\x1b[?2026hframe1\x1b[?2026l\x1b[?2026h\rframe2', recordFrame)
+    expect(frames).toEqual([{ text: 'frame1', synchronized: false }])
+    expect(core.isSynchronizedOutput()).toBe(true)
+    expect(rowText(core.snapshot(), 0)).toBe('frame2')
+
+    core.write('\x1b[?2026l\x1b[?2026h\rframe3\x1b[?2026l\x1b[?2026h\rframe4', recordFrame)
+    expect(frames).toEqual([
+      { text: 'frame1', synchronized: false },
+      { text: 'frame2', synchronized: false },
+      { text: 'frame3', synchronized: false }
+    ])
+    expect(core.isSynchronizedOutput()).toBe(true)
+    expect(rowText(core.snapshot(), 0)).toBe('frame4')
+
+    core.write('\x1b[?2026l', recordFrame)
+    expect(frames).toEqual([
+      { text: 'frame1', synchronized: false },
+      { text: 'frame2', synchronized: false },
+      { text: 'frame3', synchronized: false },
+      { text: 'frame4', synchronized: false }
+    ])
+    expect(core.isSynchronizedOutput()).toBe(false)
+  })
+
+  it('observes synchronized-output ends after a split enable sequence and guards disposal in callback', () => {
+    const core = terminal()
+    const frames: string[] = []
+
+    core.write('\x1b[?2026', () => frames.push(rowText(core.snapshot(), 0)))
+    expect(frames).toEqual([])
+    expect(core.isSynchronizedOutput()).toBe(false)
+
+    core.write('hsplit1\x1b[?2026l\x1b[?2026h\rsplit2', () => frames.push(rowText(core.snapshot(), 0)))
+    expect(frames).toEqual(['split1'])
+    expect(core.isSynchronizedOutput()).toBe(true)
+
+    const disposing = terminal()
+    disposing.write('\x1b[?2026hdone\x1b[?2026l', () => disposing.dispose())
+
+    const disposingMidChunk = terminal()
+    expect(() =>
+      disposingMidChunk.write('\x1b[?2026hfirst\x1b[?2026l\x1b[?2026hsecond', () => disposingMidChunk.dispose())
+    ).toThrow('disposed')
+  })
+})

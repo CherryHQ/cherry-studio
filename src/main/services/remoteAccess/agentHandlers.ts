@@ -50,6 +50,8 @@ import {
   resolveInteractionSubmission,
   resolveLegacyInteractionResponse
 } from './interactionProjection'
+import { readRemoteAgentAvatar } from './localAgentAvatars'
+import { isLocalNativeProviderId, verifyLocalNativeModel, type VerifiedLocalNativeModel } from './localAgentModels'
 import type { UploadOwner } from './RemoteUploads'
 
 const logger = loggerService.withContext('RemoteAgentHandlers')
@@ -150,7 +152,17 @@ export function registerAgentMethods(
     return remoteCommandService.settle(key, outcome)
   }
 
-  on('agent.agents.list', ({ cursor, limit }) => listAgents(cursor, limit))
+  on('agent.agents.list', async ({ cursor, limit }) => {
+    const page = await listAgents(cursor, limit)
+    access.requireAgent()
+    return page
+  })
+  on('agent.avatars.read', async ({ digest }) => {
+    const avatar = await readRemoteAgentAvatar(digest)
+    access.requireAgent()
+    if (!avatar) throw new RemoteRpcError('NOT_FOUND', 'Avatar not found')
+    return avatar
+  })
   on('agent.models.list', async (params) => {
     if (!params.cursor) {
       // A cloud refresh failure still leaves locally configured models available.
@@ -160,7 +172,9 @@ export function registerAgentMethods(
         .catch(() => undefined)
       access.requireAgent()
     }
-    return listModels(params)
+    const result = await listModels(params)
+    access.requireAgent()
+    return result
   })
   on('agent.workspaces.list', ({ agentId, cursor, limit }) => listWorkspaces(agentId, cursor, limit))
   on('agent.sessions.list', (params) =>
@@ -177,13 +191,19 @@ export function registerAgentMethods(
     const method = 'agent.sessions.create'
     const key = { ...auth, commandId: params.commandId }
     let cloudRefreshFailed = false
-    if (params.model && isManagedCherryCloudModel(params.model.providerId) && !remoteCommandService.get(key)) {
-      try {
-        await application.get('CherryCloudService').syncEntitledModelsIfStale()
-      } catch {
-        cloudRefreshFailed = true
+    let verifiedLocalNative: VerifiedLocalNativeModel | undefined
+    if (params.model && !remoteCommandService.get(key)) {
+      if (isLocalNativeProviderId(params.model.providerId)) {
+        verifiedLocalNative = await verifyLocalNativeModel(params.agentId, params.model)
+        access.requireAgent()
+      } else if (isManagedCherryCloudModel(params.model.providerId)) {
+        try {
+          await application.get('CherryCloudService').syncEntitledModelsIfStale()
+        } catch {
+          cloudRefreshFailed = true
+        }
+        access.requireAgent()
       }
-      access.requireAgent()
     }
     let admission
     try {
@@ -195,7 +215,7 @@ export function registerAgentMethods(
         },
         (tx) => {
           const sessionId = randomUUID()
-          createSessionTx(tx, sessionId, params, { cloudRefreshFailed })
+          createSessionTx(tx, sessionId, params, { cloudRefreshFailed, verifiedLocalNative })
           return { status: 'applied', sessionId, result: { sessionId } }
         }
       )
