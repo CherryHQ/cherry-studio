@@ -146,7 +146,12 @@ export function formatAcpError(
             ? data.message
             : undefined
         : undefined
-  if (typeof detail !== 'string' && /^(?:ACP connection closed|Local agent process exited)$/.test(error.message))
+  // A bare -32603 (e.g. a destroyed stdio stream) carries no detail; the peer's stderr is the only diagnostic.
+  if (
+    typeof detail !== 'string' &&
+    (/^(?:ACP connection closed|Local agent process exited)$/.test(error.message) ||
+      (error instanceof RequestError && error.code === -32603))
+  )
     detail = stderr
   if (typeof detail !== 'string' || !detail.trim()) return error
   const message = format(error.message, detail)

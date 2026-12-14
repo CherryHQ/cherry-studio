@@ -119,7 +119,7 @@ export class AcpManagement {
       const client = await this.process.open(this.config, launch, cwd, signal, connect)
       return await operation(await client.initialize(), launch)
     } catch (error) {
-      throw acpError(error, this.process.stderr)
+      throw acpError(error, this.process.stderr, this.config.presetId)
     }
   }
 }

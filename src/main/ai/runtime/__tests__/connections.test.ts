@@ -5,10 +5,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { app } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { acpHostError } from '@cherrystudio/agent-runtime-acp/v1'
 import { ToolApprovalPromptSchema, type ToolApprovalOption } from '@cherrystudio/agent-runtime/tools'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
@@ -30,6 +32,7 @@ import {
   resolveAcpTerminalAuth,
   resolveTerminalAuth
 } from '../acp/acpDriver'
+import { acpError } from '../acp/acpError'
 import { AcpManagement } from '../acp/AcpManagement'
 import {
   ACP_HOST_PERMISSION_MODE_ID,
@@ -2059,6 +2062,32 @@ describe('local protocol processes', () => {
     expect(failure?.type === 'error' && String(failure.error)).toContain('No model selected')
     expect(failure?.type === 'error' && String(failure.error)).not.toContain('private-fixture-secret')
     expect(events.filter((event) => event.type === 'turn-complete')).toHaveLength(0)
+  })
+
+  it('logs the preset of a failed ACP operation once without leaking its stderr', () => {
+    mockMainLoggerService.warn.mockClear()
+    // The ACP SDK is only a dependency of @cherrystudio/agent-runtime-acp, so borrow its RequestError class.
+    const RequestError = acpHostError.cancelled().constructor as new (
+      code: number,
+      message: string
+    ) => Error & { code: number }
+    const failure = new RequestError(-32603, 'Internal error: Cannot call write after a stream was destroyed')
+    const stderr = 'boom sk-ant-abcdefghijklmnopqrstuvwxyz0123456789'
+    const expected = { code: -32603, message: `${failure.message}\nboom <redacted>` }
+
+    expect(acpError(failure, stderr, 'claude-code')).toMatchObject(expected)
+    expect(mockMainLoggerService.warn).toHaveBeenCalledTimes(1)
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith('ACP operation failed', {
+      presetId: 'claude-code',
+      errorName: 'RequestError',
+      errorCode: -32603,
+      hasStderr: true
+    })
+
+    mockMainLoggerService.warn.mockClear()
+    expect(acpError(failure, stderr)).toMatchObject(expected)
+    expect(acpError(undefined, 'noise', 'claude-code')).toBeUndefined()
+    expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
   })
 
   it.each([

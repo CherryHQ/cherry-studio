@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-acp-stream-destroyed-recovery.md
+2026-12-13-acp-stream-destroyed-recovery.md: 5c5a48d56e6d85800df831c651684b11f44bf763
+2026-12-13-acp-stream-destroyed-recovery.zh.md: 4733de5691fcb561c04e4a0710e2bef6f36b12a5
