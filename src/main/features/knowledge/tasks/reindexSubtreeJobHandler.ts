@@ -25,7 +25,7 @@ import { deleteKnowledgeItemVectors } from '../pipeline/vectorstore/vectorCleanu
 import { knowledgeQueueName, reportKnowledgeProgress, toKnowledgeBaseId, toKnowledgeItemId } from '../types'
 import type { KnowledgeReindexSubtreePayload } from './jobTypes'
 import { directoryCopyProgressCacheKey } from './utils/directoryCopyProgress'
-import { assertDirectoryRebuildSafe } from './utils/directoryRebuildSafety'
+import { assertReindexDirectorySafe } from './utils/directoryRebuildSafety'
 import { narrowKnowledgeJobInput } from './utils/jobInput'
 import { resolveLiveKnowledgeRoots } from './utils/liveItem'
 
@@ -109,7 +109,7 @@ export function createReindexSubtreeJobHandler(
         }
 
         for (const root of rebuildableRoots) {
-          assertDirectoryRebuildSafe(root, knowledgeItemService.getSubtreeItems(baseId, [root.id]))
+          assertReindexDirectorySafe(root, knowledgeItemService.getSubtreeItems(baseId, [root.id]))
         }
 
         // Activate every root before anything destructive runs. `completed` is the one status no
@@ -158,7 +158,7 @@ export function createReindexSubtreeJobHandler(
 
         // Recheck under the reset lock: an add may have landed after activation.
         for (const root of rebuildableRoots) {
-          assertDirectoryRebuildSafe(root, knowledgeItemService.getSubtreeItems(baseId, [root.id]))
+          assertReindexDirectorySafe(root, knowledgeItemService.getSubtreeItems(baseId, [root.id]))
         }
 
         const rebuildableRootIds = rebuildableRoots.map((item) => item.id)

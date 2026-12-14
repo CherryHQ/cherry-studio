@@ -261,6 +261,28 @@ describe('collectErrorLogRecords', () => {
     expect(scan.records.map((record) => record.message)).toEqual(['shard.0', 'shard.2', 'shard.10'])
   })
 
+  it('reads current .N.log shards after the legacy .log.N shards of an upgrade day', async () => {
+    const inRange = now - 5 * 60 * 1_000
+    const day = logFileName(now).replace(/\.log$/, '')
+    const shards = [
+      [`${day}.log`, 'first'],
+      [`${day}.log.2`, 'legacy 2'],
+      [`${day}.log.10`, 'legacy 10'],
+      [`${day}.2.log`, 'current 2'],
+      [`${day}.10.log`, 'current 10']
+    ]
+    for (const [name, message] of shards) {
+      await writeFile(
+        path.join(logsDir, name),
+        logLine({ timestamp: localTimestamp(inRange), level: 'error', message })
+      )
+    }
+
+    const scan = await collectErrorLogRecords(logsDir, range)
+
+    expect(scan.records.map((record) => record.message)).toEqual(shards.map(([, message]) => message))
+  })
+
   it('keeps reading newer shards after an older one fills the cap', async () => {
     const inRange = now - 5 * 60 * 1_000
     let older = ''

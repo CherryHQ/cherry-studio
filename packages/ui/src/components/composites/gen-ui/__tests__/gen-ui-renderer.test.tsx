@@ -167,6 +167,7 @@ describe('GenUiRenderer', () => {
     const onSend = renderUi(askCity)
     const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Plan' })
     expect(button.disabled).toBe(true)
+    expect(screen.queryByText(/a field this button needs is missing/i)).toBeNull()
 
     await user.type(screen.getByRole('textbox', { name: 'City' }), 'Kyoto')
     await user.click(screen.getByRole('checkbox', { name: 'Art' }))
@@ -181,6 +182,16 @@ describe('GenUiRenderer', () => {
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'City' }).disabled).toBe(true)
     expect(screen.getByRole('checkbox', { name: 'Food' }).hasAttribute('disabled')).toBe(true)
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Plan' }).disabled).toBe(true)
+  })
+
+  it('does not show a missing-field hint when not interactive', () => {
+    renderUi(
+      { elements: [{ id: 'visit', type: 'Button', props: { label: 'Visit', message: 'Visit {city}' } }] },
+      { interactive: false }
+    )
+
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Visit' }).disabled).toBe(true)
+    expect(screen.queryByText(/a field this button needs is missing/i)).toBeNull()
   })
 
   it('restores a draft and reports every change', async () => {

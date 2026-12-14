@@ -37,6 +37,23 @@ export function derivePluginIdFromName(raw: string): string {
 }
 
 /**
+ * Derive a deterministic, collision-safe Agent Plugins v1.0.0 ID from a domain prefix,
+ * canonical identity string, and optional display label (truncated safely under 64 chars).
+ */
+export function deriveDeterministicPluginId(prefix: string, identity: string, label?: string): string {
+  const hash = createHash('sha256').update(identity).digest('hex').slice(0, 8)
+  const cleanPrefix = derivePluginIdFromName(prefix).replace(/\./g, '-').slice(0, 12).replace(/-+$/, '') || 'pkg'
+  const asciiSlug = (label ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  const maxSlugLen = Math.max(0, 64 - cleanPrefix.length - 2 - hash.length)
+  const slug = asciiSlug.slice(0, maxSlugLen).replace(/-+$/, '')
+  return derivePluginIdFromName(slug ? `${cleanPrefix}-${slug}-${hash}` : `${cleanPrefix}-${hash}`)
+}
+
+/**
  * Synchronous lexical containment check (does not touch the filesystem).
  */
 export function resolveContainedLexicalPath(
@@ -179,4 +196,9 @@ export async function computeDirectoryDigest(rootDir: string): Promise<string> {
     hash.update('\0')
   }
   return `sha256:${hash.digest('hex')}`
+}
+
+/** Check whether `value` contains any non-ASCII code point (> 0x7f). */
+export function hasNonAsciiChars(value: string): boolean {
+  return Array.from(value).some((ch) => (ch.codePointAt(0) ?? 0) > 0x7f)
 }

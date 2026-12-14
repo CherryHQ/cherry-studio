@@ -11,7 +11,7 @@ import enUS from '@renderer/i18n/locales/en-us.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import type { SerializedError } from '@renderer/types/error'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID } from '@shared/data/presets/cherryai'
+import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import { createLocalError } from '@shared/utils/localError'
 
@@ -189,6 +189,8 @@ describe('ErrorBlock', () => {
 
   it('shows a Pi internal gateway routing refusal instead of stream interruption guidance', () => {
     const detail = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
     render(
       <ErrorBlock
         partId="part-1"
@@ -201,6 +203,35 @@ describe('ErrorBlock', () => {
     expect(screen.getByText(detail)).toBeInTheDocument()
     expect(screen.queryByText('error.diagnosis.stream')).not.toBeInTheDocument()
     expect(screen.queryByText('error.diagnosis.network')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+    expect(navigateErrorTarget).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    'Provider "deepseek" cannot be routed through the internal gateway for pi agents',
+    'unsupported request parameter'
+  ])('shows bad request guidance and provider settings for a serialized HTTP 400: %s', async (providerMessage) => {
+    const user = userEvent.setup()
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    const error = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { type: 'invalid_request_error', message: providerMessage } })
+      })
+    )
+
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+    expect(screen.getByText('error.diagnosis.bad_request')).toBeVisible()
+    expect(screen.getByText(providerMessage, { exact: false })).toBeVisible()
+    const settingsButton = screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL })
+    expect(settingsButton).toBeVisible()
+    await user.click(settingsButton)
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
   })
 
   it.each([false, true])('gates model requests on privacy and a user click (data collection: %s)', async (enabled) => {
@@ -1143,6 +1174,63 @@ required service tier.`
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
   })
 
+  // #26943: main refuses the built-in Cherry AI model while signed out and attaches the provider
+  // sign-in identity; the card must offer that sign-in (Account settings), not network guidance.
+  const cherryAiSignInRefusal = JSON.parse(
+    JSON.stringify({
+      ...serializeError(
+        Object.assign(new Error('Sign in to Cherry AI to use this model'), {
+          name: 'ModelUnavailableError',
+          i18nKey: 'chat.provider_sign_in_required',
+          providerId: CHERRYAI_PROVIDER_ID
+        })
+      ),
+      streamStage: 'response-stream'
+    })
+  )
+  const cherryAiMessage: MessageListItem = {
+    ...message,
+    status: 'error',
+    model: { id: 'cherryai::qwen', name: 'Qwen', provider: CHERRYAI_PROVIDER_ID }
+  }
+
+  it('routes the built-in Cherry AI sign-in refusal to Account settings without network guidance', () => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    const signInText = enUS['chat.input.quota_notice.sign_in_required']
+    mocks.translations.set('chat.input.quota_notice.sign_in_required', signInText)
+    mocks.translations.set('error.diagnosis.stream', enUS['error.diagnosis.stream'])
+
+    render(<ErrorBlock partId="message-1-part-0" error={cherryAiSignInRefusal} message={cherryAiMessage} />)
+
+    expect(screen.getAllByText(signInText)).toHaveLength(1)
+    expect(screen.queryByText(enUS['error.diagnosis.stream'])).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/profile')
+  })
+
+  it('shows a neutral diagnosis and the provider message when a sign-in refusal carries no identity', () => {
+    mocks.actions = { navigateErrorTarget: vi.fn() }
+    mocks.translations.set('error.diagnosis.unknown', enUS['error.diagnosis.unknown'])
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'ModelUnavailableError',
+          message: 'Sign in to Cherry AI to use this model',
+          stack: null,
+          streamStage: 'response-stream'
+        }}
+        message={cherryAiMessage}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.diagnosis.unknown'])).toBeInTheDocument()
+    expect(screen.getByText('Sign in to Cherry AI to use this model')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+  })
+
   it.each([
     ['openai', 'en-US', 'This request was blocked by our content filtering policy. Please revise your message.'],
     ['deepseek', 'en-US', 'Content Exists Risk (request_id: test-request)'],
@@ -1206,6 +1294,16 @@ required service tier.`
       'Content blocked by safety system, please modify and retry',
       'Response was blocked due to safety_settings'
     ],
+    [
+      'en-US',
+      'Content blocked by safety system, please modify and retry',
+      'Request was blocked due to safety_settings'
+    ],
+    [
+      'en-US',
+      'Content blocked by safety system, please modify and retry',
+      'Response was blocked due to safety_settings: high risk content'
+    ],
     ['zh-CN', '内容被安全系统拦截，请修改后重试', 'Response was blocked due to safety_settings'],
     [
       'en-US',
@@ -1252,6 +1350,80 @@ required service tier.`
       )
     }
   )
+
+  describe('image-fetch provider failures (#27372)', () => {
+    const imageDetail = 'Could not fetch the supplied image: connection reset by the image server'
+    const streamDetail = `400: ${imageDetail}`
+    const streamError = { name: null, message: streamDetail, stack: null, streamStage: 'response-stream' } as const
+    const badRequestTitle = enUS['error.diagnosis.bad_request']
+    const streamTitle = enUS['error.diagnosis.stream']
+
+    beforeEach(() => {
+      for (const key of [
+        'error.diagnosis.bad_request',
+        'error.diagnosis.stream',
+        'error.diagnosis.auth',
+        'error.diagnosis.rate_limit'
+      ] as const) {
+        mocks.translations.set(key, enUS[key])
+      }
+      mocks.translations.set('HTTP 400', enUS['error.http.400'])
+    })
+
+    it.each([
+      ['status-less mid-stream throw', streamError, false],
+      [
+        'serialized HTTP 400',
+        serializeError(
+          new APICallError({
+            message: 'Bad Request',
+            statusCode: 400,
+            responseBody: JSON.stringify({ error: { message: imageDetail } }),
+            url: 'https://gateway.example.com/v1/chat/completions',
+            requestBodyValues: {}
+          })
+        ),
+        true
+      ]
+    ] as const)('shows provider request failure for a %s', async (_label, error, serialized) => {
+      const openErrorDetail = vi.fn<NonNullable<MessageListActions['openErrorDetail']>>()
+      mocks.actions = { openErrorDetail }
+      if (serialized) expect(error).toMatchObject({ providerErrorCategory: 'stream' })
+      render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+      const title = screen.getByText((text) => text === badRequestTitle || text === streamTitle)
+      expect(title.textContent).toBe(badRequestTitle)
+      expect(title).toBeVisible()
+      expect(screen.queryByText(streamTitle)).not.toBeInTheDocument()
+      expect(screen.getByText(imageDetail, { exact: false })).toBeVisible()
+
+      if (!serialized) {
+        await userEvent.setup().click(title)
+        const openedError = openErrorDetail.mock.calls[0]?.[0].error
+        expect(openedError).toBe(error)
+        expect(openedError?.message).toBe(streamDetail)
+      }
+    })
+
+    it.each([
+      [
+        'nested HTTP 401',
+        { ...streamError, message: '400: Could not download supplied image: returned HTTP 401 Unauthorized' },
+        enUS['error.diagnosis.auth']
+      ],
+      [
+        'nested HTTP 429',
+        { ...streamError, message: '400: The supplied image URL returned HTTP 429 Too Many Requests' },
+        enUS['error.diagnosis.rate_limit']
+      ],
+      ['transport reset', { ...streamError, message: 'Upstream streaming connection reset by peer' }, streamTitle],
+      ['structured HTTP 200', { ...streamError, name: 'StreamError', statusCode: 200 }, streamTitle]
+    ] as const)('keeps the diagnosis for %s', (_label, error, title) => {
+      render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+      expect(screen.getByText(title)).toBeVisible()
+    })
+  })
 
   describe.each([
     ['en-US', enUS],
@@ -1403,6 +1575,54 @@ required service tier.`
     expect(screen.getByText(providerMessage)).toBeVisible()
     expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+  })
+
+  it('shows the HTTP 400 diagnosis and settings for a statusless streamed error with a leading code', () => {
+    const providerMessage = 'Error code: 400 - At most 3 image(s) may be provided in one prompt.'
+    mocks.actions = { navigateErrorTarget: vi.fn() }
+    mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
+    mocks.translations.set('error.diagnosis.unknown', enUS['error.diagnosis.unknown'])
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{ name: null, message: providerMessage, stack: null, streamStage: 'response-stream' }}
+        message={message}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+    expect(screen.getByText(providerMessage)).toBeVisible()
+    expect(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL })).toBeVisible()
+    expect(screen.queryByText(enUS['error.diagnosis.unknown'])).not.toBeInTheDocument()
+  })
+
+  it('shows HTTP 400 guidance and provider detail for a structured streamed error', () => {
+    const providerMessage = 'At most 3 image(s) may be provided in one prompt.'
+    mocks.actions = { navigateErrorTarget: vi.fn() }
+    mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
+    mocks.translations.set('HTTP 400', enUS['error.http.400'])
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: null,
+          message: providerMessage,
+          stack: null,
+          statusCode: 400,
+          providerErrorCategory: 'bad_request',
+          streamStage: 'response-stream'
+        }}
+        message={message}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+    const description = screen.getByText(providerMessage, { exact: false })
+    expect(description).toBeVisible()
+    expect(description).toHaveTextContent(enUS['error.http.400'])
+    expect(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL })).toBeVisible()
   })
 
   it('shows a Claude SDK request failure with its original error and provider settings', async () => {

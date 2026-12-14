@@ -306,7 +306,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
               key={`${match.lineNumber}:${index}`}
               type="button"
               onClick={() => onLocateNoteLine(node.id, match)}
-              className="flex min-w-0 gap-2 rounded-sm px-1.5 py-1 text-left text-muted-foreground text-xs outline-none hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover">
+              className="flex min-w-0 gap-2 rounded-sm px-1.5 py-1 text-left text-muted-foreground text-xs hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover">
               <span className="w-7 shrink-0 text-foreground-tertiary tabular-nums">{match.lineNumber}</span>
               <span className="min-w-0 flex-1 truncate">
                 <HighlightText text={match.context} keyword={trimmedSearchKeyword} />
@@ -317,7 +317,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
             <button
               type="button"
               onClick={() => toggleMatchesExpanded(node.id)}
-              className="flex items-center gap-1 rounded-sm px-1.5 py-1 text-left text-muted-foreground text-xs outline-none hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover">
+              className="flex items-center gap-1 rounded-sm px-1.5 py-1 text-left text-muted-foreground text-xs hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover">
               {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
               {isExpanded
                 ? t('notes.search.show_less')

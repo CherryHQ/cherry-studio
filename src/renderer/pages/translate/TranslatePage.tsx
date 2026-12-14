@@ -925,7 +925,7 @@ const TranslatePage: FC = () => {
             <button
               type="button"
               onClick={onAbort}
-              className="flex h-8 items-center gap-1.5 rounded-md bg-secondary px-3 text-secondary-foreground text-sm transition-all hover:bg-secondary-hover focus-visible:bg-secondary-hover focus-visible:outline-none">
+              className="flex h-8 items-center gap-1.5 rounded-md bg-secondary px-3 text-secondary-foreground text-sm transition-all hover:bg-secondary-hover focus-visible:bg-secondary-hover">
               <CirclePause size={14} className="lucide-custom" />
               <span>{t('common.stop')}</span>
             </button>
@@ -935,7 +935,7 @@ const TranslatePage: FC = () => {
               onClick={onTranslate}
               disabled={!couldTranslate}
               className={cn(
-                'flex h-8 items-center gap-1.5 rounded-md px-3 text-sm transition-all focus-visible:outline-none',
+                'flex h-8 items-center gap-1.5 rounded-md px-3 text-sm transition-all',
                 couldTranslate
                   ? 'bg-emerald-600 text-white hover:opacity-90'
                   : 'cursor-not-allowed bg-muted text-foreground-disabled'

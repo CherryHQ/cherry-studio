@@ -22,6 +22,11 @@ describe('skill.folder.resolve IPC schema', () => {
       access: 'read_only',
       readOnlyReason: 'builtin'
     })
+    expect(output.parse({ rootPath: '/managed/plugin', access: 'read_only', readOnlyReason: 'plugin' })).toEqual({
+      rootPath: '/managed/plugin',
+      access: 'read_only',
+      readOnlyReason: 'plugin'
+    })
     expect(output.safeParse({ rootPath: '/managed/skill', access: 'read_only' }).success).toBe(false)
   })
 })

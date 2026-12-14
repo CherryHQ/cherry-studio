@@ -162,6 +162,35 @@ describe('KnowledgeService integration', () => {
     ])
   })
 
+  it('rejects a protected directory rebuild before enqueueing and keeps the indexed rows', async () => {
+    await dbh.db
+      .update(knowledgeBaseTable)
+      .set({ status: 'completed', error: null })
+      .where(eq(knowledgeBaseTable.id, SOURCE_BASE_ID))
+    await dbh.db
+      .update(knowledgeItemTable)
+      .set({ status: 'completed' })
+      .where(eq(knowledgeItemTable.baseId, SOURCE_BASE_ID))
+    await dbh.db
+      .update(knowledgeItemTable)
+      .set({ type: 'directory', data: { source: '/fixture/folder' } })
+      .where(eq(knowledgeItemTable.id, SOURCE_ROOT_ITEM_ID))
+    classifySourceMock.mockResolvedValueOnce('rebuildable')
+
+    await expect(new KnowledgeService().reindexItems(SOURCE_BASE_ID, [SOURCE_ROOT_ITEM_ID])).rejects.toThrow(
+      'independently added documents'
+    )
+
+    expect(enqueueMock).not.toHaveBeenCalled()
+    const rows = await dbh.db.select().from(knowledgeItemTable).where(eq(knowledgeItemTable.baseId, SOURCE_BASE_ID))
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: SOURCE_ROOT_ITEM_ID, status: 'completed' }),
+        expect.objectContaining({ id: SOURCE_CHILD_ITEM_ID, status: 'completed', groupId: SOURCE_ROOT_ITEM_ID })
+      ])
+    )
+  })
+
   it('restores a failed base into a new base and enqueues indexing for restored roots', async () => {
     const service = new KnowledgeService()
 
