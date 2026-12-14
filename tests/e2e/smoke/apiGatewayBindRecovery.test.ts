@@ -57,7 +57,7 @@ test('Unified Gateway recovers from an occupied port from Launchpad', async ({ m
 
     const refusal = notifications.getByText(/EADDRINUSE/)
     await expect(refusal).toBeVisible({ timeout: 60_000 })
-    for (const text of ['127.0.0.1', String(occupiedPort)]) {
+    for (const text of ['127.0.0.1', String(occupiedPort), /Launchpad.*Unified Gateway/]) {
       await expect(refusal).toContainText(text)
     }
     await expect(stopped).toBeVisible()
