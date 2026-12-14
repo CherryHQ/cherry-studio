@@ -27634,6 +27634,8 @@
         "reasoning",
         "function-call",
         "image-recognition",
+        "audio-recognition",
+        "video-recognition",
         "structured-output",
         "file-search"
       ],
@@ -27645,7 +27647,9 @@
       "id": "gpt-6-3-astra",
       "inputModalities": [
         "text",
-        "image"
+        "image",
+        "audio",
+        "video"
       ],
       "maxInputTokens": 922000,
       "maxOutputTokens": 128000,
@@ -38172,5 +38176,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "9708e84ba20b5a1e"
+  "version": "05449b9d2270179b"
 }
