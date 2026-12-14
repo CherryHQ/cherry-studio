@@ -507,7 +507,7 @@
     },
     {
       "path": "docs/dev/references/process-manager/README.md",
-      "sources": ["src/main/services/HermesDashboardService.ts","src/main/services/OpenClawService.ts","src/main/services/OvmsManager.ts","src/main/services/deepSeekHarness/DeepSeekHarnessService.ts","src/main/services/process/"]
+      "sources": ["src/main/services/CodeBuddyWebUiService.ts","src/main/services/HermesDashboardService.ts","src/main/services/LocalAgentWebUiService.ts","src/main/services/OpenClawService.ts","src/main/services/OvmsManager.ts","src/main/services/deepSeekHarness/DeepSeekHarnessService.ts","src/main/services/process/"]
     },
     {
       "path": "docs/dev/references/provider-model/provider-registry.md",

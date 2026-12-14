@@ -2,6 +2,8 @@
 description: Registry ownership, startup state, and bounded shutdown for app-owned external child processes
 sources:
   - src/main/services/process/
+  - src/main/services/CodeBuddyWebUiService.ts
+  - src/main/services/LocalAgentWebUiService.ts
   - src/main/services/OpenClawService.ts
   - src/main/services/OvmsManager.ts
   - src/main/services/HermesDashboardService.ts
@@ -31,6 +33,8 @@ Current production owners are:
 
 | Owner | Managed process | Owner-specific responsibility |
 | --- | --- | --- |
+| `CodeBuddyWebUiService` | Cherry-launched CodeBuddy Web UI | Discover external servers without taking ownership, authenticate and probe owned servers |
+| `LocalAgentWebUiService` | One Web UI per agent preset | Per-agent credentials, pairing links and readiness checks |
 | `OpenClawService` | OpenClaw gateway | Health polling, diagnostics, and fallback discovery for externally started gateways |
 | `OvmsManager` | OVMS server | Windows-only availability checks and fallback discovery for externally started OVMS processes |
 | `HermesDashboardService` | Hermes Dashboard | Health polling and `HERMES_HOME` projection |
@@ -48,7 +52,7 @@ import { type ChildProcessHandle, type ProcessLogChunk, ProcessState } from '@ma
 
 ### Services with a prepared environment
 
-OpenClaw, Hermes Dashboard and DeepSeek Harness use `ProcessManager.spawn(id, command, args, options)`.
+CodeBuddy Web UI, local agent Web UIs, OpenClaw, Hermes Dashboard and DeepSeek Harness use `ProcessManager.spawn(id, command, args, options)`.
 It registers the child and returns its Node.js streams immediately so the owner can observe readiness and drain diagnostics.
 The supplied environment is complete. Merging the shell environment again would restore credentials or proxy settings the owner removed.
 The manager releases the registration on startup failure or exit. OpenClaw retains its gateway-specific force-stop and port checks.
