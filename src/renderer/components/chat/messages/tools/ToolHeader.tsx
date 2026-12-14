@@ -53,6 +53,7 @@ export interface ToolHeaderProps {
   hasError?: boolean
   showStatus?: boolean // default true
   shimmer?: boolean
+  hideDescription?: boolean
 
   // Style variant
   variant?: 'standalone' | 'collapse-label'
@@ -670,6 +671,7 @@ const ToolHeader: FC<ToolHeaderProps> = ({
   hasError: propHasError,
   showStatus = true,
   shimmer = false,
+  hideDescription = false,
   variant = 'standalone'
 }) => {
   const { t } = useTranslation()
@@ -681,7 +683,9 @@ const ToolHeader: FC<ToolHeaderProps> = ({
   const args = view?.input ?? propArgs
   const activity = getReadableToolActivity(toolName, args, isStreaming || isActiveStatus(status), t)
   const displayLabel = propLabel ?? activity?.label ?? getAgentToolLabel(toolName, t)
-  const description = params ?? activity?.description ?? getToolDescription(toolName, args, t)
+  const description = hideDescription
+    ? params
+    : (params ?? activity?.description ?? getToolDescription(toolName, args, t))
   const commandPreview = getCommandPreview(toolName, args)
   const isIconBreathing = variant === 'collapse-label' && isActiveStatus(status)
 

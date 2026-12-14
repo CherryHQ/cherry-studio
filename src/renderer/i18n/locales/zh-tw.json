@@ -3317,8 +3317,6 @@
   "message.tools.sections.output": "輸出",
   "message.tools.sections.prompt": "提示",
   "message.tools.sections.response": "回應",
-  "message.tools.sections.searchQuery": "搜尋查詢",
-  "message.tools.sections.searchResults": "搜尋結果",
   "message.tools.sections.signal": "訊號",
   "message.tools.sections.stderr": "標準錯誤",
   "message.tools.sections.stdout": "標準輸出",

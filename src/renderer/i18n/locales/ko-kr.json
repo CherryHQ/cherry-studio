@@ -3317,8 +3317,6 @@
   "message.tools.sections.output": "출력",
   "message.tools.sections.prompt": "프롬프트",
   "message.tools.sections.response": "응답",
-  "message.tools.sections.searchQuery": "검색어",
-  "message.tools.sections.searchResults": "검색 결과",
   "message.tools.sections.signal": "시그널",
   "message.tools.sections.stderr": "stderr",
   "message.tools.sections.stdout": "stdout",

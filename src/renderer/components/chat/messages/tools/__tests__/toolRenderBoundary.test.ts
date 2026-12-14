@@ -30,12 +30,12 @@ function toPosixRelative(filePath: string): string {
 describe('tool-render architectural boundaries (AC10)', () => {
   const productionFiles = collectProductionFiles(TOOLS_DIR)
 
-  it('isolates readCherryCallMeta behind model/projectToolCall.ts', () => {
+  it('isolates readCherryCallMeta and readCachedCherryCallMeta behind model boundaries', () => {
     const importers = productionFiles
-      .filter((filePath) => /\breadCherryCallMeta\b/.test(fs.readFileSync(filePath, 'utf8')))
+      .filter((filePath) => /\b(readCherryCallMeta|readCachedCherryCallMeta)\b/.test(fs.readFileSync(filePath, 'utf8')))
       .map(toPosixRelative)
 
-    expect(importers).toEqual(['model/projectToolCall.ts'])
+    expect(importers).toEqual(['model/cherryMetaCache.ts', 'model/projectToolCall.ts'])
   })
 
   it('isolates CallToolResultSchema behind model/normalizeToolOutput.ts', () => {
@@ -46,12 +46,15 @@ describe('tool-render architectural boundaries (AC10)', () => {
     expect(importers).toEqual(['model/normalizeToolOutput.ts'])
   })
 
-  it('keeps heavy CodeViewer and AgentFileDiffRenderer behind dynamic lazy imports', () => {
+  it('keeps heavy CodeViewer, AgentFileDiffRenderer, TerminalOutput, and ToolAudioBlock behind dynamic lazy imports', () => {
     const staticImportRe =
-      /^\s*import\b[^;\n]*\bfrom\s+['"](?:@renderer\/components\/CodeViewer|\.\/AgentFileDiffRenderer)['"]/m
+      /^\s*import\b[^;\n]*\bfrom\s+['"](?:@renderer\/components\/CodeViewer|(?:\.\.?\/)+(?:agent\/)?(?:AgentFileDiffRenderer|TerminalOutput|ToolAudioBlock|MessageChannelConfigTool|AgentExecutionTimeline))['"]/m
     const offenders = productionFiles
       .filter((filePath) => staticImportRe.test(fs.readFileSync(filePath, 'utf8')))
       .map(toPosixRelative)
+      .filter(
+        (relPath) => relPath !== 'agent/LazyTerminalOutput.tsx' && relPath !== 'agent/MessageChannelConfigTool.tsx'
+      )
 
     expect(offenders).toEqual([])
   })

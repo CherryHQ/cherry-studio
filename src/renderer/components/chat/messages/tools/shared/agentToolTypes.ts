@@ -687,6 +687,8 @@ export interface ToolOutputMap {
 export interface ResolvedAgentToolPresentation {
   key: string
   header: ReactNode
+  headerLink?: ReactNode
+  headerTrailing?: ReactNode
   renderBody?: () => ReactNode
   actions?: ReactNode
   headerClassName?: string

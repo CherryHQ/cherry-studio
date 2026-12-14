@@ -8,7 +8,7 @@ import { AgentToolsType } from '../shared/agentToolTypes'
 import { TruncatedIndicator } from '../shared/GenericTools'
 import { truncateOutput } from '../shared/truncateOutput'
 import ToolHeader from '../ToolHeader'
-import { TerminalOutput } from './TerminalOutput'
+import { LazyTerminalOutput } from './LazyTerminalOutput'
 
 interface ParsedBashOutput {
   status?: string
@@ -127,7 +127,7 @@ function BashOutputBody({ output }: { output?: BashOutputToolOutput }) {
   if (!parsedOutput) {
     return truncatedRawOutput.data ? (
       <div>
-        <TerminalOutput content={truncatedRawOutput.data} />
+        <LazyTerminalOutput content={truncatedRawOutput.data} />
         {truncatedRawOutput.isTruncated && <TruncatedIndicator originalLength={truncatedRawOutput.originalLength} />}
       </div>
     ) : null
@@ -151,7 +151,7 @@ function BashOutputBody({ output }: { output?: BashOutputToolOutput }) {
       {truncatedStdout.data && (
         <div>
           <div className="text-default-600 mb-2 text-xs font-medium">{t('message.tools.sections.stdout')}:</div>
-          <TerminalOutput content={truncatedStdout.data} />
+          <LazyTerminalOutput content={truncatedStdout.data} />
           {truncatedStdout.isTruncated && <TruncatedIndicator originalLength={truncatedStdout.originalLength} />}
         </div>
       )}
@@ -159,7 +159,7 @@ function BashOutputBody({ output }: { output?: BashOutputToolOutput }) {
       {truncatedStderr.data && (
         <div className="border border-border-subtle">
           <div className="mb-2 text-xs font-medium text-muted-foreground">{t('message.tools.sections.stderr')}:</div>
-          <TerminalOutput content={truncatedStderr.data} />
+          <LazyTerminalOutput content={truncatedStderr.data} />
           {truncatedStderr.isTruncated && <TruncatedIndicator originalLength={truncatedStderr.originalLength} />}
         </div>
       )}
@@ -170,7 +170,7 @@ function BashOutputBody({ output }: { output?: BashOutputToolOutput }) {
             <XCircle className="h-4 w-4 text-muted-foreground" />
             <span className="text-xs font-medium text-muted-foreground">{t('message.tools.status.error')}:</span>
           </div>
-          <TerminalOutput content={truncatedError.data} />
+          <LazyTerminalOutput content={truncatedError.data} />
           {truncatedError.isTruncated && <TruncatedIndicator originalLength={truncatedError.originalLength} />}
         </div>
       )}

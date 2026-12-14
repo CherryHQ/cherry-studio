@@ -194,6 +194,12 @@ export function AgentToolCallCard({
     : presentation.renderBody
   const canShowInlineDetails = showInlineDetails && Boolean(renderBody)
 
+  const statusIndicator = canonicalTool?.turnEnded ? (
+    <span className="text-muted-foreground text-xs">{t('local_agents.tool_result_unknown')}</span>
+  ) : status && (status !== 'done' || hasError || openFlowOnClick) ? (
+    <ToolStatusIndicator status={displayStatus ?? status} hasError={hasError} errorText={errorText} />
+  ) : null
+
   return (
     <ToolRowFrame
       phase={mapStatusToPhase(displayStatus ?? status, hasError)}
@@ -208,18 +214,20 @@ export function AgentToolCallCard({
       headerClassName={presentation.headerClassName}
       bodyClassName={presentation.bodyClassName}
       actions={presentation.actions}
+      headerLink={presentation.headerLink}
+      headerTrailing={
+        presentation.headerTrailing || (presentation.headerLink && statusIndicator) ? (
+          <div className="flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
+            {presentation.headerTrailing}
+            {presentation.headerLink ? statusIndicator : null}
+          </div>
+        ) : undefined
+      }
       header={
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
             <div className="min-w-0">{presentation.header}</div>
-            {canonicalTool?.turnEnded ? (
-              <span className="text-muted-foreground text-xs">{t('local_agents.tool_result_unknown')}</span>
-            ) : (
-              status &&
-              (status !== 'done' || hasError || openFlowOnClick) && (
-                <ToolStatusIndicator status={displayStatus ?? status} hasError={hasError} errorText={errorText} />
-              )
-            )}
+            {!presentation.headerLink && statusIndicator}
           </div>
         </div>
       }

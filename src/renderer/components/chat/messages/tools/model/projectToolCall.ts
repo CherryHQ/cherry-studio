@@ -7,12 +7,12 @@ import { GENERATE_IMAGE_TOOL_NAME, PROVIDER_WEB_SEARCH_TOOL_NAME, WEB_SEARCH_TOO
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { readCherryCallMeta } from '@shared/data/types/uiParts'
 import { isPlainRecord } from '@shared/utils/type'
 
 import { isMetaToolName } from '../meta/metaToolNames'
 import { AgentToolsType } from '../shared/agentToolTypes'
 import { getPartParentToolCallId } from '../toolParentMetadata'
+import { readCachedCherryCallMeta } from './cherryMetaCache'
 import { extractNormalizedErrorText, normalizeToolOutput } from './normalizeToolOutput'
 import {
   type NormalizedToolOutput,
@@ -25,7 +25,8 @@ type ToolResponsePart = ToolUIPart<UITools> | DynamicToolUIPart
 
 const AGENT_MCP_TOOLS_PREFIX = 'mcp__'
 const AGENT_TOOL_NAMES = new Set<string>(Object.values(AgentToolsType))
-const toolCallViewCache = new WeakMap<object, Map<string, ToolCallView | null>>()
+const toolCallViewCache = new WeakMap<object, ToolCallView>()
+const fallbackToolCallViewCache = new WeakMap<object, Map<string, ToolCallView | null>>()
 
 /** Map a canonical core tool kind to its legacy display `AgentToolsType` label. */
 export function getCanonicalCoreDisplayToolName(canonical: CanonicalToolCall): AgentToolsType | undefined {
@@ -164,7 +165,6 @@ function buildInlineErrorOutput(text: string): NormalizedToolOutput {
     storage: 'inline',
     raw: { isError: true, content: [{ type: 'text', text }] },
     text,
-    blocks: [{ kind: 'text', text }],
     isError: true
   }
 }
@@ -331,30 +331,36 @@ function buildExecutionState(
 
 /**
  * Single boundary projection from a raw AI SDK `ToolUIPart` to an immutable `ToolCallView`.
- * Memoized by `(part, fallbackId)` so repeated layout/digest/render passes parse metadata at most once.
+ * Memoized by `(part, effectiveToolCallId)` so repeated layout/digest/render passes parse metadata at most once.
  */
 export function projectToolCall(part: CherryMessagePart, fallbackId?: string): ToolCallView | null {
   if (!isToolUIPart(part as UIMessagePart<UIDataTypes, UITools>)) return null
 
   const cacheKey = part as object
-  const idKey = fallbackId ?? ''
-  let byId = toolCallViewCache.get(cacheKey)
-  if (byId?.has(idKey)) {
-    return byId.get(idKey) ?? null
-  }
-
   const toolPart = part as unknown as ToolResponsePart
-  const toolCallId = toolPart.toolCallId || fallbackId
-  if (!toolCallId) {
-    if (!byId) {
-      byId = new Map()
-      toolCallViewCache.set(cacheKey, byId)
+  const explicitToolCallId = toolPart.toolCallId || undefined
+
+  if (explicitToolCallId) {
+    const cached = toolCallViewCache.get(cacheKey)
+    if (cached) return cached
+  } else {
+    const idKey = fallbackId ?? ''
+    const byId = fallbackToolCallViewCache.get(cacheKey)
+    if (byId?.has(idKey)) {
+      return byId.get(idKey) ?? null
     }
-    byId.set(idKey, null)
-    return null
+    if (!fallbackId) {
+      const nextById = byId ?? new Map<string, ToolCallView | null>()
+      nextById.set(idKey, null)
+      fallbackToolCallViewCache.set(cacheKey, nextById)
+      return null
+    }
   }
 
-  const cherryMeta = readCherryCallMeta(toolPart)
+  const toolCallId = explicitToolCallId ?? fallbackId
+  if (!toolCallId) return null
+
+  const cherryMeta = readCachedCherryCallMeta(toolPart)
   const canonicalTool = cherryMeta?.canonicalTool
   const approvalPrompt = cherryMeta?.approval
   const wireName = getToolName(toolPart).trim() || 'unknown'
@@ -408,10 +414,15 @@ export function projectToolCall(part: CherryMessagePart, fallbackId?: string): T
     turnEnded: Boolean(canonicalTool?.turnEnded)
   }
 
-  if (!byId) {
-    byId = new Map()
-    toolCallViewCache.set(cacheKey, byId)
+  if (explicitToolCallId) {
+    toolCallViewCache.set(cacheKey, view)
+  } else {
+    let byId = fallbackToolCallViewCache.get(cacheKey)
+    if (!byId) {
+      byId = new Map()
+      fallbackToolCallViewCache.set(cacheKey, byId)
+    }
+    byId.set(fallbackId ?? '', view)
   }
-  byId.set(idKey, view)
   return view
 }

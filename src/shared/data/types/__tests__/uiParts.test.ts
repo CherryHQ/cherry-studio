@@ -14,9 +14,7 @@ import {
   hasClearContextPart,
   isBlankUserTurn,
   KnowledgeScopePartDataSchema,
-  readCherryCallMeta,
   readCherryMeta,
-  withCherryCallMeta,
   withCherryMeta,
   withKnowledgeScopePart
 } from '../uiParts'
@@ -368,27 +366,5 @@ describe('withCherryMeta', () => {
     const part: TextUIPart = { type: 'text', text: '' }
     // @ts-expect-error transport is not on CherryTextMeta
     withCherryMeta(part, { transport: 'x' })
-  })
-
-  it('memoizes readCherryMeta and readCherryCallMeta per cherry object identity', () => {
-    const textPart: TextUIPart = {
-      type: 'text',
-      text: 'hi',
-      providerMetadata: { cherry: { references: [{ a: 1 }] } }
-    }
-    const firstMeta = readCherryMeta(textPart)
-    expect(firstMeta).toBeDefined()
-    expect(readCherryMeta({ ...textPart })).toBe(firstMeta)
-    expect(readCherryMeta(withCherryMeta(textPart, { references: [{ b: 2 }] }))).not.toBe(firstMeta)
-
-    const baseToolPart: { callProviderMetadata?: Record<string, unknown> } = {}
-    const toolPart = withCherryCallMeta(baseToolPart, { transport: 'acp', toolName: 'Read' })
-    const firstCallMeta = readCherryCallMeta(toolPart)
-    expect(firstCallMeta).toEqual({ transport: 'acp', toolName: 'Read' })
-    expect(readCherryCallMeta({ ...toolPart })).toBe(firstCallMeta)
-
-    const invalidCallPart = { callProviderMetadata: { cherry: { tool: { type: 'invalid' } } } }
-    expect(readCherryCallMeta(invalidCallPart)).toBeUndefined()
-    expect(readCherryCallMeta(invalidCallPart)).toBeUndefined()
   })
 })

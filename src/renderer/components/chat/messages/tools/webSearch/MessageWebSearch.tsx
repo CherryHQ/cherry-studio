@@ -6,8 +6,22 @@ import Favicon from '@renderer/components/icons/FallbackFavicon'
 import { webSearchInputSchema, type WebSearchOutputItem, webSearchOutputSchema } from '@shared/ai/builtinTools'
 
 import { ToolRowFrame } from '../frame/ToolRowFrame'
+import { DEFAULT_TOOL_TEXT_BUDGET, truncateToolText } from '../model/textBudget'
 import { getToolCallRawOutput, isToolCallActive, isToolCallError, type ToolCallView } from '../model/toolCallView'
 import { useToolCallPreview } from '../useToolCallPreview'
+
+const MAX_LOOSE_WEB_SEARCH_ITEMS = 50
+
+interface NormalizedWebSearchItem {
+  id: string | number
+  url: string
+  title: string
+}
+
+interface ExtractedWebSearchDisplay {
+  items: readonly NormalizedWebSearchItem[] | null
+  fallbackText?: string
+}
 
 /** Split a result URL into the favicon hostname (keeps `www.`) and the display domain (drops it). */
 function parseResultUrl(url: string): { hostname: string; domain: string } {
@@ -47,21 +61,102 @@ function getWebSearchQuery(view: ToolCallView, rawOutput: unknown): string {
   }
   const inputParse = webSearchInputSchema.safeParse(view.input)
   if (inputParse.success) return inputParse.data.query
+  if (isRecord(view.input) && typeof view.input.query === 'string' && view.input.query.trim()) {
+    return view.input.query.trim()
+  }
+  if (isRecord(rawOutput) && typeof rawOutput.query === 'string' && rawOutput.query.trim()) {
+    return rawOutput.query.trim()
+  }
   return getProviderWebSearchTarget(rawOutput)
 }
 
-const MessageWebSearchToolLabel = ({ view }: { view: ToolCallView }) => {
-  const { t } = useTranslation()
-  const rawOutput = getToolCallRawOutput(view)
+function extractLooseWebSearchItems(candidate: unknown): readonly NormalizedWebSearchItem[] | null {
+  const list = Array.isArray(candidate)
+    ? candidate
+    : isRecord(candidate) && Array.isArray(candidate.results)
+      ? candidate.results
+      : null
+  if (!list) return null
+
+  const items: NormalizedWebSearchItem[] = []
+  for (let idx = 0; idx < list.length && items.length < MAX_LOOSE_WEB_SEARCH_ITEMS; idx += 1) {
+    const entry = list[idx]
+    if (!isRecord(entry) || typeof entry.url !== 'string' || !entry.url.trim()) continue
+    const url = entry.url.trim()
+    const rawId = typeof entry.id === 'string' || typeof entry.id === 'number' ? entry.id : `${url}#${idx}`
+    const title = typeof entry.title === 'string' && entry.title.trim() ? entry.title.trim() : url
+    items.push({ id: rawId, url, title })
+  }
+  return items.length > 0 ? items : null
+}
+
+function serializeFallbackWebSearchOutput(rawOutput: unknown): string | undefined {
+  if (rawOutput === undefined || rawOutput === null) return undefined
+  if (typeof rawOutput === 'string') {
+    const trimmed = rawOutput.trim()
+    return trimmed ? truncateToolText(trimmed, DEFAULT_TOOL_TEXT_BUDGET).text : undefined
+  }
+  try {
+    const serialized = JSON.stringify(rawOutput, null, 2)
+    if (!serialized || serialized === '{}' || serialized === '[]') return undefined
+    return truncateToolText(serialized, DEFAULT_TOOL_TEXT_BUDGET).text
+  } catch {
+    return undefined
+  }
+}
+
+function extractWebSearchDisplay(view: ToolCallView, rawOutput: unknown): ExtractedWebSearchDisplay {
   const outputParse = webSearchOutputSchema.safeParse(rawOutput)
+  if (outputParse.success) {
+    return {
+      items: outputParse.data.map((item: WebSearchOutputItem) => ({
+        id: item.id,
+        url: item.url,
+        title: item.title || item.url
+      }))
+    }
+  }
+
+  const looseItems = extractLooseWebSearchItems(rawOutput)
+  if (looseItems) {
+    return { items: looseItems }
+  }
+
+  if (view.execution.phase === 'done') {
+    const inlineText = view.execution.output.storage === 'inline' ? view.execution.output.text?.trim() : undefined
+    const boundedInlineText = inlineText ? truncateToolText(inlineText, DEFAULT_TOOL_TEXT_BUDGET).text : undefined
+    const fallbackText =
+      boundedInlineText ||
+      (view.canonical?.kind === 'web_search' || view.identity.wireName === 'WebSearch'
+        ? serializeFallbackWebSearchOutput(rawOutput)
+        : undefined)
+    if (fallbackText) {
+      return { items: null, fallbackText }
+    }
+  }
+
+  return { items: null }
+}
+
+const MessageWebSearchToolLabel = ({
+  view,
+  rawOutput,
+  display
+}: {
+  view: ToolCallView
+  rawOutput: unknown
+  display: ExtractedWebSearchDisplay
+}) => {
+  const { t } = useTranslation()
   const query = getWebSearchQuery(view, rawOutput)
   // An unparseable output means the search came from a foreign provider formula (e.g. Kimi encrypted payload);
   // keep `fetch_opaque` instead of claiming zero results.
-  const resultText = !outputParse.success
-    ? t('message.websearch.fetch_opaque')
-    : outputParse.data.length === 0
-      ? t('message.websearch.fetch_empty')
-      : t('message.websearch.fetch_complete', { count: outputParse.data.length })
+  const resultText =
+    display.items === null
+      ? t('message.websearch.fetch_opaque')
+      : display.items.length === 0
+        ? t('message.websearch.fetch_empty')
+        : t('message.websearch.fetch_complete', { count: display.items.length })
 
   if (isToolCallError(view)) {
     return (
@@ -96,17 +191,10 @@ const MessageWebSearchToolLabel = ({ view }: { view: ToolCallView }) => {
 export const MessageWebSearchToolTitle = ({ view: originalView }: { view: ToolCallView }) => {
   const { view } = useToolCallPreview(originalView)
   const rawOutput = getToolCallRawOutput(view)
-  const outputParse = webSearchOutputSchema.safeParse(rawOutput)
-  const canonicalText =
-    view.execution.phase === 'done' &&
-    !outputParse.success &&
-    view.canonical?.kind === 'web_search' &&
-    view.execution.output.storage === 'inline'
-      ? view.execution.output.text?.trim()
-      : undefined
+  const display = extractWebSearchDisplay(view, rawOutput)
   const hasResults =
-    view.execution.phase === 'done' && ((outputParse.success && outputParse.data.length > 0) || Boolean(canonicalText))
-  const label = <MessageWebSearchToolLabel view={view} />
+    view.execution.phase === 'done' && ((display.items?.length ?? 0) > 0 || Boolean(display.fallbackText))
+  const label = <MessageWebSearchToolLabel view={view} rawOutput={rawOutput} display={display} />
 
   if (!hasResults) return label
 
@@ -119,30 +207,25 @@ export const MessageWebSearchToolTitle = ({ view: originalView }: { view: ToolCa
         className="message-tools-container border-none"
         contentTestId={`collapse-content-${view.id}`}
         header={label}
-        renderBody={() => <MessageWebSearchToolBody view={view} />}
+        renderBody={() => <MessageWebSearchToolBody display={display} />}
       />
     </div>
   )
 }
 
-export const MessageWebSearchToolBody = ({ view }: { view: ToolCallView }) => {
-  if (view.execution.phase !== 'done') return null
-  const rawOutput = getToolCallRawOutput(view)
-  const outputParse = webSearchOutputSchema.safeParse(rawOutput)
-  if (!outputParse.success) {
-    const fallbackText =
-      view.canonical?.kind === 'web_search' && view.execution.output.storage === 'inline'
-        ? view.execution.output.text?.trim()
-        : undefined
-    if (!fallbackText) return null
+export const MessageWebSearchToolBody = ({ display }: { display: ExtractedWebSearchDisplay }) => {
+  if (!display.items || display.items.length === 0) {
+    if (!display.fallbackText) return null
     return (
-      <pre className="m-0 whitespace-pre-wrap break-words text-[13px] leading-5 text-foreground">{fallbackText}</pre>
+      <pre className="m-0 whitespace-pre-wrap break-words text-[13px] leading-5 text-foreground">
+        {display.fallbackText}
+      </pre>
     )
   }
 
   return (
     <ul className="flex flex-col gap-0.5 p-0 text-[13px] leading-5 [&>li]:m-0 [&>li]:p-0">
-      {outputParse.data.map((result: WebSearchOutputItem) => {
+      {display.items.map((result) => {
         const { hostname, domain } = parseResultUrl(result.url)
         return (
           <li key={result.id}>

@@ -15,33 +15,13 @@ import ToolHeader from '../ToolHeader'
 
 const LazyCodeViewer = lazy(() => import('@renderer/components/CodeViewer'))
 
-function WriteToolHeader({
-  input,
-  output,
-  hasError
-}: {
-  input?: WriteToolInput
-  output?: WriteToolOutput
-  hasError?: boolean
-}) {
-  const filename = input?.file_path ? getFilePreviewFileName(input.file_path) : undefined
-  // Keep path inert until write succeeds; failed or streaming writes haven't produced the target file.
-  const fileWritten = output !== undefined && !hasError
-
+function WriteToolHeader({ input }: { input?: WriteToolInput }) {
   return (
     <ToolHeader
       toolName={AgentToolsType.Write}
       args={input}
-      params={
-        <SkeletonValue
-          value={
-            input?.file_path ? (
-              <ClickableFilePath path={input.file_path} displayName={filename} interactive={fileWritten} />
-            ) : undefined
-          }
-          width="200px"
-        />
-      }
+      hideDescription={Boolean(input?.file_path)}
+      params={!input?.file_path ? <SkeletonValue value={undefined} width="200px" /> : undefined}
       variant="collapse-label"
       showStatus={false}
     />
@@ -76,9 +56,16 @@ export function WriteTool({
   output?: WriteToolOutput
   hasError?: boolean
 }): ResolvedAgentToolPresentation {
+  const filename = input?.file_path ? getFilePreviewFileName(input.file_path) : undefined
+  // Keep path inert until write succeeds; failed or streaming writes haven't produced the target file.
+  const fileWritten = output !== undefined && !hasError
+
   return {
     key: AgentToolsType.Write,
-    header: <WriteToolHeader input={input} output={output} hasError={hasError} />,
+    header: <WriteToolHeader input={input} />,
+    headerLink: input?.file_path ? (
+      <ClickableFilePath path={input.file_path} displayName={filename} interactive={fileWritten} />
+    ) : undefined,
     renderBody: input ? () => <WriteToolBody input={input} /> : undefined
   }
 }

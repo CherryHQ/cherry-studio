@@ -30,28 +30,28 @@ function parseReceipt(output: unknown): { path: string; chars: number } | null {
   }
 }
 
-function ToMarkdownHeader({ input, receipt }: { input?: unknown; receipt: { path: string; chars: number } | null }) {
-  const { t } = useTranslation()
+function ToMarkdownHeader({ input }: { input?: unknown }) {
   const sourcePath = readSourcePath(input)
 
   return (
     <ToolHeader
       toolName={TO_MARKDOWN_RUNTIME_TOOL_NAME}
       args={input}
-      params={
-        <SkeletonValue
-          value={
-            sourcePath ? (
-              <ClickableFilePath path={sourcePath} displayName={getFilePreviewFileName(sourcePath)} />
-            ) : undefined
-          }
-          width="120px"
-        />
-      }
-      stats={receipt ? t('message.tools.units.char', { count: receipt.chars }) : undefined}
+      hideDescription={Boolean(sourcePath)}
+      params={!sourcePath ? <SkeletonValue value={undefined} width="120px" /> : undefined}
       variant="collapse-label"
       showStatus={false}
     />
+  )
+}
+
+function ToMarkdownTrailing({ chars }: { chars: number }) {
+  const { t } = useTranslation()
+
+  return (
+    <span className="shrink-0 whitespace-nowrap font-normal text-[13px] text-muted-foreground">
+      {t('message.tools.units.char', { count: chars })}
+    </span>
   )
 }
 
@@ -73,11 +73,16 @@ export function ToMarkdownTool({
   input?: unknown
   output?: unknown
 }): ResolvedAgentToolPresentation {
+  const sourcePath = readSourcePath(input)
   const receipt = parseReceipt(output)
 
   return {
     key: TO_MARKDOWN_RUNTIME_TOOL_NAME,
-    header: <ToMarkdownHeader input={input} receipt={receipt} />,
+    header: <ToMarkdownHeader input={input} />,
+    headerLink: sourcePath ? (
+      <ClickableFilePath path={sourcePath} displayName={getFilePreviewFileName(sourcePath)} />
+    ) : undefined,
+    headerTrailing: receipt ? <ToMarkdownTrailing chars={receipt.chars} /> : undefined,
     renderBody: receipt ? () => <ToMarkdownBody receiptPath={receipt.path} /> : undefined
   }
 }

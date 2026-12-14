@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { type CanonicalToolCall, type GenericToolCall } from '@cherrystudio/agent-runtime/tools'
@@ -28,7 +28,7 @@ function Tool({ tool }: { tool: GenericToolCall }) {
 }
 
 describe('GenericTool', () => {
-  it.each(['command', 'CommandLine', 'cmd'])('shows the command from %s and working directory', (key) => {
+  it.each(['command', 'CommandLine', 'cmd'])('shows the command from %s and working directory', async (key) => {
     render(
       <Tool
         tool={{
@@ -39,7 +39,8 @@ describe('GenericTool', () => {
         }}
       />
     )
-    expect(screen.getByText('message.tools.sections.command').parentElement).toHaveTextContent('git status --short')
+    const commandSection = screen.getByText('message.tools.sections.command').parentElement
+    await waitFor(() => expect(commandSection).toHaveTextContent('git status --short'))
     expect(screen.getByText('/work/project')).toBeInTheDocument()
   })
 
@@ -76,7 +77,7 @@ describe('GenericTool', () => {
     expect(screen.queryByText(':null')).not.toBeInTheDocument()
   })
 
-  it('renders updated terminal output blocks cleanly', () => {
+  it('renders updated terminal output blocks cleanly', async () => {
     const baseTool: GenericToolCall = {
       kind: 'generic',
       title: 'Run checks',
@@ -84,7 +85,7 @@ describe('GenericTool', () => {
       blocks: [{ type: 'terminal', terminalId: 'term', output: 'checking' }]
     }
     const { rerender } = render(<Tool tool={baseTool} />)
-    expect(screen.getByText('checking')).toBeInTheDocument()
+    expect(await screen.findByText('checking')).toBeInTheDocument()
 
     rerender(
       <Tool
@@ -95,11 +96,11 @@ describe('GenericTool', () => {
         }}
       />
     )
-    expect(screen.getByText(/checking\s+done/)).toBeInTheDocument()
+    expect(await screen.findByText(/checking\s+done/)).toBeInTheDocument()
     expect(screen.getByText('message.tools.sections.exitCode: 0')).toBeInTheDocument()
   })
 
-  it('prefers canonical terminal output and renders exitCode, signal, and truncated badges for shell tools', () => {
+  it('prefers canonical terminal output and renders exitCode, signal, and truncated badges for shell tools', async () => {
     const CanonicalShell = ({ canonical, output }: { canonical: CanonicalToolCall; output?: unknown }) => {
       const presentation = resolveCanonicalToolPresentation(canonical, { output })
       return (
@@ -116,7 +117,7 @@ describe('GenericTool', () => {
       terminal: { id: 't1', output: 'line 1\n', truncated: false }
     }
     const { container, rerender } = render(<CanonicalShell canonical={streamingCanonical} output="" />)
-    expect(container).toHaveTextContent('line 1')
+    await waitFor(() => expect(container).toHaveTextContent('line 1'))
 
     const completedCanonical: CanonicalToolCall = {
       kind: 'shell',
@@ -124,7 +125,7 @@ describe('GenericTool', () => {
       terminal: { id: 't1', output: 'done\n', exitCode: 1, signal: 'SIGTERM', truncated: true }
     }
     rerender(<CanonicalShell canonical={completedCanonical} output={[{ type: 'terminal', terminalId: 't1' }]} />)
-    expect(container).toHaveTextContent('done')
+    await waitFor(() => expect(container).toHaveTextContent('done'))
     expect(screen.getByText('message.tools.sections.exitCode: 1')).toBeInTheDocument()
     expect(screen.getByText('message.tools.sections.signal: SIGTERM')).toBeInTheDocument()
     expect(screen.getByText('error.truncatedBadge')).toBeInTheDocument()

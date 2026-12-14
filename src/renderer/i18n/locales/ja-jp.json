@@ -3317,8 +3317,6 @@
   "message.tools.sections.output": "出力",
   "message.tools.sections.prompt": "プロンプト",
   "message.tools.sections.response": "レスポンス",
-  "message.tools.sections.searchQuery": "検索クエリ",
-  "message.tools.sections.searchResults": "検索結果",
   "message.tools.sections.signal": "シグナル",
   "message.tools.sections.stderr": "標準エラー出力",
   "message.tools.sections.stdout": "標準出力",

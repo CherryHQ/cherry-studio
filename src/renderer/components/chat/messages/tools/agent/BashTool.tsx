@@ -9,7 +9,8 @@ import {
 import { SkeletonValue, TruncatedIndicator } from '../shared/GenericTools'
 import { truncateOutput } from '../shared/truncateOutput'
 import ToolHeader from '../ToolHeader'
-import { TerminalMetadataBadges, TerminalOutput } from './TerminalOutput'
+import { LazyTerminalOutput } from './LazyTerminalOutput'
+import { TerminalMetadataBadges } from './TerminalChrome'
 
 interface BashToolProps {
   input?: BashToolInputType
@@ -32,7 +33,7 @@ function BashToolBody({ input, output, hasError, terminal }: BashToolProps) {
       {command && (
         <div>
           <div className="mb-1 font-medium text-muted-foreground text-xs">{t('message.tools.sections.command')}</div>
-          <TerminalOutput content={command} commandMode maxHeight="10rem" />
+          <LazyTerminalOutput content={command} commandMode maxHeight="10rem" />
         </div>
       )}
 
@@ -41,7 +42,7 @@ function BashToolBody({ input, output, hasError, terminal }: BashToolProps) {
           <div className="mb-1 font-medium text-muted-foreground text-xs">
             {t(hasError ? 'message.tools.status.error' : 'message.tools.sections.output')}
           </div>
-          <TerminalOutput content={truncatedOutput} maxHeight="15rem" />
+          <LazyTerminalOutput content={truncatedOutput} maxHeight="15rem" />
           {isTruncated && <TruncatedIndicator originalLength={originalLength} />}
         </div>
       ) : (

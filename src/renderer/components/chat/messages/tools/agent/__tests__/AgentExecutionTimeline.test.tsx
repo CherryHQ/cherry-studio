@@ -34,7 +34,7 @@ it('shows successive Bash output while the tool is still running', async () => {
   const user = userEvent.setup()
   const { rerender } = render(<AgentExecutionTimeline view={projectToolCall(part)!} />)
   await user.click(screen.getByRole('button', { name: /long-running-command/ }))
-  expect(screen.getByText('TOOL-FIRST')).toBeVisible()
+  expect(await screen.findByText('TOOL-FIRST')).toBeVisible()
   expect(screen.queryByText('TOOL-LAST')).not.toBeInTheDocument()
   rerender(
     <AgentExecutionTimeline
@@ -44,7 +44,7 @@ it('shows successive Bash output while the tool is still running', async () => {
       })!}
     />
   )
-  expect(screen.getByText(/TOOL-FIRST\s+TOOL-LAST/)).toBeVisible()
+  expect(await screen.findByText(/TOOL-FIRST\s+TOOL-LAST/)).toBeVisible()
 })
 
 // A steer can move a background task's terminal event into a later message.

@@ -25,21 +25,12 @@ export interface ToolCallIdentity {
   readonly mcp?: ToolCallMcpIdentity
 }
 
-export type NormalizedContentBlock =
-  | { readonly kind: 'text'; readonly text: string }
-  | { readonly kind: 'image'; readonly url: string; readonly mimeType?: string; readonly alt?: string }
-  | { readonly kind: 'audio'; readonly data: string; readonly mimeType: string }
-  | { readonly kind: 'link'; readonly url: string; readonly label?: string; readonly mimeType?: string }
-  | { readonly kind: 'file-diff'; readonly path: string; readonly oldText?: string; readonly newText: string }
-  | { readonly kind: 'terminal'; readonly output: string; readonly exitCode?: number }
-
 export type NormalizedToolOutput =
   | { readonly storage: 'deferred'; readonly ref: DeferredToolOutput }
   | {
       readonly storage: 'inline'
       readonly raw: unknown
       readonly text?: string
-      readonly blocks?: readonly NormalizedContentBlock[]
       readonly isError: boolean
     }
 
@@ -119,18 +110,25 @@ export function isToolCallTerminal(view: ToolCallView): boolean {
 
 /** Settle any still-active tool call when a persisted turn has already finished. */
 export function settleToolCallView(view: ToolCallView): ToolCallView {
-  if (
-    view.execution.phase !== 'streaming-input' &&
-    view.execution.phase !== 'running' &&
-    view.execution.phase !== 'awaiting-approval'
-  ) {
-    return view
-  }
-  return {
-    ...view,
-    execution: {
-      phase: 'aborted',
-      output: getToolCallOutput(view)
+  if (view.execution.phase === 'streaming-input') {
+    return {
+      ...view,
+      execution: {
+        phase: 'aborted',
+        output: getToolCallOutput(view)
+      }
     }
   }
+  // Background `approval-requested` interactions remain answerable from history, and ACP calls with
+  // `turnEnded: true` render an unknown-result indicator rather than being forced to Cancelled.
+  if (view.execution.phase === 'running' && !view.turnEnded && view.canonical?.turnEnded !== true) {
+    return {
+      ...view,
+      execution: {
+        phase: 'aborted',
+        output: getToolCallOutput(view)
+      }
+    }
+  }
+  return view
 }

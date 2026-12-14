@@ -169,6 +169,9 @@ describe('resolveToolRoute', () => {
       mcp: { serverId: 'cherry-tools', serverName: 'cherry-tools', toolName: 'web_search' }
     })
     expect(resolveToolRoute(cherryWebSearchNoMeta)).toEqual({ kind: 'web-search', placement: 'timeline' })
+
+    const uppercaseWebSearch = makeView({ wireName: 'WebSearch', toolType: 'provider' })
+    expect(resolveToolRoute(uppercaseWebSearch)).toEqual({ kind: 'web-search', placement: 'timeline' })
   })
 
   it('orders canonical tool rendering ahead of generic mcp-fallback, while non-canonical 3rd-party MCP hits mcp-fallback', () => {

@@ -3321,8 +3321,6 @@
   "message.tools.sections.output": "Ieșire",
   "message.tools.sections.prompt": "Punct",
   "message.tools.sections.response": "Răspuns",
-  "message.tools.sections.searchQuery": "Interogare de căutare",
-  "message.tools.sections.searchResults": "Rezultatele căutării",
   "message.tools.sections.signal": "Semnal",
   "message.tools.sections.stderr": "stderr",
   "message.tools.sections.stdout": "stdout",

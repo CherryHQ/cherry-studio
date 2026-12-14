@@ -135,6 +135,7 @@ function routeDedicatedOrBuiltinTool(
   if (
     wireName === WEB_SEARCH_TOOL_NAME ||
     wireName === PROVIDER_WEB_SEARCH_TOOL_NAME ||
+    wireName === AgentToolsType.WebSearch ||
     wireName.startsWith('builtin_web_search') ||
     (normalizedServer === 'cherry-tools' && mcpToolName === 'web_search')
   ) {

@@ -4,7 +4,7 @@ import { extractOutputMetadata } from '@renderer/utils/message/toolOutput'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import { isPlainRecord } from '@shared/utils/type'
 
-import type { NormalizedContentBlock, NormalizedToolOutput } from './toolCallView'
+import type { NormalizedToolOutput } from './toolCallView'
 
 export type ParsedCallToolResult = ReturnType<typeof CallToolResultSchema.parse>
 
@@ -72,7 +72,6 @@ export function extractNormalizedErrorText(output: unknown, fallbackErrorText?: 
 }
 
 function normalizeCallToolBlocks(rawOutput: unknown): {
-  blocks?: readonly NormalizedContentBlock[]
   text?: string
   isError: boolean
 } {
@@ -96,31 +95,14 @@ function normalizeCallToolBlocks(rawOutput: unknown): {
     }
   }
 
-  const blocks: NormalizedContentBlock[] = []
   const texts: string[] = []
   for (const item of parsedData.content) {
-    if (item.type === 'text') {
-      blocks.push({ kind: 'text', text: item.text })
-      if (item.text.trim()) texts.push(item.text)
-    } else if (item.type === 'image' && item.data) {
-      blocks.push({
-        kind: 'image',
-        url: `data:${item.mimeType ?? 'image/png'};base64,${item.data}`,
-        mimeType: item.mimeType
-      })
-    } else if (item.type === 'audio' && item.data) {
-      blocks.push({ kind: 'audio', data: item.data, mimeType: item.mimeType ?? 'audio/mpeg' })
-    } else if (item.type === 'resource_link') {
-      if (item.mimeType?.startsWith('image/') && item.uri.startsWith('cherry-media://tool-result/')) {
-        blocks.push({ kind: 'image', url: item.uri, mimeType: item.mimeType, alt: item.name })
-      } else {
-        blocks.push({ kind: 'link', url: item.uri, label: item.name, mimeType: item.mimeType })
-      }
+    if (item.type === 'text' && item.text.trim()) {
+      texts.push(item.text)
     }
   }
 
   return {
-    blocks: blocks.length > 0 ? blocks : undefined,
     text: texts.length > 0 ? texts.join('\n') : undefined,
     isError: parsedData.isError === true
   }
@@ -169,12 +151,11 @@ export function normalizeToolOutput({
     return { storage: 'deferred', ref: effectiveRaw }
   }
 
-  const { blocks, text, isError } = normalizeCallToolBlocks(effectiveRaw)
+  const { text, isError } = normalizeCallToolBlocks(effectiveRaw)
   return {
     storage: 'inline',
     raw: effectiveRaw,
     ...(text !== undefined && { text }),
-    ...(blocks !== undefined && { blocks }),
     isError
   }
 }

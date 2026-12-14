@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+import { readCachedCherryCallMeta, readCachedCherryMeta } from '../cherryMetaCache'
 import { normalizeToolOutput } from '../normalizeToolOutput'
 import { getCanonicalCoreDisplayToolName, projectToolCall } from '../projectToolCall'
 import { MAX_PARTIAL_JSON_LENGTH, parsePartialToolInput, truncateToolText } from '../textBudget'
@@ -26,8 +27,8 @@ describe('projectToolCall', () => {
     expect(projectToolCall(makeToolPart({ toolCallId: '' }), 'fallback-1')?.id).toBe('fallback-1')
   })
 
-  it('caches projections by part identity and fallbackId in WeakMap', () => {
-    const part = makeToolPart({ toolCallId: 'call-cache' })
+  it('caches projections by part identity and fallbackId when toolCallId is missing', () => {
+    const part = makeToolPart({ toolCallId: '' })
     const first = projectToolCall(part, 'p1')
     const second = projectToolCall(part, 'p1')
     expect(first).toBe(second)
@@ -162,13 +163,13 @@ describe('projectToolCall', () => {
     expect(getToolCallErrorText(canonicalFailed)).toBe('Non-zero exit status')
   })
 
-  it('settles streaming-input, running, and awaiting-approval calls into aborted state without spinning', () => {
+  it('settles streaming-input and active running calls into aborted while preserving awaiting-approval', () => {
     const streaming = projectToolCall(makeToolPart({ state: 'input-streaming', input: '{}' }))!
     const awaiting = projectToolCall(makeToolPart({ state: 'approval-requested', approval: { id: 'a1' } }))!
     const done = projectToolCall(makeToolPart({ state: 'output-available' }))!
 
     expect(settleToolCallView(streaming).execution.phase).toBe('aborted')
-    expect(settleToolCallView(awaiting).execution.phase).toBe('aborted')
+    expect(settleToolCallView(awaiting).execution.phase).toBe('awaiting-approval')
     expect(settleToolCallView(done)).toBe(done)
   })
 
@@ -235,12 +236,82 @@ describe('normalizeToolOutput & textBudget', () => {
     expect(piNormalized).toMatchObject({
       storage: 'inline',
       text: 'Scan QR',
-      isError: false,
-      blocks: [
-        { kind: 'text', text: 'Scan QR' },
-        { kind: 'image', url: 'data:image/png;base64,QUJD', mimeType: 'image/png' }
-      ]
+      isError: false
     })
+  })
+
+  it('memoizes readCachedCherryMeta and readCachedCherryCallMeta per cherry object identity', () => {
+    const textPart = {
+      type: 'text' as const,
+      text: 'hi',
+      providerMetadata: { cherry: { references: [{ a: 1 }] } }
+    }
+    const firstMeta = readCachedCherryMeta(textPart)
+    expect(firstMeta).toBeDefined()
+    expect(readCachedCherryMeta({ ...textPart })).toBe(firstMeta)
+
+    const toolPart = {
+      callProviderMetadata: { cherry: { transport: 'acp', toolName: 'Read' } }
+    }
+    const firstCallMeta = readCachedCherryCallMeta(toolPart)
+    expect(firstCallMeta).toEqual({ transport: 'acp', toolName: 'Read' })
+    expect(readCachedCherryCallMeta({ ...toolPart })).toBe(firstCallMeta)
+
+    const invalidCallPart = { callProviderMetadata: { cherry: { tool: { type: 'invalid' } } } }
+    expect(readCachedCherryCallMeta(invalidCallPart)).toBeUndefined()
+    expect(readCachedCherryCallMeta(invalidCallPart)).toBeUndefined()
+  })
+
+  it('shares a single cached ToolCallView across different fallbackIds when toolCallId is present', () => {
+    const part = {
+      type: 'dynamic-tool',
+      toolName: 'mcp__docs__search',
+      toolCallId: 'call-shared-1',
+      state: 'output-available',
+      input: { query: 'test' },
+      output: { content: [{ type: 'text', text: 'result' }] }
+    } as unknown as CherryMessagePart
+
+    const first = projectToolCall(part, '__canonical_name__')
+    const second = projectToolCall(part, 'part-1')
+    expect(first).not.toBeNull()
+    expect(first).toBe(second)
+    expect(first?.id).toBe('call-shared-1')
+  })
+
+  it('settleToolCallView preserves awaiting-approval and ACP turnEnded calls while aborting unresolved active calls', () => {
+    const pendingApproval = projectToolCall({
+      type: 'dynamic-tool',
+      toolName: 'AskUserQuestion',
+      toolCallId: 'call-bg-ask',
+      state: 'approval-requested',
+      input: { questions: [{ question: 'Continue?', header: 'H', options: [{ label: 'Yes' }], multiSelect: false }] },
+      approval: { id: 'appr-bg' }
+    } as unknown as CherryMessagePart)!
+    expect(settleToolCallView(pendingApproval)).toBe(pendingApproval)
+
+    const turnEndedAcp = projectToolCall({
+      type: 'dynamic-tool',
+      toolName: 'Shell',
+      toolCallId: 'call-acp-ended',
+      state: 'input-available',
+      input: { command: 'ls' },
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: { kind: 'shell', title: 'Shell', command: 'ls', turnEnded: true }
+        }
+      }
+    } as unknown as CherryMessagePart)!
+    expect(settleToolCallView(turnEndedAcp)).toBe(turnEndedAcp)
+
+    const runningCall = projectToolCall({
+      type: 'dynamic-tool',
+      toolName: 'Bash',
+      toolCallId: 'call-active',
+      state: 'input-available',
+      input: { command: 'pwd' }
+    } as unknown as CherryMessagePart)!
+    expect(settleToolCallView(runningCall).execution.phase).toBe('aborted')
   })
 
   it('parses valid partial JSON and enforces MAX_PARTIAL_JSON_LENGTH & DEFAULT_TOOL_TEXT_BUDGET', () => {

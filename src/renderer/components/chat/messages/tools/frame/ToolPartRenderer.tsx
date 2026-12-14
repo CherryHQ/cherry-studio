@@ -1,7 +1,6 @@
 import React, { Suspense, useMemo } from 'react'
 
 import { agentInlineResultPresentationRegistry } from '../agent/agentInlineResultPresentationRegistry'
-import { MessageChannelConfigTool } from '../agent/MessageChannelConfigTool'
 import { MessageAutomationRepl } from '../automation/MessageAutomationRepl'
 import { MessageGenUi } from '../genUi/MessageGenUi'
 import { MessageKnowledgeSearchToolTitle } from '../knowledge/MessageKnowledgeSearch'
@@ -19,6 +18,11 @@ import { ToolStatusBadge } from './ToolStatusBadge'
 const LazyAgentExecutionTimeline = React.lazy(async () => {
   const module = await import('../agent/AgentExecutionTimeline')
   return { default: module.AgentExecutionTimeline }
+})
+
+const LazyMessageChannelConfigTool = React.lazy(async () => {
+  const module = await import('../agent/MessageChannelConfigTool')
+  return { default: module.MessageChannelConfigTool }
 })
 
 function InlineCardWithPreview({ view }: { view: ToolCallView }) {
@@ -50,8 +54,15 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
     return null
   }
 
-  // Pending approvals belong in PermissionRequestComposer — never show spinning or inline rows here.
+  // Pending approvals belong in PermissionRequestComposer; AskUserQuestion may render submitted optimistic answers.
   if (view.execution.phase === 'awaiting-approval') {
+    if (route.kind === 'ask-user-question') {
+      return (
+        <Suspense fallback={null}>
+          <LazyAgentExecutionTimeline view={view} />
+        </Suspense>
+      )
+    }
     return null
   }
 
@@ -78,7 +89,7 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
     )
   }
 
-  if (view.execution.phase === 'aborted') {
+  if (view.execution.phase === 'aborted' && route.placement !== 'subtask') {
     return (
       <ToolRowFrame
         phase="aborted"
@@ -107,7 +118,11 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
       return <InlineCardWithPreview view={view} />
 
     case 'channel-auth-qr':
-      return <MessageChannelConfigTool view={view} />
+      return (
+        <Suspense fallback={null}>
+          <LazyMessageChannelConfigTool view={view} />
+        </Suspense>
+      )
 
     case 'automation-repl':
       return <MessageAutomationRepl view={view} />

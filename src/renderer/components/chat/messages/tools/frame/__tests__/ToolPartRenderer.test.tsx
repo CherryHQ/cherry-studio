@@ -8,6 +8,8 @@ import { GENERATE_IMAGE_TOOL_NAME, KB_SEARCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME } f
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { MessagePartsScopeProvider, ToolPartScopeProvider } from '../../../blocks/MessagePartsContext'
+import { SubagentStatusProvider } from '../../../blocks/SubagentStatusContext'
+import { AskUserQuestionOptimisticInputProvider } from '../../agent/AskUserQuestionOptimisticContext'
 import { projectToolCall } from '../../model/projectToolCall'
 import { settleToolCallView, type ToolCallView } from '../../model/toolCallView'
 import { ToolPartRenderer } from '../ToolPartRenderer'
@@ -15,11 +17,19 @@ import { ToolPartRenderer } from '../ToolPartRenderer'
 const mockState = vi.hoisted(() => ({
   copyText: vi.fn(),
   notifyError: vi.fn(),
+  openAgentToolFlow: vi.fn(),
+  openArtifactFile: vi.fn(),
   topicId: undefined as string | undefined
 }))
 
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
-  useOptionalMessageListActions: () => ({ copyText: mockState.copyText, notifyError: mockState.notifyError }),
+  useOptionalMessageListActions: () => ({
+    copyText: mockState.copyText,
+    notifyError: mockState.notifyError,
+    openAgentToolFlow: mockState.openAgentToolFlow,
+    openArtifactFile: mockState.openArtifactFile
+  }),
+  useOptionalIsAgentToolFlowActive: () => () => false,
   useOptionalMessageListTopicId: () => mockState.topicId,
   useOptionalMessageListUi: () => ({}),
   useOptionalMessageListUiSelectors: () => ({ isToolAutoApproved: () => false }),
@@ -276,6 +286,188 @@ describe('ToolPartRenderer', () => {
     expect(await screen.findByText(/Original question/)).toBeVisible()
     expect(screen.getByText('Original evidence')).toBeVisible()
     expect(screen.getByText('FINISHED')).toBeVisible()
+  })
+
+  it('renders Codex canonical webSearch URL results and uppercase WebSearch results through ToolPartRenderer', async () => {
+    const user = userEvent.setup()
+    const codexSearchView = buildView({
+      type: 'dynamic-tool',
+      toolName: 'webSearch',
+      toolCallId: 'ws-codex-1',
+      state: 'output-available',
+      input: { query: 'cherry studio acp' },
+      output: { results: [{ url: 'https://example.test' }] },
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'web_search',
+            title: 'Web search',
+            query: 'cherry studio acp',
+            status: 'completed',
+            output: { results: [{ url: 'https://example.test' }] }
+          }
+        }
+      }
+    })
+    const { unmount } = render(<ToolPartRenderer view={codexSearchView} />)
+    await user.click(await screen.findByRole('button', { name: /cherry studio acp/ }))
+    const codexLink = await screen.findByRole('link')
+    expect(codexLink).toHaveAttribute('href', 'https://example.test')
+    unmount()
+
+    const uppercaseWebSearchView = buildView({
+      type: 'dynamic-tool',
+      toolName: 'WebSearch',
+      toolCallId: 'ws-upper-1',
+      state: 'output-available',
+      input: { query: 'codebuddy search' },
+      output: 'Top result snippet from uppercase WebSearch'
+    })
+    render(<ToolPartRenderer view={uppercaseWebSearchView} />)
+    await user.click(await screen.findByRole('button', { name: /codebuddy search/ }))
+    expect(await screen.findByText('Top result snippet from uppercase WebSearch')).toBeVisible()
+  })
+
+  it('preserves pending AskUserQuestion interactions after turn settlement and shows optimistic answers', async () => {
+    const pendingQuestion = buildView({
+      type: 'dynamic-tool',
+      toolName: 'AskUserQuestion',
+      toolCallId: 'call-bg-question',
+      state: 'approval-requested',
+      input: {
+        questions: [{ question: 'Deploy target?', header: 'Target', options: [{ label: 'Prod' }], multiSelect: false }]
+      },
+      approval: { id: 'appr-bg-question' }
+    })
+    const settled = settleToolCallView(pendingQuestion)
+    expect(settled.execution.phase).toBe('awaiting-approval')
+
+    const { rerender } = render(<ToolPartRenderer view={settled} />)
+    expect(screen.queryByTestId('tool-call-aborted-row')).not.toBeInTheDocument()
+    expect(screen.queryByText('Cancelled')).not.toBeInTheDocument()
+    expect(screen.queryByText('Deploy target?')).not.toBeInTheDocument()
+
+    rerender(
+      <AskUserQuestionOptimisticInputProvider
+        value={{
+          'call-bg-question': {
+            questions: [
+              { question: 'Deploy target?', header: 'Target', options: [{ label: 'Prod' }], multiSelect: false }
+            ],
+            answers: { 'Deploy target?': 'Prod' }
+          }
+        }}>
+        <ToolPartRenderer view={settled} />
+      </AskUserQuestionOptimisticInputProvider>
+    )
+    expect(await screen.findByText(/agent\.askUserQuestion\.answered/)).toBeInTheDocument()
+    expect(screen.queryByText('Cancelled')).not.toBeInTheDocument()
+  })
+
+  it('resolves completed SubagentStatusContext status and flow navigation on settled Agent launches and preserves ACP turnEnded', async () => {
+    const user = userEvent.setup()
+    mockState.openAgentToolFlow.mockClear()
+
+    const agentLaunchPart: CherryMessagePart = {
+      type: 'dynamic-tool',
+      toolName: 'Agent',
+      toolCallId: 'spawn-settled-1',
+      state: 'input-available',
+      input: { description: 'Audit runtime', prompt: 'Audit runtime' }
+    } as unknown as CherryMessagePart
+    const completedChildEvent: CherryMessagePart = {
+      type: 'data-agent-task-event',
+      data: {
+        toolUseId: 'spawn-settled-1',
+        taskId: 'child-1',
+        status: 'completed',
+        title: 'Audit runtime'
+      }
+    } as unknown as CherryMessagePart
+
+    const settledLaunchView = settleToolCallView(projectToolCall(agentLaunchPart)!)
+    render(
+      <SubagentStatusProvider
+        messageIds={['msg-parent']}
+        rows={{ 'msg-parent': [agentLaunchPart, completedChildEvent] }}>
+        <ToolPartRenderer view={settledLaunchView} />
+      </SubagentStatusProvider>
+    )
+
+    const flowButton = await screen.findByRole('button', { name: /Audit runtime/ })
+    expect(screen.queryByTestId('tool-call-aborted-row')).not.toBeInTheDocument()
+    expect(screen.queryByText('Cancelled')).not.toBeInTheDocument()
+    await user.click(flowButton)
+    expect(mockState.openAgentToolFlow).toHaveBeenCalledWith(
+      expect.objectContaining({ toolCallId: 'spawn-settled-1', title: 'Audit runtime' })
+    )
+
+    const acpTurnEndedView = settleToolCallView(
+      buildView({
+        type: 'dynamic-tool',
+        toolName: 'Bash',
+        toolCallId: 'acp-turn-ended-1',
+        state: 'input-available',
+        input: { command: 'echo pending' },
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: { kind: 'shell', title: 'Shell', command: 'echo pending', turnEnded: true }
+          }
+        }
+      })
+    )
+    const { container } = render(<ToolPartRenderer view={acpTurnEndedView} />)
+    expect(await screen.findByText('local_agents.tool_result_unknown')).toBeInTheDocument()
+    expect(container.querySelector('.animate-spin')).toBeNull()
+  })
+
+  it('keeps ClickableFilePath as a focusable sibling outside disclosure button and emits :line once in GrepTool', async () => {
+    const user = userEvent.setup()
+    mockState.openArtifactFile.mockClear()
+
+    const readView = buildView({
+      type: 'dynamic-tool',
+      toolName: 'Read',
+      toolCallId: 'call-read-sibling',
+      state: 'output-available',
+      input: { file_path: '/repo/example.ts', offset: 12, limit: 5 },
+      output: 'const visibleReadToken = 1'
+    })
+    const { unmount } = render(<ToolPartRenderer view={readView} />)
+    const triggerButton = await screen.findByRole('button')
+    const fileLink = await screen.findByRole('link', { name: /example\.ts/ })
+    expect(triggerButton.contains(fileLink)).toBe(false)
+    expect(fileLink).toHaveAttribute('tabindex', '0')
+
+    await user.click(fileLink)
+    expect(triggerButton).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByTestId('collapse-content-Read')).not.toBeVisible()
+    await user.click(triggerButton)
+    expect(triggerButton).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId('collapse-content-Read')).toBeVisible()
+    unmount()
+
+    const grepView = buildView({
+      type: 'dynamic-tool',
+      toolName: 'Grep',
+      toolCallId: 'call-grep-lines',
+      state: 'output-available',
+      input: { pattern: 'match', path: '/repo' },
+      output: ['/repo/file.ts:42:match', String.raw`C:\repo\winApp.ts:42:match`].join('\n')
+    })
+    render(<ToolPartRenderer view={grepView} />)
+    const grepTrigger = await screen.findByRole('button')
+    await user.click(grepTrigger)
+    const grepBody = await screen.findByTestId('collapse-content-Grep')
+    await waitFor(() => {
+      expect(grepBody).toBeVisible()
+      const grepLinks = within(grepBody).getAllByRole('link')
+      expect(grepLinks[0]).toHaveTextContent('/repo/file.ts:42')
+      expect(grepLinks[1]).toHaveTextContent('C:\\repo\\winApp.ts:42')
+      expect(grepLinks[0].closest('[data-testid="context-menu"]')?.parentElement?.lastChild?.textContent).toBe(':match')
+      expect(grepLinks[1].closest('[data-testid="context-menu"]')?.parentElement?.lastChild?.textContent).toBe(':match')
+      expect(grepBody.textContent).not.toContain(':42:42')
+    })
   })
 })
 

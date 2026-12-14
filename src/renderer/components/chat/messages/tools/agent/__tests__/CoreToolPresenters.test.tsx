@@ -27,11 +27,14 @@ vi.mock('../AgentFileDiffView', () => ({
   AgentFileDiffView: ({ filePath }: { filePath?: string }) => <div data-testid="agent-file-diff">{filePath}</div>
 }))
 
-vi.mock('../TerminalOutput', () => ({
+vi.mock('../TerminalChrome', () => ({
   TerminalContainer: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="terminal-container">{children}</div>
   ),
-  TerminalMetadataBadges: () => null,
+  TerminalMetadataBadges: () => null
+}))
+
+vi.mock('../TerminalOutput', () => ({
   TerminalOutput: ({ content }: { content: string }) => <pre data-testid="terminal-output">{content}</pre>
 }))
 
@@ -98,7 +101,8 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     )
     expect(screen.queryByTestId('terminal-output')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button'))
-    expect(screen.getAllByTestId('terminal-output').map((el) => el.textContent)).toContain('hello')
+    const terminalOutputs = await screen.findAllByTestId('terminal-output')
+    expect(terminalOutputs.map((el) => el.textContent)).toContain('hello')
   })
 
   it('AC8: restores Read offset/limit line jump, Edit replace_all, and TaskOutput/TaskStop taskId', () => {
@@ -183,7 +187,13 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
       output: longOutput
     })
 
-    const { rerender } = render(<div>{presentation.header}</div>)
+    const { rerender } = render(
+      <div>
+        {presentation.header}
+        {presentation.headerLink}
+        {presentation.headerTrailing}
+      </div>
+    )
     const headerLink = screen.getByTestId('clickable-file-path')
     expect(headerLink).toHaveAttribute('data-path', '/Users/dev')
     expect(screen.getByText('Match')).toBeInTheDocument()
@@ -211,7 +221,13 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
       output: longGlob
     })
 
-    const { rerender } = render(<div>{presentation.header}</div>)
+    const { rerender } = render(
+      <div>
+        {presentation.header}
+        {presentation.headerLink}
+        {presentation.headerTrailing}
+      </div>
+    )
     expect(screen.getByTestId('clickable-file-path')).toHaveAttribute('data-path', String.raw`D:\repo`)
 
     rerender(<div>{presentation.renderBody?.()}</div>)

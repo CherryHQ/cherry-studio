@@ -14,12 +14,13 @@ import ToolHeader from '../ToolHeader'
 
 function NotebookEditHeader({ input }: { input?: NotebookEditToolInput }) {
   return (
-    <div className="flex items-center gap-2">
-      <ToolHeader toolName={AgentToolsType.NotebookEdit} args={input} variant="collapse-label" showStatus={false} />
-      <Badge variant="secondary">
-        {input?.notebook_path ? <ClickableFilePath path={input.notebook_path} /> : undefined}
-      </Badge>
-    </div>
+    <ToolHeader
+      toolName={AgentToolsType.NotebookEdit}
+      args={input}
+      hideDescription={Boolean(input?.notebook_path)}
+      variant="collapse-label"
+      showStatus={false}
+    />
   )
 }
 
@@ -46,6 +47,11 @@ export function NotebookEditTool({
   return {
     key: AgentToolsType.NotebookEdit,
     header: <NotebookEditHeader input={input} />,
+    headerLink: input?.notebook_path ? (
+      <Badge variant="secondary">
+        <ClickableFilePath path={input.notebook_path} />
+      </Badge>
+    ) : undefined,
     renderBody: hasBody ? () => <NotebookEditBody output={output} /> : undefined
   }
 }

@@ -95,7 +95,20 @@ function formatReadLineRange(offset?: number, limit?: number): string | undefine
   return undefined
 }
 
-function ReadToolHeader({
+function ReadToolHeader({ input }: { input?: ReadToolInputType }) {
+  return (
+    <ToolHeader
+      toolName={AgentToolsType.Read}
+      args={input}
+      hideDescription={Boolean(input?.file_path)}
+      params={!input?.file_path ? <SkeletonValue value={undefined} width="120px" /> : undefined}
+      variant="collapse-label"
+      showStatus={false}
+    />
+  )
+}
+
+function ReadToolTrailing({
   input,
   output,
   hasError
@@ -108,35 +121,18 @@ function ReadToolHeader({
   const errorText = hasError ? extractToolErrorText(output) : undefined
   const outputString = errorText ? null : normalizeOutputString(output)
   const stats = getOutputStats(outputString)
-  const filename = input?.file_path ? getFilePreviewFileName(input.file_path) : undefined
   const lineRange = formatReadLineRange(input?.offset, input?.limit)
-  const line = typeof input?.offset === 'number' && input.offset > 0 ? input.offset : undefined
+  const statsLabel = stats
+    ? `${t('message.tools.units.line', { count: stats.lineCount })}, ${formatFileSize(stats.fileSize)}`
+    : undefined
+
+  if (!lineRange && !statsLabel) return null
 
   return (
-    <ToolHeader
-      toolName={AgentToolsType.Read}
-      args={input}
-      params={
-        <SkeletonValue
-          value={
-            input?.file_path ? (
-              <span className="inline-flex min-w-0 items-center gap-1.5">
-                <ClickableFilePath path={input.file_path} displayName={filename} line={line} />
-                {lineRange && <span className="shrink-0 font-mono text-xs text-muted-foreground">{lineRange}</span>}
-              </span>
-            ) : undefined
-          }
-          width="120px"
-        />
-      }
-      stats={
-        stats
-          ? `${t('message.tools.units.line', { count: stats.lineCount })}, ${formatFileSize(stats.fileSize)}`
-          : undefined
-      }
-      variant="collapse-label"
-      showStatus={false}
-    />
+    <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+      {lineRange && <span className="shrink-0 font-mono text-xs text-muted-foreground">{lineRange}</span>}
+      {statsLabel && <span className="shrink-0 font-normal text-[13px] text-muted-foreground">{statsLabel}</span>}
+    </span>
   )
 }
 
@@ -199,12 +195,18 @@ export function ReadTool({
   output?: ReadToolOutputType
   hasError?: boolean
 }): ResolvedAgentToolPresentation {
+  const filename = input?.file_path ? getFilePreviewFileName(input.file_path) : undefined
+  const line = typeof input?.offset === 'number' && input.offset > 0 ? input.offset : undefined
   const hasErrorText = hasError ? Boolean(extractToolErrorText(output)) : false
   const hasBody = hasErrorText || Boolean(normalizeOutputString(output)) || getReadImages(output).length > 0
 
   return {
     key: AgentToolsType.Read,
-    header: <ReadToolHeader input={input} output={output} hasError={hasError} />,
+    header: <ReadToolHeader input={input} />,
+    headerLink: input?.file_path ? (
+      <ClickableFilePath path={input.file_path} displayName={filename} line={line} />
+    ) : undefined,
+    headerTrailing: <ReadToolTrailing input={input} output={output} hasError={hasError} />,
     renderBody: hasBody ? () => <ReadToolBody input={input} output={output} hasError={hasError} /> : undefined
   }
 }

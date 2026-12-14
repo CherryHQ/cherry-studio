@@ -3218,7 +3218,7 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByText('Final answer')).toBeInTheDocument()
     })
 
-    it('settles a standalone awaiting AskUser tool in a terminal snapshot', () => {
+    it('preserves a standalone awaiting AskUser tool in a terminal snapshot', () => {
       renderParts([
         {
           ...toolPart('ask', 'approval-requested', 'AskUserQuestion'),
@@ -3226,7 +3226,7 @@ describe('MessagePartsRenderer', () => {
         }
       ] as unknown as CherryMessagePart[])
 
-      expect(screen.getByTestId('mock-message-tools')).toHaveAttribute('data-status', 'cancelled')
+      expect(screen.getByTestId('mock-message-tools')).toHaveAttribute('data-status', 'waiting')
     })
 
     it('keeps completed reasoning visible when thinking auto-collapse is disabled', () => {

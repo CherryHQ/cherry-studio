@@ -2,7 +2,8 @@ import { getToolName, isToolUIPart } from 'ai'
 
 import type { LocalAgentPlan } from '@shared/ai/localAgent'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { readCherryCallMeta } from '@shared/data/types/uiParts'
+
+import { readCachedCherryCallMeta } from '../tools/model/cherryMetaCache'
 
 const HIDDEN_PART_TYPES = new Set([
   'step-start',
@@ -25,7 +26,7 @@ const HIDDEN_TASK_PLAN_TOOL_NAMES = new Set([
 
 function isHiddenTaskPlanToolPart(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part) || part.state === 'approval-requested') return false
-  const canonical = readCherryCallMeta(part)?.canonicalTool
+  const canonical = readCachedCherryCallMeta(part)?.canonicalTool
   if (canonical) {
     if (canonical.kind === 'todo_write') return true
     if (canonical.kind === 'task_control') {

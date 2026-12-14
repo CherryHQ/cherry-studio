@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useId } from 'react'
 
 import { cn } from '@renderer/utils/style'
 
@@ -24,6 +24,8 @@ interface ToolRowFrameProps {
   chevron?: 'always' | 'none'
   deferMount?: boolean
   header: ReactNode
+  headerLink?: ReactNode
+  headerTrailing?: ReactNode
   actions?: ReactNode
   errorText?: string
   approval?: ToolApprovalOutcomeValue
@@ -54,6 +56,8 @@ export function ToolRowFrame({
   chevron,
   deferMount = false,
   header,
+  headerLink,
+  headerTrailing,
   actions,
   errorText,
   approval,
@@ -66,6 +70,8 @@ export function ToolRowFrame({
   renderBody,
   children
 }: ToolRowFrameProps) {
+  const headerId = useId()
+  const hasSeparateHeaderControls = Boolean(headerLink)
   const hasBody = renderBody !== undefined || (children !== undefined && children !== null)
   const canExpand = (expandable ?? hasBody) && hasBody
   const showErrorBanner = phase === 'error' && Boolean(errorText?.trim())
@@ -102,7 +108,9 @@ export function ToolRowFrame({
       data-testid={testId}
       className={cn(rootClassName, className)}>
       <MessageDisclosure.Header
+        id={hasSeparateHeaderControls ? headerId : undefined}
         className={cn(
+          hasSeparateHeaderControls && 'relative',
           variant === 'agent'
             ? 'min-h-7 px-0 py-0.5 font-normal text-[13px] leading-5 text-muted-foreground'
             : 'w-fit gap-0',
@@ -111,10 +119,17 @@ export function ToolRowFrame({
         <MessageDisclosure.Trigger
           expandable={canExpand}
           chevron={resolvedChevron}
-          className={cn(resolvedTriggerClassName, triggerClassName)}>
+          aria-labelledby={hasSeparateHeaderControls ? headerId : undefined}
+          className={cn(
+            hasSeparateHeaderControls && canExpand && "after:absolute after:inset-0 after:content-['']",
+            resolvedTriggerClassName,
+            triggerClassName
+          )}>
           {header}
         </MessageDisclosure.Trigger>
-        {actions ? <div className="shrink-0">{actions}</div> : null}
+        {headerLink ? <div className="relative z-10 min-w-0 shrink">{headerLink}</div> : null}
+        {headerTrailing ? <div className="min-w-0 shrink-0">{headerTrailing}</div> : null}
+        {actions ? <div className={cn(hasSeparateHeaderControls && 'relative z-10', 'shrink-0')}>{actions}</div> : null}
       </MessageDisclosure.Header>
 
       {phase === 'denied' && approval ? <ToolApprovalOutcome approval={approval} /> : null}

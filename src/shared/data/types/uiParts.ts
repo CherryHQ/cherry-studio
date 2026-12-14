@@ -516,10 +516,6 @@ export interface ComposerMessageSnapshot {
   tokens: ComposerMessageToken[]
 }
 
-const PARSE_FAILED = Symbol('parse-failed')
-const cherryMetaCache = new WeakMap<object, Map<string, unknown>>()
-const cherryCallMetaCache = new WeakMap<object, CherryToolMeta | typeof PARSE_FAILED>()
-
 /**
  * Read cherry meta with runtime validation. Returns `undefined` for missing,
  * malformed, or part types without a registered schema. Never throws — this
@@ -532,18 +528,7 @@ export function readCherryMeta<P extends CherryMessagePart>(part: P): CherryMeta
   if (!raw || typeof raw !== 'object') return undefined
   const schema = schemaForPartType(part.type)
   if (!schema) return undefined
-  let byType = cherryMetaCache.get(raw)
-  if (byType?.has(part.type)) {
-    const cached = byType.get(part.type)
-    return cached === PARSE_FAILED ? undefined : (cached as CherryMetaForPartType<P['type']>)
-  }
   const result = schema.safeParse(raw)
-  const value = result.success ? result.data : PARSE_FAILED
-  if (!byType) {
-    byType = new Map()
-    cherryMetaCache.set(raw, byType)
-  }
-  byType.set(part.type, value)
   return result.success ? (result.data as CherryMetaForPartType<P['type']>) : undefined
 }
 
@@ -572,13 +557,7 @@ export function readCherryCallMeta(part: { callProviderMetadata?: unknown }): Ch
   if (!callMeta || typeof callMeta !== 'object') return undefined
   const raw = (callMeta as Record<string, unknown>).cherry
   if (!raw || typeof raw !== 'object') return undefined
-  if (cherryCallMetaCache.has(raw)) {
-    const cached = cherryCallMetaCache.get(raw)
-    return cached === PARSE_FAILED ? undefined : cached
-  }
   const result = CherryToolMetaSchema.safeParse(raw)
-  const value = result.success ? result.data : PARSE_FAILED
-  cherryCallMetaCache.set(raw, value)
   return result.success ? result.data : undefined
 }
 

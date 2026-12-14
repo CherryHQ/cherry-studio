@@ -7,21 +7,11 @@ import ToolHeader from '../ToolHeader'
 import { AgentFileDiffView } from './AgentFileDiffView'
 
 function MultiEditToolHeader({ input }: { input?: MultiEditToolInput }) {
-  const filename = input?.file_path ? getFilePreviewFileName(input.file_path) : undefined
-  const hasReplaceAll = Array.isArray(input?.edits) && input.edits.some((edit) => edit.replace_all)
-
   return (
     <ToolHeader
       toolName={AgentToolsType.MultiEdit}
       args={input}
-      params={
-        input?.file_path ? (
-          <span className="inline-flex min-w-0 items-center gap-1.5">
-            <ClickableFilePath path={input.file_path} displayName={filename} />
-            {hasReplaceAll && <span className="shrink-0 font-mono text-[11px] text-muted-foreground">replace_all</span>}
-          </span>
-        ) : undefined
-      }
+      hideDescription={Boolean(input?.file_path)}
       variant="collapse-label"
       showStatus={false}
     />
@@ -48,9 +38,17 @@ export function MultiEditTool({
   input?: MultiEditToolInput
   output?: MultiEditToolOutput
 }): ResolvedAgentToolPresentation {
+  const filename = input?.file_path ? getFilePreviewFileName(input.file_path) : undefined
+  const hasReplaceAll = Array.isArray(input?.edits) && input.edits.some((edit) => edit.replace_all)
+
   return {
     key: AgentToolsType.MultiEdit,
     header: <MultiEditToolHeader input={input} />,
+    headerLink: input?.file_path ? <ClickableFilePath path={input.file_path} displayName={filename} /> : undefined,
+    headerTrailing:
+      input?.file_path && hasReplaceAll ? (
+        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">replace_all</span>
+      ) : undefined,
     renderBody: () => <MultiEditToolBody input={input} />
   }
 }
