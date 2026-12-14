@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUI from '@cherrystudio/ui'
+import { SIDEBAR_ICON_WIDTH } from '@renderer/components/Sidebar'
 import type * as CommandHooks from '@renderer/hooks/command'
 import { useDrag } from '@renderer/hooks/useDrag'
 import { MIN_WINDOW_HEIGHT, SECOND_MIN_WINDOW_WIDTH } from '@shared/utils/window'
@@ -188,6 +189,29 @@ afterEach(() => {
 })
 
 describe('AppShell', () => {
+  it.each(['Windows', 'Linux'])('hides workspace navigation with the sidebar on %s and keeps its history', (os) => {
+    mocks.platformState.isLinux = os === 'Linux'
+    const { container, rerender } = render(<AppShell />)
+    const getControls = () => container.querySelector<HTMLElement>('[data-ui="app.workspace-navigation"]')
+    expect(getControls()).toBeInTheDocument()
+
+    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 0)
+    rerender(<AppShell />)
+    expect(getControls()).toBeNull()
+    expect(mocks.tabBarProps).toHaveProperty('hasWorkspaceNavigation', false)
+
+    const original = mocks.tabs[0]
+    mocks.tabs = [{ ...original, url: '/app/launchpad' }]
+    rerender(<AppShell />)
+    expect(getControls()).toBeNull()
+
+    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', SIDEBAR_ICON_WIDTH)
+    rerender(<AppShell />)
+    const [back] = within(getControls()!).getAllByRole('button')
+    fireEvent.click(back)
+    expect(mocks.updateTab).toHaveBeenLastCalledWith(original.id, expect.objectContaining({ url: original.url }))
+  })
+
   it('moves back and forward through workspace pages and truncates history after a new visit', () => {
     const original = mocks.tabs[0]
     const { container, rerender } = render(<AppShell />)

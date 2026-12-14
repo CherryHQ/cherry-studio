@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
+import { usePersistCache } from '@data/hooks/useCache'
 import Sidebar from '@renderer/components/app/Sidebar'
 import { isMarkdownFilePreview, useOpenFilePreviewTab } from '@renderer/components/FilePreview'
 import {
@@ -15,6 +16,7 @@ import { TabRouter } from '@renderer/components/layout/TabRouter'
 import MiniAppTabsPool from '@renderer/components/MiniApp/MiniAppTabsPool'
 import { NotificationCenterProvider } from '@renderer/components/NotificationCenter'
 import { ResourceViewSourceProvider } from '@renderer/components/ResourceViewSourceProvider'
+import { getSidebarLayout } from '@renderer/components/Sidebar'
 import { useCommandHandler, useCommandRuntime } from '@renderer/hooks/command'
 import { useTabs } from '@renderer/hooks/tab'
 import { useLeadingWindowControlsOverlay } from '@renderer/hooks/useLeadingWindowControlsOverlay'
@@ -88,9 +90,11 @@ const AppShellContent = () => {
   const canCycleTabs = tabs.length > 1 && !!activeTab
   const canCloseTab = !!activeTab
   const isSettingsTabActive = isSettingsPath(activeTab?.url)
-  const showWorkspaceNavigation = !isMac && !isSettingsTabActive
+  const [sidebarWidth] = usePersistCache('ui.sidebar.width')
+  const trackWorkspaceNavigation = !isMac && !isSettingsTabActive
+  const showWorkspaceNavigation = trackWorkspaceNavigation && getSidebarLayout(sidebarWidth) !== 'hidden'
   const { navigation: workspaceNavigation, replaceEntry } = useWorkspaceNavigationHistory({
-    activeTab: showWorkspaceNavigation ? activeTab : undefined,
+    activeTab: trackWorkspaceNavigation ? activeTab : undefined,
     tabs,
     setActiveTab,
     updateTab
@@ -243,7 +247,7 @@ const AppShellContent = () => {
           lastAccessTime: Date.now(),
           metadata: undefined
         }
-    if (replace && showWorkspaceNavigation && tab?.id === activeTabId) replaceEntry(tab, { ...tab, ...patch })
+    if (replace && trackWorkspaceNavigation && tab?.id === activeTabId) replaceEntry(tab, { ...tab, ...patch })
     updateTab(tabId, patch)
 
     if (tab) {
@@ -333,7 +337,7 @@ const AppShellContent = () => {
       {showWorkspaceNavigation && (
         <div
           data-ui="app.workspace-navigation"
-          className="shell-navigation absolute top-0 left-[var(--workspace-navigation-offset,0px)] z-20 flex h-(--app-top-chrome-height) w-(--workspace-navigation-width) items-center gap-1 pr-(--workspace-navigation-end-padding) pl-2 [-webkit-app-region:no-drag]">
+          className="shell-navigation absolute top-0 left-[var(--workspace-navigation-offset,0px)] z-20 flex h-(--app-top-chrome-height) w-(--workspace-navigation-width) items-center gap-1 px-2 [-webkit-app-region:no-drag]">
           <Tooltip content={t('webview.navigation.back')} placement="bottom">
             <Button
               type="button"
@@ -362,7 +366,7 @@ const AppShellContent = () => {
       )}
       {!isSettingsTabActive && (
         <div className="flex h-full min-h-0 shrink-0 flex-col [&>#app-sidebar]:min-h-0 [&>#app-sidebar]:flex-1">
-          {(reserveLeadingWindowControls || showWorkspaceNavigation) && (
+          {(!isMac || reserveLeadingWindowControls) && (
             <div
               aria-hidden="true"
               data-testid={reserveLeadingWindowControls ? 'macos-traffic-light-spacer' : undefined}
