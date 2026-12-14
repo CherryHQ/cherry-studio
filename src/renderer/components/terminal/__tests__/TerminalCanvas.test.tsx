@@ -6,6 +6,7 @@ import type { InputFor } from '@shared/ipc/types'
 import type { TerminalResourceState, TerminalViewFrame } from '@shared/types/terminal'
 
 import { TerminalCanvas } from '../TerminalCanvas'
+vi.unmock('@cherrystudio/ui')
 
 const resource: TerminalResourceState = {
   id: '11111111-1111-4111-8111-111111111111' as TerminalResourceState['id'],
@@ -30,17 +31,44 @@ const viewId = '33333333-3333-4333-8333-333333333333'
 let stdin: string
 let alive: boolean
 let controlling: boolean
+let agentConnected: boolean
 let rejectInput: boolean
 let current: TerminalResourceState
 const fonts = Object.getOwnPropertyDescriptor(document, 'fonts')
 const resizeObserver = globalThis.ResizeObserver
 beforeEach(() => {
   controlling = true
+  agentConnected = true
   rejectInput = false
   stdin = ''
   alive = true
   current = { ...resource }
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
+    return {
+      canvas: this,
+      measureText: () => ({ width: 8, actualBoundingBoxAscent: 11, actualBoundingBoxDescent: 3 }),
+      getImageData: () => ({ data: new Uint8ClampedArray([0, 0, 0, 255]) }),
+      getTransform: () => ({ a: 1, d: 1 }),
+      save() {},
+      restore() {},
+      resetTransform() {},
+      setTransform() {},
+      fillRect() {},
+      clearRect() {},
+      strokeRect() {}
+    } as unknown as CanvasRenderingContext2D
+  })
+  vi.stubGlobal(
+    'ResizeObserver',
+    class implements ResizeObserver {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        this.callback([{ target, contentRect: { width: 640, height: 400 } } as ResizeObserverEntry], this)
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+  )
   Object.defineProperty(document, 'fonts', { configurable: true, value: { ready: Promise.resolve() } })
   window.api.ipcApi.request = vi.fn(async (route, payload) => {
     if (route === 'terminal.attach') return { ok: true, data: viewId }
@@ -57,6 +85,7 @@ beforeEach(() => {
     if (route === 'terminal.frame') {
       const frame: TerminalViewFrame = {
         controlling,
+        agentConnected,
         scrollOffset: (payload as InputFor<'terminal.frame'>).offset,
         viewId,
         resource: current,
@@ -142,7 +171,7 @@ it('fits an observing canvas inside fractional viewport bounds without creating 
       strokeRect() {}
     } as unknown as CanvasRenderingContext2D
   })
-  const { container } = render(<TerminalCanvas resource={current} active onResource={() => {}} />)
+  const { container } = render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
   await screen.findByRole('log')
   // Canvas layers have no accessible role; their CSS bounds must fit the actual content box.
   const surfaces = Array.from(container.querySelectorAll('canvas'))
@@ -158,7 +187,7 @@ it('keeps keyboard focus after clicking the terminal surface', async () => {
   const user = userEvent.setup()
   HTMLElement.prototype.setPointerCapture = () => {}
   HTMLElement.prototype.hasPointerCapture = () => false
-  const { container } = render(<TerminalCanvas resource={current} active onResource={() => {}} />)
+  const { container } = render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
   const area = await input()
   // The painted click target is hidden from assistive technology; the textarea is the accessible input.
   const surface = container.querySelector('canvas')
@@ -169,8 +198,73 @@ it('keeps keyboard focus after clicking the terminal surface', async () => {
   await waitFor(() => expect(stdin).toBe('pwd'))
 })
 
+it('keeps a user terminal writable without a return action when no Agent is connected', async () => {
+  agentConnected = false
+  render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+  const area = await input()
+  await userEvent.pointer({ target: area, keys: '[MouseRight]' })
+  expect(screen.queryByRole('menuitem', { name: /交还 Agent|Return to Agent|接管|Take control/ })).toBeNull()
+  await userEvent.keyboard('{Escape}')
+  await userEvent.keyboard('pwd')
+  await waitFor(() => expect(stdin).toBe('pwd'))
+})
+
+it('removes the return action after the Agent disconnects without disabling user input', async () => {
+  render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+  const area = await input()
+  await userEvent.pointer({ target: area, keys: '[MouseRight]' })
+  await screen.findByRole('menuitem', { name: /交还 Agent|Return to Agent/ })
+  agentConnected = false
+  await waitFor(() => expect(screen.queryByRole('menuitem', { name: /交还 Agent|Return to Agent/ })).toBeNull())
+  await userEvent.keyboard('{Escape}')
+  await userEvent.keyboard('after disconnect')
+  await waitFor(() => expect(stdin).toBe('after disconnect'))
+})
+
+it('keeps takeover input read-only until the viewport is measured and resize completes', async () => {
+  controlling = false
+  let measure: () => void = () => {}
+  vi.stubGlobal(
+    'ResizeObserver',
+    class implements ResizeObserver {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        measure = () =>
+          this.callback([{ target, contentRect: { width: 640, height: 400 } } as ResizeObserverEntry], this)
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+  )
+  const originalRequest = window.api.ipcApi.request
+  const resize = Promise.withResolvers<void>()
+  let resizing = false
+  window.api.ipcApi.request = vi.fn(async (route, payload) => {
+    if (route === 'terminal.action' && (payload as InputFor<'terminal.action'>).action.kind === 'resize') {
+      resizing = true
+      await resize.promise
+    }
+    return originalRequest(route, payload)
+  })
+  render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+  const area = screen.getByRole('textbox')
+  await userEvent.pointer({ target: area, keys: '[MouseRight]' })
+  await userEvent.click(screen.getByRole('menuitem', { name: /接管|Take control/ }))
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 150))
+  })
+  expect(area).toHaveAttribute('readonly')
+  act(measure)
+  await waitFor(() => expect(resizing).toBe(true))
+  expect(area).toHaveAttribute('readonly')
+  await act(async () => resize.resolve())
+  await input()
+  fireEvent.input(area, { target: { value: 'printf' } })
+  await waitFor(() => expect(stdin).toBe('printf'))
+})
+
 it('commits IME once and preserves later intentional identical text and characters', async () => {
-  render(<TerminalCanvas resource={current} active onResource={() => {}} />)
+  render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
   const area = await input()
   act(() => {
     fireEvent.compositionStart(area)
@@ -187,20 +281,155 @@ it('commits IME once and preserves later intentional identical text and characte
   fireEvent.input(area, { target: { value: 'a' } })
   await waitFor(() => expect(stdin).toBe('你好你好aa'))
 })
+
+it('accepts input after viewport changes queued behind an unfinished resize', async () => {
+  let measure: (width: number) => void = () => {}
+  vi.stubGlobal(
+    'ResizeObserver',
+    class implements ResizeObserver {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        measure = (width) =>
+          this.callback([{ target, contentRect: { width, height: 400 } } as ResizeObserverEntry], this)
+        measure(640)
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+  )
+  const originalRequest = window.api.ipcApi.request
+  const firstResize = Promise.withResolvers<void>()
+  let started = false
+  window.api.ipcApi.request = vi.fn(async (route, payload) => {
+    if (route === 'terminal.action') {
+      const { action } = payload as InputFor<'terminal.action'>
+      if (action.kind === 'resize') {
+        if (!started) {
+          started = true
+          await firstResize.promise
+        }
+        if (action.geometryEpoch !== current.geometryEpoch)
+          return { ok: true, data: { kind: 'rejected', reason: 'stale_control' } }
+        current = { ...current, geometryEpoch: (current.geometryEpoch ?? 0) + 1, revision: current.revision + 1 }
+      }
+    }
+    return originalRequest(route, payload)
+  })
+  render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+  await waitFor(() => expect(started).toBe(true))
+  act(() => {
+    measure(620)
+    measure(600)
+  })
+  await act(async () => firstResize.resolve())
+  const area = await input()
+  fireEvent.input(area, { target: { value: 'after-resize' } })
+  await waitFor(() => expect(stdin).toBe('after-resize'))
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+it.each(['requested', 'pending', 'unconfirmed', 'confirmed'] as const)(
+  'keeps a %s close read-only without submitting viewport mutations',
+  async (phase) => {
+    let measure: (width: number) => void = () => {}
+    vi.stubGlobal(
+      'ResizeObserver',
+      class implements ResizeObserver {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          measure = (width) =>
+            this.callback([{ target, contentRect: { width, height: 400 } } as ResizeObserverEntry], this)
+          measure(640)
+        }
+        unobserve() {}
+        disconnect() {}
+      }
+    )
+    const rendered = render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+    const area = await input()
+    const request = window.api.ipcApi.request
+    window.api.ipcApi.request = vi.fn(async (route, payload) => {
+      if (route === 'terminal.action') return { ok: true, data: { kind: 'rejected', reason: 'stale_generation' } }
+      return request(route, payload)
+    })
+    if (phase !== 'requested')
+      current = {
+        ...current,
+        cleanup: phase,
+        process: { kind: 'exited', exitCode: 0, signal: null },
+        revision: current.revision + 1
+      }
+    rendered.rerender(
+      <TerminalCanvas
+        onClose={() => {}}
+        resource={current}
+        active
+        closing={phase === 'requested'}
+        onResource={() => {}}
+      />
+    )
+    expect(area).toHaveAttribute('readonly')
+    await act(async () => {
+      measure(600)
+      fireEvent.input(area, { target: { value: 'late-input' } })
+    })
+    expect(stdin).toBe('')
+    expect(screen.queryByText(/stale_generation/)).not.toBeInTheDocument()
+    expect(screen.getByRole('log')).toHaveTextContent('LIVE_OUTPUT')
+  }
+)
+
+it('drops queued viewport changes and a late rejection once close begins', async () => {
+  let measure: (width: number) => void = () => {}
+  vi.stubGlobal(
+    'ResizeObserver',
+    class implements ResizeObserver {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        measure = (width) =>
+          this.callback([{ target, contentRect: { width, height: 400 } } as ResizeObserverEntry], this)
+        measure(640)
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+  )
+  const request = window.api.ipcApi.request
+  const resize = Promise.withResolvers<void>()
+  const actions: InputFor<'terminal.action'>['action'][] = []
+  window.api.ipcApi.request = vi.fn(async (route, payload) => {
+    if (route === 'terminal.action') {
+      actions.push((payload as InputFor<'terminal.action'>).action)
+      await resize.promise
+      return { ok: true, data: { kind: 'rejected', reason: 'stale_generation' } }
+    }
+    return request(route, payload)
+  })
+  const rendered = render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+  await waitFor(() => expect(actions).toHaveLength(1))
+  act(() => measure(600))
+  rendered.rerender(<TerminalCanvas onClose={() => {}} resource={current} active closing onResource={() => {}} />)
+  await act(async () => resize.resolve())
+  expect(actions).toHaveLength(1)
+  expect(screen.getByRole('textbox')).toHaveAttribute('readonly')
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(screen.getByRole('log')).toHaveTextContent('LIVE_OUTPUT')
+})
+
 it('refuses a composition commit after control transfers', async () => {
-  const rendered = render(<TerminalCanvas resource={current} active onResource={() => {}} />)
+  const rendered = render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
   const area = await input()
   fireEvent.compositionStart(area)
   current = { ...current, control: { kind: 'unassigned' }, controlRevision: 1, revision: 2 }
-  rendered.rerender(<TerminalCanvas resource={current} active onResource={() => {}} />)
+  rendered.rerender(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
   fireEvent.compositionEnd(area, { data: 'stale' })
   expect(await screen.findByRole('alert')).toHaveTextContent(/\S/)
   expect(stdin).toBe('')
 })
 it('detaches a hidden view without stopping its persistent process', async () => {
-  const rendered = render(<TerminalCanvas resource={current} active onResource={() => {}} />)
+  const rendered = render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
   await input()
-  rendered.rerender(<TerminalCanvas resource={current} active={false} onResource={() => {}} />)
+  rendered.rerender(<TerminalCanvas onClose={() => {}} resource={current} active={false} onResource={() => {}} />)
   await act(async () => {})
   expect(alive).toBe(true)
   expect(stdin).toBe('')
@@ -208,17 +437,17 @@ it('detaches a hidden view without stopping its persistent process', async () =>
 
 it('honors explicit creation control when the list mounted the view before the create receipt', async () => {
   controlling = false
-  const { rerender } = render(<TerminalCanvas resource={current} active onResource={() => {}} />)
+  const { rerender } = render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
   const area = screen.getByRole('textbox')
   await waitFor(() => expect(area).toHaveAttribute('readonly'))
-  rerender(<TerminalCanvas resource={current} active onResource={() => {}} takeControlOnAttach />)
+  rerender(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} takeControlOnAttach />)
   await waitFor(() => expect(area).not.toHaveAttribute('readonly'))
   fireEvent.input(area, { target: { value: 'created' } })
   await waitFor(() => expect(stdin).toBe('created'))
 })
 
 it('keeps rejected input visible after a healthy screen refresh without resubmitting it', async () => {
-  render(<TerminalCanvas resource={current} active onResource={() => {}} />)
+  render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
   const area = await input()
   rejectInput = true
   fireEvent.input(area, { target: { value: 'stale' } })
@@ -229,7 +458,7 @@ it('keeps rejected input visible after a healthy screen refresh without resubmit
 })
 
 it('moves to older history when the user wheels upward', async () => {
-  render(<TerminalCanvas resource={current} active onResource={() => {}} />)
+  render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
   const area = await input()
   await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('LIVE_OUTPUT'))
   fireEvent.wheel(area.parentElement!, { deltaY: -100, shiftKey: true })
@@ -254,15 +483,61 @@ it('keeps committed takeover when an earlier observation arrives afterward', asy
     }
     return result
   })
-  render(<TerminalCanvas resource={current} active onResource={() => {}} />)
+  render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
   await waitFor(() => expect(captured).toBe(true))
   const area = screen.getByRole('textbox')
-  fireEvent.click(screen.getByRole('button', { name: /接管|Take control/ }))
-  await waitFor(() => expect(screen.getByRole('button', { name: /交还 Agent|Return to Agent/ })).toBeVisible())
+  await userEvent.pointer({ target: area, keys: '[MouseRight]' })
+  await userEvent.click(screen.getByRole('menuitem', { name: /接管|Take control/ }))
   await act(async () => {
     delayed.resolve()
   })
-  expect(area).not.toHaveAttribute('readonly')
+  await input()
   fireEvent.input(area, { target: { value: 'after takeover' } })
   await waitFor(() => expect(stdin).toBe('after takeover'))
+})
+
+it('opens terminal operations without sending the menu gesture to the running program', async () => {
+  render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
+  const area = await input()
+  await userEvent.pointer({ target: area, keys: '[MouseRight]' })
+  expect(screen.getByRole('menuitem', { name: /交还 Agent|Return to Agent/ })).toBeVisible()
+  expect(
+    vi
+      .mocked(window.api.ipcApi.request)
+      .mock.calls.filter(
+        ([route, payload]) =>
+          route === 'terminal.action' && (payload as InputFor<'terminal.action'>).action.kind === 'mouse'
+      )
+  ).toEqual([])
+  await userEvent.keyboard('{Escape}')
+  expect(area).toHaveFocus()
+  fireEvent.keyDown(area, { key: 'F10', code: 'F10', shiftKey: true })
+  expect(await screen.findByRole('menuitem', { name: /交还 Agent|Return to Agent/ })).toBeVisible()
+  expect(
+    vi
+      .mocked(window.api.ipcApi.request)
+      .mock.calls.filter(
+        ([route, payload]) =>
+          route === 'terminal.action' && (payload as InputFor<'terminal.action'>).action.kind === 'key'
+      )
+  ).toEqual([])
+})
+
+it('keeps menu dismissal focused on terminal input', async () => {
+  const user = userEvent.setup()
+  render(
+    <TerminalCanvas
+      onClose={() => {}}
+      resource={current}
+      active
+      onResource={() => {}}
+      renderHeader={(controls) => controls}
+    />
+  )
+  const area = await input()
+  await user.click(screen.getByRole('button', { name: /更多|More/ }))
+  await user.keyboard('{Escape}')
+  expect(area).toHaveFocus()
+  await user.keyboard('echo ready')
+  await waitFor(() => expect(stdin).toBe('echo ready'))
 })

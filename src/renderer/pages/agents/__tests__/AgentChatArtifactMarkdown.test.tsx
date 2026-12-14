@@ -172,7 +172,7 @@ describe('agent chat Markdown artifact in an empty SYSTEM workspace', () => {
     await user.click(screen.getByRole('button', { name: 'Preview brief.md' }))
     await expectMarkdownPreview()
     expect(filesEntry()).toBeVisible()
-    await user.click(screen.getByRole('button', { name: `${enUs['agent.preview_pane.close']} brief.md` }))
+    await user.click(screen.getByRole('button', { name: `${enUs['common.close']} brief.md` }))
     await waitFor(() => expect(filesEntry()).not.toBeInTheDocument())
     expect(screen.queryByTestId('artifact-file-preview-overlay')).not.toBeInTheDocument()
   })
