@@ -43,7 +43,7 @@ export interface ApplyModelPurposeOptions {
 }
 
 type ModelDrawerProvider = Pick<Provider, 'id' | 'presetProviderId'>
-type ProviderChatEndpoints = Pick<Provider, 'defaultChatEndpoint' | 'endpointConfigs'>
+type ProviderChatEndpoints = Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'endpointConfigs'>
 
 function isModelChatEndpointType(endpointType: string | undefined): endpointType is ModelChatEndpointType {
   return MODEL_CHAT_ENDPOINT_TYPES.some((candidate) => candidate === endpointType)
@@ -82,6 +82,16 @@ export function getProviderChatEndpointTypes(provider: ProviderChatEndpoints): M
     if (isModelChatEndpointType(endpointType) && !endpointTypes.includes(endpointType)) {
       endpointTypes.push(endpointType)
     }
+  }
+
+  if (
+    getModelDrawerMode(provider) === 'purpose' &&
+    endpointTypes.length === 1 &&
+    endpointTypes[0] === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+    (provider.defaultChatEndpoint == null || provider.defaultChatEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) &&
+    provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.baseUrl?.trim()
+  ) {
+    endpointTypes.push(ENDPOINT_TYPE.OPENAI_RESPONSES)
   }
 
   return endpointTypes

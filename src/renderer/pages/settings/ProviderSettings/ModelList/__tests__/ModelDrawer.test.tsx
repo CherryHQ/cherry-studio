@@ -18,6 +18,7 @@ const { ipcRequest } = vi.hoisted(() => ({ ipcRequest: vi.fn() }))
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: ipcRequest }, useIpcOn: vi.fn() }))
 
 beforeAll(() => {
+  HTMLElement.prototype.hasPointerCapture ??= () => false
   Element.prototype.scrollIntoView = vi.fn()
 })
 
@@ -206,6 +207,70 @@ describe('Model drawers', () => {
     )
   })
 
+  describe('custom OpenAI chat protocol', () => {
+    const protocol = { name: 'settings.models.add.purpose.chat_protocol' }
+    const responses = 'settings.provider.more_endpoints.openai_responses'
+
+    beforeEach(() => {
+      useProviderMock.mockReturnValue({
+        provider: {
+          id: 'custom-provider',
+          name: 'Custom Provider',
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.example.com' } }
+        }
+      })
+    })
+
+    it.each([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OPENAI_RESPONSES])(
+      'creates a model with only %s',
+      async (endpoint) => {
+        const user = userEvent.setup()
+        render(<AddModelDrawer providerId="custom-provider" open prefill={null} onClose={vi.fn()} />)
+
+        const select = screen.getByRole('combobox', protocol)
+        expect(select).toHaveTextContent('settings.provider.more_endpoints.openai_chat')
+        if (endpoint === ENDPOINT_TYPE.OPENAI_RESPONSES) {
+          await user.click(select)
+          await user.click(await screen.findByRole('option', { name: responses }))
+        }
+        await user.type(screen.getByLabelText('settings.models.add.model_id.label'), 'chat-model')
+        await user.click(screen.getByRole('button', { name: 'settings.models.add.add_model' }))
+
+        expect(createModelMock).toHaveBeenCalledWith(expect.objectContaining({ endpointTypes: [endpoint] }))
+      }
+    )
+
+    it('saves Responses once and restores the selection when editing again', async () => {
+      const user = userEvent.setup()
+      const model = {
+        id: 'custom-provider::chat-model' as const,
+        providerId: 'custom-provider',
+        name: 'Chat Model',
+        capabilities: [],
+        supportsStreaming: true,
+        isEnabled: true,
+        isHidden: false,
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      }
+      const { unmount } = render(<EditModelDrawer providerId={model.providerId} open model={model} onClose={vi.fn()} />)
+
+      await user.click(screen.getByRole('combobox', protocol))
+      await user.click(await screen.findByRole('option', { name: responses }))
+      expect(updateModelMock).toHaveBeenCalledWith(
+        model.providerId,
+        'chat-model',
+        expect.objectContaining({ endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES] })
+      )
+
+      unmount()
+      const saved = { ...model, endpointTypes: updateModelMock.mock.calls[0][2].endpointTypes }
+      render(<EditModelDrawer providerId={model.providerId} open model={saved} onClose={vi.fn()} />)
+      expect(screen.getByRole('combobox', protocol)).toHaveTextContent(responses)
+      expect(updateModelMock).toHaveBeenCalledTimes(1)
+    })
+  })
+
   it('atomically maps a custom model to image editing from the purpose surface', async () => {
     useProviderMock.mockReturnValue({
       provider: {
@@ -220,6 +285,9 @@ describe('Model drawers', () => {
 
     render(<AddModelDrawer providerId="custom-provider" open prefill={null} onClose={vi.fn()} />)
 
+    expect(
+      screen.queryByRole('combobox', { name: 'settings.models.add.purpose.chat_protocol' })
+    ).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('radio', { name: /settings\.models\.add\.purpose\.image_edit\.label/ }))
     fireEvent.change(screen.getByLabelText('settings.models.add.model_id.label'), {
       target: { value: 'image-editor' }

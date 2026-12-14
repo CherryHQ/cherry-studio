@@ -35,20 +35,63 @@ describe('getModelDrawerMode', () => {
 })
 
 describe('getProviderChatEndpointTypes', () => {
-  it('returns a single configured text endpoint', () => {
+  const custom = { id: 'custom-provider', presetProviderId: undefined }
+  const chat = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  const chatConfig = { [chat]: { baseUrl: 'https://example.com' } }
+
+  it.each([chat, undefined])(
+    'offers Responses after custom Chat Completions with default %s',
+    (defaultChatEndpoint) => {
+      expect(getProviderChatEndpointTypes({ ...custom, defaultChatEndpoint, endpointConfigs: chatConfig })).toEqual([
+        chat,
+        ENDPOINT_TYPE.OPENAI_RESPONSES
+      ])
+    }
+  )
+
+  it.each([
+    { id: 'custom-openai', presetProviderId: 'openai' },
+    { id: 'openai', presetProviderId: undefined }
+  ])('keeps the configured protocol for $id', (provider) => {
+    expect(
+      getProviderChatEndpointTypes({ ...provider, defaultChatEndpoint: chat, endpointConfigs: chatConfig })
+    ).toEqual([chat])
+  })
+
+  it.each([ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, ENDPOINT_TYPE.OPENAI_RESPONSES])(
+    'keeps %s as the only configured protocol',
+    (endpoint) => {
+      expect(
+        getProviderChatEndpointTypes({
+          ...custom,
+          defaultChatEndpoint: endpoint,
+          endpointConfigs: { [endpoint]: { baseUrl: 'https://example.com' } }
+        })
+      ).toEqual([endpoint])
+    }
+  )
+
+  it('keeps the Anthropic default ahead of configured Chat Completions without adding Responses', () => {
     expect(
       getProviderChatEndpointTypes({
+        ...custom,
         defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
-        endpointConfigs: {
-          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://example.com' }
-        }
+        endpointConfigs: chatConfig
       })
-    ).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES])
+    ).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES, chat])
   })
+
+  it.each([undefined, {}, { [chat]: {} }, { [chat]: { baseUrl: '' } }, { [chat]: { baseUrl: '  ' } }])(
+    'requires a usable Chat Completions URL to offer Responses with config %o',
+    (endpointConfigs) => {
+      expect(getProviderChatEndpointTypes({ ...custom, defaultChatEndpoint: chat, endpointConfigs })).toEqual([chat])
+    }
+  )
 
   it('puts the default endpoint first and preserves the remaining configuration order', () => {
     expect(
       getProviderChatEndpointTypes({
+        ...custom,
         defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
         endpointConfigs: {
           [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {},
@@ -68,11 +111,12 @@ describe('getProviderChatEndpointTypes', () => {
   it('excludes image endpoints', () => {
     expect(
       getProviderChatEndpointTypes({
+        ...custom,
         defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION,
         endpointConfigs: {
           [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: {},
           [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: {},
-          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {}
+          ...chatConfig
         }
       })
     ).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])
