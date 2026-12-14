@@ -201,6 +201,7 @@ class SlackAdapter extends ChannelAdapter {
   private botUserId: string | null = null
   private reconnectAttempts = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  private isConnecting = false
   private shouldStop = false
   private pingTimer: ReturnType<typeof setInterval> | null = null
   /** User info cache: Slack user ID → display name */
@@ -284,7 +285,8 @@ class SlackAdapter extends ChannelAdapter {
   }
 
   private async startSocketMode(signal?: AbortSignal): Promise<void> {
-    if (this.shouldStop) return
+    if (this.isConnecting || this.shouldStop) return
+    this.isConnecting = true
 
     try {
       this.cleanup()
@@ -297,9 +299,15 @@ class SlackAdapter extends ChannelAdapter {
       this.ws = ws
 
       ws.on('open', () => {
+        if (this.ws !== ws || this.shouldStop) return
         this.log.info('Slack WebSocket connected')
+        this.clearPingTimer()
         // Slack Socket Mode requires periodic pings to keep alive
         this.pingTimer = setInterval(() => {
+          if (this.ws !== ws || this.shouldStop) {
+            this.clearPingTimer()
+            return
+          }
           if (ws.readyState === WebSocket.OPEN) {
             ws.ping()
           }
@@ -307,7 +315,8 @@ class SlackAdapter extends ChannelAdapter {
       })
 
       ws.on('message', (data: Buffer) => {
-        this.handleSocketMessage(data).catch((err) => {
+        if (this.ws !== ws) return
+        this.handleSocketMessage(ws, data).catch((err) => {
           this.log.error('Error handling Socket Mode message', {
             error: err instanceof Error ? err.message : String(err)
           })
@@ -315,32 +324,39 @@ class SlackAdapter extends ChannelAdapter {
       })
 
       ws.on('close', (code, reason) => {
+        if (this.ws !== ws) return
+        this.ws = null
+        this.clearPingTimer()
         this.markDisconnected(`WebSocket closed: ${code}`)
         this.log.warn(`WebSocket closed (code=${code}, reason=${reason.toString()})`)
         this.scheduleReconnect()
       })
 
       ws.on('error', (err) => {
+        if (this.ws !== ws) return
         this.log.error('Slack WebSocket error', { error: err.message })
       })
     } catch (error) {
-      if (signal?.aborted) return
+      if (signal?.aborted || this.shouldStop) return
       this.log.error('Failed to start Slack Socket Mode', {
         error: error instanceof Error ? error.message : String(error)
       })
       this.scheduleReconnect()
+    } finally {
+      this.isConnecting = false
     }
   }
 
   // ─── Socket Mode Message Handling ───────────────────────────
 
-  private async handleSocketMessage(data: Buffer): Promise<void> {
+  private async handleSocketMessage(ws: WebSocket, data: Buffer): Promise<void> {
     let envelope: SlackSocketEnvelope
     try {
       envelope = JSON.parse(data.toString())
     } catch {
       return
     }
+    if (this.ws !== ws) return
 
     // Acknowledge the envelope immediately (Slack requires ACK within 3s)
     if (envelope.envelope_id) {
@@ -355,7 +371,9 @@ class SlackAdapter extends ChannelAdapter {
         break
       case 'disconnect':
         this.log.info('Slack requested disconnect, will reconnect')
-        this.ws?.close(1000, 'Server requested disconnect')
+        this.closeActiveSocket(1000, 'Server requested disconnect')
+        this.markDisconnected('Server requested disconnect')
+        this.scheduleReconnect()
         break
       case 'events_api':
         if (envelope.payload?.event) {
@@ -673,25 +691,36 @@ class SlackAdapter extends ChannelAdapter {
 
   // ─── Lifecycle Helpers ──────────────────────────────────────
 
+  private clearPingTimer(): void {
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer)
+      this.pingTimer = null
+    }
+  }
+
+  private closeActiveSocket(code?: number, reason?: string): void {
+    this.clearPingTimer()
+    const ws = this.ws
+    this.ws = null
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      if (code !== undefined) {
+        ws.close(code, reason)
+      } else {
+        ws.close()
+      }
+    }
+  }
+
   private cleanup(): void {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
     }
-    if (this.pingTimer) {
-      clearInterval(this.pingTimer)
-      this.pingTimer = null
-    }
-    if (this.ws) {
-      if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) {
-        this.ws.close()
-      }
-      this.ws = null
-    }
+    this.closeActiveSocket()
   }
 
   private scheduleReconnect(): void {
-    if (this.shouldStop) return
+    if (this.shouldStop || this.reconnectTimer) return
 
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
       this.markDisconnected('Max reconnect attempts reached')
