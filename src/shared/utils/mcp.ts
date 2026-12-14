@@ -9,6 +9,8 @@ type ContentBlock = z.infer<typeof ContentBlockSchema>
 export const BuiltinMcpServerNames = {
   flomo: '@cherry/flomo',
   qveris: '@cherry/qveris',
+  kling: '@cherry/kling',
+  klingCn: '@cherry/kling-cn',
   mcpAutoInstall: '@cherry/mcp-auto-install',
   memory: '@cherry/memory',
   sequentialThinking: '@cherry/sequentialthinking',
