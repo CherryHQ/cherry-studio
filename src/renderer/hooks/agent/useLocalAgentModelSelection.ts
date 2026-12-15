@@ -8,7 +8,7 @@ import { useCherryCloudModelAvailability } from '@renderer/hooks/useCherryCloudM
 import { useModels } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
-import { getGatewayProviderIds, isCliGatewayModel } from '@renderer/services/codeCliConfig'
+import { getGatewayProviderIds, isCliGatewayModel } from '@renderer/services/cliConfig'
 import { getModelDisplayCapabilityTags, getModelDisplayTags, type ModelDisplayTag } from '@renderer/utils/model'
 import { getProviderDisplayName, getProviderDisplayNameById } from '@renderer/utils/naming'
 import type { LocalAgentConfiguration, LocalAgentModelCatalog } from '@shared/ai/localAgent'

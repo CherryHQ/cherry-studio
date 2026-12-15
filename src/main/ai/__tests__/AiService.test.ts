@@ -146,6 +146,8 @@ vi.mock('@main/data/services/ModelService', () => ({
 
 vi.mock('@data/services/ProviderRegistryService', () => ({
   providerRegistryService: {
+    resolveReasoningProfile: () => ({ format: 'none', wire: { disabled: true } }),
+    resolveServiceTierControl: () => undefined,
     getImageGenerationSupport: (...args: unknown[]) => mockGetImageGenerationSupport(...args),
     listProviderRegistryModels: (...args: unknown[]) => mockListProviderRegistryModels(...args),
     isRegistryProvider: (...args: unknown[]) => mockIsRegistryProvider(...args)
@@ -322,6 +324,45 @@ describe('AiService', () => {
     // Default: resolve, like the real usage-record store's best-effort contract. Individual
     // tests override with mockRejectedValueOnce to exercise the failure path.
     mockRecordRequest.mockResolvedValue(undefined)
+  })
+
+  it('vetoes Doctor chat probes and saved chat requests for Decisions models only', async () => {
+    const service = createService()
+    mockApplicationGet.mockImplementation((name: keyof typeof defaultServiceInstances) => defaultServiceInstances[name])
+    const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    mockProviderGetByProviderId.mockReturnValue(
+      makeProvider({
+        id: 'openrouter',
+        defaultChatEndpoint: endpoint,
+        endpointConfigs: { [endpoint]: { adapterFamily: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1/' } }
+      })
+    )
+    const legacy = makeModel({
+      id: 'openrouter::typesafe/jev-1.13',
+      providerId: 'openrouter',
+      apiModelId: 'typesafe/jev-1.13',
+      endpointTypes: [endpoint],
+      supportsChat: false,
+      isEnabled: false
+    })
+    mockModelGetByKey.mockReturnValue(legacy)
+    expect.soft(service.prepareModelCheck(legacy.id).supportsChat).toBe(false)
+    await expect(
+      service.generateText({ uniqueModelId: legacy.id, conversation: { id: 'saved' }, prompt: 'hello' })
+    ).rejects.toMatchObject({ modelType: 'languageModel', modelId: legacy.apiModelId })
+    expect(mockCreateAgent).not.toHaveBeenCalled()
+    expect(mockAgentGenerate).not.toHaveBeenCalled()
+    const router = makeModel({
+      id: 'openrouter::typesafe/jev-router',
+      providerId: 'openrouter',
+      apiModelId: 'typesafe/jev-router',
+      endpointTypes: [endpoint]
+    })
+    mockModelGetByKey.mockReturnValue(router)
+    expect(service.prepareModelCheck(router.id).supportsChat).toBe(true)
+    await expect(
+      service.generateText({ uniqueModelId: router.id, conversation: { id: 'saved' }, prompt: 'hello' })
+    ).resolves.toMatchObject({ text: 'ok' })
   })
 
   describe('sleep prevention', () => {
@@ -3409,6 +3450,47 @@ describe('AiService tool approval', () => {
     } finally {
       vi.mocked(customFetch).mockReset()
     }
+  })
+
+  it.each([
+    { preset: false, supportsStreaming: false },
+    { preset: false, supportsStreaming: true },
+    { preset: true, supportsStreaming: false },
+    { preset: true, supportsStreaming: true }
+  ])('uses a compatible reasoning setting for a chat probe (%j)', async ({ preset, supportsStreaming }) => {
+    const service = createService()
+    const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    const provider = makeProvider({
+      id: 'self-hosted',
+      defaultChatEndpoint: endpoint,
+      endpointConfigs: { [endpoint]: { baseUrl: 'https://provider.test/v1' } },
+      ...(preset && { presetProviderId: 'openai' })
+    })
+    mockProviderGetByProviderId.mockReturnValueOnce(provider)
+    mockIsRegistryProvider.mockImplementationOnce((id) => id === 'openai')
+    const uniqueModelId = createUniqueModelId(provider.id, 'qwen3.8-27b')
+    mockModelGetByKey.mockReturnValueOnce(
+      makeModel({
+        id: uniqueModelId,
+        providerId: provider.id,
+        apiModelId: 'qwen3.8-27b',
+        supportsStreaming,
+        capabilities: [MODEL_CAPABILITY.REASONING],
+        reasoning: { selectableEfforts: ['none', 'low', 'medium', 'xhigh'] }
+      })
+    )
+    const runProbe = async ({ reasoningEffort }: Parameters<typeof service.generateText>[0]) => {
+      if (!preset && reasoningEffort === 'none') throw new Error('Unexpected reasoning effort none')
+      expect(reasoningEffort).toBe(preset ? 'none' : undefined)
+      return { text: 'ok', finishReason: 'stop' } as const
+    }
+    if (supportsStreaming) {
+      vi.spyOn(service as unknown as AiServicePrivate, 'generateTextWithMode').mockImplementation(runProbe)
+    } else {
+      vi.spyOn(service, 'generateText').mockImplementation(runProbe)
+    }
+
+    await expect(service.checkModel({ uniqueModelId })).resolves.toEqual({ latency: expect.any(Number) })
   })
 
   it('passes the selected API key override into text health checks', async () => {

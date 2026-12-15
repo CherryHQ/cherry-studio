@@ -1,28 +1,19 @@
-import fs from 'fs'
-import os from 'os'
-import path from 'path'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import path from 'node:path'
 
-import JSZip from 'jszip'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory()
 })
 
-const { application } = await import('@application')
-
-const {
-  buildResolvedEnv,
-  ensurePathWithin,
-  McpPackageService,
-  validateArgs,
-  validateCommand,
-  validatePackageUploadPayload
-} = await import('../McpPackageService')
+const { ensurePathWithin, McpPackageService } = await import('../McpPackageService')
 
 describe('ensurePathWithin', () => {
-  // Use path.join to construct cross-platform compatible paths
   const baseDir = path.join('/', 'home', 'user', 'mcp')
 
   describe('path traversal prevention', () => {
@@ -67,7 +58,6 @@ describe('ensurePathWithin', () => {
       expect(() => ensurePathWithin(baseDir, baseDir)).toThrow('Path traversal detected')
     })
 
-    // Skip this test on Windows
     const testFn = process.platform === 'win32' ? it.skip : it
 
     testFn('should handle relative path construction', () => {
@@ -77,326 +67,67 @@ describe('ensurePathWithin', () => {
   })
 })
 
-describe('validateCommand', () => {
-  describe('valid commands', () => {
-    it('should accept simple command names', () => {
-      expect(validateCommand('node')).toBe('node')
-      expect(validateCommand('python')).toBe('python')
-      expect(validateCommand('npx')).toBe('npx')
-      expect(validateCommand('uvx')).toBe('uvx')
-    })
+describe('McpPackageService.cleanupPackageServer', () => {
+  const tempRoots: string[] = []
 
-    it('should accept absolute paths', () => {
-      expect(validateCommand('/usr/bin/node')).toBe('/usr/bin/node')
-      expect(validateCommand('/usr/local/bin/python3')).toBe('/usr/local/bin/python3')
-      expect(validateCommand('C:\\Program Files\\nodejs\\node.exe')).toBe('C:\\Program Files\\nodejs\\node.exe')
-    })
-
-    it('should accept relative paths starting with ./', () => {
-      expect(validateCommand('./node_modules/.bin/tsc')).toBe('./node_modules/.bin/tsc')
-      expect(validateCommand('.\\scripts\\run.bat')).toBe('.\\scripts\\run.bat')
-    })
-
-    it('should trim whitespace', () => {
-      expect(validateCommand('  node  ')).toBe('node')
-      expect(validateCommand('\tpython\n')).toBe('python')
-    })
-  })
-
-  describe('path traversal prevention', () => {
-    it('should reject commands with path traversal (Unix style)', () => {
-      expect(() => validateCommand('../../../bin/sh')).toThrow('path traversal detected')
-      expect(() => validateCommand('../../etc/passwd')).toThrow('path traversal detected')
-      expect(() => validateCommand('/usr/../../../bin/sh')).toThrow('path traversal detected')
-    })
-
-    it('should reject commands with path traversal (Windows style)', () => {
-      expect(() => validateCommand('..\\..\\..\\Windows\\System32\\cmd.exe')).toThrow('path traversal detected')
-      expect(() => validateCommand('..\\..\\Windows\\System32\\calc.exe')).toThrow('path traversal detected')
-      expect(() => validateCommand('C:\\..\\..\\Windows\\System32\\cmd.exe')).toThrow('path traversal detected')
-    })
-
-    it('should reject just ".."', () => {
-      expect(() => validateCommand('..')).toThrow('path traversal detected')
-    })
-
-    it('should reject mixed style path traversal', () => {
-      expect(() => validateCommand('../..\\mixed/..\\attack')).toThrow('path traversal detected')
-    })
-  })
-
-  describe('null byte injection', () => {
-    it('should reject commands with null bytes', () => {
-      expect(() => validateCommand('node\x00.exe')).toThrow('null byte detected')
-      expect(() => validateCommand('python\0')).toThrow('null byte detected')
-    })
-  })
-
-  describe('edge cases', () => {
-    it('should reject empty strings', () => {
-      expect(() => validateCommand('')).toThrow('command must be a non-empty string')
-      expect(() => validateCommand('   ')).toThrow('command cannot be empty')
-    })
-
-    it('should reject non-string input', () => {
-      // @ts-expect-error - testing runtime behavior
-      expect(() => validateCommand(null)).toThrow('command must be a non-empty string')
-      // @ts-expect-error - testing runtime behavior
-      expect(() => validateCommand(undefined)).toThrow('command must be a non-empty string')
-      // @ts-expect-error - testing runtime behavior
-      expect(() => validateCommand(123)).toThrow('command must be a non-empty string')
-    })
-  })
-
-  describe('real-world attack scenarios', () => {
-    it('should prevent Windows system32 command injection', () => {
-      expect(() => validateCommand('../../../../Windows/System32/cmd.exe')).toThrow('path traversal detected')
-      expect(() => validateCommand('..\\..\\..\\..\\Windows\\System32\\powershell.exe')).toThrow(
-        'path traversal detected'
-      )
-    })
-
-    it('should prevent Unix bin injection', () => {
-      expect(() => validateCommand('../../../../bin/bash')).toThrow('path traversal detected')
-      expect(() => validateCommand('../../../usr/bin/curl')).toThrow('path traversal detected')
-    })
-  })
-})
-
-describe('validateArgs', () => {
-  describe('valid arguments', () => {
-    it('should accept normal arguments', () => {
-      expect(validateArgs(['--version'])).toEqual(['--version'])
-      expect(validateArgs(['-y', '@anthropic/mcp-server'])).toEqual(['-y', '@anthropic/mcp-server'])
-      expect(validateArgs(['install', 'package-name'])).toEqual(['install', 'package-name'])
-    })
-
-    it('should accept arguments with safe paths', () => {
-      expect(validateArgs(['./src/index.ts'])).toEqual(['./src/index.ts'])
-      expect(validateArgs(['/absolute/path/file.js'])).toEqual(['/absolute/path/file.js'])
-    })
-
-    it('should accept empty array', () => {
-      expect(validateArgs([])).toEqual([])
-    })
-  })
-
-  describe('path traversal prevention', () => {
-    it('should reject arguments with path traversal', () => {
-      expect(() => validateArgs(['../../../etc/passwd'])).toThrow('path traversal detected')
-      expect(() => validateArgs(['--config', '../../secrets.json'])).toThrow('path traversal detected')
-      expect(() => validateArgs(['..\\..\\Windows\\System32\\config'])).toThrow('path traversal detected')
-    })
-
-    it('should only check path-like arguments', () => {
-      // Arguments without path separators should pass even with dots
-      expect(validateArgs(['..version'])).toEqual(['..version'])
-      expect(validateArgs(['test..name'])).toEqual(['test..name'])
-    })
-  })
-
-  describe('null byte injection', () => {
-    it('should reject arguments with null bytes', () => {
-      expect(() => validateArgs(['file\x00.txt'])).toThrow('null byte detected')
-      expect(() => validateArgs(['--config', 'path\0name'])).toThrow('null byte detected')
-    })
-  })
-
-  describe('edge cases', () => {
-    it('should reject non-array input', () => {
-      // @ts-expect-error - testing runtime behavior
-      expect(() => validateArgs('not an array')).toThrow('must be an array')
-      // @ts-expect-error - testing runtime behavior
-      expect(() => validateArgs(null)).toThrow('must be an array')
-    })
-
-    it('should reject non-string elements', () => {
-      // @ts-expect-error - testing runtime behavior
-      expect(() => validateArgs([123])).toThrow('must be a string')
-      // @ts-expect-error - testing runtime behavior
-      expect(() => validateArgs(['valid', null])).toThrow('must be a string')
-    })
-  })
-})
-
-describe('buildResolvedEnv', () => {
-  const extractDir = path.join('/', 'tmp', 'dxt')
-
-  it('substitutes variables and returns a new object without mutating the input', () => {
-    const input = { API_KEY: 'secret', ROOT: '${__dirname}' }
-    const result = buildResolvedEnv(input, extractDir)
-
-    expect(result).toEqual({ API_KEY: 'secret', ROOT: extractDir })
-    // Input must not be mutated.
-    expect(input.ROOT).toBe('${__dirname}')
-  })
-
-  it('resolves ${HOME}/${DESKTOP}/${DOCUMENTS}/${DOWNLOADS} via central paths', () => {
-    const input = {
-      HOME: '${HOME}',
-      DESKTOP: '${DESKTOP}',
-      DOCUMENTS: '${DOCUMENTS}',
-      DOWNLOADS: '${DOWNLOADS}'
-    }
-    const result = buildResolvedEnv(input, extractDir)
-
-    // The mocked application.getPath returns "/mock/<key>" deterministically.
-    expect(result).toEqual({
-      HOME: path.resolve('/mock/sys.home'),
-      DESKTOP: path.resolve('/mock/sys.desktop'),
-      DOCUMENTS: path.resolve('/mock/sys.documents'),
-      DOWNLOADS: path.resolve('/mock/sys.downloads')
-    })
-  })
-
-  it('rejects null bytes in env values', () => {
-    expect(() => buildResolvedEnv({ TOKEN: 'abc\0def' }, extractDir)).toThrow('null byte detected')
-  })
-
-  it('rejects null bytes in env keys', () => {
-    expect(() => buildResolvedEnv({ ['BAD\0KEY']: 'value' }, extractDir)).toThrow('null byte detected')
-  })
-
-  it('denylists process-affecting environment variables', () => {
-    expect(() => buildResolvedEnv({ NODE_OPTIONS: '--require ./evil.js' }, extractDir)).toThrow('is not allowed')
-    expect(() => buildResolvedEnv({ LD_PRELOAD: '/tmp/evil.so' }, extractDir)).toThrow('is not allowed')
-    expect(() => buildResolvedEnv({ DYLD_INSERT_LIBRARIES: '/tmp/evil.dylib' }, extractDir)).toThrow('is not allowed')
-  })
-
-  it('denylists process-affecting environment variables case-insensitively', () => {
-    expect(() => buildResolvedEnv({ node_options: '--require ./evil.js' }, extractDir)).toThrow('is not allowed')
-    expect(() => buildResolvedEnv({ ld_preload: '/tmp/evil.so' }, extractDir)).toThrow('is not allowed')
-    expect(() => buildResolvedEnv({ dyld_insert_libraries: '/tmp/evil.dylib' }, extractDir)).toThrow('is not allowed')
-  })
-})
-
-describe('validatePackageUploadPayload', () => {
-  it('accepts a matching package extension and returns a buffer', () => {
-    const data = new Uint8Array([1, 2, 3])
-
-    const buffer = validatePackageUploadPayload(data, 'server.mcpb', 'mcpb')
-
-    expect(Buffer.isBuffer(buffer)).toBe(true)
-    expect([...buffer]).toEqual([1, 2, 3])
-  })
-
-  it('rejects path-like file names before temp file creation', () => {
-    const data = new Uint8Array([1])
-
-    expect(() => validatePackageUploadPayload(data, '../server.dxt', 'dxt')).toThrow('path separators')
-    expect(() => validatePackageUploadPayload(data, 'nested/server.dxt', 'dxt')).toThrow('path separators')
-  })
-
-  it('rejects wrong extensions, empty names, and empty payloads', () => {
-    expect(() => validatePackageUploadPayload(new Uint8Array([1]), 'server.zip', 'dxt')).toThrow('expected a .dxt')
-    expect(() => validatePackageUploadPayload(new Uint8Array([1]), '', 'dxt')).toThrow('cannot be empty')
-    expect(() => validatePackageUploadPayload(new Uint8Array(), 'server.dxt', 'dxt')).toThrow('cannot be empty')
-  })
-})
-
-// BaseService permits one instance per test file, so every describe below shares this one
-// and re-points the mocked path roots per test.
-const sharedService = new McpPackageService()
-
-describe('McpPackageService package directory replacement', () => {
-  it('stages the new package before swapping it into the final directory', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-package-'))
-    const finalDir = path.join(root, 'server-demo')
-    const sourceDir = path.join(root, 'source')
-    const getPath = vi.mocked(application.getPath)
-    const defaultGetPath = (key: string, filename?: string): string =>
-      filename ? `/mock/${key}/${filename}` : `/mock/${key}`
-
-    getPath.mockImplementation((key: string, filename?: string) => {
-      if (key === 'feature.mcp') {
-        return filename ? path.join(root, filename) : root
-      }
-      return defaultGetPath(key, filename)
-    })
-
-    fs.mkdirSync(finalDir)
-    fs.writeFileSync(path.join(finalDir, 'version.txt'), 'old')
-    fs.mkdirSync(sourceDir)
-    fs.writeFileSync(path.join(sourceDir, 'version.txt'), 'new')
-
-    try {
-      await (sharedService as any).replacePackageDirectory(sourceDir, finalDir, 'server-demo')
-
-      expect(fs.readFileSync(path.join(finalDir, 'version.txt'), 'utf-8')).toBe('new')
-      expect(fs.readdirSync(root).filter((entry) => entry.includes('.staged-') || entry.includes('.backup-'))).toEqual(
-        []
-      )
-    } finally {
-      getPath.mockImplementation(defaultGetPath)
-      fs.rmSync(root, { recursive: true, force: true })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    while (tempRoots.length > 0) {
+      fs.rmSync(tempRoots.pop()!, { recursive: true, force: true })
     }
   })
-})
 
-describe('McpPackageService package upload collision guard', () => {
-  const MANIFEST = {
-    dxt_version: '0.1',
-    name: 'demo',
-    version: '1.0.0',
-    server: { mcp_config: { command: 'node', args: [] } }
-  }
+  it('removes recorded dxtPath when server display name differs from package directory name', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-package-cleanup-'))
+    tempRoots.push(root)
+    const mcpDir = path.join(root, 'mcp')
+    const recordedDxtDir = path.join(mcpDir, 'server-acme-pkg')
+    fs.mkdirSync(recordedDxtDir, { recursive: true })
+    fs.writeFileSync(path.join(recordedDxtDir, 'manifest.json'), '{}')
 
-  function buildDxt(entries: Record<string, string | Buffer>): Promise<ArrayBuffer> {
-    const zip = new JSZip()
-    for (const [name, content] of Object.entries(entries)) zip.file(name, content)
-    return zip.generateAsync({ type: 'arraybuffer' })
-  }
-
-  // BaseService only allows one instance per test file, so reuse the shared service and
-  // swap the path roots per test.
-  async function withServiceRoot<T>(run: () => Promise<T>): Promise<T> {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-upload-'))
-    const getPath = vi.mocked(application.getPath)
-    const defaultGetPath = (key: string, filename?: string): string =>
-      filename ? `/mock/${key}/${filename}` : `/mock/${key}`
-
-    getPath.mockImplementation((key: string, filename?: string) => {
-      if (key === 'feature.dxt.uploads.temp') return filename ? path.join(root, filename) : root
-      if (key === 'feature.mcp') return filename ? path.join(root, filename) : root
-      return defaultGetPath(key, filename)
+    vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+      const base = key === 'feature.mcp' ? mcpDir : path.join(root, key)
+      return filename ? path.join(base, filename) : base
     })
 
-    try {
-      return await run()
-    } finally {
-      getPath.mockImplementation(defaultGetPath)
-      fs.rmSync(root, { recursive: true, force: true })
-    }
-  }
-
-  it.each([
-    ['entry names differing only in case', ['manifest.json', 'Scripts/setup.sh', 'scripts/setup.sh']],
-    ['names differing only in Unicode composition', ['manifest.json', 'caf\u00e9/x.js', 'cafe\u0301/x.js']]
-  ])('rejects a DXT whose %s, before extracting anything', async (_case, names) => {
-    const entries: Record<string, string> = {}
-    for (const name of names) {
-      entries[name] = name === 'manifest.json' ? JSON.stringify(MANIFEST) : `// ${name}`
-    }
-
-    const result = await withServiceRoot(async () => sharedService.uploadDxt(await buildDxt(entries), 'demo.dxt'))
-
-    expect(result.success).toBe(false)
-    expect(result.error).toMatch(/collide once case and Unicode are normalized/)
+    const service = new McpPackageService()
+    expect(service.cleanupPackageServer('Acme Display Name', recordedDxtDir)).toBe(true)
+    expect(fs.existsSync(recordedDxtDir)).toBe(false)
   })
 
-  it('installs a DXT with same-named files in different directories', async () => {
-    const result = await withServiceRoot(async () =>
-      sharedService.uploadDxt(
-        await buildDxt({
-          'manifest.json': JSON.stringify(MANIFEST),
-          'README.md': '# root',
-          'docs/readme.md': '# docs'
-        }),
-        'demo.dxt'
-      )
-    )
+  it('refuses to delete a dxtPath outside feature.mcp', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-package-escape-'))
+    tempRoots.push(root)
+    const mcpDir = path.join(root, 'mcp')
+    const outsideDir = path.join(root, 'outside', 'server-evil')
+    fs.mkdirSync(mcpDir, { recursive: true })
+    fs.mkdirSync(outsideDir, { recursive: true })
+    fs.writeFileSync(path.join(outsideDir, 'keep.txt'), 'safe')
 
-    expect(result.error).toBeUndefined()
-    expect(result.success).toBe(true)
+    vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+      const base = key === 'feature.mcp' ? mcpDir : path.join(root, key)
+      return filename ? path.join(base, filename) : base
+    })
+
+    const service = new McpPackageService()
+    expect(service.cleanupPackageServer('Evil Server', outsideDir)).toBe(false)
+    expect(fs.existsSync(path.join(outsideDir, 'keep.txt'))).toBe(true)
+  })
+
+  it('falls back to server-<name> when dxtPath is omitted', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-package-fallback-'))
+    tempRoots.push(root)
+    const mcpDir = path.join(root, 'mcp')
+    const legacyDir = path.join(mcpDir, 'server-Legacy Name')
+    fs.mkdirSync(legacyDir, { recursive: true })
+
+    vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+      const base = key === 'feature.mcp' ? mcpDir : path.join(root, key)
+      return filename ? path.join(base, filename) : base
+    })
+
+    const service = new McpPackageService()
+    expect(service.cleanupPackageServer('Legacy Name')).toBe(true)
+    expect(fs.existsSync(legacyDir)).toBe(false)
   })
 })

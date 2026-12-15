@@ -51,6 +51,7 @@ export function FileTree(props: FileTreeProps) {
     renderList,
     contentProps,
     stickyFolders = true,
+    stuckFolderBackground,
     showSearch = false,
     searchKeyword = '',
     onSearchKeywordChange,
@@ -93,13 +94,16 @@ export function FileTree(props: FileTreeProps) {
         list={flat as FlatTreeItem<FileTreeNode>[]}
         estimateSize={() => DEFAULT_ITEM_SIZE}
         overscan={VIRTUAL_OVERSCAN}
-        contentProps={contentProps}
+        // Rows take focus, so the first and last rows need room for their halos inside the scroll clip.
+        contentProps={{ ...contentProps, className: cn('pt-[3px] pb-[3px]', contentProps?.className) }}
         isSticky={isSticky}
+        stickyItemBackground={stuckFolderBackground}
+        stickyItemBackgroundOnlyWhenStuck={stuckFolderBackground !== undefined}
         getItemDepth={getItemDepth}>
         {(_item, index) => renderItem(index)}
       </DynamicVirtualList>
     ),
-    [contentProps]
+    [contentProps, stuckFolderBackground]
   )
 
   const tree = (

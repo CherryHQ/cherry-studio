@@ -219,6 +219,15 @@ describe('DynamicVirtualList', () => {
       expect(row(2).style.backgroundColor).toBe('var(--card)')
     })
 
+    it('uses the surrounding dialog surface for sticky headers without tinting regular rows', () => {
+      render(
+        <DynamicVirtualList {...defaultProps} isSticky={(index) => index === 0} stickyItemBackground="var(--popover)" />
+      )
+
+      expect(row(0).style.backgroundColor).toBe('var(--popover)')
+      expect(row(1).style.backgroundColor).toBe('')
+    })
+
     it('clamps an adjacent child before the range leaves its parent using measured ancestor height', () => {
       mocks.virtualizer.getVirtualItems.mockReturnValue([
         { index: 0, key: 'parent', start: 0, size: 28 },

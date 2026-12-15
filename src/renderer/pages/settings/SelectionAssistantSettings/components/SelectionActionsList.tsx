@@ -101,7 +101,8 @@ const SelectionActionsList: FC<SelectionActionsListProps> = ({ actionItems, setA
             disabled || row === ACTIONS_DIVIDER || (row.enabled && enabledItems.length === 1)
           }
           gap={0}
-          itemStyle={{ cursor: 'default' }}
+          // The row wrapper is the keyboard drag stop; the radius keeps its focus halo from being square.
+          itemStyle={{ cursor: 'default', borderRadius: 'var(--radius-md)' }}
           renderItem={(row) =>
             row === ACTIONS_DIVIDER ? (
               <ActionsListDivider enabledCount={enabledItems.length} maxEnabled={MAX_ENABLED_ITEMS} />

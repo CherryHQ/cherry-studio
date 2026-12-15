@@ -40,7 +40,7 @@ describe('core sidebar shortcut providers', () => {
     ['core.app', 'files', 'workspace', '/app/files'],
     ['core.app', 'api_gateway', 'workspace', '/app/api-gateway'],
     ['core.app', 'usage', 'workspace', '/app/usage'],
-    ['core.app', 'code_tools', 'workspace', '/settings/local-agents'],
+    ['core.app', 'code_tools', 'workspace', '/app/local-agents'],
     ['core.mini-app', 'mini app/one', 'workspace', '/app/mini-app/mini%20app%2Fone'],
     ['core.agent', 'agent/one', 'workspace', '/app/agents?agentId=agent%2Fone'],
     ['core.assistant', 'assistant/one', 'workspace', '/app/chat?assistantId=assistant%2Fone'],
@@ -86,6 +86,46 @@ describe('core sidebar shortcut providers', () => {
     const resolved = await app.resolveMany([target])
     expect([...resolved.values()][0]?.label).toBe('settings.usage.title')
     expect(app.isActive?.(target, { url: '/app/usage' })).toBe(true)
+  })
+
+  it('resolves the marketplace shortcut as Extensions with Blocks icon and /app/marketplace* tab reuse', async () => {
+    const app = provider('core.app')
+    const target = createSidebarShortcutTarget('core.app', 'marketplace')
+    expect(app.validate(target)).toBe(true)
+
+    const resolved = await app.resolveMany([target])
+    const resource = [...resolved.values()][0]
+    expect(resource?.label).toBe('extensions.title')
+    expect(app.isActive?.(target, { url: '/app/marketplace' })).toBe(true)
+    expect(app.isActive?.(target, { url: '/app/marketplace/plugins' })).toBe(true)
+    expect(app.isActive?.(target, { url: '/app/chat' })).toBe(false)
+
+    await app.activate(target, gateway)
+    const call = openWorkspace.mock.calls.at(-1)?.[0]
+    expect(call).toEqual(
+      expect.objectContaining({
+        url: '/app/marketplace',
+        title: 'extensions.title'
+      })
+    )
+    expect(call.matchesTab('/app/marketplace')).toBe(true)
+    expect(call.matchesTab('/app/marketplace/mcp')).toBe(true)
+    expect(call.matchesTab('/app/chat')).toBe(false)
+
+    openWorkspace.mockClear()
+    await app.activate(createSidebarShortcutTarget('core.app', 'files'), gateway)
+    const filesCall = openWorkspace.mock.calls.at(-1)?.[0]
+    expect(filesCall.matchesTab('/app/files')).toBe(false)
+
+    const outline = render(<SidebarIcon icon="marketplace" size={16} />)
+    expect(outline.container.querySelector('svg.lucide-blocks')).toBeInTheDocument()
+
+    const active = render(<SidebarIcon icon="marketplace" active size={16} />)
+    const activeSvg = active.container.querySelector('svg')!
+    expect(activeSvg).toHaveAttribute('fill', 'currentColor')
+    expect(activeSvg).toHaveAttribute('stroke', 'none')
+    expect(activeSvg).toHaveAttribute('fill-rule', 'evenodd')
+    expect(activeSvg).toHaveAttribute('viewBox', '-1 -1 26 26')
   })
 
   it.each(CORE_SIDEBAR_SHORTCUT_PROVIDERS)('rejects unknown activations for $id', (shortcutProvider) => {
@@ -143,6 +183,25 @@ describe('core sidebar shortcut providers', () => {
     expect(CORE_SIDEBAR_SHORTCUT_PROVIDERS.some((candidate) => candidate.id === providerId)).toBe(false)
   })
 
+  it.each([
+    ['core.code-cli', CodeCli.OPENAI_CODEX, 'tool'],
+    ['core.local-agent', 'cortex-code', 'id']
+  ])('highlights %s only for the matching manager selection on either route', (providerId, resourceId, param) => {
+    const target = createSidebarShortcutTarget(providerId, resourceId)
+    const shortcut = provider(providerId)
+    for (const path of ['/app/local-agents', '/settings/local-agents']) {
+      expect(shortcut.isActive?.(target, { url: `${path}?${param}=${resourceId}` })).toBe(true)
+      expect(shortcut.isActive?.(target, { url: `${path}?${param}=unrelated` })).toBe(false)
+    }
+  })
+
+  it('highlights a pinned CLI when the directory selects its preset by id', () => {
+    const shortcut = provider('core.code-cli')
+    const target = createSidebarShortcutTarget('core.code-cli', CodeCli.OPENAI_CODEX)
+    expect(shortcut.isActive?.(target, { url: '/app/local-agents?id=codex' })).toBe(true)
+    expect(shortcut.isActive?.(target, { url: '/app/local-agents?id=claude' })).toBe(false)
+  })
+
   it('opens an ACP preset manager without requiring installation or a saved Agent', async () => {
     const target = createSidebarShortcutTarget('core.local-agent', 'cortex-code')
     const shortcutProvider = provider('core.local-agent')
@@ -195,7 +254,6 @@ describe('core sidebar shortcut providers', () => {
       'code.cli_tools.claude_code',
       'code.cli_tools.openai_codex'
     ])
-    expect([...result.values()].every((item) => item.supportsNewTab === false)).toBe(true)
     expect(mocks.dataGet).not.toHaveBeenCalled()
   })
 

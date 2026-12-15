@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ComposerSurfaceProps } from '@renderer/components/composer/ComposerSurface'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import type { FileEntry } from '@shared/data/types/file'
+import type { EndpointType } from '@shared/data/types/model'
 import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
 
 import type { PaintingData } from '../../model/types/paintingData'
@@ -24,7 +25,10 @@ const mockIsEditImageModel = vi.hoisted(() => vi.fn(() => false))
 // The composer's live draft attachments. Mutable because the image-required gate
 // reads them, and its whole contract is that it tracks the draft rather than the
 // last-generated `painting.inputFiles`.
-const composerState = vi.hoisted(() => ({ files: [] as ComposerAttachment[] }))
+const composerState = vi.hoisted(() => ({
+  files: [] as ComposerAttachment[],
+  vertexEndpoint: 'google-generate-content' as EndpointType
+}))
 
 const imageGenerationSupportWithFields = {
   modes: {
@@ -110,7 +114,14 @@ vi.mock('@renderer/hooks/useModel', () => ({
   useModels: () => ({
     models: [
       { providerId: 'openai', apiModelId: 'gpt-image-1', name: 'GPT Image', type: ['image_gen'] },
-      { providerId: 'gemini', apiModelId: 'gemini-nano-banana-3', name: 'Nano Banana 3', type: ['image_gen'] }
+      { providerId: 'gemini', apiModelId: 'gemini-nano-banana-3', name: 'Nano Banana 3', type: ['image_gen'] },
+      {
+        providerId: 'vertexai',
+        apiModelId: 'gemini-nano-banana-3',
+        name: 'Nano Banana 3',
+        type: ['image_gen'],
+        endpointTypes: [composerState.vertexEndpoint]
+      }
     ]
   })
 }))
@@ -399,9 +410,9 @@ describe('PaintingComposer', () => {
     expect(paramsButton()).toHaveTextContent('1536×1024')
   })
 
-  it('previews registry defaults when nothing is stored', () => {
+  it('previews automatic size when nothing is stored', () => {
     renderComposer({ painting: makePainting({ params: {} }) })
-    expect(paramsButton()).toHaveTextContent('1024×1024')
+    expect(paramsButton()).toHaveTextContent('paintings.image_size_options.auto')
   })
 
   it('localizes the selected size through the shared option label instead of the raw enum', () => {
@@ -430,7 +441,7 @@ describe('PaintingComposer', () => {
     renderComposer({ painting: makePainting({ params: { numImages: 6, quality: 'low', background: 'auto' } }) })
     const button = paramsButton()
     expect(button).toHaveTextContent('6')
-    expect(button).toHaveTextContent('1024×1024')
+    expect(button).toHaveTextContent('paintings.image_size_options.auto')
     // i18next has no instance in tests, so option labels fall back to their keys.
     expect(button).toHaveTextContent('paintings.quality_options.low')
     expect(button).toHaveTextContent('paintings.background_options.auto')
@@ -447,7 +458,7 @@ describe('PaintingComposer', () => {
     renderComposer({ painting: makePainting({ params: { size: true, numImages: '2.5' } }) })
     const summaryParts = paramsButton().textContent?.split(' · ') ?? []
 
-    expect(summaryParts).toContain('1024×1024')
+    expect(summaryParts).toContain('paintings.image_size_options.auto')
     expect(summaryParts).toContain('1')
     expect(summaryParts).not.toContain('true')
     expect(summaryParts).not.toContain('2.5')
@@ -761,6 +772,65 @@ describe('PaintingComposer Nano Banana 3 controls', () => {
     rerenderPainting(makePainting({ providerId: 'gemini', model: 'gemini-2.5-flash-image' }))
     expect(screen.queryByRole('button', { name: 'paintings.mask.edit' })).not.toBeInTheDocument()
   })
+
+  function renderVertexComposer(endpoint: EndpointType, compatibleEndpoint?: EndpointType) {
+    composerState.vertexEndpoint = endpoint
+    composerState.files = [imageAttachment('base')]
+    const onConfigChange = vi.fn()
+    renderComposer({
+      onConfigChange,
+      painting: makePainting({ providerId: 'vertexai', model: 'gemini-nano-banana-3' }),
+      provider: {
+        id: 'vertexai',
+        name: 'VertexAI',
+        apiKeys: [],
+        authType: 'api-key',
+        reportsActualCost: false,
+        settings: {},
+        isEnabled: true,
+        defaultChatEndpoint: 'google-generate-content',
+        endpointConfigs: {
+          'google-generate-content': {
+            baseUrl: 'https://us-central1-aiplatform.googleapis.com',
+            adapterFamily: 'google-vertex'
+          },
+          ...(compatibleEndpoint && {
+            [compatibleEndpoint]: { baseUrl: 'https://relay.example.com/v1', adapterFamily: 'openai-compatible' }
+          })
+        }
+      }
+    })
+    return onConfigChange
+  }
+
+  it('hides the mask entry where the provider adapter rejects masks', () => {
+    renderVertexComposer('google-generate-content')
+    expect(screen.getByTestId('painting-image-gallery')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'paintings.mask.edit' })).not.toBeInTheDocument()
+  })
+
+  it('hides the mask entry for Vertex even with a compatible generation endpoint', () => {
+    renderVertexComposer('google-generate-content', 'openai-image-generation')
+    expect(screen.getByTestId('painting-image-gallery')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'paintings.mask.edit' })).not.toBeInTheDocument()
+  })
+
+  it.each(['openai-image-generation', 'openai-image-edit'] as const)(
+    'opens and applies a mask on %s under a Vertex default',
+    (endpoint) => {
+      const onConfigChange = renderVertexComposer(endpoint, endpoint)
+      const gallery = screen.getByTestId('painting-image-gallery')
+      const maskButton = screen.getByRole('button', { name: 'paintings.mask.edit' })
+      expect(gallery).toContainElement(maskButton)
+      fireEvent.click(maskButton)
+      expect(screen.getByRole('dialog', { name: 'mask editor' })).toHaveAttribute(
+        'data-image-url',
+        'file:///tmp/base.png'
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Apply mask' }))
+      expect(onConfigChange).toHaveBeenCalledWith({ maskDataUrl })
+    }
+  )
 
   it('shows an applied mask with a quick remove action', () => {
     composerState.files = [imageAttachment('base')]
