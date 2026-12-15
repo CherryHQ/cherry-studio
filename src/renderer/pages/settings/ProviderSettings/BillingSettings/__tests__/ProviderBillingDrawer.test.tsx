@@ -7,6 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { ModelSchema } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
 
+import { BillingPreview } from '../BillingPreview'
 import ProviderBillingDrawer from '../ProviderBillingDrawer'
 
 vi.unmock('@cherrystudio/ui')
@@ -50,6 +51,40 @@ const recraft = ModelSchema.parse({
     perImage: { price: 0.022, unit: 'image' }
   }
 })
+
+const cherryIn = ProviderSchema.parse({
+  ...provider,
+  id: 'cherryin',
+  presetProviderId: 'cherryin',
+  settings: {},
+  defaultChatEndpoint: 'openai-chat-completions',
+  endpointConfigs: { 'openai-chat-completions': { baseUrl: 'https://open.cherryin.net' } }
+})
+const savedBilling = (defaultMultiplier: number) => ({
+  defaultMultiplier,
+  scheduleEnabled: false,
+  timeZone: '+08:00',
+  periods: []
+})
+const price = (perMillionTokens: number | null) => ({ currency: 'USD' as const, perMillionTokens })
+const pricing = (input: number | null, output: number | null, read: number | null, write: number | null) => ({
+  input: price(input),
+  output: price(output),
+  cacheRead: price(read),
+  cacheWrite: price(write),
+  inputTokenTiers: []
+})
+const unknownPricing = pricing(null, null, null, null)
+const catalogModel = (apiModelId: string) => ({
+  ...model,
+  id: `cherryin::${apiModelId}` as const,
+  providerId: 'cherryin',
+  apiModelId,
+  name: apiModelId,
+  pricing: unknownPricing
+})
+const haiku = catalogModel('anthropic/claude-haiku-5.5')
+const kimi = catalogModel('moonshotai/kimi-k3.1-pro')
 const patch = vi.fn().mockResolvedValue(provider)
 
 describe('provider billing draft', () => {
@@ -263,6 +298,115 @@ describe('provider billing draft', () => {
       expect(preview.queryByRole('cell', { name: '0' })).not.toBeInTheDocument()
     }
   )
+
+  it('labels both Haiku tiers by cache duration and removes the tier when switching to Kimi', async () => {
+    const user = userEvent.setup()
+    MockUseDataApiUtils.mockQueryData('/models', [haiku, kimi])
+    render(<ProviderBillingDrawer provider={cherryIn} onClose={() => {}} />)
+    const preview = within(screen.getByRole('region', { name: 'Unit price preview' }))
+    const high = preview.getByRole('row', {
+      name: '00:00–24:00 From 100001 input tokens (inclusive) 0.5 2.5 0.05 Short-term 0.625 1 hour 1'
+    })
+    expect(within(high).getByRole('cell', { name: 'Short-term 0.625 1 hour 1' })).toBeVisible()
+    const low = preview.getByRole('row', {
+      name: '00:00–24:00 From 0 input tokens (inclusive) 0.1 0.5 0.01 Short-term 0.125 1 hour 0.2'
+    })
+    expect(within(low).getByRole('cell', { name: 'Short-term 0.125 1 hour 0.2' })).toBeVisible()
+    await user.click(preview.getByRole('combobox', { name: 'Model' }))
+    await user.click(screen.getByRole('option', { name: kimi.name }))
+    expect(preview.getByRole('row', { name: '00:00–24:00 2 10 0.2 Short-term 2 1 hour 4' })).toBeVisible()
+    expect(preview.getAllByRole('row')).toHaveLength(2)
+  })
+
+  it('scales published Kimi rates with a saved multiplier and a free draft', () => {
+    MockUseDataApiUtils.mockQueryData('/models', [kimi])
+    render(
+      <ProviderBillingDrawer provider={{ ...cherryIn, settings: { billing: savedBilling(2) } }} onClose={() => {}} />
+    )
+    const preview = within(screen.getByRole('region', { name: 'Unit price preview' }))
+    expect(preview.getByRole('row', { name: '00:00–24:00 4 20 0.4 Short-term 4 1 hour 8' })).toBeVisible()
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Default multiplier' }), { target: { value: '0' } })
+    expect(preview.getByRole('row', { name: '00:00–24:00 0 0 0 Short-term 0 1 hour 0' })).toBeVisible()
+  })
+
+  it('applies scheduled Kimi rates and merges the default period across midnight', () => {
+    const billing = {
+      ...savedBilling(3),
+      scheduleEnabled: true,
+      periods: [{ id: 'peak', name: 'Peak', start: '09:00', end: '12:00', mode: 'multiplier' as const, multiplier: 2 }]
+    }
+    MockUseDataApiUtils.mockQueryData('/models', [kimi])
+    render(<ProviderBillingDrawer provider={{ ...cherryIn, settings: { billing } }} onClose={() => {}} />)
+    const preview = within(screen.getByRole('region', { name: 'Unit price preview' }))
+    expect(preview.getByRole('row', { name: '09:00–12:00 4 20 0.4 Short-term 4 1 hour 8' })).toBeVisible()
+    expect(preview.getByRole('row', { name: '12:00–09:00 6 30 0.6 Short-term 6 1 hour 12' })).toBeVisible()
+  })
+
+  it('keeps custom Haiku pricing flat with a saved multiplier', () => {
+    MockUseDataApiUtils.mockQueryData('/models', [{ ...haiku, hasCustomPricing: true, pricing: pricing(2, 6, 1, 7) }])
+    render(
+      <ProviderBillingDrawer provider={{ ...cherryIn, settings: { billing: savedBilling(1) } }} onClose={() => {}} />
+    )
+    const preview = within(screen.getByRole('region', { name: 'Unit price preview' }))
+    expect(preview.getByRole('row', { name: '00:00–24:00 2 6 1 7' })).toBeVisible()
+  })
+
+  it.each([
+    ['moonshotai/kimi-k3.1-pro-highspeed', unknownPricing, '4 20 0.2 Short-term 4 1 hour 8'],
+    ['openai/gpt-image-1', pricing(8, 30, 2, null), '8 30 2 Unable to estimate'],
+    ['anthropic/claude-sonnet-4.6', pricing(3, 15, 0.3, 3.75), '3 15 0.3 3.75']
+  ] as const)('shows the applicable cache write quote for %s', (id, rates, expected) => {
+    MockUseDataApiUtils.mockQueryData('/models', [{ ...catalogModel(id), pricing: rates }])
+    render(<ProviderBillingDrawer provider={cherryIn} onClose={() => {}} />)
+    const preview = within(screen.getByRole('region', { name: 'Unit price preview' }))
+    expect(preview.getByRole('row', { name: `00:00–24:00 ${expected}` })).toBeVisible()
+  })
+
+  it('keeps unquoted CherryIN DeepSeek cache writes unknown even at zero multiplier', () => {
+    MockUseDataApiUtils.mockQueryData('/models', [catalogModel('agent/deepseek-v4-flash')])
+    render(
+      <ProviderBillingDrawer provider={{ ...cherryIn, settings: { billing: savedBilling(0) } }} onClose={() => {}} />
+    )
+    const preview = within(screen.getByRole('region', { name: 'Unit price preview' }))
+    expect(preview.getByRole('row', { name: '00:00–24:00 0 0 0 Unable to estimate' })).toBeVisible()
+  })
+
+  it.each([
+    [unknownPricing, 'Unable to estimate'],
+    [pricing(2, 6, 1, 7), '7']
+  ] as const)('uses only supplied Haiku prices on an unofficial host (%s)', (rates, expected) => {
+    const relay = {
+      ...cherryIn,
+      endpointConfigs: { 'openai-chat-completions': { baseUrl: 'https://open.cherryin.dev' } }
+    }
+    MockUseDataApiUtils.mockQueryData('/models', [{ ...haiku, pricing: rates }])
+    render(<ProviderBillingDrawer provider={relay} onClose={() => {}} />)
+    const preview = within(screen.getByRole('region', { name: 'Unit price preview' }))
+    expect(preview.getAllByRole('cell').at(-1)).toHaveAccessibleName(expected)
+  })
+
+  it.each([
+    [7, '7'],
+    [null, 'Unable to estimate']
+  ] as const)('preserves a scheduled cache write override of %s', (write, expected) => {
+    const billing = {
+      ...savedBilling(1),
+      scheduleEnabled: true,
+      periods: [
+        {
+          id: 'peak',
+          name: 'Peak',
+          start: '09:00',
+          end: '12:00',
+          mode: 'prices' as const,
+          models: [{ modelId: kimi.apiModelId, pricing: pricing(2, 6, 1, write) }]
+        }
+      ]
+    }
+    render(<BillingPreview billing={billing} provider={cherryIn} models={[kimi]} useDefaults={false} />)
+    const preview = within(screen.getByRole('region', { name: 'Unit price preview' }))
+    expect(preview.getByRole('row', { name: `09:00–12:00 2 6 1 ${expected}` })).toBeVisible()
+  })
 
   it('keeps edits private until Save and discards Cancel', async () => {
     const user = userEvent.setup()

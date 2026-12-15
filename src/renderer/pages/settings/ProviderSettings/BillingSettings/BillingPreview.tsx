@@ -23,7 +23,10 @@ import { type Model, parseUniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { billingTimeMinutes, type ProviderBilling } from '@shared/data/types/providerBilling'
 import { resolveProviderBilling } from '@shared/utils/providerBilling'
-import { getCherryInPublishedPricing, getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
+import {
+  getCherryInPublishedOneHourCacheWriteMultiplier,
+  getDefaultProviderBilling
+} from '@shared/utils/providerBillingDefaults'
 import { createAiUsagePricingSnapshot } from '@shared/utils/usagePricing'
 
 dayjs.extend(utc)
@@ -46,8 +49,11 @@ export function BillingPreview({
   const { t } = useTranslation()
   const [modelId, setModelId] = useState<string>(models[0]?.id ?? '')
   const model = models.find((item) => item.id === modelId) ?? models[0]
+  const billingModelId = model ? (model.apiModelId ?? parseUniqueModelId(model.id).modelId) : ''
   const defaultBilling = model ? getDefaultProviderBilling(provider, model) : undefined
   const effectiveBilling = useDefaults ? defaultBilling : billing
+  const publishedOneHourMultiplier =
+    defaultBilling?.source === 'cherryin' ? getCherryInPublishedOneHourCacheWriteMultiplier(billingModelId) : undefined
   const [date, setDate] = useState('')
   const boundaries = [
     ...new Set([
@@ -67,18 +73,23 @@ export function BillingPreview({
   const day = dayjs.tz(date || today, billing.timeZone).startOf('day')
   const ranges = boundaries.slice(0, -1).map((start, index) => {
     const resolved = resolveProviderBilling(
-      (defaultBilling?.source === 'cherryin' && model
-        ? getCherryInPublishedPricing(model.apiModelId ?? parseUniqueModelId(model.id).modelId)
-        : undefined) ?? model?.pricing,
+      model?.pricing,
       effectiveBilling,
-      model ? parseUniqueModelId(model.id).modelId : '',
-      day.add(start, 'minute').toDate()
+      billingModelId,
+      day.add(start, 'minute').toDate(),
+      defaultBilling
     )
     return {
       start,
       end: boundaries[index + 1],
       periodId: resolved.billing?.periodId,
-      snapshot: createAiUsagePricingSnapshot(resolved.pricing)
+      snapshot: createAiUsagePricingSnapshot(resolved.pricing),
+      cacheWriteOneHourMultiplier:
+        resolved.billing?.mode === 'multiplier' &&
+        publishedOneHourMultiplier !== undefined &&
+        publishedOneHourMultiplier !== 1
+          ? publishedOneHourMultiplier
+          : undefined
     }
   })
   for (let index = ranges.length - 1; index > 0; index--) {
@@ -94,7 +105,7 @@ export function BillingPreview({
     ranges.shift()
   }
   const currency = ranges.find((range) => range.snapshot)?.snapshot?.currency
-  const periods = ranges.map(({ start, end, snapshot }) => {
+  const periods = ranges.map(({ start, end, snapshot, cacheWriteOneHourMultiplier }) => {
     const current =
       (!date || date === today) &&
       (end > start ? currentMinute >= start && currentMinute < end : currentMinute >= start || currentMinute < end)
@@ -118,6 +129,7 @@ export function BillingPreview({
         className: current ? 'bg-background-subtle' : undefined
       },
       tiers,
+      cacheWriteOneHourMultiplier,
       imagePrice: snapshot?.perImage?.unit === 'image' ? snapshot.perImage.price : undefined
     }
   })
@@ -167,7 +179,7 @@ export function BillingPreview({
             </TableRow>
           </TableHeader>
           <TableBody aria-live="polite">
-            {periods.flatMap(({ start, label, rowProps, tiers }) =>
+            {periods.flatMap(({ start, label, rowProps, tiers, cacheWriteOneHourMultiplier }) =>
               tiers.map(({ minInputTokens, rates }) => (
                 <TableRow key={`${start}:${minInputTokens}`} {...rowProps}>
                   <TableCell>
@@ -180,7 +192,24 @@ export function BillingPreview({
                   </TableCell>
                   {Object.entries(rates).map(([key, rate]) => (
                     <TableCell key={key} className="text-right tabular-nums">
-                      {formatRate(rate)}
+                      {key === 'cacheWrite' && rate != null && cacheWriteOneHourMultiplier != null ? (
+                        <div className="flex flex-col items-end gap-0.5">
+                          <div className="flex flex-wrap items-baseline justify-end gap-x-1.5">
+                            <span className="text-xs text-muted-foreground">
+                              {t('settings.provider.billing.cache_write_short_term')}
+                            </span>
+                            <span className="whitespace-nowrap">{formatRate(rate)}</span>
+                          </div>
+                          <div className="flex flex-wrap items-baseline justify-end gap-x-1.5">
+                            <span className="text-xs text-muted-foreground">
+                              {t('settings.provider.billing.cache_write_one_hour')}
+                            </span>
+                            <span className="whitespace-nowrap">{formatRate(rate * cacheWriteOneHourMultiplier)}</span>
+                          </div>
+                        </div>
+                      ) : (
+                        formatRate(rate)
+                      )}
                     </TableCell>
                   ))}
                 </TableRow>
