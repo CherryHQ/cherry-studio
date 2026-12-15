@@ -150,21 +150,31 @@ export async function mp161ArchiveAllSessions(app: RegressionApp, page: Page, te
   const confirmDialog = () => page.getByRole('dialog').filter({ hasText: `${TRIGGER} of` })
   const toast = (text: string) => page.getByRole('status').filter({ hasText: text })
   // The group header only owns its own row; rows and the empty label are siblings in the virtual
-  // list, so "directly below the header" is read from geometry rather than DOM nesting.
-  const layoutBelowHeader = (target: Locator) =>
+  // list, so what sits around a header is read from geometry rather than DOM nesting.
+  const layoutAroundHeader = (target: Locator) =>
     target.evaluate((element) => {
       const headerBox = element.getBoundingClientRect()
       const root = element.closest('[data-testid="resource-list-session"]') ?? document
+      const nextHeaderTop = [...root.querySelectorAll('div[class~="group/resource-list-group"]')]
+        .map((node) => node.getBoundingClientRect().top)
+        .filter((top) => top > headerBox.top + 1)
+        .sort((a, b) => a - b)[0]
       const rows = [...root.querySelectorAll('[data-testid="agent-session-row"]')]
         .map((node) => ({ text: (node.textContent ?? '').trim(), top: node.getBoundingClientRect().top }))
-        .filter((item) => item.top >= headerBox.bottom - 1)
         .sort((a, b) => a.top - b.top)
+      const below = rows.filter(
+        (item) => item.top >= headerBox.bottom - 1 && (nextHeaderTop === undefined || item.top < nextHeaderTop - 1)
+      )
       const emptyLabel = [...root.querySelectorAll('div')].some((node) => {
         if (node.children.length !== 0 || (node.textContent ?? '').trim() !== 'No tasks') return false
         const box = node.getBoundingClientRect()
         return Math.abs(box.top - headerBox.bottom) < 24 && Math.abs(box.left - headerBox.left) < 64
       })
-      return { firstRow: rows[0]?.text ?? null, emptyLabel }
+      return {
+        rows: below.map((item) => item.text),
+        rowsAbove: rows.filter((item) => item.top < headerBox.top - 1).map((item) => item.text),
+        emptyLabel
+      }
     })
   const revealHeaderAndRows = async (name: string, lastRow: string) => {
     await revealVirtualized(page, scroller(), row(lastRow))
@@ -186,6 +196,18 @@ export async function mp161ArchiveAllSessions(app: RegressionApp, page: Page, te
     await target.hover()
     await target.getByRole('button', { name: 'More', exact: true }).click()
     await expect(menuItem(TRIGGER)).toBeVisible()
+  }
+  // A fresh profile folds every Agent group (the expansion cache stays empty until a user opens one),
+  // and a folded group renders no rows. The chevron is the one control that unfolds without
+  // switching the selected conversation, so it is how the case opens its group.
+  const expandGroup = async (name: string) => {
+    const target = header(name)
+    await revealVirtualized(page, scroller(), target)
+    await expect(target).toHaveCount(1)
+    await target.hover()
+    const expand = target.getByRole('button', { name: 'Expand', exact: true })
+    if (await expand.isVisible()) await expand.click()
+    await expect(target.getByRole('button', { name: /^(Expand|Collapse)$/ })).toHaveAttribute('aria-expanded', 'true')
   }
 
   try {
@@ -277,6 +299,7 @@ export async function mp161ArchiveAllSessions(app: RegressionApp, page: Page, te
     await expect(view).toHaveCount(1, { timeout: 30_000 })
     const showSidebar = view.getByRole('button', { name: 'Show Sidebar', exact: true })
     if (await showSidebar.isVisible()) await showSidebar.click()
+    await expandGroup(agentName)
 
     // Precondition: one session holds a real Pi reply so the restore check has content to compare.
     await revealVirtualized(page, scroller(), row(names.content))
@@ -335,7 +358,12 @@ export async function mp161ArchiveAllSessions(app: RegressionApp, page: Page, te
     expect(await archivedCaseSessions()).toEqual([])
     expect((await pinsFor(caseIds())).map((pin) => pin.entityId)).toEqual([pinnedSession.id])
     await revealHeaderAndRows(agentName, names.plain)
-    expect((await layoutBelowHeader(header(agentName))).firstRow).toContain(names.pinned)
+    // A pinned task keeps its place in the Pinned section above the Agent groups, so "unchanged" means
+    // the two other tasks are still listed under the Agent and the pinned one is still up there.
+    const layout = await layoutAroundHeader(header(agentName))
+    expect(layout.rows).toHaveLength(2)
+    for (const name of [names.content, names.plain]) expect(layout.rows.some((text) => text.includes(name))).toBe(true)
+    expect(layout.rowsAbove.some((text) => text.includes(names.pinned))).toBe(true)
     await row(names.pinned).hover()
     await expect(row(names.pinned).getByRole('button', { name: 'Unpin task' })).toBeVisible()
     await screenshot('MP-161 after cancel')
@@ -361,7 +389,7 @@ export async function mp161ArchiveAllSessions(app: RegressionApp, page: Page, te
     expect(await activeSessionIdsOf(assistantId)).toContain(builtin[0].id)
     await revealVirtualized(page, scroller(), header(agentName))
     await expect(header(agentName)).toBeVisible()
-    expect((await layoutBelowHeader(header(agentName))).emptyLabel).toBe(true)
+    expect((await layoutAroundHeader(header(agentName))).emptyLabel).toBe(true)
     for (const name of [names.content, names.pinned, names.plain]) await expect(row(name)).toHaveCount(0)
     await screenshot('MP-161 after archive all')
     await attach('MP-161 archive evidence', {
@@ -453,19 +481,13 @@ export async function mp161ArchiveAllSessions(app: RegressionApp, page: Page, te
       }
       const ids = caseIds()
       if (ids.length > 0) {
-        // Restore first so the active-only permanent delete can remove rows left in the Archive.
+        // Restore first so the active-only permanent delete can remove rows left in the Archive, and
+        // unpin before it: that delete rejects the whole batch while an active target is still pinned.
         await page.evaluate(async (ids) => {
           for (const sessionId of ids) {
             await window.api.ipcApi.request('ai.agent.session.restore', { sessionId }).catch(() => undefined)
           }
         }, ids)
-        const purged = (await page.evaluate(
-          (sessionIds) => window.api.ipcApi.request('ai.agent.session.delete_permanently', { sessionIds }),
-          ids
-        )) as IpcResult<{ deletedIds: string[] }>
-        expect
-          .soft(purged.ok && ids.every((id) => purged.data.deletedIds.includes(id)), 'cleanup removes case sessions')
-          .toBe(true)
         for (const pin of await pinsFor(ids)) {
           const removed = await page.evaluate(
             (id) => window.api.dataApi.request({ id: 'mp161-unpin', method: 'DELETE', path: `/pins/${id}` }),
@@ -473,6 +495,16 @@ export async function mp161ArchiveAllSessions(app: RegressionApp, page: Page, te
           )
           expect.soft(removed.status, 'cleanup removes case pins').toBe(204)
         }
+        const purged = (await page.evaluate(
+          (sessionIds) => window.api.ipcApi.request('ai.agent.session.delete_permanently', { sessionIds }),
+          ids
+        )) as IpcResult<{ deletedIds: string[] }>
+        expect
+          .soft(
+            purged.ok && ids.every((id) => purged.data.deletedIds.includes(id)),
+            `cleanup removes case sessions: ${JSON.stringify(purged)}`
+          )
+          .toBe(true)
       }
       if (agentId) {
         const deleted = (await page.evaluate(

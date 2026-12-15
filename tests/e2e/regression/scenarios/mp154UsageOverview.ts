@@ -735,9 +735,11 @@ export async function mp154UsageOverview(app: RegressionApp, page: Page, testInf
       })
       .toEqual(sortedRows(costRows))
     expect(costRows.every((row) => row.value.startsWith('$'))).toBe(true)
-    const costByProvider = new Map(costRows.map((row) => [row.name, parseMetric(row.value)]))
-    expect(costByProvider.get(providerA.name)).toBeCloseTo(costOf(pricedA) ?? 0, 4)
-    expect(costByProvider.get(providerB.name)).toBeCloseTo(costOf(pricedB) ?? 0, 4)
+    // Tooltip values carry display precision only (4 digits below $1, cents above; usageDisplay.ts formatCost),
+    // so the mock-derived cost goes through the same formatter instead of a fixed-precision numeric compare.
+    const costByProvider = new Map(costRows.map((row) => [row.name, row.value]))
+    expect(costByProvider.get(providerA.name)).toBe(formatCost(costOf(pricedA) ?? 0))
+    expect(costByProvider.get(providerB.name)).toBe(formatCost(costOf(pricedB) ?? 0))
     const costStats = await readStats('model', 'cost', TOP_COUNT)
     const unpricedBucket = modelBuckets(costStats).find((bucket) => displayModelId(bucket.modelId) === unpriced.id)
     expect(unpricedBucket?.unpricedRequestCount).toBe(unpriced.sends)

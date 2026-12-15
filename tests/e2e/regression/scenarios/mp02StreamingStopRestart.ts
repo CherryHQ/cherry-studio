@@ -397,13 +397,15 @@ export async function mp02StreamingStopRestart(app: RegressionApp, page: Page, t
     await revealVirtualized(page, restoredChat.locator('[data-virtual-scrolling]').first(), restoredRow)
     await expect(restoredRow).toHaveCount(1)
     const restoredMessages = restoredChat.locator('[data-ui~="chat.message"][data-message-id]:visible')
+    // Locators created before the restart stay bound to the closed page; re-anchor on the new window.
+    const restoredModelTrigger = page.getByRole('button', { name: 'Selected models', exact: true })
     testInfo.annotations.push({
       type: 'restore',
       description: `conversation already active on relaunch: ${(await restoredMessages.filter({ hasText: deliveredText }).count()) > 0}`
     })
     await restoredRow.click()
     await expect(restoredMessages.filter({ hasText: deliveredText })).toBeVisible({ timeout: 30_000 })
-    await expect(modelTrigger).toContainText(server.modelId)
+    await expect(restoredModelTrigger).toContainText(server.modelId)
     const afterRestart = await readTopicMessages(page, topic.id)
     const identity = (rows: Message[]) => rows.map(({ id, role, status, parentId }) => ({ id, role, status, parentId }))
     expect(identity(afterRestart)).toEqual(identity(stored))

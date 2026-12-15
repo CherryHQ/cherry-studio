@@ -23,6 +23,9 @@ type ModelSelection = Pick<
 >
 
 async function openClaudeCode(page: Page): Promise<Locator> {
+  // Agent services is a Settings tab (the tile opens /settings/local-agents), so a reload restores it as the
+  // focused tab whose bar offers Back instead of the Launchpad button: leave it before re-entering via Launchpad.
+  if (await page.locator('[data-ui~="settings.view"]:visible').first().isVisible()) await closeSettings(page)
   await openLaunchpad(page)
   await page
     .locator('[data-ui~="app.content"]:visible')
@@ -94,7 +97,6 @@ export async function mp93CliProviderModelBinding(app: RegressionApp, page: Page
 
   const providerId = await ensureCustomChatProvider(app, page)
   const expectedSourceModelId = createUniqueModelId(providerId, model)
-  await closeSettings(page)
   try {
     const content = await openClaudeCode(page)
     const models = content.locator('section[aria-labelledby="local-agent-model-label"]')

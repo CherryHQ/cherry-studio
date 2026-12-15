@@ -31,7 +31,8 @@ type SearchRow =
 /**
  * Reads the mounted rows of the grouped result list in order: a type header per group, then the
  * result rows of that type. The list is virtualized, so rows are collected from the top and the
- * bottom scroll positions and merged by their absolute row index.
+ * bottom scroll positions and merged by their absolute row index. The scroll position found on
+ * entry is restored afterwards because the virtualizer unmounts rows outside the rendered window.
  */
 async function readSearchRows(listbox: Locator): Promise<SearchRow[]> {
   const snapshot = () =>
@@ -71,21 +72,26 @@ async function readSearchRows(listbox: Locator): Promise<SearchRow[]> {
         throw new Error(`Unexpected global search row at index ${index}`)
       })
     })
-  const scrollTo = (position: 'top' | 'bottom') =>
-    listbox.evaluate((element, position) => {
+  // Resolves to the scroll offset the list had before the move, so the caller's position can be restored.
+  const setScrollTop = (target: 'top' | 'bottom' | number) =>
+    listbox.evaluate((element, target) => {
       let scroller: Element | null = element
       for (let depth = 0; scroller && depth < 4; depth++) {
         if (scroller.scrollHeight > scroller.clientHeight) break
         scroller = scroller.parentElement
       }
-      if (scroller) scroller.scrollTop = position === 'top' ? 0 : scroller.scrollHeight
-      return new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-    }, position)
+      const previous = scroller?.scrollTop ?? 0
+      if (scroller) scroller.scrollTop = target === 'top' ? 0 : target === 'bottom' ? scroller.scrollHeight : target
+      return new Promise<number>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve(previous)))
+      )
+    }, target)
 
-  await scrollTo('top')
+  const originalScrollTop = await setScrollTop('top')
   const top = await snapshot()
-  await scrollTo('bottom')
+  await setScrollTop('bottom')
   const bottom = await snapshot()
+  await setScrollTop(originalScrollTop)
   const rows = new Map<number, MountedRow>()
   for (const row of [...top, ...bottom]) rows.set(row.index, row)
   return Array.from(rows.values())
@@ -341,12 +347,6 @@ export async function mp129GlobalSearchGroups(app: RegressionApp, page: Page, te
       { kind: 'option', id: `knowledge-base:${baseId}`, text: expect.stringContaining(knowledgeBaseName) }
     ])
     await attachScreenshot('MP-129 grouped results across types with counts')
-
-    // Capturing the evidence can blur the dialog or move the virtualized result list, which
-    // unmounts the topic row; re-issue the query so the grouped results are mounted again.
-    if (!(await search.isVisible().catch(() => false))) await openSearch()
-    await input.fill(sharedQuery)
-    await expect(option(`topic:${topicId}`)).toBeVisible()
     await option(`topic:${topicId}`).click()
     await expect(search).toBeHidden()
     // The jumped-to row may sit outside the rendered window of the virtualized topic list.
