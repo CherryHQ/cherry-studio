@@ -88,6 +88,7 @@ export function buildAgentMcpServers(
     genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled')
   })
 
+  const mountedMcpServerIds = new Map<string, string>()
   for (const mcpId of agent.mcps ?? []) {
     try {
       const serverSnapshot = mcpServerSnapshots?.get(mcpId)
@@ -102,6 +103,16 @@ export function buildAgentMcpServers(
         throw new Error(`MCP server not found in request snapshot: ${mcpId}`)
       }
       if (!legacyServer) throw new Error(`MCP server not found: ${mcpId}`)
+      const existingMount = mountedMcpServerIds.get(legacyServer.id)
+      if (existingMount !== undefined) {
+        logger.warn('Skipping duplicate MCP server mount with the same server id', {
+          serverId: legacyServer.id,
+          mcpId,
+          existingMount
+        })
+        continue
+      }
+      mountedMcpServerIds.set(legacyServer.id, mcpId)
       servers[mcpId] = {
         id: legacyServer.id,
         name: mcpId,

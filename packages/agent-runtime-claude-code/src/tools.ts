@@ -224,6 +224,54 @@ function normalizeAskUserQuestions(questions: AskUserQuestionInput['questions'] 
   })
 }
 
+type ClaudeParsedPatchHunk = {
+  oldString: string
+  newString: string
+  oldStartLine?: number
+  newStartLine?: number
+}
+
+function parseClaudeStructuredPatch(output: unknown): ClaudeParsedPatchHunk[] | null {
+  if (!isPlainRecord(output) || !Array.isArray(output.structuredPatch)) return null
+  const hunks: ClaudeParsedPatchHunk[] = []
+  for (const entry of output.structuredPatch) {
+    if (!isPlainRecord(entry) || !Array.isArray(entry.lines)) return null
+    const oldLines: string[] = []
+    const newLines: string[] = []
+    for (const rawLine of entry.lines) {
+      if (typeof rawLine !== 'string') continue
+      if (rawLine === '\\ No newline at end of file') continue
+      if (rawLine.startsWith('-')) {
+        oldLines.push(rawLine.slice(1))
+      } else if (rawLine.startsWith('+')) {
+        newLines.push(rawLine.slice(1))
+      } else if (rawLine.startsWith(' ')) {
+        const text = rawLine.slice(1)
+        oldLines.push(text)
+        newLines.push(text)
+      } else {
+        oldLines.push(rawLine)
+        newLines.push(rawLine)
+      }
+    }
+    const oldStart =
+      typeof entry.oldStart === 'number' && Number.isInteger(entry.oldStart) && entry.oldStart >= 1
+        ? entry.oldStart
+        : undefined
+    const newStart =
+      typeof entry.newStart === 'number' && Number.isInteger(entry.newStart) && entry.newStart >= 1
+        ? entry.newStart
+        : undefined
+    hunks.push({
+      oldString: oldLines.join('\n'),
+      newString: newLines.join('\n'),
+      ...(oldStart !== undefined && { oldStartLine: oldStart }),
+      ...(newStart !== undefined && { newStartLine: newStart })
+    })
+  }
+  return hunks.length > 0 ? hunks : null
+}
+
 export function projectClaudeBuiltinToolCall(call: ClaudeBuiltinToolCall): CanonicalToolCall {
   const { name, output } = call
 
@@ -254,9 +302,36 @@ export function projectClaudeBuiltinToolCall(call: ClaudeBuiltinToolCall): Canon
     }
     case 'Edit': {
       const filePath = nonEmptyString(call.input.file_path)
+      const replaceAll = asBoolean(call.input.replace_all)
+      const structuredHunks = parseClaudeStructuredPatch(output)
+      if (structuredHunks && structuredHunks.length > 1) {
+        return {
+          kind: 'multi_edit',
+          rawName: call.name,
+          ...(filePath && { filePath }),
+          edits: structuredHunks.map((hunk) => ({
+            ...hunk,
+            ...(replaceAll !== undefined && { replaceAll })
+          })),
+          ...(output !== undefined && { output })
+        }
+      }
+      if (structuredHunks && structuredHunks.length === 1) {
+        const only = structuredHunks[0]
+        return {
+          kind: 'edit',
+          rawName: call.name,
+          ...(filePath && { filePath }),
+          oldString: only.oldString,
+          newString: only.newString,
+          ...(only.oldStartLine !== undefined && { oldStartLine: only.oldStartLine }),
+          ...(only.newStartLine !== undefined && { newStartLine: only.newStartLine }),
+          ...(replaceAll !== undefined && { replaceAll }),
+          ...(output !== undefined && { output })
+        }
+      }
       const oldString = asString(call.input.old_string)
       const newString = asString(call.input.new_string)
-      const replaceAll = asBoolean(call.input.replace_all)
       return {
         kind: 'edit',
         rawName: call.name,

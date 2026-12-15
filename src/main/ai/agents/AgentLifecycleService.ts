@@ -17,10 +17,11 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentLaunchSettings } from '@shared/ai/localAgent'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
-import type {
-  AgentSessionEntity,
-  ReusableAgentSessionPlaceholdersResponse,
-  ReuseOrCreateAgentSessionDto
+import {
+  type AgentSessionEntity,
+  getSessionWorkingDirectory,
+  type ReusableAgentSessionPlaceholdersResponse,
+  type ReuseOrCreateAgentSessionDto
 } from '@shared/data/api/schemas/agentSessions'
 import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import { KeyedMutex } from '@shared/utils/async'
@@ -294,7 +295,7 @@ export class AgentLifecycleService extends BaseService {
       const revision = terminal.workspaceRevision(input.sessionId)
       return terminal.createUserTerminal(
         input.sessionId,
-        session.workspace.path,
+        getSessionWorkingDirectory(session),
         input.shell,
         input.operationId,
         revision,

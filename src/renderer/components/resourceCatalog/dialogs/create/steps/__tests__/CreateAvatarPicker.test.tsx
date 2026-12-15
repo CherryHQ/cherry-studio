@@ -78,14 +78,6 @@ afterEach(() => {
 })
 
 describe('CreateAvatarPicker', () => {
-  it('keeps the unselected Ink quick-preset swatch visible with a border', () => {
-    render(<Harness showQuickPresets />)
-
-    const inkSwatch = screen.getByRole('button', { name: 'library.config.dialogs.create.avatar_colors.ink' })
-    expect(inkSwatch).toHaveAttribute('aria-pressed', 'false')
-    expect(inkSwatch.className).toContain('border-foreground/30')
-  })
-
   it('keeps a prepared upload as a dirty draft and shows it on the avatar', async () => {
     const user = userEvent.setup()
     render(<Harness />)
@@ -119,6 +111,16 @@ describe('CreateAvatarPicker', () => {
     await user.click(screen.getByRole('button', { name: 'Graduation cap' }))
     expect(screen.getByTestId('image-bytes')).toHaveTextContent('none')
     expect(screen.getByTestId('avatar')).toHaveTextContent('🎓')
+  })
+
+  it('outlines unselected quick color swatches so dark palette entries stay visible', () => {
+    render(<Harness showQuickPresets />)
+
+    const unselectedSwatch = screen.getByRole('button', {
+      name: 'library.config.dialogs.create.avatar_colors.ink'
+    })
+    expect(unselectedSwatch).toHaveAttribute('aria-pressed', 'false')
+    expect(unselectedSwatch).toHaveClass('border', 'border-foreground/40', 'focus-visible:border-ring')
   })
 
   it('keeps the emoji and reports why when the image cannot be prepared', async () => {
