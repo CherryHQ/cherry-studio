@@ -659,11 +659,25 @@ function mergeReasoningSupport(
   override: ProtoReasoningSupport | undefined
 ): ProtoReasoningSupport | undefined {
   if (!preset && !override) return undefined
+  const presetDerived = preset?.controls ? deriveLegacyReasoningFields(preset.controls) : undefined
+  const overrideDerived = override?.controls ? deriveLegacyReasoningFields(override.controls) : undefined
   return {
     controls: override?.controls ?? preset?.controls,
-    supportedEfforts: override?.supportedEfforts ?? preset?.supportedEfforts,
-    thinkingTokenLimits: override?.thinkingTokenLimits ?? preset?.thinkingTokenLimits,
-    defaultEffort: override?.defaultEffort ?? preset?.defaultEffort,
+    supportedEfforts:
+      override?.supportedEfforts ??
+      overrideDerived?.supportedEfforts ??
+      preset?.supportedEfforts ??
+      presetDerived?.supportedEfforts,
+    thinkingTokenLimits:
+      override?.thinkingTokenLimits ??
+      overrideDerived?.thinkingTokenLimits ??
+      preset?.thinkingTokenLimits ??
+      presetDerived?.thinkingTokenLimits,
+    defaultEffort:
+      override?.defaultEffort ??
+      overrideDerived?.defaultEffort ??
+      preset?.defaultEffort ??
+      presetDerived?.defaultEffort,
     wireDialect: override?.wireDialect ?? preset?.wireDialect
   }
 }
@@ -711,12 +725,13 @@ export function projectRuntimeReasoning(
   reasoning: ProtoReasoningSupport,
   profile: ReasoningWireProfile
 ): RuntimeReasoning {
+  const derived = reasoning.controls ? deriveLegacyReasoningFields(reasoning.controls) : undefined
   return {
     controls: reasoning.controls,
     selectableEfforts: deriveSelectableEfforts(reasoning, profile),
     summaryOptions: deriveSummaryOptions(profile),
-    thinkingTokenLimits: reasoning.thinkingTokenLimits,
-    defaultEffort: reasoning.defaultEffort
+    thinkingTokenLimits: reasoning.thinkingTokenLimits ?? derived?.thinkingTokenLimits,
+    defaultEffort: reasoning.defaultEffort ?? derived?.defaultEffort
   }
 }
 
