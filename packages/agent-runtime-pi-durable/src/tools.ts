@@ -317,10 +317,8 @@ export function projectPiBuiltinToolCall(call: PiBuiltinToolCall): CanonicalTool
               rawName: call.name,
               ...(filePath && { filePath }),
               edits: parsedHunks.map((hunk, index) => {
-                const rawEntry =
-                  inputEdits.length === parsedHunks.length && isPlainRecord(inputEdits[index])
-                    ? inputEdits[index]
-                    : undefined
+                const candidate = inputEdits.length === parsedHunks.length ? inputEdits[index] : undefined
+                const rawEntry: Record<string, unknown> | undefined = isPlainRecord(candidate) ? candidate : undefined
                 const replaceAll = rawEntry ? asBoolean(rawEntry.replaceAll ?? rawEntry.replace_all) : undefined
                 return {
                   oldString: hunk.oldString,
