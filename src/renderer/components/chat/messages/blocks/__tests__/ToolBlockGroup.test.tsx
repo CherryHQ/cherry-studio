@@ -406,3 +406,13 @@ describe('ToolBlockGroup', () => {
     expect(screen.queryByTestId('beat-loader')).toBeNull()
   })
 })
+
+it('expands a completed failed plan activity without claiming a plan update', () => {
+  const item = makeItem('plan', { name: 'TodoWrite', phase: 'error', canonical: { kind: 'todo_write', todos: [] } })
+  render(<ToolBlockGroup items={[item]} />)
+  expect(screen.queryByText('Updated plan')).toBeNull()
+  expect(screen.getByTestId('tool-group-error-badge')).toHaveTextContent('1 failed')
+  expect(screen.queryByTestId('mock-message-tools')).toBeNull()
+  fireEvent.click(screen.getByRole('button'))
+  expect(screen.getByTestId('mock-message-tools')).toHaveTextContent('TodoWrite')
+})

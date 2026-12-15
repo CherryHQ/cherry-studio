@@ -449,3 +449,49 @@ describe('message tool-output projection', () => {
     expect(JSON.stringify(projected).length).toBeLessThan(2048)
   })
 })
+
+describe('deferred plan outcomes', () => {
+  const longText = 'x'.repeat(33 * 1024)
+  const base = {
+    type: 'dynamic-tool',
+    toolCallId: TOOL_CALL_ID,
+    state: 'output-available',
+    input: { todos: [{ content: 'Step', status: 'pending' }] }
+  } as const
+  it.each([
+    { toolName: 'TodoWrite', output: { isError: true, content: [{ type: 'text', text: longText }] } },
+    {
+      toolName: 'TaskUpdate',
+      input: { taskId: '1', status: 'completed' },
+      output: { success: false, error: longText }
+    },
+    { toolName: 'TaskGet', input: { taskId: '1' }, output: { content: { isError: true, error: longText } } },
+    { toolName: 'TaskList', output: { isError: true }, resultProviderMetadata: { provider: { text: longText } } }
+  ])('retains $toolName failure metadata for history and live updates', (fields) => {
+    const part = { ...base, ...fields }
+    const history = projectMessagePartForRenderer(part, TOPIC_ID, MESSAGE_ID)
+    const live = projectAgentNonTextPart(TOPIC_ID, {
+      type: 'part-put',
+      archiveMessageId: MESSAGE_ID,
+      partId: 'part',
+      part
+    }).patch.part
+    for (const projected of [history, live]) {
+      expect(projected).toMatchObject({
+        output: { $deferredToolResult: { toolCallId: TOOL_CALL_ID } },
+        callProviderMetadata: { cherry: { canonicalTool: { status: 'failed' } } }
+      })
+      expect(projected).not.toHaveProperty('callProviderMetadata.cherry.canonicalTool.output')
+      expect(JSON.stringify(projected)).not.toContain(longText)
+    }
+  })
+  it.each([false, true])('does not stamp success or preliminary results (preliminary %s)', (preliminary) => {
+    const projected = projectMessagePartForRenderer(
+      { ...base, toolName: 'TodoWrite', preliminary, output: { isError: preliminary, content: longText } },
+      TOPIC_ID,
+      MESSAGE_ID
+    )
+    expect(projected).toHaveProperty('output.$deferredToolResult')
+    expect(projected).not.toHaveProperty('callProviderMetadata.cherry.canonicalTool.status', 'failed')
+  })
+})

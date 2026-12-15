@@ -99,11 +99,15 @@ function normalizeTaskStatus(value: unknown): LocalAgentPlanEntry['status'] | un
 
 type TaskPlanToolName = 'TodoWrite' | 'TaskCreate' | 'TaskUpdate' | 'TaskList'
 
+type TaskPlanFamilyToolName = TaskPlanToolName | 'TaskGet'
+
 function resolveCanonicalTool(part: ToolPart): CanonicalToolCall | undefined {
   return readCherryCallMeta(part)?.canonicalTool ?? readCherryCallMeta(normalizeStoredMessagePart(part))?.canonicalTool
 }
 
-function resolveTaskPlanTool(part: ToolPart): { name: TaskPlanToolName; canonical: CanonicalToolCall } | undefined {
+function resolveTaskPlanFamilyTool(
+  part: ToolPart
+): { name: TaskPlanFamilyToolName; canonical: CanonicalToolCall } | undefined {
   const canonical = resolveCanonicalTool(part)
   if (!canonical) return undefined
   if (canonical.kind === 'todo_write') return { name: 'TodoWrite', canonical }
@@ -113,6 +117,8 @@ function resolveTaskPlanTool(part: ToolPart): { name: TaskPlanToolName; canonica
         return { name: 'TaskCreate', canonical }
       case 'update':
         return { name: 'TaskUpdate', canonical }
+      case 'get':
+        return { name: 'TaskGet', canonical }
       case 'list':
         return { name: 'TaskList', canonical }
       default:
@@ -120,6 +126,39 @@ function resolveTaskPlanTool(part: ToolPart): { name: TaskPlanToolName; canonica
     }
   }
   return undefined
+}
+
+function resolveTaskPlanTool(part: ToolPart): { name: TaskPlanToolName; canonical: CanonicalToolCall } | undefined {
+  const resolved = resolveTaskPlanFamilyTool(part)
+  if (!resolved || resolved.name === 'TaskGet') return undefined
+  return { name: resolved.name, canonical: resolved.canonical }
+}
+
+function isExplicitlyFailedTaskPlanResult(
+  part: ToolPart,
+  toolName: TaskPlanFamilyToolName,
+  canonical: CanonicalToolCall
+): boolean {
+  if (canonical.status === 'failed') return true
+  const output = 'output' in part && part.output !== undefined ? part.output : canonical.output
+  if (!isPlainRecord(output)) return false
+  const wrapped = isPlainRecord(output.content) ? output.content : undefined
+  if (output.isError === true || wrapped?.isError === true) return true
+  return toolName === 'TaskUpdate' && (output.success === false || wrapped?.success === false)
+}
+
+function isEligibleTaskPlanToolPart(part: ToolPart, toolName: TaskPlanToolName, canonical: CanonicalToolCall): boolean {
+  if (part.state !== 'output-available' && part.state !== 'input-available') return false
+  return !isExplicitlyFailedTaskPlanResult(part, toolName, canonical)
+}
+
+export function getFailedTaskPlanCanonicalTool(part: CherryMessagePart): CanonicalToolCall | undefined {
+  if (!isToolUIPart(part) || part.state !== 'output-available' || ('preliminary' in part && Boolean(part.preliminary)))
+    return undefined
+  const resolved = resolveTaskPlanFamilyTool(part)
+  return resolved && isExplicitlyFailedTaskPlanResult(part, resolved.name, resolved.canonical)
+    ? resolved.canonical
+    : undefined
 }
 
 function getTaskControlInput(part: ToolPart, canonical: CanonicalToolCall): unknown {
@@ -242,9 +281,9 @@ function applyTaskLedgerPart(
     const id = getTaskId(inputRecord) ?? (isPlainRecord(output) ? getTaskId(output) : undefined) ?? fallbackId
     const taskStatus = inputRecord.status ?? (isPlainRecord(output) ? output.status : undefined)
     if (isDeletedTaskStatus(taskStatus)) {
-      if (part.state !== 'output-available') return true
+      if (part.state !== 'output-available') return false
       const deleted = (isPlainRecord(output) && output.success === true) || output === `Updated task #${id} deleted`
-      if (!deleted) return true
+      if (!deleted) return false
       taskMap.delete(id)
       state.currentPlanTaskIds?.delete(id)
       return true
@@ -378,7 +417,7 @@ export function createTaskPlanProjector() {
 
         if (!isToolUIPart(part)) continue
         const resolved = resolveTaskPlanTool(part)
-        if (!resolved) continue
+        if (!resolved || !isEligibleTaskPlanToolPart(part, resolved.name, resolved.canonical)) continue
 
         const fallbackId = part.toolCallId || `${messageId}-${partIndex}`
         if (resolved.name === 'TodoWrite') {

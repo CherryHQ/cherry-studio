@@ -321,3 +321,46 @@ describe('normalizeToolOutput & textBudget', () => {
     expect(truncateToolText('abc', 10)).toEqual({ text: 'abc', truncated: false, originalLength: 3 })
   })
 })
+
+describe('plan result failures', () => {
+  it.each(['TaskUpdate', 'UpdateAlias'])('recognizes unsuccessful %s results', (toolName) => {
+    const output = { success: false, taskId: '1', updatedFields: [], error: 'Task unavailable' }
+    const part = makeToolPart({
+      toolName,
+      output,
+      ...(toolName === 'UpdateAlias' && {
+        callProviderMetadata: { cherry: { canonicalTool: { kind: 'task_control', action: 'update' } } }
+      })
+    })
+    expect(projectToolCall(part)?.execution).toMatchObject({ phase: 'error', errorText: 'Task unavailable' })
+  })
+  it.each([
+    { isError: true, content: 'Cannot save' },
+    { isError: true, content: undefined, error: 'Cannot save' }
+  ])('preserves explicit TodoWrite errors when unwrapping $content', (output) => {
+    expect(projectToolCall(makeToolPart({ toolName: 'TodoWrite', output }))?.execution).toMatchObject({
+      phase: 'error',
+      errorText: 'Cannot save'
+    })
+  })
+  it('keeps deferred failures expandable', () => {
+    const output = { $deferredToolResult: { topicId: 't', messageId: 'm', toolCallId: 'call-1' } }
+    const part = makeToolPart({
+      toolName: 'TodoWrite',
+      output,
+      callProviderMetadata: { cherry: { canonicalTool: { kind: 'todo_write', todos: [], status: 'failed' } } }
+    })
+    expect(projectToolCall(part)?.execution).toMatchObject({
+      phase: 'error',
+      output: { storage: 'deferred', ref: output }
+    })
+  })
+  it.each([
+    ['Read', { success: false }],
+    ['TaskUpdate', { success: true, status: 'failed' }],
+    ['TodoWrite', { error: 'note' }],
+    ['TaskList', 'failed']
+  ])('keeps normal %s results successful', (toolName, output) => {
+    expect(projectToolCall(makeToolPart({ toolName, output }))?.execution.phase).toBe('done')
+  })
+})

@@ -1682,3 +1682,63 @@ it('synthesizes data-agent-plan for live todo_write and cross-turn TaskUpdate af
     }
   })
 })
+
+it.each(['live', 'interrupted'])('rolls back an optimistic TodoWrite on %s failure through save and reopen', (mode) => {
+  const f = fixture()
+  const first = f.reply()
+  const tool = (content: string) => ({
+    type: 'dynamic-tool' as const,
+    toolName: 'TodoWrite',
+    toolCallId: content,
+    input: { todos: [{ content, status: 'pending' }] }
+  })
+  f.projection.accept(
+    f.update([
+      { id: 'previous', role: 'assistant', parts: [{ ...tool('Step 1'), state: 'output-available', output: 'ok' }] }
+    ]),
+    first
+  )
+  f.save(first)
+  const second = f.reply()
+  const pending = { ...tool('Step 2'), state: 'input-available' as const }
+  f.projection.accept(f.update([{ id: 'current', role: 'assistant', parts: [pending] }]), second)
+  const slot = f.projection.replyEntries(second)!.find((entry) => entry.payload.type === 'data-agent-plan')!
+  expect(slot.payload).toMatchObject({ data: { entries: [{ content: 'Step 2' }] } })
+  const rollback = { type: 'data-agent-plan', id: 'task-plan', data: {} }
+  if (mode === 'live') {
+    const changes = f.projection.changePart({
+      type: 'message.tool-output',
+      part: 0,
+      ref: { session: { backendId: runtimeId('test'), id: runtimeId('thread') }, id: runtimeId('current') },
+      tool: { ...pending, state: 'output-error', errorText: 'Cannot save' }
+    })
+    expect(changes.map((change) => change.patch)).toContainEqual(
+      expect.objectContaining({ type: 'part-put', partId: slot.partId, part: rollback })
+    )
+  } else {
+    const prepared = f.projection.prepare(
+      { id: second, role: 'assistant', parts: f.projection.parts(second)! },
+      'error'
+    )
+    expect(prepared.parts).toContainEqual(expect.objectContaining({ state: 'output-error' }))
+    expect(prepared.parts).toContainEqual(rollback)
+  }
+  f.save(second)
+  const reopened = f.reopen()
+  expect(reopened.parts(first)).toContainEqual(
+    expect.objectContaining({
+      type: 'data-agent-plan',
+      data: { entries: [expect.objectContaining({ content: 'Step 1' })] }
+    })
+  )
+  expect(reopened.parts(second)?.filter((part) => part.type === 'data-agent-plan')).toEqual([rollback])
+  expect(reopened.parts(second)).toContainEqual(
+    expect.objectContaining({
+      type: 'dynamic-tool',
+      toolName: 'TodoWrite',
+      toolCallId: 'Step 2',
+      state: 'output-error',
+      errorText: mode === 'live' ? 'Cannot save' : 'Stream errored before tool completed'
+    })
+  )
+})

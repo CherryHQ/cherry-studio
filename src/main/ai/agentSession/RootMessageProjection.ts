@@ -185,8 +185,7 @@ export class RootMessageProjection {
     }
 
     const outcome = projector.applyMessage(replyId, currentParts)
-    if (outcome.writer !== 'tool' || outcome.entries === undefined) return undefined
-    return ledger.syncTaskPlan(outcome.entries, this.singlePartReader(replyId))
+    return ledger.syncTaskPlan(outcome.writer === 'tool' ? outcome.entries : undefined, this.singlePartReader(replyId))
   }
 
   private singlePartReader(messageId: string) {
@@ -479,7 +478,16 @@ export class RootMessageProjection {
     if (!hadArchived && !ledger.hasEntries() && !message.parts.some(isDataUIPart)) {
       return { ...message, parts: [] }
     }
-    return ledger.prepare(message, status, this.sourcePartReader(replyId), this.storedFactsReader(replyId))
+    const prepared = ledger.prepare(message, status, this.sourcePartReader(replyId), this.storedFactsReader(replyId))
+    if (status !== 'success' && this.syncReplyTaskPlan(replyId, ledger)) {
+      return {
+        ...prepared,
+        parts: ledger
+          .entries(this.sourcePartReader(replyId), this.storedFactsReader(replyId))
+          .map((entry) => entry.payload)
+      }
+    }
+    return prepared
   }
 
   private syncRemoved(): void {
