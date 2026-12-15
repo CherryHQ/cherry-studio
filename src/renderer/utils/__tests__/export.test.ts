@@ -730,6 +730,12 @@ Final paragraph [^8].`
       expect(processCitations(input, mode)).toBe(`10. Run:\n${code}\n11. ${body}`)
     })
 
+    test('preserves a fenced block in a GFM footnote', () => {
+      const prefix = `See the example[^note].\n\n[^note]: Example code:\n${code}`
+
+      expect(processCitations(`${prefix}\n\nBody [3].`, mode)).toBe(`${prefix}\n\n${body}`)
+    })
+
     test('measures closing indentation relative to the list item after U+2028 in the info string', () => {
       const block = '       ~~~ts\u2028meta\n        ~~~\n    values[2]\n       ~~~'
       const input = `10. Run:\n${block}\n    After [4].\n11. Body [3].`

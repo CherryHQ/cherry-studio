@@ -1,4 +1,6 @@
-import { fromMarkdown } from 'mdast-util-from-markdown'
+import remarkGfm from 'remark-gfm'
+import remarkParse from 'remark-parse'
+import { unified } from 'unified'
 import { visit } from 'unist-util-visit'
 
 import type { ExportableMessage } from '@renderer/types/messageExport'
@@ -46,6 +48,8 @@ interface MarkdownSegment {
   isCode: boolean
 }
 
+const parser = unified().use(remarkParse).use(remarkGfm, { singleTilde: false })
+
 function splitMarkdownCodeFences(content: string): MarkdownSegment[] {
   if (!content.includes('```') && !content.includes('~~~')) return [{ text: content, isCode: false }]
 
@@ -54,7 +58,7 @@ function splitMarkdownCodeFences(content: string): MarkdownSegment[] {
   const segments: MarkdownSegment[] = []
   let cursor = 0
 
-  visit(fromMarkdown(content), 'code', (node) => {
+  visit(parser.parse(content), 'code', (node) => {
     const { start, end } = node.position ?? {}
     if (start?.offset === undefined || end?.offset === undefined) return
 
