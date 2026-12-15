@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next'
 import { Check, Copy, TriangleAlert } from 'lucide-react'
 import type { FC } from 'react'
 import { useEffect, useRef, useState } from 'react'
@@ -13,6 +14,39 @@ import {
   DialogTitle
 } from '@cherrystudio/ui'
 import { toast } from '@renderer/services/toast'
+import type { BinaryVerificationFailure } from '@shared/types/binary'
+
+export interface BinaryOperationError {
+  name: string
+  message: string
+  action: 'install' | 'remove'
+  verification?: BinaryVerificationFailure
+}
+
+function formatBinaryOperationError(error: BinaryOperationError, t: TFunction): string {
+  const { name, message, verification } = error
+  if (!verification) return message
+
+  let reason: string
+  switch (verification.reason) {
+    case 'no_active_installation':
+      reason = t('binary.verification.no_active_installation')
+      break
+    case 'no_runnable_shim':
+      reason = t('binary.verification.no_runnable_shim')
+      break
+    case 'unverified_installation':
+      reason = t('binary.verification.unverified_installation')
+      break
+    case 'missing_runtime_dependency':
+      reason = t('binary.verification.missing_runtime_dependency')
+      break
+  }
+
+  return verification.stage === 'after_install'
+    ? t('binary.verification.after_install', { name, reason })
+    : t('binary.verification.after_prune', { name, reason })
+}
 
 /**
  * Persistent first-level notification for a failed install, rendered inside
@@ -20,16 +54,20 @@ import { toast } from '@renderer/services/toast'
  * looked. Shows the first line of the mise error; the full output opens in
  * BinaryInstallErrorDialog via onShowError.
  */
-export const BinaryInstallFailureRow: FC<{ error: string; onShowError: () => void }> = ({ error, onShowError }) => {
+export const BinaryInstallFailureRow: FC<{
+  error: BinaryOperationError
+  onShowError: (error: BinaryOperationError) => void
+}> = ({ error, onShowError }) => {
   const { t } = useTranslation()
+  const message = formatBinaryOperationError(error, t)
   return (
     <button
       type="button"
-      onClick={onShowError}
-      title={error}
+      onClick={() => onShowError(error)}
+      title={message}
       className="mt-3 flex w-full min-w-0 items-center gap-1.5 rounded-lg border border-error-border bg-error-subtle px-2.5 py-1.5 text-left text-[11px] text-error-subtle-foreground transition-colors hover:bg-error-subtle">
       <TriangleAlert className="size-3 shrink-0" />
-      <span className="min-w-0 flex-1 truncate">{error.split(/\r?\n/)[0]}</span>
+      <span className="min-w-0 flex-1 truncate">{message.split(/\r?\n/)[0]}</span>
       <span className="shrink-0 underline underline-offset-2">{t('settings.dependencies.viewErrorDetails')}</span>
     </button>
   )
@@ -41,12 +79,6 @@ export const BinaryInstallingHint: FC = () => {
   return (
     <p className="mt-1.5 text-[11px] leading-4 text-muted-foreground">{t('settings.dependencies.installingHint')}</p>
   )
-}
-
-export interface BinaryOperationError {
-  name: string
-  message: string
-  action: 'install' | 'remove'
 }
 
 /**
@@ -66,6 +98,7 @@ export const BinaryInstallErrorDialog: FC<{
   // Retain the last error so the dialog keeps its content during the close animation.
   const lastError = useRef<BinaryOperationError>({ name: '', message: '', action: 'install' })
   if (error) lastError.current = error
+  const message = formatBinaryOperationError(lastError.current, t)
 
   useEffect(() => {
     copyRequestId.current++
@@ -80,7 +113,7 @@ export const BinaryInstallErrorDialog: FC<{
     const requestId = ++copyRequestId.current
     if (copiedResetTimer.current) clearTimeout(copiedResetTimer.current)
     copiedResetTimer.current = undefined
-    navigator.clipboard.writeText(lastError.current.message).then(
+    navigator.clipboard.writeText(message).then(
       () => {
         if (requestId !== copyRequestId.current) return
         if (copiedResetTimer.current) clearTimeout(copiedResetTimer.current)
@@ -113,7 +146,7 @@ export const BinaryInstallErrorDialog: FC<{
           </DialogDescription>
         </DialogHeader>
         <pre className="max-h-72 overflow-auto rounded-lg bg-muted p-3 font-mono text-xs leading-5 break-all whitespace-pre-wrap text-muted-foreground select-text">
-          {lastError.current.message}
+          {message}
         </pre>
         <DialogFooter>
           <Button variant="outline" onClick={copyError}>

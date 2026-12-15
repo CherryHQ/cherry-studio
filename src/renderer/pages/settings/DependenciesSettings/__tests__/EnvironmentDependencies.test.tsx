@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import i18n from 'i18next'
 import React from 'react'
+import type * as ReactI18next from 'react-i18next'
 import { gt as semverGt } from 'semver'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { loggerService } from '@logger'
@@ -29,6 +31,7 @@ const ipcMocks = vi.hoisted(() => ({
 const toastMock = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }))
 const ipcEventHandlers = vi.hoisted(() => new Map<string, (payload: unknown) => void>())
 const translationMock = vi.hoisted(() => ({
+  useProduction: false,
   t: (key: string, options?: { details?: string; dependents?: string }) => {
     const interpolation = options?.details ?? options?.dependents
     return interpolation ? `${key} ${interpolation}` : key
@@ -83,10 +86,16 @@ vi.mock('@renderer/ipc', () => ({
 
 vi.mock('@renderer/ipc/useIpcOn', () => ({ useIpcOn: vi.fn() }))
 vi.mock('@renderer/services/toast', () => ({ toast: toastMock }))
-vi.mock('react-i18next', () => ({
-  initReactI18next: { type: '3rdParty', init: vi.fn() },
-  useTranslation: () => translationMock
-}))
+vi.mock('react-i18next', async (importOriginal) => {
+  const actual = await importOriginal<typeof ReactI18next>()
+  return {
+    ...actual,
+    useTranslation: () => {
+      const translation = actual.useTranslation()
+      return translationMock.useProduction ? translation : translationMock
+    }
+  }
+})
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }))
 vi.mock('@data/hooks/usePreference', () => ({
   usePreference: usePreferenceMock
@@ -478,6 +487,94 @@ describe('EnvironmentDependencies', () => {
     })
     render(<EnvironmentDependencies />)
     expect(await screen.findByText('common.retry')).toBeInTheDocument()
+  })
+
+  it('retranslates an open failure and reopens the same failure in the current language', async () => {
+    const originalLanguage = i18n.language
+    translationMock.useProduction = true
+    const user = userEvent.setup()
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText')
+    onTestFinished(async () => {
+      writeText.mockRestore()
+      translationMock.useProduction = false
+      await i18n.changeLanguage(originalLanguage)
+    })
+    await i18n.changeLanguage('en-US')
+
+    const english = 'Tool installed but not runnable: mytool. No executable shim could be resolved to a runnable target'
+    const chinese = '工具已安装但无法运行：mytool。无法将任何可执行垫片解析为可运行的目标'
+    const pruneEnglish =
+      'Tool not runnable after pruning obsolete versions: fd. mise did not report an active installation'
+    const pruneChinese = '清理旧版本后工具无法运行：fd。mise 未报告有效安装'
+    const stderr = 'network is down\nmise request failed: connection refused'
+    const customFailure = {
+      status: 'failed',
+      action: 'install',
+      error: english,
+      verification: { stage: 'after_install', reason: 'no_runnable_shim' }
+    } as const
+    const presetFailure = {
+      status: 'failed',
+      action: 'install',
+      error: pruneEnglish,
+      verification: { stage: 'after_prune', reason: 'no_active_installation' }
+    } as const
+    setSnapshots({
+      mytool: miseSnapshot('mytool', 'npm:mytool', '1.0.0', true, customFailure),
+      fd: {
+        name: 'fd',
+        availability: { source: 'none' },
+        operation: presetFailure
+      },
+      uv: {
+        name: 'uv',
+        availability: { source: 'none' },
+        operation: { status: 'failed', action: 'install', error: stderr }
+      }
+    })
+
+    render(<EnvironmentDependencies />)
+    const customDetails = await screen.findByRole('button', { name: `${english} View details` })
+    expect(customDetails).toHaveAttribute('title', english)
+    await user.click(customDetails)
+    const dialog = await screen.findByRole('dialog')
+    const body = dialog.querySelector('pre')
+    expect(body?.textContent).toBe(english)
+
+    const snapshotRequests = ipcMocks.snapshots.mock.calls.length
+    await act(async () => {
+      await i18n.changeLanguage('zh-CN')
+    })
+
+    expect(screen.getByRole('dialog')).toBe(dialog)
+    expect(body?.textContent).toBe(chinese)
+    expect(customDetails).toHaveAttribute('title', chinese)
+    expect(customDetails).toHaveAccessibleName(`${chinese} 查看详情`)
+    await user.click(within(dialog).getByRole('button', { name: '复制' }))
+    expect(writeText).toHaveBeenLastCalledWith(body?.textContent)
+    await user.click(within(dialog).getByRole('button', { name: '关闭' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    await user.click(customDetails)
+    const reopened = screen.getByRole('dialog')
+    expect(reopened.querySelector('pre')?.textContent).toBe(chinese)
+    await user.click(within(reopened).getByRole('button', { name: '关闭' }))
+
+    await user.click(screen.getByRole('button', { name: `${pruneChinese} 查看详情` }))
+    const presetDialog = screen.getByRole('dialog')
+    expect(presetDialog.querySelector('pre')?.textContent).toBe(pruneChinese)
+    await user.click(within(presetDialog).getByRole('button', { name: '关闭' }))
+
+    const legacyDetails = screen.getByRole('button', { name: 'network is down 查看详情' })
+    expect(legacyDetails).toHaveAttribute('title', stderr)
+    await user.click(legacyDetails)
+    const legacyDialog = screen.getByRole('dialog')
+    expect(legacyDialog.querySelector('pre')?.textContent).toBe(stderr)
+    await user.click(within(legacyDialog).getByRole('button', { name: '复制' }))
+    expect(writeText).toHaveBeenLastCalledWith(stderr)
+    expect(ipcMocks.snapshots).toHaveBeenCalledTimes(snapshotRequests)
+    expect(ipcMocks.installTool).not.toHaveBeenCalled()
+    expect(ipcMocks.addCustomTool).not.toHaveBeenCalled()
   })
 
   it('offers retry when a preset is live but an install follow-up failed', async () => {

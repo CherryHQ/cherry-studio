@@ -484,13 +484,7 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
                 latestVersion={view.hasUpdate ? latestVersion : undefined}
                 sizeBytes={installedSizes[tool.name]}
                 operation={snapshot?.operation}
-                onShowError={(message) =>
-                  setInstallError({
-                    name: tool.name,
-                    message,
-                    action: snapshot?.operation?.status === 'failed' ? snapshot.operation.action : 'install'
-                  })
-                }
+                onShowError={setInstallError}
                 // Retry carries the failed operation's target so it can reattempt an update.
                 onInstall={() =>
                   installTool(
@@ -524,13 +518,7 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
               latestVersion={view.hasUpdate ? latestVersion : undefined}
               sizeBytes={installedSizes[snapshot.name]}
               operation={snapshot.operation}
-              onShowError={(message) =>
-                setInstallError({
-                  name: snapshot.name,
-                  message,
-                  action: snapshot.operation?.status === 'failed' ? snapshot.operation.action : 'install'
-                })
-              }
+              onShowError={setInstallError}
               onInstall={() =>
                 installTool(
                   snapshot.name,
@@ -873,7 +861,7 @@ const BinaryToolPresetCard: FC<{
   latestVersion?: string
   sizeBytes?: number | null
   operation?: BinaryOperation
-  onShowError: (message: string) => void
+  onShowError: (error: BinaryOperationError) => void
   onInstall: () => void
   onUpdate: () => void
   onOpenPath: () => void
@@ -1059,7 +1047,17 @@ const BinaryToolPresetCard: FC<{
       actions={actions}
       failure={
         (failedInstall || failedRemove) &&
-        !busy && <BinaryInstallFailureRow error={operation.error} onShowError={() => onShowError(operation.error)} />
+        !busy && (
+          <BinaryInstallFailureRow
+            error={{
+              name: tool.name,
+              message: operation.error,
+              action: operation.action,
+              verification: operation.verification
+            }}
+            onShowError={onShowError}
+          />
+        )
       }
       installAction={
         canInstall &&
@@ -1090,7 +1088,7 @@ const CustomToolCard: FC<{
   latestVersion?: string
   sizeBytes?: number | null
   operation?: BinaryOperation
-  onShowError: (message: string) => void
+  onShowError: (error: BinaryOperationError) => void
   onInstall: () => void
   onUpdate: () => void
   onOpenPath: () => void
@@ -1235,7 +1233,17 @@ const CustomToolCard: FC<{
       }
       failure={
         (failedInstall || failedRemove) &&
-        !busy && <BinaryInstallFailureRow error={operation.error} onShowError={() => onShowError(operation.error)} />
+        !busy && (
+          <BinaryInstallFailureRow
+            error={{
+              name: tool.name,
+              message: operation.error,
+              action: operation.action,
+              verification: operation.verification
+            }}
+            onShowError={onShowError}
+          />
+        )
       }
       installAction={
         canInstall &&
