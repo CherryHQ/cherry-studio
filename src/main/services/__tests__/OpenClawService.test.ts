@@ -1838,7 +1838,7 @@ describe('OpenClawService gateway status state machine', () => {
 
       await expect(stopped).resolves.toMatchObject({ success: true })
       expect([...listeners]).toEqual(
-        state === 'active'
+        state === 'active' || state === 'different-port'
           ? [[12342, 18790]]
           : [
               [12342, 18790],

@@ -1380,8 +1380,7 @@ export class OpenClawService extends BaseService {
     const transitionBefore = this.gatewayTransitionId
     try {
       const owned = this.gatewayProcess
-      const terminated =
-        owned?.port === this.gatewayPort && owned.child.exitCode === null && owned.child.signalCode === null
+      const terminated = owned?.child.exitCode === null && owned.child.signalCode === null
       if (terminated) {
         owned.stopping = true
         await terminateProcessTree(owned.child, true, 'OpenClaw gateway')
@@ -1391,7 +1390,7 @@ export class OpenClawService extends BaseService {
           : { success: true }
       }
 
-      const stillRunning = await this.waitForGatewayStop()
+      const stillRunning = await this.waitForGatewayStop(terminated ? owned.port : this.gatewayPort)
       if (stillRunning) {
         this.setGatewayStatus('error')
         return { success: false, message: 'Failed to stop gateway' }
@@ -1416,9 +1415,9 @@ export class OpenClawService extends BaseService {
    * Wait for gateway to actually stop, with retries.
    * Returns true if gateway is still running after all retries.
    */
-  private async waitForGatewayStop(maxRetries = 3, intervalMs = 1000): Promise<boolean> {
+  private async waitForGatewayStop(port = this.gatewayPort, maxRetries = 3, intervalMs = 1000): Promise<boolean> {
     for (let i = 0; i < maxRetries; i++) {
-      const stillRunning = await this.checkPortOpen(this.gatewayPort)
+      const stillRunning = await this.checkPortOpen(port)
       if (!stillRunning) {
         return false
       }
