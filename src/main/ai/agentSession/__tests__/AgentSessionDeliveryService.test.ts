@@ -425,6 +425,9 @@ describe('AgentSessionDeliveryService', () => {
       model: 'provider::model',
       type: 'claude-code'
     })
+    expect(mocks.validateDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ headless: true, agentDeliveryMessage: accepted })
+    )
     expect(mocks.claim).toHaveBeenCalledWith({}, 'target', 'delivery-1', 'assistant-1')
     expect(mocks.publishDispatchChanges).toHaveBeenCalledWith('target', [accepted, assistant])
     expect(mocks.send).toHaveBeenCalledOnce()

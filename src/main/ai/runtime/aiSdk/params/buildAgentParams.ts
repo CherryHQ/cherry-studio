@@ -37,6 +37,7 @@ import { getBaseModelName, isFunctionCallingModel } from '@shared/utils/model'
 import {
   finalizeWebToolRoutes,
   isSupportFastMode,
+  matchesPreset,
   resolveEndpointDialect,
   resolveWebToolRoutes,
   type WebToolRoutes
@@ -264,12 +265,19 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     ? { ...model, reasoning: projectRuntimeReasoning(reasoningProfile.support, reasoningProfile.wire) }
     : model
   const customParameters = extractAiSdkStandardParams(getCustomParameters(model))
-  if (runtimeProviderId === 'deepseek') {
-    // Raw body passthrough would restore malformed fields omitted by the SDK.
+  const isDeepSeek = runtimeProviderId === 'deepseek' || matchesPreset(provider, 'deepseek')
+  if (isDeepSeek) {
+    // Raw body passthrough and Responses effort forwarding would otherwise ship blank or whitespace-padded values.
     const { providerParams } = customParameters
     const { reasoning_effort: effort, thinking } = providerParams
-    if (typeof effort === 'string' && !effort.trim()) delete providerParams.reasoning_effort
-    if (isPlainObject(thinking) && thinking.type === undefined) delete providerParams.thinking
+    if (typeof effort === 'string') {
+      const trimmed = effort.trim()
+      if (!trimmed) delete providerParams.reasoning_effort
+      else providerParams.reasoning_effort = trimmed
+    }
+    if (runtimeProviderId === 'deepseek' && isPlainObject(thinking) && thinking.type === undefined) {
+      delete providerParams.thinking
+    }
   }
   customParameters.standardParams = filterStandardParams(customParameters.standardParams, model)
   const requestedMaxOutputTokens = resolveRequestedMaxOutputTokens(

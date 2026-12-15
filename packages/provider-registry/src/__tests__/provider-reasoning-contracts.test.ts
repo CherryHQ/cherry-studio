@@ -178,3 +178,18 @@ describe('qwencloud reasoning contracts', () => {
     )
   })
 })
+
+describe('silicon reasoning contracts', () => {
+  it('omits any 32768 minimum budget floor on SiliconFlow chat wire modes so lower effort budgets are preserved', () => {
+    const contract = override('silicon', 'qwen3-vl-235b-a22b').reasoningContracts?.['openai-chat-completions']
+    expect(contract?.support?.controls).toEqual([{ kind: 'budget', min: 1024, max: 38_912 }])
+    expect(contract?.wire?.auto && 'budget' in contract.wire.auto ? contract.wire.auto.budget : undefined).toEqual({
+      missing: { type: 'omit-value' }
+    })
+    expect(
+      contract?.wire?.effort && 'budget' in contract.wire.effort ? contract.wire.effort.budget : undefined
+    ).toEqual({
+      missing: { type: 'omit-value' }
+    })
+  })
+})

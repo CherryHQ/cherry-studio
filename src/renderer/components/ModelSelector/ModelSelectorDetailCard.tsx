@@ -125,7 +125,7 @@ function formatImageGenerationModes(model: Model, t: TFunction): string | undefi
   return compactList(modes.map((mode) => t(IMAGE_MODE_LABEL_KEYS[mode] ?? mode)))
 }
 
-function DetailRow({ label, value }: { label: ReactNode; value?: ReactNode }) {
+function DetailRow({ label, value, wrap = false }: { label: ReactNode; value?: ReactNode; wrap?: boolean }) {
   if (value == null || value === '') {
     return null
   }
@@ -133,7 +133,7 @@ function DetailRow({ label, value }: { label: ReactNode; value?: ReactNode }) {
   return (
     <div className="grid grid-cols-[6.75rem_minmax(0,1fr)] gap-3 text-xs leading-5">
       <dt className="truncate text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 truncate text-foreground">{value}</dd>
+      <dd className={cn('min-w-0 text-foreground', wrap ? 'whitespace-normal break-words' : 'truncate')}>{value}</dd>
     </div>
   )
 }
@@ -229,7 +229,7 @@ export function ModelSelectorDetailCardContent({
         <dl className="mt-3 space-y-1.5 border-t border-border pt-3">
           <DetailRow label={t('assistants.settings.reasoning_effort.label')} value={reasoningEfforts} />
           <DetailRow label={t('models.detail.image_modes')} value={imageModes} />
-          <DetailRow label={t('agent.speed.service_tier.label')} value={serviceTiers} />
+          <DetailRow label={t('agent.speed.service_tier.label')} value={serviceTiers} wrap />
           <DetailRow label={t('agent.speed.label')} value={fastModeDetail} />
         </dl>
       ) : null}
@@ -350,6 +350,9 @@ interface SidePanelPlacement {
   width: number
   top: number
   insetLeft?: number
+  insetVerticalSide?: 'below' | 'above'
+  insetBottom?: number
+  maxHeight?: number
 }
 
 function getSidePanelPlacement(
@@ -404,7 +407,31 @@ function getSidePanelPlacement(
     }
   }
 
-  const desiredTop = targetElement ? targetElement.getBoundingClientRect().top - anchorRect.top : 0
+  const targetRect = targetElement?.getBoundingClientRect()
+  if (mode === 'inset' && targetRect && targetRect.height > 0) {
+    // Round away from the row so the inset card never intercepts clicks on its favorite star.
+    const belowTop = Math.ceil(targetRect.bottom - anchorRect.top)
+    const aboveBottom = Math.ceil(anchorRect.height - (targetRect.top - anchorRect.top))
+    const viewportMinTop = DETAIL_CARD_COLLISION_PADDING - anchorRect.top
+    const viewportMaxBottom = viewport.height - DETAIL_CARD_COLLISION_PADDING - anchorRect.top
+    const spaceBelow = Math.max(0, Math.floor(viewportMaxBottom - belowTop))
+    const spaceAbove = Math.max(0, Math.floor(anchorRect.height - aboveBottom - viewportMinTop))
+
+    const inset = { visible: true, mode, side, width, insetLeft } as const
+    if (spaceBelow >= spaceAbove) {
+      return { ...inset, top: belowTop, insetVerticalSide: 'below', maxHeight: spaceBelow }
+    }
+    return {
+      ...inset,
+      top: 0,
+      insetLeft,
+      insetVerticalSide: 'above',
+      insetBottom: aboveBottom,
+      maxHeight: spaceAbove
+    }
+  }
+
+  const desiredTop = targetRect ? targetRect.top - anchorRect.top : 0
   const minTop = Math.max(0, DETAIL_CARD_COLLISION_PADDING - anchorRect.top)
   const bottomLimit = Math.min(anchorRect.height, viewport.height - DETAIL_CARD_COLLISION_PADDING - anchorRect.top)
   const effectiveCardHeight = cardHeight > 0 ? Math.min(cardHeight, Math.max(0, bottomLimit - minTop)) : 0
@@ -471,7 +498,10 @@ export function ModelSelectorDetailSidePanel({
         prev.side === next.side &&
         prev.width === next.width &&
         prev.top === next.top &&
-        prev.insetLeft === next.insetLeft
+        prev.insetLeft === next.insetLeft &&
+        prev.insetVerticalSide === next.insetVerticalSide &&
+        prev.insetBottom === next.insetBottom &&
+        prev.maxHeight === next.maxHeight
           ? prev
           : next
       )
@@ -510,6 +540,8 @@ export function ModelSelectorDetailSidePanel({
   if (!open || !placement.visible) {
     return null
   }
+
+  const isTargetedInset = placement.mode === 'inset' && placement.insetVerticalSide !== undefined
 
   return (
     <div
@@ -553,14 +585,30 @@ export function ModelSelectorDetailSidePanel({
           }
         }}
         onClick={(event) => event.stopPropagation()}
-        className={cn(
-          'pointer-events-auto max-h-full will-change-transform',
-          animateTop
-            ? 'transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none'
-            : 'transition-none'
-        )}
-        style={{ transform: `translateY(${placement.top}px)` }}>
-        <FloatingSurface className="max-h-full overflow-hidden animate-in fade-in-0 zoom-in-95 duration-150">
+        className={
+          isTargetedInset
+            ? 'pointer-events-auto absolute inset-x-0 flex flex-col'
+            : cn(
+                'pointer-events-auto max-h-full will-change-transform',
+                animateTop
+                  ? 'transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none'
+                  : 'transition-none'
+              )
+        }
+        style={
+          isTargetedInset
+            ? {
+                top: placement.insetVerticalSide === 'below' ? placement.top : undefined,
+                bottom: placement.insetBottom,
+                maxHeight: placement.maxHeight
+              }
+            : { transform: `translateY(${placement.top}px)` }
+        }>
+        <FloatingSurface
+          className={cn(
+            isTargetedInset ? 'flex min-h-0 flex-col' : 'max-h-full',
+            'overflow-hidden animate-in fade-in-0 zoom-in-95 duration-150'
+          )}>
           {children}
         </FloatingSurface>
       </div>

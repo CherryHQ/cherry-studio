@@ -1107,9 +1107,10 @@ export function ModelSelector(props: ModelSelectorProps) {
       closeDetailHoverNow()
       clearPendingScrollIdleFocus()
       const targetItems = groupSections.find((section) => section.key === groupKey)?.items ?? listItems
-      const firstNavigable = targetItems.find((item): item is ModelSelectorNavigableItem => item.type !== 'group')
-      setFocusedItemKey(firstNavigable?.key ?? '')
-      skipNextFocusScroll.current = true
+      const targetNavigableItems = targetItems.filter((item) => item.type !== 'group')
+      const targetKeys = targetNavigableItems.map((item) => item.key).join('\0')
+      setFocusedItemKey(targetNavigableItems[0]?.key ?? '')
+      skipNextFocusScroll.current = targetNavigableItems.length > 0 && targetKeys !== navigableKeys
       if (focusScrollFrameRef.current !== null) {
         window.cancelAnimationFrame(focusScrollFrameRef.current)
       }
@@ -1119,7 +1120,15 @@ export function ModelSelector(props: ModelSelectorProps) {
       })
       inputRef.current?.focus()
     },
-    [clearPendingScrollIdleFocus, closeDetailHoverNow, groupSections, listItems, setFocusedItemKey, virtualList]
+    [
+      clearPendingScrollIdleFocus,
+      closeDetailHoverNow,
+      groupSections,
+      listItems,
+      navigableKeys,
+      setFocusedItemKey,
+      virtualList
+    ]
   )
 
   const handleRowPointerEnter = useCallback(
@@ -1720,6 +1729,14 @@ export function ModelSelector(props: ModelSelectorProps) {
         trigger={trigger}
         open={open}
         onOpenChange={setOpen}
+        contentProps={{
+          onEscapeKeyDown: (event) => {
+            // Radix handles Escape during capture, before the detail panel can close itself and refocus search.
+            if (open && event.target instanceof Node && sidePanelRef.current?.contains(event.target)) {
+              event.preventDefault()
+            }
+          }
+        }}
         search={searchConfig}
         searchEnd={searchEnd}
         headerEnd={

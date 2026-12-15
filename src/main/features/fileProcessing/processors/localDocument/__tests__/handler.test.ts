@@ -1,6 +1,7 @@
 import type * as FsPromises from 'node:fs/promises'
 import path from 'node:path'
 
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as MainFileUtils from '@main/utils/file'
@@ -144,6 +145,7 @@ async function prepareBackground(file = pdfFile, signal?: AbortSignal) {
 describe('localDocumentToMarkdownHandler', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    MockMainPreferenceServiceUtils.resetMocks()
     isLocalModelReadyMock.mockReturnValue(true)
     formatFromExtensionMock.mockReturnValue('pdf')
     readFileMock.mockResolvedValue(PDF_BYTES)
@@ -174,10 +176,23 @@ describe('localDocumentToMarkdownHandler', () => {
       await expect(prepareBackground(createFile(null))).rejects.toThrow('got no extension')
     })
 
-    it('rejects when the local OCR model has not been downloaded', async () => {
+    it('rejects with missing OCR model guidance in the current app language before reading the PDF', async () => {
       isLocalModelReadyMock.mockReturnValue(false)
 
-      await expect(prepareBackground()).rejects.toThrow('Local OCR model is not downloaded')
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-CN')
+      await expect(prepareBackground()).rejects.toThrow(
+        new Error(
+          '尚未下载本地 OCR 模型。请前往「设置 → 本地模型 → 本地 OCR 模型」下载，完成后重新索引。本地文档解析使用 PaddleOCR 模型，不受系统 OCR 语言设置的影响。'
+        )
+      )
+
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'en-US')
+      await expect(prepareBackground()).rejects.toThrow(
+        new Error(
+          'Local OCR model is not downloaded. Open Settings → Local Models → OCR to download it, then reindex. ' +
+            'System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.'
+        )
+      )
       expect(readFileMock).not.toHaveBeenCalled()
     })
 

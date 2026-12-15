@@ -24,6 +24,7 @@ import {
   isVisionModel,
   supportsDynamicallyLoadedTools
 } from '@shared/utils/model'
+import { isSupportedOpenRouterChatModel } from '@shared/utils/provider'
 
 const createModel = (capabilities: Model['capabilities'] = []): Model => ({
   id: 'openai::gpt-4o',
@@ -43,6 +44,27 @@ describe('shared model capability helpers', () => {
     ['custom-wire-id', 'custom-wire-id']
   ])('resolves a usable wire model id for apiModelId %j', (apiModelId, expected) => {
     expect(getRawModelId({ ...createModel(), apiModelId })).toBe(expected)
+  })
+
+  it('limits Decisions exclusions to known IDs on OpenRouter and its instances', () => {
+    for (const provider of [
+      { id: 'openrouter', presetProviderId: null },
+      { id: 'renamed', presetProviderId: 'openrouter' }
+    ]) {
+      expect(isSupportedOpenRouterChatModel(provider, 'TypeSafe/JEV-1.13')).toBe(false)
+      expect(isSupportedOpenRouterChatModel(provider, '~typesafe/jev-latest')).toBe(false)
+      expect(isSupportedOpenRouterChatModel(provider, 'typesafe/jev-router')).toBe(true)
+    }
+    expect(isSupportedOpenRouterChatModel({ id: 'compatible' }, 'typesafe/jev-1.13')).toBe(true)
+  })
+
+  it('excludes an explicit chat veto from chat and gateway routing', () => {
+    const chat = createModel()
+    const legacy = { ...chat, supportsChat: false }
+    expect(isNonChatModel(chat)).toBe(false)
+    expect(isGatewayRoutableModel(chat)).toBe(true)
+    expect(isNonChatModel(legacy)).toBe(true)
+    expect(isGatewayRoutableModel(legacy)).toBe(false)
   })
 
   it('reads capability state from v2 Model.capabilities', () => {
