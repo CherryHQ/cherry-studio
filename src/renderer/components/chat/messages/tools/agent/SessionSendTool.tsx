@@ -41,6 +41,35 @@ interface SessionSendProps {
   status?: ToolStatus
 }
 
+function useLiveDelivery(originSessionId: string | undefined, requestId: string | undefined) {
+  const { data: live } = useSWR(
+    originSessionId && requestId ? ['agent-delivery', originSessionId, requestId] : null,
+    () =>
+      ipcApi
+        .request('ai.agent.delivery.read', { originSessionId: originSessionId!, requestId: requestId! })
+        // A deleted row can never come back: report it as an explicit miss so
+        // the card stops polling and keeps the frozen accept-time presentation.
+        // Other read errors keep SWR's default retry behavior for transient failures.
+        .catch((error: unknown) => {
+          if (isAgentDeliveryMissing(error)) return null
+          throw error
+        }),
+    // Keep polling failed deliveries: a retry from the target window flips them back to
+    // accepted, and a stopped cache would leave this card stale until remount or focus.
+    // Permanent failures the service refuses to retry stop polling instead.
+    {
+      refreshInterval: (snapshot) => (snapshot === null ? 0 : shouldPollSessionDelivery(snapshot?.delivery) ? 1000 : 0)
+    }
+  )
+  return live?.delivery
+}
+
+function isLiveDeliveryFailed(
+  liveDelivery: ReturnType<typeof useLiveDelivery>
+): liveDelivery is NonNullable<ReturnType<typeof useLiveDelivery>> {
+  return liveDelivery?.status === 'failed' || liveDelivery?.outcome === 'failed'
+}
+
 function SessionSendHeader({ output, hasError = false, isStreaming = false, status }: SessionSendProps) {
   const { t } = useTranslation()
   const result = parseSessionSendResult(output)
@@ -49,11 +78,15 @@ function SessionSendHeader({ output, hasError = false, isStreaming = false, stat
     : undefined
   const targetAgentName = result?.delivery?.receiverSnapshot?.agentName?.trim()
   const targetLabel = [targetAgentName, targetSessionName].filter(Boolean).join(' / ')
+  const liveDelivery = useLiveDelivery(
+    result?.originSessionId ?? result?.delivery?.sender?.sessionId,
+    result?.requestId
+  )
   const actionLabel = isStreaming
     ? t('message.tools.sessionSend.sending')
     : status === 'cancelled'
       ? t('message.tools.cancelled')
-      : hasError || status === 'error'
+      : hasError || status === 'error' || isLiveDeliveryFailed(liveDelivery)
         ? t('message.tools.error')
         : t('message.tools.sessionSend.sent')
 
@@ -78,30 +111,11 @@ function SessionSendBody({ input, output, hasError = false }: SessionSendProps) 
   const result = parseSessionSendResult(output)
   const originSessionId = result?.originSessionId ?? result?.delivery?.sender?.sessionId
   const requestId = result?.requestId
-  const { data: live } = useSWR(
-    originSessionId && requestId ? ['agent-delivery', originSessionId, requestId] : null,
-    () =>
-      ipcApi
-        .request('ai.agent.delivery.read', { originSessionId: originSessionId!, requestId: requestId! })
-        // A deleted row can never come back: report it as an explicit miss so
-        // the card stops polling and keeps the frozen accept-time presentation.
-        // Other read errors keep SWR's default retry behavior for transient failures.
-        .catch((error: unknown) => {
-          if (isAgentDeliveryMissing(error)) return null
-          throw error
-        }),
-    // Keep polling failed deliveries: a retry from the target window flips them back to
-    // accepted, and a stopped cache would leave this card stale until remount or focus.
-    // Permanent failures the service refuses to retry stop polling instead.
-    {
-      refreshInterval: (snapshot) => (snapshot === null ? 0 : shouldPollSessionDelivery(snapshot?.delivery) ? 1000 : 0)
-    }
-  )
-  const liveDelivery = live?.delivery
+  const liveDelivery = useLiveDelivery(originSessionId, requestId)
   // A failed outcome outranks the row status: a consumed row reporting the
   // target's failure is still a failure, not a completed send.
   const liveStatus = liveDelivery?.outcome === 'failed' ? 'failed' : (liveDelivery?.status ?? result?.status)
-  const isLiveFailed = liveDelivery?.status === 'failed' || liveDelivery?.outcome === 'failed'
+  const isLiveFailed = isLiveDeliveryFailed(liveDelivery)
   const targetSessionName = result
     ? result.delivery?.receiverSnapshot?.sessionName?.trim() || t('message.tools.sessionCreate.untitled')
     : undefined

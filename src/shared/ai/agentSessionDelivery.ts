@@ -96,6 +96,14 @@ export interface AgentDelegationSnapshot {
   approvals: Array<{ approvalId: string; toolCallId: string; toolName: string; input: Record<string, unknown> }>
 }
 
+/**
+ * Failure codes that prove the target turn already ran past admission: they
+ * are only recorded when finalizing a claimed (`delivering`) request. Rows
+ * carrying them must not use the pre-admission headline or offer retry, even
+ * when they predate `admittedBeforeFailure` provenance.
+ */
+export const DELIVERY_ERROR_CODES_PROVING_POST_ADMISSION_FAILURE = ['TARGET_EXECUTION_FAILED'] as const
+
 /** Live read model for a `session_send` (or any non-delegation) delivery, polled by the sender card. */
 export interface AgentSessionDeliveryReadSnapshot {
   requestId: string
@@ -146,7 +154,8 @@ export const DELIVERY_ERROR_CODES_REQUIRING_PRE_ADMISSION_PROOF = [
  * Whether a failed delivery carries proof it never ran past admission, so a
  * retry cannot execute the input twice. New rows record `admittedBeforeFailure`
  * explicitly; legacy rows without provenance only carry implicit proof when
- * their error code can solely occur before admission.
+ * their error code can solely occur before admission. Codes that can only be
+ * recorded when finalizing an admitted turn prove the opposite.
  */
 export function hasPreAdmissionFailureProof(
   delivery?: {
@@ -159,6 +168,7 @@ export function hasPreAdmissionFailureProof(
   if (delivery.admittedBeforeFailure === false) return true
   const code = delivery.error?.code ?? null
   if (!code) return true
+  if ((DELIVERY_ERROR_CODES_PROVING_POST_ADMISSION_FAILURE as readonly string[]).includes(code)) return false
   return !(DELIVERY_ERROR_CODES_REQUIRING_PRE_ADMISSION_PROOF as readonly string[]).includes(code)
 }
 

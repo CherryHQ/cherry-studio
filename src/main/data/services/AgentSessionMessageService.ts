@@ -4494,7 +4494,15 @@ export class AgentSessionMessageService {
           .set({
             deliveryStatus: 'consumed',
             deliveryTurnRef: null,
-            delivery: { ...request.delivery, outcome, error, statusAt: new Date().toISOString() }
+            delivery: {
+              ...request.delivery,
+              outcome,
+              error,
+              // Finalization only runs for claimed (`delivering`) requests, so a
+              // failure recorded here postdates admission.
+              ...(outcome === 'failed' ? { admittedBeforeFailure: true } : {}),
+              statusAt: new Date().toISOString()
+            }
           })
           .where(eq(sessionMessagesTable.id, request.id))
           .run()
@@ -4535,6 +4543,9 @@ export class AgentSessionMessageService {
                 ...request.delivery,
                 outcome: 'failed',
                 error: { code: 'CALLER_SESSION_DELETED', message: 'Caller Session was deleted' },
+                // The target turn ran before the caller disappeared, so a retry
+                // would run the input twice.
+                admittedBeforeFailure: true,
                 statusAt: new Date().toISOString()
               }
             })
@@ -4577,7 +4588,15 @@ export class AgentSessionMessageService {
         .set({
           deliveryStatus: 'consumed',
           deliveryTurnRef: null,
-          delivery: { ...request.delivery, outcome, error, statusAt: new Date().toISOString() }
+          delivery: {
+            ...request.delivery,
+            outcome,
+            error,
+            // Finalization only runs for claimed (`delivering`) requests, so a
+            // failure recorded here postdates admission.
+            ...(outcome === 'failed' ? { admittedBeforeFailure: true } : {}),
+            statusAt: new Date().toISOString()
+          }
         })
         .where(eq(sessionMessagesTable.id, request.id))
         .run()

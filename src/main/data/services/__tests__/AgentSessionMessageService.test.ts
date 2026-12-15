@@ -2298,6 +2298,49 @@ describe('AgentSessionMessageService', () => {
       expect(JSON.stringify(result)).not.toContain('private stack')
     })
 
+    it('records admission provenance when finalizing an admitted execution failure', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-a', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'none'
+      })
+      agentSessionMessageService.saveMessage({
+        sessionId: 'target',
+        message: {
+          id: ASSISTANT_MESSAGE_ID,
+          role: 'assistant',
+          status: 'error',
+          data: { parts: [{ type: 'data-error', data: { message: 'boom' } }] }
+        }
+      })
+      agentSessionMessageService.transitionSessionDelivery('target', request.id, 'delivering', {
+        expected: ['accepted'],
+        turnRef: ASSISTANT_MESSAGE_ID
+      })
+
+      agentSessionMessageService.finalizeSessionDelivery({
+        requestSessionId: 'target',
+        requestMessageId: request.id,
+        assistantMessageId: ASSISTANT_MESSAGE_ID,
+        outcome: 'failed'
+      })
+
+      // The finalized shape is what the failure notice renders: a consumed row
+      // reporting the target failure. The provenance flag keeps it from
+      // claiming the target never ran.
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'consumed',
+        outcome: 'failed',
+        error: { code: 'TARGET_EXECUTION_FAILED', message: 'boom' },
+        admittedBeforeFailure: true
+      })
+    })
+
     it('does not write a completion result to a trashed caller when finalizing', async () => {
       await seedAgent('agent-a', 'Agent A')
       await seedAgent('agent-b', 'Agent B')

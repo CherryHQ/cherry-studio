@@ -65,7 +65,7 @@ function renderCards(toolCalls: ToolCallView[]) {
 }
 
 function sendTarget(requestId: string) {
-  return toolResponse('session_send', {
+  return toolView('session_send', {
     ok: true,
     requestId,
     originSessionId: 'session-1',
@@ -232,7 +232,7 @@ describe('SessionResultCards', () => {
       }
     })
     renderCards([
-      toolResponse('session_send', {
+      toolView('session_send', {
         ok: true,
         requestId: 'request-failed-card',
         originSessionId: 'session-1',
@@ -283,7 +283,7 @@ describe('SessionResultCards', () => {
     render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryInterval: 10 }}>
         <MessagePartsScopeProvider messageId="message-1" parts={[]}>
-          <SessionResultCards toolResponses={[sendTarget('request-deleted')]} />
+          <SessionResultCards toolCalls={[sendTarget('request-deleted')]} />
         </MessagePartsScopeProvider>
       </SWRConfig>
     )

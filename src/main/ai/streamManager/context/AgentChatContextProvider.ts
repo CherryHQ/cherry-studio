@@ -197,7 +197,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       throw new AgentSessionDeliveryRoutingError(
         'TARGET_UNAVAILABLE',
         req.agentDeliveryMessage
-          ? `${agentLabel} has no default model configured (deliveries use the agent default)`
+          ? `${agentLabel} has no model configured (deliveries use the target session model or the agent default)`
           : useAgentDefaultModel && session.model
             ? `${agentLabel} has no model configured (scheduled runs use the agent default)`
             : `${agentLabel} has no model configured`

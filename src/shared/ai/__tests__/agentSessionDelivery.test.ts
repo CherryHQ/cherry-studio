@@ -22,6 +22,22 @@ describe('hasPreAdmissionFailureProof', () => {
     }
   })
 
+  it('denies failures whose code proves the turn already ran, even without provenance', () => {
+    expect(hasPreAdmissionFailureProof({ error: { code: 'TARGET_EXECUTION_FAILED' } })).toBe(false)
+    expect(
+      hasPreAdmissionFailureProof({ error: { code: 'TARGET_EXECUTION_FAILED' }, admittedBeforeFailure: null })
+    ).toBe(false)
+    expect(
+      hasPreAdmissionFailureProof({ error: { code: 'TARGET_EXECUTION_FAILED' }, admittedBeforeFailure: true })
+    ).toBe(false)
+  })
+
+  it('lets explicit pre-admission proof win over a post-admission code', () => {
+    expect(
+      hasPreAdmissionFailureProof({ error: { code: 'TARGET_EXECUTION_FAILED' }, admittedBeforeFailure: false })
+    ).toBe(true)
+  })
+
   it('allows legacy failures whose code can only predate admission', () => {
     expect(hasPreAdmissionFailureProof({ error: { code: 'TARGET_UNAVAILABLE' } })).toBe(true)
     expect(hasPreAdmissionFailureProof({ error: { code: 'SENDER_FORBIDDEN' } })).toBe(true)
