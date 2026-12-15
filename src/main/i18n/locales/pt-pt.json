@@ -294,7 +294,7 @@
   "dialog.select_folder": "Selecionar Pasta",
   "dialog.word_document": "Documento do Word",
   "file_processing.errors.document_size_limit_exceeded": "O serviço atual de análise de documentos requer ficheiros menores que {{maxSize}}. Comprima ou divida este ficheiro e adicione-o novamente.",
-  "file_processing.errors.local_ocr_model_not_downloaded": "O modelo de OCR local ainda não foi transferido. Transfira-o em Configurações → Modelos Locais → OCR Local e, em seguida, selecione «Reindexar». As definições de idioma do OCR do sistema não afetam a análise local de documentos, que utiliza o modelo PaddleOCR.",
+  "file_processing.errors.local_ocr_model_not_downloaded": "O modelo de OCR local ainda não foi descarregado. Em Configurações → Modelos Locais → OCR Local, clique em «Descarregar» e, em seguida, selecione «Reindexar». As definições de idioma do OCR do sistema não afetam a análise local de documentos, que utiliza o modelo PaddleOCR.",
   "file_processing.errors.open_mineru_endpoint_changed": "O endereço do servidor Open MinerU foi alterado. Volte a processar o documento para utilizar o novo servidor.",
   "file_processing.errors.open_mineru_invalid_response": "O Open MinerU devolveu uma resposta inválida ou não suportada.",
   "file_processing.errors.open_mineru_request_failed": "O pedido ao Open MinerU falhou (HTTP {{status}}). Verifique o endereço do servidor e a chave API.",
