@@ -82,7 +82,7 @@ import { CHERRYIN_GEMINI_MODALITY_VERSION, getDefaultProviderBilling } from '@sh
 import { createAnalyticsHook } from './hooks/analyticsHook'
 import { createAiUsagePlugin } from './hooks/billingHook'
 import { resolveAttachmentBudget } from './messages/attachmentBudget'
-import { materializeCurrentPastedText, prepareChatMessages } from './messages/attachmentRouting'
+import { collectFileAttachments, materializeCurrentPastedText, prepareChatMessages } from './messages/attachmentRouting'
 import { resolveMediaCapabilities, resolveToolResultMediaCapabilities } from './messages/messageCapabilities'
 import { applyHttpTrace } from './observability'
 import { resolveProviderAiSdkConfig } from './provider/config'
@@ -896,12 +896,27 @@ export class AiService extends BaseService {
 
     const mediaCapabilities = resolveMediaCapabilities(model)
 
-    // Current Astra pastes are prompt text. Price them before dividing the remaining space among files.
-    let messages = request.messages ?? []
-    const budgetAttachments = fileAttachments.length > 0 && request.contextOwner !== 'caller'
-    if (budgetAttachments && normalizeModelId(getRawModelId(model)) === 'gpt-6-3-astra') {
-      messages = await materializeCurrentPastedText(messages, fileAttachments, signal)
-    }
+    const rawMessages = request.messages ?? []
+    const ownsContext = request.contextOwner !== 'caller'
+    const { messages, pastedBytes } =
+      ownsContext && fileAttachments.length > 0 && normalizeModelId(getRawModelId(model)) === 'gpt-6-3-astra'
+        ? await materializeCurrentPastedText(rawMessages, fileAttachments, signal)
+        : { messages: rawMessages, pastedBytes: 0 }
+
+    // Price raw messages so long pastes never enter synchronous BPE. UTF-8 bytes bound their token cost.
+    const needsAttachmentBudget =
+      ownsContext && (pastedBytes > 0 ? collectFileAttachments(messages).length > 0 : fileAttachments.length > 0)
+    const rawBudget = needsAttachmentBudget
+      ? await resolveAttachmentBudget({
+          provider,
+          model,
+          system,
+          tools,
+          maxOutputTokens: options.maxOutputTokens,
+          messages: rawMessages,
+          mediaCapabilities
+        })
+      : undefined
 
     // Route attachments: native files stay inline, non-native become capped text
     // (always visible — never gated on the model calling read_file). The cap is
@@ -910,19 +925,10 @@ export class AiService extends BaseService {
       attachments: fileAttachments,
       nativeSupport: nativeFileSupport,
       isToolCapable: isFunctionCallingModel(model),
-      // A caller that owns its context (the gateway) manages its own window;
-      // reshaping its attachments against ours would be guesswork.
-      budget: budgetAttachments
-        ? ((await resolveAttachmentBudget({
-            provider,
-            model,
-            system,
-            tools,
-            maxOutputTokens: options.maxOutputTokens,
-            messages,
-            mediaCapabilities
-          })) ?? undefined)
-        : undefined,
+      budget:
+        rawBudget && pastedBytes > 0
+          ? { tokens: Math.max(0, rawBudget.tokens - pastedBytes) }
+          : (rawBudget ?? undefined),
       signal
     })
 

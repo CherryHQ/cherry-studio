@@ -130,12 +130,13 @@ export async function materializeCurrentPastedText(
   messages: UIMessage[],
   attachments: readonly FileAttachmentRef[],
   signal: AbortSignal
-): Promise<UIMessage[]> {
+): Promise<{ messages: UIMessage[]; pastedBytes: number }> {
   // Served Chat history ends at the submitted user row. The request ID belongs to its assistant reply.
   const current = messages.at(-1)
-  if (current?.role !== 'user') return messages
+  if (current?.role !== 'user') return { messages, pastedBytes: 0 }
 
   const tokenIds = collectComposerFileTokenIds(current)
+  let pastedBytes = 0
   const parts = current.parts.slice()
   for (const [index, part] of parts.entries()) {
     if (part.type !== 'file') continue
@@ -156,9 +157,11 @@ export async function materializeCurrentPastedText(
         i18nKey: 'pasted_text_unreadable'
       })
     }
-    parts[index] = attachmentText(handle, body)
+    const paste = attachmentText(handle, body)
+    pastedBytes += Buffer.byteLength(paste.text, 'utf8')
+    parts[index] = paste
   }
-  return [...messages.slice(0, -1), { ...current, parts }]
+  return { messages: pastedBytes ? [...messages.slice(0, -1), { ...current, parts }] : messages, pastedBytes }
 }
 
 export interface PrepareChatContext {

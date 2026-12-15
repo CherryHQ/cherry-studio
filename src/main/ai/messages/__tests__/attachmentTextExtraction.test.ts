@@ -87,11 +87,15 @@ describe('extractDocumentText — dispatch on entry ext, bytes via FileManager.r
       providerMetadata: { cherry: { fileEntryId: 'paste', composerFileKind: 'pasted-text' } }
     }
     const readPaste = async () => {
-      const [message] = await materializeCurrentPastedText(
+      const {
+        messages: [message],
+        pastedBytes
+      } = await materializeCurrentPastedText(
         [{ id: 'current', role: 'user', parts: [paste] }],
         [],
         new AbortController().signal
       )
+      expect(pastedBytes).toBe(Buffer.byteLength(expected.text, 'utf8'))
       return message.parts[0]
     }
     const expected = { type: 'text', text: `Attached file "paste.txt":\n${text}` }

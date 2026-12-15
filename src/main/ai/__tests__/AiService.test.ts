@@ -279,7 +279,7 @@ const { listModels: listModelsFromProviderActual } =
 const { AiService, imageInputEntryParams, resolveGeneratedImageMediaType, resolveRequiredNativeFileSupport } =
   await import('../AiService')
 const { Agent } = await import('../runtime/aiSdk')
-const { collectFileAttachments } = await import('../messages/attachmentRouting')
+const routing = await import('../messages/attachmentRouting')
 const extraction = await import('../messages/attachmentTextExtraction')
 const budget = await import('../messages/attachmentBudget')
 const { messageService } = await import('@main/data/services/MessageService')
@@ -683,11 +683,12 @@ describe('AiService', () => {
     function setup(
       apiModelId = 'openai/gpt-6.3-astra',
       contextWindow?: number,
-      parts?: NonNullable<AiStreamRequest['messages']>[number]['parts']
+      parts?: NonNullable<AiStreamRequest['messages']>[number]['parts'],
+      includeHistory = true
     ) {
       const service = createService()
       const messages: NonNullable<AiStreamRequest['messages']> = [
-        { id: 'history', role: 'user', parts: [file('old')] },
+        ...(includeHistory ? [{ id: 'history', role: 'user' as const, parts: [file('old')] }] : []),
         {
           id: 'current',
           role: 'user',
@@ -706,12 +707,12 @@ describe('AiService', () => {
       vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
         sdkConfig: { providerId: 'openai', providerSettings: {}, modelId: apiModelId },
         provider: makeProvider({ id: 'openai' }),
-        model: makeModel({ apiModelId, contextWindow }),
+        model: makeModel({ apiModelId, contextWindow, endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES] }),
         plugins: [],
         options: {},
         hookParts: [],
         nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
-        fileAttachments: collectFileAttachments(messages)
+        fileAttachments: routing.collectFileAttachments(messages)
       })
       const extract = vi.spyOn(extraction, 'extractDocumentText').mockImplementation(async (id) => body + id)
       const stream = vi.spyOn(Agent.prototype, 'stream').mockReturnValue(new ReadableStream())
@@ -741,13 +742,50 @@ describe('AiService', () => {
       expect(current.parts).toHaveLength(4)
       expect(current.parts[3]).toMatchObject({ text: expect.stringContaining('[Truncated') })
       expect(history.parts[0]).toMatchObject({ text: expect.stringContaining('[Truncated') })
-      expect(price.mock.calls[0][0].messages[1].parts).toEqual([
-        ...expected,
-        file('ordinary', false),
-        file('removed', true, 'removed')
-      ])
+      expect(price.mock.calls[0][0].messages).toEqual(messages)
       expect(messages[1].parts[0]).toEqual(file('first'))
       expect(extract).toHaveBeenCalledTimes(4)
+    })
+
+    it('streams a 100k Astra paste without pricing attachments when no files remain', async () => {
+      const { send, stream, extract } = setup('gpt-6.3-astra', 1_050_000, [file('paste')], false)
+      const paste = 'A'.repeat(100_000)
+      extract.mockResolvedValueOnce(paste)
+      const price = vi.spyOn(budget, 'resolveAttachmentBudget')
+
+      await send()
+
+      expect(stream.mock.calls[0][0][0].parts).toEqual([
+        { type: 'text', text: `Attached file "pasted_text.txt":\n${paste}` }
+      ])
+      expect(price).not.toHaveBeenCalled()
+    })
+
+    it('reserves UTF-8 bytes for a 100k Astra paste without sending it to o200k alongside an ordinary file', async () => {
+      const { send, stream, extract } = setup(
+        'gpt-6.3-astra',
+        1_050_000,
+        [file('paste'), file('ordinary', false)],
+        false
+      )
+      const paste = 'A'.repeat(100_000)
+      const text = `Attached file "pasted_text.txt":\n${paste}`
+      extract.mockResolvedValueOnce(paste)
+      const { loadGptO200kTokenizer } = await import('../tokens/textTokenizer')
+      const count = vi.spyOn(await loadGptO200kTokenizer(), 'count')
+      const price = vi.spyOn(budget, 'resolveAttachmentBudget')
+      const prepare = vi.spyOn(routing, 'prepareChatMessages')
+
+      await send()
+
+      const [current] = stream.mock.calls[0][0]
+      expect(current.parts[0]).toEqual({ type: 'text', text })
+      expect(current.parts[1]).toMatchObject({ text: expect.stringContaining(body + 'ordinary') })
+      expect(count).toHaveBeenCalled()
+      expect(count.mock.calls.some(([input]) => input.includes(paste))).toBe(false)
+      const rawBudget = await price.mock.results[0].value
+      expect(rawBudget.tokens).toBeGreaterThan(Buffer.byteLength(text, 'utf8'))
+      expect(prepare.mock.calls[0][1].budget).toEqual({ tokens: rawBudget.tokens - Buffer.byteLength(text, 'utf8') })
     })
 
     it('keeps the active Astra paste complete when it exhausts the ordinary attachment budget', async () => {
