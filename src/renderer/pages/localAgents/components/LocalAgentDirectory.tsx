@@ -695,6 +695,7 @@ export function LocalAgentDetails({
     message?: string
     ok: boolean
     modelRefreshFailed?: boolean
+    structuredFailure?: boolean
     installRetry?: { targetVersion?: string; systemOnly?: boolean }
   }>({ ok: false })
   const clearResult = () => setResult(({ ok }) => ({ ok }))
@@ -882,6 +883,7 @@ export function LocalAgentDetails({
       if (response.ok) setConnection(undefined)
       setResult({
         ok: response.ok,
+        structuredFailure: response.ok ? undefined : true,
         installRetry: response.ok ? undefined : { targetVersion, systemOnly },
         message: response.ok
           ? `${t(targetVersion ? 'code.upgrade_success' : 'local_agents.install_success')}\n${response.path}`
@@ -930,6 +932,7 @@ export function LocalAgentDetails({
       })
       setResult({
         ok: response.ok,
+        structuredFailure: response.ok ? undefined : true,
         installRetry: response.ok ? undefined : result.installRetry,
         message: response.ok
           ? t('local_agents.uninstall_success')
@@ -1065,7 +1068,14 @@ export function LocalAgentDetails({
     }
   }
   const feedbackMessage = result.message
-  const classifiedError = feedbackMessage ? classifyLocalAgentError(feedbackMessage) : undefined
+  // Structured install/uninstall failures already carry the offending path and
+  // corrective guidance; they bypass auth classification so a managed path
+  // containing words like "auth required" never renders as a sign-in prompt.
+  const classifiedError = feedbackMessage
+    ? result.structuredFailure
+      ? { kind: 'unknown' as const, message: feedbackMessage }
+      : classifyLocalAgentError(feedbackMessage)
+    : undefined
   const executablePath = initial.executableOverride ?? detectedPath ?? preset?.executable ?? ''
   const splitIndex = Math.max(0, executablePath.lastIndexOf('/'), executablePath.lastIndexOf('\\'))
   const needsAuthentication = !result.ok && classifiedError?.kind === 'authentication'

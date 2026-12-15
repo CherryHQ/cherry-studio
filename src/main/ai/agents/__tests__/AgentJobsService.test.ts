@@ -304,6 +304,30 @@ describe('AgentJobsService', () => {
     expect(scheduler.has(`schedule:${task.id}`)).toBe(true)
   })
 
+  it('restores an archived preset with edited launch settings and browser policy', async () => {
+    const id = 'agent-preset-restore'
+    dbh.db.insert(agentTable).values({ id, type: 'local', name: 'Preset Kilo', instructions: '', orderKey: id }).run()
+    application.get('DbService').withWriteTx((tx) =>
+      agentProviderService.setBindingTx(tx, id, {
+        presetId: 'kilo',
+        enabled: true,
+        args: [],
+        env: {}
+      })
+    )
+    await lifecycle.archiveAgent(id, { archiveSessions: true })
+
+    const settings = { args: ['edited-arg'], env: { EDITED: '1' }, browserControl: 'disabled' as const }
+    const restored = await lifecycle.restoreAgent(id, settings)
+
+    expect(restored.id).toBe(id)
+    expect(restored.localRuntime).toMatchObject({ ...settings, presetId: 'kilo', enabled: true })
+    // Read back from storage: reintroducing the preset rejection or dropping
+    // browser policy during persistence must fail this test.
+    const stored = agentProviderService.getBinding(id)
+    expect(stored).toMatchObject({ ...settings, presetId: 'kilo', enabled: true })
+  })
+
   it('refreshes workspace visibility after task creation, workspace changes and deletion', async () => {
     const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/heartbeat-task-visibility')
     agentSessionService.create(

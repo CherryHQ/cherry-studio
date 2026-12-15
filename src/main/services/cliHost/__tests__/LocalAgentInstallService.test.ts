@@ -620,16 +620,16 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
   })
 
-  it('holds registry-installed agents such as opencode to the same managed-environment policy', async () => {
+  it('holds registry-resolved npm agents to the same managed-environment policy', async () => {
     const managedTarget = path.join(application.getPath('feature.binary.data'), 'npm')
     state.target = managedTarget
     vi.mocked(fetch).mockResolvedValueOnce({
       ok: true,
       json: async () => ({
-        agents: [{ id: 'opencode', distribution: { npx: { package: 'opencode-ai' } } }]
+        agents: [{ id: 'kilo', distribution: { npx: { package: '@kilocode/cli' } } }]
       })
     } as never)
-    expect(await new LocalAgentInstallService().install('opencode')).toEqual({
+    expect(await new LocalAgentInstallService().install('kilo')).toEqual({
       ok: false,
       reason: 'managed_runtime',
       manager: 'npm',

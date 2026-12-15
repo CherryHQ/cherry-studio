@@ -149,16 +149,20 @@ export class AgentLifecycleService extends BaseService {
           const archiveHold = this.acquireWorkspaceArchiveHold(workspaces)
           try {
             await this.settlePendingWorkspaceArchives(workspaces)
-            const { agent, scheduleIds, restoredSessionIds } = await agentWorkspaceStorageService.restoreWorkspaces(
-              workspaces,
-              () => {
+            const { agent, scheduleIds, restoredSessionIds, clearedLocalModelSessionIds } =
+              await agentWorkspaceStorageService.restoreWorkspaces(workspaces, () => {
                 const settings = launchSettings && protectLocalAgentEnvironment(launchSettings, agentId)
                 return application.get('DbService').withWriteTx((tx) => {
-                  const { agent, restoredSessionIds } = agentService.restoreAgentTx(tx, agentId, settings)
+                  const { agent, restoredSessionIds, clearedLocalModelSessionIds } = agentService.restoreAgentTx(
+                    tx,
+                    agentId,
+                    settings
+                  )
                   const enabled = agent.type !== 'local' || agent.localRuntime?.enabled
                   return {
                     agent,
                     restoredSessionIds,
+                    clearedLocalModelSessionIds,
                     scheduleIds: agentTaskService.setOwnerStateTx(
                       tx,
                       agentId,
@@ -167,14 +171,16 @@ export class AgentLifecycleService extends BaseService {
                     ).scheduleIds
                   }
                 })
-              }
-            )
+              })
             // Cancel the queued packs only after activation committed (see
             // restoreSession; issue #21645).
             await this.cancelQueuedWorkspaceArchives(workspaces, 'Workspace restored before its archive ran')
             this.syncSchedules(scheduleIds)
             application.get('ChannelManager').reconcileAgent(agentId)
             agentSessionService.notifyReadModelChange(restoredSessionIds, 'membership')
+            if (clearedLocalModelSessionIds.length > 0) {
+              agentSessionService.notifyReadModelChange(clearedLocalModelSessionIds, 'projection')
+            }
             agentService.notifyReadModelChange([agentId], 'membership')
             return agent
           } finally {

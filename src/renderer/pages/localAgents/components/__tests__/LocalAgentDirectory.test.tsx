@@ -923,6 +923,26 @@ describe('local agent settings navigation', () => {
     }
   )
 
+  it('preserves managed-install guidance when the managed path contains auth-like words', async () => {
+    const managedTarget = 'C:\\Company auth required\\npm'
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect') return [{ presetId: 'claude', source: 'none' }] as never
+      if (route === 'ai.local_agents.install')
+        return { ok: false, reason: 'managed_runtime', manager: 'npm', detail: managedTarget }
+      return { models: [] }
+    })
+    const user = userEvent.setup()
+    render(<LocalAgentDirectory />)
+
+    await user.click(await screen.findByRole('button', { name: '安装' }))
+    const feedbacks = await screen.findAllByRole('status')
+    const feedback = feedbacks.find((el) => el.textContent?.includes('Company auth required'))
+    expect(feedback).toBeDefined()
+    expect(feedback).toHaveTextContent(managedTarget)
+    expect(feedback?.textContent).not.toContain('Sign in to continue')
+    expect(feedback?.textContent).not.toContain('请先登录')
+  })
+
   it.each([true, false])('opens the selected local agent only when enabled: %s', async (enabled) => {
     publishAgent(localAgent('Claude Code', { presetId: 'claude', enabled }, 'local-claude'))
     render(<LocalAgentDirectory />)

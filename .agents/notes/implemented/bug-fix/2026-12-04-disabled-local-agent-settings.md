@@ -8,7 +8,7 @@ English | [中文](2026-12-04-disabled-local-agent-settings.zh.md)
 
 Disabling a preset local agent archives its Agent row. The Agent Services details view then disabled the Advanced settings entry for archived presets and refused to open the editor, so a disabled agent could not be restored from settings and its detected CLI could not be uninstalled there. Users read this as bundled Claude Code, Codex, and Cursor agents that can neither be enabled nor removed (CherryHQ/cherry-studio#26052).
 
-Separately, installing Pi, Kimi, and other npm/uv agents failed with a managed-environment error that named no path and no corrective step, while opencode installed through the same policy into the system environment.
+Separately, installing Pi, Kimi, and other npm/uv agents failed with a managed-environment error that named no path and no corrective step.
 
 ## Decision
 
@@ -26,6 +26,6 @@ Preset rows remain permanent; disabling archives the Agent and uninstall removes
 
 ## Verification
 
-- Regression — `pnpm test:main src/main/services/codeCli/__tests__/LocalAgentInstallService.test.ts -t "managed"`: 8 pass, covering the managed global-prefix (`managed_runtime`), managed manager-command (`managed_executable`), and opencode-registry cases, each reporting the managed path as `detail`.
+- Regression — `pnpm test:main src/main/services/codeCli/__tests__/LocalAgentInstallService.test.ts -t "managed"`: 8 pass, covering the managed global-prefix (`managed_runtime`), managed manager-command (`managed_executable`), and registry-resolved npm cases, each reporting the managed path as `detail`. Binary-only registry entries (e.g. production OpenCode) take the binary route before the npm/uv guard by design.
 - Regression — `pnpm test:renderer src/renderer/pages/code/components/__tests__/LocalAgentDirectory.test.tsx -t "archived agent"` (2 pass), `-t "restores an archived preset agent with edited launch settings via Enable"` (1 pass), and `-t "keeps uninstall reachable for a disabled preset agent"` (1 pass): the settings entry stays enabled for an archived preset agent, the dialog opens, Enable restores with edited launch settings, and Uninstall is offered when a CLI path is detected.
 - `pnpm i18n:check`, `pnpm typecheck:node`, `pnpm typecheck:web`, oxlint/ESLint/oxfmt on the touched files: clean.

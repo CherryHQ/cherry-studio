@@ -8,7 +8,7 @@ Status: implemented
 
 禁用一个预设的本地智能体会归档其 Agent 记录。此后智能体服务详情页会禁用已归档预设的高级设置入口并拒绝打开编辑器，导致已禁用的智能体无法从设置中恢复，其已检测到的 CLI 也无法在设置中卸载。用户将其理解为内置的 Claude Code、Codex 和 Cursor 智能体既不能启用也不能删除（CherryHQ/cherry-studio#26052）。
 
-另外，安装 Pi、Kimi 等 npm/uv 智能体时，托管环境错误既没有给出具体路径，也没有说明纠正步骤，而 opencode 走同一策略安装到了系统环境。
+另外，安装 Pi、Kimi 等 npm/uv 智能体时，托管环境错误既没有给出具体路径，也没有说明纠正步骤。
 
 ## Decision
 
@@ -26,6 +26,6 @@ Status: implemented
 
 ## Verification
 
-- Regression — `pnpm test:main src/main/services/codeCli/__tests__/LocalAgentInstallService.test.ts -t "managed"`：8 项通过，覆盖托管全局 prefix（`managed_runtime`）、托管包管理器命令（`managed_executable`）以及 opencode registry 三种情形，均返回带托管路径 `detail`。
+- Regression — `pnpm test:main src/main/services/codeCli/__tests__/LocalAgentInstallService.test.ts -t "managed"`：8 项通过，覆盖托管全局 prefix（`managed_runtime`）、托管包管理器命令（`managed_executable`）以及 registry 解析的 npm 三种情形，均返回带托管路径 `detail`。纯二进制 registry 条目（例如生产环境 OpenCode）按设计在 npm/uv 检查之前走二进制路径。
 - Regression — `pnpm test:renderer src/renderer/pages/code/components/__tests__/LocalAgentDirectory.test.tsx -t "archived agent"`（2 项通过）、`-t "restores an archived preset agent with edited launch settings via Enable"`（1 项通过）与 `-t "keeps uninstall reachable for a disabled preset agent"`（1 项通过）：已归档预设智能体的设置入口保持可用，对话框可打开，启用操作携带修改后的启动设置完成恢复，检测到 CLI 路径时提供卸载。
 - `pnpm i18n:check`、`pnpm typecheck:node`、`pnpm typecheck:web`，以及相关文件的 oxlint/ESLint/oxfmt：全部通过。
