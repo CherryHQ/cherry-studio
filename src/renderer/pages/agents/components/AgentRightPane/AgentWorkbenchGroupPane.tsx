@@ -1,6 +1,7 @@
 import { Icon } from '@iconify/react'
 import {
   Bot,
+  FileDiff,
   FolderOpen,
   GitBranch,
   Globe,
@@ -141,6 +142,12 @@ function getTabIconAndStatus(
         title: t('terminal.cleanup.unconfirmed'),
         path: tab.record.cwd,
         icon: <TriangleAlert className="size-3.5 shrink-0 text-warning" aria-hidden />
+      }
+    case 'changes':
+      return {
+        title: tab.label,
+        path: tab.label,
+        icon: <FileDiff className="size-3.5 shrink-0" aria-hidden />
       }
     case 'trace':
       return {

@@ -16,6 +16,8 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobTable } from '@data/db/schemas/job'
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { loggerService } from '@logger'
 import { BaseService } from '@main/core/lifecycle/BaseService'
@@ -1375,5 +1377,88 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     expect(existsSync(workspacePath(root, 'system'))).toBe(false)
     expect(existsSync(`${workspacePath(root, 'system')}.tar.gz`)).toBe(true)
     expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'system')).get()?.deletedAt).toBe(1)
+  })
+
+  it('launches user terminals in the bound workspace environment working directory and falls back to the workspace path otherwise', async () => {
+    const parentDir = path.join(root, 'parent-workspace')
+    const envDir = path.join(root, 'env-worktree')
+    await mkdir(parentDir, { recursive: true })
+    await mkdir(envDir, { recursive: true })
+
+    const userWorkspace = agentWorkspaceService.findOrCreateByPath(parentDir)
+    const environment = dbh.db.transaction((tx) =>
+      agentWorkspaceEnvironmentService.createTx(tx, {
+        workspaceId: userWorkspace.id,
+        path: envDir,
+        name: 'feat-env',
+        pluginId: 'plugin.vcs',
+        provisionerId: 'worktree',
+        provisionerStateJson: '{}'
+      })
+    )
+
+    const envSession = agentSessionService.create({
+      agentId: 'agent',
+      name: 'Env Session',
+      workspace: { type: 'user', workspaceId: userWorkspace.id }
+    })
+    agentSessionService.setEnvironment(envSession.id, environment.id)
+
+    const plainSession = agentSessionService.create({
+      agentId: 'agent',
+      name: 'Plain Session',
+      workspace: { type: 'user', workspaceId: userWorkspace.id }
+    })
+
+    const originalTerminal = application.get('TerminalService')
+    const createUserTerminal = vi.fn(
+      async (
+        _conversationId: string,
+        _cwd: string,
+        _shell: 'default' | 'bash' | 'powershell',
+        _replayKey: string,
+        _workspaceRevision: number,
+        prepare: () => Promise<void>
+      ) => {
+        await prepare()
+        return { kind: 'rejected' as const, reason: 'closing' as const }
+      }
+    )
+    MockApplicationUtils.setService('TerminalService', {
+      ...originalTerminal,
+      workspaceRevision: vi.fn(() => 7),
+      createUserTerminal
+    })
+
+    try {
+      await lifecycle.createUserTerminal({ sessionId: envSession.id, shell: 'bash', operationId: 'op-env' })
+      expect(createUserTerminal).toHaveBeenNthCalledWith(
+        1,
+        envSession.id,
+        envDir,
+        'bash',
+        'op-env',
+        7,
+        expect.any(Function)
+      )
+
+      await lifecycle.createUserTerminal({ sessionId: plainSession.id, shell: 'bash', operationId: 'op-plain' })
+      expect(createUserTerminal).toHaveBeenNthCalledWith(
+        2,
+        plainSession.id,
+        parentDir,
+        'bash',
+        'op-plain',
+        7,
+        expect.any(Function)
+      )
+
+      await rm(envDir, { recursive: true, force: true })
+      await expect(
+        lifecycle.createUserTerminal({ sessionId: envSession.id, shell: 'bash', operationId: 'op-missing-env' })
+      ).rejects.toThrow(envDir)
+    } finally {
+      MockApplicationUtils.setService('TerminalService', originalTerminal)
+    }
   })
 })

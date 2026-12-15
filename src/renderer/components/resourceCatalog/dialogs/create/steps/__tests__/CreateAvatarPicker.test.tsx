@@ -44,7 +44,7 @@ const file = new File(['image'], 'avatar.png', { type: 'image/png' })
 const bytes = new Uint8Array([1, 2, 3])
 const framed = { x: 10, y: 20, width: 64, height: 64 }
 
-function Harness() {
+function Harness({ showQuickPresets = false }: { showQuickPresets?: boolean }) {
   const form = useForm<ResourceCreateWizardFormValues>({
     defaultValues: { avatar: '✨', avatarImage: null }
   })
@@ -52,7 +52,7 @@ function Harness() {
   const { dirtyFields } = useFormState({ control: form.control })
   return (
     <>
-      <CreateAvatarPicker form={form} fallbackAvatar="✨" portalContainer={null} />
+      <CreateAvatarPicker form={form} fallbackAvatar="✨" portalContainer={null} showQuickPresets={showQuickPresets} />
       <output data-testid="avatar">{avatar}</output>
       <output data-testid="image-bytes">{avatarImage ? Array.from(avatarImage.data).join(',') : 'none'}</output>
       <output data-testid="image-dirty">{String(Boolean(dirtyFields.avatarImage))}</output>
@@ -111,6 +111,16 @@ describe('CreateAvatarPicker', () => {
     await user.click(screen.getByRole('button', { name: 'Graduation cap' }))
     expect(screen.getByTestId('image-bytes')).toHaveTextContent('none')
     expect(screen.getByTestId('avatar')).toHaveTextContent('🎓')
+  })
+
+  it('outlines unselected quick color swatches so dark palette entries stay visible', () => {
+    render(<Harness showQuickPresets />)
+
+    const unselectedSwatch = screen.getByRole('button', {
+      name: 'library.config.dialogs.create.avatar_colors.ink'
+    })
+    expect(unselectedSwatch).toHaveAttribute('aria-pressed', 'false')
+    expect(unselectedSwatch).toHaveClass('border', 'border-foreground/40', 'focus-visible:border-ring')
   })
 
   it('keeps the emoji and reports why when the image cannot be prepared', async () => {

@@ -464,6 +464,56 @@ export function extractAcpFirstString(record: Record<string, unknown>, keys: rea
   return undefined
 }
 
+export function projectAcpSameFileDiffFallback(
+  tool: AcpToolCallState,
+  common: ReturnType<typeof commonAcpToolFields>,
+  filePath: string | undefined,
+  resolvedOutput: unknown
+): CanonicalToolCall | undefined {
+  const diffBlocks = mapAcpContentBlocks(tool, tool.content).filter(
+    (b): b is Extract<ToolContentBlock, { type: 'diff' }> => b.type === 'diff'
+  )
+  if (diffBlocks.length === 0) return undefined
+  if (diffBlocks.length > 1) {
+    const firstPath = diffBlocks[0].path
+    if (!diffBlocks.every((block) => block.path === firstPath)) return undefined
+    const targetPath = filePath ?? nonEmptyString(firstPath)
+    return {
+      kind: 'multi_edit',
+      ...common,
+      ...(targetPath && { filePath: targetPath }),
+      edits: diffBlocks.map((block) => ({
+        oldString: block.oldText ?? '',
+        newString: block.newText,
+        ...(block.oldStartLine !== undefined && { oldStartLine: block.oldStartLine }),
+        ...(block.newStartLine !== undefined && { newStartLine: block.newStartLine })
+      })),
+      ...(resolvedOutput !== undefined && { output: resolvedOutput })
+    }
+  }
+  const only = diffBlocks[0]
+  const targetPath = filePath ?? nonEmptyString(only.path)
+  if (only.oldText == null) {
+    return {
+      kind: 'write',
+      ...common,
+      ...(targetPath && { filePath: targetPath }),
+      content: only.newText,
+      ...(resolvedOutput !== undefined && { output: resolvedOutput })
+    }
+  }
+  return {
+    kind: 'edit',
+    ...common,
+    ...(targetPath && { filePath: targetPath }),
+    oldString: only.oldText,
+    newString: only.newText,
+    ...(only.oldStartLine !== undefined && { oldStartLine: only.oldStartLine }),
+    ...(only.newStartLine !== undefined && { newStartLine: only.newStartLine }),
+    ...(resolvedOutput !== undefined && { output: resolvedOutput })
+  }
+}
+
 export function resolveAcpShellFields(tool: AcpToolCallState, output?: unknown) {
   const resolvedOutput = output ?? tool.rawOutput ?? tool.content
   const blocks = mapAcpContentBlocks(
@@ -553,12 +603,43 @@ export function projectAcpToolCall(tool: AcpToolCallState, output?: unknown): Ca
 
   if (tool.kind === 'edit' && blocks.length === diffBlocks.length && diffBlocks.length === 1) {
     const only = diffBlocks[0]
+    if (only.oldText == null) {
+      return {
+        kind: 'write',
+        ...common,
+        filePath: only.path,
+        content: only.newText,
+        ...(resolvedOutput !== undefined && { output: resolvedOutput })
+      }
+    }
     return {
       kind: 'edit',
       ...common,
       filePath: only.path,
-      ...(only.oldText != null && { oldString: only.oldText }),
+      oldString: only.oldText,
       newString: only.newText,
+      ...(only.oldStartLine !== undefined && { oldStartLine: only.oldStartLine }),
+      ...(only.newStartLine !== undefined && { newStartLine: only.newStartLine }),
+      ...(resolvedOutput !== undefined && { output: resolvedOutput })
+    }
+  }
+
+  if (
+    tool.kind === 'edit' &&
+    blocks.length === diffBlocks.length &&
+    diffBlocks.length > 1 &&
+    diffBlocks.every((block) => block.path === diffBlocks[0].path)
+  ) {
+    return {
+      kind: 'multi_edit',
+      ...common,
+      filePath: diffBlocks[0].path,
+      edits: diffBlocks.map((block) => ({
+        oldString: block.oldText ?? '',
+        newString: block.newText,
+        ...(block.oldStartLine !== undefined && { oldStartLine: block.oldStartLine }),
+        ...(block.newStartLine !== undefined && { newStartLine: block.newStartLine })
+      })),
       ...(resolvedOutput !== undefined && { output: resolvedOutput })
     }
   }

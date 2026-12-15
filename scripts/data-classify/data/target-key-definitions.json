@@ -1664,7 +1664,7 @@
       "targetKey": "agent.workbench.config",
       "type": "PreferenceTypes.AgentWorkbenchConfig",
       "defaultValue": {
-        "order": ["files", "browser", "terminal", "trace"],
+        "order": ["files", "changes", "browser", "terminal", "trace"],
         "pinnedIds": [],
         "hiddenIds": [],
         "dockPosition": "right"

@@ -2,7 +2,7 @@ import type { AgentWorkbenchConfig, AgentWorkbenchDockPosition } from '@shared/d
 
 export const WORKBENCH_LAUNCHER_PANE_ID = 'workbench-launcher'
 
-export const WORKBENCH_BUILTIN_TOOL_IDS = ['files', 'browser', 'terminal', 'trace'] as const
+export const WORKBENCH_BUILTIN_TOOL_IDS = ['files', 'changes', 'browser', 'terminal', 'trace'] as const
 export type WorkbenchBuiltinToolId = (typeof WORKBENCH_BUILTIN_TOOL_IDS)[number]
 
 const WORKBENCH_BUILTIN_TOOL_SET = new Set<string>(WORKBENCH_BUILTIN_TOOL_IDS)

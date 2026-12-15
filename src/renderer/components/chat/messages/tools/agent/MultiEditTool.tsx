@@ -26,7 +26,9 @@ function MultiEditToolBody({ input }: { input?: MultiEditToolInput }) {
       filePath={input?.file_path}
       hunks={edits.map((edit) => ({
         oldString: edit.old_string,
-        newString: edit.new_string
+        newString: edit.new_string,
+        ...(edit.old_start_line !== undefined && { oldStartLine: edit.old_start_line }),
+        ...(edit.new_start_line !== undefined && { newStartLine: edit.new_start_line })
       }))}
     />
   )

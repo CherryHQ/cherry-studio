@@ -50,6 +50,7 @@ type Props = {
   isAgentToolFlowActive?: MessageListActions['isAgentToolFlowActive']
   openAgentToolFlow?: MessageListActions['openAgentToolFlow']
   openArtifactFile?: MessageListActions['openArtifactFile']
+  openDiffReview?: MessageListActions['openDiffReview']
   openBrowserUrl?: MessageListActions['openBrowserUrl']
   openExternalUrl?: MessageListActions['openExternalUrl']
   openDiagnosticReport?: MessageListActions['openDiagnosticReport']
@@ -85,6 +86,7 @@ const AgentSessionMessages = ({
   isAgentToolFlowActive,
   openAgentToolFlow,
   openArtifactFile,
+  openDiffReview,
   openBrowserUrl,
   openExternalUrl,
   openDiagnosticReport,
@@ -196,6 +198,7 @@ const AgentSessionMessages = ({
     isAgentToolFlowActive,
     openAgentToolFlow,
     openArtifactFile,
+    openDiffReview,
     openBrowserUrl,
     openExternalUrl,
     openDiagnosticReport,

@@ -24,7 +24,7 @@ import type {
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 
 const DEFAULT_CONFIG: AgentWorkbenchConfig = {
-  order: ['files', 'browser', 'terminal', 'trace'],
+  order: ['files', 'changes', 'browser', 'terminal', 'trace'],
   pinnedIds: [],
   hiddenIds: [],
   dockPosition: 'right'
@@ -517,7 +517,7 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
       terminalDockHintDismissed: true,
       hasMovedDock: true,
       tipsDisabled: false,
-      seenToolIds: ['files', 'browser', 'terminal', 'trace']
+      seenToolIds: ['files', 'changes', 'browser', 'terminal', 'trace']
     })
 
     render(<TestWorkbenchHarness />)
@@ -543,11 +543,11 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(config.order.indexOf('terminal')).toBeLessThan(config.order.indexOf('browser'))
 
     // Hide all tools -> auto-unpins everything, More menu stays reachable
-    for (const toolId of ['files', 'browser', 'terminal', 'trace']) {
+    for (const toolId of ['files', 'changes', 'browser', 'terminal', 'trace']) {
       await user.click(screen.getByTestId(`workbench-customize-visible-${toolId}`))
     }
     config = prefStore.getPref('agent.workbench.config') as AgentWorkbenchConfig
-    expect(config.hiddenIds).toEqual(['files', 'browser', 'terminal', 'trace'])
+    expect(config.hiddenIds).toEqual(['files', 'changes', 'browser', 'terminal', 'trace'])
     expect(config.pinnedIds).toEqual([])
     expect(screen.queryByTestId('agent-workbench-toolbar-divider')).not.toBeInTheDocument()
 
@@ -667,7 +667,7 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
       terminalDockHintDismissed: false,
       hasMovedDock: true,
       tipsDisabled: false,
-      seenToolIds: ['files', 'browser', 'terminal', 'trace']
+      seenToolIds: ['files', 'changes', 'browser', 'terminal', 'trace']
     })
     const third = render(<TestWorkbenchHarness />)
     await user.click(screen.getByTestId('agent-workbench-toggle'))
@@ -686,7 +686,7 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
       terminalDockHintDismissed: false,
       hasMovedDock: false,
       tipsDisabled: false,
-      seenToolIds: ['files', 'browser', 'terminal', 'trace']
+      seenToolIds: ['files', 'changes', 'browser', 'terminal', 'trace']
     })
     render(<TestWorkbenchHarness />)
     await user.click(screen.getByTestId('agent-workbench-toggle'))

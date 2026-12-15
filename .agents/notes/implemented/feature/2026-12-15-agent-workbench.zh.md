@@ -12,7 +12,7 @@ Status: implemented
 
 ### 打开工具
 
-会话详情保留为独立弹窗或内嵌卡片开关，其余四个入口合并为「工作台」。初次打开工作台时，右侧展示启动台网格，每个可用工具图标下方显示本地化名称。点击工具直接打开对应资源标签页；收起工作台后再展开，无需配置或教程即可回到已有资源。
+会话详情保留为独立弹窗或内嵌卡片开关，内置工具入口（文件、变更、浏览器、终端与 Trace）合并为「工作台」。初次打开工作台时，右侧展示启动台网格，每个可用工具图标下方显示本地化名称。点击工具直接打开对应资源标签页；收起工作台后再展开，无需配置或教程即可回到已有资源。
 
 | 控件 | 行为 |
 | --- | --- |
@@ -42,7 +42,7 @@ Status: implemented
 
 ### 单标签拖动与右底双窗格协同
 
-在 [ChatAppShell](../../../../src/renderer/components/chat/shell/ChatAppShell.tsx) 内，对话列（消息流、输入框与下方的 [BottomPaneHost](../../../../src/renderer/components/chat/shell/BottomPaneHost.tsx)）与 [RightPaneHost](../../../../src/renderer/components/chat/shell/RightPaneHost.tsx) 作为同一主工作区容器下可调节大小的兄弟节点共存。每个打开的资源标签实例（`files`、`file:...`、`browser:...`、`terminal:...`、`cleanup:...`、`trace`、`flow:...` 或插件面板）分别归属 `right` 或 `bottom` 组，不再共享全局单一面板位置。
+在 [ChatAppShell](../../../../src/renderer/components/chat/shell/ChatAppShell.tsx) 内，对话列（消息流、输入框与下方的 [BottomPaneHost](../../../../src/renderer/components/chat/shell/BottomPaneHost.tsx)）与 [RightPaneHost](../../../../src/renderer/components/chat/shell/RightPaneHost.tsx) 作为同一主工作区容器下可调节大小的兄弟节点共存。每个打开的资源标签实例（`files`、`changes`、`file:...`、`browser:...`、`terminal:...`、`cleanup:...`、`trace`、`flow:...` 或插件面板）分别归属 `right` 或 `bottom` 组，不再共享全局单一面板位置。
 
 | 操作或状态 | 右侧与底部窗格 | 悬浮工具栏 |
 | --- | --- | --- |
@@ -70,7 +70,7 @@ Status: implemented
 
 ### 职责与兼容性
 
-为 [agentRightPanelSlot](../../../../packages/plugin-sdk/src/ui/agent/index.ts) 扩展可选 `launcher` 元数据（本地化名称、图标、默认顺序）。[现有插件能力适配器](../../../../src/renderer/components/plugins/usePluginRightPanelCapabilities.tsx)将声明入口的插件与内置工具共同映射进启动台与自定义列表，复用既有就绪态、错误边界和权限校验；未声明元数据的贡献维持显式入口。资料页和经典右侧会话列表仍保持独立。
+为 [agentRightPanelSlot](../../../../packages/plugin-sdk/src/ui/agent/index.ts) 扩展可选 `launcher` 元数据（本地化名称、图标、默认顺序），并保留 `agentDiffSourceSlot` 与 `openDiffReview`。内置「变更」（`changes`，允许最大化）在工作台组窗格中渲染 `AgentChangesRightPanel` 时省略重复的 `RightPanelHeaderControls`，并将 `openDiffReview` 请求精准路由到其所在窗格组（`right` 或 `bottom`）。[现有插件能力适配器](../../../../src/renderer/components/plugins/usePluginRightPanelCapabilities.tsx)将声明入口的插件与内置工具共同映射进启动台与自定义列表，复用既有就绪态、错误边界和权限校验；未声明元数据的贡献维持显式入口。资料页和经典右侧会话列表仍保持独立。
 
 启动台顺序、固定 ID 列表、隐藏列表与引导状态存入 Preference（`agent.workbench.*`）；各会话标签分组分布与右宽/底高预设存入持久化 Cache（`ui.agent.workbench.tab_groups`）。[AgentBrowserRuntimeHost](../../../../src/renderer/components/AgentBrowserRuntimeHost.tsx)、[TerminalResourcesProvider](../../../../src/renderer/components/terminal/TerminalResourcesProvider.tsx) 与文件编辑草稿托管在双窗格之上，跨区移动不卸载组件、不重载网页、不强制写盘，同时继续遵循[实例身份规则](../../implemented/bug-fix/2026-10-31-right-panel-presentation-identity.md)。切换会话或停用插件导致资源失效时干净清理失效标签并收起空组，不误展旧页面；浏览器禁用与终端清理告警在工作台按钮、磁贴及固定按钮上提示。
 
@@ -84,16 +84,16 @@ Status: implemented
 
 ## 验证
 
-最终代码编辑后在 Node v26.15.0 下完成了全部静态检查与 Vitest 验证：`pnpm test:plugin-sdk`（2 个测试文件 / 17 项通过）、`pnpm test:renderer` 覆盖 39 个受影响测试文件（39 个文件 / 581 项通过）、`pnpm --filter @cherrystudio/plugin-sdk typecheck`、`pnpm typecheck:web`、`pnpm typecheck:node`、`pnpm i18n:check` 以及 `pnpm lint`（0 错误 / 0 警告）。真实 Electron 验收脚本（`verify-electron-all.mjs`、`verify-electron-restart.mjs`）在 `AgentRightPane.tsx` 最后一行补充 `useCallback` 依赖 `[pluginById, scope, t]` 前已全部通过（该依赖修正不改变英文 Electron 运行时行为）；完整仓库门禁由 CI 独立执行。
+合并 `origin/main`（`3edae6a4c2156`）后在 Node v26.15.0 下完成了全部受影响静态门禁与单元测试验证：`pnpm test:protocol`（1 个文件 / 4 项通过）、`pnpm test:plugin-sdk`（2 个文件 / 19 项通过）、`pnpm test:main src/main/ai/agents/__tests__/AgentLifecycleService.workspace.test.ts`（1 个文件 / 71 项通过、darwin 下 1 项跳过）、`pnpm test:renderer` 覆盖 56 个受影响文件（56 个文件 / 748 项通过）、`pnpm --filter @cherrystudio/protocol typecheck`、`pnpm --filter @cherrystudio/plugin-sdk typecheck`、`pnpm typecheck:web`、`pnpm typecheck:node`、`pnpm i18n:check`（145,926 条翻译）与 `pnpm lint`（11,212 个文件 0 错误 / 0 警告；15,946 个文件大小写冲突检查通过）。真实 Electron 验收脚本（`verify-electron-all.mjs`、`verify-electron-restart.mjs`）于合入 `origin/main`（`Changes`、#27943、#27932）前已全部通过，本次未在合并后重跑真机脚本；完整仓库门禁由 CI 独立执行。
 
-- AC1 — `AgentRightPane.test.tsx`、`AgentChatArtifactPane.test.tsx` 与 `AgentWorkbench.test.tsx`（共 `581` 项渲染测试）：默认工具栏只保留会话详情与工作台入口且无分隔线；打开详情不改变停靠几何；启动台按本地化名称展示工具并在浏览器禁用时隐藏浏览器项。
-- AC2 — Electron（`verify-electron-all.mjs` `[AC2] PASSED`）与 `AgentRightPane.test.tsx`、`AgentChatArtifactPane.test.tsx`：移除多余左上角网格按钮，加号菜单「全部工具」打开启动台并支持左箭头返回及 `Escape` 返回上一标签，清理告警徽章与最后窗格关闭后焦点回到工作台按钮均通过。
-- AC3 — Electron 冷重启（`verify-electron-restart.mjs` `[AC3 RESTART] PASSED`）与 `AgentWorkbench.test.tsx`（`RightPanel.test.tsx`）：键盘重排固定项、工具顺序及单标签停靠分布（底部 `trace`、右侧 `files`）跨越重启与异步冷启动水合完整保留；恢复默认布局不关闭已有资源且不重放已关闭引导。
-- AC4 — `AgentWorkbench.test.tsx`：新用户无焦点抢占地先后触发启动台页脚提示及首次手动右侧打开终端时的「将此终端标签移至底部」提示，关闭、移动标签或不再显示后跨会话不再弹出，被动悬停与聚焦提示始终保留。
-- AC5 — Electron（`verify-electron-all.mjs` `[AC5+AC10+AC11] PASSED`）与 `AgentWorkbench.test.tsx`、`AgentChatArtifactPane.test.tsx`、`ChatAppShell.test.tsx`：单标签可在右侧、底部与已有标签组间拖拽和菜单移动而不影响其余标签，源组仅在变空时收起，`Escape` 或无效放置无变化，极端缩窄保留输入框可用且经典右侧列表独立。
-- AC6 — Electron（`verify-electron-all.mjs` `[AC6] PASSED`，259 帧 `roundtrip-continuity.mp4` 录屏及明暗对比截图）：右侧同时运行两个 PTY 终端（`Terminal 1` 与 `Terminal 2`）、未保存表单网页与脏编辑状态 `notes.md`，仅迁移 `Terminal 2` 再迁入并拖回未保存文件与 `Terminal 2`（底部变空自动收起），全程网页 `__loadId` 未重载、表单草稿完好、双终端持续执行、文件未保存内容仍在。
-- AC7 — `usePluginRightPanelCapabilities` 与 `AgentWorkbench.test.tsx` 及 `pnpm test:plugin-sdk`（`17/17`）：声明 `launcher` 元数据的插件显示一轮「新」角标，未声明插件维持显式入口，停用当前插件干净清理标签而不自动切换工具。
-- AC8 — Electron（`verify-electron-all.mjs` `[AC8+AC9] PASSED`）与 `AgentRightPane.test.tsx`、`AgentChatArtifactPane.test.tsx`：切换至浏览器实例不同的会话不闪现旧页面，下次点击工作台进入启动台，显式文件与引用链接仍打开目标资源。
-- AC9 — Electron（`verify-electron-all.mjs` `[AC8+AC9] PASSED`）与 `AgentWorkbench.test.tsx`：内置与插件工具支持固定、拖拽排序及工具栏右键取消固定；`440x800` 缩窄时最左侧固定项按顺序收进溢出菜单并截断过长工作区名称以保按钮可达；拉宽自动恢复，移除最后一个固定项后分隔线消失。
-- AC10 — Electron（`verify-electron-all.mjs` `[AC5+AC10+AC11] PASSED`）：34 px 悬浮胶囊在右侧展开时紧跟对话右缘，仅底部展开时锚定右上角；任一窗格最大化均隐藏工具栏，还原时恢复双区布局与记忆尺寸；受限视图无法最大化并在切换前先行还原。
-- AC11 — Electron（`verify-electron-all.mjs` `[AC5+AC10+AC11] PASSED`）与 `workbenchDockLayout.test.ts`、`BottomPaneHost.test.tsx`、`RightPaneHost.test.tsx`、`splitterA11y.test.ts`：拖拽预览框与落位边界一致，右宽与底高跨移动和最大化周期独立保存，双击仅重置当前轴，尊重已有自定义宽度，不可用目标禁用并给出原因且跳过引导。
+- AC1 — `AgentRightPane.test.tsx`、`AgentChatArtifactPane.test.tsx` 与 `AgentWorkbench.test.tsx`（合入后共 `748` 项渲染测试）：默认工具栏只保留会话详情与工作台入口且无分隔线；打开详情不改变停靠几何；启动台按本地化名称展示工具（含「变更」）并在浏览器禁用时隐藏浏览器项。
+- AC2 — 合入前 Electron（`verify-electron-all.mjs` `[AC2] PASSED`）与合入后 `AgentRightPane.test.tsx`、`AgentChatArtifactPane.test.tsx`：移除多余左上角网格按钮，加号菜单「全部工具」打开启动台并支持左箭头返回及 `Escape` 返回上一标签，清理告警徽章与最后窗格关闭后焦点回到工作台按钮均通过。
+- AC3 — 合入前 Electron 冷重启（`verify-electron-restart.mjs` `[AC3 RESTART] PASSED`）与合入后 `AgentWorkbench.test.tsx`（`RightPanel.test.tsx`）：键盘重排固定项、工具顺序及单标签停靠分布（底部 `changes`/`trace`、右侧 `files`）跨越重启与异步冷启动水合完整保留；恢复默认布局不关闭已有资源且不重放已关闭引导。
+- AC4 — 合入后 `AgentWorkbench.test.tsx`：新用户无焦点抢占地先后触发启动台页脚提示及首次手动右侧打开终端时的「将此终端标签移至底部」提示，关闭、移动标签或不再显示后跨会话不再弹出，被动悬停与聚焦提示始终保留。
+- AC5 — 合入前 Electron（`verify-electron-all.mjs` `[AC5+AC10+AC11] PASSED`）与合入后 `AgentWorkbench.test.tsx`、`AgentChatArtifactPane.test.tsx`、`ChatAppShell.test.tsx`、`AgentRightPane.test.tsx`：单标签（含 `changes` 与 `files` 并存及外部 `openDiffReview` 路由）可在右侧、底部与已有标签组间拖拽和菜单移动而不影响其余标签，源组仅在变空时收起，`Escape` 或无效放置无变化，极端缩窄保留输入框可用且经典右侧列表独立。
+- AC6 — 合入前 Electron（`verify-electron-all.mjs` `[AC6] PASSED`，259 帧 `roundtrip-continuity.mp4` 录屏及明暗对比截图）：右侧同时运行两个 PTY 终端（`Terminal 1` 与 `Terminal 2`）、未保存表单网页与脏编辑状态 `notes.md`，仅迁移 `Terminal 2` 再迁入并拖回未保存文件与 `Terminal 2`（底部变空自动收起），全程网页 `__loadId` 未重载、表单草稿完好、双终端持续执行、文件未保存内容仍在。
+- AC7 — 合入后 `usePluginRightPanelCapabilities`、`AgentWorkbench.test.tsx`、`pnpm test:protocol`（`4/4`）及 `pnpm test:plugin-sdk`（`19/19`）：声明 `launcher` 元数据的插件显示一轮「新」角标，未声明插件维持显式入口，停用当前插件干净清理标签而不自动切换工具。
+- AC8 — 合入前 Electron（`verify-electron-all.mjs` `[AC8+AC9] PASSED`）与合入后 `AgentRightPane.test.tsx`、`AgentChatArtifactPane.test.tsx`：切换至浏览器实例不同的会话不闪现旧页面，下次点击工作台进入启动台，显式文件与引用链接仍打开目标资源。
+- AC9 — 合入前 Electron（`verify-electron-all.mjs` `[AC8+AC9] PASSED`）与合入后 `AgentWorkbench.test.tsx`：内置与插件工具支持固定、拖拽排序及工具栏右键取消固定；`440x800` 缩窄时最左侧固定项按顺序收进溢出菜单并截断过长工作区名称以保按钮可达；拉宽自动恢复，移除最后一个固定项后分隔线消失。
+- AC10 — 合入前 Electron（`verify-electron-all.mjs` `[AC5+AC10+AC11] PASSED`）：34 px 悬浮胶囊在右侧展开时紧跟对话右缘，仅底部展开时锚定右上角；任一窗格最大化均隐藏工具栏，还原时恢复双区布局与记忆尺寸；受限视图无法最大化并在切换前先行还原。
+- AC11 — 合入前 Electron（`verify-electron-all.mjs` `[AC5+AC10+AC11] PASSED`）与合入后 `workbenchDockLayout.test.ts`、`BottomPaneHost.test.tsx`、`RightPaneHost.test.tsx`、`splitterA11y.test.ts`：拖拽预览框与落位边界一致，右宽与底高跨移动和最大化周期独立保存，双击仅重置当前轴，尊重已有自定义宽度，不可用目标禁用并给出原因且跳过引导。

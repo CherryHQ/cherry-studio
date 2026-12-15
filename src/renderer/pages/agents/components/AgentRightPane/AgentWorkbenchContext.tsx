@@ -1,4 +1,4 @@
-import { FolderOpen, Globe, Puzzle, TerminalSquare, Waypoints } from 'lucide-react'
+import { FileDiff, FolderOpen, Globe, Puzzle, TerminalSquare, Waypoints } from 'lucide-react'
 import {
   type ComponentType,
   createContext,
@@ -137,6 +137,7 @@ export type WorkbenchOpenTab =
       readonly key: string
       readonly record: WorkspaceUsageRecord
     }
+  | { readonly kind: 'changes'; readonly key: 'changes'; readonly label: string }
   | { readonly kind: 'trace'; readonly key: 'trace'; readonly label: string }
   | {
       readonly kind: 'flow'
@@ -249,6 +250,7 @@ export function getWorkbenchToolIdForTabKey(tabKey: string | null | undefined): 
   if (tabKey === 'files' || tabKey.startsWith('file:')) return 'files'
   if (tabKey === 'browser' || tabKey.startsWith('browser:')) return 'browser'
   if (tabKey === 'terminal' || tabKey.startsWith('terminal:') || tabKey.startsWith('cleanup:')) return 'terminal'
+  if (tabKey === 'changes') return 'changes'
   if (tabKey === 'trace') return 'trace'
   if (tabKey.startsWith('flow:')) return null
   return tabKey
@@ -260,7 +262,7 @@ function getPanelIdForTabKey(tabKey: string | null | undefined, launcherActive: 
   if (tabKey === 'files' || tabKey.startsWith('file:')) return 'files'
   if (tabKey === 'browser' || tabKey.startsWith('browser:')) return 'browser'
   if (tabKey === 'terminal' || tabKey.startsWith('terminal:') || tabKey.startsWith('cleanup:')) return 'terminal'
-  if (tabKey === 'trace' || tabKey.startsWith('flow:')) return tabKey
+  if (tabKey === 'changes' || tabKey === 'trace' || tabKey.startsWith('flow:')) return tabKey
   return tabKey
 }
 
@@ -279,14 +281,15 @@ function normalizeHintsConfig(raw: AgentWorkbenchHintsConfig | null | undefined)
 function extractRestorableToolTabIds(
   saved: PersistedSessionTabGroups | null,
   pluginCapabilities: readonly WorkbenchPluginCapabilityMeta[],
-  traceReady: boolean
+  traceReady: boolean,
+  changesReady = false
 ): string[] {
   if (!saved) return []
   const candidates = [...(saved.rightKeys ?? []), ...(saved.bottomKeys ?? [])]
   const pluginIds = new Set(pluginCapabilities.filter((cap) => cap.readiness === 'ready').map((cap) => cap.id))
   const result: string[] = []
   for (const key of candidates) {
-    if ((key === 'trace' && traceReady) || pluginIds.has(key)) {
+    if ((key === 'changes' && changesReady) || (key === 'trace' && traceReady) || pluginIds.has(key)) {
       if (!result.includes(key)) result.push(key)
     }
   }
@@ -451,7 +454,12 @@ export function AgentWorkbenchProvider({
 
   const [trackedSessionId, setTrackedSessionId] = useState<string | null | undefined>(sessionId)
   const [openToolTabIds, setOpenToolTabIds] = useState<string[]>(() =>
-    extractRestorableToolTabIds(savedForSession, pluginCapabilities, panelActions.canOpen('trace'))
+    extractRestorableToolTabIds(
+      savedForSession,
+      pluginCapabilities,
+      panelActions.canOpen('trace'),
+      panelActions.canOpen('changes')
+    )
   )
   const pendingRestorableToolIdsRef = useRef<Set<string> | null>(null)
   if (pendingRestorableToolIdsRef.current === null) {
@@ -491,7 +499,12 @@ export function AgentWorkbenchProvider({
     }
     const restoredReady = recoveredLostSession
       ? []
-      : extractRestorableToolTabIds(savedForSession, pluginCapabilities, panelActions.canOpen('trace'))
+      : extractRestorableToolTabIds(
+          savedForSession,
+          pluginCapabilities,
+          panelActions.canOpen('trace'),
+          panelActions.canOpen('changes')
+        )
     setOpenToolTabIds(restoredReady)
     const keptWorkspaceFiles =
       !savedForSession && !recoveredLostSession && dockState.openByGroup.right && panel.activePanelId === 'files'
@@ -627,6 +640,9 @@ export function AgentWorkbenchProvider({
     const items: WorkbenchToolDescriptor[] = []
     if (panelActions.canOpen('files')) {
       items.push({ id: 'files', kind: 'builtin', defaultOrder: 10, canMaximize: true })
+    }
+    if (panelActions.canOpen('changes')) {
+      items.push({ id: 'changes', kind: 'builtin', defaultOrder: 15, canMaximize: true })
     }
     if (effectiveBrowserEnabled && browserControlEnabled && panelActions.canOpen('browser')) {
       items.push({ id: 'browser', kind: 'builtin', defaultOrder: 20, canMaximize: true })
@@ -801,6 +817,12 @@ export function AgentWorkbenchProvider({
       })
     }
     for (const toolId of openToolTabIds) {
+      if (toolId === 'changes') {
+        if (panelActions.canOpen('changes')) {
+          result.push({ kind: 'changes', key: 'changes', label: t('agent.right_pane.tabs.changes') })
+        }
+        continue
+      }
       if (toolId === 'trace') {
         if (panelActions.canOpen('trace')) {
           result.push({ kind: 'trace', key: 'trace', label: t('trace.label') })
@@ -880,7 +902,12 @@ export function AgentWorkbenchProvider({
 
     const promoted: string[] = []
     for (const id of pending) {
-      const ready = id === 'trace' ? panelActions.canOpen('trace') : pluginCapById.get(id)?.readiness === 'ready'
+      const ready =
+        id === 'changes'
+          ? panelActions.canOpen('changes')
+          : id === 'trace'
+            ? panelActions.canOpen('trace')
+            : pluginCapById.get(id)?.readiness === 'ready'
       if (ready) {
         promoted.push(id)
         pending.delete(id)
@@ -901,13 +928,17 @@ export function AgentWorkbenchProvider({
   // tab reconciliation runs, so the hosting group closes cleanly without activating a sibling tool.
   useLayoutEffect(() => {
     const removed: string[] = []
+    const changesIdentity = panelActions.getEntryIdentity?.('changes')
+    const changesAlive = changesIdentity ? changesIdentity.readiness !== 'unavailable' : panelActions.canOpen('changes')
     const traceIdentity = panelActions.getEntryIdentity?.('trace')
     const traceAlive = traceIdentity ? traceIdentity.readiness !== 'unavailable' : panelActions.canOpen('trace')
     const filtered = openToolTabIds.filter((id) => {
       const alive =
-        id === 'trace'
-          ? traceAlive
-          : Boolean(pluginCapById.get(id) && pluginCapById.get(id)?.readiness !== 'unavailable')
+        id === 'changes'
+          ? changesAlive
+          : id === 'trace'
+            ? traceAlive
+            : Boolean(pluginCapById.get(id) && pluginCapById.get(id)?.readiness !== 'unavailable')
       if (!alive) removed.push(id)
       return alive
     })
@@ -1152,8 +1183,13 @@ export function AgentWorkbenchProvider({
           setTerminalPlaceholderActive(true)
           targetKey = 'terminal'
         }
-      } else if (panelId === 'trace' || panelId.startsWith('flow:') || pluginCapById.has(panelId)) {
-        if (panelId === 'trace' || pluginCapById.has(panelId)) {
+      } else if (
+        panelId === 'changes' ||
+        panelId === 'trace' ||
+        panelId.startsWith('flow:') ||
+        pluginCapById.has(panelId)
+      ) {
+        if (panelId === 'changes' || panelId === 'trace' || pluginCapById.has(panelId)) {
           setOpenToolTabIds((current) => (current.includes(panelId) ? current : [...current, panelId]))
         }
         targetKey = panelId
@@ -1301,6 +1337,9 @@ export function AgentWorkbenchProvider({
         if (entry.id === 'files') {
           label = t('agent.right_pane.tabs.files')
           icon = FolderOpen
+        } else if (entry.id === 'changes') {
+          label = t('agent.right_pane.tabs.changes')
+          icon = FileDiff
         } else if (entry.id === 'browser') {
           label = t('agent.right_pane.tabs.browser')
           icon = Globe
@@ -1652,7 +1691,7 @@ export function AgentWorkbenchProvider({
         setTerminalPlaceholderActive(false)
       } else if (tab.kind === 'cleanup') {
         terminal?.closeCleanup(tab.record.id)
-      } else if (tab.kind === 'trace' || tab.kind === 'plugin') {
+      } else if (tab.kind === 'changes' || tab.kind === 'trace' || tab.kind === 'plugin') {
         setOpenToolTabIds((current) => current.filter((id) => id !== tabKey))
       }
 

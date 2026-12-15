@@ -49,8 +49,8 @@ describe('agentWorkbenchModel', () => {
     config = togglePinTool(config, 'files')
     expect(config.pinnedIds).toEqual(['terminal', 'files'])
 
-    config = moveToolByDelta(config, 'terminal', -1, ['files', 'browser', 'terminal', 'trace'])
-    expect(config.order).toEqual(['files', 'terminal', 'browser', 'trace'])
+    config = moveToolByDelta(config, 'terminal', -1, ['files', 'changes', 'browser', 'terminal', 'trace'])
+    expect(config.order).toEqual(['files', 'changes', 'terminal', 'browser', 'trace'])
     expect(config.pinnedIds).toEqual(['terminal', 'files'])
 
     config = movePinnedToolByDelta(config, 'files', -1, config.pinnedIds)
@@ -70,9 +70,9 @@ describe('agentWorkbenchModel', () => {
   })
 
   it('detects only newly added plugin tools after initial baseline inventory is recorded', () => {
-    const initial = detectNewlyInstalledToolIds(null, ['files', 'browser', 'terminal'], ['plugin-initial'])
+    const initial = detectNewlyInstalledToolIds(null, ['files', 'changes', 'browser', 'terminal'], ['plugin-initial'])
     expect(initial.newlyInstalledIds).toEqual([])
-    expect(initial.nextSeenToolIds).toEqual(['files', 'browser', 'terminal', 'trace', 'plugin-initial'])
+    expect(initial.nextSeenToolIds).toEqual(['files', 'changes', 'browser', 'terminal', 'trace', 'plugin-initial'])
 
     const dynamicInstall = detectNewlyInstalledToolIds(
       initial.nextSeenToolIds,

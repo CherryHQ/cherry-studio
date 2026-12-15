@@ -55,6 +55,10 @@ interface Props {
     messageId: string
     content: ReactNode
   }
+  messageFooter?: {
+    messageId: string
+    content: ReactNode
+  }
 }
 
 function pickPreferredSelectedMessage(
@@ -82,7 +86,8 @@ const MessageGroup = ({
   aiDisclaimer,
   directAssistantModelsByUserId,
   onMultiModelMessageStyleChange,
-  messageTail
+  messageTail,
+  messageFooter
 }: Props) => {
   const messageLength = messages.length
 
@@ -388,6 +393,7 @@ const MessageGroup = ({
         showModelIdentity: !isMultiModelGroup || multiModelMessageStyle !== 'fold',
         lockedMentionedModels: directAssistantModelsByUserId?.get(message.id),
         messageTail: messageTail?.messageId === message.id ? messageTail.content : undefined,
+        messageFooter: messageFooter?.messageId === message.id ? messageFooter.content : undefined,
         message,
         messageParts: partsByMessageId
           ? (messagePartsAt(partsByMessageId, message.id) ?? EMPTY_MESSAGE_PARTS)
@@ -466,6 +472,7 @@ const MessageGroup = ({
       gridPopoverTrigger,
       partsByMessageId,
       messageTail,
+      messageFooter,
       captureMode,
       currentTabId,
       registerRenderedMessageElement
