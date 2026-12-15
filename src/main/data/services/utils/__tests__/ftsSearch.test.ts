@@ -1,4 +1,5 @@
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
+import { sql } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 
 import { searchWithCursor } from '../ftsSearch'
@@ -223,5 +224,43 @@ describe('searchWithCursor', () => {
       })
     )
     expect(mockMainLoggerService.warn.mock.calls[0]?.[1]).not.toHaveProperty('query')
+  })
+
+  it('sets usesFts=false for short/wildcard queries and usesFts=true when FTS fragments exist', () => {
+    const fetchShort = vi.fn().mockReturnValueOnce([])
+    searchWithCursor<TestSearchRow, TestSearchItem>({
+      q: 'ab 50%',
+      nonFtsTextColumn: sql.raw('sm.searchable_text'),
+      cursorConfig: {
+        fieldMessage: 'must be a valid search cursor',
+        errorMessage: 'Invalid search cursor'
+      },
+      fetchRows: fetchShort,
+      getSearchableText: (row) => row.searchableText,
+      buildSnippet: (text) => text,
+      mapRow: () => ({
+        item: { id: '1', createdAt: 1, snippet: '' },
+        sort: { id: '1', createdAt: 1 }
+      })
+    })
+    expect(fetchShort).toHaveBeenCalledWith(expect.objectContaining({ usesFts: false }))
+
+    const fetchLong = vi.fn().mockReturnValueOnce([])
+    searchWithCursor<TestSearchRow, TestSearchItem>({
+      q: 'needle ab',
+      nonFtsTextColumn: sql.raw('sm.searchable_text'),
+      cursorConfig: {
+        fieldMessage: 'must be a valid search cursor',
+        errorMessage: 'Invalid search cursor'
+      },
+      fetchRows: fetchLong,
+      getSearchableText: (row) => row.searchableText,
+      buildSnippet: (text) => text,
+      mapRow: () => ({
+        item: { id: '1', createdAt: 1, snippet: '' },
+        sort: { id: '1', createdAt: 1 }
+      })
+    })
+    expect(fetchLong).toHaveBeenCalledWith(expect.objectContaining({ usesFts: true }))
   })
 })

@@ -564,5 +564,40 @@ describe('AgentChannelService', () => {
       expect(agentChannelService.getActiveSessionId(channel.id, 'alice')).toBe(alice.id)
       expect(agentChannelService.getActiveSessionId(otherChannel.id, 'alice')).toBe(otherAlice.id)
     })
+
+    it('batch-fetches subscribed channel IDs by task IDs', async () => {
+      const agentId = 'agent-batch-task-channels'
+      await insertAgent(agentId)
+      const channelA = agentChannelService.createChannel({
+        type: 'discord',
+        name: 'Discord A',
+        agentId,
+        workspace: SYSTEM_WORKSPACE,
+        config: DISCORD_CONFIG
+      })
+      const channelB = agentChannelService.createChannel({
+        type: 'discord',
+        name: 'Discord B',
+        agentId,
+        workspace: SYSTEM_WORKSPACE,
+        config: { bot_token: 'test-token-456', allowed_channel_ids: [] }
+      })
+      await insertSchedule('batch-task-1')
+      await insertSchedule('batch-task-2')
+      agentChannelService.subscribeToTask(channelA.id, 'batch-task-1')
+      agentChannelService.subscribeToTask(channelA.id, 'batch-task-2')
+      agentChannelService.subscribeToTask(channelB.id, 'batch-task-1')
+
+      const byTask = agentChannelService.getSubscribedChannelIdsByTaskIds([
+        'batch-task-1',
+        'batch-task-2',
+        'batch-task-1',
+        'missing-task'
+      ])
+      expect(byTask.get('batch-task-1')?.sort()).toEqual([channelA.id, channelB.id].sort())
+      expect(byTask.get('batch-task-2')).toEqual([channelA.id])
+      expect(byTask.has('missing-task')).toBe(false)
+      expect(agentChannelService.getSubscribedChannelIdsByTaskIds([])).toEqual(new Map())
+    })
   })
 })

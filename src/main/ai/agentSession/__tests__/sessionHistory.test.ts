@@ -8,6 +8,7 @@ import { beforeEach, expect, it } from 'vitest'
 
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
@@ -357,3 +358,20 @@ it.each(['pi-durable', 'claude-code'] as const)(
     expect(historical.map((row) => row.data.runtimeAnchor)).toEqual([undefined, undefined])
   }
 )
+
+it('short-circuits delivered handoffs without hydrating session history', async () => {
+  const ctx = prepareDurableBranch('session', head)
+  dbh.db
+    .update(agentSessionContextTable)
+    .set({ handoffStatus: 'delivered' })
+    .where(eq(agentSessionContextTable.id, ctx.id))
+    .run()
+  const spy = vi.spyOn(messages, 'hasContextModelInput').mockReturnValue(false)
+  const dbSpy = vi.spyOn(dbh.db, 'select')
+  const callCountBefore = dbSpy.mock.calls.length
+  expect(await readSessionHistory('session', head, ctx.id)).toBeUndefined()
+  // Only the context lookup should run; no message path hydration query should follow.
+  expect(dbSpy.mock.calls.length - callCountBefore).toBe(1)
+  dbSpy.mockRestore()
+  spy.mockRestore()
+})

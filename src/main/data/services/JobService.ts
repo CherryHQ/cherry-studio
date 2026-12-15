@@ -372,7 +372,14 @@ export class JobService {
     const [row] = tx
       .select()
       .from(jobTable)
-      .where(and(eq(jobTable.idempotencyKey, key), inArray(jobTable.status, ACTIVE_JOB_STATUSES)))
+      .where(
+        and(
+          eq(jobTable.idempotencyKey, key),
+          // Match job_idempotency_key_partial_uq so SQLite probes the partial unique index.
+          sql`${jobTable.idempotencyKey} IS NOT NULL AND ${jobTable.status} NOT IN ('completed','failed','cancelled')`,
+          inArray(jobTable.status, ACTIVE_JOB_STATUSES)
+        )
+      )
       .limit(1)
       .all()
     return row ? this.rowToSnapshot(row) : null

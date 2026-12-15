@@ -4086,6 +4086,67 @@ describe('AgentSessionMessageService', () => {
       '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1ce'
     ])
     expect(agentSessionMessageService.searchRanked({ q: '全部不存在xyzzy' })).toEqual([])
+    expect(agentSessionMessageService.search({ q: '天气' }).items.map((item) => item.messageId)).toEqual([
+      '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1ce'
+    ])
+  })
+
+  it('deduplicates multiple ranked hits per session in a single scan and reads child partIds cleanly', async () => {
+    await seedAgent('agent-ranked-dedup', 'Ranked Dedup')
+    await seedSession({ id: 'session-dedup-a', agentId: 'agent-ranked-dedup', name: 'Dedup A', orderKey: 'dda0' })
+    await seedSession({ id: 'session-dedup-b', agentId: 'agent-ranked-dedup', name: 'Dedup B', orderKey: 'ddb0' })
+    const rootA = seedSessionRoot(dbh.db, 'session-dedup-a')
+    const rootB = seedSessionRoot(dbh.db, 'session-dedup-b')
+    insertAgentSessionMessages(dbh.db, [
+      {
+        parentId: rootA,
+        id: 'dedup-msg-1',
+        sessionId: 'session-dedup-a',
+        role: 'assistant',
+        data: {
+          parts: [
+            { type: 'text', text: '短词 命中 第一条' },
+            { type: 'text', text: '附加分片' }
+          ]
+        },
+        status: 'success',
+        createdAt: 100,
+        updatedAt: 100
+      },
+      {
+        parentId: 'dedup-msg-1',
+        id: 'dedup-msg-2',
+        sessionId: 'session-dedup-a',
+        role: 'assistant',
+        data: { parts: [{ type: 'text', text: '短词 命中 第二条' }] },
+        status: 'success',
+        createdAt: 200,
+        updatedAt: 200
+      },
+      {
+        parentId: rootB,
+        id: 'dedup-msg-3',
+        sessionId: 'session-dedup-b',
+        role: 'assistant',
+        data: { parts: [{ type: 'text', text: '短词 命中 第三条 较长正文' }] },
+        status: 'success',
+        createdAt: 300,
+        updatedAt: 300
+      }
+    ])
+
+    const ranked = agentSessionMessageService.searchRanked({ q: '短词', addressableOnly: true, limit: 2 })
+    expect(ranked.map((item) => item.sessionId)).toEqual(['session-dedup-a', 'session-dedup-b'])
+
+    dbh.db
+      .update(agentSessionTable)
+      .set({ activeNodeId: 'dedup-msg-2' })
+      .where(eq(agentSessionTable.id, 'session-dedup-a'))
+      .run()
+    const childMessages = agentSessionMessageService.readChildMessages('session-dedup-a')
+    expect(childMessages).toHaveLength(2)
+    expect(childMessages[0].partIds).toHaveLength(2)
+    expect(childMessages[1].partIds).toHaveLength(1)
   })
 
   it('deduplicates and caps pure-LIKE fallback terms below SQLite expression depth', async () => {

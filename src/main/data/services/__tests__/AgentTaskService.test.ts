@@ -12,7 +12,8 @@ const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataCha
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
 vi.mock('@data/services/AgentChannelService', () => ({
   agentChannelService: {
-    getSubscribedChannels: vi.fn()
+    getSubscribedChannels: vi.fn(),
+    getSubscribedChannelIdsByTaskIds: vi.fn()
   }
 }))
 vi.mock('@data/services/AgentSessionService', () => ({
@@ -118,6 +119,8 @@ describe('AgentTaskService (read side)', () => {
     notifyDataApiDataChangeMock.mockReset()
     vi.mocked(agentChannelService.getSubscribedChannels).mockReset()
     vi.mocked(agentChannelService.getSubscribedChannels).mockReturnValue([])
+    vi.mocked(agentChannelService.getSubscribedChannelIdsByTaskIds).mockReset()
+    vi.mocked(agentChannelService.getSubscribedChannelIdsByTaskIds).mockReturnValue(new Map())
     vi.mocked(agentSessionService.getByTaskScheduleId).mockReset()
     vi.mocked(agentSessionService.getByTaskScheduleId).mockReturnValue(null)
     vi.mocked(agentSessionService.getTaskSessionIdsByScheduleIds).mockReset()
@@ -502,6 +505,22 @@ describe('AgentTaskService (read side)', () => {
         expect.objectContaining({ id: 'j1', status: 'cancelled', durationMs: 8_000 }),
         expect.objectContaining({ id: 'j2', status: 'cancelled', durationMs: null })
       ])
+    })
+
+    it('hydrates channelIds in batch during listAllTasks without per-task lookups', () => {
+      const task1 = makeSnapshot({ id: 'batch-1', name: 'batch-1' })
+      const task2 = makeSnapshot({ id: 'batch-2', name: 'batch-2' })
+      vi.mocked(jobScheduleService.listAll).mockReturnValueOnce([task1, task2])
+      vi.mocked(agentChannelService.getSubscribedChannelIdsByTaskIds).mockReturnValueOnce(
+        new Map([['batch-1', ['ch-a', 'ch-b']]])
+      )
+
+      const result = agentTaskService.listAllTasks()
+
+      expect(agentChannelService.getSubscribedChannelIdsByTaskIds).toHaveBeenCalledWith(['batch-2', 'batch-1'])
+      expect(agentChannelService.getSubscribedChannels).not.toHaveBeenCalled()
+      expect(result.tasks.find((t) => t.id === 'batch-1')?.channelIds).toEqual(['ch-a', 'ch-b'])
+      expect(result.tasks.find((t) => t.id === 'batch-2')?.channelIds).toEqual([])
     })
   })
 

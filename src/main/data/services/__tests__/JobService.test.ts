@@ -596,3 +596,16 @@ describe('JobService.pruneTerminalKeepLatestPerSchedule', () => {
     expect(jobService.list({ type: 'test.echo' })).toHaveLength(2)
   })
 })
+
+describe('JobService.findActiveByIdempotencyKeyTx', () => {
+  setupTestDatabase()
+
+  it('finds non-terminal jobs by idempotency key and ignores terminal jobs', () => {
+    const db = application.get('DbService').getDb()
+    jobService.create(baseRow({ status: 'completed', idempotencyKey: 'key-terminal' }))
+    expect(jobService.findActiveByIdempotencyKeyTx(db, 'key-terminal')).toBeNull()
+
+    const active = jobService.create(baseRow({ status: 'delayed', idempotencyKey: 'key-active' }))
+    expect(jobService.findActiveByIdempotencyKeyTx(db, 'key-active')?.id).toBe(active.id)
+  })
+})

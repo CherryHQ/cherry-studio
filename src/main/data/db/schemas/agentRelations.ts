@@ -1,4 +1,4 @@
-import { primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { index, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 import { createUpdateTimestamps } from './_columnHelpers'
 import { agentTable } from './agent'
@@ -22,7 +22,10 @@ export const agentMcpServerTable = sqliteTable(
       .references(() => mcpServerTable.id, { onDelete: 'cascade' }),
     ...createUpdateTimestamps
   },
-  (t) => [primaryKey({ columns: [t.agentId, t.mcpServerId] })]
+  (t) => [
+    primaryKey({ columns: [t.agentId, t.mcpServerId] }),
+    index('agent_mcp_server_reverse_idx').on(t.mcpServerId, t.agentId)
+  ]
 )
 
 /**
@@ -43,5 +46,8 @@ export const agentKnowledgeBaseTable = sqliteTable(
       .references(() => knowledgeBaseTable.id, { onDelete: 'cascade' }),
     ...createUpdateTimestamps
   },
-  (t) => [primaryKey({ columns: [t.agentId, t.knowledgeBaseId] })]
+  (t) => [
+    primaryKey({ columns: [t.agentId, t.knowledgeBaseId] }),
+    index('agent_knowledge_base_reverse_idx').on(t.knowledgeBaseId, t.agentId)
+  ]
 )
