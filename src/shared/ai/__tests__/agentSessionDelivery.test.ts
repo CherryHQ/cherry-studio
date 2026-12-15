@@ -16,7 +16,7 @@ describe('hasPreAdmissionFailureProof', () => {
   })
 
   it('denies legacy interruptions that may postdate admission', () => {
-    for (const code of ['TARGET_SESSION_DELETED', 'TARGET_AGENT_DELETED']) {
+    for (const code of ['TARGET_SESSION_DELETED', 'TARGET_AGENT_DELETED', 'TARGET_EXECUTION_FAILED']) {
       expect(hasPreAdmissionFailureProof({ error: { code } })).toBe(false)
       expect(hasPreAdmissionFailureProof({ error: { code }, admittedBeforeFailure: null })).toBe(false)
     }

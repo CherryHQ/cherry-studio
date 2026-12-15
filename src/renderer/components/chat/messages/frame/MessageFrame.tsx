@@ -533,6 +533,7 @@ const DeliveredAgentMessage = ({
         footer={
           <>
             <UserMessageNotice message={message} />
+            <AgentSessionDeliveryFailureNotice message={message} />
             {showFooterActions && (
               <div className="MessageFooter relative mt-1 flex min-h-6.5 max-w-full shrink-0 items-center text-xs leading-none text-foreground-tertiary">
                 <div className={USER_MESSAGE_FOOTER_ACTIONS_CLASS}>

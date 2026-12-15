@@ -6,7 +6,7 @@ import { ipcApi } from '@renderer/ipc'
 import { hasPreAdmissionFailureProof, isDeliveryErrorRetryable } from '@shared/ai/agentSessionDelivery'
 import { extractAgentSessionId } from '@shared/ai/agentSessionTopic'
 
-import { getDeliveryFailureMessageKey } from '../tools/agent'
+import { getDeliveryFailureMessageKey } from '../tools/agent/sessionDeliveryStatus'
 import type { MessageListItem } from '../types'
 
 export function AgentSessionDeliveryFailureNotice({ message }: { message: MessageListItem }) {

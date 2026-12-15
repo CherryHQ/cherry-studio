@@ -189,6 +189,31 @@ describe('AgentSessionDeliveryFailureNotice', () => {
     expect(screen.queryByRole('button', { name: 'agent.session_delivery.retry' })).not.toBeInTheDocument()
   })
 
+  it('headlines a consumed execution failure without admission proof as a run failure', () => {
+    render(
+      <AgentSessionDeliveryFailureNotice
+        message={createMessage({
+          version: 1,
+          sender: { agentId: 'a', sessionId: 'session-a' },
+          receiver: { agentId: 'b', sessionId: 'session-b' },
+          replyPolicy: 'none',
+          sourceMessageId: null,
+          outcome: 'failed',
+          error: { code: 'TARGET_EXECUTION_FAILED', message: 'boom' },
+          statusAt: new Date().toISOString(),
+          status: 'consumed',
+          inReplyTo: null,
+          turnRef: null
+        })}
+      />
+    )
+
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.getByText('agent.session_delivery.error.generic')).toBeInTheDocument()
+    expect(screen.queryByText('agent.session_delivery.failed.message')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'agent.session_delivery.retry' })).not.toBeInTheDocument()
+  })
+
   it('hides retry once the failed attempt already produced a follow-up request', () => {
     render(
       <AgentSessionDeliveryFailureNotice

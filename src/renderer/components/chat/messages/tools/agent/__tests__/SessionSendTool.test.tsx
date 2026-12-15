@@ -1,11 +1,5 @@
 import { render, screen, waitFor } from '@testing-library/react'
-import type { ReactNode } from 'react'
-import { SWRConfig, type SWRConfiguration } from 'swr'
-import { describe, expect, it, vi } from 'vitest'
-
-import { ipcApi } from '@renderer/ipc'
-import { aiErrorCodes } from '@shared/ipc/errors/ai'
-import { IpcError } from '@shared/ipc/errors/IpcError'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -21,9 +15,15 @@ vi.mock('react-i18next', () => ({
       })[key] ?? key
   })
 }))
-vi.mock('@renderer/ipc', () => ({
-  ipcApi: { request: vi.fn() }
+
+const liveMocks = vi.hoisted(() => ({
+  live: vi.fn()
 }))
+
+vi.mock('../useLiveSessionDelivery', () => ({
+  useLiveSessionDelivery: liveMocks.live
+}))
+
 import { SessionSendTool } from '../SessionSendTool'
 
 function Harness(props: Parameters<typeof SessionSendTool>[0]) {
@@ -34,10 +34,6 @@ function Harness(props: Parameters<typeof SessionSendTool>[0]) {
       {presentation.renderBody?.()}
     </>
   )
-}
-
-function renderWithSWR(ui: ReactNode, swrOptions?: SWRConfiguration) {
-  return render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, ...swrOptions }}>{ui}</SWRConfig>)
 }
 
 function acceptedOutput(requestId: string) {
@@ -60,9 +56,37 @@ function acceptedOutput(requestId: string) {
   }
 }
 
+function failedLive(requestId = 'request-1', overrides: Record<string, unknown> = {}) {
+  return {
+    requestId,
+    originSessionId: 'session-1',
+    sessionId: 'session-build',
+    terminal: true,
+    delivery: {
+      version: 1,
+      sender: { agentId: 'agent-a', sessionId: 'session-1' },
+      receiver: { agentId: 'agent-builder', sessionId: 'session-build' },
+      replyPolicy: 'none',
+      sourceMessageId: null,
+      outcome: 'failed',
+      error: { code: 'TARGET_UNAVAILABLE', message: 'Target agent has no default model configured' },
+      statusAt: new Date().toISOString(),
+      status: 'failed',
+      inReplyTo: null,
+      turnRef: null,
+      ...overrides
+    }
+  }
+}
+
 describe('SessionSendTool', () => {
+  beforeEach(() => {
+    liveMocks.live.mockReset()
+    liveMocks.live.mockReturnValue({ live: undefined, isMissing: false, error: undefined, refetch: vi.fn() })
+  })
+
   it('identifies the target session', () => {
-    renderWithSWR(
+    render(
       <Harness
         input={{ target_session_id: 'session-build', message: 'Implement the reviewed plan.' }}
         output={{
@@ -92,33 +116,20 @@ describe('SessionSendTool', () => {
     { props: { hasError: true, status: 'error' as const }, label: 'Error' },
     { props: { status: 'cancelled' as const }, label: 'Cancelled' }
   ])('does not claim a failed or cancelled send succeeded', ({ props, label }) => {
-    renderWithSWR(<Harness {...props} input={{ message: 'Implement it.' }} />)
+    render(<Harness {...props} input={{ message: 'Implement it.' }} />)
 
     expect(screen.getByText(label)).toBeInTheDocument()
     expect(screen.queryByText('Sent to')).toBeNull()
   })
 
   it('shows the live failure once the delivery is rejected after accept', async () => {
-    vi.mocked(ipcApi.request).mockResolvedValue({
-      requestId: 'request-1',
-      originSessionId: 'session-1',
-      sessionId: 'session-build',
-      terminal: true,
-      delivery: {
-        version: 1,
-        sender: { agentId: 'agent-a', sessionId: 'session-1' },
-        receiver: { agentId: 'agent-builder', sessionId: 'session-build' },
-        replyPolicy: 'none',
-        sourceMessageId: null,
-        outcome: 'failed',
-        error: { code: 'TARGET_UNAVAILABLE', message: 'Target agent has no default model configured' },
-        statusAt: new Date().toISOString(),
-        status: 'failed',
-        inReplyTo: null,
-        turnRef: null
-      }
+    liveMocks.live.mockReturnValue({
+      live: failedLive(),
+      isMissing: false,
+      error: undefined,
+      refetch: vi.fn()
     })
-    renderWithSWR(
+    render(
       <Harness
         input={{ target_session_id: 'session-build', message: 'Implement it.' }}
         output={{
@@ -144,33 +155,25 @@ describe('SessionSendTool', () => {
     await waitFor(() => expect(screen.getByText('Failed')).toBeInTheDocument())
     expect(screen.getByText('Error')).toBeInTheDocument()
     expect(screen.getByText('Target agent has no default model configured')).toBeInTheDocument()
-    expect(ipcApi.request).toHaveBeenCalledWith('ai.agent.delivery.read', {
-      originSessionId: 'session-1',
-      requestId: 'request-1'
-    })
+    expect(liveMocks.live).toHaveBeenCalledWith('session-1', 'request-1')
   })
 
   it('labels a consumed row with a failed outcome as failed', async () => {
-    vi.mocked(ipcApi.request).mockResolvedValue({
-      requestId: 'request-1',
-      originSessionId: 'session-1',
-      sessionId: 'session-build',
-      terminal: true,
-      delivery: {
-        version: 1,
-        sender: { agentId: 'agent-a', sessionId: 'session-1' },
-        receiver: { agentId: 'agent-builder', sessionId: 'session-build' },
-        replyPolicy: 'none',
-        sourceMessageId: null,
-        outcome: 'failed',
-        error: { code: 'TARGET_UNAVAILABLE', message: 'Target agent has no default model configured' },
-        statusAt: new Date().toISOString(),
-        status: 'consumed',
-        inReplyTo: 'request-1',
-        turnRef: null
-      }
+    liveMocks.live.mockReturnValue({
+      live: {
+        ...failedLive(),
+        delivery: {
+          ...(failedLive().delivery as Record<string, unknown>),
+          status: 'consumed',
+          inReplyTo: 'request-1',
+          error: { code: 'TARGET_UNAVAILABLE', message: 'Target agent has no default model configured' }
+        }
+      },
+      isMissing: false,
+      error: undefined,
+      refetch: vi.fn()
     })
-    renderWithSWR(
+    render(
       <Harness
         input={{ target_session_id: 'session-build', message: 'Implement it.' }}
         output={acceptedOutput('request-1')}
@@ -181,25 +184,17 @@ describe('SessionSendTool', () => {
     expect(screen.queryByText('Accepted')).toBeNull()
   })
 
-  it('keeps the accept-time presentation and stops retrying a deleted row', async () => {
-    const read = vi
-      .mocked(ipcApi.request)
-      .mockRejectedValue(new IpcError(aiErrorCodes.AI_AGENT_DELIVERY_NOT_FOUND, 'gone'))
-    renderWithSWR(
+  it('keeps the accept-time presentation for a deleted row', async () => {
+    liveMocks.live.mockReturnValue({ live: null, isMissing: true, error: undefined, refetch: vi.fn() })
+    render(
       <Harness
         input={{ target_session_id: 'session-build', message: 'Implement it.' }}
         output={acceptedOutput('request-deleted')}
-      />,
-      { errorRetryInterval: 10 }
+      />
     )
 
     await waitFor(() => expect(screen.getByText('Sent to')).toBeInTheDocument())
     expect(screen.getByText('Accepted')).toBeInTheDocument()
-    expect(read).toHaveBeenCalledWith('ai.agent.delivery.read', {
-      originSessionId: 'session-1',
-      requestId: 'request-deleted'
-    })
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    expect(read).toHaveBeenCalledTimes(1)
+    expect(liveMocks.live).toHaveBeenCalledWith('session-1', 'request-deleted')
   })
 })

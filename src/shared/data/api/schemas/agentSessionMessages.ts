@@ -5,6 +5,7 @@
 import * as z from 'zod'
 
 import type { AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
+import type { AgentSessionDeliveryReadSnapshot } from '@shared/ai/agentSessionDelivery'
 import { AgentSessionDeliverySchema } from '@shared/ai/agentSessionDelivery'
 import { agentSessionEditFailureReasons } from '@shared/ai/agentSessionEdit'
 import { AGENT_SESSION_FORK_FAILURE_REASONS } from '@shared/ai/agentSessionFork'
@@ -154,6 +155,21 @@ export type AgentSessionMessageSchemas = {
     DELETE: {
       params: { sessionId: string; messageId: string }
       response: void
+    }
+  }
+
+  /**
+   * Focused delivery projection for `session_send` sender cards.
+   *
+   * Returns the live delivery attempt for an original receipt without
+   * hydrating message parts. Follows `retriedAsRequestId` so a target-side
+   * retry un-stales the sender card. `null` is an explicit miss (deleted
+   * row: stop polling, keep frozen accept-time presentation).
+   */
+  '/agent-sessions/:sessionId/deliveries/:requestId': {
+    GET: {
+      params: { sessionId: string; requestId: string }
+      response: AgentSessionDeliveryReadSnapshot | null
     }
   }
 }

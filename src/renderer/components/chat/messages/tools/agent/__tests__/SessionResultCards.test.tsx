@@ -1,18 +1,18 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ipcApi } from '@renderer/ipc'
 import { toolResultService } from '@renderer/services/aiTransport'
 import type { AiToolResultResponse } from '@shared/ai/transport'
-import { aiErrorCodes } from '@shared/ipc/errors/ai'
-import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import { MessagePartsScopeProvider } from '../../../blocks/MessagePartsContext'
 import type { ToolCallView } from '../../model/toolCallView'
 
 const navigateToRoute = vi.hoisted(() => vi.fn())
+const liveMocks = vi.hoisted(() => ({
+  live: vi.fn()
+}))
 
 vi.mock('../../../MessageListProvider', () => ({
   useOptionalMessageListActions: () => ({ navigateToRoute }),
@@ -33,6 +33,10 @@ vi.mock('react-i18next', () => ({
         'message.tools.sessionSend.sent': 'Sent to'
       })[key] ?? key
   })
+}))
+
+vi.mock('../../agent/useLiveSessionDelivery', () => ({
+  useLiveSessionDelivery: liveMocks.live
 }))
 
 import { SessionResultCards } from '../../SessionResultCards'
@@ -65,7 +69,7 @@ function renderCards(toolCalls: ToolCallView[]) {
 }
 
 function sendTarget(requestId: string) {
-  return toolResponse('session_send', {
+  return toolView('session_send', {
     ok: true,
     requestId,
     originSessionId: 'session-1',
@@ -77,9 +81,34 @@ function sendTarget(requestId: string) {
   })
 }
 
+function failedLive(requestId: string, overrides: Record<string, unknown> = {}) {
+  return {
+    requestId,
+    originSessionId: 'session-1',
+    sessionId: 'session-build',
+    terminal: true,
+    delivery: {
+      version: 1,
+      sender: { agentId: 'agent-a', sessionId: 'session-1' },
+      receiver: { agentId: 'agent-builder', sessionId: 'session-build' },
+      replyPolicy: 'none',
+      sourceMessageId: null,
+      outcome: 'failed',
+      error: { code: 'TARGET_UNAVAILABLE', message: 'Target agent has no default model configured' },
+      statusAt: new Date().toISOString(),
+      status: 'failed',
+      inReplyTo: null,
+      turnRef: null,
+      ...overrides
+    }
+  }
+}
+
 describe('SessionResultCards', () => {
   beforeEach(() => {
     navigateToRoute.mockReset()
+    liveMocks.live.mockReset()
+    liveMocks.live.mockReturnValue({ live: undefined, isMissing: false, error: undefined, refetch: vi.fn() })
   })
 
   afterEach(() => {
@@ -212,37 +241,13 @@ describe('SessionResultCards', () => {
   })
 
   it('surfaces a live send failure on the persistent card', async () => {
-    vi.spyOn(ipcApi, 'request').mockResolvedValue({
-      requestId: 'request-failed-card',
-      originSessionId: 'session-1',
-      sessionId: 'session-build',
-      terminal: true,
-      delivery: {
-        version: 1,
-        sender: { agentId: 'agent-a', sessionId: 'session-1' },
-        receiver: { agentId: 'agent-builder', sessionId: 'session-build' },
-        replyPolicy: 'none',
-        sourceMessageId: null,
-        outcome: 'failed',
-        error: { code: 'TARGET_UNAVAILABLE', message: 'Target agent has no default model configured' },
-        statusAt: new Date().toISOString(),
-        status: 'failed',
-        inReplyTo: null,
-        turnRef: null
-      }
+    liveMocks.live.mockReturnValue({
+      live: failedLive('request-failed-card'),
+      isMissing: false,
+      error: undefined,
+      refetch: vi.fn()
     })
-    renderCards([
-      toolResponse('session_send', {
-        ok: true,
-        requestId: 'request-failed-card',
-        originSessionId: 'session-1',
-        delivery: {
-          sender: { agentId: 'agent-a', sessionId: 'session-1' },
-          receiver: { sessionId: 'session-build' },
-          receiverSnapshot: { agentName: 'Builder', sessionName: 'Build session' }
-        }
-      })
-    ])
+    renderCards([sendTarget('request-failed-card')])
 
     await waitFor(() => expect(screen.getByText('Failed')).toBeInTheDocument())
     expect(screen.queryByText('Sent to')).toBeNull()
@@ -250,24 +255,15 @@ describe('SessionResultCards', () => {
   })
 
   it('labels a consumed row with a failed outcome as failed and shows the mapped reason', async () => {
-    vi.spyOn(ipcApi, 'request').mockResolvedValue({
-      requestId: 'request-consumed-failed',
-      originSessionId: 'session-1',
-      sessionId: 'session-build',
-      terminal: true,
-      delivery: {
-        version: 1,
-        sender: { agentId: 'agent-a', sessionId: 'session-1' },
-        receiver: { agentId: 'agent-builder', sessionId: 'session-build' },
-        replyPolicy: 'none',
-        sourceMessageId: null,
-        outcome: 'failed',
-        error: null,
-        statusAt: new Date().toISOString(),
+    liveMocks.live.mockReturnValue({
+      live: failedLive('request-consumed-failed', {
         status: 'consumed',
         inReplyTo: 'request-consumed-failed',
-        turnRef: null
-      }
+        error: null
+      }),
+      isMissing: false,
+      error: undefined,
+      refetch: vi.fn()
     })
     renderCards([sendTarget('request-consumed-failed')])
 
@@ -276,24 +272,11 @@ describe('SessionResultCards', () => {
     expect(screen.getByText('agent.session_delivery.error.generic')).toBeInTheDocument()
   })
 
-  it('keeps the frozen send card and stops retrying a deleted row', async () => {
-    const request = vi
-      .spyOn(ipcApi, 'request')
-      .mockRejectedValue(new IpcError(aiErrorCodes.AI_AGENT_DELIVERY_NOT_FOUND, 'gone'))
-    render(
-      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryInterval: 10 }}>
-        <MessagePartsScopeProvider messageId="message-1" parts={[]}>
-          <SessionResultCards toolResponses={[sendTarget('request-deleted')]} />
-        </MessagePartsScopeProvider>
-      </SWRConfig>
-    )
+  it('keeps the frozen send card for a deleted row', async () => {
+    liveMocks.live.mockReturnValue({ live: null, isMissing: true, error: undefined, refetch: vi.fn() })
+    renderCards([sendTarget('request-deleted')])
 
     await waitFor(() => expect(screen.getByText('Sent to')).toBeInTheDocument())
-    expect(request).toHaveBeenCalledWith('ai.agent.delivery.read', {
-      originSessionId: 'session-1',
-      requestId: 'request-deleted'
-    })
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    expect(request).toHaveBeenCalledTimes(1)
+    expect(liveMocks.live).toHaveBeenCalledWith('session-1', 'request-deleted')
   })
 })

@@ -1,22 +1,16 @@
 import { MousePointerClick } from 'lucide-react'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
-import useSWR from 'swr'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
-import { ipcApi } from '@renderer/ipc'
 import { AGENT_DELEGATE_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { stripCherryBuiltinPrefixes } from '@shared/ai/tools/cherryToolIdentity'
 import { CONVERSATION_ROUTES } from '@shared/utils/conversationRoute'
 
 import { useOptionalMessageListActions } from '../MessageListProvider'
-import {
-  getSessionDeliveryFailureReason,
-  getSessionDeliveryStatus,
-  isAgentDeliveryMissing,
-  shouldPollSessionDelivery
-} from './agent/sessionDeliveryStatus'
+import { getSessionDeliveryFailureReason, getSessionDeliveryStatus } from './agent/sessionDeliveryStatus'
 import { getSessionToolTargets, parseSessionSendResult, type SessionToolTarget } from './agent/sessionToolResult'
+import { useLiveSessionDelivery } from './agent/useLiveSessionDelivery'
 import { AgentDelegationCard } from './AgentDelegationCard'
 import { getToolCallRawOutput, type ToolCallView } from './model/toolCallView'
 import { useToolCallPreview } from './useToolCallPreview'
@@ -101,31 +95,14 @@ function SessionToolResultCards({ view: originalView }: { view: ToolCallView }) 
 function SessionSendResultCard({ view, target }: { view: ToolCallView; target: SessionToolTarget }) {
   const { t } = useTranslation()
   const actions = useOptionalMessageListActions()
-  // The tool output is frozen at accept time, so poll the same live delivery read
-  // model as the expanded tool card. Without this the persistent card keeps saying
-  // "Sent to" after an admission failure when tool history is collapsed.
+  // The tool output is frozen at accept time, so read the live delivery
+  // projection (DataApi) like the expanded tool card. Without this the
+  // persistent card keeps saying "Sent to" after an admission failure when
+  // tool history is collapsed.
   const result = parseSessionSendResult(getToolCallRawOutput(view))
   const originSessionId = result?.originSessionId ?? result?.delivery?.sender?.sessionId
   const requestId = result?.requestId
-  const { data: live } = useSWR(
-    originSessionId && requestId ? ['agent-delivery', originSessionId, requestId] : null,
-    () =>
-      ipcApi
-        .request('ai.agent.delivery.read', { originSessionId: originSessionId!, requestId: requestId! })
-        // A deleted row can never come back: report it as an explicit miss so
-        // the card stops polling and keeps the frozen "Sent to". Other read
-        // errors keep SWR's default retry behavior for transient failures.
-        .catch((error: unknown) => {
-          if (isAgentDeliveryMissing(error)) return null
-          throw error
-        }),
-    // Permanent failures the service refuses to retry stop polling instead of
-    // refreshing forever; retryable failures keep polling so a target-side retry
-    // un-stales this card.
-    {
-      refreshInterval: (snapshot) => (snapshot === null ? 0 : shouldPollSessionDelivery(snapshot?.delivery) ? 1000 : 0)
-    }
-  )
+  const { live } = useLiveSessionDelivery(originSessionId, requestId)
   const liveDelivery = live?.delivery
   const isLiveFailed = liveDelivery?.status === 'failed' || liveDelivery?.outcome === 'failed'
   // A failed outcome outranks the row status: a consumed row reporting the

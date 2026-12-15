@@ -136,10 +136,14 @@ export function isDeliveryErrorRetryable(code: string | null | undefined): boole
  * deleting a target Session/Agent (while retaining the row) interrupts both
  * queued and already-running requests. Rows persisted before
  * `admittedBeforeFailure` existed therefore carry no proof either way.
+ * `TARGET_EXECUTION_FAILED` proves the target already ran (post-admission),
+ * so legacy rows with it carry no pre-admission proof either: finalization
+ * can produce consumed + failed without an admission marker.
  */
 export const DELIVERY_ERROR_CODES_REQUIRING_PRE_ADMISSION_PROOF = [
   'TARGET_SESSION_DELETED',
-  'TARGET_AGENT_DELETED'
+  'TARGET_AGENT_DELETED',
+  'TARGET_EXECUTION_FAILED'
 ] as const
 
 /**

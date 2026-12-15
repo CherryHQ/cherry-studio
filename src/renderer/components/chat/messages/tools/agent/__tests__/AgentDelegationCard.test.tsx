@@ -11,6 +11,7 @@ import { AgentDelegationCard } from '../../AgentDelegationCard'
 const navigateToRoute = vi.hoisted(() => vi.fn())
 vi.mock('../../../MessageListProvider', () => ({ useOptionalMessageListActions: () => ({ navigateToRoute }) }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+vi.mock('@renderer/data/hooks/useDataApi', () => ({ useDataChange: vi.fn() }))
 
 function snapshot(): AgentDelegationSnapshot {
   return {
