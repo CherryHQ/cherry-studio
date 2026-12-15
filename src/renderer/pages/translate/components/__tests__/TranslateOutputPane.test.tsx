@@ -71,6 +71,16 @@ describe('TranslateOutputPane', () => {
     await waitFor(() => expect(screen.queryByTestId('message-status-placeholder')).toBeNull())
   })
 
+  it('dismisses Thinking when a text-free inline SVG is rendered', async () => {
+    const props = { ...baseProps(), translating: true, enableMarkdown: true }
+    const view = render(<TranslateOutputPane {...props} />, { wrapper: CodeStyleProvider })
+    expect(await screen.findByTestId('message-status-placeholder')).toBeInTheDocument()
+    const svg = '<svg width="120" height="60"><rect width="120" height="60" /></svg>\n'
+    view.rerender(<TranslateOutputPane {...props} translatedContent={svg} />)
+    await waitFor(() => expect(view.container.querySelector('[data-stream-text] svg rect')).toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByTestId('message-status-placeholder')).toBeNull())
+  })
+
   it('renders streamed output as formatted markdown, not the raw source', () => {
     const props = baseProps()
     props.enableMarkdown = true

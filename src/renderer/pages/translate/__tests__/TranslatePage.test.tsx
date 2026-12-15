@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as IconLibrary from '@cherrystudio/ui/icons'
 import type * as TranslateHooks from '@renderer/hooks/translate'
+import type * as SmoothStream from '@renderer/hooks/useSmoothStream'
 import { toast } from '@renderer/services/toast'
 import type * as TranslateUtils from '@renderer/utils/translate'
 import type { FileProcessingTask, FileProcessingTaskId } from '@shared/data/types/fileProcessing'
@@ -196,22 +197,27 @@ vi.mock('@renderer/hooks/useTimer', () => ({
   useTimer: () => ({ setTimeoutTimer: translateCoreMock.setTimeoutTimer })
 }))
 
-vi.mock('@renderer/hooks/useSmoothStream', () => ({
-  useSmoothStream: (options: { onUpdate: (text: string) => void }) => {
+vi.mock('@renderer/hooks/useSmoothStream', async (importOriginal) => {
+  const actual = await importOriginal<typeof SmoothStream>()
+  const useImmediateStream = (options: { onUpdate: (text: string) => void }) => {
     smoothStreamMock.onUpdate = options.onUpdate
     return {
       reset: (text = '') => {
         smoothStreamMock.queued = null
         options.onUpdate(text)
       },
-      pending: smoothStreamMock.buffered && smoothStreamMock.queued !== null,
-      update: (text: string, done: boolean) => {
+      update: (text: string) => {
         smoothStreamMock.queued = text
-        options.onUpdate(smoothStreamMock.buffered && done ? text.split('\n')[0] : text)
+        options.onUpdate(text)
       }
     }
   }
-}))
+  return {
+    get useSmoothStream() {
+      return smoothStreamMock.buffered ? actual.useSmoothStream : useImmediateStream
+    }
+  }
+})
 
 vi.mock('@renderer/services/ExportService', () => ({
   exportContentToNotes: exportContentToNotesMock
@@ -633,31 +639,89 @@ describe('TranslatePage', () => {
     await waitFor(() => expect(exportContentToNotesMock).toHaveBeenCalledWith(title, content, '/notes'))
   })
 
-  it('saves the complete translation after reopening during the final playback frames', async () => {
-    MockUsePreferenceUtils.setMultiplePreferenceValues({
-      'feature.translate.model_id': 'openai::gpt-4.1',
-      'feature.translate.page.source_language': 'zh-cn',
-      'feature.notes.path': '/notes'
-    })
-    MockUseCacheUtils.setCacheValue('translate.input', '你好')
-    smoothStreamMock.buffered = true
+  describe('translation recovery during playback', () => {
     const complete = 'First phrase.\nLast phrase'
-    translateCoreMock.translateText.mockImplementationOnce(async (_text, _target, onResponse) => {
-      onResponse(complete, true)
-      return complete
+    beforeEach(() => {
+      vi.useFakeTimers()
+      smoothStreamMock.buffered = true
+      MockUsePreferenceUtils.setMultiplePreferenceValues({
+        'feature.translate.model_id': 'openai::gpt-4.1',
+        'feature.translate.page.source_language': 'zh-cn',
+        'feature.notes.path': '/notes'
+      })
+      MockUseCacheUtils.setCacheValue('translate.input', '你好')
     })
-    const view = render(<TranslatePage />)
-    fireEvent.click(screen.getByRole('button', { name: 'translate.button.translate' }))
-    await waitFor(() => expect(translateCoreMock.addHistory).toHaveBeenCalled())
-    expect(screen.getByTestId('translate-output-content').textContent).toBe('First phrase.')
-    fireEvent.click(screen.getByRole('button', { name: 'notes.save' }))
-    expect(exportContentToNotesMock).not.toHaveBeenCalled()
 
-    view.unmount()
-    smoothStreamMock.queued = null
-    render(<TranslatePage />)
-    fireEvent.click(screen.getByRole('button', { name: 'notes.save' }))
-    expect(exportContentToNotesMock).toHaveBeenCalledWith(expect.any(String), complete, '/notes')
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    const start = async () => {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'translate.button.translate' }))
+      })
+    }
+
+    const startCompletedTranslation = async () => {
+      translateCoreMock.translateText.mockImplementationOnce(async (_text, _target, onResponse) => {
+        onResponse(complete, true)
+        return complete
+      })
+      const view = render(<TranslatePage />)
+      await start()
+      expect(translateCoreMock.addHistory).toHaveBeenCalled()
+      await act(() => vi.advanceTimersByTimeAsync(192))
+      expect(screen.getByTestId('translate-output-content').textContent).toBe('First phrase.\n')
+      return view
+    }
+
+    it('saves the complete translation after reopening during the final playback frames', async () => {
+      const view = await startCompletedTranslation()
+      fireEvent.click(screen.getByRole('button', { name: 'notes.save' }))
+      expect(exportContentToNotesMock).not.toHaveBeenCalled()
+      view.unmount()
+      render(<TranslatePage />)
+      fireEvent.click(screen.getByRole('button', { name: 'notes.save' }))
+      expect(exportContentToNotesMock).toHaveBeenCalledWith(expect.any(String), complete, '/notes')
+    })
+
+    it('restores a stopped phrase even when the tab closes before its first frame', async () => {
+      const phrase = 'The translation ends without punctuation'
+      translateCoreMock.translateText.mockImplementationOnce((_text, _target, onResponse, signal: AbortSignal) => {
+        onResponse(phrase, false)
+        return new Promise<string>((resolve) => signal.addEventListener('abort', () => resolve('')))
+      })
+      const view = render(<TranslatePage />)
+      await start()
+      await act(() => vi.advanceTimersByTimeAsync(5000))
+      fireEvent.click(screen.getByRole('button', { name: 'common.stop' }))
+      await act(() => vi.advanceTimersByTimeAsync(100))
+      expect(screen.getByTestId('translate-output-content')).toBeEmptyDOMElement()
+      view.unmount()
+      render(<TranslatePage />)
+      expect(screen.getByTestId('translate-output-content')).toHaveTextContent(phrase)
+      expect(translateCoreMock.addHistory).not.toHaveBeenCalled()
+    })
+
+    it('saves the full pre-PDF translation after dropping a PDF and closing text fallback', async () => {
+      binaryMock.snapshots = {}
+      fileMock.getFileExtension.mockReturnValue('.pdf')
+      fileMock.extractText.mockResolvedValue('PDF extracted text')
+      dropMock.getFilesFromDropEvent.mockResolvedValue([
+        { name: 'input.pdf', path: '/tmp/input.pdf', size: 10, type: 'document' }
+      ])
+      await startCompletedTranslation()
+      await act(async () => {
+        fireEvent.drop(screen.getByTestId('translate-input-pane'))
+      })
+      expect(screen.getByTestId('babeldoc-availability')).toHaveTextContent('missing')
+      await start()
+      expect(fileMock.extractText).toHaveBeenCalledWith('/tmp/input.pdf')
+      fireEvent.click(screen.getByRole('button', { name: 'translate.pdf.action.close' }))
+      await act(() => vi.advanceTimersByTimeAsync(400))
+      fireEvent.click(screen.getByRole('button', { name: 'notes.save' }))
+      expect(exportContentToNotesMock).toHaveBeenCalledWith(expect.any(String), complete, '/notes')
+    })
   })
 
   it('logs failures when exporting the current translation result to notes', async () => {

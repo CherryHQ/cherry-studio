@@ -224,7 +224,7 @@ const TranslatePage: FC = () => {
   const [translateInput, setTranslateInput] = useCache('translate.input')
   const [cachedOutput, setCachedOutput] = useCache('translate.output')
   const [translateOutput, setTranslateOutput] = useState(cachedOutput)
-  const outputComplete = useRef(false)
+  const receivedOutput = useRef(cachedOutput)
   const [isDetecting, setIsDetecting] = useCache('translate.detecting')
 
   const {
@@ -234,22 +234,24 @@ const TranslatePage: FC = () => {
   } = useTranslate({
     loggerContext: 'TranslatePage',
     onResponse: (text, isComplete) => {
-      // The tab can close before playback reaches the final phrase.
-      outputComplete.current = isComplete
+      receivedOutput.current = text
       if (isComplete) setCachedOutput(text)
       smoothUpdate(text, isComplete)
     }
   })
+
+  // Stop and unmount can interrupt a phrase without a final provider callback.
+  useEffect(() => {
+    if (!isTranslating) return
+    return () => setCachedOutput(receivedOutput.current)
+  }, [isTranslating, setCachedOutput])
 
   const {
     reset: resetOutputStream,
     update: smoothUpdate,
     pending: displayPending
   } = useSmoothStream({
-    onUpdate: (text) => {
-      setTranslateOutput(text)
-      if (!outputComplete.current) setCachedOutput(text)
-    },
+    onUpdate: setTranslateOutput,
     streamDone: !isTranslating,
     initialText: translateOutput,
     unit: 'phrase',
@@ -259,10 +261,11 @@ const TranslatePage: FC = () => {
   const smoothReset = useCallback(
     (text = '') => {
       setOutputRevision((revision) => revision + 1)
-      outputComplete.current = false
+      receivedOutput.current = text
+      setCachedOutput(text)
       resetOutputStream(text)
     },
-    [resetOutputStream]
+    [resetOutputStream, setCachedOutput]
   )
   const [inputCopied, setInputCopied] = useTemporaryValue(false, 2000)
   const [outputCopied, setOutputCopied] = useTemporaryValue(false, 2000)
@@ -367,17 +370,17 @@ const TranslatePage: FC = () => {
 
   const onCopyOutput = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(translateOutput)
+      await navigator.clipboard.writeText(receivedOutput.current)
       setOutputCopied(true)
     } catch (error) {
       logger.error('Failed to copy text to clipboard:', error as Error)
       toast.error(t('common.copy_failed'))
     }
-  }, [setOutputCopied, t, translateOutput])
+  }, [setOutputCopied, t])
 
   const onExportOutputToNotes = useCallback(() => {
     if (isTranslating || displayPending) return
-    const translationResult = translateOutput.trim()
+    const translationResult = receivedOutput.current.trim()
     if (!translationResult) return
 
     void exportContentToNotes(getTitleFromTranslationResult(translationResult), translationResult, notesPath).catch(
@@ -385,7 +388,7 @@ const TranslatePage: FC = () => {
         logger.error('Failed to export output to notes:', error as Error)
       }
     )
-  }, [notesPath, translateOutput, isTranslating, displayPending])
+  }, [notesPath, isTranslating, displayPending])
 
   const translate = useCallback(
     async (
@@ -755,7 +758,7 @@ const TranslatePage: FC = () => {
         pdfTextRequestIdRef.current += 1
         pdfTextCacheRef.current = null
         pdfTextFallbackStartedRef.current = false
-        prePdfOutputRef.current = translateOutput
+        prePdfOutputRef.current = receivedOutput.current
         setPdfTextFallbackActive(false)
         setPdfTextOcrRequired(false)
         setIsPdfTextExtracting(false)
@@ -770,7 +773,7 @@ const TranslatePage: FC = () => {
         await readFile(file)
       }
     },
-    [readFile, resetPdfMode, startOcr, t, translateOutput]
+    [readFile, resetPdfMode, startOcr, t]
   )
 
   const handleSelectFile = useCallback(async () => {
