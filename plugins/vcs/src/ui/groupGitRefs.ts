@@ -32,6 +32,14 @@ export function formatRefDisplayName(ref: string): string {
   return ref
 }
 
+export function toQualifiedLocalRef(branch: string): string {
+  return `refs/heads/${branch}`
+}
+
+export function isActiveGitRef(item: GitRefItem, activeRef?: string): boolean {
+  return Boolean(activeRef) && item.ref === activeRef
+}
+
 function refIdentity(item: GitRefItem): string {
   return `${item.kind}:${item.ref}`
 }
@@ -50,7 +58,7 @@ function collectPinned(items: readonly GitRefItem[], activeRef?: string): GitRef
   pushIfNew(items.find((item) => item.isCurrent))
   pushIfNew(items.find((item) => item.isDefault))
   if (activeRef) {
-    pushIfNew(items.find((item) => item.ref === activeRef || item.name === activeRef))
+    pushIfNew(items.find((item) => isActiveGitRef(item, activeRef)))
   }
   return pinned
 }

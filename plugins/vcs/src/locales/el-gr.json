@@ -40,7 +40,10 @@
   "worktree.ref.remote": "Απομακρυσμένο",
   "worktree.ref.worktree": "Worktree",
   "worktree.release.delete_branch": "Διαγραφή και του κλάδου",
+  "worktree.risk.inaccessible": "Δεν ήταν δυνατός ο έλεγχος του καταλόγου του δέντρου εργασίας· ελέγξτε τη διαθεσιμότητα του χώρου αποθήκευσης πριν από την αφαίρεση",
+  "worktree.risk.locked": "Το δέντρο εργασίας είναι κλειδωμένο στο Git· ξεκλειδώστε το πριν από την αφαίρεση",
   "worktree.risk.submodules": "Περιέχει {{count}} αρχικοποιημένες υπομονάδες Git· η αφαίρεση απαιτεί αναγκαστικό καθαρισμό",
+  "worktree.risk.submodules_unknown": "Δεν ήταν δυνατός ο έλεγχος των υπομονάδων Git· η αφαίρεση ενδέχεται να απαιτεί αναγκαστική εκκαθάριση",
   "worktree.risk.uncommitted": "{{count}} αρχεία χωρίς commit ή χωρίς παρακολούθηση",
   "worktree.risk.unpushed": "{{count}} commits που δεν έχουν σπρωχτεί ή συγχωνευτεί"
 }

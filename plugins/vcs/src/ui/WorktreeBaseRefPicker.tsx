@@ -4,7 +4,7 @@ import { usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import type { AgentWorkspaceProvisionerOptionsProps } from '@cherrystudio/plugin-sdk/ui/agent'
 
 import { GitRefPickerPopover } from './GitRefPickerPopover'
-import { formatRefDisplayName } from './groupGitRefs'
+import { formatRefDisplayName, toQualifiedLocalRef } from './groupGitRefs'
 
 /**
  * Inline base-ref selector rendered beside the empty-session workspace mode
@@ -21,7 +21,7 @@ export function WorktreeBaseRefPicker({
 
   const valueObj = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null
   const selectedBaseRef = typeof valueObj?.baseRef === 'string' && valueObj.baseRef ? valueObj.baseRef : undefined
-  const activeRef = selectedBaseRef ?? currentBranch ?? undefined
+  const activeRef = selectedBaseRef ?? (currentBranch ? toQualifiedLocalRef(currentBranch) : undefined)
   const displayRef = selectedBaseRef ? formatRefDisplayName(selectedBaseRef) : (currentBranch ?? undefined)
   const triggerText = displayRef
     ? t('worktree.options.based_on', { ref: displayRef })

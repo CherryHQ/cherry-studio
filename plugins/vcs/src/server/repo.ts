@@ -13,16 +13,20 @@ export interface GitRepo {
 
 /** The repository containing `cwd`, or `null` when `cwd` is not inside a Git checkout. */
 export async function readRepo(git: Git, cwd: string, signal?: AbortSignal): Promise<GitRepo | null> {
-  let stdout: string
-  try {
-    stdout = await git.run(['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir'], { cwd, signal })
-  } catch (error) {
-    if (error instanceof GitCommandError && error.exitCode !== null) return null
-    throw error
+  const revParsePath = async (flag: string): Promise<string | null> => {
+    try {
+      // Query one path per invocation so embedded newlines inside directory names cannot be misparsed.
+      return (await git.run(['rev-parse', flag], { cwd, signal })).replace(/\r?\n$/, '') || null
+    } catch (error) {
+      if (error instanceof GitCommandError && error.exitCode !== null) return null
+      throw error
+    }
   }
-  // Strip only line delimiters so directory names with leading or trailing spaces remain intact.
-  const [root, gitDir, commonDir] = stdout.replace(/\r?\n$/, '').split(/\r?\n/)
-  if (!root || !gitDir || !commonDir) return null
+
+  const root = await revParsePath('--show-toplevel')
+  if (!root) return null
+  const [gitDir, commonDir] = await Promise.all([revParsePath('--git-dir'), revParsePath('--git-common-dir')])
+  if (!gitDir || !commonDir) return null
   const resolvedGitDir = path.resolve(cwd, gitDir)
   const resolvedCommonDir = path.resolve(cwd, commonDir)
   return { root, commonDir: resolvedCommonDir, isLinkedWorktree: resolvedGitDir !== resolvedCommonDir }

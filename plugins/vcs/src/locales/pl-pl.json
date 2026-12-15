@@ -40,7 +40,10 @@
   "worktree.ref.remote": "Zdalna",
   "worktree.ref.worktree": "Drzewo robocze",
   "worktree.release.delete_branch": "Usuń również gałąź",
+  "worktree.risk.inaccessible": "Nie udało się sprawdzić katalogu drzewa roboczego; przed usunięciem sprawdź dostępność pamięci",
+  "worktree.risk.locked": "Drzewo robocze jest zablokowane w Git; odblokuj je przed usunięciem",
   "worktree.risk.submodules": "Zawiera {{count}} zainicjowanych podmodułów Git; usunięcie wymaga wymuszonego czyszczenia",
+  "worktree.risk.submodules_unknown": "Nie udało się sprawdzić podmodułów Git; usunięcie może wymagać wymuszonego czyszczenia",
   "worktree.risk.uncommitted": "Niezatwierdzone lub nieśledzone pliki: {{count}}",
   "worktree.risk.unpushed": "Niewypchnięte lub niescalone commity: {{count}}"
 }

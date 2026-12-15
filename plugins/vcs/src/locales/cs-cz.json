@@ -40,7 +40,10 @@
   "worktree.ref.remote": "Vzdálená",
   "worktree.ref.worktree": "Pracovní strom",
   "worktree.release.delete_branch": "Smazat také větev",
+  "worktree.risk.inaccessible": "Adresář pracovního stromu nelze zkontrolovat; před odebráním ověřte dostupnost úložiště",
+  "worktree.risk.locked": "Pracovní strom je v Gitu uzamčen; před odebráním jej odemkněte",
   "worktree.risk.submodules": "Obsahuje {{count}} inicializovaných submodulů Git; odstranění vyžaduje vynucené vyčištění",
+  "worktree.risk.submodules_unknown": "Nepodařilo se zkontrolovat submoduly Gitu; odebrání může vyžadovat vynucené vyčištění",
   "worktree.risk.uncommitted": "Necommitnuté nebo nesledované soubory: {{count}}",
   "worktree.risk.unpushed": "Neodeslané nebo nesloučené commity: {{count}}"
 }

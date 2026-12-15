@@ -52,10 +52,17 @@ interface MemoryCacheEntry {
   expiresAt?: number
 }
 
+interface TrackedPluginOperation {
+  readonly controller: AbortController
+  readonly done: Promise<void>
+}
+
 interface ActivationSession {
   readonly generation: number
   readonly store: DisposableStore
   readonly asyncCleanups: Array<() => void | Promise<void>>
+  readonly inFlightOperations: Set<TrackedPluginOperation>
+  draining: boolean
   disposed: boolean
 }
 
@@ -327,6 +334,55 @@ export class PluginRegistryService extends BaseService {
     return this.makeHookContext(pluginId, record.generation, signal)
   }
 
+  /**
+   * Executes a tracked host operation against `pluginId`. Deactivation aborts
+   * `ctx.signal` and waits for tracked work (including compensating cleanup) to
+   * finish before invalidating plugin handles and generation fencing.
+   */
+  async runPluginOperation<T>(
+    pluginId: string,
+    task: (ctx: CallContext) => Promise<T>,
+    signal?: AbortSignal
+  ): Promise<T> {
+    const record = this.plugins.get(pluginId)
+    const session = record?.activeSession
+    if (
+      !record ||
+      !session ||
+      session.disposed ||
+      session.draining ||
+      record.installState !== 'installed-enabled' ||
+      record.runtimeState !== 'active'
+    ) {
+      throw new PluginError(PluginErrorCode.UNAVAILABLE, `Plugin "${pluginId}" is not active`, {
+        outcome: 'not-dispatched'
+      })
+    }
+
+    const opController = new AbortController()
+    const onCallerAbort = () => opController.abort(signal?.reason)
+    if (signal) {
+      if (signal.aborted) opController.abort(signal.reason)
+      else signal.addEventListener('abort', onCallerAbort, { once: true })
+    }
+
+    let resolveDone!: () => void
+    const done = new Promise<void>((resolve) => {
+      resolveDone = resolve
+    })
+    const operation: TrackedPluginOperation = { controller: opController, done }
+    session.inFlightOperations.add(operation)
+
+    const ctx = this.makeHookContext(pluginId, session.generation, opController.signal)
+    try {
+      return await task(ctx)
+    } finally {
+      signal?.removeEventListener('abort', onCallerAbort)
+      session.inFlightOperations.delete(operation)
+      resolveDone()
+    }
+  }
+
   getProviders<TProvider>(token: ProviderToken<TProvider>): readonly TProvider[] {
     const bucket = this.providers.get(token.id)
     if (!bucket) return []
@@ -404,6 +460,8 @@ export class PluginRegistryService extends BaseService {
       generation,
       store: new DisposableStore(),
       asyncCleanups: [],
+      inFlightOperations: new Set(),
+      draining: false,
       disposed: false
     }
     record.activeSession = session
@@ -421,7 +479,12 @@ export class PluginRegistryService extends BaseService {
 
     try {
       const teardown = await record.module.setup(ctx)
-      if (session.disposed || record.activeSession !== session || record.generation !== generation) {
+      if (
+        session.disposed ||
+        session.draining ||
+        record.activeSession !== session ||
+        record.generation !== generation
+      ) {
         if (typeof teardown === 'function') {
           await this.runAsyncCleanup(pluginId, teardown)
         }
@@ -435,7 +498,12 @@ export class PluginRegistryService extends BaseService {
         record.runtimeState = 'active'
       }
     } catch (err) {
-      if (session.disposed || record.activeSession !== session || record.generation !== generation) {
+      if (
+        session.disposed ||
+        session.draining ||
+        record.activeSession !== session ||
+        record.generation !== generation
+      ) {
         logger.error(`Stale activation failed for plugin "${pluginId}"`, toLogError(err))
         await this.disposeActivationSession(pluginId, session)
         return
@@ -453,9 +521,8 @@ export class PluginRegistryService extends BaseService {
     const record = this.plugins.get(pluginId)
     if (!record) return
 
-    // Quiesce first: bump generation and abort in-flight RPCs before disposing resources.
-    record.generation += 1
-    const deactivateGeneration = record.generation
+    // Quiesce first: reject new dispatches via `draining`, abort in-flight RPCs
+    // and tracked operations, then wait for tracked compensation before fencing handles.
     for (const [callId, active] of this.activeCalls.entries()) {
       if (active.pluginId === pluginId) {
         active.controller.abort()
@@ -464,16 +531,36 @@ export class PluginRegistryService extends BaseService {
     }
 
     const session = record.activeSession
-    record.activeSession = null
+    const ownsSession = session !== null && !session.draining
+    if (ownsSession) {
+      session.draining = true
+      for (const op of session.inFlightOperations) {
+        op.controller.abort()
+      }
+    }
     record.runtimeState = 'draining'
 
     const priorDrain = record.drainingPromise
+    let deactivateGeneration = record.generation
     const drainTask = (async () => {
       if (priorDrain) {
         await priorDrain.catch(() => {})
       }
-      if (session) {
+      if (ownsSession && session) {
+        while (session.inFlightOperations.size > 0) {
+          await Promise.allSettled([...session.inFlightOperations].map((op) => op.done))
+        }
+        record.generation += 1
+        deactivateGeneration = record.generation
+        if (record.activeSession === session) {
+          record.activeSession = null
+        }
         await this.disposeActivationSession(pluginId, session)
+      } else {
+        if (!session && !priorDrain) {
+          record.generation += 1
+        }
+        deactivateGeneration = record.generation
       }
     })()
     record.drainingPromise = drainTask

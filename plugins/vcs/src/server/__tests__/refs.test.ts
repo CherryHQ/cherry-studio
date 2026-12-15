@@ -399,4 +399,73 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
       expect(sh(siblingRepo, 'symbolic-ref', '--short', 'HEAD')).toBe('branch-trimmed')
     }
   )
+
+  it('rejects qualified option-like refs across inspectBranchSwitch and switchBranch without altering staged or unstaged edits', async () => {
+    sh(repo, 'checkout', 'main')
+    sh(repo, 'update-ref', 'refs/heads/-f', sh(repo, 'rev-parse', 'HEAD'))
+    sh(repo, 'update-ref', 'refs/remotes/origin/-f', sh(repo, 'rev-parse', 'HEAD'))
+
+    await writeFile(path.join(repo, 'a.txt'), 'staged-edit')
+    sh(repo, 'add', 'a.txt')
+    await writeFile(path.join(repo, 'a.txt'), 'unstaged-edit')
+
+    for (const [ref, kind] of [
+      ['refs/heads/-f', 'local'],
+      ['refs/remotes/origin/-f', 'remote'],
+      ['origin/-f', 'remote']
+    ] as const) {
+      await expect(inspectBranchSwitch(git, repo, ref, kind)).rejects.toThrow(/Invalid Git ref/)
+      await expect(switchBranch(git, repo, ref, kind, 'normal')).rejects.toThrow(/Invalid Git ref/)
+      await expect(switchBranch(git, repo, ref, kind, 'stash')).rejects.toThrow(/Invalid Git ref/)
+      expect(sh(repo, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
+      expect(shExact(repo, 'show', ':a.txt')).toBe('staged-edit')
+      expect(await readFile(path.join(repo, 'a.txt'), 'utf8')).toBe('unstaged-edit')
+    }
+
+    // Also confirm rejection on remote option-like target when no local branch `-f` exists.
+    sh(repo, 'update-ref', '-d', 'refs/heads/-f')
+    await expect(switchBranch(git, repo, 'refs/remotes/origin/-f', 'remote', 'normal')).rejects.toThrow(
+      /Invalid Git ref/
+    )
+    expect(sh(repo, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
+    expect(shExact(repo, 'show', ':a.txt')).toBe('staged-edit')
+    expect(await readFile(path.join(repo, 'a.txt'), 'utf8')).toBe('unstaged-edit')
+  })
+
+  it('retains real branches ending in /HEAD while filtering symbolic remote HEAD pointers', async () => {
+    sh(repo, 'branch', 'release/HEAD', 'main')
+    sh(repo, 'push', 'origin', 'release/HEAD')
+
+    const res = await listGitRefs(git, repo, { limit: 500 })
+    const refNames = res.items.map((item) => item.ref)
+
+    expect(refNames).toContain('refs/heads/release/HEAD')
+    expect(refNames).toContain('refs/remotes/origin/release/HEAD')
+    expect(refNames).not.toContain('refs/remotes/origin/HEAD')
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture requires POSIX embedded-newline directory names.
+  it.skipIf(process.platform === 'win32')(
+    'preserves embedded newlines in repository paths when another repo exists at the preceding prefix',
+    async () => {
+      const prefixRepo = path.join(tmp, 'prefix')
+      const newlineRepo = path.join(tmp, 'prefix\nnested')
+      await mkdir(prefixRepo)
+      await mkdir(newlineRepo)
+
+      sh(prefixRepo, 'init', '-b', 'repo-a')
+      await writeFile(path.join(prefixRepo, 'a.txt'), 'a')
+      sh(prefixRepo, 'add', '.')
+      sh(prefixRepo, 'commit', '-m', 'init a')
+
+      sh(newlineRepo, 'init', '-b', 'repo-b')
+      await writeFile(path.join(newlineRepo, 'b.txt'), 'b')
+      sh(newlineRepo, 'add', '.')
+      sh(newlineRepo, 'commit', '-m', 'init b')
+
+      const info = await readRepo(git, newlineRepo)
+      expect(info?.root).toBe(newlineRepo)
+      expect(await getWorkspaceCurrentBranch(git, newlineRepo)).toEqual({ branch: 'repo-b' })
+    }
+  )
 })

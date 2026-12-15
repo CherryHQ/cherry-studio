@@ -40,7 +40,10 @@
   "worktree.ref.remote": "遠端",
   "worktree.ref.worktree": "工作樹",
   "worktree.release.delete_branch": "同時刪除該分支",
+  "worktree.risk.inaccessible": "無法檢查工作樹目錄；移除前請先確認儲存空間是否可用",
+  "worktree.risk.locked": "工作樹在 Git 中處於鎖定狀態；移除前請先解鎖",
   "worktree.risk.submodules": "包含 {{count}} 個已初始化的 Git 子模組，移除需要強制清理",
+  "worktree.risk.submodules_unknown": "無法檢查 Git 子模組；移除可能需要強制清理",
   "worktree.risk.uncommitted": "{{count}} 個未提交或未追蹤的檔案",
   "worktree.risk.unpushed": "{{count}} 個未推送或未合併的提交"
 }

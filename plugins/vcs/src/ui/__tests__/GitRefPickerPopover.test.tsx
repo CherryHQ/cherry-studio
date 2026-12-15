@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import {
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
@@ -182,5 +182,51 @@ describe('GitRefPickerPopover', () => {
     expect(screen.queryByRole('button', { name: 'alpha' })).toBeNull()
     expect(screen.getByText('worktree.options.no_refs')).toBeTruthy()
     expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('highlights only the exact qualified activeRef even when a local branch name collides with the remote ref', async () => {
+    const remoteItem: GitRefItem = {
+      ref: 'refs/remotes/origin/release',
+      name: 'origin/release',
+      kind: 'remote',
+      isCurrent: false,
+      isDefault: false,
+      isWorktree: false
+    }
+    const collidingLocal: GitRefItem = {
+      ref: 'refs/heads/refs/remotes/origin/release',
+      name: 'refs/remotes/origin/release',
+      kind: 'local',
+      isCurrent: false,
+      isDefault: false,
+      isWorktree: false
+    }
+
+    mockGetCurrentBranch.mockResolvedValue({ branch: 'main' })
+    mockListRefs.mockResolvedValue({
+      items: [collidingLocal, remoteItem],
+      totalCount: 2,
+      currentBranch: 'main'
+    })
+
+    render(
+      <GitRefPickerPopover
+        parentPath="/repo"
+        activeRef="refs/remotes/origin/release"
+        triggerText="Based on origin/release"
+        triggerTestId="ref-picker-trigger"
+        onSelect={vi.fn()}
+      />
+    )
+    await act(async () => {})
+
+    fireEvent.click(screen.getByTestId('ref-picker-trigger'))
+    await act(async () => {})
+
+    const popover = within(screen.getByTestId('popover-content'))
+    const remoteBtn = popover.getByRole('button', { name: /^origin\/release\b/ })
+    const localBtn = popover.getByRole('button', { name: 'refs/remotes/origin/release' })
+    expect(remoteBtn.className).toContain('bg-accent text-accent-foreground')
+    expect(localBtn.className).not.toContain('bg-accent text-accent-foreground')
   })
 })

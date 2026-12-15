@@ -40,7 +40,10 @@
   "worktree.ref.remote": "Удалённая",
   "worktree.ref.worktree": "Рабочее дерево",
   "worktree.release.delete_branch": "Также удалить ветку",
+  "worktree.risk.inaccessible": "Не удалось проверить каталог рабочего дерева; перед удалением проверьте доступность хранилища",
+  "worktree.risk.locked": "Рабочее дерево заблокировано в Git; разблокируйте его перед удалением",
   "worktree.risk.submodules": "Содержит {{count}} инициализированных подмодулей Git; для удаления требуется принудительная очистка",
+  "worktree.risk.submodules_unknown": "Не удалось проверить подмодули Git; для удаления может потребоваться принудительная очистка",
   "worktree.risk.uncommitted": "Незафиксированных или неотслеживаемых файлов: {{count}}",
   "worktree.risk.unpushed": "Неотправленных или неслитых коммитов: {{count}}"
 }

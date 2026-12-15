@@ -40,7 +40,10 @@
   "worktree.ref.remote": "Remote",
   "worktree.ref.worktree": "Worktree",
   "worktree.release.delete_branch": "Branch ebenfalls löschen",
+  "worktree.risk.inaccessible": "Das Arbeitsverzeichnis konnte nicht geprüft werden; prüfen Sie vor dem Entfernen die Verfügbarkeit des Speichers",
+  "worktree.risk.locked": "Der Arbeitsbaum ist in Git gesperrt; entsperren Sie ihn vor dem Entfernen",
   "worktree.risk.submodules": "Enthält {{count}} initialisierte(s) Git-Submodul(e); das Entfernen erfordert eine erzwungene Bereinigung",
+  "worktree.risk.submodules_unknown": "Git-Submodule konnten nicht geprüft werden; das Entfernen erfordert möglicherweise eine erzwungene Bereinigung",
   "worktree.risk.uncommitted": "{{count}} nicht committete oder nicht verfolgte Dateien",
   "worktree.risk.unpushed": "{{count}} nicht gepushte oder nicht gemergte Commits"
 }

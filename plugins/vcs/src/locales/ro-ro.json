@@ -40,7 +40,10 @@
   "worktree.ref.remote": "La distanță",
   "worktree.ref.worktree": "Worktree",
   "worktree.release.delete_branch": "Șterge și ramura",
+  "worktree.risk.inaccessible": "Directorul arborelui de lucru nu a putut fi inspectat; verifică disponibilitatea stocării înainte de eliminare",
+  "worktree.risk.locked": "Arborele de lucru este blocat în Git; deblochează-l înainte de eliminare",
   "worktree.risk.submodules": "Conține {{count}} submodul(e) Git inițializat(e); eliminarea necesită curățare forțată",
+  "worktree.risk.submodules_unknown": "Submodulele Git nu au putut fi inspectate; eliminarea poate necesita curățare forțată",
   "worktree.risk.uncommitted": "{{count}} fișiere necomise sau neurmărite",
   "worktree.risk.unpushed": "{{count}} commituri netrimise sau neîmbinate"
 }

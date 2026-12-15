@@ -40,7 +40,10 @@
   "worktree.ref.remote": "远程",
   "worktree.ref.worktree": "工作树",
   "worktree.release.delete_branch": "同时删除该分支",
+  "worktree.risk.inaccessible": "无法检查工作树目录；移除前请先确认存储是否可用",
+  "worktree.risk.locked": "工作树在 Git 中处于锁定状态；移除前请先解锁",
   "worktree.risk.submodules": "包含 {{count}} 个已初始化的 Git 子模块，移除需要强制清理",
+  "worktree.risk.submodules_unknown": "无法检查 Git 子模块；移除可能需要强制清理",
   "worktree.risk.uncommitted": "{{count}} 个未提交或未跟踪的文件",
   "worktree.risk.unpushed": "{{count}} 个未推送或未合并的提交"
 }

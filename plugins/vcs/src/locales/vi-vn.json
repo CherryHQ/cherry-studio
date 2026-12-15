@@ -40,7 +40,10 @@
   "worktree.ref.remote": "Từ xa",
   "worktree.ref.worktree": "Worktree",
   "worktree.release.delete_branch": "Xóa cả nhánh",
+  "worktree.risk.inaccessible": "Không thể kiểm tra thư mục cây làm việc; hãy kiểm tra tình trạng bộ nhớ trước khi xóa",
+  "worktree.risk.locked": "Cây làm việc đang bị khóa trong Git; hãy mở khóa trước khi xóa",
   "worktree.risk.submodules": "Chứa {{count}} submodule Git đã khởi tạo; việc xóa yêu cầu dọn dẹp bắt buộc",
+  "worktree.risk.submodules_unknown": "Không thể kiểm tra các submodule Git; việc xóa có thể cần dọn dẹp cưỡng bức",
   "worktree.risk.uncommitted": "{{count}} tệp chưa commit hoặc chưa theo dõi",
   "worktree.risk.unpushed": "{{count}} commit chưa push hoặc chưa merge"
 }

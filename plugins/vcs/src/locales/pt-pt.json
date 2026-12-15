@@ -40,7 +40,10 @@
   "worktree.ref.remote": "Remota",
   "worktree.ref.worktree": "Worktree",
   "worktree.release.delete_branch": "Eliminar também o ramo",
+  "worktree.risk.inaccessible": "Não foi possível inspecionar o diretório da árvore de trabalho; verifique a disponibilidade do armazenamento antes de remover",
+  "worktree.risk.locked": "A árvore de trabalho está bloqueada no Git; desbloqueie-a antes de remover",
   "worktree.risk.submodules": "Contém {{count}} submódulo(s) Git inicializado(s); a remoção requer limpeza forçada",
+  "worktree.risk.submodules_unknown": "Não foi possível inspecionar os submódulos do Git; a remoção pode exigir limpeza forçada",
   "worktree.risk.uncommitted": "{{count}} ficheiros não confirmados ou não rastreados",
   "worktree.risk.unpushed": "{{count}} commits não enviados ou não integrados"
 }

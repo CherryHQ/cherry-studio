@@ -44,7 +44,7 @@ export async function listGitRefs(
         [
           'for-each-ref',
           '--sort=-committerdate',
-          '--format=%(refname)%09%(refname:lstrip=2)%09%(HEAD)',
+          '--format=%(refname)%09%(refname:lstrip=2)%09%(HEAD)%09%(symref)',
           'refs/heads',
           'refs/remotes'
         ],
@@ -62,9 +62,9 @@ export async function listGitRefs(
   const rawItems: Array<{ refname: string; shortName: string; isCurrent: boolean; kind: 'local' | 'remote' }> = []
   for (const line of refsStdout.split('\n')) {
     if (!line.trim()) continue
-    const [refname, shortName, headMarker] = line.split('\t')
+    const [refname, shortName, headMarker, symref] = line.split('\t')
     if (!refname || !shortName) continue
-    if (refname.endsWith('/HEAD') || shortName.endsWith('/HEAD')) continue
+    if (symref?.trim()) continue
     rawItems.push({
       refname,
       shortName,
@@ -108,18 +108,36 @@ export async function getWorkspaceCurrentBranch(
   return { branch: await currentBranch(git, repo.root, signal) }
 }
 
+function hasControlOrWhitespace(value: string): boolean {
+  return /\s/.test(value) || [...value].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)
+}
+
 function assertSafeRefName(ref: string): void {
-  const hasControlOrWhitespace =
-    /\s/.test(ref) || [...ref].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)
   if (
     !ref ||
     ref.startsWith('-') ||
     ref === '@' ||
     ref.includes('@{') ||
-    hasControlOrWhitespace ||
+    hasControlOrWhitespace(ref) ||
     ref.includes('..')
   ) {
     throw new Error(`Invalid Git ref: ${ref}`)
+  }
+}
+
+function assertSafeBranchOperand(branch: string): void {
+  if (
+    !branch ||
+    branch.startsWith('-') ||
+    branch.startsWith('/') ||
+    branch.endsWith('/') ||
+    branch === 'HEAD' ||
+    branch === '@' ||
+    branch.includes('@{') ||
+    hasControlOrWhitespace(branch) ||
+    branch.includes('..')
+  ) {
+    throw new Error(`Invalid Git ref: ${branch}`)
   }
 }
 
@@ -173,7 +191,11 @@ export async function inspectBranchSwitch(
   signal?: AbortSignal
 ): Promise<InspectBranchSwitchResult> {
   assertSafeRefName(targetRef)
+  if (targetKind === 'remote') {
+    assertSafeRefName(stripRemoteRefPrefix(targetRef))
+  }
   const targetBranchName = resolveTargetBranchName(targetRef, targetKind)
+  assertSafeBranchOperand(targetBranchName)
   const repo = await readRepo(git, workspacePath, signal)
   if (!repo) throw new Error(`Not a Git repository: ${workspacePath}`)
 
@@ -199,10 +221,15 @@ export async function switchBranch(
   signal?: AbortSignal
 ): Promise<SwitchBranchResult> {
   assertSafeRefName(targetRef)
+  const targetBranchName = resolveTargetBranchName(targetRef, targetKind)
+  assertSafeBranchOperand(targetBranchName)
+  if (targetKind === 'remote') {
+    assertSafeRefName(stripRemoteRefPrefix(targetRef))
+  }
+
   const repo = await readRepo(git, workspacePath, signal)
   if (!repo) throw new Error(`Not a Git repository: ${workspacePath}`)
 
-  const targetBranchName = resolveTargetBranchName(targetRef, targetKind)
   if (await isBranchCheckedOutElsewhere(git, repo.root, targetBranchName, signal)) {
     throw new Error(`Branch ${targetBranchName} is already checked out in another worktree`)
   }
@@ -210,6 +237,7 @@ export async function switchBranch(
   let checkoutArgs: string[]
   if (targetKind === 'local') {
     const localBranch = stripLocalRefPrefix(targetRef)
+    assertSafeBranchOperand(localBranch)
     const localExists = await git.succeeds(['show-ref', '--verify', '--quiet', `refs/heads/${localBranch}`], {
       cwd: repo.root,
       signal
@@ -218,6 +246,8 @@ export async function switchBranch(
     checkoutArgs = ['checkout', '--no-overwrite-ignore', localBranch]
   } else {
     const remoteShort = stripRemoteRefPrefix(targetRef)
+    assertSafeRefName(remoteShort)
+    assertSafeBranchOperand(targetBranchName)
     const remoteExists = await git.succeeds(['show-ref', '--verify', '--quiet', `refs/remotes/${remoteShort}`], {
       cwd: repo.root,
       signal

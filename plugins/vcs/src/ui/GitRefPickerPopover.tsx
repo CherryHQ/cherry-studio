@@ -5,7 +5,7 @@ import { usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-s
 import { Button, Input, Popover, PopoverContent, PopoverTrigger, ScrollArea } from '@cherrystudio/ui'
 
 import type { GitRefItem, VcsRpcContract } from '../server/rpcContract'
-import { groupGitRefs } from './groupGitRefs'
+import { groupGitRefs, isActiveGitRef } from './groupGitRefs'
 
 const REF_LIST_LIMIT = 5000
 
@@ -33,6 +33,7 @@ export interface GitRefPickerPopoverProps {
   readonly triggerTestId: string
   readonly triggerClassName?: string
   readonly disabled?: boolean
+  readonly loadInitialBranch?: boolean
   readonly onSelect: (item: GitRefItem) => void
   readonly onCurrentBranchChange?: (branch: string | null) => void
 }
@@ -48,6 +49,7 @@ export function GitRefPickerPopover({
   triggerTestId,
   triggerClassName = 'h-7 max-w-64 gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground',
   disabled,
+  loadInitialBranch = true,
   onSelect,
   onCurrentBranchChange
 }: GitRefPickerPopoverProps) {
@@ -64,11 +66,12 @@ export function GitRefPickerPopover({
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set())
 
   useEffect(() => {
-    const controller = new AbortController()
     setUnfilteredState(null)
     setSearchState(null)
     setExpandedSections({ local: true, remote: false })
     setExpandedGroups(new Set())
+    if (!loadInitialBranch) return
+    const controller = new AbortController()
     rpc.worktree
       .getCurrentBranch({ workspacePath: parentPath }, { signal: controller.signal })
       .then((res) => {
@@ -78,7 +81,7 @@ export function GitRefPickerPopover({
         if (!controller.signal.aborted) onCurrentBranchChange?.(null)
       })
     return () => controller.abort()
-  }, [onCurrentBranchChange, parentPath, rpc])
+  }, [loadInitialBranch, onCurrentBranchChange, parentPath, rpc])
 
   useEffect(() => {
     if (!open) return
@@ -190,7 +193,7 @@ export function GitRefPickerPopover({
     opts: { readonly includeRemoteTag: boolean; readonly className?: string }
   ) => {
     const tag = getTag(item, opts.includeRemoteTag)
-    const isSelected = activeRef === item.ref || activeRef === item.name
+    const isSelected = isActiveGitRef(item, activeRef)
     return (
       <button
         key={`${item.kind}:${item.ref}`}

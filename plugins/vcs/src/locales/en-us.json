@@ -40,7 +40,10 @@
   "worktree.ref.remote": "Remote",
   "worktree.ref.worktree": "Worktree",
   "worktree.release.delete_branch": "Also delete the branch",
+  "worktree.risk.inaccessible": "Worktree directory could not be inspected; check storage availability before removing",
+  "worktree.risk.locked": "Worktree is locked in Git; unlock it before removing",
   "worktree.risk.submodules": "Contains {{count}} initialized Git submodule(s); removing requires forced cleanup",
+  "worktree.risk.submodules_unknown": "Could not inspect Git submodules; removing may require forced cleanup",
   "worktree.risk.uncommitted": "{{count}} uncommitted or untracked files",
   "worktree.risk.unpushed": "{{count}} commits not pushed or merged"
 }
