@@ -188,8 +188,9 @@ src/renderer/
 │   ├── settings.tsx          # /settings
 │   ├── settings.index.tsx    # /settings/ index route (flat dot form — never a bare index.tsx)
 │   └── README.md             # This document
+├── windows/main/
+│   └── AppShell.tsx          # Main layout (Sidebar + TabBar + Content)
 ├── components/layout/
-│   ├── AppShell.tsx          # Main layout (Sidebar + TabBar + Content)
 │   └── TabRouter.tsx         # Tab router container (MemoryRouter + Activity)
 ├── hooks/
 │   └── useTabs.ts            # Tab state management hook

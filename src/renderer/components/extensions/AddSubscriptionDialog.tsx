@@ -40,6 +40,7 @@ export function AddSubscriptionDialog({
         if (!nextOpen && !pending.current) onClose()
       }}>
       <DialogContent
+        size="compact"
         className="max-h-[90vh]"
         showCloseButton={!busy}
         closeLabel={t('common.close')}

@@ -149,11 +149,7 @@ import {
   isAgentStatusPart,
   isAgentPreviewUrlSourceAfterFrontier
 } from './agentRightPaneProjection'
-import {
-  AgentSessionDetailsProvider,
-  AgentSessionDetailsToggle,
-  AgentSessionDetailsLayout
-} from './AgentSessionDetails'
+import { AgentSessionDetailsProvider, AgentSessionDetailsToggle } from './AgentSessionDetails'
 import { AgentRunTaskStopsProvider, AgentSessionDetailsSections, TaskStatusIcon } from './AgentSessionDetailsSections'
 import { AgentSubscriptionUsage } from './AgentSubscriptionUsage'
 import { AgentWorkspaceOpenShortcut } from './AgentWorkspaceOpenShortcut'
@@ -1575,7 +1571,7 @@ function AgentFlowRightPanel({ active, panelId, scope }: RightPanelComponentProp
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle px-4 py-3">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b-[0.5px] border-border px-4 py-3">
         <div className="flex min-w-0 items-center gap-2.5 text-sm text-muted-foreground">
           <span className="flex size-5 shrink-0 items-center justify-center">
             <Bot size={16} aria-hidden="true" />
@@ -1602,7 +1598,7 @@ function AgentFlowRightPanel({ active, panelId, scope }: RightPanelComponentProp
           usage={contextUsage.usage}
           percentage={contextUsage.percentage}
           showCategories={false}
-          className="shrink-0 border-b border-border-subtle px-4 py-2"
+          className="shrink-0 border-b-[0.5px] border-border px-4 py-2"
         />
       )}
       <div className="min-h-0 flex-1">
@@ -1846,7 +1842,7 @@ function ProfileDetailsExclusivity() {
   const panelActions = useRightPanelActions()
   const details = useAgentSessionDetails()
   const profileOpen = panel.isActive(PROFILE_PANE_ID)
-  const detailsOpen = details.available && (details.mode === 'inline' ? details.inlineOpen : details.popupOpen)
+  const detailsOpen = details.popupOpen
   const previousRef = useRef({ profileOpen, detailsOpen })
 
   useEffect(() => {
@@ -1922,7 +1918,6 @@ function AgentDetailsContent() {
               usage={usage}
               percentage={percentage}
               isCompacting={compaction.status === 'compacting'}
-              className="py-2"
             />
           ) : null
         }
@@ -1958,10 +1953,6 @@ function AgentDetailsContent() {
       )}
     </div>
   )
-}
-
-function AgentDetailsLayout({ children }: { children: ReactNode }) {
-  return <AgentSessionDetailsLayout details={<AgentDetailsContent />}>{children}</AgentSessionDetailsLayout>
 }
 
 function AgentTraceRightPanel({ active, scope }: RightPanelComponentProps<AgentRightPanelScope>) {
@@ -2153,8 +2144,7 @@ const AgentRightPaneShortcuts = memo(function AgentRightPaneShortcuts({
 export const AgentRightPane = {
   Scope: AgentRightPaneStateProvider,
   Viewport: AgentRightPaneViewport,
-  Shortcuts: AgentRightPaneShortcuts,
-  DetailsLayout: AgentDetailsLayout
-} satisfies RightPanelComposition & { DetailsLayout: typeof AgentDetailsLayout }
+  Shortcuts: AgentRightPaneShortcuts
+} satisfies RightPanelComposition
 
 export type { AgentToolFlowOpenInput }

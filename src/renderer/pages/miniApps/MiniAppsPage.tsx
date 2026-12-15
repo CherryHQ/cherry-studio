@@ -9,6 +9,7 @@ import { Button, EmptyState, SearchInput, Tooltip, useDropzone } from '@cherryst
 import { InstallConsentDialog } from '@renderer/components/MiniApp/InstallConsentDialog'
 import App from '@renderer/components/MiniApp/MiniApp'
 import { Navbar, NavbarCenter } from '@renderer/components/Navbar'
+import { workspaceToolClassName } from '@renderer/components/workspaceLayoutStyles'
 import { useTabs } from '@renderer/hooks/tab'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useMiniAppInstallPreview } from '@renderer/hooks/useMiniAppInstallPreview'
@@ -27,6 +28,10 @@ import { useMiniAppVisibility } from './MiniAppSettings/useMiniAppVisibility'
 import NewMiniAppPanel from './NewMiniAppPanel'
 import { useBuiltinMiniApps } from './useBuiltinMiniApps'
 import { useMiniAppPackageDrop } from './useMiniAppPackageDrop'
+
+const gridClassName = 'grid w-full grid-cols-[repeat(auto-fill,minmax(84px,92px))] justify-center gap-4 lg:gap-x-6'
+const appLabelClassName =
+  'mt-2 line-clamp-2 min-h-9 w-full text-center text-[13px] leading-[18px] break-words whitespace-normal text-muted-foreground select-none'
 
 const MINI_APPS_LOADING_COLOR = 'var(--muted-foreground)'
 
@@ -166,34 +171,11 @@ const MiniAppsPage: FC = () => {
       </Navbar>
 
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        {/* Top-right action buttons */}
-        <div className="flex shrink-0 items-start justify-end p-3">
-          <div className="flex items-center gap-1">
-            <Tooltip content={t('miniApp.add.title')}>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t('miniApp.add.title')}
-                onClick={openCreateAppPanel}
-                className="text-muted-foreground">
-                <Plus size={14} />
-              </Button>
-            </Tooltip>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t('settings.miniApps.display_title')}
-              onClick={() => setSettingsOpen(true)}
-              className="text-muted-foreground">
-              <Menu size={14} />
-            </Button>
-          </div>
-        </div>
-
-        {/* Search */}
-        <div className="-mt-2 px-8">
-          <div className="mx-auto max-w-lg">
+        <div className="grid min-h-(--navbar-height) shrink-0 grid-cols-[4rem_minmax(0,1fr)_4rem] items-center gap-2 px-3 py-1.5">
+          <div className="col-start-2 mx-auto w-full max-w-lg">
             <SearchInput
+              containerClassName="h-8 rounded-lg"
+              className="h-full text-[13px] md:text-[13px]"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               onClear={() => setSearch('')}
@@ -201,13 +183,30 @@ const MiniAppsPage: FC = () => {
               clearLabel={t('common.clear')}
             />
           </div>
+          <div className="flex items-center justify-end gap-1">
+            <Tooltip content={t('miniApp.add.title')}>
+              <Button
+                variant="ghost"
+                size="icon-navbar"
+                aria-label={t('miniApp.add.title')}
+                onClick={openCreateAppPanel}
+                className={workspaceToolClassName}>
+                <Plus />
+              </Button>
+            </Tooltip>
+            <Button
+              variant="ghost"
+              size="icon-navbar"
+              aria-label={t('settings.miniApps.display_title')}
+              onClick={() => setSettingsOpen(true)}
+              className={workspaceToolClassName}>
+              <Menu />
+            </Button>
+          </div>
         </div>
 
         {/* Body: loading / error / empty / grid */}
-        <ScrollArea
-          contentProps={{ className: 'px-8 pb-10' }}
-
-          className="min-h-0 flex-1">
+        <ScrollArea contentProps={{ className: 'px-4 pb-6 lg:px-8' }} className="min-h-0 flex-1">
           <div className="mx-auto flex min-h-full w-full max-w-6xl flex-col">
             {isLoading ? (
               <div className="flex flex-1 items-center justify-center">
@@ -224,7 +223,7 @@ const MiniAppsPage: FC = () => {
             ) : (
               <>
                 {filteredApps.length > 0 && (
-                  <div className="grid w-full grid-cols-[repeat(auto-fill,minmax(84px,92px))] justify-center gap-x-4 gap-y-8 px-2 pt-12 pb-8 sm:gap-x-5 md:gap-x-6">
+                  <div className={`${gridClassName} px-2 pt-6 pb-4`}>
                     {filteredApps.map((app) => (
                       <App
                         key={app.appId}
@@ -253,19 +252,17 @@ const MiniAppsPage: FC = () => {
                       <span className="mini-app-icon-frame relative flex size-14 items-center justify-center rounded-2xl border-border-subtle after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-inherit bg-background-subtle after:border-dashed transition-[border-color,background-color] duration-[160ms] ease-in-out group-hover:bg-accent group-focus-visible:border-ring group-focus-visible:bg-accent group-focus-visible:outline-3 motion-reduce:transition-none">
                         <Plus className="size-6" strokeWidth={1.5} />
                       </span>
-                      <span className="mt-2 min-h-9 w-full max-w-[92px] truncate text-center text-[13px] text-muted-foreground leading-[18px]">
-                        {t('miniApp.add.title')}
-                      </span>
+                      <span className={appLabelClassName}>{t('miniApp.add.title')}</span>
                     </Button>
                   </div>
                 )}
                 {/* Shipped but not installed: a click opens consent, never a tab (no files on disk yet). */}
                 {filteredBuiltins.length > 0 && (
-                  <section className="flex flex-col gap-6 px-2 pt-8 pb-8">
+                  <section className="flex flex-col gap-4 px-2 py-4">
                     <h2 className="text-center font-medium text-muted-foreground text-xs">
                       {t('miniApp.builtin.not_installed')}
                     </h2>
-                    <div className="grid w-full grid-cols-[repeat(auto-fill,minmax(84px,92px))] justify-center gap-x-4 gap-y-8 sm:gap-x-5 md:gap-x-6">
+                    <div className={gridClassName}>
                       {filteredBuiltins.map((entry) => (
                         <button
                           key={entry.appId}
@@ -275,9 +272,7 @@ const MiniAppsPage: FC = () => {
                           <span className="mini-app-icon-frame relative flex size-14 items-center justify-center overflow-hidden rounded-2xl border-border-subtle after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-inherit transition-[border-color,background-color] duration-[160ms] ease-in-out motion-reduce:transition-none">
                             <img src={entry.iconUrl} alt="" className="size-14 rounded-[inherit]" />
                           </span>
-                          <span className="mt-2 min-h-9 w-full max-w-[92px] select-none truncate text-center text-[13px] text-muted-foreground leading-[18px]">
-                            {entry.name}
-                          </span>
+                          <span className={appLabelClassName}>{entry.name}</span>
                         </button>
                       ))}
                     </div>

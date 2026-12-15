@@ -141,16 +141,15 @@ export function MarketplaceTemplates({
           {selected ? (
             <>
               <MarketplaceDetailHeader
-                curated
                 name={selected.name}
                 description={selected.description || selected.name}
                 type={t('marketplace.type.agent')}
                 icon={
-                  <div className="size-14 shrink-0">
+                  <div className="size-11 shrink-0">
                     <EmojiIcon
                       emoji={selected.avatar}
                       fluid
-                      className="rounded-2xl border border-border-subtle bg-background shadow-sm"
+                      className="rounded-xl border border-border-subtle bg-background"
                     />
                   </div>
                 }></MarketplaceDetailHeader>

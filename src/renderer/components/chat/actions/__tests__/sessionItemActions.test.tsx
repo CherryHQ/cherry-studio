@@ -20,7 +20,6 @@ const exportMenuOptions: SessionActionContext['exportMenuOptions'] = {
 function createSessionActionFixture(overrides: Partial<SessionActionContext> = {}): SessionActionContext {
   return {
     exportMenuOptions,
-    isActiveInCurrentTab: false,
     onAutoRename: vi.fn(),
     onCopyId: vi.fn(),
     onCopyImage: vi.fn(),
@@ -90,10 +89,9 @@ describe('session item actions', () => {
     expect(onTogglePin).not.toHaveBeenCalled()
   })
 
-  it('keeps open-in-new-window available even when the session is active in the current tab', async () => {
+  it('keeps open-in-new-window available without a new-tab handler', async () => {
     const onOpenInNewWindow = vi.fn()
     const actionContext = createSessionActionFixture({
-      isActiveInCurrentTab: true,
       onOpenInNewWindow
     })
     const actions = resolveSessionMenuActions(actionContext)

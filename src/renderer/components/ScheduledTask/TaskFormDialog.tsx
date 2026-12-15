@@ -604,7 +604,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && requestClose()}>
-      <DialogContent size="xl" guardDismiss={saving || hasDraft}>
+      <DialogContent size="xl" guardDismiss={saving || hasDraft} className="flex max-h-[calc(100dvh-2rem)] flex-col">
         <DialogHeader>
           <DialogTitle>
             {t(isEditing ? 'settings.scheduledTasks.editTitle' : 'settings.scheduledTasks.createTitle')}
@@ -614,11 +614,8 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
           </DialogDescription>
         </DialogHeader>
         {props.agentNotice}
-        <ScrollArea
-          contentProps={{ className: 'p-1 pr-3' }}
-
-          className="-m-1 max-h-[60vh]">
-          <FieldGroup>
+        <ScrollArea contentProps={{ className: 'p-1 pr-3' }} className="-m-1 min-h-0 max-h-[70dvh]">
+          <FieldGroup className="gap-4">
             <Field data-invalid={(submitted && !name.trim()) || undefined}>
               <FieldLabel required htmlFor="task-form-name">
                 {t('agent.tasks.name.label')}
@@ -720,12 +717,18 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
             {props.children}
           </FieldGroup>
         </ScrollArea>
-        <DialogFooter>
+        <DialogFooter className="-mx-5 -mb-5 border-t border-border-subtle px-5 py-3.5">
           {props.footerStart}
           <Button type="button" variant="outline" disabled={saving} onClick={requestClose}>
             {t('common.cancel')}
           </Button>
-          <Button type="button" disabled={saving} loading={saving} aria-busy={saving} onClick={handleSave}>
+          <Button
+            type="button"
+            variant="emphasis"
+            disabled={saving}
+            loading={saving}
+            aria-busy={saving}
+            onClick={handleSave}>
             {t('agent.tasks.save')}
           </Button>
         </DialogFooter>

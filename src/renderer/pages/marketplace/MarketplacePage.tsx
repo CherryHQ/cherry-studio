@@ -11,7 +11,6 @@ import { ResourceCatalogSearchInput } from '@renderer/components/resourceCatalog
 import { useAgentCatalogPresets } from '@renderer/hooks/useAgentCatalogPresets'
 import { buildAssistantCatalogTabs, useAssistantCatalogPresets } from '@renderer/hooks/useAssistantCatalogPresets'
 import { useBuiltinMcpCatalog } from '@renderer/hooks/useBuiltinMcpCatalog'
-import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 import type { MarketplaceResourceType, MarketplaceView } from '@renderer/types/marketplace'
 import { cn } from '@renderer/utils/style'
 
@@ -42,7 +41,6 @@ export default function MarketplacePage() {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
   const extensionsCtx = useOptionalExtensionsContext()
-  const isMacTransparentWindow = useMacTransparentWindow()
   const searchParams: MarketplaceSearchParams = useSearch({ strict: false })
   const { mcpView, mcpProvider, source: searchSource, type: searchType } = searchParams
   const normalizedSearchType = searchType && searchType !== 'all' ? searchType : undefined
@@ -153,9 +151,7 @@ export default function MarketplacePage() {
     )
   }
   return (
-    <div
-      className={cn('flex h-full min-h-0 flex-col', isMacTransparentWindow ? 'bg-transparent' : 'bg-background')}
-      data-testid="marketplace-page">
+    <div className="flex h-full min-h-0 flex-col" data-testid="marketplace-page">
       <div className="flex min-h-0 w-full flex-1 flex-col gap-3 px-6 pt-4">
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
           <nav className="flex flex-wrap items-center gap-1" aria-label={t('marketplace.resource_types')}>
@@ -202,7 +198,7 @@ export default function MarketplacePage() {
               onRefresh={() => void skills.catalog.mutate().catch(() => {})}
             />
           ) : resourceType === 'mcp' ? (
-            <div className="flex shrink-0 items-center gap-1.5 py-2.5">
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5 py-2">
               <Button
                 size="sm"
                 variant="ghost"
