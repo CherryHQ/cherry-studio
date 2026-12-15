@@ -21,7 +21,7 @@ import type {
   RerankingModelV3
 } from '@ai-sdk/provider'
 import type { FetchFunction } from '@ai-sdk/provider-utils'
-import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
+import { createIdGenerator, loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
 import { OpenAICompatibleRerankingModel } from '@cherrystudio/ai-sdk-provider'
 import { resolveAihubmixChatFamily } from '@shared/data/presets/gatewayChatRouting'
@@ -31,6 +31,7 @@ import { createAihubmixImageModel } from './aihubmixImageModel'
 
 export const AIHUBMIX_PROVIDER_NAME = 'aihubmix' as const
 const APP_CODE_HEADER = { 'APP-Code': 'MLTG2087' }
+const generateGeminiId = createIdGenerator({ prefix: AIHUBMIX_PROVIDER_NAME })
 
 export interface AihubmixProviderSettings {
   apiKey?: string
@@ -125,7 +126,7 @@ export function createAihubmix(options: AihubmixProviderSettings = {}): Aihubmix
       baseURL: geminiBaseURL,
       headers: () => ({ ...headers, 'x-goog-api-key': resolveApiKey() }),
       fetch: customFetch,
-      generateId: () => `${AIHUBMIX_PROVIDER_NAME}-${Date.now()}`,
+      generateId: generateGeminiId,
       supportedUrls: () => ({})
     })
   }

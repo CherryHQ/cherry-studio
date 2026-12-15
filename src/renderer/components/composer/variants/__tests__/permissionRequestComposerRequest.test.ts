@@ -97,10 +97,10 @@ describe('findNextPendingPermissionRequest', () => {
       toolCallId: 'call-2',
       approvalId: 'approval-2',
       title: 'Read',
-      toolResponse: {
-        tool: { name: 'Read', type: 'provider' },
-        status: 'pending',
-        arguments: { file_path: '/tmp/file.ts' }
+      toolCall: {
+        identity: { displayName: 'Read', toolType: 'provider' },
+        execution: { phase: 'awaiting-approval' },
+        input: { file_path: '/tmp/file.ts' }
       }
     })
     expect(first?.match).toMatchObject({
@@ -182,15 +182,18 @@ describe('findNextPendingPermissionRequest', () => {
       messageId: 'message-1',
       toolCallId: 'mcp-call-1',
       approvalId: 'mcp-approval-1',
-      toolResponse: {
-        tool: {
-          name: 'resolve-library-id',
-          description: 'Resolve a package name into a Context7 library ID.',
-          type: 'mcp',
-          serverId: '8171b5f3-c666-4ead-b2ab-bb9ac244af57',
-          serverName: 'Context7'
+      toolCall: {
+        identity: {
+          displayName: 'resolve-library-id',
+          toolType: 'mcp',
+          mcp: {
+            toolName: 'resolve-library-id',
+            description: 'Resolve a package name into a Context7 library ID.',
+            serverId: '8171b5f3-c666-4ead-b2ab-bb9ac244af57',
+            serverName: 'Context7'
+          }
         },
-        arguments: { query: 'composer' }
+        input: { query: 'composer' }
       }
     })
   })
@@ -226,7 +229,7 @@ describe('findNextPendingPermissionRequest', () => {
     })
 
     expect(request).toMatchObject({ approvalId: 'codemode-approval-1', toolCallId: 'call-1' })
-    expect(request?.toolResponse.tool.name).toBe('codemode')
+    expect(request?.toolCall.identity.displayName).toBe('codemode')
   })
 
   // Catches a resolved decision re-prompting the same call.

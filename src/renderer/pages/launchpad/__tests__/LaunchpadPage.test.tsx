@@ -140,7 +140,7 @@ vi.mock('react-i18next', () => ({
           'title.chat': 'Chat',
           'title.work': 'Agent',
           'title.paintings': 'Paintings',
-          'title.marketplace': 'Marketplace',
+          'extensions.title': 'Extensions',
           'settings.scheduledTasks.title': 'Scheduled Tasks',
           'assistants.presets.title': 'Library',
           'code.title': 'Code',
@@ -220,7 +220,7 @@ describe('LaunchpadPage', () => {
 
   it('opens the marketplace from its launchpad tile', async () => {
     render(<LaunchpadPage />)
-    await userEvent.click(screen.getByRole('button', { name: 'Marketplace' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Extensions' }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace' })
   })
 

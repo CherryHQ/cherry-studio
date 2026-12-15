@@ -12,10 +12,12 @@ import { autoDiscoverGitBash } from '@main/utils/commandResolver'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { isMcpToolForcePromptBySource } from '@shared/ai/tools/mcpSourcePolicy'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { isUniqueModelId } from '@shared/data/types/model'
 
 import { buildAgentMcpServers, warmAgentMcpToolCatalogs } from '../agentMcpServers'
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
+import { TerminalTools, terminalToolSchemas } from '../terminal/TerminalTools'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { createDurableMcp } from './durableMcp'
 import { buildDurablePrompt } from './durablePrompt'
@@ -47,10 +49,16 @@ export async function prepareDurableDesktop(
     input.knowledgeBaseIds
   )
   const { session, agent } = snapshot
-  const cwd = session.workspace.path
+  const cwd = getSessionWorkingDirectory(session)
   await prepareAgentSessionWorkspaceDirectory(session)
   let permissionMode = input.permissionModeOverride ?? agent.configuration?.permission_mode ?? 'default'
-  let disabled = new Set((agent.disabledTools ?? []).map(normalizePiDisabledToolId))
+  const disabledNames = (owner: typeof agent) => {
+    const configured = owner.disabledTools ?? []
+    return resolveAgentCapabilities(owner).hostTools?.doctor
+      ? [...configured, 'bash', 'powershell', ...Object.keys(terminalToolSchemas)]
+      : configured
+  }
+  let disabled = new Set(disabledNames(agent).map(normalizePiDisabledToolId))
   const agentDataPath = await ensureAgentDataDirectory(application.getPath('feature.agents.data'), agent.id)
   const mountedServers = resolveMountedMcpServers(agent, {
     browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
@@ -110,13 +118,15 @@ export async function prepareDurableDesktop(
       agentDataPath,
       input.knowledgeBaseIds,
       undefined,
-      input.modelId
+      input.modelId,
+      root?.contextId
     )
   )
   const shellEnv = mergePiShellExecutionEnv(env)
+  const terminalTools = new TerminalTools(input.sessionId, cwd, shellEnv)
   let sandbox: DurableSandbox | undefined
   try {
-    disabled = resolvePiDisabledTools(agent.disabledTools ?? [], mcp.metadata)
+    disabled = resolvePiDisabledTools(disabledNames(agent), mcp.metadata)
     sandbox = await prepareDurableSandbox({
       overlay: resolveAgentCapabilities(agent).sandbox,
       sessionId: input.sessionId,
@@ -125,11 +135,11 @@ export async function prepareDurableDesktop(
       shellEnv
     })
     const isDisabled = (name: string) => isPiToolDisabled(disabled, name, mcp.metadata.get(name))
-    const isMcpToolApprovalRequired = (toolName: string): boolean => {
+    const getExternalMcpApproval = (toolName: string): 'auto' | 'prompt' | undefined => {
       const meta = mcp.metadata.get(toolName)
-      if (!meta) return false
+      if (!meta) return undefined
       const snapshotServer = snapshot.mcpServerSnapshots.get(meta.serverName)
-      if (!snapshotServer || snapshotServer.id !== meta.serverId) return false
+      if (!snapshotServer || snapshotServer.id !== meta.serverId) return undefined
       let server = snapshotServer
       try {
         server = mcpServerService.getById(snapshotServer.id)
@@ -141,20 +151,35 @@ export async function prepareDurableDesktop(
         id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: meta.name }),
         name: meta.name
       })
+        ? 'prompt'
+        : 'auto'
     }
     const registry = native.createRegistry()
     const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
     const loginPath = getPathFromEnvironment(env)
     // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
     const commandPrefix = buildPiLoginPathPrefix(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
-    const bash = tools.createBashTool({ commandPrefix })
+    const bash = sandbox
+      ? sandbox.wrapBash(withDurableShellTimeout(tools.createBashTool({ commandPrefix })))
+      : terminalTools.bindDurable(
+          withDurableShellTimeout(
+            tools.createBashTool({ commandPrefix, background: terminalTools.durableBackground() })
+          )
+        )
     registry.install(
       native.defineExtension({
         ...coding,
         tools: [
           ...(coding.tools ?? []).filter((tool) => tool.name !== 'bash'),
-          sandbox ? sandbox.wrapBash(withDurableShellTimeout(bash)) : withDurableShellTimeout(bash),
-          ...(process.platform === 'win32' ? [withDurableShellTimeout(tools.createPowerShellTool())] : [])
+          bash,
+          ...(process.platform === 'win32'
+            ? [
+                sandbox
+                  ? withDurableShellTimeout(tools.createPowerShellTool())
+                  : terminalTools.bindDurable(withDurableShellTimeout(tools.createPowerShellTool()))
+              ]
+            : []),
+          ...(sandbox || resolveAgentCapabilities(agent).hostTools?.doctor ? [] : await terminalTools.durableTools())
         ]
       })
     )
@@ -223,7 +248,7 @@ export async function prepareDurableDesktop(
         builtinRole: agent.configuration?.builtin_role,
         sandboxed: sandbox !== undefined,
         isDisabled,
-        isMcpToolApprovalRequired,
+        getExternalMcpApproval,
         additionalReadOnlyRoots: [...prompt.skillPaths, application.getPath('feature.agents.outputs')],
         autoApprovedTools: policies('auto'),
         approvalRequiredTools: policies('required'),
@@ -238,7 +263,7 @@ export async function prepareDurableDesktop(
           next.modelId,
           next.knowledgeBaseIds
         )
-        const names = resolvePiDisabledTools(current.agent.disabledTools ?? [], mcp.metadata)
+        const names = resolvePiDisabledTools(disabledNames(current.agent), mcp.metadata)
         const mode = next.permissionModeOverride ?? current.agent.configuration?.permission_mode ?? 'default'
         // The approval gate reads the mode per tool call, so a change applies mid-turn from the next call.
         const permissionChanged = mode !== permissionMode
@@ -251,7 +276,7 @@ export async function prepareDurableDesktop(
           await mcp.close()
           await environment.cleanup(BACKGROUND_CONTEXT)
         } finally {
-          await sandbox?.close()
+          await Promise.all([terminalTools.close(), sandbox?.close()])
         }
       }
     }
@@ -259,7 +284,7 @@ export async function prepareDurableDesktop(
     try {
       await mcp.close()
     } finally {
-      await sandbox?.close()
+      await Promise.all([terminalTools.close(), sandbox?.close()])
     }
     throw error
   }

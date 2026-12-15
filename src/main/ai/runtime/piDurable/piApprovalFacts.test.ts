@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -69,7 +70,7 @@ function buildGate(
     getPermissionMode: () => AgentPermissionMode | undefined
     getInteractionState: PiApprovalContext['getInteractionState']
     isDisabled: (toolName: string) => boolean
-    isMcpToolApprovalRequired: PiApprovalContext['isMcpToolApprovalRequired']
+    getExternalMcpApproval: PiApprovalContext['getExternalMcpApproval']
     autoApprovedTools: ReadonlySet<string>
     approvalRequiredTools: ReadonlySet<string>
     nonBypassableApprovalTools: ReadonlySet<string>
@@ -262,6 +263,88 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     event.input.command = 'rm other-data'
     toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: true })
     await expect(pending).resolves.toMatchObject({ block: true })
+  })
+
+  it('uses the verified terminal cwd for SQLite protection and refuses user-controlled input', async () => {
+    const terminal = {
+      id: 'terminal',
+      kind: 'pty',
+      controlRevision: 4,
+      control: { kind: 'unassigned' },
+      shellFacts: { kind: 'prompt', cwd: join(userData, 'Data') }
+    }
+    MockApplicationUtils.setService('TerminalService', { list: () => [terminal] })
+    const { handler, emitted } = buildGate({ getPermissionMode: () => 'bypassPermissions' })
+    await expect(
+      handler(
+        toolEvent('terminal_send', {
+          terminal_id: 'terminal',
+          control_revision: 4,
+          kind: 'command',
+          data: 'sqlite3 cherrystudio.sqlite "DELETE FROM agent"'
+        }),
+        extCtx
+      )
+    ).resolves.toMatchObject({ block: true })
+    terminal.control.kind = 'user'
+    await expect(
+      handler(
+        toolEvent('terminal_send', { terminal_id: 'terminal', control_revision: 4, kind: 'input', data: 'yes\n' }),
+        extCtx
+      )
+    ).resolves.toMatchObject({ block: true })
+    expect(emitted).toEqual([])
+  })
+
+  it('rejects unbound stdin and requests separate approval for matching block input', async () => {
+    MockApplicationUtils.setService('TerminalService', {
+      list: () => [
+        {
+          id: 'terminal',
+          kind: 'pty',
+          controlRevision: 4,
+          control: { kind: 'unassigned' },
+          shellFacts: { kind: 'program', commandId: 'repl', programRevision: 1 }
+        }
+      ]
+    })
+    const { handler, emitted } = buildGate()
+    const event = toolEvent('terminal_send', {
+      terminal_id: 'terminal',
+      control_revision: 4,
+      kind: 'input',
+      data: 'git status\n'
+    })
+    await expect(handler(event, extCtx)).resolves.toMatchObject({ block: true })
+    expect(emitted).toHaveLength(0)
+    const input = { ...event.input, command_id: 'repl', program_revision: 1 }
+    const pending = handler(toolEvent('terminal_send', input), extCtx)
+    await flush()
+    expect(emitted[0]?.request).toMatchObject({ toolName: 'terminal_send', input })
+    toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: true })
+    await pending
+  })
+
+  it('checks persistent PowerShell submissions with the PowerShell policy', async () => {
+    MockApplicationUtils.setService('TerminalService', {
+      list: () => [
+        { id: 'terminal', kind: 'pty', shell: 'powershell', controlRevision: 4, control: { kind: 'unassigned' } }
+      ]
+    })
+    const { handler, emitted } = buildGate({ builtinRole: 'assistant', getPermissionMode: () => 'acceptEdits' })
+    void handler(
+      toolEvent('terminal_send', {
+        terminal_id: 'terminal',
+        control_revision: 4,
+        kind: 'command',
+        data: 'g`h issue create'
+      }),
+      extCtx
+    )
+    await flush()
+    expect(emitted[0]?.request.providerMetadata).toMatchObject({
+      cherry: { commandPolicy: { reason: expect.stringContaining('Submitting Cherry Studio feedback') } }
+    })
   })
 
   it('asks before PowerShell deletion in auto mode', async () => {
@@ -501,6 +584,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
         expect(emitted).toHaveLength(0)
         for (const interaction of [
           { currentTurn: 'headless', userResponse: 'unavailable' },
+          { currentTurn: 'headless', userResponse: 'unavailable', autoApproveHeadlessTools: true },
           { currentTurn: 'headless', userResponse: 'stream' },
           { currentTurn: 'interactive', userResponse: 'unavailable' }
         ] as const) {
@@ -737,11 +821,93 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
   describe('bridged MCP tools (namespaced names)', () => {
     const restricted = 'mcp__docs__restricted_tool'
     const allowed = 'mcp__docs__allowed_tool'
-    const isMcpToolApprovalRequired = (name: string) => name === restricted
+    const getExternalMcpApproval: PiApprovalContext['getExternalMcpApproval'] = (name) =>
+      name === restricted ? 'prompt' : name === allowed ? 'auto' : undefined
     const unattended = () => ({ currentTurn: 'headless', userResponse: 'unavailable' }) as const
 
+    const authorized = () => ({ ...unattended(), autoApproveHeadlessTools: true })
+
+    it.each(['default', 'acceptEdits', 'auto'] as const)(
+      'blocks outside writes and symlink escapes on authorized turns in %s',
+      async (mode) => {
+        const { handler, emitted } = buildGate({ getInteractionState: authorized, getPermissionMode: () => mode })
+        for (const path of [join(outside, 'new.txt'), join(workspace, 'escape', 'new.txt')]) {
+          await expect
+            .soft(handler(toolEvent('write', { path, content: 'test' }), extCtx))
+            .resolves.toMatchObject({ block: true })
+        }
+        expect(emitted).toHaveLength(0)
+      }
+    )
+
+    it.each(['default', 'acceptEdits'] as const)(
+      'keeps Shell and unknown tools gated on authorized turns in %s',
+      async (mode) => {
+        const { handler } = buildGate({
+          getInteractionState: authorized,
+          getPermissionMode: () => mode,
+          getExternalMcpApproval
+        })
+        for (const name of ['bash', 'powershell', 'x', 'mcp__unknown__tool']) {
+          await expect(handler(toolEvent(name, { command: 'echo ok' }), extCtx)).resolves.toMatchObject({ block: true })
+        }
+      }
+    )
+
+    it.each(['default', 'acceptEdits', 'auto'] as const)(
+      'preserves manual MCP approval on authorized headless turns in %s',
+      async (mode) => {
+        const { handler, emitted } = buildGate({
+          getInteractionState: authorized,
+          getPermissionMode: () => mode,
+          getExternalMcpApproval
+        })
+        const event = toolEvent(restricted, {})
+        for (const call of [event, { ...event, parentToolCallId: 'codemode-parent' }]) {
+          await expect(handler(call, extCtx)).resolves.toEqual({
+            block: true,
+            reason: MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL
+          })
+        }
+        expect(emitted).toHaveLength(0)
+      }
+    )
+
+    it('denies tools without a live turn even if a stale grant is supplied', async () => {
+      const { handler } = buildGate({
+        getInteractionState: () => ({ ...authorized(), currentTurn: 'none' }),
+        getExternalMcpApproval
+      })
+      await expect(handler(toolEvent(allowed, {}), extCtx)).resolves.toMatchObject({ block: true })
+      await expect(handler(toolEvent('write', { path: 'inside.txt' }), extCtx)).resolves.toMatchObject({ block: true })
+    })
+
+    it('keeps plan, disabled, required and non-bypassable policy on authorized turns', async () => {
+      const required = 'mcp__cherry_tools__kb_manage'
+      const enforced = 'mcp__cherry_tools__agent_create'
+      const gate = (mode: AgentPermissionMode) =>
+        buildGate({
+          getInteractionState: authorized,
+          getPermissionMode: () => mode,
+          getExternalMcpApproval,
+          approvalRequiredTools: new Set([required, enforced]),
+          nonBypassableApprovalTools: new Set([enforced]),
+          isDisabled: (name) => name === allowed
+        }).handler
+      for (const name of [restricted, 'write']) {
+        await expect(gate('plan')(toolEvent(name, { path: 'inside.txt' }), extCtx)).resolves.toMatchObject({
+          block: true,
+          reason: expect.stringContaining('Plan mode')
+        })
+      }
+      for (const name of [allowed, required]) {
+        await expect(gate('auto')(toolEvent(name, {}), extCtx)).resolves.toMatchObject({ block: true })
+      }
+      await expect(gate('bypassPermissions')(toolEvent(enforced, {}), extCtx)).resolves.toMatchObject({ block: true })
+    })
+
     it.each([true, false])('waits for MCP approval in auto mode (approved=%s)', async (approved) => {
-      const { handler, emitted } = buildGate({ getPermissionMode: () => 'auto', isMcpToolApprovalRequired })
+      const { handler, emitted } = buildGate({ getPermissionMode: () => 'auto', getExternalMcpApproval })
       await expect(handler(toolEvent(allowed, {}), extCtx)).resolves.toBeUndefined()
       expect(emitted).toHaveLength(0)
 
@@ -761,7 +927,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       const { handler, emitted } = buildGate({
         getPermissionMode: () => 'auto',
         getInteractionState: unattended,
-        isMcpToolApprovalRequired
+        getExternalMcpApproval
       })
       const result = await handler(toolEvent(restricted, {}), extCtx)
       expect(result).toEqual({ block: true, reason: MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL })
@@ -773,11 +939,15 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       expect(toolApprovalRegistry.size()).toBe(0)
     })
 
-    it.each([false, true])('allows manual-approval MCP tools in Full Access (headless=%s)', async (headless) => {
+    it.each([
+      ['interactive', undefined],
+      ['unattended', unattended],
+      ['authorized headless', authorized]
+    ] as const)('allows manual-approval MCP tools in Full Access (%s)', async (_, getInteractionState) => {
       const { context, handler, emitted } = buildGate({
         getPermissionMode: () => 'bypassPermissions',
-        isMcpToolApprovalRequired,
-        ...(headless ? { getInteractionState: unattended } : {})
+        getExternalMcpApproval,
+        ...(getInteractionState ? { getInteractionState } : {})
       })
       await expect(readPiApprovalFacts(context, restricted, {})).resolves.toMatchObject({
         approvalRequired: true,

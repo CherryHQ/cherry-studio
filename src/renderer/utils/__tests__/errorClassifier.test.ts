@@ -56,6 +56,141 @@ function makeCopiedRetry(
 }
 
 describe('classifyError', () => {
+  describe('unsupported thinking-off request (#22112)', () => {
+    function rejection(code: string, statusCode = 422) {
+      return serializeError(
+        new APICallError({
+          message: 'this model cannot preserve an explicit thinking-off request',
+          statusCode,
+          data: { error: { code, type: 'cpa_error', trace: 'private trace' } },
+          url: 'https://relay.example/v1/chat/completions',
+          requestBodyValues: { prompt: 'private prompt' }
+        })
+      )
+    }
+
+    const attempt = rejection('reasoning_off_unsupported')
+    it.each([attempt, makeCopiedRetry('request failed', [attempt])])(
+      'explains the rejected mode without exposing provider data',
+      (error) => {
+        expect(JSON.stringify(error)).not.toContain('private')
+        expect(classifyError(error, 'relay').i18nKey).toBe('error.diagnosis.reasoning_off_unsupported')
+      }
+    )
+
+    it.each([
+      rejection('private code'),
+      rejection('reasoning_off_unsupported', 401),
+      makeCopiedRetry('request failed', [attempt], { statusCode: 503 })
+    ])('requires the exact code and matching status', (error) => {
+      expect(JSON.stringify(error)).not.toContain('private')
+      expect(classifyError(error).i18nKey).not.toBe('error.diagnosis.reasoning_off_unsupported')
+    })
+  })
+
+  describe('disabled Chat Completions endpoint (#27584)', () => {
+    const responseBody = JSON.stringify({
+      error: { code: 'chat_completions_disabled', message: '请使用 Responses API' }
+    })
+    const nativeError = serializeError(new Error(`400: ${responseBody}`))
+    const apiError = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        statusCode: 400,
+        responseBody,
+        url: 'https://relay.example/v1/chat/completions',
+        requestBodyValues: {}
+      })
+    )
+
+    it('offers API-mode recovery for a serialized Work rejection', () => {
+      expect(classifyError(nativeError, 'custom relay')).toEqual({
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.chat_completions_disabled',
+        navTarget: '/settings/provider?id=custom%20relay'
+      })
+    })
+
+    it('avoids API-mode advice when SDK redaction removed the provider code', () => {
+      expect(classifyError(apiError, 'custom relay')).toEqual({
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.bad_request',
+        navTarget: '/settings/provider?id=custom%20relay'
+      })
+    })
+
+    it.each([
+      makeError({ message: '400: {"error":{"message":"chat_completions_disabled"}}' }),
+      makeError({ message: '400: {"error":{"code":"chat_completions_disabled"}' }),
+      makeError({ message: `401: ${responseBody}`, statusCode: 401 }),
+      makeError({ message: `400: ${responseBody}`, errorSource: 'local' }),
+      makeError({ message: '400: unsupported parameter' }),
+      makeError({ message: responseBody })
+    ])('keeps other failures out of API-mode recovery', (error) => {
+      expect(classifyError(error, 'custom').i18nKey).not.toBe('error.diagnosis.chat_completions_disabled')
+    })
+  })
+
+  describe('image-only file_data rejection (#27613)', () => {
+    const detail =
+      'input[9].content[1]: file_data only accepts images; upload documents and text files through the Files API'
+    const error = serializeError(new Error(`API Error: 400 ${detail}`))
+
+    it.each([error, makeCopiedRetry(detail, [error])])(
+      'suggests removing the document or pasting its text',
+      (failure) => {
+        expect(classifyError(failure).i18nKey).toBe('error.diagnosis.document_input_rejected')
+      }
+    )
+
+    it.each([
+      makeError({ statusCode: 400, message: 'Invalid file_data' }),
+      makeError({ statusCode: 403, message: detail }),
+      makeError({ statusCode: 400, message: detail, errorSource: 'local' })
+    ])('requires the specific provider rejection', (failure) => {
+      expect(classifyError(failure).i18nKey).not.toBe('error.diagnosis.document_input_rejected')
+    })
+  })
+
+  describe('non-vision provider rejection (#27582)', () => {
+    const detail = 'The model is not a VLM (Vision Language Model). Please use text-only prompts.'
+    const attempt = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        statusCode: 400,
+        responseBody: JSON.stringify({ code: 20041, error: { message: detail, type: 'invalid_request_error' } }),
+        url: 'https://api.siliconflow.cn/v1/chat/completions',
+        requestBodyValues: {}
+      })
+    )
+
+    it.each([
+      serializeError(
+        new Error(
+          `400: ${JSON.stringify({ code: 20041, message: detail, error: { code: 'bad_request', message: detail } })}`
+        )
+      ),
+      makeError({ name: null, message: `400: ${detail}`, streamStage: 'response-stream' }),
+      attempt,
+      makeCopiedRetry(detail, [attempt])
+    ])('explains the image limitation and offers provider settings', (error) => {
+      expect(classifyError(error, 'silicon')).toEqual({
+        category: 'model',
+        i18nKey: 'error.diagnosis.image_input_rejected',
+        navTarget: '/settings/provider?id=silicon'
+      })
+    })
+
+    it.each([
+      makeError({ statusCode: 401, message: detail }),
+      makeCopiedRetry(detail, [attempt], { statusCode: 401 }),
+      makeError({ statusCode: 400, message: 'Request failed', code: 20041 }),
+      makeError({ message: detail, errorSource: 'local' })
+    ])('requires an HTTP 400 and the provider image rejection', (error) => {
+      expect(classifyError(error, 'silicon').i18nKey).not.toBe('error.diagnosis.image_input_rejected')
+    })
+  })
+
   describe('image-fetch provider failures (#27372)', () => {
     const imageDetail = 'Could not fetch the supplied image: connection reset by the image server'
     const streamDetail = `400: ${imageDetail}`
@@ -218,6 +353,102 @@ describe('classifyError', () => {
       category: 'unknown',
       i18nKey: 'error.diagnosis.unknown',
       navTarget: null
+    })
+  })
+
+  const piRefusal = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
+
+  it.each([
+    [`${piRefusal}: downstream rate limit exceeded`, 'bad_request'],
+    [`${piRefusal}: downstream invalid api key`, 'bad_request'],
+    [
+      'Model "deepseek-flash" on provider "deepseek" cannot be routed through the internal gateway for pi agents (downstream rate limit exceeded)',
+      'bad_request'
+    ],
+    ['rate_limit exceeded', 'rate_limit'],
+    ['Invalid API key', 'auth'],
+    ['downstream rate limit exceeded', 'rate_limit'],
+    ['downstream invalid api key', 'auth'],
+    [`Invalid API key. Previous error: ${piRefusal}`, 'auth'],
+    [`Invalid API key. Previous error: ${piRefusal}: downstream invalid api key`, 'auth'],
+    [piRefusal, 'auth', 'invalid_api_key'],
+    [`${piRefusal}: downstream rate limit exceeded`, 'auth', 'invalid_api_key']
+  ] as const)('classifies HTTP 400 "%s" as %s', (message, category, code?: string) => {
+    const error = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { message, code } })
+      })
+    )
+
+    expect(classifyError(error).category).toBe(category)
+  })
+
+  it('recognizes a Pi relay in a 400-prefixed stream without a stored category', () => {
+    const error = makeError({
+      message: `HTTP 400: ${piRefusal}: downstream rate limit exceeded`,
+      streamStage: 'response-stream'
+    })
+    expect(classifyError(error).category).toBe('bad_request')
+  })
+
+  it('preserves a safety finish reason over an HTTP 400 Pi relay', () => {
+    const error = makeError({
+      statusCode: 400,
+      message: `${piRefusal}: downstream invalid api key`,
+      finishReason: 'safety'
+    })
+    expect(classifyError(error).category).toBe('content')
+  })
+
+  it.each([
+    [null, `HTTP 400: ${piRefusal}`],
+    [null, `400: ${piRefusal}`],
+    ['StreamError', `Error code: 400 - ${piRefusal}`],
+    [
+      null,
+      'HTTP 400: Model "deepseek-flash" on provider "deepseek" cannot be routed through the internal gateway for pi agents'
+    ]
+  ] as const)('classifies a streamed provider rejection as bad_request (%s, %s)', (name, message) => {
+    const error = makeError({ name, message, streamStage: 'response-stream' })
+    expect(classifyError(error, 'openai')).toEqual({
+      category: 'bad_request',
+      i18nKey: 'error.diagnosis.bad_request',
+      navTarget: '/settings/provider?id=openai'
+    })
+  })
+
+  it.each([
+    { name: null, message: piRefusal },
+    {
+      name: 'StreamError',
+      message: 'Provider "network-proxy HTTP 400: local" cannot be routed through the internal gateway for pi agents'
+    },
+    { errorSource: 'local', message: `HTTP 400: ${piRefusal}` }
+  ] as const)('keeps local Pi refusals generic ($message)', (refusal) => {
+    const error = makeError({ ...refusal, streamStage: 'response-stream' })
+    expect(classifyError(error, 'openai')).toEqual({
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.unknown',
+      navTarget: null
+    })
+  })
+
+  it.each([
+    [401, 'auth'],
+    [403, 'permission'],
+    [404, 'model'],
+    [429, 'rate_limit'],
+    [503, 'server']
+  ] as const)('preserves structured HTTP %i over a 400-prefixed Pi refusal', (statusCode, category) => {
+    const error = makeError({ statusCode, message: `HTTP 400: ${piRefusal}`, streamStage: 'response-stream' })
+    expect(classifyError(error, 'openai')).toEqual({
+      category,
+      i18nKey: `error.diagnosis.${category}`,
+      navTarget: category === 'server' ? null : '/settings/provider?id=openai'
     })
   })
 
@@ -391,7 +622,7 @@ required service tier.`
     ['model', '/settings/provider?id=anthropic'],
     ['rate_limit', '/settings/provider?id=anthropic'],
     ['network', '/settings/general'],
-    ['mcp', '/settings/mcp/servers'],
+    ['mcp', '/app/marketplace/mcp'],
     ['unknown', null]
   ] as const)('uses an explicit Claude Code %s exit category', (category, navTarget) => {
     expect(

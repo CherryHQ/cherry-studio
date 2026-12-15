@@ -15,10 +15,12 @@ import type { FileLocation } from '@renderer/types/fileLocation'
 import { CHERRY_EDITOR_CSS } from '@renderer/utils/pierreCodeTheme'
 import { hasUnwrappableLine } from '@renderer/utils/softWrap'
 import { cn } from '@renderer/utils/style'
+// oxlint-disable-next-line import/default -- Vite exports the worker URL for ?worker&url.
+import fileEditorWorkerUrl from '@renderer/workers/fileEditor.worker.ts?worker&url'
 
 const logger = loggerService.withContext('FileEditor')
 const poolOptions = {
-  workerFactory: () => new Worker(new URL('../workers/fileEditor.worker.ts', import.meta.url), { type: 'module' }),
+  workerFactory: () => new Worker(fileEditorWorkerUrl, { type: 'module' }),
   poolSize: 1,
   onWorkerError: (event: Event) => {
     event.preventDefault()

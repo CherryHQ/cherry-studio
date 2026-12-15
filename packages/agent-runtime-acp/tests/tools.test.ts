@@ -4,6 +4,7 @@ import { extractCanonicalWrittenPaths } from '@cherrystudio/agent-runtime/tools'
 
 import {
   extractAcpAskUserQuestion,
+  normalizeAcpTodoItems,
   projectAcpToolCall,
   resolveAcpSubagentSessionId,
   resolveAcpToolName
@@ -130,5 +131,20 @@ describe('@cherrystudio/agent-runtime-acp/tools', () => {
       blocks: [{ type: 'diff', path: '/repo/old.ts', oldText: 'gone', newText: '' }]
     })
     expect(extractCanonicalWrittenPaths(projected)).toEqual([])
+  })
+
+  it('normalizes ACP todo items using title/subject fallbacks and done status', () => {
+    expect(
+      normalizeAcpTodoItems([
+        { title: 'Read package.json', status: 'done' },
+        { subject: 'Read README', status: 'in_progress' },
+        { content: 'Summarize', status: 'completed', priority: 'high' },
+        { status: 'pending' }
+      ])
+    ).toEqual([
+      { content: 'Read package.json', status: 'completed' },
+      { content: 'Read README', status: 'in_progress' },
+      { content: 'Summarize', status: 'completed', priority: 'high' }
+    ])
   })
 })

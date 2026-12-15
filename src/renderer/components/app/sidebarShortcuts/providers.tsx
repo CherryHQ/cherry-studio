@@ -10,6 +10,7 @@ import {
   resolveAgentEntrySessionIdForAgent,
   resolveChatEntryTopicIdForAssistant
 } from '@renderer/utils/conversationEntry'
+import { isExtensionsPath } from '@renderer/utils/extensionsRoute'
 import { miniAppIdFromTabUrl } from '@renderer/utils/miniAppKeepAlive'
 import {
   getSidebarApp,
@@ -141,8 +142,8 @@ const appProvider: SidebarShortcutProvider = {
       url,
       title: i18n.t(getSidebarIconLabelKey(id)),
       matchesCurrent: (currentUrl) => this.isActive!(target, { url: currentUrl }),
-      // App entries have no resource identity: always replace the active tab, never focus a sibling.
-      matchesTab: () => false
+      // Reuse any open Extensions tab across sub-views; other apps replace the active tab.
+      matchesTab: id === 'marketplace' ? (tabUrl) => isExtensionsPath(tabUrl) : () => false
     })
   },
   subscribe: (_targets, invalidate) => languageSubscription(invalidate),

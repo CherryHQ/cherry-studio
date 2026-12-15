@@ -150,11 +150,10 @@ export function applyPluginMcpProjectionTx(
 function triggerServerToolsRefresh(
   catalog: ReturnType<typeof application.get<'McpCatalogService'>>,
   pluginId: string,
-  serverId: string,
-  windowId?: string | null
+  serverId: string
 ): void {
   try {
-    void catalog.refreshTools(serverId, windowId).catch((error) => {
+    void catalog.refreshTools(serverId).catch((error) => {
       logger.warn('Failed to refresh tools for plugin MCP server', { pluginId, serverId, error })
     })
   } catch (error) {
@@ -169,8 +168,7 @@ function triggerServerToolsRefresh(
 export async function finalizePluginMcpProjection(
   pluginId: string,
   staged: StagedPluginMcpProjection,
-  enabled: boolean,
-  windowId?: string | null
+  enabled: boolean
 ): Promise<void> {
   const runtime = application.get('McpRuntimeService')
   const catalog = application.get('McpCatalogService')
@@ -178,7 +176,7 @@ export async function finalizePluginMcpProjection(
   for (const id of staged.createdIds) {
     mcpServerService.notifyChanged(id)
     if (enabled) {
-      triggerServerToolsRefresh(catalog, pluginId, id, windowId)
+      triggerServerToolsRefresh(catalog, pluginId, id)
     }
   }
 
@@ -189,12 +187,11 @@ export async function finalizePluginMcpProjection(
         logger.warn('Failed to stop updated disabled plugin MCP server', { pluginId, serverId: id, error })
       })
     } else {
-      try {
-        catalog.clearSharedToolsCache(id)
-      } catch (error) {
-        logger.warn('Failed to clear shared tools cache for plugin MCP server', { pluginId, serverId: id, error })
-      }
-      triggerServerToolsRefresh(catalog, pluginId, id, windowId)
+      // The package dir path is version-independent, so the launch config (and connection key) is unchanged;
+      // without an explicit restart the runtime keeps the process that loaded the old package files.
+      void runtime.restartServer(id, null).catch((error) => {
+        logger.warn('Failed to restart upgraded plugin MCP server', { pluginId, serverId: id, error })
+      })
     }
   }
 
