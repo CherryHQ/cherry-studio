@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -19,6 +20,8 @@ import {
 } from '@cherrystudio/plugin-sdk/server'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { appStateTable } from '@data/db/schemas/appState'
+import { pluginKvTable } from '@data/db/schemas/pluginStorage'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { BaseService } from '@main/core/lifecycle'
 import { PluginManagerService } from '@main/features/plugins'
@@ -493,7 +496,143 @@ describe('PluginRegistryService', () => {
   })
 
   describe('ctx.storage, ctx.secrets, generation fence, and plugin.clear_data IPC', () => {
-    setupTestDatabase()
+    const dbh = setupTestDatabase()
+
+    describe('legacy plugin settings', () => {
+      const pluginId = 'fixture.legacy'
+      const adjacentId = 'fixture.legacy.extra'
+      const markerKey = 'plugin-storage:legacy-settings:fixture.legacy'
+      const revisionKey = 'plugin-storage:kv-revision-seq'
+      const settings = [{ key: 'label.custom', value: false }]
+      const stateRow = (key: string) => dbh.db.select().from(appStateTable).where(eq(appStateTable.key, key)).get()
+      const kvRows = () => dbh.db.select().from(pluginKvTable).orderBy(pluginKvTable.pluginId, pluginKvTable.key).all()
+
+      async function importLegacy(entries: { key: string; value: unknown }[] = settings) {
+        const input = pluginRequestSchemas['plugin.settings.import_legacy'].input.parse({ pluginId, entries })
+        await pluginHandlers['plugin.settings.import_legacy'](input, {} as never)
+      }
+
+      async function clearData() {
+        await service.registerPlugin(defineServerPlugin({ id: pluginId }), { enabled: false })
+        const manager = new PluginManagerService()
+        const baseGet = vi.mocked(application.get).getMockImplementation()!
+        vi.mocked(application.get).mockImplementation((name) => {
+          if (name === 'PluginRegistryService') return service
+          if (name === 'PluginManagerService') return manager
+          return baseGet(name)
+        })
+        await pluginHandlers['plugin.clear_data']({ pluginId }, {} as never)
+      }
+
+      it('adds only missing settings and leaves existing values, revisions and timestamps intact on replay', async ({
+        onTestFinished
+      }) => {
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
+        onTestFinished(() => clock.mockRestore())
+        service.setPluginSetting(pluginId, 'equal', 'same')
+        service.setPluginSetting(pluginId, 'conflict', 0)
+        service.setPluginSetting(adjacentId, 'label.custom', 'adjacent')
+        pluginStorageService.setKv(pluginId, 'cursor', { page: 2 })
+        const before = kvRows()
+        const revisionBefore = stateRow(revisionKey)!
+
+        const entries = [...settings, { key: 'equal', value: 'same' }, { key: 'conflict', value: 'legacy' }]
+        clock.mockReturnValue(2000)
+        await importLegacy(entries)
+
+        const rows = kvRows()
+        expect(rows.filter((row) => row.pluginId !== pluginId || row.key !== 'settings.label.custom')).toEqual(before)
+        expect(rows.filter((row) => row.pluginId === pluginId && row.key === 'settings.label.custom')).toEqual([
+          {
+            pluginId,
+            key: 'settings.label.custom',
+            valueJson: 'false',
+            revision: Number(revisionBefore.value) + 1,
+            createdAt: 2000,
+            updatedAt: 2000
+          }
+        ])
+        expect(service.getPluginSettings(pluginId)).toEqual({ 'label.custom': false, equal: 'same', conflict: 0 })
+        expect(service.getPluginSettings(adjacentId)).toEqual({ 'label.custom': 'adjacent' })
+        const revision = stateRow(revisionKey)
+        expect(Number(revision?.value)).toBe(Number(revisionBefore.value) + 1)
+        const marker = stateRow(markerKey)
+        expect(marker).toMatchObject({ value: true, createdAt: 2000, updatedAt: 2000 })
+
+        clock.mockReturnValue(3000)
+        await importLegacy(entries)
+        expect(kvRows()).toEqual(rows)
+        expect(stateRow(revisionKey)).toEqual(revision)
+        expect(stateRow(markerKey)).toEqual(marker)
+      })
+
+      it('keeps cleared settings empty when a stale import is replayed', async ({ onTestFinished }) => {
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
+        onTestFinished(() => clock.mockRestore())
+        service.setPluginSetting(adjacentId, 'label.custom', 'adjacent')
+        const adjacentRows = kvRows()
+        await importLegacy()
+        expect(service.getPluginSettings(pluginId)).toEqual({ 'label.custom': false })
+        const marker = stateRow(markerKey)
+        const revision = stateRow(revisionKey)
+
+        clock.mockReturnValue(2000)
+        await clearData()
+        await importLegacy()
+
+        expect(service.getPluginSettings(pluginId)).toEqual({})
+        expect(kvRows()).toEqual(adjacentRows)
+        expect(stateRow(revisionKey)).toEqual(revision)
+        expect(stateRow(markerKey)).toEqual(marker)
+      })
+
+      it('records completion when cleared before the first import', async () => {
+        await clearData()
+        expect(stateRow(markerKey)).toMatchObject({ value: true })
+        await importLegacy()
+        expect(kvRows()).toEqual([])
+        expect(stateRow(revisionKey)).toBeUndefined()
+      })
+
+      it('records completion when all submitted keys already exist', async () => {
+        service.setPluginSetting(pluginId, 'label.custom', null)
+        const rows = kvRows()
+        const revision = stateRow(revisionKey)
+        await importLegacy()
+        expect(kvRows()).toEqual(rows)
+        expect(stateRow(revisionKey)).toEqual(revision)
+        expect(stateRow(markerKey)).toMatchObject({ value: true })
+      })
+
+      it('skips values exceeding the existing UTF-8 size or JSON depth limits and completes the import', async () => {
+        const tooDeep = Array.from({ length: 65 }).reduce<unknown>((value) => [value], null)
+        await importLegacy([
+          { key: 'oversize', value: 'é'.repeat(128 * 1024) },
+          { key: 'tooDeep', value: tooDeep },
+          ...settings
+        ])
+        expect(service.getPluginSettings(pluginId)).toEqual({ 'label.custom': false })
+        expect(stateRow(markerKey)).toMatchObject({ value: true })
+      })
+
+      it('rolls back both the imported rows and the revision counter if the marker write fails', async () => {
+        dbh.sqlite.exec(`
+          CREATE TEMP TRIGGER reject_legacy_marker BEFORE INSERT ON app_state
+          WHEN NEW.key = '${markerKey}'
+          BEGIN SELECT RAISE(ABORT, 'fixture marker write failed'); END;
+        `)
+        try {
+          await expect(importLegacy()).rejects.toThrow('fixture marker write failed')
+          expect(kvRows()).toEqual([])
+          expect(stateRow(revisionKey)).toBeUndefined()
+          expect(stateRow(markerKey)).toBeUndefined()
+        } finally {
+          dbh.sqlite.exec('DROP TRIGGER reject_legacy_marker')
+        }
+        await importLegacy()
+        expect(service.getPluginSettings(pluginId)).toEqual({ 'label.custom': false })
+      })
+    })
 
     function seedSessionRow(id: string): void {
       const db = application.get('DbService').getDb()

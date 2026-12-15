@@ -1,4 +1,6 @@
 import { application } from '@application'
+import { assertValidPluginId } from '@cherrystudio/plugin-sdk'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import type { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 
@@ -30,6 +32,10 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
     await application.get('PluginManagerService').uninstall(pluginId)
   },
   'plugin.settings.get': async ({ pluginId }) => application.get('PluginRegistryService').getPluginSettings(pluginId),
+  'plugin.settings.import_legacy': async ({ pluginId, entries }) => {
+    assertValidPluginId(pluginId)
+    pluginStorageService.importLegacySettings(pluginId, entries)
+  },
   'plugin.settings.set': async ({ pluginId, key, value }) => {
     application.get('PluginRegistryService').setPluginSetting(pluginId, key, value)
   }

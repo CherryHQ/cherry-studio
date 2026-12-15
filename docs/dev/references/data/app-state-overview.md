@@ -88,6 +88,7 @@ Every key currently in `app_state`. Add a row when introducing a key.
 | `agent-runtime-migration:<sessionId>` | `retiredAgentRuntimeMigration` | `{ sessionId: string, resumeToken: string }` | Historical DSH-to-Pi migration queue key; cleared on startup by `RetiredAgentRuntimeSeeder`. |
 | `conversation-import:session:<sessionId>` | `importedSessionHistory` | `{ version: 1, metadata: { source, originalSessionId }, initialization?: { nativeSessionId, status, messageCount } }` | Required import identity and retry state; never disposable. |
 | `conversation-import:message:<sessionId>:<messageId>` | `importedSessionHistory` | `{ source, sourceOrder, isSetup?: true }` | Backup-retained message provenance. The optional flag identifies source-generated setup, including user-role setup. The transcript keeps historical tool activity visible. Database reads use the existing primary key. |
+| `plugin-storage:legacy-settings:<pluginId>` | `PluginStorageService` | `true` | Recorded on successful legacy settings import or plugin data purge. Retained across restarts and purges to prevent replay of the legacy settings. |
 
 ## Related Source Code
 

@@ -10,17 +10,21 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { MAX_PLUGIN_SETTING_KEY_LENGTH } from '@cherrystudio/plugin-sdk'
+
 // Undo the global mock from renderer.setup.ts — we want the REAL CacheService
 vi.unmock('@data/CacheService')
 
 const broadcastSync = vi.fn()
 const onSync = vi.fn()
 const getAllShared = vi.fn(async () => ({}))
+const request = vi.fn()
 
 beforeEach(() => {
   broadcastSync.mockClear()
   onSync.mockClear()
   getAllShared.mockClear()
+  request.mockReset().mockResolvedValue({ ok: true })
 
   Object.defineProperty(window, 'api', {
     configurable: true,
@@ -29,7 +33,8 @@ beforeEach(() => {
         broadcastSync,
         onSync,
         getAllShared
-      }
+      },
+      ipcApi: { request, on: vi.fn(() => () => {}) }
     }
   })
 })
@@ -43,6 +48,70 @@ async function createService() {
   const { CacheService } = await import('../CacheService')
   return new CacheService()
 }
+
+describe('legacy plugin settings in renderer persist cache', () => {
+  async function hydrateAndImport(buckets: unknown) {
+    const persisted = localStorage.getItem('cs_cache_persist')
+    const urls = { 'standalone:persist:agent-browser': 'https://remembered.test/' }
+    localStorage.setItem(
+      'cs_cache_persist',
+      JSON.stringify({ 'plugin.ui_persist_cache': buckets, 'ui.browser.last_urls': urls })
+    )
+    const { cacheService } = await import('../CacheService')
+    const { importLegacyPluginSettings } = await import('@renderer/services/plugins/uiPluginRegistry')
+    try {
+      cacheService.initialize()
+      const before = localStorage.getItem('cs_cache_persist')
+      await importLegacyPluginSettings()
+      expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual(buckets)
+      expect(cacheService.getPersist('ui.browser.last_urls')).toEqual(urls)
+      expect(localStorage.getItem('cs_cache_persist')).toBe(before)
+    } finally {
+      if (persisted === null) localStorage.removeItem('cs_cache_persist')
+      else localStorage.setItem('cs_cache_persist', persisted)
+    }
+  }
+
+  it('imports own flat settings grouped by exact plugin id and continues after a failed import', async () => {
+    const maxKey = 'dotted.'.padEnd(MAX_PLUGIN_SETTING_KEY_LENGTH, 'k')
+    request.mockRejectedValueOnce(new Error('fixture import failure'))
+    await hydrateAndImport({
+      'fixture.a': {
+        [`settings.${maxKey}`]: false,
+        [`settings.${maxKey}x`]: 'too long',
+        'settings.': 'empty',
+        'settings.__proto__': 'reserved',
+        settings: { nested: 'ignored' },
+        tab: 'files'
+      },
+      'fixture.malformed': ['ignored'],
+      'fixture..invalid': { 'settings.label': 'ignored' },
+      'fixture.a.extra': { 'settings.label': 'Historical label', 'settings.options': { enabled: true } },
+      'fixture.ui-only': { tab: 'list' }
+    })
+    expect(request.mock.calls).toEqual([
+      ['plugin.settings.import_legacy', { pluginId: 'fixture.a', entries: [{ key: maxKey, value: false }] }],
+      [
+        'plugin.settings.import_legacy',
+        {
+          pluginId: 'fixture.a.extra',
+          entries: [
+            { key: 'label', value: 'Historical label' },
+            { key: 'options', value: { enabled: true } }
+          ]
+        }
+      ]
+    ])
+  })
+
+  it.each([{}, { 'fixture.ui-only': { tab: 'list' } }, null, 'invalid', []])(
+    'sends zero import requests for a cache without legacy settings (%j)',
+    async (buckets) => {
+      await hydrateAndImport(buckets)
+      expect(request).not.toHaveBeenCalled()
+    }
+  )
+})
 
 describe('renderer CacheService equality semantics', () => {
   describe('setInternal (memory cache)', () => {

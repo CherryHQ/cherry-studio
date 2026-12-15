@@ -178,6 +178,17 @@ export const pluginRequestSchemas = {
     input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),
     output: z.record(z.string(), z.unknown())
   }),
+  'plugin.settings.import_legacy': defineRoute({
+    input: z
+      .object({
+        pluginId: z.string().min(1).max(128),
+        entries: z
+          .array(z.object({ key: z.string().refine(isValidPluginSettingKey), value: z.unknown() }).strict())
+          .min(1)
+      })
+      .strict(),
+    output: z.void()
+  }),
   'plugin.settings.set': defineRoute({
     input: z
       .object({

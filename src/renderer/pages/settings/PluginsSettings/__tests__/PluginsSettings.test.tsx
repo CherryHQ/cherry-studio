@@ -12,6 +12,7 @@ import { ipcApi } from '@renderer/ipc'
 import {
   attachPluginI18nBridge,
   clearPluginUiPersistCache,
+  importLegacyPluginSettings,
   uiPluginRegistry
 } from '@renderer/services/plugins/uiPluginRegistry'
 
@@ -609,6 +610,71 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
         pluginId: 'fixture.number',
         key: 'maxRetries',
         value: 0
+      })
+    })
+  })
+
+  it.each([
+    { historicalLabel: 'Historical label', expectedLabel: 'Historical label' },
+    { historicalLabel: undefined, expectedLabel: 'Default label' }
+  ])('renders $expectedLabel after the startup import', async ({ historicalLabel, expectedLabel }) => {
+    const registry = new UiPluginRegistry()
+    const pluginId = 'fixture.legacy-label'
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        settings: {
+          titleKey: 'Fixture Label',
+          schema: [{ key: 'label', type: 'string', labelKey: 'Label', defaultValue: 'Default label' }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+    const plugin = {
+      id: pluginId,
+      version: '1.0.0',
+      builtin: true,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      source: 'builtin',
+      display: { displayName: 'Fixture Label' },
+      skills: [],
+      mcpServers: []
+    }
+    const imported = new Map<string, Record<string, unknown>>()
+    vi.mocked(ipcApi.request).mockImplementation((async (
+      route: string,
+      payload: { pluginId: string; entries: { key: string; value: unknown }[] }
+    ) => {
+      if (route === 'plugin.list' || route === 'plugin.catalog') return [plugin]
+      if (route === 'plugin.settings.import_legacy') {
+        imported.set(payload.pluginId, Object.fromEntries(payload.entries.map(({ key, value }) => [key, value])))
+      }
+      if (route === 'plugin.settings.get') return imported.get(payload.pluginId) ?? {}
+      return undefined
+    }) as typeof ipcApi.request)
+    if (historicalLabel !== undefined) {
+      cacheService.setPersist('plugin.ui_persist_cache', { [pluginId]: { 'settings.label': historicalLabel } })
+    }
+
+    await importLegacyPluginSettings()
+    render(<PluginSettingsDetail pluginId={pluginId} registry={registry} />)
+    const input = await screen.findByDisplayValue(expectedLabel)
+
+    if (historicalLabel === undefined) {
+      expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.settings.import_legacy', expect.anything())
+      expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.settings.set', expect.anything())
+      return
+    }
+
+    fireEvent.change(input, { target: { value: 'Edited label' } })
+    await waitFor(() => {
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', {
+        pluginId,
+        key: 'label',
+        value: 'Edited label'
       })
     })
   })
