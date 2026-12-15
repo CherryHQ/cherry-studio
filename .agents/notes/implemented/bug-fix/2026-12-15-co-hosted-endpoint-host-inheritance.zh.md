@@ -12,8 +12,8 @@ Status: implemented
 
 - 在 `getCoHostedSiblingEndpoints`（`src/main/data/services/utils/coHostedEndpoints.ts`，按 `docs/dev/references/architecture/shared-layer.md` 仅归属 main）中识别同宿同级端点：规范化 `baseUrl`（去首尾空格、忽略末尾斜杠）与有效主要端点预设主机名相同的预设端点。
 - 在 `ProviderRegistryService.mergeEndpointConfigs` 中读取时继承：没有显式行 `baseUrl` 的同宿同级端点使用行的主要端点覆盖值，包括仅 dialect 的行。主机名不同的端点（例如 dashscope 的 `anthropic-messages`）永不继承。
-- 在 `ProviderService.projectEndpointConfigOverrides` 中写入时裁剪：仅当 PATCH 包含主要端点（`incomingPrimaryBaseUrl` 存在）时才丢弃与主要端点相同的回显值和过期继承值，因此仅含 Responses 的替换 PATCH 会保留其 URL（#27843/1）；保留显式分叉的同级端点（已存储的同级覆盖存在，或传入值与当前及已存储的主要端点均不同），并在主要端点保持自定义时保留显式选择的预设同级端点，使请求配置中拆分回目录 URL 的选择得以保留（#27843/3）。
-- 在 `useProviderEndpointActions` 中合并重叠的 Host 保存：在等待中的变更之前同步认领 `lastPersistedApiHostRef`，失败时回滚，使去抖自动保存与失焦提交在主机名相同时不会重复持久化过期同级快照（#27843/2）。
+- 在 `ProviderService.projectEndpointConfigOverrides` 中写入时裁剪：仅当 PATCH 包含主要端点（`incomingPrimaryBaseUrl` 存在）时才丢弃与主要端点相同的回显值和过期继承值，因此仅含 Responses 的替换 PATCH 会保留其 URL（#27843/1）；保留显式分叉的同级端点（已存储的同级覆盖存在，或传入值与当前及已存储的主要端点均不同），并仅当显式选择的预设同级端点与其写入前运行时值不同（已存储覆盖、否则为已存储主要端点主机、否则为预设值）时才保留，使请求配置中拆分回目录 URL 的选择得以保留，而首次 Host 编辑中仅回显未触碰预设同级端点的写入仍会被丢弃（#27843/3）。
+- 在 `useProviderEndpointActions` 中合并重叠的 Host 保存：在等待中的变更之前同步认领 `lastPersistedApiHostRef`，失败时回滚，使去抖自动保存与失焦提交在主机名相同时不会重复持久化过期同级快照（#27843/2）；跟踪进行中的持久化并使同主机失焦提交沿用其结果，失焦与失败的自动保存竞态时不再提前报告成功。
 - 将有效的 `defaultChatEndpoint` 透传到合并与裁剪调用方（`rowToRuntimeProvider`、`rowToReasoningProviderContext`、`create`、`update`）。
 
 ## Alternatives considered
@@ -24,12 +24,12 @@ Status: implemented
 
 ## Consequences
 
-不新增数据库迁移或目录重新生成；新行立即继承。已持久化同级 `baseUrl` 的过期种子行（含旧目录 URL）在下一次主要主机编辑或重置丢弃冻结值之前，不由读取时继承覆盖。显式分叉的同级主机名在主要端点编辑后保留；重置时同级端点恢复为预设值。未改动预设 `src/providers/*.ts`，因此 `data/*.json` 保持不变。
+不新增数据库迁移或目录重新生成；新行立即继承。已持久化同级 `baseUrl` 的行（含历史种子中的旧目录 URL）被视为显式固定：读取时继承会跳过它们，后续主要主机编辑或重置也会保留它们，除非回显的同级值与之前或新的主要主机相同。显式分叉的同级主机名在主要端点编辑后保留；无存储覆盖的继承同级随主要端点在重置时一并恢复。未改动预设 `src/providers/*.ts`，因此 `data/*.json` 保持不变。
 
 ## Verification
 
-- Regression — `src/main/data/services/__tests__/ProviderService.coHosted.test.ts`（8 个测试）：继承、分叉保留、过期值丢弃、显式值在编辑后保留、重置恢复、仅 dialect 行继承、仅 Responses 替换保留 URL（#27843/1）、主要端点保持自定义时显式预设同级端点保留（#27843/3）。
+- Regression — `src/main/data/services/__tests__/ProviderService.coHosted.test.ts`（10 个测试）：继承、分叉保留、过期值丢弃、显式值在编辑后保留、重置恢复、仅 dialect 行继承、仅 Responses 替换保留 URL（#27843/1）、主要端点不变时显式预设同级端点保留（#27843/3）、首次 Host 编辑丢弃未触碰的预设同级端点、已存储的显式预设固定在后续主要端点编辑后保留。
 - Regression — `src/main/data/services/utils/__tests__/coHostedEndpoints.test.ts`（3 个测试，仅 main）：分组、末尾斜杠、空值用例。
-- Regression — `src/renderer/pages/settings/ProviderSettings/hooks/providerSetting/__tests__/useProviderEndpointActions.test.tsx`（18 个测试）：相同主机名的重叠提交合并为一次变更（#27843/2）。
-- Regression — `ProviderService.readMerge.test.ts`、`ProviderRegistryService.test.ts`、`ProviderService.updateEndpoints.test.ts`（含 CherryIN Responses 替换回归）、`endpoint.test.ts`、`provider.test.ts`、`providerTopology.test.ts`：既有合并与路由行为不变（8 个文件共 214 通过）。
+- Regression — `src/renderer/pages/settings/ProviderSettings/hooks/providerSetting/__tests__/useProviderEndpointActions.test.tsx`（19 个测试）：相同主机名的重叠提交合并为一次变更，竞态失焦沿用进行中持久化的结果（#27843/2）。
+- Regression — `ProviderService.readMerge.test.ts`、`ProviderRegistryService.test.ts`、`ProviderService.updateEndpoints.test.ts`（含 CherryIN Responses 替换回归）、`endpoint.test.ts`、`provider.test.ts`、`providerTopology.test.ts`：既有合并与路由行为不变（9 个文件共 235 通过）。
 - Regression — `tsc --noEmit -p tsconfig.json` 通过；相关文件的 `oxlint` 通过。

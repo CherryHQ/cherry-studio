@@ -186,4 +186,48 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
     expect(next.endpointConfigs?.[CHAT]?.baseUrl).toBe(CUSTOM_A)
     expect(next.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
   })
+
+  it('drops the untouched preset sibling on the first primary-host edit', () => {
+    // Freshly seeded rows persist no endpoint overrides; the Host editor
+    // copies the merged runtime snapshot and changes only the primary, so the
+    // PATCH echoes the preset sibling. Persisting that echo would permanently
+    // pin the sibling to the vendor host on the very first edit.
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId: 'cohost',
+        presetProviderId: 'cohost',
+        name: 'Cohost',
+        orderKey: 'a0',
+        endpointConfigs: null
+      })
+      .run()
+    const runtime = providerService.getByProviderId('cohost')
+    expect(runtime.endpointConfigs?.[CHAT]?.baseUrl).toBe(PRESET_BASE)
+    expect(runtime.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
+
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_B } }
+    })
+
+    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B } })
+    const next = providerService.getByProviderId('cohost')
+    expect(next.endpointConfigs?.[CHAT]?.baseUrl).toBe(CUSTOM_B)
+    expect(next.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_B)
+  })
+
+  it('preserves a stored explicit preset pin across later primary edits', () => {
+    seedRow({ [CHAT]: { baseUrl: CUSTOM_A }, [RESPONSES]: { baseUrl: PRESET_BASE } })
+    const runtime = providerService.getByProviderId('cohost')
+    expect(runtime.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
+
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_B } }
+    })
+
+    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B }, [RESPONSES]: { baseUrl: PRESET_BASE } })
+    const next = providerService.getByProviderId('cohost')
+    expect(next.endpointConfigs?.[CHAT]?.baseUrl).toBe(CUSTOM_B)
+    expect(next.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
+  })
 })

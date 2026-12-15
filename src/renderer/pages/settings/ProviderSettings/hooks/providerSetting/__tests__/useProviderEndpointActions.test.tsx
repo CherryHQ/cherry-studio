@@ -217,11 +217,12 @@ describe('useProviderEndpointActions', () => {
     )
 
     let first!: Promise<boolean>
+    let second!: Promise<boolean>
     await act(async () => {
       first = result.current.commitApiHost()
-      // Second overlapping commit with the same host sees the synchronously
-      // claimed ref and skips instead of persisting a stale sibling snapshot.
-      await result.current.commitApiHost()
+      // Second overlapping commit with the same host adopts the in-flight
+      // mutation instead of persisting a stale sibling snapshot.
+      second = result.current.commitApiHost()
       await flushEndpointAction()
     })
 
@@ -230,10 +231,53 @@ describe('useProviderEndpointActions', () => {
     await act(async () => {
       resolveFirst()
       expect(await first).toBe(true)
+      expect(await second).toBe(true)
       await flushEndpointAction()
     })
 
     expect(patchProviderMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('adopts a pending autosave failure on blur instead of reporting success', async () => {
+    patchProviderMock.mockRejectedValueOnce(
+      DataApiErrorFactory.validation({ endpointConfigs: ['Host is not allowed'] }, 'This API host is not allowed')
+    )
+
+    const { result } = renderHook(() =>
+      useProviderEndpointActions({
+        provider,
+        primaryEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        apiHost: 'https://proxy.example.com',
+        setApiHost: setApiHostMock,
+        providerApiHost: 'https://api.openai.com',
+        anthropicApiHost: '',
+        setAnthropicApiHost: setAnthropicApiHostMock,
+        defaultApiHost: 'https://api.openai.com',
+        apiVersion: '',
+        patchProvider: patchProviderMock
+      })
+    )
+
+    let first!: Promise<boolean>
+    let second!: Promise<boolean>
+    await act(async () => {
+      first = result.current.commitApiHost()
+      // A blur commit for the same host while the first persist is in flight
+      // adopts its outcome instead of reporting success before it settles.
+      second = result.current.commitApiHost()
+      await flushEndpointAction()
+    })
+
+    expect(patchProviderMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      await expect(first).resolves.toBe(false)
+      await expect(second).resolves.toBe(false)
+      await flushEndpointAction()
+    })
+
+    expect(patchProviderMock).toHaveBeenCalledTimes(1)
+    expect(toast.error).toHaveBeenCalledWith('This API host is not allowed')
   })
 
   it('resets invalid hosts on blur without persisting or syncing', async () => {

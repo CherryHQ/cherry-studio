@@ -293,7 +293,11 @@ function projectEndpointConfigOverrides(
     // read-time inheritance would then replace it with the custom primary.
     // Preserve it so the sibling resolves to the vendor URL (#27843/3).
     // Reset (primary back to preset) is not custom, so both drop — reverting
-    // siblings to the preset.
+    // siblings to the preset. A first Host edit is not a split: the PATCH
+    // echoes the untouched preset sibling from the runtime snapshot, so only
+    // preserve when the sibling changed relative to its pre-edit runtime
+    // value (stored override, else the stored primary host, else the preset).
+    // Without this the first edit permanently pins the preset sibling.
     if (
       primary &&
       ep !== primary &&
@@ -303,7 +307,8 @@ function projectEndpointConfigOverrides(
       config.baseUrl === presetConfig?.baseUrl &&
       effectivePrimaryBaseUrl !== undefined &&
       presetPrimaryBaseUrl !== undefined &&
-      effectivePrimaryBaseUrl !== presetPrimaryBaseUrl
+      effectivePrimaryBaseUrl !== presetPrimaryBaseUrl &&
+      (storedConfigs?.[ep]?.baseUrl !== undefined || config.baseUrl !== (storedPrimaryBaseUrl ?? presetConfig?.baseUrl))
     ) {
       override.baseUrl = config.baseUrl
     }

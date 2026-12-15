@@ -71,6 +71,10 @@ export function useProviderEndpointActions({
 }: UseProviderEndpointActionsParams) {
   const { t } = useTranslation()
   const lastPersistedApiHostRef = useRef(trim(providerApiHost))
+  // Mutation for the most recent Host persist (debounced autosave or blur
+  // commit). A blur that lands mid-flight adopts its outcome instead of
+  // reporting success before it settles.
+  const inflightApiHostPersistRef = useRef<Promise<unknown> | null>(null)
 
   useEffect(() => {
     lastPersistedApiHostRef.current = trim(providerApiHost)
@@ -116,13 +120,19 @@ export function useProviderEndpointActions({
       // retry can proceed.
       const previousPersistedApiHost = lastPersistedApiHostRef.current
       lastPersistedApiHostRef.current = trimmedApiHost
+      const mutation = patchProvider({ endpointConfigs: nextEndpointConfigs })
+      inflightApiHostPersistRef.current = mutation
       try {
-        await patchProvider({ endpointConfigs: nextEndpointConfigs })
+        await mutation
       } catch (error) {
         if (lastPersistedApiHostRef.current === trimmedApiHost) {
           lastPersistedApiHostRef.current = previousPersistedApiHost
         }
         throw error
+      } finally {
+        if (inflightApiHostPersistRef.current === mutation) {
+          inflightApiHostPersistRef.current = null
+        }
       }
       return true
     },
@@ -198,13 +208,29 @@ export function useProviderEndpointActions({
           // with the same host collapse into one mutation (#27843/2).
           const previousPersistedApiHost = lastPersistedApiHostRef.current
           lastPersistedApiHostRef.current = trimmedApiHost
+          const mutation = patchProvider({ endpointConfigs: nextEndpointConfigs })
+          inflightApiHostPersistRef.current = mutation
           try {
-            await patchProvider({ endpointConfigs: nextEndpointConfigs })
+            await mutation
           } catch (error) {
             if (lastPersistedApiHostRef.current === trimmedApiHost) {
               lastPersistedApiHostRef.current = previousPersistedApiHost
             }
             throw error
+          } finally {
+            if (inflightApiHostPersistRef.current === mutation) {
+              inflightApiHostPersistRef.current = null
+            }
+          }
+        } else if (inflightApiHostPersistRef.current) {
+          // A Host persist for this value is already in flight (e.g. the
+          // debounced autosave fired just before blur): adopt its outcome
+          // instead of reporting success before it settles. The owner reports
+          // the failure toast, so stay silent and return false here.
+          try {
+            await inflightApiHostPersistRef.current
+          } catch {
+            return false
           }
         }
 
