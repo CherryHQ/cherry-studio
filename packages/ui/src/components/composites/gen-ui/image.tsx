@@ -65,9 +65,9 @@ export function GenUiImage({ src, alt, aspect, size, pending }: GenUiProps<'Imag
     return (
       <div
         className={cn(
-          'flex flex-col items-center justify-center gap-1.5 overflow-hidden rounded-lg border border-border-subtle bg-background-subtle p-2 text-xs text-muted-foreground',
+          'flex flex-col items-center justify-center gap-1.5 rounded-lg border border-border-subtle bg-background-subtle py-2 text-xs text-muted-foreground',
           STAND_IN.full[aspect],
-          'max-h-64'
+          'max-h-64 min-h-20'
         )}>
         <ImageOff className="size-4 shrink-0" aria-hidden />
         <ScrollArea
