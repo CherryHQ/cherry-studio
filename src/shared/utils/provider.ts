@@ -219,8 +219,21 @@ export function resolveEndpointDialect(
   return {
     streamOptions: declared?.streamOptions ?? true,
     developerRole: declared?.developerRole ?? false,
-    reasoningSummary: declared?.reasoningSummary ?? false
+    reasoningSummary: declared?.reasoningSummary ?? false,
+    imageEditDialect: declared?.imageEditDialect ?? 'openai-multipart'
   }
+}
+
+/**
+ * Image-edit request body dialect for `/images/edits`.
+ * Reads the `OPENAI_IMAGE_EDIT` endpoint's dialect; every other endpoint falls
+ * back to OpenAI multipart. Centralizes the default so `AiService` and UI
+ * cannot disagree on it.
+ */
+export function resolveImageEditDialect(
+  provider: Pick<Provider, 'endpointConfigs'>
+): 'openai-multipart' | 'json-images' {
+  return provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]?.dialect?.imageEditDialect ?? 'openai-multipart'
 }
 
 // These hosted SKUs search through Responses or Anthropic, never Chat enable_search.

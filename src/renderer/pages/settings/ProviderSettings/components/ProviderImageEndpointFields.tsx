@@ -1,7 +1,18 @@
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Field, FieldError, FieldLabel, Input, HelpTooltip } from '@cherrystudio/ui'
+import {
+  Field,
+  FieldError,
+  FieldLabel,
+  HelpTooltip,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@cherrystudio/ui'
 
 import type { ProviderImageEndpointDraft, ProviderImageEndpointDraftField } from '../utils/providerImageEndpoints'
 
@@ -20,6 +31,8 @@ export function ProviderImageEndpointFields({ value, invalidField, onChange }: P
   const editInputId = `${uid}-image-edit-base-url`
   const editHelpId = `${uid}-image-edit-base-url-help`
   const editErrorId = `${uid}-image-edit-base-url-error`
+  const editDialectId = `${uid}-image-edit-dialect`
+  const editDialectHelpId = `${uid}-image-edit-dialect-help`
 
   return (
     <div className="flex flex-col gap-4">
@@ -76,6 +89,34 @@ export function ProviderImageEndpointFields({ value, invalidField, onChange }: P
             invalidField === 'imageEditBaseUrl' ? [{ message: t('settings.provider.base_url.invalid') }] : undefined
           }
         />
+      </Field>
+      <Field className="gap-2">
+        <div className="flex items-center gap-1.5">
+          <FieldLabel htmlFor={editDialectId} className="text-[13px] text-foreground">
+            {t('settings.provider.image_endpoints.image_edit_dialect.label')}
+            <span id={editDialectHelpId} className="sr-only">
+              {t('settings.provider.image_endpoints.image_edit_dialect.help')}
+            </span>
+          </FieldLabel>
+          <HelpTooltip content={t('settings.provider.image_endpoints.image_edit_dialect.help')} />
+        </div>
+        <Select
+          value={value.imageEditDialect}
+          onValueChange={(dialect) =>
+            onChange({ ...value, imageEditDialect: dialect as typeof value.imageEditDialect })
+          }>
+          <SelectTrigger id={editDialectId} aria-describedby={editDialectHelpId} className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="openai-multipart">
+              {t('settings.provider.image_endpoints.image_edit_dialect.openai_multipart')}
+            </SelectItem>
+            <SelectItem value="json-images">
+              {t('settings.provider.image_endpoints.image_edit_dialect.json_images')}
+            </SelectItem>
+          </SelectContent>
+        </Select>
       </Field>
     </div>
   )

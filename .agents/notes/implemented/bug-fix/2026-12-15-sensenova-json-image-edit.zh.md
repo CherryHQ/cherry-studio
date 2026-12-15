@@ -1,0 +1,39 @@
+# Agent Note: 面向商汤等厂商的 JSON 图像编辑方言
+
+Status: implemented
+
+[English](2026-12-15-sensenova-json-image-edit.md) | 中文
+
+## 问题
+
+自定义 OpenAI 兼容服务商商汤（`https://token.sensenova.cn/v1`）的 `/v1/images/generations` 纯文生图正常，但带参考图的 `/v1/images/edits` 编辑一律返回 `400 {error:{message:"invalid arguments", code:"3"}}`。
+
+通用的 `@ai-sdk/openai-compatible` 图像模型在编辑时发送 OpenAI 标准 multipart/form-data（文件字段 `image`）。商汤要求 JSON `images: [{ image_url }]`（支持 b64 data URL 或公网 URL，最多 5 张，`n` 仅支持 1），另有 `watermark` / `prompt_extend` 等厂商字段。Multipart 形态在模型解析前即被服务端校验拒绝。序列化错误按设计保持 `responseBody: null`（避免泄露 base64 与密钥），因此只能看到 `invalid arguments`。
+
+## 决策
+
+在 `OPENAI_IMAGE_EDIT` 端点增加显式 `imageEditDialect`（`openai-multipart` 默认，`json-images` 可选）：
+
+- `src/shared/data/types/provider.ts` 与 `packages/provider-registry/src/schemas/provider.ts` 的 `EndpointDialectSchema` 新增可选枚举；`resolveEndpointDialect` 默认 `openai-multipart`，`resolveImageEditDialect(provider)` 读取编辑端点。
+- 新增 `JsonImageEditModel`（`src/main/ai/provider/custom/jsonImageEdit/jsonImageEditModel.ts`），向 `/images/edits` 发送 JSON `images: [{ image_url }]`（经 `fileToDataUrl`），`n`/`size`/`response_format` 沿用 OpenAI 补丁的 `b64_json` 默认与 400/422 重试逻辑，支持 `url` 回退，最多 5 张且 `n=1`，`mask` 标记为不支持。无参考图时仍走 `/images/generations` JSON，与默认路径一致。
+- `AiService.generateImage` 仅当方言为 `json-images`、存在输入图且 SDK 路径为 `openai-compatible` 时选用 JSON 模型。不做 400 自动重试：同一笔付费编辑在两种载荷下结果不明确。
+- Multipart 编辑遇到 400 时，在保留 `responseBody`/`requestBodyValues` 脱敏的前提下，为安全的 `APICallError` 消息追加提示，建议尝试 JSON 方言。
+- 渲染进程 `ProviderImageEndpointFields` 增加方言下拉框；`read/mergeProviderImageEndpointDraft` 将其作为端点方言增量持久化（切回 multipart 即删除覆盖）。语言文件新增 `settings.provider.image_endpoints.image_edit_dialect.*`。
+
+## 备选方案
+
+- 400 时自动 multipart→JSON 重试：不采用，付费编辑在两种形态下结果不明确，且安全处理不同（#21316 维护者意见）。
+- 仅做商汤专用预设/传输：不采用，多家厂商使用 JSON `images`/`image_url`，通用方言可覆盖自定义服务商，无需新增预设。
+- 恢复原始 `responseBody`：不采用，会泄露 base64 与密钥；安全消息加提示已保留排查信息。
+
+## 影响
+
+默认行为不变（multipart）。JSON 编辑限制最多 5 张、`n=1`，`mask` 忽略并告警，厂商扩展字段（`watermark`、`prompt_extend`、`size`、透传包）以 JSON 字段发送。任务传输保持自有信封，仅直接 `openai-compatible` SDK 路径分支。
+
+## 验证
+
+- Regression — `jsonImageEditModel.test.ts`：JSON `/images/edits` 形态、文生图路径、厂商扩展字段、`response_format` 重试并保留原始错误、`>5`/`n!=1` 拒绝、`b64_json`→`url` 回退——6 项通过。
+- Regression — `sensenova.boundary.test.ts`：同端点下 multipart 与 JSON 分流、方言默认与选择、输入限制、脱敏（消息保留 `invalid arguments`，序列化后 `responseBody/requestBodyValues` 为 null，不含 base64/密钥）、文生图路径不变——5 项通过。
+- Regression — 存量 `providerImageEndpoints.test.ts`（含 2 个方言新用例）、`openaiCompatibleImagePatch.test.ts`、`doubao.boundary.test.ts`、完整 `AiService.test.ts`（201）、`ProviderService.readMerge`、`customProviderCreation`、`ProviderEditorDrawer`、`registry-utils`（共 105）、`provider-registry`（696）——全部通过。
+- Regression — `tsc --noEmit` 通过；触及文件 `oxlint --deny-warnings` 通过；`pnpm docs:check` 通过。
+- Regression — 商汤真实编辑未验证（CI 无厂商密钥）；Mock 线形与文档 JSON 请求一致。

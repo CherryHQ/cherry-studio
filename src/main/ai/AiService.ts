@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { NoSuchModelError } from '@ai-sdk/provider'
 import type { CreateMessageRequestParamsBase, CreateMessageResult } from '@modelcontextprotocol/client'
 import {
+  APICallError,
   type EmbeddingModelUsage,
   type FinishReason,
   isToolUIPart,
@@ -77,7 +78,7 @@ import {
   isNonChatModel,
   isRerankModel
 } from '@shared/utils/model'
-import { isExternalCliProvider, isOllamaProvider } from '@shared/utils/provider'
+import { isExternalCliProvider, isOllamaProvider, resolveImageEditDialect } from '@shared/utils/provider'
 import { CHERRYIN_GEMINI_MODALITY_VERSION, getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
 
 import { createAnalyticsHook } from './hooks/analyticsHook'
@@ -94,6 +95,7 @@ import {
 import { applyHttpTrace } from './observability'
 import { resolveProviderAiSdkConfig } from './provider/config'
 import { hasImageTransport, resolveImageTransport } from './provider/custom/imageTransportRegistry'
+import { createJsonImageEditModel } from './provider/custom/jsonImageEdit/jsonImageEditModel'
 import { deleteImageInputEntries, imageGenerationJobHandler } from './provider/custom/tasks/imageGenerationJobHandler'
 import type { ImageGenerationJobOutput, ImageGenerationJobPayload } from './provider/custom/tasks/jobTypes'
 import { buildVendorProviderOptions } from './provider/custom/wire/buildImageRequest'
@@ -1534,6 +1536,19 @@ export class AiService extends BaseService {
     // native binding's `map` (in `splitParamValues`).
     const requestSize = resolveImageRequestSize(structured.size)
 
+    // SenseNova-style JSON edits (#21316): `/images/edits` with
+    // `images: [{ image_url }]` instead of OpenAI multipart `image` fields.
+    // Explicit opt-in via the `OPENAI_IMAGE_EDIT` endpoint dialect — never a
+    // blind 400 retry, since a paid edit has ambiguous outcome across shapes.
+    // Only the direct `openai-compatible` SDK path is covered; job transports
+    // build their own envelopes and custom SDK families (doubao, silicon, …)
+    // keep their bespoke models.
+    const imageEditDialect = resolveImageEditDialect(provider)
+    const useJsonImageEdit =
+      imageEditDialect === 'json-images' &&
+      (inputImages?.length ?? 0) > 0 &&
+      sdkConfig.providerId === 'openai-compatible'
+
     // Only the genuine AI SDK `ImageModelV3CallOptions` image params (n/size/seed/
     // aspectRatio). The vendor knobs (negativePrompt/quality/numInferenceSteps/…)
     // are NOT typed SDK options — they reach the wire via `providerOptions[id]`
@@ -1541,8 +1556,28 @@ export class AiService extends BaseService {
     // dropped by `generateImage`, so they're omitted.
     let imageDownloadFailed = false
     let imageDownloadErrorDetails: string | undefined
+    const openaiCompatibleSettings = sdkConfig.providerSettings as {
+      baseURL?: string
+      apiKey?: string
+      headers?: Record<string, string>
+      fetch?: typeof globalThis.fetch
+    }
+    const jsonImageEditModel =
+      useJsonImageEdit && openaiCompatibleSettings.baseURL
+        ? createJsonImageEditModel(sdkConfig.modelId, {
+            provider: deliveryKey,
+            url: ({ path }) => `${openaiCompatibleSettings.baseURL?.replace(/\/+$/, '')}${path}`,
+            headers: () => ({
+              ...(openaiCompatibleSettings.apiKey
+                ? { Authorization: `Bearer ${openaiCompatibleSettings.apiKey}` }
+                : {}),
+              ...openaiCompatibleSettings.headers
+            }),
+            fetch: openaiCompatibleSettings.fetch
+          })
+        : undefined
     const imageParams = {
-      model: sdkConfig.modelId,
+      model: jsonImageEditModel ?? sdkConfig.modelId,
       prompt: callPrompt,
       n: structured.n ?? 1,
       // Single-shot image calls otherwise surface an upstream gateway 504 with
@@ -1613,6 +1648,27 @@ export class AiService extends BaseService {
           const message = t('paintings.image_download_failed')
           throw createPaintingGenerateError('REMOTE_ERROR', {
             message: imageDownloadErrorDetails ? `${message} (${imageDownloadErrorDetails})` : message
+          })
+        }
+        // #21316: a 400 on multipart `/images/edits` often means the vendor
+        // expects JSON `images: [{ image_url }]` (SenseNova, …). `responseBody`
+        // stays redacted by design — surface the safe message plus an actionable
+        // hint instead of restoring raw bytes.
+        if (
+          !useJsonImageEdit &&
+          (inputImages?.length ?? 0) > 0 &&
+          APICallError.isInstance(error) &&
+          error.statusCode === 400
+        ) {
+          throw new APICallError({
+            message: `${error.message} (image edit request body shape may be incompatible; try the JSON images dialect in the provider image endpoint settings)`,
+            url: error.url,
+            requestBodyValues: error.requestBodyValues,
+            statusCode: error.statusCode,
+            responseHeaders: error.responseHeaders,
+            responseBody: error.responseBody,
+            cause: error.cause,
+            isRetryable: error.isRetryable
           })
         }
         throw error
