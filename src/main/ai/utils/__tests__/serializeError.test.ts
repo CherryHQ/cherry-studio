@@ -494,4 +494,90 @@ describe('serializeError', () => {
       expect(result.availableTools).toEqual(['alpha', 'beta'])
     })
   })
+
+  it('keeps the status and category of a plain 429 object whose text is only "429 null"', () => {
+    const serialized = serializeError({ message: '429 null', code: 'rate_limit_exceeded' })
+    expect(serialized.statusCode).toBe(429)
+    expect(serialized.providerErrorCategory).toBe('rate_limit')
+    expect(serialized.message).toBeNull()
+  })
+
+  it('classifies a cause that sits at the end of an oversized message', () => {
+    const message = `${'x'.repeat(262_144)} Input exceeds the context limit by 500 tokens.`
+    expect(serializeError({ message, code: null }).providerErrorCategory).toBe('context_length')
+  })
+
+  it('reads the status from an HTTP-versioned status line', () => {
+    expect(serializeError({ message: 'HTTP/1.1 429 Too Many Requests', code: null }).statusCode).toBe(429)
+  })
+
+  it('classifies a very long plain stream error in bounded time and keeps its cause', () => {
+    const message = `Input exceeds the context limit by 500 tokens. ${'x'.repeat(262_144)}`
+    const started = performance.now()
+    const serialized = serializeError({ message, code: null })
+    expect(performance.now() - started).toBeLessThan(500)
+    expect(serialized.providerErrorCategory).toBe('context_length')
+  })
+
+  // An explicit provider status always wins. Nothing in the error marks a 500 as synthesized by an adapter, so the
+  // message text never overrides it; the same texts without a status still recover their cause.
+  it('keeps an explicit 500 even when the message is a "429 null" wrapper', () => {
+    const serialized = serializeError({ message: '429 null', code: null, statusCode: 500 })
+    expect(serialized.statusCode).toBe(500)
+    expect(serialized.providerErrorCategory).toBe('server')
+  })
+
+  it('recovers the 429 wrapper status only when no explicit status exists', () => {
+    const serialized = serializeError({ message: '429 null', code: null })
+    expect(serialized.statusCode).toBe(429)
+    expect(serialized.providerErrorCategory).toBe('rate_limit')
+  })
+
+  it('keeps an explicit 500 for rate-limit, context-limit and safety text', () => {
+    const longContext = `Input exceeds the context window of this model. ${'x'.repeat(600)}`
+    for (const error of [
+      { message: 'Too many requests', code: null, statusCode: 500 },
+      { message: longContext, code: null, statusCode: 500 },
+      { message: 'Input exceeds the context window of this model', code: null, statusCode: 500 },
+      { message: 'Your request was rejected by the content policy', code: 'content_policy_violation', statusCode: 500 }
+    ]) {
+      const serialized = serializeError(error)
+      expect(serialized.statusCode).toBe(500)
+      expect(serialized.providerErrorCategory).toBe('server')
+    }
+  })
+
+  it('recovers a context-limit or safety cause from statusless text of any length', () => {
+    const longContext = `Input exceeds the context window of this model. ${'x'.repeat(600)}`
+    expect(serializeError({ message: longContext, code: null })).toMatchObject({
+      providerErrorCategory: 'context_length'
+    })
+    expect(serializeError({ message: 'Input exceeds the context window of this model', code: null })).toMatchObject({
+      providerErrorCategory: 'context_length'
+    })
+    expect(
+      serializeError({ message: 'Your request was rejected by the content policy', code: 'content_policy_violation' })
+    ).toMatchObject({ providerErrorCategory: 'content' })
+    expect(serializeError({ message: 'Too many requests', code: null }).statusCode).toBeUndefined()
+  })
+
+  it('keeps a genuine 500 server failure as a server error', () => {
+    const serialized = serializeError({
+      message: 'The server had an error while processing your request',
+      code: 'server_error',
+      statusCode: 500
+    })
+    expect(serialized.statusCode).toBe(500)
+    expect(serialized.providerErrorCategory).toBe('server')
+  })
+
+  it('does not read a token count in a statusless context-limit message as an HTTP status', () => {
+    const serialized = serializeError({ message: 'Input exceeds the context limit by 500 tokens' })
+    expect(serialized.statusCode).toBeUndefined()
+    expect(serialized.providerErrorCategory).toBe('context_length')
+  })
+
+  it('still recovers a labelled status from statusless text', () => {
+    expect(serializeError({ message: 'upstream failed with HTTP 503' }).statusCode).toBe(503)
+  })
 })
