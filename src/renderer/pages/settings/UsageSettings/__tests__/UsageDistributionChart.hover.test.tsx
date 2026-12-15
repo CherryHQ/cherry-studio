@@ -101,7 +101,9 @@ describe('UsageDistributionChart hover legend', () => {
     const plotLegend = () =>
       (chart.getOption().legend as Array<{ show: boolean; selected: Record<string, boolean> }>)[0]
     await waitFor(() => expect(plotLegend()).toMatchObject({ show: false, selected: { 'gpt-4o-mini': false } }))
-    await act(() => chart.dispatchAction({ type: 'timelineChange', currentIndex: 0 }))
+    act(() => {
+      chart.dispatchAction({ type: 'timelineChange', currentIndex: 0 })
+    })
     expect(dayModel).toHaveAttribute('aria-pressed', 'false')
     expect(plotLegend().selected['gpt-4o-mini']).toBe(false)
     expect(requestsQuery()).toEqual(unfilteredRequestsQuery)
