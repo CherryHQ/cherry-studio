@@ -463,7 +463,12 @@
       "categoryKey": "settings.shortcuts.chat",
       "scope": "renderer",
       "keybinding": {
-        "defaultBinding": []
+        "defaultBinding": [
+          "CommandOrControl",
+          "Alt",
+          "N"
+        ],
+        "when": "!input.focused"
       }
     },
     {
@@ -472,7 +477,12 @@
       "categoryKey": "settings.shortcuts.chat",
       "scope": "renderer",
       "keybinding": {
-        "defaultBinding": []
+        "defaultBinding": [
+          "CommandOrControl",
+          "Alt",
+          "P"
+        ],
+        "when": "!input.focused"
       }
     },
     {
