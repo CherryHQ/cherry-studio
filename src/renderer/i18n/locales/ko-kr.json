@@ -1021,7 +1021,7 @@
   "chat.input.tools.reveal_in_file_manager": "파일 관리자에서 표시",
   "chat.input.tools.reveal_in_finder": "Finder에서 보기",
   "chat.input.translating": "번역 중...",
-  "chat.input.unsupported_audio_file": "이 모델은 인코딩 전 37.5 MiB 미만의 MP3, WAV, OGG 오디오를 지원합니다. 지원되는 형식의 더 작은 파일을 선택하세요.",
+  "chat.input.unsupported_audio_file": "이 모델은 인코딩 전 크기가 39,321,576바이트 이하인 MP3, WAV 또는 OGG 파일을 지원합니다. 지원되는 형식의 더 작은 파일을 선택하세요.",
   "chat.input.upload.attachment": "첨부 파일 업로드",
   "chat.input.upload.document_only": "문서만",
   "chat.input.upload.image_not_supported": "이 모델은 이미지 업로드를 지원하지 않습니다. 문서만 가능합니다.",

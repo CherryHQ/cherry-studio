@@ -1021,7 +1021,7 @@
   "chat.input.tools.reveal_in_file_manager": "Afișează în managerul de fișiere",
   "chat.input.tools.reveal_in_finder": "Afișează în Finder",
   "chat.input.translating": "Se traduce...",
-  "chat.input.unsupported_audio_file": "Acest model acceptă audio MP3, WAV sau OGG sub 37,5 MiB înainte de codificare. Alegeți un fișier compatibil mai mic.",
+  "chat.input.unsupported_audio_file": "Acest model acceptă fișiere MP3, WAV sau OGG de cel mult 39,321,576 de octeți înainte de codificare. Alegeți un fișier mai mic într-un format acceptat.",
   "chat.input.upload.attachment": "Încarcă atașament",
   "chat.input.upload.document_only": "Doar documente",
   "chat.input.upload.image_not_supported": "Acest model nu acceptă încărcări de imagini. Numai documente.",

@@ -1021,7 +1021,7 @@
   "chat.input.tools.reveal_in_file_manager": "Dosya Yöneticisinde Göster",
   "chat.input.tools.reveal_in_finder": "Finder'da Göster",
   "chat.input.translating": "Çevriliyor...",
-  "chat.input.unsupported_audio_file": "Bu model, kodlamadan önce 37,5 MiB altındaki MP3, WAV veya OGG ses dosyalarını destekler. Desteklenen biçimde daha küçük bir dosya seçin.",
+  "chat.input.unsupported_audio_file": "Bu model, kodlamadan önce boyutu en fazla 39,321,576 bayt olan MP3, WAV veya OGG dosyalarını destekler. Desteklenen bir biçimde daha küçük bir dosya seçin.",
   "chat.input.upload.attachment": "Ek yükle",
   "chat.input.upload.document_only": "Yalnızca belgeler",
   "chat.input.upload.image_not_supported": "Bu model görüntü yüklemelerini desteklemiyor. Yalnızca belgeler.",

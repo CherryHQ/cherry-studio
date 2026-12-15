@@ -1021,7 +1021,7 @@
   "chat.input.tools.reveal_in_file_manager": "แสดงใน File Manager",
   "chat.input.tools.reveal_in_finder": "แสดงใน Finder",
   "chat.input.translating": "กำลังแปล...",
-  "chat.input.unsupported_audio_file": "โมเดลนี้รองรับเสียง MP3, WAV หรือ OGG ที่มีขนาดก่อนเข้ารหัสน้อยกว่า 37.5 MiB โปรดเลือกไฟล์ที่เล็กกว่าในรูปแบบที่รองรับ",
+  "chat.input.unsupported_audio_file": "โมเดลนี้รองรับไฟล์ MP3, WAV หรือ OGG ที่มีขนาดก่อนเข้ารหัสไม่เกิน 39,321,576 ไบต์ โปรดเลือกไฟล์ที่เล็กกว่าในรูปแบบที่รองรับ",
   "chat.input.upload.attachment": "อัปโหลดไฟล์แนบ",
   "chat.input.upload.document_only": "เฉพาะเอกสาร",
   "chat.input.upload.image_not_supported": "โมเดลนี้ไม่รองรับการอัปโหลดรูปภาพ เฉพาะเอกสาร",
