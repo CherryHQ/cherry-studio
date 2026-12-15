@@ -14,6 +14,21 @@ function Controlled({ initial = null, ...props }: Partial<InputNumberProps> & { 
 }
 
 describe('InputNumber', () => {
+  it('keeps arrow stepping without exposing a spinbutton range on a textbox', async () => {
+    const user = userEvent.setup()
+    render(<Controlled role="textbox" initial={2} min={0} max={5} />)
+
+    const input = screen.getByRole('textbox', { name: 'amount' })
+    expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument()
+    expect(input).not.toHaveAttribute('aria-valuemin')
+    expect(input).not.toHaveAttribute('aria-valuemax')
+    expect(input).not.toHaveAttribute('aria-valuenow')
+
+    await user.click(input)
+    await user.keyboard('{ArrowUp}')
+    expect(input).toHaveValue('3')
+  })
+
   it('settles a typed negative at min instead of dropping the sign', async () => {
     const user = userEvent.setup()
     const onBlur = vi.fn()

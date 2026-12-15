@@ -41,12 +41,13 @@ import { Input } from './input'
  * field on every commit — visible enough to find in development, where a silent
  * pick between the two bounds would not be. It warns on every render too.
  *
- * The field is a spin button: ArrowUp/ArrowDown step by `step`, straight into
+ * By default the field is a spin button. ArrowUp/ArrowDown step by `step`, straight into
  * `[min, max]` — an arrow press is a whole gesture, not a half-typed number, so
  * the caret cannot be trapped and the next *allowed* value is what was asked
- * for. Stepping reports like typing does and still settles on blur/Enter. The
- * range rides along in `aria-value*`, without which a screen-reader user has no
+ * for. Stepping reports like typing does and still settles on blur/Enter. Only
+ * spin buttons publish the range in `aria-value*`, without which a screen-reader user has no
  * way to know a bound exists until the silent clamp on blur moves their number.
+ * The native textbox (`role="textbox"`) omits these attributes.
  * The wheel is deliberately left alone: over a `type="text"` field it scrolls
  * the page, which is what someone scrolling past a form means.
  *
@@ -84,7 +85,7 @@ interface InputNumberProps extends Omit<
    * Any caller that persists the value wants this one — it is the only callback
    * that hands over a settled value. It both normalizes (so without it
    * `min`/`max`/`step` never reach a committed value — declaring `min`/`max` and
-   * skipping this is worse than decorative: they still publish an `aria` range
+   * skipping this is worse than decorative: spin buttons still publish an `aria` range
    * that nothing enforces) and restores an abandoned incomplete edit (`-`, `1e`)
    * to what it started from. That second job has nothing to do with the bounds,
    * so declaring none of the three is not a licence to skip this: a caller that
@@ -94,9 +95,9 @@ interface InputNumberProps extends Omit<
    * without it.
    */
   onBlur?: (value: number | null) => void | Promise<unknown>
-  /** The floor a committed or stepped value is clamped up to, negatives included. Also published as `aria-valuemin`. */
+  /** The floor a committed or stepped value is clamped up to, negatives included. Spin buttons publish `aria-valuemin`. */
   min?: number
-  /** The ceiling a committed or stepped value is clamped down to. Also published as `aria-valuemax`. */
+  /** The ceiling a committed or stepped value is clamped down to. Spin buttons publish `aria-valuemax`. */
   max?: number
   /**
    * The spacing of the grid the arrows move along, anchored at `min` when one is
@@ -214,6 +215,7 @@ function InputNumber({
   onFocus,
   onBlur,
   onKeyDown,
+  role = 'spinbutton',
   ...props
 }: InputNumberProps) {
   if (min !== undefined && max !== undefined && min > max) {
@@ -309,17 +311,21 @@ function InputNumber({
     onKeyDown?.(event)
   }
 
+  // Chromium reports an empty spinbutton as zero. Callers can opt into a textbox,
+  // which does not support ARIA range attributes.
+  const isSpinbutton = role === 'spinbutton'
+
   return (
     <Input
       {...props}
       type="text"
       inputMode={allowsDecimal(step) ? 'decimal' : 'numeric'}
-      role="spinbutton"
+      role={role === 'textbox' ? undefined : role}
       aria-busy={busy || undefined}
       data-busy={busy || undefined}
-      aria-valuemin={min}
-      aria-valuemax={max}
-      aria-valuenow={toNumber(text) ?? undefined}
+      aria-valuemin={isSpinbutton ? min : undefined}
+      aria-valuemax={isSpinbutton ? max : undefined}
+      aria-valuenow={isSpinbutton ? (toNumber(text) ?? undefined) : undefined}
       value={text}
       className={cn(sizeClasses[size], 'data-[busy=true]:cursor-progress data-[busy=true]:opacity-40', className)}
       onFocus={(event) => {

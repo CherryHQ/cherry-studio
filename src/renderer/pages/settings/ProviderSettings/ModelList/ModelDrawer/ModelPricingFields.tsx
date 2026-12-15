@@ -68,6 +68,10 @@ function TierPriceField({
   onCommit
 }: TierPriceFieldProps) {
   const { t } = useTranslation()
+  const isEmpty = value === ''
+  const emptyLabel = t(
+    field === 'inputPrice' || field === 'outputPrice' ? 'common.unknown' : 'models.price.use_input_price'
+  )
   const errorId = `model-pricing-tier-${tierIndex}-${field}-error`
 
   return (
@@ -85,13 +89,13 @@ function TierPriceField({
       <div className={drawerClasses.responsiveValueRow}>
         <InputNumber
           min={0}
+          role={isEmpty ? 'textbox' : 'spinbutton'}
           aria-label={ariaLabel}
+          aria-description={isEmpty && !error ? emptyLabel : undefined}
           aria-invalid={Boolean(error)}
           aria-describedby={error ? errorId : undefined}
-          value={value === '' ? null : Number(value)}
-          placeholder={t(
-            field === 'inputPrice' || field === 'outputPrice' ? 'common.unknown' : 'models.price.use_input_price'
-          )}
+          value={isEmpty ? null : Number(value)}
+          placeholder={emptyLabel}
           className={drawerClasses.input}
           onValueChange={(next) => onChange(field, next === null ? '' : String(next))}
           onBlur={(next) => onCommit(field, next === null ? '' : String(next))}
