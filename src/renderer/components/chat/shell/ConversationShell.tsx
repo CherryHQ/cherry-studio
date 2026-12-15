@@ -93,7 +93,11 @@ export default function ConversationShell({
             overlay={overlay}
             centerId={centerId}
             centerRef={centerRef}
-            centerClassName={cn(!isWindow && 'bg-transparent', centerClassName)}
+            centerClassName={cn(
+              !isWindow && 'bg-[color:var(--shell-conversation-surface,transparent)]',
+              !isWindow && !hideLeftPane && 'bg-[image:var(--shell-conversation-top-background,none)]',
+              centerClassName
+            )}
             onPaneCollapse={onPaneCollapse}
             onPaneAutoCollapseChange={onPaneAutoCollapseChange}
             paneManualToggle={paneManualToggle}

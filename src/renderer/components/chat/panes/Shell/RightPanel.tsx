@@ -490,15 +490,10 @@ export function RightPanelHeaderControls({ canMaximize = false }: { canMaximize?
 }
 
 function RightPanelHeader({ canMaximize = false, title }: { canMaximize?: boolean; title?: ReactNode }) {
-  const state = useRightPanelState()
-
   return (
     <div
       data-testid="shell-tab-list"
-      className={cn(
-        'flex h-(--navbar-height) shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border px-2 [-webkit-app-region:no-drag]',
-        state.presentationMaximized && 'bg-card'
-      )}>
+      className="flex h-(--navbar-height) shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border px-2 [-webkit-app-region:no-drag]">
       <div
         data-testid="shell-tab-title"
         className="min-w-0 flex-1 truncate px-1 text-sm font-medium text-foreground select-none">
