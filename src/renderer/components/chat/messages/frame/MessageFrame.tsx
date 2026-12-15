@@ -54,9 +54,11 @@ interface Props {
   isGroupContextMessage?: boolean
   isHorizontalMultiModelLayout?: boolean
   isLatestAssistantMessage?: boolean
+  aiDisclaimer?: string
   showModelIdentity?: boolean
   lockedMentionedModels?: Model[]
   messageTail?: React.ReactNode
+  messageFooter?: React.ReactNode
 }
 
 const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
@@ -69,9 +71,11 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   isGroupContextMessage,
   isHorizontalMultiModelLayout = false,
   isLatestAssistantMessage = false,
+  aiDisclaimer,
   showModelIdentity = false,
   lockedMentionedModels,
-  messageTail
+  messageTail,
+  messageFooter
 }) => {
   const { t } = useTranslation()
   const actions = useMessageListActions()
@@ -253,7 +257,14 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           {messageBody}
         </div>
       )}
-      {isAssistantMessage ? messageTail : <UserMessageNotice message={message} />}
+      {isAssistantMessage ? (
+        <>
+          {messageFooter}
+          {messageTail}
+        </>
+      ) : (
+        <UserMessageNotice message={message} />
+      )}
     </>
   )
 
@@ -284,11 +295,14 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       )}>
       <HorizontalScrollContainer
         classNames={{
-          content: cn('flex-1 flex-row items-center justify-between')
+          // Offset the first icon's inset without shrinking its hit area or moving the trailing stats.
+          container: '-ms-1.5 max-w-none',
+          content: 'flex-1 flex-row items-center justify-between'
         }}>
         <MessageMenuBar
           message={message}
           isLastMessage={isLatestAssistantMessage}
+          aiDisclaimer={aiDisclaimer}
           forceVisible={isMessageMenuOpen}
           isAssistantMessage={isAssistantMessage}
           isGrouped={isGrouped}
@@ -301,6 +315,8 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       </HorizontalScrollContainer>
       <SiblingNavigator messageId={message.id} />
     </div>
+  ) : hideMenuBar && aiDisclaimer ? (
+    <div className="mt-1 text-end text-xs leading-5 text-muted-foreground">{aiDisclaimer}</div>
   ) : undefined
 
   return (

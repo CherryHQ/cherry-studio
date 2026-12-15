@@ -254,7 +254,7 @@ export class ManagedProcess {
     return this.closing
   }
 
-  async write(data: string): Promise<void> {
+  async write(data: string | Buffer): Promise<void> {
     if (this.stopRequested || this.finished || !this.pty) throw new Error('Terminal scope is not writable')
     if (!this.running) await this.started.promise
     if (this.stopRequested || this.finished) throw new Error('Terminal scope is not writable')

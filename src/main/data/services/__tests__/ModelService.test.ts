@@ -373,6 +373,47 @@ describe('ModelService.update', () => {
     expect(row.pricing).toBeNull()
   })
 
+  it('preserves CNY with unknown rates on an unpriced preset until reset to USD', async () => {
+    await seedExistingModel()
+    resolveModelMock.mockReturnValue({
+      presetModel: { id: 'gpt-4o', name: 'GPT-4o' },
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    })
+    const storedPricing = () => dbh.db.select().from(userModelTable).get()!.pricing
+    const pricing = {
+      input: { perMillionTokens: null, currency: 'CNY' },
+      output: { perMillionTokens: null, currency: 'CNY' }
+    } as const
+
+    modelService.update('openai', 'gpt-4o', { pricing })
+    expect(storedPricing()).toEqual(pricing)
+    const expected = { pricing, hasCustomPricing: true }
+    expect(modelService.getByKey('openai', 'gpt-4o')).toMatchObject(expected)
+    expect(modelService.list({ providerId: 'openai' })).toMatchObject([expected])
+
+    modelService.update('openai', 'gpt-4o', { name: 'My GPT-4o' })
+    expect(storedPricing()).toEqual(pricing)
+
+    modelService.update('openai', 'gpt-4o', {
+      pricing: {
+        input: { perMillionTokens: null, currency: 'USD' },
+        output: { perMillionTokens: null, currency: 'USD' }
+      }
+    })
+    expect(storedPricing()).toBeNull()
+    const reset = modelService.getByKey('openai', 'gpt-4o')
+    expect(reset.pricing).toBeUndefined()
+    expect(reset.hasCustomPricing).toBe(false)
+
+    const zeroPricing = {
+      input: { perMillionTokens: 0, currency: 'USD' },
+      output: { perMillionTokens: 0, currency: 'USD' }
+    } as const
+    modelService.update('openai', 'gpt-4o', { pricing: zeroPricing })
+    expect(storedPricing()).toEqual(zeroPricing)
+  })
+
   it('does not freeze registry pricing when the edit drawer adds the default currency', async () => {
     await seedExistingModel()
     resolveModelMock.mockReturnValue({

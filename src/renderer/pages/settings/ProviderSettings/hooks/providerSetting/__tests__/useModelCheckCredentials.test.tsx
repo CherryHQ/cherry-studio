@@ -60,7 +60,10 @@ describe('useModelCheckCredentials', () => {
 
     await expect(
       result.current.prepareCredentials({ mode: 'single', keyId: 'key-2' }, new AbortController().signal)
-    ).resolves.toEqual([{ kind: 'api-key', entry: refreshedEntry }])
+    ).resolves.toEqual({
+      credentials: [{ kind: 'api-key', entry: refreshedEntry }],
+      totalEnabledKeyCount: 2
+    })
 
     expect(commitInputApiKeyNowMock.mock.invocationCallOrder[0]).toBeLessThan(
       refetchApiKeysMock.mock.invocationCallOrder[0]

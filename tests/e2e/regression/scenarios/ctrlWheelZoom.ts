@@ -129,7 +129,16 @@ export async function ctrlWheelZoom(app: RegressionApp, mainWindow: Page, testIn
     return state
   }
   const detach = async () => {
-    const tab = page.getByTestId('app-shell-tab-strip').locator(`[data-tab-id="${detachedTabId}"]`)
+    const strip = page.getByTestId('app-shell-tab-strip')
+    const tab = detachedTabId
+      ? strip.locator(`[data-tab-id="${detachedTabId}"]`)
+      : strip.getByRole('button', { name: 'Knowledge Base', exact: true })
+    if (!detachedTabId) {
+      const tabId = await tab.getAttribute('data-tab-id')
+      if (!tabId) throw new Error('Knowledge Base tab ID is missing')
+      detachedTabId = tabId
+      await screenshot(page, 'ZOOM-01 tab identity before detach')
+    }
     await tab.click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'Open in New Window', exact: true }).click()
     child = await app.window('/windows/subWindow/', detachedTabId)
@@ -184,12 +193,6 @@ export async function ctrlWheelZoom(app: RegressionApp, mainWindow: Page, testIn
 
     await adjust(0, true)
     await selectSidebarApp(page, 'Knowledge Base')
-    const knowledgeTab = page
-      .getByTestId('app-shell-tab-strip')
-      .getByRole('button', { name: 'Knowledge Base', exact: true })
-    detachedTabId = (await knowledgeTab.getAttribute('data-tab-id'))!
-    await screenshot(page, 'ZOOM-01 tab identity before detach')
-    expect(detachedTabId).toBeTruthy()
     let detached = await detach()
     const detachedHost = () => detached.getByRole('button', { name: 'Back to Main Window', exact: true })
     await wheel(detachedHost(), 'detached first mount')

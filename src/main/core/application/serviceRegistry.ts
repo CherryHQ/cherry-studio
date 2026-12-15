@@ -4,6 +4,7 @@ import { DbService } from '@data/db/DbService'
 import { PreferenceService } from '@data/PreferenceService'
 import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
+import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { ArtifactBackfillService } from '@main/ai/agents/ArtifactBackfillService'
 import { AgentDelegationService } from '@main/ai/agentSession/AgentDelegationService'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
@@ -142,6 +143,7 @@ export const services = {
   WindowManager,
   UtilityProcessManager,
   TerminalService,
+  AgentWorkspaceStorageService,
   DbService,
   ArtifactBackfillService,
   CacheService,

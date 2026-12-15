@@ -426,4 +426,42 @@ describe('ModelCheckStatus', () => {
     expect(screen.queryByText('This model is currently unavailable')).not.toBeInTheDocument()
     mockUseModels.models = []
   })
+
+  it('does not mark single-key failures as unavailable when other keys were not checked', async () => {
+    const user = userEvent.setup()
+    const cherryInModel: Model = {
+      id: 'cherryin::stepfun-step-3-5-flash-free',
+      providerId: 'cherryin',
+      apiModelId: 'stepfun/step-3.5-flash:free',
+      name: 'Step 3.5 Flash (Free)',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    }
+    mockUseModels.models = [cherryInModel]
+    render(
+      <div data-testid="model-row">
+        <ModelCheckStatus
+          result={{
+            kind: 'failed',
+            model: cherryInModel,
+            status: HealthStatus.FAILED,
+            checking: false,
+            keyResults: [keyResult(apiKeyEntries[0], { kind: 'failed', error: error('rejected key') })],
+            checkedAt: Date.now(),
+            allEnabledCredentialsChecked: false
+          }}
+          apiKeyEntries={apiKeyEntries}
+          savingKeyId={null}
+          onToggleKey={vi.fn(async () => undefined)}
+          provider={{ id: 'cherryin' } as never}
+        />
+      </div>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Step 3.5 Flash (Free): Failed' }))
+    expect(screen.queryByText('This model is currently unavailable')).not.toBeInTheDocument()
+    mockUseModels.models = []
+  })
 })

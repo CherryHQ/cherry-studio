@@ -229,9 +229,11 @@ function ModelControlButton({
       size="sm"
       disabled={disabled}
       aria-label={t('button.select_model')}
+      data-composer-model-picker={compact || undefined}
+      title={compact ? label : undefined}
       className={cn(
         compact
-          ? 'h-7 shrink-0 gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:text-foreground dark:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground'
+          ? 'h-7 shrink-0 gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:text-foreground'
           : side === 'bottom'
             ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS
             : COMPOSER_SELECTOR_BUTTON_CLASS,
@@ -241,12 +243,26 @@ function ModelControlButton({
       {saving ? (
         <Loader2 className="size-4 animate-spin" />
       ) : (
-        <LocalAgentModelAvatar model={model} presetId={presetId} size={compact ? 16 : 20} />
+        <LocalAgentModelAvatar model={model} presetId={presetId} size={20} />
       )}
-      <span title={label} className={cn('max-w-40 truncate text-xs', iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)}>
+      <span
+        title={compact ? undefined : label}
+        className={cn(
+          'max-w-40 truncate text-xs',
+          compact && 'group-data-[composer-model-icon-only]/composer:sr-only',
+          iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS
+        )}>
         {label}
       </span>
-      <ChevronDown size={14} className={cn('text-muted-foreground', iconOnly && 'hidden')} />
+      <ChevronDown
+        size={14}
+        aria-hidden
+        className={cn(
+          'text-muted-foreground',
+          compact && 'group-data-[composer-model-icon-only]/composer:hidden',
+          iconOnly && 'hidden'
+        )}
+      />
     </Button>
   )
 }

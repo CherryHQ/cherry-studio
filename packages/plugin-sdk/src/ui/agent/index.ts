@@ -2,6 +2,17 @@ import { type ComponentType, createContext, createElement, type ReactNode, use }
 
 import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import type {
+  DiffFileChangeKind,
+  DiffFileContent,
+  DiffFileFullContents,
+  DiffFileHunk,
+  DiffFileSummary,
+  DiffReviewTarget,
+  DiffScopeDescriptor,
+  DiffScopeGroup,
+  DiffScopeKind
+} from '@cherrystudio/protocol/ui/diff'
+import type {
   RightPanePublicWidthPreset,
   RightPanelHeaderMode,
   RightPanelReadiness
@@ -9,10 +20,25 @@ import type {
 
 import { defineSlot, type SlotContributionBase } from '..'
 
-export type { AgentSessionScope, RightPanelHeaderMode, RightPanelReadiness, RightPanePublicWidthPreset }
+export type {
+  AgentSessionScope,
+  DiffFileChangeKind,
+  DiffFileContent,
+  DiffFileFullContents,
+  DiffFileHunk,
+  DiffFileSummary,
+  DiffReviewTarget,
+  DiffScopeDescriptor,
+  DiffScopeGroup,
+  DiffScopeKind,
+  RightPanelHeaderMode,
+  RightPanelReadiness,
+  RightPanePublicWidthPreset
+}
 
 export interface AgentSessionActions {
   openRightPanel(panelId: string): void
+  openDiffReview(target?: DiffReviewTarget): void
   openFileInEditor(filePath: string, line?: number): void
   sendAgentPrompt(prompt: string, opts?: { readonly sessionId?: string }): Promise<void>
 }
@@ -81,6 +107,52 @@ export const agentWorkspaceProvisionerOptionsSlot = defineSlot<AgentWorkspacePro
 export const agentWorkspaceInlineStatusSlot =
   defineSlot<AgentWorkspaceInlineStatusContribution>('agent.workspace.inlineStatus')
 
+export interface AgentDiffSourceContext {
+  readonly scope: AgentSessionScope
+  readonly signal?: AbortSignal
+}
+
+export interface AgentDiffHeaderActionProps {
+  readonly scope: AgentSessionScope
+  readonly scopeDescriptor: DiffScopeDescriptor
+  readonly files: readonly DiffFileSummary[]
+  readonly selectedFile: DiffFileSummary | null
+  readonly refresh: () => void
+}
+
+export interface AgentDiffFileActionProps {
+  readonly scope: AgentSessionScope
+  readonly scopeDescriptor: DiffScopeDescriptor
+  readonly file: DiffFileSummary
+  readonly refresh: () => void
+}
+
+/**
+ * Domain-neutral diff source contributed into the host diff review panel.
+ * Plugins supply scope metadata, file summaries, lazy per-file diffs, and
+ * optional action controls while the host owns diff rendering and navigation.
+ */
+export interface AgentDiffSourceContribution extends SlotContributionBase {
+  listScopes(ctx: AgentDiffSourceContext): Promise<readonly DiffScopeDescriptor[]> | readonly DiffScopeDescriptor[]
+  listFiles(ctx: AgentDiffSourceContext, scopeId: string): Promise<readonly DiffFileSummary[]>
+  loadFileDiff(
+    ctx: AgentDiffSourceContext,
+    scopeId: string,
+    file: DiffFileSummary,
+    options?: { readonly ignoreWhitespace?: boolean; readonly full?: boolean }
+  ): Promise<DiffFileContent>
+  loadFileContents?(
+    ctx: AgentDiffSourceContext,
+    scopeId: string,
+    file: DiffFileSummary
+  ): Promise<DiffFileFullContents | null>
+  subscribe?(scope: AgentSessionScope, onChange: () => void): () => void
+  readonly headerActions?: ComponentType<AgentDiffHeaderActionProps>
+  readonly fileActions?: ComponentType<AgentDiffFileActionProps>
+}
+
+export const agentDiffSourceSlot = defineSlot<AgentDiffSourceContribution>('agent.diffSource')
+
 export interface AgentSessionPluginBridgeValue {
   readonly scope: AgentSessionScope | null
   readonly actions: AgentSessionActions
@@ -88,6 +160,7 @@ export interface AgentSessionPluginBridgeValue {
 
 const DEFAULT_AGENT_ACTIONS: AgentSessionActions = {
   openRightPanel: () => {},
+  openDiffReview: () => {},
   openFileInEditor: () => {},
   sendAgentPrompt: async () => {}
 }

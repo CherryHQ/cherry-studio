@@ -29,12 +29,18 @@ function createCredentialFingerprint(entries: readonly ApiKeyEntry[]) {
   return JSON.stringify(entries.map(({ id, key, label, isEnabled }) => ({ id, key, isEnabled, label: label ?? '' })))
 }
 
+export interface PreparedModelCheckCredentials {
+  credentials: ModelCheckCredential[]
+  /** Enabled credential count from the refreshed list the probe actually used. */
+  totalEnabledKeyCount: number
+}
+
 export interface ModelCheckCredentialsState {
   apiKeyEntries: readonly ApiKeyEntry[]
   canSelectApiKey: boolean
   requiresApiKey: boolean
   credentialChangeVersion: number
-  prepareCredentials: (selection: ModelCheckKeySelection, signal: AbortSignal) => Promise<ModelCheckCredential[]>
+  prepareCredentials: (selection: ModelCheckKeySelection, signal: AbortSignal) => Promise<PreparedModelCheckCredentials>
 }
 
 export class ModelCheckCredentialsSaveError extends Error {
@@ -77,7 +83,15 @@ export function useModelCheckCredentials(providerId: string): ModelCheckCredenti
 
         const latestEntries = getRefetchedApiKeyEntries(refetched, apiKeyEntries)
         acceptedCredentialFingerprintRef.current = createCredentialFingerprint(latestEntries)
-        return resolveModelCheckCredentials(latestEntries, selection, { canSelectApiKey, requiresApiKey })
+        const credentials = resolveModelCheckCredentials(latestEntries, selection, {
+          canSelectApiKey,
+          requiresApiKey
+        })
+        // Coverage must come from the same refreshed snapshot the probe uses —
+        // never from the render-time `apiKeyEntries` closure, which can miss a
+        // newly saved key when a prior refresh failed.
+        const totalEnabledKeyCount = canSelectApiKey ? latestEntries.filter((entry) => entry.isEnabled).length : 0
+        return { credentials, totalEnabledKeyCount }
       } finally {
         preparingCredentialsRef.current = false
       }

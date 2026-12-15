@@ -70,6 +70,13 @@ export type ModelWithStatus =
       latency?: number
       error?: never
       checkedAt?: number
+      /**
+       * False when the probe covered only a subset of the enabled credentials
+       * (e.g. a single-key retry while other keys are enabled). A partial
+       * failure must not disable the model; a pass always proves availability.
+       * Undefined preserves the legacy assumption of complete coverage.
+       */
+      allEnabledCredentialsChecked?: boolean
     }
   | {
       kind: 'failed'
@@ -80,6 +87,8 @@ export type ModelWithStatus =
       latency?: number
       error?: SerializedError
       checkedAt?: number
+      /** See `ok` variant: false means the failure is key-specific, not model-wide. */
+      allEnabledCredentialsChecked?: boolean
     }
   | {
       kind: 'skipped'

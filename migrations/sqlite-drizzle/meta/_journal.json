@@ -399,6 +399,13 @@
       "when": 1797105784850,
       "tag": "0056_agent_workspace_environment",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "6",
+      "when": 1797337667258,
+      "tag": "0057_painting_requested_size",
+      "breakpoints": true
     }
   ],
   "version": "7"

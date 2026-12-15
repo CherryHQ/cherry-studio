@@ -22,6 +22,7 @@ import {
 } from '../../../../../../main/ai/runtime/claudeCode/processExitDiagnostics'
 // Exercise the desktop serializer before rendering the Work error card.
 import { serializeError } from '../../../../../../main/ai/utils/serializeError'
+import { OAuthAuthenticationRequiredError } from '../../../../../../main/services/oauth/errors'
 import { useMessageErrorActions } from '../../hooks/useMessageErrorActions'
 import type { MessageListActions, MessageListItem } from '../../types'
 
@@ -215,6 +216,49 @@ describe('ErrorBlock', () => {
   })
 
   const piRefusal = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
+  const codexLogin = new OAuthAuthenticationRequiredError(OPENAI_CODEX_PROVIDER_ID)
+  const signInHeading = enUS['error.chat.provider_sign_in_required'].replace('{{provider}}', 'OpenAI Codex')
+
+  it('shows the full Pi OAuth quote and opens the reporting provider settings', async () => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.translations.set('HTTP 400', enUS['error.http.400'])
+    mocks.translations.set(OPENAI_CODEX_PROVIDER_ID, 'OpenAI Codex')
+    const detail = `${piRefusal}: downstream ${codexLogin.message}`
+    const error = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { type: 'invalid_request_error', message: detail } })
+      })
+    )
+    const model = { id: 'gpt-4o-mini', name: 'GPT-4o mini', provider: 'aimock' }
+
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error', model }} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+    expect(screen.getByText(enUS['error.http.400'], { exact: false })).toBeVisible()
+    expect(screen.getByText(detail, { exact: false })).toBeVisible()
+    expect(screen.queryByText(signInHeading)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=aimock')
+  })
+
+  it('opens Codex settings for a direct OAuth failure', async () => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.translations.set(OPENAI_CODEX_PROVIDER_ID, 'OpenAI Codex')
+
+    render(<ErrorBlock partId="part-1" error={serializeError(codexLogin)} message={message} />)
+
+    expect(screen.getByText(signInHeading)).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai-codex')
+  })
 
   it.each([
     [`${piRefusal}: downstream rate limit exceeded`, 'error.diagnosis.bad_request'],
@@ -1285,6 +1329,7 @@ required service tier.`
   it('shows a neutral diagnosis and the provider message when a sign-in refusal carries no identity', () => {
     mocks.actions = { navigateErrorTarget: vi.fn() }
     mocks.translations.set('error.diagnosis.unknown', enUS['error.diagnosis.unknown'])
+    mocks.translations.set('error.diagnosis.stream', enUS['error.diagnosis.stream'])
 
     render(
       <ErrorBlock
@@ -1300,6 +1345,7 @@ required service tier.`
     )
 
     expect(screen.getByText(enUS['error.diagnosis.unknown'])).toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.diagnosis.stream'])).not.toBeInTheDocument()
     expect(screen.getByText('Sign in to Cherry AI to use this model')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
   })

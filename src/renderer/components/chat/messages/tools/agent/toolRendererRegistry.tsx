@@ -1,4 +1,4 @@
-import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
+import { type CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import { isPlainRecord } from '@shared/utils/type'
 
 import { getCanonicalCoreDisplayToolName } from '../model/projectToolCall'
@@ -74,7 +74,9 @@ export function resolveAgentToolPresentation<T extends AgentToolsType>(
   hasError?: boolean
 ): ResolvedAgentToolPresentation {
   const presenter = agentToolPresenters[toolName]
-  if (!presenter) return { key: toolName, header: null }
+  if (!presenter) {
+    return { key: toolName, header: hasError ? <CanonicalFallbackLabel label={toolName} /> : null }
+  }
   return presenter({ input, output, hasError })
 }
 
@@ -119,18 +121,45 @@ export function resolveCanonicalToolPresentation(
         effectiveOutput as ToolOutputMap['Write'],
         options.hasError
       )
-    case 'edit':
+    case 'edit': {
+      const hunks =
+        canonical.oldString === undefined && canonical.newString === undefined && canonical.hunks?.length
+          ? canonical.hunks
+          : null
+      if (hunks && hunks.length > 1) {
+        return resolveAgentToolPresentation(
+          AgentToolsType.MultiEdit,
+          {
+            file_path: canonical.filePath ?? '',
+            edits: hunks.map((entry) => ({
+              old_string: entry.oldString ?? '',
+              new_string: entry.newString,
+              ...(entry.oldStartLine !== undefined && { old_start_line: entry.oldStartLine }),
+              ...(entry.newStartLine !== undefined && { new_start_line: entry.newStartLine }),
+              replace_all: canonical.replaceAll
+            }))
+          },
+          effectiveOutput as ToolOutputMap['MultiEdit'],
+          options.hasError
+        )
+      }
+      const single = hunks?.[0]
+      const oldStartLine = single ? single.oldStartLine : canonical.oldStartLine
+      const newStartLine = single ? single.newStartLine : canonical.newStartLine
       return resolveAgentToolPresentation(
         AgentToolsType.Edit,
         {
           file_path: canonical.filePath ?? '',
-          old_string: canonical.oldString ?? '',
-          new_string: canonical.newString ?? '',
+          old_string: single ? (single.oldString ?? '') : (canonical.oldString ?? ''),
+          new_string: single ? single.newString : (canonical.newString ?? ''),
+          ...(oldStartLine !== undefined && { old_start_line: oldStartLine }),
+          ...(newStartLine !== undefined && { new_start_line: newStartLine }),
           replace_all: canonical.replaceAll
         },
         effectiveOutput as ToolOutputMap['Edit'],
         options.hasError
       )
+    }
     case 'multi_edit':
       return resolveAgentToolPresentation(
         AgentToolsType.MultiEdit,
@@ -139,6 +168,8 @@ export function resolveCanonicalToolPresentation(
           edits: canonical.edits.map((entry) => ({
             old_string: entry.oldString,
             new_string: entry.newString,
+            ...(entry.oldStartLine !== undefined && { old_start_line: entry.oldStartLine }),
+            ...(entry.newStartLine !== undefined && { new_start_line: entry.newStartLine }),
             replace_all: entry.replaceAll
           }))
         },

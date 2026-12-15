@@ -38,6 +38,13 @@ function createModelCheckFingerprint(model: Model) {
   return createCherryInModelFingerprint(model)
 }
 
+function withCoverage(result: ModelWithStatus, allEnabledCredentialsChecked: boolean): ModelWithStatus {
+  if (result.kind === 'ok' || result.kind === 'failed') {
+    return { ...result, allEnabledCredentialsChecked }
+  }
+  return result
+}
+
 function publishCherryInSummary(
   provider: { id: string; presetProviderId?: string } | undefined,
   status: ModelWithStatus,
@@ -95,7 +102,7 @@ function createInitialStatuses(models: readonly Model[]) {
 export function useHealthCheck(providerId: string, credentialsState: ModelCheckCredentialsState) {
   const { provider } = useProviderById(providerId)
   const { models } = useModels({ providerId }, { swrOptions: PROVIDER_SETTINGS_MODEL_SWR_OPTIONS })
-  const { apiKeyEntries, canSelectApiKey, credentialChangeVersion, prepareCredentials } = credentialsState
+  const { canSelectApiKey, credentialChangeVersion, prepareCredentials } = credentialsState
   // Effective connection identity: any endpoint/header/auth change invalidates evidence.
   const connectionFingerprint = useMemo(() => createCherryInConnectionFingerprint(provider), [provider])
   const [isChecking, setIsChecking] = useState(false)
@@ -174,9 +181,10 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
             const originalIndex = originalIndexes[index]
             if (originalIndex == null) return
 
-            statusesRef.current = statusesRef.current.with(originalIndex, checkResult)
-            writeModelHealthStatus(checkResult)
-            publishCherryInSummary(provider, checkResult, allEnabledCredentialsChecked)
+            const covered = withCoverage(checkResult, allEnabledCredentialsChecked)
+            statusesRef.current = statusesRef.current.with(originalIndex, covered)
+            writeModelHealthStatus(covered)
+            publishCherryInSummary(provider, covered, allEnabledCredentialsChecked)
           }
         )
         if (runIdRef.current !== runId || controller.signal.aborted) return
@@ -184,7 +192,7 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
         finalStatuses = [...initialStatuses]
         checkedResults.forEach((result, index) => {
           const originalIndex = originalIndexes[index]
-          if (originalIndex != null) finalStatuses[originalIndex] = result
+          if (originalIndex != null) finalStatuses[originalIndex] = withCoverage(result, allEnabledCredentialsChecked)
         })
         finalStatuses = reconcileModelStatuses(finalStatuses, modelsRef.current)
         publishStatuses(finalStatuses)
@@ -226,8 +234,10 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
       let backgroundStarted = false
 
       try {
-        const credentials = await prepareCredentials(keySelection, controller.signal)
+        const prepared = await prepareCredentials(keySelection, controller.signal)
         if (runIdRef.current !== runId || controller.signal.aborted) return false
+
+        const credentials = prepared.credentials
 
         const runModels = modelsRef.current
 
@@ -237,10 +247,10 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
         }
 
         // A failure only proves unavailability when every enabled credential was
-        // checked: ordinary requests fall back across enabled keys.
-        const enabledKeyCount = canSelectApiKey ? apiKeyEntries.filter((entry) => entry.isEnabled).length : 0
+        // checked: ordinary requests fall back across enabled keys. Coverage comes
+        // from the refreshed snapshot used for the probe, not the render-time list.
         const allEnabledCredentialsChecked =
-          keySelection.mode === 'all' || !canSelectApiKey || enabledKeyCount <= 1
+          keySelection.mode === 'all' || !canSelectApiKey || prepared.totalEnabledKeyCount <= 1
 
         const initialStatuses = createInitialStatuses(runModels)
         const originalIndexes = initialStatuses.flatMap((status, index) => (status.kind === 'skipped' ? [] : [index]))
@@ -291,7 +301,7 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
         }
       }
     },
-    [abortInFlightCheck, apiKeyEntries, canSelectApiKey, prepareCredentials, provider, providerId, publishStatuses, runHealthCheck]
+    [abortInFlightCheck, canSelectApiKey, prepareCredentials, provider, providerId, publishStatuses, runHealthCheck]
   )
 
   // Any change to what is being checked (provider, connection config, credentials)

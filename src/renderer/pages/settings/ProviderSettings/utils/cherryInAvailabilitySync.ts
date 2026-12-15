@@ -92,16 +92,28 @@ export function getCherryInFallbackStatus(
   if (!isCherryInModelTarget(model, provider)) return undefined
   const summary = readValidCherryInAvailability(model)
   if (!summary || summary.kind !== 'failed') return undefined
+  // Preserve the summary's structured evidence so the popover classifies the
+  // same way as the selector: the aggregate display text alone loses the HTTP
+  // status and provider category (e.g. a 503 "model unavailable" would degrade
+  // from temporary to unknown).
+  const error =
+    summary.errorText != null
+      ? {
+          name: 'CherryInAvailabilityError',
+          message: summary.errorText,
+          stack: null,
+          ...(summary.status != null ? { statusCode: summary.status } : {}),
+          ...(summary.providerErrorCategory != null ? { providerErrorCategory: summary.providerErrorCategory } : {})
+        }
+      : undefined
   return {
     kind: 'failed',
     model,
     status: HealthStatus.FAILED,
     keyResults: [],
     checking: false,
-    error:
-      summary.errorText != null
-        ? { name: 'CherryInAvailabilityError', message: summary.errorText, stack: null }
-        : undefined,
-    checkedAt: summary.checkedAt
+    error,
+    checkedAt: summary.checkedAt,
+    allEnabledCredentialsChecked: true
   }
 }

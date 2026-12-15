@@ -1,6 +1,5 @@
 import type { TFunction } from 'i18next'
 
-import { readValidCherryInAvailability } from './cherryInAvailabilityCache'
 import {
   classifyCherryInUnavailable,
   isCherryInModelTarget,
@@ -8,6 +7,8 @@ import {
 } from '@renderer/utils/cherryInModelAvailability'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+
+import { readValidCherryInAvailability } from './cherryInAvailabilityCache'
 
 const REASON_I18N_KEYS: Record<CherryInUnavailableReason, string> = {
   retired: 'settings.models.check.unavailable.retired',

@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui'
+import { readValidCherryInAvailability } from '@renderer/components/cherryIn/cherryInAvailabilityCache'
 import { useModels } from '@renderer/hooks/useModel'
 import type { ModelWithStatus } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
 import { HealthStatus } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
@@ -55,6 +56,17 @@ function CherryInUnavailableBlock({
 }) {
   const { t, i18n } = useTranslation()
   const { models: providerModels } = useModels({ providerId: result.model.providerId }, { fetchEnabled: true })
+  // The parent derives exclusions from the visible (possibly searched) sections,
+  // while alternatives rank the full provider catalog: union both so failed
+  // models outside the current search can never occupy recommendation slots.
+  const effectiveFailedIds = useMemo(() => {
+    const ids = new Set(failedModelIds ?? [])
+    for (const candidate of providerModels) {
+      if (candidate.id === result.model.id) continue
+      if (readValidCherryInAvailability(candidate)?.kind === 'failed') ids.add(candidate.id)
+    }
+    return ids
+  }, [failedModelIds, providerModels, result.model.id])
   const explanation = useMemo(() => {
     const firstFailed =
       result.kind === 'failed'
@@ -76,10 +88,10 @@ function CherryInUnavailableBlock({
     const alternatives = findCompatibleCherryInAlternatives({
       unavailable: result.model,
       candidates: providerModels,
-      failedModelIds
+      failedModelIds: effectiveFailedIds
     })
     return { rawText, reason, alternatives }
-  }, [failedModelIds, providerModels, result])
+  }, [effectiveFailedIds, providerModels, result])
   const lastCheckedLabel = useMemo(() => {
     if (!result.checkedAt) return null
     try {
@@ -155,11 +167,14 @@ export default function ModelCheckStatus({
   const passedCount = result.keyResults.filter((key) => key.status === HealthStatus.SUCCESS).length
   const partial = failedCount > 0 && passedCount > 0
   // Skipped rows never show unavailable guidance (no probe ran). Partial
-  // successes stay selectable; only completely failed or deprecated rows do.
+  // successes stay selectable; only completely failed rows do. A single-key
+  // failure while other keys are enabled is key-specific evidence, not
+  // model-wide: ordinary requests fall back across enabled keys.
   const isCherryInFailed =
     isCherryInModelTarget(result.model, provider) &&
     result.kind !== 'skipped' &&
     result.kind !== 'checking' &&
+    result.allEnabledCredentialsChecked !== false &&
     (result.model.isDeprecated === true || (result.kind === 'failed' && isModelCompletelyFailed(result)))
 
   if (result.kind === 'checking') {

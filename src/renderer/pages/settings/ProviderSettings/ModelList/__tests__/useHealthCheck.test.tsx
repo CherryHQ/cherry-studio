@@ -126,10 +126,13 @@ describe('useHealthCheck', () => {
     MockCacheUtils.resetMocks()
     models = [chatModel, imageModel, rerankModel]
     credentialChangeVersion = 0
-    prepareCredentialsMock.mockResolvedValue([
-      { kind: 'api-key', entry: primaryKey },
-      { kind: 'api-key', entry: backupKey }
-    ])
+    prepareCredentialsMock.mockResolvedValue({
+      credentials: [
+        { kind: 'api-key', entry: primaryKey },
+        { kind: 'api-key', entry: backupKey }
+      ],
+      totalEnabledKeyCount: 2
+    })
     useProviderByIdMock.mockReturnValue({ provider: { id: 'openai', name: 'OpenAI' } })
     useModelsMock.mockImplementation(() => ({ models }))
     useProviderEndpointsMock.mockReturnValue({ apiHost: 'https://api.openai.com', anthropicApiHost: '' })
@@ -187,7 +190,10 @@ describe('useHealthCheck', () => {
     prepareCredentialsMock.mockReturnValueOnce(
       new Promise<void>((resolve) => {
         resolveCommit = resolve
-      }).then(() => [{ kind: 'api-key' as const, entry: primaryKey }])
+      }).then(() => ({
+        credentials: [{ kind: 'api-key' as const, entry: primaryKey }],
+        totalEnabledKeyCount: 1
+      }))
     )
     const reclassifiedModel = { ...imageModel, name: 'Image Model Reclassified', capabilities: [] }
     checkModelsHealthMock.mockResolvedValue([okResult(reclassifiedModel)])

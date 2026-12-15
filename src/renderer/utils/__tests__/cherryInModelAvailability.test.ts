@@ -72,6 +72,24 @@ describe('classifyCherryInUnavailable', () => {
     expect(classifyCherryInUnavailable({ errorText: 'key has been removed' })).toBe('unknown')
   })
 
+  it('keeps parameter removal wording unknown when it does not target the model', () => {
+    // bad_request taxonomy: the complaint targets `top_p`, not the model itself.
+    expect(
+      classifyCherryInUnavailable({
+        errorText: 'top_p is no longer supported for this model',
+        status: 400,
+        providerErrorCategory: 'bad_request'
+      })
+    ).toBe('unknown')
+    expect(
+      classifyCherryInUnavailable({
+        errorText: 'top_p has been removed; use top_k instead',
+        status: 400,
+        providerErrorCategory: 'bad_request'
+      })
+    ).toBe('unknown')
+  })
+
   it('prefers structured status over misleading text', () => {
     // A 503 carrying "model unavailable" is a server failure, not a retirement.
     expect(

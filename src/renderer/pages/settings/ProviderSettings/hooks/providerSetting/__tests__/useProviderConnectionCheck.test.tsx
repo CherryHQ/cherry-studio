@@ -122,9 +122,12 @@ describe('useProviderConnectionCheck', () => {
       { id: 'key-1', key: 'sk-primary', label: 'Primary', isEnabled: true },
       { id: 'key-2', key: 'sk-backup', label: 'Backup', isEnabled: true }
     ]
-    prepareCredentialsMock.mockImplementation(async () =>
-      apiKeyEntries.filter((entry) => entry.isEnabled).map((entry) => ({ kind: 'api-key' as const, entry }))
-    )
+    prepareCredentialsMock.mockImplementation(async () => ({
+      credentials: apiKeyEntries
+        .filter((entry) => entry.isEnabled)
+        .map((entry) => ({ kind: 'api-key' as const, entry })),
+      totalEnabledKeyCount: apiKeyEntries.filter((entry) => entry.isEnabled).length
+    }))
 
     useProviderMock.mockReturnValue({
       provider: { id: 'cherryin', name: 'CherryIN', isEnabled: false },

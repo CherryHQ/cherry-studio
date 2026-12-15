@@ -35,7 +35,10 @@ export function createCherryInModelFingerprint(model: Model): string {
     capabilities: [...model.capabilities].sort(),
     inputModalities: [...(model.inputModalities ?? [])].sort(),
     outputModalities: [...(model.outputModalities ?? [])].sort(),
-    endpointTypes: model.endpointTypes ?? []
+    endpointTypes: model.endpointTypes ?? [],
+    // The request pipeline selects streaming vs non-streaming paths from this
+    // flag, so a change must invalidate prior availability evidence.
+    supportsStreaming: model.supportsStreaming ?? null
   })
 }
 
@@ -51,7 +54,10 @@ export function createCherryInConnectionFingerprint(provider: Provider | undefin
     endpointConfigs: provider?.endpointConfigs ?? null,
     extraHeaders: provider?.settings?.extraHeaders ?? null,
     apiVersion: provider?.settings?.apiVersion ?? null,
-    authType: provider?.authType ?? null
+    authType: provider?.authType ?? null,
+    // Models without explicit endpoint types resolve through the provider
+    // default, so switching it changes what a probe or request actually hits.
+    defaultChatEndpoint: provider?.defaultChatEndpoint ?? null
   })
 }
 

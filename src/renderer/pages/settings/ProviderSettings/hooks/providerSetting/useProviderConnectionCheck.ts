@@ -34,7 +34,7 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
   // Any endpoint/header/auth change invalidates the single result along with the hosts.
   const connectionFingerprint = useMemo(() => createCherryInConnectionFingerprint(provider), [provider])
   const { i18n } = useTranslation()
-  const { apiKeyEntries, canSelectApiKey, credentialChangeVersion, prepareCredentials } = credentialsState
+  const { canSelectApiKey, credentialChangeVersion, prepareCredentials } = credentialsState
   const [isSingleModelChecking, setIsSingleModelChecking] = useState(false)
   const [singleModelResult, setSingleModelResult] = useState<ModelWithStatus | null>(null)
   const abortControllerRef = useRef<AbortController | null>(null)
@@ -96,14 +96,19 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
         })
 
       try {
-        const credentials = await prepareCredentials(keySelection, controller.signal)
+        const prepared = await prepareCredentials(keySelection, controller.signal)
         if (runId !== runIdRef.current || controller.signal.aborted) return 'failed' as const
 
+        const credentials = prepared.credentials
         const keyResults = await checkModelWithMultipleKeys(model, credentials, 15000, controller.signal)
         if (runId !== runIdRef.current || controller.signal.aborted) return 'failed' as const
 
         const analysis = aggregateApiKeyResults(keyResults)
         const checkedAt = Date.now()
+        // Coverage comes from the refreshed snapshot used for the probe itself,
+        // not the render-time key list (which can miss a newly saved key).
+        const allEnabledCredentialsChecked =
+          keySelection.mode === 'all' || !canSelectApiKey || prepared.totalEnabledKeyCount <= 1
         const result: ModelWithStatus =
           analysis.status === HealthStatus.SUCCESS
             ? {
@@ -113,7 +118,8 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
                 status: HealthStatus.SUCCESS,
                 checking: false,
                 latency: analysis.latency,
-                checkedAt
+                checkedAt,
+                allEnabledCredentialsChecked
               }
             : {
                 kind: 'failed',
@@ -123,16 +129,14 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
                 checking: false,
                 error: analysis.error,
                 latency: analysis.latency,
-                checkedAt
+                checkedAt,
+                allEnabledCredentialsChecked
               }
         setSingleModelResult(result)
         // Reconcile the shared persistent evidence: a pass proves the model serves
         // requests (runtime falls back across enabled keys), so it clears a stale
         // batch failure. A failure is only recorded when every enabled credential
         // was checked — a single-key failure retains prior evidence.
-        const enabledKeyCount = canSelectApiKey ? apiKeyEntries.filter((entry) => entry.isEnabled).length : 0
-        const allEnabledCredentialsChecked =
-          keySelection.mode === 'all' || !canSelectApiKey || enabledKeyCount <= 1
         syncCherryInAvailability(result, provider, { allEnabledCredentialsChecked })
 
         if (keyResults.some((keyResult) => keyResult.status === HealthStatus.SUCCESS)) {
@@ -187,7 +191,17 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
         }
       }
     },
-    [abortInFlightCheck, apiKeyEntries, canSelectApiKey, enableProvider, i18n, models.length, prepareCredentials, provider, providerId, feedbackScope]
+    [
+      abortInFlightCheck,
+      canSelectApiKey,
+      enableProvider,
+      i18n,
+      models.length,
+      prepareCredentials,
+      provider,
+      providerId,
+      feedbackScope
+    ]
   )
 
   useEffect(() => {

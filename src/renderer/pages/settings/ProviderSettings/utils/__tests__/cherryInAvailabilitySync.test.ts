@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   clearCherryInAvailability,
   createCherryInConnectionFingerprint,
+  createCherryInModelFingerprint,
   readCherryInAvailability
 } from '@renderer/components/cherryIn/cherryInAvailabilityCache'
 import type { ModelWithStatus } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
@@ -12,7 +13,7 @@ import { ModelSchema } from '@shared/data/types/model'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
-import { syncCherryInAvailability } from '../cherryInAvailabilitySync'
+import { getCherryInFallbackStatus, syncCherryInAvailability } from '../cherryInAvailabilitySync'
 
 let counter = 0
 const createdIds: string[] = []
@@ -76,11 +77,9 @@ describe('syncCherryInAvailability', () => {
   it('retains completed failure across checking and skipped rows', () => {
     const model = cherryInModel()
     const provider = { id: 'cherryin', presetProviderId: undefined }
-    syncCherryInAvailability(
-      failedStatus(model, { name: 'Error', message: 'boom', stack: null }),
-      provider,
-      { allEnabledCredentialsChecked: true }
-    )
+    syncCherryInAvailability(failedStatus(model, { name: 'Error', message: 'boom', stack: null }), provider, {
+      allEnabledCredentialsChecked: true
+    })
     syncCherryInAvailability(
       { kind: 'checking', model, status: HealthStatus.NOT_CHECKED, keyResults: [], checking: true },
       provider
@@ -108,9 +107,13 @@ describe('syncCherryInAvailability', () => {
     })
     const before = readCherryInAvailability(model.id)
     // Single-key failure while other keys are enabled: not proof of unavailability.
-    syncCherryInAvailability(failedStatus(model, { name: 'Error', message: 'other key rejected', stack: null }), provider, {
-      allEnabledCredentialsChecked: false
-    })
+    syncCherryInAvailability(
+      failedStatus(model, { name: 'Error', message: 'other key rejected', stack: null }),
+      provider,
+      {
+        allEnabledCredentialsChecked: false
+      }
+    )
     expect(readCherryInAvailability(model.id)).toEqual(before)
     // A single-key pass proves the model serves requests via rotation.
     syncCherryInAvailability(
@@ -148,6 +151,27 @@ describe('syncCherryInAvailability', () => {
     )
     expect(readCherryInAvailability(model.id)?.kind).toBe('failed')
   })
+
+  it('preserves structured status and category through the navigation fallback', () => {
+    const model = cherryInModel()
+    syncCherryInAvailability(
+      failedStatus(model, {
+        name: 'AI_APICallError',
+        message: 'model unavailable',
+        stack: null,
+        statusCode: 503,
+        providerErrorCategory: 'server'
+      }),
+      { id: 'cherryin' },
+      { allEnabledCredentialsChecked: true }
+    )
+    const fallback = getCherryInFallbackStatus(model, { id: 'cherryin' })
+    expect(fallback?.kind).toBe('failed')
+    expect(fallback?.checkedAt).toBe(readCherryInAvailability(model.id)?.checkedAt)
+    const error = (fallback as { error?: Record<string, unknown> })?.error
+    expect(error?.statusCode).toBe(503)
+    expect(error?.providerErrorCategory).toBe('server')
+  })
 })
 
 describe('createCherryInConnectionFingerprint', () => {
@@ -175,5 +199,20 @@ describe('createCherryInConnectionFingerprint', () => {
     expect(createCherryInConnectionFingerprint(withSecondary)).not.toBe(createCherryInConnectionFingerprint(base))
     expect(createCherryInConnectionFingerprint(withHeaders)).not.toBe(createCherryInConnectionFingerprint(base))
     expect(createCherryInConnectionFingerprint(base)).toBe(createCherryInConnectionFingerprint(copy))
+  })
+
+  it('invalidates when the provider default chat endpoint changes', () => {
+    const base = { id: 'cherryin', settings: {} } as unknown as Provider
+    const switched = { ...base, defaultChatEndpoint: 'openai-responses' } as unknown as Provider
+    expect(createCherryInConnectionFingerprint(switched)).not.toBe(createCherryInConnectionFingerprint(base))
+  })
+})
+
+describe('createCherryInModelFingerprint', () => {
+  it('invalidates when supportsStreaming changes', () => {
+    const model = cherryInModel()
+    const streaming = createCherryInModelFingerprint(model)
+    const nonStreaming = createCherryInModelFingerprint({ ...model, supportsStreaming: false })
+    expect(nonStreaming).not.toBe(streaming)
   })
 })

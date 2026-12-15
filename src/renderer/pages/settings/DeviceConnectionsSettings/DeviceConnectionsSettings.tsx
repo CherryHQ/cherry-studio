@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, ArrowUpRight, QrCode, RefreshCw, Unlink } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ArrowUpRight, QrCode, RefreshCw, Trash2, Unlink } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import type { FC } from 'react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
@@ -52,6 +52,7 @@ import {
 } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { getErrorMessage } from '@renderer/utils/error'
+import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 import type { OutputFor } from '@shared/ipc/types'
 import { isOfficialRelayOrigin } from '@shared/utils/officialRelay'
@@ -90,17 +91,43 @@ const DeviceConnectionsSettings: FC = () => {
       ? { host: advertisedEndpoint.host, port: advertisedEndpoint.port, security: advertisedEndpoint.security }
       : null
   )
+  const identityFailure = useSharedCacheValue('feature.remote_access.identity_failure')
+  const [resetRevision, setResetRevision] = useState<string>()
+  const [recovering, setRecovering] = useState(false)
+  useEffect(() => {
+    void ipcApi.request('api_gateway.remote.recover_identity', { action: 'check' }).catch(() => {})
+  }, [])
+
+  const recoverIdentity = async (revision?: string) => {
+    setResetRevision(undefined)
+    setRecovering(true)
+    try {
+      const recovered = await ipcApi.request(
+        'api_gateway.remote.recover_identity',
+        revision ? { action: 'reset', revision } : { action: 'retry' }
+      )
+      if (recovered) toast.success(t('common.success'))
+      else toast.error(t('deviceConnections.identity.unavailable'))
+    } catch {
+      toast.error(t('deviceConnections.identity.unavailable'))
+    } finally {
+      setRecovering(false)
+    }
+  }
+
   const discoveryStatus = useSharedCacheValue('feature.remote_access.discovery_status')
   const lanRunning = useSharedCacheValue('feature.api_gateway.lan_running') ?? false
   const relay = useSharedCacheValue('feature.remote_access.relay_status')
   const readyRelay = relay?.endpoint
   const {
-    data: devices = [],
+    data: records = [],
     isLoading: isLoadingDevices,
     isRefreshing: isRefreshingDevices,
     error: devicesError,
     refetch: refetchDevices
-  } = useQuery('/api-gateway/paired-devices')
+  } = useQuery('/api-gateway/paired-devices', { query: { includeRetired: true } })
+  const devices = records.filter((device) => device.remoteAccess?.capabilities.length !== 0)
+  const retiredDevices = records.filter((device) => device.remoteAccess?.capabilities.length === 0)
   const { trigger: deleteDevice, isLoading: isRevoking } = useMutation('DELETE', '/api-gateway/paired-devices/:id', {
     refresh: ['/api-gateway/paired-devices']
   })
@@ -115,7 +142,7 @@ const DeviceConnectionsSettings: FC = () => {
     isOfficialRelayOrigin(readyRelay.origin)
   )
   const isOnboardingComplete = step === 'complete' || devices.length > 0 || isOfficialRelayConnected
-  const isPairingActive = isOnboardingComplete || step === 'connect'
+  const isPairingActive = !identityFailure && (isOnboardingComplete || step === 'connect')
 
   useEffect(() => {
     if ((devices.length > 0 || isOfficialRelayConnected) && step !== 'complete') setStep('complete')
@@ -199,7 +226,7 @@ const DeviceConnectionsSettings: FC = () => {
   const [decidingClaimId, setDecidingClaimId] = useState<string>()
   const [isCreatingInvitation, setIsCreatingInvitation] = useState(false)
   const [isUpdatingLan, setIsUpdatingLan] = useState(false)
-  const [revokeTarget, setRevokeTarget] = useState<{ id: string; name: string }>()
+  const [revokeTarget, setRevokeTarget] = useState<{ id: string; name: string; retired: boolean }>()
   const invitationRequestId = useRef(0)
   const claimRequestId = useRef(0)
 
@@ -295,11 +322,11 @@ const DeviceConnectionsSettings: FC = () => {
   }
 
   const revokeDevice = useCallback(
-    async (id: string) => {
+    async ({ id, retired }: NonNullable<typeof revokeTarget>) => {
       if (isRevoking) return false
       try {
-        await deleteDevice({ params: { id } })
-        toast.success(t('deviceConnections.devices.revoked'))
+        await deleteDevice({ params: { id }, ...(retired ? { query: { retiredOnly: true } } : {}) })
+        toast.success(t(retired ? 'common.delete_success' : 'deviceConnections.devices.revoked'))
         return true
       } catch {
         toast.error(t('common.delete_failed'))
@@ -499,7 +526,7 @@ const DeviceConnectionsSettings: FC = () => {
           )}
         </div>
       </SettingRow>
-      {isDirectReady && discoveryStatus === 'unavailable' && (
+      {!identityFailure && isDirectReady && discoveryStatus === 'unavailable' && (
         <p className="text-xs text-warning">{t('deviceConnections.discovery.unavailable')}</p>
       )}
       {isDirectReady && addressControls}
@@ -507,7 +534,7 @@ const DeviceConnectionsSettings: FC = () => {
         <Button
           size="lg"
           className="self-start"
-          disabled={isEditingEndpoint || !hasSelectedAddress}
+          disabled={!!identityFailure || isEditingEndpoint || !hasSelectedAddress}
           onClick={beginScan}>
           {t('deviceConnections.setup.scan_action')}
           <ArrowRight className="size-4 rtl:rotate-180" />
@@ -672,6 +699,45 @@ const DeviceConnectionsSettings: FC = () => {
         )}
       </div>
     )
+  const renderDevices = (entries: typeof devices, retired = false) => {
+    const label = t(retired ? 'common.delete' : 'deviceConnections.devices.revoke')
+    return (
+      <div role="list">
+        {entries.map((device) => {
+          const details = [
+            device.platform,
+            ...(retired
+              ? []
+              : [t('deviceConnections.devices.paired_on', { date: new Date(device.createdAt).toLocaleDateString() })]),
+            ...(device.remoteAccess?.capabilities.map((capability) => t(CAPABILITY_LABEL[capability])) ?? [])
+          ].join(' · ')
+          return (
+            <SettingRow
+              key={device.id}
+              role="listitem"
+              className="flex-nowrap gap-3 border-b border-border/70 py-2 last:border-b-0">
+              <div className="min-w-0">
+                <div className="truncate text-sm font-medium">{device.name}</div>
+                <div className="text-xs leading-4 text-muted-foreground">{details}</div>
+              </div>
+              <Tooltip content={label} asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="ml-auto size-8 shrink-0 text-muted-foreground hover:text-destructive"
+                  disabled={isRevoking}
+                  aria-label={label}
+                  onClick={() => setRevokeTarget({ id: device.id, name: device.name, retired })}>
+                  {retired ? <Trash2 /> : <Unlink />}
+                </Button>
+              </Tooltip>
+            </SettingRow>
+          )
+        })}
+      </div>
+    )
+  }
+  const removalLabel = t(revokeTarget?.retired ? 'common.delete' : 'deviceConnections.devices.revoke')
   const pairedDevicesBody = devicesError ? (
     <Alert
       type="error"
@@ -692,37 +758,7 @@ const DeviceConnectionsSettings: FC = () => {
       {t('common.loading')}
     </div>
   ) : (
-    <div role="list">
-      {devices.map((device) => {
-        const details = [
-          device.platform,
-          t('deviceConnections.devices.paired_on', { date: new Date(device.createdAt).toLocaleDateString() }),
-          ...(device.remoteAccess?.capabilities.map((capability) => t(CAPABILITY_LABEL[capability])) ?? [])
-        ].join(' · ')
-        return (
-          <SettingRow
-            key={device.id}
-            role="listitem"
-            className="flex-nowrap gap-3 border-b border-border/70 py-2 last:border-b-0">
-            <div className="min-w-0">
-              <div className="truncate text-sm font-medium">{device.name}</div>
-              <div className="text-xs leading-4 text-muted-foreground">{details}</div>
-            </div>
-            <Tooltip content={t('deviceConnections.devices.revoke')} asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="ml-auto size-8 shrink-0 text-muted-foreground hover:text-destructive"
-                disabled={isRevoking}
-                aria-label={t('deviceConnections.devices.revoke')}
-                onClick={() => setRevokeTarget({ id: device.id, name: device.name })}>
-                <Unlink />
-              </Button>
-            </Tooltip>
-          </SettingRow>
-        )
-      })}
-    </div>
+    renderDevices(devices)
   )
 
   return (
@@ -739,6 +775,47 @@ const DeviceConnectionsSettings: FC = () => {
         actionLayout={isOnboardingComplete ? 'toolbar' : undefined}
         action={isOnboardingComplete ? downloadDialog : undefined}
       />
+
+      {identityFailure && (
+        <Alert
+          type="warning"
+          showIcon
+          className="mb-4"
+          message={t(
+            isMac && identityFailure.status === 'retry'
+              ? 'deviceConnections.identity.keychain'
+              : 'deviceConnections.identity.unavailable'
+          )}
+          action={
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" loading={recovering} onClick={() => void recoverIdentity()}>
+                {t('common.retry')}
+              </Button>
+              {identityFailure.status === 'reset' && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={recovering}
+                  onClick={() => setResetRevision(identityFailure.revision)}>
+                  {t('deviceConnections.identity.reset')}
+                </Button>
+              )}
+            </div>
+          }
+        />
+      )}
+      {identityFailure?.status === 'reset' && (
+        <ConfirmDialog
+          open={resetRevision === identityFailure.revision}
+          onOpenChange={(open) => !open && setResetRevision(undefined)}
+          title={t('deviceConnections.identity.reset')}
+          description={t('deviceConnections.identity.confirm', { devices: identityFailure.devices })}
+          cancelText={t('common.cancel')}
+          confirmText={t('common.reset')}
+          destructive
+          onConfirm={() => recoverIdentity(identityFailure.revision)}
+        />
+      )}
 
       {isOnboardingComplete ? (
         <>
@@ -772,7 +849,7 @@ const DeviceConnectionsSettings: FC = () => {
                   size="sm"
                   variant={devices.length === 0 ? 'default' : 'outline'}
                   className="ml-auto min-h-8"
-                  disabled={!canBeginScan}
+                  disabled={!!identityFailure || !canBeginScan}
                   onClick={beginScan}>
                   <QrCode className="size-3.5" />
                   {t('deviceConnections.pairing.title')}
@@ -780,7 +857,7 @@ const DeviceConnectionsSettings: FC = () => {
               )}
             </SettingTitle>
             <SettingDivider className={settingsFlatDividerClassName} />
-            {!canBeginScan && !isShowingScan && (
+            {!identityFailure && !canBeginScan && !isShowingScan && (
               <p className="mb-2 text-xs text-muted-foreground">{t('deviceConnections.pairing.enableChannelHint')}</p>
             )}
             {isShowingScan && (
@@ -835,16 +912,6 @@ const DeviceConnectionsSettings: FC = () => {
             ) : null}
             <SettingDivider className={settingsFlatDividerClassName} />
           </SettingGroup>
-          <ConfirmDialog
-            open={!!revokeTarget}
-            onOpenChange={(open) => !open && setRevokeTarget(undefined)}
-            title={t('deviceConnections.devices.revoke')}
-            description={revokeTarget?.name}
-            cancelText={t('common.cancel')}
-            confirmText={t('deviceConnections.devices.revoke')}
-            destructive
-            onConfirm={() => revokeTarget && revokeDevice(revokeTarget.id)}
-          />
         </>
       ) : step === 'download' && isLoadingDevices ? (
         <div role="status" className="px-4 text-sm text-muted-foreground">
@@ -879,7 +946,7 @@ const DeviceConnectionsSettings: FC = () => {
                       preferences={relayPreferences}
                       path={path}
                       onCustomPath={setCustomPath}
-                      isReady={isPathReady}
+                      isReady={!identityFailure && isPathReady}
                       onScan={beginScan}
                       draft={relayDraft}
                       onDraftChange={setRelayDraft}
@@ -924,6 +991,30 @@ const DeviceConnectionsSettings: FC = () => {
           <MobileAppShowcase isScanning={isShowingScan} className="@lg:-mt-12" />
         </div>
       )}
+      {!devicesError && !isLoadingDevices && retiredDevices.length > 0 && (
+        <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
+          <SettingTitle role="heading" aria-level={2}>
+            {t('deviceConnections.devices.retired')}
+          </SettingTitle>
+          <SettingDivider className={settingsFlatDividerClassName} />
+          {renderDevices(retiredDevices, true)}
+          <SettingDivider className={settingsFlatDividerClassName} />
+        </SettingGroup>
+      )}
+      <ConfirmDialog
+        open={!!revokeTarget}
+        onOpenChange={(open) => !open && setRevokeTarget(undefined)}
+        title={removalLabel}
+        description={
+          revokeTarget?.retired
+            ? t('deviceConnections.devices.deleteRetired', { name: revokeTarget.name })
+            : revokeTarget?.name
+        }
+        cancelText={t('common.cancel')}
+        confirmText={removalLabel}
+        destructive
+        onConfirm={() => revokeTarget && revokeDevice(revokeTarget)}
+      />
     </SettingsContentColumn>
   )
 }

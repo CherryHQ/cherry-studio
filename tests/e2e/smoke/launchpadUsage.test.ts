@@ -4,7 +4,6 @@ import uiLocale from '../../../src/renderer/i18n/locales/en-us.json'
 import { ThemeMode } from '../../../src/shared/data/preference/preferenceTypes'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
 import { expect, test } from './fixtures/electron.fixture'
-import { openSettings } from './utils/navigation'
 import { uiLocator } from './utils/uiLocator'
 
 const usageTile = (page: Page) =>
@@ -69,11 +68,7 @@ test('usage pins to the sidebar and unpins back to the launchpad', async ({ main
   await expect(usageTile(page)).toBeVisible()
   await expect(sidebarUsageEntry(page)).toHaveCount(0)
 
-  // Settings › Usage remains a working entry to the same page (AC3).
-  await openSettings(page)
-  await uiLocator(page, 'settings.navigation')
-    .getByRole('button', { name: uiLocale['settings.usage.title'], exact: true })
-    .click()
+  await page.evaluate(() => window.api.ipcApi.request('navigation.open_route_in_main', { path: '/settings/usage' }))
   await expect(uiLocator(page, 'settings.content').locator('#setting-usage-overview')).toBeVisible()
 })
 

@@ -57,6 +57,7 @@ type MessageListDataValue = Pick<
   | 'afterMessages'
   | 'messageHead'
   | 'messageTail'
+  | 'messageFooters'
   | 'activeTurnStatus'
   | 'isInitialLoading'
   | 'isMessagesStale'
@@ -146,6 +147,7 @@ export const MessageListProvider = ({
       afterMessages: state.afterMessages,
       messageHead: state.messageHead,
       messageTail: state.messageTail,
+      messageFooters: state.messageFooters,
       activeTurnStatus: state.activeTurnStatus,
       isInitialLoading: state.isInitialLoading,
       isMessagesStale: state.isMessagesStale,
@@ -164,6 +166,7 @@ export const MessageListProvider = ({
       state.afterMessages,
       state.messageHead,
       state.messageTail,
+      state.messageFooters,
       state.activeTurnStatus,
       state.isInitialLoading,
       state.isMessagesStale,

@@ -97,6 +97,7 @@ const ModelListItem: React.FC<ModelListItemProps> = ({
     effectiveModelStatus.kind !== 'skipped' &&
     effectiveModelStatus.kind !== 'checking' &&
     effectiveModelStatus.kind === 'failed' &&
+    effectiveModelStatus.allEnabledCredentialsChecked !== false &&
     isModelCompletelyFailed(effectiveModelStatus)
   // Skipped rows preserve their skipped state (no probe ran) and never earn the
   // badge. Deprecated CherryIN rows are unavailable by metadata even before a

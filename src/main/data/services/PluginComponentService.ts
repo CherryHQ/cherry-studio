@@ -108,6 +108,19 @@ export class PluginComponentService {
     return row ?? null
   }
 
+  listAll(): PluginComponentRow[] {
+    return this.db
+      .select()
+      .from(pluginComponentTable)
+      .orderBy(
+        asc(pluginComponentTable.pluginId),
+        asc(pluginComponentTable.kind),
+        asc(pluginComponentTable.createdAt),
+        asc(pluginComponentTable.id)
+      )
+      .all()
+  }
+
   listByPlugin(pluginId: string): PluginComponentRow[] {
     return this.listByPluginTx(this.db, pluginId)
   }

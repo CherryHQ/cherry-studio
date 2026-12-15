@@ -13,6 +13,7 @@ import type {
 import { cloneElement, isValidElement, useEffect, useState, useSyncExternalStore } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { type DiffReviewTarget, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
 import {
   HoverCard as RealHoverCard,
@@ -23,6 +24,8 @@ import type * as ArtifactPanePath from '@renderer/components/chat/panes/artifact
 import { useRightPanelActions, useRightPanelState } from '@renderer/components/chat/panes/Shell'
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
 import type * as CommandComponents from '@renderer/components/command'
+import { createSelectionReferenceToken } from '@renderer/components/composer/selectionReferenceToken'
+import type { StyledDiffViewProps } from '@renderer/components/diff/StyledDiffView'
 import { useOptionalFilePreviewNavigation } from '@renderer/components/FilePreview/useFilePreviewNavigation'
 import type { WebviewAnnotationSavedPayload } from '@renderer/components/WebviewAnnotationControls'
 import type * as RendererIpc from '@renderer/ipc'
@@ -36,7 +39,13 @@ import type { EventPayload } from '@shared/ipc/types'
 import type { AbsoluteFilePath, PhysicalFileMetadata } from '@shared/types/file'
 import { TreeDirRoot } from '@shared/utils/file'
 
+import type * as ResourceTabsModule from '../AgentResourceTabs'
 import type * as AgentRightPaneProjection from '../agentRightPaneProjection'
+
+vi.mock('../AgentResourceTabs', async (importActual) => ({
+  ...(await importActual<typeof ResourceTabsModule>()),
+  AgentResourceTabs: () => null
+}))
 
 const {
   desktopState,
@@ -248,7 +257,63 @@ vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
 
 vi.mock('@renderer/ipc', async (importActual) => ({
   ...(await importActual<typeof RendererIpc>()),
-  ipcApi: { ...(await importActual<typeof RendererIpc>()).ipcApi, request: ipcRequestMock }
+  ipcApi: {
+    ...(await importActual<typeof RendererIpc>()).ipcApi,
+    request: (route: string, ...args: unknown[]) => {
+      if (route === 'terminal.list') return Promise.resolve({ resources: [], truncated: false })
+      if (route === 'terminal.cleanup.status') return Promise.resolve({ count: 0 })
+      return ipcRequestMock(route, ...args)
+    }
+  }
+}))
+
+vi.mock('@renderer/components/diff/StyledDiffView', () => ({
+  StyledDiffView: ({ source, onLineComment }: StyledDiffViewProps) => {
+    const filePath = source.kind === 'file-diff' ? source.fileDiff.name : source.filePath
+    const body =
+      source.kind === 'hunks'
+        ? source.hunks.map((h) => `${h.oldString ?? ''}->${h.newString ?? ''}`).join('|')
+        : source.kind === 'patch'
+          ? source.patch
+          : source.kind === 'contents'
+            ? `${source.oldContents}=>${source.newContents}`
+            : source.fileDiff.name
+    return (
+      <div data-testid="mock-styled-diff-view" data-file-path={filePath}>
+        <span>{body}</span>
+        {onLineComment ? (
+          <>
+            <button
+              type="button"
+              onClick={() =>
+                onLineComment({
+                  coordinateSpace: 'file',
+                  side: 'additions',
+                  startLine: 2,
+                  endLine: 3,
+                  lines: 'const a = 2',
+                  comment: 'Check edge case'
+                })
+              }>
+              Submit diff comment
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onLineComment({
+                  coordinateSpace: 'excerpt',
+                  side: 'additions',
+                  lines: 'const x = newExpr()',
+                  comment: 'Check offset-less snippet'
+                })
+              }>
+              Submit excerpt comment
+            </button>
+          </>
+        ) : null}
+      </div>
+    )
+  }
 }))
 
 vi.mock('@renderer/services/toast', () => ({
@@ -279,7 +344,7 @@ vi.mock('@renderer/components/chat/panes/ArtifactPane', async () => ({
     editMode?: 'preview' | 'edit'
     fileTabs?: Array<{ workspacePath: string; filePath: string }>
     onActivateFileTab?: (tab: { workspacePath: string; filePath: string }) => void
-    onCloseFileTab?: (tab: { workspacePath: string; filePath: string }) => void
+    onCloseFileTab?: (tab: { workspacePath: string; filePath: string }) => Promise<boolean>
     onRetainFileTab?: (tab: { workspacePath: string; filePath: string } | null) => void
     onEditModeChange?: (mode: 'preview' | 'edit') => void
     onPreviewClose?: () => void
@@ -324,6 +389,14 @@ vi.mock('@renderer/components/chat/panes/ArtifactPane', async () => ({
                 </button>
               </span>
             ))}
+            <button
+              type="button"
+              aria-label="close sequentially"
+              onClick={async () => {
+                for (const tab of fileTabs ?? []) await onCloseFileTab?.(tab)
+              }}>
+              batch
+            </button>
             <button type="button" aria-label="close all" onClick={() => onRetainFileTab?.(null)}>
               a
             </button>
@@ -2383,6 +2456,32 @@ describe('AgentRightPane', () => {
     expect(tabNames()).toEqual(['README.md', 'DESIGN.md', 'src/deep.ts'])
   })
 
+  it('does not restore inactive files when a close batch reaches the active file before React commits', async () => {
+    resolveArtifactPaneFileSelectionMock.mockImplementation((_workspacePath: string, path: string) => ({
+      workspacePath: '/workspace',
+      filePath: path.replace(/^\/workspace\//, '')
+    }))
+    render(
+      <TestAgentRightPane
+        defaultOpen
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={[]}
+        partsByMessageId={{}}>
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'select README.md' }))
+    fireEvent.click(screen.getByRole('button', { name: 'select src/deep.ts' }))
+    fireEvent.click(screen.getByRole('button', { name: 'open Markdown file link' }))
+    await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(3))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'close sequentially' }))
+    })
+    expect(screen.queryAllByRole('tab')).toHaveLength(0)
+    expect(screen.getByTestId('artifact-pane')).toHaveAttribute('data-selected-file', '')
+  })
+
   it('closes the other tabs or all tabs from the tab menu', async () => {
     resolveArtifactPaneFileSelectionMock.mockImplementation((_workspacePath: string, path: string) => ({
       workspacePath: '/workspace',
@@ -2976,7 +3075,7 @@ describe('AgentRightPane', () => {
     expect(screen.queryByTestId('agent-task-progress-capsule')).toBeNull()
   })
 
-  it('renders local Workflow progress separately without offering a root FlowTab fallback', () => {
+  it('renders local Workflow progress separately without offering a root FlowTab fallback', async () => {
     const parts = [
       {
         type: 'data-agent-task-event',
@@ -3018,7 +3117,7 @@ describe('AgentRightPane', () => {
     fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.workflows/ }))
     expect(screen.getByText('review-pr')).toBeInTheDocument()
     expect(screen.getByText('Reviewing renderer files')).toBeInTheDocument()
-    expect(screen.getByText('Checking citation rendering')).toBeInTheDocument()
+    expect(await screen.findByText('Checking citation rendering', {}, { timeout: 2500 })).toBeInTheDocument()
   })
 
   it('opens declared artifacts from task details', () => {
@@ -3918,5 +4017,107 @@ describe('AgentRightPane', () => {
     act(() => listener({ sessionId: 'session-a' }))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
     expect(screen.getByTestId('webview-browser')).toBeVisible()
+  })
+
+  it('opens the Changes diff pane from shortcut and openDiffReview with tool-call/turn targets and emits line comments', async () => {
+    resolveArtifactPaneFileSelectionMock.mockImplementation((workspacePath: string, filePath: string) => ({
+      workspacePath,
+      filePath
+    }))
+    const user = userEvent.setup()
+    const commentListener = vi.fn()
+    const offComment = EventEmitter.on(EVENT_NAMES.INSERT_COMPOSER_SELECTION_REFERENCE, commentListener)
+
+    function DiffTriggerControls({ target }: { target: DiffReviewTarget }) {
+      const { openDiffReview } = useAgentRightPaneActions()
+      const pluginActions = useAgentSessionActions()
+      return (
+        <div>
+          <button type="button" onClick={() => openDiffReview(target)}>
+            Open host diff review
+          </button>
+          <button type="button" onClick={() => pluginActions.openDiffReview({ kind: 'scope', scopeId: 'session:all' })}>
+            Open plugin diff review
+          </button>
+        </div>
+      )
+    }
+
+    const editPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'tc-edit-1',
+      toolName: 'Edit',
+      state: 'output-available',
+      input: {
+        file_path: '/workspace/src/main.ts',
+        old_string: 'const a = 1',
+        new_string: 'const a = 2'
+      },
+      output: 'ok'
+    } as unknown as CherryMessagePart
+
+    const messages = [
+      { id: 'u1', role: 'user', parts: [] },
+      { id: 'turn-1', role: 'assistant', parts: [editPart] }
+    ] as unknown as CherryUIMessage[]
+
+    render(
+      <TestAgentRightPane
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={messages}
+        partsByMessageId={{ 'turn-1': [editPart] }}>
+        <DiffTriggerControls target={{ kind: 'tool-call', toolCallId: 'tc-edit-1', filePath: 'src/main.ts' }} />
+        <ActivePanelProbe />
+        <AgentRightPane.Shortcuts />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    try {
+      await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.changes' }))
+      expect(screen.getByTestId('active-panel')).toHaveTextContent('changes')
+      expect(await screen.findByTestId('mock-styled-diff-view')).toHaveTextContent('const a = 1->const a = 2')
+
+      await user.click(screen.getByRole('button', { name: 'Submit diff comment' }))
+      expect(commentListener).toHaveBeenCalledWith({
+        topicId: 'agent-session:session-a',
+        reference: {
+          path: '/workspace/src/main.ts',
+          startLine: 2,
+          endLine: 3,
+          excerpt: 'const a = 2',
+          comment: 'Check edge case'
+        }
+      })
+
+      await user.click(screen.getByRole('button', { name: 'Submit excerpt comment' }))
+      const lastCall = commentListener.mock.calls.at(-1)?.[0]
+      expect(lastCall).toEqual({
+        topicId: 'agent-session:session-a',
+        reference: {
+          path: '/workspace/src/main.ts',
+          kind: 'excerpt',
+          excerpt: 'const x = newExpr()',
+          comment: 'Check offset-less snippet'
+        }
+      })
+      const token = createSelectionReferenceToken(lastCall.reference, (key) => key)
+      expect(token.label).toBe('main.ts · chat.input.selection_reference.excerpt')
+      expect(token.promptText).not.toContain('main.ts:1')
+
+      await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' }))
+      expect(screen.getByTestId('active-panel')).toHaveTextContent('files')
+
+      await user.click(screen.getByRole('button', { name: 'Open host diff review' }))
+      expect(screen.getByTestId('active-panel')).toHaveTextContent('changes')
+      expect(await screen.findByTestId('mock-styled-diff-view')).toHaveAttribute('data-file-path', 'src/main.ts')
+
+      await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' }))
+      await user.click(screen.getByRole('button', { name: 'Open plugin diff review' }))
+      expect(screen.getByTestId('active-panel')).toHaveTextContent('changes')
+    } finally {
+      offComment()
+    }
   })
 })

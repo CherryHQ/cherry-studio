@@ -75,6 +75,10 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
     return driver.fork(input)
   }
 
+  retryWorkspaceCleanup(usageId: string): Promise<boolean> {
+    return application.get('ClaudeCodeWarmQueryManager').retryWorkspaceCleanup(usageId)
+  }
+
   onSessionIdle(sessionId: string): void {
     void this.loadImplementation().then((driver) => driver.onSessionIdle?.(sessionId))
   }

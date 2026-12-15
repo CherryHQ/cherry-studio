@@ -3,11 +3,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@cherrystudio/ui'
-import LoadingIcon from '@renderer/components/icons/LoadingIcon'
 import { readValidCherryInAvailability } from '@renderer/components/cherryIn/cherryInAvailabilityCache'
+import LoadingIcon from '@renderer/components/icons/LoadingIcon'
 import { DynamicVirtualList } from '@renderer/components/VirtualList'
-import { cn } from '@renderer/utils/style'
+import { useModels } from '@renderer/hooks/useModel'
 import { isCherryInModelTarget } from '@renderer/utils/cherryInModelAvailability'
+import { cn } from '@renderer/utils/style'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
@@ -97,22 +98,40 @@ const ModelListSections: React.FC<ModelListSectionsProps> = ({
   const { apiKeyEntries, savingKeyId, toggleApiKey, completedModelStatuses, singleModelResult } =
     useModelListHealthRun()
   const [groupOpenOverrides, setGroupOpenOverrides] = useState<Record<string, boolean>>({})
-  // Current failure evidence for alternative suggestions. The persistent summary
-  // is the base: it survives dialog reopen/navigation, and a successful retry
-  // clears it (recorded as `ok`). Volatile results then override per model —
-  // `ok` clears a stale batch failure, a complete failure adds newer evidence —
-  // so recovered alternatives are never hidden and failed ones never suggested.
+  // Full-catalog failure evidence for alternative suggestions. Alternatives rank
+  // the entire provider catalog, so exclusions must too: a search that filters
+  // `enabledSections` must not let failed models outside the search occupy
+  // recommendation slots. The persistent summary is the base (survives dialog
+  // reopen/navigation); volatile results override per model by `checkedAt`, so a
+  // successful retry clears a stale batch failure even after the dialog clears
+  // its own result, and an older batch failure never hides a recovered model.
+  // Single-key failures while other keys are enabled are key-specific, not
+  // model-wide, and never exclude.
+  const { models: providerModels } = useModels(provider?.id ? { providerId: provider.id } : undefined, {
+    fetchEnabled: true
+  })
   const failedModelIds = useMemo(() => {
-    const ids = new Set<string>()
-    for (const section of enabledSections) {
-      for (const { model } of section.items) {
-        if (!isCherryInModelTarget(model, provider)) continue
-        if (readValidCherryInAvailability(model)?.kind === 'failed') ids.add(model.id)
-      }
+    const catalog =
+      providerModels.length > 0
+        ? providerModels
+        : enabledSections.flatMap((section) => section.items.map((item) => item.model))
+    const latest = new Map<string, { kind: 'failed' | 'ok'; checkedAt: number }>()
+    for (const model of catalog) {
+      if (!isCherryInModelTarget(model, provider)) continue
+      const summary = readValidCherryInAvailability(model)
+      if (summary) latest.set(model.id, { kind: summary.kind, checkedAt: summary.checkedAt })
     }
     const reconcileVolatile = (status: ModelWithStatus) => {
-      if (status.kind === 'ok') ids.delete(status.model.id)
-      else if (isModelCompletelyFailed(status)) ids.add(status.model.id)
+      if (!isCherryInModelTarget(status.model, provider)) return
+      if (status.kind === 'checking' || status.kind === 'skipped') return
+      if (status.kind === 'failed') {
+        if (status.allEnabledCredentialsChecked === false) return
+        if (!isModelCompletelyFailed(status)) return
+      }
+      const checkedAt = status.checkedAt ?? 0
+      const current = latest.get(status.model.id)
+      if (current && current.checkedAt > checkedAt) return
+      latest.set(status.model.id, { kind: status.kind === 'ok' ? 'ok' : 'failed', checkedAt })
     }
     for (const status of completedModelStatuses) {
       reconcileVolatile(status)
@@ -120,8 +139,12 @@ const ModelListSections: React.FC<ModelListSectionsProps> = ({
     if (singleModelResult) {
       reconcileVolatile(singleModelResult)
     }
+    const ids = new Set<string>()
+    for (const [modelId, evidence] of latest) {
+      if (evidence.kind === 'failed') ids.add(modelId)
+    }
     return ids
-  }, [completedModelStatuses, enabledSections, provider, singleModelResult])
+  }, [completedModelStatuses, enabledSections, provider, providerModels, singleModelResult])
 
   useEffect(() => {
     if (!expansionCommand) {

@@ -1,6 +1,5 @@
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { matchesPreset } from '@shared/utils/provider'
 import { classifyErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
 import {
   isEmbeddingModel,
@@ -12,6 +11,7 @@ import {
   isRerankModel,
   isSpeechToTextModel
 } from '@shared/utils/model'
+import { matchesPreset } from '@shared/utils/provider'
 
 export const CHERRYIN_PROVIDER_ID = 'cherryin'
 
@@ -71,11 +71,12 @@ function hasRetiredSignal(text: string): boolean {
   ) {
     return true
   }
-  if (!msg.includes('model')) return false
-  return (
-    msg.includes('has been removed') ||
-    msg.includes('no longer available') ||
-    msg.includes('no longer supported')
+  // Removal/unsupported wording must apply specifically to the model itself.
+  // A free `model` + `no longer supported` check misfires on parameter errors
+  // such as "top_p is no longer supported for this model" (bad_request): there
+  // the model phrase trails the parameter complaint instead of leading it.
+  return /\bmodel(?:\s+(?:`[^`\r\n]+`|'[^'\r\n]+'|"[^"\r\n]+"|[^\s`'",;]+))?\s+(?:has\s+been\s+removed|have\s+been\s+removed|is\s+no\s+longer\s+(?:available|supported)|are\s+no\s+longer\s+(?:available|supported)|was\s+removed|were\s+removed|has\s+been\s+discontinued|is\s+discontinued|no\s+longer\s+exists)\b/.test(
+    msg
   )
 }
 
