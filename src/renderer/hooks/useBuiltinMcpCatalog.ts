@@ -42,7 +42,10 @@ export function useBuiltinMcpCatalog() {
     return task
   }
   // Featured: ready to use without configuration and not installed yet.
-  const featured = useMemo(() => FEATURED_MCP_PRESETS.filter((preset) => !findInstalled(preset)), [findInstalled])
+  const featured = useMemo(
+    () => FEATURED_MCP_PRESETS.filter((preset) => isSupported(preset) && !findInstalled(preset)),
+    [findInstalled, isSupported]
+  )
   return {
     presets,
     featured,
