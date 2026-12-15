@@ -19,6 +19,14 @@ vi.mock('../privacy/PrivacyPolicyUpdateGate', () => ({
 }))
 
 const tabsProviderMock = vi.hoisted(() => ({ lastInitialDefaultTab: null as unknown }))
+const onboardingGuideHostMock = vi.hoisted(() => ({ lastGuides: null as unknown }))
+
+vi.mock('@renderer/components/onboarding', () => ({
+  OnboardingGuideHost: ({ guides }: { guides: unknown }) => {
+    onboardingGuideHostMock.lastGuides = guides
+    return <div data-testid="onboarding-guide-host">onboarding-guide-host</div>
+  }
+}))
 
 vi.mock('@renderer/components/layout/TabsProvider', () => ({
   TabsProvider: ({ children, initialDefaultTab }: { children: ReactNode; initialDefaultTab?: unknown }) => {
@@ -71,6 +79,7 @@ function appShortcut(resourceId: string) {
 
 describe('MainWindowContent', () => {
   beforeEach(() => {
+    onboardingGuideHostMock.lastGuides = null
     MockUsePreferenceUtils.resetMocks()
   })
 
@@ -88,6 +97,8 @@ describe('MainWindowContent', () => {
       expect(screen.getByTestId('app-shell')).toBeInTheDocument()
       expect(screen.queryByTestId('onboarding-page')).not.toBeInTheDocument()
       expect(screen.getByTestId('privacy-policy-gate')).toBeInTheDocument()
+      expect(screen.getByTestId('onboarding-guide-host')).toBeInTheDocument()
+      expect(onboardingGuideHostMock.lastGuides).toEqual([expect.objectContaining({ id: 'extensions-nav' })])
       expect(onboardingModule.evaluations).toBe(0)
       view.unmount()
     }
@@ -107,6 +118,7 @@ describe('MainWindowContent', () => {
     expect(onboardingModule.evaluations).toBe(1)
     expect(screen.queryByTestId('app-shell')).not.toBeInTheDocument()
     expect(screen.queryByTestId('privacy-policy-gate')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('onboarding-guide-host')).not.toBeInTheDocument()
     expect(document.getElementById('spinner')).toBeNull()
   })
 

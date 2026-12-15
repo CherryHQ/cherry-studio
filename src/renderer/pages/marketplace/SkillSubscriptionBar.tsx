@@ -2,27 +2,15 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  Button,
-  ConfirmDialog,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  Input,
-  Label,
-  ScrollArea
-} from '@cherrystudio/ui'
+import { Button, ConfirmDialog, ScrollArea } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
+import { AddSubscriptionDialog } from '@renderer/components/extensions/AddSubscriptionDialog'
+import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { ipcApi } from '@renderer/ipc'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
-import { IpcError } from '@shared/ipc/errors/IpcError'
-import { skillErrorCodes } from '@shared/ipc/errors/skill'
-import { normalizeSubscriptionUrl } from '@shared/utils/skillSubscription'
+import { cn } from '@renderer/utils/style'
 
 import { SKILL_REGISTRY_SOURCES } from './RegistrySkillsCatalog'
 
@@ -40,6 +28,7 @@ export function SkillSubscriptionBar({
   active: boolean
 }) {
   const { t } = useTranslation()
+  const extensionsCtx = useOptionalExtensionsContext()
   const [sources] = usePreference('ui.marketplace.skill_sources')
   const [adding, setAdding] = useState(false)
   const addDialog = useExitPresence(active && adding ? true : null)
@@ -63,9 +52,11 @@ export function SkillSubscriptionBar({
         aria-label={t('marketplace.subscription.sources')}>
         <Button
           size="sm"
-          variant={sourceId === null ? 'default' : 'ghost'}
-          className="shrink-0 rounded-full"
-          style={sourceId === null ? { backgroundColor: 'var(--primary)' } : undefined}
+          variant="ghost"
+          className={cn(
+            'h-7 shrink-0 rounded-full px-3 text-xs',
+            sourceId === null ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'
+          )}
           aria-pressed={sourceId === null}
           onClick={() => onSelect(null)}>
           {t('marketplace.curated')}
@@ -74,8 +65,13 @@ export function SkillSubscriptionBar({
           <Button
             key={source}
             size="sm"
-            variant={sourceId === source ? 'default' : 'ghost'}
-            className="shrink-0 rounded-full"
+            variant="ghost"
+            className={cn(
+              'h-7 shrink-0 rounded-full px-3 text-xs',
+              sourceId === source
+                ? 'bg-accent font-medium text-foreground'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
             aria-pressed={sourceId === source}
             onClick={() => onSelect(source)}>
             {source === 'claude-plugins.dev' ? 'claude-plugins' : source}
@@ -85,18 +81,23 @@ export function SkillSubscriptionBar({
           ref={addRef}
           size="icon-sm"
           variant="ghost"
-          className="shrink-0 rounded-full text-muted-foreground"
+          className="size-7 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
           title={t('marketplace.subscription.add')}
           aria-label={t('marketplace.subscription.add')}
           onClick={() => setAdding(true)}>
-          <Plus className="size-4" />
+          <Plus className="size-3.5" />
         </Button>
         {sources.map((source) => (
           <Button
             key={source.id}
             size="sm"
-            variant={sourceId === source.id ? 'default' : 'ghost'}
-            className="max-w-48 shrink-0 rounded-full"
+            variant="ghost"
+            className={cn(
+              'h-7 max-w-48 shrink-0 rounded-full px-3 text-xs',
+              sourceId === source.id
+                ? 'bg-accent font-medium text-foreground'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
             title={source.name}
             aria-pressed={sourceId === source.id}
             onClick={() => onSelect(source.id)}>
@@ -127,10 +128,12 @@ export function SkillSubscriptionBar({
           </Button>
         </>
       ) : null}
-      <Button size="sm" variant="ghost" className="shrink-0" onClick={() => openSettingsTab('/settings/skills')}>
-        <Settings2 className="size-4" />
-        {t('plugins.manage_skills')}
-      </Button>
+      {!extensionsCtx && (
+        <Button size="sm" variant="ghost" className="shrink-0" onClick={() => openRoute('/app/marketplace/skills')}>
+          <Settings2 className="size-4" />
+          {t('plugins.manage_skills')}
+        </Button>
+      )}
       {addDialog.isPresent ? (
         <AddSubscriptionDialog
           open={active && adding}
@@ -170,100 +173,5 @@ export function SkillSubscriptionBar({
         />
       ) : null}
     </div>
-  )
-}
-
-function AddSubscriptionDialog({
-  open,
-  onClose,
-  onAdded,
-  onReturnFocus
-}: {
-  open: boolean
-  onClose: () => void
-  onAdded: (id: string) => void
-  onReturnFocus: () => void
-}) {
-  const { t } = useTranslation()
-  const [url, setUrl] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const pending = useRef(false)
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(open) => {
-        if (!open && !pending.current) onClose()
-      }}>
-      <DialogContent
-        size="compact"
-        showCloseButton={!busy}
-        closeLabel={t('common.close')}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault()
-          onReturnFocus()
-        }}>
-        <DialogHeader>
-          <DialogTitle>{t('marketplace.subscription.add')}</DialogTitle>
-          <DialogDescription>{t('marketplace.subscription.description')}</DialogDescription>
-        </DialogHeader>
-        <form
-          onSubmit={async (event) => {
-            event.preventDefault()
-            if (pending.current || !normalizeSubscriptionUrl(url)) return
-            pending.current = true
-            setBusy(true)
-            setError('')
-            try {
-              const source = await ipcApi.request('skill.subscription.add', { url })
-              onAdded(source.id)
-              onClose()
-            } catch (cause) {
-              const key =
-                cause instanceof IpcError && cause.code === skillErrorCodes.SUBSCRIPTION_EMPTY
-                  ? 'marketplace.subscription.empty_source'
-                  : cause instanceof IpcError && cause.code === skillErrorCodes.SUBSCRIPTION_INVALID
-                    ? 'marketplace.subscription.invalid_url'
-                    : 'marketplace.subscription.load_failed'
-              setError(t(key))
-            } finally {
-              pending.current = false
-              setBusy(false)
-            }
-          }}>
-          <Label htmlFor="skill-subscription-url" className="mb-1.5 block text-xs text-muted-foreground">
-            {t('marketplace.subscription.url')}
-          </Label>
-          <Input
-            id="skill-subscription-url"
-            type="url"
-            autoFocus
-            value={url}
-            disabled={busy}
-            className="h-8"
-            placeholder="https://example.com/feed.json"
-            aria-invalid={Boolean(error)}
-            aria-describedby={error ? 'skill-subscription-error' : undefined}
-            onChange={(event) => {
-              setUrl(event.target.value)
-              setError('')
-            }}
-          />
-          {error ? (
-            <p id="skill-subscription-error" role="alert" className="mt-2 text-xs text-error">
-              {error}
-            </p>
-          ) : null}
-          <DialogFooter className="mt-4">
-            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" disabled={!normalizeSubscriptionUrl(url) || busy} loading={busy}>
-              {t('common.add')}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   )
 }

@@ -17,6 +17,7 @@ import { FileEditSessionProvider } from '@renderer/components/FileEditSessionPro
 import { TabsProvider } from '@renderer/components/layout/TabsProvider'
 import { MandatoryGateProvider } from '@renderer/components/MandatoryGateProvider'
 import { McpInteractionHost } from '@renderer/components/McpInteractionHost'
+import { OnboardingGuideHost } from '@renderer/components/onboarding'
 import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { PopupHost } from '@renderer/components/PopupHost'
 import { QuitConfirmationHost } from '@renderer/components/QuitConfirmationHost'
@@ -40,6 +41,7 @@ import { useAppUpdateHandler } from './hooks/useAppUpdateHandler'
 import { useAutoBackupEvents } from './hooks/useAutoBackupEvents'
 import { useCherryCloudSubscriptionReminder } from './hooks/useCherryCloudSubscriptionReminder'
 import { useTopicNamingErrorNotification } from './hooks/useTopicNamingErrorNotification'
+import { MAIN_WINDOW_ONBOARDING_GUIDES } from './onboarding/guides'
 import { PrivacyPolicyUpdateGate } from './privacy/PrivacyPolicyUpdateGate'
 
 const logger = loggerService.withContext('MainApp')
@@ -162,6 +164,7 @@ export function MainWindowContent(): React.ReactElement {
           <VoicePlaybackHost />
           {providerSetupStatus === 'pending' ? null : <PrivacyPolicyUpdateGate />}
           <QuitConfirmationHost />
+          {providerSetupStatus === 'pending' ? null : <OnboardingGuideHost guides={MAIN_WINDOW_ONBOARDING_GUIDES} />}
         </MandatoryGateProvider>
       </SidebarShortcutRegistryProvider>
     </TabsProvider>

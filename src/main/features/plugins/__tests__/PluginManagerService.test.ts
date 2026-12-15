@@ -101,7 +101,7 @@ describe('PluginManagerService (SQLite integration)', () => {
   let cleanupRemovedServerSpy: ReturnType<typeof vi.fn>
   let restartServerSpy: ReturnType<typeof vi.fn>
   let refreshToolsSpy: ReturnType<typeof vi.fn>
-  let listToolsWithContextSpy: ReturnType<typeof vi.fn>
+  let listToolsSpy: ReturnType<typeof vi.fn>
   let setServerStatusSpy: ReturnType<typeof vi.fn>
   let catalogServiceOverride: McpCatalogService | null
   let sharedCache: Map<string, unknown>
@@ -123,7 +123,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     cleanupRemovedServerSpy = vi.fn().mockResolvedValue(undefined)
     restartServerSpy = vi.fn().mockResolvedValue(undefined)
     refreshToolsSpy = vi.fn().mockResolvedValue(undefined)
-    listToolsWithContextSpy = vi.fn().mockResolvedValue([])
+    listToolsSpy = vi.fn().mockResolvedValue([])
     setServerStatusSpy = vi.fn((serverId: string, state: string, error?: unknown) => {
       sharedCache.set(`mcp.status.${serverId}`, {
         state,
@@ -146,7 +146,7 @@ describe('PluginManagerService (SQLite integration)', () => {
           restartServer: restartServerSpy,
           removeServer: removeServerSpy,
           cleanupRemovedServer: cleanupRemovedServerSpy,
-          listToolsWithContext: listToolsWithContextSpy,
+          listTools: listToolsSpy,
           setServerStatus: setServerStatusSpy
         }
       }
@@ -806,7 +806,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(pluginComponentService.listByPluginAndKind('sample-dxt-tool', 'mcp')).toEqual([
       expect.objectContaining({ componentKey: 'default', targetId: projectedMcp.id, relativePath: '.' })
     ])
-    expect(refreshToolsSpy).toHaveBeenCalledWith(projectedMcp.id, 'win-1')
+    expect(refreshToolsSpy).toHaveBeenCalledWith(projectedMcp.id)
 
     const catalog = await manager.listCatalog()
     const dxtCatalogEntry = catalog.find((entry) => entry.id === 'sample-dxt-tool')
@@ -959,7 +959,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const rawZip = await zip.generateAsync({ type: 'nodebuffer' })
     const arrayBuffer = Uint8Array.from(rawZip).buffer
 
-    listToolsWithContextSpy.mockResolvedValueOnce([{ name: 'ping', inputSchema: { type: 'object', properties: {} } }])
+    listToolsSpy.mockResolvedValueOnce([{ name: 'ping', inputSchema: { type: 'object', properties: {} } }])
     const p1 = await manager.previewInstallArchiveBuffer(arrayBuffer, 'auto-connect.dxt', 'win-1')
     const installed1 = await manager.confirmInstall(p1.previewId, 'win-1')
     const serverId1 = installed1.mcpServers[0]?.installedServerId
@@ -981,7 +981,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     zipV2.file('server.js', 'console.log("v2")')
     const arrayBufferV2 = Uint8Array.from(await zipV2.generateAsync({ type: 'nodebuffer' })).buffer
 
-    listToolsWithContextSpy.mockRejectedValueOnce(new Error('ECONNREFUSED'))
+    listToolsSpy.mockRejectedValueOnce(new Error('ECONNREFUSED'))
     const p2 = await manager.previewInstallArchiveBuffer(arrayBufferV2, 'auto-connect-failing.dxt', 'win-1')
     const installed2 = await manager.confirmInstall(p2.previewId, 'win-1')
     const serverId2 = installed2.mcpServers[0]?.installedServerId
@@ -1331,5 +1331,89 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(agentSkillIds()).toContain(skillA.id)
     expect(agentSkillIds()).not.toContain(skillB.id)
     expect(agentSkillIds()).toContain(skillC.id)
+  })
+
+  it('rejects unconfirmed direct overwrites and installs initialMcpEnabled=false servers disabled', async () => {
+    const sourceDir = path.join(tempRoot, 'direct-mcp-plugin')
+    createSamplePackage(sourceDir, { version: '1.0.0' })
+
+    const installed = await manager.installPackageDirect(
+      { kind: 'local_dir', target: sourceDir },
+      { allowUpgrade: false, initialMcpEnabled: false }
+    )
+    expect(installed.id).toBe('acme-tools')
+
+    const projectedServers = mcpServerService.listBySourcePluginId('acme-tools')
+    expect(projectedServers.length).toBeGreaterThanOrEqual(2)
+    expect(projectedServers.every((srv) => !srv.isActive)).toBe(true)
+
+    const projectedSkills = agentGlobalSkillService.listBySourcePluginId('acme-tools')
+    expect(projectedSkills.some((s) => s.isGlobalEnabled)).toBe(true)
+
+    const collisionDir = path.join(tempRoot, 'direct-mcp-plugin-v2')
+    createSamplePackage(collisionDir, { version: '2.0.0' })
+    await expect(
+      manager.installPackageDirect({ kind: 'local_dir', target: collisionDir }, { allowUpgrade: false })
+    ).rejects.toThrow(/already installed.*confirm/i)
+    await expect(manager.installPackageDirect({ kind: 'local_dir', target: collisionDir })).rejects.toThrow(
+      /already installed.*confirm/i
+    )
+    expect((await manager.listCatalog()).find((item) => item.id === 'acme-tools')?.version).toBe('1.0.0')
+  })
+
+  it('allows uninstallSkill only for verified 1-skill standalone wrappers and rejects expanded wrappers', async () => {
+    const wrapperDir = path.join(tempRoot, 'sub-wrapper-one')
+    writeFile(wrapperDir, 'SKILL.md', '---\nname: solo-writer\ndescription: Solo skill\n---\n# Solo\n')
+
+    await manager.installPackageDirect(
+      { kind: 'local_dir', target: wrapperDir },
+      { pluginIdOverride: 'sub-solo-1a2b3c4d', allowUpgrade: false }
+    )
+    const [soloSkill] = agentGlobalSkillService.listBySourcePluginId('sub-solo-1a2b3c4d')
+    expect(soloSkill).toBeDefined()
+
+    await manager.uninstallSkill(soloSkill.id)
+    expect((await manager.listCatalog()).find((item) => item.id === 'sub-solo-1a2b3c4d')).toBeUndefined()
+    expect(agentGlobalSkillService.listBySourcePluginId('sub-solo-1a2b3c4d')).toEqual([])
+
+    const expandedDir = path.join(tempRoot, 'sub-wrapper-two')
+    writeFile(expandedDir, 'skills/one/SKILL.md', '---\nname: pack-one\ndescription: First skill\n---\n# One\n')
+    writeFile(expandedDir, 'skills/two/SKILL.md', '---\nname: pack-two\ndescription: Second skill\n---\n# Two\n')
+    await manager.installPackageDirect(
+      { kind: 'local_dir', target: expandedDir },
+      { pluginIdOverride: 'sub-pack-1a2b3c4d', allowUpgrade: false }
+    )
+    const expandedSkills = agentGlobalSkillService.listBySourcePluginId('sub-pack-1a2b3c4d')
+    expect(expandedSkills).toHaveLength(2)
+
+    await expect(manager.uninstallSkill(expandedSkills[0].id)).rejects.toThrow(/managed by plugin "sub-pack-1a2b3c4d"/i)
+    expect((await manager.listCatalog()).find((item) => item.id === 'sub-pack-1a2b3c4d')).toBeDefined()
+
+    // Ordinary bare SKILL.md package installed via preview/confirm without deterministic wrapper prefix
+    const bareSkillDir = path.join(tempRoot, 'bare-formatter')
+    writeFile(bareSkillDir, 'SKILL.md', '---\nname: formatter\ndescription: Format code\n---\n# Formatter\n')
+    const barePreview = await manager.previewInstall({ kind: 'local_dir', target: bareSkillDir }, 'win-1')
+    expect(barePreview.pluginId).toBe('formatter')
+    await manager.confirmInstall(barePreview.previewId, 'win-1')
+    const [formatterSkill] = agentGlobalSkillService.listBySourcePluginId('formatter')
+    expect(formatterSkill).toBeDefined()
+    await manager.uninstallSkill(formatterSkill.id)
+    expect((await manager.listCatalog()).find((item) => item.id === 'formatter')).toBeUndefined()
+    expect(agentGlobalSkillService.listBySourcePluginId('formatter')).toEqual([])
+
+    // Real plugin.json single-skill package must still reject uninstallSkill even with 1 skill
+    const realSinglePluginDir = path.join(tempRoot, 'real-single-plugin')
+    writeFile(realSinglePluginDir, 'plugin.json', JSON.stringify({ name: 'real-single', version: '1.0.0' }))
+    writeFile(
+      realSinglePluginDir,
+      'skills/only/SKILL.md',
+      '---\nname: real-only\ndescription: Real plugin skill\n---\n# Only\n'
+    )
+    const realPreview = await manager.previewInstall({ kind: 'local_dir', target: realSinglePluginDir }, 'win-1')
+    await manager.confirmInstall(realPreview.previewId, 'win-1')
+    const [realSkill] = agentGlobalSkillService.listBySourcePluginId('real-single')
+    expect(realSkill).toBeDefined()
+    await expect(manager.uninstallSkill(realSkill.id)).rejects.toThrow(/managed by plugin "real-single"/i)
+    expect((await manager.listCatalog()).find((item) => item.id === 'real-single')).toBeDefined()
   })
 })

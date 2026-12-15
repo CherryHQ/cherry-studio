@@ -43,6 +43,15 @@ it('uses the settings robot glyph for the Agents tab', () => {
   expect(container.querySelector('svg.lucide-bot')).toBeInTheDocument()
 })
 
+it('uses the same Blocks glyph for the Extensions Center tab and sidebar entry', () => {
+  const tab: Tab = { id: 'ext', type: 'route', url: '/app/marketplace/plugins', title: 'Extensions' }
+  const tabIcon = render(<TabIcon tab={tab} size={16} />)
+  const sidebarIcon = render(<SidebarIcon icon="marketplace" size={16} />)
+
+  expect(tabIcon.container.querySelector('svg.lucide-blocks')).toBeInTheDocument()
+  expect(sidebarIcon.container.querySelector('svg.lucide-blocks')).toBeInTheDocument()
+})
+
 it('shows the website favicon and falls back to a globe when it is missing or fails to load', () => {
   vi.stubGlobal('Image', TestImage)
   const tab: Tab = { id: 'browser', type: 'route', url: '/app/browser?url=https://example.com', title: 'Example' }

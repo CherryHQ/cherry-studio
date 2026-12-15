@@ -180,14 +180,12 @@ describe('SettingsPage', () => {
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/voice' })
   })
 
-  it('opens skills and built-in prompt management', () => {
+  it('omits removed capability entries and opens built-in prompt management', () => {
     render(<SettingsPage />)
 
-    expect(screen.getByText('扩展', { exact: true })).toBeVisible()
-    const skillsItem = screen.getByRole('button', { name: '技能' })
-
-    fireEvent.click(skillsItem)
-    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/skills' })
+    expect(screen.queryByText('扩展', { exact: true })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '技能' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'MCP' })).not.toBeInTheDocument()
 
     const builtinToolsItem = screen.getByRole('button', { name: '工具' })
     fireEvent.click(builtinToolsItem)

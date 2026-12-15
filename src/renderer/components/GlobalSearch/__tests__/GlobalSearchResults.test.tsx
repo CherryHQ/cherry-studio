@@ -105,7 +105,8 @@ const props = { active: false, language: 'en-US', query: '', onMouseEnter: vi.fn
 it.each([
   ['/settings/provider', 'Settings - Model Provider'],
   ['/settings/general?focus=language', 'Settings - General'],
-  ['/settings/mcp/settings/server-1', 'Settings - MCP'],
+  ['/settings/appearance/display', 'Settings - Appearance'],
+  ['/settings/mcp/settings/server-1', 'Saved title'],
   ['/settings/search?q=model', 'Settings - Search'],
   ['/settings/api-gateway', 'Settings - Unified Gateway'],
   ['/settings/usage', 'Settings - Usage'],

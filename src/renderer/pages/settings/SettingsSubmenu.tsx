@@ -1,12 +1,10 @@
-import type { ComponentProps, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 
-import { MenuItem, MenuList, ScrollArea } from '@cherrystudio/ui'
+import { MenuList, ScrollArea } from '@cherrystudio/ui'
 
-import {
-  settingsSubmenuItemClassName,
-  settingsSubmenuListClassName,
-  settingsSubmenuScrollClassName
-} from './settingsStyles'
+import { settingsSubmenuListClassName, settingsSubmenuScrollClassName } from './settingsStyles'
+
+export { SettingsSubmenuItem, type SettingsSubmenuItemProps } from '@renderer/components/SettingsSubmenuItem'
 
 export function SettingsSubmenu({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -16,10 +14,4 @@ export function SettingsSubmenu({ label, children }: { label: string; children: 
       </ScrollArea>
     </nav>
   )
-}
-
-type SettingsSubmenuItemProps = Omit<ComponentProps<typeof MenuItem>, 'className' | 'labelClassName'>
-
-export function SettingsSubmenuItem(props: SettingsSubmenuItemProps) {
-  return <MenuItem {...props} className={settingsSubmenuItemClassName} />
 }

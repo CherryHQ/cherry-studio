@@ -25,6 +25,11 @@ const ROUTE_LABELS: Record<string, { icon: string; labelKey: string }> = {
   '/app/usage': { icon: '📊', labelKey: 'settings.usage.title' },
   '/app/launchpad': { icon: '🚀', labelKey: 'title.launchpad' },
   '/app/agents': { icon: '🤖', labelKey: 'agent.sidebar_title' },
+  '/app/marketplace': { icon: '🧩', labelKey: 'extensions.title' },
+  '/app/marketplace/plugins': { icon: '🧩', labelKey: 'settings.plugins.title' },
+  '/app/marketplace/skills': { icon: '🧰', labelKey: 'settings.skills.title' },
+  '/app/marketplace/mcp': { icon: '🔌', labelKey: 'settings.mcp.title' },
+  '/app/marketplace/sources': { icon: '🌐', labelKey: 'extensions.nav.sources' },
 
   // Settings pages
   '/settings/general': { icon: '⚙️', labelKey: 'settings.general.common.title' },

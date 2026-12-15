@@ -109,6 +109,7 @@ vi.mock('../../Sidebar', async () => {
 
   type Entry = {
     key: string
+    dataUi?: string
     label: string
     disabled?: boolean
     onOpen: () => void
@@ -118,6 +119,7 @@ vi.mock('../../Sidebar', async () => {
     <li key={entry.key} aria-label={entry.label}>
       <button
         type="button"
+        data-ui={entry.dataUi}
         aria-disabled={entry.disabled || undefined}
         onClick={() => !entry.disabled && entry.onOpen()}>
         {entry.label}
@@ -637,5 +639,44 @@ describe('app Sidebar', () => {
 
     expect(renderedShortcutLabels()).toEqual(['Two', 'One'])
     await waitFor(() => expect(renderedShortcutLabels()).toEqual(['One', 'Two']))
+  })
+
+  it('exposes data-ui="sidebar.extensions" on the core.app:marketplace list entry and not in the footer', () => {
+    const agents = shortcut('core.app', 'agents')
+    const marketplace = shortcut('core.app', 'marketplace')
+    mocks.shortcuts = [agents, marketplace]
+    mocks.resolutions = [
+      {
+        status: 'resolved',
+        shortcut: agents,
+        resource: { label: 'title.work', renderIcon: () => null }
+      },
+      {
+        status: 'resolved',
+        shortcut: marketplace,
+        resource: { label: 'extensions.title', renderIcon: () => null }
+      }
+    ]
+
+    render(<Sidebar />)
+
+    expect(
+      within(screen.getByTestId('sidebar-footer-user')).queryByRole('button', { name: 'extensions.title' })
+    ).not.toBeInTheDocument()
+
+    const list = screen.getByRole('list', { name: 'shortcuts' })
+    const agentsButton = within(list).getByRole('button', { name: 'title.work' })
+    const extensionsButton = within(list).getByRole('button', { name: 'extensions.title' })
+
+    expect(agentsButton).not.toHaveAttribute('data-ui')
+    expect(extensionsButton).toHaveAttribute('data-ui', 'sidebar.extensions')
+
+    fireEvent.click(extensionsButton)
+    expect(mocks.activate).toHaveBeenCalledWith(
+      expect.anything(),
+      marketplace.target,
+      mocks.resolutions[1].resource,
+      'current'
+    )
   })
 })
