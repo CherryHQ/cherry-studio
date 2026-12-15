@@ -331,7 +331,7 @@ export function RemoteConnectionSettings({
                     </span>
                   )}
                 </span>
-              ) : !identityFailure && isGatewayAvailable && isLanEnabled ? (
+              ) : !isDirectReady && isGatewayAvailable && isLanEnabled ? (
                 <span aria-live="polite" className="inline-flex flex-wrap items-center gap-2">
                   <span className="text-xs text-warning">{t('deviceConnections.pairing.requiresRunning')}</span>
                   <Button

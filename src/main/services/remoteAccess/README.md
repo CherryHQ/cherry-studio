@@ -75,7 +75,11 @@ Deviations from the design doc, kept deliberately small:
 The desktop identity is sealed with `safeStorage`. Without an OS key store (Linux `basic_text`), it is
 stored unencrypted with mode `0600`. A failed read keeps the existing files and grants. Device Connections offers
 retry and, only for missing or invalid key material with protected storage available, a confirmed reset.
-The profile lock and shared identity promise serialize recovery. Before serving any route, a pending
+The profile lock and shared identity promise serialize recovery. Linux requires Chromium's
+protected `v11` tag for new ciphertext and for candidates recovered from the reset journal.
+Windows publishes and retires the journal with write-through moves. Other platforms sync
+the containing directory. A retry repeats the publication barrier before revoking grants.
+Before serving any route, a pending
 reset must revoke Noise grants and complete a WAL checkpoint before publishing the verified key.
 If a reader blocks the checkpoint, the journal stays in place. Retry checks durability again even
 if no grants remain. Command receipts survive. Phones must add the desktop again after a reset.

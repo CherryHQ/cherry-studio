@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-import { and, asc, desc, eq, isNotNull, or } from 'drizzle-orm'
+import { and, asc, desc, eq, isNotNull, isNull, or } from 'drizzle-orm'
 
 import { application } from '@application'
 import {
@@ -52,13 +52,13 @@ export class ApiGatewayPairedDeviceService {
     return application.get('DbService').getDb()
   }
 
-  list(): ApiGatewayPairedDevice[] {
+  list({ includeRetired = false }: { includeRetired?: boolean } = {}): ApiGatewayPairedDevice[] {
     return this.db
       .select()
       .from(apiGatewayPairedDeviceTable)
       .orderBy(desc(apiGatewayPairedDeviceTable.createdAt))
       .all()
-      .filter((row) => !row.peerIdentity || row.agentGrantId || row.configurationGrantId)
+      .filter((row) => includeRetired || !row.peerIdentity || row.agentGrantId || row.configurationGrantId)
       .map(rowToApiGatewayPairedDevice)
   }
 
@@ -158,10 +158,17 @@ export class ApiGatewayPairedDeviceService {
     notifyDataApiDataChange([{ endpoint: '/api-gateway/paired-devices', kind: 'membership', entityIds: [deviceId] }])
   }
 
-  delete(id: string): void {
+  delete(id: string, { retiredOnly = false }: { retiredOnly?: boolean } = {}): void {
+    // A phone may have been approved again while its cleanup dialog was open.
+    const { peerIdentity, agentGrantId, configurationGrantId } = apiGatewayPairedDeviceTable
     const [row] = this.db
       .delete(apiGatewayPairedDeviceTable)
-      .where(eq(apiGatewayPairedDeviceTable.id, id))
+      .where(
+        and(
+          eq(apiGatewayPairedDeviceTable.id, id),
+          retiredOnly ? and(isNotNull(peerIdentity), isNull(agentGrantId), isNull(configurationGrantId)) : undefined
+        )
+      )
       .returning()
       .all()
     if (!row) throw DataApiErrorFactory.notFound('ApiGatewayPairedDevice', id)

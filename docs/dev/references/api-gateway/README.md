@@ -603,7 +603,11 @@ Paired-device records are SQLite-backed business data in
 `api_gateway_paired_device`, keyed by the device's proven identity with one
 grant id per approved capability. Renderer-facing DataApi returns
 device metadata only (`GET /api-gateway/paired-devices`) and exposes revocation
-as `DELETE /api-gateway/paired-devices/:id`.
+as `DELETE /api-gateway/paired-devices/:id`. Device Connections requests
+`includeRetired` to list peers with no remaining grants in a separate section.
+Reset preserves command receipts. Deleting a retired peer removes its receipts
+and frees capacity. The `retiredOnly` delete condition protects devices approved
+again while the confirmation dialog is open.
 The owning data service validates device metadata before persisting a claim.
 
 ### Mobile pairing protocol

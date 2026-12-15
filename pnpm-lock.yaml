@@ -404,6 +404,9 @@ importers:
       jsdom:
         specifier: 26.1.0
         version: 26.1.0(supports-color@8.1.1)
+      koffi:
+        specifier: 3.3.8
+        version: 3.3.8
       node-datachannel:
         specifier: 0.33.7
         version: 0.33.7

@@ -1,4 +1,3 @@
-import type * as FileSystem from 'node:fs/promises'
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -8,17 +7,13 @@ import Database from 'better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const fault = vi.hoisted(() => ({ target: '' }))
-vi.mock('node:fs/promises', async (original) => {
-  const fs = await original<typeof FileSystem>()
+vi.mock(import('../identityFiles'), async (original) => {
+  const { moveIdentityFile } = await original()
   return {
-    ...fs,
-    rename: async (from: string, to: string) => {
+    moveIdentityFile: async (from: string, to: string) => {
       if (to === fault.target) throw new Error('Injected rename failure')
-      return fs.rename(from, to)
-    },
-    rm: async (file: string, options?: Parameters<typeof fs.rm>[1]) => {
-      if (file + '.cleanup' === fault.target) throw new Error('Injected cleanup failure')
-      return fs.rm(file, options)
+      await moveIdentityFile(from, to)
+      if (to + '.flush' === fault.target) throw new Error('Injected flush failure')
     }
   }
 })
@@ -55,10 +50,11 @@ import { apiGatewayPairedDeviceService as devices } from '@data/services/ApiGate
 
 import { type IdentitySnapshot, loadDesktopIdentity } from '../deviceIdentity'
 
+const windows = process.platform === 'win32'
 let dir: string
 let expectedSyncProbeCalls: number
 beforeEach(async () => {
-  vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+  vi.spyOn(process, 'platform', 'get').mockReturnValue(windows ? 'win32' : 'darwin')
   expectedSyncProbeCalls = 0
   dir = await mkdtemp(path.join(tmpdir(), 'remote-identity-'))
   vi.mocked(application.getPath).mockImplementation((key: string) => {
@@ -156,6 +152,20 @@ describe('loadDesktopIdentity', () => {
     }
   )
 
+  it('waits for durable journal publication even if a failed flush left a visible journal', async () => {
+    const { device, authorization } = approve()
+    const confirmed = await offer()
+    const journal = path.join(dir, 'feature.remote_access.identity_reset_file')
+    fault.target = journal + '.flush'
+    await expect(loadDesktopIdentity({ confirmed })).rejects.toThrow('Injected flush failure')
+    const expected = await readFile(journal, 'utf8')
+    await expect(loadDesktopIdentity()).rejects.toThrow('Injected flush failure')
+    expect(devices.getRemoteAuthorization(device.id, 'phone')).toEqual(authorization)
+    fault.target = ''
+    expect(deviceIdentityId(await loadDesktopIdentity())).toBe(expected)
+    expect(devices.getRemoteAuthorization(device.id, 'phone')).toBeUndefined()
+  })
+
   it.each(['database', 'replacement', 'cleanup'])('finishes the same reset after interrupted %s', async (phase) => {
     const { device, authorization } = approve()
     await writeFile(path.join(dir, 'remote-identity.enc'), 'damaged')
@@ -168,7 +178,7 @@ describe('loadDesktopIdentity', () => {
     } else
       fault.target = path.join(
         dir,
-        phase === 'replacement' ? 'remote-identity.enc' : 'feature.remote_access.identity_reset_file.cleanup'
+        phase === 'replacement' ? 'remote-identity.enc' : 'feature.remote_access.identity_reset_file.tmp'
       )
     try {
       await expect(loadDesktopIdentity({ confirmed })).rejects.toThrow()
@@ -260,14 +270,49 @@ describe('loadDesktopIdentity', () => {
     expect(storage.encryptStringAsync).toHaveBeenCalledTimes(0)
   })
 
+  it('refuses a round-trippable Linux fallback before staging or revoking access', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
+    expectedSyncProbeCalls = 3
+    const { device, authorization } = approve()
+    await writeFile(path.join(dir, 'remote-identity.enc'), 'damaged')
+    const confirmed = await offer()
+    storage.decryptStringAsync.mockImplementation(async (value) => ({
+      result: value.toString().replace(/^v1[01]/, ''),
+      shouldReEncrypt: false
+    }))
+    storage.encryptStringAsync.mockImplementationOnce(async (value) => Buffer.from('v10' + value))
+    await expect(loadDesktopIdentity({ confirmed })).rejects.toThrow(/protected/)
+    expect(await files()).toEqual({ 'remote-identity.enc': 'damaged' })
+    expect(devices.getRemoteAuthorization(device.id, 'phone')).toEqual(authorization)
+    storage.encryptStringAsync.mockImplementationOnce(async (value) => Buffer.from('v11' + value))
+    await loadDesktopIdentity({ confirmed })
+    expect(devices.getRemoteAuthorization(device.id, 'phone')).toBeUndefined()
+  })
+
+  it('blocks replay of a Linux journal with a fallback-encrypted candidate', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
+    expectedSyncProbeCalls = 1
+    const { device, authorization } = approve()
+    const identity = await createDeviceIdentity()
+    const encoded = Buffer.from(identity).toString('base64')
+    await writeFile(path.join(dir, 'feature.remote_access.identity_reset_file'), deviceIdentityId(identity))
+    await writeFile(path.join(dir, 'feature.remote_access.staged_identity_file'), 'v10' + encoded)
+    storage.decryptStringAsync.mockResolvedValue({ result: encoded, shouldReEncrypt: false })
+    const original = await files()
+    await expect(loadDesktopIdentity()).rejects.toThrow(/protected/)
+    expect(await files()).toEqual(original)
+    expect(devices.getRemoteAuthorization(device.id, 'phone')).toEqual(authorization)
+  })
+
   it('seals identity on Linux when the OS key store is available', async () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
     keyStore.syncAvailable = true
     expectedSyncProbeCalls = 1
 
+    storage.encryptStringAsync.mockImplementationOnce(async (value) => Buffer.from('v11' + value))
     await loadDesktopIdentity()
 
-    expect((await readFile(path.join(dir, 'remote-identity.enc'), 'utf8')).startsWith('sealed:')).toBe(true)
+    expect((await readFile(path.join(dir, 'remote-identity.enc'), 'utf8')).startsWith('v11')).toBe(true)
     await expect(stat(path.join(dir, 'remote-identity.key'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
@@ -287,7 +332,7 @@ describe('loadDesktopIdentity', () => {
 
     expect(deviceIdentityId(await loadDesktopIdentity())).toBe(created)
     const file = path.join(dir, 'remote-identity.key')
-    expect((await stat(file)).mode & 0o777).toBe(0o600)
+    if (!windows) expect((await stat(file)).mode & 0o777).toBe(0o600)
   })
 
   it('keeps the identity sealed when the OS key store is available', async () => {
@@ -295,7 +340,7 @@ describe('loadDesktopIdentity', () => {
 
     expect(deviceIdentityId(await loadDesktopIdentity())).toBe(created)
     expect((await readFile(path.join(dir, 'remote-identity.enc'), 'utf8')).startsWith('sealed:')).toBe(true)
-    expect((await stat(path.join(dir, 'remote-identity.enc'))).mode & 0o777).toBe(0o600)
+    if (!windows) expect((await stat(path.join(dir, 'remote-identity.enc'))).mode & 0o777).toBe(0o600)
     await expect(stat(path.join(dir, 'remote-identity.key'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
@@ -361,7 +406,7 @@ describe('loadDesktopIdentity', () => {
 
     expect(deviceIdentityId(await loadDesktopIdentity())).toBe(created)
     expect(await files()).toEqual({ 'remote-identity.key': expect.any(String) })
-    expect((await stat(path.join(dir, 'remote-identity.key'))).mode & 0o777).toBe(0o600)
+    if (!windows) expect((await stat(path.join(dir, 'remote-identity.key'))).mode & 0o777).toBe(0o600)
     expect(storage.encryptStringAsync).toHaveBeenCalledTimes(0)
   })
 
@@ -436,7 +481,7 @@ describe('loadDesktopIdentity', () => {
 
     expect(deviceIdentityId(await pending)).toBe(deviceIdentityId(Buffer.from(base64, 'base64')))
     expect(await files()).toEqual({ 'remote-identity.enc': `sealed:${base64}` })
-    expect((await stat(path.join(dir, 'remote-identity.enc'))).mode & 0o777).toBe(0o600)
+    if (!windows) expect((await stat(path.join(dir, 'remote-identity.enc'))).mode & 0o777).toBe(0o600)
   })
 
   it('waits for async decryption and returns the existing identity unchanged', async () => {

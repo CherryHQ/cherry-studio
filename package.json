@@ -167,6 +167,7 @@
     "font-list": "2.0.0",
     "graceful-fs": "4.2.11",
     "jsdom": "26.1.0",
+    "koffi": "3.3.8",
     "node-datachannel": "0.33.7",
     "node-pty": "1.1.0",
     "node-screenshots": "^0.2.8",

@@ -64,6 +64,24 @@ describe('ApiGatewayPairedDeviceService', () => {
     for (const grant of fresh.authorization.grants) expect(authorization.grants).not.toContainEqual(grant)
   })
 
+  it('lets the user delete retired receipts without deleting a newly reapproved peer', () => {
+    const input = { name: 'Phone', platform: 'ios', peerIdentity: 'phone', capabilities: ['agent' as const] }
+    const { device, authorization } = apiGatewayPairedDeviceService.approveRemote(input)
+    const key = { deviceId: device.id, grantId: authorization.grants[0].grantId, commandId: 'command' }
+    remoteCommandService.admit(key, { method: 'agent.messages.send', identityDigest: 'digest' })
+    apiGatewayPairedDeviceService.revokeAllRemoteGrants()
+    expect(apiGatewayPairedDeviceService.list({ includeRetired: true })).toEqual([
+      expect.objectContaining({ id: device.id, remoteAccess: { capabilities: [] } })
+    ])
+    const fresh = apiGatewayPairedDeviceService.approveRemote(input)
+    expect(() => apiGatewayPairedDeviceService.delete(device.id, { retiredOnly: true })).toThrow()
+    expect(apiGatewayPairedDeviceService.getRemoteAuthorization(device.id, 'phone')).toEqual(fresh.authorization)
+    apiGatewayPairedDeviceService.revokeAllRemoteGrants()
+    expect(remoteCommandService.get(key)).toBeDefined()
+    apiGatewayPairedDeviceService.delete(device.id, { retiredOnly: true })
+    expect(remoteCommandService.get(key)).toBeUndefined()
+  })
+
   it('rejects a receipt whose paired device does not exist', () => {
     const key = { deviceId: 'missing-device', grantId: 'grant', commandId: 'command' }
     expect(() => remoteCommandService.admit(key, { method: 'agent.messages.send', identityDigest: 'digest' })).toThrow()

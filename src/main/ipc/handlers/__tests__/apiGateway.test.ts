@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { WindowType } from '@main/core/window/types'
 import { IpcRouter } from '@main/ipc/IpcRouter'
+import { IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import { apiGatewayRequestSchemas } from '@shared/ipc/schemas/apiGateway'
 
-const { apiGatewayService } = vi.hoisted(() => ({
+const { apiGatewayService, getWindowType, recoverIdentity } = vi.hoisted(() => ({
+  getWindowType: vi.fn(),
+  recoverIdentity: vi.fn(),
   apiGatewayService: {
     start: vi.fn(),
     stop: vi.fn(),
@@ -15,7 +19,11 @@ const { apiGatewayService } = vi.hoisted(() => ({
 }))
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
-  return mockApplicationFactory({ ApiGatewayService: apiGatewayService } as any)
+  return mockApplicationFactory({
+    ApiGatewayService: apiGatewayService,
+    WindowManager: { getWindowType },
+    RemoteAccessService: { recoverIdentity }
+  } as any)
 })
 
 import { apiGatewayHandlers } from '../apiGateway'
@@ -31,7 +39,22 @@ describe('apiGatewayHandlers', () => {
     const router = new IpcRouter(apiGatewayRequestSchemas, apiGatewayHandlers)
     const route = 'api_gateway.remote.recover_identity'
     await expect(router.dispatch(route, { action: 'retry' }, { senderId: null })).rejects.toThrow('main window')
-    await expect(router.dispatch(route, { action: 'reset' }, ctx)).rejects.toThrow()
+    await expect(router.dispatch(route, { action: 'reset' }, ctx)).rejects.toMatchObject({
+      code: IpcErrorCode.VALIDATION_FAILED
+    })
+    expect(recoverIdentity).not.toHaveBeenCalled()
+  })
+
+  it('only accepts a confirmed reset from the managed main window', async () => {
+    const router = new IpcRouter(apiGatewayRequestSchemas, apiGatewayHandlers)
+    const route = 'api_gateway.remote.recover_identity'
+    const request = { action: 'reset', revision: '8481c896-00be-4f44-88da-e73a2381d12d' }
+    getWindowType.mockImplementation((id) => (id === ctx.senderId ? WindowType.Main : WindowType.SubWindow))
+    await expect(router.dispatch(route, request, { senderId: 'other' })).rejects.toThrow('main window')
+    expect(recoverIdentity).not.toHaveBeenCalled()
+    recoverIdentity.mockResolvedValueOnce(true)
+    await expect(router.dispatch(route, request, ctx)).resolves.toBe(true)
+    expect(recoverIdentity).toHaveBeenCalledWith(request)
   })
 
   it('lists interface choices without issuing a pairing invitation', async () => {

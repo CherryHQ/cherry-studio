@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, ArrowUpRight, QrCode, RefreshCw, Unlink } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ArrowUpRight, QrCode, RefreshCw, Trash2, Unlink } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import type { FC } from 'react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
@@ -52,6 +52,7 @@ import {
 } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { getErrorMessage } from '@renderer/utils/error'
+import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 import type { OutputFor } from '@shared/ipc/types'
 import { isOfficialRelayOrigin } from '@shared/utils/officialRelay'
@@ -119,12 +120,14 @@ const DeviceConnectionsSettings: FC = () => {
   const relay = useSharedCacheValue('feature.remote_access.relay_status')
   const readyRelay = relay?.endpoint
   const {
-    data: devices = [],
+    data: records = [],
     isLoading: isLoadingDevices,
     isRefreshing: isRefreshingDevices,
     error: devicesError,
     refetch: refetchDevices
-  } = useQuery('/api-gateway/paired-devices')
+  } = useQuery('/api-gateway/paired-devices', { query: { includeRetired: true } })
+  const devices = records.filter((device) => device.remoteAccess?.capabilities.length !== 0)
+  const retiredDevices = records.filter((device) => device.remoteAccess?.capabilities.length === 0)
   const { trigger: deleteDevice, isLoading: isRevoking } = useMutation('DELETE', '/api-gateway/paired-devices/:id', {
     refresh: ['/api-gateway/paired-devices']
   })
@@ -223,7 +226,7 @@ const DeviceConnectionsSettings: FC = () => {
   const [decidingClaimId, setDecidingClaimId] = useState<string>()
   const [isCreatingInvitation, setIsCreatingInvitation] = useState(false)
   const [isUpdatingLan, setIsUpdatingLan] = useState(false)
-  const [revokeTarget, setRevokeTarget] = useState<{ id: string; name: string }>()
+  const [revokeTarget, setRevokeTarget] = useState<{ id: string; name: string; retired: boolean }>()
   const invitationRequestId = useRef(0)
   const claimRequestId = useRef(0)
 
@@ -319,11 +322,11 @@ const DeviceConnectionsSettings: FC = () => {
   }
 
   const revokeDevice = useCallback(
-    async (id: string) => {
+    async ({ id, retired }: NonNullable<typeof revokeTarget>) => {
       if (isRevoking) return false
       try {
-        await deleteDevice({ params: { id } })
-        toast.success(t('deviceConnections.devices.revoked'))
+        await deleteDevice({ params: { id }, ...(retired ? { query: { retiredOnly: true } } : {}) })
+        toast.success(t(retired ? 'common.delete_success' : 'deviceConnections.devices.revoked'))
         return true
       } catch {
         toast.error(t('common.delete_failed'))
@@ -696,6 +699,45 @@ const DeviceConnectionsSettings: FC = () => {
         )}
       </div>
     )
+  const renderDevices = (entries: typeof devices, retired = false) => {
+    const label = t(retired ? 'common.delete' : 'deviceConnections.devices.revoke')
+    return (
+      <div role="list">
+        {entries.map((device) => {
+          const details = [
+            device.platform,
+            ...(retired
+              ? []
+              : [t('deviceConnections.devices.paired_on', { date: new Date(device.createdAt).toLocaleDateString() })]),
+            ...(device.remoteAccess?.capabilities.map((capability) => t(CAPABILITY_LABEL[capability])) ?? [])
+          ].join(' · ')
+          return (
+            <SettingRow
+              key={device.id}
+              role="listitem"
+              className="flex-nowrap gap-3 border-b border-border/70 py-2 last:border-b-0">
+              <div className="min-w-0">
+                <div className="truncate text-sm font-medium">{device.name}</div>
+                <div className="text-xs leading-4 text-muted-foreground">{details}</div>
+              </div>
+              <Tooltip content={label} asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="ml-auto size-8 shrink-0 text-muted-foreground hover:text-destructive"
+                  disabled={isRevoking}
+                  aria-label={label}
+                  onClick={() => setRevokeTarget({ id: device.id, name: device.name, retired })}>
+                  {retired ? <Trash2 /> : <Unlink />}
+                </Button>
+              </Tooltip>
+            </SettingRow>
+          )
+        })}
+      </div>
+    )
+  }
+  const removalLabel = t(revokeTarget?.retired ? 'common.delete' : 'deviceConnections.devices.revoke')
   const pairedDevicesBody = devicesError ? (
     <Alert
       type="error"
@@ -716,37 +758,7 @@ const DeviceConnectionsSettings: FC = () => {
       {t('common.loading')}
     </div>
   ) : (
-    <div role="list">
-      {devices.map((device) => {
-        const details = [
-          device.platform,
-          t('deviceConnections.devices.paired_on', { date: new Date(device.createdAt).toLocaleDateString() }),
-          ...(device.remoteAccess?.capabilities.map((capability) => t(CAPABILITY_LABEL[capability])) ?? [])
-        ].join(' · ')
-        return (
-          <SettingRow
-            key={device.id}
-            role="listitem"
-            className="flex-nowrap gap-3 border-b border-border/70 py-2 last:border-b-0">
-            <div className="min-w-0">
-              <div className="truncate text-sm font-medium">{device.name}</div>
-              <div className="text-xs leading-4 text-muted-foreground">{details}</div>
-            </div>
-            <Tooltip content={t('deviceConnections.devices.revoke')} asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="ml-auto size-8 shrink-0 text-muted-foreground hover:text-destructive"
-                disabled={isRevoking}
-                aria-label={t('deviceConnections.devices.revoke')}
-                onClick={() => setRevokeTarget({ id: device.id, name: device.name })}>
-                <Unlink />
-              </Button>
-            </Tooltip>
-          </SettingRow>
-        )
-      })}
-    </div>
+    renderDevices(devices)
   )
 
   return (
@@ -769,7 +781,11 @@ const DeviceConnectionsSettings: FC = () => {
           type="warning"
           showIcon
           className="mb-4"
-          message={t('deviceConnections.identity.unavailable')}
+          message={t(
+            isMac && identityFailure.status === 'retry'
+              ? 'deviceConnections.identity.keychain'
+              : 'deviceConnections.identity.unavailable'
+          )}
           action={
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="outline" loading={recovering} onClick={() => void recoverIdentity()}>
@@ -896,16 +912,6 @@ const DeviceConnectionsSettings: FC = () => {
             ) : null}
             <SettingDivider className={settingsFlatDividerClassName} />
           </SettingGroup>
-          <ConfirmDialog
-            open={!!revokeTarget}
-            onOpenChange={(open) => !open && setRevokeTarget(undefined)}
-            title={t('deviceConnections.devices.revoke')}
-            description={revokeTarget?.name}
-            cancelText={t('common.cancel')}
-            confirmText={t('deviceConnections.devices.revoke')}
-            destructive
-            onConfirm={() => revokeTarget && revokeDevice(revokeTarget.id)}
-          />
         </>
       ) : step === 'download' && isLoadingDevices ? (
         <div role="status" className="px-4 text-sm text-muted-foreground">
@@ -985,6 +991,30 @@ const DeviceConnectionsSettings: FC = () => {
           <MobileAppShowcase isScanning={isShowingScan} className="@lg:-mt-12" />
         </div>
       )}
+      {!devicesError && !isLoadingDevices && retiredDevices.length > 0 && (
+        <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
+          <SettingTitle role="heading" aria-level={2}>
+            {t('deviceConnections.devices.retired')}
+          </SettingTitle>
+          <SettingDivider className={settingsFlatDividerClassName} />
+          {renderDevices(retiredDevices, true)}
+          <SettingDivider className={settingsFlatDividerClassName} />
+        </SettingGroup>
+      )}
+      <ConfirmDialog
+        open={!!revokeTarget}
+        onOpenChange={(open) => !open && setRevokeTarget(undefined)}
+        title={removalLabel}
+        description={
+          revokeTarget?.retired
+            ? t('deviceConnections.devices.deleteRetired', { name: revokeTarget.name })
+            : revokeTarget?.name
+        }
+        cancelText={t('common.cancel')}
+        confirmText={removalLabel}
+        destructive
+        onConfirm={() => revokeTarget && revokeDevice(revokeTarget)}
+      />
     </SettingsContentColumn>
   )
 }

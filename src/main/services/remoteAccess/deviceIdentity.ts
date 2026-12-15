@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import { open, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { statSync } from 'node:fs'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 
 import { safeStorage } from 'electron'
 
@@ -9,6 +8,8 @@ import { application } from '@application'
 import { createDeviceIdentity, deviceIdentityId } from '@cherrystudio/remote-transport'
 import { apiGatewayPairedDeviceService } from '@data/services/ApiGatewayPairedDeviceService'
 import { loggerService } from '@logger'
+
+import { moveIdentityFile } from './identityFiles'
 
 const logger = loggerService.withContext('RemoteDeviceIdentity')
 
@@ -46,16 +47,26 @@ function identityPaths() {
   }
 }
 
+function mayExist(file: string): boolean {
+  try {
+    statSync(file)
+    return true
+  } catch (error) {
+    // Let the normal reader surface access errors as retry-only failures.
+    return !(error instanceof Error && 'code' in error && error.code === 'ENOENT')
+  }
+}
+
 export function hasPendingIdentityReset(): boolean {
-  return existsSync(application.getPath('feature.remote_access.identity_reset_file'))
+  return mayExist(application.getPath('feature.remote_access.identity_reset_file'))
 }
 
 export function hasDesktopIdentityState(): boolean {
   const paths = identityPaths()
   return (
-    existsSync(paths.sealed) ||
-    existsSync(paths.plain) ||
-    existsSync(paths.journal) ||
+    mayExist(paths.sealed) ||
+    mayExist(paths.plain) ||
+    mayExist(paths.journal) ||
     apiGatewayPairedDeviceService.activeRemoteGrants().length > 0
   )
 }
@@ -71,15 +82,12 @@ function snapshot(sealed: Buffer | undefined, plain: Buffer | undefined): Identi
   return { digest, devices: grants.length }
 }
 
-async function syncDirectory(file: string) {
-  // Windows does not support opening directories for fsync through Node.
-  if (process.platform === 'win32') return
-  const directory = await open(dirname(file), 'r')
-  try {
-    await directory.sync()
-  } finally {
-    await directory.close()
+function requireProtectedCiphertext(encrypted: Buffer) {
+  // Chromium's async Linux provider can fall back to fixed-key v10 even after a successful sync probe.
+  if (process.platform === 'linux' && !encrypted.subarray(0, 3).equals(Buffer.from('v11'))) {
+    throw new Error('OS-protected encryption is unavailable')
   }
+  return encrypted
 }
 
 async function publish(file: string, data: Buffer | string) {
@@ -87,15 +95,14 @@ async function publish(file: string, data: Buffer | string) {
   await rm(temp, { force: true })
   try {
     await writeFile(temp, data, { flag: 'wx', mode: 0o600, flush: true })
-    await rename(temp, file)
+    await moveIdentityFile(temp, file)
   } finally {
     await rm(temp, { force: true })
   }
-  await syncDirectory(file)
 }
 
 async function verify(file: string, expected: string) {
-  const { result } = await safeStorage.decryptStringAsync(await readFile(file))
+  const { result } = await safeStorage.decryptStringAsync(requireProtectedCiphertext(await readFile(file)))
   const identity = decodeIdentity(result)
   if (deviceIdentityId(identity) !== expected) throw new Error('Remote identity verification failed')
   return identity
@@ -104,33 +111,35 @@ async function verify(file: string, expected: string) {
 async function finishReset(paths: Paths, expected: string) {
   const staged = await readIfExists(paths.staged)
   await verify(staged ? paths.staged : paths.sealed, expected)
+  // A prior rename may have succeeded without a successful flush. Re-establish the barrier on replay.
+  await publish(paths.journal, expected)
   apiGatewayPairedDeviceService.revokeAllRemoteGrants()
-  if (staged) await rename(paths.staged, paths.sealed)
+  if (staged) await moveIdentityFile(paths.staged, paths.sealed)
   await rm(paths.plain, { force: true })
-  await syncDirectory(paths.sealed)
   const identity = await verify(paths.sealed, expected)
-  await rm(paths.journal)
-  await syncDirectory(paths.journal)
+  // A stale journal must never revoke devices approved after a successful reset.
+  await moveIdentityFile(paths.journal, paths.journal + '.tmp')
+  await rm(paths.journal + '.tmp', { force: true })
   return identity
 }
 
 async function replaceIdentity(paths: Paths, confirmed: IdentitySnapshot, sealed?: Buffer) {
   const identity = await createDeviceIdentity()
   const expected = deviceIdentityId(identity)
-  const encrypted = await safeStorage.encryptStringAsync(Buffer.from(identity).toString('base64'))
+  const encrypted = requireProtectedCiphertext(
+    await safeStorage.encryptStringAsync(Buffer.from(identity).toString('base64'))
+  )
   try {
     await publish(paths.staged, encrypted)
     await verify(paths.staged, expected)
     if (sealed) await publish(paths.backup, sealed)
     const current = snapshot(await readIfExists(paths.sealed), await readIfExists(paths.plain))
     if (current.digest !== confirmed.digest) throw new Error('Remote identity changed during recovery')
-    // Once published, every reader must finish this exact replacement before serving traffic.
-    await publish(paths.journal, expected)
+    return await finishReset(paths, expected)
   } catch (error) {
     if (!(await readIfExists(paths.journal))) await rm(paths.staged, { force: true })
     throw error
   }
-  return finishReset(paths, expected)
 }
 
 type LoadOptions = {
@@ -181,7 +190,10 @@ export async function loadDesktopIdentity({ confirmed, onResetAvailable }: LoadO
   const identity = await createDeviceIdentity()
   const encoded = Buffer.from(identity).toString('base64')
   if (secure) {
-    await writeFile(paths.sealed, await safeStorage.encryptStringAsync(encoded), { mode: 0o600, flag: 'wx' })
+    await writeFile(paths.sealed, requireProtectedCiphertext(await safeStorage.encryptStringAsync(encoded)), {
+      mode: 0o600,
+      flag: 'wx'
+    })
   } else {
     logger.warn('OS-protected key storage is unavailable; storing the remote identity unencrypted')
     await writeFile(paths.plain, encoded, { mode: 0o600, flag: 'wx' })

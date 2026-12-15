@@ -1287,6 +1287,36 @@ describe('DeviceConnectionsSettings', () => {
     expect(screen.getByText('My phone')).toBeInTheDocument()
   })
 
+  it('keeps listener retry independent of identity retry without issuing an invitation', async () => {
+    MockUseCacheUtils.setPersistCacheValue('settings.device_connections.step', 'complete')
+    MockUseCacheUtils.setSharedCacheValue('feature.remote_access.identity_failure', { status: 'retry' })
+    MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', false)
+    const user = userEvent.setup()
+    render(<DeviceConnectionsSettings />)
+    await user.click(directSettings().getByRole('button', { name: 'Retry' }))
+    expect(requestMock).toHaveBeenCalledWith('api_gateway.lan.set_enabled', { enabled: true })
+    expect(requestMock).not.toHaveBeenCalledWith('api_gateway.remote.recover_identity', { action: 'retry' })
+    expect(invitationMock).not.toHaveBeenCalled()
+  })
+
+  it('separates retired peers and requires confirmation before deleting receipts', async () => {
+    const trigger = vi.fn()
+    MockUseDataApiUtils.mockQueryData('/api-gateway/paired-devices', [
+      { ...device, remoteAccess: { capabilities: [] } }
+    ])
+    MockUseDataApiUtils.mockMutationWithTrigger('DELETE', '/api-gateway/paired-devices/:id', trigger)
+    const user = userEvent.setup()
+    render(<DeviceConnectionsSettings />)
+    expect(screen.queryByRole('button', { name: enUS['deviceConnections.devices.revoke'] })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: enUS['common.delete'] }))
+    const dialog = await screen.findByRole('dialog', { name: enUS['common.delete'] })
+    expect(dialog).toHaveTextContent(device.name)
+    expect(dialog).toHaveTextContent('command receipts')
+    expect(trigger).not.toHaveBeenCalled()
+    await user.click(within(dialog).getByRole('button', { name: enUS['common.delete'] }))
+    expect(trigger).toHaveBeenCalledWith({ params: { id: device.id }, query: { retiredOnly: true } })
+  })
+
   it('retries an unavailable LAN listener and keeps recovery available after failure', async () => {
     MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', false)
     const user = userEvent.setup()

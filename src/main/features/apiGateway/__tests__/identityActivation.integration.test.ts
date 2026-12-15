@@ -1,4 +1,5 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { statSync } from 'node:fs'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -13,6 +14,9 @@ import { apiGatewayPairedDeviceService } from '@data/services/ApiGatewayPairedDe
 import { BaseService } from '@main/core/lifecycle'
 import { RemoteAccessService } from '@main/services/remoteAccess/RemoteAccessService'
 import type { UnifiedPreferenceKeyType } from '@shared/data/preference/preferenceTypes'
+
+vi.mock('node:fs', { spy: true })
+vi.mock('node:fs/promises', { spy: true })
 
 const keyStore = vi.hoisted(() => ({ syncAvailable: true }))
 const storage = vi.hoisted(() => ({
@@ -117,7 +121,7 @@ function expectNoSynchronousStorage() {
 }
 
 beforeEach(async () => {
-  vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+  if (process.platform === 'linux') vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
   keyStore.syncAvailable = true
   BaseService.resetInstances()
   MockApplicationUtils.resetServices()
@@ -231,6 +235,22 @@ describe('gateway activation with pending identity storage', () => {
     expect(transport.published).toEqual([])
     expect(service.isActivated).toBe(true)
     expect(service.isRunning()).toBe(true)
+  })
+
+  it('reports an inaccessible Runtime directory when checking offline with no active grants', async () => {
+    vi.spyOn(apiGatewayPairedDeviceService, 'activeRemoteGrants').mockReturnValue([])
+    await rm(path.join(directory, 'identity.enc'))
+    const denied = Object.assign(new Error('Permission denied'), { code: 'EACCES' })
+    vi.mocked(statSync).mockImplementationOnce(() => {
+      throw denied
+    })
+    vi.mocked(readFile).mockRejectedValueOnce(denied)
+    expect(await remote.recoverIdentity({ action: 'check' })).toBe(false)
+    expect(application.get('CacheService').getShared('feature.remote_access.identity_failure')).toEqual({
+      status: 'retry'
+    })
+    expect(storage.isAsyncEncryptionAvailable).not.toHaveBeenCalled()
+    expect(storage.encryptStringAsync).not.toHaveBeenCalled()
   })
 
   it('restores the same listener on retry and serializes confirmed identity replacement', async () => {
