@@ -156,7 +156,8 @@ const freeOffers = [
   {
     apiModelId: 'deepseek/deepseek-ocr(free)',
     name: 'DeepSeek OCR (Free)',
-    endpointTypes: ['openai-chat-completions']
+    endpointTypes: ['openai-chat-completions'],
+    supportsChat: false
   },
   {
     apiModelId: 'agent/qwen3-coder-30b-a3b-instruct(free)',

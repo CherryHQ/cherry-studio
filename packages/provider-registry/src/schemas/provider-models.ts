@@ -85,6 +85,8 @@ export const ProviderModelOverrideSchema = z.object({
   reasoningContracts: z.partialRecord(ReasoningEndpointTypeSchema, ProviderModelReasoningContractSchema).optional(),
   /** Whether this exact provider-model pair supports the provider's Fast transport. */
   supportsFastMode: z.boolean().optional(),
+  /** Whether this provider-model pair can be offered in chat; false marks a non-chat route. */
+  supportsChat: z.boolean().optional(),
   /** Model-specific option overrides for endpoint-owned request controls. */
   requestControls: z
     .object({

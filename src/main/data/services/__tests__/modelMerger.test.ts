@@ -10,9 +10,11 @@ import {
   createCustomModel,
   mergePresetModel,
   projectRuntimeReasoning,
-  resolveReasoningProfileFromRegistry
+  resolveReasoningProfileFromRegistry,
+  synthesizePresetFromOverride
 } from '@data/services/ProviderRegistryService'
 import { encodeReasoningInvocation, resolveReasoningInvocation } from '@main/ai/utils/reasoningSerializers'
+import { isNonChatModel } from '@shared/utils/model'
 
 // Use string literals matching the actual enum values to avoid
 // importing @cherrystudio/provider-registry just for the constants.
@@ -166,6 +168,30 @@ describe('mergePresetModel', () => {
     } satisfies ProtoProviderModelOverride
     expect(mergePresetModel(presetModel, override, 'openai-codex').supportsFastMode).toBe(true)
     expect(mergePresetModel(presetModel, null, 'openai-codex').supportsFastMode).toBeUndefined()
+  })
+
+  it('keeps the CherryIN DeepSeek OCR route out of chat selection', () => {
+    const override = registryLoader.findOverride('cherryin', 'deepseek/deepseek-ocr(free)')
+    assert(override)
+
+    const preset = registryLoader.findModel(override.modelId) ?? synthesizePresetFromOverride(override)
+    const model = mergePresetModel(preset, override, 'cherryin')
+
+    expect(model.apiModelId).toBe('deepseek/deepseek-ocr(free)')
+    expect(model.supportsChat).toBe(false)
+    expect(isNonChatModel(model)).toBe(true)
+  })
+
+  it('keeps a sibling CherryIN chat route selectable', () => {
+    const override = registryLoader.findOverride('cherryin', 'deepseek/deepseek-v3.2(free)')
+    assert(override)
+
+    const preset = registryLoader.findModel(override.modelId) ?? synthesizePresetFromOverride(override)
+    const model = mergePresetModel(preset, override, 'cherryin')
+
+    expect(model.apiModelId).toBe('deepseek/deepseek-v3.2(free)')
+    expect(model.supportsChat).not.toBe(false)
+    expect(isNonChatModel(model)).toBe(false)
   })
 })
 

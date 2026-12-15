@@ -4593,7 +4593,8 @@
           "perMillionTokens": 0
         }
       },
-      "providerId": "cherryin"
+      "providerId": "cherryin",
+      "supportsChat": false
     },
     {
       "apiModelId": "deepseek/deepseek-v3.2",
@@ -59397,5 +59398,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "f551fc851a3f7d6c"
+  "version": "9e77638db83945f7"
 }
