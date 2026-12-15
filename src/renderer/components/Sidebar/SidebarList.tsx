@@ -104,6 +104,7 @@ function IconList({ entries, onReorder, onContextMenuOpenChange }: ListProps) {
                 aria-description={entry.statusLabel}
                 aria-disabled={entry.disabled || undefined}
                 aria-current={isActive ? 'page' : undefined}
+                data-ui={entry.dataUi}
                 data-active={isActive || undefined}
                 data-dnd-row-control
                 onClick={entry.disabled ? undefined : guardClick(entry.key, entry.onOpen)}
@@ -149,6 +150,7 @@ function FullList({ entries, onReorder, onContextMenuOpenChange }: ListProps) {
                   active={isActive}
                   aria-current={isActive ? 'page' : undefined}
                   aria-disabled={entry.disabled || undefined}
+                  data-ui={entry.dataUi}
                   data-dnd-row-control
                   onClick={entry.disabled ? undefined : guardClick(entry.key, entry.onOpen)}
                   onMouseDown={preventMiddleClickDefault}

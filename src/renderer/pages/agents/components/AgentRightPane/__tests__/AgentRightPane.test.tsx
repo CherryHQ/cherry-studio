@@ -3023,7 +3023,7 @@ describe('AgentRightPane', () => {
     expect(screen.queryByTestId('agent-task-progress-capsule')).toBeNull()
   })
 
-  it('renders local Workflow progress separately without offering a root FlowTab fallback', () => {
+  it('renders local Workflow progress separately without offering a root FlowTab fallback', async () => {
     const parts = [
       {
         type: 'data-agent-task-event',
@@ -3065,7 +3065,7 @@ describe('AgentRightPane', () => {
     fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.workflows/ }))
     expect(screen.getByText('review-pr')).toBeInTheDocument()
     expect(screen.getByText('Reviewing renderer files')).toBeInTheDocument()
-    expect(screen.getByText('Checking citation rendering')).toBeInTheDocument()
+    expect(await screen.findByText('Checking citation rendering', {}, { timeout: 2500 })).toBeInTheDocument()
   })
 
   it('opens declared artifacts from task details', () => {

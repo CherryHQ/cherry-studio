@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+import { projectMessagePartForRenderer } from '../messageOutputProjection'
 import {
   createTaskPlanProjector,
   hasTaskPlanToolPart,
@@ -392,5 +393,204 @@ describe('main taskPlanProjection', () => {
       dshToolPart('todo-clear', 'todo_write', 'output-available', { todos: [] })
     ])
     expect(explicitClear).toEqual({ writer: 'tool', entries: [] })
+  })
+})
+
+describe('plan write eligibility', () => {
+  const todos = { todos: [{ content: 'Step 1', status: 'pending' }] }
+  const todo = toolPart('todo', 'TodoWrite', undefined, 'output-available', todos, 'ok')
+  const create = toolPart(
+    'create',
+    'TaskCreate',
+    undefined,
+    'output-available',
+    { subject: 'Step 1' },
+    { task: { id: '1' } }
+  )
+  const native: CherryMessagePart = {
+    type: 'data-agent-plan',
+    id: 'native',
+    data: { entries: [{ content: 'Step 1', status: 'pending' }] }
+  }
+  const update = { taskId: '1', status: 'completed' }
+  const deletion = { taskId: '1', status: 'deleted' }
+  const stringFailure = toolPart(
+    'string',
+    'TodoWrite',
+    undefined,
+    'output-available',
+    {
+      todos: [{ content: 'Wrong', status: 'pending' }]
+    },
+    { isError: true, content: 'Cannot save' }
+  )
+  const rejected = [
+    stringFailure,
+    toolPart('empty', 'TodoWrite', undefined, 'output-available', { todos: [] }, { isError: true }),
+    {
+      ...dshToolPart('builtin', 'todo_write', 'output-available', todos),
+      output: { content: { isError: true } }
+    } as CherryMessagePart,
+    toolPart('failed-create', 'TaskCreate', undefined, 'output-error', { subject: 'Wrong' }),
+    toolPart('failed-update', 'TaskUpdate', undefined, 'output-error', update),
+    toolPart('failed-delete', 'TaskUpdate', undefined, 'output-error', deletion),
+    toolPart('unconfirmed', 'TaskUpdate', undefined, 'output-available', deletion, {}),
+    toolPart('pending-delete', 'TaskUpdate', undefined, 'input-available', deletion),
+    toolPart('unsuccessful', 'TaskUpdate', undefined, 'output-available', update, {
+      success: false,
+      error: 'Task unavailable'
+    }),
+    toolPart('content-error', 'TaskUpdate', undefined, 'output-available', update, {
+      success: false,
+      content: 'Task unavailable'
+    }),
+    toolPart('wrapped', 'TaskUpdate', undefined, 'output-available', update, { content: { success: false } }),
+    toolPart('list', 'TaskList', undefined, 'output-available', {}, { isError: true, tasks: [] }),
+    {
+      ...toolPart('canonical', 'TaskUpdate', undefined, 'output-available', update, {}),
+      callProviderMetadata: { cherry: { canonicalTool: { kind: 'task_control', action: 'update', status: 'failed' } } }
+    } as CherryMessagePart,
+    ...['output-denied', 'approval-requested', 'approval-responded', 'input-streaming', 'cancelled'].map((state) =>
+      toolPart(state, 'TaskCreate', undefined, state, { subject: 'Wrong' })
+    )
+  ]
+  it.each(rejected.map((part) => ({ id: 'toolCallId' in part ? part.toolCallId : '', part })))(
+    'ignores $id with and without an existing plan',
+    ({ part }) => {
+      for (const prior of [[], [todo], [create], [native]]) {
+        const projector = createTaskPlanProjector()
+        const expected = projector.applyMessage('first', prior)
+        expect(createTaskPlanProjector().applyMessage('first', [...prior, part])).toEqual(expected)
+        expect(projector.applyMessage('second', [part])).toEqual({ writer: 'none' })
+      }
+    }
+  )
+  it('applies a successful task failure status and confirmed deletion', () => {
+    const projector = createTaskPlanProjector()
+    projector.applyMessage('first', [create])
+    expect(
+      projector.applyMessage('second', [
+        toolPart(
+          'update',
+          'TaskUpdate',
+          undefined,
+          'output-available',
+          { taskId: '1', status: 'failed' },
+          { success: true }
+        )
+      ]).entries
+    ).toEqual([{ id: '1', content: 'Step 1', status: 'error' }])
+    expect(
+      projector.applyMessage('third', [
+        toolPart('delete', 'TaskUpdate', undefined, 'output-available', deletion, { success: true })
+      ])
+    ).toEqual({ writer: 'tool', entries: [] })
+  })
+  it('keeps the prior task through inline and deferred failures in history', () => {
+    const failed = projectMessagePartForRenderer(
+      toolPart(
+        'large',
+        'TaskUpdate',
+        undefined,
+        'output-available',
+        { ...update, subject: 'Wrong' },
+        { success: false, error: 'x'.repeat(33 * 1024) }
+      ),
+      'agent-session:test',
+      'c'
+    )
+    const history = [
+      { role: 'assistant', id: 'a', parts: [create] },
+      { role: 'assistant', id: 'b', parts: [stringFailure] },
+      { role: 'assistant', id: 'c', parts: [failed] },
+      {
+        role: 'assistant',
+        id: 'd',
+        parts: [
+          toolPart(
+            'next',
+            'TaskUpdate',
+            undefined,
+            'output-available',
+            { taskId: '1', status: 'in_progress' },
+            { success: true }
+          )
+        ]
+      }
+    ]
+    synthesizeLegacyHistoryTaskPlans(history)
+    expect(history[0].parts.at(-1)).toMatchObject({
+      type: 'data-agent-plan',
+      data: { entries: [{ content: 'Step 1' }] }
+    })
+    expect(history[1].parts).toHaveLength(1)
+    expect(history[2].parts).toHaveLength(1)
+    expect(history[3].parts.at(-1)).toMatchObject({
+      type: 'data-agent-plan',
+      data: { entries: [{ content: 'Step 1', status: 'in_progress' }] }
+    })
+  })
+})
+
+describe('deferred TaskList replay', () => {
+  const ref = { topicId: 'session', messageId: 'reply', partId: 'part', toolCallId: 'list' }
+  const list = toolPart('list', 'TaskList', undefined, 'output-available', {}, { $deferredToolResult: ref })
+  const todo = (state: string, content: string) =>
+    toolPart('todo', 'TodoWrite', undefined, state, {
+      todos: [{ content, status: 'pending' }]
+    })
+  const pending = todo('input-available', 'Wrong')
+  it('restores the list from its stored reference', () => {
+    const projector = createTaskPlanProjector({
+      resolveDeferredOutput: (requested) => {
+        expect(requested).toEqual(ref)
+        return { tasks: [{ id: '1', subject: 'Build plan' }] }
+      }
+    })
+    expect(projector.applyMessage('reply', [list])).toEqual({
+      writer: 'tool',
+      entries: [{ id: '1', content: 'Build plan', status: 'pending' }]
+    })
+  })
+
+  it('ignores an unstamped failed list without clearing the plan', () => {
+    const projector = createTaskPlanProjector({ resolveDeferredOutput: () => ({ isError: true, tasks: [] }) })
+    const prior = todo('output-available', 'Keep')
+    expect(projector.applyMessage('reply', [prior, list])).toEqual(
+      createTaskPlanProjector().applyMessage('reply', [prior])
+    )
+  })
+
+  it('flags missing lists with and without a resolver', () => {
+    for (const projector of [
+      createTaskPlanProjector(),
+      createTaskPlanProjector({ resolveDeferredOutput: () => undefined })
+    ]) {
+      expect(projector.applyMessage('reply', [list])).toEqual({ writer: 'none', hasUnresolvedDeferred: true })
+    }
+  })
+
+  it.each([
+    ['pending', pending],
+    ['preliminary', { ...todo('output-available', 'Wrong'), preliminary: true } as CherryMessagePart],
+    ['failed', todo('output-error', 'Wrong')],
+    [
+      'incremental',
+      toolPart('update', 'TaskUpdate', undefined, 'output-available', { taskId: '1', status: 'completed' })
+    ]
+  ] as const)('protects a missing list during %s writes', (_, part) => {
+    expect(createTaskPlanProjector().applyMessage('reply', [list, part])).toMatchObject({ hasUnresolvedDeferred: true })
+  })
+
+  it('allows terminal replacement and ordinary optimistic writes', () => {
+    const projector = createTaskPlanProjector()
+    expect(projector.applyMessage('reply', [list, todo('output-available', 'New step')])).toStrictEqual({
+      writer: 'tool',
+      entries: [{ id: 'todo:0:New step', content: 'New step', status: 'pending' }]
+    })
+    expect(projector.applyMessage('next', [pending])).toStrictEqual({
+      writer: 'tool',
+      entries: [{ id: 'todo:0:Wrong', content: 'Wrong', status: 'pending' }]
+    })
   })
 })

@@ -137,7 +137,8 @@ const FAMILY_PARTS: Array<{ family: string; part: Record<string, unknown> }> = [
       input: { file_path: '/tmp/notes.md' },
       output: 'file contents'
     }
-  }
+  },
+  { family: 'plan', part: { type: 'dynamic-tool', toolName: 'TodoWrite', toolCallId: 'plan', input: { todos: [] } } }
 ]
 
 beforeAll(() => {
@@ -650,5 +651,91 @@ describe('deferred tool disclosure via ToolPartRenderer', () => {
     act(() => toolResultService.invalidate(ref))
     expect(await screen.findByText('Replacement first page')).toBeVisible()
     expect(screen.queryByText('Second old page')).not.toBeInTheDocument()
+  })
+})
+
+describe('plan failure feedback', () => {
+  const failure = {
+    type: 'dynamic-tool',
+    toolCallId: 'plan',
+    state: 'output-error',
+    input: {},
+    errorText: 'Cannot save'
+  }
+  it.each(['todo_write', 'TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet'])(
+    'labels canonical %s errors',
+    (toolName) => {
+      const canonicalTool = toolName.startsWith('Task')
+        ? { kind: 'task_control', action: toolName.slice(4).toLowerCase(), rawName: toolName }
+        : { kind: 'todo_write', todos: [], rawName: toolName }
+      const view = buildView({ ...failure, toolName, callProviderMetadata: { cherry: { canonicalTool } } })
+      render(<ToolPartRenderer view={view} />)
+      expect(screen.getByText(toolName)).toBeVisible()
+      expect(screen.getByText('Failed')).toBeVisible()
+      expect(screen.getByRole('alert')).toHaveTextContent('Cannot save')
+    }
+  )
+  it.each(['TodoWrite', 'TaskCreate', 'TaskUpdate'])('labels legacy %s errors', (toolName) => {
+    render(<ToolPartRenderer view={buildView({ ...failure, toolName })} />)
+    expect(screen.getByText(toolName)).toBeVisible()
+    expect(screen.getByRole('alert')).toHaveTextContent('Cannot save')
+  })
+  it.each([
+    {
+      toolName: 'TodoWrite',
+      canonicalTool: { kind: 'todo_write', todos: [] },
+      output: { isError: true, content: 'Cannot save' }
+    },
+    {
+      toolName: 'TaskUpdate',
+      canonicalTool: { kind: 'task_control', action: 'update', status: 'failed' },
+      output: { error: 'Cannot save' }
+    },
+    {
+      toolName: 'TaskUpdate',
+      canonicalTool: { kind: 'task_control', action: 'update' },
+      output: { success: false, error: 'Cannot save' }
+    },
+    {
+      toolName: 'TaskUpdate',
+      canonicalTool: { kind: 'task_control', action: 'update' },
+      output: { success: false, content: 'Task unavailable' },
+      expected: 'Task unavailable'
+    }
+  ])('shows $toolName result errors for $output', ({ toolName, canonicalTool, output, expected = 'Cannot save' }) => {
+    const view = buildView({
+      type: 'dynamic-tool',
+      toolName,
+      toolCallId: 'plan',
+      state: 'output-available',
+      input: {},
+      output,
+      callProviderMetadata: { cherry: { canonicalTool } }
+    })
+    render(<ToolPartRenderer view={view} />)
+    expect(screen.getByText(toolName)).toBeVisible()
+    expect(screen.getByText('Failed')).toBeVisible()
+    expect(screen.getByRole('alert')).toHaveTextContent(expected)
+  })
+  it('discloses builtin todo_write errors without canonical metadata', async () => {
+    const user = userEvent.setup()
+    render(<ToolPartRenderer view={buildView({ ...failure, type: 'tool-todo_write' })} />)
+    await user.click(screen.getByRole('button'))
+    expect(await screen.findByText(/Cannot save/)).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+  it('discloses builtin todo_write provider errors without inline output', async () => {
+    const user = userEvent.setup()
+    const view = buildView({
+      type: 'tool-todo_write',
+      toolCallId: 'plan',
+      state: 'output-available',
+      input: {},
+      output: { isError: true, metadata: { type: 'provider' }, error: 'Cannot save' }
+    })
+    render(<ToolPartRenderer view={view} />)
+    await user.click(screen.getByRole('button'))
+    expect(screen.getByText('Failed')).toBeVisible()
+    expect(within(await screen.findByRole('alert')).getByText('Cannot save')).toBeVisible()
   })
 })
