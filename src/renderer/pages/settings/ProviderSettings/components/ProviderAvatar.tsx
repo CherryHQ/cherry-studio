@@ -50,35 +50,28 @@ export function resolveProviderAvatarResolution(
 }
 
 export function ProviderAvatar({ provider, size, className, style, displayContext }: ProviderAvatarProps) {
-  // Only rows with persisted preset identity render as system. Mirrors
-  // `getModelDrawerMode`: a pre-existing custom row that collides with a later
-  // preset id (e.g. `modelrush` created before the preset shipped) keeps custom
-  // behavior and must preserve its saved logo.
-  const presetId = provider.presetProviderId
+  // Single source of truth for preset-identity collisions: unlinked rows
+  // (`presetProviderId == null`) never resolve the bundled icon via the raw
+  // id, so a pre-existing custom `modelrush` row keeps its saved logo (or
+  // initials) instead of the new preset brand.
+  const resolution = resolveProviderAvatarResolution(provider)
   // Existence is decided synchronously from the ref (meta catalog); only the
   // component itself loads async, so the branch below never flip-flops.
-  // Prefer the row's own id for registry-owned rows (seeded `zai` keeps the
-  // dedicated `z-ai` mark via the `zai` → `z-ai` alias) and fall back to the
-  // persisted preset id for derived instances (`id != preset` with no own
-  // icon). Unlinked rows (`preset == null`) never resolve via the raw id so
-  // colliding custom rows never pick up a preset brand.
-  const ownIconRef = presetId ? resolveProviderIconRef(provider.id) : undefined
-  const presetIconRef = presetId ? resolveProviderIconRef(presetId) : undefined
-  const systemIconRef = ownIconRef ?? presetIconRef
-  const systemIcon = useIcon(systemIconRef)
+  const bundledIconId = resolution.kind === 'bundled' ? resolution.iconId : undefined
+  const bundledIconRef = bundledIconId ? resolveProviderIconRef(bundledIconId) : undefined
+  const systemIcon = useIcon(bundledIconRef)
   // Custom rows carry either a preset brand key (`icon:<id>` on `logo`) or a
   // main-resolved uploaded-logo URL (`logoSrc`). The primitive dispatches on
   // both. Preserve the saved logo first so unlinked colliding rows (and derived
   // instances with user customization) never lose it to a bundled icon.
-  const customLogo = provider.logo ?? provider.logoSrc
-  if (customLogo) {
+  if (resolution.kind === 'custom') {
     // `customLogo` is truthy, so the primitive skips its own id-based catalog
     // lookup and renders the saved logo (or explicit `icon:` brand pick).
     return (
       <ProviderAvatarPrimitive
         providerId={provider.id}
         providerName={provider.name}
-        logo={customLogo}
+        logo={resolution.logo}
         size={size}
         className={className}
         style={style}
@@ -87,10 +80,10 @@ export function ProviderAvatar({ provider, size, className, style, displayContex
     )
   }
 
-  if (systemIconRef) {
+  if (resolution.kind === 'bundled' && bundledIconRef) {
     return (
       <ProviderAvatarPrimitive
-        providerId={ownIconRef ? provider.id : (presetId ?? provider.id)}
+        providerId={resolution.iconId}
         providerName={provider.name}
         logo={systemIcon}
         size={size}
@@ -105,10 +98,10 @@ export function ProviderAvatar({ provider, size, className, style, displayContex
   // via the raw id. The primitive resolves via `providerId` when `logo` is
   // falsy, so pass a sentinel that cannot match the catalog and fall back to
   // initials instead of a colliding preset icon.
-  if (presetId == null) {
+  if (resolution.kind === 'fallback-custom') {
     return (
       <ProviderAvatarPrimitive
-        providerId={`custom:${provider.id}`}
+        providerId={resolution.sentinelId}
         providerName={provider.name}
         size={size}
         className={className}
@@ -120,7 +113,13 @@ export function ProviderAvatar({ provider, size, className, style, displayContex
 
   return (
     <ProviderAvatarPrimitive
-      providerId={presetId}
+      providerId={
+        resolution.kind === 'fallback-preset'
+          ? resolution.presetId
+          : resolution.kind === 'bundled'
+            ? resolution.iconId
+            : provider.id
+      }
       providerName={provider.name}
       size={size}
       className={className}
