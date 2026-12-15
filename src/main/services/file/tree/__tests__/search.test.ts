@@ -588,7 +588,7 @@ describe.skipIf(!ripgrepAvailable)('listDirectory (search mode, fuzzy + maxEntri
 
   it('collapses nested-alias rows for one file to a single fuzzy result (real ripgrep)', async () => {
     // 6 choice levels make `--follow` emit 729 lexical rows for one file.
-    // Fuzzy search keeps only the first matching path per canonical target,
+    // Fuzzy search keeps only the best-scoring path per canonical target,
     // so the alias flood cannot fill the ranking with copies of one file.
     const { targetPath } = await createNestedAliasFixture(tmp, 6)
 
@@ -604,12 +604,15 @@ describe.skipIf(!ripgrepAvailable)('listDirectory (search mode, fuzzy + maxEntri
     expect(targetPath).toContain('target.md')
   })
 
-  it('stops consuming alias-amplified ripgrep output once duplicates pass the bound', async () => {
-    // 8 choice levels produce 6,561 rows for one canonical file. Consumption
-    // is streamed: after 5,000 duplicate matches for the already-kept target
-    // the child is killed instead of buffering/parsing/scoring every row.
-    const { rows, targetPath } = await createNestedAliasFixture(tmp, 8)
-    expect(rows.length).toBe(6561)
+  it('continues consuming alias-amplified output and preserves distinct matches', async () => {
+    // 6 choice levels produce 729 rows for one canonical file. Consumption
+    // is streamed and duplicates are skipped, but consumption never stops
+    // early: unrelated distinct matches emitted later must still be found
+    // (no pre-ranking truncation — see the distinct-match contract). A
+    // smaller fixture keeps the Windows run under the per-test timeout;
+    // the 5,000-duplicate mocked test below covers the large-count case.
+    const { rows, targetPath } = await createNestedAliasFixture(tmp, 6)
+    expect(rows.length).toBe(729)
 
     const kill = vi.fn()
     const child = Object.assign(new EventEmitter(), {
@@ -635,8 +638,104 @@ describe.skipIf(!ripgrepAvailable)('listDirectory (search mode, fuzzy + maxEntri
       maxEntries: 200
     })
 
-    expect(kill).toHaveBeenCalled()
+    expect(kill).not.toHaveBeenCalled()
     expect(results).toEqual([targetPath])
+  })
+
+  it('preserves a distinct high-ranking match emitted after 5,000 alias duplicates', async () => {
+    // Blocking regression: duplicate counting must not terminate the scan.
+    // 5,000 alias duplicates for one target followed by one distinct
+    // high-ranking file must still return the distinct file. Both rows match
+    // `doc` so the duplicates count toward the alias tally.
+    const duplicateRow = `${tmp.replace(/\\/g, '/')}/doc-dup.md`
+    const distinctRow = `${tmp.replace(/\\/g, '/')}/doc-distinct.md`
+    const lines = `${Array.from({ length: 5000 }, () => duplicateRow).join('\n')}\n${distinctRow}\n`
+    mockRipgrepResultOnce({ exitCode: 0, stdoutChunks: [lines], stderr: '' })
+
+    const results = await listDirectory(tmp, {
+      includeFiles: true,
+      includeDirectories: false,
+      searchPattern: 'doc',
+      maxEntries: 200
+    })
+    expect(results).toContain(distinctRow)
+  })
+
+  it('ranks a late high-scoring file first even after 50,000 distinct rows', async () => {
+    // Blocking regression for the 50,000-distinct cap: with 51,000 ordinary
+    // files plus `doc65` under `doc/`, every parent path matches `doc`.
+    // The scan must examine all candidates and rank globally, so `doc65`
+    // (emitted last) still ranks first instead of being truncated.
+    const totalOrdinary = 51000
+    const ordinary = Array.from(
+      { length: totalOrdinary },
+      (_, i) => `${tmp.replace(/\\/g, '/')}/doc/file-${String(i).padStart(5, '0')}.txt`
+    )
+    const late = `${tmp.replace(/\\/g, '/')}/doc/doc65.txt`
+    const lines = [...ordinary, late].join('\n') + '\n'
+    mockRipgrepResultOnce({ exitCode: 0, stdoutChunks: [lines], stderr: '' })
+
+    const results = await listDirectory(tmp, {
+      includeFiles: true,
+      includeDirectories: false,
+      searchPattern: 'doc',
+      maxEntries: 200
+    })
+    // `doc65` filename-starts match must outrank parent-only matches.
+    expect(results[0]).toBe(late)
+  })
+
+  it('prefers the exact filename over an alias path regardless of enumeration order', async () => {
+    // Blocking regression for first-path dedup: `real/doc` (file) and
+    // `doc/other.md -> ../real/doc` share one canonical target. The alias
+    // path is emitted first by ripgrep in the wild; the exact filename must
+    // still win in both orders because scoring precedes canonical selection.
+    const realDir = path.join(tmp, 'real')
+    const docDir = path.join(tmp, 'doc')
+    await mkdir(realDir, { recursive: true })
+    await mkdir(docDir, { recursive: true })
+    const realFile = path.join(realDir, 'doc')
+    await writeFile(realFile, 'payload')
+    await symlink(realFile, path.join(docDir, 'other.md'), 'file')
+    const realLexical = `${tmp.replace(/\\/g, '/')}/real/doc`
+    const aliasLexical = `${tmp.replace(/\\/g, '/')}/doc/other.md`
+
+    for (const orderedRows of [
+      [aliasLexical, realLexical],
+      [realLexical, aliasLexical]
+    ]) {
+      mockRipgrepResultOnce({
+        exitCode: 0,
+        stdoutChunks: [orderedRows.join('\n') + '\n'],
+        stderr: ''
+      })
+      const results = await listDirectory(tmp, {
+        includeFiles: true,
+        includeDirectories: false,
+        searchPattern: 'doc',
+        maxEntries: 200
+      })
+      expect(results).toContain(realLexical)
+      // The alias basename does not match `doc`, so the exact filename must
+      // outrank it and appear first.
+      expect(results[0]).toBe(realLexical)
+    }
+  })
+
+  it('preserves a trailing carriage-return filename via NUL-delimited output', async () => {
+    // Non-blocking regression: a valid POSIX name ending in `\r`
+    // (`sub/report.md\r`) must round-trip. Newline splitting would confuse
+    // the trailing `\r` with a CRLF ending; NUL-delimited output preserves it.
+    const crRow = `${tmp.replace(/\\/g, '/')}/sub/report.md\r`
+    mockRipgrepResultOnce({ exitCode: 0, stdoutChunks: [`${crRow}\0`], stderr: '' })
+
+    const results = await listDirectory(tmp, {
+      includeFiles: true,
+      includeDirectories: false,
+      searchPattern: 'report',
+      maxEntries: 200
+    })
+    expect(results).toContain(crRow)
   })
 
   it('does not fuzzy-match candidates through the absolute search-root prefix', async () => {

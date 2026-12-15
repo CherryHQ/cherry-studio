@@ -80,16 +80,14 @@ const EXCLUDED_DIRS = new Set([
 // fuzzy-search contracts).
 //
 // Fuzzy file search consumes ripgrep output as a stream instead of buffering
-// it: non-matching rows are discarded as they arrive, and only the first
-// matching lexical path per canonical target is scored. Nested directory
+// it: non-matching rows are discarded as they arrive, and only the
+// best-scoring lexical path per canonical target is kept. Nested directory
 // aliases can make `--follow` emit tens of thousands of rows for one file;
-// once alias duplicates for already-kept targets exceed this bound,
-// consumption stops (the child is killed) so a pathological workspace cannot
-// stall the main process. Distinct matches are not cut at this bound — the
-// separate, much higher distinct-match bound is only a last-resort safety
-// valve against unbounded scoring work.
-const MAX_ALIAS_DUPLICATE_FUZZY_MATCHES = 5000
-const MAX_DISTINCT_FUZZY_MATCHES = 50000
+// duplicates are skipped (counted for diagnostics) but consumption always
+// continues so unrelated distinct matches emitted later are never lost. All
+// eligible distinct matches are examined and ranked globally; the caller's
+// maxEntries slice retains the bounded top results for capped calls while
+// uncapped calls preserve everything.
 
 // Ripgrep exit code 2 with empty stdout is ambiguous: it covers both
 // recoverable link traversal errors (dangling symlink ENOENT, ELOOP cycles)
@@ -255,8 +253,16 @@ interface RipgrepStreamResult {
  * Streaming variant of `executeRipgrep` for fuzzy file search. Rows are
  * handed to `onLine` as they arrive (stdout is never buffered whole); when
  * `onLine` returns `false` the child is killed and no further rows are
- * consumed, bounding work on alias-amplified output. A kill initiated here
- * resolves with `stoppedEarly: true` instead of rejecting on the signal.
+ * consumed. Callers preserve correctness by always continuing (returning
+ * `true`) so late distinct matches are never lost; the kill path exists only
+ * as a safety valve. A kill initiated here resolves with
+ * `stoppedEarly: true` instead of rejecting on the signal.
+ *
+ * Output is NUL-delimited when `--null` is passed (see `searchFuzzyFiles`):
+ * splitting preserves a trailing `\r` that is part of a valid POSIX filename
+ * (e.g. `sub/report.md\r`). Newline splitting is also accepted for
+ * backward-compat test doubles; no `\r` stripping is performed so the
+ * complete filename round-trips through `stat`.
  */
 async function executeRipgrepStreaming(
   args: string[],
@@ -281,7 +287,11 @@ async function executeRipgrepStreaming(
 
     const handleLine = (rawLine: string): void => {
       if (stopped) return
-      const line = rawLine.replace(/\r$/, '')
+      // Preserve the complete filename: do not strip a trailing `\r` — it
+      // may be part of a valid POSIX name (`sub/report.md\r`). Ripgrep
+      // `--null` (NUL-delimited) output never carries CRLF, and plain
+      // `--files` emits LF only even on Windows, so no stripping is needed.
+      const line = rawLine
       if (onLine(line) === false) {
         stopped = true
         pending = ''
@@ -290,17 +300,23 @@ async function executeRipgrepStreaming(
       }
     }
 
+    const consumePending = (): void => {
+      // Accept both NUL (`--null`, production) and LF (legacy test doubles)
+      // delimiters. The earliest delimiter wins so mixed streams still split.
+      let delim = pending.search(/[\n\0]/)
+      while (delim >= 0) {
+        const line = pending.slice(0, delim)
+        pending = pending.slice(delim + 1)
+        handleLine(line)
+        if (stopped) return
+        delim = pending.search(/[\n\0]/)
+      }
+    }
+
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
       if (stopped) return
       pending += chunk
-      let newline = pending.indexOf('\n')
-      while (newline >= 0) {
-        const line = pending.slice(0, newline)
-        pending = pending.slice(newline + 1)
-        handleLine(line)
-        if (stopped) return
-        newline = pending.indexOf('\n')
-      }
+      consumePending()
     })
 
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
@@ -601,9 +617,12 @@ function parseRipgrepPaths(output: string, rootPath: string): string[] {
   // into tens of thousands of rows; collapsing exact duplicates before
   // scoring bounds some of that work without dropping eligible candidates
   // (see directory-tree/fuzzy-search contracts — no pre-ranking truncation).
+  // Split on both LF and NUL so `--null` streams and legacy newline output
+  // both parse; resolution uses the full line so a trailing `\r` that belongs
+  // to the filename survives the `stat` round trip.
   const seen = new Set<string>()
   const out: string[] = []
-  for (const line of output.split('\n')) {
+  for (const line of output.split(/[\n\0]/)) {
     if (!line.trim()) continue
     const resolved = path.resolve(rootPath, line).replace(/\\/g, '/')
     if (seen.has(resolved)) continue
@@ -644,26 +663,27 @@ function scoreFuzzyPaths(
   query: string,
   isDirectory: boolean
 ): ScoredSearchEntry[] {
-  // Keep only the first matching lexical path per canonical target: nested
+  // Keep only the best-scoring lexical path per canonical target: nested
   // aliases otherwise flood the ranking with the same target under many
-  // names. Deduplication runs after the fuzzy filter, so a query that only
-  // matches through an alias name still keeps that alias path.
-  const seenCanonical = new Set<string>()
+  // names. Scoring runs before canonical selection so an exact filename
+  // (`real/doc`) wins over an alias path whose basename does not match
+  // (`doc/other.md`), regardless of enumeration order. Deduplication runs
+  // after the fuzzy filter, so a query that only matches through an alias
+  // name still keeps that alias path. Ties break by lexical path order for
+  // determinism across enumeration orders.
+  const bestByCanonical = new Map<string, ScoredSearchEntry>()
   const parentCache = new Map<string, string>()
-  return paths
-    .map((entryPath) => ({ entryPath, relativePath: path.relative(resolvedPath, entryPath).replace(/\\/g, '/') }))
-    .filter(({ relativePath }) => isFuzzyMatch(relativePath, query))
-    .filter(({ entryPath }) => {
-      const key = canonicalCandidateKey(entryPath, parentCache)
-      if (seenCanonical.has(key)) return false
-      seenCanonical.add(key)
-      return true
-    })
-    .map(({ entryPath, relativePath }) => ({
-      path: entryPath,
-      isDirectory,
-      score: getFuzzyMatchScore(relativePath, query)
-    }))
+  for (const entryPath of paths) {
+    const relativePath = path.relative(resolvedPath, entryPath).replace(/\\/g, '/')
+    if (!isFuzzyMatch(relativePath, query)) continue
+    const key = canonicalCandidateKey(entryPath, parentCache)
+    const score = getFuzzyMatchScore(relativePath, query)
+    const existing = bestByCanonical.get(key)
+    if (!existing || score > existing.score || (score === existing.score && entryPath < existing.path)) {
+      bestByCanonical.set(key, { path: entryPath, isDirectory, score })
+    }
+  }
+  return Array.from(bestByCanonical.values())
 }
 
 function compareScoredSearchEntries(a: ScoredSearchEntry, b: ScoredSearchEntry): number {
@@ -674,20 +694,23 @@ function compareScoredSearchEntries(a: ScoredSearchEntry, b: ScoredSearchEntry):
 
 async function searchFuzzyFiles(resolvedPath: string, options: ResolvedOptions): Promise<ScoredSearchEntry[]> {
   if (!options.includeFiles) return []
-  const args = ['--no-require-git', ...buildRipgrepBaseArgs(options)]
+  // `--null` (NUL-delimited paths) preserves a trailing `\r` that is part of
+  // a valid POSIX filename; newline splitting would otherwise confuse it with
+  // a CRLF line ending (see `executeRipgrepStreaming`).
+  const args = ['--no-require-git', '--null', ...buildRipgrepBaseArgs(options)]
   const query = options.searchPattern
-  const collected: ScoredSearchEntry[] = []
-  const seenCanonical = new Set<string>()
+  const bestByCanonical = new Map<string, ScoredSearchEntry>()
   const parentCache = new Map<string, string>()
   let duplicateMatches = 0
   let sawAnyLine = false
 
   // Consume ripgrep output as a stream: filter and score rows as they
-  // arrive, keep only the first matching path per canonical target, and stop
-  // consuming once alias duplicates for already-kept targets pass
-  // `MAX_ALIAS_DUPLICATE_FUZZY_MATCHES` (see constants). Non-matching rows
-  // never count toward the stop, so an exact match emitted after thousands
-  // of non-matching rows is still found.
+  // arrive, keeping only the best-scoring path per canonical target.
+  // Duplicates are skipped but consumption always continues so unrelated
+  // distinct matches emitted later are never lost (no pre-ranking
+  // truncation — see the distinct-match and global-scoring contracts).
+  // Non-matching rows never count toward the duplicate tally, so an exact
+  // match emitted after thousands of non-matching rows is still found.
   const result = await executeRipgrepStreaming(args, resolvedPath, (line) => {
     if (!line.trim()) return true
     sawAnyLine = true
@@ -695,22 +718,26 @@ async function searchFuzzyFiles(resolvedPath: string, options: ResolvedOptions):
     const relativePath = path.relative(resolvedPath, entryPath).replace(/\\/g, '/')
     if (!isFuzzyMatch(relativePath, query)) return true
     const key = canonicalCandidateKey(entryPath, parentCache)
-    if (seenCanonical.has(key)) {
+    const score = getFuzzyMatchScore(relativePath, query)
+    const existing = bestByCanonical.get(key)
+    if (existing) {
       duplicateMatches++
-      return duplicateMatches < MAX_ALIAS_DUPLICATE_FUZZY_MATCHES
+      if (score > existing.score || (score === existing.score && entryPath < existing.path)) {
+        bestByCanonical.set(key, { path: entryPath, isDirectory: false, score })
+      }
+      return true
     }
-    seenCanonical.add(key)
-    collected.push({
+    bestByCanonical.set(key, {
       path: entryPath,
       isDirectory: false,
-      score: getFuzzyMatchScore(relativePath, query)
+      score
     })
-    return collected.length < MAX_DISTINCT_FUZZY_MATCHES
+    return true
   })
 
   if (result.stoppedEarly) {
     logger.warn('Ripgrep fuzzy search stopped early on alias-amplified output; keeping collected matches', {
-      collected: collected.length,
+      collected: bestByCanonical.size,
       duplicateMatches
     })
   } else {
@@ -722,7 +749,7 @@ async function searchFuzzyFiles(resolvedPath: string, options: ResolvedOptions):
       stderr: result.stderr
     })
   }
-  return collected
+  return Array.from(bestByCanonical.values())
 }
 
 async function searchFuzzyDirectories(resolvedPath: string, options: ResolvedOptions): Promise<ScoredSearchEntry[]> {
