@@ -116,15 +116,27 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
     if (!session.workspace?.path) throw new Error('Session has no working directory')
   }
   async connect(input: AgentRuntimeConnectInput) {
-    const { connect, target } = await this.prepareConnection(input).catch((error: unknown) => {
+    let released = false
+    const { connect, target } = await this.prepareConnection({
+      ...input,
+      onStartupReleased: () => {
+        released = true
+      }
+    }).catch((error: unknown) => {
       input.onStartupReleased?.()
       throw error
     })
     try {
-      return await connect(target)
+      try {
+        return await connect(target)
+      } catch (error) {
+        if (target.kind !== 'resume' || !(error instanceof LocalAgentSessionRestoreError)) throw error
+        released = false
+        return await connect({ ...target, kind: 'new', replaces: target.context })
+      }
     } catch (error) {
-      if (target.kind !== 'resume' || !(error instanceof LocalAgentSessionRestoreError)) throw error
-      return connect({ ...target, kind: 'new', replaces: target.context })
+      if (released) input.onStartupReleased?.()
+      throw error
     }
   }
 

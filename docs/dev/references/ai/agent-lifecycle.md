@@ -178,8 +178,8 @@ root, outside reclaimable system workspaces. Registration precedes storage use; 
 scope/context cleanup releases it. A restart loads unresolved records before reclaim and
 keeps them protected without restoring processes. Preparation-only records expire on restart
 because their filesystem work ran in the old process. Native launches have separate records.
-Claude warm queries acquire a runtime record before preparation and keep it until disposal
-or handoff to an already protected connection. A failed close keeps its record available
+Claude warm queries acquire a runtime record before preparation and keep it until CLI exit
+or handoff to an already protected connection. SDK disposal alone does not confirm exit. A failed close keeps its record available
 for retry. Runtime records use the effective working directory, including plugin environments.
 Missing PIDs and an unreadable journal
 cannot authorize reclaim. Automatic system-workspace reclaim waits while any profile
