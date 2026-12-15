@@ -12,7 +12,7 @@ Agent terminals skip Bash startup files and PowerShell profiles. Agent commands 
 
 For Agent-submitted blocks, managed Bash, Zsh and PowerShell consume pending input before returning to the editor. The shell emits a fresh drain challenge and the Host ends input admission for that block before writing the delimiter. The shell discards through that delimiter and exits if the handshake fails. Without this integration, Agent raw input is unavailable. Users can take control and type directly.
 
-Bash allows automatic submission only when Readline binds both Enter and Ctrl-J to `accept-line` and reports no keyboard macros. A macro can invoke `operate-and-get-next` and prefill history. If either query fails, the shell remains interactive and automatic submission stays disabled.
+Bash allows automatic submission only when Readline binds all 95 printable ASCII keys to `self-insert`, binds Enter and Ctrl-J to `accept-line` and reports no keyboard macros. A printable key sequence or macro can invoke `operate-and-get-next` and prefill history. If either query fails, the shell remains interactive and automatic submission stays disabled.
 
 In user terminals, Bash loads the user's `.bashrc` before adding its prompt and DEBUG hooks. PowerShell loads its profiles and retains its existing prompt and PSReadLine configuration. Other shells start with their own configuration and remain user-interactive; without a supported integration their shell state stays unknown, so Agent command submission is refused.
 

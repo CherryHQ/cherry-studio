@@ -660,6 +660,8 @@ export class TerminalHost {
         (event) => this.shellEvent(resource, event),
         (challenge) => {
           if (!resource.guardedInput || resource.state.cleanup !== 'none') return
+          // The program has returned. Unsent VT replies from its output must never reach the next editor.
+          resource.replies = ''
           resource.guardedInput = false
           // Fence new Agent writes before appending the delimiter behind all accepted input.
           resource.state.shellFacts = { kind: 'unknown' }

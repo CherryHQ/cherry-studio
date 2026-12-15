@@ -28,11 +28,15 @@ __cherry_prompt() {
   __cherry_sequence=$((__cherry_sequence + 1))
   local cwd=$PWD
   case $OSTYPE in msys*|cygwin*) cwd=$(cygpath -w -- "$PWD");; esac
-  # A Readline macro can invoke operate-and-get-next even with both Enter bindings intact.
+  # Printable prefixes can dispatch operate-and-get-next even when both Enter bindings are intact.
   local bindings macros accept=
-  if bindings=$(builtin bind -q accept-line 2>/dev/null) &&
-     [[ $bindings == *'"\C-m"'* && $bindings == *'"\C-j"'* ]] &&
-     macros=$(builtin bind -s 2>/dev/null) && [[ -z $macros ]]; then
+  if bindings=$(builtin bind -p 2>/dev/null) &&
+     macros=$(builtin bind -s 2>/dev/null) && [[ -z $macros ]] &&
+     LC_ALL=C command awk '
+       /^"([ -~]|\\["\\])": self-insert$/ { printable++ }
+       /^"\\C-[jm]": accept-line$/ { enter++ }
+       END { exit !(printable == 95 && enter == 2) }
+     ' <<< "$bindings"; then
     accept=';accept-line'
   fi
   printf '\033]633;Cherry;%s;%s;P;%s;%s%s\007' "$__cherry_token" "$__cherry_sequence" "$result" "$(printf '%s' "$cwd" | base64 | tr -d '\r\n')" "$accept"

@@ -16,6 +16,7 @@ import {
   type TerminalCommand,
   type TerminalResourceState
 } from '../../contracts'
+import { ShellIntegration } from '../ShellIntegration'
 import { TerminalHost } from '../TerminalHost'
 
 const root = process.cwd()
@@ -322,6 +323,28 @@ describe.skipIf(process.platform === 'win32').each([
             await waitForHost(() => expect(state().command?.status).toBe('completed'))
             expect(output()).toContain('leftover:False')
           } else {
+            if (shell === 'bash') {
+              // Deliver the query and the shell's drain challenge in one PTY read.
+              const push = ShellIntegration.prototype.push
+              let pending = Buffer.alloc(0)
+              const grouped = vi
+                .spyOn(ShellIntegration.prototype, 'push')
+                .mockImplementation(function (this: ShellIntegration, data, output) {
+                  pending = Buffer.concat([pending, data])
+                  if (!pending.includes(';D;') || pending.at(-1) !== 7) return
+                  grouped.mockRestore()
+                  push.call(this, pending, output)
+                })
+              try {
+                await command("printf '\\033[5n'", 'grouped-query')
+                await waitForHost(() =>
+                  expect(state().command).toMatchObject({ id: 'grouped-query', status: 'completed' })
+                )
+                expect(state().editor?.kind).toBe('empty')
+              } finally {
+                grouped.mockRestore()
+              }
+            }
             await command("printf '\\033[5n'; sleep 0.4", 'status-query')
             await waitForHost(() => expect(state().command).toMatchObject({ id: 'status-query', status: 'completed' }))
             expect(state().editor?.kind).toBe('empty')
@@ -614,20 +637,32 @@ describe.skipIf(process.platform === 'win32').each([
               expect(next?.kind === 'prompt' && next.revision > before.revision).toBe(true)
             })
           }
+          const expectRecallBlocked = async (expected: string) => {
+            const recalled = state().shellFacts
+            if (recalled?.kind !== 'prompt' || repeat.command.kind !== 'rerun')
+              throw new Error('Missing recalled prompt')
+            expect(output()).toContain(expected + '\r\n')
+            expect(
+              await item.run({
+                ...repeat.command,
+                promptRevision: recalled.revision,
+                draftRevision: state().editor!.revision
+              })
+            ).toEqual({ kind: 'rejected', reason: 'busy' })
+          }
+          await typeLine(
+            "\x15bind '\"Z\": previous-history'; bind '\"X\\C-m\": operate-and-get-next'; history -s 'echo BOUND'; history -s 'echo SECOND'\r"
+          )
+          await typeLine('ZZX\r')
+          await expectRecallBlocked('BOUND')
+          await typeLine('\x15bind \'"\\132": self-insert\'; bind \'"\\130": self-insert\'\r')
+          await typeLine(':\r')
+          expect(state().editor?.kind).toBe('empty')
           await typeLine(
             "\x15bind '\"q\\C-m\":\"\\C-p\\C-p\\C-o\"'; history -s 'echo FIRST'; history -s 'echo SECOND'\r"
           )
           await typeLine('q\r')
-          const recalled = state().shellFacts
-          if (recalled?.kind !== 'prompt') throw new Error('Missing recalled prompt')
-          expect(output()).toContain('FIRST\r\n')
-          expect(
-            await item.run({
-              ...repeat.command,
-              promptRevision: recalled.revision,
-              draftRevision: state().editor!.revision
-            })
-          ).toEqual({ kind: 'rejected', reason: 'busy' })
+          await expectRecallBlocked('FIRST')
         }
         if (shell === 'zsh') {
           await waitForHost(() => expect(state().editor?.kind).toBe('empty'))
