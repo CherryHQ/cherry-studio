@@ -1,6 +1,7 @@
 import { APICallError, RetryError } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { generateImage as aiCoreGenerateImage } from '@cherrystudio/ai-core'
 import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
@@ -8,7 +9,7 @@ import { AgentSessionForkError } from '@main/ai/runtime/fork/checkpoint'
 import { AiStreamAdmissionError } from '@main/ai/streamManager'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { aiErrorCodes, aiErrorDetail } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
 const {
@@ -413,6 +414,66 @@ describe('aiHandlers', () => {
     expect(aiService.runImageRequest).toHaveBeenCalledWith('r1', payload)
     expect(result).toBe(out)
   })
+
+  it.each([504, 503])(
+    'preserves the safe terminal status after real image SDK retries (terminal %s)',
+    async (status) => {
+      const secret = 'test-only-private-provider-detail'
+      const onFetch = vi.fn(async () =>
+        Response.json(
+          { error: { message: 'Provider unavailable' }, trace: secret },
+          { status, headers: { 'retry-after': '0', 'x-fixture-private': secret } }
+        )
+      )
+      if (status === 503) {
+        onFetch.mockResolvedValueOnce(
+          Response.json(
+            { error: { message: 'Gateway timeout' } },
+            {
+              status: 504,
+              headers: { 'retry-after': '0' }
+            }
+          )
+        )
+      }
+      aiService.runImageRequest.mockImplementationOnce(() =>
+        aiCoreGenerateImage(
+          'openai-compatible',
+          {
+            name: 'fixture',
+            baseURL: 'https://image-fixture.invalid/v1',
+            apiKey: 'fixture-only',
+            fetch: onFetch
+          },
+          { model: 'test-image', prompt: secret, maxRetries: 2, onProviderCallStart: () => () => undefined }
+        )
+      )
+      const outcome: unknown = await aiHandlers['ai.image.generate'](
+        {
+          requestId: 'image-timeout',
+          payload: {
+            uniqueModelId: 'fixture::test-image',
+            prompt: secret,
+            paramValues: {},
+            cleanupPolicy: 'delete_when_unreferenced'
+          }
+        },
+        ctx
+      ).catch((error: unknown) => error)
+      expect(onFetch).toHaveBeenCalledTimes(3)
+      expect(outcome).toBeInstanceOf(IpcError)
+      if (!(outcome instanceof IpcError)) throw new Error('Expected the AI IPC error envelope')
+      const envelope = structuredClone(outcome.toJSON())
+      const detail = aiErrorDetail(IpcError.fromJSON(envelope))
+      expect(detail).toMatchObject({
+        name: 'AI_RetryError',
+        reason: 'maxRetriesExceeded',
+        lastError: { name: 'AI_APICallError', statusCode: status, responseBody: null, responseHeaders: null },
+        errors: [{ statusCode: 504 }, { statusCode: status }, { statusCode: status }]
+      })
+      expect(JSON.stringify(envelope)).not.toContain(secret)
+    }
+  )
 
   it('abort_image delegates to AiService.abortRequest and resolves void', async () => {
     const result = await aiHandlers['ai.image.abort']({ requestId: 'r1' }, ctx)
