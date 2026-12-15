@@ -96,8 +96,9 @@ describe('canonicalGenerate', () => {
     const support: ImageGenerationSupport = {
       modes: { generate: { supports: { size: { type: 'enum', options: ['1024x1024'], default: '1024x1024' } } } }
     }
-    await canonicalGenerate(makeInput({}, { model: 'dall-e-3', providerId: 'openai' }), { support })
+    const result = await canonicalGenerate(makeInput({}, { model: 'dall-e-3', providerId: 'openai' }), { support })
     expect(lastGenerateCall().paramValues.size).toBe('1024x1024')
+    expect(result.requestedSize).toBe('1024x1024')
   })
 
   it('rejects a DMXAPI preset before provider checking', async () => {
@@ -179,21 +180,24 @@ describe('canonicalGenerate', () => {
   })
 
   it('composes the customSize widget trio into size and drops the companions', async () => {
-    await canonicalGenerate(makeInput({ size: 'custom', customSize_width: 512, customSize_height: 768 }))
+    const result = await canonicalGenerate(makeInput({ size: 'custom', customSize_width: 512, customSize_height: 768 }))
 
     const call = lastGenerateCall()
     expect(call.paramValues.size).toBe('512x768')
+    expect(result.requestedSize).toBe('512x768')
     expect(call.paramValues).not.toHaveProperty('customSize_width')
     expect(call.paramValues).not.toHaveProperty('customSize_height')
   })
 
   it("carries the 'auto' size sentinel through to paramValues untouched", async () => {
-    await canonicalGenerate(makeInput({ size: 'auto' }))
+    const result = await canonicalGenerate(makeInput({ size: 'auto' }))
+    expect(result.requestedSize).toBeUndefined()
     expect(lastGenerateCall().paramValues.size).toBe('auto')
   })
 
   it('drops size when the custom width/height pair is incomplete', async () => {
-    await canonicalGenerate(makeInput({ size: 'custom', customSize_width: 512 }))
+    const result = await canonicalGenerate(makeInput({ size: 'custom', customSize_width: 512 }))
+    expect(result.requestedSize).toBeUndefined()
     expect(lastGenerateCall().paramValues).not.toHaveProperty('size')
   })
 
@@ -289,20 +293,33 @@ describe('canonicalGenerate', () => {
     })
   })
 
+  it.each([
+    [{ imageResolution: '2K' }, '2K'],
+    [{ aspectRatio: 'ASPECT_16_9' }, 'ASPECT_16_9'],
+    [{ size: 'auto', imageResolution: '2K', aspectRatio: 'ASPECT_16_9' }, '2K'],
+    [{ size: '1792x1024', imageResolution: '2K', aspectRatio: 'ASPECT_16_9' }, '1792x1024'],
+    [{ imageResolution: 'custom', aspectRatio: '   ' }, undefined]
+  ] as const)('records the first concrete submitted size from %j', async (params, expected) => {
+    const result = await canonicalGenerate(makeInput(params))
+    expect(result.requestedSize).toBe(expected)
+    if (expected) expect(Object.values(lastGenerateCall().paramValues)).toContain(expected)
+  })
+
   it('allows the generate mode without any input image', async () => {
-    await expect(canonicalGenerate(makeInput({}), { mode: 'generate' })).resolves.toEqual([])
+    await expect(canonicalGenerate(makeInput({}), { mode: 'generate' })).resolves.toEqual({ files: [] })
   })
   it('uses automatic GIF frame sizing instead of a stale static-image size', async () => {
     const support = ModelListSchema.parse(modelCatalog).models.find(
       (model) => model.id === 'gpt-image-2-6-flare'
     )?.imageGeneration
-    await canonicalGenerate(
+    const result = await canonicalGenerate(
       makeInput(
         { size: '1024x1024', outputFormat: 'gif', frameCount: 4, frameDurationMs: 200 },
         { providerId: 'openai', model: 'gpt-image-2.6-flare' }
       ),
       { support, mode: 'generate' }
     )
+    expect(result.requestedSize).toBeUndefined()
     expect(lastGenerateCall().paramValues).toMatchObject({
       size: 'auto',
       outputFormat: 'gif',
@@ -368,7 +385,8 @@ describe('Seedream 5.5 request contract', () => {
     })
   })
   it('actually transmits target defaults and preserves explicit true', async () => {
-    await canonicalGenerate(makeInput({}, target))
+    const result = await canonicalGenerate(makeInput({}, target))
+    expect(result.requestedSize).toBe('1K')
     expect(lastGenerateCall().paramValues).toEqual({
       imageResolution: '1K',
       outputFormat: 'jpeg',
@@ -645,11 +663,18 @@ describe('Nano Banana 3 upscale and hard-mask contract', () => {
 
   it('upscales with an empty prompt and only the upscale-mode params, never a mask', async () => {
     const input = makeInput(
-      { aspectRatio: 'ASPECT_16_9', imageResolution: '8K', background: 'transparent', outputFormat: 'svg' },
+      {
+        size: '1792x1024',
+        aspectRatio: 'ASPECT_16_9',
+        imageResolution: '8K',
+        background: 'transparent',
+        outputFormat: 'svg'
+      },
       { providerId: 'gemini', model: 'gemini-nano-banana-3', mode: 'upscale', prompt: '', inputFiles, maskDataUrl }
     )
 
-    await canonicalGenerate(input, { mode: 'upscale', support })
+    const result = await canonicalGenerate(input, { mode: 'upscale', support })
+    expect(result.requestedSize).toBe('8K')
 
     const call = generatePaintingMock.mock.calls.at(-1)?.[0] as CapturedGenerate & { prompt: string; mask?: string }
     expect(call.prompt).toBe('')
