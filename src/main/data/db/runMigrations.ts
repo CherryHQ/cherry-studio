@@ -5,7 +5,7 @@ import { sql } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 
 import { CUSTOM_SQL_STATEMENTS } from './customSqls'
-import { reconcileMigrationChain, restoreMigrationLedger } from './migrationChain'
+import { reconcileMigrationChain, writeMigrationLedger } from './migrationChain'
 import { repairLegacyAgentSessionTrees } from './repairLegacyAgentSessionTrees'
 import type { DbType } from './types'
 
@@ -20,25 +20,18 @@ import type { DbType } from './types'
 export function runMigrations(db: DbType, migrationsFolder: string) {
   // Drizzle only checks the latest timestamp, so validate any fork before running migrations.
   const reconciled = reconcileMigrationChain(db, migrationsFolder)
-  const repairedEdges = repairLegacyAgentSessionTrees(db, migrationsFolder)
-
-  // SQLite ignores foreign_keys changes inside Drizzle's transaction. Disable it first
-  // so dropping a rebuilt parent table cannot cascade-delete its children.
   const enforced = isForeignKeysEnforced(db)
-  db.run(sql.raw('PRAGMA foreign_keys = OFF'))
-  try {
-    migrate(db, { migrationsFolder })
-  } catch (error) {
-    if (reconciled) {
-      try {
-        restoreMigrationLedger(db, reconciled.applied)
-      } catch (restoreError) {
-        throw new Error(`Failed to restore the original migration ledger: ${String(restoreError)}`, { cause: error })
-      }
+  let repairedEdges = 0
+  if (!reconciled) {
+    repairedEdges = repairLegacyAgentSessionTrees(db, migrationsFolder)
+    // SQLite ignores foreign_keys changes inside Drizzle's transaction. Disable it first
+    // so dropping a rebuilt parent table cannot cascade-delete its children.
+    db.run(sql.raw('PRAGMA foreign_keys = OFF'))
+    try {
+      migrate(db, { migrationsFolder })
+    } finally {
+      db.run(sql.raw(`PRAGMA foreign_keys = ${enforced ? 'ON' : 'OFF'}`))
     }
-    throw error
-  } finally {
-    db.run(sql.raw(`PRAGMA foreign_keys = ${enforced ? 'ON' : 'OFF'}`))
   }
 
   // Report dangling references without preventing the user from opening their database.
@@ -47,6 +40,8 @@ export function runMigrations(db: DbType, migrationsFolder: string) {
   for (const statement of CUSTOM_SQL_STATEMENTS) {
     db.run(sql.raw(statement))
   }
+  // Keep the original ledger if validation or custom SQL fails.
+  if (reconciled) writeMigrationLedger(db, reconciled.bundled)
   return { reconciled, repairedEdges, violations }
 }
 

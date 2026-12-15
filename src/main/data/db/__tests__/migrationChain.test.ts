@@ -129,6 +129,75 @@ describe('migration chain reconciliation', () => {
     expect(() => applyMigrations(db, releaseChain)).toThrow(MigrationChainMismatchError)
   })
 
+  it('refuses split references that cannot enforce the bundled composite foreign key', () => {
+    const parent = { tag: '0000_parent', when: 1000, statements: ['CREATE TABLE parent (a, b, PRIMARY KEY (a, b));'] }
+    const fork = writeMigrations(join(tempDir, 'fork'), [
+      parent,
+      {
+        tag: '0001_child',
+        when: 2000,
+        statements: ['CREATE TABLE child (a REFERENCES parent(a), b REFERENCES parent(b));']
+      }
+    ])
+    sqlite.pragma('foreign_keys = OFF')
+    applyMigrations(db, fork)
+    sqlite.pragma('foreign_keys = ON')
+    const before = readAppliedChain(sqlite)
+
+    const release = writeMigrations(join(tempDir, 'release'), [
+      parent,
+      {
+        tag: '0001_child',
+        when: 2000,
+        statements: ['CREATE TABLE child (a, b, FOREIGN KEY (a, b) REFERENCES parent(a, b));']
+      }
+    ])
+
+    expect(() => applyMigrations(db, release)).toThrow(MigrationChainMismatchError)
+    expect(readAppliedChain(sqlite)).toEqual(before)
+  })
+
+  it('refuses a fork whose unique index uses a different collation', () => {
+    const table = { tag: '0000_probe', when: 1000, statements: [PROBE_TABLE] }
+    const fork = writeMigrations(join(tempDir, 'fork'), [
+      table,
+      {
+        tag: '0001_unique',
+        when: 2000,
+        statements: ['CREATE UNIQUE INDEX unique_keep ON probe(keep COLLATE NOCASE);']
+      }
+    ])
+    applyMigrations(db, fork)
+    const before = readAppliedChain(sqlite)
+    const release = writeMigrations(join(tempDir, 'release'), [
+      table,
+      { tag: '0001_unique', when: 2000, statements: ['CREATE UNIQUE INDEX unique_keep ON probe(keep);'] }
+    ])
+
+    expect(() => applyMigrations(db, release)).toThrow(MigrationChainMismatchError)
+    expect(readAppliedChain(sqlite)).toEqual(before)
+  })
+
+  it('keeps the forked ledger when the post-migration foreign key check fails', () => {
+    const fork = writeMigrations(join(tempDir, 'fork'), [
+      {
+        tag: '0000_probe',
+        when: 1000,
+        statements: [PROBE_TABLE, 'CREATE TABLE internal_extension (ref TEXT REFERENCES probe(keep));']
+      }
+    ])
+    sqlite.pragma('foreign_keys = OFF')
+    applyMigrations(db, fork)
+    sqlite.pragma('foreign_keys = ON')
+    const before = readAppliedChain(sqlite)
+    const release = writeMigrations(join(tempDir, 'release'), [
+      { tag: '0000_probe', when: 1000, statements: [PROBE_TABLE] }
+    ])
+
+    expect(() => applyMigrations(db, release)).toThrow(/foreign key mismatch/)
+    expect(readAppliedChain(sqlite)).toEqual(before)
+  })
+
   it('leaves a normal prefix upgrade to drizzle', () => {
     const first = writeMigrations(join(tempDir, 'first'), [
       { tag: '0000_probe', when: 1000, statements: [PROBE_TABLE] }

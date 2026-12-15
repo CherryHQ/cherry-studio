@@ -50,6 +50,15 @@ describe('applyMigrations', () => {
     return staged
   }
 
+  const forkLatestMigration = () => {
+    sqlite
+      .prepare(
+        'UPDATE __drizzle_migrations SET hash = ? WHERE created_at = (SELECT max(created_at) FROM __drizzle_migrations)'
+      )
+      .run('unreleased-build')
+    return readAppliedChain(sqlite)
+  }
+
   const appendMigration = (staged: string, tag: string, statements: string[]): void => {
     const journalPath = join(staged, 'meta', '_journal.json')
     const journal = JSON.parse(readFileSync(journalPath, 'utf-8')) as {
@@ -106,10 +115,7 @@ describe('applyMigrations', () => {
       folderMillis,
       hash
     }))
-    const forked = bundled[Math.floor(bundled.length / 2)]
-    sqlite
-      .prepare('UPDATE __drizzle_migrations SET hash = ? WHERE created_at = ?')
-      .run('unreleased-build', forked.folderMillis)
+    forkLatestMigration()
 
     expect(() => applyMigrations(db, resolveMigrationsPath())).not.toThrow()
 
@@ -119,18 +125,53 @@ describe('applyMigrations', () => {
 
   it('refuses a forked ledger when this build expects schema the database lacks', () => {
     applyMigrations(db, resolveMigrationsPath())
-    const bundled = readMigrationFiles({ migrationsFolder: resolveMigrationsPath() }).map(({ folderMillis, hash }) => ({
-      folderMillis,
-      hash
-    }))
-    const forked = bundled[Math.floor(bundled.length / 2)]
-    sqlite
-      .prepare('UPDATE __drizzle_migrations SET hash = ? WHERE created_at = ?')
-      .run('unreleased-build', forked.folderMillis)
+    const before = forkLatestMigration()
     sqlite.exec('DROP TABLE `diagnostic_report`')
 
     expect(() => applyMigrations(db, resolveMigrationsPath())).toThrow(MigrationChainMismatchError)
-    expect(readAppliedChain(sqlite).some(({ hash }) => hash === 'unreleased-build')).toBe(true)
+    expect(readAppliedChain(sqlite)).toEqual(before)
+  })
+
+  it('preserves the forked ledger when the bundled session head repair has not run', () => {
+    const staged = stageMigrations()
+    const repairFile = '0043_agent_session_head_recovery.sql'
+    const repairSql = readFileSync(join(staged, repairFile), 'utf8')
+    writeFileSync(join(staged, repairFile), 'SELECT 1;')
+    applyMigrations(db, staged)
+    sqlite.exec(`
+      INSERT INTO agent_workspace (id, name, path, type, order_key, created_at, updated_at)
+      VALUES ('work', 'Work', '/work', 'user', 'a0', 1, 1);
+      INSERT INTO agent_session (id, name, workspace_id, order_key, created_at, updated_at, last_activity_at)
+      VALUES ('session', 'Session', 'work', 'a0', 1, 1, 1);
+      INSERT INTO agent_session_message (id, session_id, role, parent_id, data, status, created_at, updated_at)
+      VALUES ('root', 'session', 'root', NULL, '{}', 'success', 1, 1),
+             ('leaf', 'session', 'user', 'root', '{}', 'success', 2, 2);
+    `)
+    const activeNode = sqlite.prepare("SELECT active_node_id FROM agent_session WHERE id = 'session'").pluck()
+    const before = readAppliedChain(sqlite)
+
+    expect(() => applyMigrations(db, resolveMigrationsPath())).toThrow(MigrationChainMismatchError)
+    expect(readAppliedChain(sqlite)).toEqual(before)
+    expect(activeNode.get()).toBeNull()
+
+    sqlite.exec(repairSql)
+    expect(activeNode.get()).toBe('leaf')
+  })
+
+  it.each([
+    ['a unique agent name index', 'CREATE UNIQUE INDEX internal_agent_name ON agent(name)'],
+    [
+      'a trigger blocking agent inserts',
+      "CREATE TRIGGER internal_agent_guard BEFORE INSERT ON agent BEGIN SELECT RAISE(ABORT, 'blocked'); END"
+    ]
+  ])('preserves the forked ledger when the database adds %s', (_constraint, ddl) => {
+    const folder = resolveMigrationsPath()
+    applyMigrations(db, folder)
+    sqlite.exec(ddl)
+    const before = forkLatestMigration()
+
+    expect(() => applyMigrations(db, folder)).toThrow(MigrationChainMismatchError)
+    expect(readAppliedChain(sqlite)).toEqual(before)
   })
 
   it('preserves child rows across a table-recreate migration on a populated database', () => {

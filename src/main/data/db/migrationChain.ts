@@ -2,11 +2,18 @@ import Database from 'better-sqlite3'
 import { sql } from 'drizzle-orm'
 import { readMigrationFiles, type MigrationMeta } from 'drizzle-orm/migrator'
 
+import { CUSTOM_SQL_STATEMENTS } from './customSqls'
 import { isMigrationChainPrefix, readAppliedChain, type AppliedMigration } from './restore/appliedChain'
 import type { DbType } from './types'
 
+const replayedTriggers = new Set(
+  CUSTOM_SQL_STATEMENTS.flatMap((statement) => {
+    const match = /^DROP TRIGGER IF EXISTS (\w+)$/i.exec(statement)
+    return match ? [match[1]] : []
+  })
+)
+
 export interface MigrationReconciliation {
-  /** The forked ledger, kept so the caller can put it back if the migration run fails. */
   applied: AppliedMigration[]
   bundled: AppliedMigration[]
   divergence: number
@@ -39,10 +46,9 @@ export class MigrationChainMismatchError extends Error {
  *
  * A normal prefix relation is left alone (drizzle migrates forward; an
  * ahead-of-code database is skipped by drizzle and already boots). Only a true
- * fork gets reconciled, and only after replaying the bundled chain into an
- * in-memory database proves every object this build expects already exists in
- * the live schema. The rewrite then happens in one transaction and touches only
- * `__drizzle_migrations`.
+ * fork gets reconciled. The live schema must match a replay of the bundled chain,
+ * and the existing ledger must account for migrations with unverifiable data
+ * effects. The caller can then write the reconciled ledger after validation.
  */
 export function reconcileMigrationChain(db: DbType, migrationsFolder: string): MigrationReconciliation | null {
   // The shared DbType alias drops the handle that drizzle() attaches at runtime.
@@ -61,13 +67,32 @@ export function reconcileMigrationChain(db: DbType, migrationsFolder: string): M
   const incompatibility = findIncompatibility(expectedSchema(migrations), readSchema(sqlite))
   if (incompatibility) throw new MigrationChainMismatchError(divergence, incompatibility)
 
-  writeLedger(db, bundled)
+  const appliedByTime = new Map(applied.map((entry) => [entry.folderMillis, entry]))
+  const unverified = bundled.findIndex((entry, index) => {
+    const previous = appliedByTime.get(entry.folderMillis)
+    return (
+      !(previous && isMigrationChainPrefix([previous], [entry])) &&
+      !migrations[index].sql.every(isVerifiableSchemaStatement)
+    )
+  })
+  if (unverified !== -1) {
+    throw new MigrationChainMismatchError(
+      divergence,
+      `data effects of bundled migration ${unverified + 1} are unverified`
+    )
+  }
   return { applied, bundled, divergence }
 }
 
-/** Best-effort undo for a reconcile whose follow-up migrate failed. */
-export function restoreMigrationLedger(db: DbType, chain: readonly AppliedMigration[]): void {
-  writeLedger(db, chain)
+function isVerifiableSchemaStatement(statement: string): boolean {
+  // Only accept additive DDL that can be verified from the resulting schema.
+  const sql = statement.replace(/^\s*(?:(?:--[^\r\n]*|\/\*[\s\S]*?\*\/)\s*)*/, '')
+  return (
+    sql === '' ||
+    /^create\s+table\s+(?:if\s+not\s+exists\s+)?(?:\w+|`[^`]+`|"[^"]+"|\[[^\]]+\])\s*\(/i.test(sql) ||
+    /^create\s+(?:unique\s+)?index\b/i.test(sql) ||
+    /^alter\s+table\s+(?:\w+|`[^`]+`|"[^"]+"|\[[^\]]+\])\s+add\b/i.test(sql)
+  )
 }
 
 function hasMigrationLedger(sqlite: Database.Database): boolean {
@@ -87,7 +112,7 @@ function firstDifference(applied: readonly AppliedMigration[], bundled: readonly
   return shared
 }
 
-function writeLedger(db: DbType, chain: readonly AppliedMigration[]): void {
+export function writeMigrationLedger(db: DbType, chain: readonly AppliedMigration[]): void {
   db.transaction(
     (tx) => {
       tx.run(sql`DELETE FROM __drizzle_migrations`)
@@ -120,7 +145,7 @@ interface IndexShape {
   table: string
   unique: boolean
   partial: boolean
-  keyColumns: string[]
+  columns: { name: string | null; collation: string; descending: boolean }[]
   definition: string | null
 }
 
@@ -128,12 +153,13 @@ interface SchemaSnapshot {
   tables: Map<string, TableShape>
   indexes: IndexShape[]
   views: Map<string, string>
-  triggers: Map<string, string>
+  triggers: Map<string, { table: string; definition: string }>
 }
 
 interface SqliteObjectRow {
   name: string
   type: string
+  tbl_name: string
   sql: string | null
 }
 
@@ -154,6 +180,8 @@ interface ColumnRow {
 }
 
 interface ForeignKeyRow {
+  id: number
+  seq: number
   table: string
   from: string
   to: string | null
@@ -171,6 +199,9 @@ interface IndexListRow {
 interface IndexInfoRow {
   seqno: number
   name: string | null
+  coll: string
+  desc: number
+  key: number
 }
 
 /** Replay the bundled chain into an in-memory database to learn this build's expected schema. */
@@ -179,7 +210,7 @@ function expectedSchema(migrations: readonly MigrationMeta[]): SchemaSnapshot {
   try {
     for (const migration of migrations) {
       for (const statement of migration.sql) {
-        if (statement.trim() !== '') memory.exec(statement)
+        if (statement.trim() !== '') memory.prepare(statement).run()
       }
     }
     return readSchema(memory)
@@ -191,7 +222,7 @@ function expectedSchema(migrations: readonly MigrationMeta[]): SchemaSnapshot {
 function readSchema(sqlite: Database.Database): SchemaSnapshot {
   const objects = sqlite
     .prepare(
-      "SELECT name, type, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name <> '__drizzle_migrations'"
+      "SELECT name, type, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name <> '__drizzle_migrations'"
     )
     .all() as SqliteObjectRow[]
   const objectSql = new Map(objects.map((object) => [object.name, object.sql]))
@@ -202,7 +233,7 @@ function readSchema(sqlite: Database.Database): SchemaSnapshot {
   const tables = new Map<string, TableShape>()
   const indexes: IndexShape[] = []
   const views = new Map<string, string>()
-  const triggers = new Map<string, string>()
+  const triggers: SchemaSnapshot['triggers'] = new Map()
 
   for (const object of objects) {
     if (object.type === 'view') {
@@ -210,7 +241,7 @@ function readSchema(sqlite: Database.Database): SchemaSnapshot {
       continue
     }
     if (object.type === 'trigger') {
-      triggers.set(object.name, normalizeSql(object.sql ?? ''))
+      triggers.set(object.name, { table: object.tbl_name, definition: normalizeSql(object.sql ?? '') })
       continue
     }
     if (object.type !== 'table') continue
@@ -248,11 +279,13 @@ function readColumns(sqlite: Database.Database, table: string): Map<string, Colu
 
 function readForeignKeys(sqlite: Database.Database, table: string): string[] {
   const rows = sqlite.pragma(`foreign_key_list(${quoteIdentifier(table)})`) as ForeignKeyRow[]
-  return rows
-    .map((row) =>
-      `${row.table}|${row.from}|${row.to ?? ''}|${row.on_update}|${row.on_delete}|${row.match}`.toLowerCase()
-    )
-    .sort()
+  return Array.from(Map.groupBy(rows, (row) => row.id).values(), (key) =>
+    JSON.stringify(
+      key
+        .sort((left, right) => left.seq - right.seq)
+        .map((row) => [row.table, row.from, row.to, row.on_update, row.on_delete, row.match])
+    ).toLowerCase()
+  )
 }
 
 function readIndexes(
@@ -262,17 +295,18 @@ function readIndexes(
 ): IndexShape[] {
   const rows = sqlite.pragma(`index_list(${quoteIdentifier(table)})`) as IndexListRow[]
   return rows.map((row) => {
-    const info = (sqlite.pragma(`index_info(${quoteIdentifier(row.name)})`) as IndexInfoRow[]).sort(
-      (left, right) => left.seqno - right.seqno
-    )
-    const keyColumns = info.map((column) => column.name ?? '@expression')
+    const info = sqlite.pragma(`index_xinfo(${quoteIdentifier(row.name)})`) as IndexInfoRow[]
+    const columns = info
+      .filter((column) => column.key === 1)
+      .sort((left, right) => left.seqno - right.seqno)
+      .map((column) => ({ name: column.name, collation: column.coll.toLowerCase(), descending: column.desc === 1 }))
     const definitionSql = objectSql.get(row.name) ?? null
-    const needsDefinition = row.partial === 1 || keyColumns.includes('@expression')
+    const needsDefinition = row.partial === 1 || columns.some((column) => column.name === null)
     return {
       table,
       unique: row.unique === 1,
       partial: row.partial === 1,
-      keyColumns,
+      columns,
       definition: needsDefinition && definitionSql ? normalizeSql(definitionSql) : null
     }
   })
@@ -389,9 +423,14 @@ function findIncompatibility(expected: SchemaSnapshot, actual: SchemaSnapshot): 
     const key = indexKey(index)
     const remaining = actualIndexes.get(key) ?? 0
     if (remaining === 0) {
-      return `index on "${index.table}" (${index.keyColumns.join(', ')}) is missing`
+      return `no matching index on "${index.table}" (${indexColumns(index)})`
     }
     actualIndexes.set(key, remaining - 1)
+  }
+  for (const index of actual.indexes) {
+    if (index.unique && expected.tables.has(index.table) && actualIndexes.get(indexKey(index))) {
+      return `unexpected unique index on "${index.table}" (${indexColumns(index)})`
+    }
   }
 
   for (const [name, expectedSql] of expected.views) {
@@ -399,10 +438,19 @@ function findIncompatibility(expected: SchemaSnapshot, actual: SchemaSnapshot): 
     if (actualSql === undefined) return `view "${name}" is missing`
     if (actualSql !== expectedSql) return `view "${name}" is defined differently`
   }
-  for (const [name, expectedSql] of expected.triggers) {
-    const actualSql = actual.triggers.get(name)
-    if (actualSql === undefined) return `trigger "${name}" is missing`
-    if (actualSql !== expectedSql) return `trigger "${name}" is defined differently`
+  for (const [name, expectedTrigger] of expected.triggers) {
+    const actualTrigger = actual.triggers.get(name)
+    if (!actualTrigger) return `trigger "${name}" is missing`
+    if (actualTrigger.definition !== expectedTrigger.definition) return `trigger "${name}" is defined differently`
+  }
+  for (const [name, trigger] of actual.triggers) {
+    if (
+      expected.tables.has(trigger.table) &&
+      !expected.triggers.has(name) &&
+      !replayedTriggers.has(name.toLowerCase())
+    ) {
+      return `unexpected trigger "${name}" on "${trigger.table}"`
+    }
   }
   return null
 }
@@ -442,7 +490,11 @@ function sameColumn(expected: ColumnShape, actual: ColumnShape): boolean {
 }
 
 function indexKey(index: IndexShape): string {
-  return JSON.stringify([index.table, index.unique, index.partial, index.keyColumns, index.definition])
+  return JSON.stringify([index.table, index.unique, index.partial, index.columns, index.definition])
+}
+
+function indexColumns(index: IndexShape): string {
+  return index.columns.map((column) => column.name ?? '@expression').join(', ')
 }
 
 function sameMultiset(left: readonly string[], right: readonly string[]): boolean {

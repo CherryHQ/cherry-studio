@@ -10,11 +10,11 @@ drizzle 的 SQLite 迁移器只依据一个值决定要执行哪些迁移：`__d
 
 ## Decision
 
-`applyMigrations` 在 `migrate()` 之前运行账本核对。核对读取 `__drizzle_migrations` 中完整的已应用序列，而不仅是末尾。任一方向的前缀关系都交给 drizzle 处理：落后于发布链的数据库正常向前迁移，领先于发布链的数据库已按无操作处理。
+`runMigrations` 在调用 `migrate()` 前检查 `__drizzle_migrations` 中完整的已应用序列。两个方向的前缀关系都由 Drizzle 处理。落后于发布链的数据库正常向前迁移，领先于发布链的数据库保留当前迁移链。
 
-只有真正的分叉才做修复：把随包发布的迁移链重放到内存数据库，并把得到的 schema 与在线 schema 逐项比较——表、列的类型/可空性/默认值/主键、外键、CHECK 约束、索引、视图和触发器。仅当本构建期望的每个对象都已存在，且在线 schema 中没有额外的、`NOT NULL` 又无默认值的列（即本构建永远不会写入的列）时，才把 `__drizzle_migrations` 改写为发布链。改写是一个 immediate 事务，不触碰其他表；若随后的 `migrate()` 抛出，原始账本行会在错误继续传播前恢复。
+遇到分叉时，迁移器将当前数据库结构与在内存中重放发布链得到的结构比较。比较会保留复合外键的分组，以及索引的排序规则和顺序。额外的唯一索引、启动后仍会保留的触发器，以及无默认值的必填列都可能改变写入行为，因此会导致迁移器拒绝该分叉。发布链中没有匹配账本记录的迁移必须仅包含可通过重放验证的新增结构变更。这可以防止尚未执行的数据修复被标记为已完成。
 
-其他任何差异都会在写入之前抛出 `MigrationChainMismatchError`，并报告第一处不同的迁移序号和具体不兼容点。数据库文件保持不变，备份或应用外修复路径仍可处理它。
+不兼容或无法验证的分叉会在写入前抛出 `MigrationChainMismatchError`。通过验证的分叉会跳过 Drizzle，并在外键检查和自定义 SQL 重放成功后，通过一个 immediate 事务仅替换账本。任何一步失败都会保留原账本。
 
 ## Alternatives considered
 
@@ -25,10 +25,10 @@ drizzle 的 SQLite 迁移器只依据一个值决定要执行哪些迁移：`__d
 
 ## Consequences
 
-由内部构建写入、但 schema 已包含发布链效果的数据库可以正常启动，聊天数据得以保留。真正分叉的数据库会以明确、非破坏性的错误失败，而不是抛出难以理解的 SQLite 约束错误。核对只在账本确实分叉时重放一次发布链到内存。它从不修改 schema 对象，因此唯一的持久变化是账本改写。如果新构建要求一个额外且必填的列，它会拒绝缺少该列的分叉，而不是启动后在写入时失败。
+仅涉及可验证结构变更的分叉数据库可以正常启动，并保留聊天数据。存在无法验证的数据迁移或不兼容的写入约束时，迁移器会停止并报告具体差异。只有分叉的账本才会触发内存重放。
 
 ## Verification
 
-- Regression — `migrationChain.test.ts`：压缩后的分叉被判为等价并改写账本且保留既有行；缺少发布链效果的分叉被拒绝且账本不变；缺少必填列的分叉被拒绝；前缀升级与领先于发布链的数据库交给 drizzle 处理。
-- Regression — `applyMigrations.test.ts`：由未发布构建分叉的真实生产迁移链被改写且保持幂等；删除某个发布链表后再次运行会被拒绝，同时保留分叉的账本行。
+- `migrationChain.test.ts` 覆盖压缩后的分叉与前缀兼容性。拆开的复合外键和不同的索引排序规则会导致迁移被拒绝。后续外键检查失败也会保留原账本。
+- `applyMigrations.test.ts` 覆盖生产迁移链分叉后缺少 `0043` 数据修复、存在额外唯一索引或触发器，以及缺表的情况。这些情况会保留原账本。兼容的生产迁移链分叉仍可修复。
 - Regression — `applyMigrations.populated.test.ts`、`restorePromotion.test.ts`、`appliedChain.test.ts`、`LegacyBackupManager.test.ts`、`backupRestoreGate.test.ts` 与 `DbService.restoreApis.test.ts`：既有的迁移、恢复与备份行为不变。

@@ -10,11 +10,11 @@ drizzle's SQLite migrator decides what to run from a single value: the newest `c
 
 ## Decision
 
-`applyMigrations` runs a ledger gate before `migrate()`. The gate reads the complete applied sequence from `__drizzle_migrations`, not just the tip. A prefix relation in either direction is left to drizzle: a database behind the bundled chain migrates forward normally, and a database ahead of it is already handled as a no-op.
+`runMigrations` checks the complete applied sequence from `__drizzle_migrations` before `migrate()`. Drizzle handles prefix relations in either direction. A database behind the bundled chain migrates forward normally. A database ahead of it keeps its current chain.
 
-On a true fork, the bundled chain is replayed into an in-memory database and its resulting schema is compared with the live schema — tables, columns with type/nullability/default/primary key, foreign keys, CHECK constraints, indexes, views, and triggers. Only when every object this build expects already exists, and no extra live column is `NOT NULL` without a default (a column this build never writes), does the gate rewrite `__drizzle_migrations` to the bundled chain. That rewrite is one immediate transaction that touches no other table; if the follow-up `migrate()` throws, the original ledger rows are restored before the error propagates.
+On a fork, the runner compares the live schema with an in-memory replay of the bundled chain. The comparison preserves composite foreign key groups and index collation and order. Unexpected unique indexes, triggers that survive boot, and required columns without defaults can change writes and cause the runner to reject the fork. Any bundled migration without a matching ledger entry must consist of additive schema changes that the replay can verify. This avoids treating an unapplied data repair as complete.
 
-Any other divergence throws `MigrationChainMismatchError` before anything is written, reporting the first differing migration index and the concrete incompatibility. The database file is unchanged, so a backup or the out-of-app repair path can still act on it.
+An incompatible or unverified fork throws `MigrationChainMismatchError` before any writes. A verified fork skips Drizzle and replaces only the ledger in an immediate transaction after foreign key validation and custom SQL replay. A failure in either step preserves the original ledger.
 
 ## Alternatives considered
 
@@ -25,10 +25,10 @@ Any other divergence throws `MigrationChainMismatchError` before anything is wri
 
 ## Consequences
 
-Databases forked by an internal build whose schema already contains the bundled effects start normally, and their chat data is preserved. A genuinely diverged database fails with a specific, non-destructive error instead of an opaque SQLite constraint failure. The gate costs one in-memory replay of the bundled chain, and only when the ledger actually forked. It never alters schema objects, so the only persistent change is the ledger rewrite. A build that adds a required column refuses a fork lacking it rather than booting into write failures.
+Databases with a verifiable schema-only fork start normally and retain their chat data. A fork with an unverified data migration or incompatible write constraints stops with an error that identifies the divergence. The in-memory replay runs only on forks.
 
 ## Verification
 
-- Regression — `migrationChain.test.ts`: a squashed fork is rewritten with existing rows kept, a fork missing bundled effects is refused with its ledger untouched, a fork lacking a required column is refused, and prefix or ahead-of-build databases are left to drizzle.
-- Regression — `applyMigrations.test.ts`: a real production chain forked by an unreleased build is rewritten and stays idempotent, and dropping a bundled table makes the next run refuse while keeping the forked ledger row.
+- `migrationChain.test.ts` covers squashed forks and prefix compatibility. Split composite foreign keys and different index collations cause refusal. A later foreign key check failure preserves the original ledger.
+- `applyMigrations.test.ts` covers a production-chain fork with a missing `0043` data repair, an extra unique index or trigger, and a missing table. These cases retain the original ledger. A compatible production-chain fork still reconciles.
 - Regression — `applyMigrations.populated.test.ts`, `restorePromotion.test.ts`, `appliedChain.test.ts`, `LegacyBackupManager.test.ts`, `backupRestoreGate.test.ts`, and `DbService.restoreApis.test.ts`: existing migration, restore, and backup behavior is unchanged.
