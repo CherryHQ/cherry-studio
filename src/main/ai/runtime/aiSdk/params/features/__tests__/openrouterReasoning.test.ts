@@ -1,25 +1,22 @@
 import { readFileSync } from 'node:fs'
 
 import { createOpenRouter } from '@openrouter/ai-sdk-provider'
-import { setupTestDatabase } from '@test-helpers/db'
 import { generateText, readUIMessageStream, streamText, type ModelMessage, wrapLanguageModel } from 'ai'
 import { expect, it } from 'vitest'
 
 import type { AiRequestContext } from '@cherrystudio/ai-core'
-import { messageService } from '@data/services/MessageService'
-import { topicService } from '@data/services/TopicService'
+import { temporaryChatService } from '@data/services/TemporaryChatService'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { makeModel } from '../../../../../__tests__/fixtures'
 import { toModelMessages } from '../../../../../messages/messageRules'
 import { PersistenceListener } from '../../../../../streamManager/listeners/PersistenceListener'
-import { MessageServiceBackend } from '../../../../../streamManager/persistence/backends/MessageServiceBackend'
+import { TemporaryChatBackend } from '../../../../../streamManager/persistence/backends/TemporaryChatBackend'
 import type { RequestScope } from '../../scope'
 import { conversationStateReplayFeature } from '../conversationStateReplay'
 import { openrouterReasoningFeature } from '../openrouterReasoning'
 
-setupTestDatabase()
 const encryptedReasoningSse = readFileSync(
   new URL('./fixtures/openrouterEncryptedReasoning.sse', import.meta.url),
   'utf8'
@@ -82,33 +79,30 @@ it.each(['generate', 'stream'])(
         reply = message
       }
       if (!reply) throw new Error('Expected an assistant reply')
-      const { id: topicId } = topicService.create({})
-      const {
-        placeholders: [assistant]
-      } = messageService.createUserMessageWithPlaceholders({
-        topicId,
-        userMessage: {
-          mode: 'create',
-          dto: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Question' }] } }
-        },
-        placeholders: [{ role: 'assistant', status: 'pending', data: { parts: [] } }]
+      const { id: topicId } = temporaryChatService.createTopic({ name: 'openrouter-reasoning' })
+      temporaryChatService.appendMessage(topicId, {
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Question' }] }
       })
+      const assistantMessageId = '019606a0-0000-7000-8000-000000000001'
       const persistence = new PersistenceListener({
         topicId,
-        backend: new MessageServiceBackend({ assistantMessageId: assistant.id }),
+        backend: new TemporaryChatBackend({ topicId, messageId: assistantMessageId }),
         onPersistFailed: () => {}
       })
       await persistence.onDone({ status: 'success', finalMessage: reply })
-      const reopened = messageService.getById(assistant.id)
-      expect(reopened.status).toBe('success')
-      expect(reopened.data.parts).toContainEqual(
+      const reopened = temporaryChatService.listMessages(topicId).find((m) => m.id === assistantMessageId)
+      expect(reopened).toBeDefined()
+      expect(reopened!.status).toBe('success')
+      expect(reopened!.data.parts).toContainEqual(
         expect.objectContaining({
           type: 'reasoning',
           text: '',
           providerMetadata: expect.objectContaining({ openrouter: { reasoning_details: [detail] } })
         })
       )
-      messages = await toModelMessages([{ id: reopened.id, role: 'assistant', parts: reopened.data.parts ?? [] }])
+      messages = await toModelMessages([{ id: reopened!.id, role: 'assistant', parts: reopened!.data.parts ?? [] }])
     } else {
       const result = await generateText(first)
       messages = result.response.messages

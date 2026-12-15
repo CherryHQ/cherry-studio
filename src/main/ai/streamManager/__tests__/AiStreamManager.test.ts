@@ -14,7 +14,6 @@ import {
   type MessageProjectionView
 } from '@shared/ai/messageProjection'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { SerializedError } from '@shared/types/error'
 
@@ -91,7 +90,6 @@ class FakeListener implements StreamListener {
 // ── Mocks ───────────────────────────────────────────────────────────
 
 const mockAbortPendingTurn = vi.fn<(sessionId: string, reason: string) => boolean>(() => false)
-const mockGetMessageById = vi.hoisted(() => vi.fn())
 
 // Real by default (steer continuations reach it through `dispatch()`); a test swaps it to observe admission.
 const mockDispatchStreamRequest = vi.hoisted(() => vi.fn())
@@ -100,13 +98,6 @@ vi.mock('../context/dispatch', async (importOriginal) => {
   mockDispatchStreamRequest.mockImplementation(actual.dispatchStreamRequest)
   return { ...actual, dispatchStreamRequest: mockDispatchStreamRequest }
 })
-
-vi.mock('@main/data/services/MessageService', () => ({
-  messageService: {
-    create: vi.fn().mockResolvedValue({ id: 'msg-001' }),
-    getById: mockGetMessageById
-  }
-}))
 
 // Default mock: never-closing stream so the execution loop parks in `reader.read()`
 // and tests can drive terminal state (onExecutionDone / onExecutionError /
@@ -341,7 +332,6 @@ describe('AiStreamManager', () => {
     mockSaveSpans.mockResolvedValue(undefined)
     mockWillContinueTopic.mockReturnValue(false)
     mockAbortPendingTurn.mockReturnValue(false)
-    mockGetMessageById.mockReset()
     sharedCacheStore.clear()
   })
 
@@ -1147,13 +1137,6 @@ describe('AiStreamManager', () => {
 
     it('replaces one terminal execution in place without reordering its live sibling', async () => {
       const topicId = 'retry-topic'
-      mockGetMessageById.mockImplementation((id) => ({
-        id,
-        role: 'assistant',
-        topicId,
-        parentId: 'user-1',
-        siblingsGroupId: 7
-      }))
       const first = mgr.send({
         topicId,
         models: [
@@ -1208,13 +1191,6 @@ describe('AiStreamManager', () => {
 
     it('rejects retry admission when the selected assistant is not in the current live reply group', async () => {
       const topicId = 'unrelated-retry-topic'
-      mockGetMessageById.mockImplementation((id) => ({
-        id,
-        role: 'assistant',
-        topicId,
-        parentId: 'user-1',
-        siblingsGroupId: 7
-      }))
       mgr.send({
         topicId,
         models: [
@@ -1245,52 +1221,10 @@ describe('AiStreamManager', () => {
           liveExecutionChange: { mode: 'replace', parentAnchorId: 'user-1', siblingsGroupId: 7 }
         })
       ).toThrow(aiStreamAdmissionReasons.TARGET_NOT_IN_LIVE_GROUP)
-
-      expect(mgr.inspect(topicId)?.executions).toEqual([
-        expect.objectContaining({ modelId: 'provider-b::model-b', anchorMessageId: 'current-assistant' })
-      ])
-    })
-
-    it('maps a missing persisted reply-group anchor to the live-group admission reason', () => {
-      mockGetMessageById.mockImplementation(() => {
-        throw DataApiErrorFactory.notFound('Message', 'missing-assistant')
-      })
-
-      expect(() =>
-        mgr.admitLiveExecutionChange('missing-anchor-topic', {
-          mode: 'replace',
-          modelId: 'provider-a::model-a',
-          anchorMessageId: 'missing-assistant',
-          parentAnchorId: 'user-1'
-        })
-      ).toThrow(aiStreamAdmissionReasons.TARGET_NOT_IN_LIVE_GROUP)
-    })
-
-    it('propagates database faults while checking a persisted reply-group anchor', () => {
-      const databaseError = new Error('database unavailable')
-      mockGetMessageById.mockImplementation(() => {
-        throw databaseError
-      })
-
-      expect(() =>
-        mgr.admitLiveExecutionChange('database-fault-topic', {
-          mode: 'replace',
-          modelId: 'provider-a::model-a',
-          anchorMessageId: 'assistant-a',
-          parentAnchorId: 'user-1'
-        })
-      ).toThrow(databaseError)
     })
 
     it('admits another failed sibling into a retry stream for the same persisted reply group', async () => {
       const topicId = 'retry-all-topic'
-      mockGetMessageById.mockImplementation((id) => ({
-        id,
-        role: 'assistant',
-        topicId,
-        parentId: 'user-1',
-        siblingsGroupId: 7
-      }))
       mgr.send({
         topicId,
         models: [
@@ -1316,13 +1250,6 @@ describe('AiStreamManager', () => {
 
     it('appends a new model execution after the existing live group without replacing its members', () => {
       const topicId = 'append-topic'
-      mockGetMessageById.mockImplementation((id) => ({
-        id,
-        role: 'assistant',
-        topicId,
-        parentId: 'user-1',
-        siblingsGroupId: 7
-      }))
       mgr.send({
         topicId,
         models: [
@@ -1358,32 +1285,6 @@ describe('AiStreamManager', () => {
         })
       ).toThrow(aiStreamAdmissionReasons.TARGET_NOT_IN_LIVE_GROUP)
 
-      mockGetMessageById.mockImplementationOnce((id) => ({
-        id,
-        role: 'assistant',
-        topicId,
-        parentId: 'another-user',
-        siblingsGroupId: 7
-      }))
-      expect(() =>
-        mgr.send({
-          topicId,
-          models: [
-            {
-              modelId: 'provider-c::model-c',
-              request: { ...req(topicId), messageId: 'assistant-c' }
-            }
-          ],
-          listeners: [],
-          siblingsGroupId: 7,
-          liveExecutionChange: {
-            mode: 'append',
-            groupAnchorMessageId: 'assistant-a',
-            parentAnchorId: 'user-1',
-            siblingsGroupId: 7
-          }
-        })
-      ).toThrow(aiStreamAdmissionReasons.TARGET_NOT_IN_LIVE_GROUP)
       expect(mockStreamText).toHaveBeenCalledTimes(2)
 
       const appended = mgr.send({
@@ -1443,13 +1344,6 @@ describe('AiStreamManager', () => {
 
     it('uses the same admission reason during preflight and final live-group handoff', () => {
       const topicId = 'consistent-admission-topic'
-      mockGetMessageById.mockImplementation((id) => ({
-        id,
-        role: 'assistant',
-        topicId,
-        parentId: 'user-1',
-        siblingsGroupId: 7
-      }))
       mgr.send({
         topicId,
         models: [{ modelId: 'provider-a::model-a', request: { ...req(topicId), messageId: 'assistant-a' } }],
@@ -1502,13 +1396,6 @@ describe('AiStreamManager', () => {
         models: [{ modelId: 'provider-a::model-a', request: { ...req(topicId), messageId: 'assistant-a' } }],
         listeners: []
       })
-      mockGetMessageById.mockImplementation((id) => ({
-        id,
-        role: 'assistant',
-        topicId,
-        parentId: 'user-1',
-        siblingsGroupId: 7
-      }))
 
       const result = mgr.send({
         topicId,
@@ -4512,13 +4399,6 @@ describe('AiStreamManager', () => {
           if (remaining === 'persistence' && result.modelId === 'p::b')
             throw new TerminalPersistenceError('write failed')
         }
-        mockGetMessageById.mockImplementation((id) => ({
-          id,
-          role: 'assistant',
-          topicId,
-          parentId: 'user-1',
-          siblingsGroupId: 7
-        }))
         mgr.send({
           topicId,
           isPersistentConversation: true,

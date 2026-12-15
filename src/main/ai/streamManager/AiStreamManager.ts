@@ -26,7 +26,6 @@ import {
   ServicePhase
 } from '@main/core/lifecycle'
 import { agentSessionMessageService } from '@main/data/services/AgentSessionMessageService'
-import { messageService } from '@main/data/services/MessageService'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { isAbortError } from '@main/utils/error'
 import { projectAgentNonTextPart } from '@main/utils/messageOutputProjection'
@@ -246,26 +245,6 @@ const DEFAULT_CONFIG: AiStreamManagerConfig = {
 /** `pending` covers the pre-first-chunk window — don't compare against `'streaming'` alone. */
 function isLiveStatus(status: ActiveStream['status']): boolean {
   return status === 'pending' || status === 'streaming'
-}
-
-function isPersistedReplyGroupAnchor(
-  messageId: string,
-  topicId: string,
-  parentAnchorId: string,
-  siblingsGroupId?: number
-): boolean {
-  try {
-    const message = messageService.getById(messageId)
-    return (
-      message.role === 'assistant' &&
-      message.topicId === topicId &&
-      message.parentId === parentAnchorId &&
-      (siblingsGroupId === undefined || message.siblingsGroupId === siblingsGroupId)
-    )
-  } catch (error) {
-    if (isDataApiNotFoundError(error)) return false
-    throw error
-  }
 }
 
 function toActiveExecution(exec: StreamExecution): ActiveExecution {
@@ -545,9 +524,6 @@ export class AiStreamManager extends BaseService {
   }
 
   protected async onInit(): Promise<void> {
-    // Resolve crash-orphaned PENDING rows before any new stream can be opened — at boot the
-    // in-memory registry is empty, so every still-`pending` assistant row is stale.
-    this.reconcileStalePendingMessages()
     this.markReconciled()
     logger.info('AiStreamManager initialized')
   }
@@ -747,23 +723,6 @@ export class AiStreamManager extends BaseService {
   }
 
   /**
-   * Resolve assistant rows a prior main-process crash left stuck in `pending`. The streaming
-   * loop persists a terminal status only when it settles; if the process died mid-stream the
-   * row stays `pending` forever and the UI shows a frozen "thinking" bubble. Runs once at boot,
-   * before the open handler is registered, so it can never race a freshly created placeholder.
-   */
-  private reconcileStalePendingMessages(): void {
-    try {
-      const staleIds = messageService.findPendingAssistantMessageIds()
-      if (staleIds.length === 0) return
-      logger.info('Reconciling crash-orphaned pending assistant messages', { count: staleIds.length })
-      messageService.markMessagesError(staleIds)
-    } catch (error) {
-      logger.error('Failed to reconcile stale pending messages', { error })
-    }
-  }
-
-  /**
    * Abort every active stream and await the execution-loop promises so
    * persistence completes before exit. Re-broadcasting `onPaused` from
    * here would double-dispatch against the loop's own terminal event and
@@ -815,10 +774,6 @@ export class AiStreamManager extends BaseService {
       return { mode: 'start-new' }
     }
 
-    const targetMessageId = intent.mode === 'append' ? intent.targetMessageId : intent.anchorMessageId
-    if (!isPersistedReplyGroupAnchor(targetMessageId, topicId, intent.parentAnchorId, intent.siblingsGroupId)) {
-      throw new AiStreamAdmissionError(aiStreamAdmissionReasons.TARGET_NOT_IN_LIVE_GROUP)
-    }
     if (!stream || !isLive) return { mode: 'start-new' }
 
     if (intent.mode === 'append') {
@@ -828,18 +783,12 @@ export class AiStreamManager extends BaseService {
       const groupExecution = [...stream.executions.values()].find((candidate) => {
         if (!candidate.anchorMessageId) return false
         if (intent.expectedGroupAnchorMessageId) {
-          if (candidate.anchorMessageId !== intent.expectedGroupAnchorMessageId) return false
-        } else if (intent.siblingsGroupId === undefined) {
-          if (candidate.anchorMessageId !== intent.targetMessageId) return false
-        } else if (candidate.siblingsGroupId !== intent.siblingsGroupId) {
-          return false
+          return candidate.anchorMessageId === intent.expectedGroupAnchorMessageId
         }
-        return isPersistedReplyGroupAnchor(
-          candidate.anchorMessageId,
-          topicId,
-          intent.parentAnchorId,
-          intent.siblingsGroupId
-        )
+        if (intent.siblingsGroupId === undefined) {
+          return candidate.anchorMessageId === intent.targetMessageId
+        }
+        return candidate.siblingsGroupId === intent.siblingsGroupId
       })
       if (!groupExecution?.anchorMessageId) {
         throw new AiStreamAdmissionError(aiStreamAdmissionReasons.TARGET_NOT_IN_LIVE_GROUP)
@@ -854,8 +803,7 @@ export class AiStreamManager extends BaseService {
           candidate.anchorMessageId !== intent.anchorMessageId &&
           candidate.anchorMessageId !== undefined &&
           intent.siblingsGroupId !== undefined &&
-          candidate.siblingsGroupId === intent.siblingsGroupId &&
-          isPersistedReplyGroupAnchor(candidate.anchorMessageId, topicId, intent.parentAnchorId, intent.siblingsGroupId)
+          candidate.siblingsGroupId === intent.siblingsGroupId
       )
       if (!stream.executions.has(intent.modelId) && compatibleExecution?.anchorMessageId) {
         return { mode: 'append-live', groupAnchorMessageId: compatibleExecution.anchorMessageId }

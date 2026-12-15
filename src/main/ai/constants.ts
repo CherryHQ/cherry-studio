@@ -9,10 +9,8 @@ export const CHAT_STREAM_IDLE_TIMEOUT_MS = 120 * 1000 * 60
 export const DEFAULT_MAX_TOKENS = 8192
 
 /**
- * Keep budget for context compaction, shared by both altitudes so they stay in
- * lockstep: turn-start durable compaction (PersistentChatContextProvider) and
- * the in-loop prepareStep hook (inLoopCompaction) keep this fraction of the
- * TRIGGER as recent verbatim turns.
+ * Keep budget for context compaction: the in-loop prepareStep hook
+ * (`inLoopCompaction`) keeps this fraction of the TRIGGER as recent verbatim turns.
  *
  * A fraction of the trigger, not of the window: the trigger is configurable
  * (`contextSettings.compress.thresholdPercent`), and a window-relative keep

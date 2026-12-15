@@ -1,6 +1,4 @@
-// Registers MessageService in the data-service registry (topic purge resolves it).
-import '@data/services/MessageService'
-import { insertAgentSessionMessages, rootRow, setupTestDatabase, seedSessionRoot } from '@test-helpers/db'
+import { insertAgentSessionMessages, setupTestDatabase, seedSessionRoot } from '@test-helpers/db'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { eq } from 'drizzle-orm'
@@ -11,17 +9,14 @@ import { agentChannelTable } from '@data/db/schemas/agentChannel'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { assistantTable } from '@data/db/schemas/assistant'
 import { fileEntryTable } from '@data/db/schemas/file'
-import { chatMessageFileRefTable, paintingFileRefTable } from '@data/db/schemas/fileRelations'
-import { messageTable } from '@data/db/schemas/message'
+import { paintingFileRefTable } from '@data/db/schemas/fileRelations'
 import { paintingTable } from '@data/db/schemas/painting'
-import { topicTable } from '@data/db/schemas/topic'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { jobService } from '@data/services/JobService'
+import { paintingService } from '@data/services/PaintingService'
 import type { JobContext } from '@main/core/job/types'
-import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
 const {
   agentJobsServiceMock,
@@ -145,52 +140,6 @@ describe('trashPurgeJobHandler', () => {
 
   /** Seeds one expired + one recently-trashed + one active row per domain. */
   async function seedWorld() {
-    // --- topics + their messages ---
-    await dbh.db.insert(topicTable).values([
-      { id: 'topic-expired', name: 'expired', orderKey: 'a0', deletedAt: OLD },
-      { id: 'topic-recent', name: 'recent', orderKey: 'a1', deletedAt: RECENT },
-      { id: 'topic-active', name: 'active', orderKey: 'a2' }
-    ])
-    await dbh.db.insert(messageTable).values([
-      rootRow('topic-expired'),
-      {
-        id: 'msg-of-expired-topic',
-        parentId: 'vroot-topic-expired',
-        topicId: 'topic-expired',
-        role: 'user',
-        data: { parts: [] },
-        status: 'success'
-      },
-      rootRow('topic-active'),
-      // Messages are never moved to the Recycle Bin on their own — a live topic's messages must
-      // survive the purge untouched.
-      {
-        id: 'msg-of-active-topic',
-        parentId: 'vroot-topic-active',
-        topicId: 'topic-active',
-        role: 'user',
-        data: { parts: [] },
-        status: 'success'
-      }
-    ])
-    // Attachment refs cascade with their message rows.
-    await seedFileEntry('019606a0-0000-7000-8000-00000000aa01', null)
-    await seedFileEntry('019606a0-0000-7000-8000-00000000aa02', null)
-    await dbh.db.insert(chatMessageFileRefTable).values([
-      {
-        id: 'cmfr-expired-topic',
-        fileEntryId: '019606a0-0000-7000-8000-00000000aa01',
-        sourceId: 'msg-of-expired-topic',
-        role: 'attachment'
-      },
-      {
-        id: 'cmfr-active-msg',
-        fileEntryId: '019606a0-0000-7000-8000-00000000aa02',
-        sourceId: 'msg-of-active-topic',
-        role: 'attachment'
-      }
-    ])
-
     // --- agents + sessions + session messages ---
     await dbh.db.insert(agentTable).values([
       { id: 'agent-live', type: 'claude-code', name: 'live', instructions: 'i', orderKey: 'a0' },
@@ -227,26 +176,6 @@ describe('trashPurgeJobHandler', () => {
       status: 'success'
     })
 
-    // --- assistants ---
-    await dbh.db.insert(assistantTable).values([
-      {
-        id: 'assistant-expired',
-        name: 'expired',
-        emoji: '🌟',
-        settings: DEFAULT_ASSISTANT_SETTINGS,
-        orderKey: 'a0',
-        deletedAt: OLD
-      },
-      {
-        id: 'assistant-recent',
-        name: 'recent',
-        emoji: '🌟',
-        settings: DEFAULT_ASSISTANT_SETTINGS,
-        orderKey: 'a1',
-        deletedAt: RECENT
-      }
-    ])
-
     // --- paintings + output refs ---
     await dbh.db.insert(paintingTable).values([
       { id: 'painting-expired', providerId: 'p', prompt: 'x', orderKey: 'a0', deletedAt: OLD },
@@ -280,7 +209,7 @@ describe('trashPurgeJobHandler', () => {
   it('purges expired rows across all domains, keeps unexpired ones, and fires FK cascades', async () => {
     await seedWorld()
 
-    let expiredTopicRowsAtSweepTime = -1
+    let expiredPaintingRowsAtSweepTime = -1
     let expiredAgentRowsAtScheduleSweepTime = -1
     agentJobsServiceMock.reconcileAgentSchedules.mockImplementation(async () => {
       expiredAgentRowsAtScheduleSweepTime = dbh.db
@@ -293,10 +222,10 @@ describe('trashPurgeJobHandler', () => {
     fileManagerMock.runSweep.mockImplementation(async () => {
       // Captures ordering: by the time the file sweep runs, the DB purge of
       // every domain must already be committed.
-      expiredTopicRowsAtSweepTime = dbh.db
-        .select({ id: topicTable.id })
-        .from(topicTable)
-        .where(eq(topicTable.id, 'topic-expired'))
+      expiredPaintingRowsAtSweepTime = dbh.db
+        .select({ id: paintingTable.id })
+        .from(paintingTable)
+        .where(eq(paintingTable.id, 'painting-expired'))
         .all().length
       return {
         outcome: 'completed',
@@ -312,29 +241,12 @@ describe('trashPurgeJobHandler', () => {
       reclaimed: true,
       retainedReferencedFileCount: 0,
       purged: {
-        topic: 1,
         session: 1,
         agent: 1,
-        assistant: 1,
         painting: 1,
         fileEntry: 1
       }
     })
-
-    // topics: expired gone (with all its messages), recent + active retained
-    expect(allIds(dbh.db.select({ id: topicTable.id }).from(topicTable).all()).sort()).toEqual([
-      'topic-active',
-      'topic-recent'
-    ])
-    const messageIds = allIds(dbh.db.select({ id: messageTable.id }).from(messageTable).all())
-    expect(messageIds).not.toContain('vroot-topic-expired')
-    expect(messageIds).not.toContain('msg-of-expired-topic')
-    // a live topic's messages are never touched by the purge
-    expect(messageIds).toContain('msg-of-active-topic')
-    // chat_message_file_ref rows cascade with their messages, and only those
-    expect(allIds(dbh.db.select({ id: chatMessageFileRefTable.id }).from(chatMessageFileRefTable).all())).toEqual([
-      'cmfr-active-msg'
-    ])
 
     // sessions: expired gone with its messages cascaded, recent retained
     expect(allIds(dbh.db.select({ id: agentSessionTable.id }).from(agentSessionTable).all())).toEqual([
@@ -342,9 +254,8 @@ describe('trashPurgeJobHandler', () => {
     ])
     expect(dbh.db.select().from(agentSessionMessageTable).all()).toEqual([])
 
-    // agents / assistants
+    // agents
     expect(allIds(dbh.db.select({ id: agentTable.id }).from(agentTable).all())).toEqual(['agent-live'])
-    expect(allIds(dbh.db.select({ id: assistantTable.id }).from(assistantTable).all())).toEqual(['assistant-recent'])
 
     // paintings: expired gone with its ref cascaded, recent keeps its ref
     expect(allIds(dbh.db.select({ id: paintingTable.id }).from(paintingTable).all())).toEqual(['painting-recent'])
@@ -362,13 +273,8 @@ describe('trashPurgeJobHandler', () => {
     expect(agentJobsServiceMock.reconcileAgentSchedules).toHaveBeenCalledTimes(1)
     expect(expiredAgentRowsAtScheduleSweepTime).toBe(0)
     expect(fileManagerMock.runSweep).toHaveBeenCalledTimes(1)
-    expect(expiredTopicRowsAtSweepTime).toBe(0)
+    expect(expiredPaintingRowsAtSweepTime).toBe(0)
     expect(ctx.reportProgress).toHaveBeenLastCalledWith(100)
-    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
-      { endpoint: '/topics/:topicId/messages', kind: 'membership' },
-      { endpoint: '/topics/:topicId/tree' },
-      { endpoint: '/messages/:id' }
-    ])
     expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith(
       expect.arrayContaining([
         { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership' },
@@ -379,17 +285,11 @@ describe('trashPurgeJobHandler', () => {
     )
   })
 
-  it('purges domains in RFC §6 order: topic → session → agent → assistant → painting → file entry', async () => {
-    const { topicService } = await import('@data/services/TopicService')
-    const { agentService } = await import('@data/services/AgentService')
-    const { assistantDataService } = await import('@data/services/AssistantService')
-    const { paintingService } = await import('@data/services/PaintingService')
+  it('purges domains in RFC §6 order: session → agent → painting → file entry', async () => {
     const { fileEntryService } = await import('@data/services/FileEntryService')
 
     const serviceSpies = [
-      vi.spyOn(topicService, 'purgeExpiredTx'),
       vi.spyOn(agentService, 'purgeExpiredTx'),
-      vi.spyOn(assistantDataService, 'purgeExpiredTx'),
       vi.spyOn(paintingService, 'purgeExpiredTx'),
       vi.spyOn(fileEntryService, 'purgeExpiredTx')
     ]
@@ -397,9 +297,8 @@ describe('trashPurgeJobHandler', () => {
       await trashPurgeJobHandler.execute(makeCtx({}))
 
       const firstCallOrder = [
-        serviceSpies[0].mock.invocationCallOrder[0],
         agentSessionDeliveryServiceMock.purgeExpiredSessions.mock.invocationCallOrder[0],
-        ...serviceSpies.slice(1).map((spy) => spy.mock.invocationCallOrder[0])
+        ...serviceSpies.map((spy) => spy.mock.invocationCallOrder[0])
       ]
       expect(firstCallOrder.every((order) => order !== undefined)).toBe(true)
       expect(firstCallOrder).toEqual([...firstCallOrder].sort((a, b) => a - b))
@@ -409,60 +308,54 @@ describe('trashPurgeJobHandler', () => {
   })
 
   it('keeps draining a domain in batches until a batch comes back short', async () => {
-    const { topicService } = await import('@data/services/TopicService')
-
     const rows = Array.from({ length: 501 }, (_, i) => ({
-      id: `topic-bulk-${String(i).padStart(4, '0')}`,
-      name: 'bulk',
+      id: `painting-bulk-${String(i).padStart(4, '0')}`,
+      providerId: 'p',
+      prompt: 'bulk',
       orderKey: `a${i}`,
       deletedAt: OLD
     }))
     for (let i = 0; i < rows.length; i += 100) {
-      await dbh.db.insert(topicTable).values(rows.slice(i, i + 100))
+      await dbh.db.insert(paintingTable).values(rows.slice(i, i + 100))
     }
 
-    const spy = vi.spyOn(topicService, 'purgeExpiredTx')
+    const spy = vi.spyOn(paintingService, 'purgeExpiredTx')
     try {
       const result = await trashPurgeJobHandler.execute(makeCtx({}))
 
       // 501 expired rows with batch size 500 → one full batch + one short batch.
       expect(spy).toHaveBeenCalledTimes(2)
-      expect(result).toMatchObject({ skipped: false, purged: expect.objectContaining({ topic: 501 }) })
-      expect(dbh.db.select({ id: topicTable.id }).from(topicTable).all()).toEqual([])
+      expect(result).toMatchObject({ skipped: false, purged: expect.objectContaining({ painting: 501 }) })
+      expect(dbh.db.select({ id: paintingTable.id }).from(paintingTable).all()).toEqual([])
     } finally {
       spy.mockRestore()
     }
   })
 
   it('publishes a committed batch even if the next batch fails', async () => {
-    const { topicService } = await import('@data/services/TopicService')
-
     const rows = Array.from({ length: 500 }, (_, i) => ({
-      id: `topic-partial-${String(i).padStart(4, '0')}`,
-      name: 'partial',
+      id: `painting-partial-${String(i).padStart(4, '0')}`,
+      providerId: 'p',
+      prompt: 'partial',
       orderKey: `a${i}`,
       deletedAt: OLD
     }))
     for (let i = 0; i < rows.length; i += 100) {
-      await dbh.db.insert(topicTable).values(rows.slice(i, i + 100))
+      await dbh.db.insert(paintingTable).values(rows.slice(i, i + 100))
     }
 
-    const purgeExpiredTx = topicService.purgeExpiredTx.bind(topicService)
+    const purgeExpiredTx = paintingService.purgeExpiredTx.bind(paintingService)
     const spy = vi
-      .spyOn(topicService, 'purgeExpiredTx')
+      .spyOn(paintingService, 'purgeExpiredTx')
       .mockImplementationOnce(purgeExpiredTx)
       .mockImplementationOnce(() => {
-        throw new Error('second topic batch failed')
+        throw new Error('second painting batch failed')
       })
     try {
-      await expect(trashPurgeJobHandler.execute(makeCtx({}))).rejects.toThrow('second topic batch failed')
+      await expect(trashPurgeJobHandler.execute(makeCtx({}))).rejects.toThrow('second painting batch failed')
 
-      expect(dbh.db.select({ id: topicTable.id }).from(topicTable).all()).toEqual([])
-      expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
-        { endpoint: '/topics/:topicId/messages', kind: 'membership' },
-        { endpoint: '/topics/:topicId/tree' },
-        { endpoint: '/messages/:id' }
-      ])
+      expect(dbh.db.select({ id: paintingTable.id }).from(paintingTable).all()).toEqual([])
+      expect(notifyDataApiDataChangeMock).toHaveBeenCalled()
     } finally {
       spy.mockRestore()
     }
@@ -556,8 +449,8 @@ describe('trashPurgeJobHandler', () => {
     const result = await trashPurgeJobHandler.execute(ctx)
 
     // DB purge stays committed even though disk reclamation errored.
-    expect(result).toMatchObject({ skipped: false, purged: expect.objectContaining({ topic: 1 }) })
-    expect(allIds(dbh.db.select({ id: topicTable.id }).from(topicTable).all())).not.toContain('topic-expired')
+    expect(result).toMatchObject({ skipped: false, purged: expect.objectContaining({ painting: 1 }) })
+    expect(allIds(dbh.db.select({ id: paintingTable.id }).from(paintingTable).all())).not.toContain('painting-expired')
     // Both sweeps were attempted, and progress still reached 100%.
     expect(fileManagerMock.runSweep).toHaveBeenCalledTimes(1)
     expect(sweepAgentOrphansMock).toHaveBeenCalledTimes(1)
@@ -566,12 +459,14 @@ describe('trashPurgeJobHandler', () => {
 
   it('keeps every row when retention is 0, but still reclaims disk residue', async () => {
     MockMainPreferenceServiceUtils.setPreferenceValue('data.trash.retention_days', 0)
-    await dbh.db.insert(topicTable).values({ id: 'topic-expired', name: 'expired', orderKey: 'a0', deletedAt: OLD })
+    await dbh.db
+      .insert(paintingTable)
+      .values({ id: 'painting-expired', providerId: 'p', prompt: 'expired', orderKey: 'a0', deletedAt: OLD })
 
     const result = await trashPurgeJobHandler.execute(makeCtx({}))
 
     expect(result).toMatchObject({ skipped: true, purged: {} })
-    expect(allIds(dbh.db.select({ id: topicTable.id }).from(topicTable).all())).toEqual(['topic-expired'])
+    expect(allIds(dbh.db.select({ id: paintingTable.id }).from(paintingTable).all())).toEqual(['painting-expired'])
     // Retention 0 disables the row purge only — permanent deletes still strand runtime
     // state, and it would otherwise never be reclaimed.
     expect(fileManagerMock.runSweep).toHaveBeenCalledTimes(1)
@@ -582,25 +477,33 @@ describe('trashPurgeJobHandler', () => {
   it('emptyAll purges previously trashed rows regardless of retention, sparing active rows', async () => {
     // retention 0 would normally disable the purge — emptyAll must override it.
     MockMainPreferenceServiceUtils.setPreferenceValue('data.trash.retention_days', 0)
-    await dbh.db.insert(topicTable).values([
-      { id: 'topic-just-trashed', name: 'fresh trash', orderKey: 'a0', deletedAt: Date.now() - 1000 },
-      { id: 'topic-active', name: 'active', orderKey: 'a1' }
+    await dbh.db.insert(paintingTable).values([
+      {
+        id: 'painting-just-trashed',
+        providerId: 'p',
+        prompt: 'fresh trash',
+        orderKey: 'a0',
+        deletedAt: Date.now() - 1000
+      },
+      { id: 'painting-active', providerId: 'p', prompt: 'active', orderKey: 'a1' }
     ])
 
     const result = await trashPurgeJobHandler.execute(makeCtx({ emptyAll: true }))
 
-    expect(result).toMatchObject({ skipped: false, purged: expect.objectContaining({ topic: 1 }) })
-    expect(allIds(dbh.db.select({ id: topicTable.id }).from(topicTable).all())).toEqual(['topic-active'])
+    expect(result).toMatchObject({ skipped: false, purged: expect.objectContaining({ painting: 1 }) })
+    expect(allIds(dbh.db.select({ id: paintingTable.id }).from(paintingTable).all())).toEqual(['painting-active'])
     expect(fileManagerMock.runSweep).toHaveBeenCalledTimes(1)
   })
 
   it('refuses an unbounded manual purge when its saved job cannot be found', async () => {
-    await dbh.db.insert(topicTable).values({ id: 'keep-trash', name: 'keep', orderKey: 'a0', deletedAt: OLD })
+    await dbh.db
+      .insert(paintingTable)
+      .values({ id: 'keep-trash', providerId: 'p', prompt: 'keep', orderKey: 'a0', deletedAt: OLD })
     const ctx = makeCtx({ emptyAll: true })
     ctx.jobId = 'missing-job-id'
 
     await expect(trashPurgeJobHandler.execute(ctx)).rejects.toThrow('Missing Empty Archive job')
-    expect(allIds(dbh.db.select({ id: topicTable.id }).from(topicTable).all())).toEqual(['keep-trash'])
+    expect(allIds(dbh.db.select({ id: paintingTable.id }).from(paintingTable).all())).toEqual(['keep-trash'])
   })
 
   it('emptyAll with a persisted cutoff spares rows trashed after the confirmation', async () => {
@@ -609,18 +512,18 @@ describe('trashPurgeJobHandler', () => {
     // trashed later require a fresh confirmation.
     MockMainPreferenceServiceUtils.setPreferenceValue('data.trash.retention_days', 0)
     const confirmedAt = Date.now() - 60_000
-    await dbh.db.insert(topicTable).values([
-      { id: 'topic-before-confirm', name: 'old trash', orderKey: 'a0', deletedAt: confirmedAt - 1000 },
-      { id: 'topic-after-confirm', name: 'trashed after relaunch', orderKey: 'a1', deletedAt: confirmedAt + 1000 },
-      { id: 'topic-active', name: 'active', orderKey: 'a2' }
+    await dbh.db.insert(paintingTable).values([
+      { id: 'painting-before-confirm', providerId: 'p', prompt: 'old', orderKey: 'a0', deletedAt: confirmedAt - 1000 },
+      { id: 'painting-after-confirm', providerId: 'p', prompt: 'new', orderKey: 'a1', deletedAt: confirmedAt + 1000 },
+      { id: 'painting-active', providerId: 'p', prompt: 'active', orderKey: 'a2' }
     ])
 
     const result = await trashPurgeJobHandler.execute(makeCtx({ emptyAll: true }, confirmedAt))
 
-    expect(result).toMatchObject({ skipped: false, purged: expect.objectContaining({ topic: 1 }) })
-    expect(allIds(dbh.db.select({ id: topicTable.id }).from(topicTable).all()).sort()).toEqual([
-      'topic-active',
-      'topic-after-confirm'
+    expect(result).toMatchObject({ skipped: false, purged: expect.objectContaining({ painting: 1 }) })
+    expect(allIds(dbh.db.select({ id: paintingTable.id }).from(paintingTable).all()).sort()).toEqual([
+      'painting-active',
+      'painting-after-confirm'
     ])
   })
 
@@ -629,26 +532,17 @@ describe('trashPurgeJobHandler', () => {
     const free = '019606a0-0000-7000-8000-00000000dd02'
     const later = '019606a0-0000-7000-8000-00000000dd03'
     const now = Date.now()
-    await dbh.db.insert(topicTable).values({ id: 'topic-file-holder', name: 'holder', orderKey: 'a0' })
-    await dbh.db.insert(messageTable).values([
-      rootRow('topic-file-holder'),
-      {
-        id: 'message-file-holder',
-        parentId: 'vroot-topic-file-holder',
-        topicId: 'topic-file-holder',
-        role: 'user',
-        data: { parts: [] },
-        status: 'success'
-      }
-    ])
+    await dbh.db
+      .insert(paintingTable)
+      .values({ id: 'painting-file-holder', providerId: 'p', prompt: 'holder', orderKey: 'a0' })
     await seedFileEntry(held, OLD)
     await seedFileEntry(free, OLD)
     await seedFileEntry(later, now)
-    await dbh.db.insert(chatMessageFileRefTable).values({
-      id: 'cmfr-trash-held',
+    await dbh.db.insert(paintingFileRefTable).values({
+      id: 'pfr-trash-held',
       fileEntryId: held,
-      sourceId: 'message-file-holder',
-      role: 'attachment'
+      sourceId: 'painting-file-holder',
+      role: 'output'
     })
 
     const result = await trashPurgeJobHandler.execute(makeCtx({ emptyAll: true }, now))

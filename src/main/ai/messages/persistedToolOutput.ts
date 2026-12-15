@@ -1,15 +1,12 @@
-import { isToolUIPart } from 'ai'
-
 import { application } from '@application'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { fileEntryService } from '@data/services/FileEntryService'
-import { messageService } from '@data/services/MessageService'
 import { loggerService } from '@logger'
 import { childTimelines } from '@main/ai/agentSession/childTimelines'
 import { inflateEntities, isToolOutputBlobEntry, reconstructOutput } from '@main/ai/contextBuild/toolOutputStore'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import type { DeferredToolResultRef, PersistedToolOutput, PersistedToolOutputBlobRef } from '@shared/ai/transport'
-import { blobRefsOf, isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
+import { blobRefsOf, isPersistedToolOutput } from '@shared/ai/transport'
 
 const logger = loggerService.withContext('ai:persistedToolOutput')
 
@@ -42,18 +39,6 @@ export async function findPersistedToolOutput(
         return { found: true, output: await resolvePersistedToolOutput(direct.output) }
       }
       return direct
-    }
-    const message = messageService.getById(messageId)
-    if ('topicId' in message && message.topicId !== topicId) return { found: false }
-    const parts = message.data.parts
-    for (const part of parts ?? []) {
-      if (!isToolUIPart(part) || part.state !== 'output-available') continue
-      if (part.toolCallId !== toolCallId) continue
-      if (isPersistedToolOutput(part.output)) {
-        return { found: true, output: hydrate ? await resolvePersistedToolOutput(part.output) : part.output }
-      }
-      if (isDeferredToolOutput(part.output)) return { found: false }
-      return { found: true, output: part.output }
     }
   } catch (error) {
     // Preserve ai.tool.get_result's miss contract; readable envelopes can still

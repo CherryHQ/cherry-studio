@@ -31,9 +31,8 @@ export function resolveGlobalContextSettings(): EffectiveContextSettings {
 
 /**
  * Resolve effective context settings + compression model for a request.
- * Shared by the agent-params pipeline (in-flight middleware) and dispatch-time
- * durable compaction (PersistentChatContextProvider). Two layers: the globals
- * below, overridden per assistant.
+ * Shared by the agent-params pipeline (in-flight middleware) and Pi Durable. Two
+ * layers: the globals below, overridden per agent.
  */
 export async function resolveRequestContextSettings(
   model: Model,

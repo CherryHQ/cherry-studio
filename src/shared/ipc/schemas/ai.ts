@@ -1068,9 +1068,8 @@ export type AiEventSchemas = {
   'ai.stream.error': StreamErrorPayload
   // Directed `send` to the caller of a streamed one-shot `ai.text.generate`, keyed by its requestId.
   'ai.text.delta': { requestId: string; delta: string }
-  // Auto-rename push (broadcast): a background job renamed a topic / agent session; any
+  // Auto-rename push (broadcast): a background job renamed an agent session; any
   // window showing it should invalidate its cache.
-  'ai.topic.auto_renamed': { topicId: string }
   'ai.agent.session.auto_renamed': { sessionId: string }
   'ai.agent.session.multi_fork.event': MultiModelForkRunEvent
   // Auto-rename failure (broadcastToType Main): a background naming job's summarization call

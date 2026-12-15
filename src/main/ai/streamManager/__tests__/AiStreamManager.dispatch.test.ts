@@ -28,16 +28,6 @@ vi.mock('../context/dispatch', () => ({
   dispatchStreamRequest: mockDispatchStreamRequest
 }))
 
-// Boot-sweep reconcile reads/writes through MessageService.
-const findPendingAssistantMessageIds = vi.fn<() => string[]>(() => [])
-const markMessagesError = vi.fn<(ids: string[]) => void>(() => undefined)
-vi.mock('@main/data/services/MessageService', () => ({
-  messageService: {
-    findPendingAssistantMessageIds: () => findPendingAssistantMessageIds(),
-    markMessagesError: (ids: string[]) => markMessagesError(ids)
-  }
-}))
-
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory()
@@ -78,7 +68,6 @@ describe('AiStreamManager.dispatch — per-topic serialization', () => {
     vi.clearAllMocks()
     dispatchEvents.length = 0
     dispatchResolvers.length = 0
-    findPendingAssistantMessageIds.mockReturnValue([])
     mgr = createManager()
     // onInit resolves the reconcile gate `dispatch` awaits, so these lock tests run normally.
     await runOnInit(mgr)
@@ -156,11 +145,5 @@ describe('AiStreamManager.dispatch — boot reconcile gate', () => {
 
     await settleDispatch(0)
     await dispatchPromise
-  })
-
-  it('flips orphaned pending rows to error during the reconcile sweep', async () => {
-    findPendingAssistantMessageIds.mockReturnValue(['stale-1', 'stale-2'])
-    await runOnInit(mgr)
-    expect(markMessagesError).toHaveBeenCalledWith(['stale-1', 'stale-2'])
   })
 })

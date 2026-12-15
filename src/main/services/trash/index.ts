@@ -1,1 +1,1 @@
-export { TopicArchiveBusyError, TrashService } from './TrashService'
+export { TrashService } from './TrashService'

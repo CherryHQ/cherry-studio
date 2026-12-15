@@ -5,7 +5,6 @@ import type { CreateMessageRequestParamsBase, CreateMessageResult } from '@model
 import {
   type EmbeddingModelUsage,
   type FinishReason,
-  isToolUIPart,
   type JSONValue,
   type LanguageModelUsage,
   type ModelMessage,
@@ -32,13 +31,11 @@ import {
   type MessageRef,
   type SourceSnapshot
 } from '@data/services/AiUsageRecordService'
-import { assistantDataService } from '@data/services/AssistantService'
 import { jobService } from '@data/services/JobService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { loggerService } from '@logger'
 import type { JobHandle } from '@main/core/job/types'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import { messageService } from '@main/data/services/MessageService'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { applyAgentPromptCacheKey } from '@main/features/apiGateway/utils/promptCacheKey'
@@ -680,17 +677,10 @@ export class AiService extends BaseService {
 
   /**
    * Apply a tool-approval decision (`ai.tool.respond_approval`). Input validation happens in the
-   * IpcApi router; `senderWc` is the caller window's WebContents (the MCP continuation streams to
-   * it), resolved by the handler from `ctx.senderId` — `undefined` when no managed window, in which
-   * case the continuation can't be surfaced and we resolve `{ ok: false }`.
+   * IpcApi router; delegates directly to the active Agent Session runtime.
    */
-  async respondToolApproval(
-    payload: AiToolApprovalRespondRequest,
-    senderWc: Electron.WebContents | undefined
-  ): Promise<AiToolApprovalRespondResponse> {
-    // Claude-Agent path: the runtime settles any persisted interaction card, then unblocks
-    // the exact `canUseTool` invocation that issued this approval id.
-    const result = application.get('AgentSessionRuntimeService').respondToolApproval(
+  async respondToolApproval(payload: AiToolApprovalRespondRequest): Promise<AiToolApprovalRespondResponse> {
+    return application.get('AgentSessionRuntimeService').respondToolApproval(
       payload.approvalId,
       {
         approved: payload.approved,
@@ -700,114 +690,6 @@ export class AiService extends BaseService {
       payload.anchorId,
       payload.topicId
     )
-    if (result.ok) return result
-
-    // Agent-session anchors belong to the runtime path, never the chat message table.
-    if (payload.topicId && isAgentSessionTopic(payload.topicId)) return result
-
-    // MCP path: write decisions to DB, then dispatch continue-conversation when nothing is pending.
-    if (!payload.topicId || !payload.anchorId) {
-      logger.warn('Tool-approval response had no live registry entry and no anchor context', {
-        approvalId: payload.approvalId
-      })
-      return { ok: false, reason: 'rejected' }
-    }
-
-    // The approval card is clickable the moment the `tool-approval-request` chunk arrives (the live
-    // overlay), not only at terminal. So a response can land while a stream is still live on this
-    // topic — a sibling exec in a multi-model turn, or another approved continuation already
-    // running. The continue-conversation dispatch below would then hit send()'s inject path and
-    // silently discard the approved turn (its models dropped, the tool never runs, the row stays
-    // `pending`) while still returning a success-shaped response. This cheap pre-check refuses the
-    // common case before mutating the row; the narrow TOCTOU that slips through (a submit starts a
-    // turn between here and the dispatch) is closed under the dispatch lock by send() throwing,
-    // caught below. The renderer surfaces the failure and resets the card; this backend slice does
-    // not promise an automatic retry.
-    if (application.get('AiStreamManager').hasLiveStream(payload.topicId)) {
-      logger.warn(
-        'Tool-approval response arrived while a stream is live — refusing to avoid a swallowed continuation',
-        {
-          approvalId: payload.approvalId,
-          topicId: payload.topicId
-        }
-      )
-      return { ok: false, reason: 'rejected' }
-    }
-
-    // Main is the single authority for the approval mutation: the
-    // renderer no longer PATCHes (it sourced parts from a DB projection
-    // that didn't carry the overlay-only `approval-requested` part and
-    // raced/overwrote the persisted row). The decision is carried
-    // explicitly in the IPC payload; apply it here to the DB-authoritative
-    // parts (the original stream's terminal persistence wrote the
-    // `approval-requested` part onto this row) and persist.
-    const decision = {
-      approvalId: payload.approvalId,
-      approved: payload.approved,
-      ...(payload.reason !== undefined && { reason: payload.reason }),
-      ...(payload.updatedInput !== undefined && { updatedInput: payload.updatedInput })
-    }
-    // A stale click on a deleted message must resolve through the documented
-    // result shape, not throw out of the handler (getById rejects when the
-    // anchor is missing), consistent with the no-context branch above.
-    // Serialize the parts mutation per anchor inside one write transaction: a multi-tool turn can
-    // request several approvals on one row, and two concurrent responses must not read the same
-    // stale parts and clobber each other's decision (or both compute a stale "still pending" and
-    // neither resume). Returns the committed parts, or null when the anchor row is gone — a stale
-    // click on a deleted message, resolved through the result shape instead of throwing.
-    const approvalResult = messageService.applyToolApprovalDecisions(payload.anchorId, [decision])
-    if (approvalResult === null) {
-      logger.warn('Tool-approval response anchor is missing or deleted', {
-        approvalId: payload.approvalId,
-        anchorId: payload.anchorId
-      })
-      return { ok: false, reason: 'rejected' }
-    }
-    const { parts: committedParts, appliedApprovalIds, alreadySettledApprovalIds } = approvalResult
-    if (appliedApprovalIds.length === 0 && alreadySettledApprovalIds.includes(decision.approvalId)) {
-      logger.warn('Ignoring duplicate tool-approval response for an already-settled approval', {
-        approvalId: decision.approvalId,
-        anchorId: payload.anchorId
-      })
-      return { ok: true }
-    }
-    // Only resume once every approval on this turn is decided — a turn can request several tools
-    // at once; the not-yet-decided ones keep their cards. Reading the committed post-write parts
-    // means concurrent responders agree on who fires the continuation.
-    const anyStillPending = committedParts.some((p) => isToolUIPart(p) && p.state === 'approval-requested')
-    if (anyStillPending) {
-      return { ok: true }
-    }
-
-    // The continuation needs a renderer to stream to; without the caller window there's nothing to
-    // surface it on, so resolve through the result shape instead of dispatching into the void.
-    if (!senderWc) {
-      logger.warn('Tool-approval continuation skipped: no caller window', { approvalId: payload.approvalId })
-      return { ok: false, reason: 'rejected' }
-    }
-
-    const aiStreamManager = application.get('AiStreamManager')
-    try {
-      await aiStreamManager.dispatchCommand({
-        trigger: 'continue-conversation',
-        topicId: payload.topicId,
-        parentAnchorId: payload.anchorId,
-        // Idempotent against the conditional write above; safety net when the part wasn't on the row.
-        approvalDecisions: [decision]
-      })
-    } catch (error) {
-      // dispatch runs prepareDispatch+send under the per-topic dispatch lock. If a concurrent submit
-      // started a live turn after the hasLiveStream pre-check above, send() refuses to inject-drop the
-      // prepared continuation (throws) rather than swallowing it with a success shape. Resolve through
-      // the result shape so the renderer can reset the card instead of leaving it stuck submitting.
-      logger.warn('Tool-approval continuation dispatch failed (likely raced a live submit)', {
-        approvalId: payload.approvalId,
-        topicId: payload.topicId,
-        error: error instanceof Error ? error.message : String(error)
-      })
-      return { ok: false, reason: 'rejected' }
-    }
-    return { ok: true }
   }
 
   // ── Streaming chat (agent.stream) ──
@@ -1624,10 +1506,7 @@ export class AiService extends BaseService {
     // not `provider.id`: a user-added instance carries a UUID id and would fall
     // through to the direct image model, which never passes `modelDescriptor`.
     const transportProviderId = provider.presetProviderId ?? provider.id
-    // Assistant-bound models resolve here without the caller spelling out
-    // `uniqueModelId` — fall back to the assistant's model so transport providers
-    // keep their native routing instead of dropping to the generic image path.
-    const effectiveUniqueModelId = request.uniqueModelId ?? assistant?.modelId
+    const effectiveUniqueModelId = request.uniqueModelId
     const useJobTransport = Boolean(
       effectiveUniqueModelId && hasImageTransport(transportProviderId, model.apiModelId ?? model.id)
     )
@@ -2030,20 +1909,9 @@ export class AiService extends BaseService {
 
   // ── Model listing ──
   async listModels(request: ListModelsRequest): Promise<ListedModels> {
-    let providerId = request.providerId
-    if (!providerId && request.assistantId) {
-      let assistant: Assistant | undefined
-      try {
-        assistant = assistantDataService.getById(request.assistantId)
-      } catch {
-        assistant = undefined
-      }
-      if (assistant?.modelId) {
-        providerId = parseUniqueModelId(assistant.modelId).providerId
-      }
-    }
+    const providerId = request.providerId
     if (!providerId) {
-      throw new Error('Cannot resolve providerId: not in request and assistant has no model')
+      throw new Error('Cannot resolve providerId: missing from request')
     }
     const provider = providerService.getByProviderId(providerId)
     // Registry-sourced providers (login-based, no API model list) return their
@@ -2319,35 +2187,20 @@ export class AiService extends BaseService {
     }
   }
 
-  /** Priority: explicit `uniqueModelId` > `assistant.modelId`. */
+  /** Resolve `provider` and `model` from `request.resolvedModel` or `request.uniqueModelId`. */
   private getProviderAndModel(request: AsInProcess<AiRequest>) {
     if (request.resolvedModel) return { ...request.resolvedModel, assistant: undefined }
-    let assistant: Assistant | undefined
-    if (request.assistantId) {
-      try {
-        assistant = assistantDataService.getById(request.assistantId)
-      } catch {
-        assistant = undefined
-      }
-    }
 
-    let providerId: string | undefined
-    let modelId: string | undefined
-    if (request.uniqueModelId) {
-      const parsed = parseUniqueModelId(request.uniqueModelId)
-      providerId = parsed.providerId
-      modelId = parsed.modelId
-    } else if (assistant?.modelId) {
-      const parsed = parseUniqueModelId(assistant.modelId)
-      providerId = parsed.providerId
-      modelId = parsed.modelId
+    if (!request.uniqueModelId) {
+      throw new Error('Cannot resolve model: uniqueModelId is required')
     }
-    if (!providerId) throw new Error('Cannot resolve providerId: not in request and assistant has no model')
-    if (!modelId) throw new Error('Cannot resolve modelId: not in request and assistant has no model')
+    const { providerId, modelId } = parseUniqueModelId(request.uniqueModelId)
+    if (!providerId) throw new Error('Cannot resolve providerId from uniqueModelId')
+    if (!modelId) throw new Error('Cannot resolve modelId from uniqueModelId')
 
     const provider = providerService.getByProviderId(providerId)
     const model = modelService.getByKey(providerId, modelId)
 
-    return { provider, model, assistant }
+    return { provider, model, assistant: undefined }
   }
 }

@@ -1,10 +1,8 @@
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
-import { assistantDataService } from '@data/services/AssistantService'
 import { fileEntryService } from '@data/services/FileEntryService'
 import { jobService } from '@data/services/JobService'
 import { paintingService } from '@data/services/PaintingService'
-import { topicService } from '@data/services/TopicService'
 import { loggerService } from '@logger'
 import type { JobHandlerFor } from '@main/core/job/types'
 
@@ -41,25 +39,14 @@ function completedPurgeBatch(
 }
 
 /**
- * RFC §6 purge order — containers before independent rows: topic (messages
- * cascade via purge path) → session (session messages FK-cascade) → agent →
- * assistant → painting → file entry. Messages are never moved to the Recycle Bin on their own,
- * so they have no domain here. Each domain owns its purge operation; disk reclamation
- * happens in the post-commit sweeps.
+ * RFC §6 purge order — containers before independent rows: session (session
+ * messages FK-cascade) → agent → painting → file entry. Each domain owns its
+ * purge operation; disk reclamation happens in the post-commit sweeps.
  */
 const PURGE_DOMAINS: ReadonlyArray<{
   name: string
   purgeExpired: (cutoffMs: number, limit: number) => PurgeBatch | Promise<PurgeBatch>
 }> = [
-  {
-    name: 'topic',
-    purgeExpired: (cutoffMs, limit) => {
-      const purgedIds = application
-        .get('DbService')
-        .withWriteTx((tx) => topicService.purgeExpiredTx(tx, cutoffMs, limit))
-      return completedPurgeBatch(purgedIds, purgedIds.length === limit, () => topicService.notifyPurged(purgedIds))
-    }
-  },
   {
     name: 'session',
     purgeExpired: async (cutoffMs, limit) => {
@@ -72,17 +59,6 @@ const PURGE_DOMAINS: ReadonlyArray<{
     purgeExpired: async (cutoffMs, limit) => {
       const batch = await application.get('AgentLifecycleService').purgeExpiredAgents(cutoffMs, limit)
       return completedPurgeBatch(batch.purgedIds, batch.hasMore, () => {})
-    }
-  },
-  {
-    name: 'assistant',
-    purgeExpired: (cutoffMs, limit) => {
-      const purgedIds = application
-        .get('DbService')
-        .withWriteTx((tx) => assistantDataService.purgeExpiredTx(tx, cutoffMs, limit))
-      return completedPurgeBatch(purgedIds, purgedIds.length === limit, () => {
-        assistantDataService.notifyReadModelChange(purgedIds, 'membership')
-      })
     }
   },
   {

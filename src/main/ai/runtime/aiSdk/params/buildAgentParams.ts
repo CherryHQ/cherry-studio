@@ -4,15 +4,12 @@ import { omit } from 'es-toolkit'
 
 import { application } from '@application'
 import { type AiPlugin, definePlugin } from '@cherrystudio/ai-core'
-import { assistantDataService } from '@data/services/AssistantService'
 import { projectRuntimeReasoning, providerRegistryService } from '@data/services/ProviderRegistryService'
-import { topicService } from '@data/services/TopicService'
 import { loggerService } from '@logger'
 import { resolveRequestedMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'
 import { buildMcpInstructionsContext } from '@main/ai/mcp/serverInstructions'
 import { collectMcpToolResources } from '@main/ai/messages/mcpToolResources'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
-import type { AutomationRun } from '@main/services/automation'
 import { getProviderById, getProviderForCapability, isPermanentWebSearchConfigError } from '@main/services/webSearch'
 import { mergeHeaders } from '@main/utils/http'
 import {
@@ -53,10 +50,7 @@ import { getReplayRouteId } from '../../../replay/routePolicy'
 import type { RequestContext } from '../../../tools/adapters/aiSdk/context'
 import { applyDeferExposition } from '../../../tools/adapters/aiSdk/exposition/applyDeferExposition'
 import { syncMcpToolsToRegistry } from '../../../tools/adapters/aiSdk/mcp/mcpTools'
-import {
-  resolveAssistantMcpToolIds,
-  resolveMcpResourceServers
-} from '../../../tools/adapters/aiSdk/mcp/resolveAssistantMcpTools'
+import { resolveMcpResourceServers } from '../../../tools/adapters/aiSdk/mcp/resolveAssistantMcpTools'
 import { registry, ToolRegistry } from '../../../tools/adapters/aiSdk/registry'
 import { createAiRepair } from '../../../tools/adapters/aiSdk/repair'
 import type { ToolEntry } from '../../../tools/adapters/aiSdk/types'
@@ -89,7 +83,6 @@ import { resolveCapabilities } from './capabilities'
 import { collectFromFeatures, type FeatureContributions } from './collectFromFeatures'
 import { createCustomParamsFetch, selectCustomBodyParameters } from './customParamsFetch'
 import type { RequestFeature } from './feature'
-import { hasAnchorRow } from './features/contextBuild'
 import { INTERNAL_FEATURES } from './features/internalFeatures'
 import { providerErrorBoundaryPlugin } from './features/providerErrorBoundary'
 import { type NativeFileSupport, resolveNativeFileSupport } from './nativeFileSupport'
@@ -174,13 +167,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     request.contextOwner === 'caller' ? { enabled: false } : assistant?.settings.contextSettings
   )
   const hasPersistedOutputs = retained.persistedOutputPaths.size > 0
-  // A marker minted on the last permitted tool step can never be read back —
-  // the producing tool consumes that step and the loop ends.
-  const hasReadBackStep = resolveToolCallLimit(assistant) > 1
-  // Every condition a <persisted-output> marker needs to appear this request;
-  // `resolveTruncateStorage` reuses the result rather than re-querying the row.
-  const canOffloadToolOutputs =
-    contextSettings.enabled && request.contextOwner !== 'caller' && hasAnchorRow(request.messageId) && hasReadBackStep
+  const canOffloadToolOutputs = false
   const knowledgeBaseIds = resolveKnowledgeBaseScope(assistant?.knowledgeBaseIds, request.knowledgeBaseIds)
   const toolSignals =
     request.contextOwner !== 'caller' && !request.disableTools && canModelConsumeTools(model)
@@ -273,42 +260,6 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     runtimeProviderId
   })
 
-  let automationRun: Promise<AutomationRun> | undefined
-  const automationAbort = new AbortController()
-  let automationFinished = false
-  const getAutomationRun =
-    assistant && request.conversation.topicId && (toolSignals?.browserEnabled || toolSignals?.computerUseEnabled)
-      ? () => {
-          if (automationFinished) throw new Error('Automation request has finished')
-          const topicId = request.conversation.topicId!
-          automationRun ??= application.get('AutomationReplService').acquireRun(
-            {
-              kind: 'topic',
-              sessionId: topicId,
-              ownerId: assistant.id,
-              label: `${assistant.name} · ${topicId.slice(0, 8)}`
-            },
-            request.messageId ?? crypto.randomUUID(),
-            () => {
-              if (topicService.getById(topicId).assistantId !== assistant.id)
-                throw new Error('Conversation owner changed')
-              const settings = assistantDataService.getById(assistant.id).settings
-              return {
-                computerApproval: { bypass: false, windowId: request.interactionWindowId },
-                browser:
-                  toolSignals?.browserEnabled === true &&
-                  settings.enableBrowser !== false &&
-                  application.get('PreferenceService').get('app.browser.agent_control.enabled'),
-                computer:
-                  toolSignals?.computerUseEnabled === true &&
-                  application.get('PreferenceService').get('app.computer_use.agent_control.enabled')
-              }
-            },
-            signal ? AbortSignal.any([signal, automationAbort.signal]) : automationAbort.signal
-          )
-          return automationRun
-        }
-      : undefined
   const requestContext: RequestContext = {
     requestId: request.messageId ?? crypto.randomUUID(),
     topicId: request.conversation.topicId,
@@ -316,7 +267,6 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     model: request.uniqueModelId ?? createUniqueModelId(provider.id, model.id),
     assistant,
     abortSignal: signal,
-    automationRun: getAutomationRun,
     fileAttachments,
     knowledgeBaseIds,
     // fs_read's exact allow-list: blobs referenced by the conversation, plus
@@ -389,22 +339,6 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   }
 
   const hookParts = [...contributions.hookParts]
-  if (getAutomationRun) {
-    const finish = async () => {
-      automationFinished = true
-      automationAbort.abort(new Error('Automation request has finished'))
-      const run = await automationRun?.catch(() => undefined)
-      await run?.finish()
-    }
-    hookParts.push({
-      onFinish: finish,
-      onAbort: finish,
-      onError: async () => {
-        await finish()
-        return 'abort' as const
-      }
-    })
-  }
 
   return {
     sdkConfig,
@@ -482,10 +416,7 @@ async function resolveRequestToolSignals(
   computerUseEnabled?: boolean
   genUiEnabled: boolean
 }> {
-  let mcpIdList = request.mcpToolIds
-  if (!mcpIdList && request.assistantId) {
-    mcpIdList = await resolveAssistantMcpToolIds(request.assistantId)
-  }
+  const mcpIdList = request.mcpToolIds
   return {
     mcpToolIds: new Set(mcpIdList ?? []),
     mcpResourceServerIds: new Set(resolveMcpResourceServers(assistant).map((server) => server.id)),

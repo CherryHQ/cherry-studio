@@ -1,4 +1,3 @@
-import '@data/services/MessageService'
 import '@data/services/AgentSessionMessageService'
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
@@ -7,15 +6,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { assistantTable } from '@data/db/schemas/assistant'
-import { topicTable } from '@data/db/schemas/topic'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
-import { assistantDataService } from '@data/services/AssistantService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { BaseService } from '@main/core/lifecycle/BaseService'
-import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
-
-import { TrashService } from '../TrashService'
 
 const mocks = vi.hoisted(() => ({ busy: false, runtimeBusy: false }))
 vi.mock('@application', async () => {
@@ -46,18 +39,6 @@ describe('conversation owner permanent deletion', () => {
     BaseService.resetInstances()
     mocks.busy = false
     mocks.runtimeBusy = false
-    dbh.db
-      .insert(assistantTable)
-      .values({ id: 'assistant', name: 'Assistant', emoji: '', settings: DEFAULT_ASSISTANT_SETTINGS, orderKey: 'a0' })
-      .run()
-    dbh.db
-      .insert(topicTable)
-      .values([
-        { id: 'active-topic', assistantId: 'assistant', name: 'Active', orderKey: 'a0' },
-        { id: 'archived-topic', assistantId: 'assistant', name: 'Archived', orderKey: 'a1', deletedAt: 123 },
-        { id: 'unrelated-topic', name: 'Unrelated', orderKey: 'a2' }
-      ])
-      .run()
     dbh.db
       .insert(agentTable)
       .values({ id: 'agent', type: 'claude-code', name: 'Agent', instructions: '', orderKey: 'a0' })
@@ -91,30 +72,6 @@ describe('conversation owner permanent deletion', () => {
       }
     })
   })
-
-  it.each([false, true])(
-    'deletes the assistant and only removes related topics when selected: %s',
-    async (deleteTopics) => {
-      const result = await new TrashService().deleteActiveAssistantPermanently('assistant', deleteTopics)
-      expect(result.deleted).toBe(true)
-      expect(dbh.db.select().from(assistantTable).all()).toEqual([])
-      const topics = dbh.db.select().from(topicTable).all()
-      expect(topics.map((topic) => topic.id).sort()).toEqual(
-        deleteTopics ? ['unrelated-topic'] : ['active-topic', 'archived-topic', 'unrelated-topic']
-      )
-      if (!deleteTopics) {
-        expect(topics.find((topic) => topic.id === 'active-topic')).toMatchObject({
-          assistantId: null,
-          deletedAt: null
-        })
-        expect(topics.find((topic) => topic.id === 'archived-topic')).toMatchObject({
-          assistantId: null,
-          deletedAt: 123
-        })
-      }
-      expect(() => assistantDataService.restore('assistant')).toThrow()
-    }
-  )
 
   it.each([false, true])(
     'deletes the agent and only removes related sessions when selected: %s',
@@ -151,18 +108,13 @@ describe('conversation owner permanent deletion', () => {
   )
 
   it.each([false, true])(
-    'preserves both owners and their conversations while generation is unsettled: %s',
+    'preserves owner and conversations while generation is unsettled: %s',
     async (deleteChildren) => {
       mocks.busy = true
       await expect(
-        new TrashService().deleteActiveAssistantPermanently('assistant', deleteChildren)
-      ).rejects.toMatchObject({ name: 'TopicArchiveBusyError' })
-      await expect(
         new AgentLifecycleService().deleteActiveAgentPermanently('agent', deleteChildren)
       ).rejects.toMatchObject({ name: 'AgentSessionArchiveBusyError' })
-      expect(dbh.db.select().from(assistantTable).get()?.deletedAt).toBeNull()
       expect(dbh.db.select().from(agentTable).get()?.deletedAt).toBeNull()
-      expect(dbh.db.select().from(topicTable).all()).toHaveLength(3)
       expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(3)
     }
   )
@@ -177,15 +129,11 @@ describe('conversation owner permanent deletion', () => {
   })
 
   it('does not turn a stale active-list delete into an archived-owner purge', async () => {
-    dbh.db.update(assistantTable).set({ deletedAt: 123 }).where(eq(assistantTable.id, 'assistant')).run()
     dbh.db.update(agentTable).set({ deletedAt: 123 }).where(eq(agentTable.id, 'agent')).run()
-    await expect(new TrashService().deleteActiveAssistantPermanently('assistant', true)).rejects.toThrow()
     await expect(new AgentLifecycleService().deleteActiveAgentPermanently('agent', true)).resolves.toEqual({
       deleted: false
     })
-    expect(dbh.db.select().from(assistantTable).get()?.deletedAt).toBe(123)
     expect(dbh.db.select().from(agentTable).get()?.deletedAt).toBe(123)
-    expect(dbh.db.select().from(topicTable).all()).toHaveLength(3)
     expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(3)
   })
 
