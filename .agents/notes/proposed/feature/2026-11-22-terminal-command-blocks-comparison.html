@@ -1924,7 +1924,8 @@
           message('当前宿主缺少原生 API，不能执行 A/B 对照。')
           return
         }
-        document.body.inert = true
+        const controls = document.querySelectorAll('.toolbar, .compare, #menu, #metric-tabs')
+        for (const control of controls) control.inert = true
         const samples = []
         async function measure(mode, scenario, duration, dense) {
           const sample = await runScenario(mode, scenario, duration, dense)
@@ -1968,7 +1969,7 @@
         } catch (e) {
           message(e.message)
         } finally {
-          document.body.inert = false
+          for (const control of controls) control.inert = false
           restore()
           $('#benchmark').focus({ preventScroll: true })
         }
