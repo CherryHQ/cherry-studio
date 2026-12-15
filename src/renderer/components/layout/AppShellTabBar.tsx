@@ -641,6 +641,13 @@ export const AppShellTabBar = ({
   }, [])
   const leadingWindowControlsWidth =
     isMac && macWindowControls ? `${macWindowControls.width}px` : 'env(titlebar-area-x, 0px)'
+  const tabLeadingInset = hasWorkspaceNavigation
+    ? 'var(--workspace-navigation-tab-inset)'
+    : (isMac || hasLeadingWindowControls) && !isFullscreen
+      ? isFocusedTab
+        ? `calc(${leadingWindowControlsWidth} + 2px)`
+        : `max(0px, calc(${leadingWindowControlsWidth} - max(0.375rem, var(--sidebar-width, 0px)) + 2px))`
+      : undefined
   // Chrome-style close-in-place: a pointer-initiated close freezes every normal
   // tab at the closed tab's width, so the next tab's X lands under the cursor for
   // repeated closing. Tabs re-flex once the mouse leaves the strip.
@@ -801,6 +808,44 @@ export const AppShellTabBar = ({
     setActiveTab
   })
 
+  useLayoutEffect(() => {
+    const shell = tabBarRef.current?.closest<HTMLElement>('[data-ui~="app.shell"]')
+    if (!shell || !tabLeadingInset) return
+    shell.style.setProperty('--shell-tab-leading-inset', tabLeadingInset)
+    return () => {
+      shell.style.removeProperty('--shell-tab-leading-inset')
+    }
+  }, [tabBarRef, tabLeadingInset])
+
+  useLayoutEffect(() => {
+    const strip = stripRef.current
+    if (!strip) return
+
+    const revealActiveTab = () => {
+      const activeTab = tabRefs.current.get(activeTabId)
+      if (!activeTab || strip.scrollWidth <= strip.clientWidth) return
+
+      const { left, right } = strip.getBoundingClientRect()
+      const { paddingLeft, paddingRight } = window.getComputedStyle(strip)
+      const tabRect = activeTab.getBoundingClientRect()
+      const visibleLeft = left + (Number.parseFloat(paddingLeft) || 0)
+      const visibleRight =
+        Math.min(right, rightInsetRef.current?.getBoundingClientRect().left ?? right) -
+        (Number.parseFloat(paddingRight) || 0)
+      if (tabRect.left < visibleLeft) {
+        strip.scrollLeft += tabRect.left - visibleLeft
+      } else if (tabRect.right > visibleRight) {
+        strip.scrollLeft += tabRect.right - visibleRight
+      }
+    }
+
+    // Page zoom changes the strip's usable width without changing the selected tab.
+    revealActiveTab()
+    const observer = new ResizeObserver(revealActiveTab)
+    observer.observe(strip)
+    return () => observer.disconnect()
+  }, [activeTabId, rightInsetRef, stripRef, tabRefs])
+
   const handleSelectTab = useCallback(
     (tab: Tab) => {
       handleTabClick(tab.id)
@@ -925,13 +970,7 @@ export const AppShellTabBar = ({
         data-macos={isMac || undefined}
         style={{
           minHeight: isWin ? 'env(titlebar-area-height, 0px)' : undefined,
-          paddingLeft: hasWorkspaceNavigation
-            ? 'var(--workspace-navigation-tab-inset)'
-            : (isMac || hasLeadingWindowControls) && !isFullscreen
-              ? isFocusedTab
-                ? `calc(${leadingWindowControlsWidth} + 2px)`
-                : `max(0px, calc(${leadingWindowControlsWidth} - max(0.375rem, var(--sidebar-width, 0px)) + 2px))`
-              : undefined
+          paddingLeft: tabLeadingInset
         }}
         className={cn(
           'shell-navigation relative flex h-(--app-top-chrome-height) w-full shrink-0 items-center gap-2 select-none',

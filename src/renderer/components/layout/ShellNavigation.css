@@ -77,6 +77,11 @@
     --shell-tab-gap: calc((var(--app-top-chrome-height) - var(--shell-tab-default-height)) / 2);
     --shell-tab-radius: 12px;
     --shell-tab-join: 10px;
+    --shell-tab-left-join: clamp(
+      0px,
+      calc(var(--shell-tab-leading-corner, var(--shell-tab-radius)) - 0.5px),
+      var(--shell-tab-join)
+    );
     --shell-pinned-tab-height: 1.75rem;
   }
 
@@ -120,9 +125,9 @@
 
     [data-ui~='app.tab-bar']::before {
       left: 0;
-      right: calc(anchor(left, 100%) + var(--shell-tab-join));
+      right: calc(anchor(left, 100%) + var(--shell-tab-left-join));
       border-right: 0;
-      border-top-left-radius: min(12px, var(--tab-inset, 12px));
+      border-top-left-radius: var(--shell-tab-leading-corner, 12px);
     }
 
     [data-ui~='app.tab-bar']::after {
@@ -147,9 +152,8 @@
     border-radius: var(--shell-tab-radius) var(--shell-tab-radius) 0 0;
     /* Stop each side's stroke where its curve takes over. A flush left edge runs all the way down. */
     --tab-stroke: linear-gradient(var(--border) 0 0);
-    --tab-left-join: min(var(--tab-inset, var(--shell-tab-join)), var(--shell-tab-join));
     background:
-      var(--tab-stroke) top left / 50% calc(100% - var(--tab-left-join)) no-repeat border-box border-area,
+      var(--tab-stroke) top left / 50% calc(100% - var(--shell-tab-left-join)) no-repeat border-box border-area,
       var(--tab-stroke) top right / 50% calc(100% - var(--shell-tab-join)) no-repeat border-box border-area,
       var(--shell-content-surface);
   }
@@ -177,20 +181,23 @@
     transform: scaleX(-1);
   }
 
-  /* The first tab and the pane share a straight left edge when clear of the window controls. */
+  /* The tab scoop and the frame corner share the space to the left of the first tab. */
   [data-ui~='app.shell']:has(
     [data-ui~='app.tab-bar']
       > :nth-child(1 of :not(.shell-tab-bar-drag-region))
       .shell-tab:first-child[data-active='true']
   ) {
-    --tab-inset: var(--workspace-navigation-tab-inset, max(0px, env(titlebar-area-x, 0px) - var(--sidebar-width, 0px)));
+    --shell-tab-leading-corner: min(12px, calc(var(--shell-tab-leading-inset, 0px) / 2));
 
     .shell-tab:first-child::before {
-      clip-path: inset(0 0 0 calc(100% - var(--tab-inset)));
+      width: var(--shell-tab-leading-corner);
+      height: var(--shell-tab-leading-corner);
+      border-top-width: min(0.5px, var(--shell-tab-leading-corner));
+      border-left-width: min(0.5px, var(--shell-tab-leading-corner));
     }
 
     main[data-ui~='app.content'] {
-      border-top-left-radius: min(12px, var(--tab-inset));
+      border-top-left-radius: var(--shell-tab-leading-corner);
     }
   }
 

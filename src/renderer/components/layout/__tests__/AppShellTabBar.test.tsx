@@ -146,6 +146,8 @@ import type { Tab } from '@shared/data/cache/cacheValueTypes'
 
 import { AppShellTabBar, getTabCapabilities } from '../AppShellTabBar'
 
+const DefaultResizeObserver = globalThis.ResizeObserver
+
 const createTab = (id: string, overrides: Partial<Tab> = {}): Tab => ({
   id,
   type: 'route',
@@ -200,6 +202,7 @@ afterEach(() => {
 describe('AppShellTabBar', () => {
   beforeEach(() => {
     MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 0)
+    vi.stubGlobal('ResizeObserver', DefaultResizeObserver)
   })
 
   it('does not mount a separate notification entry in the focused settings tab bar', () => {
@@ -329,6 +332,39 @@ describe('AppShellTabBar', () => {
     vi.stubGlobal('innerWidth', 1189)
     fireEvent(window, new Event('resize'))
     expect(header.style.paddingLeft).toBe('calc(88px)')
+  })
+
+  it('scrolls the active tab and its join into view when zoom reduces the strip width', () => {
+    let notifyResize = () => {}
+    vi.stubGlobal(
+      'ResizeObserver',
+      class extends ResizeObserver {
+        constructor(callback: ResizeObserverCallback) {
+          super(callback)
+          notifyResize = () => callback([], this)
+        }
+      }
+    )
+    renderTabBar({ tabs: [createTab('a'), createTab('b'), createTab('c')], activeTabId: 'c' })
+    const strip = screen.getByTestId('app-shell-tab-strip')
+    const activeTab = screen.getByRole('button', { name: 'C' })
+    strip.style.paddingRight = '12px'
+    let stripWidth = 320
+    Object.defineProperties(strip, {
+      clientWidth: { get: () => stripWidth },
+      scrollWidth: { get: () => 320 }
+    })
+    vi.spyOn(strip, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, stripWidth, 42))
+    vi.spyOn(activeTab, 'getBoundingClientRect').mockImplementation(
+      () => new DOMRect(220 - strip.scrollLeft, 6, 80, 36)
+    )
+
+    notifyResize()
+    expect(strip.scrollLeft).toBe(0)
+
+    stripWidth = 210
+    notifyResize()
+    expect(activeTab.getBoundingClientRect().right).toBeLessThanOrEqual(strip.getBoundingClientRect().right - 12)
   })
 
   it('shows supplied hints on pinned and normal tabs without changing their accessible names', () => {
