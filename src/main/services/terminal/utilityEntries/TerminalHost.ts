@@ -272,6 +272,7 @@ export class TerminalHost {
     if (command.kind === 'control') {
       if (resource.writes) return rejected('busy')
       if (command.target.kind === 'agent' && !this.current(command.target.context)) return rejected('stale_context')
+      if (command.target.kind === 'agent') resource.state.claimedContext = { ...command.target.context }
       resource.state.control = snapshotTerminalControl(command.target)
       resource.state.controlRevision++
       this.changed(resource)
@@ -287,6 +288,7 @@ export class TerminalHost {
     if (unassigned && resource.writes) return rejected('busy')
     const claim = () => {
       if (unassigned && command.actor.kind === 'agent') {
+        resource.state.claimedContext = { ...command.actor.context }
         resource.state.control = { kind: 'agent', context: { ...command.actor.context } }
         resource.state.controlRevision++
       }
@@ -413,15 +415,22 @@ export class TerminalHost {
   private async engine(): Promise<GhosttyRuntime> {
     return (this.runtime ??= (async () => {
       const directory = this.init.ghosttyDirectory
-      const [wasm, trampoline, manifest] = await Promise.all([
-        readFile(path.join(directory, 'ghostty-vt.wasm')),
-        readFile(path.join(directory, 'ghostty-write-pty.wasm')),
-        readFile(path.join(directory, 'manifest.json'), 'utf8')
+      const { ghosttyRevision, sha256 } = JSON.parse(await readFile(path.join(directory, 'manifest.json'), 'utf8')) as {
+        ghosttyRevision: string
+        sha256: Record<string, string>
+      }
+      const readAsset = async (file: string) => {
+        const bytes = await readFile(path.join(directory, file))
+        if (createHash('sha256').update(bytes).digest('hex') !== sha256[file]) throw new Error(`${file} hash mismatch`)
+        return Uint8Array.from(bytes)
+      }
+      const [wasm, writePtyWasm] = await Promise.all([
+        readAsset('ghostty-vt.wasm'),
+        readAsset('ghostty-write-pty.wasm')
       ])
-      const { ghosttyRevision } = JSON.parse(manifest) as { ghosttyRevision: string }
       return GhosttyRuntime.create({
-        wasm: Uint8Array.from(wasm),
-        writePtyWasm: Uint8Array.from(trampoline),
+        wasm,
+        writePtyWasm,
         revision: ghosttyRevision,
         onLog: (message) => this.logger.debug(message)
       })
@@ -719,6 +728,7 @@ export class TerminalHost {
     const encoded = encodeTerminalRows(rows)
     return {
       controlling: false,
+      agentConnected: false,
       scrollOffset: view.offset,
       viewId: input.viewId,
       resource: snapshotTerminalResource(resource.state),
@@ -838,6 +848,11 @@ export class TerminalHost {
     this.resources.release(id, resource)
     this.version++
     return true
+  }
+
+  advanceAdmission(host: TerminalHostIdentity, admissionRevision: number): void {
+    if (!this.matches(host) || this.resources.sealed) throw new Error('Terminal admission is unavailable')
+    this.admissionRevision = Math.max(this.admissionRevision, admissionRevision)
   }
 
   async seal(host: TerminalHostIdentity, admissionRevision: number): Promise<TerminalResourceState[]> {

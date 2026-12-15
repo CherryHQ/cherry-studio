@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { discoverLocalPlugins } from '@main/features/plugins'
 import type { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 
@@ -32,5 +33,6 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
   'plugin.settings.get': async ({ pluginId }) => application.get('PluginRegistryService').getPluginSettings(pluginId),
   'plugin.settings.set': async ({ pluginId, key, value }) => {
     application.get('PluginRegistryService').setPluginSetting(pluginId, key, value)
-  }
+  },
+  'plugin.discover_local': async () => discoverLocalPlugins()
 }

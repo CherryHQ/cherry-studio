@@ -2380,7 +2380,6 @@ const AgentComposerInner = ({
         <ComposerSurface
           focusOnTabActivation
           markdownLivePreview={renderInputMessageAsMarkdown}
-          showAiDisclaimer
           voiceTarget={{ targetId: `composer:session:${sessionId}`, sourceEntityId: sessionId }}
           text={text}
           onTextChange={handleTextChange}

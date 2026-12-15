@@ -248,6 +248,7 @@ export type TerminalHostContract = {
       string | null
     >
     release: UtilityProcessMethod<{ host: TerminalHostIdentity; id: TerminalResourceId }, boolean>
+    advanceAdmission: UtilityProcessMethod<{ host: TerminalHostIdentity; admissionRevision: number }, void>
     seal: UtilityProcessMethod<{ host: TerminalHostIdentity; admissionRevision: number }, TerminalResourceState[]>
   }
   streams: { observe: UtilityProcessStreamMethod<TerminalHostIdentity, never, UtilityProcessStreamFrame, void> }
@@ -262,6 +263,7 @@ export function snapshotTerminalResource(state: TerminalResourceState): Terminal
     ...state,
     host: { ...state.host },
     context: { ...state.context },
+    ...(state.claimedContext && { claimedContext: { ...state.claimedContext } }),
     process: { ...state.process },
     retention: { ...state.retention },
     shellFacts: state.shellFacts && { ...state.shellFacts },

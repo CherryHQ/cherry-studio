@@ -622,7 +622,7 @@ required service tier.`
     ['model', '/settings/provider?id=anthropic'],
     ['rate_limit', '/settings/provider?id=anthropic'],
     ['network', '/settings/general'],
-    ['mcp', '/settings/mcp/servers'],
+    ['mcp', '/app/marketplace/mcp'],
     ['unknown', null]
   ] as const)('uses an explicit Claude Code %s exit category', (category, navTarget) => {
     expect(

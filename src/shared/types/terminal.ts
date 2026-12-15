@@ -35,6 +35,7 @@ export interface TerminalResourceState {
   kind: 'pipe' | 'pty'
   shell: 'bash' | 'powershell' | 'zsh' | 'other'
   context: TerminalContext
+  claimedContext?: TerminalContext
   process: TerminalProcessState
   cleanup: TerminalCleanup
   retention: TerminalRetention
@@ -48,6 +49,11 @@ export interface TerminalResourceState {
   shellFacts?: TerminalShellFacts
   command?: TerminalShellCommand
   stopReason?: TerminalStopReason
+}
+
+export interface TerminalResourceView extends TerminalResourceState {
+  toolCallId?: string
+  toolTaskId?: string
 }
 
 export interface TerminalCaptureRead {
@@ -64,6 +70,7 @@ export type TerminalRejection =
   | 'stale_control'
   | 'closing'
   | 'capacity_exceeded'
+  | 'admission_unavailable'
   | 'identity_conflict'
   | 'outcome_unknown'
   | 'unsupported'
@@ -121,6 +128,7 @@ export interface GhosttyCell {
   readonly strikethrough: boolean
   readonly overline: boolean
   readonly underline: boolean
+  readonly underlineColor?: GhosttyColor
   readonly selected: boolean
 }
 
@@ -198,6 +206,7 @@ export interface GhosttyKeyInput {
 
 export interface TerminalViewFrame {
   controlling: boolean
+  agentConnected: boolean
   scrollOffset: number
   viewId: string
   resource: TerminalResourceState
@@ -210,7 +219,7 @@ export interface TerminalViewFrame {
   styles: TerminalCellStyle[]
   snapshot: Omit<GhosttySnapshot, 'dirtyRows' | 'rowData'> & { dirtyRows: number[]; rowData: TerminalWireRow[] }
 }
-export type TerminalCellStyle = readonly [number, number, number, number, number, number, number]
+export type TerminalCellStyle = readonly [number, number, number, number, number, number, number, number?]
 export interface TerminalWireRow {
   cells: (readonly [number, string, number])[]
   text: string

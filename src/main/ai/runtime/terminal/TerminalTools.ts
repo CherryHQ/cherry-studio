@@ -76,6 +76,7 @@ const descriptions: Record<keyof typeof terminalToolSchemas, string> = {
 interface Call {
   thread: string
   toolCallId?: string
+  toolTaskId?: string
   id: string
 }
 class ShellExecutableError extends Error {
@@ -185,6 +186,7 @@ export class TerminalTools {
       signal: options.signal,
       replayKey: call.id,
       toolCallId: call.toolCallId,
+      toolTaskId: call.toolTaskId,
       turnId: call.id,
       background: options.background,
       onOutput: options.onData,
@@ -426,6 +428,7 @@ export class TerminalTools {
         const call = {
           thread: String(api.conversationId),
           toolCallId: api.callId,
+          toolTaskId: String(api.taskId),
           id: createHash('sha256')
             .update(JSON.stringify([api.taskId, api.callId]))
             .digest('hex')

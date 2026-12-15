@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWRInfinite from 'swr/infinite'
 
-import { Spinner } from '@cherrystudio/ui'
+import { EmptyState, Spinner } from '@cherrystudio/ui'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useInstalledSkills, useSkillInstall, useSkillSearch } from '@renderer/hooks/useSkills'
 import { toast } from '@renderer/services/toast'
@@ -16,7 +16,7 @@ import { MarketplaceCard, MarketplaceCardAction, MarketplaceGrid, MarketplaceLoa
 import { MarketplaceSkillDialog } from './MarketplaceSkillDialog'
 import { MarketplaceSkillIcon } from './MarketplaceSkillIcon'
 
-export const SKILL_REGISTRY_SOURCES = ['skills.sh', 'claude-plugins.dev'] as const
+export const SKILL_REGISTRY_SOURCES = ['skills.sh', 'claude-plugins.dev', 'clawhub.ai'] as const
 export type SkillRegistrySource = (typeof SKILL_REGISTRY_SOURCES)[number]
 const DISPLAY_PAGE_SIZE = 30
 
@@ -44,12 +44,14 @@ export function RegistrySkillsCatalog({
   const installed = useInstalledSkills()
   const { install, isInstalling } = useSkillInstall()
   const pending = useRef(new Set<string>())
+  const isSearchOnlySource = source === 'clawhub.ai'
   const ranking = useSWRInfinite(
     (page, previous) =>
-      active && !keyword && (!previous || previous.hasMore)
+      active && !keyword && !isSearchOnlySource && (!previous || previous.hasMore)
         ? ['skill.registry', source, page === 0 ? 0 : previous.nextCursor]
         : null,
-    ([, registry, cursor]: [string, SkillRegistrySource, number]) => loadSkillRegistryPage(registry, cursor),
+    ([, registry, cursor]: [string, 'skills.sh' | 'claude-plugins.dev', number]) =>
+      loadSkillRegistryPage(registry, cursor),
     { revalidateOnFocus: false, revalidateFirstPage: false, shouldRetryOnError: false }
   )
   const { data, error, isLoading, isValidating, size, setSize, mutate } = ranking
@@ -76,7 +78,7 @@ export function RegistrySkillsCatalog({
 
   useEffect(() => {
     clear()
-    content.current?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')?.scrollTo({ top: 0 })
+    content.current?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')?.scrollTo?.({ top: 0 })
     setVisibleCount(DISPLAY_PAGE_SIZE)
     if (!active || !keyword) {
       setDebouncing(false)
@@ -91,12 +93,24 @@ export function RegistrySkillsCatalog({
   }, [active, keyword, clear, search])
 
   useEffect(() => {
-    if (!active || keyword || error || isValidating || !data || data.length < size) return
+    if (!active || keyword || isSearchOnlySource || error || isValidating || !data || data.length < size) return
     if (visibleCount > ranked.length && hasMore) void setSize(size + 1)
-  }, [active, keyword, error, isValidating, data, size, visibleCount, ranked.length, hasMore, setSize])
+  }, [
+    active,
+    keyword,
+    isSearchOnlySource,
+    error,
+    isValidating,
+    data,
+    size,
+    visibleCount,
+    ranked.length,
+    hasMore,
+    setSize
+  ])
 
   useEffect(() => {
-    if (!active || keyword || error || isLoading || isValidating || !sentinel.current) return
+    if (!active || keyword || isSearchOnlySource || error || isLoading || isValidating || !sentinel.current) return
     if (visibleCount > ranked.length || (visibleCount === ranked.length && !hasMore)) return
     const observer = new IntersectionObserver(
       ([entry]) => {
@@ -109,7 +123,7 @@ export function RegistrySkillsCatalog({
     )
     observer.observe(sentinel.current)
     return () => observer.disconnect()
-  }, [active, keyword, error, isLoading, isValidating, visibleCount, ranked.length, hasMore])
+  }, [active, keyword, isSearchOnlySource, error, isLoading, isValidating, visibleCount, ranked.length, hasMore])
 
   const add = async (item: SkillSearchResult) => {
     if (pending.current.has(item.installSource)) return
@@ -164,12 +178,21 @@ export function RegistrySkillsCatalog({
 
   return (
     <div ref={content}>
-      <MarketplaceLoadState
-        loading={keyword ? searching || debouncing : isLoading}
-        error={keyword ? searchError : error}
-        empty={!items.length}
-        retry={() => (keyword ? search(keyword) : mutate())}
-      />
+      {isSearchOnlySource && !keyword ? (
+        <EmptyState
+          compact
+          title={t('library.skill_marketplace.empty_title')}
+          description={t('library.skill_marketplace.empty_description')}
+          className="py-12"
+        />
+      ) : (
+        <MarketplaceLoadState
+          loading={keyword ? searching || debouncing : isLoading}
+          error={keyword ? searchError : error}
+          empty={!items.length}
+          retry={() => (keyword ? search(keyword) : mutate())}
+        />
+      )}
       <MarketplaceGrid
         items={items.map((item) => ({ ...item, id: item.installSource }))}
         renderItem={(item) => {
@@ -214,7 +237,6 @@ export function RegistrySkillsCatalog({
       <MarketplaceSkillDialog
         skill={selectedSkill}
         fetchDetail={false}
-        curated={false}
         open={Boolean(selected) && active}
         onOpenChange={(open) => {
           if (!open) setSelected(null)
