@@ -43,8 +43,10 @@ interface MarkdownSegment {
   isCode: boolean
 }
 
-const FENCE_OPEN_REGEX = /^[ \t]*(`{3,}|~{3,})(.*)$/
+const FENCE_OPEN_REGEX = /^([ \t]*)(`{3,}|~{3,})(.*)$/
+const LIST_FENCE_OPEN_REGEX = /^([ \t]*(?:[-+*]|\d+[.)])[ \t]+)(`{3,}|~{3,})(.*)$/
 const FENCE_CLOSE_REGEX = /^[ \t]*(`{3,}|~{3,})[ \t]*$/
+const LIST_ITEM_REGEX = /^([ \t]*)(?:[-+*]|\d+[.)])[ \t]+/
 
 /**
  * Splits Markdown into fenced-code and prose segments using CommonMark delimiter rules
@@ -56,7 +58,8 @@ function splitMarkdownCodeFences(content: string): MarkdownSegment[] {
 
   const segments: MarkdownSegment[] = []
   let buffer = ''
-  let openFence: { char: '`' | '~'; length: number } | null = null
+  let openFence: { char: '`' | '~'; length: number; listIndent?: number } | null = null
+  let listItemIndent: number | undefined
 
   const flush = (isCode: boolean) => {
     if (!buffer) return
@@ -70,19 +73,29 @@ function splitMarkdownCodeFences(content: string): MarkdownSegment[] {
     const lineBreak = line.slice(lineBreakIndex)
 
     if (!openFence) {
-      const match = FENCE_OPEN_REGEX.exec(lineBody)
+      const listFenceMatch = LIST_FENCE_OPEN_REGEX.exec(lineBody)
+      const match = listFenceMatch ?? FENCE_OPEN_REGEX.exec(lineBody)
       if (match) {
-        const [, fence, info] = match
+        const [, prefix, fence, info] = match
         const char = fence[0] as '`' | '~'
         // Backtick fence info strings cannot contain backticks (keeps line-leading inline code intact).
         if (char === '~' || !info.includes('`')) {
           flush(false)
-          openFence = { char, length: fence.length }
+          const listIndent = listFenceMatch
+            ? prefix.length
+            : listItemIndent !== undefined && prefix.length > listItemIndent
+              ? prefix.length
+              : undefined
+          openFence = { char, length: fence.length, listIndent }
           buffer = line
           continue
         }
       }
       buffer += line
+      const listItem = LIST_ITEM_REGEX.exec(lineBody)
+      if (listItem) listItemIndent = listItem[1].length
+      else if (lineBody.trim() && (listItemIndent === undefined || lineBody.search(/\S/) <= listItemIndent))
+        listItemIndent = undefined
       continue
     }
 
@@ -93,6 +106,13 @@ function splitMarkdownCodeFences(content: string): MarkdownSegment[] {
       openFence = null
       // Keep the trailing line break in prose so adjacent lines normalize unchanged.
       buffer = lineBreak
+      continue
+    }
+
+    if (openFence.listIndent !== undefined && lineBody.trim() && lineBody.search(/\S/) < openFence.listIndent) {
+      flush(true)
+      openFence = null
+      buffer = line
       continue
     }
 

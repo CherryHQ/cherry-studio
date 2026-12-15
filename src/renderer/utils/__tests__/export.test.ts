@@ -719,6 +719,22 @@ Final paragraph [^8].`
     expect(processCitations(input, 'normalize')).toBe(`1. Run this [^1]:\n${code}\n2. Done [^2].`)
   })
 
+  test('processes citations after an unclosed list-item fence', () => {
+    const code = ['- Example', '  ```', '  value = items[1]'].join('\n')
+    const input = `${code}\nBody reference [3].`
+
+    expect(processCitations(input, 'remove')).toBe(`${code}\nBody reference .`)
+    expect(processCitations(input, 'normalize')).toBe(`${code}\nBody reference [^3].`)
+  })
+
+  test('recognizes a fence opened after a list marker on the same line', () => {
+    const code = ['- ```', '  value = items[1]'].join('\n')
+    const input = `${code}\nBody reference [3].`
+
+    expect(processCitations(input, 'remove')).toBe(`${code}\nBody reference .`)
+    expect(processCitations(input, 'normalize')).toBe(`${code}\nBody reference [^3].`)
+  })
+
   test('should handle complex nested HTML-like citation formats', () => {
     const input = `Text with [<sup data-citation='{"source": "test", "page": 1}'>1</sup>](http://example.com) citation.`
     const expectedRemove = 'Text with citation.'
