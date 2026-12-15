@@ -1,13 +1,24 @@
 import { join } from 'node:path'
 
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, nativeImage } from 'electron'
 
 import { loggerService } from '@logger'
-import { isDev, isMac } from '@main/core/platform'
+import { isDev, isLinux, isMac, isWin } from '@main/core/platform'
 
+import winIconPath from '../../../../build/icon.ico?asset'
+import linuxIconPath from '../../../../build/icon.png?asset'
 import type { WindowOptions, WindowTypeMetadata } from './types'
 
 const logger = loggerService.withContext('WindowManager')
+
+let windowIcon: Electron.NativeImage | undefined
+
+function getDefaultWindowIcon(): Electron.NativeImage | undefined {
+  if (!isWin && !isLinux) return undefined
+
+  windowIcon ??= nativeImage.createFromPath(isWin ? winIconPath : linuxIconPath)
+  return windowIcon.isEmpty() ? undefined : windowIcon
+}
 
 export function focusNativeWindow(window: BrowserWindow): void {
   if (window.isMinimized()) window.restore()
@@ -21,8 +32,11 @@ export function createNativeWindow(metadata: WindowTypeMetadata, config: WindowO
   const preloadName = metadata.preload ?? 'preload.js'
   const preloadPath = preloadName ? join(__dirname, '../preload/', preloadName) : undefined
 
+  const defaultIcon = config.icon === undefined && !config.skipTaskbar ? getDefaultWindowIcon() : undefined
+
   const window = new BrowserWindow({
     ...config,
+    ...(defaultIcon ? { icon: defaultIcon } : {}),
     show: metadata.showMode === 'immediate',
     webPreferences: {
       ...(preloadPath ? { preload: preloadPath } : {}),

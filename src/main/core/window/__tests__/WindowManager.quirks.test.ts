@@ -206,7 +206,7 @@ vi.mock('../windowRegistry', () => {
       lifecycle: 'singleton',
       showMode: 'manual',
       htmlPath: 'toolbar/index.html',
-      windowOptions: { width: 350, height: 43 },
+      windowOptions: { width: 350, height: 43, skipTaskbar: true },
       behavior: {
         alwaysOnTop: { level: 'screen-saver' }
       },

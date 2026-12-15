@@ -3,7 +3,7 @@ import path from 'path'
 
 import { optimizer } from '@electron-toolkit/utils'
 import type { BrowserWindow } from 'electron'
-import { app, dialog, nativeImage, nativeTheme, screen, session, shell } from 'electron'
+import { app, dialog, nativeTheme, screen, session, shell } from 'electron'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
@@ -37,14 +37,11 @@ import { HTML_ARTIFACT_PREVIEW_DATA_URL_PREFIX, HTML_ARTIFACT_PREVIEW_PARTITION 
 import { getWebviewPartition, getWebviewSecurityProfile, WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH } from '@shared/utils/window'
 
-import iconPath from '../../../build/icon.png?asset'
 import { isSafeExternalUrl } from '../utils/externalUrlSafety'
 import { contextMenu } from './ContextMenu'
 
 const logger = loggerService.withContext('MainWindowService')
 
-// Create nativeImage for Linux window icon (required for Wayland)
-const linuxIcon = isLinux ? nativeImage.createFromPath(iconPath) : undefined
 // Matches the renderer's main tab bar height (AppShellTabBar `h-11`).
 const MAIN_TITLE_BAR_HEIGHT = 44
 
@@ -234,8 +231,8 @@ export class MainWindowService extends BaseService {
    * Open the main window via WindowManager.
    * Singleton lifecycle: reuses an existing main window if present (show + focus),
    * otherwise constructs a fresh one. Dynamic options (theme-driven
-   * backgroundColor / titleBarOverlay / backgroundMaterial / Linux frame and
-   * icon, zoom factor) are injected here at the call site, since the registry
+   * backgroundColor / titleBarOverlay / backgroundMaterial / Linux frame /
+   * zoom factor) are injected here at the call site, since the registry
    * only carries static defaults. Position/size are restored by WindowManager
    * (rememberBounds), not injected here.
    */
@@ -256,7 +253,6 @@ export class MainWindowService extends BaseService {
       configureOptions: resolveMainWindowOptions,
       options: {
         darkTheme: nativeTheme.shouldUseDarkColors,
-        ...(isLinux && { icon: linuxIcon }),
         ...(this.usesTitleBarOverlay() && {
           titleBarStyle: 'hidden',
           titleBarOverlay: getTitleBarOverlay(MAIN_TITLE_BAR_HEIGHT)
