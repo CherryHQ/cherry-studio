@@ -7182,6 +7182,7 @@
   "title.settings": "การตั้งค่า",
   "title.translate": "แปลภาษา",
   "title.work": "งาน",
+  "toast.error.account": "เปิดการตั้งค่าบัญชี",
   "toast.error.billing": "เปิดหน้าการเรียกเก็บเงิน",
   "toast.error.configure": "เปิดตั้งค่า provider",
   "toast.error.mcp": "ดูเซิร์ฟเวอร์ MCP",

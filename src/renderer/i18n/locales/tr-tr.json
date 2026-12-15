@@ -7182,6 +7182,7 @@
   "title.settings": "Ayarlar",
   "title.translate": "Çeviri",
   "title.work": "Çalışma",
+  "toast.error.account": "Hesap ayarlarını aç",
   "toast.error.billing": "Faturalandırmayı aç",
   "toast.error.configure": "Sağlayıcı ayarlarını aç",
   "toast.error.mcp": "MCP sunucusunu görüntüle",

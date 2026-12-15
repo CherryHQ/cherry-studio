@@ -7182,6 +7182,7 @@
   "title.settings": "Configuración",
   "title.translate": "Traducir",
   "title.work": "Trabajo",
+  "toast.error.account": "Abrir ajustes de cuenta",
   "toast.error.billing": "Abrir facturación",
   "toast.error.configure": "Abrir ajustes del proveedor",
   "toast.error.mcp": "Ver servidor MCP",

@@ -7182,6 +7182,7 @@
   "title.settings": "設定",
   "title.translate": "翻譯",
   "title.work": "工作",
+  "toast.error.account": "開啟帳戶設定",
   "toast.error.billing": "開啟計費頁面",
   "toast.error.configure": "開啟供應商設定",
   "toast.error.mcp": "檢視 MCP 服務",

@@ -7182,6 +7182,7 @@
   "title.settings": "설정",
   "title.translate": "번역",
   "title.work": "작업",
+  "toast.error.account": "계정 설정 열기",
   "toast.error.billing": "청구 내역 열기",
   "toast.error.configure": "제공자 설정 열기",
   "toast.error.mcp": "MCP 서버 보기",
