@@ -196,7 +196,13 @@ export class TerminalService extends BaseService {
       )
     } finally {
       try {
-        if (usageId) await application.get('AgentWorkspaceStorageService').releaseUsage(usageId)
+        if (usageId)
+          await application
+            .get('AgentWorkspaceStorageService')
+            .releaseUsage(usageId)
+            .catch((error) => {
+              logger.error('Terminal preparation journal release requires retry', { error, conversationId })
+            })
       } finally {
         conversation.preparations.delete(preparation.promise)
         preparation.resolve()
@@ -258,7 +264,8 @@ export class TerminalService extends BaseService {
   }
 
   async changeWorkspace<T>(conversationId: string, commit: () => T): Promise<T> {
-    const conversation = this.conversation(conversationId)
+    const conversation = this.conversations.get(terminalConversationId.parse(conversationId))
+    if (!conversation) return commit()
     if (conversation.sealed || conversation.changingWorkspace) throw new Error('Terminal admission is unavailable')
     conversation.changingWorkspace = true
     try {
@@ -1182,7 +1189,14 @@ export class TerminalService extends BaseService {
         })
         for (const state of states) {
           const execution = conversation.executions.get(state.id)
-          if (execution && (!execution.state || execution.state.revision <= state.revision)) execution.state = state
+          if (
+            execution &&
+            execution.ref.host.generation === host.identity.generation &&
+            (!execution.state || execution.state.revision <= state.revision)
+          ) {
+            execution.state = state
+            this.updateUsage(execution)
+          }
         }
       } catch (error) {
         this.lost(conversation, host, error)

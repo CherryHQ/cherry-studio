@@ -134,7 +134,7 @@ import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL } from './piApprovalFacts'
 import { listPiSkillCommands } from './piCommandCatalog'
 import type * as PiConnectionSources from './piConnectionSignature'
 import type { PiConnectionSnapshot } from './piConnectionSignature'
-import type { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
+import { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { PiDurableRuntimeDriver } from './PiDurableRuntimeDriver'
 import { buildPiMcpToolName } from './piMcpExtension'
 
@@ -1866,6 +1866,28 @@ describe('desktop Pi Durable connection', () => {
       expect(await driver.retryWorkspaceCleanup('unrelated')).toBe(false)
       expect(await driver.retryWorkspaceCleanup(unresolved[0].id)).toBe(true)
       expect(await storage.listUnconfirmedUsage()).toEqual([])
+      const start = vi
+        .spyOn(PiDurableRuntimeConnection.prototype, 'start')
+        .mockRejectedValueOnce(new Error('observation failed'))
+      const shutdown = DurableBackend.prototype.shutdown
+      const stop = vi
+        .spyOn(DurableBackend.prototype, 'shutdown')
+        .mockImplementationOnce(function (this: DurableBackend) {
+          vi.spyOn(this.runtime, 'shutdown').mockRejectedValueOnce(new Error('shutdown interrupted'))
+          return shutdown.call(this)
+        })
+      try {
+        await driver.recoverWork()
+        const pending = await storage.listUnconfirmedUsage()
+        expect(pending).toHaveLength(2)
+        expect(connections).toHaveLength(recoveryStart)
+        expect(await driver.retryWorkspaceCleanup(pending[0].id)).toBe(true)
+        expect(stop.mock.contexts[1]).toBe(stop.mock.contexts[0])
+        expect(await storage.listUnconfirmedUsage()).toEqual([])
+      } finally {
+        start.mockRestore()
+        stop.mockRestore()
+      }
       await driver.recoverWork()
       expect(await sweep()).toEqual([])
       await Promise.all([...sinks.values()].map((events) => done(events, 5000)))
