@@ -310,7 +310,7 @@ export function useAgentMessageListProviderValue({
     () => new Map(timeline.rows.map((row) => [row.id, row.sourceMessageId ?? row.id])),
     [timeline.rows]
   )
-<  const sourceIdsRef = useRef(sourceIds)
+  const sourceIdsRef = useRef(sourceIds)
   const partsByMessageIdRef = useRef(partsByMessageId)
   useLayoutEffect(() => {
     sourceIdsRef.current = sourceIds

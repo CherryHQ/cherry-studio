@@ -652,7 +652,10 @@ Deleting a product record does not rewind native history; when the flagged conte
 present in live native history, recovery after a provider input-inspection rejection still
 requires a verified clean native checkpoint (fork-from-before). When the bound archive is
 already reclaimable and no replacement has yet admitted the flagged reply, deleting the eligible
-product row keeps it out of the replacement's next reference prompt.
+product row keeps it out of the replacement's next reference prompt, provided the deletion
+completes before the replacement reads reference history. If the replacement has already
+copied the reply into its prepared prompt snapshot, deleting the database row cannot remove
+that copy.
 
 Only safe deliverables are copied: terminal text and managed file references. Reasoning, tool
 calls/results, approval state, hidden prompts, and unmanaged local paths are not result content.
