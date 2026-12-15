@@ -1,15 +1,25 @@
-import type { GenUiCell, GenUiDocument, GenUiNode } from './document'
+import type { GenUiDocument, GenUiNode } from './document'
+
+type Cell = string | number | null
 
 const bold = (text: string) => `**${text}**`
 const present = (text: string | undefined): text is string => !!text
 
-// Pipes and line breaks would end a Markdown table cell early.
-const cell = (value: GenUiCell | string) =>
+// Pipes and line breaks would end a Markdown table cell early; a backslash already before a pipe would
+// otherwise escape the escape and let the pipe split the cell.
+const cell = (value: Cell) =>
   String(value ?? '')
-    .replace(/\|/g, '\\|')
-    .replace(/\r?\n/g, ' ')
+    .replace(/[\\|]/g, '\\$&')
+    .replace(/\r\n?|\n/g, ' ')
 
-function table(header: string[], rows: GenUiCell[][]): string {
+// Brackets and backslashes would end or escape the alt text early.
+const altText = (text: string) => text.replace(/[\\[\]]/g, '\\$&')
+
+// encodeURIComponent leaves parentheses as they are, and an unmatched one ends a Markdown link target.
+const linkTarget = (url: string) =>
+  url.replace(/[\s()]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`)
+
+function table(header: string[], rows: Cell[][]): string {
   return [header, header.map(() => '---'), ...rows].map((row) => `| ${row.map(cell).join(' | ')} |`).join('\n')
 }
 
@@ -25,8 +35,7 @@ function own(node: GenUiNode): string[] {
       ]
     case 'Image': {
       const { source, alt } = node.props
-      // Spaces and parentheses would end a Markdown link target early.
-      return [source?.kind === 'url' ? `![${alt}](${source.url.replace(/[\s()]/g, encodeURIComponent)})` : alt]
+      return [source?.kind === 'url' ? `![${altText(alt)}](${linkTarget(source.url)})` : alt]
     }
     case 'Metric':
       return [`${node.props.label}: ${node.props.value}${node.props.delta ? ` (${node.props.delta})` : ''}`]
@@ -40,13 +49,17 @@ function own(node: GenUiNode): string[] {
       return [
         [node.props.title && bold(node.props.title), node.props.text].filter(present).join('\n\n').replace(/^/gm, '> ')
       ]
-    case 'Table':
+    case 'Table': {
+      const { columns, rows } = node.props
       return [
         table(
-          node.props.columns.map((column) => column.label),
-          node.props.cells
+          columns.map((column) => column.label),
+          rows.map((row) =>
+            columns.map((column) => (Object.hasOwn(row, column.key) ? (row[column.key] ?? null) : null))
+          )
         )
       ]
+    }
     case 'List':
       return [node.props.items.map((item, index) => `${node.props.ordered ? `${index + 1}.` : '-'} ${item}`).join('\n')]
     case 'Chart': {
@@ -60,7 +73,7 @@ function own(node: GenUiNode): string[] {
   }
 }
 
-/** The UI as Markdown, for wherever it cannot be drawn: copying, exporting, naming a topic and the like. */
+/** The UI as Markdown, for wherever it cannot be drawn, such as copying and exporting. */
 export function genUiToMarkdown(document: GenUiDocument): string {
   const blocks: string[] = []
   const visit = (id: string) => {

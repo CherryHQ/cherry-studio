@@ -9,6 +9,7 @@ import {
   genUiCatalog,
   type GenUiComponentName,
   type GenUiDocument,
+  type GenUiNode,
   type GenUiNodeProps
 } from '@cherrystudio/gen-ui-protocol'
 import { Alert } from '@cherrystudio/ui/components/primitives/alert'
@@ -48,12 +49,19 @@ import { GenUiImage } from './image'
 const DEFAULT_MISSING_FIELD_HINT =
   'A field this button needs is missing from the form. Reply in the chat input instead.'
 
+type Cell = string | number | null
+
 /**
- * Props the desktop components receive: each node's props as the protocol resolved them, so Table cells and
- * Tab labels arrive decided and no model-written object reaches json-render's `$`-expression resolution. A
- * Button also gets its node ID, under which the form keeps its state.
+ * Props the desktop components receive: each node's props as the protocol resolved them, plus what json-render
+ * needs. Tabs get their Tab labels because json-render hands them already rendered children, and Table gets
+ * cells ordered by column, so no model-written object reaches json-render's `$`-expression resolution. A Button
+ * also gets its node ID, under which the form keeps its state.
  */
-type RenderProps = { [K in GenUiComponentName]: GenUiNodeProps<K> } & { Button: { id: string } }
+type RenderProps = { [K in GenUiComponentName]: GenUiNodeProps<K> } & {
+  Tabs: { labels: string[] }
+  Table: Omit<GenUiNodeProps<'Table'>, 'rows'> & { cells: Cell[][] }
+  Button: { id: string }
+}
 
 // json-render reads catalog schemas only for prompts and types; elements arrive already read by the protocol.
 const catalog = defineCatalog(schema, {
@@ -63,16 +71,37 @@ const catalog = defineCatalog(schema, {
   actions: {}
 })
 
+function renderProps(node: GenUiNode, nodes: GenUiDocument['nodes']): Record<string, unknown> {
+  switch (node.type) {
+    case 'Tabs':
+      return {
+        labels: node.children.map((id) => {
+          const tab = Object.hasOwn(nodes, id) ? nodes[id] : undefined
+          return tab?.type === 'Tab' ? tab.props.label : ''
+        })
+      }
+    case 'Table': {
+      const { rows, ...rest } = node.props
+      return {
+        ...rest,
+        cells: rows.map((row) =>
+          rest.columns.map((column) => (Object.hasOwn(row, column.key) ? (row[column.key] ?? null) : null))
+        )
+      }
+    }
+    case 'Button':
+      return { ...node.props, id: node.id }
+    default:
+      return node.props
+  }
+}
+
 /** Maps a document onto the json-render spec the desktop registry renders. */
 export function toRenderSpec(document: GenUiDocument): Spec {
   const elements: Spec['elements'] = Object.fromEntries(
     Object.values(document.nodes).map((node) => [
       node.id,
-      {
-        type: node.type,
-        props: node.type === 'Button' ? { ...node.props, id: node.id } : node.props,
-        children: node.children
-      }
+      { type: node.type, props: renderProps(node, document.nodes), children: node.children }
     ])
   )
   return { root: document.root, elements }
@@ -221,7 +250,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       </p>
     ),
     Icon: ({ props }) => {
-      const Glyph = genUiIcons[props.lucide]
+      const Glyph = genUiIcons[props.name]
       return <Glyph aria-hidden size={ICON_SIZE[props.size]} className={cn('shrink-0', TEXT_TONE[props.tone])} />
     },
     Image: ({ props }) => <GenUiImage {...props} />,

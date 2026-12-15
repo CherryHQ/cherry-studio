@@ -61,6 +61,13 @@ describe('Button messages', () => {
     expect(buttons.get('slow')?.message).toBe('Go Slow')
   })
 
+  // Catches an optional comment box whose submit Button sends a blank user turn while the box is empty.
+  it('cannot send a message that fills in blank', () => {
+    expect(form([['send', '{note}']]).buttons.get('send')).toEqual({ missingField: false })
+    expect(form([['send', ' {note} ']], { note: '' }).buttons.get('send')).toEqual({ missingField: false })
+    expect(form([['send', '{note}']], { note: 'Quieter, please' }).buttons.get('send')?.message).toBe('Quieter, please')
+  })
+
   it('lets a cleared field stay empty instead of restoring its default', () => {
     const { values, buttons } = form([['go', '{city} {pace}']], { city: 'Kyoto', pace: '' })
     expect(values.get('pace')).toBe('')

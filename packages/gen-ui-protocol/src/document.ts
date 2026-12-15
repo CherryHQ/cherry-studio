@@ -1,25 +1,16 @@
 import { parse as parsePartialJson } from 'partial-json'
 
 import { GEN_UI_FIELD_TYPES, type GenUiComponentName, type GenUiFieldType, type GenUiProps } from './catalog'
-import { GEN_UI_LUCIDE_ICONS, type GenUiLucideIcon } from './icons'
 import { genUiImageSource, type GenUiImageSource } from './image'
 import { type GenUiElement, readElement, type ReadElement } from './read'
 import { genUiMetricTone, type GenUiMetricTone } from './trend'
 
-export type GenUiCell = string | number | null
-
 /** What a reader would otherwise decide for itself, decided once for every platform. */
 interface Decided {
-  /** The label of each Tab child, in order. */
-  Tabs: { labels: string[] }
   /** `source` is absent for an address no reader may load; `pending` holds the space while it may be half written. */
   Image: GenUiProps<'Image'> & { source?: GenUiImageSource; pending: boolean }
-  /** One row of cells per data row, in column order. */
-  Table: Omit<GenUiProps<'Table'>, 'rows'> & { cells: GenUiCell[][] }
   /** The color of the change. */
   Metric: GenUiProps<'Metric'> & { tone: GenUiMetricTone }
-  /** The kebab-case Lucide icon Desktop and Mobile draw. */
-  Icon: GenUiProps<'Icon'> & { lucide: GenUiLucideIcon }
 }
 
 export type GenUiNodeProps<T extends GenUiComponentName> = T extends keyof Decided ? Decided[T] : GenUiProps<T>
@@ -61,28 +52,12 @@ function isField(node: GenUiNode): node is GenUiFieldNode {
   return (GEN_UI_FIELD_TYPES as readonly string[]).includes(node.type)
 }
 
-function decide(element: GenUiElement, elements: ReadonlyMap<string, GenUiElement>, pending: boolean): GenUiNode {
+function decide(element: GenUiElement, pending: boolean): GenUiNode {
   switch (element.type) {
-    case 'Tabs': {
-      const labels = element.children.map((id) => {
-        const tab = elements.get(id)
-        return tab?.type === 'Tab' ? tab.props.label : ''
-      })
-      return { ...element, props: { labels } }
-    }
     case 'Image':
       return { ...element, props: { ...element.props, source: genUiImageSource(element.props.src), pending } }
-    case 'Table': {
-      const { rows, ...rest } = element.props
-      const cells = rows.map((row) =>
-        rest.columns.map((column) => (Object.hasOwn(row, column.key) ? (row[column.key] ?? null) : null))
-      )
-      return { ...element, props: { ...rest, cells } }
-    }
     case 'Metric':
       return { ...element, props: { ...element.props, tone: genUiMetricTone(element.props) } }
-    case 'Icon':
-      return { ...element, props: { ...element.props, lucide: GEN_UI_LUCIDE_ICONS[element.props.name] } }
     default:
       return element
   }
@@ -138,7 +113,7 @@ export function readGenUi(
 
   const nodes = new Map<string, GenUiNode>()
   for (const element of elements.values()) {
-    nodes.set(element.id, decide(element, elements, !complete && element.id === last))
+    nodes.set(element.id, decide(element, !complete && element.id === last))
   }
   const fields = new Map<string, GenUiFieldNode>()
   for (const node of nodes.values()) {
@@ -152,7 +127,7 @@ export function readGenUi(
     root = '$root'
     while (read.has(root)) root = `$${root}`
     const synthetic = readElement({ id: root, type: wrapper, props: {}, children: topLevel })?.element
-    if (synthetic) nodes.set(root, decide(synthetic, elements, false))
+    if (synthetic) nodes.set(root, decide(synthetic, false))
   }
   return { root, nodes: Object.fromEntries(nodes), fields }
 }
