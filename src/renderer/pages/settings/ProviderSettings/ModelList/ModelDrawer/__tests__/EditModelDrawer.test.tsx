@@ -4,9 +4,10 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CURRENCY, ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { isAudioModel, isVideoModel, isVisionModel } from '@shared/utils/model'
+import { computeLanguageCost, createAiUsagePricingSnapshot } from '@shared/utils/usagePricing'
 
 import EditModelDrawer from '../EditModelDrawer'
-import { buildModelImagePricing } from '../modelPricing'
+import { buildModelImagePricing, buildModelPricingFromDraft, createModelPricingDraft } from '../modelPricing'
 
 const useProviderMock = vi.fn()
 const updateModelMock = vi.fn()
@@ -170,6 +171,21 @@ function makeTieredPricingModel(): Model {
       }
     ]
   })
+}
+
+const basePricing = {
+  input: { perMillionTokens: 2, currency: CURRENCY.USD },
+  output: { perMillionTokens: 5, currency: CURRENCY.USD }
+}
+const unknownTierPricing = {
+  ...basePricing,
+  inputTokenTiers: [
+    {
+      minInputTokens: 1000,
+      input: { perMillionTokens: null, currency: CURRENCY.USD },
+      output: { perMillionTokens: null, currency: CURRENCY.USD }
+    }
+  ]
 }
 
 const modelWithFullPricing = makePricingModel({ cacheReadPrice: 0.3 })
@@ -1023,6 +1039,130 @@ describe('EditModelDrawer', () => {
     expect(updateModelMock.mock.lastCall?.[2].pricing.inputTokenTiers).toMatchObject([
       { minInputTokens: 100_000, input: { perMillionTokens: 1.5 } }
     ])
+  })
+
+  it('keeps a saved unknown-rate tier when its threshold is cleared, blocks currency commits, reloads it, and preserves unestimable usage pricing', async () => {
+    const user = userEvent.setup()
+    const model = { ...makePricingModel(), pricing: basePricing }
+    const view = render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+
+    await user.click(screen.getByRole('button', { name: 'models.price.add_tier' }))
+    await user.clear(screen.getByLabelText('models.price.input, tier 2'))
+    await user.clear(screen.getByLabelText('models.price.output, tier 2'))
+    const threshold = screen.getByLabelText('models.price.min_input_tokens, tier 2')
+    await user.type(threshold, '1000')
+    await user.tab()
+
+    const savedPricing = updateModelMock.mock.lastCall?.[2].pricing
+    expect.soft(updateModelMock).toHaveBeenCalledTimes(1)
+    expect(savedPricing).toEqual(unknownTierPricing)
+
+    await user.clear(threshold)
+    await user.tab()
+    expect(threshold).toHaveValue('')
+    expect.soft(updateModelMock).toHaveBeenCalledTimes(1)
+    expect(threshold).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('alert')).toHaveTextContent('models.price.validation_min_input_tokens')
+
+    await user.click(screen.getByLabelText('currency-¥'))
+    expect(screen.getByRole('alert')).toHaveTextContent('models.price.validation_min_input_tokens')
+    expect(updateModelMock).toHaveBeenCalledTimes(1)
+
+    view.unmount()
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={{ ...model, pricing: savedPricing }} />)
+    const reloadedThreshold = screen.getByLabelText('models.price.min_input_tokens, tier 2')
+    expect(reloadedThreshold).toHaveValue('1000')
+    expect(screen.getByLabelText('models.price.input, tier 2')).toHaveValue('')
+    expect(screen.getByLabelText('models.price.output, tier 2')).toHaveValue('')
+
+    const snapshot = createAiUsagePricingSnapshot(savedPricing)!
+    expect(snapshot.inputTokenTiers).toStrictEqual([{ minInputTokens: 1000 }])
+    expect(computeLanguageCost({ inputTokens: 500, outputTokens: 200 }, snapshot)?.cost).toBe(0.002)
+    expect(computeLanguageCost({ inputTokens: 1000, outputTokens: 200 }, snapshot)).toBeUndefined()
+
+    await user.clear(reloadedThreshold)
+    await user.tab()
+    expect(screen.getByRole('alert')).toHaveTextContent('models.price.validation_min_input_tokens')
+    expect(updateModelMock).toHaveBeenCalledTimes(1)
+    await user.click(screen.getByLabelText('currency-¥'))
+    await user.type(reloadedThreshold, '2000')
+    await user.tab()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(updateModelMock).toHaveBeenCalledTimes(2)
+    expect(updateModelMock.mock.lastCall?.[2].pricing.inputTokenTiers).toEqual([
+      {
+        minInputTokens: 2000,
+        input: { perMillionTokens: null, currency: CURRENCY.CNY },
+        output: { perMillionTokens: null, currency: CURRENCY.CNY }
+      }
+    ])
+
+    await user.click(screen.getByRole('button', { name: 'Remove pricing tier 2' }))
+    expect(updateModelMock).toHaveBeenCalledTimes(3)
+    expect(updateModelMock.mock.lastCall?.[2].pricing).toEqual({
+      input: { perMillionTokens: 2, currency: CURRENCY.CNY },
+      output: { perMillionTokens: 5, currency: CURRENCY.CNY }
+    })
+  })
+
+  it('promotes a surviving duplicate tier after deleting the original so clearing it cannot delete saved pricing', async () => {
+    const user = userEvent.setup()
+    const model = { ...makePricingModel(), pricing: unknownTierPricing }
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+
+    await user.click(screen.getByRole('button', { name: 'models.price.add_tier' }))
+    await user.type(screen.getByLabelText('models.price.min_input_tokens, tier 3'), '1000')
+    await user.tab()
+    expect(screen.getByRole('alert')).toHaveTextContent('models.price.validation_min_input_tokens_order')
+    expect(updateModelMock).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Remove pricing tier 2' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(updateModelMock).not.toHaveBeenCalled()
+
+    const threshold = screen.getByLabelText('models.price.min_input_tokens, tier 2')
+    await user.clear(threshold)
+    await user.tab()
+    expect(threshold).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('alert')).toHaveTextContent('models.price.validation_min_input_tokens')
+    expect(updateModelMock).not.toHaveBeenCalled()
+  })
+
+  it('ignores an uncommitted trailing blank tier without writing and still allows deleting a saved tier before it', async () => {
+    const user = userEvent.setup()
+    const model = { ...makePricingModel(), pricing: basePricing }
+    const view = render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    await user.click(screen.getByRole('button', { name: 'models.price.add_tier' }))
+    await user.click(screen.getByLabelText('models.price.min_input_tokens, tier 2'))
+    await user.tab()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(updateModelMock).not.toHaveBeenCalled()
+
+    view.unmount()
+    render(
+      <EditModelDrawer providerId="openai" open onClose={vi.fn()} model={{ ...model, pricing: unknownTierPricing }} />
+    )
+    await user.click(screen.getByRole('button', { name: 'models.price.add_tier' }))
+    const threshold = screen.getByLabelText('models.price.min_input_tokens, tier 2')
+    await user.clear(threshold)
+    await user.tab()
+    expect(threshold).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('alert')).toHaveTextContent('models.price.validation_min_input_tokens')
+    expect(screen.getByLabelText('models.price.min_input_tokens, tier 3')).toHaveAttribute('aria-invalid', 'false')
+    expect(updateModelMock).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Remove pricing tier 2' }))
+    expect(updateModelMock).toHaveBeenCalledTimes(1)
+    expect(updateModelMock.mock.lastCall?.[2].pricing).toEqual(basePricing)
+  })
+
+  it('rejects non-integer thresholds in buildModelPricingFromDraft', () => {
+    const draft = createModelPricingDraft(unknownTierPricing)
+    draft.tiers[1].minInputTokens = '12.5'
+    const result = buildModelPricingFromDraft(unknownTierPricing, draft, '$')
+
+    expect(result.pricing).toBeUndefined()
+    expect(result.errors[1].minInputTokens).toBe('invalidMinInputTokens')
   })
 
   it('saves valid base pricing while a new trailing tier is incomplete', async () => {
