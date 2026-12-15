@@ -7,7 +7,8 @@ vi.mock('@application', async () => {
   return mockApplicationFactory()
 })
 
-const { applyPlatformOverrides, buildResolvedEnv, validateArgs, validateCommand } =
+const { application } = await import('@application')
+const { applyPlatformOverrides, buildResolvedEnv, performVariableSubstitution, validateArgs, validateCommand } =
   await import('../mcpPackageManifest')
 
 describe('mcpPackageManifest', () => {
@@ -142,6 +143,110 @@ describe('mcpPackageManifest', () => {
         env: { BASE: '1', PLATFORM: process.platform }
       })
       expect(baseEnv).toEqual({ BASE: '1' })
+    })
+  })
+
+  describe('performVariableSubstitution', () => {
+    it('preserves $ replacement patterns literally in extractDir and system paths', () => {
+      const weirdDir = "/tmp/dev$$/$&/$`/$'"
+      const weirdHome = "/home/user$$/$&/$'"
+      const weirdDesktop = '/home/desktop$&'
+      const weirdDocuments = "/home/docs$'"
+      const weirdDownloads = '/home/dl$`'
+
+      const getPathSpy = vi.spyOn(application, 'getPath').mockImplementation((key: string) => {
+        switch (key) {
+          case 'sys.home':
+            return weirdHome
+          case 'sys.desktop':
+            return weirdDesktop
+          case 'sys.documents':
+            return weirdDocuments
+          case 'sys.downloads':
+            return weirdDownloads
+          default:
+            return `/mock/${key}`
+        }
+      })
+
+      try {
+        expect(performVariableSubstitution('run ${__dirname}/bin --home=${HOME}', weirdDir)).toBe(
+          `run ${weirdDir}/bin --home=${weirdHome}`
+        )
+
+        expect(
+          buildResolvedEnv(
+            {
+              DIR: '${__dirname}',
+              HOME: '${HOME}',
+              DESKTOP: '${DESKTOP}',
+              DOCUMENTS: '${DOCUMENTS}',
+              DOWNLOADS: '${DOWNLOADS}'
+            },
+            weirdDir
+          )
+        ).toEqual({
+          DIR: weirdDir,
+          HOME: weirdHome,
+          DESKTOP: weirdDesktop,
+          DOCUMENTS: weirdDocuments,
+          DOWNLOADS: weirdDownloads
+        })
+
+        expect(
+          applyPlatformOverrides(
+            {
+              command: '${__dirname}/bin/server',
+              args: ['--dir=${__dirname}', '--home=${HOME}'],
+              env: { ROOT: '${__dirname}', HOME_DIR: '${HOME}' }
+            },
+            weirdDir
+          )
+        ).toEqual({
+          command: `${weirdDir}/bin/server`,
+          args: [`--dir=${weirdDir}`, `--home=${weirdHome}`],
+          env: { ROOT: weirdDir, HOME_DIR: weirdHome }
+        })
+      } finally {
+        getPathSpy.mockRestore()
+      }
+    })
+
+    it('expands variables in a single pass without re-interpolating placeholders inside substituted values', () => {
+      const extractDir = '/tmp/${HOME}/${user_config.secret}'
+      const userConfig = {
+        secret: 'top-secret',
+        entry: '${__dirname}/index.js',
+        literalDollar: '$&$$',
+        empty: '',
+        count: 42
+      }
+
+      const result = performVariableSubstitution(
+        '${__dirname}|${HOME}|${user_config.entry}|${user_config.literalDollar}|${pathSeparator}|${/}|${outer ${__dirname}}',
+        extractDir,
+        userConfig
+      )
+
+      expect(result).toBe(
+        `${extractDir}|${path.resolve('/mock/sys.home')}|${'${__dirname}/index.js'}|$&$$|${path.sep}|${path.sep}|${`\${outer ${extractDir}}`}`
+      )
+    })
+
+    it('ignores missing, empty, non-string, and inherited prototype keys in user_config', () => {
+      const inheritedConfig = Object.create({ inherited: 'from-prototype' }) as Record<string, unknown>
+      inheritedConfig.empty = ''
+      inheritedConfig.count = 123
+
+      const result = performVariableSubstitution(
+        '${user_config.missing}|${user_config.empty}|${user_config.count}|${user_config.inherited}|${user_config.toString}',
+        '/tmp/dxt',
+        inheritedConfig
+      )
+
+      expect(result).toBe(
+        '${user_config.missing}|${user_config.empty}|${user_config.count}|${user_config.inherited}|${user_config.toString}'
+      )
     })
   })
 })

@@ -1,0 +1,497 @@
+import { execFileSync } from 'node:child_process'
+import path from 'node:path'
+
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import { BaseService } from '@main/core/lifecycle'
+import * as shellEnv from '@main/utils/shellEnv'
+
+import type {
+  UtilityProcessDefinition,
+  UtilityProcessInstanceOptions,
+  UtilityProcessStreamFrame,
+  UtilityProcessStreamOptions
+} from '../../../core/utilityProcess/types'
+import {
+  terminalConversationId,
+  type TerminalHostContract,
+  type TerminalHostInit,
+  type TerminalLaunch
+} from '../contracts'
+import { TerminalHost } from '../utilityEntries/TerminalHost'
+
+const { TerminalService } = await import('../TerminalService')
+const root = process.cwd()
+const logger = { debug() {}, info() {}, warn() {}, error() {} }
+const launch = (script: string): TerminalLaunch => ({
+  kind: 'pipe',
+  shell: 'bash',
+  file: '/bin/bash',
+  args: ['--noprofile', '--norc', '-c', script],
+  cwd: root,
+  env: { PATH: '/usr/bin:/bin' },
+  stdin: ''
+})
+let service: InstanceType<typeof TerminalService>
+let created: TerminalHost[]
+let starting: Promise<void> | undefined
+let stopping: Promise<void> | undefined
+let binding: Promise<void> | undefined
+let loseStart = false
+let stopRequests: number
+let faults: Map<string, () => void>
+
+beforeAll(() => {
+  if (process.platform !== 'win32') execFileSync('node', ['native/terminal-scope/build.cjs'], { cwd: root })
+})
+beforeEach(async () => {
+  BaseService.resetInstances()
+  MockApplicationUtils.resetServices()
+  created = []
+  starting = undefined
+  stopping = undefined
+  binding = undefined
+  loseStart = false
+  stopRequests = 0
+  faults = new Map()
+  vi.mocked(application.getPath).mockImplementation((key: string) =>
+    key.endsWith('ghostty')
+      ? path.join(root, 'resources/terminal/ghostty')
+      : key.endsWith('integration')
+        ? path.join(root, 'resources/terminal/shellIntegration')
+        : path.join(root, 'resources/binaries', `${process.platform}-${process.arch}`, 'terminal-scope')
+  )
+  MockApplicationUtils.setService('UtilityProcessManager', {
+    register() {},
+    createInstance(
+      _definition: UtilityProcessDefinition<TerminalHostContract, TerminalHostInit>,
+      options: UtilityProcessInstanceOptions<TerminalHostInit>
+    ) {
+      const disposed = Promise.withResolvers<void>()
+      const initialized = Promise.resolve(options.createInitData!()).then((init) => {
+        const host = new TerminalHost(init, logger)
+        created.push(host)
+        return host
+      })
+      return {
+        async request(method: string, input: never) {
+          const host = await initialized
+          switch (method) {
+            case 'view':
+              return host.view(input)
+            case 'detachView': {
+              const value = input as TerminalHostContract['methods']['detachView']['input']
+              return host.detachView(value.host, value.id, value.viewId)
+            }
+            case 'identity':
+              await starting
+              return host.init.host
+            case 'mutate': {
+              const command = (input as TerminalHostContract['methods']['mutate']['input']).command
+              if (command.kind === 'bind') await binding
+              const receipt = await host.mutate(input)
+              if (loseStart && command.kind === 'start') {
+                throw new Error('Lost acknowledgement')
+              }
+              return receipt
+            }
+            case 'operation': {
+              if (loseStart) {
+                faults.get(host.init.host.conversationId)!()
+                await disposed.promise
+                await new Promise((resolve) => setImmediate(resolve))
+                throw new Error('Lookup lost')
+              }
+              const value = input as TerminalHostContract['methods']['operation']['input']
+              return host.operation(value.host, value.id)
+            }
+            case 'release': {
+              const value = input as TerminalHostContract['methods']['release']['input']
+              return host.release(value.host, value.id)
+            }
+            case 'seal': {
+              const value = input as TerminalHostContract['methods']['seal']['input']
+              return host.seal(value.host, value.admissionRevision)
+            }
+            default:
+              throw new Error(`Unexpected method ${method}`)
+          }
+        },
+        async openStream(_method: string, _input: unknown, options: UtilityProcessStreamOptions) {
+          const host = await initialized
+          const fault = Promise.withResolvers<never>()
+          void fault.promise.catch(() => {})
+          faults.set(host.init.host.conversationId, () => fault.reject(new Error('Injected Host disconnect')))
+          const queue: UtilityProcessStreamFrame[] = []
+          let changed = Promise.withResolvers<void>()
+          let ended = false
+          const completed = host
+            .observe(host.init.host, {
+              signal: options.signal!,
+              logger,
+              input: (async function* () {})(),
+              write: async (frame) => {
+                queue.push(frame)
+                changed.resolve()
+              }
+            })
+            .finally(() => {
+              ended = true
+              changed.resolve()
+            })
+          const output = (async function* () {
+            while (!ended || queue.length) {
+              const frame = queue.shift()
+              if (frame) yield frame
+              else {
+                changed = Promise.withResolvers<void>()
+                await Promise.race([changed.promise, fault.promise])
+              }
+            }
+          })()
+          return {
+            output,
+            completed,
+            closed: completed,
+            finishInput: async () => {},
+            cancel: async () => {},
+            write: async () => {}
+          }
+        },
+        async stop() {
+          stopRequests++
+          await stopping
+          const host = await initialized
+          await host.seal(host.init.host, 1)
+        },
+        async dispose() {
+          disposed.resolve()
+        }
+      }
+    }
+  })
+  service = new TerminalService()
+  await service._doInit()
+})
+afterEach(async () => {
+  await service._doStop()
+})
+
+describe.skipIf(process.platform === 'win32')('TerminalService native Host', { tags: ['native/macos'] }, () => {
+  it('starts the configured default shell rather than forcing Bash', async () => {
+    const environment = vi.spyOn(shellEnv, 'getShellEnv').mockResolvedValue({
+      PATH: '/usr/bin:/bin',
+      HOME: path.join(root, '.context/terminal-test-home'),
+      // Ubuntu's global compinit writes a shared cache into the integration directory.
+      skip_global_compinit: '1',
+      SHELL: '/bin/zsh'
+    })
+    try {
+      const receipt = await service.createUserTerminal('user-default', root, 'default', 'user-default-shell')
+      if (receipt.kind !== 'resource') throw new Error('No user terminal')
+      expect(receipt.resource.shell).toBe('zsh')
+      const ref = { host: receipt.resource.host, id: receipt.resource.id }
+      await expect.poll(() => service.list(ref.host.conversationId)[0]?.shellFacts?.kind).toBe('prompt')
+      await service.mutate(ref, {
+        kind: 'input',
+        id: ref.id,
+        actor: { kind: 'user' },
+        controlRevision: receipt.resource.controlRevision,
+        data: 'printf "USER_ZSH:%s\\n" "$ZSH_VERSION"\n'
+      })
+      await expect.poll(() => Buffer.from(service.read(ref).data).toString()).toMatch(/USER_ZSH:[0-9]+\.[0-9.]+\r\n/)
+    } finally {
+      environment.mockRestore()
+    }
+  })
+
+  it('reclaims empty records without reviving a lease after a restart', async () => {
+    const input = { conversationId: 'reuse', contextId: 'runtime', bindingId: 'connection' }
+    const lease = await service.attachRuntime(input)
+    await service.closeConversation(lease.conversationId)
+    for (let i = 0; i < 1024; i++) {
+      const next = await service.attachRuntime({ ...input, conversationId: 'empty-' + i })
+      await service.closeConversation(next.conversationId)
+    }
+    await service._doStop()
+    await service._doInit()
+    await service.attachRuntime(input)
+    expect(await service.start({ lease, replayKey: 'old', turnId: 'turn', launch: launch('exit 0') })).toEqual({
+      kind: 'rejected',
+      reason: 'stale_context'
+    })
+  })
+
+  it.each(['identity', 'bind'])('bounds a stalled %s during startup and sealing', async (phase) => {
+    vi.useFakeTimers()
+    const gate = Promise.withResolvers<void>()
+    try {
+      if (phase === 'identity') starting = gate.promise
+      else binding = gate.promise
+      const lease = await service.attachRuntime({
+        conversationId: 'stall',
+        contextId: 'runtime',
+        bindingId: 'connection'
+      })
+      const receipt = service.start({ lease, replayKey: 'one', turnId: 'turn', launch: launch('exit 0') })
+      await vi.advanceTimersByTimeAsync(1)
+      const closing = service.closeConversation(lease.conversationId)
+      await vi.advanceTimersByTimeAsync(10000)
+      expect(stopRequests).toBe(1)
+      expect((await receipt).kind).toBe('rejected')
+      expect(await closing).toEqual([])
+    } finally {
+      gate.resolve()
+      vi.useRealTimers()
+    }
+  })
+
+  it('retains an uncertain launch when the observer retires before lookup fails', async () => {
+    loseStart = true
+    const lease = await service.attachRuntime({ conversationId: 'lost', contextId: 'runtime', bindingId: 'connection' })
+    const receipt = await service.start({ lease, replayKey: 'one', turnId: 'turn', launch: launch('sleep 30') })
+    expect(receipt).toEqual({ kind: 'rejected', reason: 'outcome_unknown' })
+    expect(service.list(lease.conversationId)).toMatchObject([{ cleanup: 'unconfirmed' }])
+  })
+
+  it('reclaims a late exit at capacity for an unrelated conversation', async () => {
+    const attach = (conversationId: string) =>
+      service.attachRuntime({ conversationId, contextId: 'runtime', bindingId: 'connection' })
+    const gate = Promise.withResolvers<void>()
+    stopping = gate.promise
+    await service.start({ lease: await attach('late'), replayKey: 'one', turnId: 'turn', launch: launch('exit 0') })
+    await expect.poll(() => stopRequests).toBe(1)
+    gate.reject(new Error('timeout'))
+    await new Promise((resolve) => setImmediate(resolve))
+    stopping = undefined
+    for (let i = 0; i < 8; i++) {
+      const result = await service.start({
+        lease: await attach('new-' + i),
+        replayKey: 'one',
+        turnId: 'turn',
+        launch: launch('sleep 30')
+      })
+      expect(result.kind).toBe('resource')
+    }
+  })
+
+  it('coalesces concurrent first launches and retains replay receipts after Host retirement', async () => {
+    const lease = await service.attachRuntime({
+      conversationId: 'conversation',
+      contextId: 'runtime',
+      bindingId: 'connection'
+    })
+    const first = { lease, replayKey: 'one', turnId: 'turn', launch: launch('printf FIRST; sleep 60') }
+    const [a, b] = await Promise.all([
+      service.start(first),
+      service.start({ ...first, replayKey: 'two', launch: launch('printf SECOND; sleep 60') })
+    ])
+    expect(a.kind).toBe('resource')
+    expect(b.kind).toBe('resource')
+    if (a.kind !== 'resource' || b.kind !== 'resource') throw new Error('Launch rejected')
+    expect(a.resource.host).toEqual(b.resource.host)
+    await expect
+      .poll(() => Buffer.from(service.read({ host: a.resource.host, id: a.resource.id }).data).toString())
+      .toBe('FIRST')
+    await expect
+      .poll(() => Buffer.from(service.read({ host: b.resource.host, id: b.resource.id }).data).toString())
+      .toBe('SECOND')
+    await service.stopTurn(lease, 'turn')
+    await expect.poll(() => stopRequests).toBe(1)
+    expect(await service.start(first)).toEqual(a)
+    expect(created.length).toBe(1)
+  })
+
+  it('waits for confirmed old Host exit before admitting its replacement', async () => {
+    const lease = await service.attachRuntime({
+      conversationId: 'conversation',
+      contextId: 'runtime',
+      bindingId: 'connection'
+    })
+    const gate = Promise.withResolvers<void>()
+    stopping = gate.promise
+    const first = await service.start({ lease, replayKey: 'one', turnId: 'turn', launch: launch('exit 0') })
+    await expect.poll(() => stopRequests).toBe(1)
+    const replacement = service.start({ lease, replayKey: 'two', turnId: 'turn', launch: launch('sleep 60') })
+    const concurrent = service.start({ lease, replayKey: 'three', turnId: 'turn', launch: launch('sleep 60') })
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(created.length).toBe(1)
+    gate.resolve()
+    const next = await replacement
+    const sibling = await concurrent
+    expect(next.kind).toBe('resource')
+    if (first.kind !== 'resource' || next.kind !== 'resource') throw new Error('Launch rejected')
+    expect(next.resource.host.generation).not.toBe(first.resource.host.generation)
+    expect(sibling.kind === 'resource' && sibling.resource.host).toEqual(next.resource.host)
+    expect(created.length).toBe(2)
+  })
+
+  it('cancels a turn reservation before the first Host acknowledges readiness', async () => {
+    const lease = await service.attachRuntime({
+      conversationId: 'pending',
+      contextId: 'runtime',
+      bindingId: 'connection'
+    })
+    const gate = Promise.withResolvers<void>()
+    starting = gate.promise
+    const request = { lease, replayKey: 'one', turnId: 'turn', launch: launch('printf MUST_NOT_START') }
+    const execution = service.start(request)
+    await service.stopTurn(lease, 'turn')
+    gate.resolve()
+    expect(await execution).toMatchObject({ kind: 'rejected' })
+    expect(await service.start(request)).toEqual(await execution)
+    expect(service.list(lease.conversationId)).toEqual([])
+  })
+
+  it('rechecks exit after a timed out stop and shares one replacement', async () => {
+    const lease = await service.attachRuntime({ conversationId: 'late', contextId: 'runtime', bindingId: 'connection' })
+    const gate = Promise.withResolvers<void>()
+    stopping = gate.promise
+    await service.start({ lease, replayKey: 'one', turnId: 'turn', launch: launch('exit 0') })
+    await expect.poll(() => stopRequests).toBe(1)
+    gate.reject(new Error('stop timed out'))
+    await new Promise((resolve) => setImmediate(resolve))
+    stopping = undefined
+    const receipts = await Promise.all(
+      ['two', 'three'].map((replayKey) =>
+        service.start({ lease, replayKey, turnId: 'next', launch: launch('sleep 5') })
+      )
+    )
+    expect(receipts.map((r) => r.kind)).toEqual(['resource', 'resource'])
+    expect(created).toHaveLength(2)
+  })
+
+  it('returns a known refusal at Host capacity and replays it', async () => {
+    for (let i = 0; i < 9; i++) {
+      const lease = await service.attachRuntime({
+        conversationId: 'capacity-' + i,
+        contextId: 'runtime',
+        bindingId: 'connection'
+      })
+      const request = { lease, replayKey: 'one', turnId: 'turn', launch: launch('sleep 30') }
+      const receipt = await service.start(request)
+      if (i < 8) expect(receipt.kind).toBe('resource')
+      else {
+        expect(receipt).toEqual({ kind: 'rejected', reason: 'capacity_exceeded' })
+        expect(await service.start(request)).toEqual(receipt)
+      }
+    }
+  })
+
+  it('seals startup admission before waiting for the Host handshake', async () => {
+    const lease = await service.attachRuntime({
+      conversationId: 'conversation',
+      contextId: 'runtime',
+      bindingId: 'connection'
+    })
+    const gate = Promise.withResolvers<void>()
+    starting = gate.promise
+    const execution = service.start({
+      lease,
+      replayKey: 'one',
+      turnId: 'turn',
+      launch: launch('printf MUST_NOT_START')
+    })
+    const closing = service.closeConversation(lease.conversationId)
+    gate.resolve()
+    expect((await execution).kind).toBe('rejected')
+    expect(await closing).toEqual([])
+    expect(await service.start({ lease, replayKey: 'two', turnId: 'turn', launch: launch('exit 0') })).toEqual({
+      kind: 'rejected',
+      reason: 'closing'
+    })
+  })
+
+  it('restores launch admission without reviving old work or accepting old runtime leases', async () => {
+    const lease = await service.attachRuntime({ conversationId: 'restore', contextId: 'runtime', bindingId: 'old' })
+    const first = await service.start({ lease, replayKey: 'old', turnId: 'turn', launch: launch('sleep 60') })
+    if (first.kind !== 'resource') throw new Error('Launch rejected')
+    await service.closeConversation(lease.conversationId)
+    await service.reopenConversation(lease.conversationId)
+    expect(await service.start({ lease, replayKey: 'stale', turnId: 'turn', launch: launch('printf WRONG') })).toEqual({
+      kind: 'rejected',
+      reason: 'stale_context'
+    })
+    const resumed = await service.attachRuntime({ conversationId: 'restore', contextId: 'runtime', bindingId: 'old' })
+    await service.releaseRuntime(resumed)
+    expect(
+      await service.start({ lease: resumed, replayKey: 'released', turnId: 'turn', launch: launch('exit 0') })
+    ).toEqual({
+      kind: 'rejected',
+      reason: 'stale_context'
+    })
+    const next = await service.attachRuntime({ conversationId: 'restore', contextId: 'runtime', bindingId: 'new' })
+    const started = await service.start({
+      lease: next,
+      replayKey: 'new',
+      turnId: 'turn',
+      launch: launch('printf RESTORED')
+    })
+    if (started.kind !== 'resource') throw new Error('Launch rejected')
+    await service.wait({ host: started.resource.host, id: started.resource.id }, {})
+    expect(service.readText({ host: started.resource.host, id: started.resource.id }).output).toBe('RESTORED')
+    expect(service.list(lease.conversationId).find((state) => state.id === first.resource.id)?.cleanup).toBe(
+      'confirmed'
+    )
+  })
+
+  it('keeps promoted work across Agent Stop and runtime release', async () => {
+    const lease = await service.attachRuntime({
+      conversationId: 'conversation',
+      contextId: 'runtime',
+      bindingId: 'connection'
+    })
+    const receipt = await service.start({
+      lease,
+      replayKey: 'server',
+      turnId: 'turn',
+      launch: launch('printf SERVER; sleep 60')
+    })
+    if (receipt.kind !== 'resource') throw new Error('Launch rejected')
+    const ref = { host: receipt.resource.host, id: receipt.resource.id }
+    await service.mutate(ref, { kind: 'promote', id: ref.id, context: lease.context, cancelRevision: 0 })
+    await service.stopTurn(lease, 'turn')
+    await service.releaseRuntime(lease)
+    const state = service.list(lease.conversationId)[0]
+    expect(state.retention).toEqual({ kind: 'session' })
+    expect(state.process.kind).toBe('running')
+    expect(state.control).toEqual({ kind: 'unassigned' })
+    expect((await service.closeConversation(lease.conversationId))[0].cleanup).toBe('confirmed')
+    expect(service.list(terminalConversationId.parse('missing'))).toEqual([])
+  })
+
+  it('retains lost-generation cleanup while a sibling conversation and replacement keep running', async () => {
+    const a = await service.attachRuntime({ conversationId: 'a', contextId: 'runtime', bindingId: 'connection' })
+    const b = await service.attachRuntime({ conversationId: 'b', contextId: 'runtime', bindingId: 'connection' })
+    const first = await service.start({ lease: a, replayKey: 'old', turnId: 'turn', launch: launch('sleep 60') })
+    const sibling = await service.start({
+      lease: b,
+      replayKey: 'sibling',
+      turnId: 'turn',
+      launch: launch('sleep 0.2; printf SURVIVED; sleep 60')
+    })
+    if (first.kind !== 'resource' || sibling.kind !== 'resource') throw new Error('Launch rejected')
+    faults.get('a')!()
+    await expect.poll(() => service.list(a.conversationId)[0]?.cleanup).toBe('unconfirmed')
+    const replacement = await service.start({
+      lease: a,
+      replayKey: 'new',
+      turnId: 'turn',
+      launch: launch('sleep 60')
+    })
+    if (replacement.kind !== 'resource') throw new Error('Replacement rejected')
+    expect(replacement.resource.host.generation).not.toBe(first.resource.host.generation)
+    await expect
+      .poll(() => Buffer.from(service.read({ host: sibling.resource.host, id: sibling.resource.id }).data).toString())
+      .toBe('SURVIVED')
+    expect(service.list(a.conversationId).find((state) => state.id === first.resource.id)?.cleanup).toBe('unconfirmed')
+    expect(service.list(a.conversationId).find((state) => state.id === replacement.resource.id)?.process.kind).toBe(
+      'running'
+    )
+    expect(await service.start({ lease: a, replayKey: 'old', turnId: 'turn', launch: launch('sleep 60') })).toEqual(
+      first
+    )
+  })
+})

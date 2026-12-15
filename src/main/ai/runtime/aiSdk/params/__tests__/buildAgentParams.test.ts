@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createAzure } from '@ai-sdk/azure'
@@ -9,11 +10,17 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import { generateText, InvalidToolInputError, type ModelMessage, type Tool, type ToolSet } from 'ai'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
-import { generateText as aiCoreGenerateText, resolveLanguageModel, streamText } from '@cherrystudio/ai-core'
+import {
+  createAgent,
+  generateText as aiCoreGenerateText,
+  resolveLanguageModel,
+  streamText
+} from '@cherrystudio/ai-core'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
+import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { FS_READ_TOOL_NAME } from '@shared/ai/builtinTools'
@@ -625,6 +632,173 @@ describe('buildAgentParams provider resolution', () => {
     expect(result.options.providerOptions).toBeUndefined()
   })
 
+  it.each(['openai', 'aihubmix'] as const)(
+    'guards the serving %s adapter without adding text-only video tools',
+    async (providerId) => {
+      const sent: any[] = []
+      resolveProviderAiSdkConfigMock.mockResolvedValue({
+        config: {
+          providerId,
+          providerSettings: {
+            apiKey: 'test-key',
+            baseURL: 'https://astra.test/v1',
+            fetch: async (_url: unknown, init: RequestInit) => {
+              sent.push(JSON.parse(String(init.body)))
+              return Response.json({
+                id: 'resp_test',
+                created_at: 0,
+                model: 'gpt-6.3-astra',
+                status: 'completed',
+                output: [],
+                usage: { input_tokens: 1, output_tokens: 1 }
+              })
+            }
+          }
+        },
+        credentialReceipt: { attribution: 'unknown' }
+      })
+      for (const disableTools of [false, true]) {
+        const params = await buildAgentParams({
+          request: {
+            conversation: CONVERSATION,
+            disableTools,
+            messages: [{ id: 'text', role: 'user', parts: [{ type: 'text', text: 'Hi' }] }]
+          },
+          signal: undefined,
+          provider: makeProvider({ id: providerId, defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES }),
+          model: makeModel({
+            apiModelId: 'gpt-6.3-astra',
+            inputModalities: ['text', 'audio'],
+            endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+          })
+        })
+        const agent = await createAgent<AppProviderSettingsMap>({
+          providerId: params.sdkConfig.providerId,
+          providerSettings: params.sdkConfig.providerSettings,
+          modelId: params.sdkConfig.modelId,
+          plugins: params.plugins,
+          agentSettings: { tools: params.tools, maxRetries: 0 }
+        })
+        await agent.generate({ messages: [{ role: 'user', content: 'Hi' }] })
+        expect(sent.at(-1).tools ?? []).toEqual([])
+        const serving = await resolveLanguageModel<AppProviderSettingsMap>(
+          params.sdkConfig.providerId,
+          params.sdkConfig.providerSettings,
+          params.sdkConfig.modelId,
+          params.plugins
+        )
+        await generateText({
+          model: serving,
+          maxRetries: 0,
+          messages: [
+            { role: 'user', content: [{ type: 'file', mediaType: 'audio/flac', data: new Uint8Array([1, 2, 3]) }] }
+          ]
+        })
+        expect(sent.at(-1).input[0].content[0]).toMatchObject({
+          type: 'input_text',
+          text: expect.stringContaining('audio attachment omitted')
+        })
+      }
+    }
+  )
+
+  it.each(['video/mp4', 'application/octet-stream', 'caller-tool-collision'])(
+    'connects Astra %s attachments to upload after materialization',
+    async (mediaType) => {
+      const sent: any[] = []
+      let uploads = 0
+      resolveProviderAiSdkConfigMock.mockResolvedValue({
+        config: {
+          providerId: 'openai',
+          providerSettings: {
+            apiKey: 'test-key',
+            baseURL: 'https://astra.test/v1',
+            fetch: async (url: RequestInfo | URL, init?: RequestInit) => {
+              if (String(url).endsWith('/files')) {
+                uploads++
+                return Response.json({ id: 'file-astra' })
+              }
+              sent.push(JSON.parse(String(init?.body)))
+              return Response.json({
+                id: 'resp_astra',
+                created_at: 0,
+                model: 'gpt-6.3-astra',
+                status: 'completed',
+                output: [],
+                usage: { input_tokens: 1, output_tokens: 1 }
+              })
+            }
+          }
+        },
+        credentialReceipt: { attribution: 'unknown' }
+      })
+      const params = await buildAgentParams({
+        request: {
+          conversation: CONVERSATION,
+          messages: [
+            {
+              id: 'video-message',
+              role: 'user',
+              parts: [
+                {
+                  type: 'file',
+                  mediaType,
+                  url: pathToFileURL(path.resolve('scripts/e2e/regression/fixtures/media/sample-5s.mp4')).href
+                }
+              ]
+            }
+          ]
+        },
+        signal: undefined,
+        provider: makeProvider({ id: 'openai', defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES }),
+        model: makeModel({
+          apiModelId: 'gpt-6.3-astra',
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES],
+          inputModalities: ['text', 'image', 'audio', 'video']
+        })
+      })
+      expect(params.nativeFileSupport).toMatchObject({ audio: true, video: true })
+      const agent = await createAgent<AppProviderSettingsMap>({
+        providerId: params.sdkConfig.providerId,
+        providerSettings: params.sdkConfig.providerSettings,
+        modelId: params.sdkConfig.modelId,
+        plugins: params.plugins,
+        agentSettings: {
+          providerOptions: params.options.providerOptions,
+          tools: mediaType === 'caller-tool-collision' ? { video_read: { inputSchema: z.object({}) } } : params.tools,
+          maxRetries: 0
+        }
+      })
+      const materialized = await materializeNativeFilePart({
+        type: 'file',
+        mediaType,
+        url: pathToFileURL(path.resolve('scripts/e2e/regression/fixtures/media/sample-5s.mp4')).href
+      })
+      expect(materialized?.mediaType).toBe('video/mp4')
+      const generation = agent.generate({
+        messages: [
+          {
+            role: 'user',
+            content: [{ type: 'file', mediaType: materialized!.mediaType, data: new URL(materialized!.url) }]
+          }
+        ]
+      })
+      if (mediaType === 'caller-tool-collision') {
+        await expect(generation).rejects.toThrow(/video_read.*conflict/i)
+        expect(uploads).toBe(0)
+        expect(sent).toHaveLength(0)
+        return
+      }
+      await generation
+      expect(sent[0].input[0].content[0]).toEqual({
+        type: 'input_video_reference',
+        execution: 'server',
+        file_id: 'file-astra'
+      })
+      expect(sent[0].tools).toContainEqual({ type: 'video_read', execution: 'server' })
+    }
+  )
+
   it('uses the resolved Vertex MaaS adapter, wire profile, and provider-options namespace', async () => {
     resolveProviderAiSdkConfigMock.mockResolvedValue({
       config: {
@@ -1034,6 +1208,247 @@ describe('buildAgentParams provider resolution', () => {
 })
 
 describe('buildAgentParams standard model parameters', () => {
+  async function deepSeekRequestBody(
+    apiModelId: string,
+    customParameters: Model['customParameters'],
+    reasoningEffort?: AiChatRequest['reasoningEffort']
+  ) {
+    const requests: { url: string; body: unknown }[] = []
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      expect(init?.method).toBe('POST')
+      requests.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+      return Response.json({
+        id: 'test',
+        created: 0,
+        model: apiModelId,
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+      })
+    }
+    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+      config: {
+        providerId: 'deepseek',
+        providerSettings: { baseURL: 'https://api.deepseek.com/v1', apiKey: 'test-key', fetch }
+      },
+      credentialReceipt: { attribution: 'auth', method: 'api-key' }
+    })
+    const { sdkConfig, options } = await buildAgentParams({
+      request: { conversation: CONVERSATION, ...(reasoningEffort !== undefined && { reasoningEffort }) },
+      signal: undefined,
+      provider: makeProvider({
+        id: 'deepseek',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'deepseek' } }
+      }),
+      model: makeModel({
+        id: `deepseek::${apiModelId}`,
+        providerId: 'deepseek',
+        apiModelId,
+        customParameters
+      })
+    })
+    await aiCoreGenerateText<AppProviderSettingsMap>(sdkConfig.providerId, sdkConfig.providerSettings, {
+      model: sdkConfig.modelId,
+      prompt: 'hello',
+      providerOptions: options.providerOptions
+    })
+    expect(requests).toHaveLength(1)
+    expect(requests[0].url).toBe('https://api.deepseek.com/v1/chat/completions')
+    expect(requests[0].body).toHaveProperty('model', apiModelId)
+    return requests[0].body
+  }
+
+  it.each(['', '  ', '\t\n', 'high'])(
+    'serializes DeepSeek custom effort %j without sending a blank enum (#22527)',
+    async (value) => {
+      const body = await deepSeekRequestBody('deepseek-v4-flash', [{ name: 'reasoning_effort', type: 'string', value }])
+      if (value === 'high') expect(body).toHaveProperty('reasoning_effort', 'high')
+      else expect(body).not.toHaveProperty('reasoning_effort')
+    }
+  )
+
+  it.each(['{}', '{"budget_tokens":1024}'])(
+    'omits DeepSeek custom thinking without a type: %s (#23328)',
+    async (value) => {
+      const body = await deepSeekRequestBody('deepseek-flash', [{ name: 'thinking', type: 'json', value }])
+      expect(body).not.toHaveProperty('thinking')
+    }
+  )
+
+  it.each(['enabled', 'disabled'])('preserves DeepSeek custom thinking type %s', async (type) => {
+    const body = await deepSeekRequestBody('deepseek-flash', [{ name: 'thinking', type: 'json', value: { type } }])
+    expect(body).toHaveProperty('thinking', { type })
+  })
+
+  it.each([
+    [' high ', 'high'],
+    ['\tlow\n', 'low'],
+    ['  max\r\n ', 'max'],
+    ['\u00a0high\u3000', 'high'],
+    ['high ', 'high'],
+    [' high', 'high'],
+    [' medium ', 'medium'],
+    ['low', 'low'],
+    ['max', 'max'],
+    ['HIGH', 'HIGH'],
+    ['hi gh', 'hi gh'],
+    ['bogus', 'bogus']
+  ])('trims only outer whitespace from DeepSeek Chat effort %j', async (value, expected) => {
+    const body = await deepSeekRequestBody('deepseek-v4-flash', [{ name: 'reasoning_effort', type: 'string', value }])
+    expect(body).toHaveProperty('reasoning_effort', expected)
+  })
+
+  it('trims DeepSeek Chat effort decoded from a JSON string', async () => {
+    const body = await deepSeekRequestBody('deepseek-v4-flash', [
+      { name: 'reasoning_effort', type: 'json', value: '" high "' }
+    ])
+    expect(body).toHaveProperty('reasoning_effort', 'high')
+  })
+
+  it('preserves numeric DeepSeek Chat effort', async () => {
+    const body = await deepSeekRequestBody('deepseek-v4-flash', [
+      { name: 'reasoning_effort', type: 'number', value: 1 }
+    ])
+    expect(body).toHaveProperty('reasoning_effort', 1)
+  })
+
+  it('preserves unrelated DeepSeek Chat strings without adding effort', async () => {
+    const body = await deepSeekRequestBody('deepseek-v4-flash', [
+      { name: 'custom_tag', type: 'string', value: ' keep ' }
+    ])
+    expect(body).toHaveProperty('custom_tag', ' keep ')
+    expect(body).not.toHaveProperty('reasoning_effort')
+  })
+
+  async function flashResponsesBody(customParameters: Model['customParameters'], providerId = 'deepseek') {
+    const { resolveProviderAiSdkConfig: actualResolveProviderAiSdkConfig } =
+      await vi.importActual<typeof ProviderConfigModule>('../../../../provider/config')
+    const preset = providerRegistryService.getProviderPreset('deepseek', ['endpointConfigs', 'models'])
+    const apiModelId = 'deepseek-flash'
+    const flash = preset.models?.find((entry) => entry.apiModelId === apiModelId)
+    assert.isDefined(flash)
+    const isOpenAI = providerId === 'openai'
+    const provider = makeProvider({
+      id: providerId,
+      presetProviderId: providerId === 'custom-deepseek' ? 'deepseek' : undefined,
+      defaultChatEndpoint: isOpenAI ? ENDPOINT_TYPE.OPENAI_RESPONSES : ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs:
+        (isOpenAI ? providerRegistryService.getProviderPreset('openai', ['endpointConfigs']) : preset)
+          .endpointConfigs ?? undefined
+    })
+    const captureFetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      Response.json({
+        id: 'response',
+        created_at: 0,
+        model: apiModelId,
+        output: [],
+        usage: { input_tokens: 100, output_tokens: 10 }
+      })
+    )
+    const apiKey = vi.spyOn(providerService, 'resolveApiKey').mockReturnValue({
+      value: 'test-key',
+      apiKeySelection: { attribution: 'unknown' }
+    })
+    try {
+      resolveProviderAiSdkConfigMock.mockImplementationOnce(async (p, m, opts) => {
+        const resolved = await actualResolveProviderAiSdkConfig(p, m, opts)
+        resolved.config.providerSettings.fetch = captureFetch
+        return resolved
+      })
+      const built = await buildAgentParams({
+        request: { conversation: CONVERSATION },
+        signal: undefined,
+        provider,
+        model: { ...flash, id: createUniqueModelId(providerId, apiModelId), providerId, customParameters },
+        assistant: makeAssistant()
+      })
+      expect(built.endpointType).toBe(ENDPOINT_TYPE.OPENAI_RESPONSES)
+      expect(built.sdkConfig.providerId).toBe('openai')
+      const { sdkConfig, options } = built
+      await aiCoreGenerateText<AppProviderSettingsMap>(sdkConfig.providerId, sdkConfig.providerSettings, {
+        model: sdkConfig.modelId,
+        prompt: 'hello',
+        providerOptions: options.providerOptions
+      })
+      const [url, init] = captureFetch.mock.calls[0]
+      expect(init?.method).toBe('POST')
+      expect(String(url)).toBe(
+        isOpenAI ? 'https://api.openai.com/v1/responses' : 'https://api.deepseek.com/v1/responses'
+      )
+      const body = JSON.parse(String(init?.body))
+      expect(body.model).toBe(apiModelId)
+      expect(body).not.toHaveProperty('reasoning_effort')
+      return body
+    } finally {
+      apiKey.mockRestore()
+    }
+  }
+
+  it.each([
+    [' high ', 'high'],
+    ['\tlow\n', 'low'],
+    ['  max\r\n ', 'max'],
+    [' none ', 'none'],
+    ['high', 'high'],
+    ['none', 'none']
+  ])('serializes DeepSeek Responses effort %j', async (value, expected) => {
+    const body = await flashResponsesBody([{ name: 'reasoning_effort', type: 'string', value }])
+    expect(body.reasoning?.effort).toBe(expected)
+  })
+
+  it.each(['', '  ', '\t\n'])('omits blank DeepSeek Responses effort %j', async (value) => {
+    const body = await flashResponsesBody([{ name: 'reasoning_effort', type: 'string', value }])
+    expect(body).not.toHaveProperty('reasoning.effort')
+  })
+
+  it('trims Responses effort for a derived DeepSeek provider', async () => {
+    const body = await flashResponsesBody(
+      [{ name: 'reasoning_effort', type: 'string', value: ' high ' }],
+      'custom-deepseek'
+    )
+    expect(body.reasoning?.effort).toBe('high')
+  })
+
+  it('preserves unrelated DeepSeek Responses strings', async () => {
+    const body = await flashResponsesBody([{ name: 'custom_tag', type: 'string', value: ' keep ' }])
+    expect(body.custom_tag).toBe(' keep ')
+  })
+
+  it('preserves effort for a DeepSeek model served by OpenAI', async () => {
+    const body = await flashResponsesBody([{ name: 'reasoning_effort', type: 'string', value: ' high ' }], 'openai')
+    expect(body.reasoning?.effort).toBe(' high ')
+  })
+
+  it.each(['', '  ', '\t\n', 'high'])(
+    'serializes DeepSeek namespace effort %j without sending blanks (#27849)',
+    async (value) => {
+      const body = await deepSeekRequestBody('deepseek-flash', [
+        { name: 'deepseek', type: 'json', value: JSON.stringify({ reasoningEffort: value }) }
+      ])
+      expect(body).not.toHaveProperty('reasoningEffort')
+      expect(body).not.toHaveProperty('deepseek')
+      if (value === 'high') expect(body).toHaveProperty('reasoning_effort', 'high')
+      else expect(body).not.toHaveProperty('reasoning_effort')
+    }
+  )
+
+  it('preserves DeepSeek namespace siblings without mutating the custom parameter', async () => {
+    const namespace = { reasoningEffort: '  ', logprobs: true }
+    const body = await deepSeekRequestBody('deepseek-flash', [{ name: 'deepseek', type: 'json', value: namespace }])
+    expect(body).toHaveProperty('logprobs', true)
+    expect(body).not.toHaveProperty('reasoning_effort')
+    expect(body).not.toHaveProperty('reasoningEffort')
+    expect(namespace).toEqual({ reasoningEffort: '  ', logprobs: true })
+  })
+
+  it('keeps the base effort when DeepSeek namespace effort is blank', async () => {
+    const body = await deepSeekRequestBody(
+      'deepseek-flash',
+      [{ name: 'deepseek', type: 'json', value: '{"reasoningEffort":"  "}' }],
+      'low'
+    )
+    expect(body).toHaveProperty('reasoning_effort', 'low')
+  })
+
   it('keeps OpenAI store out of native Gemini requests while preserving custom Gemini fields', async () => {
     const baseURL = 'https://generativelanguage.googleapis.com/v1beta'
     const requests: { url: string; body: unknown }[] = []
@@ -2946,9 +3361,10 @@ describe('buildAgentParams — Responses instructions delivery', () => {
   })
 
   it.each([
+    ['gpt-6.3-astra', 'gpt-6.2-sol'],
     ['gpt-6-astra', 'gpt-6.2-sol'],
     ['gpt-6.2-sol', 'gpt-6-astra']
-  ])('sends each model’s own system prompt on %s → %s retry', async (primaryId, fallbackId) => {
+  ])('preserves model prompts and tool-free text on %s → %s retry', async (primaryId, fallbackId) => {
     const provider = makeProvider({
       id: 'openai',
       isEnabled: true,
@@ -2959,7 +3375,7 @@ describe('buildAgentParams — Responses instructions delivery', () => {
       makeModel({
         id: `openai::${apiModelId.replace('.', '-')}`,
         providerId: 'openai',
-        name: apiModelId === 'gpt-6-astra' ? 'GPT-6 Astra' : 'GPT-6.2 Sol',
+        name: apiModelId.includes('astra') ? 'GPT-6 Astra' : 'GPT-6.2 Sol',
         apiModelId,
         endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
       })
@@ -3015,16 +3431,40 @@ describe('buildAgentParams — Responses instructions delivery', () => {
         createUsagePlugin: () => ({ name: 'test-usage' })
       })
       const wrapModel = createRetryableWrap({ fallbacks, retryPolicy })!
-      const result = await generateText({
-        model: wrapModel(primaryResolved),
-        system: built.system,
-        messages: firstTurn,
-        providerOptions: built.options.providerOptions,
-        maxRetries: 0
-      })
+      const result =
+        primaryId === 'gpt-6.3-astra'
+          ? await (
+              await createAgent<AppProviderSettingsMap>({
+                providerId,
+                providerSettings,
+                modelId,
+                plugins: built.plugins,
+                wrapModel,
+                agentSettings: {
+                  instructions: built.system,
+                  providerOptions: built.options.providerOptions,
+                  maxRetries: 0
+                }
+              })
+            ).generate({ messages: firstTurn })
+          : await generateText({
+              model: wrapModel(primaryResolved),
+              system: built.system,
+              messages: firstTurn,
+              providerOptions: built.options.providerOptions,
+              maxRetries: 0
+            })
 
       expect(rawBodies).toHaveLength(2)
       const primaryBody = JSON.parse(rawBodies[0])
+      if (primaryId === 'gpt-6.3-astra') {
+        expect(primaryBody.tools ?? []).toEqual([])
+        expect(JSON.parse(rawBodies[1]).tools ?? []).toEqual([])
+        expect(JSON.parse(rawBodies[1]).model).toBe('gpt-6.2-sol')
+        expect(rawBodies[0]).toContain('You are GPT-6 Astra.')
+        expect(rawBodies[1]).toContain('You are GPT-6.2 Sol.')
+        return
+      }
       const solInput = { role: 'developer', content: 'You are GPT-6.2 Sol.' }
       if (fallbackId === 'gpt-6.2-sol') {
         expect(primaryBody.instructions).toBe('You are GPT-6 Astra.')

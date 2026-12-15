@@ -107,6 +107,19 @@ export function buildPathRegistry() {
       : path.join(__dirname, '../../migrations/sqlite-drizzle'),
 
     // -- D. feature.* — grouped by feature, physical location is irrelevant --
+    'feature.terminal.scope_helper_file': path.join(
+      app.getAppPath().replace(/\.asar$/, '.asar.unpacked'),
+      'resources',
+      'binaries',
+      `${process.platform}-${process.arch}`,
+      process.platform === 'win32' ? 'terminal-scope.exe' : 'terminal-scope'
+    ),
+    'feature.terminal.ghostty': path.join(appRootResources, 'terminal', 'ghostty'),
+    'feature.terminal.integration': path.join(
+      app.isPackaged ? appExtraResources : appRootResources,
+      'terminal',
+      'shellIntegration'
+    ),
     'feature.external_app.native_file': path.join(
       appRootResources,
       'binaries',
@@ -553,6 +566,9 @@ const NO_ENSURE = [
   'app.portable_executable',
   'app.extra_resources',
   'feature.voice.helper_file',
+  'feature.terminal.scope_helper_file',
+  'feature.terminal.ghostty',
+  'feature.terminal.integration',
   'feature.external_app.native_file',
   'app.root.resources',
   'app.root.resources.scripts',

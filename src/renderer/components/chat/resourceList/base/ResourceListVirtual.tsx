@@ -1,5 +1,5 @@
 import type { Virtualizer } from '@tanstack/react-virtual'
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode, Ref, RefObject } from 'react'
+import type { CSSProperties, FocusEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, Ref, RefObject } from 'react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 
 import {
@@ -323,6 +323,15 @@ function useResourceListListboxNavigation<T extends ResourceListItemBase>({
     [actions, getItemId, scrollItemIntoView, virtualItems]
   )
 
+  const handleListboxFocus = useCallback(
+    (event: FocusEvent<HTMLDivElement>) => {
+      if (event.target !== event.currentTarget || !event.currentTarget.matches(':focus-visible')) return
+      const activeId = getActiveItemId()
+      if (activeId) scrollItemIntoView(activeId)
+    },
+    [getActiveItemId, scrollItemIntoView]
+  )
+
   const handleListboxKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
       if (event.defaultPrevented || event.target !== event.currentTarget || event.nativeEvent.isComposing) return
@@ -358,7 +367,7 @@ function useResourceListListboxNavigation<T extends ResourceListItemBase>({
     [actions, getActiveItemId, getCurrentVirtualItemIndex, moveActiveItem, virtualItems.length]
   )
 
-  return { handleListboxKeyDown }
+  return { handleListboxFocus, handleListboxKeyDown }
 }
 
 function useRevealRequestScroll<T extends ResourceListItemBase>(
@@ -469,7 +478,7 @@ export function VirtualItems<T extends ResourceListItemBase>({
   const virtualRows = useMemo(() => buildGroupedVirtualRows(groups, true, true), [groups])
   const virtualListRef = useRef<DynamicVirtualListRef>(null)
   const listboxRef = useRef<HTMLDivElement>(null)
-  const { handleListboxKeyDown } = useResourceListListboxNavigation({
+  const { handleListboxFocus, handleListboxKeyDown } = useResourceListListboxNavigation({
     getItemId,
     groups,
     listboxRef,
@@ -534,6 +543,7 @@ export function VirtualItems<T extends ResourceListItemBase>({
         contentProps={{ className: cn('px-[3px] pt-0.5 pb-1.5', className) }}
         scrollerProps={{
           'aria-label': ariaLabel,
+          onFocus: handleListboxFocus,
           onKeyDown: handleListboxKeyDown,
           tabIndex: 0
         }}
@@ -595,7 +605,7 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
   const virtualRows = useMemo(() => buildGroupedVirtualRows(groups, true, true), [groups])
   const virtualListRef = useRef<DynamicVirtualListRef>(null)
   const listboxRef = useRef<HTMLDivElement>(null)
-  const { handleListboxKeyDown } = useResourceListListboxNavigation({
+  const { handleListboxFocus, handleListboxKeyDown } = useResourceListListboxNavigation({
     getItemId,
     groups,
     listboxRef,
@@ -790,6 +800,7 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
         contentProps={{ className: cn('px-[3px] pt-0.5 pb-1.5', className) }}
         scrollerProps={{
           'aria-label': ariaLabel,
+          onFocus: handleListboxFocus,
           onKeyDown: handleListboxKeyDown,
           tabIndex: 0
         }}
