@@ -21,8 +21,10 @@ import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { createAiUsageCaptureContext } from '@main/ai/utils/usageCapture'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { AiUsagePricingSnapshotSchema } from '@shared/data/types/aiUsageRecord'
 import { ENDPOINT_TYPE, type EndpointType, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { ProviderBilling } from '@shared/data/types/providerBilling'
+import { getRawModelId } from '@shared/utils/model'
 
 import { AiService } from '../AiService'
 import type * as CustomFetchModule from '../utils/customFetch'
@@ -417,6 +419,8 @@ describe('provider billing through AiService and the real SDK', () => {
     expect(rows.map((row) => row.cost).sort()).toEqual([expect.closeTo(0.00075, 12), expect.closeTo(0.0015, 12)])
     expect(rows.map((row) => row.pricingSnapshot?.billing?.multiplier).sort()).toEqual([0.5, 1])
     expect(providerService.getByProviderId('deepseek').settings.billing).toBeUndefined()
+    vi.setSystemTime(new Date('2026-11-17T23:00:00+08:00'))
+    expect(aiUsageRecordService.previewCostRecalculation()).toEqual({ affectedCount: 0 })
 
     providerService.update('deepseek', {
       providerSettings: { billing: { defaultMultiplier: 2, scheduleEnabled: false, timeZone: '+08:00', periods: [] } }
@@ -519,6 +523,16 @@ describe('provider billing through AiService and the real SDK', () => {
           outputPerMillionTokens: 2.025,
           cacheReadPerMillionTokens: 0.0225
         }
+      })
+      const original = dbh.db.select().from(aiUsageRecordTable).get()!
+      dbh.db
+        .update(aiUsageRecordTable)
+        .set({ cost: 1, pricingSnapshot: { ...original.pricingSnapshot!, billing: undefined } })
+        .run()
+      expect(aiUsageRecordService.recalculateCosts()).toEqual({ affectedCount: 1 })
+      expect(dbh.db.select().from(aiUsageRecordTable).get()).toMatchObject({
+        cost: expect.closeTo(0.0027225, 12),
+        pricingSnapshot: { billing: { pricedAt: '2026-11-16T04:00:01.000Z' } }
       })
 
       for (const [mode, split, expectedCost, expectedCacheWriteCost] of [
@@ -717,6 +731,12 @@ describe('provider billing through AiService and the real SDK', () => {
       cost: expect.closeTo(0.0278, 12),
       costBreakdown: { cacheWrite: expect.closeTo(0.0056, 12) }
     })
+    const original = dbh.db.select().from(aiUsageRecordTable).get()
+    providerService.update('cherryin', {
+      providerSettings: { billing: { defaultMultiplier: 4, scheduleEnabled: false, timeZone: 'UTC', periods: [] } }
+    })
+    expect(aiUsageRecordService.recalculateCosts()).toEqual({ affectedCount: 0 })
+    expect(dbh.db.select().from(aiUsageRecordTable).get()).toEqual(original)
   })
 
   it('includes Gemini tool prompt tokens in the recorded CherryIN cost', async () => {
@@ -819,6 +839,12 @@ describe('provider billing through AiService and the real SDK', () => {
       noCacheTokens: 20,
       cost: expect.closeTo(0.000022, 12)
     })
+    const original = dbh.db.select().from(aiUsageRecordTable).get()
+    providerService.update('cherryin', {
+      providerSettings: { billing: { defaultMultiplier: 4, scheduleEnabled: false, timeZone: 'UTC', periods: [] } }
+    })
+    expect(aiUsageRecordService.recalculateCosts()).toEqual({ affectedCount: 0 })
+    expect(dbh.db.select().from(aiUsageRecordTable).get()).toEqual(original)
   })
 
   it.each([
@@ -931,6 +957,20 @@ describe('provider billing through AiService and the real SDK', () => {
         cost: cost === null ? null : expect.closeTo(cost, 12),
         costBreakdown: cost === null ? null : { image: expect.closeTo(0.0009 * multiplier, 12) }
       })
+      const original = dbh.db.select().from(aiUsageRecordTable).get()
+      providerService.update('cherryin', {
+        providerSettings: { billing: { defaultMultiplier: 3, scheduleEnabled: false, timeZone: 'UTC', periods: [] } }
+      })
+      const fixed = apiId === 'openai/gpt-image-1'
+      expect(aiUsageRecordService.recalculateCosts()).toEqual({ affectedCount: fixed ? 1 : 0 })
+      const updated = dbh.db.select().from(aiUsageRecordTable).get()
+      if (fixed) {
+        expect(updated).toMatchObject({
+          cost: expect.closeTo(0.00534, 12),
+          costBreakdown: { image: expect.closeTo(0.0027, 12) }
+        })
+        expect(aiUsageRecordService.previewCostRecalculation()).toEqual({ affectedCount: 0 })
+      } else expect(updated).toEqual(original)
     }
   )
 
@@ -1033,13 +1073,16 @@ describe('provider billing through AiService and the real SDK', () => {
     }
   })
 
-  it('uses frozen peak pricing when invocation time is unknown while preserving trusted reported costs', () => {
+  it.each([
+    { mode: 'disabled', intermediate: { ...billing, scheduleEnabled: false, defaultMultiplier: 4 }, cost: 0.032 },
+    { mode: 'reset', intermediate: null, cost: 0.008 }
+  ])('preserves unknown starts and reported costs after billing is $mode and restored', ({ intermediate, cost }) => {
     vi.setSystemTime(new Date('2026-10-11T23:00:00+08:00'))
     const provider = providerService.getByProviderId('billing-group')
     const model = modelService.getByKey('billing-group', 'model')
     const context = createAiUsageCaptureContext({
       providerId: provider.id,
-      modelId: model.id,
+      modelId: getRawModelId(model),
       pricing: model.pricing,
       billing: provider.settings?.billing,
       invocationStartedAt: null,
@@ -1062,6 +1105,153 @@ describe('provider billing through AiService and the real SDK', () => {
       { cost: 0.7, costSource: 'provider', costCurrency: 'USD' }
     ])
     expect(context.pricingSnapshot?.billing?.pricedAt).toBeUndefined()
+    providerService.update('billing-group', { providerSettings: { billing: { ...billing, defaultMultiplier: 3 } } })
+    const read = (kind: string) =>
+      dbh.db
+        .select()
+        .from(aiUsageRecordTable)
+        .where(eq(aiUsageRecordTable.requestId, `unknown-time:${kind}`))
+        .get()
+    const reported = read('reported')
+    function recalculate() {
+      expect(aiUsageRecordService.previewCostRecalculation()).toEqual({ affectedCount: 1 })
+      expect(aiUsageRecordService.recalculateCosts()).toEqual({ affectedCount: 1 })
+      expect(read('reported')).toEqual(reported)
+      return read('computed')
+    }
+    const updated = recalculate()
+    expect(updated).toMatchObject({ cost: 0.024, pricingSnapshot: { billing: { reason: 'peak_fallback' } } })
+    expect(updated?.pricingSnapshot?.billing?.pricedAt).toBeUndefined()
+    providerService.update('billing-group', { providerSettings: { billing: intermediate } })
+    const middle = recalculate()
+    expect(middle?.cost).toBe(cost)
+    providerService.update('billing-group', { providerSettings: { billing } })
+    const restored = recalculate()
+    expect(restored?.cost).toBe(0.016)
+    expect(restored?.pricingSnapshot).toMatchObject({
+      capturedAt: context.pricingSnapshot?.capturedAt,
+      invocationStartUnknown: true,
+      billing: { reason: 'peak_fallback', multiplier: 2 }
+    })
+    expect(restored?.pricingSnapshot?.billing?.pricedAt).toBeUndefined()
+    const snapshot = AiUsagePricingSnapshotSchema.parse(middle?.pricingSnapshot)
+    expect(snapshot.invocationStartUnknown).toBe(true)
+    expect(snapshot.capturedAt).toBe(context.pricingSnapshot?.capturedAt)
+    if (intermediate) expect(snapshot.billing).toMatchObject({ reason: 'default', multiplier: 4 })
+    else expect(snapshot.billing).toBeUndefined()
+    expect(snapshot.billing?.pricedAt).toBeUndefined()
+    expect(aiUsageRecordService.previewCostRecalculation()).toEqual({ affectedCount: 0 })
+  })
+
+  it.each([
+    { mode: 'disabled', initial: { ...billing, scheduleEnabled: false, defaultMultiplier: 1 } },
+    { mode: 'unconfigured', initial: null }
+  ])('preserves an explicit unknown start when billing was initially $mode', ({ initial }) => {
+    vi.setSystemTime(new Date('2026-10-11T23:00:00+08:00'))
+    providerService.update('billing-group', { providerSettings: { billing: initial } })
+    const provider = providerService.getByProviderId('billing-group')
+    const model = modelService.getByKey('billing-group', 'model')
+    const identity = { providerId: provider.id, modelId: getRawModelId(model) }
+    const { pricingSnapshot } = createAiUsageCaptureContext({
+      ...identity,
+      pricing: model.pricing,
+      billing: provider.settings.billing,
+      invocationStartedAt: null
+    })
+    aiUsageRecordService.recordInvocation({
+      requestId: 'unknown-start',
+      context: createAiUsageCaptureContext({ ...identity, pricingSnapshot }),
+      modality: 'language',
+      usage: { inputTokens: 1000, outputTokens: 1000 },
+      completedAt: Date.now()
+    })
+    const read = () => dbh.db.select().from(aiUsageRecordTable).get()
+    const captured = read()
+    expect(captured).toMatchObject({ cost: 0.008, authMethod: null })
+    expect.soft(captured?.pricingSnapshot?.invocationStartUnknown).toBe(true)
+    expect(captured?.pricingSnapshot?.billing?.pricedAt).toBeUndefined()
+
+    providerService.update('billing-group', { providerSettings: { billing } })
+    expect(aiUsageRecordService.previewCostRecalculation()).toEqual({ affectedCount: 1 })
+    expect(aiUsageRecordService.recalculateCosts()).toEqual({ affectedCount: 1 })
+    const updated = read()
+    expect(updated).toMatchObject({
+      cost: 0.016,
+      pricingSnapshot: { invocationStartUnknown: true, billing: { reason: 'peak_fallback', multiplier: 2 } }
+    })
+    expect(updated?.pricingSnapshot?.billing?.pricedAt).toBeUndefined()
+  })
+
+  it('recovers historical external CLI starts while keeping ordinary capture times', () => {
+    const createdAt = Date.parse('2026-10-11T23:00:00+08:00')
+    const base = {
+      recordKind: 'invocation',
+      requestCount: 1,
+      providerId: 'billing-group',
+      modelId: 'model',
+      modality: 'language',
+      inputTokens: 1000,
+      outputTokens: 1000,
+      totalTokens: 2000,
+      createdAt
+    } as const
+    const cli = { ...base, apiKeyAttribution: 'auth', authMethod: 'external-cli' } as const
+    const computed = { cost: 0.008, costCurrency: 'USD', costSource: 'computed' } as const
+    const snapshot = {
+      currency: 'USD',
+      inputPerMillionTokens: 2,
+      outputPerMillionTokens: 6,
+      capturedAt: new Date(createdAt).toISOString()
+    } as const
+    dbh.db
+      .insert(aiUsageRecordTable)
+      .values([
+        {
+          ...cli,
+          ...computed,
+          requestId: 'legacy-disabled-cli',
+          pricingSnapshot: {
+            ...snapshot,
+            billing: { mode: 'multiplier', multiplier: 1, timeZone: '+08:00', reason: 'default' }
+          }
+        },
+        {
+          ...cli,
+          requestId: 'legacy-unpriced-cli',
+          cost: null,
+          costCurrency: null,
+          costSource: null,
+          pricingSnapshot: null
+        },
+        {
+          ...base,
+          ...computed,
+          requestId: 'ordinary-known-start',
+          apiKeyAttribution: 'unknown',
+          authMethod: null,
+          pricingSnapshot: snapshot
+        }
+      ])
+      .run()
+
+    expect(aiUsageRecordService.previewCostRecalculation()).toEqual({ affectedCount: 3 })
+    expect(aiUsageRecordService.recalculateCosts()).toEqual({ affectedCount: 3 })
+    const read = (id: string) =>
+      dbh.db.select().from(aiUsageRecordTable).where(eq(aiUsageRecordTable.requestId, id)).get()
+    const ordinary = read('ordinary-known-start')
+    expect(ordinary).toMatchObject({
+      cost: 0.004,
+      pricingSnapshot: { billing: { reason: 'period', periodId: 'night', pricedAt: snapshot.capturedAt } }
+    })
+    expect(ordinary?.pricingSnapshot).not.toHaveProperty('invocationStartUnknown')
+    for (const id of ['legacy-disabled-cli', 'legacy-unpriced-cli']) {
+      const row = read(id)
+      expect.soft(row, id).toMatchObject({
+        cost: 0.016,
+        pricingSnapshot: { invocationStartUnknown: true, billing: { reason: 'peak_fallback', multiplier: 2 } }
+      })
+      expect.soft(row?.pricingSnapshot?.billing?.pricedAt, id).toBeUndefined()
+    }
   })
 
   it('keeps request-start prices across midnight and configuration changes', async () => {
@@ -1080,6 +1270,13 @@ describe('provider billing through AiService and the real SDK', () => {
         pricingSnapshot: { billing: { multiplier: 2, pricedAt: '2026-10-11T13:59:59.999Z' } }
       }
     ])
+    providerService.update('billing-group', { providerSettings: { billing: { ...billing, defaultMultiplier: 3 } } })
+    expect(aiUsageRecordService.recalculateCosts()).toEqual({ affectedCount: 1 })
+    expect(dbh.db.select().from(aiUsageRecordTable).get()).toMatchObject({
+      cost: 0.024,
+      pricingSnapshot: { billing: { pricedAt: '2026-10-11T13:59:59.999Z' } }
+    })
+    expect(aiUsageRecordService.previewCostRecalculation()).toEqual({ affectedCount: 0 })
   })
 
   it('keeps streaming costs frozen until the finish event after midnight', async () => {

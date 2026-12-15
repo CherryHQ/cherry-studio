@@ -17,6 +17,7 @@ import {
   type SQLWrapper
 } from 'drizzle-orm'
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
+import { pick } from 'es-toolkit'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
@@ -24,6 +25,8 @@ import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { type AiUsageRecordRow, aiUsageRecordTable, type InsertAiUsageRecordRow } from '@data/db/schemas/aiUsageRecord'
 import { messageTable } from '@data/db/schemas/message'
 import type { DbOrTx } from '@data/db/types'
+import { modelService } from '@data/services/ModelService'
+import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { AgentSessionCostSnapshotSchema } from '@shared/ai/agentSessionCost'
@@ -33,6 +36,7 @@ import {
   type LocalAgentUsageResponse
 } from '@shared/ai/localAgentUsage'
 import type {
+  AiUsageRecordCostRecalculationResult,
   AiUsageRecordGroupBy,
   AiUsageRecordGroupIdentity,
   AiUsageRecordListQuery,
@@ -48,6 +52,7 @@ import type {
   AiUsageRecordTimelineResponse
 } from '@shared/data/api/schemas/aiUsageRecords'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
+import { resolveGatewayChatRoute } from '@shared/data/presets/gatewayChatRouting'
 import {
   type AiUsageCostBreakdown,
   type AiUsagePricingSnapshot,
@@ -66,9 +71,21 @@ import type {
   MessageRuntimeTiming,
   MessageStats
 } from '@shared/data/types/message'
-import type { Currency } from '@shared/data/types/model'
-import { settleCherryInPricingSnapshot } from '@shared/utils/providerBilling'
-import { computeLanguageCost } from '@shared/utils/usagePricing'
+import { type Currency, type Model, ENDPOINT_TYPE } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
+import { getRawModelId } from '@shared/utils/model'
+import { resolveProviderBilling, settleCherryInPricingSnapshot } from '@shared/utils/providerBilling'
+import {
+  CHERRYIN_FIXED_IMAGE_VERSION,
+  CHERRYIN_GEMINI_MODALITY_VERSION,
+  CHERRYIN_OPENAI_IMAGE_VERSION,
+  getDefaultProviderBilling
+} from '@shared/utils/providerBillingDefaults'
+import {
+  computeLanguageCost,
+  createAiUsagePricingSnapshot,
+  computeCherryInFixedImageCost
+} from '@shared/utils/usagePricing'
 
 import { asNumericKey, decodeListCursor, encodeCursor, keysetOrdering } from './utils/keysetCursor'
 import { timestampToISO } from './utils/rowMappers'
@@ -1262,7 +1279,7 @@ function validatedBreakdown(breakdown: AiUsageCostBreakdown | undefined, field: 
 }
 
 function computedCost(
-  input: RecordAiInvocationInput,
+  input: Pick<RecordAiInvocationInput, 'modality' | 'usage' | 'imageCount' | 'localEstimate'>,
   pricing: AiUsagePricingSnapshot | null
 ): { amount: number; breakdown: AiUsageCostBreakdown } | undefined {
   if (!pricing) return undefined
@@ -1502,7 +1519,180 @@ function messageReadModelEffects(refs: readonly MessageReadModelTarget[]): DataA
   ]
 }
 
+function currentPricingModels() {
+  const providers = new Map(providerService.list({}).map((provider) => [provider.id, provider]))
+  const modelsByProvider = new Map<string, Map<string, Model>>()
+  for (const model of modelService.list({})) {
+    const models = modelsByProvider.get(model.providerId) ?? new Map<string, Model>()
+    models.set(getRawModelId(model), model)
+    modelsByProvider.set(model.providerId, models)
+  }
+  return { providers, modelsByProvider }
+}
+
+function resolveCurrentModel(
+  row: Pick<AiUsageRecordRow, 'providerId' | 'modelId' | 'modality'>,
+  providerMap: ReadonlyMap<string, Provider>,
+  modelsByProvider: ReadonlyMap<string, ReadonlyMap<string, Model>>
+): { provider: Provider; model: Model } | null {
+  if (row.providerId === null || row.modelId === null) return null
+  const provider = providerMap.get(row.providerId)
+  const exactModels = modelsByProvider.get(row.providerId)
+  if (!provider || !exactModels) return null
+
+  const direct = exactModels.get(row.modelId)
+  if (direct) return { provider, model: direct }
+
+  if (!row.modelId.startsWith('models/')) {
+    const googleCandidate = exactModels.get(`models/${row.modelId}`)
+    if (googleCandidate) {
+      if (row.modality === 'embedding' && googleCandidate.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_EMBEDDINGS))
+        return null
+      // Mirror resolveEffectiveEndpoint precedence without importing @main/ai.
+      const effectiveEndpoint =
+        googleCandidate.endpointTypes?.[0] ??
+        resolveGatewayChatRoute(provider, googleCandidate)?.endpointType ??
+        provider.defaultChatEndpoint
+      if (effectiveEndpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
+        return { provider, model: googleCandidate }
+      }
+    }
+  }
+
+  return null
+}
+
+function parseValidDate(value?: string) {
+  if (!value) return
+  const date = new Date(value)
+  return Number.isFinite(date.getTime()) ? date : undefined
+}
+
+const recalculationColumns = pick(aiUsageRecordTable, [
+  'id',
+  'recordKind',
+  'requestCount',
+  'providerId',
+  'authMethod',
+  'modelId',
+  'modality',
+  'inputTokens',
+  'outputTokens',
+  'noCacheTokens',
+  'cacheReadTokens',
+  'cacheWriteTokens',
+  'imageCount',
+  'cost',
+  'costCurrency',
+  'costSource',
+  'costBreakdown',
+  'pricingSnapshot',
+  'createdAt'
+])
+
+function recalculatedCost(
+  row: Pick<AiUsageRecordRow, keyof typeof recalculationColumns>,
+  provider: Provider,
+  model: Model
+) {
+  const previous = row.pricingSnapshot
+  const completedAt = new Date(row.createdAt)
+  const defaultBilling = getDefaultProviderBilling(provider, model)
+  const billing = provider.settings.billing ?? defaultBilling
+  const previousBilling = previous?.billing
+  const invocationStartUnknown =
+    previous?.invocationStartUnknown === true ||
+    (!previousBilling?.pricedAt &&
+      (row.authMethod === 'external-cli' ||
+        previousBilling?.reason === 'peak_fallback' ||
+        previousBilling?.reason === 'unknown_start'))
+  // Scheduled CherryIN settles at completion. Preserve an explicitly unknown start for peak fallback.
+  const startedAt =
+    billing?.source === 'cherryin' && billing.scheduleEnabled
+      ? completedAt
+      : invocationStartUnknown
+        ? null
+        : (parseValidDate(previousBilling?.pricedAt) ?? parseValidDate(previous?.capturedAt) ?? completedAt)
+  const resolved = resolveProviderBilling(model.pricing, billing, getRawModelId(model), startedAt, defaultBilling)
+  const snapshot = createAiUsagePricingSnapshot(resolved.pricing, previous?.capturedAt ?? completedAt.toISOString())
+  if (!snapshot) return
+  if (invocationStartUnknown) snapshot.invocationStartUnknown = true
+  if (resolved.billing) snapshot.billing = resolved.billing
+  if (previous?.isFreeQuota !== undefined) snapshot.isFreeQuota = previous.isFreeQuota
+
+  // These rules require per-request sizes or modality splits absent from the stored quantities.
+  if (row.recordKind === 'legacy-aggregate' && row.requestCount > 1 && snapshot.inputTokenTiers?.length) return
+  const rule = snapshot.billing?.ruleVersion
+  if (rule === CHERRYIN_GEMINI_MODALITY_VERSION || rule === CHERRYIN_OPENAI_IMAGE_VERSION) return
+
+  let estimate: ReturnType<typeof computedCost>
+  if (row.modality === 'image' && rule === CHERRYIN_FIXED_IMAGE_VERSION) {
+    if (!row.inputTokens || row.outputTokens === null) return
+    estimate = computeCherryInFixedImageCost(
+      { inputTokens: row.inputTokens, outputTokens: row.outputTokens, cacheReadTokens: row.cacheReadTokens ?? 0 },
+      snapshot
+    )
+  } else {
+    estimate = computedCost(
+      {
+        modality: row.modality,
+        imageCount: row.imageCount ?? undefined,
+        usage: {
+          inputTokens: row.inputTokens ?? undefined,
+          outputTokens: row.outputTokens ?? undefined,
+          noCacheTokens: row.noCacheTokens ?? undefined,
+          cacheReadTokens: row.cacheReadTokens ?? undefined,
+          cacheWriteTokens: row.cacheWriteTokens ?? undefined
+        }
+      },
+      snapshot
+    )
+  }
+  if (!estimate) return
+  const next = {
+    cost: estimate.amount,
+    costCurrency: snapshot.currency,
+    costSource: 'computed' as const,
+    costBreakdown: estimate.breakdown
+  }
+  if (isDeepStrictEqual(pick(row, ['cost', 'costCurrency', 'costSource', 'costBreakdown']), next)) return
+  return { ...next, pricingSnapshot: snapshot }
+}
+
+function costUpdates(db: DbOrTx, { providers, modelsByProvider }: ReturnType<typeof currentPricingModels>) {
+  const rows = db
+    .select(recalculationColumns)
+    .from(aiUsageRecordTable)
+    .where(sql`(${aiUsageRecordTable.providerId} IS NULL OR ${aiUsageRecordTable.providerId} NOT LIKE 'local-agent:%')`)
+    .all()
+  return rows.flatMap((row) => {
+    if (row.costSource === 'provider') return []
+    const match = resolveCurrentModel(row, providers, modelsByProvider)
+    if (!match) return []
+    const cost = recalculatedCost(row, match.provider, match.model)
+    return cost ? [{ id: row.id, cost }] : []
+  })
+}
+
 export class AiUsageRecordService {
+  previewCostRecalculation(): AiUsageRecordCostRecalculationResult {
+    const models = currentPricingModels()
+    return { affectedCount: costUpdates(application.get('DbService').getDb(), models).length }
+  }
+
+  recalculateCosts(): AiUsageRecordCostRecalculationResult {
+    const models = currentPricingModels()
+    const affectedCount = application.get('DbService').withWriteTx((tx) => {
+      const updates = costUpdates(tx, models)
+      for (const { id, cost } of updates) {
+        tx.update(aiUsageRecordTable).set(cost).where(eq(aiUsageRecordTable.id, id)).run()
+      }
+      return updates.length
+    })
+    if (affectedCount > 0) notifyDataApiDataChange(AI_USAGE_RECORD_READ_MODEL_CHANGES)
+    return { affectedCount }
+  }
+
   readonly listLocalUsage = listLocalAgentUsage
   private readonly invocationsRecorded = new Emitter<void>()
   readonly onInvocationsRecorded = this.invocationsRecorded.event

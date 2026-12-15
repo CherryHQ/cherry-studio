@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { CHERRY_CLOUD_PROVIDER_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
+import { CHERRYIN_WEEKDAY_BILLING } from '@shared/utils/providerBillingDefaults'
 
 import { createAiUsageCaptureContext, resolveUsageFreeQuota } from '../usageCapture'
 
@@ -16,6 +17,20 @@ describe('resolveUsageFreeQuota & createAiUsageCaptureContext', () => {
       }
       throw new Error(`Unexpected application.get(${name})`)
     })
+  })
+
+  it.each([
+    { providerId: 'openai', billing: undefined },
+    { providerId: 'cherryin', billing: CHERRYIN_WEEKDAY_BILLING }
+  ])('omits the unknown-start marker for ordinary $providerId requests', ({ providerId, billing }) => {
+    const { pricingSnapshot } = createAiUsageCaptureContext({
+      providerId,
+      modelId: 'gpt-4o',
+      pricing: { input: { perMillionTokens: 2, currency: 'USD' }, output: { perMillionTokens: 6, currency: 'USD' } },
+      billing
+    })
+    expect(pricingSnapshot).not.toBeNull()
+    expect(pricingSnapshot).not.toHaveProperty('invocationStartUnknown')
   })
 
   it('marks built-in CherryAI invocations as free quota', () => {

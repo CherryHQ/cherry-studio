@@ -122,7 +122,7 @@ export const createMockDataApiService = (customBehavior: Partial<ReturnType<type
     post: vi.fn(
       async <TPath extends ConcreteApiPaths>(
         path: TPath,
-        _options: { body?: any; query?: Record<string, any>; headers?: Record<string, string> }
+        _options: { waitForResult?: boolean; body?: any; query?: Record<string, any>; headers?: Record<string, string> }
       ) => {
         return getMockDataForPath(path, 'POST')
       }
@@ -270,7 +270,7 @@ export const MockDataApiService = {
 
     async post<TPath extends ConcreteApiPaths>(
       path: TPath,
-      options: { body?: any; query?: Record<string, any>; headers?: Record<string, string> }
+      options: { waitForResult?: boolean; body?: any; query?: Record<string, any>; headers?: Record<string, string> }
     ) {
       return mockDataApiService.post(path, options)
     }

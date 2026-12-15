@@ -2,8 +2,8 @@
  * Best-effort AI usage record entity types
  *
  * Records contain per-request usage and cost attributed to a provider/model
- * and, when captured, a credential identity. They are immutable analytical
- * snapshots, not financially reconcilable billing events. DTO/query/API
+ * and, when captured, a credential identity. These analytical snapshots allow explicit
+ * recalculation of local cost estimates. Provider charges stay unchanged. DTO/query/API
  * schemas live in `@shared/data/api/schemas/aiUsageRecords`.
  */
 
@@ -35,6 +35,7 @@ export const AiUsageCostBreakdownSchema = z.strictObject({
 export type AiUsageCostBreakdown = z.infer<typeof AiUsageCostBreakdownSchema>
 
 export const AiUsagePricingSnapshotSchema = z.strictObject({
+  invocationStartUnknown: z.boolean().optional(),
   billing: BillingResolutionSchema.optional(),
   currency: z.enum(objectValues(CURRENCY)),
   inputPerMillionTokens: FiniteNonnegativeNumberSchema.optional(),
@@ -158,7 +159,7 @@ export const AiUsageRecordEntrySchema = z.strictObject({
   /** Generated image count (modality `image`) */
   imageCount: FiniteNonnegativeIntegerSchema.nullable(),
 
-  // Cost and immutable pricing snapshot belong to the invocation fact.
+  // Explicit cost recalculation can replace the estimate and its pricing snapshot together.
   cost: FiniteNonnegativeNumberSchema.nullable(),
   costCurrency: z.enum(objectValues(CURRENCY)).nullable(),
   costSource: AiUsageRecordCostSourceSchema.nullable(),

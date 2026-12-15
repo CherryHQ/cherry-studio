@@ -34,7 +34,7 @@ const recordKindCheckValues = sqlEnumValues(AiUsageRecordKindSchema.options)
 const sourceTypeCheckValues = sqlEnumValues(AiUsageRecordSourceTypeSchema.options)
 
 /**
- * Best-effort fact with immutable amounts for one observable provider invocation.
+ * Best-effort invocation fact. Only explicit recalculation replaces local cost estimates.
  *
  * Historical v1 assistant-message aggregates share this table with
  * `recordKind = 'legacy-aggregate'`. All identities are request-time snapshots

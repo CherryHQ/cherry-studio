@@ -1,11 +1,15 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { mockDataApiService, MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Activity } from 'react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
 import i18n from '@renderer/i18n/resolver'
+import { popup } from '@renderer/services/popup'
+import { toast } from '@renderer/services/toast'
 import type { AiUsageRecordEntry } from '@shared/data/types/aiUsageRecord'
 
 import { EMPTY_STATS_METRICS } from '../usageAnalytics'
@@ -140,6 +144,90 @@ describe('UsageSettings', () => {
     MockCacheUtils.resetMocks()
     usageDataOverride.current = {}
     useUsageEntriesDataMock.mockReset()
+  })
+
+  it('offers recalculation without a statistics reset', () => {
+    render(<UsageSettings />)
+    expect(screen.getByRole('button', { name: '重新计算费用' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: /清空统计|重置统计|删除统计/ })).toBeNull()
+  })
+
+  describe('recalculate costs', () => {
+    const path = '/ai-usage-records/cost-recalculation'
+    const button = () => screen.getByRole('button', { name: '重新计算费用' })
+    const show = vi.mocked(ConfirmActionPopup.show)
+    beforeEach(() => {
+      MockDataApiUtils.resetMocks()
+      show.mockReset()
+    })
+
+    it('previews once while busy, blocks reentry until cancellation and never posts on cancel', async () => {
+      const preview = Promise.withResolvers<{ affectedCount: number }>()
+      const confirm = Promise.withResolvers<boolean>()
+      mockDataApiService.get.mockReturnValueOnce(preview.promise)
+      show.mockReturnValueOnce(confirm.promise)
+      render(<UsageSettings />)
+      expect(mockDataApiService.get).not.toHaveBeenCalledWith(path)
+      fireEvent.click(button())
+      expect(button()).toBeDisabled()
+      fireEvent.click(button())
+      expect(mockDataApiService.get).toHaveBeenCalledExactlyOnceWith(path)
+      preview.resolve({ affectedCount: 2 })
+      await waitFor(() => expect(show).toHaveBeenCalledOnce())
+      expect(button()).toBeEnabled()
+      expect(show.mock.calls[0][0].content).toContain('2 条历史用量记录')
+      expect(show.mock.calls[0][0].content).toContain('全部历史用量记录')
+      fireEvent.click(button())
+      expect(mockDataApiService.get).toHaveBeenCalledOnce()
+      confirm.resolve(false)
+      await confirm.promise
+      expect(mockDataApiService.post).not.toHaveBeenCalled()
+    })
+
+    it.each([1, 0])('reports the actual committed count of %i after a larger preview', async (affectedCount) => {
+      mockDataApiService.get.mockResolvedValueOnce({ affectedCount: 3 })
+      const post = Promise.withResolvers<{ affectedCount: number }>()
+      mockDataApiService.post.mockReturnValueOnce(post.promise)
+      render(<UsageSettings />)
+      await userEvent.click(button())
+      expect(mockDataApiService.post).not.toHaveBeenCalled()
+      const action = show.mock.calls[0][0].action()
+      expect(mockDataApiService.post).toHaveBeenCalledExactlyOnceWith(path, { waitForResult: true })
+      expect(toast.success).not.toHaveBeenCalled()
+      expect(toast.info).not.toHaveBeenCalled()
+      post.resolve({ affectedCount })
+      await action
+      if (affectedCount) {
+        expect(toast.success).toHaveBeenCalledExactlyOnceWith('已重新计算 1 条用量记录的费用。')
+        expect(toast.info).not.toHaveBeenCalled()
+      } else {
+        expect(toast.info).toHaveBeenCalledExactlyOnceWith(i18n.t('settings.usage.recalculate.noChanges'))
+        expect(toast.success).not.toHaveBeenCalled()
+      }
+    })
+
+    it('recovers from preview failure and offers only information when nothing changes', async () => {
+      mockDataApiService.get.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ affectedCount: 0 })
+      render(<UsageSettings />)
+      await userEvent.click(button())
+      expect(toast.error).toHaveBeenCalledWith({ title: '检查用量记录失败', description: 'offline' })
+      expect(button()).toBeEnabled()
+      await userEvent.click(button())
+      expect(popup.info).toHaveBeenCalledWith(
+        expect.objectContaining({ content: i18n.t('settings.usage.recalculate.noChanges') })
+      )
+      expect(show).not.toHaveBeenCalled()
+      expect(mockDataApiService.post).not.toHaveBeenCalled()
+    })
+
+    it('propagates a failed write to the confirmation popup for retry', async () => {
+      mockDataApiService.get.mockResolvedValueOnce({ affectedCount: 1 })
+      mockDataApiService.post.mockRejectedValueOnce(new Error('write failed'))
+      render(<UsageSettings />)
+      await userEvent.click(button())
+      await expect(show.mock.calls[0][0].action()).rejects.toThrow('write failed')
+      expect(toast.success).not.toHaveBeenCalled()
+    })
   })
 
   it('includes the new day when the open page regains focus after midnight', () => {

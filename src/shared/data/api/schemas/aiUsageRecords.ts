@@ -1,5 +1,5 @@
 /**
- * Read-only DataApi collection contracts for best-effort AI usage records.
+ * Queries and explicit cost recalculation for best-effort AI usage records.
  */
 
 import * as z from 'zod'
@@ -240,7 +240,16 @@ export interface AiUsageRecordTimelineResponse {
   dailyCosts: AiUsageRecordDailyCost[]
 }
 
+export interface AiUsageRecordCostRecalculationResult {
+  /** Physical usage records whose cost fields would change (GET) or were updated (POST). */
+  affectedCount: number
+}
+
 export type AiUsageRecordSchemas = {
+  '/ai-usage-records/cost-recalculation': {
+    GET: { response: AiUsageRecordCostRecalculationResult }
+    POST: { response: AiUsageRecordCostRecalculationResult }
+  }
   '/ai-usage-records/local': {
     GET: {
       query: Partial<LocalAgentUsageQuery> & Pick<LocalAgentUsageQuery, 'from' | 'to'>

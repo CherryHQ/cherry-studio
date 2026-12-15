@@ -6,7 +6,7 @@ import {
   CHERRYIN_OPENAI_IMAGE_VERSION,
   getCherryInGeminiModalityRates
 } from '@shared/utils/providerBillingDefaults'
-import { computeLanguageCost } from '@shared/utils/usagePricing'
+import { computeCherryInFixedImageCost } from '@shared/utils/usagePricing'
 
 function count(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
@@ -134,17 +134,12 @@ export function computeCherryInOpenAIImageCost(
   pricing: AiUsagePricingSnapshot | null
 ) {
   if (pricing?.billing?.ruleVersion === CHERRYIN_FIXED_IMAGE_VERSION) {
-    const computed = computeLanguageCost(
-      {
-        inputTokens: usage.input,
-        outputTokens: usage.output,
-        inputTokenDetails: { cacheReadTokens: usage.cached }
-      },
-      pricing
+    return (
+      computeCherryInFixedImageCost(
+        { inputTokens: usage.input, outputTokens: usage.output, cacheReadTokens: usage.cached },
+        pricing
+      ) ?? null
     )
-    if (!computed) return null
-    const { output, ...input } = computed.breakdown
-    return { amount: computed.cost, breakdown: { ...input, image: output } }
   }
   // Leave per-image billing available outside the token rules. Incomplete edits have no safe estimate.
   if (pricing?.billing?.ruleVersion !== CHERRYIN_OPENAI_IMAGE_VERSION) return undefined

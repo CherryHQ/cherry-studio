@@ -224,3 +224,17 @@ export function computeLanguageCost(
 
   return Number.isFinite(cost) && cost >= 0 ? { cost, breakdown } : undefined
 }
+
+export function computeCherryInFixedImageCost(
+  {
+    inputTokens,
+    outputTokens,
+    cacheReadTokens
+  }: { inputTokens: number; outputTokens: number; cacheReadTokens: number },
+  pricing: AiUsagePricingSnapshot
+): { amount: number; breakdown: AiUsageCostBreakdown } | undefined {
+  const computed = computeLanguageCost({ inputTokens, outputTokens, inputTokenDetails: { cacheReadTokens } }, pricing)
+  if (!computed) return undefined
+  const { output, ...input } = computed.breakdown
+  return { amount: computed.cost, breakdown: { ...input, image: output } }
+}
