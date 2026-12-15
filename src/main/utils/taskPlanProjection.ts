@@ -427,8 +427,29 @@ function toTimestamp(value: number | string | null | undefined): number | undefi
   return undefined
 }
 
-export function synthesizeLegacyHistoryTaskPlans<T extends LegacyTaskPlanHistoryItem>(items: readonly T[]): void {
-  const ordered = items.map((item, index) => ({ item, index }))
+function hasSyntheticTaskPlanPart(parts: readonly CherryMessagePart[]): boolean {
+  return parts.some(
+    (part) => part.type === 'data-agent-plan' && 'id' in part && part.id === SYNTHETIC_TASK_PLAN_DATA_ID
+  )
+}
+
+export function synthesizeLegacyHistoryTaskPlans<T extends LegacyTaskPlanHistoryItem>(
+  items: readonly T[],
+  readPrior?: () => readonly LegacyTaskPlanHistoryItem[]
+): void {
+  const needsPrior =
+    readPrior &&
+    items.some(
+      (item) =>
+        item.role === 'assistant' &&
+        Array.isArray(item.parts) &&
+        item.parts.length > 0 &&
+        !hasSyntheticTaskPlanPart(item.parts) &&
+        hasTaskPlanToolPart(item.parts).hasIncrementalLedger
+    )
+  const priorItems = needsPrior ? readPrior() : []
+  const priorCount = priorItems.length
+  const ordered = (priorCount > 0 ? [...priorItems, ...items] : items).map((item, index) => ({ item, index }))
   ordered.sort((left, right) => {
     const leftTime = toTimestamp(left.item.createdAt)
     const rightTime = toTimestamp(right.item.createdAt)
@@ -449,16 +470,14 @@ export function synthesizeLegacyHistoryTaskPlans<T extends LegacyTaskPlanHistory
   })
 
   const projector = createTaskPlanProjector()
-  for (const { item } of ordered) {
+  for (const { item, index } of ordered) {
     if (item.role !== 'assistant' || !Array.isArray(item.parts) || item.parts.length === 0) continue
 
     const outcome = projector.applyMessage(item.id, item.parts)
+    if (index < priorCount) continue
     if (outcome.writer !== 'tool' || outcome.entries === undefined) continue
 
-    const hasSyntheticPlan = item.parts.some(
-      (part) => part.type === 'data-agent-plan' && 'id' in part && part.id === SYNTHETIC_TASK_PLAN_DATA_ID
-    )
-    if (hasSyntheticPlan) continue
+    if (hasSyntheticTaskPlanPart(item.parts)) continue
 
     item.parts = [
       ...item.parts,
