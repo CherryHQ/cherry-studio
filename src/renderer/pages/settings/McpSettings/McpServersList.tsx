@@ -351,23 +351,30 @@ const McpServersList: FC = () => {
         contentProps={{ className: 'pt-[3px]' }}>
         <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
           {filteredMcpServers.length > 0 ? (
-            <Sortable
-              items={filteredMcpServers}
-              itemKey="id"
-              onSortEnd={onSortEnd}
-              layout="list"
-              horizontal={false}
-              listStyle={{ gap: 0 }}
-              // The row wrapper is the keyboard drag stop; the radius keeps its focus halo from being square.
-              itemStyle={{ transition: 'none', borderRadius: 'var(--radius-md)' }}
-              gap={0}
-              restrictions={{ scrollableAncestor: true }}
-              useDragOverlay
-              showGhost
-              renderItem={(server) => (
-                <McpServerCard server={server} onEdit={() => navigate({ to: `/settings/mcp/settings/${server.id}` })} />
-              )}
-            />
+            <>
+              <Sortable
+                items={filteredMcpServers}
+                itemKey="id"
+                onSortEnd={onSortEnd}
+                layout="list"
+                horizontal={false}
+                listStyle={{ gap: 0 }}
+                // The row wrapper is the keyboard drag stop; the radius keeps its focus halo from being square.
+                itemStyle={{ transition: 'none', borderRadius: 'var(--radius-md)' }}
+                gap={0}
+                restrictions={{ scrollableAncestor: true }}
+                useDragOverlay
+                showGhost
+                renderSeparator={() => <SettingDivider className={settingsFlatDividerClassName} />}
+                renderItem={(server) => (
+                  <McpServerCard
+                    server={server}
+                    onEdit={() => navigate({ to: `/settings/mcp/settings/${server.id}` })}
+                  />
+                )}
+              />
+              <SettingDivider className={settingsFlatDividerClassName} />
+            </>
           ) : (
             <EmptyState
               compact
