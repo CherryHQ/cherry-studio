@@ -602,7 +602,7 @@ describe('NotificationService', () => {
         })
         await request(`${admin}/${chineseOnly.id}/publish`, { expected_revision: chineseOnly.revision })
         const feed = `${endpoint}/api/announcements?product=community&platform=windows&language=zh`
-        const legacy = await fetch(feed, { headers: { 'Client-Id': clientId } })
+        const legacy = await fetch(feed)
         expect(await legacy.json()).toMatchObject({ total: 1, items: [{ id: remote.id }] })
         const privateDraft = await request(admin, {
           ...content,
@@ -718,7 +718,6 @@ describe('NotificationService', () => {
       for (const [url, init] of mocks.fetch.mock.calls) {
         const headers = new Headers(init?.headers)
         expect(headers.get('Client-Id')).toBe(clientId)
-        expect(headers.get('X-Announcement-Targeting')).toBe('1')
         expect(String(url)).not.toContain(clientId)
       }
       expect(new URL(String(mocks.fetch.mock.calls[1][0])).searchParams.get('offset')).toBe('100')

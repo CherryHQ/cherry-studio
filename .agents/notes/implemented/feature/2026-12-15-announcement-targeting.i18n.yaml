@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-15-announcement-targeting.md
-2026-12-15-announcement-targeting.md: 668460cf203235149a73a4dd8761ba5a06fbbadc
-2026-12-15-announcement-targeting.zh.md: 3593a5d71ef54e4221f49ec03481c06b7212d30f
+2026-12-15-announcement-targeting.md: 71bb8e1c9c579a3486b70932c658b5f872d99bc2
+2026-12-15-announcement-targeting.zh.md: 0c7476d4c5f8228f8074e3ff46d2555dced25915

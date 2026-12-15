@@ -138,7 +138,7 @@ export class OfficialAnnouncementService extends BaseService {
         language,
         limit: String(PAGE_SIZE)
       }).toString()
-      const headers = { 'Client-Id': getClientId(), 'X-Announcement-Targeting': '1' }
+      const headers = { 'Client-Id': getClientId() }
       let offset = 0
       while (!controller.signal.aborted) {
         url.searchParams.set('offset', String(offset))
