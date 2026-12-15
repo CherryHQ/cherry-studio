@@ -8,7 +8,8 @@ import {
   PanelLeft,
   RefreshCw,
   Rows2,
-  UnfoldVertical
+  UnfoldVertical,
+  WrapText
 } from 'lucide-react'
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -160,6 +161,7 @@ export default function DiffReviewPanel({
   const [narrowTreeOpen, setNarrowTreeOpen] = useState(false)
   const [containerWidth, setContainerWidth] = useState(0)
   const [diffStyle, setDiffStyle] = useState<'unified' | 'split'>('unified')
+  const [overflow, setOverflow] = useState<'scroll' | 'wrap'>('scroll')
   const [expandUnchanged, setExpandUnchanged] = useState(false)
   const [diffContent, setDiffContent] = useState<DiffFileContent | null>(null)
   const [resolvedFullContents, setResolvedFullContents] = useState<DiffFileFullContents | null>(null)
@@ -653,7 +655,7 @@ export default function DiffReviewPanel({
                 patch: diffContent.patch
               }}
               diffStyle={effectiveDiffStyle}
-              overflow="scroll"
+              overflow={overflow}
               disableFileHeader
               expandUnchanged={expandUnchanged}
               loadDiffFiles={loadDiffFiles}
@@ -670,7 +672,7 @@ export default function DiffReviewPanel({
                 newContents: resolvedFullContents.newContents
               }}
               diffStyle={effectiveDiffStyle}
-              overflow="scroll"
+              overflow={overflow}
               disableFileHeader
               expandUnchanged={expandUnchanged}
               onLineComment={handleLineComment}
@@ -685,7 +687,7 @@ export default function DiffReviewPanel({
                 hunks: diffContent.hunks
               }}
               diffStyle={effectiveDiffStyle}
-              overflow="scroll"
+              overflow={overflow}
               disableFileHeader
               onLineComment={handleLineComment}
               emptyMessage={t('agent.diff.no_patch_content')}
@@ -783,6 +785,20 @@ export default function DiffReviewPanel({
               </Button>
             </Tooltip>
           ) : null}
+          <Tooltip
+            content={overflow === 'wrap' ? t('agent.diff.unwrap_lines') : t('agent.diff.wrap_lines')}
+            delay={600}>
+            <Button
+              type="button"
+              variant={overflow === 'wrap' ? 'secondary' : 'ghost'}
+              size="icon-sm"
+              data-testid="diff-wrap-toggle"
+              aria-label={overflow === 'wrap' ? t('agent.diff.unwrap_lines') : t('agent.diff.wrap_lines')}
+              aria-pressed={overflow === 'wrap'}
+              onClick={() => setOverflow((prev) => (prev === 'wrap' ? 'scroll' : 'wrap'))}>
+              <WrapText size={14} />
+            </Button>
+          </Tooltip>
           <Tooltip content={t('agent.diff.refresh')} delay={600}>
             <Button
               type="button"

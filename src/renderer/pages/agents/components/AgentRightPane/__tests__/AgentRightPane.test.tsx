@@ -24,6 +24,7 @@ import type * as ArtifactPanePath from '@renderer/components/chat/panes/artifact
 import { useRightPanelActions, useRightPanelState } from '@renderer/components/chat/panes/Shell'
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
 import type * as CommandComponents from '@renderer/components/command'
+import { createSelectionReferenceToken } from '@renderer/components/composer/selectionReferenceToken'
 import type { StyledDiffViewProps } from '@renderer/components/diff/StyledDiffView'
 import { useOptionalFilePreviewNavigation } from '@renderer/components/FilePreview/useFilePreviewNavigation'
 import type { WebviewAnnotationSavedPayload } from '@renderer/components/WebviewAnnotationControls'
@@ -281,19 +282,34 @@ vi.mock('@renderer/components/diff/StyledDiffView', () => ({
       <div data-testid="mock-styled-diff-view" data-file-path={filePath}>
         <span>{body}</span>
         {onLineComment ? (
-          <button
-            type="button"
-            onClick={() =>
-              onLineComment({
-                side: 'additions',
-                startLine: 2,
-                endLine: 3,
-                lines: 'const a = 2',
-                comment: 'Check edge case'
-              })
-            }>
-            Submit diff comment
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() =>
+                onLineComment({
+                  coordinateSpace: 'file',
+                  side: 'additions',
+                  startLine: 2,
+                  endLine: 3,
+                  lines: 'const a = 2',
+                  comment: 'Check edge case'
+                })
+              }>
+              Submit diff comment
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onLineComment({
+                  coordinateSpace: 'excerpt',
+                  side: 'additions',
+                  lines: 'const x = newExpr()',
+                  comment: 'Check offset-less snippet'
+                })
+              }>
+              Submit excerpt comment
+            </button>
+          </>
         ) : null}
       </div>
     )
@@ -4074,6 +4090,21 @@ describe('AgentRightPane', () => {
           comment: 'Check edge case'
         }
       })
+
+      await user.click(screen.getByRole('button', { name: 'Submit excerpt comment' }))
+      const lastCall = commentListener.mock.calls.at(-1)?.[0]
+      expect(lastCall).toEqual({
+        topicId: 'agent-session:session-a',
+        reference: {
+          path: '/workspace/src/main.ts',
+          kind: 'excerpt',
+          excerpt: 'const x = newExpr()',
+          comment: 'Check offset-less snippet'
+        }
+      })
+      const token = createSelectionReferenceToken(lastCall.reference, (key) => key)
+      expect(token.label).toBe('main.ts · chat.input.selection_reference.excerpt')
+      expect(token.promptText).not.toContain('main.ts:1')
 
       await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' }))
       expect(screen.getByTestId('active-panel')).toHaveTextContent('files')

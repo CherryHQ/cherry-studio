@@ -1,32 +1,37 @@
-import type { FileDiffMetadata } from '@pierre/diffs'
+import type { FileDiffMetadata, parseDiffFromFile as parseDiffFromFileFn } from '@pierre/diffs'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { createContext } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { createSelectionReferenceToken } from '@renderer/components/composer/selectionReferenceToken'
+import type { AbsoluteFilePath } from '@shared/types/file'
 
 import {
   PIERRE_WORKER_IDLE_TTL_MS,
   PierreWorkerPoolProvider,
   resetPierreWorkerPoolForTesting
 } from '../PierreWorkerPoolProvider'
-import { extractDiffLines, StyledDiffView } from '../StyledDiffView'
+import { type DiffLineComment, extractDiffLines, StyledDiffView } from '../StyledDiffView'
 
 const mocks = vi.hoisted(() => {
   const poolInstances: Array<{ terminate: ReturnType<typeof vi.fn>; setRenderOptions: ReturnType<typeof vi.fn> }> = []
   let activeTheme = 'github-light'
-  const parseDiffFromFile = vi.fn(
-    (oldFile: { name: string; contents: string } | null, newFile: { name: string; contents: string } | null) => ({
-      name: newFile?.name ?? oldFile?.name ?? '',
-      type: 'change' as const,
-      hunks: [],
-      splitLineCount: 2,
-      unifiedLineCount: 2,
-      isPartial: false,
-      deletionLines: oldFile ? oldFile.contents.split('\n') : [],
-      additionLines: newFile ? newFile.contents.split('\n') : [],
-      deletionCharacterCount: 0,
-      additionCharacterCount: 0
-    })
-  )
+  const defaultParseDiffFromFile = (
+    oldFile: { name: string; contents: string } | null,
+    newFile: { name: string; contents: string } | null
+  ): FileDiffMetadata => ({
+    name: newFile?.name ?? oldFile?.name ?? '',
+    type: 'change',
+    hunks: [],
+    splitLineCount: 2,
+    unifiedLineCount: 2,
+    isPartial: false,
+    deletionLines: oldFile ? oldFile.contents.split('\n') : [],
+    additionLines: newFile ? newFile.contents.split('\n') : [],
+    deletionCharacterCount: 0,
+    additionCharacterCount: 0
+  })
+  const parseDiffFromFile = vi.fn(defaultParseDiffFromFile)
   const parsePatchFiles = vi.fn((patch: string) => {
     if (patch.includes('__THROW__')) throw new Error('Malformed patch')
     if (!patch.includes('@@')) return []
@@ -57,6 +62,7 @@ const mocks = vi.hoisted(() => {
       activeTheme = theme
     },
     parseDiffFromFile,
+    defaultParseDiffFromFile,
     parsePatchFiles,
     capturedDiffProps
   }
@@ -89,6 +95,19 @@ vi.mock('@pierre/diffs/worker', () => {
 
 vi.mock('@pierre/diffs/react', () => {
   const WorkerPoolContext = createContext<unknown>(undefined)
+  function firstAdditionLineNumber(fileDiff: FileDiffMetadata): number {
+    const hunk = fileDiff.hunks?.[0]
+    if (!hunk) return 2
+    let line = hunk.additionStart
+    for (const item of hunk.hunkContent ?? []) {
+      if (item.type === 'context') {
+        line += item.lines
+      } else {
+        return line
+      }
+    }
+    return hunk.additionStart
+  }
   return {
     WorkerPoolContext,
     FileDiff: (props: {
@@ -99,6 +118,7 @@ vi.mock('@pierre/diffs/react', () => {
     }) => {
       mocks.capturedDiffProps.push({ fileDiff: props.fileDiff, options: props.options })
       const annotation = props.lineAnnotations?.[0]
+      const targetLine = firstAdditionLineNumber(props.fileDiff)
       return (
         <div data-testid="mock-pierre-file-diff" data-diff-style={String(props.options.diffStyle)}>
           <span>{props.fileDiff.name}</span>
@@ -107,8 +127,8 @@ vi.mock('@pierre/diffs/react', () => {
               type="button"
               onClick={() =>
                 (props.options.onGutterUtilityClick as (range: unknown) => void)({
-                  start: 2,
-                  end: 2,
+                  start: targetLine,
+                  end: targetLine,
                   side: 'additions',
                   endSide: 'additions'
                 })
@@ -216,7 +236,8 @@ describe('extractDiffLines', () => {
 describe('StyledDiffView', () => {
   beforeEach(() => {
     mocks.capturedDiffProps.length = 0
-    mocks.parseDiffFromFile.mockClear()
+    mocks.parseDiffFromFile.mockReset()
+    mocks.parseDiffFromFile.mockImplementation(mocks.defaultParseDiffFromFile)
     mocks.parsePatchFiles.mockClear()
   })
 
@@ -258,12 +279,130 @@ describe('StyledDiffView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Submit comment' }))
 
     expect(onLineComment).toHaveBeenCalledWith({
+      coordinateSpace: 'file',
       side: 'additions',
       startLine: 2,
       endLine: 2,
       lines: 'const b = 3',
       comment: 'Use const instead'
     })
+  })
+
+  it('enforces comment coordinate provenance through real @pierre/diffs parsing and the composer serializer', async () => {
+    const actualPierre = await vi.importActual<{ parseDiffFromFile: typeof parseDiffFromFileFn }>('@pierre/diffs')
+    mocks.parseDiffFromFile.mockImplementation(actualPierre.parseDiffFromFile)
+
+    const emitted: DiffLineComment[] = []
+    const onLineComment = vi.fn((c: DiffLineComment) => {
+      emitted.push(c)
+    })
+    const targetPath = '/repo/src/app.ts' as AbsoluteFilePath
+    const toToken = (c: DiffLineComment) =>
+      createSelectionReferenceToken(
+        c.coordinateSpace === 'file'
+          ? { path: targetPath, startLine: c.startLine, endLine: c.endLine, excerpt: c.lines, comment: c.comment }
+          : { path: targetPath, kind: 'excerpt', excerpt: c.lines, comment: c.comment },
+        (key) => key
+      )
+
+    // 1. Offset-less snippet edited away from line 1: hides line numbers and never serializes as app.ts:1 or L1.
+    const { rerender } = render(
+      <StyledDiffView
+        source={{
+          kind: 'hunks',
+          filePath: targetPath,
+          hunks: [{ oldString: 'const x = oldExpr()', newString: 'const x = newExpr()' }]
+        }}
+        onLineComment={onLineComment}
+      />
+    )
+    expect(mocks.capturedDiffProps.at(-1)?.options.disableLineNumbers).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger gutter comment' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Submit comment' }))
+
+    expect(emitted.at(-1)).toEqual({
+      coordinateSpace: 'excerpt',
+      side: 'additions',
+      lines: 'const x = newExpr()',
+      comment: 'Use const instead'
+    })
+    const excerptToken = toToken(emitted.at(-1)!)
+    expect(excerptToken.label).toBe('app.ts · chat.input.selection_reference.excerpt')
+    expect(excerptToken.label).not.toMatch(/L1\b/)
+    expect(excerptToken.promptText).toContain('(diff excerpt)')
+    expect(excerptToken.promptText).not.toContain('app.ts:1')
+
+    // 2. Offset-bearing hunk from line 120: shifts metadata to line 120 and emits file coordinates :120.
+    rerender(
+      <StyledDiffView
+        source={{
+          kind: 'hunks',
+          filePath: targetPath,
+          hunks: [
+            {
+              oldString: 'const x = oldExpr()',
+              newString: 'const x = newExpr()',
+              oldStartLine: 120,
+              newStartLine: 120
+            }
+          ]
+        }}
+        onLineComment={onLineComment}
+      />
+    )
+    const offsetProps = mocks.capturedDiffProps.at(-1)!
+    expect(offsetProps.options.disableLineNumbers).toBe(false)
+    expect(offsetProps.fileDiff.isPartial).toBe(true)
+    expect(offsetProps.fileDiff.hunks[0]?.additionStart).toBe(120)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger gutter comment' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Submit comment' }))
+
+    expect(emitted.at(-1)).toEqual({
+      coordinateSpace: 'file',
+      side: 'additions',
+      startLine: 120,
+      endLine: 120,
+      lines: 'const x = newExpr()',
+      comment: 'Use const instead'
+    })
+    const offsetToken = toToken(emitted.at(-1)!)
+    expect(offsetToken.label).toBe('app.ts · L120')
+    expect(offsetToken.promptText).toContain(`${targetPath}:120`)
+
+    // 3. Full-file contents source edited at line 120: emits file coordinates :120 cleanly.
+    const baseLines = Array.from({ length: 125 }, (_, i) => `const line${i + 1} = ${i + 1}`)
+    const oldLines = [...baseLines]
+    const newLines = [...baseLines]
+    oldLines[119] = 'const x = oldExpr()'
+    newLines[119] = 'const x = newExpr()'
+
+    rerender(
+      <StyledDiffView
+        source={{
+          kind: 'contents',
+          filePath: targetPath,
+          oldContents: oldLines.join('\n'),
+          newContents: newLines.join('\n')
+        }}
+        onLineComment={onLineComment}
+      />
+    )
+    expect(mocks.capturedDiffProps.at(-1)?.options.disableLineNumbers).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger gutter comment' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Submit comment' }))
+
+    expect(emitted.at(-1)).toEqual({
+      coordinateSpace: 'file',
+      side: 'additions',
+      startLine: 120,
+      endLine: 120,
+      lines: 'const x = newExpr()',
+      comment: 'Use const instead'
+    })
+    const fullFileToken = toToken(emitted.at(-1)!)
+    expect(fullFileToken.label).toBe('app.ts · L120')
+    expect(fullFileToken.promptText).toContain(`${targetPath}:120`)
   })
 
   it('supports contents source and forwards expandUnchanged without re-parsing file contents', () => {

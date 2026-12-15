@@ -182,7 +182,12 @@ interface ExtractedEditPayload {
 export { normalizeToolDiffHunks }
 
 /** Converts a single Cursor/patch-style unified diff string into an `oldString`/`newString` pair. */
-export function normalizeToolDiffHunk(hunk: { oldString?: string; newString?: string }): DiffFileHunk {
+export function normalizeToolDiffHunk(hunk: {
+  oldString?: string
+  newString?: string
+  oldStartLine?: number
+  newStartLine?: number
+}): DiffFileHunk {
   return normalizeToolDiffHunks(hunk)[0] ?? { oldString: '', newString: '' }
 }
 
@@ -229,9 +234,21 @@ function extractEditPayloads(view: ToolCallView): ExtractedEditPayload[] {
       const filePath = canonical.filePath?.trim()
       if (!filePath) return []
       const hunks: DiffFileHunk[] = canonical.hunks?.length
-        ? canonical.hunks.flatMap((h) => normalizeToolDiffHunks({ oldString: h.oldString, newString: h.newString }))
+        ? canonical.hunks.flatMap((h) =>
+            normalizeToolDiffHunks({
+              oldString: h.oldString,
+              newString: h.newString,
+              oldStartLine: h.oldStartLine,
+              newStartLine: h.newStartLine
+            })
+          )
         : canonical.oldString !== undefined || canonical.newString !== undefined
-          ? normalizeToolDiffHunks({ oldString: canonical.oldString, newString: canonical.newString })
+          ? normalizeToolDiffHunks({
+              oldString: canonical.oldString,
+              newString: canonical.newString,
+              oldStartLine: canonical.oldStartLine,
+              newStartLine: canonical.newStartLine
+            })
           : []
       return hunks.length ? [{ filePath, changeKind: 'modified', hunks }] : []
     }
@@ -239,7 +256,12 @@ function extractEditPayloads(view: ToolCallView): ExtractedEditPayload[] {
       const filePath = canonical.filePath?.trim()
       if (!filePath) return []
       const hunks = canonical.edits.flatMap((entry) =>
-        normalizeToolDiffHunks({ oldString: entry.oldString, newString: entry.newString })
+        normalizeToolDiffHunks({
+          oldString: entry.oldString,
+          newString: entry.newString,
+          oldStartLine: entry.oldStartLine,
+          newStartLine: entry.newStartLine
+        })
       )
       return hunks.length ? [{ filePath, changeKind: 'modified', hunks }] : []
     }
@@ -250,7 +272,7 @@ function extractEditPayloads(view: ToolCallView): ExtractedEditPayload[] {
         {
           filePath,
           changeKind: 'added',
-          hunks: [{ oldString: '', newString: canonical.content }]
+          hunks: [{ oldString: '', newString: canonical.content, newStartLine: 1 }]
         }
       ]
     }
@@ -259,7 +281,9 @@ function extractEditPayloads(view: ToolCallView): ExtractedEditPayload[] {
     return diffBlocks.map((block) => {
       const hunks = normalizeToolDiffHunks({
         oldString: block.oldText ?? undefined,
-        newString: block.newText
+        newString: block.newText,
+        oldStartLine: block.oldStartLine,
+        newStartLine: block.newStartLine
       })
       const combined: DiffFileHunk = {
         oldString: hunks.map((h) => h.oldString ?? '').join('\n'),
@@ -313,7 +337,7 @@ function extractEditPayloads(view: ToolCallView): ExtractedEditPayload[] {
       {
         filePath,
         changeKind: 'added',
-        hunks: [{ oldString: '', newString: view.input.content }]
+        hunks: [{ oldString: '', newString: view.input.content, newStartLine: 1 }]
       }
     ]
   }

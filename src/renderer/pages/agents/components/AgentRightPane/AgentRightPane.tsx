@@ -1512,14 +1512,31 @@ function AgentChangesRightPanel({ active, scope }: RightPanelComponentProps<Agen
   )
 
   const insertDiffLineComment = useCallback(
-    (filePath: string, { startLine, endLine, lines, comment }: DiffLineComment) => {
+    (filePath: string, diffComment: DiffLineComment) => {
       if (!sessionId) return
       const selection = resolveArtifactPaneFileSelection(workspacePath, filePath)
-      const resolvedPath = selection ? getArtifactPaneSelectionPath(selection) : filePath
-      const excerpt = [...lines].slice(0, SELECTION_EXCERPT_MAX_LENGTH).join('')
+      const resolvedPath =
+        (selection ? getArtifactPaneSelectionPath(selection) : null) ?? AbsoluteFilePathSchema.safeParse(filePath).data
+      if (!resolvedPath) return
+      const excerpt = [...diffComment.lines].slice(0, SELECTION_EXCERPT_MAX_LENGTH).join('')
+      const reference: ComposerFileReference =
+        diffComment.coordinateSpace === 'file'
+          ? {
+              path: resolvedPath,
+              startLine: diffComment.startLine,
+              endLine: diffComment.endLine,
+              excerpt,
+              comment: diffComment.comment
+            }
+          : {
+              path: resolvedPath,
+              kind: 'excerpt',
+              excerpt,
+              comment: diffComment.comment
+            }
       void EventEmitter.emit(EVENT_NAMES.INSERT_COMPOSER_SELECTION_REFERENCE, {
         topicId: buildAgentSessionTopicId(sessionId),
-        reference: { path: resolvedPath, startLine, endLine, excerpt, comment }
+        reference
       })
     },
     [sessionId, workspacePath]

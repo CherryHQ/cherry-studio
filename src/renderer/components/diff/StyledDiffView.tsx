@@ -26,14 +26,22 @@ const logger = loggerService.withContext('StyledDiffView')
 // Pierre treats undefined lineAnnotations as "keep prior annotations", so always pass an empty array when idle.
 const EMPTY_LINE_ANNOTATIONS: DiffLineAnnotation<undefined>[] = []
 
-export interface DiffLineComment {
-  side: AnnotationSide
-  /** One-based and inclusive within the chosen diff side. */
-  startLine: number
-  endLine: number
-  lines: string
-  comment: string
-}
+export type DiffLineComment =
+  | {
+      coordinateSpace: 'file'
+      side: AnnotationSide
+      /** One-based and inclusive within the chosen file side. */
+      startLine: number
+      endLine: number
+      lines: string
+      comment: string
+    }
+  | {
+      coordinateSpace: 'excerpt'
+      side: AnnotationSide
+      lines: string
+      comment: string
+    }
 
 export type StyledDiffSource =
   | {
@@ -151,8 +159,29 @@ export function extractDiffLines(
   return collected.join('\n')
 }
 
-function buildFileDiffs(source: StyledDiffSource): FileDiffMetadata[] {
-  if (source.kind === 'file-diff') return [source.fileDiff]
+interface BuiltDiffItem {
+  fileDiff: FileDiffMetadata
+  hasDeletionFileLines: boolean
+  hasAdditionFileLines: boolean
+}
+
+function shiftHunkOffsets(parsed: FileDiffMetadata, oldOffset: number, newOffset: number): FileDiffMetadata {
+  if (oldOffset <= 0 && newOffset <= 0) return parsed
+  return {
+    ...parsed,
+    isPartial: true,
+    hunks: parsed.hunks.map((hunk) => ({
+      ...hunk,
+      deletionStart: hunk.deletionCount > 0 ? hunk.deletionStart + oldOffset : hunk.deletionStart,
+      additionStart: hunk.additionCount > 0 ? hunk.additionStart + newOffset : hunk.additionStart
+    }))
+  }
+}
+
+function buildFileDiffItems(source: StyledDiffSource): BuiltDiffItem[] {
+  if (source.kind === 'file-diff') {
+    return [{ fileDiff: source.fileDiff, hasDeletionFileLines: true, hasAdditionFileLines: true }]
+  }
   if (source.kind === 'contents') {
     if (source.oldContents === source.newContents) return []
     const oldName = source.previousPath ?? source.filePath
@@ -160,7 +189,13 @@ function buildFileDiffs(source: StyledDiffSource): FileDiffMetadata[] {
     const newFile = source.newContents === '' ? null : { name: source.filePath, contents: source.newContents }
     if (!oldFile && !newFile) return []
     try {
-      return [PierreDiffs.parseDiffFromFile(oldFile, newFile)]
+      return [
+        {
+          fileDiff: PierreDiffs.parseDiffFromFile(oldFile, newFile),
+          hasDeletionFileLines: true,
+          hasAdditionFileLines: true
+        }
+      ]
     } catch (error) {
       logger.warn('Failed to parse full-file diff contents', {
         error: error instanceof Error ? error.message : String(error)
@@ -171,17 +206,34 @@ function buildFileDiffs(source: StyledDiffSource): FileDiffMetadata[] {
   if (source.kind === 'hunks') {
     if (!source.hunks.length) return []
     const oldName = source.previousPath ?? source.filePath
-    return source.hunks.map((hunk) =>
-      PierreDiffs.parseDiffFromFile(
+    return source.hunks.map((hunk) => {
+      const oldStartLine =
+        typeof hunk.oldStartLine === 'number' && hunk.oldStartLine >= 1 ? hunk.oldStartLine : undefined
+      const newStartLine =
+        typeof hunk.newStartLine === 'number' && hunk.newStartLine >= 1 ? hunk.newStartLine : undefined
+      const parsed = PierreDiffs.parseDiffFromFile(
         { name: oldName, contents: hunk.oldString ?? '' },
         { name: source.filePath, contents: hunk.newString ?? '' }
       )
-    )
+      const oldOffset = oldStartLine !== undefined ? oldStartLine - 1 : 0
+      const newOffset = newStartLine !== undefined ? newStartLine - 1 : 0
+      return {
+        fileDiff: shiftHunkOffsets(parsed, oldOffset, newOffset),
+        hasDeletionFileLines: oldStartLine !== undefined,
+        hasAdditionFileLines: newStartLine !== undefined
+      }
+    })
   }
   if (!source.patch.trim()) return []
   try {
     const parsedPatches = PierreDiffs.parsePatchFiles?.(source.patch) ?? []
-    return parsedPatches.flatMap((patch) => patch.files)
+    return parsedPatches.flatMap((patch) =>
+      patch.files.map((fileDiff) => ({
+        fileDiff,
+        hasDeletionFileLines: true,
+        hasAdditionFileLines: true
+      }))
+    )
   } catch (error) {
     logger.warn('Failed to parse diff patch', { error: error instanceof Error ? error.message : String(error) })
     return []
@@ -189,7 +241,7 @@ function buildFileDiffs(source: StyledDiffSource): FileDiffMetadata[] {
 }
 
 function StyledDiffItem({
-  fileDiff,
+  item,
   hunkIndex,
   baseOptions,
   commentDraft,
@@ -199,16 +251,19 @@ function StyledDiffItem({
   commentable,
   diffStyleVars
 }: {
-  fileDiff: FileDiffMetadata
+  item: BuiltDiffItem
   hunkIndex: number
   baseOptions: Omit<FileDiffOptions<undefined, undefined>, 'enableGutterUtility' | 'onGutterUtilityClick'>
   commentDraft: CommentDraft | null
   onOpenCommentDraft: (hunkIndex: number, range: SelectedLineRange) => void
-  onSubmitComment: (fileDiff: FileDiffMetadata, comment: string) => void
+  onSubmitComment: (item: BuiltDiffItem, comment: string) => void
   onCloseCommentDraft: () => void
   commentable: boolean
   diffStyleVars: CSSProperties
 }) {
+  const { fileDiff, hasDeletionFileLines, hasAdditionFileLines } = item
+  const hideLineNumbers = Boolean(baseOptions.disableLineNumbers || (!hasDeletionFileLines && !hasAdditionFileLines))
+
   const handleGutterClick = useCallback(
     (range: SelectedLineRange) => {
       onOpenCommentDraft(hunkIndex, range)
@@ -219,9 +274,10 @@ function StyledDiffItem({
   const options = useMemo<FileDiffOptions<undefined, undefined>>(
     () => ({
       ...baseOptions,
+      disableLineNumbers: hideLineNumbers,
       ...(commentable ? { enableGutterUtility: true, onGutterUtilityClick: handleGutterClick } : undefined)
     }),
-    [baseOptions, commentable, handleGutterClick]
+    [baseOptions, hideLineNumbers, commentable, handleGutterClick]
   )
 
   const activeDraft = commentDraft?.hunkIndex === hunkIndex ? commentDraft : null
@@ -244,7 +300,7 @@ function StyledDiffItem({
           ? () => (
               <FileCommentBox
                 className="sticky left-2 mx-2 my-1.5 max-w-[min(42rem,calc(100cqw-6rem))]"
-                onSubmit={(comment) => onSubmitComment(fileDiff, comment)}
+                onSubmit={(comment) => onSubmitComment(item, comment)}
                 onCancel={onCloseCommentDraft}
               />
             )
@@ -286,11 +342,11 @@ export function StyledDiffView({
   const sourceNewContents = source.kind === 'contents' ? source.newContents : undefined
   const sourceFileDiff = source.kind === 'file-diff' ? source.fileDiff : undefined
 
-  const fileDiffs = useMemo(() => {
+  const diffItems = useMemo(() => {
     if (sourceKind === 'file-diff' && sourceFileDiff)
-      return buildFileDiffs({ kind: 'file-diff', fileDiff: sourceFileDiff })
+      return buildFileDiffItems({ kind: 'file-diff', fileDiff: sourceFileDiff })
     if (sourceKind === 'contents' && sourceOldContents !== undefined && sourceNewContents !== undefined) {
-      return buildFileDiffs({
+      return buildFileDiffItems({
         kind: 'contents',
         filePath: sourceFilePath,
         previousPath: sourcePreviousPath,
@@ -299,7 +355,7 @@ export function StyledDiffView({
       })
     }
     if (sourceKind === 'hunks' && sourceHunks) {
-      return buildFileDiffs({
+      return buildFileDiffItems({
         kind: 'hunks',
         filePath: sourceFilePath,
         previousPath: sourcePreviousPath,
@@ -307,7 +363,7 @@ export function StyledDiffView({
       })
     }
     if (sourceKind === 'patch' && sourcePatch !== undefined) {
-      return buildFileDiffs({
+      return buildFileDiffItems({
         kind: 'patch',
         filePath: sourceFilePath,
         previousPath: sourcePreviousPath,
@@ -329,7 +385,7 @@ export function StyledDiffView({
   // Clear open comment box when switching files or diff sources.
   useEffect(() => {
     setCommentDraft(null)
-  }, [fileDiffs])
+  }, [diffItems])
 
   const openCommentDraft = useCallback((hunkIndex: number, range: SelectedLineRange) => {
     const side: AnnotationSide = range.endSide ?? range.side ?? 'additions'
@@ -346,16 +402,27 @@ export function StyledDiffView({
   }, [])
 
   const submitComment = useCallback(
-    (fileDiff: FileDiffMetadata, comment: string) => {
+    (item: BuiltDiffItem, comment: string) => {
       if (!commentDraft || !onLineComment) return
-      const lines = extractDiffLines(fileDiff, commentDraft.side, commentDraft.start, commentDraft.end)
-      onLineComment({
-        side: commentDraft.side,
-        startLine: commentDraft.start,
-        endLine: commentDraft.end,
-        lines,
-        comment
-      })
+      const lines = extractDiffLines(item.fileDiff, commentDraft.side, commentDraft.start, commentDraft.end)
+      const hasFileCoords = commentDraft.side === 'deletions' ? item.hasDeletionFileLines : item.hasAdditionFileLines
+      if (hasFileCoords) {
+        onLineComment({
+          coordinateSpace: 'file',
+          side: commentDraft.side,
+          startLine: commentDraft.start,
+          endLine: commentDraft.end,
+          lines,
+          comment
+        })
+      } else {
+        onLineComment({
+          coordinateSpace: 'excerpt',
+          side: commentDraft.side,
+          lines,
+          comment
+        })
+      }
       setCommentDraft(null)
     },
     [commentDraft, onLineComment]
@@ -406,22 +473,22 @@ export function StyledDiffView({
     [fontSize, lineHeight]
   )
 
-  if (!fileDiffs.length) {
+  if (!diffItems.length) {
     return emptyMessage ? (
       <div className={cn('px-3 py-4 text-xs text-muted-foreground', className)}>{emptyMessage}</div>
     ) : null
   }
 
-  const showMultiHunkDividers = sourceKind === 'hunks' && fileDiffs.length > 1
+  const showMultiHunkDividers = sourceKind === 'hunks' && diffItems.length > 1
 
   return (
     <PierreWorkerPoolProvider>
       <div className={cn('min-w-0 select-text', commentable && '@container', className)}>
-        {fileDiffs.map((fileDiff, index) => {
+        {diffItems.map((diffItem, index) => {
           const item = (
             <StyledDiffItem
-              key={`${fileDiff.name}-${index}`}
-              fileDiff={fileDiff}
+              key={`${diffItem.fileDiff.name}-${index}`}
+              item={diffItem}
               hunkIndex={index}
               baseOptions={baseOptions}
               commentDraft={commentDraft}
@@ -435,12 +502,12 @@ export function StyledDiffView({
           if (!showMultiHunkDividers) return item
           return (
             <div
-              key={`${fileDiff.name}-${index}`}
+              key={`${diffItem.fileDiff.name}-${index}`}
               className={cn('overflow-hidden rounded-md border border-border-subtle', index > 0 && 'mt-2.5')}>
               <div
                 data-testid="styled-diff-hunk-header"
                 className="border-b border-border-subtle bg-background-subtle/70 px-2.5 py-1 font-mono text-[11px] text-muted-foreground select-none">
-                {t('agent.diff.hunk_section_label', { index: index + 1, total: fileDiffs.length })}
+                {t('agent.diff.hunk_section_label', { index: index + 1, total: diffItems.length })}
               </div>
               {item}
             </div>

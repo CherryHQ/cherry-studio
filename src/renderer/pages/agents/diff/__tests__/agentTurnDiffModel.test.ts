@@ -303,7 +303,9 @@ describe('buildAgentSessionTurnDiffModel', () => {
 
     expect(normalizeToolDiffHunk({ newString: unifiedDiff })).toEqual({
       oldString: 'const keep = true\nconst retries = 1\nexport { keep, retries }',
-      newString: 'const keep = true\nconst retries = 3\nexport { keep, retries }'
+      newString: 'const keep = true\nconst retries = 3\nexport { keep, retries }',
+      oldStartLine: 1,
+      newStartLine: 1
     })
 
     const cursorPart = makeToolPart({
@@ -398,12 +400,16 @@ describe('buildAgentSessionTurnDiffModel', () => {
     expect(hunks).toHaveLength(2)
     expect(hunks[0]).toEqual({
       oldString: 'export function add(a: number, b: number) {\n  return a + b\n}',
-      newString: 'export function add(a: number, b: number) {\n  return Number(a) + Number(b)\n}'
+      newString: 'export function add(a: number, b: number) {\n  return Number(a) + Number(b)\n}',
+      oldStartLine: 1,
+      newStartLine: 1
     })
     expect(hunks[1]).toEqual({
       oldString: 'export function subtract(a: number, b: number) {\n  return a - b\n}',
       newString:
-        'export function subtract(a: number, b: number) {\n  return a - b\n}\nexport function multiply(a: number, b: number) {\n  return a * b\n}'
+        'export function subtract(a: number, b: number) {\n  return a - b\n}\nexport function multiply(a: number, b: number) {\n  return a * b\n}',
+      oldStartLine: 18,
+      newStartLine: 18
     })
   })
 
@@ -590,5 +596,74 @@ describe('buildAgentSessionTurnDiffModel', () => {
     expect(reconstructScopedFileContents(model, SESSION_ALL_SCOPE_ID, 'src/all.ts', 'bar baz')).toBeNull()
     // Diverged added file returns null rather than partial slice
     expect(reconstructScopedFileContents(model, SESSION_ALL_SCOPE_ID, 'src/written.ts', 'hello\nextra')).toBeNull()
+  })
+
+  it('preserves coordinate provenance across offset-less edits, unified-diff edits, and full-file writes', () => {
+    const plainEdit = makeToolPart({
+      toolCallId: 'tc-plain-edit',
+      toolName: 'Edit',
+      input: {
+        file_path: '/ws/src/plain.ts',
+        old_string: 'const x = 1',
+        new_string: 'const x = 2'
+      }
+    })
+    const writeFile = makeToolPart({
+      toolCallId: 'tc-write-file',
+      toolName: 'Write',
+      input: {
+        file_path: '/ws/src/created.ts',
+        content: 'line 1\nline 2'
+      }
+    })
+    const offsetEdit = makeToolPart({
+      toolCallId: 'tc-offset-edit',
+      toolName: 'edit',
+      input: {},
+      canonicalTool: {
+        kind: 'edit',
+        filePath: '/ws/src/shifted.ts',
+        oldString: 'const y = 1',
+        newString: 'const y = 2',
+        oldStartLine: 120,
+        newStartLine: 120
+      }
+    })
+    const acpGenericOffset = makeToolPart({
+      toolCallId: 'tc-generic-offset',
+      toolName: 'edit',
+      input: {},
+      canonicalTool: {
+        kind: 'generic',
+        title: 'Edit shifted',
+        blocks: [
+          {
+            type: 'diff',
+            path: '/ws/src/block.ts',
+            oldText: 'const z = 1',
+            newText: 'const z = 2',
+            oldStartLine: 45,
+            newStartLine: 48
+          }
+        ]
+      }
+    })
+
+    const model = buildAgentSessionTurnDiffModel(
+      [makeMessage('m1', 'assistant', [plainEdit, writeFile, offsetEdit, acpGenericOffset])],
+      {},
+      '/ws'
+    )
+
+    expect(model.sessionFileHunks.get('src/plain.ts')).toEqual([{ oldString: 'const x = 1', newString: 'const x = 2' }])
+    expect(model.sessionFileHunks.get('src/created.ts')).toEqual([
+      { oldString: '', newString: 'line 1\nline 2', newStartLine: 1 }
+    ])
+    expect(model.sessionFileHunks.get('src/shifted.ts')).toEqual([
+      { oldString: 'const y = 1', newString: 'const y = 2', oldStartLine: 120, newStartLine: 120 }
+    ])
+    expect(model.sessionFileHunks.get('src/block.ts')).toEqual([
+      { oldString: 'const z = 1', newString: 'const z = 2', oldStartLine: 45, newStartLine: 48 }
+    ])
   })
 })

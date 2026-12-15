@@ -35,6 +35,7 @@ vi.mock('../StyledDiffView', () => ({
         data-kind={props.source.kind}
         data-file={filePath}
         data-style={props.diffStyle}
+        data-overflow={props.overflow}
         data-expand-unchanged={String(Boolean(props.expandUnchanged))}>
         <span>{body || props.emptyMessage}</span>
         {props.onLineComment ? (
@@ -42,6 +43,7 @@ vi.mock('../StyledDiffView', () => ({
             type="button"
             onClick={() =>
               props.onLineComment?.({
+                coordinateSpace: 'file',
                 side: 'additions',
                 startLine: 1,
                 endLine: 1,
@@ -125,6 +127,7 @@ describe('DiffReviewPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Trigger line comment' }))
     expect(onLineComment).toHaveBeenCalledWith('src/a.ts', {
+      coordinateSpace: 'file',
       side: 'additions',
       startLine: 1,
       endLine: 1,
@@ -188,7 +191,7 @@ describe('DiffReviewPanel', () => {
           ctx.slots.register(agentDiffSourceSlot, {
             id: 'workspace.changes',
             order: 10,
-            listScopes: () => [{ id: 'working-tree', kind: 'working-tree', group: 'workspace', label: 'Working tree' }],
+            listScopes: () => [{ id: 'workspace', kind: 'workspace', group: 'workspace', label: 'Working tree' }],
             listFiles: async () => [
               { path: 'README.md', previousPath: null, kind: 'modified', additions: 5, deletions: 2, binary: false }
             ],
@@ -331,7 +334,7 @@ describe('DiffReviewPanel', () => {
           ctx.slots.register(agentDiffSourceSlot, {
             id: 'workspace.patch',
             order: 5,
-            listScopes: () => [{ id: 'working-tree', kind: 'working-tree', group: 'workspace', label: 'Working tree' }],
+            listScopes: () => [{ id: 'workspace', kind: 'workspace', group: 'workspace', label: 'Working tree' }],
             listFiles: async () => [
               { path: 'src/app.ts', previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false }
             ],
@@ -357,6 +360,13 @@ describe('DiffReviewPanel', () => {
     const diffView = await screen.findByTestId('styled-diff-view')
     expect(diffView).toHaveAttribute('data-kind', 'patch')
     expect(diffView).toHaveAttribute('data-expand-unchanged', 'false')
+    expect(diffView).toHaveAttribute('data-overflow', 'scroll')
+
+    const wrapToggle = screen.getByTestId('diff-wrap-toggle')
+    expect(wrapToggle).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(wrapToggle)
+    expect(screen.getByTestId('styled-diff-view')).toHaveAttribute('data-overflow', 'wrap')
+    expect(wrapToggle).toHaveAttribute('aria-pressed', 'true')
 
     const toggle = screen.getByTestId('diff-expand-full-file-toggle')
     fireEvent.click(toggle)
