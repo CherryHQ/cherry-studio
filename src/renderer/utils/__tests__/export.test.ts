@@ -690,7 +690,7 @@ Final paragraph [8].`
 
 Text with **bold** and *italic* formatting.
 
-    Code block with should not be processed
+    Code block with [7] should not be processed
 
 Final paragraph .`
 
@@ -703,12 +703,51 @@ Final paragraph .`
 
 Text with **bold** [^5] and *italic* [^6] formatting.
 
-    Code block with [^7] should not be processed
+    Code block with [7] should not be processed
 
 Final paragraph [^8].`
 
     expect(processCitations(input, 'remove')).toBe(expectedRemove)
     expect(processCitations(input, 'normalize')).toBe(expectedNormalize)
+  })
+
+  test('processes citations after literal backticks in indented code', () => {
+    const code = '    ```js\n    const a  =  items[1]\n    const b = items[2]'
+    const input = `${code}\n\nSee reference [3].`
+
+    expect(processCitations(input, 'normalize')).toBe(`${code}\n\nSee reference [^3].`)
+    expect(processCitations(input, 'remove')).toBe(`${code}\n\nSee reference .`)
+    expect(processCitations(input, 'normalize', (n) => 'answer-' + n)).toBe(`${code}\n\nSee reference [^answer-3].`)
+  })
+
+  test.each([
+    ['an internal blank line and unmatched backtick', '    x  =  items[1] `\n\n    y  =  items[2]'],
+    ['tabs and internal CRLF', '\tx[1]\r\n\ty[2]'],
+    ['an adjacent fenced block', '```js\nx[1]\n```\n    y[2]']
+  ])('preserves indented code with %s before unindented prose', (_, code) => {
+    const input = `${code}\nNext [3].`
+
+    expect(processCitations(input, 'normalize')).toBe(`${code}\nNext [^3].`)
+    expect(processCitations(input, 'remove')).toBe(`${code}\nNext .`)
+  })
+
+  test('trims preceding blank lines without trimming either edge of indented code', () => {
+    const code = '    value  =  items[7]  '
+    expect(processCitations(`\n\n${code}`)).toBe(code)
+  })
+
+  test('processes citations in indented paragraph continuations and nested list items', () => {
+    expect(processCitations('Paragraph [1]\n    continued [2]\n\nNext [3].', 'normalize')).toBe(
+      'Paragraph [^1]\n    continued [^2]\n\nNext [^3].'
+    )
+    expect(processCitations('- Outer [1]\n  - Inner [2]\n    - Deep [3]', 'normalize')).toBe(
+      '- Outer [^1]\n  - Inner [^2]\n    - Deep [^3]'
+    )
+  })
+
+  test('still trims outer whitespace on ordinary list items', () => {
+    expect(processCitations('  - First [3]')).toBe('- First')
+    expect(processCitations('   1. Foo [3]')).toBe('1. Foo')
   })
 
   test('leaves a fenced code block nested in a list item unchanged', () => {

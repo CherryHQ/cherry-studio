@@ -756,6 +756,15 @@ describe('ExportService', () => {
       expect(markdown).toContain('[^1]: One.md')
     })
 
+    it('preserves leading indented code and processes the following paragraph in both citation modes', async () => {
+      const code = '    ```js\n    const a  =  items[1]\n    const b = items[2]'
+      const input = `${code}\n\nSee reference [3].`
+      const message = createExportView([{ type: 'text', text: input }])
+
+      expect(await messageToMarkdown(message)).toContain(`\n\n${code}\n\nSee reference [^3].`)
+      expect(await messageToMarkdown(message, true)).toContain(`\n\n${code}\n\nSee reference .`)
+    })
+
     it('should strip tool-part markers entirely when citations are excluded', async () => {
       const message = createExportView([
         toolSearchPart([{ id: '3f2a1b9c-1', title: 'Example', url: 'https://example.com', content: 'snippet' }]),
