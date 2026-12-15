@@ -603,7 +603,7 @@ describe('ArtifactPane Context Menu Integration', () => {
     await waitFor(() =>
       expect(mocks.showNativePopupMenu).toHaveBeenCalledWith(
         expect.objectContaining({
-          location: 'webcontents.context',
+          location: 'resource.context',
           items: expect.arrayContaining([expect.objectContaining({ type: 'submenu', label: 'common.copy' })])
         }),
         expect.any(Object)

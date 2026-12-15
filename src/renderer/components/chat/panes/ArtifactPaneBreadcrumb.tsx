@@ -49,7 +49,7 @@ export function ArtifactPaneBreadcrumb({
       <Breadcrumb className="min-w-0" title={fullPath}>
         <BreadcrumbList className="flex-nowrap">
           <CommandContextMenu
-            location="webcontents.context"
+            location="resource.context"
             pendingExtraItems={fileMenuItems}
             getExtraItems={getFileMenuItems}>
             <BreadcrumbItem className="min-w-0">
@@ -79,7 +79,7 @@ export function ArtifactPaneBreadcrumb({
                     if (open && folderId) onLoadFolder(folderId)
                   }}>
                   <CommandContextMenu
-                    location="webcontents.context"
+                    location="resource.context"
                     {...(isLast
                       ? { pendingExtraItems: fileMenuItems, getExtraItems: getFileMenuItems }
                       : { getExtraItems: () => getFolderMenuItems(segments.slice(0, index + 1).join('/')) })}>

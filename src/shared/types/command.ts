@@ -79,12 +79,18 @@ export type MenuPresentationMode = 'native' | 'cherry'
 export type MenuLocation =
   | 'app.menu'
   | 'tray.menu'
-  | 'webcontents.context'
+  | 'command.palette'
   | 'chat.input.toolbar'
   | 'chat.input.tools.context'
   | 'chat.message.context'
-  | 'topic.context'
-  | 'command.palette'
+  | 'resource.context'
+  | `topic.${string}`
+  | `agent.session.${string}`
+  | `agent.message.${string}`
+  | `assistant.group.${string}`
+  | `agent.group.${string}`
+  | `workspace.group.${string}`
+  | `plugin.${string}.${string}`
 
 export interface MenuContribution<TCommand extends string = string> {
   location: MenuLocation
@@ -109,6 +115,7 @@ export type ResolvedMenuItem<TCommand extends string = string> =
       command: TCommand
       label: string
       enabled: boolean
+      disabledReason?: string
       checked?: boolean
       destructive?: boolean
       iconKey?: string
@@ -119,6 +126,7 @@ export type ResolvedMenuItem<TCommand extends string = string> =
       type: 'submenu'
       label: string
       enabled: boolean
+      disabledReason?: string
       iconKey?: string
       children: ResolvedMenuItem<TCommand>[]
     }
@@ -135,6 +143,7 @@ export type NativePopupMenuItem<TCommand extends string = string> =
       command: TCommand
       label: string
       enabled: boolean
+      disabledReason?: string
       checked?: boolean
       destructive?: boolean
       iconKey?: string
@@ -145,6 +154,7 @@ export type NativePopupMenuItem<TCommand extends string = string> =
       type: 'submenu'
       label: string
       enabled: boolean
+      disabledReason?: string
       iconKey?: string
       children: NativePopupMenuItem<TCommand>[]
     }
@@ -153,6 +163,7 @@ export type NativePopupMenuItem<TCommand extends string = string> =
       id: string
       label: string
       enabled?: boolean
+      disabledReason?: string
       checked?: boolean
       shortcutLabel?: string
       accelerator?: string

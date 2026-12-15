@@ -335,6 +335,7 @@ export type ResourceListProviderProps<T extends ResourceListItemBase> = {
   getSectionHeaderAction?: ResourceListMeta<T>['getSectionHeaderAction']
   getGroupHeaderAction?: (group: ResourceListGroup) => ReactNode
   hasGroupHeaderContextMenu?: ResourceListMeta<T>['hasGroupHeaderContextMenu']
+  getGroupHeaderMenu?: ResourceListMeta<T>['getGroupHeaderMenu']
   getGroupHeaderContextMenu?: ResourceListMeta<T>['getGroupHeaderContextMenu']
   getGroupHeaderLeadingAction?: ResourceListMeta<T>['getGroupHeaderLeadingAction']
   getGroupHeaderIcon?: ResourceListMeta<T>['getGroupHeaderIcon']
@@ -559,6 +560,7 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
   getSectionHeaderAction,
   getGroupHeaderAction,
   hasGroupHeaderContextMenu,
+  getGroupHeaderMenu,
   getGroupHeaderContextMenu,
   getGroupHeaderLeadingAction,
   getGroupHeaderIcon,
@@ -949,6 +951,7 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
       getSectionHeaderAction,
       getGroupHeaderAction,
       hasGroupHeaderContextMenu,
+      getGroupHeaderMenu,
       getGroupHeaderContextMenu,
       getGroupHeaderLeadingAction,
       getGroupHeaderIcon,
@@ -997,6 +1000,7 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
       onGroupHeaderDeletePermanently,
       isGroupHeaderPermanentDeleteEligible,
       hasGroupHeaderContextMenu,
+      getGroupHeaderMenu,
       getGroupHeaderContextMenu,
       getGroupHeaderIcon,
       getGroupHeaderLeadingAction,

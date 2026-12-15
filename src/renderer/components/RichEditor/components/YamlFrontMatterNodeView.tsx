@@ -408,7 +408,7 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
         {parsedProperties.map((property) => (
           <CommandContextMenu
             key={property.key}
-            location="webcontents.context"
+            location="resource.context"
             contentClassName="w-52"
             extraItems={buildPropertyMenuItems(property)}>
             <div
@@ -425,7 +425,7 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
               {renderPropertyValue(property)}
               <div className="mr-1 ml-auto flex items-center gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
                 <CommandPopupMenu
-                  location="webcontents.context"
+                  location="resource.context"
                   align="end"
                   contentClassName="w-52"
                   extraItems={buildPropertyMenuItems(property)}

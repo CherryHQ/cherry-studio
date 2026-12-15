@@ -7,7 +7,7 @@ import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
-import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/actions/actionMenuItems'
+import { bindMenu } from '@renderer/components/chat/actions/bindMenu'
 import type { TopicMoveAssistantTarget } from '@renderer/components/chat/actions/topicContextMenuActions'
 import {
   deleteConversationOwnerPopup,
@@ -1465,11 +1465,14 @@ export function Topics({
         sidebarPinned: sidebarAssistantFavoriteIdSet.has(assistantId),
         t
       }
-      const actions = resolveAssistantGroupActions(actionContext)
-
-      return actionsToCommandMenuExtraItems(actions, (action) => {
-        void executeAssistantGroupAction(action, actionContext)
-      })
+      return bindMenu(
+        'assistant.group.context',
+        { assistantId },
+        () => resolveAssistantGroupActions(actionContext),
+        (action) => {
+          void executeAssistantGroupAction(action, actionContext)
+        }
+      )
     },
     [
       assistantById,
@@ -1993,7 +1996,7 @@ export function Topics({
         groupLoadStep={Number.POSITIVE_INFINITY}
         getGroupHeaderAction={getGroupHeaderAction}
         hasGroupHeaderContextMenu={hasGroupHeaderContextMenu}
-        getGroupHeaderContextMenu={getGroupHeaderContextMenu}
+        getGroupHeaderMenu={getGroupHeaderContextMenu}
         getGroupHeaderIcon={getGroupHeaderIcon}
         getGroupHeaderTooltip={getGroupHeaderTooltip}
         isGroupHeaderIconVisible={isGroupHeaderIconVisible}

@@ -573,7 +573,7 @@ const TabRightClickMenu = ({
 
   return (
     <CommandContextMenu
-      location="webcontents.context"
+      location="resource.context"
       extraItems={items}
       contentClassName="min-w-[130px]"
       onOpenChange={handleOpenChange}>

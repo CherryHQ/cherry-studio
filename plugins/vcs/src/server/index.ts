@@ -14,6 +14,7 @@ export const VCS_PLUGIN_ID = 'builtin.vcs'
 
 export const vcsServerPlugin = defineServerPlugin({
   id: VCS_PLUGIN_ID,
+  hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
   setup(ctx) {
     const getSettings = () => readVcsSettings(ctx.storage)
     const git = createGit(ctx.system, process.platform, {

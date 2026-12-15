@@ -3,7 +3,7 @@ import { type RefObject, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@cherrystudio/ui'
-import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
+import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
 import { CommandFocusScope } from '@renderer/components/command'
 import EditNameDialog from '@renderer/components/EditNameDialog'
 import { useCommandHandler } from '@renderer/hooks/command'

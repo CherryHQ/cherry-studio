@@ -20,7 +20,7 @@ const KnowledgeRowActionsMenu = ({ items, className }: KnowledgeRowActionsMenuPr
   const { t } = useTranslation()
 
   return (
-    <CommandPopupMenu location="webcontents.context" extraItems={items} align="end" side="bottom">
+    <CommandPopupMenu location="resource.context" extraItems={items} align="end" side="bottom">
       <Button
         type="button"
         variant="ghost"

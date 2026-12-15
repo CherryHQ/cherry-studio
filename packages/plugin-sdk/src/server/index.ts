@@ -7,6 +7,8 @@ import type { EntityType } from '@cherrystudio/protocol/domain/entity'
 import {
   defineProvider,
   type Disposable,
+  type HookOnErrorMode,
+  type ExecutionProfile,
   DisposableStore,
   PluginError,
   PluginErrorCode,
@@ -68,6 +70,7 @@ export function definePolicyHook<TInput, TPatch = Record<string, unknown>>(
 export type HookHandler<TInput, TOutput> = (input: TInput, ctx: CallContext) => Promise<TOutput>
 
 interface RegisteredHookEntry {
+  readonly onError: HookOnErrorMode
   readonly pluginId: string
   readonly generation: number
   readonly handler: HookHandler<any, any>
@@ -79,15 +82,25 @@ interface RegisteredHookEntry {
  * so domains stay decoupled from core plugin-sdk files.
  */
 export class HookRegistry {
+  private handleFailure(entry: RegisteredHookEntry, cause: unknown): void {
+    if (entry.onError === 'deny')
+      throw new PluginError(
+        PluginErrorCode.PERMISSION_DENIED,
+        `Plugin "${entry.pluginId}" denied the hook after an error`,
+        { cause }
+      )
+  }
+
   private readonly handlers = new Map<string, RegisteredHookEntry[]>()
 
   tap<TInput, TOutput, TMode extends HookMode>(
     pluginId: string,
     generation: number,
     token: HookToken<TInput, TOutput, TMode>,
-    handler: HookHandler<TInput, TOutput>
+    handler: HookHandler<TInput, TOutput>,
+    onError: HookOnErrorMode = token.mode === 'policy' || token.mode === 'transform' ? 'deny' : 'pass'
   ): Disposable {
-    const entry: RegisteredHookEntry = { pluginId, generation, handler }
+    const entry: RegisteredHookEntry = { pluginId, generation, handler, onError }
     const list = this.handlers.get(token.id) ?? []
     list.push(entry)
     this.handlers.set(token.id, list)
@@ -113,6 +126,7 @@ export class HookRegistry {
         try {
           await entry.handler(input, makeContext(entry.pluginId, entry.generation))
         } catch (err) {
+          this.handleFailure(entry, err)
           onError?.(entry.pluginId, err)
         }
       })
@@ -128,9 +142,11 @@ export class HookRegistry {
     const entries = [...(this.handlers.get(token.id) ?? [])]
     let current = input
     for (const entry of entries) {
-      const patch = (await entry.handler(current, makeContext(entry.pluginId, entry.generation))) as TOutput | void
-      if (patch !== undefined) {
-        current = applyPatch(current, patch)
+      try {
+        const patch = (await entry.handler(current, makeContext(entry.pluginId, entry.generation))) as TOutput | void
+        if (patch !== undefined) current = applyPatch(current, patch)
+      } catch (error) {
+        this.handleFailure(entry, error)
       }
     }
     return current
@@ -171,11 +187,15 @@ export class HookRegistry {
               : await invocation
           if (!timedOut && item !== null && item !== undefined) results.push(item as TItem)
         } catch (err) {
+          this.handleFailure(entry, err)
           if (!timedOut) onError?.(entry.pluginId, err)
         } finally {
           if (timer !== undefined) clearTimeout(timer)
         }
-        if (timedOut) options?.onTimeout?.(entry.pluginId)
+        if (timedOut) {
+          options?.onTimeout?.(entry.pluginId)
+          this.handleFailure(entry, new Error('Hook timed out'))
+        }
       })
     )
     return results
@@ -189,13 +209,18 @@ export class HookRegistry {
     const entries = [...(this.handlers.get(token.id) ?? [])]
     let lastDecision: PolicyHookDecision<TPatch>
     for (const entry of entries) {
-      const decision = (await entry.handler(
-        input,
-        makeContext(entry.pluginId, entry.generation)
-      )) as PolicyHookDecision<TPatch>
-      if (!decision) continue
-      if (decision.action === 'deny') return decision
-      lastDecision = decision
+      try {
+        const decision = (await entry.handler(
+          input,
+          makeContext(entry.pluginId, entry.generation)
+        )) as PolicyHookDecision<TPatch>
+        if (!decision) continue
+        if (decision.action === 'deny') return decision
+        lastDecision = decision
+      } catch {
+        if (entry.onError === 'deny')
+          return { action: 'deny', reason: `Plugin "${entry.pluginId}" denied the hook after an error` }
+      }
     }
     return lastDecision
   }
@@ -347,6 +372,8 @@ export interface ServerPluginContext {
 }
 
 export interface ServerPluginModule {
+  readonly execution?: ExecutionProfile
+  readonly hooks?: readonly { readonly id: string; readonly onError: HookOnErrorMode }[]
   readonly id: string
   readonly version?: string
   readonly setup?: (
@@ -354,8 +381,14 @@ export interface ServerPluginModule {
   ) => void | (() => void | Promise<void>) | Promise<void | (() => void | Promise<void>)>
 }
 
+const approvedModules = new WeakSet<ServerPluginModule>()
+export function isDefinedServerPlugin(mod: ServerPluginModule): boolean {
+  return approvedModules.has(mod)
+}
 export function defineServerPlugin(mod: ServerPluginModule): ServerPluginModule {
-  return mod
+  const approved = Object.freeze({ ...mod, execution: mod.execution ?? 'trusted-worker' })
+  approvedModules.add(approved)
+  return approved
 }
 
 function resolveRouterProcedure(router: AnyRouter, path: readonly string[]): unknown {

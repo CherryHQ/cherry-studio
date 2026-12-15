@@ -1,7 +1,7 @@
 import { ConfirmDialog } from '@cherrystudio/ui'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 
-import type { ResolvedActionConfirm } from './actionTypes'
+import type { ResolvedActionConfirm } from './menuPresentation'
 
 export interface ActionConfirmDialogProps {
   confirm?: ResolvedActionConfirm

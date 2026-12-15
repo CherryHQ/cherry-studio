@@ -1,6 +1,7 @@
 import { and, eq, inArray, ne, or } from 'drizzle-orm'
 
 import { application } from '@application'
+import type { PluginEntityWriteIntent } from '@cherrystudio/plugin-sdk/server'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable, type AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
@@ -15,6 +16,17 @@ import { agentSessionMessageService } from './AgentSessionMessageService'
 import { agentSessionPathIds } from './agentSessionMessageTree'
 import type { AgentSessionMessageRecord } from './agentSessionMessageTree'
 import { agentSessionService } from './AgentSessionService'
+import { agentWorkspaceEnvironmentService } from './AgentWorkspaceEnvironmentService'
+import { pluginStorageService } from './PluginStorageService'
+
+export interface ProvisionedForkEnvironment {
+  pluginId: string
+  provisionerId: string
+  path: string
+  name: string
+  provisionerStateJson: string
+  entityWrites?: readonly PluginEntityWriteIntent[]
+}
 
 export class AgentSessionForkSourceError extends Error {
   constructor(readonly reason: 'source_missing' | 'source_changed') {
@@ -117,6 +129,7 @@ export class AgentSessionForkService {
     tx: DbOrTx,
     input: {
       targetSessionId: string
+      targetEnvironment?: ProvisionedForkEnvironment | { id: string; path: string } | null
       createdAt: number
       source: ReturnType<AgentSessionForkService['read']>
       excludedIds: readonly string[]
@@ -169,6 +182,13 @@ export class AgentSessionForkService {
         if (next > number) number = next
       }
     }
+    const target = input.targetEnvironment === undefined ? source.environment : input.targetEnvironment
+    const environment = !target
+      ? null
+      : 'id' in target
+        ? agentWorkspaceEnvironmentService.assertBindableTx(tx, target.id, source.workspace.id, 'fork session')
+        : agentWorkspaceEnvironmentService.createTx(tx, { ...target, workspaceId: source.workspace.id })
+    if (target && environment?.path !== target.path) throw new AgentSessionForkSourceError('source_changed')
     agentSessionService.createTx(
       tx,
       input.targetSessionId,
@@ -184,8 +204,19 @@ export class AgentSessionForkService {
       input.createdAt,
       null,
       source.session.localModel ?? null,
-      source.environment?.id ?? null
+      environment?.id ?? null
     )
+    if (environment && target && 'entityWrites' in target && target.entityWrites?.length) {
+      pluginStorageService.applyEntityWriteIntentsTx(
+        tx,
+        {
+          'created-session': input.targetSessionId,
+          'created-workspace': source.workspace.id,
+          'created-environment': environment.id
+        },
+        target.entityWrites.map((intent) => ({ pluginId: target.pluginId, intent }))
+      )
+    }
     agentSessionMessageService.insertForkMessagesTx(
       tx,
       input.targetSessionId,

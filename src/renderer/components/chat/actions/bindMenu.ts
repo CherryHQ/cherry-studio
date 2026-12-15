@@ -1,0 +1,94 @@
+import type { ReactNode } from 'react'
+
+import type { CommandTarget } from '@cherrystudio/protocol/domain/command-target'
+import type { MenuId } from '@cherrystudio/protocol/ui/menu'
+import type { MenuEntry } from '@renderer/services/command'
+import type { ContextValue } from '@shared/types/command'
+
+import { findEnabledAction, type ResolvedAction } from './menuPresentation'
+
+export interface MenuCommandBinding {
+  target: CommandTarget
+  overlay?: Readonly<Record<string, ContextValue>>
+  subscribeContributions?: (listener: () => void) => () => void
+  getContributionsSnapshot?: () => unknown
+  contributions: readonly MenuEntry[]
+  renderIcon: (key?: string) => ReactNode
+  onCommand: (command: string, target: CommandTarget, args?: unknown) => void | Promise<void>
+}
+
+/** UI metadata stays in the owning view. Only ids and JSON arguments cross the command boundary. */
+export function menuEntries<C>(
+  location: MenuId,
+  target: CommandTarget,
+  read: () => readonly ResolvedAction<C>[],
+  overrides?: MenuCommandBinding,
+  overlay?: MenuCommandBinding['overlay']
+): Omit<MenuCommandBinding, 'onCommand'> & { location: MenuId } {
+  const icons = new Map<string, ReactNode>()
+  const project = (actions: readonly ResolvedAction<C>[]): MenuEntry[] =>
+    actions
+      .filter((action) => action.availability.visible)
+      .map((action) => {
+        const { id, availability, icon, group, order } = action
+        if (icon) icons.set('host:' + id, icon)
+        const common = {
+          label: action.label,
+          group,
+          order,
+          enabled: availability.enabled,
+          disabledReason: typeof availability.reason === 'string' ? availability.reason : undefined,
+          iconKey: icon ? 'host:' + id : undefined
+        }
+        if (action.children.length)
+          return {
+            ...common,
+            type: 'submenu',
+            submenu: `${location}.${id}` as MenuId,
+            children: project(action.children)
+          }
+        return {
+          ...common,
+          type: 'command',
+          command: action.commandId ?? id,
+          args: id,
+          destructive: action.danger,
+          shortcutLabel: action.shortcut,
+          executeImmediately: id === 'edit'
+        }
+      })
+  return {
+    location,
+    target,
+    overlay,
+    subscribeContributions: overrides?.subscribeContributions,
+    getContributionsSnapshot: overrides?.getContributionsSnapshot,
+    contributions: [
+      {
+        type: 'dynamic',
+        resolve: () => {
+          icons.clear()
+          return project(read())
+        }
+      },
+      ...(overrides?.contributions ?? [])
+    ],
+    renderIcon: (key) => (key ? (icons.get(key) ?? overrides?.renderIcon(key)) : undefined)
+  }
+}
+
+export function bindMenu<C>(
+  location: MenuId,
+  target: CommandTarget,
+  read: () => readonly ResolvedAction<C>[],
+  run: (action: ResolvedAction<C>) => void | Promise<void>
+): MenuCommandBinding & { location: MenuId } {
+  return {
+    ...menuEntries(location, target, read),
+    onCommand: (command, origin, args) => {
+      if (Object.entries(target).some(([key, value]) => Reflect.get(origin, key) !== value)) return
+      const action = findEnabledAction(read(), args)
+      if (action && (action.commandId ?? action.id) === command) return run(action)
+    }
+  }
+}

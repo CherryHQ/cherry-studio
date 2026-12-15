@@ -1,5 +1,7 @@
 export type { PluginCommandContextKey, RegisterContextKey, RendererCommandContextKey } from './useCommandContext'
 export {
+  ContextKeyStoreContext,
+  useCommandContextStore,
   ContextKeyRegisterContext,
   ContextKeySnapshotContext,
   rendererPlatform,
@@ -33,7 +35,7 @@ export {
   useCommandShortcuts
 } from './useCommandShortcuts'
 export { useResolvedCommand } from './useResolvedCommand'
-export { useResolvedCommandMenu } from './useResolvedCommandMenu'
+export { useResolvedCommandMenu, useCommandMenuResolver } from './useResolvedCommandMenu'
 
 export type { FocusScopeOptions } from './commandFocusScope'
 export {

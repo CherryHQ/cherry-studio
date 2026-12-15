@@ -1,13 +1,17 @@
+import DOMPurify from 'dompurify'
 import { type RefObject, useMemo, useRef } from 'react'
 
 import {
   PluginScopeProvider,
+  useHostActions,
   type RegisteredSlotEntry,
   type UiPluginRegistry,
   useUiPluginRegistrySnapshot
 } from '@cherrystudio/plugin-sdk/ui'
 import {
   agentRightPanelSlot,
+  AgentSessionPluginProvider,
+  useAgentSessionActions,
   type AgentRightPanelSlotContribution,
   type AgentSessionScope
 } from '@cherrystudio/plugin-sdk/ui/agent'
@@ -16,18 +20,73 @@ import type { RightPanelCapability, RightPanelComponentProps } from '@renderer/c
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { uiPluginRegistry, usePluginNamespaceTranslation } from '@renderer/services/plugins/uiPluginRegistry'
 
+import { PluginPanelSessionContext } from './PluginSessionHost'
+
 function PluginPanelTitle({ pluginId, titleKey }: { readonly pluginId: string; readonly titleKey: string }) {
   const { t } = usePluginNamespaceTranslation(pluginId)
   return <>{t(titleKey)}</>
 }
 
+function PanelActions({ scope, children }: { scope: AgentSessionScope; children: React.ReactNode }) {
+  const actions = useAgentSessionActions()
+  const host = useHostActions()
+  return (
+    <AgentSessionPluginProvider
+      scope={scope}
+      actions={{
+        ...actions,
+        sendAgentPrompt: (text, options) => host.sendMessage({ text, sessionId: options?.sessionId ?? scope.sessionId })
+      }}>
+      {children}
+    </AgentSessionPluginProvider>
+  )
+}
+
 const logger = loggerService.withContext('PluginRightPanel')
+
+function SandboxedPanel({ title, html }: { title: string; html: string }) {
+  const document = useMemo(() => {
+    const body = DOMPurify.sanitize(html, {
+      ALLOWED_TAGS: [
+        'h1',
+        'h2',
+        'h3',
+        'p',
+        'pre',
+        'code',
+        'ul',
+        'ol',
+        'li',
+        'b',
+        'strong',
+        'i',
+        'em',
+        'br',
+        'hr',
+        'table',
+        'thead',
+        'tbody',
+        'tr',
+        'td',
+        'th',
+        'blockquote'
+      ],
+      ALLOWED_ATTR: [],
+      ALLOW_DATA_ATTR: false,
+      ALLOW_ARIA_ATTR: false
+    })
+    return `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'"><body>${body}</body>`
+  }, [html])
+  return (
+    <iframe className="size-full border-0" title={title} sandbox="" referrerPolicy="no-referrer" srcDoc={document} />
+  )
+}
 
 function createPluginRightPanelCapability<TScope>(
   entry: RegisteredSlotEntry<AgentRightPanelSlotContribution>,
   toSessionScopeRef: RefObject<(scope: TScope) => AgentSessionScope | null>
 ): RightPanelCapability<TScope> {
-  const PluginComponent = entry.contribution.component
+  const view = entry.contribution.view ?? ({ mode: 'component', component: entry.contribution.component } as const)
 
   function PluginRightPanelSlotWrapper({ active, panelId, scope }: RightPanelComponentProps<TScope>) {
     const sessionScope = toSessionScopeRef.current(scope)
@@ -35,7 +94,17 @@ function createPluginRightPanelCapability<TScope>(
     return (
       <ErrorBoundary>
         <PluginScopeProvider pluginId={entry.pluginId}>
-          <PluginComponent active={active} panelId={panelId} scope={sessionScope} />
+          {view.mode === 'component' ? (
+            <PluginPanelSessionContext value={active ? sessionScope.sessionId : null}>
+              <PanelActions scope={sessionScope}>
+                <view.component active={active} panelId={panelId} scope={sessionScope} />
+              </PanelActions>
+            </PluginPanelSessionContext>
+          ) : view.mode === 'declarative' ? (
+            <div className="p-3 whitespace-pre-wrap">{view.entry}</div>
+          ) : (
+            <SandboxedPanel title={panelId} html={view.entry} />
+          )}
         </PluginScopeProvider>
       </ErrorBoundary>
     )
@@ -59,6 +128,12 @@ function createPluginRightPanelCapability<TScope>(
       if (!resolved) return null
       return {
         id: entry.contribution.id,
+        whenHidden:
+          view.mode === 'component'
+            ? entry.contribution.whenHidden
+            : view.mode === 'webview'
+              ? (view.whenHidden ?? 'close')
+              : 'close',
         instanceKey: resolved.instanceKey,
         title:
           resolved.title ??

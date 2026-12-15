@@ -284,7 +284,7 @@ export default function LaunchpadPage() {
   )
 
   const renderAppMenuItem = (item: (typeof appMenuItems)[number]) => (
-    <CommandContextMenu key={item.id} location="webcontents.context" extraItems={item.menuItems}>
+    <CommandContextMenu key={item.id} location="resource.context" extraItems={item.menuItems}>
       <button
         type="button"
         data-dnd-row-control

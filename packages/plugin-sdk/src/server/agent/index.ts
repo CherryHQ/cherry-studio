@@ -43,6 +43,18 @@ export interface AgentWorkspaceProvisioner<TOptions = unknown, TState = unknown>
     input: {
       readonly parentPath: string
       readonly options: TOptions
+      /** The source session's current code baseline, independent of the history checkpoint. */
+      readonly source?: {
+        readonly kind: 'fork'
+        readonly workingDirectory: string
+        readonly environmentState?: TState
+        /**
+         * Await before provisioning any resources. The host journals rollback state, exclusively creates
+         * the requested empty directory, then records its identity. Use the returned checkpoint to record
+         * additional resource ownership. The host also compensates a failed or interrupted provision.
+         */
+        prepareDirectory(path: string, state: TState): Promise<{ checkpoint(state: TState): Promise<void> }>
+      }
       readonly onProgress: (progress: WorkspaceEnvironmentProgress) => void
     },
     ctx: CallContext
@@ -52,6 +64,7 @@ export interface AgentWorkspaceProvisioner<TOptions = unknown, TState = unknown>
     readonly state: TState
     readonly entityWrites?: readonly PluginEntityWriteIntent[]
   }>
+  /** Idempotent: recovery may retry after a crash between rollback and journal removal. */
   rollback(input: { readonly path: string; readonly state: TState }, ctx: CallContext): Promise<void>
   inspectRelease(
     input: { readonly path: string; readonly state: TState },

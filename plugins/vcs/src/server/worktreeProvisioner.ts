@@ -26,6 +26,10 @@ const StateSchema = z.object({
   branch: z.string(),
   baseRef: z.string(),
   branchCreatedByCherry: z.boolean(),
+  createdBranchOid: z
+    .string()
+    .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
+    .optional(),
   managedRoot: z.string().optional()
 })
 
@@ -60,7 +64,7 @@ export function createWorktreeProvisioner(deps: {
       return repo !== null && (await git.succeeds(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: repo.root }))
     },
 
-    async provision({ parentPath, options, onProgress }, { signal }) {
+    async provision({ parentPath, options, source, onProgress }, { signal }) {
       const repo = await readRepo(git, parentPath, signal)
       if (!repo) throw new Error(`Not a Git repository: ${parentPath}`)
       const cwd = repo.root
@@ -78,10 +82,11 @@ export function createWorktreeProvisioner(deps: {
         throw new Error(`Refusing to store worktrees at filesystem root: ${canonicalWorktreesRoot}`)
       }
 
+      const sourceDirectory = source?.workingDirectory ?? cwd
       const baseRef =
         options.baseRef ||
-        (await currentHeadRef(git, cwd, signal)) ||
-        (await git.run(['rev-parse', 'HEAD'], { cwd, signal })).trim()
+        (await currentHeadRef(git, sourceDirectory, signal)) ||
+        (await git.run(['rev-parse', 'HEAD'], { cwd: sourceDirectory, signal })).trim()
       const baseCommitOid = (
         await git.run(['rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`], { cwd, signal }).catch(() => '')
       ).trim()
@@ -104,11 +109,19 @@ export function createWorktreeProvisioner(deps: {
         }
       }
 
-      let branchOwnedByInvocation = false
+      const state: WorktreeState = {
+        repoRoot: repo.root,
+        commonDir: repo.commonDir,
+        branch,
+        baseRef,
+        branchCreatedByCherry: false,
+        managedRoot: canonicalWorktreesRoot
+      }
       try {
         await assertSafeProvisionDestination()
         await mkdir(bucketDir, { recursive: true })
         await assertSafeProvisionDestination()
+        const journal = await source?.prepareDirectory(worktreePath, state)
         if (created) {
           // Zero old-oid fails atomically if another process creates `branch` first.
           await git.run(['update-ref', `refs/heads/${branch}`, baseCommitOid, '0'.repeat(baseCommitOid.length)], {
@@ -116,7 +129,9 @@ export function createWorktreeProvisioner(deps: {
             signal,
             timeoutMs: 30_000
           })
-          branchOwnedByInvocation = true
+          state.branchCreatedByCherry = true
+          state.createdBranchOid = baseCommitOid
+          await journal?.checkpoint(state)
           onProgress({ stageKey: 'worktree.progress.creating' })
           await git.run(['worktree', 'add', worktreePath, branch], {
             cwd,
@@ -137,12 +152,14 @@ export function createWorktreeProvisioner(deps: {
           await git.run(['worktree', 'add', worktreePath, branch], { cwd, signal, timeoutMs: 120_000 })
         }
       } catch (error) {
+        // Fork cleanup belongs to the host, which can prove ownership even after a restart.
+        if (source) throw error
         if ((await isInside(canonicalWorktreesRoot, worktreePath)) && !(await isSymlink(bucketDir))) {
           await git.run(['worktree', 'remove', '--force', worktreePath], { cwd, timeoutMs: 30_000 }).catch(() => {})
           await rm(worktreePath, { recursive: true, force: true }).catch(() => {})
         }
         await removeRegisteredWorktreeAdminDir(repo.commonDir, [worktreePath]).catch(() => {})
-        if (branchOwnedByInvocation) {
+        if (state.branchCreatedByCherry) {
           const checkedOut = parseCheckedOutBranches(
             await git.run(['worktree', 'list', '--porcelain'], { cwd, timeoutMs: 30_000 }).catch(() => '')
           )
@@ -159,14 +176,7 @@ export function createWorktreeProvisioner(deps: {
       return {
         path: canonicalWorktreePath,
         name: `${path.basename(repo.root)} (${branch})`,
-        state: {
-          repoRoot: repo.root,
-          commonDir: repo.commonDir,
-          branch,
-          baseRef,
-          branchCreatedByCherry: created,
-          managedRoot: canonicalWorktreesRoot
-        }
+        state
       }
     },
 
@@ -180,9 +190,18 @@ export function createWorktreeProvisioner(deps: {
         await rm(worktreePath, { recursive: true, force: true })
         await removeRegisteredWorktreeAdminDir(state.commonDir, [worktreePath])
       })
-      if (state.branchCreatedByCherry) {
-        await runInRepo(state, ['branch', '-D', state.branch]).catch((error: unknown) => {
-          logger.warn('Failed to delete the branch of a rolled-back worktree', { branch: state.branch, error })
+      // A deferred rollback cannot assume the branch still points at the commit we created.
+      if (state.branchCreatedByCherry && state.createdBranchOid) {
+        const checkedOut = parseCheckedOutBranches(await runInRepo(state, ['worktree', 'list', '--porcelain']))
+        if (checkedOut.has(state.branch)) return
+        await runInRepo(state, [
+          'update-ref',
+          '--no-deref',
+          '-d',
+          `refs/heads/${state.branch}`,
+          state.createdBranchOid
+        ]).catch((error: unknown) => {
+          logger.warn('Retained a branch after its conditional deletion failed', { branch: state.branch, error })
         })
       }
     },

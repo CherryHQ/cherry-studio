@@ -91,6 +91,68 @@ describe('worktree provisioner', () => {
     expect(await provisioner().isApplicable({ parentPath: empty }, call())).toBe(false)
   })
 
+  it('waits for a fork directory reservation before creating the branch or worktree', async () => {
+    const prepareDirectory = vi.fn(async (directory: string, state: WorktreeState) => {
+      expect(existsSync(directory)).toBe(false)
+      expect(sh(repo, 'branch', '--list', state.branch)).toBe('')
+      throw new Error('journal unavailable')
+    })
+    await expect(
+      provisioner().provision(
+        {
+          parentPath: repo,
+          options: { branch: 'reserved' },
+          source: { kind: 'fork', workingDirectory: repo, prepareDirectory },
+          onProgress: () => {}
+        },
+        call()
+      )
+    ).rejects.toThrow('journal unavailable')
+    expect(prepareDirectory).toHaveBeenCalledOnce()
+    expect(sh(repo, 'branch', '--list', 'reserved')).toBe('')
+  })
+
+  it.each([true, false])(
+    'records branch ownership before checkout and preserves later commits (advanced: %s)',
+    async (advanced) => {
+      const { path: source } = await provision({ branch: 'source' })
+      await writeFile(path.join(source, 'only-in-source'), 'source')
+      sh(source, 'add', 'only-in-source')
+      sh(source, 'commit', '-m', 'source')
+      const checkpoints: boolean[] = []
+      const result = await provisioner().provision(
+        {
+          parentPath: repo,
+          options: { branch: 'fork' },
+          source: {
+            kind: 'fork',
+            workingDirectory: source,
+            async prepareDirectory(directory, state) {
+              checkpoints.push(state.branchCreatedByCherry)
+              await mkdir(directory)
+              return {
+                async checkpoint(next) {
+                  checkpoints.push(next.branchCreatedByCherry)
+                  expect(await readdir(directory)).toEqual([])
+                }
+              }
+            }
+          },
+          onProgress: () => {}
+        },
+        call()
+      )
+      expect(checkpoints).toEqual([false, true])
+      expect(sh(result.path, 'rev-parse', 'HEAD')).toBe(sh(source, 'rev-parse', 'HEAD'))
+      if (advanced) sh(result.path, 'commit', '--allow-empty', '-m', 'new work')
+      const tip = sh(result.path, 'rev-parse', 'HEAD')
+      await provisioner().rollback(result, call())
+      expect(existsSync(result.path)).toBe(false)
+      if (advanced) expect(sh(repo, 'rev-parse', 'refs/heads/fork')).toBe(tip)
+      else expect(sh(repo, 'branch', '--list', 'fork')).toBe('')
+    }
+  )
+
   it('checks out a new cherry branch from the current branch under the plugin root', async () => {
     const { path: worktree, state } = await provision()
 

@@ -48,7 +48,7 @@ const MarkdownSvgRenderer: FC<SvgProps> = (props) => {
   if (isKatexGeneratedSvg(node)) return svg
 
   return (
-    <CommandContextMenu location="webcontents.context" extraItems={items}>
+    <CommandContextMenu location="resource.context" extraItems={items}>
       {svg}
     </CommandContextMenu>
   )

@@ -12,13 +12,53 @@ import {
 } from '@cherrystudio/plugin-sdk/ui'
 import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
+import { ipcApi } from '@renderer/ipc'
 
+import { pluginContributionBridge } from './pluginContributionBridge'
+import { loadPluginManifest } from './pluginManifest'
 import { getBuiltinUiPlugins } from './registerBuiltinUiPlugins'
 
 const logger = loggerService.withContext('PluginI18nBridge')
 const FALLBACK_LOCALE = 'en-US'
 
-export const uiPluginRegistry = new UiPluginRegistry()
+export const uiPluginRegistry = new UiPluginRegistry(pluginContributionBridge)
+
+export class InstalledUiPlugins {
+  private readonly generations = new Map<string, symbol>()
+  private readonly registrations = new Map<string, Disposable>()
+
+  constructor(private readonly registry: UiPluginRegistry = uiPluginRegistry) {}
+
+  async sync({ id, installState }: { id: string; installState: string }, initial = false) {
+    if (initial && this.generations.has(id)) return
+    const generation = Symbol(id)
+    this.generations.set(id, generation)
+    this.registrations.get(id)?.dispose()
+    this.registrations.delete(id)
+    const enabled = installState === 'installed-enabled'
+    try {
+      if (this.registry.isRegistered(id)) {
+        if (enabled) this.registry.enablePlugin(id)
+        else this.registry.disablePlugin(id)
+        return
+      }
+      if (!enabled) return
+      const source = await ipcApi.request('plugin.ui_manifest', { pluginId: id })
+      if (!source || this.generations.get(id) !== generation) return
+      const module = loadPluginManifest(source)
+      if (module.id !== id || module.execution === 'trusted-worker') return
+      this.registrations.set(id, this.registry.registerPlugin(module))
+    } catch {
+      logger.warn('Failed to register installed plugin UI', { pluginId: id })
+    }
+  }
+
+  dispose() {
+    this.generations.clear()
+    for (const registration of this.registrations.values()) registration.dispose()
+    this.registrations.clear()
+  }
+}
 
 /** Removes all renderer `plugin.ui_persist_cache` entries owned by `pluginId`. */
 export function clearPluginUiPersistCache(pluginId: string): void {

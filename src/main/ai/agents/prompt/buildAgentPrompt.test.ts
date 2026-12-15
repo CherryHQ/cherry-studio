@@ -284,6 +284,32 @@ describe('Agent prompt onboarding', () => {
     expect(blocks.some(({ key }) => key === 'config_tools')).toBe(false)
   })
 
+  it('stops prompt construction when a deny-mode workspace hook fails', async () => {
+    BaseService.resetInstances()
+    onTestFinished(() => BaseService.resetInstances())
+    const registry = new PluginRegistryService()
+    await registry.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.policy',
+        hooks: [{ id: agentContextProviderHook.id, onError: 'deny' }],
+        setup(ctx) {
+          ctx.hooks.tap(agentContextProviderHook, async () => {
+            throw new Error('unavailable')
+          })
+        }
+      }),
+      { builtin: true }
+    )
+    MockApplicationUtils.setService('PluginRegistryService', registry)
+    onTestFinished(() => MockApplicationUtils.resetServices())
+    const id = randomUUID()
+    const agentDataPath = await createAgentDataDirectory(root, id)
+    agentService.createAgentWithId(id, { type: 'claude-code', name: 'Agent', model })
+    await expect(buildAgentPrompt({ workspacePath, agentDataPath, agent: agentService.getAgent(id)! })).rejects.toThrow(
+      'Plugin "fixture.policy" denied the hook'
+    )
+  })
+
   it('skips plugin context collection and omits plugin_context for sealed Agents', async () => {
     const defaultGetPath = vi.mocked(application.getPath).getMockImplementation()!
     const getPathSpy = vi
@@ -301,6 +327,7 @@ describe('Agent prompt onboarding', () => {
     const provider = vi.fn(async () => ({ id: 'git', content: 'Current branch: feat/secret' }))
     await registry.registerPlugin(
       defineServerPlugin({
+        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
         id: 'fixture.git',
         setup: (ctx) => {
           ctx.hooks.tap(agentContextProviderHook, provider)

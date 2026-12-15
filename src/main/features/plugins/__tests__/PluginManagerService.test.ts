@@ -7,6 +7,7 @@ import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
@@ -219,6 +220,43 @@ describe('PluginManagerService (SQLite integration)', () => {
     vi.restoreAllMocks()
     fs.rmSync(tempRoot, { recursive: true, force: true })
   })
+
+  it.each(['declarative', 'trusted-worker', 'foreign-id'])(
+    'limits installed UI metadata to the intact enabled package (%s)',
+    async (kind) => {
+      const source = path.join(tempRoot, 'external-ui')
+      createSamplePackage(source)
+      const ui = {
+        id: kind === 'foreign-id' ? 'other' : 'acme-tools',
+        engines: { cherry: 1 },
+        execution: kind === 'trusted-worker' ? kind : 'declarative',
+        contributes: { panels: [{ id: 'news', title: 'News', view: { mode: 'declarative', entry: 'hello' } }] }
+      }
+      writeFile(
+        source,
+        'plugin.json',
+        JSON.stringify({ name: 'acme-tools', version: '1.0.0', extensions: { 'com.cherryai.studio': { ui } } })
+      )
+      const preview = await manager.previewInstall({ kind: 'local_dir', target: source }, 'win-1')
+      const { id } = await manager.confirmInstall(preview.previewId, 'win-1')
+      expect(await manager.readUiManifest(id)).toEqual(kind === 'declarative' ? ui : null)
+      if (kind !== 'declarative') return
+      const reads = vi.spyOn(fs.promises, 'readFile')
+      expect(await manager.readUiManifest(id)).toEqual(ui)
+      expect(reads.mock.calls.map(([file]) => path.basename(String(file)))).not.toContain('mcp.js')
+      reads.mockRestore()
+      const script = path.join(tempRoot, 'packages', id, 'bin/mcp.js')
+      const original = fs.readFileSync(script)
+      fs.appendFileSync(script, ' ')
+      expect(await manager.readUiManifest(id)).toBeNull()
+      fs.writeFileSync(script, original)
+      await manager.setEnabled(id, false)
+      expect(await manager.readUiManifest(id)).toBeNull()
+      await manager.setEnabled(id, true)
+      fs.appendFileSync(path.join(tempRoot, 'packages', id, 'plugin.json'), ' ')
+      expect(await manager.readUiManifest(id)).toBeNull()
+    }
+  )
 
   it('installs a local plugin package, projects skills and MCP servers with final paths, toggles enabled, clears data, and uninstalls cleanly', async () => {
     const sourcePkg = path.join(tempRoot, 'source-acme')
@@ -1422,7 +1460,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     createSamplePackage(sourceA, { version: '1.0.0' })
     await manager.installPackageDirect({ kind: 'local_dir', target: sourceA })
 
-    const builtinMod = { id: 'builtin.single', version: '2.0.0', setup: vi.fn() }
+    const builtinMod = defineServerPlugin({ id: 'builtin.single', version: '2.0.0', setup: vi.fn() })
     await registry.registerPlugin(builtinMod, { builtin: true, enabled: true })
 
     const externalItem = await manager.getCatalogItem('acme-tools')

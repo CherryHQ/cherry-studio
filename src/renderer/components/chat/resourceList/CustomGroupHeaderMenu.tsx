@@ -60,7 +60,7 @@ export function CustomGroupHeaderMoreMenu({
   )
 
   return (
-    <CommandPopupMenu location="webcontents.context" getExtraItems={getExtraItems} align="end" side="bottom">
+    <CommandPopupMenu location="resource.context" getExtraItems={getExtraItems} align="end" side="bottom">
       <ResourceList.GroupHeaderActionButton
         type="button"
         aria-label={t('common.more')}

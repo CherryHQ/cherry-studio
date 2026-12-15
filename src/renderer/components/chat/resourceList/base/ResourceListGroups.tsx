@@ -235,7 +235,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
   const groupHeaderAction = meta.getGroupHeaderAction?.(group)
   const hasGroupHeaderContextMenu = meta.hasGroupHeaderContextMenu
     ? meta.hasGroupHeaderContextMenu(group)
-    : Boolean(meta.getGroupHeaderContextMenu)
+    : Boolean(meta.getGroupHeaderMenu || meta.getGroupHeaderContextMenu)
   const groupHeaderLeadingAction = meta.getGroupHeaderLeadingAction?.(group, groupHeaderContext)
   const customGroupHeaderIcon = meta.getGroupHeaderIcon?.(group, groupHeaderContext)
   const groupHeaderLabelSuffix = meta.getGroupHeaderLabelSuffix?.(group)
@@ -287,7 +287,11 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
   )
 
   // Lazy: ContextMenuContent stays empty until right-click — stopPropagated bubbles must not reveal items.
-  const resolveHeaderContextMenuItems = useCallback(() => meta.getGroupHeaderContextMenu?.(group) ?? [], [group, meta])
+  const menu = hasGroupHeaderContextMenu ? meta.getGroupHeaderMenu?.(group) : undefined
+  const resolveHeaderContextMenuItems = useCallback(
+    () => (menu && !('location' in menu) ? menu : (meta.getGroupHeaderContextMenu?.(group) ?? [])),
+    [group, meta, menu]
+  )
 
   if (!group.label) return null
   // Type separates kinds of header, not click behaviour: rows naming a manageable entity (agent,
@@ -454,7 +458,10 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
     <CommandFocusScope rootRef={headerRef} context={{ 'resource.focused': true }}>
       <GroupHeaderPermanentDelete group={group} />
       {hasGroupHeaderContextMenu ? (
-        <CommandContextMenu location="webcontents.context" getExtraItems={resolveHeaderContextMenuItems}>
+        <CommandContextMenu
+          {...(menu && 'location' in menu
+            ? menu
+            : { location: 'resource.context' as const, getExtraItems: resolveHeaderContextMenuItems })}>
           {header}
         </CommandContextMenu>
       ) : (

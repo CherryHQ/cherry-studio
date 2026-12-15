@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
-import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
+import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
 import { archiveAgentSessionsPopup } from '@renderer/components/chat/archiveAgentSessionsPopup'
 import {
   deleteConversationOwnerPopup,

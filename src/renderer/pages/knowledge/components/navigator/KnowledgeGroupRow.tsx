@@ -67,14 +67,14 @@ const KnowledgeGroupRow = ({
 
   return (
     <>
-      <CommandContextMenu location="webcontents.context" extraItems={contextMenuItems}>
+      <CommandContextMenu location="resource.context" extraItems={contextMenuItems}>
         <div className="w-full">
           <BaseNavigatorSectionTrigger
             label={group.name}
             dragProps={dragProps}
             actionSlot={
               <CommandPopupMenu
-                location="webcontents.context"
+                location="resource.context"
                 extraItems={contextMenuItems}
                 align="start"
                 side="bottom"

@@ -1,21 +1,39 @@
-import { useMemo } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { resolveCommandDisplayState, resolveCommandPresentationKeybinding } from '@renderer/utils/command'
 import { isMac, platform } from '@renderer/utils/platform'
-import type { MenuLocation, ResolvedMenuModel, SupportedPlatform } from '@shared/types/command'
-import { type CommandId, findCommandDefinition, findKeybindingRule, resolveMenu } from '@shared/utils/command'
+import type { MenuContribution, MenuLocation, ResolvedMenuModel, SupportedPlatform } from '@shared/types/command'
+import {
+  type CommandId,
+  MENU_CONTRIBUTIONS,
+  parseContextExpr,
+  extractReferencedKeys,
+  findCommandDefinition,
+  findKeybindingRule,
+  resolveMenu
+} from '@shared/utils/command'
 
 import { useCommandContextReader } from './useCommandContext'
 import { useCommandRuntime, useCommandShortcutPreferences } from './useCommandRuntime'
 
-export function useResolvedCommandMenu(location: MenuLocation): ResolvedMenuModel<CommandId> {
+export function useCommandMenuResolver(location: MenuLocation, active = true, native = false) {
   const { t } = useTranslation()
   const runtime = useCommandRuntime()
-  const context = useCommandContextReader()
-  const shortcutPreferences = useCommandShortcutPreferences()
+  const keys = useMemo(
+    () =>
+      (MENU_CONTRIBUTIONS as readonly MenuContribution<CommandId>[])
+        .filter((item) => item.location === location)
+        .flatMap((item) => [
+          ...extractReferencedKeys(findCommandDefinition(item.command)?.enablement),
+          ...extractReferencedKeys(item.when ? parseContextExpr(item.when) : undefined)
+        ]),
+    [location]
+  )
+  const context = useCommandContextReader(keys, active)
+  const shortcutPreferences = useCommandShortcutPreferences(active || native)
 
-  return useMemo(
+  return useCallback(
     () =>
       resolveMenu({
         location,
@@ -46,4 +64,8 @@ export function useResolvedCommandMenu(location: MenuLocation): ResolvedMenuMode
       }),
     [context, location, runtime, shortcutPreferences, t]
   )
+}
+
+export function useResolvedCommandMenu(location: MenuLocation): ResolvedMenuModel<CommandId> {
+  return useCommandMenuResolver(location)()
 }

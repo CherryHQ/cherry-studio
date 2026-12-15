@@ -3,6 +3,24 @@ import { describe, expect, it } from 'vitest'
 import { lintSources } from './lint-fixture'
 
 describe('plugin isolation import boundaries', () => {
+  it('keeps command and workspace catalog consumers independent of the plugin bridge', () => {
+    const command = "import '@cherrystudio/plugin-sdk/ui'\nimport '@renderer/services/plugins/uiPluginRegistry'"
+    const files = {
+      'src/shared/utils/probe.ts': "import '@cherrystudio/plugin-sdk'\nimport '@cherrystudio/plugin-sdk/ui'",
+      'src/renderer/hooks/command/useProbe.ts': command,
+      'src/renderer/components/command/Probe.tsx': command,
+      'src/renderer/services/command/Probe.ts': command,
+      'src/renderer/services/agents/Probe.ts': command + "\nimport '../command'"
+    }
+    const { diagnostics } = lintSources(files)
+    for (const filename of Object.keys(files)) {
+      expect(
+        diagnostics.filter((d) => d.code === 'eslint(no-restricted-imports)' && d.filename === filename),
+        filename
+      ).toHaveLength(filename.includes('/agents/') ? 3 : 2)
+    }
+  })
+
   it('allows concrete plugins in bootstrap entries without dropping existing main or renderer restrictions', () => {
     const files: Record<string, string> = {
       'src/main/services/plugins/registerBuiltinPlugins.ts': [

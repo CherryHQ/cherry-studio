@@ -1,10 +1,9 @@
 import type { ReactNode } from 'react'
-import { useCallback, useRef, useState } from 'react'
-import { useTranslation } from 'react-i18next'
+import { useCallback, useRef, useState, useSyncExternalStore } from 'react'
 
-import { ConfirmDialog, Tooltip } from '@cherrystudio/ui'
-import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/actions/actionMenuItems'
+import { Tooltip } from '@cherrystudio/ui'
 import { type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
+import { menuRegistryService } from '@renderer/services/command'
 
 import { MessageActionButton } from './MessageActionButton'
 import type {
@@ -17,62 +16,18 @@ const isMessageMenuBarTranslationDivider = (
   item: MessageMenuBarTranslationItem
 ): item is Extract<MessageMenuBarTranslationItem, { type: 'divider' }> => 'type' in item && item.type === 'divider'
 
-const ConfirmActionButton = ({
-  children,
-  destructive,
-  title,
-  confirmText,
-  disabled,
-  onConfirm,
-  onOpenChange
-}: {
-  children: (open: () => void) => ReactNode
-  destructive?: boolean
-  title: ReactNode
-  confirmText?: string
-  disabled?: boolean
-  onConfirm: () => void | Promise<void>
-  onOpenChange?: (open: boolean) => void
-}) => {
-  const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
-
-  const handleOpenChange = (nextOpen: boolean) => {
-    // Only block opening when disabled — never block closing, or a disable that
-    // lands while the dialog is open (e.g. streaming starts) would trap it open.
-    if (nextOpen && disabled) return
-    setOpen(nextOpen)
-    onOpenChange?.(nextOpen)
-  }
-
-  return (
-    <>
-      {children(() => handleOpenChange(true))}
-      <ConfirmDialog
-        open={open}
-        onOpenChange={handleOpenChange}
-        title={title}
-        confirmText={confirmText ?? t('common.confirm')}
-        cancelText={t('common.cancel')}
-        destructive={destructive}
-        onConfirm={onConfirm}
-      />
-    </>
-  )
-}
-
-const ActionButtonWithConfirm = ({
+const ToolbarButton = ({
   action,
   executeAction,
   icon = action.icon,
-  onConfirmOpen,
+  onPress,
   softHoverBg,
   tooltip = action.label
 }: {
   action: MessageMenuBarResolvedAction
   executeAction: (action: MessageMenuBarResolvedAction) => void | Promise<void>
   icon?: ReactNode
-  onConfirmOpen?: () => void
+  onPress?: () => void
   softHoverBg: boolean
   tooltip?: ReactNode | false
 }) => {
@@ -86,9 +41,8 @@ const ActionButtonWithConfirm = ({
       aria-label={label}
       onClick={(e) => {
         e.stopPropagation()
-        if (!action.confirm) {
-          void executeAction(action)
-        }
+        onPress?.()
+        void executeAction(action)
       }}
       disabled={disabled}
       softHoverBg={softHoverBg}>
@@ -96,38 +50,11 @@ const ActionButtonWithConfirm = ({
     </MessageActionButton>
   )
 
-  const content = action.confirm ? (
-    <ConfirmActionButton
-      title={action.confirm.title}
-      destructive={action.confirm.destructive}
-      confirmText={action.confirm.confirmText}
-      onConfirm={() => executeAction(action)}
-      onOpenChange={(open) => open && onConfirmOpen?.()}
-      disabled={disabled}>
-      {(open) => (
-        <MessageActionButton
-          data-stream-action={completedOnly ? '' : undefined}
-          className="message-action-button"
-          aria-label={label}
-          onClick={(e) => {
-            e.stopPropagation()
-            open()
-          }}
-          disabled={disabled}
-          softHoverBg={softHoverBg}>
-          {icon}
-        </MessageActionButton>
-      )}
-    </ConfirmActionButton>
-  ) : (
-    button
-  )
-
-  if (tooltip === false) return content
+  if (tooltip === false) return button
 
   return (
     <Tooltip content={tooltip} delay={800}>
-      {content}
+      {button}
     </Tooltip>
   )
 }
@@ -145,7 +72,7 @@ const DeleteToolbarAction = ({
   const unavailableReason = action.availability.reason
 
   return (
-    <ActionButtonWithConfirm
+    <ToolbarButton
       action={action}
       executeAction={executeAction}
       icon={
@@ -157,45 +84,10 @@ const DeleteToolbarAction = ({
           </Tooltip>
         )
       }
-      onConfirmOpen={() => setShowDeleteTooltip(false)}
+      onPress={() => setShowDeleteTooltip(false)}
       softHoverBg={softHoverBg}
       tooltip={unavailableReason ?? false}
     />
-  )
-}
-
-const MessageActionMenuPopover = ({
-  getMenuActions,
-  align = 'end',
-  children,
-  onAction,
-  onOpenChange
-}: {
-  getMenuActions: () => MessageMenuBarResolvedAction[]
-  align?: 'start' | 'center' | 'end'
-  children: ReactNode
-  onAction: (action: MessageMenuBarResolvedAction) => void | Promise<void>
-  onOpenChange?: (open: boolean) => void
-}) => {
-  const getExtraItems = useCallback(
-    () =>
-      actionsToCommandMenuExtraItems(getMenuActions(), (action) => {
-        void onAction(action)
-      }).map((item) => (item.type === 'item' && item.id === 'edit' ? { ...item, executeImmediately: true } : item)),
-    [getMenuActions, onAction]
-  )
-
-  return (
-    <CommandPopupMenu
-      location="webcontents.context"
-      getExtraItems={getExtraItems}
-      align={align}
-      side="top"
-      onOpenChange={onOpenChange}
-      deferActionsUntilClosed
-      contentClassName="[-webkit-app-region:no-drag]">
-      {children}
-    </CommandPopupMenu>
   )
 }
 
@@ -230,7 +122,7 @@ const TranslateMenuPopover = ({
 
   return (
     <CommandPopupMenu
-      location="webcontents.context"
+      location="resource.context"
       getExtraItems={getExtraItems}
       align={align}
       side="top"
@@ -276,7 +168,7 @@ const useMenuTooltipState = (onOpenChange?: (open: boolean) => void) => {
 }
 
 export function renderDefaultToolbarAction({ action, executeAction, softHoverBg }: MessageMenuBarToolbarRenderContext) {
-  return <ActionButtonWithConfirm action={action} executeAction={executeAction} softHoverBg={softHoverBg} />
+  return <ToolbarButton action={action} executeAction={executeAction} softHoverBg={softHoverBg} />
 }
 
 export function renderModelPickerToolbarAction({
@@ -385,60 +277,42 @@ const TranslateToolbarAction = ({
   )
 }
 
-export function renderMoreMenuToolbarAction({
-  action,
-  executeAction,
-  hasMenuActions,
-  getMenuActions,
-  softHoverBg,
-  onMenuOpenChange
-}: MessageMenuBarToolbarRenderContext) {
-  if (!hasMenuActions) return null
-
-  return (
-    <MoreMenuToolbarAction
-      action={action}
-      executeAction={executeAction}
-      getMenuActions={getMenuActions}
-      softHoverBg={softHoverBg}
-      onMenuOpenChange={onMenuOpenChange}
-    />
-  )
+export function renderMoreMenuToolbarAction(props: MessageMenuBarToolbarRenderContext) {
+  if (!props.menu) return null
+  return props.hasMenuActions ? <MoreMenuToolbarAction {...props} /> : <ContributedMoreMenu {...props} />
 }
 
-const MoreMenuToolbarAction = ({
-  action,
-  executeAction,
-  getMenuActions,
-  softHoverBg,
-  onMenuOpenChange
-}: {
-  action: MessageMenuBarResolvedAction
-  executeAction: (action: MessageMenuBarResolvedAction) => void | Promise<void>
-  getMenuActions: () => MessageMenuBarResolvedAction[]
-  softHoverBg: boolean
-  onMenuOpenChange?: (open: boolean) => void
-}) => {
+function ContributedMoreMenu(props: MessageMenuBarToolbarRenderContext) {
+  const menu = props.menu
+  const available = useSyncExternalStore(
+    menuRegistryService.subscribe,
+    () => !!menu && menuRegistryService.has(menu.location)
+  )
+  return available ? <MoreMenuToolbarAction {...props} /> : null
+}
+
+function MoreMenuToolbarAction({ action, menu, softHoverBg, onMenuOpenChange }: MessageMenuBarToolbarRenderContext) {
   const { handleMenuOpenChange, handleTooltipOpenChange, tooltipOpen, tooltipTriggerProps } =
     useMenuTooltipState(onMenuOpenChange)
-  const label = typeof action.label === 'string' ? action.label : undefined
-
+  if (!menu) return null
   return (
     <Tooltip content={action.label} delay={800} isOpen={tooltipOpen} onOpenChange={handleTooltipOpenChange}>
-      <MessageActionMenuPopover
-        getMenuActions={getMenuActions}
+      <CommandPopupMenu
+        {...menu}
         align="end"
-        onAction={executeAction}
-        onOpenChange={handleMenuOpenChange}>
+        side="top"
+        onOpenChange={handleMenuOpenChange}
+        deferActionsUntilClosed
+        contentClassName="[-webkit-app-region:no-drag]">
         <MessageActionButton
           className="message-action-button"
-          aria-label={label}
+          aria-label={action.label}
           onClick={(e) => e.stopPropagation()}
           softHoverBg={softHoverBg}
           {...tooltipTriggerProps}>
           {action.icon}
         </MessageActionButton>
-      </MessageActionMenuPopover>
+      </CommandPopupMenu>
     </Tooltip>
   )
 }

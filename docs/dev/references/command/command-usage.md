@@ -156,6 +156,23 @@ Use `CommandContextMenu` for right-click surfaces and `CommandPopupMenu` for
 click-triggered menus. Both resolve static `MENU_CONTRIBUTIONS` for their
 `location` and can append caller-owned `extraItems`.
 
+For a session, message or topic, pass the formal `location`, a `target` containing
+stable IDs, and `contributions`. Register the view's allowed commands with
+`commandService.registerView` and include its `viewId` in the target. The handler
+checks the current entity and eligibility again after any confirmation. Dispose
+the registration on unmount so a delayed native selection cannot run in a
+different view of the same entity.
+
+The renderer keeps the target and arguments while a native popup is open. Each item gets a
+distinct selection ID even when several choices invoke the same command.
+
+A `submenu` can name a separate menu and set `collapseSingle` to show its only
+visible child under the parent label. A `dynamic` entry computes choices when
+the menu opens. Use `overlay` for row-specific keys. `when` controls visibility,
+`precondition` controls availability, `disabledReason` explains an unavailable
+item, and `toggled` controls the check mark. A Cherry menu subscribes to referenced
+keys and its optional data source while open. Native popups use a snapshot.
+
 Custom items are appropriate for surface-local actions that do not need a stable
 `CommandId`. They can use:
 

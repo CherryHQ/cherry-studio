@@ -1,14 +1,11 @@
-import type { TFunction } from 'i18next'
 import { useCallback, useMemo } from 'react'
 
-import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
+import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
 import {
-  executeTopicMenuAction,
+  resolveTopicCommand,
+  topicCommandIds,
   resolveTopicMenuActions,
-  type TopicActionContext,
-  type TopicCustomGroupTarget,
-  type TopicExportMenuOptions,
-  type TopicMoveAssistantTarget
+  type TopicActionContext
 } from '@renderer/components/chat/actions/topicContextMenuActions'
 import { getTopicMessages } from '@renderer/hooks/useTopic'
 import { ipcApi } from '@renderer/ipc'
@@ -16,137 +13,72 @@ import { copyTopicAsMarkdown, copyTopicAsPlainText } from '@renderer/services/co
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { chooseImageExportMode } from '@renderer/services/imageExportModeChooser'
 import { toast } from '@renderer/services/toast'
-import type { Topic } from '@renderer/types/topic'
 import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
-import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
 
-type TopicMenuHandler = (topic: Topic) => void | Promise<void>
-type TopicDeleteHandler = (topic: Topic) => void | Promise<void>
-type TopicMoveToAssistantHandler = (topic: Topic, assistantId: string) => void | Promise<void>
-type TopicMoveToCustomGroupHandler = (topic: Topic, groupId: string | null) => void | Promise<void>
+import { useCommandView, runConfirmed } from './useCommandView'
 
-export interface TopicMenuActionOptions {
-  exportMenuOptions: TopicExportMenuOptions
-  isArchiveBlocked: boolean
-  isRenaming: boolean
+interface TopicMenuOptions extends TopicActionContext {
   notesPath: string
-  onAutoRename: TopicMenuHandler
-  onClearMessages: TopicMenuHandler
-  onCopyImage?: TopicMenuHandler
-  onDelete: TopicDeleteHandler
-  onDeletePermanently?: TopicDeleteHandler
-  permanentDeleteShortcut?: string
-  onExportImage?: TopicMenuHandler
-  assistantMoveTargets?: readonly TopicMoveAssistantTarget[]
-  customGroupTargets?: readonly TopicCustomGroupTarget[]
-  onCreateCustomGroup?: TopicMenuHandler
-  onMoveToAssistant?: TopicMoveToAssistantHandler
-  onMoveToCustomGroup?: TopicMoveToCustomGroupHandler
-  onOpenInNewTab?: TopicMenuHandler
-  onOpenInNewWindow?: TopicMenuHandler
-  onPinTopic: TopicMenuHandler
-  onToggleSidebar?: TopicMenuHandler
-  onSetPanePosition?: (position: TopicTabPosition) => void | Promise<void>
-  onStartRename: TopicMenuHandler
-  panePosition?: TopicTabPosition
-  sidebarPinned?: boolean
-  t: TFunction
-  topic: Topic
-  topicsLength: number
 }
+type Dispatch = (command: string, destination?: string) => void | Promise<void>
 
-export function createTopicActionContext({
-  exportMenuOptions,
-  isArchiveBlocked,
-  isRenaming,
-  notesPath,
-  assistantMoveTargets = [],
-  customGroupTargets,
-  onAutoRename,
-  onClearMessages,
-  onCopyImage,
-  onCreateCustomGroup,
-  onDelete,
-  onDeletePermanently,
-  onExportImage,
-  onMoveToAssistant,
-  onMoveToCustomGroup,
-  onOpenInNewTab,
-  onOpenInNewWindow,
-  onPinTopic,
-  onToggleSidebar,
-  onSetPanePosition,
-  onStartRename,
-  panePosition,
-  permanentDeleteShortcut,
-  sidebarPinned,
-  t,
-  topic,
-  topicsLength
-}: TopicMenuActionOptions): TopicActionContext {
-  return {
-    exportMenuOptions,
-    isArchiveBlocked,
-    isRenaming,
-    onAutoRename,
-    onClearMessages,
-    onCopyImage: onCopyImage ?? ((topic) => void EventEmitter.emit(EVENT_NAMES.COPY_TOPIC_IMAGE, topic)),
-    onCopyMarkdown: copyTopicAsMarkdown,
-    onCopyPlainText: copyTopicAsPlainText,
-    onDelete,
-    onDeletePermanently,
-    permanentDeleteShortcut,
-    onExportImage: onExportImage ?? ((topic) => void EventEmitter.emit(EVENT_NAMES.EXPORT_TOPIC_IMAGE, topic)),
-    onExportJoplin: async (topic) => {
+async function runTopicCommand(
+  { topic, t, notesPath }: TopicMenuOptions,
+  command: string,
+  destination: string | undefined,
+  dispatch: Dispatch
+) {
+  switch (command) {
+    case 'topic.copy.markdown':
+      return copyTopicAsMarkdown(topic)
+    case 'topic.copy.plain-text':
+      return copyTopicAsPlainText(topic)
+    case 'topic.export.joplin': {
       const { exportMarkdownToJoplin } = await import('@renderer/services/ExportService')
       const topicMessages = await getTopicMessages(topic.id)
       void exportMarkdownToJoplin(topic.name, topicMessages)
-    },
-    onExportMarkdown: async (topic) => {
+      return
+    }
+    case 'topic.export.markdown': {
       const { exportTopicAsMarkdown } = await import('@renderer/services/ExportService')
       return exportTopicAsMarkdown(topic, false, undefined, chooseImageExportMode)
-    },
-    onExportMarkdownReason: async (topic) => {
+    }
+    case 'topic.export.markdown-reason': {
       const { exportTopicAsMarkdown } = await import('@renderer/services/ExportService')
       return exportTopicAsMarkdown(topic, true, undefined, chooseImageExportMode)
-    },
-    onExportNotion: async (topic) => {
+    }
+    case 'topic.export.notion': {
       const { exportTopicToNotion } = await import('@renderer/services/ExportService')
       await exportTopicToNotion(topic)
-    },
-    onExportObsidian: async (topic) => {
+      return
+    }
+    case 'topic.export.obsidian': {
       const { default: ObsidianExportPopup } = await import('@renderer/components/ObsidianExportPopup')
       await ObsidianExportPopup.show({ title: topic.name, topic, processingMethod: '3' })
-    },
-    onExportSiyuan: async (topic) => {
+      return
+    }
+    case 'topic.export.siyuan': {
       const { exportMarkdownToSiyuan, topicToMarkdown } = await import('@renderer/services/ExportService')
       const markdown = await topicToMarkdown(topic)
       void exportMarkdownToSiyuan(topic.name, markdown)
-    },
-    onExportWord: async (topic) => {
+      return
+    }
+    case 'topic.export.word': {
       const { topicToMarkdown } = await import('@renderer/services/ExportService')
       const markdown = await topicToMarkdown(topic)
       void ipcApi.request('export.word.from_markdown', {
         markdown,
         fileName: removeSpecialCharactersForFileName(topic.name)
       })
-    },
-    onExportYuque: async (topic) => {
+      return
+    }
+    case 'topic.export.yuque': {
       const { exportMarkdownToYuque, topicToMarkdown } = await import('@renderer/services/ExportService')
       const markdown = await topicToMarkdown(topic)
       void exportMarkdownToYuque(topic.name, markdown)
-    },
-    assistantMoveTargets: assistantMoveTargets.filter((target) => target.id !== topic.assistantId),
-    customGroupTargets,
-    onCreateCustomGroup,
-    onMoveToAssistant,
-    onMoveToCustomGroup,
-    onOpenInNewTab,
-    onOpenInNewWindow,
-    onPinTopic,
-    onToggleSidebar,
-    onSetPanePosition,
-    onSaveToKnowledge: async (topic) => {
+      return
+    }
+    case 'topic.save-knowledge': {
       try {
         const { default: SaveToKnowledgePopup } = await import('@renderer/components/SaveToKnowledgePopup')
         const result = await SaveToKnowledgePopup.showForTopic(topic)
@@ -156,167 +88,75 @@ export function createTopicActionContext({
       } catch {
         toast.error(t('chat.save.topic.knowledge.error.save_failed'))
       }
-    },
-    onSaveToNotes: async (topic) => {
+      return
+    }
+    case 'topic.save-notes': {
       const { exportTopicToNotes } = await import('@renderer/services/ExportService')
       return exportTopicToNotes(topic, notesPath)
-    },
-    onStartRename,
-    panePosition,
-    sidebarPinned,
-    t,
-    topic,
-    topicsLength
+    }
+
+    default:
+      return dispatch(command, destination)
   }
 }
 
-export function getTopicMenuActions(actionContext: TopicActionContext) {
-  return resolveTopicMenuActions(actionContext)
+function invocation(state: TopicMenuOptions, dispatch: Dispatch, id: string, args: unknown) {
+  const action = resolveTopicCommand(state, typeof args === 'string' ? args : id)
+  if (!action || id !== action.command) return
+  const { t } = state
+  const confirm =
+    id === 'topic.clear-messages'
+      ? { title: t('chat.input.clear.title'), confirmText: t('common.confirm'), cancelText: t('common.cancel') }
+      : undefined
+  return { confirm, run: () => runTopicCommand(state, id, action.destination, dispatch) }
 }
 
-export async function runTopicMenuAction(
-  action: ResolvedAction<TopicActionContext>,
-  actionContext: TopicActionContext
-) {
-  await executeTopicMenuAction(action, actionContext)
+export function useTopicMenuActions(state: TopicMenuOptions, dispatch: Dispatch) {
+  const target = useCommandView(
+    { topicId: state.topic.id, assistantId: state.topic.assistantId ?? undefined },
+    topicCommandIds,
+    (id, args) => invocation(state, dispatch, id, args)
+  )
+  return { target, getMenuActions: () => resolveTopicMenuActions(state) }
 }
 
-export type TopicMenuActionContextOverride = Partial<Pick<TopicActionContext, 'isRenaming' | 'onStartRename'>>
-
-export interface TopicMenuPreset<TItem> {
-  getActions: (item: TItem, contextOverride?: TopicMenuActionContextOverride) => readonly ResolvedAction[]
-  onAction: (
-    item: TItem,
-    action: ResolvedAction,
-    contextOverride?: TopicMenuActionContextOverride
-  ) => void | Promise<void>
+interface HistoryTopic {
+  state: TopicMenuOptions
+  dispatch: Dispatch
 }
+type Rename = { isRenaming: boolean; onStartRename: () => void }
 
-export function useTopicMenuPreset<TItem>({
-  getActionContext
-}: {
-  getActionContext: (item: TItem) => TopicActionContext
-}): TopicMenuPreset<TItem> {
-  const getActionContextWithOverride = useCallback(
-    (item: TItem, contextOverride?: TopicMenuActionContextOverride) => ({
-      ...getActionContext(item),
-      ...contextOverride
-    }),
+export function useTopicMenuPreset<TItem>({ getActionContext }: { getActionContext: (item: TItem) => HistoryTopic }) {
+  const getActions = useCallback(
+    (item: TItem, { isRenaming }: Rename) => resolveTopicMenuActions({ ...getActionContext(item).state, isRenaming }),
     [getActionContext]
   )
-  const getActions = useCallback(
-    (item: TItem, contextOverride?: TopicMenuActionContextOverride) =>
-      getTopicMenuActions(getActionContextWithOverride(item, contextOverride)) as ResolvedAction[],
-    [getActionContextWithOverride]
-  )
   const onAction = useCallback(
-    async (item: TItem, action: ResolvedAction, contextOverride?: TopicMenuActionContextOverride) => {
-      await runTopicMenuAction(action, getActionContextWithOverride(item, contextOverride))
+    async (item: TItem, action: ResolvedAction, { isRenaming, onStartRename }: Rename) => {
+      await runConfirmed(() => {
+        const { state, dispatch } = getActionContext(item)
+        return invocation(
+          { ...state, isRenaming },
+          (id, destination) => {
+            switch (id) {
+              case 'topic.rename':
+                return onStartRename()
+              case 'topic.copy.image':
+                void EventEmitter.emit(EVENT_NAMES.COPY_TOPIC_IMAGE, state.topic)
+                return
+              case 'topic.export.image':
+                void EventEmitter.emit(EVENT_NAMES.EXPORT_TOPIC_IMAGE, state.topic)
+                return
+              default:
+                return dispatch(id, destination)
+            }
+          },
+          action.commandId ?? action.id,
+          action.id
+        )
+      })
     },
-    [getActionContextWithOverride]
+    [getActionContext]
   )
-
   return useMemo(() => ({ getActions, onAction }), [getActions, onAction])
-}
-
-export function useTopicMenuActions(options: TopicMenuActionOptions) {
-  const {
-    exportMenuOptions,
-    isArchiveBlocked,
-    isRenaming,
-    notesPath,
-    assistantMoveTargets,
-    customGroupTargets,
-    onAutoRename,
-    onClearMessages,
-    onCopyImage,
-    onCreateCustomGroup,
-    onDelete,
-    onDeletePermanently,
-    onExportImage,
-    onMoveToAssistant,
-    onMoveToCustomGroup,
-    onOpenInNewTab,
-    onOpenInNewWindow,
-    onPinTopic,
-    onToggleSidebar,
-    onSetPanePosition,
-    onStartRename,
-    panePosition,
-    permanentDeleteShortcut,
-    sidebarPinned,
-    t,
-    topic,
-    topicsLength
-  } = options
-  const actionContext = useMemo(
-    () =>
-      createTopicActionContext({
-        exportMenuOptions,
-        isArchiveBlocked,
-        isRenaming,
-        notesPath,
-        assistantMoveTargets,
-        customGroupTargets,
-        onAutoRename,
-        onClearMessages,
-        onCopyImage,
-        onCreateCustomGroup,
-        onDelete,
-        onDeletePermanently,
-        onExportImage,
-        onMoveToAssistant,
-        onMoveToCustomGroup,
-        onOpenInNewTab,
-        onOpenInNewWindow,
-        onPinTopic,
-        onToggleSidebar,
-        onSetPanePosition,
-        onStartRename,
-        panePosition,
-        permanentDeleteShortcut,
-        sidebarPinned,
-        t,
-        topic,
-        topicsLength
-      }),
-    [
-      exportMenuOptions,
-      isArchiveBlocked,
-      isRenaming,
-      notesPath,
-      assistantMoveTargets,
-      customGroupTargets,
-      onAutoRename,
-      onClearMessages,
-      onCopyImage,
-      onCreateCustomGroup,
-      onDelete,
-      onDeletePermanently,
-      onExportImage,
-      onMoveToAssistant,
-      onMoveToCustomGroup,
-      onOpenInNewTab,
-      onOpenInNewWindow,
-      onPinTopic,
-      onToggleSidebar,
-      onSetPanePosition,
-      onStartRename,
-      panePosition,
-      permanentDeleteShortcut,
-      sidebarPinned,
-      t,
-      topic,
-      topicsLength
-    ]
-  )
-  const getMenuActions = useCallback(() => getTopicMenuActions(actionContext), [actionContext])
-  const handleMenuAction = useCallback(
-    async (action: ResolvedAction<TopicActionContext>) => {
-      await runTopicMenuAction(action, actionContext)
-    },
-    [actionContext]
-  )
-
-  return { actionContext, getMenuActions, handleMenuAction }
 }

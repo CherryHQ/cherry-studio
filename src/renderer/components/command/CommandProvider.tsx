@@ -11,7 +11,7 @@ import {
   runCommandHandler,
   type CommandSharedPreferences,
   CommandSharedPreferencesContext,
-  useCommandContextSnapshot
+  useCommandContextStore
 } from '@renderer/hooks/command'
 import {
   CommandFocusHostContext,
@@ -22,6 +22,7 @@ import {
   readScopeContext,
   readRegisteredHandler
 } from '@renderer/hooks/command'
+import { commandService, keybindingService } from '@renderer/services/command'
 import { platform } from '@renderer/utils/platform'
 import type { ContextReader, SupportedPlatform } from '@shared/types/command'
 import { type CommandId, REGISTERED_KEYBINDINGS, resolveCommandByKeybinding } from '@shared/utils/command'
@@ -47,7 +48,7 @@ const shortcutPreferenceKeys = Object.fromEntries(
 ) as Record<CommandId, (typeof REGISTERED_KEYBINDINGS)[number]['preferenceKey']>
 
 export function CommandProvider({ children }: { children: ReactNode }) {
-  const contextSnapshot = useCommandContextSnapshot()
+  const contextSnapshot = useCommandContextStore().get
   const [shortcutPreferences] = useMultiplePreferences(shortcutPreferenceKeys)
   const [menuPresentationMode] = usePreference('menu.presentation_mode')
   const stateRef = useRef({ context: contextSnapshot, shortcutPreferences })
@@ -82,8 +83,9 @@ export function CommandProvider({ children }: { children: ReactNode }) {
         CommandId,
         { entry: NonNullable<ReturnType<typeof findScopeHandler>>; handler: CommandHandler }
       >()
+      const binding = getShortcutBindingFromKeyboardEvent(event, platform as SupportedPlatform)
       const command = resolveCommandByKeybinding({
-        binding: getShortcutBindingFromKeyboardEvent(event, platform as SupportedPlatform),
+        binding,
         preferences: stateRef.current.shortcutPreferences,
         context,
         platform: platform as SupportedPlatform,
@@ -94,7 +96,19 @@ export function CommandProvider({ children }: { children: ReactNode }) {
           return Boolean(entry)
         }
       })
-      if (!command) return
+      if (!command) {
+        for (let current: CommandFocusScopeState | null = scope; current; current = current.parent) {
+          if (current.options.boundary || !current.isActive()) return
+        }
+        const pluginCommand = keybindingService.resolve(binding, context, (id) => commandService.has(id))
+        if (pluginCommand) {
+          event.preventDefault()
+          void commandService
+            .execute(pluginCommand)
+            .catch((error: unknown) => logger.error('Plugin shortcut failed', error as Error))
+        }
+        return
+      }
       const candidate = candidates.get(command)
       if (!candidate || candidate.entry.options.shouldHandleKeyEvent?.(event) === false) return
       event.preventDefault()

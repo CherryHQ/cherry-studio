@@ -10,6 +10,7 @@ import {
   DisposableStore,
   isValidPluginSettingKey,
   PLUGIN_SETTINGS_KEY_PREFIX,
+  COMMAND_REPLACEMENT_SETTING,
   type PluginDescriptorSummary,
   PluginError,
   PluginErrorCode,
@@ -22,6 +23,7 @@ import {
 import {
   type CallContext,
   HookRegistry,
+  isDefinedServerPlugin,
   type PluginCacheHandle,
   PluginRpcRouterRegistry,
   type PluginSecretsHandle,
@@ -32,7 +34,7 @@ import {
 } from '@cherrystudio/plugin-sdk/server'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
-import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { BaseService, Emitter, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
 import { getShellEnv } from '@main/utils/shellEnv'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
@@ -92,6 +94,8 @@ interface ActiveRpcCall {
 @ServicePhase(Phase.WhenReady)
 export class PluginRegistryService extends BaseService {
   private readonly plugins = new Map<string, PluginRecord>()
+  private readonly _onDidActivate = new Emitter<string>()
+  readonly onDidActivate = this._onDidActivate.event
   private readonly hooks = new HookRegistry()
   private readonly rpcRouters = new PluginRpcRouterRegistry()
   private readonly providers = new Map<
@@ -110,6 +114,7 @@ export class PluginRegistryService extends BaseService {
   }
 
   protected async onDestroy(): Promise<void> {
+    this._onDidActivate.dispose()
     for (const call of this.activeCalls.values()) {
       call.controller.abort()
     }
@@ -137,6 +142,13 @@ export class PluginRegistryService extends BaseService {
     options?: { readonly builtin?: boolean; readonly enabled?: boolean }
   ): Promise<PluginDescriptorSummary> {
     assertValidPluginId(mod.id)
+    if (
+      !isDefinedServerPlugin(mod) ||
+      ((mod.setup || mod.hooks?.length) && mod.execution !== 'trusted-worker') ||
+      mod.hooks?.some((hook) => !hook.id || (hook.onError !== 'pass' && hook.onError !== 'deny'))
+    ) {
+      throw new PluginError(PluginErrorCode.PERMISSION_DENIED, `Invalid server execution declaration for "${mod.id}"`)
+    }
     if (this.plugins.has(mod.id)) {
       throw new PluginError(PluginErrorCode.CONFLICT, `Plugin "${mod.id}" is already registered`)
     }
@@ -471,6 +483,7 @@ export class PluginRegistryService extends BaseService {
     if (!record.module.setup) {
       if (record.activeSession === session && record.installState === 'installed-enabled') {
         record.runtimeState = 'active'
+        this._onDidActivate.fire(pluginId)
       }
       return
     }
@@ -496,6 +509,7 @@ export class PluginRegistryService extends BaseService {
       }
       if (record.installState === 'installed-enabled') {
         record.runtimeState = 'active'
+        this._onDidActivate.fire(pluginId)
       }
     } catch (err) {
       if (
@@ -648,7 +662,13 @@ export class PluginRegistryService extends BaseService {
       hooks: {
         tap: (token, handler) => {
           if (isStale()) return toDisposable(() => {})
-          const disposable = this.hooks.tap(pluginId, generation, token, handler)
+          const declaration = record.module.hooks?.find((hook) => hook.id === token.id)
+          if (!declaration)
+            throw new PluginError(
+              PluginErrorCode.PERMISSION_DENIED,
+              `Plugin "${pluginId}" did not declare hook "${token.id}"`
+            )
+          const disposable = this.hooks.tap(pluginId, generation, token, handler, declaration.onError)
           return session.store.add(disposable)
         }
       },
@@ -699,6 +719,11 @@ export class PluginRegistryService extends BaseService {
   }
 
   private createStorageHandle(pluginId: string, isStale: () => boolean): PluginStorageHandle {
+    const validateKey = (key: string) => {
+      if (key === PLUGIN_SETTINGS_KEY_PREFIX + COMMAND_REPLACEMENT_SETTING)
+        throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Only the host can change command replacement consent')
+      return key
+    }
     // Runs synchronously with zero `await` between generation fence and SQLite Tx
     // so late in-flight calls cannot resurrect data after disable or clear_data.
     const runFenced = <T>(op: () => T): Promise<T> => {
@@ -719,8 +744,9 @@ export class PluginRegistryService extends BaseService {
     return {
       kv: {
         get: <T = unknown>(key: string) => runFenced(() => pluginStorageService.getKv<T>(pluginId, key)),
-        set: <T>(key: string, value: T) => runFenced(() => pluginStorageService.setKv(pluginId, key, value)),
-        delete: (key: string) => runFenced(() => pluginStorageService.deleteKv(pluginId, key)),
+        set: <T>(key: string, value: T) =>
+          runFenced(() => pluginStorageService.setKv(pluginId, validateKey(key), value)),
+        delete: (key: string) => runFenced(() => pluginStorageService.deleteKv(pluginId, validateKey(key))),
         list: (prefix?: string) => runFenced(() => pluginStorageService.listKv(pluginId, prefix))
       },
       entity: {
@@ -735,7 +761,11 @@ export class PluginRegistryService extends BaseService {
         listByEntities: (entityType, entityIds, namespace, key) =>
           runFenced(() => pluginStorageService.listByEntities(pluginId, entityType, entityIds, namespace, key))
       },
-      batch: (ops) => runFenced(() => pluginStorageService.executeBatch(pluginId, ops))
+      batch: (ops) =>
+        runFenced(() => {
+          for (const op of ops) if (op.op === 'setKv' || op.op === 'deleteKv') validateKey(op.key)
+          return pluginStorageService.executeBatch(pluginId, ops)
+        })
     }
   }
 
@@ -940,6 +970,21 @@ export class PluginRegistryService extends BaseService {
     cacheService.setPersist('plugin.persist_cache', all)
   }
 
+  private assertEnabled(pluginId: string) {
+    if (this.plugins.get(pluginId)?.installState !== 'installed-enabled')
+      throw new PluginError(PluginErrorCode.UNAVAILABLE)
+  }
+
+  readAtom(pluginId: string, key: string): unknown {
+    this.assertEnabled(pluginId)
+    return pluginStorageService.getKv(pluginId, 'atom.' + key)?.value
+  }
+
+  writeAtom(pluginId: string, key: string, value: unknown): void {
+    this.assertEnabled(pluginId)
+    pluginStorageService.setKv(pluginId, 'atom.' + key, value)
+  }
+
   getPluginSettings(pluginId: string): Record<string, unknown> {
     const entries = pluginStorageService.listKv(pluginId, PLUGIN_SETTINGS_KEY_PREFIX)
     const result: Record<string, unknown> = {}
@@ -959,6 +1004,8 @@ export class PluginRegistryService extends BaseService {
   setPluginSetting(pluginId: string, key: string, value: unknown): void {
     assertValidPluginSettingKey(key)
     pluginStorageService.setKv(pluginId, `${PLUGIN_SETTINGS_KEY_PREFIX}${key}`, value)
+    if (key === COMMAND_REPLACEMENT_SETTING)
+      application.get('IpcApiService').broadcast('plugin.replacement_changed', { pluginId, enabled: value === true })
   }
 
   private toSummary(record: PluginRecord): PluginDescriptorSummary {

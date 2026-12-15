@@ -4,6 +4,7 @@ import { lstat, mkdir, rm } from 'node:fs/promises'
 import path from 'node:path'
 
 import { application } from '@application'
+import type { CallContext } from '@cherrystudio/plugin-sdk/server'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
@@ -13,6 +14,7 @@ import { AgentSessionForkSourceError, agentSessionForkService } from '@data/serv
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { type AgentSessionMessageRecord, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { loggerService } from '@logger'
 import { type RuntimeForkCheckpoint, type RuntimeForkResult, RuntimeForkAnchorSchema } from '@main/ai/runtime/fork'
@@ -20,11 +22,13 @@ import { AgentSessionForkError } from '@main/ai/runtime/fork'
 import { t } from '@main/i18n'
 import { isOutsidePath } from '@main/utils/file'
 import type { AgentSessionEditTarget } from '@shared/ai/agentSessionEdit'
+import type { AgentSessionForkTargetEnvironment } from '@shared/ipc/schemas/ai'
 import { Sequencer } from '@shared/utils/async'
 
 import { runtimeDriverRegistry } from '../../runtime/registry'
 import type { AgentSessionRuntimeDriver } from '../../runtime/types'
 import { isLiveRuntimeKind } from '../threadOwnership'
+import { provisionForkEnvironment, rollbackForkEnvironment } from './environment'
 import { copyForkWorkspace, forkFileIdentity, publishForkArtifact } from './files'
 import { getEditFailure, resolveForkBoundary } from './historyActions'
 import { type AgentSessionForkResources, readForkResources, writeForkResources, removeForkResources } from './resources'
@@ -44,24 +48,56 @@ function assertArtifactSource(directory: string, source: string): void {
 /** Owns native history publication for forks and in-place edits. */
 export class AgentSessionForkOperations {
   private readonly recoveryQueue = new Sequencer()
+  private readonly deferredPlugins = new Set<string>()
   readonly edits = new Map<string, { operationId: string; controller: AbortController; promise: Promise<unknown> }>()
   readonly pending = new Map<
     string,
-    { sourceSessionId: string; operationId: string; promise: Promise<string>; controller: AbortController }
+    {
+      sourceSessionId: string
+      operationId: string
+      requestId?: string
+      promise: Promise<string>
+      controller: AbortController
+    }
   >()
 
-  fork(sourceSessionId: string, messageId: string): Promise<string> {
-    const key = JSON.stringify([sourceSessionId, messageId])
+  fork(
+    sourceSessionId: string,
+    messageId: string,
+    target: AgentSessionForkTargetEnvironment = { kind: 'inherit' },
+    requestId?: string
+  ): Promise<string> {
+    const key = JSON.stringify([sourceSessionId, messageId, target, requestId])
     const current = this.pending.get(key)
     if (current) return current.promise
+    if (requestId && [...this.pending.values()].some((operation) => operation.requestId === requestId)) {
+      return Promise.reject(new AgentSessionForkError('operation_failed'))
+    }
     const controller = new AbortController()
     const operationId = randomUUID()
     // Register before any asynchronous work can escape the host's backup/shutdown drain.
     const promise = Promise.resolve()
-      .then(() => this.run(sourceSessionId, messageId, operationId, controller.signal))
+      .then(() =>
+        target.kind === 'provision'
+          ? application
+              .get('PluginRegistryService')
+              .runPluginOperation(
+                target.pluginId,
+                (ctx) => this.run(sourceSessionId, messageId, operationId, ctx.signal, target, requestId, ctx),
+                controller.signal
+              )
+          : this.run(sourceSessionId, messageId, operationId, controller.signal, target)
+      )
       .finally(() => this.pending.delete(key))
-    this.pending.set(key, { sourceSessionId, operationId, promise, controller })
+    this.pending.set(key, { sourceSessionId, operationId, requestId, promise, controller })
     return promise
+  }
+
+  cancelOperation(requestId: string): boolean {
+    const operation = [...this.pending.values()].find((entry) => entry.requestId === requestId)
+    if (!operation) return false
+    operation.controller.abort(new AgentSessionForkError('cancelled'))
+    return true
   }
 
   async cancel(sourceSessionId?: string): Promise<void> {
@@ -245,6 +281,13 @@ export class AgentSessionForkOperations {
       : agentSessionMessageService.hasRuntimeResumeToken(resources.targetSessionId, resources.resumeToken)
   }
 
+  recoverForPlugin(pluginId: string): Promise<void> {
+    // An activation can race the rejection that registers a deferred rollback in the current recovery.
+    return this.recoveryQueue.queue(async () => {
+      if (this.deferredPlugins.delete(pluginId)) await this.recoverOnce()
+    })
+  }
+
   recover(): Promise<void> {
     return this.recoveryQueue.queue(() => this.recoverOnce())
   }
@@ -269,7 +312,10 @@ export class AgentSessionForkOperations {
     sourceSessionId: string,
     messageId: string,
     operationId: string,
-    signal: AbortSignal
+    signal: AbortSignal,
+    target: AgentSessionForkTargetEnvironment,
+    requestId?: string,
+    pluginContext?: CallContext
   ): Promise<string> {
     signal.throwIfAborted()
     const preliminary = agentSessionForkService.read(sourceSessionId, messageId)
@@ -305,9 +351,31 @@ export class AgentSessionForkOperations {
       artifactDirectory: path.join(application.getPath('feature.agents.forks'), operationId),
       published: []
     }
-    let targetCwd = source.environment?.path ?? source.workspace.path
+    if (source.workspace.type === 'system' && (target.kind === 'existing' || target.kind === 'provision')) {
+      throw new AgentSessionForkError('workspace_changed')
+    }
+    using reservations = new DisposableStack()
+    const binding =
+      target.kind === 'existing'
+        ? agentWorkspaceEnvironmentService.reserveBinding(target.environmentId, source.workspace.id)
+        : undefined
+    if (binding) reservations.defer(binding.dispose)
+    let targetEnvironment: Parameters<typeof agentSessionForkService.commitTx>[1]['targetEnvironment'] =
+      target.kind === 'workspace-root' ? null : (binding?.environment ?? source.environment)
     try {
       await this.prepareResources(resources)
+      if (target.kind === 'provision') {
+        if (!pluginContext) throw new AgentSessionForkError('workspace_changed')
+        targetEnvironment = await provisionForkEnvironment(
+          source,
+          target,
+          pluginContext,
+          resources,
+          requestId ?? operationId,
+          reservations
+        )
+      }
+      let targetCwd = targetEnvironment?.path ?? source.workspace.path
       if (source.workspace.type === 'system') {
         targetCwd = agentWorkspaceService.buildSystemWorkspacePath(
           application.getPath('feature.agents.system_workspaces'),
@@ -376,6 +444,7 @@ export class AgentSessionForkOperations {
         agentSessionForkService.commitTx(tx, {
           targetSessionId: resources.targetSessionId,
           createdAt: resources.createdAt,
+          targetEnvironment,
           source,
           excludedIds,
           messages,
@@ -384,23 +453,60 @@ export class AgentSessionForkOperations {
           messageId
         })
       })
+      if (resources.provisionedEnvironment) {
+        // After commit only the environment release lifecycle may dispose the directory.
+        delete resources.provisionedEnvironment
+        await writeForkResources(resources).catch((error) =>
+          logger.warn('Could not retire fork environment journal', { operationId, error })
+        )
+        application
+          .get('IpcApiService')
+          .broadcast('agent.workspace.environment.changed', { workspaceId: source.workspace.id })
+      }
       agentSessionService.notifyReadModelChange([resources.targetSessionId], 'membership')
       return resources.targetSessionId
     } catch (error) {
       if (!agentSessionForkService.hasPublishedSession(resources.targetSessionId)) {
         try {
-          await this.cleanup(resources)
+          await this.cleanup(resources, pluginContext)
         } catch (cleanupError) {
           logger.warn('Fork rollback requires recovery', { operationId, error: cleanupError })
         }
       }
+      if (signal.aborted) throw new AgentSessionForkError('cancelled')
       throw error
     }
   }
 
-  private async cleanup(resources: AgentSessionForkResources): Promise<void> {
+  private async cleanup(resources: AgentSessionForkResources, pluginContext?: CallContext): Promise<void> {
     if (this.hasPublishedResources(resources)) return
-    await this.cleanupOwned(resources)
+    const environment = resources.provisionedEnvironment
+    const failures: unknown[] = []
+    // Failure to detach one native artifact must not prevent plugin compensation.
+    await this.cleanupOwned(resources).catch((error) => failures.push(error))
+    if (environment) {
+      const { pluginId } = environment
+      try {
+        // A crash after commit followed by session deletion must never roll back a tracked environment.
+        if (!agentWorkspaceEnvironmentService.hasTrackedPath(environment.path)) {
+          if (pluginContext) await rollbackForkEnvironment(environment, pluginContext)
+          else {
+            // A recovered journal has no live fork holding its reservation.
+            using reservations = new DisposableStack()
+            reservations.defer(application.get('AgentWorkspaceStorageService').reserveEnvironmentPath(environment.path))
+            await application
+              .get('PluginRegistryService')
+              .runPluginOperation(pluginId, (ctx) => rollbackForkEnvironment(environment, ctx))
+          }
+        }
+        delete resources.provisionedEnvironment
+        await writeForkResources(resources)
+      } catch (error) {
+        this.deferredPlugins.add(pluginId)
+        failures.push(error)
+      }
+    }
+    if (failures.length) throw new AggregateError(failures, 'Fork cleanup incomplete')
     if (resources.nativePreparations?.length) {
       resources.nativeDisposition = 'retained'
       await writeForkResources(resources)

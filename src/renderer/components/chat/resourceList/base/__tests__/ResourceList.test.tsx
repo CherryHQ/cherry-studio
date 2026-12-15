@@ -64,7 +64,7 @@ vi.mock('@renderer/components/command', async (importActual) => ({
   CommandHint: () => null
 }))
 
-import type { ResolvedAction } from '../../../actions/actionTypes'
+import type { ResolvedAction } from '../../../actions/menuPresentation'
 import { ResourceListActionContextMenu } from '../../../actions/ResourceListActionContextMenu'
 import {
   ResourceList,

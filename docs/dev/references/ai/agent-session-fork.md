@@ -55,10 +55,20 @@ are batched below the SQLite parameter limit and reassembled in resolver order.
 Confirmed native placement recovered after a missed live event remains admission
 evidence even when the recovered Run ends in error or pauses.
 
-User workspaces remain shared. System workspaces copy their **current** files into
+For user workspaces, `ai.agent.session.fork` defaults to the source working directory
+(`targetEnvironment.kind = 'inherit'`). Select `workspace-root` to clear the environment
+binding, `existing` with an active environment ID from the same workspace, or
+`provision` with a plugin ID, provisioner ID and JSON options. The host resolves
+the directory. Callers cannot supply a path. A caller-supplied `operationId` correlates
+progress and cancellation through `ai.agent.session.fork.cancel`. Requests for
+different targets are independent even at the same message.
+
+System workspaces copy their **current** files into
 the child's workspace; selecting an earlier turn does not restore historical file
 versions. Copying detects file changes and can fail with `workspace_changed`.
-Shared-workspace editing remains the responsibility of the sessions using it.
+The selected message limits conversation history. The provisioner chooses the
+code baseline using the source working directory, its own environment state
+when available, and the requested options.
 
 Pi Durable forks keep the source backend ID and use the SDK's ownerless same-storage fork. One Harness owns that backend, with separate root model, approval, extension and environment routing. A connection release cannot close a peer's owner. Checkpoints include backend identity because native conversation and entry IDs are local to a store. Prefix grouping delegates binding validation to the adapter, so equal conversation IDs across `/clear` contexts are not ambiguous.
 
@@ -181,6 +191,14 @@ coordinates runtime and filesystem operations in addition to SQLite writes.
    `message.contextId`, so a prefix can span several contexts after `/clear` or lazy
    runtime cutovers (see [Agent Session Architecture](./agent-session-architecture.md)).
 4. The coordinator prepares the workspace and a staging directory per context.
+   For a new environment, the host validates the options and holds a plugin
+   operation through provisioning, publication and compensation. A fork
+   provisioner calls `source.prepareDirectory(path, state)` before creating
+   resources. The host reserves the normalized path, journals the provider
+   and rollback state, creates the directory exclusively, and records its
+   filesystem identity before returning control. Providers checkpoint changes
+   to rollback state as they acquire resources. The reservation lasts through
+   publication or rollback.
    The existing adapter forks each context at its last retained checkpoint and returns
    that context's independent resume reference, remapped checkpoints, and artifacts.
    Every context is prepared before any native artifact is published.
@@ -188,7 +206,9 @@ coordinates runtime and filesystem operations in addition to SQLite writes.
    strips execution state and statistics, and publishes the native artifacts.
 6. `DbService.withWriteTx` rechecks the source prefix, captured context bindings,
    backend locators, Agent, workspace, and session model override, then creates the child,
-   messages and per-segment context bindings atomically. The child inherits the source
+   messages and per-segment context bindings atomically. For a provisioned target,
+   the same transaction inserts the environment and applies plugin entity writes.
+   The child inherits the source
    session model override, including `null` to follow the Agent default. Later source
    appends are allowed; changes to the selected prefix fail with `source_changed`. A read-model change
    notification follows the commit, and IPC returns the child session ID.
@@ -257,8 +277,15 @@ Cherry does not repair parent links or change the original transcript.
 The operation writes a resource manifest at
 `application.getPath('feature.agents.forks', '<operationId>.json')` before creating
 resources. It records staging paths, published artifacts, and filesystem identities
-needed to establish ownership. This manifest describes file ownership, not runtime
-context or a separate session recovery state machine.
+needed to establish ownership. If the operation provisioned an environment,
+cancellation or failure before commit also invokes the owning provisioner's
+idempotent `rollback`. Startup recovery retains the journal when that plugin
+is unavailable. Activation queues a retry after any running recovery pass
+finishes recording deferred rollbacks. Before rollback, the host validates
+persisted state with the current provider schema and checks the directory
+identity and database claims. A replacement at the same path is left intact.
+Published environments follow
+the normal [release lifecycle](./agent-lifecycle.md).
 
 Native files are published before the child database transaction. A failed or
 interrupted operation can therefore leave files without a child row. Recovery

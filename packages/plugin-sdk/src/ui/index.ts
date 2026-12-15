@@ -11,13 +11,25 @@ import {
   useSyncExternalStore
 } from 'react'
 
+import type { CommandTarget } from '@cherrystudio/protocol/domain/command-target'
+import type { MenuId, MenuContributionDescriptor, DeclarativeOptionsSchema } from '@cherrystudio/protocol/ui/menu'
+
 import {
+  COMMAND_REPLACEMENT_SETTING,
   assertValidPluginId,
   assertValidPluginSettingKey,
   type Disposable,
+  type ExecutionProfile,
   DisposableStore,
   toDisposable
 } from '../shared'
+import { createAtomFactory, type AtomStorage } from './atom'
+import {
+  defineExtensionPoint,
+  type ExtensionPoint,
+  ExtensionRegistry,
+  type RegisteredExtension
+} from './extensionRegistry'
 
 export type { AnyContractRouter, ContractRouterClient }
 
@@ -31,13 +43,42 @@ export interface SlotContributionBase {
   readonly order?: number
 }
 
-export interface SlotToken<TContribution extends SlotContributionBase = SlotContributionBase> {
-  readonly id: string
-  readonly __contribution?: TContribution
+export { defineExtensionPoint, ExtensionRegistry }
+export type { AtomOptions, PluginAtom } from './atom'
+export type {
+  ExtensionPoint,
+  RegisteredExtension,
+  CommandTarget,
+  MenuId,
+  MenuContributionDescriptor,
+  DeclarativeOptionsSchema
 }
 
-export function defineSlot<TContribution extends SlotContributionBase>(id: string): SlotToken<TContribution> {
-  return { id }
+export type SlotToken<T extends SlotContributionBase = SlotContributionBase> = ExtensionPoint<T>
+export const defineSlot = defineExtensionPoint
+
+export type ViewRenderer<TProps> =
+  | { readonly mode: 'schema'; readonly schema: DeclarativeOptionsSchema }
+  | { readonly mode: 'component'; readonly component: ComponentType<TProps> }
+  | { readonly mode: 'declarative'; readonly entry: string }
+  | { readonly mode: 'webview'; readonly entry: string; readonly whenHidden?: 'close' | 'keep' }
+
+export function defineMenu<T extends MenuId>(id: T): T {
+  return id
+}
+
+export interface UiPluginKeybinding {
+  readonly command: string
+  readonly key: string
+  readonly when?: string
+}
+
+export interface PluginContributionBridge {
+  isValidatedManifest?(module: UiPluginModule): boolean
+  readonly atoms?: AtomStorage
+  command(pluginId: string, command: UiPluginCommandDef): Disposable
+  menu(pluginId: string, location: MenuId, descriptor: MenuContributionDescriptor): Disposable
+  keybinding(pluginId: string, rule: UiPluginKeybinding): Disposable
 }
 
 export interface SettingsFieldSchema {
@@ -63,7 +104,9 @@ export interface UiPluginCommandDef {
   readonly id: string
   readonly titleKey: string
   readonly when?: string
-  readonly run: () => void | Promise<void>
+  readonly replaces?: string
+  readonly activate?: (event: string) => Promise<void>
+  readonly run: (target: CommandTarget, args?: unknown) => void | Promise<void>
 }
 
 /** Flat key-to-string translation dictionary matching Cherry Studio's `keySeparator: false` convention. */
@@ -124,6 +167,10 @@ export function getPluginContextKey(pluginId: string, key: string): `plugin.${st
 }
 
 export interface UiPluginContext {
+  readonly atom: ReturnType<typeof createAtomFactory>
+  contribute<T>(point: ExtensionPoint<T>, contribution: T): Disposable
+  readonly menus: { register(location: MenuId, descriptor: MenuContributionDescriptor): Disposable }
+  readonly keybindings: { register(rule: UiPluginKeybinding): Disposable }
   readonly pluginId: string
   readonly slots: {
     register<TContribution extends SlotContributionBase>(
@@ -150,14 +197,24 @@ export interface UiPluginI18nConfig {
 }
 
 export interface UiPluginModule {
+  readonly execution: ExecutionProfile
   readonly id: string
   readonly i18n?: UiPluginI18nConfig
   readonly settings?: PluginSettingsContribution
   setup(ctx: UiPluginContext): void
 }
 
-export function defineUiPlugin(mod: UiPluginModule): UiPluginModule {
-  return mod
+const builtinModules = new WeakSet<UiPluginModule>()
+
+/** Code-defined modules are restricted to the built-in bootstrap. Packages enter via the manifest loader. */
+export function defineUiPlugin(
+  mod: Omit<UiPluginModule, 'execution'> & { execution?: ExecutionProfile }
+): UiPluginModule {
+  if (mod.execution !== undefined && mod.execution !== 'trusted-worker')
+    throw new Error('Only built-in code may define UI setup')
+  const builtin = Object.freeze({ ...mod, execution: 'trusted-worker' as const })
+  builtinModules.add(builtin)
+  return builtin
 }
 
 export interface RegisteredSlotEntry<TContribution extends SlotContributionBase = SlotContributionBase> {
@@ -195,7 +252,8 @@ export class UiPluginRegistry {
   private readonly modules = new Map<string, UiPluginModule>()
   private readonly registrationStores = new Map<string, DisposableStore>()
   private readonly stores = new Map<string, DisposableStore>()
-  private readonly slots = new Map<string, RegisteredSlotEntry[]>()
+  private readonly extensions = new ExtensionRegistry(() => this.notify())
+  constructor(private readonly bridge?: PluginContributionBridge) {}
   private readonly settingsPages = new Map<string, RegisteredPluginSettingsEntry>()
   private readonly commands = new Map<string, RegisteredPluginCommandEntry>()
   private readonly listeners = new Set<() => void>()
@@ -364,6 +422,7 @@ export class UiPluginRegistry {
 
   registerPlugin(mod: UiPluginModule, options?: { enabled?: boolean }): Disposable {
     assertValidPluginId(mod.id)
+    if (!builtinModules.has(mod) && !this.bridge?.isValidatedManifest?.(mod)) throw new Error('Unvalidated UI module')
     if (this.modules.has(mod.id)) {
       throw new Error(`UI plugin "${mod.id}" is already registered`)
     }
@@ -374,17 +433,14 @@ export class UiPluginRegistry {
       if (mod.i18n?.resources) this.registerI18nResources(mod.id, mod.i18n.resources, regStore, 'static')
       if (mod.i18n?.loaders) this.registerI18nLoaders(mod.id, mod.i18n.loaders, regStore, 'static')
       if (mod.settings) this.registerSettingsEntry(mod.id, mod.settings, regStore)
+      if (options?.enabled !== false) this.enablePlugin(mod.id)
+      else this.notify()
     } catch (err) {
       this.registrationStores.delete(mod.id)
       this.modules.delete(mod.id)
       regStore.dispose()
       this.notify()
       throw err
-    }
-    if (options?.enabled !== false) {
-      this.enablePlugin(mod.id)
-    } else {
-      this.notify()
     }
     return toDisposable(() => {
       this.disablePlugin(mod.id)
@@ -401,48 +457,68 @@ export class UiPluginRegistry {
     const store = new DisposableStore()
     this.stores.set(pluginId, store)
 
+    const contribute = <T>(point: ExtensionPoint<T>, contribution: T) => {
+      if (store.isDisposed) throw new Error('Plugin has been disabled')
+      return store.add(this.extensions.register(pluginId, point, contribution))
+    }
+    const quotas = new Map<string, number>()
+    const reserve = (kind: string, limit: number, register: () => Disposable) => {
+      if (store.isDisposed) throw new Error('Plugin has been disabled')
+      if ((quotas.get(kind) ?? 0) >= limit) throw new Error(`Exceeded ${kind} quota`)
+      const entry = register()
+      quotas.set(kind, (quotas.get(kind) ?? 0) + 1)
+      return store.addCleanup(() => {
+        quotas.set(kind, (quotas.get(kind) ?? 1) - 1)
+        entry.dispose()
+      })
+    }
     const ctx: UiPluginContext = {
+      atom: createAtomFactory(pluginId, () => store.isDisposed, this.bridge?.atoms),
       pluginId,
-      slots: {
-        register: <TContribution extends SlotContributionBase>(
-          token: SlotToken<TContribution>,
-          contribution: TContribution
-        ) => {
-          const list = this.slots.get(token.id) ?? []
-          if (list.some((item) => item.contribution.id === contribution.id)) {
-            throw new Error(`Duplicate slot contribution "${contribution.id}" for slot "${token.id}"`)
-          }
-          const entry: RegisteredSlotEntry<TContribution> = { pluginId, contribution }
-          list.push(entry)
-          list.sort((a, b) => (a.contribution.order ?? 100) - (b.contribution.order ?? 100))
-          this.slots.set(token.id, list)
-          this.notify()
-          return store.addCleanup(() => {
-            const current = this.slots.get(token.id)
-            if (!current) return
-            this.slots.set(
-              token.id,
-              current.filter((item) => item !== entry)
-            )
-            this.notify()
-          })
+      contribute,
+      slots: { register: contribute },
+      menus: {
+        register: (location, descriptor) => {
+          const bridge = this.bridge
+          if (!bridge) throw new Error('Menu bridge unavailable')
+          return reserve('menu', 160, () => bridge.menu(pluginId, location, descriptor))
+        }
+      },
+      keybindings: {
+        register: (rule) => {
+          const bridge = this.bridge
+          if (!bridge) throw new Error('Keybinding bridge unavailable')
+          return reserve('keybinding', 64, () => bridge.keybinding(pluginId, rule))
         }
       },
       settings: {
         register: (contribution) => this.registerSettingsEntry(pluginId, contribution, store)
       },
       commands: {
-        register: (command) => {
-          if (this.commands.has(command.id)) {
-            throw new Error(`Duplicate UI plugin command "${command.id}"`)
-          }
-          this.commands.set(command.id, { pluginId, command })
-          this.notify()
-          return store.addCleanup(() => {
-            this.commands.delete(command.id)
+        register: (command) =>
+          reserve('command', 64, () => {
+            if (
+              command.replaces &&
+              !this.getSettingsPage(pluginId)?.contribution.schema?.some(
+                (field) =>
+                  field.key === COMMAND_REPLACEMENT_SETTING && field.type === 'boolean' && field.defaultValue === false
+              )
+            )
+              throw new Error('Replacement requires an opt-in settings switch')
+            if (store.isDisposed) throw new Error('Plugin has been disabled')
+            const key = JSON.stringify([pluginId, command.id])
+            if (this.commands.has(key)) {
+              throw new Error(`Duplicate UI plugin command "${command.id}"`)
+            }
+            const registration = this.bridge?.command(pluginId, command)
+            this.commands.set(key, { pluginId, command })
             this.notify()
+            return toDisposable(() => {
+              this.commands.delete(key)
+              registration?.dispose()
+              this.notify()
+            })
           })
-        }
       },
       i18n: {
         registerResources: (resources) => this.registerI18nResources(pluginId, resources, store, 'setup'),
@@ -470,6 +546,10 @@ export class UiPluginRegistry {
     this.notify()
   }
 
+  isRegistered(pluginId: string): boolean {
+    return this.modules.has(pluginId)
+  }
+
   isEnabled(pluginId: string): boolean {
     return this.stores.has(pluginId)
   }
@@ -477,7 +557,11 @@ export class UiPluginRegistry {
   getSlotEntries<TContribution extends SlotContributionBase>(
     token: SlotToken<TContribution>
   ): readonly RegisteredSlotEntry<TContribution>[] {
-    return (this.slots.get(token.id) ?? []) as unknown as readonly RegisteredSlotEntry<TContribution>[]
+    return this.extensions.get(token)
+  }
+
+  getExtensions<T>(point: ExtensionPoint<T>): readonly RegisteredExtension<T>[] {
+    return this.extensions.get(point)
   }
 
   getSettingsPages(): readonly RegisteredPluginSettingsEntry[] {
@@ -498,6 +582,11 @@ export function useUiPluginRegistrySnapshot(registry: UiPluginRegistry): UiPlugi
 }
 
 export interface PluginHostActions {
+  readonly apiVersion: number
+  has(action: 'notify' | 'openExternalUrl' | 'saveFile' | 'sendMessage' | 'updateResource'): boolean
+  sendMessage(input: { readonly sessionId: string; readonly text: string }): Promise<void>
+  updateResource(input: { readonly resourceId: string; readonly value: { readonly name: string } }): Promise<void>
+  saveFile(input: { readonly name: string; readonly content: string }): Promise<void>
   notify(input: {
     readonly level: 'info' | 'success' | 'warn' | 'error'
     readonly title: string
@@ -507,7 +596,7 @@ export interface PluginHostActions {
 }
 
 export interface PluginUiHostBridge {
-  useHostActions(): PluginHostActions
+  useHostActions(pluginId: string | null): PluginHostActions
   invokeRpc(pluginId: string, path: readonly string[], input: unknown, signal?: AbortSignal): Promise<unknown>
   subscribeEvent<TPayload>(
     pluginId: string,
@@ -552,6 +641,7 @@ function useRequiredHostBridge(): PluginUiHostBridge {
 
 export function useCurrentPluginId(explicitPluginId?: string): string {
   const scoped = use(PluginIdScopeContext)
+  if (scoped && explicitPluginId && scoped !== explicitPluginId) throw new Error('Plugin ID does not match scope')
   const resolved = explicitPluginId ?? scoped
   if (!resolved) {
     throw new Error('Plugin ID could not be resolved; wrap plugin UI in <PluginScopeProvider> or pass pluginId')
@@ -571,7 +661,7 @@ export function createPluginRpcClient<TContract extends AnyContractRouter>(
 }
 
 export function useHostActions(): PluginHostActions {
-  return useRequiredHostBridge().useHostActions()
+  return useRequiredHostBridge().useHostActions(use(PluginIdScopeContext))
 }
 
 export function usePluginRpcClient<TContract extends AnyContractRouter>(

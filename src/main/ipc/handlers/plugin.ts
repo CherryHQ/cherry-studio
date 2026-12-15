@@ -4,10 +4,14 @@ import type { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 
 export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
+  'plugin.atom.read': async ({ pluginId, key }) => application.get('PluginRegistryService').readAtom(pluginId, key),
+  'plugin.atom.write': async ({ pluginId, key, value }) =>
+    application.get('PluginRegistryService').writeAtom(pluginId, key, value),
   'plugin.rpc.call': async (input) => application.get('PluginRegistryService').invokeRpc(input),
   'plugin.rpc.cancel': async ({ callId }) => ({
     cancelled: application.get('PluginRegistryService').cancelRpc(callId)
   }),
+  'plugin.ui_manifest': async ({ pluginId }) => application.get('PluginManagerService').readUiManifest(pluginId),
   'plugin.list': async () => application.get('PluginManagerService').listPlugins(),
   'plugin.catalog': async () => application.get('PluginManagerService').listCatalog(),
   'plugin.get': async ({ pluginId }) => application.get('PluginManagerService').getCatalogItem(pluginId),

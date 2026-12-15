@@ -5,7 +5,7 @@ import * as path from 'node:path'
 import { Mutex } from 'async-mutex'
 
 import { application } from '@application'
-import type { PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
+import { PLUGIN_ID_PATTERN, type PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
 import type { PluginInstallationRow } from '@data/db/schemas/pluginInstallation'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { mcpServerService } from '@data/services/McpServerService'
@@ -15,6 +15,7 @@ import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { skillService } from '@main/ai/skills/SkillService'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { parseServerPluginManifest } from '@main/services/plugins/registerBuiltinPlugins'
 import { copyDirectoryRecursive } from '@main/utils/fileOperations'
 import { normalizeFolderKey, resolvePluginSkillFolderName } from '@main/utils/skillNaming'
 import type { InstalledSkill } from '@shared/data/api/schemas/skills'
@@ -30,7 +31,12 @@ import type {
 } from '@shared/types/skill'
 import type { MarketplaceInstallResult, MarketplaceSkillDetail } from '@shared/types/skillMarketplace'
 
-import { computeDirectoryDigest, isPathWithinAnyRoot } from './package/containment'
+import {
+  computeDirectoryDigest,
+  inspectPackageDigest,
+  isPathWithinAnyRoot,
+  type PackageDigest
+} from './package/containment'
 import { type ParsedPluginPackage, parsePluginPackage } from './package/parser'
 import { type FetchedPluginSource, fetchPluginArchiveBuffer, fetchPluginSource } from './package/sourceFetcher'
 import {
@@ -288,6 +294,7 @@ function buildCatalogItem(row: PluginInstallationRow, metadata: ResolvedPackageM
 export class PluginManagerService extends BaseService {
   private readonly pluginLocks = new Map<string, Mutex>()
   private readonly pendingPreviews = new Map<string, PendingPreview>()
+  private readonly verifiedUiPackages = new Map<string, PackageDigest & { raw: string }>()
   private readonly metadataCache = new Map<string, CachedPackageMetadata>()
   private readonly marketplaceInstalls = new Map<string, Promise<MarketplaceInstallResult>>()
 
@@ -298,6 +305,7 @@ export class PluginManagerService extends BaseService {
   }
 
   protected async onDestroy(): Promise<void> {
+    this.verifiedUiPackages.clear()
     this.metadataCache.clear()
     const entries = [...this.pendingPreviews.values()]
     this.pendingPreviews.clear()
@@ -308,6 +316,43 @@ export class PluginManagerService extends BaseService {
     const builtins = application.get('PluginRegistryService').listPlugins()
     const installed = pluginInstallationService.listAll().map(rowToDescriptorSummary)
     return [...builtins, ...installed]
+  }
+
+  /** External packages supply only static data in the Cherry extension of the canonical manifest. */
+  async readUiManifest(pluginId: string) {
+    if (
+      !PLUGIN_ID_PATTERN.test(pluginId) ||
+      pluginId.includes('..') ||
+      application.get('PluginRegistryService').hasPlugin(pluginId)
+    )
+      return null
+    const row = pluginInstallationService.getById(pluginId)
+    if (!row || row.id !== pluginId) return null
+    return this.getPluginLock(pluginId).runExclusive(async () => {
+      const current = pluginInstallationService.getById(pluginId)
+      if (current?.installState !== 'installed-enabled') return null
+      const dir = application.getPath('feature.plugins.packages', pluginId)
+      const file = path.join(dir, 'plugin.json')
+      try {
+        if (!(await fs.promises.lstat(dir)).isDirectory()) return null
+        const stat = await fs.promises.lstat(file)
+        if (!stat.isFile() || stat.size > 256 * 1024) return null
+        const raw = await fs.promises.readFile(file, 'utf8')
+        const ui = JSON.parse(raw)?.extensions?.['com.cherryai.studio']?.ui
+        if (!ui || ui.id !== pluginId || ui.execution === 'trusted-worker') return null
+        const manifest = parseServerPluginManifest(ui)
+        const cached = this.verifiedUiPackages.get(pluginId)
+        const previous = cached?.digest === current.digest && cached.raw === raw ? cached : undefined
+        const verified = await inspectPackageDigest(dir, previous)
+        if (verified.digest !== current.digest || (await fs.promises.readFile(file, 'utf8')) !== raw) return null
+        this.verifiedUiPackages.set(pluginId, { ...verified, raw })
+        return manifest
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+          logger.warn('Ignoring invalid plugin UI manifest', { pluginId })
+        return null
+      }
+    })
   }
 
   async listCatalog(): Promise<PluginCatalogItem[]> {
@@ -769,6 +814,7 @@ export class PluginManagerService extends BaseService {
       }
 
       const metadata = toCatalogMetadata(finalParsed)
+      this.verifiedUiPackages.delete(pluginId)
       this.metadataCache.set(pluginId, { digest: savedRow.digest, metadata })
       const catalogItem = buildCatalogItem(savedRow, this.hydrateProjectedIds(pluginId, metadata))
       this.broadcastStateChanged(rowToDescriptorSummary(savedRow))
@@ -794,6 +840,7 @@ export class PluginManagerService extends BaseService {
         throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
       }
 
+      this.verifiedUiPackages.delete(pluginId)
       const nextState = enabled ? 'installed-enabled' : 'installed-disabled'
       application.get('DbService').withWriteTx((tx) => {
         pluginInstallationService.setInstallStateTx(tx, pluginId, nextState)
@@ -949,6 +996,7 @@ export class PluginManagerService extends BaseService {
     application.get('DbService').withWriteTx((tx) => {
       pluginInstallationService.deleteByIdTx(tx, pluginId)
     })
+    this.verifiedUiPackages.delete(pluginId)
     this.metadataCache.delete(pluginId)
 
     this.broadcastStateChanged({

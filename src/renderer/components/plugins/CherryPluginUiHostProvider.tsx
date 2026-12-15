@@ -6,7 +6,9 @@ import { type PluginHostActions, type PluginUiHostBridge, PluginUiHostProvider }
 import { usePersistCache as useCherryPersistCache } from '@data/hooks/useCache'
 import { type PluginCommandContextKey, useCommandContextKey } from '@renderer/hooks/command'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { PluginHostBridge } from '@renderer/services/plugins/PluginHostBridge'
 import {
+  InstalledUiPlugins,
   bootstrapBuiltinUiPlugins,
   clearPluginUiPersistCache,
   uiPluginRegistry,
@@ -15,21 +17,41 @@ import {
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 
-function usePluginHostActionsBridge(): PluginHostActions {
-  return useMemo<PluginHostActions>(
-    () => ({
-      notify: ({ level, title, description }) => {
-        if (level === 'error') toast.error({ title, description })
-        else if (level === 'warn') toast.warning({ title, description })
-        else if (level === 'success') toast.success({ title, description })
-        else toast.info({ title, description })
+import { usePluginSessionBridge } from './PluginSessionHost'
+
+const hostBridge = new PluginHostBridge({
+  notify: ({ level, title, description }) => {
+    if (level === 'error') toast.error({ title, description })
+    else if (level === 'warn') toast.warning({ title, description })
+    else if (level === 'success') toast.success({ title, description })
+    else toast.info({ title, description })
+  },
+  saveFile: async (input) => {
+    if (!(await ipcApi.request('file.save_text', input))) throw new PluginError(PluginErrorCode.CANCELLED)
+  },
+  openExternalUrl: ({ url }) => openExternalWebsite(url)
+})
+
+const isEnabled = (pluginId: string) => uiPluginRegistry.isEnabled(pluginId)
+function usePluginHostActionsBridge(pluginId: string | null): PluginHostActions {
+  const { bridge, available, surface } = usePluginSessionBridge(hostBridge, pluginId, isEnabled)
+  return useMemo<PluginHostActions>(() => {
+    const invoke = async (action: Parameters<PluginHostActions['has']>[0], input: unknown) => {
+      if (!pluginId || !available(action)) throw new PluginError(PluginErrorCode.PERMISSION_DENIED)
+      await bridge.invoke(pluginId, surface, action, input)
+    }
+    return {
+      apiVersion: bridge.apiVersion,
+      has: (action) => available(action) && bridge.has(surface, action),
+      notify: (input) => {
+        void invoke('notify', input).catch(() => {})
       },
-      openExternalUrl: async (url) => {
-        await openExternalWebsite(url)
-      }
-    }),
-    []
-  )
+      sendMessage: (input) => invoke('sendMessage', input),
+      updateResource: (input) => invoke('updateResource', input),
+      saveFile: (input) => invoke('saveFile', input),
+      openExternalUrl: (url) => invoke('openExternalUrl', { url })
+    }
+  }, [pluginId, bridge, available, surface])
 }
 
 function readPluginUiCacheBucket(
@@ -134,6 +156,7 @@ const CHERRY_PLUGIN_UI_HOST_BRIDGE: PluginUiHostBridge = {
 }
 
 export function CherryPluginUiHostProvider({ children }: { readonly children: ReactNode }) {
+  const installed = useMemo(() => new InstalledUiPlugins(), [])
   useEffect(() => {
     bootstrapBuiltinUiPlugins()
     let active = true
@@ -141,26 +164,17 @@ export function CherryPluginUiHostProvider({ children }: { readonly children: Re
       .request('plugin.list')
       .then((list) => {
         if (!active || !Array.isArray(list)) return
-        for (const item of list) {
-          if (item.installState === 'installed-enabled') {
-            uiPluginRegistry.enablePlugin(item.id)
-          } else if (item.installState === 'installed-disabled') {
-            uiPluginRegistry.disablePlugin(item.id)
-          }
-        }
+        for (const item of list) void installed.sync(item, true)
       })
       .catch(() => {})
     return () => {
       active = false
+      installed.dispose()
     }
-  }, [])
+  }, [installed])
 
   useIpcOn('plugin.state_changed', (summary) => {
-    if (summary.installState === 'installed-enabled') {
-      uiPluginRegistry.enablePlugin(summary.id)
-    } else if (summary.installState === 'installed-disabled') {
-      uiPluginRegistry.disablePlugin(summary.id)
-    }
+    void installed.sync(summary)
   })
 
   useIpcOn('plugin.storage_cleared', ({ pluginId }) => {

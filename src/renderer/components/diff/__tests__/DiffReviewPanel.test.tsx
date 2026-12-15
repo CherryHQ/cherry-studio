@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { defineUiPlugin, UiPluginRegistry } from '@cherrystudio/plugin-sdk/ui'
 import {
-  agentDiffSourceSlot,
+  agentDiffSourcePoint,
   type AgentDiffSourceContribution,
   type AgentSessionScope
 } from '@cherrystudio/plugin-sdk/ui/agent'
@@ -163,7 +163,7 @@ describe('DiffReviewPanel', () => {
       defineUiPlugin({
         id: 'plugin.broken',
         setup(ctx) {
-          ctx.slots.register(agentDiffSourceSlot, {
+          ctx.contribute(agentDiffSourcePoint, {
             id: 'broken.source',
             order: -5,
             listScopes: () => {
@@ -188,7 +188,7 @@ describe('DiffReviewPanel', () => {
       defineUiPlugin({
         id: 'plugin.workspace',
         setup(ctx) {
-          ctx.slots.register(agentDiffSourceSlot, {
+          ctx.contribute(agentDiffSourcePoint, {
             id: 'workspace.changes',
             order: 10,
             listScopes: () => [{ id: 'workspace', kind: 'workspace', group: 'workspace', label: 'Working tree' }],
@@ -331,7 +331,7 @@ describe('DiffReviewPanel', () => {
       defineUiPlugin({
         id: 'plugin.patch-expand',
         setup(ctx) {
-          ctx.slots.register(agentDiffSourceSlot, {
+          ctx.contribute(agentDiffSourcePoint, {
             id: 'workspace.patch',
             order: 5,
             listScopes: () => [{ id: 'workspace', kind: 'workspace', group: 'workspace', label: 'Working tree' }],

@@ -97,7 +97,7 @@ const platformsOverlap = (
 
 // Keypad Enter and main Return are one trigger: a binding recorded from either
 // key must fire commands bound to the other spelling.
-const shortcutBindingMatches = (left: ShortcutBinding, right: ShortcutBinding): boolean => {
+export const shortcutBindingMatches = (left: ShortcutBinding, right: ShortcutBinding): boolean => {
   if (left.length !== right.length) {
     return false
   }

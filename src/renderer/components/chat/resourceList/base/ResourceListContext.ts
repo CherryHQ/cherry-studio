@@ -1,5 +1,7 @@
 import { createContext, type ReactNode, use, useCallback, useSyncExternalStore } from 'react'
 
+import type { MenuId } from '@cherrystudio/protocol/ui/menu'
+import type { MenuCommandBinding } from '@renderer/components/chat/actions/bindMenu'
 import type { CommandContextMenuExtraItem } from '@renderer/components/command'
 
 import type {
@@ -147,6 +149,9 @@ export type ResourceListMeta<T extends ResourceListItemBase> = {
   getSectionHeaderAction?: (section: ResourceListSection) => ReactNode
   getGroupHeaderAction?: (group: ResourceListGroup) => ReactNode
   hasGroupHeaderContextMenu?: (group: ResourceListGroup) => boolean
+  getGroupHeaderMenu?: (
+    group: ResourceListGroup
+  ) => (MenuCommandBinding & { location: MenuId }) | readonly CommandContextMenuExtraItem[] | null | undefined
   getGroupHeaderContextMenu?: (group: ResourceListGroup) => readonly CommandContextMenuExtraItem[] | null | undefined
   getGroupHeaderLeadingAction?: (group: ResourceListGroup, context: ResourceListGroupHeaderIconContext) => ReactNode
   getGroupHeaderIcon?: (group: ResourceListGroup, context: ResourceListGroupHeaderIconContext) => ReactNode

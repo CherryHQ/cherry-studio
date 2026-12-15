@@ -181,10 +181,7 @@ export function RightPaneTabs({
             </div>
           )
           return getMenuItems ? (
-            <CommandContextMenu
-              key={tab.key}
-              location="webcontents.context"
-              getExtraItems={() => getMenuItems(tab.key)}>
+            <CommandContextMenu key={tab.key} location="resource.context" getExtraItems={() => getMenuItems(tab.key)}>
               {row}
             </CommandContextMenu>
           ) : (
@@ -216,7 +213,7 @@ export function RightPaneTabs({
               return getMenuItems ? (
                 <CommandContextMenu
                   key={tab.key}
-                  location="webcontents.context"
+                  location="resource.context"
                   getExtraItems={() => getMenuItems(tab.key)}>
                   {item}
                 </CommandContextMenu>

@@ -7,6 +7,7 @@ import type * as CherryStudioUi from '@cherrystudio/ui'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { SessionHoverPreviewGroup } from '@renderer/components/chat/resourceList/SessionHoverPreview'
 import * as topicStreamStatus from '@renderer/hooks/useTopicStreamStatus'
+import { commandService } from '@renderer/services/command'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
 import SessionItem, { type SessionItemMenuActions } from '../SessionItem'
@@ -17,7 +18,7 @@ vi.mock('@renderer/components/chat/actions/ResourceListActionContextMenu', () =>
   ResourceListActionContextMenu: ({
     children,
     getActions,
-    onAction
+    target
   }: {
     children: ReactNode
     getActions: () => Array<{
@@ -32,7 +33,7 @@ vi.mock('@renderer/components/chat/actions/ResourceListActionContextMenu', () =>
         availability: { enabled: boolean; visible: boolean }
       }>
     }>
-    onAction: (action: { id: string }) => void | Promise<void>
+    target: Parameters<typeof commandService.execute>[1]
   }) => {
     const renderActions = (actions: ReturnType<typeof getActions>): ReactNode =>
       actions
@@ -43,7 +44,7 @@ vi.mock('@renderer/components/chat/actions/ResourceListActionContextMenu', () =>
             type="button"
             role="menuitem"
             disabled={!action.availability.enabled}
-            onClick={() => void onAction(action)}>
+            onClick={() => void commandService.execute(action.id, target, action.id)}>
             {action.label}
             {action.shortcut ? <span>{action.shortcut}</span> : null}
           </button>,
@@ -108,39 +109,21 @@ const session: AgentSessionEntity = {
   updatedAt: '2026-01-01T00:00:00.000Z'
 }
 
-const sessionMenuActions = Object.fromEntries(
-  [
-    'onAutoRename',
-    'onCopyId',
-    'onCopyImage',
-    'onCopyMarkdown',
-    'onCopyPlainText',
-    'onCopyTitle',
-    'onCopyWorkspacePath',
-    'onExportImage',
-    'onExportJoplin',
-    'onExportMarkdown',
-    'onExportMarkdownReason',
-    'onExportNotion',
-    'onExportObsidian',
-    'onExportSiyuan',
-    'onExportWord',
-    'onExportYuque',
-    'onSaveToKnowledge',
-    'onSaveToNotes'
-  ].map((name) => [name, vi.fn()])
-) as unknown as SessionItemMenuActions
-sessionMenuActions.exportMenuOptions = {
-  docx: false,
-  image: false,
-  joplin: false,
-  markdown: false,
-  markdown_reason: false,
-  notion: false,
-  obsidian: false,
-  plain_text: false,
-  siyuan: false,
-  yuque: false
+const sessionMenuActions: SessionItemMenuActions = {
+  supported: new Set(['session.copy.title', 'session.copy.id', 'session.copy.workspace-path']),
+  execute: vi.fn(),
+  exportMenuOptions: {
+    docx: false,
+    image: false,
+    joplin: false,
+    markdown: false,
+    markdown_reason: false,
+    notion: false,
+    obsidian: false,
+    plain_text: false,
+    siyuan: false,
+    yuque: false
+  }
 }
 
 describe('SessionItem', () => {
@@ -298,9 +281,11 @@ describe('SessionItem', () => {
     const onCopyWorkspacePath = vi.fn()
     const menuActions: SessionItemMenuActions = {
       ...sessionMenuActions,
-      onCopyId,
-      onCopyTitle,
-      onCopyWorkspacePath
+      execute: (command, item) => {
+        if (command === 'session.copy.id') onCopyId(item)
+        if (command === 'session.copy.title') onCopyTitle(item)
+        if (command === 'session.copy.workspace-path') onCopyWorkspacePath(item)
+      }
     }
     const systemSession: AgentSessionEntity = {
       ...session,

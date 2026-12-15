@@ -5,9 +5,8 @@ import { useTranslation } from 'react-i18next'
 import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
-import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
-import type { TopicActionContext } from '@renderer/components/chat/actions/topicContextMenuActions'
-import { createTopicActionContext, useTopicMenuPreset } from '@renderer/components/chat/actions/useTopicMenuActions'
+import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
+import { useTopicMenuPreset } from '@renderer/components/chat/actions/useTopicMenuActions'
 import { permanentDeletePopup } from '@renderer/components/chat/DeleteConversationOwnerConfirmDialog'
 import { renderAssistantEntityIcon } from '@renderer/components/chat/resourceList/base'
 import { AssistantSelector } from '@renderer/components/resourceCatalog/selectors'
@@ -506,27 +505,42 @@ const AssistantHistoryRecords = ({
   )
 
   const getTopicActionContext = useCallback(
-    (apiTopic: ApiTopic): TopicActionContext => {
+    (apiTopic: ApiTopic) => {
       const topic = getRendererTopic(apiTopic)
 
-      return createTopicActionContext({
-        exportMenuOptions,
-        isArchiveBlocked: isHistoryTopicPermanentDeleteBusy(topic.id),
-        isRenaming: false,
-        onAutoRename: handleAutoRename,
-        onClearMessages: handleClearMessages,
-        onDelete: handleDeleteTopicFromMenu,
-        onDeletePermanently: handlePermanentDeleteTopic,
-        permanentDeleteShortcut,
-        onPinTopic: async (topic) => {
-          await handlePinTopic(topic)
+      return {
+        state: {
+          exportMenuOptions,
+          isArchiveBlocked: isHistoryTopicPermanentDeleteBusy(topic.id),
+          isRenaming: false,
+          canDeletePermanently: true,
+          permanentDeleteShortcut,
+          notesPath,
+          t,
+          topic,
+          topicsLength: topics.length,
+          assistantMoveTargets: []
         },
-        onStartRename: () => undefined,
-        notesPath,
-        t,
-        topic,
-        topicsLength: topics.length
-      })
+        dispatch: async (command: string) => {
+          switch (command) {
+            case 'topic.auto-rename':
+              await handleAutoRename(topic)
+              return
+            case 'topic.clear-messages':
+              await handleClearMessages(topic)
+              return
+            case 'topic.delete':
+              await handleDeleteTopicFromMenu(topic)
+              return
+            case 'topic.delete-permanently':
+              await handlePermanentDeleteTopic(topic)
+              return
+            case 'topic.pin':
+              await handlePinTopic(topic)
+              return
+          }
+        }
+      }
     },
     [
       exportMenuOptions,

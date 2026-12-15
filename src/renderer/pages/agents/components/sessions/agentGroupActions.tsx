@@ -1,8 +1,12 @@
 import type { TFunction } from 'i18next'
 import { Archive, Pin, PinOff, Smile, SquarePen, Trash2 } from 'lucide-react'
 
-import { createActionRegistry } from '@renderer/components/chat/actions/actionRegistry'
-import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
+import {
+  type ActionDescriptor,
+  projectMenu,
+  indexMenuItems,
+  type ResolvedAction
+} from '@renderer/components/chat/actions/menuPresentation'
 import {
   buildIconTypeActionDescriptors,
   buildResourceEntityMenuActionDescriptor,
@@ -33,79 +37,42 @@ export interface AgentGroupActionContext {
 
 export type AgentGroupAction = ResolvedAction<AgentGroupActionContext>
 
-const agentGroupActionRegistry = createActionRegistry<AgentGroupActionContext>()
-
-agentGroupActionRegistry.registerCommand({
-  id: 'agent-group.edit',
-  run: ({ agentId, onEdit }) => {
+const handlers: Record<string, (context: AgentGroupActionContext) => void | Promise<void>> = {
+  ...Object.fromEntries(
+    RESOURCE_ICON_TYPE_OPTIONS.map((type) => [
+      `agent-group.set-icon-type.${type}`,
+      ({ onSetAgentIconType }: AgentGroupActionContext) => onSetAgentIconType(type)
+    ])
+  ),
+  'agent-group.edit': ({ agentId, onEdit }) => {
     onEdit(agentId)
-  }
-})
-
-agentGroupActionRegistry.registerCommand({
-  id: 'agent-group.toggle-pin',
-  availability: ({ pinDisabled }) => ({ enabled: !pinDisabled }),
-  run: ({ agentId, onTogglePin }) => onTogglePin(agentId)
-})
-
-agentGroupActionRegistry.registerCommand({
-  id: 'agent-group.toggle-sidebar',
-  run: ({ agentId, onToggleSidebar }) => onToggleSidebar(agentId)
-})
-
-for (const type of RESOURCE_ICON_TYPE_OPTIONS) {
-  agentGroupActionRegistry.registerCommand({
-    id: `agent-group.set-icon-type.${type}`,
-    run: ({ onSetAgentIconType }) => onSetAgentIconType(type)
-  })
+  },
+  'agent-group.toggle-pin': ({ agentId, onTogglePin }) => onTogglePin(agentId),
+  'agent-group.toggle-sidebar': ({ agentId, onToggleSidebar }) => onToggleSidebar(agentId),
+  'agent-group.archive-sessions': ({ agentId, onArchiveSessions }) => onArchiveSessions(agentId),
+  'agent-group.archive-agent': ({ agentId, onDeleteAgent }) => onDeleteAgent(agentId),
+  'agent-group.delete-agent-permanently': ({ agentId, onPermanentDeleteAgent }) => onPermanentDeleteAgent?.(agentId)
 }
 
-agentGroupActionRegistry.registerCommand({
-  id: 'agent-group.archive-sessions',
-  availability: ({ deleteAgentDisabled }) => ({ enabled: !deleteAgentDisabled }),
-  run: ({ agentId, onArchiveSessions }) => onArchiveSessions(agentId)
-})
-
-agentGroupActionRegistry.registerCommand({
-  id: 'agent-group.archive-agent',
-  availability: ({ deleteAgentDisabled, deleteSessionsOnly }) => ({
-    visible: !deleteSessionsOnly,
-    enabled: !deleteAgentDisabled
-  }),
-  run: ({ agentId, onDeleteAgent }) => onDeleteAgent(agentId)
-})
-
-agentGroupActionRegistry.registerCommand({
-  id: 'agent-group.delete-agent-permanently',
-  availability: ({ deleteAgentDisabled, onPermanentDeleteAgent }) => ({
-    visible: Boolean(onPermanentDeleteAgent),
-    enabled: !deleteAgentDisabled
-  }),
-  run: ({ agentId, onPermanentDeleteAgent }) => onPermanentDeleteAgent?.(agentId)
-})
-
-agentGroupActionRegistry.registerAction(
+const items: ActionDescriptor<AgentGroupActionContext>[] = [
   buildResourceEntityMenuActionDescriptor({
     id: 'agent-group.edit',
     commandId: 'agent-group.edit',
     label: ({ t }) => t('agent.edit.title'),
     icon: () => <SquarePen size={14} />,
     order: 10
-  })
-)
+  }),
 
-agentGroupActionRegistry.registerAction(
   buildResourceEntityMenuActionDescriptor({
     id: 'agent-group.toggle-pin',
     commandId: 'agent-group.toggle-pin',
+    availability: ({ pinDisabled }) => ({ enabled: !pinDisabled }),
     label: ({ pinned, t }) => (pinned ? t('agent.unpin.title') : t('agent.pin.title')),
     icon: ({ pinned }) => (pinned ? <PinOff size={14} /> : <Pin size={14} />),
     group: 'pin',
     order: 20
-  })
-)
+  }),
 
-agentGroupActionRegistry.registerAction(
   buildResourceEntityMenuActionDescriptor({
     id: 'agent-group.toggle-sidebar',
     commandId: 'agent-group.toggle-sidebar',
@@ -113,10 +80,8 @@ agentGroupActionRegistry.registerAction(
       sidebarPinned ? t('launchpad.unpin_from_sidebar') : t('launchpad.pin_to_sidebar'),
     icon: ({ sidebarPinned }) => <SidebarShortcutIcon size={14} pinned={sidebarPinned} />,
     order: 22
-  })
-)
+  }),
 
-agentGroupActionRegistry.registerAction(
   buildResourceEntityMenuActionDescriptor<AgentGroupActionContext>({
     id: 'agent-group.icon-type',
     label: ({ t }) => t('agent.icon.type'),
@@ -124,52 +89,59 @@ agentGroupActionRegistry.registerAction(
     order: 30,
     availability: ({ isLocalAgent }) => ({ visible: !isLocalAgent }),
     children: buildIconTypeActionDescriptors<AgentGroupActionContext>('agent-group.set-icon-type')
-  })
-)
+  }),
 
-agentGroupActionRegistry.registerAction(
   buildResourceEntityMenuActionDescriptor({
     id: 'agent-group.archive-sessions',
     commandId: 'agent-group.archive-sessions',
+    availability: ({ deleteAgentDisabled }) => ({ enabled: !deleteAgentDisabled }),
     label: ({ t }) => t('agent.session.archive.trigger'),
     icon: () => <Archive size={14} />,
     group: 'danger',
     order: 35
-  })
-)
+  }),
 
-agentGroupActionRegistry.registerAction(
   buildResourceEntityMenuActionDescriptor({
     id: 'agent-group.archive-agent',
     commandId: 'agent-group.archive-agent',
+    availability: ({ deleteAgentDisabled, deleteSessionsOnly }) => ({
+      visible: !deleteSessionsOnly,
+      enabled: !deleteAgentDisabled
+    }),
     label: ({ t }) => t('common.archive'),
     icon: () => <Archive size={14} />,
     group: 'danger',
     order: 40
-  })
-)
+  }),
 
-agentGroupActionRegistry.registerAction(
   buildResourceEntityMenuActionDescriptor({
     id: 'agent-group.delete-agent-permanently',
     commandId: 'agent-group.delete-agent-permanently',
+    availability: ({ deleteAgentDisabled, onPermanentDeleteAgent }) => ({
+      visible: Boolean(onPermanentDeleteAgent),
+      enabled: !deleteAgentDisabled
+    }),
     label: ({ t }) => t('common.delete_permanently'),
     icon: () => <Trash2 size={14} />,
     group: 'danger',
     order: 50,
     danger: true,
-    shortcut: ({ permanentDeleteShortcut }) => permanentDeleteShortcut ?? '',
-    availability: ({ onPermanentDeleteAgent }) => ({ visible: Boolean(onPermanentDeleteAgent) })
+    shortcut: ({ permanentDeleteShortcut }) => permanentDeleteShortcut ?? ''
   })
-)
+]
+
+const allowedCommand = indexMenuItems(items)
 
 export function resolveAgentGroupActions(context: AgentGroupActionContext): AgentGroupAction[] {
-  return agentGroupActionRegistry.resolve(context, 'menu')
+  return projectMenu(items, context, 'menu')
 }
 
 export async function executeAgentGroupAction(
   action: AgentGroupAction,
   context: AgentGroupActionContext
 ): Promise<boolean> {
-  return agentGroupActionRegistry.execute(action.id, context)
+  const command = allowedCommand(action.id, context)
+  if (!command || !Object.hasOwn(handlers, command)) return false
+  await handlers[command](context)
+  return true
 }

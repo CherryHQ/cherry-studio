@@ -42,8 +42,14 @@ import { getTranslationFromParts, hasTextParts, hasTranslationParts } from '@ren
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 
-import { createActionRegistry } from '../../actions/actionRegistry'
-import type { ActionAvailabilityInput, ActionDescriptor, ResolvedAction } from '../../actions/actionTypes'
+import type { menuEntries } from '../../actions/bindMenu'
+import {
+  projectMenu,
+  indexMenuItems,
+  type ActionAvailabilityInput,
+  type ActionDescriptor,
+  type ResolvedAction
+} from '../../actions/menuPresentation'
 import { messageExportTargets } from '../messageExportTargets'
 import type { MessageListActions, MessageListItem, MessageListSelectionState } from '../types'
 import type { MessageMenuConfig } from '../types'
@@ -89,10 +95,12 @@ export type MessageMenuBarResolvedAction = ResolvedAction<MessageMenuBarActionCo
 
 export interface MessageMenuBarToolbarRenderContext {
   action: MessageMenuBarResolvedAction
-  actionContext: MessageMenuBarActionContext
+  actionContext: Pick<MessageMenuBarActionContext, 'message' | 'messageParts' | 'isTranslating' | 't'> & {
+    actions: Pick<MessageListActions, 'renderRegenerateModelPicker' | 'requestTranslationLanguages'>
+  }
   executeAction: (action: MessageMenuBarResolvedAction) => void | Promise<void>
   hasMenuActions: boolean
-  getMenuActions: () => MessageMenuBarResolvedAction[]
+  menu?: ReturnType<typeof menuEntries>
   onMenuOpenChange?: (open: boolean) => void
   softHoverBg: boolean
   hasTranslationItems: boolean
@@ -120,14 +128,46 @@ export type MessageMenuBarTranslationItem =
 const toolbarOrder = new Map(DEFAULT_MESSAGE_MENUBAR_BUTTON_IDS.map((id, index) => [id, index * 10]))
 const toolbarRenderers = new Map<string, MessageMenuBarToolbarRenderer>()
 
-const messageMenuBarActionRegistry = createActionRegistry<MessageMenuBarActionContext>()
 const logger = loggerService.withContext('MessageMenuBarActions')
+
+type MessageMenuState = ReturnType<typeof messageMenuState>
+
+function messageMenuState(context: MessageMenuBarActionContext) {
+  const { message, actions, isTranslating, startEditingMessage } = context
+  return {
+    message,
+    messageParts: context.messageParts,
+    isTranslating,
+    copied: context.copied,
+    isAssistantMessage: context.isAssistantMessage,
+    isGrouped: context.isGrouped,
+    isUserMessage: context.isUserMessage,
+    isProcessing: context.isProcessing,
+    isEditable: context.isEditable,
+    hasTranslationBlocks: context.hasTranslationBlocks,
+    isSelectedForContext: context.isSelectedForContext,
+    translateLanguages: context.translateLanguages,
+    menuConfig: context.menuConfig,
+    selectionEnabled: context.selection?.enabled,
+    t: context.t,
+    canEdit: !isTranslating && !!startEditingMessage && (actions.canEditMessage?.(message) ?? !!actions.editMessage),
+    editLabel: actions.editLabel,
+    get deleteAvailability() {
+      return actions.getMessageDeleteAvailability?.(message.id) ?? { enabled: true as const }
+    },
+    get forkAvailability() {
+      return actions.forkSession?.availability(message) ?? false
+    },
+    forkLabel: actions.forkSession?.label,
+    has: (key: keyof MessageListActions) => Boolean(actions[key])
+  }
+}
 
 function toolbarAvailability(
   id: MessageMenuBarButtonId,
-  isVisible: (context: MessageMenuBarActionContext) => boolean = () => true
+  isVisible: (context: MessageMenuState) => boolean = () => true
 ) {
-  return (context: MessageMenuBarActionContext): ActionAvailabilityInput => {
+  return (context: MessageMenuState): ActionAvailabilityInput => {
     const visible = isVisible(context)
     return {
       visible,
@@ -136,30 +176,13 @@ function toolbarAvailability(
   }
 }
 
-function canStartEditing({
-  actions,
-  message,
-  isTranslating,
-  startEditingMessage
-}: MessageMenuBarActionContext): boolean {
-  return !isTranslating && !!startEditingMessage && (actions.canEditMessage?.(message) ?? !!actions.editMessage)
-}
-
 function notifyCommandError(id: string, context: MessageMenuBarActionContext, error: unknown) {
   logger.error(`Message menu action failed: ${id}`, error as Error)
   context.actions.notifyError?.(formatErrorMessageWithPrefix(error, context.t('message.error.unknown')))
 }
 
-function registerCommand(id: string, run: (context: MessageMenuBarActionContext) => void | Promise<void>) {
-  messageMenuBarActionRegistry.registerCommand({ id, run })
-}
-
-function registerAction(descriptor: ActionDescriptor<MessageMenuBarActionContext>) {
-  messageMenuBarActionRegistry.registerAction(descriptor)
-}
-
-function registerToolbarAction(
-  descriptor: Omit<ActionDescriptor<MessageMenuBarActionContext>, 'order' | 'surface'> & {
+function toolbarItem(
+  descriptor: Omit<ActionDescriptor<MessageMenuState>, 'order' | 'surface'> & {
     id: MessageMenuBarButtonId
     renderToolbar?: MessageMenuBarToolbarRenderer
   }
@@ -168,11 +191,11 @@ function registerToolbarAction(
   if (renderToolbar) {
     toolbarRenderers.set(actionDescriptor.id, renderToolbar)
   }
-  registerAction({
+  return {
     ...actionDescriptor,
     order: toolbarOrder.get(actionDescriptor.id) ?? 0,
-    surface: 'toolbar'
-  })
+    surface: 'toolbar' as const
+  }
 }
 
 function getMessageCaptureRef(context: MessageMenuBarActionContext): RefObject<HTMLElement | null> {
@@ -236,449 +259,420 @@ function withLiveMessageParts(context: MessageMenuBarActionContext): MessageMenu
   }
 }
 
-registerCommand('message.copy', async ({ actions, messageParts, setCopied, t }) => {
-  const richContent = actions.copyRichContent ? createComposerRichClipboardContentFromParts(messageParts) : null
-  if (richContent) {
-    // Match the plain copy path's text/plain normalization; the private fragment
-    // keeps the original text so paste restoration stays lossless.
-    const plainText = removeTrailingDoubleSpaces(richContent.plainText.trimStart())
-    await actions.copyRichContent?.(
-      { ...richContent, plainText },
-      {
-        successMessage: t('message.copied')
-      }
-    )
-  } else {
-    await actions.copyText?.(removeTrailingDoubleSpaces(getComposerTextFromParts(messageParts).trimStart()), {
-      successMessage: t('message.copied')
-    })
-  }
-  setCopied(true)
-})
-
-registerCommand('message.readAloud', async ({ message, messageParts }) => {
-  const activeElement = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
-
-  await readMessageAloud({
-    messageId: message.id,
-    parts: messageParts,
-    ...(activeElement && {
-      focusOnClose: () => {
-        if (activeElement.isConnected) activeElement.focus()
-      }
-    })
-  })
-})
-
-registerCommand('message.edit', ({ message, startEditingMessage }) => {
-  startEditingMessage?.(message.id)
-})
-
-registerCommand('message.regenerate', async ({ actions, message }) => {
-  await actions.regenerateMessage?.(message.id)
-})
-
-registerCommand('message.delete', async ({ actions, message }) => {
-  await actions.abortMessageTranslation?.(message.id)
-  await actions.deleteMessage?.(message.id, {
-    modelName: getMessageListItemModelName(message) || undefined
-  })
-})
-
-registerCommand('message.abortTranslation', async ({ actions, message }) => {
-  await actions.abortMessageTranslation?.(message.id)
-})
-
-registerCommand('message.newBranch', async ({ actions, message, t }) => {
-  await actions.startMessageBranch?.(message.id)
-  actions.notifySuccess?.(t('chat.message.new.branch.created'))
-})
-registerCommand('message.forkSession', async ({ actions, message }) => {
-  await actions.forkSession?.run(message.id)
-})
-
-registerCommand('message.copyToNewTopic', async ({ actions, message, t }) => {
-  await actions.copyBranchToNewTopic?.(message.id)
-  actions.notifySuccess?.(t('chat.message.flow.copy_topic.created'))
-})
-
-registerCommand('message.multiSelect', ({ actions }) => {
-  actions.toggleMultiSelectMode?.(true)
-})
-
-registerCommand('message.saveFile', async ({ actions, mainTextContent, message }) => {
-  const fileName = dayjs(message.createdAt).format('YYYYMMDDHHmm') + '.md'
-  await actions.saveTextFile?.(fileName, mainTextContent)
-})
-
-registerCommand('message.saveKnowledge', async ({ actions, messageForExport }) => {
-  await actions.saveToKnowledge?.(messageForExport)
-})
-
-registerCommand('message.exportNotes', async ({ actions, messageForExport }) => {
-  await actions.exportToNotes?.(messageForExport)
-})
-
-registerCommand('message.copyPlainText', async ({ actions, messageForExport, t }) => {
-  const { messageToPlainText } = await import('@renderer/utils/export')
-  await actions.copyText?.(await messageToPlainText(messageForExport), {
-    successMessage: t('message.copy.success')
-  })
-})
-
-registerCommand('message.copyImage', async (context) => {
-  await withMessageCaptureLease(context, async () => {
-    const { exportService } = await import('@renderer/services/ExportService')
-    const messageContainerRef = getMessageCaptureRef(context)
-    await exportService.captureScrollableAsBlob(
-      messageContainerRef,
-      async (blob) => {
-        if (blob) {
-          await context.actions.copyImage?.(blob)
+const handlers: Record<string, (context: MessageMenuBarActionContext) => void | Promise<void>> = {
+  'message.copy': async ({ actions, messageParts, setCopied, t }) => {
+    const richContent = actions.copyRichContent ? createComposerRichClipboardContentFromParts(messageParts) : null
+    if (richContent) {
+      // Match the plain copy path's text/plain normalization; the private fragment
+      // keeps the original text so paste restoration stays lossless.
+      const plainText = removeTrailingDoubleSpaces(richContent.plainText.trimStart())
+      await actions.copyRichContent?.(
+        { ...richContent, plainText },
+        {
+          successMessage: t('message.copied')
         }
-      },
-      CHAT_CAPTURE_BACKDROP_VARIABLE
-    )
-  })
-})
-
-registerCommand('message.exportImage', async (context) => {
-  await withMessageCaptureLease(context, async () => {
-    const { exportService, getMessageTitle } = await import('@renderer/services/ExportService')
-    const imageData = await exportService.captureScrollableAsDataUrl(
-      getMessageCaptureRef(context),
-      CHAT_CAPTURE_BACKDROP_VARIABLE
-    )
-    const title = await getMessageTitle(context.messageForExport)
-    if (!title || !imageData || !context.actions.saveImage) {
-      context.actions.notifyError?.(context.t('message.error.unknown'))
-      return
-    }
-
-    // The title derives from message content (e.g. leading `**bold**` markup);
-    // an unsanitized name pre-fills the save dialog with Windows-reserved
-    // characters and disables its Save button. Mirrors the topic image export.
-    const success = await context.actions.saveImage(removeSpecialCharactersForFileName(title), imageData)
-    if (success) {
-      context.actions.notifySuccess?.(context.t('chat.topics.export.image_saved'))
+      )
     } else {
-      context.actions.notifyError?.(context.t('message.error.unknown'))
+      await actions.copyText?.(removeTrailingDoubleSpaces(getComposerTextFromParts(messageParts).trimStart()), {
+        successMessage: t('message.copied')
+      })
     }
-  })
-})
+    setCopied(true)
+  },
+  'message.readAloud': async ({ message, messageParts }) => {
+    const activeElement = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
 
-registerCommand('message.exportMarkdown', async ({ actions, messageForExport }) => {
-  await actions.exportMessageAsMarkdown?.(messageForExport)
-})
+    await readMessageAloud({
+      messageId: message.id,
+      parts: messageParts,
+      ...(activeElement && {
+        focusOnClose: () => {
+          if (activeElement.isConnected) activeElement.focus()
+        }
+      })
+    })
+  },
+  'message.edit': ({ message, startEditingMessage }) => {
+    startEditingMessage?.(message.id)
+  },
+  'message.regenerate': async ({ actions, message }) => {
+    await actions.regenerateMessage?.(message.id)
+  },
+  'message.delete': async ({ actions, message }) => {
+    await actions.abortMessageTranslation?.(message.id)
+    await actions.deleteMessage?.(message.id, {
+      modelName: getMessageListItemModelName(message) || undefined
+    })
+  },
+  'message.abortTranslation': async ({ actions, message }) => {
+    await actions.abortMessageTranslation?.(message.id)
+  },
+  'message.newBranch': async ({ actions, message, t }) => {
+    await actions.startMessageBranch?.(message.id)
+    actions.notifySuccess?.(t('chat.message.new.branch.created'))
+  },
+  'message.forkSession': async ({ actions, message }) => {
+    await actions.forkSession?.run(message.id)
+  },
+  'message.copyToNewTopic': async ({ actions, message, t }) => {
+    await actions.copyBranchToNewTopic?.(message.id)
+    actions.notifySuccess?.(t('chat.message.flow.copy_topic.created'))
+  },
+  'message.multiSelect': ({ actions }) => {
+    actions.toggleMultiSelectMode?.(true)
+  },
+  'message.saveFile': async ({ actions, mainTextContent, message }) => {
+    const fileName = dayjs(message.createdAt).format('YYYYMMDDHHmm') + '.md'
+    await actions.saveTextFile?.(fileName, mainTextContent)
+  },
+  'message.saveKnowledge': async ({ actions, messageForExport }) => {
+    await actions.saveToKnowledge?.(messageForExport)
+  },
+  'message.exportNotes': async ({ actions, messageForExport }) => {
+    await actions.exportToNotes?.(messageForExport)
+  },
+  'message.copyPlainText': async ({ actions, messageForExport, t }) => {
+    const { messageToPlainText } = await import('@renderer/utils/export')
+    await actions.copyText?.(await messageToPlainText(messageForExport), {
+      successMessage: t('message.copy.success')
+    })
+  },
+  'message.copyImage': async (context) => {
+    await withMessageCaptureLease(context, async () => {
+      const { exportService } = await import('@renderer/services/ExportService')
+      const messageContainerRef = getMessageCaptureRef(context)
+      await exportService.captureScrollableAsBlob(
+        messageContainerRef,
+        async (blob) => {
+          if (blob) {
+            await context.actions.copyImage?.(blob)
+          }
+        },
+        CHAT_CAPTURE_BACKDROP_VARIABLE
+      )
+    })
+  },
+  'message.exportImage': async (context) => {
+    await withMessageCaptureLease(context, async () => {
+      const { exportService, getMessageTitle } = await import('@renderer/services/ExportService')
+      const imageData = await exportService.captureScrollableAsDataUrl(
+        getMessageCaptureRef(context),
+        CHAT_CAPTURE_BACKDROP_VARIABLE
+      )
+      const title = await getMessageTitle(context.messageForExport)
+      if (!title || !imageData || !context.actions.saveImage) {
+        context.actions.notifyError?.(context.t('message.error.unknown'))
+        return
+      }
 
-registerCommand('message.exportMarkdownReason', async ({ actions, messageForExport }) => {
-  await actions.exportMessageAsMarkdown?.(messageForExport, true)
-})
-
-registerCommand('message.exportWord', async ({ actions, messageForExport }) => {
-  const { getMessageTitle, messageToMarkdown } = await import('@renderer/services/ExportService')
-  const markdown = await messageToMarkdown(messageForExport)
-  const title = await getMessageTitle(messageForExport)
-  await actions.exportToWord?.(markdown, title)
-})
-
-registerCommand('message.exportNotion', async ({ actions, messageForExport }) => {
-  await actions.exportToNotion?.(messageForExport)
-})
-
-registerCommand('message.exportYuque', async ({ actions, messageForExport }) => {
-  await actions.exportToYuque?.(messageForExport)
-})
-
-registerCommand('message.exportObsidian', async ({ actions, messageForExport }) => {
-  await actions.exportToObsidian?.(messageForExport)
-})
-
-registerCommand('message.exportJoplin', async ({ actions, messageForExport }) => {
-  await actions.exportToJoplin?.(messageForExport)
-})
-
-registerCommand('message.exportSiyuan', async ({ actions, messageForExport }) => {
-  await actions.exportToSiyuan?.(messageForExport)
-})
-
-registerCommand('message.useful', ({ message, onSelectContext }) => {
-  onSelectContext?.(message.id)
-})
-
-registerToolbarAction({
-  id: 'user-edit',
-  commandId: 'message.edit',
-  label: ({ t, actions }) => actions.editLabel ?? t('common.edit'),
-  icon: <EditIcon size={15} />,
-  availability: toolbarAvailability('user-edit', (context) => context.isUserMessage && canStartEditing(context))
-})
-
-registerToolbarAction({
-  id: 'copy',
-  commandId: 'message.copy',
-  label: ({ t }) => t('common.copy'),
-  icon: ({ copied }) => (copied ? <Check size={15} color="var(--primary)" /> : <CopyIcon size={15} />),
-  availability: toolbarAvailability('copy', ({ actions }) => !!actions.copyText)
-})
-
-registerToolbarAction({
-  id: 'read-aloud',
-  commandId: 'message.readAloud',
-  label: ({ t }) => t('chat.message.read_aloud.label'),
-  icon: <Volume2 className="size-4.5" strokeWidth={1.75} />,
-  availability: ({ isAssistantMessage, isProcessing, message, messageParts }) => {
-    const visible =
-      isAssistantMessage && message.status === 'success' && !isProcessing && hasTextParts(readLiveParts(messageParts))
-    return { visible, enabled: visible }
+      // The title derives from message content (e.g. leading `**bold**` markup);
+      // an unsanitized name pre-fills the save dialog with Windows-reserved
+      // characters and disables its Save button. Mirrors the topic image export.
+      const success = await context.actions.saveImage(removeSpecialCharactersForFileName(title), imageData)
+      if (success) {
+        context.actions.notifySuccess?.(context.t('chat.topics.export.image_saved'))
+      } else {
+        context.actions.notifyError?.(context.t('message.error.unknown'))
+      }
+    })
+  },
+  'message.exportMarkdown': async ({ actions, messageForExport }) => {
+    await actions.exportMessageAsMarkdown?.(messageForExport)
+  },
+  'message.exportMarkdownReason': async ({ actions, messageForExport }) => {
+    await actions.exportMessageAsMarkdown?.(messageForExport, true)
+  },
+  'message.exportWord': async ({ actions, messageForExport }) => {
+    const { getMessageTitle, messageToMarkdown } = await import('@renderer/services/ExportService')
+    const markdown = await messageToMarkdown(messageForExport)
+    const title = await getMessageTitle(messageForExport)
+    await actions.exportToWord?.(markdown, title)
+  },
+  'message.exportNotion': async ({ actions, messageForExport }) => {
+    await actions.exportToNotion?.(messageForExport)
+  },
+  'message.exportYuque': async ({ actions, messageForExport }) => {
+    await actions.exportToYuque?.(messageForExport)
+  },
+  'message.exportObsidian': async ({ actions, messageForExport }) => {
+    await actions.exportToObsidian?.(messageForExport)
+  },
+  'message.exportJoplin': async ({ actions, messageForExport }) => {
+    await actions.exportToJoplin?.(messageForExport)
+  },
+  'message.exportSiyuan': async ({ actions, messageForExport }) => {
+    await actions.exportToSiyuan?.(messageForExport)
+  },
+  'message.useful': ({ message, onSelectContext }) => {
+    onSelectContext?.(message.id)
   }
-})
-
-registerToolbarAction({
-  id: 'assistant-regenerate',
-  commandId: 'message.regenerate',
-  label: ({ t }) => t('common.regenerate'),
-  icon: <RefreshIcon size={15} />,
-  availability: toolbarAvailability(
-    'assistant-regenerate',
-    ({ actions, isAssistantMessage, isUserMessage }) =>
-      (isAssistantMessage || isUserMessage) && !!actions.regenerateMessage
-  )
-})
-
-registerToolbarAction({
-  id: 'assistant-mention-model',
-  renderToolbar: renderModelPickerToolbarAction,
-  label: ({ t }) => t('message.mention.title'),
-  icon: <AtSign size={15} />,
-  availability: toolbarAvailability(
-    'assistant-mention-model',
-    ({ actions, isAssistantMessage }) => isAssistantMessage && !!actions.renderRegenerateModelPicker
-  )
-})
-
-registerToolbarAction({
-  id: 'translate',
-  renderToolbar: renderTranslateToolbarAction,
-  commandId: 'message.abortTranslation',
-  label: ({ t }) => t('chat.translate'),
-  icon: ({ isTranslating }) => (isTranslating ? <CirclePause size={15} /> : <Languages size={15} />),
-  availability: (context) => {
-    const canTranslate =
-      !!context.actions.translateMessage &&
-      (context.translateLanguages.length > 0 || !!context.actions.requestTranslationLanguages)
-    const canCopyTranslation = context.hasTranslationBlocks && !!context.actions.copyText
-    const canRemoveTranslation = context.hasTranslationBlocks && !!context.actions.removeMessageTranslation
-    const canAbortTranslation = context.isTranslating && !!context.actions.abortMessageTranslation
-    const visible =
-      !context.isUserMessage && (canTranslate || canCopyTranslation || canRemoveTranslation || canAbortTranslation)
-
-    return {
-      visible,
-      enabled:
-        visible &&
-        (context.isTranslating ? canAbortTranslation : canTranslate || canCopyTranslation || canRemoveTranslation)
+}
+export const messageCommandIds = [...Object.keys(handlers), 'agent.session.fork']
+const items: ActionDescriptor<MessageMenuState>[] = [
+  toolbarItem({
+    id: 'user-edit',
+    commandId: 'message.edit',
+    label: ({ t, editLabel }) => editLabel ?? t('common.edit'),
+    icon: <EditIcon size={15} />,
+    availability: toolbarAvailability('user-edit', (context) => context.isUserMessage && context.canEdit)
+  }),
+  toolbarItem({
+    id: 'copy',
+    commandId: 'message.copy',
+    label: ({ t }) => t('common.copy'),
+    icon: ({ copied }) => (copied ? <Check size={15} color="var(--primary)" /> : <CopyIcon size={15} />),
+    availability: toolbarAvailability('copy', ({ has }) => has('copyText'))
+  }),
+  toolbarItem({
+    id: 'read-aloud',
+    commandId: 'message.readAloud',
+    label: ({ t }) => t('chat.message.read_aloud.label'),
+    icon: <Volume2 className="size-4.5" strokeWidth={1.75} />,
+    availability: ({ isAssistantMessage, isProcessing, message, messageParts }) => {
+      const visible =
+        isAssistantMessage && message.status === 'success' && !isProcessing && hasTextParts(readLiveParts(messageParts))
+      return { visible, enabled: visible }
     }
+  }),
+  toolbarItem({
+    id: 'assistant-regenerate',
+    commandId: 'message.regenerate',
+    label: ({ t }) => t('common.regenerate'),
+    icon: <RefreshIcon size={15} />,
+    availability: toolbarAvailability(
+      'assistant-regenerate',
+      ({ has, isAssistantMessage, isUserMessage }) => (isAssistantMessage || isUserMessage) && has('regenerateMessage')
+    )
+  }),
+  toolbarItem({
+    id: 'assistant-mention-model',
+    renderToolbar: renderModelPickerToolbarAction,
+    label: ({ t }) => t('message.mention.title'),
+    icon: <AtSign size={15} />,
+    availability: toolbarAvailability(
+      'assistant-mention-model',
+      ({ has, isAssistantMessage }) => isAssistantMessage && has('renderRegenerateModelPicker')
+    )
+  }),
+  toolbarItem({
+    id: 'translate',
+    renderToolbar: renderTranslateToolbarAction,
+    commandId: 'message.abortTranslation',
+    label: ({ t }) => t('chat.translate'),
+    icon: ({ isTranslating }) => (isTranslating ? <CirclePause size={15} /> : <Languages size={15} />),
+    availability: (context) => {
+      const canTranslate =
+        context.has('translateMessage') &&
+        (context.translateLanguages.length > 0 || context.has('requestTranslationLanguages'))
+      const canCopyTranslation = context.hasTranslationBlocks && context.has('copyText')
+      const canRemoveTranslation = context.hasTranslationBlocks && context.has('removeMessageTranslation')
+      const canAbortTranslation = context.isTranslating && context.has('abortMessageTranslation')
+      const visible =
+        !context.isUserMessage && (canTranslate || canCopyTranslation || canRemoveTranslation || canAbortTranslation)
+
+      return {
+        visible,
+        enabled:
+          visible &&
+          (context.isTranslating ? canAbortTranslation : canTranslate || canCopyTranslation || canRemoveTranslation)
+      }
+    }
+  }),
+  toolbarItem({
+    id: 'useful',
+    commandId: 'message.useful',
+    label: ({ t }) => t('chat.message.useful.label'),
+    icon: ({ isSelectedForContext }) =>
+      isSelectedForContext ? <ThumbsUp size={17.5} fill="var(--primary)" strokeWidth={0} /> : <ThumbsUp size={15} />,
+    availability: toolbarAvailability(
+      'useful',
+      ({ has, isAssistantMessage, isGrouped }) => isAssistantMessage && !!isGrouped && has('setActiveBranch')
+    )
+  }),
+  toolbarItem({
+    id: 'notes',
+    commandId: 'message.exportNotes',
+    label: ({ t }) => t('notes.save'),
+    icon: <NotebookPen size={15} />,
+    availability: toolbarAvailability(
+      'notes',
+      ({ has, isAssistantMessage }) => isAssistantMessage && has('exportToNotes')
+    )
+  }),
+  toolbarItem({
+    id: 'delete',
+    renderToolbar: renderDeleteToolbarAction,
+    commandId: 'message.delete',
+    label: ({ t }) => t('common.delete'),
+    icon: <DeleteIcon size={15} />,
+    availability: ({ has, isProcessing, deleteAvailability, t }) => {
+      const visible = has('deleteMessage')
+      const reason = getMessageDeleteUnavailableText(
+        deleteAvailability.enabled ? (isProcessing ? 'generating' : undefined) : deleteAvailability.reason,
+        t
+      )
+      return {
+        visible,
+        enabled: visible && !isProcessing && deleteAvailability.enabled,
+        reason
+      }
+    }
+  }),
+  toolbarItem({
+    id: 'more-menu',
+    renderToolbar: renderMoreMenuToolbarAction,
+    label: ({ t }) => t('chat.message.more'),
+    icon: <Menu size={19} />,
+    availability: toolbarAvailability('more-menu', ({ isUserMessage }) => !isUserMessage)
+  }),
+  {
+    id: 'edit',
+    commandId: 'message.edit',
+    label: ({ t, editLabel }) => editLabel ?? t('common.edit'),
+    icon: <FilePenLine size={15} />,
+    group: 'write',
+    order: 10,
+    surface: 'menu',
+    availability: (context) =>
+      context.isEditable && (context.isUserMessage || context.isAssistantMessage) && context.canEdit
+  },
+  {
+    id: 'new-branch',
+    commandId: 'message.newBranch',
+    label: ({ t }) => t('chat.message.new.branch.label'),
+    icon: <Split size={15} />,
+    group: 'write',
+    order: 20,
+    surface: 'menu',
+    availability: ({ has, isAssistantMessage }) => {
+      if (!has('startMessageBranch') || !isAssistantMessage) return false
+      return true
+    }
+  },
+  {
+    id: 'fork-session',
+    commandId: 'message.forkSession',
+    label: ({ forkLabel }) => forkLabel ?? '',
+    icon: <Split size={15} />,
+    group: 'write',
+    order: 22,
+    surface: 'menu',
+    availability: ({ forkAvailability }) => forkAvailability
+  },
+  {
+    id: 'copy-to-new-topic',
+    commandId: 'message.copyToNewTopic',
+    label: ({ t }) => t('chat.message.flow.copy_topic.label'),
+    icon: <CopyPlus size={15} />,
+    group: 'write',
+    order: 25,
+    surface: 'menu',
+    availability: ({ has, isAssistantMessage }) => has('copyBranchToNewTopic') && isAssistantMessage
+  },
+  {
+    id: 'multi-select',
+    commandId: 'message.multiSelect',
+    label: ({ t }) => t('chat.multiple.select.label'),
+    icon: <ListChecks size={15} />,
+    group: 'write',
+    order: 30,
+    surface: 'menu',
+    availability: ({ has, isProcessing, selectionEnabled }) => ({
+      visible: !!selectionEnabled && has('toggleMultiSelectMode'),
+      enabled: !isProcessing
+    })
+  },
+  {
+    id: 'save',
+    label: ({ t }) => t('chat.save.label'),
+    icon: <Save size={15} />,
+    group: 'save',
+    order: 100,
+    surface: 'menu',
+    children: [
+      {
+        id: 'save.file',
+        commandId: 'message.saveFile',
+        label: ({ t }) => t('chat.save.file.title'),
+        order: 10,
+        availability: ({ has }) => has('saveTextFile')
+      },
+      {
+        id: 'save.notes',
+        commandId: 'message.exportNotes',
+        label: ({ t }) => t('notes.save'),
+        order: 20,
+        availability: ({ has, isAssistantMessage }) => isAssistantMessage && has('exportToNotes')
+      },
+      {
+        id: 'save.knowledge',
+        commandId: 'message.saveKnowledge',
+        label: ({ t }) => t('chat.save.knowledge.title'),
+        order: 30,
+        availability: ({ has }) => has('saveToKnowledge')
+      }
+    ]
+  },
+  {
+    id: 'export',
+    label: ({ t }) => t('chat.topics.export.title'),
+    icon: <Upload size={15} />,
+    group: 'export',
+    order: 200,
+    surface: 'menu',
+    children: [
+      {
+        id: 'export.image',
+        commandId: 'message.exportImage',
+        label: ({ t }) => t('chat.topics.export.image'),
+        group: 'file',
+        order: 10,
+        availability: ({ has, menuConfig }) => menuConfig.exportMenuOptions.image && has('saveImage')
+      },
+      ...messageExportTargets.map(({ target, commandId, labelKey, group, option, action }, index) => ({
+        id: `export.${target}`,
+        commandId,
+        label: ({ t }: MessageMenuState) => t(labelKey),
+        group,
+        order: (index + 2) * 10,
+        availability: ({ has, menuConfig }: MessageMenuState) => menuConfig.exportMenuOptions[option] && has(action)
+      })),
+      {
+        id: 'export.copy-plain-text',
+        commandId: 'message.copyPlainText',
+        label: ({ t }) => t('chat.topics.copy.plain_text'),
+        group: 'copy',
+        order: 100,
+        availability: ({ has, menuConfig }) => menuConfig.exportMenuOptions.plain_text && has('copyText')
+      },
+      {
+        id: 'export.copy-image',
+        commandId: 'message.copyImage',
+        label: ({ t }) => t('chat.topics.copy.image'),
+        group: 'copy',
+        order: 110,
+        availability: ({ has, menuConfig }) => menuConfig.exportMenuOptions.image && has('copyImage')
+      }
+    ]
   }
-})
+]
 
-registerToolbarAction({
-  id: 'useful',
-  commandId: 'message.useful',
-  label: ({ t }) => t('chat.message.useful.label'),
-  icon: ({ isSelectedForContext }) =>
-    isSelectedForContext ? <ThumbsUp size={17.5} fill="var(--primary)" strokeWidth={0} /> : <ThumbsUp size={15} />,
-  availability: toolbarAvailability(
-    'useful',
-    ({ actions, isAssistantMessage, isGrouped }) => isAssistantMessage && !!isGrouped && !!actions.setActiveBranch
-  )
-})
+const allowedCommand = indexMenuItems(items)
 
-registerToolbarAction({
-  id: 'notes',
-  commandId: 'message.exportNotes',
-  label: ({ t }) => t('notes.save'),
-  icon: <NotebookPen size={15} />,
-  availability: toolbarAvailability(
-    'notes',
-    ({ actions, isAssistantMessage }) => isAssistantMessage && !!actions.exportToNotes
-  )
-})
-
-registerToolbarAction({
-  id: 'delete',
-  renderToolbar: renderDeleteToolbarAction,
-  commandId: 'message.delete',
-  label: ({ t }) => t('common.delete'),
-  icon: <DeleteIcon size={15} />,
-  confirm: ({ menuConfig, t }) =>
-    menuConfig.confirmDeleteMessage
+export function resolveMessageInvocation(context: MessageMenuBarActionContext, id: string, args: unknown) {
+  if (typeof args !== 'string' || allowedCommand(args, messageMenuState(context)) !== id) return
+  const { menuConfig, t } = context
+  const confirm =
+    id === 'message.delete' && menuConfig.confirmDeleteMessage
       ? {
           title: t('message.message.delete.content'),
           confirmText: t('common.delete'),
+          cancelText: t('common.cancel'),
           destructive: true
         }
-      : undefined,
-  availability: ({ actions, isProcessing, message, t }) => {
-    const visible = !!actions.deleteMessage
-    const deleteAvailability = actions.getMessageDeleteAvailability?.(message.id) ?? { enabled: true }
-    const reason = getMessageDeleteUnavailableText(
-      deleteAvailability.enabled ? (isProcessing ? 'generating' : undefined) : deleteAvailability.reason,
-      t
-    )
-    return {
-      visible,
-      enabled: visible && !isProcessing && deleteAvailability.enabled,
-      reason
-    }
-  }
-})
-
-registerToolbarAction({
-  id: 'more-menu',
-  renderToolbar: renderMoreMenuToolbarAction,
-  label: ({ t }) => t('chat.message.more'),
-  icon: <Menu size={19} />,
-  availability: toolbarAvailability('more-menu', ({ isUserMessage }) => !isUserMessage)
-})
-
-registerAction({
-  id: 'edit',
-  commandId: 'message.edit',
-  label: ({ t, actions }) => actions.editLabel ?? t('common.edit'),
-  icon: <FilePenLine size={15} />,
-  group: 'write',
-  order: 10,
-  surface: 'menu',
-  availability: (context) =>
-    context.isEditable && (context.isUserMessage || context.isAssistantMessage) && canStartEditing(context)
-})
-
-registerAction({
-  id: 'new-branch',
-  commandId: 'message.newBranch',
-  label: ({ t }) => t('chat.message.new.branch.label'),
-  icon: <Split size={15} />,
-  group: 'write',
-  order: 20,
-  surface: 'menu',
-  availability: ({ actions, isAssistantMessage }) => {
-    if (!actions.startMessageBranch || !isAssistantMessage) return false
-    return true
-  }
-})
-
-registerAction({
-  id: 'fork-session',
-  commandId: 'message.forkSession',
-  label: ({ actions }) => actions.forkSession?.label ?? '',
-  icon: <Split size={15} />,
-  group: 'write',
-  order: 22,
-  surface: 'menu',
-  availability: ({ actions, message }) => actions.forkSession?.availability(message) ?? false
-})
-
-registerAction({
-  id: 'copy-to-new-topic',
-  commandId: 'message.copyToNewTopic',
-  label: ({ t }) => t('chat.message.flow.copy_topic.label'),
-  icon: <CopyPlus size={15} />,
-  group: 'write',
-  order: 25,
-  surface: 'menu',
-  availability: ({ actions, isAssistantMessage }) => !!actions.copyBranchToNewTopic && isAssistantMessage
-})
-
-registerAction({
-  id: 'multi-select',
-  commandId: 'message.multiSelect',
-  label: ({ t }) => t('chat.multiple.select.label'),
-  icon: <ListChecks size={15} />,
-  group: 'write',
-  order: 30,
-  surface: 'menu',
-  availability: ({ actions, isProcessing, selection }) => ({
-    visible: !!selection?.enabled && !!actions.toggleMultiSelectMode,
-    enabled: !isProcessing
-  })
-})
-
-registerAction({
-  id: 'save',
-  label: ({ t }) => t('chat.save.label'),
-  icon: <Save size={15} />,
-  group: 'save',
-  order: 100,
-  surface: 'menu',
-  children: [
-    {
-      id: 'save.file',
-      commandId: 'message.saveFile',
-      label: ({ t }) => t('chat.save.file.title'),
-      order: 10,
-      availability: ({ actions }) => !!actions.saveTextFile
-    },
-    {
-      id: 'save.notes',
-      commandId: 'message.exportNotes',
-      label: ({ t }) => t('notes.save'),
-      order: 20,
-      availability: ({ actions, isAssistantMessage }) => isAssistantMessage && !!actions.exportToNotes
-    },
-    {
-      id: 'save.knowledge',
-      commandId: 'message.saveKnowledge',
-      label: ({ t }) => t('chat.save.knowledge.title'),
-      order: 30,
-      availability: ({ actions }) => !!actions.saveToKnowledge
-    }
-  ]
-})
-
-registerAction({
-  id: 'export',
-  label: ({ t }) => t('chat.topics.export.title'),
-  icon: <Upload size={15} />,
-  group: 'export',
-  order: 200,
-  surface: 'menu',
-  children: [
-    {
-      id: 'export.image',
-      commandId: 'message.exportImage',
-      label: ({ t }) => t('chat.topics.export.image'),
-      group: 'file',
-      order: 10,
-      availability: ({ actions, menuConfig }) => menuConfig.exportMenuOptions.image && !!actions.saveImage
-    },
-    ...messageExportTargets.map(({ target, commandId, labelKey, group, option, action }, index) => ({
-      id: `export.${target}`,
-      commandId,
-      label: ({ t }: MessageMenuBarActionContext) => t(labelKey),
-      group,
-      order: (index + 2) * 10,
-      availability: ({ actions, menuConfig }: MessageMenuBarActionContext) =>
-        menuConfig.exportMenuOptions[option] && !!actions[action]
-    })),
-    {
-      id: 'export.copy-plain-text',
-      commandId: 'message.copyPlainText',
-      label: ({ t }) => t('chat.topics.copy.plain_text'),
-      group: 'copy',
-      order: 100,
-      availability: ({ actions, menuConfig }) => menuConfig.exportMenuOptions.plain_text && !!actions.copyText
-    },
-    {
-      id: 'export.copy-image',
-      commandId: 'message.copyImage',
-      label: ({ t }) => t('chat.topics.copy.image'),
-      group: 'copy',
-      order: 110,
-      availability: ({ actions, menuConfig }) => menuConfig.exportMenuOptions.image && !!actions.copyImage
-    }
-  ]
-})
+      : undefined
+  return { confirm, run: () => executeMessageMenuBarAction(args, context) }
+}
 
 export function resolveMessageMenuBarTranslationItems(
   context: MessageMenuBarActionContext
@@ -772,14 +766,14 @@ export function resolveMessageMenuBarTranslationItems(
   ]
 }
 
-function matchesMenuSurface(descriptor: ActionDescriptor<MessageMenuBarActionContext>): boolean {
+function matchesMenuSurface(descriptor: ActionDescriptor<MessageMenuState>): boolean {
   if (!descriptor.surface) return true
   return Array.isArray(descriptor.surface) ? descriptor.surface.includes('menu') : descriptor.surface === 'menu'
 }
 
 function isDescriptorAvailabilityVisible(
-  availability: ActionDescriptor<MessageMenuBarActionContext>['availability'],
-  context: MessageMenuBarActionContext
+  availability: ActionDescriptor<MessageMenuState>['availability'],
+  context: MessageMenuState
 ): boolean {
   if (!availability) return true
   const resolved = typeof availability === 'function' ? availability(context) : availability
@@ -788,10 +782,7 @@ function isDescriptorAvailabilityVisible(
   return resolved.visible ?? true
 }
 
-function isMenuDescriptorVisible(
-  descriptor: ActionDescriptor<MessageMenuBarActionContext>,
-  context: MessageMenuBarActionContext
-): boolean {
+function isMenuDescriptorVisible(descriptor: ActionDescriptor<MessageMenuState>, context: MessageMenuState): boolean {
   if (!matchesMenuSurface(descriptor) || !isDescriptorAvailabilityVisible(descriptor.availability, context)) {
     return false
   }
@@ -802,7 +793,8 @@ function isMenuDescriptorVisible(
 }
 
 export function hasMessageMenuBarMenuActions(context: MessageMenuBarActionContext): boolean {
-  return messageMenuBarActionRegistry.listActions().some((descriptor) => isMenuDescriptorVisible(descriptor, context))
+  const state = messageMenuState(context)
+  return items.some((descriptor) => isMenuDescriptorVisible(descriptor, state))
 }
 
 export function hasMessageMenuBarTranslationItems(context: MessageMenuBarActionContext): boolean {
@@ -819,16 +811,16 @@ export function hasMessageMenuBarTranslationItems(context: MessageMenuBarActionC
 export function resolveMessageMenuBarToolbarActions(
   context: MessageMenuBarActionContext
 ): MessageMenuBarResolvedToolbarAction[] {
-  return messageMenuBarActionRegistry.resolve(context, 'toolbar').map((action) => {
+  return projectMenu(items, messageMenuState(context), 'toolbar').map((action) => {
     const renderToolbar = toolbarRenderers.get(action.id)
     return renderToolbar ? { ...action, renderToolbar } : action
   })
 }
 
 export function resolveMessageMenuBarMenuActions(context: MessageMenuBarActionContext): MessageMenuBarResolvedAction[] {
-  return messageMenuBarActionRegistry
-    .resolve(context, 'menu')
-    .filter((action) => !!action.commandId || action.children.length > 0)
+  return projectMenu(items, messageMenuState(context), 'menu').filter(
+    (action) => !!action.commandId || action.children.length > 0
+  )
 }
 
 export async function executeMessageMenuBarAction(
@@ -836,7 +828,11 @@ export async function executeMessageMenuBarAction(
   context: MessageMenuBarActionContext
 ): Promise<boolean> {
   try {
-    return await messageMenuBarActionRegistry.execute(actionId, withLiveMessageParts(context))
+    const live = withLiveMessageParts(context)
+    const command = allowedCommand(actionId, messageMenuState(live))
+    if (!command || !Object.hasOwn(handlers, command)) return false
+    await handlers[command](live)
+    return true
   } catch (error) {
     notifyCommandError(actionId, context, error)
     return false

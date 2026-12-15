@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Tooltip } from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
-import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/actions/actionMenuItems'
+import { bindMenu } from '@renderer/components/chat/actions/bindMenu'
 import { archiveAgentSessionsPopup } from '@renderer/components/chat/archiveAgentSessionsPopup'
 import {
   deleteConversationOwnerPopup,
@@ -55,6 +55,7 @@ import { useOptimisticResourceName } from '@renderer/hooks/useOptimisticResource
 import { usePins } from '@renderer/hooks/usePins'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import { useWindowFrame } from '@renderer/hooks/useWindowFrame'
+import { useRetainWorkspaceEnvironmentCatalogs } from '@renderer/hooks/useWorkspaceEnvironmentCatalog'
 import { ipcApi } from '@renderer/ipc'
 import type { AgentSessionExportOptions } from '@renderer/services/agentSessionExport'
 import {
@@ -1925,11 +1926,14 @@ const Sessions = ({
           sidebarPinned: sidebarAgentFavoriteIdSet.has(agentId),
           t
         }
-        const actions = resolveAgentGroupActions(actionContext)
-
-        return actionsToCommandMenuExtraItems(actions, (action) => {
-          void executeAgentGroupAction(action, actionContext)
-        })
+        return bindMenu(
+          'agent.group.context',
+          { agentId },
+          () => resolveAgentGroupActions(actionContext),
+          (action) => {
+            void executeAgentGroupAction(action, actionContext)
+          }
+        )
       }
 
       if (displayMode !== 'workdir') return null
@@ -1953,11 +1957,14 @@ const Sessions = ({
         t,
         workdirPath
       }
-      const actions = resolveWorkdirGroupActions(actionContext)
-
-      return actionsToCommandMenuExtraItems(actions, (action) => {
-        void executeWorkdirGroupAction(action, actionContext)
-      })
+      return bindMenu(
+        'workspace.group.context',
+        { resourceId: group.id },
+        () => resolveWorkdirGroupActions(actionContext),
+        (action) => {
+          void executeWorkdirGroupAction(action, actionContext)
+        }
+      )
     },
     [
       agentById,
@@ -2005,6 +2012,16 @@ const Sessions = ({
     () => (metadataLoading ? [] : filteredGroupedSessions),
     [filteredGroupedSessions, metadataLoading]
   )
+  const workspaceIds = useMemo(
+    () =>
+      new Set(
+        visibleGroupedSessions
+          .filter((session) => session.workspace?.type === 'user')
+          .map((session) => session.workspaceId)
+      ),
+    [visibleGroupedSessions]
+  )
+  useRetainWorkspaceEnvironmentCatalogs(workspaceIds)
   const listStatus = listError
     ? 'error'
     : listLoading && visibleGroupedSessions.length === 0
@@ -2037,7 +2054,7 @@ const Sessions = ({
       getSectionHeaderAction={getSectionHeaderAction}
       getGroupHeaderAction={getGroupHeaderAction}
       hasGroupHeaderContextMenu={hasGroupHeaderContextMenu}
-      getGroupHeaderContextMenu={getGroupHeaderContextMenu}
+      getGroupHeaderMenu={getGroupHeaderContextMenu}
       getGroupHeaderLabelSuffix={getGroupHeaderLabelSuffix}
       getGroupHeaderIcon={getGroupHeaderIcon}
       isGroupHeaderIconVisible={isGroupHeaderIconVisible}

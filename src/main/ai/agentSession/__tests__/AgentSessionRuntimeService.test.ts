@@ -704,6 +704,7 @@ describe('AgentSessionRuntimeService', () => {
           close: mocks.closeWarmSession
         }
       if (name === 'AnalyticsService') return { trackTokenUsage: mocks.trackTokenUsage }
+      if (name === 'PluginRegistryService') return defaultServiceInstances.PluginRegistryService
       if (name === 'WindowManager') return { ...defaultServiceInstances.WindowManager, getWindow: mocks.getWindow }
       if (name === 'IpcApiService') return { broadcast: mocks.broadcast, send: vi.fn(), broadcastToType: vi.fn() }
       if (name === 'ComposerFollowupQueueService') return defaultServiceInstances.ComposerFollowupQueueService

@@ -42,7 +42,7 @@ function EntryContextMenu({
   if (!items?.length) return <>{children}</>
 
   return (
-    <CommandContextMenu location="webcontents.context" extraItems={items} onOpenChange={onOpenChange}>
+    <CommandContextMenu location="resource.context" extraItems={items} onOpenChange={onOpenChange}>
       {children}
     </CommandContextMenu>
   )

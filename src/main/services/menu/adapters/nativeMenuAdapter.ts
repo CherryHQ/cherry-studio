@@ -17,6 +17,7 @@ export type NativeMenuItem =
   | {
       type: 'submenu'
       label: string
+      disabledReason?: string
       enabled?: boolean
       iconKey?: string
       children: NativeMenuItem[]
@@ -32,6 +33,7 @@ export type NativeMenuItem =
       type: 'custom'
       label: string
       enabled?: boolean
+      disabledReason?: string
       checked?: boolean
       accelerator?: string
       click: () => void
@@ -73,6 +75,7 @@ export const toElectronMenuTemplate = (
     if (item.type === 'custom') {
       return {
         label: item.label,
+        toolTip: item.disabledReason,
         type: item.checked === undefined ? 'normal' : 'checkbox',
         checked: item.checked,
         accelerator: item.accelerator,
@@ -85,6 +88,7 @@ export const toElectronMenuTemplate = (
       return {
         label: item.label,
         ...enabledOption(item.enabled),
+        toolTip: item.disabledReason,
         submenu: toElectronMenuTemplate(item.children, options)
       }
     }
@@ -92,6 +96,7 @@ export const toElectronMenuTemplate = (
     return {
       label: item.label,
       enabled: item.enabled,
+      toolTip: item.disabledReason,
       type: item.checked === undefined ? 'normal' : 'checkbox',
       checked: item.checked,
       accelerator: item.accelerator,

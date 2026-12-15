@@ -11,6 +11,7 @@ import { composerReplyDraftService } from '@renderer/services/ComposerReplyDraft
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
+import { isAgentSessionTopic, extractAgentSessionId } from '@shared/ai/agentSessionTopic'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 import { isHttpUrl } from '@shared/utils/url'
 
@@ -129,6 +130,7 @@ const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
 }) => {
   const { t } = useTranslation()
   const tabId = useCurrentTabId()
+  const sessionId = quoteTopicId && isAgentSessionTopic(quoteTopicId) ? extractAgentSessionId(quoteTopicId) : undefined
   const getReplyDestination = useCallback(
     () => composerReplyDraftService.getDestination(tabId, quoteTopicId),
     [quoteTopicId, tabId]
@@ -327,7 +329,10 @@ const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
           : undefined
       }
       isSavingNote={isSavingNote}>
-      <CommandContextMenu location="chat.message.context" getExtraItems={getExtraItems}>
+      <CommandContextMenu
+        location={sessionId ? 'agent.message.context' : 'chat.message.context'}
+        target={{ sessionId, topicId: quoteTopicId }}
+        getExtraItems={getExtraItems}>
         {children}
       </CommandContextMenu>
     </TextSelectionToolbar>

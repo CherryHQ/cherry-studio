@@ -1,34 +1,32 @@
 import type { ReactNode } from 'react'
-import { useCallback, useMemo } from 'react'
+import { useCallback } from 'react'
 
-import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
-import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
+import { CommandContextMenu } from '@renderer/components/command'
 import { useLongPressToContextMenu } from '@renderer/hooks/useLongPress'
 
 import { type ResourceListItemBase, useResourceListActions, useResourceListItemAccessors } from '../resourceList/base'
 import { useSessionHoverPreviewContextMenu } from '../resourceList/SessionHoverPreview'
-import { actionsToCommandMenuExtraItems } from './actionMenuItems'
-import type { ResolvedAction } from './actionTypes'
+import { bindMenu, menuEntries, type MenuCommandBinding } from './bindMenu'
+import type { ResolvedAction } from './menuPresentation'
+import { runConfirmed } from './useCommandView'
 
 type ResourceListActionContextMenuProps<T extends ResourceListItemBase, TActionContext = unknown> = {
   actions?: readonly ResolvedAction<TActionContext>[]
   getActions?: () => readonly ResolvedAction<TActionContext>[]
+  location?: 'topic.context' | 'agent.session.context' | 'resource.context'
+  target?: MenuCommandBinding['target']
+  overlay?: MenuCommandBinding['overlay']
+  commands?: MenuCommandBinding
   item: T
   children: ReactNode
-  onAction: (action: ResolvedAction<TActionContext>) => void | Promise<void>
+  onAction?: (action: ResolvedAction<TActionContext>) => void | Promise<void>
 }
 
-const EMPTY_ACTIONS: readonly ResolvedAction[] = []
-const EMPTY_EXTRA_ITEMS: readonly CommandContextMenuExtraItem[] = []
-
-/**
- * Resource-list (topics, agent sessions, …) row context menu, rendered through the
- * command system's CommandContextMenu so it honors the `menu.presentation_mode`
- * preference (Cherry vs Native). Actions map to extra items; an action's inline
- * confirm becomes a `ConfirmActionPopup` that runs the action in-dialog (a native
- * OS menu cannot host an inline dialog).
- */
 export function ResourceListActionContextMenu<T extends ResourceListItemBase, TActionContext = unknown>({
+  location = 'resource.context',
+  target,
+  overlay,
+  commands,
   actions,
   getActions,
   item,
@@ -39,41 +37,13 @@ export function ResourceListActionContextMenu<T extends ResourceListItemBase, TA
   const { getItemId } = useResourceListItemAccessors<T>()
   const onContextMenuOpenChange = useSessionHoverPreviewContextMenu(getItemId(item))
 
-  const runAction = useCallback(
-    async (action: ResolvedAction<TActionContext>) => {
-      if (!action.availability.enabled) return
-      const confirm = action.confirm
-      if (confirm) {
-        // Confirm gates a fallible action: ConfirmActionPopup runs it in-dialog and
-        // surfaces failures (toast + retry), so a rejected action is never silent.
-        await ConfirmActionPopup.show({
-          title: confirm.title,
-          content: confirm.description ?? confirm.content,
-          okText: confirm.confirmText,
-          cancelText: confirm.cancelText,
-          danger: confirm.destructive,
-          action: () => onAction(action)
-        })
-        return
-      }
-      await onAction(action)
-    },
-    [onAction]
-  )
-
-  const extraItems = useMemo(
-    () =>
-      actionsToCommandMenuExtraItems(
-        actions ?? (EMPTY_ACTIONS as readonly ResolvedAction<TActionContext>[]),
-        runAction
-      ),
-    [actions, runAction]
-  )
-  const getExtraItems = useCallback(
-    () => (getActions ? actionsToCommandMenuExtraItems(getActions(), runAction) : extraItems),
-    [extraItems, getActions, runAction]
-  )
-
+  const read = getActions ?? (() => actions ?? [])
+  const origin = target ?? { resourceId: getItemId(item) }
+  const binding = onAction
+    ? bindMenu(location, origin, read, async (action) => {
+        await runConfirmed(() => ({ confirm: action.confirm, run: () => onAction(action) }))
+      })
+    : menuEntries(location, origin, read, commands)
   // Set the active context-menu item on the right-click itself, not via `onOpenChange`:
   // open-change does not include the clicked row, while this wrapper fires for both
   // Cherry and native presentation modes.
@@ -87,11 +57,7 @@ export function ResourceListActionContextMenu<T extends ResourceListItemBase, TA
   const longPress = useLongPressToContextMenu()
 
   return (
-    <CommandContextMenu
-      location="webcontents.context"
-      onOpenChange={onContextMenuOpenChange}
-      extraItems={getActions ? EMPTY_EXTRA_ITEMS : extraItems}
-      getExtraItems={getActions ? getExtraItems : undefined}>
+    <CommandContextMenu {...binding} overlay={overlay} onOpenChange={onContextMenuOpenChange}>
       <span
         className="contents"
         onClickCapture={longPress.onClickCapture}

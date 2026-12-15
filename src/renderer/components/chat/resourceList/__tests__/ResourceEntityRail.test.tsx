@@ -3,9 +3,11 @@ import type { ReactNode } from 'react'
 import type * as ReactI18next from 'react-i18next'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
+import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
 import type * as CommandComponents from '@renderer/components/command'
+import { menuRegistryService } from '@renderer/services/command'
 
+import type { MenuCommandBinding } from '../../actions/bindMenu'
 import { ResourceEntityRail, type ResourceEntityRailItem } from '../ResourceEntityRail'
 
 const virtualListMocks = vi.hoisted(() => ({
@@ -21,13 +23,22 @@ vi.mock('@renderer/components/command', async (importOriginal) => {
   return {
     ...(await importOriginal<typeof CommandComponents>()),
     CommandContextMenu: ({ children }: { children: ReactNode }) => <>{children}</>,
-    CommandPopupMenu: ({ children, extraItems }: { children: ReactNode; extraItems?: readonly any[] }) => (
+    CommandPopupMenu: ({
+      children,
+      contributions,
+      target,
+      onCommand
+    }: MenuCommandBinding & { children: ReactNode }) => (
       <div>
         {children}
-        {extraItems?.map((item) => {
-          if (item.type !== 'item') return null
+        {menuRegistryService.resolve('resource.context', target, {}, contributions).items.map((item) => {
+          if (item.type !== 'command') return null
           return (
-            <button key={item.id} type="button" disabled={item.enabled === false} onClick={item.onSelect}>
+            <button
+              key={item.command}
+              type="button"
+              disabled={item.enabled === false}
+              onClick={() => onCommand(item.command, target, item.args)}>
               {item.label}
             </button>
           )

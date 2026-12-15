@@ -1,13 +1,10 @@
 import * as z from 'zod'
 
-import {
-  isValidPluginSettingKey,
-  MAX_PLUGIN_SETTING_KEY_LENGTH,
-  type PluginDescriptorSummary,
-  type PluginEventEnvelope
-} from '@cherrystudio/plugin-sdk'
-
 import { defineRoute } from '../define'
+
+// Storage keys include the settings namespace in the 512-character limit.
+const MAX_PLUGIN_SETTING_KEY_LENGTH = 512 - 'settings.'.length
+const reservedKeys = new Set(['__proto__', 'constructor', 'prototype'])
 
 const serializedPluginErrorSchema = z.object({
   code: z.string(),
@@ -130,7 +127,10 @@ export const localPluginCandidateSchema = z.object({
 export type LocalPluginPlacement = z.infer<typeof localPluginPlacementSchema>
 export type LocalPluginCandidate = z.infer<typeof localPluginCandidateSchema>
 
+const atomKey = { pluginId: z.string().min(1).max(128), key: z.string().min(1).max(500) }
 export const pluginRequestSchemas = {
+  'plugin.atom.read': defineRoute({ input: z.strictObject(atomKey), output: z.unknown() }),
+  'plugin.atom.write': defineRoute({ input: z.strictObject({ ...atomKey, value: z.unknown() }), output: z.void() }),
   'plugin.rpc.call': defineRoute({
     input: z
       .object({
@@ -148,6 +148,10 @@ export const pluginRequestSchemas = {
   'plugin.rpc.cancel': defineRoute({
     input: z.object({ callId: z.string().min(1).max(128) }).strict(),
     output: z.object({ cancelled: z.boolean() })
+  }),
+  'plugin.ui_manifest': defineRoute({
+    input: z.strictObject({ pluginId: z.string().min(1).max(128) }),
+    output: z.unknown()
   }),
   'plugin.list': defineRoute({
     input: z.void(),
@@ -214,7 +218,7 @@ export const pluginRequestSchemas = {
           .string()
           .min(1)
           .max(MAX_PLUGIN_SETTING_KEY_LENGTH)
-          .refine((key) => isValidPluginSettingKey(key), { message: 'Plugin setting key is reserved' }),
+          .refine((key) => !reservedKeys.has(key), { message: 'Plugin setting key is reserved' }),
         value: z.unknown()
       })
       .strict(),
@@ -228,7 +232,13 @@ export type PluginStorageClearedEvent = {
 }
 
 export type PluginEventSchemas = {
-  'plugin.event': PluginEventEnvelope
-  'plugin.state_changed': PluginDescriptorSummary
+  'plugin.event': {
+    readonly pluginId: string
+    readonly event: string
+    readonly payload: unknown
+    readonly scope?: Readonly<Record<string, string>>
+  }
+  'plugin.state_changed': Readonly<z.infer<typeof pluginDescriptorSummarySchema>>
+  'plugin.replacement_changed': { pluginId: string; enabled: boolean }
   'plugin.storage_cleared': PluginStorageClearedEvent
 }

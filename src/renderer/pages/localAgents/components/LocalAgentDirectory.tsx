@@ -519,7 +519,7 @@ export function LocalAgentDirectory({
                             />
                           )}
                           <CommandPopupMenu
-                            location="webcontents.context"
+                            location="resource.context"
                             extraItems={menuItems}
                             open={menuOpen}
                             onOpenChange={(open) =>
@@ -542,7 +542,7 @@ export function LocalAgentDirectory({
                     </div>
                   )
                   return hasMenu ? (
-                    <CommandContextMenu location="webcontents.context" extraItems={menuItems}>
+                    <CommandContextMenu location="resource.context" extraItems={menuItems}>
                       {row}
                     </CommandContextMenu>
                   ) : (

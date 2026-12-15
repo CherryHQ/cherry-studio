@@ -11,6 +11,7 @@ sources:
   - src/main/services/nativePopupMenu.ts
   - src/renderer/components/command
   - src/renderer/hooks/command
+  - src/renderer/services/command
   - src/renderer/utils/command.ts
 ---
 
@@ -45,11 +46,12 @@ command definition ──┬── optional keybinding ──▶ main or rendere
   `CommandFocusScope`. Main-process handlers live in `CommandService` and delegate
   to the service that owns the behavior.
 - `MENU_CONTRIBUTIONS` is a separate static declaration keyed by `CommandId`.
-  Renderer menus can also carry surface-local custom items that do not become
-  commands.
+  Renderer menus also accept dynamic domain entries and disposable plugin
+  contributions. A plugin command uses `plugin.<pluginId>.<id>` and can activate
+  its handler on first dispatch.
 
 The registry is the source of truth for command metadata, but shortcut persistence
-also has a generated Preference entry. Every command with a keybinding therefore
+also has a generated Preference entry. Every built-in command with a keybinding therefore
 has two intentionally different declarations:
 
 | Concern | Owner |
@@ -95,6 +97,7 @@ These modules are pure shared code: they import neither Electron nor React.
 | --- | --- |
 | `src/renderer/components/command/` | Providers, command-aware controls, context menus, and popup menus |
 | `src/renderer/hooks/command/` | Focus scope registry, handler registration, context keys, resolved command/menu state, and shortcut settings data |
+| `src/renderer/services/command/` | Per-window command, keybinding and menu registration, context key subscriptions and overlays |
 | `src/renderer/utils/command.ts` | Pure renderer display-state and shortcut-label helpers |
 | `packages/ui/src/components/primitives/keyboard-layer.tsx` | Generic UI interaction-layer lifecycle adapted to renderer command boundaries |
 

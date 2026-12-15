@@ -296,6 +296,9 @@ host never interprets the directory.
   `environmentId` points to the environment), and applies optional `entityWrites`
   (`created-environment`) through `applyEntityWriteIntentsTx` in one
   `withWriteTx`. Cancellation or a failed commit calls `rollback`.
+- **Fork** can reuse a binding, choose another active environment or provision one
+  before the runtime copies history. [Agent Session Fork](./agent-session-fork.md)
+  covers the journal, rollback and transaction boundaries.
 - **Session binding & working directory** keep `agent_session.workspace_id` on
   the logical workspace so grouping and selectors need no filtering, while
   `getSessionWorkingDirectory(session)` resolves `session.environment?.path ??

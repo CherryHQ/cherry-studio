@@ -313,35 +313,70 @@ const TopicRow = memo(function TopicRow({
   const startInlineRename = useCallback(() => actions.startRename(topic.id), [actions, topic.id])
   const startMenuRename = useCallback(() => setRenameDialogOpen(true), [])
   const submitRenameDialog = useCallback((name: string) => actions.commitRename(topic.id, name), [actions, topic.id])
-  const { getMenuActions, handleMenuAction } = useTopicMenuActions({
-    exportMenuOptions,
-    isArchiveBlocked,
-    isRenaming,
-    notesPath,
-    assistantMoveTargets,
-    customGroupTargets,
-    onAutoRename,
-    onClearMessages,
-    onCopyImage: (topic) => onRequestTopicImageAction('copy', topic),
-    onCreateCustomGroup,
-    onDelete: onDeleteFromMenu,
-    onDeletePermanently,
-    permanentDeleteShortcut,
-    onExportImage: (topic) => onRequestTopicImageAction('export', topic),
-    onMoveToAssistant,
-    onMoveToCustomGroup,
-    onOpenInNewTab,
-    onOpenInNewWindow,
-    onPinTopic,
-    onToggleSidebar,
-    onSetPanePosition,
-    onStartRename: startMenuRename,
-    panePosition,
-    sidebarPinned: sidebarTopicFavoriteIdSet.has(topic.id),
-    t,
-    topic,
-    topicsLength
-  })
+  const { getMenuActions, target } = useTopicMenuActions(
+    {
+      exportMenuOptions,
+      isArchiveBlocked,
+      isRenaming,
+      notesPath,
+      assistantMoveTargets: assistantMoveTargets.filter((item) => item.id !== topic.assistantId),
+      customGroupTargets,
+      canCreateCustomGroup: !!onCreateCustomGroup,
+      canDeletePermanently: !!onDeletePermanently,
+      permanentDeleteShortcut,
+      canMoveToAssistant: !!onMoveToAssistant,
+      canMoveToCustomGroup: !!onMoveToCustomGroup,
+      canOpenInNewTab: !!onOpenInNewTab,
+      canOpenInNewWindow: !!onOpenInNewWindow,
+      canToggleSidebar: !!onToggleSidebar,
+      canSetPanePosition: !!onSetPanePosition,
+      panePosition,
+      sidebarPinned: sidebarTopicFavoriteIdSet.has(topic.id),
+      t,
+      topic,
+      topicsLength
+    },
+    (command, destination) => {
+      switch (command) {
+        case 'topic.auto-rename':
+          return onAutoRename(topic)
+        case 'topic.rename':
+          return startMenuRename()
+        case 'topic.clear-messages':
+          return onClearMessages(topic)
+        case 'topic.pin':
+          return onPinTopic(topic)
+        case 'topic.delete':
+          return onDeleteFromMenu(topic)
+        case 'topic.delete-permanently':
+          return onDeletePermanently(topic)
+        case 'topic.toggle-sidebar':
+          return onToggleSidebar(topic)
+        case 'topic.copy.image':
+          return onRequestTopicImageAction('copy', topic)
+        case 'topic.export.image':
+          return onRequestTopicImageAction('export', topic)
+        case 'topic.position-left':
+          return onSetPanePosition?.('left')
+        case 'topic.position-right':
+          return onSetPanePosition?.('right')
+        case 'topic.open-in-new-tab':
+          return onOpenInNewTab?.(topic)
+        case 'topic.open-in-new-window':
+          return onOpenInNewWindow?.(topic)
+        case 'topic.move-to-group.create':
+          return onCreateCustomGroup?.(topic)
+        case 'topic.move-to-group.remove':
+          return onMoveToCustomGroup?.(topic, null)
+        case 'topic.move-to-group':
+          if (destination) return onMoveToCustomGroup?.(topic, destination)
+          return
+        case 'topic.move-to-assistant':
+          if (destination) return onMoveToAssistant(topic, destination)
+          return
+      }
+    }
+  )
 
   const row = (
     <ResourceList.Item
@@ -412,7 +447,12 @@ const TopicRow = memo(function TopicRow({
 
   return (
     <>
-      <ResourceListActionContextMenu item={topic} getActions={getMenuActions} onAction={handleMenuAction}>
+      <ResourceListActionContextMenu
+        location="topic.context"
+        overlay={{ 'row.selected': rowState.selected }}
+        target={target}
+        item={topic}
+        getActions={getMenuActions}>
         {row}
       </ResourceListActionContextMenu>
       <EditNameDialog

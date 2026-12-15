@@ -1,6 +1,7 @@
 export {
   canContextExprsOverlap,
   collectContextKeys,
+  collectContextKeys as extractReferencedKeys,
   ContextKeyService,
   evaluateContextExpr,
   parseContextExpr
@@ -16,6 +17,7 @@ export {
   REGISTERED_KEYBINDINGS
 } from './definitions'
 export {
+  shortcutBindingMatches,
   findKeybindingConflicts,
   type FindKeybindingConflictsOptions,
   getCommandAccelerator,

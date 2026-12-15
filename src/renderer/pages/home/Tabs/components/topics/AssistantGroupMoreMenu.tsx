@@ -1,8 +1,8 @@
 import { MoreHorizontal } from 'lucide-react'
-import { useCallback } from 'react'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/actions/actionMenuItems'
+import { bindMenu } from '@renderer/components/chat/actions/bindMenu'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { CommandPopupMenu } from '@renderer/components/command'
 import type { AssistantIconType } from '@shared/data/preference/preferenceTypes'
@@ -51,7 +51,7 @@ export function AssistantGroupMoreMenu({
   onToggleSidebar: (assistantId: string) => void | Promise<void>
 }) {
   const { t } = useTranslation()
-  const getExtraItems = useCallback(() => {
+  const binding = useMemo(() => {
     const actionContext: AssistantGroupActionContext = {
       assistantId,
       assistantIconType,
@@ -72,10 +72,14 @@ export function AssistantGroupMoreMenu({
       sidebarPinned,
       t
     }
-    const actions = resolveAssistantGroupActions(actionContext)
-    return actionsToCommandMenuExtraItems(actions, (action) => {
-      void executeAssistantGroupAction(action, actionContext)
-    })
+    return bindMenu(
+      'assistant.group.context',
+      { assistantId },
+      () => resolveAssistantGroupActions(actionContext),
+      (action) => {
+        void executeAssistantGroupAction(action, actionContext)
+      }
+    )
   }, [
     assistantIconType,
     assistantId,
@@ -98,7 +102,7 @@ export function AssistantGroupMoreMenu({
   ])
 
   return (
-    <CommandPopupMenu location="webcontents.context" getExtraItems={getExtraItems} align="end" side="bottom">
+    <CommandPopupMenu {...binding} align="end" side="bottom">
       <ResourceList.GroupHeaderActionButton
         type="button"
         aria-label={t('common.more')}

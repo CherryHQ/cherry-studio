@@ -100,7 +100,7 @@ const MultiSelectActionPopup: FC<Props> = ({
           {exportItems.length > 0 && (
             <Tooltip content={t('chat.topics.export.title')}>
               <CommandPopupMenu
-                location="webcontents.context"
+                location="resource.context"
                 extraItems={exportItems}
                 align="center"
                 side="top"

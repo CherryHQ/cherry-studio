@@ -434,7 +434,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
         )}
 
         <div className="min-h-0 flex-1">
-          <CommandContextMenu location="webcontents.context" extraItems={emptyAreaMenuItems}>
+          <CommandContextMenu location="resource.context" extraItems={emptyAreaMenuItems}>
             <div className="h-full min-h-0">
               <FileTree
                 contentProps={{ className: 'px-1.5 pt-1.5' }}

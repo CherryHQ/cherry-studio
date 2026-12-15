@@ -296,7 +296,7 @@ const MiniApp: FC<Props> = ({
 
   return (
     <>
-      <CommandContextMenu location="webcontents.context" extraItems={contextMenuItems}>
+      <CommandContextMenu location="resource.context" extraItems={contextMenuItems}>
         <div
           className={cn(
             'flex flex-col items-center justify-center overflow-hidden outline-none',

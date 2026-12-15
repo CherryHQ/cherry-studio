@@ -228,7 +228,7 @@ export function ResourceCardMenu({ triggerClassName, ...props }: ResourceCardMen
 
   return (
     <CommandPopupMenu
-      location="webcontents.context"
+      location="resource.context"
       extraItems={menuItems}
       align="end"
       side="bottom"

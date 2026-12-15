@@ -26,6 +26,7 @@ describe('collectAgentPluginContext', () => {
   function register(id: string, handler: (input: { workspacePath: string }, signal: AbortSignal) => Promise<unknown>) {
     return registry.registerPlugin(
       defineServerPlugin({
+        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
         id,
         setup: (ctx) =>
           void ctx.hooks.tap(
@@ -81,6 +82,7 @@ describe('collectAgentPluginContext', () => {
     await register('fixture.fast', async () => ({ id: 'fast', content: 'branch=feat' }))
     await registry.registerPlugin(
       defineServerPlugin({
+        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
         id: 'fixture.slow',
         setup: (ctx) =>
           void ctx.hooks.tap(

@@ -27,17 +27,20 @@ import {
 import {
   createPluginRpcClient,
   defineSlot,
+  defineExtensionPoint,
+  ExtensionRegistry,
   defineUiPlugin,
   getPluginContextKey,
   getPluginI18nNamespace,
   normalizePluginLocale,
   type PluginI18nChangeEvent,
   type SlotContributionBase,
+  type UiPluginContext,
   UiPluginRegistry
 } from '../../src/ui'
 import {
   type AgentDiffSourceContribution,
-  agentDiffSourceSlot,
+  agentDiffSourcePoint,
   type AgentSessionPluginBridgeValue,
   AgentSessionPluginProvider,
   type DiffFileSummary,
@@ -122,6 +125,21 @@ describe('HookRegistry', () => {
     signal: signal ?? new AbortController().signal,
     pluginId,
     generation
+  })
+
+  it('names a failing deny plugin and skips a failing pass plugin', async () => {
+    const hooks = new HookRegistry()
+    const policy = definePolicyHook<string>('fixture.check')
+    const fail = async () => {
+      throw new Error('failed')
+    }
+    hooks.tap('fixture.optional', 1, policy, fail, 'pass')
+    expect(await hooks.runPolicy(policy, 'input', makeCtx)).toBeUndefined()
+    hooks.tap('fixture.required', 1, policy, fail, 'deny')
+    expect(await hooks.runPolicy(policy, 'input', makeCtx)).toEqual({
+      action: 'deny',
+      reason: expect.stringContaining('fixture.required')
+    })
   })
 
   it('supports observe, transform, collect, and policy semantics independently per token', async () => {
@@ -522,7 +540,7 @@ describe('plugin setting key contract', () => {
   })
 })
 
-describe('agentDiffSourceSlot and AgentSessionPluginProvider', () => {
+describe('agentDiffSourcePoint and AgentSessionPluginProvider', () => {
   const sampleFile: DiffFileSummary = {
     path: 'src/index.ts',
     previousPath: null,
@@ -532,7 +550,7 @@ describe('agentDiffSourceSlot and AgentSessionPluginProvider', () => {
     binary: false
   }
 
-  it('orders agentDiffSourceSlot entries deterministically and removes them when the plugin disables', async () => {
+  it('orders agentDiffSourcePoint entries deterministically and removes them when the plugin disables', async () => {
     const registry = new UiPluginRegistry()
     const makeSource = (id: string, order: number): AgentDiffSourceContribution => ({
       id,
@@ -554,7 +572,7 @@ describe('agentDiffSourceSlot and AgentSessionPluginProvider', () => {
       defineUiPlugin({
         id: 'fixture.second',
         setup(ctx) {
-          ctx.slots.register(agentDiffSourceSlot, makeSource('second', 20))
+          ctx.contribute(agentDiffSourcePoint, makeSource('second', 20))
         }
       })
     )
@@ -562,12 +580,12 @@ describe('agentDiffSourceSlot and AgentSessionPluginProvider', () => {
       defineUiPlugin({
         id: 'fixture.first',
         setup(ctx) {
-          ctx.slots.register(agentDiffSourceSlot, makeSource('first', 10))
+          ctx.contribute(agentDiffSourcePoint, makeSource('first', 10))
         }
       })
     )
 
-    const entries = registry.getSlotEntries(agentDiffSourceSlot)
+    const entries = registry.getExtensions(agentDiffSourcePoint)
     expect(entries.map((entry) => entry.contribution.id)).toEqual(['first', 'second'])
 
     const files = await entries[0].contribution.listFiles(
@@ -577,7 +595,7 @@ describe('agentDiffSourceSlot and AgentSessionPluginProvider', () => {
     expect(files).toEqual([sampleFile])
 
     registry.disablePlugin('fixture.first')
-    expect(registry.getSlotEntries(agentDiffSourceSlot).map((entry) => entry.contribution.id)).toEqual(['second'])
+    expect(registry.getExtensions(agentDiffSourcePoint).map((entry) => entry.contribution.id)).toEqual(['second'])
   })
 
   it('provides a default no-op openDiffReview action and preserves custom overrides', () => {
@@ -598,4 +616,37 @@ describe('agentDiffSourceSlot and AgentSessionPluginProvider', () => {
     customTree.props.value.actions.openDiffReview({ kind: 'tool-call', toolCallId: 'tc-1', filePath: 'a.ts' })
     expect(customOpen).toHaveBeenCalledWith({ kind: 'tool-call', toolCallId: 'tc-1', filePath: 'a.ts' })
   })
+})
+
+it('enforces extension quotas per plugin and recovers capacity on dispose', () => {
+  const registry = new ExtensionRegistry()
+  const point = defineExtensionPoint<string>('fixture.source', { maxPerPlugin: 1 })
+  const first = registry.register('fixture.alpha', point, 'a')
+  expect(() => registry.register('fixture.alpha', point, 'b')).toThrow(/quota/)
+  registry.register('fixture.beta', point, 'c')
+  first.dispose()
+  first.dispose()
+  registry.register('fixture.alpha', point, 'd')
+  expect(registry.get(point).map((entry) => entry.contribution)).toEqual(['c', 'd'])
+})
+
+it('isolates atom lifetimes and migrates values by version', async () => {
+  const registry = new UiPluginRegistry()
+  let context!: UiPluginContext
+  registry.registerPlugin(
+    defineUiPlugin({
+      id: 'fixture.atom',
+      setup(ctx) {
+        context = ctx
+      }
+    })
+  )
+  const atom = context.atom('current', 1)
+  await atom.set(2)
+  const migrated = context.atom('current', 0, { version: 2, migrate: (value, version) => Number(value) + version })
+  expect(await migrated.get()).toBe(3)
+  registry.disablePlugin('fixture.atom')
+  await expect(atom.set(5)).rejects.toThrow(/disabled/)
+  registry.enablePlugin('fixture.atom')
+  expect(await context.atom('current', 1).get()).toBe(1)
 })

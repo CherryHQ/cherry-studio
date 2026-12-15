@@ -7,8 +7,6 @@ import { ConfirmDialog } from '@cherrystudio/ui'
 import { dataApiService } from '@data/DataApiService'
 import { useDataChange, useMutation, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
-import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/actions/actionMenuItems'
-import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
 import {
   buildTopicMessageFlowGraph,
   layoutTopicMessageFlowGraph,
@@ -16,7 +14,7 @@ import {
   TopicMessageFlowCanvas,
   type TopicMessageFlowLiveState
 } from '@renderer/components/chat/flow'
-import { CommandContextMenu } from '@renderer/components/command'
+import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 import DeleteIcon from '@renderer/components/icons/DeleteIcon'
 import { toast } from '@renderer/services/toast'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
@@ -276,61 +274,43 @@ const TopicBranchPanel: FC<Props> = ({
       const canShowStartBranch = selectedNode?.data.role === 'assistant'
       const deletionPlan = planBranchDeletion(data ?? emptyTree, messageId)
 
-      const actions: ResolvedAction[] = [
-        {
-          id: 'topic-flow.start-branch',
-          commandId: 'message.newBranch',
-          label: t('chat.message.new.branch.label'),
-          icon: <GitBranch size={14} />,
-          group: 'branch',
-          danger: false,
-          availability: {
-            visible: canShowStartBranch,
-            enabled: canShowStartBranch
+      const items: CommandContextMenuExtraItem[] = []
+      if (canShowStartBranch)
+        items.push(
+          {
+            type: 'item',
+            id: 'topic-flow.start-branch',
+            label: t('chat.message.new.branch.label'),
+            icon: <GitBranch size={14} />,
+            onSelect: () => void handleStartNodeBranch(messageId)
           },
-          children: []
-        },
-        {
-          id: 'topic-flow.copy-topic',
-          label: t('chat.message.flow.copy_topic.label'),
-          icon: <CopyPlus size={14} />,
-          group: 'copy',
-          danger: false,
-          availability: {
-            visible: true,
-            enabled: true
-          },
-          children: []
-        },
-        {
-          id: 'topic-flow.delete-branch',
-          label: t('chat.message.flow.delete_branch.label'),
-          icon: <DeleteIcon size={14} />,
-          group: 'delete',
-          danger: true,
-          availability: {
-            visible: !deletionPlan.reason || deletionPlan.reason === 'pending',
-            enabled: !deletionPlan.reason,
-            reason: deletionPlan.reason === 'pending' ? t('message.delete.generating_unavailable') : undefined
-          },
-          children: []
-        }
-      ]
-
-      return actionsToCommandMenuExtraItems(actions, (action) => {
-        if (!action.availability.enabled) return
-        if (action.id === 'topic-flow.start-branch') {
-          void handleStartNodeBranch(messageId)
-          return
-        }
-        if (action.id === 'topic-flow.copy-topic') {
-          void handleCopyBranchToNewTopic(messageId)
-          return
-        }
-        if (action.id === 'topic-flow.delete-branch') {
-          setDeletionTarget({ topicId, messageId, awaitingInputOnly: deletionPlan.awaitingInputOnly })
-        }
+          { type: 'separator' }
+        )
+      items.push({
+        type: 'item',
+        id: 'topic-flow.copy-topic',
+        label: t('chat.message.flow.copy_topic.label'),
+        icon: <CopyPlus size={14} />,
+        onSelect: () => void handleCopyBranchToNewTopic(messageId)
       })
+      if (!deletionPlan.reason || deletionPlan.reason === 'pending')
+        items.push(
+          { type: 'separator' },
+          {
+            type: 'item',
+            id: 'topic-flow.delete-branch',
+            label: t('chat.message.flow.delete_branch.label'),
+            icon: <DeleteIcon size={14} />,
+            destructive: true,
+            enabled: !deletionPlan.reason,
+            description: deletionPlan.reason === 'pending' ? t('message.delete.generating_unavailable') : undefined,
+            onSelect: () => {
+              if (!deletionPlan.reason)
+                setDeletionTarget({ topicId, messageId, awaitingInputOnly: deletionPlan.awaitingInputOnly })
+            }
+          }
+        )
+      return items
     },
     [data, graph.nodes, handleCopyBranchToNewTopic, handleStartNodeBranch, t, topicId]
   )
@@ -367,7 +347,7 @@ const TopicBranchPanel: FC<Props> = ({
           </div>
         ) : (
           <CommandContextMenu
-            location="webcontents.context"
+            location="topic.branch.context"
             contentClassName="z-[90]"
             getExtraItems={getNodeContextMenuItems}
             onOpenChange={handleContextMenuOpenChange}>

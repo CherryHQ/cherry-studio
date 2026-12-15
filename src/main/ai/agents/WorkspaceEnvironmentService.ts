@@ -297,7 +297,7 @@ export class WorkspaceEnvironmentService {
       )
     }
     const { provider: provisioner } = resolved
-    const options = await validate(provisioner.optionsSchema, input.options)
+    const options = await validateProvisionerInput(provisioner.optionsSchema, input.options)
     if (!options.ok) throw new IpcError(IpcErrorCode.VALIDATION_FAILED, options.message)
 
     const registry = application.get('PluginRegistryService')
@@ -359,7 +359,7 @@ export class WorkspaceEnvironmentService {
           }
 
           try {
-            const state = await validate(provisioner.stateSchema, provisioned.state)
+            const state = await validateProvisionerInput(provisioner.stateSchema, provisioned.state)
             if (!state.ok) throw new Error(`Provisioner returned invalid state: ${state.message}`)
             if (signal.aborted) {
               throw new IpcError(
@@ -461,7 +461,7 @@ export class WorkspaceEnvironmentService {
 
   private readState(environmentId: string, { provider }: ResolvedProvisioner) {
     const stored = agentWorkspaceEnvironmentService.getProvisionerState(environmentId)
-    return validate(provider.stateSchema, stored)
+    return validateProvisionerInput(provider.stateSchema, stored)
   }
 
   /** Owned cascade descendants are deleted with `excludeSessionId`, so they do not keep the environment in use. */
@@ -519,7 +519,7 @@ function areReleaseRisksConfirmed(
   return true
 }
 
-async function validate<T>(
+export async function validateProvisionerInput<T>(
   schema: StandardSchemaV1<unknown, T>,
   value: unknown
 ): Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly message: string }> {

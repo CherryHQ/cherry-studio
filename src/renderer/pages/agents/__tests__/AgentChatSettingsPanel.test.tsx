@@ -65,6 +65,8 @@ const currentTab = vi.hoisted(() => ({ id: undefined as string | undefined, acti
 const agentSessionRefreshMock = vi.hoisted(() => vi.fn())
 const citationsPanelModuleLoads = vi.hoisted(() => ({ value: 0 }))
 
+const pluginStateListeners = vi.hoisted(() => new Set<(summary: unknown) => void>())
+
 // Tool-approval responses now go through ipcApi.request('ai.tool.respond_approval', …).
 vi.mock('@renderer/ipc', () => ({
   ipcApi: {
@@ -78,7 +80,12 @@ vi.mock('@renderer/ipc', () => ({
       }
       return Promise.resolve(route === 'ai.agent.attachment_selections.list' ? [] : undefined)
     },
-    on: () => () => {}
+    on: (route: string, listener: (summary: unknown) => void) => {
+      if (route === 'plugin.state_changed') pluginStateListeners.add(listener)
+      return () => {
+        pluginStateListeners.delete(listener)
+      }
+    }
   },
   useIpcOn: vi.fn()
 }))
@@ -999,6 +1006,15 @@ describe('AgentChat workspace environment', () => {
       provisioners = []
       act(() => {
         uiPluginRegistry.disablePlugin('vcs')
+        for (const listener of pluginStateListeners)
+          listener({
+            id: 'vcs',
+            version: '1',
+            builtin: true,
+            installState: 'installed-disabled',
+            runtimeState: 'dormant',
+            generation: 2
+          })
       })
 
       await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'New copy' })).not.toBeInTheDocument())

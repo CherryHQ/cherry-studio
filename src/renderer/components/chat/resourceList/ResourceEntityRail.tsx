@@ -4,8 +4,8 @@ import { useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Tooltip } from '@cherrystudio/ui'
-import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/actions/actionMenuItems'
-import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
+import { bindMenu } from '@renderer/components/chat/actions/bindMenu'
+import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
 import { ResourceListActionContextMenu } from '@renderer/components/chat/actions/ResourceListActionContextMenu'
 import { CommandPopupMenu } from '@renderer/components/command'
 import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
@@ -220,9 +220,12 @@ export function ResourceEntityRail<T extends ResourceEntityRailItem, TActionCont
       const actions = getContextMenuActions?.(item) ?? []
       const hasVisibleMenuActions = !!onContextMenuAction && actions.some((action) => action.availability.visible)
       const hasTrailingAction = Boolean(item.trailingAction)
-      const extraItems = hasVisibleMenuActions
-        ? actionsToCommandMenuExtraItems(actions, (action) => runContextMenuAction(item, action))
-        : []
+      const binding = bindMenu(
+        'resource.context',
+        { resourceId: item.id },
+        () => actions,
+        (action) => runContextMenuAction(item, action)
+      )
       // No row onClick: selection for mouse, row-Enter, and listbox-keyboard all funnel through
       // the list's selectItem action → onSelectItem (handleSelectItemById → handleItemClick), so
       // every path stays consistent and fires exactly once.
@@ -243,7 +246,7 @@ export function ResourceEntityRail<T extends ResourceEntityRailItem, TActionCont
             <ResourceList.ItemActions onClick={(event) => event.stopPropagation()}>
               {hasVisibleMenuActions && (
                 <Tooltip title={t('common.more')} delay={500}>
-                  <CommandPopupMenu location="webcontents.context" extraItems={extraItems} align="end" side="bottom">
+                  <CommandPopupMenu {...binding} align="end" side="bottom">
                     <ResourceList.GroupHeaderActionButton
                       type="button"
                       aria-label={t('common.more')}

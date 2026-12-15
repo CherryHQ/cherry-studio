@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { ActionConfirmDialog } from '../ActionConfirmDialog'
-import type { ResolvedActionConfirm } from '../actionTypes'
+import type { ResolvedActionConfirm } from '../menuPresentation'
 
 vi.unmock('@cherrystudio/ui')
 

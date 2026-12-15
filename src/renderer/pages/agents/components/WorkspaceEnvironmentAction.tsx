@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Copy, Folder, X } from 'lucide-react'
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { type ReactNode, useId, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { PluginScopeProvider, type UiPluginRegistry, useUiPluginRegistrySnapshot } from '@cherrystudio/plugin-sdk/ui'
@@ -14,9 +14,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@cherrystudio/ui'
-import { loggerService } from '@logger'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
-import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { SlotOutlet } from '@renderer/components/plugins/SlotOutlet'
+import { useWorkspaceEnvironmentCatalog } from '@renderer/hooks/useWorkspaceEnvironmentCatalog'
+import type { ProvisionerInfo } from '@renderer/services/agents'
 import {
   getUserWorkspaceId,
   type PendingEnvironmentProvision,
@@ -28,15 +29,9 @@ import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentWorkspaceEnvironmentEntity } from '@shared/data/api/schemas/agentWorkspaceEnvironments'
 import type { WorkspaceEnvironmentProgress } from '@shared/ipc/schemas/agent'
 
-const logger = loggerService.withContext('WorkspaceEnvironmentAction')
+export type { ProvisionerInfo }
 
 export { getUserWorkspaceId, type PendingEnvironmentProvision, WORKSPACE_ENVIRONMENT_CANCELLED_CODE }
-
-export interface ProvisionerInfo {
-  readonly pluginId: string
-  readonly provisionerId: string
-  readonly labelKey: string
-}
 
 export interface WorkspaceEnvironmentBarData {
   readonly workspaceId: string | null
@@ -46,74 +41,7 @@ export interface WorkspaceEnvironmentBarData {
   readonly refresh: () => void
 }
 
-interface WorkspaceEnvironmentFetchState {
-  readonly workspaceId: string | null
-  readonly workspacePath: string | null
-  readonly provisioners: readonly ProvisionerInfo[]
-  readonly environments: readonly AgentWorkspaceEnvironmentEntity[]
-}
-
-const EMPTY_FETCH_STATE: WorkspaceEnvironmentFetchState = {
-  workspaceId: null,
-  workspacePath: null,
-  provisioners: [],
-  environments: []
-}
-
-export function useWorkspaceEnvironmentBarData(
-  workspaceId: string | null,
-  registry: UiPluginRegistry = uiPluginRegistry
-): WorkspaceEnvironmentBarData {
-  const snapshot = useUiPluginRegistrySnapshot(registry)
-  const [state, setState] = useState<WorkspaceEnvironmentFetchState>(EMPTY_FETCH_STATE)
-  const [refreshNonce, setRefreshNonce] = useState(0)
-
-  const refresh = useCallback(() => {
-    setRefreshNonce((value) => value + 1)
-  }, [])
-
-  useIpcOn('agent.workspace.environment.changed', (event) => {
-    if (workspaceId && event.workspaceId === workspaceId) refresh()
-  })
-
-  useEffect(() => {
-    if (!workspaceId) {
-      setState(EMPTY_FETCH_STATE)
-      return
-    }
-    let cancelled = false
-    Promise.all([
-      ipcApi.request('agent.workspace.environment.list_provisioners', { workspaceId }),
-      ipcApi.request('agent.workspace.environment.list_by_workspace', { workspaceId })
-    ])
-      .then(([provisioners, byWorkspace]) => {
-        if (!cancelled) {
-          setState({
-            workspaceId,
-            workspacePath: byWorkspace?.workspacePath ?? null,
-            provisioners: Array.isArray(provisioners) ? provisioners : [],
-            environments: Array.isArray(byWorkspace?.environments) ? byWorkspace.environments : []
-          })
-        }
-      })
-      .catch((error: unknown) => {
-        logger.warn('Failed to load workspace environment options', error as Error)
-        if (!cancelled) setState(EMPTY_FETCH_STATE)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [workspaceId, snapshot.version, refreshNonce])
-
-  const matched = workspaceId !== null && state.workspaceId === workspaceId ? state : EMPTY_FETCH_STATE
-  return useMemo(
-    () => ({
-      ...matched,
-      refresh
-    }),
-    [matched, refresh]
-  )
-}
+export const useWorkspaceEnvironmentBarData = useWorkspaceEnvironmentCatalog
 
 function PluginLabel({ pluginId, labelKey }: { readonly pluginId: string; readonly labelKey: string }) {
   const { t } = usePluginNamespaceTranslation(pluginId)
@@ -165,7 +93,7 @@ export function WorkspaceEnvironmentComposerBar({
   const checkboxId = useId()
   const snapshot = useUiPluginRegistrySnapshot(registry)
   const workspaceId = getUserWorkspaceId(session)
-  const fetchedData = useWorkspaceEnvironmentBarData(prefetchedData ? null : workspaceId, registry)
+  const fetchedData = useWorkspaceEnvironmentBarData(prefetchedData ? null : workspaceId)
   const resolvedData = prefetchedData ?? fetchedData
   const { workspacePath, provisioners, environments } = resolvedData
 
@@ -208,7 +136,6 @@ export function WorkspaceEnvironmentComposerBar({
     t('agent.session.derived_workspace.current_copy')
   )
 
-  const OptionsComponent = optionsEntry?.contribution.component
   const resolvedParentPath = workspacePath ?? session.workspace?.path ?? ''
   const activeWorkingDirectory = session.environment?.path ?? session.workspace?.path ?? ''
 
@@ -390,17 +317,15 @@ export function WorkspaceEnvironmentComposerBar({
               </Button>
             </span>
           ) : pendingProvision !== null ? (
-            OptionsComponent && (
-              <ErrorBoundary>
-                <PluginScopeProvider pluginId={pendingProvision.pluginId}>
-                  <OptionsComponent
-                    parentPath={resolvedParentPath}
-                    value={pendingProvision.options}
-                    onChange={(options) => onPendingProvisionChange({ ...pendingProvision, options })}
-                    disabled={isBusy}
-                  />
-                </PluginScopeProvider>
-              </ErrorBoundary>
+            optionsEntry && (
+              <SlotOutlet
+                entry={optionsEntry}
+                intent="create"
+                parentPath={resolvedParentPath}
+                value={pendingProvision.options}
+                onChange={(options: unknown) => onPendingProvisionChange({ ...pendingProvision, options })}
+                disabled={isBusy}
+              />
             )
           ) : (
             statusEntries.map((entry) => {

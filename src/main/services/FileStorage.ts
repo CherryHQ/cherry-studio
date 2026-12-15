@@ -44,7 +44,9 @@ function normalizeTrashPath(filePath: string): string {
 }
 
 // Missing or destroyed sender window falls back to the unparented overload.
-function resolveSaveDialogParent(event: Electron.IpcMainInvokeEvent): Electron.BrowserWindow | undefined {
+function resolveSaveDialogParent(
+  event: Pick<Electron.IpcMainInvokeEvent, 'sender'>
+): Electron.BrowserWindow | undefined {
   const window = BrowserWindow.fromWebContents(event.sender)
   return window && !window.isDestroyed() ? window : undefined
 }
@@ -400,7 +402,7 @@ class FileStorage {
   }
 
   public save = async (
-    event: Electron.IpcMainInvokeEvent,
+    event: Pick<Electron.IpcMainInvokeEvent, 'sender'>,
     fileName: string,
     content: string,
     options?: SaveDialogOptions

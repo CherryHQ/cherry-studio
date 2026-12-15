@@ -168,10 +168,7 @@ export function FileTreeRow(props: FileTreeRowProps) {
   )
 
   const rowWithMenu = getMenuItems ? (
-    <CommandContextMenu
-      location="webcontents.context"
-      getExtraItems={() => getMenuItems(node)}
-      onOpenChange={setMenuOpen}>
+    <CommandContextMenu location="resource.context" getExtraItems={() => getMenuItems(node)} onOpenChange={setMenuOpen}>
       {row}
     </CommandContextMenu>
   ) : (

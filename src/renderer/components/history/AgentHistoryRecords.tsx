@@ -5,12 +5,8 @@ import { EmojiIcon } from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
-import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
-import type { SessionActionContext } from '@renderer/components/chat/actions/sessionItemActions'
-import {
-  createSessionActionContext,
-  useSessionMenuPreset
-} from '@renderer/components/chat/actions/useSessionMenuActions'
+import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
+import { useSessionMenuPreset } from '@renderer/components/chat/actions/useSessionMenuActions'
 import { permanentDeletePopup } from '@renderer/components/chat/DeleteConversationOwnerConfirmDialog'
 import { AgentSelector } from '@renderer/components/resourceCatalog/selectors'
 import { dataApiService } from '@renderer/data/DataApiService'
@@ -387,22 +383,20 @@ const AgentHistoryRecords = ({
   const handleToggleSessionPin = useCallback((sessionId: string) => togglePin(sessionId), [togglePin])
 
   const getSessionActionContext = useCallback(
-    (session: AgentSessionEntity): SessionActionContext =>
-      createSessionActionContext({
-        isBusy: isAgentHistorySessionBusy(session.id),
-        onDelete: () => {
-          void handleDeleteSession(session.id)
-        },
-        onDeletePermanently: () => handlePermanentDeleteSession(session.id),
-        permanentDeleteShortcut,
-        onTogglePin: () => {
-          void handleToggleSessionPin(session.id)
-        },
-        pinned: isSessionPinned(session.id),
-        sessionName: session.name ?? session.id,
-        startEdit: () => undefined,
-        t
-      }),
+    (session: AgentSessionEntity) => ({
+      isBusy: isAgentHistorySessionBusy(session.id),
+      onDelete: () => {
+        void handleDeleteSession(session.id)
+      },
+      onDeletePermanently: () => handlePermanentDeleteSession(session.id),
+      permanentDeleteShortcut,
+      onTogglePin: () => {
+        void handleToggleSessionPin(session.id)
+      },
+      pinned: isSessionPinned(session.id),
+      startEdit: () => undefined,
+      t
+    }),
     [
       handleDeleteSession,
       handlePermanentDeleteSession,
@@ -468,7 +462,7 @@ const AgentHistoryRecords = ({
       ),
       getRowActions: (session: SessionListItem, openRename: (id: string, name: string) => void) => {
         const contextOverride = { startEdit: () => openRename(session.id, session.name ?? '') }
-        const actions = sessionMenuPreset.getActions(session, contextOverride)
+        const actions = sessionMenuPreset.getActions(session)
         return {
           actions,
           onAction: (action: ResolvedAction) => sessionMenuPreset.onAction(session, action, contextOverride)

@@ -24,7 +24,9 @@ const logger = loggerService.withContext('nativePopupMenu')
 export type ExecuteCommand = (command: CommandId, window?: BrowserWindow) => boolean
 
 const nativePopupMenuLocations = new Set([
-  'webcontents.context',
+  'resource.context',
+  'chat.input.toolbar',
+  'command.palette',
   'chat.input.tools.context',
   'chat.message.context',
   'topic.context'
@@ -57,6 +59,7 @@ const isResolvedMenuItem = (value: unknown): value is ResolvedMenuItem<CommandId
       isCommandId(value.command) &&
       typeof value.label === 'string' &&
       typeof value.enabled === 'boolean' &&
+      (value.disabledReason === undefined || typeof value.disabledReason === 'string') &&
       (value.checked === undefined || typeof value.checked === 'boolean') &&
       (value.destructive === undefined || typeof value.destructive === 'boolean') &&
       (value.iconKey === undefined || typeof value.iconKey === 'string') &&
@@ -69,6 +72,7 @@ const isResolvedMenuItem = (value: unknown): value is ResolvedMenuItem<CommandId
     return (
       typeof value.label === 'string' &&
       typeof value.enabled === 'boolean' &&
+      (value.disabledReason === undefined || typeof value.disabledReason === 'string') &&
       (value.iconKey === undefined || typeof value.iconKey === 'string') &&
       Array.isArray(value.children) &&
       value.children.every(isResolvedMenuItem)
@@ -88,6 +92,7 @@ const isNativePopupMenuItem = (value: unknown): value is NativePopupMenuItem<Com
       typeof value.id === 'string' &&
       typeof value.label === 'string' &&
       (value.enabled === undefined || typeof value.enabled === 'boolean') &&
+      (value.disabledReason === undefined || typeof value.disabledReason === 'string') &&
       (value.checked === undefined || typeof value.checked === 'boolean') &&
       (value.shortcutLabel === undefined || typeof value.shortcutLabel === 'string') &&
       (value.accelerator === undefined || typeof value.accelerator === 'string')
@@ -98,6 +103,7 @@ const isNativePopupMenuItem = (value: unknown): value is NativePopupMenuItem<Com
     return (
       typeof value.label === 'string' &&
       typeof value.enabled === 'boolean' &&
+      (value.disabledReason === undefined || typeof value.disabledReason === 'string') &&
       (value.iconKey === undefined || typeof value.iconKey === 'string') &&
       Array.isArray(value.children) &&
       value.children.every(isNativePopupMenuItem)
@@ -110,7 +116,10 @@ const isNativePopupMenuItem = (value: unknown): value is NativePopupMenuItem<Com
 const isNativePopupMenuModel = (value: unknown): value is NativePopupMenuModel<CommandId> =>
   isRecord(value) &&
   typeof value.location === 'string' &&
-  nativePopupMenuLocations.has(value.location) &&
+  (nativePopupMenuLocations.has(value.location) ||
+    /^(?:agent\.(?:session|message|group)|assistant\.group|workspace\.group|topic|plugin\.[\w-]+)\.[\w.-]+$/.test(
+      value.location
+    )) &&
   Array.isArray(value.items) &&
   value.items.every(isNativePopupMenuItem)
 
@@ -124,6 +133,7 @@ const toNativeMenuItems = (
         type: 'custom',
         label: item.label,
         enabled: item.enabled,
+        disabledReason: item.disabledReason,
         checked: item.checked,
         accelerator: item.accelerator,
         click: () => settle({ type: 'custom', id: item.id })
@@ -135,6 +145,7 @@ const toNativeMenuItems = (
         type: 'submenu',
         label: item.label,
         enabled: item.enabled,
+        disabledReason: item.disabledReason,
         iconKey: item.iconKey,
         children: toNativeMenuItems(item.children, settle)
       }

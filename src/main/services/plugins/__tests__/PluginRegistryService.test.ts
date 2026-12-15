@@ -96,6 +96,36 @@ describe('PluginRegistryService', () => {
     fs.rmSync(tempRoot, { recursive: true, force: true })
   })
 
+  it('rejects undeclared hook taps and names the plugin if a declared hook fails closed', async () => {
+    const source = { id: 'fixture.restricted', engines: { cherry: 1 }, execution: 'trusted-worker', contributes: {} }
+    const setup = (ctx: ServerPluginContext) => {
+      ctx.hooks.tap(demoContextHook, async () => {
+        throw new Error('failed')
+      })
+    }
+    expect(() => registerBuiltinPlugins.loadServerPluginManifest({ ...source, execution: 'data' }, setup)).toThrow()
+    await expect(service.registerPlugin({ id: source.id, execution: 'trusted-worker', setup })).rejects.toMatchObject({
+      code: 'PERMISSION_DENIED'
+    })
+    await expect(
+      service.registerPlugin({ id: source.id, execution: 'data' }, { enabled: false })
+    ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' })
+    const faulted = await service.registerPlugin(registerBuiltinPlugins.loadServerPluginManifest(source, setup))
+    expect(faulted.runtimeState).toBe('faulted')
+    expect(faulted.lastError).toContain('did not declare hook')
+    const allowed = {
+      ...source,
+      id: 'fixture.declared',
+      contributes: { hooks: [{ id: demoContextHook.id, onError: 'deny' }] }
+    }
+    await service.registerPlugin(registerBuiltinPlugins.loadServerPluginManifest(allowed, setup))
+    await expect(
+      service
+        .getHooks()
+        .runCollector(demoContextHook, { target: 'workspace' }, (id, gen) => service.makeHookContext(id, gen))
+    ).rejects.toThrow('fixture.declared')
+  })
+
   it('activates, routes oRPC + hooks + providers, disables with generation fencing, preserves persist cache on disable, and clears cache explicitly', async () => {
     let capturedCtx!: ServerPluginContext
     let abortedInFlight = false
@@ -106,6 +136,7 @@ describe('PluginRegistryService', () => {
     const onDisposeSpy = vi.fn()
 
     const plugin = defineServerPlugin({
+      hooks: [{ id: demoContextHook.id, onError: 'pass' }],
       id: 'fixture.alpha',
       version: '1.0.0',
       setup(ctx) {
@@ -317,6 +348,7 @@ describe('PluginRegistryService', () => {
 
   it('rolls back partial registrations and transitions to faulted if setup throws', async () => {
     const broken = defineServerPlugin({
+      hooks: [{ id: demoContextHook.id, onError: 'pass' }],
       id: 'fixture.broken',
       setup(ctx) {
         ctx.hooks.tap(demoContextHook, async () => ({ id: 'leak', content: 'should-not-remain' }))
@@ -386,6 +418,7 @@ describe('PluginRegistryService', () => {
     let activationSeq = 0
 
     const racePlugin = defineServerPlugin({
+      hooks: [{ id: demoContextHook.id, onError: 'pass' }],
       id: 'fixture.deferred',
       async setup(ctx) {
         const seq = ++activationSeq
@@ -507,6 +540,30 @@ describe('PluginRegistryService', () => {
         .onConflictDoNothing()
         .run()
     }
+
+    it('keeps UI state across disable while disallowing plugin-authored command replacement consent', async () => {
+      const pluginId = 'fixture.consent'
+      let context!: ServerPluginContext
+      await service.registerPlugin(
+        defineServerPlugin({
+          id: pluginId,
+          setup(ctx) {
+            context = ctx
+          }
+        })
+      )
+      const key = 'settings.allowCommandReplacement'
+      await expect(context.storage.kv.set(key, true)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' })
+      await expect(context.storage.batch([{ op: 'setKv', key, value: true }])).rejects.toMatchObject({
+        code: 'PERMISSION_DENIED'
+      })
+      expect(service.getPluginSettings(pluginId)).toEqual({})
+      service.writeAtom(pluginId, 'draft', { version: 1, value: 'value' })
+      await service.disablePlugin(pluginId)
+      expect(() => service.writeAtom(pluginId, 'draft', 'late')).toThrow()
+      await service.enablePlugin(pluginId)
+      expect(service.readAtom(pluginId, 'draft')).toEqual({ version: 1, value: 'value' })
+    })
 
     it('isolates storage/secrets per plugin, fences stale handles on disable, separates clear_cache from clear_data, and exposes no secret read IPC', async () => {
       // IPC contract guard: clear_data exists and no secret read route is exposed to Renderer

@@ -3,7 +3,7 @@ import { act, render, screen } from '@testing-library/react'
 import { type ReactElement, type ReactNode, useRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
+import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
 import { CommandFocusScope, CommandKeyboardLayer, CommandProvider } from '@renderer/components/command'
 import { useResolvedCommand } from '@renderer/hooks/command'
 import { isMac } from '@renderer/utils/platform'

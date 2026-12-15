@@ -1,7 +1,7 @@
 import { MoreHorizontal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/actions/actionMenuItems'
+import { bindMenu } from '@renderer/components/chat/actions/bindMenu'
 import { ResourceList, type ResourceListGroup } from '@renderer/components/chat/resourceList/base'
 import { CommandPopupMenu } from '@renderer/components/command'
 import type { AssistantIconType } from '@shared/data/preference/preferenceTypes'
@@ -68,15 +68,17 @@ export function AgentGroupMoreMenu({
     sidebarPinned,
     t
   }
-  const getExtraItems = () => {
-    const actions = resolveAgentGroupActions(actionContext)
-    return actionsToCommandMenuExtraItems(actions, (action) => {
+  const binding = bindMenu(
+    'agent.group.context',
+    { agentId },
+    () => resolveAgentGroupActions(actionContext),
+    (action) => {
       void executeAgentGroupAction(action, actionContext)
-    })
-  }
+    }
+  )
 
   return (
-    <CommandPopupMenu location="webcontents.context" getExtraItems={getExtraItems} align="end" side="bottom">
+    <CommandPopupMenu {...binding} align="end" side="bottom">
       <ResourceList.GroupHeaderActionButton
         type="button"
         aria-label={t('common.more')}
@@ -133,15 +135,17 @@ export function WorkdirGroupMoreMenu({
     t,
     workdirPath
   }
-  const getExtraItems = () => {
-    const actions = resolveWorkdirGroupActions(actionContext)
-    return actionsToCommandMenuExtraItems(actions, (action) => {
+  const binding = bindMenu(
+    'workspace.group.context',
+    { resourceId: group.id },
+    () => resolveWorkdirGroupActions(actionContext),
+    (action) => {
       void executeWorkdirGroupAction(action, actionContext)
-    })
-  }
+    }
+  )
 
   return (
-    <CommandPopupMenu location="webcontents.context" getExtraItems={getExtraItems} align="end" side="bottom">
+    <CommandPopupMenu {...binding} align="end" side="bottom">
       <ResourceList.GroupHeaderActionButton
         type="button"
         aria-label={t('common.more')}

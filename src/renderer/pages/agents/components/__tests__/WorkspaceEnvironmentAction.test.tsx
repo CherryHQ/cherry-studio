@@ -16,6 +16,8 @@ import {
   WorkspaceEnvironmentComposerBar
 } from '../WorkspaceEnvironmentAction'
 
+vi.unmock('@cherrystudio/ui')
+
 const baseSession: AgentSessionEntity = {
   id: 'placeholder',
   agentId: 'agent-1',
@@ -209,8 +211,8 @@ describe('WorkspaceEnvironmentComposerBar', () => {
     render(<Harness registry={new UiPluginRegistry()} />)
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
     await userEvent.click(await screen.findByTestId('derived-workspace-mode-trigger'))
-    expect(await screen.findByRole('button', { name: 'New worktree' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'New devbox' })).toBeInTheDocument()
+    expect(await screen.findByRole('menuitem', { name: 'New worktree' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'New devbox' })).toBeInTheDocument()
   })
 
   // Catches broken existing-environment selection or returning to the working copy.
@@ -220,7 +222,7 @@ describe('WorkspaceEnvironmentComposerBar', () => {
     render(<Harness registry={new UiPluginRegistry()} onSelectEnvironment={onSelectEnvironment} />)
 
     await userEvent.click(await screen.findByTestId('derived-workspace-mode-trigger'))
-    await userEvent.click(await screen.findByRole('button', { name: /project \(feat\/demo\)/ }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: /project \(feat\/demo\)/ }))
 
     expect(onSelectEnvironment).toHaveBeenCalledWith('env-1')
 
@@ -233,7 +235,7 @@ describe('WorkspaceEnvironmentComposerBar', () => {
     render(<Harness session={isolatedSession} registry={new UiPluginRegistry()} onSelectEnvironment={onClear} />)
     const triggers = await screen.findAllByTestId('derived-workspace-mode-trigger')
     await userEvent.click(triggers[1])
-    const currentCopyButtons = await screen.findAllByRole('button', {
+    const currentCopyButtons = await screen.findAllByRole('menuitem', {
       name: i18n.t('agent.session.derived_workspace.current_copy')
     })
     await userEvent.click(currentCopyButtons[currentCopyButtons.length - 1])
@@ -350,7 +352,7 @@ describe('WorkspaceEnvironmentComposerBar', () => {
 
     render(<Harness registry={new UiPluginRegistry()} />)
     await userEvent.click(await screen.findByTestId('derived-workspace-mode-trigger'))
-    expect(await screen.findByRole('button', { name: /project \(feat\/demo\)/ })).toBeInTheDocument()
+    expect(await screen.findByRole('menuitem', { name: /project \(feat\/demo\)/ })).toBeInTheDocument()
 
     environments = []
     act(() => {
@@ -358,7 +360,7 @@ describe('WorkspaceEnvironmentComposerBar', () => {
     })
 
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /project \(feat\/demo\)/ })).not.toBeInTheDocument()
+      expect(screen.queryByRole('menuitem', { name: /project \(feat\/demo\)/ })).not.toBeInTheDocument()
     )
   })
 

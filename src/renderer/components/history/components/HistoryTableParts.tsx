@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { Button, Checkbox, RowFlex } from '@cherrystudio/ui'
 import { ActionConfirmDialog } from '@renderer/components/chat/actions/ActionConfirmDialog'
-import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
+import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
 import { DynamicVirtualList } from '@renderer/components/VirtualList'
@@ -295,7 +295,7 @@ export function HistoryActionContextMenu<TContext = unknown>({
   }, [actions, runAction])
 
   return (
-    <CommandContextMenu location="webcontents.context" extraItems={extraItems} contentClassName={className}>
+    <CommandContextMenu location="resource.context" extraItems={extraItems} contentClassName={className}>
       {children}
     </CommandContextMenu>
   )

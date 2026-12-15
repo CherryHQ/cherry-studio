@@ -4142,7 +4142,15 @@ describe('AgentRightPane', () => {
     }
 
     const hostBridge: PluginUiHostBridge = {
-      useHostActions: () => ({ notify: vi.fn(), openExternalUrl: vi.fn(async () => {}) }),
+      useHostActions: () => ({
+        apiVersion: 1,
+        has: () => false,
+        notify: vi.fn(),
+        openExternalUrl: vi.fn(async () => {}),
+        saveFile: vi.fn(async () => {}),
+        sendMessage: vi.fn(async () => {}),
+        updateResource: vi.fn(async () => {})
+      }),
       invokeRpc: vi.fn(async () => null),
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
@@ -4155,7 +4163,7 @@ describe('AgentRightPane', () => {
         id: 'fixture.scoped-shortcut',
         setup(ctx) {
           ctx.slots.register(agentRightPanelSlot, {
-            id: 'scoped-panel',
+            id: 'plugin.fixture.scoped-shortcut.panel',
             titleKey: 'panel.title',
             icon: ScopedIcon,
             resolve: () => ({ instanceKey: 'scoped', readiness: 'ready' }),
@@ -4199,6 +4207,7 @@ describe('AgentRightPane', () => {
       expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.changes' })).toBeInTheDocument()
       expect(screen.queryByText('shortcut icon boom')).not.toBeInTheDocument()
 
+      expect(screen.queryByRole('button', { name: 'plugin.fixture.scoped-shortcut.panel' })).not.toBeInTheDocument()
       await user.click(screen.getByRole('button', { name: 'panel.title' }))
       expect(await screen.findByTestId('scoped-panel-body')).toBeInTheDocument()
     } finally {

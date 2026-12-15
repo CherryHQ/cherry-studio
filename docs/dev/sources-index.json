@@ -207,7 +207,7 @@
     },
     {
       "path": "docs/dev/references/command/README.md",
-      "sources": ["src/main/services/AppMenuService.ts","src/main/services/CommandService.ts","src/main/services/ShortcutService.ts","src/main/services/nativePopupMenu.ts","src/renderer/components/command","src/renderer/hooks/command","src/renderer/utils/command.ts","src/shared/types/command.ts","src/shared/types/shortcut.ts","src/shared/utils/command","src/shared/utils/shortcut.ts"]
+      "sources": ["src/main/services/AppMenuService.ts","src/main/services/CommandService.ts","src/main/services/ShortcutService.ts","src/main/services/nativePopupMenu.ts","src/renderer/components/command","src/renderer/hooks/command","src/renderer/services/command","src/renderer/utils/command.ts","src/shared/types/command.ts","src/shared/types/shortcut.ts","src/shared/utils/command","src/shared/utils/shortcut.ts"]
     },
     {
       "path": "docs/dev/references/components/code-block-view.md",

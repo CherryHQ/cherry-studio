@@ -120,6 +120,7 @@ import {
   type UniqueModelId
 } from '@shared/data/types/model'
 import { type AgentTaskEventPartData, getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
+import type { AgentSessionForkTargetEnvironment } from '@shared/ipc/schemas/ai'
 import type { InputFor, WindowId } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
@@ -493,6 +494,7 @@ class AgentSessionRuntimeTerminalListener implements StreamListener {
   'LocalAgentMcpBridgeService',
   'TerminalService',
   'AgentWorkspaceStorageService',
+  'PluginRegistryService',
   'RuntimeActivityService'
 ])
 export class AgentSessionRuntimeService extends BaseService {
@@ -576,13 +578,22 @@ export class AgentSessionRuntimeService extends BaseService {
     return editing.finally(() => this.syncRuntimeActivity())
   }
 
-  forkSession(sourceSessionId: string, messageId: string): Promise<string> {
+  forkSession(
+    sourceSessionId: string,
+    messageId: string,
+    targetEnvironment?: AgentSessionForkTargetEnvironment,
+    operationId?: string
+  ): Promise<string> {
     if (this.failedClosures.has(sourceSessionId)) throw new AgentSessionEditError('close_failed')
     this.assertSessionWritable(sourceSessionId)
     if (this.isShuttingDown || this.isWriteQuiesced) return Promise.reject(new Error('Session writes are paused'))
-    const forking = this.forks.fork(sourceSessionId, messageId)
+    const forking = this.forks.fork(sourceSessionId, messageId, targetEnvironment, operationId)
     this.syncRuntimeActivity()
     return forking.finally(() => this.syncRuntimeActivity())
+  }
+
+  cancelSessionFork(operationId: string): boolean {
+    return this.forks.cancelOperation(operationId)
   }
 
   cancelSessionForks(sourceSessionId: string): Promise<void> {
@@ -691,6 +702,13 @@ export class AgentSessionRuntimeService extends BaseService {
     // any agent session runs) instead of relying on an import-time side effect.
     registerRuntimeDrivers()
     this.blockedRecovery = await relocateSystemWorkspaces()
+    this.registerDisposable(
+      application.get('PluginRegistryService').onDidActivate((pluginId) => {
+        void this.forks
+          .recoverForPlugin(pluginId)
+          .catch((error) => logger.warn('Fork recovery after plugin activation failed', { pluginId, error }))
+      })
+    )
     await this.forks.recover()
 
     // Pi execution dies with Main; terminalize its product placeholders while retaining native history.

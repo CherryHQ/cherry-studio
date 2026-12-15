@@ -1,6 +1,9 @@
 import { Slot } from '@radix-ui/react-slot'
-import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Check, Copy, Folder, ExternalLink, Pencil, Plus, Search, Settings } from 'lucide-react'
+import React, { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 
+import type { CommandTarget } from '@cherrystudio/protocol/domain/command-target'
+import type { IconToken } from '@cherrystudio/protocol/ui/menu'
 import {
   ContextMenu,
   ContextMenuCheckboxItem,
@@ -32,13 +35,16 @@ import {
   useCommandMenuPresentationMode,
   useCommandRuntime,
   useCommandShortcutPreferences,
-  useResolvedCommandMenu
+  useResolvedCommandMenu,
+  useCommandMenuResolver
 } from '@renderer/hooks/command'
 import { useCloseBeforeAction } from '@renderer/hooks/useCloseBeforeAction'
 import { ipcApi } from '@renderer/ipc'
-import { getCommandShortcutLabel, hasStaticMenuContributions } from '@renderer/utils/command'
+import { commandService, menuRegistryService, type MenuEntry, type ProjectedItem } from '@renderer/services/command'
+import { getCommandShortcutLabel } from '@renderer/utils/command'
 import { isMac, platform } from '@renderer/utils/platform'
 import type {
+  ContextValue,
   MenuLocation,
   MenuPresentationMode,
   NativePopupMenuItem,
@@ -49,6 +55,23 @@ import type {
 import { type CommandId, findKeybindingRule, resolveMenuPresentationMode } from '@shared/utils/command'
 
 type CommandIconRenderer = (iconKey: string | undefined) => React.ReactNode
+
+const icons = {
+  copy: Copy,
+  open: ExternalLink,
+  search: Search,
+  settings: Settings,
+  folder: Folder,
+  edit: Pencil,
+  plus: Plus,
+  check: Check
+} satisfies Record<IconToken, typeof Copy>
+
+function tokenIcon(key?: string) {
+  if (!key || !Object.hasOwn(icons, key)) return
+  const Icon = icons[key as IconToken]
+  return <Icon size={15} />
+}
 
 const logger = loggerService.withContext('CommandMenus')
 
@@ -169,6 +192,7 @@ const toNativePopupMenuItem = (item: CommandContextMenuItem): NativePopupMenuIte
       id: item.id,
       label: item.label,
       enabled: item.enabled,
+      disabledReason: item.enabled === false && typeof item.description === 'string' ? item.description : undefined,
       checked: item.checked,
       shortcutLabel: item.shortcutLabel,
       accelerator: item.accelerator
@@ -180,6 +204,7 @@ const toNativePopupMenuItem = (item: CommandContextMenuItem): NativePopupMenuIte
       type: 'submenu',
       label: item.label,
       enabled: item.enabled !== false,
+      disabledReason: item.enabled === false && typeof item.description === 'string' ? item.description : undefined,
       children: item.children.map(toNativePopupMenuItem)
     }
   }
@@ -200,7 +225,7 @@ const combineContextMenuItems = (
 const getExtraItemActions = (extraItems: readonly CommandContextMenuExtraItem[]): Map<string, () => void> => {
   const actions = new Map<string, () => void>()
   for (const item of extraItems) {
-    if (item.type === 'item') {
+    if (item.type === 'item' && item.enabled !== false) {
       actions.set(item.id, item.onSelect)
     } else if (item.type === 'submenu') {
       for (const [id, action] of getExtraItemActions(item.children)) {
@@ -311,6 +336,20 @@ function CommandContextMenuExtraItemView({
     return <ExtraMenuItemTooltip content={item.description}>{submenu}</ExtraMenuItemTooltip>
   }
 
+  if (item.checked !== undefined) {
+    return (
+      <ExtraMenuItemTooltip content={item.description}>
+        <ContextMenuCheckboxItem
+          checked={item.checked}
+          disabled={item.enabled === false}
+          onCheckedChange={() => (onSelectItem ? onSelectItem(item.onSelect) : item.onSelect())}>
+          <ContextMenuItemContent icon={item.icon} badge={item.badge} shortcut={item.shortcutLabel || undefined}>
+            {item.label}
+          </ContextMenuItemContent>
+        </ContextMenuCheckboxItem>
+      </ExtraMenuItemTooltip>
+    )
+  }
   const menuItem = (
     <ContextMenuItem
       disabled={item.enabled === false}
@@ -344,9 +383,10 @@ export function CommandMenuItems({
 }): React.ReactNode {
   const runtime = useCommandRuntime()
   const model = useResolvedCommandMenu(location)
+  const projected = useMenuContributions({ location, renderIcon }, true)
   const items = removeEmptySeparators(model.items)
 
-  if (!items.length) {
+  if (!items.length && !projected.items.length) {
     return null
   }
 
@@ -360,25 +400,115 @@ export function CommandMenuItems({
           renderIcon={renderIcon}
         />
       ))}
+      {projected.items.map((item, index) => (
+        <CommandContextMenuExtraItemView key={index} item={item} />
+      ))}
     </>
   )
 }
 
-type CommandContextMenuProps = {
+interface ContributionProps {
   location: MenuLocation
+  renderIcon?: CommandIconRenderer
+  target?: CommandTarget
+  overlay?: Readonly<Record<string, ContextValue>>
+  subscribeContributions?: (listener: () => void) => () => void
+  getContributionsSnapshot?: () => unknown
+  contributions?: readonly MenuEntry[]
+  onCommand?: (command: string, target: CommandTarget, args?: unknown) => void | Promise<void>
+}
+
+const noSubscription = () => () => {}
+const closedVersion = () => 0
+
+function useMenuContributions(
+  {
+    location,
+    renderIcon,
+    target = {},
+    overlay = {},
+    subscribeContributions,
+    getContributionsSnapshot,
+    contributions,
+    onCommand
+  }: ContributionProps,
+  open: boolean
+) {
+  useSyncExternalStore(
+    open ? menuRegistryService.subscribe : noSubscription,
+    open ? menuRegistryService.getVersion : closedVersion
+  )
+  useSyncExternalStore(
+    open && subscribeContributions ? subscribeContributions : noSubscription,
+    open && getContributionsSnapshot ? getContributionsSnapshot : closedVersion
+  )
+  const base = useCommandContextReader([], false)
+  const read = () => {
+    const project = menuRegistryService.resolve(
+      location,
+      target,
+      (key) => (Object.hasOwn(overlay, key) ? overlay[key] : typeof base === 'function' ? base(key) : undefined),
+      contributions
+    )
+    let nextId = 0
+    function convert(item: ProjectedItem): CommandContextMenuExtraItem {
+      if (item.type === 'separator') return item
+      const id = 'contribution:' + nextId++
+      const common = {
+        id,
+        label: item.label,
+        enabled: item.enabled,
+        icon: renderIcon?.(item.iconKey) ?? tokenIcon(item.iconKey),
+        description: item.disabledReason
+      }
+      if (item.type === 'submenu') return { ...common, type: 'submenu', children: item.children.map(convert) }
+      return {
+        ...common,
+        type: 'item',
+        checked: item.checked,
+        destructive: item.destructive,
+        shortcutLabel: item.shortcutLabel,
+        executeImmediately: item.executeImmediately,
+        onSelect: () => {
+          if (item.enabled === false) return
+          try {
+            if (target.viewId || !onCommand || item.command.startsWith('plugin.')) {
+              void commandService
+                .execute(item.command, target, item.args)
+                .catch((error: unknown) => logger.error('Menu command failed', error as Error))
+            } else {
+              // oxlint-disable-next-line no-restricted-globals -- Validate and capture small row identifiers once per menu dispatch.
+              const input = structuredClone({ target, args: item.args })
+              void Promise.resolve(onCommand(item.command, input.target, input.args)).catch((error: unknown) =>
+                logger.error('Menu command failed', error as Error)
+              )
+            }
+          } catch (error) {
+            logger.error('Invalid command arguments', error as Error)
+          }
+        }
+      }
+    }
+    return { items: project.items.map(convert), keys: project.keys.filter((key) => !Object.hasOwn(overlay, key)) }
+  }
+  const current = open ? read() : undefined
+  useCommandContextReader(current?.keys, open)
+  return { items: current?.items ?? EMPTY_EXTRA_ITEMS, read: () => read().items }
+}
+
+type CommandContextMenuProps = ContributionProps & {
   children: React.ReactNode
   contentClassName?: string
   disabled?: boolean
   onOpenChange?: (open: boolean) => void
-  renderIcon?: CommandIconRenderer
   extraItems?: readonly CommandContextMenuExtraItem[]
   pendingExtraItems?: readonly CommandContextMenuExtraItem[]
   getExtraItems?: CommandContextMenuExtraItemsResolver
 }
 
-function useResolveExtraItemShortcutLabels() {
-  const context = useCommandContextReader()
-  const shortcutPreferences = useCommandShortcutPreferences()
+function useResolveExtraItemShortcutLabels(active = true, native = false) {
+  const context = useCommandContextReader([], active)
+  const shortcutPreferences = useCommandShortcutPreferences(active || native)
   const resolveShortcutLabel = useCallback(
     (command: CommandId) => {
       const rule = findKeybindingRule(command)
@@ -421,189 +551,21 @@ function useResolveExtraItemShortcutLabels() {
   )
 }
 
-function CherryDynamicContextMenuItems({
-  items,
-  onSelectItem
-}: {
-  items: readonly CommandContextMenuExtraItem[]
-  onSelectItem: (action: () => void) => void
-}) {
-  const resolveShortcutLabels = useResolveExtraItemShortcutLabels()
-  const displayedItems = useMemo(
-    () => removeEmptySeparators(resolveShortcutLabels(items)),
-    [items, resolveShortcutLabels]
-  )
-
-  return displayedItems.map((item, index) => (
-    <CommandContextMenuExtraItemView
-      key={item.type === 'separator' ? `separator-${index}` : `extra-${item.id}`}
-      item={item}
-      onSelectItem={onSelectItem}
-    />
-  ))
-}
-
-function CherryDynamicContextMenu({
-  children,
-  contentClassName,
-  disabled,
-  onOpenChange,
-  extraItems = EMPTY_EXTRA_ITEMS,
-  pendingExtraItems,
-  getExtraItems
-}: CommandContextMenuProps) {
-  const [cherryOpen, setCherryOpen] = useState(false)
-  const [resolvedExtraItems, setResolvedExtraItems] = useState<readonly CommandContextMenuExtraItem[] | null>(null)
-  const extraItemsRequestIdRef = useRef(0)
-  const suppressNextOpenRef = useRef(false)
-  const cherryOpenRef = useRef(false)
-  const pendingItems = pendingExtraItems ?? extraItems
-  const rawItems = getExtraItems ? (resolvedExtraItems ?? pendingItems) : extraItems
-  const hasLazyExtraItems = Boolean(getExtraItems)
-  const hasRenderableItems = hasNonSeparatorItems(rawItems)
-
-  const closeEmptyLazyOpen = useCallback(() => {
-    setCherryOpen(false)
-    if (cherryOpenRef.current) {
-      cherryOpenRef.current = false
-      onOpenChange?.(false)
-    }
-  }, [onOpenChange])
-
-  const handleCherryContextMenu = useCallback(
-    (event: React.MouseEvent) => {
-      event.stopPropagation()
-
-      if (!getExtraItems) {
-        return
-      }
-
-      const requestId = extraItemsRequestIdRef.current + 1
-      extraItemsRequestIdRef.current = requestId
-
-      let resolved: MaybePromise<readonly CommandContextMenuExtraItem[]>
-      try {
-        resolved = getExtraItems(event)
-      } catch (error) {
-        logger.warn('Failed to resolve command menu extra items', error as Error)
-        suppressNextOpenRef.current = true
-        setResolvedExtraItems(EMPTY_EXTRA_ITEMS)
-        closeEmptyLazyOpen()
-        return
-      }
-
-      // Apply sync results immediately so the menu opens with items in the same tick
-      // (otherwise tests that fire contextMenu + assert synchronously would miss them).
-      if (!(resolved instanceof Promise) && typeof (resolved as PromiseLike<unknown>)?.then !== 'function') {
-        const syncItems = resolved as readonly CommandContextMenuExtraItem[]
-        if (!hasNonSeparatorItems(syncItems)) {
-          suppressNextOpenRef.current = true
-          setResolvedExtraItems(EMPTY_EXTRA_ITEMS)
-          closeEmptyLazyOpen()
-          return
-        }
-        suppressNextOpenRef.current = false
-        setResolvedExtraItems(syncItems)
-        return
-      }
-
-      const hasPendingItems = hasNonSeparatorItems(pendingItems)
-      suppressNextOpenRef.current = !hasPendingItems
-      setResolvedExtraItems(pendingItems)
-      if (!hasPendingItems) {
-        closeEmptyLazyOpen()
-      }
-      void Promise.resolve(resolved)
-        .then((items) => {
-          if (extraItemsRequestIdRef.current !== requestId) return
-          if (!hasNonSeparatorItems(items)) {
-            setResolvedExtraItems(EMPTY_EXTRA_ITEMS)
-            closeEmptyLazyOpen()
-            return
-          }
-          setResolvedExtraItems(items)
-          if (!cherryOpenRef.current) {
-            cherryOpenRef.current = true
-            setCherryOpen(true)
-            onOpenChange?.(true)
-          }
-        })
-        .catch((error) => {
-          logger.warn('Failed to resolve command menu extra items', error as Error)
-          if (extraItemsRequestIdRef.current === requestId) {
-            setResolvedExtraItems(EMPTY_EXTRA_ITEMS)
-            closeEmptyLazyOpen()
-          }
-        })
-    },
-    [closeEmptyLazyOpen, getExtraItems, onOpenChange, pendingItems]
-  )
-
-  const handleCherryOpenChange = useCallback(
-    (open: boolean) => {
-      if (open && suppressNextOpenRef.current) {
-        suppressNextOpenRef.current = false
-        setCherryOpen(false)
-        return
-      }
-      suppressNextOpenRef.current = false
-      cherryOpenRef.current = open
-      setCherryOpen(open)
-      onOpenChange?.(open)
-      if (!open && getExtraItems) {
-        extraItemsRequestIdRef.current += 1
-      }
-    },
-    [getExtraItems, onOpenChange]
-  )
-
-  const handleCherrySelectItem = useCloseBeforeAction(handleCherryOpenChange)
-
-  if (disabled || (!hasRenderableItems && !hasLazyExtraItems)) {
-    return <>{children}</>
-  }
-
-  return (
-    <ContextMenu open={cherryOpen} onOpenChange={handleCherryOpenChange}>
-      <ContextMenuTrigger asChild onContextMenu={handleCherryContextMenu}>
-        {children}
-      </ContextMenuTrigger>
-      {hasRenderableItems && (
-        <ContextMenuContent
-          className={contentClassName}
-          onPointerDown={(e) => e.stopPropagation()}
-          onMouseDown={(e) => e.stopPropagation()}
-          onCloseAutoFocus={(e) => {
-            if (getExtraItems) {
-              setResolvedExtraItems(null)
-            }
-            // 菜单卸载时 Radix 会把焦点还原到打开前的元素（右键聚焦的行），
-            // 打掉刚挂载的 rename 输入框。仅当关闭瞬间焦点已被菜单外元素持有时拦截。
-            const active = document.activeElement
-            if (active && active !== document.body && !(e.target as HTMLElement).contains(active)) {
-              e.preventDefault()
-            }
-          }}>
-          <CherryDynamicContextMenuItems items={rawItems} onSelectItem={handleCherrySelectItem} />
-        </ContextMenuContent>
-      )}
-    </ContextMenu>
-  )
-}
-
 export function CommandContextMenu(props: CommandContextMenuProps): React.ReactNode {
   const preferredMode = useCommandMenuPresentationMode()
   const mode = resolveMenuPresentationMode(props.location, preferredMode ?? 'cherry')
-
-  if (!hasStaticMenuContributions(props.location) && mode === 'cherry') {
-    return <CherryDynamicContextMenu {...props} />
-  }
 
   return <FullCommandContextMenu {...props} mode={mode} />
 }
 
 function FullCommandContextMenu({
   location,
+  target,
+  overlay,
+  subscribeContributions,
+  getContributionsSnapshot,
+  contributions,
+  onCommand,
   mode,
   children,
   contentClassName,
@@ -621,20 +583,34 @@ function FullCommandContextMenu({
   const cherryOpenRef = useRef(false)
   const runtime = useCommandRuntime()
   const beginNativeRequest = useNativeMenuRequest()
-  const model = useResolvedCommandMenu(location)
+  const projected = useMenuContributions(
+    {
+      location,
+      target,
+      overlay,
+      subscribeContributions,
+      getContributionsSnapshot,
+      contributions,
+      onCommand,
+      renderIcon
+    },
+    cherryOpen
+  )
+  const [closingItems, setClosingItems] = useState(EMPTY_EXTRA_ITEMS)
+  const resolveCommands = useCommandMenuResolver(location, cherryOpen, mode === 'native')
+  const model = mode === 'native' ? { items: [] } : resolveCommands()
   const commandItems = useMemo(() => removeEmptySeparators(model.items), [model.items])
   const pendingItems = pendingExtraItems ?? extraItems
-  const resolveExtraItemShortcutLabels = useResolveExtraItemShortcutLabels()
+  const resolveExtraItemShortcutLabels = useResolveExtraItemShortcutLabels(cherryOpen, mode === 'native')
   const displayedExtraItems = useMemo(
     () => resolveExtraItemShortcutLabels(getExtraItems ? (resolvedExtraItems ?? pendingItems) : extraItems),
     [extraItems, getExtraItems, pendingItems, resolveExtraItemShortcutLabels, resolvedExtraItems]
   )
   const combinedItems = useMemo<readonly CommandContextMenuItem[]>(
-    () => combineContextMenuItems(commandItems, displayedExtraItems),
-    [commandItems, displayedExtraItems]
+    () =>
+      combineContextMenuItems(commandItems, [...(cherryOpen ? projected.items : closingItems), ...displayedExtraItems]),
+    [commandItems, displayedExtraItems, projected.items, cherryOpen, closingItems]
   )
-  const hasLazyExtraItems = Boolean(getExtraItems)
-  const hasStaticCommandItems = commandItems.length > 0
 
   const closeEmptyLazyOpen = useCallback(() => {
     setCherryOpen(false)
@@ -662,6 +638,7 @@ function FullCommandContextMenu({
         return
       }
 
+      const hasStaticCommandItems = commandItems.length > 0 || projected.read().length > 0
       const requestId = extraItemsRequestIdRef.current + 1
       extraItemsRequestIdRef.current = requestId
 
@@ -724,7 +701,7 @@ function FullCommandContextMenu({
           }
         })
     },
-    [closeEmptyLazyOpen, getExtraItems, hasStaticCommandItems, onOpenChange, pendingItems]
+    [closeEmptyLazyOpen, getExtraItems, commandItems.length, projected, onOpenChange, pendingItems]
   )
 
   const handleCherryOpenChange = useCallback(
@@ -735,6 +712,7 @@ function FullCommandContextMenu({
         return
       }
       suppressNextOpenRef.current = false
+      if (!open && cherryOpenRef.current) setClosingItems(projected.items)
       cherryOpenRef.current = open
       setCherryOpen(open)
       onOpenChange?.(open)
@@ -742,10 +720,21 @@ function FullCommandContextMenu({
         extraItemsRequestIdRef.current += 1
       }
     },
-    [getExtraItems, onOpenChange]
+    [getExtraItems, onOpenChange, projected.items]
   )
 
-  const handleCherrySelectItem = useCloseBeforeAction(handleCherryOpenChange)
+  const afterFrame = useCloseBeforeAction(handleCherryOpenChange)
+  const pendingViewAction = useRef<(() => void) | null>(null)
+  // Reopening can interrupt Radix's exit animation before the previous close callback fires.
+  useLayoutEffect(() => {
+    if (cherryOpen) pendingViewAction.current = null
+  }, [cherryOpen])
+  const handleCherrySelectItem = (action: () => void) => {
+    if (!target?.viewId) return afterFrame(action)
+    // The closing focus scope can steal focus from a dialog opened on the next frame.
+    pendingViewAction.current = action
+    handleCherryOpenChange(false)
+  }
 
   const handleNativeContextMenu = useCallback(
     (event: React.MouseEvent) => {
@@ -760,6 +749,8 @@ function FullCommandContextMenu({
         x: Math.round(event.clientX),
         y: Math.round(event.clientY)
       }
+      const activeCommands = resolveCommands().items
+      const activeContributions = projected.read()
       const request = beginNativeRequest(event.target)
       const requestId = extraItemsRequestIdRef.current + 1
       extraItemsRequestIdRef.current = requestId
@@ -783,8 +774,8 @@ function FullCommandContextMenu({
             return
           }
 
-          const nativeExtraItems = resolveExtraItemShortcutLabels(resolvedNativeExtraItems)
-          const nativeItems = combineContextMenuItems(commandItems, nativeExtraItems)
+          const nativeExtraItems = [...activeContributions, ...resolveExtraItemShortcutLabels(resolvedNativeExtraItems)]
+          const nativeItems = combineContextMenuItems(activeCommands, nativeExtraItems)
           const nativeModel: NativePopupMenuModel<CommandId> = {
             location,
             items: nativeItems.map(toNativePopupMenuItem)
@@ -818,10 +809,19 @@ function FullCommandContextMenu({
           }
         })
     },
-    [beginNativeRequest, commandItems, location, mode, onOpenChange, resolveExtraItemShortcutLabels, resolveExtraItems]
+    [
+      beginNativeRequest,
+      resolveCommands,
+      location,
+      projected,
+      mode,
+      onOpenChange,
+      resolveExtraItemShortcutLabels,
+      resolveExtraItems
+    ]
   )
 
-  if (disabled || (!combinedItems.length && !hasLazyExtraItems)) {
+  if (disabled) {
     return <>{children}</>
   }
 
@@ -844,6 +844,10 @@ function FullCommandContextMenu({
           onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
           onCloseAutoFocus={(e) => {
+            const action = pendingViewAction.current
+            pendingViewAction.current = null
+            if (action) window.requestAnimationFrame(action)
+            setClosingItems(EMPTY_EXTRA_ITEMS)
             if (getExtraItems) {
               setResolvedExtraItems(null)
             }
@@ -965,7 +969,12 @@ function CommandDropdownExtraItemView({
             viewportProps={{ className: 'overflow-x-hidden' }}
             className="-mr-1 max-h-72">
             {item.children.map((child, index) => (
-              <CommandDropdownExtraItemView key={`${child.type}-${index}`} item={child} onSelectItem={onSelectItem} />
+              <CommandDropdownExtraItemView
+                key={`${child.type}-${index}`}
+                item={child}
+                onSelectItem={onSelectItem}
+                onSelectImmediate={onSelectImmediate}
+              />
             ))}
           </ScrollArea>
         </DropdownMenuSubContent>
@@ -975,17 +984,27 @@ function CommandDropdownExtraItemView({
     return <ExtraMenuItemTooltip content={item.description}>{submenu}</ExtraMenuItemTooltip>
   }
 
+  const select = () => {
+    if (item.executeImmediately && onSelectImmediate) onSelectImmediate(item.onSelect)
+    else if (onSelectItem) onSelectItem(item.onSelect)
+    else item.onSelect()
+  }
+  if (item.checked !== undefined) {
+    return (
+      <ExtraMenuItemTooltip content={item.description}>
+        <DropdownMenuCheckboxItem checked={item.checked} disabled={item.enabled === false} onCheckedChange={select}>
+          <ContextMenuItemContent icon={item.icon} badge={item.badge} shortcut={item.shortcutLabel || undefined}>
+            {item.label}
+          </ContextMenuItemContent>
+        </DropdownMenuCheckboxItem>
+      </ExtraMenuItemTooltip>
+    )
+  }
   const menuItem = (
     <DropdownMenuItem
       disabled={item.enabled === false}
       variant={item.destructive ? 'destructive' : 'default'}
-      onSelect={() =>
-        item.executeImmediately && onSelectImmediate
-          ? onSelectImmediate(item.onSelect)
-          : onSelectItem
-            ? onSelectItem(item.onSelect)
-            : item.onSelect()
-      }>
+      onSelect={select}>
       <ContextMenuItemContent icon={item.icon} badge={item.badge} shortcut={item.shortcutLabel || undefined}>
         {item.label}
       </ContextMenuItemContent>
@@ -1001,8 +1020,7 @@ function CommandDropdownExtraItemView({
  * to native) anchors a native OS popup at the trigger's bounding rect. Use this
  * for "more" buttons so they share the same menu pipeline as right-click.
  */
-type CommandPopupMenuProps = {
-  location: MenuLocation
+type CommandPopupMenuProps = ContributionProps & {
   children: React.ReactNode
   align?: 'start' | 'center' | 'end'
   side?: 'top' | 'right' | 'bottom' | 'left'
@@ -1012,175 +1030,27 @@ type CommandPopupMenuProps = {
   defaultOpen?: boolean
   onOpenChange?: (open: boolean) => void
   disabled?: boolean
-  renderIcon?: CommandIconRenderer
   extraItems?: readonly CommandContextMenuExtraItem[]
   getExtraItems?: () => readonly CommandContextMenuExtraItem[]
   presentationMode?: MenuPresentationMode
   deferActionsUntilClosed?: boolean
 }
 
-function CherryDynamicPopupMenuItems({
-  items,
-  onSelectItem,
-  onSelectImmediate
-}: {
-  items: readonly CommandContextMenuExtraItem[]
-  onSelectItem: (action: () => void) => void
-  onSelectImmediate: (action: () => void) => void
-}) {
-  const resolveShortcutLabels = useResolveExtraItemShortcutLabels()
-  const displayedItems = useMemo(
-    () => removeEmptySeparators(resolveShortcutLabels(items)),
-    [items, resolveShortcutLabels]
-  )
-
-  return displayedItems.map((item, index) => (
-    <CommandDropdownExtraItemView
-      key={item.type === 'separator' ? `separator-${index}` : `extra-${item.id}`}
-      item={item}
-      onSelectItem={onSelectItem}
-      onSelectImmediate={onSelectImmediate}
-    />
-  ))
-}
-
-function CherryDynamicPopupMenu({
-  children,
-  align,
-  side,
-  sideOffset,
-  contentClassName,
-  open,
-  defaultOpen,
-  onOpenChange,
-  disabled,
-  extraItems = EMPTY_EXTRA_ITEMS,
-  getExtraItems,
-  deferActionsUntilClosed = false
-}: CommandPopupMenuProps) {
-  const [internalOpen, setInternalOpen] = useState(defaultOpen ?? false)
-  const currentOpen = open ?? internalOpen
-  const [wasOpen, setWasOpen] = useState(currentOpen)
-  const [retainedLazyItems, setRetainedLazyItems] = useState<readonly CommandContextMenuExtraItem[] | null>(() =>
-    currentOpen && getExtraItems ? getExtraItems() : null
-  )
-  const pendingCherryActionRef = useRef<(() => void) | null>(null)
-  const suppressCloseAutoFocusRef = useRef(false)
-  const rawItems = useMemo<readonly CommandContextMenuExtraItem[]>(
-    () => (getExtraItems ? (currentOpen ? getExtraItems() : (retainedLazyItems ?? EMPTY_EXTRA_ITEMS)) : extraItems),
-    [currentOpen, extraItems, getExtraItems, retainedLazyItems]
-  )
-  const hasRenderableItems = hasNonSeparatorItems(rawItems)
-  const effectiveOpen = currentOpen && hasRenderableItems
-
-  if (currentOpen !== wasOpen) {
-    setWasOpen(currentOpen)
-    if (currentOpen && getExtraItems) {
-      setRetainedLazyItems(rawItems)
-    }
-  }
-
-  const handleCherryOpenChange = useCallback(
-    (nextOpen: boolean) => {
-      if (nextOpen && getExtraItems) {
-        const nextItems = getExtraItems()
-        if (!hasNonSeparatorItems(nextItems)) {
-          setRetainedLazyItems(null)
-          if (open === undefined) {
-            setInternalOpen(false)
-          }
-          return
-        }
-        setRetainedLazyItems(nextItems)
-      } else if (!nextOpen && getExtraItems && currentOpen) {
-        setRetainedLazyItems(getExtraItems())
-      }
-      if (open === undefined) {
-        setInternalOpen(nextOpen)
-      }
-      onOpenChange?.(nextOpen)
-    },
-    [currentOpen, getExtraItems, onOpenChange, open]
-  )
-
-  const handleCherrySelectItemAfterFrame = useCloseBeforeAction(handleCherryOpenChange)
-  const handleCherrySelectItemAfterClose = useCallback(
-    (action: () => void) => {
-      pendingCherryActionRef.current = action
-      handleCherryOpenChange(false)
-    },
-    [handleCherryOpenChange]
-  )
-  const handleCherrySelectImmediate = useCallback(
-    (action: () => void) => {
-      suppressCloseAutoFocusRef.current = true
-      action()
-      handleCherryOpenChange(false)
-    },
-    [handleCherryOpenChange]
-  )
-  const handleCherryCloseAutoFocus = useCallback(
-    (event: Event) => {
-      if (getExtraItems) {
-        setRetainedLazyItems(null)
-      }
-      if (suppressCloseAutoFocusRef.current) {
-        suppressCloseAutoFocusRef.current = false
-        event.preventDefault()
-        return
-      }
-      // Radix fires this after the popup's exit animation and focus cleanup.
-      // Heavy actions (such as image capture) must not block that final frame.
-      const action = pendingCherryActionRef.current
-      pendingCherryActionRef.current = null
-      if (action) {
-        window.requestAnimationFrame(action)
-      }
-    },
-    [getExtraItems]
-  )
-  const handleCherrySelectItem = deferActionsUntilClosed
-    ? handleCherrySelectItemAfterClose
-    : handleCherrySelectItemAfterFrame
-
-  if (disabled || (!hasRenderableItems && !getExtraItems)) {
-    return <>{children}</>
-  }
-
-  return (
-    <DropdownMenu open={effectiveOpen} onOpenChange={handleCherryOpenChange}>
-      <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
-      {hasRenderableItems && (
-        <DropdownMenuContent
-          align={align}
-          side={side}
-          sideOffset={sideOffset}
-          className={contentClassName}
-          onCloseAutoFocus={handleCherryCloseAutoFocus}>
-          <CherryDynamicPopupMenuItems
-            items={rawItems}
-            onSelectItem={handleCherrySelectItem}
-            onSelectImmediate={handleCherrySelectImmediate}
-          />
-        </DropdownMenuContent>
-      )}
-    </DropdownMenu>
-  )
-}
-
 export function CommandPopupMenu(props: CommandPopupMenuProps): React.ReactNode {
   const preferredMode = useCommandMenuPresentationMode()
   const mode = resolveMenuPresentationMode(props.location, props.presentationMode ?? preferredMode ?? 'cherry')
-
-  if (!hasStaticMenuContributions(props.location) && mode === 'cherry') {
-    return <CherryDynamicPopupMenu {...props} />
-  }
 
   return <FullCommandPopupMenu {...props} mode={mode} />
 }
 
 function FullCommandPopupMenu({
   location,
+  target,
+  overlay,
+  subscribeContributions,
+  getContributionsSnapshot,
+  contributions,
+  onCommand,
   mode,
   children,
   align,
@@ -1198,15 +1068,39 @@ function FullCommandPopupMenu({
 }: CommandPopupMenuProps & { mode: MenuPresentationMode }): React.ReactNode {
   const runtime = useCommandRuntime()
   const beginNativeRequest = useNativeMenuRequest()
-  const model = useResolvedCommandMenu(location)
   const [internalOpen, setInternalOpen] = useState(defaultOpen ?? false)
   const currentOpen = open ?? internalOpen
+  const projected = useMenuContributions(
+    {
+      location,
+      target,
+      overlay,
+      subscribeContributions,
+      getContributionsSnapshot,
+      contributions,
+      onCommand,
+      renderIcon
+    },
+    mode === 'cherry' && currentOpen
+  )
+  const [closingItems, setClosingItems] = useState(EMPTY_EXTRA_ITEMS)
+  const lastOpenItems = useRef(EMPTY_EXTRA_ITEMS)
+  useLayoutEffect(() => {
+    if (currentOpen) lastOpenItems.current = projected.items
+  }, [currentOpen, projected.items])
+  const resolveCommands = useCommandMenuResolver(location, currentOpen, mode === 'native')
+  const model = mode === 'native' ? { items: [] } : resolveCommands()
   const [wasOpen, setWasOpen] = useState(currentOpen)
   const [retainedLazyItems, setRetainedLazyItems] = useState<readonly CommandContextMenuExtraItem[] | null>(() =>
     mode === 'cherry' && currentOpen && getExtraItems ? getExtraItems() : null
   )
   const pendingCherryActionRef = useRef<(() => void) | null>(null)
   const suppressCloseAutoFocusRef = useRef(false)
+  useLayoutEffect(() => {
+    if (!currentOpen) return
+    pendingCherryActionRef.current = null
+    suppressCloseAutoFocusRef.current = false
+  }, [currentOpen])
   const commandItems = useMemo(() => removeEmptySeparators(model.items), [model.items])
   const resolvedExtraItems = useMemo<readonly CommandContextMenuExtraItem[]>(
     () =>
@@ -1219,20 +1113,25 @@ function FullCommandPopupMenu({
         : extraItems,
     [currentOpen, extraItems, getExtraItems, mode, retainedLazyItems]
   )
-  const decorateExtraItems = useResolveExtraItemShortcutLabels()
+  const decorateExtraItems = useResolveExtraItemShortcutLabels(currentOpen, mode === 'native')
   const decoratedExtraItems = useMemo<readonly CommandContextMenuExtraItem[]>(
     () => decorateExtraItems(resolvedExtraItems),
     [decorateExtraItems, resolvedExtraItems]
   )
   const combinedItems = useMemo<readonly CommandContextMenuItem[]>(
-    () => combineContextMenuItems(commandItems, decoratedExtraItems),
-    [commandItems, decoratedExtraItems]
+    () =>
+      combineContextMenuItems(commandItems, [
+        ...(currentOpen ? projected.items : closingItems),
+        ...decoratedExtraItems
+      ]),
+    [commandItems, decoratedExtraItems, projected.items, currentOpen, closingItems]
   )
   const hasRenderableCombined = combinedItems.length > 0
   const effectiveOpen = currentOpen && hasRenderableCombined
 
   if (currentOpen !== wasOpen) {
     setWasOpen(currentOpen)
+    if (!currentOpen) setClosingItems(lastOpenItems.current)
     if (mode === 'cherry' && currentOpen && getExtraItems) {
       setRetainedLazyItems(resolvedExtraItems)
     }
@@ -1241,10 +1140,11 @@ function FullCommandPopupMenu({
   const handleNativeClick = useCallback(
     async (event: React.MouseEvent) => {
       if (mode !== 'native') return
-      const activeExtraItems = getExtraItems ? decorateExtraItems(getExtraItems()) : decoratedExtraItems
-      const activeCombinedItems = getExtraItems
-        ? combineContextMenuItems(commandItems, activeExtraItems)
-        : combinedItems
+      const activeExtraItems = [
+        ...projected.read(),
+        ...(getExtraItems ? decorateExtraItems(getExtraItems()) : decoratedExtraItems)
+      ]
+      const activeCombinedItems = combineContextMenuItems(resolveCommands().items, activeExtraItems)
       const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
       const anchor = { x: Math.round(rect.left), y: Math.round(rect.bottom) }
       const nativeItems = activeCombinedItems.map(toNativePopupMenuItem)
@@ -1268,8 +1168,8 @@ function FullCommandPopupMenu({
     },
     [
       beginNativeRequest,
-      combinedItems,
-      commandItems,
+      projected,
+      resolveCommands,
       decorateExtraItems,
       decoratedExtraItems,
       getExtraItems,
@@ -1283,7 +1183,7 @@ function FullCommandPopupMenu({
     (nextOpen: boolean) => {
       if (nextOpen && getExtraItems) {
         const nextItems = getExtraItems()
-        if (commandItems.length === 0 && !hasNonSeparatorItems(nextItems)) {
+        if (commandItems.length === 0 && !hasNonSeparatorItems(nextItems) && projected.read().length === 0) {
           setRetainedLazyItems(null)
           if (open === undefined) {
             setInternalOpen(false)
@@ -1299,7 +1199,7 @@ function FullCommandPopupMenu({
       }
       onOpenChange?.(nextOpen)
     },
-    [commandItems.length, currentOpen, getExtraItems, onOpenChange, open]
+    [commandItems.length, currentOpen, getExtraItems, onOpenChange, open, projected]
   )
 
   const handleCherrySelectItemAfterFrame = useCloseBeforeAction(handleCherryOpenChange)
@@ -1320,6 +1220,8 @@ function FullCommandPopupMenu({
   )
   const handleCherryCloseAutoFocus = useCallback(
     (event: Event) => {
+      setClosingItems(EMPTY_EXTRA_ITEMS)
+      lastOpenItems.current = EMPTY_EXTRA_ITEMS
       if (getExtraItems) {
         setRetainedLazyItems(null)
       }
@@ -1342,7 +1244,7 @@ function FullCommandPopupMenu({
     ? handleCherrySelectItemAfterClose
     : handleCherrySelectItemAfterFrame
 
-  if (disabled || (!hasRenderableCombined && !getExtraItems)) {
+  if (disabled) {
     return <>{children}</>
   }
 

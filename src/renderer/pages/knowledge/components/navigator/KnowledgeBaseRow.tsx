@@ -143,7 +143,7 @@ const KnowledgeBaseRow = ({
 
   return (
     <>
-      <CommandContextMenu location="webcontents.context" extraItems={contextMenuItems}>
+      <CommandContextMenu location="resource.context" extraItems={contextMenuItems}>
         <div
           className={cn(
             'group/row flex h-8 w-full items-center gap-1 rounded-lg px-2.5 transition-colors',

@@ -14,6 +14,8 @@ import { type CommandId, findCommandDefinition } from './definitions'
 export interface CommandMenuState {
   label: string
   enabled: boolean
+  disabledReason?: string
+  toggled?: boolean
   checked?: boolean
   destructive?: boolean
   iconKey?: string
@@ -83,7 +85,8 @@ const resolveContributions = (
       command: contribution.command,
       label: state.label,
       enabled: state.enabled,
-      checked: state.checked,
+      checked: state.toggled ?? state.checked,
+      disabledReason: state.enabled ? undefined : state.disabledReason,
       destructive: state.destructive,
       iconKey: state.iconKey,
       shortcutLabel: state.shortcutLabel ?? '',

@@ -81,18 +81,18 @@ describe('resolveMenuPresentationMode', () => {
 describe('resolveMenu', () => {
   it('returns an isolated empty model for locations without static contributions', () => {
     const first = resolveMenu({
-      location: 'webcontents.context',
+      location: 'resource.context',
       context: {},
       getCommandState: (command) => ({ label: command, enabled: true })
     })
     first.items.push({ type: 'separator' })
 
     const second = resolveMenu({
-      location: 'webcontents.context',
+      location: 'resource.context',
       context: {},
       getCommandState: (command) => ({ label: command, enabled: true })
     })
-    expect(second).toEqual({ location: 'webcontents.context', items: [] })
+    expect(second).toEqual({ location: 'resource.context', items: [] })
     expect(second).not.toBe(first)
   })
 })

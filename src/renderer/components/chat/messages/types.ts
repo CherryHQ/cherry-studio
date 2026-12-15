@@ -36,7 +36,8 @@ import type { OutputFor } from '@shared/ipc/types'
 import type { FileUrlString } from '@shared/types/file'
 import type { McpTool } from '@shared/types/mcp'
 
-import type { ActionAvailabilityInput } from '../actions/actionTypes'
+import type { MenuCommandBinding } from '../actions/bindMenu'
+import type { ActionAvailabilityInput } from '../actions/menuPresentation'
 
 export type { MessageUiState } from '@renderer/types/message'
 
@@ -507,6 +508,7 @@ export interface MessageListActions {
   deleteMessage?: (messageId: string, options?: DeleteMessageOptions) => void | Promise<void>
   startMessageBranch?: (messageId: string) => void | Promise<void>
   forkSession?: {
+    menu?: (message: MessageListItem) => MenuCommandBinding | undefined
     label: string
     availability: (message: MessageListItem) => ActionAvailabilityInput
     run: (messageId: string) => void | Promise<void>

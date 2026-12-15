@@ -471,7 +471,14 @@ export const overrides = [
       'eslint/no-restricted-imports': [
         'error',
         {
-          patterns: [BAN_MCP_SDK_V1, BAN_WEB_SEARCH_INTERNALS]
+          patterns: [
+            BAN_MCP_SDK_V1,
+            BAN_WEB_SEARCH_INTERNALS,
+            {
+              group: ['@cherrystudio/plugin-sdk', '@cherrystudio/plugin-sdk/**', '**/packages/plugin-sdk/**'],
+              message: 'Shared code must depend on protocol types, not the plugin SDK.'
+            }
+          ]
         }
       ]
     }
@@ -1398,6 +1405,43 @@ export const overrides = [
     }
   },
   {
+    files: ['src/renderer/{services,hooks,components}/command/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            ...rendererImportPatterns,
+            BAN_RENDERER_CHECKPOINT,
+            {
+              regex: '^(?:@cherrystudio/plugin-sdk(?:/|$)|.*(?:^|/)services/plugins(?:/|$)|(?:[.]+/)+plugins(?:/|$))',
+              message:
+                'Keep the host command kernel and workspace catalog independent of plugin implementations and the SDK.'
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    files: ['src/renderer/services/agents/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            ...rendererImportPatterns,
+            BAN_RENDERER_CHECKPOINT,
+            {
+              regex: '^(?:@cherrystudio/plugin-sdk(?:/|$)|.*/(?:command|plugins)(?:/|$))',
+              message: 'The workspace catalog depends only on IPC and domain data.'
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
     files: ['src/renderer/services/plugins/registerBuiltinUiPlugins.ts'],
     rules: {
       'no-restricted-imports': [
@@ -1510,7 +1554,7 @@ export const overrides = [
             {
               group: ['@pierre/diffs', '@pierre/diffs/**'],
               message:
-                'Plugins must not import @pierre/diffs directly. Contribute a DiffSourceProvider through agentDiffSourceSlot instead.'
+                'Plugins must not import @pierre/diffs directly. Contribute a DiffSourceProvider through agentDiffSourcePoint instead.'
             }
           ]
         }

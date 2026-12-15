@@ -1,13 +1,16 @@
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps, MouseEvent, ReactElement, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { defaultMessageMenuConfig, type MessageListActions } from '@renderer/components/chat/messages/types'
 import { messageProjectionService } from '@renderer/services/aiTransport'
+import { commandService, menuRegistryService } from '@renderer/services/command'
 import { exportService, getMessageTitle } from '@renderer/services/ExportService'
 import { COMPOSER_CLIPBOARD_FRAGMENT_MIME } from '@renderer/utils/message/composerClipboard'
+
+import { menuEntries, type MenuCommandBinding } from '../../../actions/bindMenu'
 
 const tooltipOpenValues = vi.hoisted(() => [] as Array<boolean | undefined>)
 const readMessageAloud = vi.hoisted(() => vi.fn())
@@ -59,17 +62,39 @@ vi.mock('@renderer/components/command', async () => {
   return {
     CommandPopupMenu: ({
       children,
+      contributions,
+      location,
+      target,
       extraItems = [],
       getExtraItems,
       onOpenChange
-    }: {
+    }: Partial<MenuCommandBinding> & {
+      location?: 'agent.message.footer' | 'chat.message.context'
       children: ReactNode
       extraItems?: Array<{ id: string; label: ReactNode; onSelect?: () => void }>
       getExtraItems?: () => Array<{ id: string; label: ReactNode; onSelect?: () => void }>
       onOpenChange?: (open: boolean) => void
     }) => {
       const [open, setOpen] = React.useState(false)
-      const resolvedItems = open ? (getExtraItems ? getExtraItems() : extraItems) : []
+      const resolvedItems = !open
+        ? []
+        : contributions && target
+          ? menuRegistryService
+              .resolve(location ?? 'agent.message.footer', target, {}, contributions)
+              .items.flatMap((item) =>
+                item.type === 'command'
+                  ? [
+                      {
+                        id: item.command,
+                        label: item.label,
+                        onSelect: () => commandService.execute(item.command, target, item.args)
+                      }
+                    ]
+                  : []
+              )
+          : getExtraItems
+            ? getExtraItems()
+            : extraItems
       const child = React.isValidElement<{ onClick?: (event: MouseEvent) => void }>(children) ? children : null
       const trigger = child
         ? // eslint-disable-next-line @eslint-react/no-clone-element -- Mirrors CommandPopupMenu's asChild trigger path.
@@ -198,6 +223,46 @@ function createActionContext(overrides: Partial<MessageMenuBarActionContext> = {
 }
 
 describe('messageMenuBarActions', () => {
+  it.each(['agent.message.footer', 'chat.message.context'] as const)(
+    'makes plugin-only items reachable in %s and removes the trigger on unload',
+    (location) => {
+      const context = createActionContext()
+      const action = resolveMessageMenuBarToolbarActions(context).find((item) => item.id === 'more-menu')!
+      render(
+        renderMoreMenuToolbarAction({
+          action,
+          actionContext: context,
+          hasMenuActions: false,
+          menu: menuEntries(location, { messageId: context.message.id }, () => []),
+          executeAction: vi.fn(),
+          softHoverBg: false,
+          hasTranslationItems: false,
+          getTranslationItems: () => []
+        })
+      )
+      expect(screen.queryByRole('button', { name: 'chat.message.more' })).toBeNull()
+      const execute = vi.fn()
+      const dispose = commandService.register('plugin.example.inspect', execute)
+      let remove = () => {}
+      act(() => {
+        remove = menuRegistryService.register(location, {
+          type: 'command',
+          command: 'plugin.example.inspect',
+          label: 'Inspect'
+        })
+      })
+      try {
+        fireEvent.click(screen.getByRole('button', { name: 'chat.message.more' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Inspect' }))
+        expect(execute).toHaveBeenCalledWith({ messageId: context.message.id }, undefined)
+      } finally {
+        act(() => remove())
+        dispose()
+      }
+      expect(screen.queryByRole('button', { name: 'chat.message.more' })).toBeNull()
+    }
+  )
+
   it('uses the injected fork label and availability without owning session policy', async () => {
     const forkSession = vi.fn()
     const availability = vi.fn(() => ({ visible: true, enabled: true, reason: undefined as string | undefined }))
@@ -265,7 +330,6 @@ describe('messageMenuBarActions', () => {
         actionContext: context,
         executeAction: vi.fn(),
         hasMenuActions: false,
-        getMenuActions: () => [],
         softHoverBg: false,
         hasTranslationItems: false,
         getTranslationItems: () => []
@@ -405,7 +469,6 @@ describe('messageMenuBarActions', () => {
           actionContext: context,
           executeAction: vi.fn(),
           hasMenuActions: false,
-          getMenuActions: () => [],
           softHoverBg: false,
           hasTranslationItems: false,
           getTranslationItems: () => []
@@ -428,25 +491,25 @@ describe('messageMenuBarActions', () => {
     const context = createActionContext()
     const action = resolveMessageMenuBarToolbarActions(context).find((item) => item.id === 'more-menu')
     const executeAction = vi.fn()
-
+    const dispose = commandService.registerView('toolbar-fixture', executeAction, ['message.copy'])
     expect(action).toBeTruthy()
-
     render(
       renderMoreMenuToolbarAction({
         action: action!,
         actionContext: context,
         executeAction,
         hasMenuActions: true,
-        getMenuActions: () => [
+        menu: menuEntries('agent.message.footer', { viewId: 'toolbar-fixture', messageId: context.message.id }, () => [
           {
             id: 'copy',
+            commandId: 'message.copy',
             label: 'Copy',
             icon: null,
             danger: false,
             availability: { visible: true, enabled: true },
             children: []
           }
-        ],
+        ]),
         softHoverBg: false,
         hasTranslationItems: false,
         getTranslationItems: () => []
@@ -464,7 +527,12 @@ describe('messageMenuBarActions', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
 
-    expect(executeAction).toHaveBeenCalledWith(expect.objectContaining({ id: 'copy' }))
+    dispose()
+    expect(executeAction).toHaveBeenCalledWith(
+      'message.copy',
+      { viewId: 'toolbar-fixture', messageId: context.message.id },
+      'copy'
+    )
   })
 
   it('keeps the translate tooltip controlled while opening the language menu with one click', () => {
@@ -487,7 +555,6 @@ describe('messageMenuBarActions', () => {
         actionContext: context,
         executeAction: vi.fn(),
         hasMenuActions: false,
-        getMenuActions: () => [],
         softHoverBg: false,
         hasTranslationItems: true,
         getTranslationItems: () => [{ key: 'fr', label: 'French', onSelect }]
@@ -530,7 +597,6 @@ describe('messageMenuBarActions', () => {
         actionContext: context,
         executeAction: vi.fn(),
         hasMenuActions: false,
-        getMenuActions: () => [],
         softHoverBg: false,
         hasTranslationItems: true,
         getTranslationItems: () => translationItems
