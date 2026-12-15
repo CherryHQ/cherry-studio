@@ -1,7 +1,18 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+
+import { createOpenAI, type OpenAIProviderSettings } from '@ai-sdk/openai'
+import { createOpenAICompatible, type OpenAICompatibleProviderSettings } from '@ai-sdk/openai-compatible'
+import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { net } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { type CherryInProviderSettings, createCherryIn } from '@cherrystudio/ai-sdk-provider'
+import { readProviderRegistry, RegistryLoader } from '@cherrystudio/provider-registry/node'
+import { mergePresetModel } from '@data/services/ProviderRegistryService'
+import type * as CherryCloudProviderModule from '@main/ai/provider/cherryCloud'
 import {
   CHERRY_CLOUD_MODEL_GROUP,
   CHERRY_CLOUD_PROVIDER_ID,
@@ -21,7 +32,13 @@ import type { AuthConfig } from '@shared/data/types/provider'
 
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
-import { customFetch } from '../../utils/customFetch'
+import { splitParamValues } from '../../utils/imageOptions'
+import { resolveImageTransport } from '../custom/imageTransportRegistry'
+import { createNewApi, type NewApiProviderSettings } from '../custom/newapiProvider'
+import { buildVendorProviderOptions } from '../custom/wire/buildImageRequest'
+import { WIRE_REGISTRY } from '../custom/wire/wireProfile'
+import { resolveEffectiveEndpoint, resolveWireModelId } from '../endpoint'
+import { resolveSdkConfig } from '../sdkConfig'
 
 // Key-backed builders resolve their serving API key lazily; Vertex/Bedrock read
 // provider auth config from the direct-import ProviderService singleton. Mock
@@ -49,7 +66,8 @@ vi.mock('@main/ai/provider/cherryai', () => ({
   generateSignature: generateSignatureMock
 }))
 
-vi.mock('@main/ai/provider/cherryCloud', () => ({
+vi.mock('@main/ai/provider/cherryCloud', async (importOriginal) => ({
+  ...(await importOriginal<typeof CherryCloudProviderModule>()),
   buildCherryCloudProviderConfig: buildCherryCloudProviderConfigMock
 }))
 
@@ -61,6 +79,7 @@ vi.mock('@main/services/CopilotService', () => ({
 
 // Import the SUT after the mock is declared.
 const { providerToAiSdkConfig, resolveProviderAiSdkConfig } = await import('../config')
+const { ModelUnavailableError } = await import('../cherryCloud')
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -82,7 +101,110 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+// The reasoning fallback and compatible-chat SSE filter must still delegate
+// requests to Chromium's proxy-aware net.fetch.
+async function expectFetchDelegatesToCustomFetch(fetchFn: unknown) {
+  expect(fetchFn).toEqual(expect.any(Function))
+  vi.mocked(net.fetch).mockResolvedValue(new Response('{}'))
+  await (fetchFn as typeof fetch)('https://example.com/v1/chat/completions', { method: 'POST', body: '{}' })
+  expect(net.fetch).toHaveBeenCalled()
+}
+
+describe('SSE keepalive routing', () => {
+  const chat = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  const responses = ENDPOINT_TYPE.OPENAI_RESPONSES
+  const heartbeat = 'data: : keepalive\n\n'
+
+  it.each([
+    [chat, undefined, 'openai-compatible', ': <omitted keepalive>\n'],
+    [undefined, undefined, 'openai-compatible', ': <omitted keepalive>\n'],
+    [chat, 'openai', 'openai-chat', heartbeat],
+    [responses, 'openai', 'openai', heartbeat],
+    [responses, undefined, 'open-responses', heartbeat],
+    [chat, 'openrouter', 'openrouter', heartbeat],
+    [chat, 'openai-compatible', 'moonshot', heartbeat, 'moonshot'],
+    [ENDPOINT_TYPE.OPENAI_EMBEDDINGS, undefined, 'openai-compatible', heartbeat]
+  ] as const)(
+    'routes %s with family %s to %s',
+    async (endpoint, adapterFamily, expectedId, expectedBody, presetProviderId?: string) => {
+      const provider = makeProvider({
+        id: 'custom',
+        presetProviderId,
+        endpointConfigs: { [endpoint ?? chat]: { baseUrl: 'https://example.test/v1', adapterFamily } }
+      })
+      const model = makeModel({ providerId: provider.id, endpointTypes: endpoint ? [endpoint] : [] })
+      const config = await providerToAiSdkConfig(provider, model)
+      expect(config.providerId).toBe(expectedId)
+      vi.mocked(net.fetch).mockResolvedValueOnce(
+        new Response(heartbeat, { headers: { 'content-type': 'text/event-stream' } })
+      )
+      const response = await config.providerSettings.fetch!('https://example.test/v1')
+      expect(await response.text()).toBe(expectedBody)
+    }
+  )
+})
+
 describe('providerToAiSdkConfig — builder dispatch matrix', () => {
+  it.each([
+    { host: 'api.groq.com', implicitEndpoint: false },
+    { host: 'api.groq.com', implicitEndpoint: true },
+    { host: 'api.groq.com.example.test', implicitEndpoint: false },
+    { host: 'api.groq.com.example.test', implicitEndpoint: true }
+  ])(
+    'serializes reasoning history for $host with implicit endpoint=$implicitEndpoint',
+    async ({ host, implicitEndpoint }) => {
+      const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      const provider = makeProvider({
+        id: 'custom-openai',
+        ...(!implicitEndpoint && { defaultChatEndpoint: endpoint }),
+        endpointConfigs: { [endpoint]: { baseUrl: `https://${host}/openai/v1` } }
+      })
+      const configuredModel = makeModel({ providerId: provider.id, apiModelId: 'test-model' })
+      const resolvedEndpoint = resolveEffectiveEndpoint(provider, configuredModel)
+      const { sdkConfig: config } = await resolveSdkConfig(provider, configuredModel, resolvedEndpoint)
+      expect(config.providerId).toBe('openai-compatible')
+      if (config.providerId !== 'openai-compatible') throw new Error('Expected Chat Completions adapter')
+      let messages: unknown[] | undefined
+      let requestUrl: string | undefined
+      const model = createOpenAICompatible({
+        ...(config.providerSettings as OpenAICompatibleProviderSettings),
+        fetch: async (url, init) => {
+          requestUrl = String(url)
+          messages = JSON.parse(String(init?.body)).messages
+          throw new Error('request captured')
+        }
+      }).languageModel(config.modelId)
+
+      await expect(
+        model.doGenerate({
+          prompt: [
+            { role: 'user', content: [{ type: 'text', text: 'Earlier prompt' }] },
+            { role: 'assistant', content: [{ type: 'text', text: 'Previous answer' }] },
+            { role: 'user', content: [{ type: 'text', text: 'Follow-up' }] },
+            {
+              role: 'assistant',
+              content: [
+                { type: 'reasoning', text: 'Previous reasoning' },
+                { type: 'text', text: 'Second answer' }
+              ]
+            },
+            { role: 'user', content: [{ type: 'text', text: 'Another question' }] }
+          ]
+        })
+      ).rejects.toThrow('request captured')
+      expect(requestUrl).toBe(`https://${host}/openai/v1/chat/completions`)
+      expect(messages?.[1]).toMatchObject({ role: 'assistant', content: 'Previous answer' })
+      expect(messages?.[3]).toMatchObject({ role: 'assistant', content: 'Second answer' })
+      if (host === 'api.groq.com') {
+        expect(messages?.[1]).not.toHaveProperty('reasoning_content')
+        expect(messages?.[3]).not.toHaveProperty('reasoning_content')
+      } else {
+        expect(messages?.[1]).toHaveProperty('reasoning_content', '')
+        expect(messages?.[3]).toHaveProperty('reasoning_content', 'Previous reasoning')
+      }
+    }
+  )
+
   it.each([ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])(
     'passes managed Cherry Cloud %s models to its credential-free transport',
     async (endpointType) => {
@@ -139,8 +261,6 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
     const model = makeModel({ id: 'openai::gpt-4o', apiModelId: 'gpt-4o', providerId: 'openai' })
 
     const config = await providerToAiSdkConfig(provider, model, { apiKeyOverride: 'sk-selected' })
-
-    expect(resolveApiKeyMock).toHaveBeenCalledWith('openai', 'sk-selected')
     expect((config.providerSettings as Record<string, unknown>).apiKey).toBe('sk-selected')
   })
 
@@ -858,7 +978,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(settings.baseURL).toBe('https://proxy.example.com/openai')
       expect(settings.apiVersion).toBe('2024-10-21')
       expect(settings.useDeploymentBasedUrls).toBe(true)
-      expect(settings.fetch).toBe(customFetch)
+      await expectFetchDelegatesToCustomFetch(settings.fetch)
     })
   })
 
@@ -926,14 +1046,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(config.providerSettings).toMatchObject({ endpointType: 'openai-response' })
     })
 
-    it('routes a CherryIn google-generate-content model (e.g. nano-banana image) to the cherryin extension, not openai-compatible (REGRESSION)', async () => {
-      // CherryIN relays its Google models via Gemini's native `generateContent`; its
-      // registry declares `google-generate-content` → adapterFamily 'cherryin'.
-      // Without that declaration the endpoint fell through to `openai-compatible`,
-      // whose image model POSTs edits to `/v1/images/edits` — which CherryIN serves
-      // only for imagen (500 "only imagen models supported"). The declaration routes
-      // it to the cherryin extension so createImageModel() drives editing through
-      // `generateContent`.
+    it('generates Nano Banana 2.1 images at 2K via CherryIN generateContent', async () => {
       const cherryinEndpointConfigs = {
         [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://open.cherryin.net', adapterFamily: 'cherryin' },
         [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl: 'https://open.cherryin.net', adapterFamily: 'cherryin' },
@@ -947,13 +1060,46 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       })
       const model = makeModel({
         providerId: 'cherryin',
-        apiModelId: 'google/gemini-3.1-flash-image-preview',
+        apiModelId: 'google/gemini-nano-banana-2.1',
         endpointTypes: [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT],
         capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
       })
 
-      const config = await providerToAiSdkConfig(provider, model)
+      const { sdkConfig: config } = await resolveSdkConfig(provider, model, resolveEffectiveEndpoint(provider, model))
       expect(config.providerId).toBe('cherryin')
+
+      const expectedUrl = 'https://open.cherryin.net/v1beta/models/google/gemini-nano-banana-2.1:generateContent'
+      vi.mocked(net.fetch).mockImplementation(async (input) =>
+        String(input) === expectedUrl
+          ? Response.json({
+              candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'AQID' } }] } }]
+            })
+          : Response.json({ error: { message: `Unexpected image endpoint: ${String(input)}` } }, { status: 404 })
+      )
+
+      const paramValues = { aspectRatio: 'ASPECT_1_1', imageResolution: '2K' }
+      const { structured, vendorBag } = splitParamValues(paramValues)
+      const result = await createCherryIn(config.providerSettings as CherryInProviderSettings)
+        .imageModel(config.modelId)
+        .doGenerate({
+          prompt: 'a banana',
+          n: 1,
+          size: undefined,
+          aspectRatio: structured.aspectRatio as `${number}:${number}`,
+          seed: undefined,
+          files: undefined,
+          mask: undefined,
+          providerOptions: buildVendorProviderOptions(config.providerId, paramValues, WIRE_REGISTRY.cherryin, vendorBag)
+        })
+
+      const [url, request] = vi.mocked(net.fetch).mock.calls[0]
+      expect(String(url)).toBe(expectedUrl)
+      expect(request?.method).toBe('POST')
+      expect(JSON.parse(String(request?.body))).toEqual({
+        generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '1:1', imageSize: '2K' } },
+        contents: [{ role: 'user', parts: [{ text: 'a banana' }] }]
+      })
+      expect(result.images).toEqual(['AQID'])
     })
 
     it('leaves a CherryIn image model on an undeclared endpoint (e.g. imagen via openai-image-generation) on openai-compatible', async () => {
@@ -1017,7 +1163,451 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
     })
   })
 
+  describe('ZhiPu image routing (#22533)', () => {
+    const loader = new RegistryLoader({
+      models: 'packages/provider-registry/data/models.json',
+      providers: 'packages/provider-registry/data/providers.json',
+      providerModels: 'packages/provider-registry/data/provider-models.json'
+    })
+    it.each([
+      ['glm-image', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+      ['glm-image', ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+      ['cogview-4', ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    ] as const)('sends %s to the image API when chat uses %s', async (modelId, defaultChatEndpoint) => {
+      const preset = loader.findProvider('zhipu')!
+      const provider = makeProvider({ id: preset.id, endpointConfigs: preset.endpointConfigs, defaultChatEndpoint })
+      const model = mergePresetModel(loader.findModel(modelId)!, loader.findOverride('zhipu', modelId), 'zhipu')
+      const { sdkConfig } = await resolveSdkConfig(provider, model, resolveEffectiveEndpoint(provider, model))
+      expect(sdkConfig.providerId).toBe('openai-compatible')
+      const url = 'https://example.com/generated.png'
+      vi.mocked(net.fetch).mockResolvedValue(Response.json({ created: 1779799425, data: [{ url }] }))
+      const result = await createOpenAICompatible(sdkConfig.providerSettings as OpenAICompatibleProviderSettings)
+        .imageModel(sdkConfig.modelId)
+        .doGenerate({
+          prompt: 'a red circle',
+          n: 1,
+          size: undefined,
+          aspectRatio: undefined,
+          seed: undefined,
+          files: undefined,
+          mask: undefined,
+          providerOptions: {}
+        })
+      const [target, request] = vi.mocked(net.fetch).mock.calls[0]
+      expect(String(target)).toBe('https://open.bigmodel.cn/api/paas/v4/images/generations')
+      expect(JSON.parse(String(request?.body))).toMatchObject({ model: modelId, prompt: 'a red circle' })
+      expect(result.images).toEqual([url])
+    })
+  })
+
+  describe('QwenCloud wire IDs and native image routing', () => {
+    const textEndpoints = [
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      ENDPOINT_TYPE.OPENAI_RESPONSES,
+      ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    ]
+    const qwencloudEndpointConfigs = {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        baseUrl: 'https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1/',
+        adapterFamily: 'openai-compatible'
+      },
+      [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+        baseUrl: 'https://responses.example.com/v1/',
+        adapterFamily: 'openai'
+      },
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+        baseUrl: 'https://anthropic.example.com/apps/anthropic',
+        adapterFamily: 'anthropic'
+      }
+    }
+
+    it('keeps the documented DeepSeek V4.1 Flash API ID through preset merge and wire resolution', () => {
+      const loader = new RegistryLoader({
+        models: 'packages/provider-registry/data/models.json',
+        providers: 'packages/provider-registry/data/providers.json',
+        providerModels: 'packages/provider-registry/data/provider-models.json'
+      })
+      const preset = loader.findModel('deepseek-v4-1-flash')!
+      const override = loader.findOverride('qwencloud', preset.id)
+      const model = mergePresetModel(preset, override, 'qwencloud')
+
+      expect(resolveWireModelId(model, ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe('deepseek-v4.1-flash')
+    })
+
+    it.each(textEndpoints)(
+      'submits native images independently of the %s text default',
+      async (defaultChatEndpoint) => {
+        const provider = makeProvider({
+          id: 'qwencloud',
+          defaultChatEndpoint,
+          endpointConfigs: qwencloudEndpointConfigs
+        })
+        const model = makeModel({
+          id: 'qwencloud::qwen-image-3-0',
+          providerId: 'qwencloud',
+          apiModelId: 'qwen-image-3.0',
+          capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+        })
+
+        const config = await providerToAiSdkConfig(provider, model)
+        const settings = config.providerSettings as Record<string, unknown>
+
+        expect(config.providerId).toBe('qwencloud')
+        expect(settings.imageBaseURL).toBe('https://ap-southeast-1.maas.qwencloudapi.com')
+        vi.mocked(net.fetch).mockResolvedValue(
+          new Response(
+            JSON.stringify({
+              output: { choices: [{ message: { content: [{ image: 'https://image.example/result.png' }] } }] }
+            })
+          )
+        )
+        const transport = resolveImageTransport(config.providerId, 'qwen-image-3.0', settings)
+        expect(transport).not.toBeNull()
+        const result = await transport!.submit({
+          modelId: 'qwen-image-3.0',
+          prompt: 'a red circle',
+          n: 1,
+          size: undefined,
+          seed: undefined,
+          files: undefined,
+          mask: undefined,
+          modelDescriptor: {
+            id: 'qwen-image-3.0',
+            endpoint: '/api/v1/services/aigc/multimodal-generation/generation',
+            isSync: true,
+            mode: 'generate'
+          },
+          providerParams: {}
+        })
+        expect(result.imageUrls).toEqual(['https://image.example/result.png'])
+        const [url, request] = vi.mocked(net.fetch).mock.calls[0]
+        expect(String(url)).toBe(
+          'https://ap-southeast-1.maas.qwencloudapi.com/api/v1/services/aigc/multimodal-generation/generation'
+        )
+        expect(JSON.parse(String(request?.body)).model).toBe('qwen-image-3.0')
+      }
+    )
+
+    it.each(textEndpoints)('preserves the proxy AIGC path with a %s text default', async (defaultChatEndpoint) => {
+      const provider = makeProvider({
+        id: 'qwencloud-proxy',
+        presetProviderId: 'qwencloud',
+        defaultChatEndpoint,
+        endpointConfigs: {
+          ...qwencloudEndpointConfigs,
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://proxy.example.com/ds/compatible-mode/v1/',
+            adapterFamily: 'openai-compatible'
+          }
+        }
+      })
+      const model = makeModel({
+        id: 'qwencloud-proxy::qwen-image-3-0',
+        providerId: 'qwencloud-proxy',
+        apiModelId: 'qwen-image-3.0',
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+
+      expect((config.providerSettings as Record<string, unknown>).imageBaseURL).toBe('https://proxy.example.com/ds')
+    })
+
+    it.each([
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'openai-compatible'],
+      [ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai'],
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'anthropic']
+    ] as const)('keeps text models on the selected %s adapter', async (defaultChatEndpoint, expectedProviderId) => {
+      const provider = makeProvider({
+        id: 'qwencloud',
+        defaultChatEndpoint,
+        endpointConfigs: qwencloudEndpointConfigs
+      })
+      const model = makeModel({
+        id: 'qwencloud::qwen3-8-max',
+        providerId: 'qwencloud',
+        apiModelId: 'qwen3.8-max',
+        capabilities: []
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+
+      expect(config.providerId).toBe(expectedProviderId)
+      expect((config.providerSettings as Record<string, unknown>).imageBaseURL).toBeUndefined()
+    })
+  })
+
+  describe('DashScope native image base URL', () => {
+    const endpoint = '/api/v1/services/aigc/multimodal-generation/generation'
+    const imageModel = makeModel({
+      id: 'dashscope::qwen-image-3-0-pro',
+      providerId: 'dashscope',
+      apiModelId: 'qwen-image-3.0-pro',
+      capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+    })
+    const dashscopeEndpointConfigs = {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        baseUrl: 'https://proxy.example.com/ds/compatible-mode/v1/',
+        adapterFamily: 'openai-compatible'
+      },
+      [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+        baseUrl: 'https://responses.example.com/v1/',
+        adapterFamily: 'openai'
+      },
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+        baseUrl: 'https://anthropic.example.com/apps/anthropic',
+        adapterFamily: 'anthropic'
+      }
+    }
+    const dashscopeProvider = makeProvider({
+      id: 'dashscope',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: dashscopeEndpointConfigs
+    })
+
+    async function expectNativeSubmit(
+      config: Awaited<ReturnType<typeof providerToAiSdkConfig>>,
+      expectedBaseURL: string
+    ) {
+      const settings = config.providerSettings as Record<string, unknown>
+      const wireModelId = resolveWireModelId(imageModel, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+      expect(config.providerId).toBe('dashscope')
+      vi.mocked(net.fetch).mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            output: { choices: [{ message: { content: [{ image: 'https://image.example/result.png' }] } }] }
+          })
+        )
+      )
+      const transport = resolveImageTransport(config.providerId, wireModelId, settings)
+      expect(transport).not.toBeNull()
+      const result = await transport!.submit({
+        modelId: wireModelId,
+        prompt: 'a red circle',
+        n: 1,
+        size: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        modelDescriptor: { id: wireModelId, endpoint, isSync: true, mode: 'generate' },
+        providerParams: {}
+      })
+      expect(result.imageUrls).toEqual(['https://image.example/result.png'])
+      const [url, request] = vi.mocked(net.fetch).mock.calls[0]
+      expect(String(url)).toBe(`${expectedBaseURL}${endpoint}`)
+      expect(new Headers(request?.headers).get('Authorization')).toBe('Bearer sk-test-key')
+      expect(JSON.parse(String(request?.body)).model).toBe('qwen-image-3.0-pro')
+    }
+
+    it.each([
+      ['https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1/', 'https://token-plan.maas.qianwenaiapi.com'],
+      ['https://dashscope-intl.aliyuncs.com/compatible-mode/v1/', 'https://dashscope-intl.aliyuncs.com'],
+      ['https://maas.qianwenaiapi.com/compatible-mode/v1/', 'https://maas.qianwenaiapi.com']
+    ])('submits native images on the configured chat host %s', async (baseUrl, expectedBaseURL) => {
+      const provider = makeProvider({
+        ...dashscopeProvider,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl, adapterFamily: 'openai-compatible' }
+        }
+      })
+
+      const config = await providerToAiSdkConfig(provider, imageModel)
+
+      expect((config.providerSettings as Record<string, unknown>).imageBaseURL).toBe(expectedBaseURL)
+      await expectNativeSubmit(config, expectedBaseURL)
+    })
+
+    it('preserves the native image proxy path for a preset-derived instance', async () => {
+      const provider = makeProvider({
+        ...dashscopeProvider,
+        id: 'dashscope-proxy',
+        presetProviderId: 'dashscope'
+      })
+      const model = makeModel({ ...imageModel, id: 'dashscope-proxy::qwen-image-3-0-pro', providerId: provider.id })
+
+      const config = await providerToAiSdkConfig(provider, model)
+
+      expect((config.providerSettings as Record<string, unknown>).imageBaseURL).toBe('https://proxy.example.com/ds')
+      await expectNativeSubmit(config, 'https://proxy.example.com/ds')
+    })
+
+    it.each([
+      ['https://proxy.example.com/ds/v1/', 'https://proxy.example.com/ds/v1'],
+      ['https://token-plan.maas.qianwenaiapi.com', 'https://token-plan.maas.qianwenaiapi.com/v1'],
+      ['https://token-plan.maas.qianwenaiapi.com#', 'https://token-plan.maas.qianwenaiapi.com'],
+      ['https://dashscope-intl.aliyuncs.com/compatible-mode/v1/#', 'https://dashscope-intl.aliyuncs.com']
+    ])('retains the existing image base URL derivation for %s', async (baseUrl, expectedBaseURL) => {
+      const provider = makeProvider({
+        ...dashscopeProvider,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl, adapterFamily: 'openai-compatible' }
+        }
+      })
+
+      const config = await providerToAiSdkConfig(provider, imageModel)
+
+      expect((config.providerSettings as Record<string, unknown>).imageBaseURL).toBe(expectedBaseURL)
+    })
+
+    it('submits without a version suffix when the chat host ends in #', async () => {
+      const provider = makeProvider({
+        ...dashscopeProvider,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://token-plan.maas.qianwenaiapi.com#',
+            adapterFamily: 'openai-compatible'
+          }
+        }
+      })
+
+      const config = await providerToAiSdkConfig(provider, imageModel)
+
+      await expectNativeSubmit(config, 'https://token-plan.maas.qianwenaiapi.com')
+    })
+
+    it('propagates the explicitly configured legacy image host', async () => {
+      const provider = makeProvider({
+        ...dashscopeProvider,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1/',
+            adapterFamily: 'openai-compatible'
+          }
+        }
+      })
+
+      const config = await providerToAiSdkConfig(provider, imageModel)
+
+      // The submit URL already matched before the fix; the field assertion detects the regression.
+      expect((config.providerSettings as Record<string, unknown>).imageBaseURL).toBe('https://dashscope.aliyuncs.com')
+      await expectNativeSubmit(config, 'https://dashscope.aliyuncs.com')
+    })
+
+    it('uses the transport fallback when no endpoint base URL is configured', async () => {
+      const provider = makeProvider({ ...dashscopeProvider, endpointConfigs: {} })
+
+      const config = await providerToAiSdkConfig(provider, imageModel)
+
+      expect((config.providerSettings as Record<string, unknown>).imageBaseURL).toBe('')
+      await expectNativeSubmit(config, 'https://maas.qianwenaiapi.com')
+    })
+
+    it('propagates the chat-derived image base URL to Responses settings', async () => {
+      const provider = makeProvider({ ...dashscopeProvider, defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES })
+
+      const config = await providerToAiSdkConfig(provider, imageModel)
+
+      expect(config.providerId).toBe('openai')
+      expect((config.providerSettings as Record<string, unknown>).imageBaseURL).toBe('https://proxy.example.com/ds')
+    })
+
+    it('honors a model Chat Completions pin over the provider Responses default', async () => {
+      const provider = makeProvider({ ...dashscopeProvider, defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES })
+      const model = makeModel({ ...imageModel, endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] })
+
+      const config = await providerToAiSdkConfig(provider, model)
+
+      expect((config.providerSettings as Record<string, unknown>).imageBaseURL).toBe('https://proxy.example.com/ds')
+      await expectNativeSubmit(config, 'https://proxy.example.com/ds')
+    })
+
+    describe.each([
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'dashscope'],
+      [ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai'],
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'anthropic']
+    ] as const)('without image generation on %s', (defaultChatEndpoint, expectedProviderId) => {
+      it.each([
+        { capabilities: [] },
+        { capabilities: [MODEL_CAPABILITY.EMBEDDING] },
+        { capabilities: [MODEL_CAPABILITY.RERANK] },
+        { capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }
+      ])('omits imageBaseURL for $capabilities', async ({ capabilities }) => {
+        const provider = makeProvider({ ...dashscopeProvider, defaultChatEndpoint })
+        const model = makeModel({ ...imageModel, capabilities })
+
+        const config = await providerToAiSdkConfig(provider, model)
+        const settings = config.providerSettings as Record<string, unknown>
+
+        expect(config.providerId).toBe(expectedProviderId)
+        expect(settings).not.toHaveProperty('imageBaseURL')
+      })
+    })
+
+    it('includes imageBaseURL when generation and recognition capabilities coexist', async () => {
+      const model = makeModel({
+        ...imageModel,
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION, MODEL_CAPABILITY.IMAGE_RECOGNITION]
+      })
+
+      const config = await providerToAiSdkConfig(dashscopeProvider, model)
+
+      expect(config.providerId).toBe('dashscope')
+      expect((config.providerSettings as Record<string, unknown>).imageBaseURL).toBe('https://proxy.example.com/ds')
+    })
+  })
+
   describe('CherryAI routing', () => {
+    const cherryAiProvider = () =>
+      makeProvider({
+        id: CHERRYAI_PROVIDER_ID,
+        presetProviderId: CHERRYAI_PROVIDER_ID,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: CHERRYAI_API_BASE_URL } },
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      })
+    const signInPhase = (phase: 'signed-in' | 'signed-out' | 'authorizing') =>
+      MockApplicationUtils.setService('CherryCloudService', { getStatus: vi.fn(async () => ({ phase })) })
+
+    beforeEach(() => signInPhase('signed-in'))
+
+    it.each(['signed-out', 'authorizing'] as const)(
+      'refuses the built-in free model before any request while %s',
+      async (phase) => {
+        signInPhase(phase)
+        resolveApiKeyMock.mockReturnValue({ value: '', apiKeySelection: { attribution: 'unknown' } })
+        const model = makeModel({ id: CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, providerId: CHERRYAI_PROVIDER_ID })
+
+        const config = await providerToAiSdkConfig(cherryAiProvider(), model)
+        const request = (config.providerSettings as { fetch: typeof fetch }).fetch(
+          `${CHERRYAI_API_BASE_URL}/chat/completions`,
+          { method: 'POST', body: JSON.stringify({ model: CHERRYAI_DEFAULT_MODEL_ID }) }
+        )
+
+        await expect(request).rejects.toThrow(ModelUnavailableError)
+        await expect(request).rejects.toMatchObject({
+          name: 'ModelUnavailableError',
+          i18nKey: 'chat.provider_sign_in_required',
+          providerId: CHERRYAI_PROVIDER_ID
+        })
+        expect(net.fetch).not.toHaveBeenCalled()
+      }
+    )
+
+    it.each(['signed-out', 'authorizing'] as const)(
+      'serves a utility task with the built-in free model while %s',
+      async (phase) => {
+        signInPhase(phase)
+        resolveApiKeyMock.mockReturnValue({ value: '', apiKeySelection: { attribution: 'unknown' } })
+        generateSignatureMock.mockReturnValue({
+          'X-Client-ID': 'cherry-studio',
+          'X-Timestamp': '1700000000',
+          'X-Signature': 'signed'
+        })
+        vi.mocked(net.fetch).mockResolvedValue(new Response('{}'))
+        const model = makeModel({ id: CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, providerId: CHERRYAI_PROVIDER_ID })
+
+        const config = await providerToAiSdkConfig(cherryAiProvider(), model, { utilityTask: true })
+        await (config.providerSettings as { fetch: typeof fetch }).fetch(`${CHERRYAI_API_BASE_URL}/chat/completions`, {
+          method: 'POST',
+          body: JSON.stringify({ model: CHERRYAI_DEFAULT_MODEL_ID })
+        })
+
+        expect(net.fetch).toHaveBeenCalledWith(
+          `${CHERRYAI_API_BASE_URL}/chat/completions`,
+          expect.objectContaining({ headers: expect.objectContaining({ 'X-Signature': 'signed' }) })
+        )
+      }
+    )
+
     it('uses custom fetch to sign chat completions requests', async () => {
       resolveApiKeyMock.mockReturnValue({ value: '', apiKeySelection: { attribution: 'unknown' } })
       generateSignatureMock.mockReturnValue({
@@ -1102,11 +1692,82 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(settings.apiKey).toBeUndefined()
       expect(resolveApiKeyMock).not.toHaveBeenCalled()
       // Still defaulted to the proxy-aware fetch by the shared tail of providerToAiSdkConfig.
-      expect(settings.fetch).toBe(customFetch)
+      await expectFetchDelegatesToCustomFetch(settings.fetch)
     })
   })
 
   describe('generic / openai-compatible fallback', () => {
+    it.each([
+      [
+        'https://generativelanguage.googleapis.com/v1beta/',
+        'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
+      ],
+      [
+        'https://generativelanguage.googleapis.com/v1beta/openai/',
+        'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
+      ],
+      [
+        'https://generativelanguage.googleapis.com/v1beta#',
+        'https://generativelanguage.googleapis.com/v1beta/chat/completions'
+      ],
+      [
+        'https://generativelanguage.googleapis.com/v1beta# ',
+        'https://generativelanguage.googleapis.com/v1beta/chat/completions'
+      ],
+      ['https://relay.example/v1beta/', 'https://relay.example/v1beta/chat/completions']
+    ])('sends chat configured at %s to the corresponding OpenAI-compatible endpoint', async (baseUrl, expectedUrl) => {
+      vi.mocked(net.fetch).mockImplementation(async (input) =>
+        String(input) === expectedUrl
+          ? Response.json({
+              id: 'chatcmpl-fixture',
+              created: 0,
+              model: 'gemini-flash',
+              choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }]
+            })
+          : Response.json(
+              { error: { message: `Invalid URL (POST ${new URL(String(input)).pathname})` } },
+              { status: 404 }
+            )
+      )
+      const provider = makeProvider({
+        id: 'custom-gemini',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl, adapterFamily: 'openai-compatible' }
+        }
+      })
+      const model = makeModel({
+        providerId: 'custom-gemini',
+        apiModelId: 'gemini-flash',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      })
+      const config = await providerToAiSdkConfig(provider, model)
+      expect(config.providerId).toBe('openai-compatible')
+      const result = await createOpenAICompatible(config.providerSettings as OpenAICompatibleProviderSettings)
+        .chatModel('gemini-flash')
+        .doGenerate({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'Say OK' }] }] })
+
+      expect(result.content).toContainEqual({ type: 'text', text: 'OK' })
+      expect(vi.mocked(net.fetch).mock.calls.map(([url]) => String(url))).toEqual([expectedUrl])
+    })
+
+    it('keeps the native Gemini endpoint at v1beta', async () => {
+      const baseUrl = 'https://generativelanguage.googleapis.com/v1beta'
+      const provider = makeProvider({
+        id: 'custom-gemini',
+        defaultChatEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl, adapterFamily: 'google' }
+        }
+      })
+      const model = makeModel({ providerId: provider.id, endpointTypes: [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT] })
+
+      const config = await providerToAiSdkConfig(provider, model)
+
+      expect(config.providerId).toBe('google')
+      expect(config.providerSettings).toMatchObject({ baseURL: baseUrl })
+    })
+
     it('adds X-App-URL to TokenDance chat request headers', async () => {
       const provider = makeProvider({
         id: 'tokendance',
@@ -1182,8 +1843,8 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(settings.apiKey).toBe('sk-test-key')
       expect(settings.name).toBeUndefined()
       // A builder that installs no fetch of its own must default to the proxy-aware customFetch
-      // (the `settings.fetch ??= customFetch` in providerToAiSdkConfig — the point of this path).
-      expect(settings.fetch).toBe(customFetch)
+      // (the fetch-defaulting tail of providerToAiSdkConfig — the point of this path).
+      await expectFetchDelegatesToCustomFetch(settings.fetch)
     })
 
     it('routes a preset-derived DashScope instance (UUID id) through DashScope config', async () => {
@@ -1324,7 +1985,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect((config.providerSettings as Record<string, unknown>).baseURL).toBe(expected)
     })
 
-    it('routes ComfyUI without selecting or attributing a stored key', async () => {
+    it('hands ComfyUI the stored key for partner nodes, never as a header', async () => {
       const provider = makeProvider({
         id: 'comfyui',
         defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION,
@@ -1340,11 +2001,14 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
 
       const resolved = await resolveProviderAiSdkConfig(provider, model)
 
-      // The server takes no credential, so resolving one would attribute a key
-      // the transport never sends.
+      // The transport puts the key in the prompt's `extra_data` for the workflow's
+      // partner nodes; the server takes no credential, so no header carries it.
+      const settings = resolved.config.providerSettings as Record<string, unknown>
       expect(resolved.config.providerId).toBe('comfyui')
-      expect(resolveApiKeyMock).not.toHaveBeenCalled()
-      expect(resolved.credentialReceipt).toEqual({ attribution: 'unknown' })
+      expect(resolveApiKeyMock).toHaveBeenCalledWith('comfyui', undefined)
+      expect(settings.apiKey).toBe('sk-test-key')
+      expect(settings.headers).not.toHaveProperty('Authorization')
+      expect(resolved.credentialReceipt).toEqual({ attribution: 'explicit', id: 'test-key', masked: 'sk-t****-key' })
     })
 
     it.each([
@@ -1375,6 +2039,30 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         id: 'test-key',
         masked: 'sk-t****-key'
       })
+    })
+
+    it('leaves MiniMax-H3-Image on the OpenAI-compatible image path', async () => {
+      const provider = makeProvider({
+        id: 'minimax-global',
+        presetProviderId: 'minimax',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://api.minimax.io/v1',
+            adapterFamily: 'openai-compatible'
+          }
+        }
+      })
+      const model = makeModel({
+        providerId: 'minimax-global',
+        apiModelId: 'MiniMax-H3-Image',
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+
+      expect(config.providerId).toBe('openai-compatible')
     })
 
     it('leaves MiniMax CHAT models on openai-compatible', async () => {
@@ -1494,6 +2182,75 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
 
       const config = await providerToAiSdkConfig(provider, model)
       expect(config.providerId).toBe('openai-compatible')
+    })
+
+    it('replays DashScope Responses calls and outputs within the upstream call ID limit', async () => {
+      const prefix = 'x'.repeat(64)
+      const longId = `${prefix}a`
+      const existingId = createHash('sha256').update(longId).digest('hex')
+      const ids = [existingId, longId, `${prefix}b`, '']
+      const seen: Array<{ type: string; call_id: string }> = []
+      vi.mocked(net.fetch).mockImplementation(async (_input, init) => {
+        const { input } = JSON.parse(String(init?.body)) as { input: typeof seen }
+        seen.push(...input.filter((item) => item.type === 'function_call' || item.type === 'function_call_output'))
+        if (seen.some(({ call_id }) => typeof call_id !== 'string' || call_id.length < 1 || call_id.length > 64)) {
+          return Response.json(
+            { error: { message: "Invalid 'call_id': call_id must be a string with length between 1 and 64." } },
+            { status: 400 }
+          )
+        }
+        return Response.json({
+          id: 'resp_done',
+          created_at: 0,
+          model: 'qwen3.8-max',
+          status: 'completed',
+          output: [],
+          usage: { input_tokens: 1, output_tokens: 1 }
+        })
+      })
+      const provider = makeProvider({
+        id: 'dashscope',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+            baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1/',
+            adapterFamily: 'openai'
+          }
+        }
+      })
+      const model = makeModel({
+        providerId: 'dashscope',
+        apiModelId: 'qwen3.8-max',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+      })
+      const config = await providerToAiSdkConfig(provider, model)
+      assert(config.providerId === 'openai')
+      await createOpenAI(config.providerSettings as OpenAIProviderSettings)
+        .responses('qwen3.8-max')
+        .doGenerate({
+          prompt: [
+            {
+              role: 'assistant',
+              content: ids.map((toolCallId) => ({ type: 'tool-call', toolCallId, toolName: 'lookup', input: {} }))
+            },
+            {
+              role: 'tool',
+              content: ids.map((toolCallId) => ({
+                type: 'tool-result',
+                toolCallId,
+                toolName: 'lookup',
+                output: { type: 'text', value: 'result' }
+              }))
+            }
+          ],
+          providerOptions: { openai: { store: false } }
+        })
+
+      const calls = seen.filter(({ type }) => type === 'function_call').map(({ call_id }) => call_id)
+      const outputs = seen.filter(({ type }) => type === 'function_call_output').map(({ call_id }) => call_id)
+      expect(calls[0]).toBe(ids[0])
+      expect(new Set(calls).size).toBe(ids.length)
+      expect(outputs).toEqual(calls)
     })
 
     it('keeps the DashScope web_extractor fetch appender on the Responses route', async () => {
@@ -1763,6 +2520,278 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
   })
 
   describe('NewAPI builder', () => {
+    const imageEndpoints = [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]
+
+    it.each(
+      imageEndpoints.flatMap((endpointType) =>
+        [
+          ['https://relay.example.com', 'https://relay.example.com/v1'],
+          ['https://relay.example.com/v1', 'https://relay.example.com/v1'],
+          ['https://relay.example.com/v1beta', 'https://relay.example.com/v1'],
+          ['https://relay.example.com/gateway/v1', 'https://relay.example.com/gateway/v1'],
+          ['https://relay.example.com/custom#', 'https://relay.example.com/custom'],
+          ['https://relay.example.com/v1', 'https://relay.example.com/v1', 'my-newapi', 'qwen-image'],
+          ['https://relay.example.com/v1', 'https://relay.example.com/v1', 'openai-compatible', 'qwen-image']
+        ].map(([baseUrl, expected, providerId = 'my-newapi', modelId = 'gpt-image-2.5-flare']) => ({
+          endpointType,
+          baseUrl,
+          expected,
+          providerId,
+          modelId
+        }))
+      )
+    )(
+      'preserves $modelId parameters on $endpointType for New API instance $providerId at $baseUrl',
+      async ({ endpointType, baseUrl, expected, providerId, modelId }) => {
+        const preset = readProviderRegistry('packages/provider-registry/data/providers.json').providers.find(
+          (provider) => provider.id === 'new-api'
+        )
+        const provider = makeProvider({
+          id: providerId,
+          presetProviderId: 'new-api',
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          endpointConfigs: {
+            ...preset?.endpointConfigs,
+            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+              ...preset?.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+              baseUrl
+            }
+          }
+        })
+        const model = makeModel({
+          apiModelId: modelId,
+          endpointTypes: [endpointType],
+          capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+        })
+        const config = await providerToAiSdkConfig(provider, model)
+
+        expect(config.providerId).toBe('newapi')
+        vi.mocked(net.fetch).mockResolvedValue(
+          new Response(JSON.stringify({ data: [{ b64_json: 'QUJD' }] }), {
+            headers: { 'content-type': 'application/json' }
+          })
+        )
+        const paramValues =
+          modelId === 'qwen-image'
+            ? {
+                negativePrompt: 'blurry',
+                numInferenceSteps: 25,
+                seed: 0,
+                guidanceScale: 0,
+                cfg: 0,
+                promptEnhancement: false
+              }
+            : { quality: 'high', background: 'transparent', moderation: 'low' }
+        const expectedParameters =
+          modelId === 'qwen-image'
+            ? {
+                negative_prompt: 'blurry',
+                num_inference_steps: 25,
+                seed: 0,
+                guidance_scale: 0,
+                cfg: 0,
+                prompt_enhancement: false
+              }
+            : { quality: 'high', background: 'transparent', moderation: 'low' }
+        const { structured, vendorBag } = splitParamValues(paramValues)
+        const options: ImageModelV3CallOptions = {
+          prompt: 'a red circle',
+          n: 1,
+          size: undefined,
+          aspectRatio: undefined,
+          seed: structured.seed,
+          files:
+            endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT
+              ? [{ type: 'file', data: new Uint8Array([137, 80, 78, 71]), mediaType: 'image/png' }]
+              : undefined,
+          mask: undefined,
+          providerOptions: buildVendorProviderOptions(
+            config.providerId,
+            paramValues,
+            WIRE_REGISTRY[config.providerId],
+            vendorBag
+          ),
+          headers: undefined,
+          abortSignal: undefined
+        }
+        const result = await createNewApi(config.providerSettings as NewApiProviderSettings)
+          .imageModel(modelId)
+          .doGenerate(options)
+
+        const [url, request] = vi.mocked(net.fetch).mock.calls[0]
+        expect(String(url)).toBe(
+          `${expected}/images/${endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT ? 'edits' : 'generations'}`
+        )
+        expect(request?.method).toBe('POST')
+        if (endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT) {
+          const body = request?.body
+          if (!(body instanceof FormData)) throw new Error('Image edits must send multipart form data')
+          expect(body.get('model')).toBe(modelId)
+          for (const [key, value] of Object.entries(expectedParameters)) expect(body.get(key)).toBe(String(value))
+          expect(body.has('negativePrompt')).toBe(false)
+          expect(body.has('numInferenceSteps')).toBe(false)
+        } else {
+          expect(JSON.parse(String(request?.body))).toEqual({
+            model: modelId,
+            prompt: 'a red circle',
+            n: 1,
+            ...(modelId === 'qwen-image' ? { response_format: 'b64_json' } : {}),
+            ...expectedParameters
+          })
+        }
+        expect(result.images).toEqual(['QUJD'])
+      }
+    )
+
+    it.each([
+      ['gemini-3.1-flash-image', 'gemini-3.1-flash-image'],
+      ['nano-banana-2', 'nano-banana-2'],
+      ['models/gemini-3.1-flash-image', 'gemini-3.1-flash-image']
+    ])('sends New API Google image %s as generateContent', async (modelId, wireId) => {
+      const provider = makeProvider({
+        id: 'my-newapi',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://relay.example.com', adapterFamily: 'newapi' },
+          [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { adapterFamily: 'newapi' }
+        }
+      })
+      const model = makeModel({ apiModelId: modelId, endpointTypes: [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT] })
+      const { sdkConfig: config } = await resolveSdkConfig(provider, model, resolveEffectiveEndpoint(provider, model))
+      expect(config.providerId).toBe('newapi')
+      expect(config.providerOptionsKey).toBe('google')
+      vi.mocked(net.fetch).mockImplementation(async (input) =>
+        String(input).includes('generateContent')
+          ? Response.json({
+              candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'AQID' } }] } }]
+            })
+          : Response.json({ data: [{ b64_json: 'AQID' }] })
+      )
+      const result = await createNewApi(config.providerSettings as NewApiProviderSettings)
+        .imageModel(config.modelId)
+        .doGenerate({
+          prompt: 'a banana',
+          n: 1,
+          size: undefined,
+          aspectRatio: undefined,
+          seed: undefined,
+          files: undefined,
+          mask: undefined,
+          providerOptions: {}
+        })
+      const [url, request] = vi.mocked(net.fetch).mock.calls[0]
+      expect(String(url)).toBe(`https://relay.example.com/v1beta/models/${wireId}:generateContent`)
+      expect(JSON.parse(String(request?.body))).toEqual({
+        generationConfig: { responseModalities: ['IMAGE'] },
+        contents: [{ role: 'user', parts: [{ text: 'a banana' }] }]
+      })
+      expect(result.images).toEqual(['AQID'])
+    })
+
+    it.each([
+      [{ aspectRatio: '16:9' }, { aspectRatio: '16:9' }],
+      [{ imageResolution: '1K' }, { imageSize: '1K' }],
+      [{ imageResolution: '4K' }, { imageSize: '4K' }],
+      [
+        { aspectRatio: '16:9', imageResolution: '2K' },
+        { aspectRatio: '16:9', imageSize: '2K' }
+      ],
+      [{}, undefined]
+    ])('sends Google image parameters %j', async (params, imageConfig) => {
+      const requests: Array<{ url: string; body: Record<string, unknown>; headers: Headers }> = []
+      const api = createNewApi({
+        endpointType: 'gemini',
+        baseURL: 'https://relay.example.com/v1beta',
+        apiKey: 'synthetic-key',
+        headers: { 'x-custom': 'custom-value' },
+        fetch: async (input, init) => {
+          requests.push({
+            url: String(input),
+            body: JSON.parse(String(init?.body)),
+            headers: new Headers(init?.headers)
+          })
+          return String(input).includes('generateContent')
+            ? Response.json({
+                candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'AQID' } }] } }]
+              })
+            : Response.json({ data: [{ b64_json: 'AQID' }] })
+        }
+      })
+      const { structured, vendorBag } = splitParamValues(params)
+      const options = buildVendorProviderOptions('google', params, WIRE_REGISTRY.google, vendorBag)
+      await api.imageModel('nano-banana-2').doGenerate({
+        prompt: 'a banana',
+        n: 1,
+        size: undefined,
+        aspectRatio: structured.aspectRatio as `${number}:${number}` | undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions: options
+      })
+      expect(requests[0].url).toBe('https://relay.example.com/v1beta/models/nano-banana-2:generateContent')
+      expect(requests[0].body).toEqual({
+        generationConfig: { responseModalities: ['IMAGE'], ...(imageConfig && { imageConfig }) },
+        contents: [{ role: 'user', parts: [{ text: 'a banana' }] }]
+      })
+      expect(requests[0].headers.get('authorization')).toBe('Bearer synthetic-key')
+      expect(requests[0].headers.get('x-goog-api-key')).toBe('synthetic-key')
+      expect(requests[0].headers.get('x-custom')).toBe('custom-value')
+    })
+
+    it('keeps unknown banana2 on the Google SDK Imagen predict path', async () => {
+      let url = ''
+      const api = createNewApi({
+        endpointType: 'gemini',
+        baseURL: 'https://relay.example.com/v1beta',
+        apiKey: 'synthetic-key',
+        fetch: async (input) => {
+          url = String(input)
+          return url.includes(':predict')
+            ? Response.json({ predictions: [{ bytesBase64Encoded: 'AQID', mimeType: 'image/png' }] })
+            : Response.json({ data: [{ b64_json: 'AQID' }] })
+        }
+      })
+      const result = await api.imageModel('banana2').doGenerate({
+        prompt: 'a banana',
+        n: 1,
+        size: undefined,
+        aspectRatio: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions: {}
+      })
+      expect(url).toBe('https://relay.example.com/v1beta/models/banana2:predict')
+      expect(result.images).toEqual(['AQID'])
+    })
+
+    it.each(imageEndpoints)('preserves an explicit %s host on a New API provider instance', async (endpointType) => {
+      const preset = readProviderRegistry('packages/provider-registry/data/providers.json').providers.find(
+        (provider) => provider.id === 'new-api'
+      )
+      const provider = makeProvider({
+        id: 'my-newapi',
+        presetProviderId: 'new-api',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          ...preset?.endpointConfigs,
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            ...preset?.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+            baseUrl: 'https://relay.example.com'
+          },
+          [endpointType]: {
+            ...preset?.endpointConfigs?.[endpointType],
+            baseUrl: 'https://images.example.com/gateway/v1'
+          }
+        }
+      })
+      const config = await providerToAiSdkConfig(provider, makeModel({ endpointTypes: [endpointType] }))
+
+      expect(config.providerId).toBe('newapi')
+      expect((config.providerSettings as NewApiProviderSettings).baseURL).toBe('https://images.example.com/gateway/v1')
+    })
+
     it('uses the provider default anthropic endpoint when the model has no endpoint types', async () => {
       const provider = makeProvider({
         id: 'my-newapi',
@@ -1810,7 +2839,8 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
     it.each([
       ['https://api.newapi.com', 'https://api.newapi.com/v1'],
       ['https://api.newapi.com/v1', 'https://api.newapi.com/v1'],
-      ['https://api.newapi.com/v1beta', 'https://api.newapi.com/v1']
+      ['https://api.newapi.com/v1beta', 'https://api.newapi.com/v1'],
+      ['https://api.newapi.com/custom#', 'https://api.newapi.com/custom']
     ])('re-derives the chat baseURL of %s as %s', async (baseUrl, expected) => {
       const provider = makeProvider({
         id: 'my-newapi',

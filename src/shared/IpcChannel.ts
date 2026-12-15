@@ -1,79 +1,37 @@
 /**
  * Central registry of legacy Electron IPC channel names. Command IPC has largely moved to
  * IpcApi (`ipcApi.request`); what remains here is the data/IpcApi transport infrastructure
- * plus channels not yet migrated — v1-only backup / nutstore / copilot, the file module,
- * LAN transfer, and a handful of micro-domains.
+ * plus channels not yet migrated (v1-only backup, the file module, `fs` reads) and the few
+ * that stay outside IpcApi by design (renderer logging, the Python reverse RPC, tab drag).
  */
 export enum IpcChannel {
-  App_Select = 'app:select',
-  App_HasWritePermission = 'app:has-write-permission',
-  App_ResolvePath = 'app:resolve-path',
-  App_IsPathInside = 'app:is-path-inside',
-  Application_PreventQuit = 'application:prevent-quit',
-  Application_AllowQuit = 'application:allow-quit',
-  Application_Relaunch = 'application:relaunch',
   App_LogToMain = 'app:log-to-main',
-  App_QuoteToMain = 'app:quote-to-main',
 
   // Python: main→renderer(pyodide)→main reverse RPC
   Python_ExecutionRequest = 'python:execution-request',
   Python_ExecutionResponse = 'python:execution-response',
-
-  //copilot
-  Copilot_GetAuthMessage = 'copilot:get-auth-message',
-  Copilot_GetCopilotToken = 'copilot:get-copilot-token',
-  Copilot_SaveCopilotToken = 'copilot:save-copilot-token',
-  Copilot_GetToken = 'copilot:get-token',
-  Copilot_Logout = 'copilot:logout',
-  Copilot_GetUser = 'copilot:get-user',
-
-  // nutstore
-  Nutstore_GetSsoUrl = 'nutstore:get-sso-url',
-  Nutstore_DecryptToken = 'nutstore:decrypt-token',
-  Nutstore_GetDirectoryContents = 'nutstore:get-directory-contents',
-
-  //aes
-  Aes_Decrypt = 'aes:decrypt',
-
-  Shortcut_RegistrationConflict = 'shortcut:registration-conflict',
-
-  NativeCommandPopupMenu_Show = 'native-command-popup-menu:show',
 
   // Tab
   Tab_MoveWindow = 'tab:move-window',
 
   //file
   File_Open = 'file:open',
-  File_OpenPath = 'file:openPath',
   File_Save = 'file:save',
   File_Select = 'file:select',
-  File_ReadExternal = 'file:readExternal',
   File_DeleteExternalFile = 'file:deleteExternalFile',
   File_DeleteExternalDir = 'file:deleteExternalDir',
   File_Move = 'file:move',
   File_MoveDir = 'file:moveDir',
   File_Rename = 'file:rename',
   File_RenameDir = 'file:renameDir',
-  File_Get = 'file:get',
-  File_SelectFolder = 'file:selectFolder',
   File_CreateTempFile = 'file:createTempFile',
   File_Mkdir = 'file:mkdir',
   File_Write = 'file:write',
   File_SaveImage = 'file:saveImage',
-  File_BinaryImage = 'file:binaryImage',
-  Fs_Read = 'fs:read',
-  Fs_ReadText = 'fs:readText',
   File_ListDirectory = 'file:listDirectory',
   File_ListDirectoryEntries = 'file:listDirectoryEntries',
   File_CheckFileName = 'file:checkFileName',
-  File_ValidateNotesDirectory = 'file:validateNotesDirectory',
   File_BatchUploadMarkdown = 'file:batchUploadMarkdown',
-  File_ShowInFolder = 'file:showInFolder',
-  // FileManager v2 surface (Phase 2)
-  File_CreateInternalEntry = 'file:createInternalEntry',
-  File_EnsureExternalEntry = 'file:ensureExternalEntry',
-  File_GetPhysicalPath = 'file:getPhysicalPath',
-  File_RunSweep = 'file:runSweep',
 
   // backup
   Backup_Backup = 'backup:backup',
@@ -92,14 +50,6 @@ export enum IpcChannel {
   Backup_RestoreFromS3 = 'backup:restoreFromS3',
   Backup_ListS3Files = 'backup:listS3Files',
   Backup_DeleteS3File = 'backup:deleteS3File',
-  Backup_CreateLanTransferBackup = 'backup:createLanTransferBackup',
-  Backup_DeleteLanTransferBackup = 'backup:deleteLanTransferBackup',
-
-  // zip
-  Zip_Decompress = 'zip:decompress',
-
-  // system
-  System_GetHostname = 'system:getHostname',
 
   // events
   BackupProgress = 'backup-progress',
@@ -126,21 +76,7 @@ export enum IpcChannel {
 
   // IpcApi: RPC-over-IPC command channel (renderer→main request, main→renderer event)
   IpcApi_Request = 'ipc-api:request',
-  IpcApi_Event = 'ipc-api:event',
-
-  // TRACE
-  TRACE_GET_DATA = 'trace:getData',
-  TRACE_CLEAN_LOCAL_DATA = 'trace:cleanLocalData',
-
-  // LAN Transfer
-  LanTransfer_StartScan = 'lan-transfer:start-scan',
-  LanTransfer_StopScan = 'lan-transfer:stop-scan',
-  LanTransfer_ServicesUpdated = 'lan-transfer:services-updated',
-  LanTransfer_Connect = 'lan-transfer:connect',
-  LanTransfer_Disconnect = 'lan-transfer:disconnect',
-  LanTransfer_ClientEvent = 'lan-transfer:client-event',
-  LanTransfer_SendFile = 'lan-transfer:send-file',
-  LanTransfer_CancelTransfer = 'lan-transfer:cancel-transfer'
+  IpcApi_Event = 'ipc-api:event'
 
   // ──────────────────────────────────────────────────────────────
   // TODO(v2): the following IPC channels are still referenced via

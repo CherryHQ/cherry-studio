@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/app'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as AppAgentsRouteImport } from './routes/app/agents'
+import { Route as AppApiGatewayRouteImport } from './routes/app/api-gateway'
 import { Route as AppBrowserRouteImport } from './routes/app/browser'
 import { Route as AppChatRouteImport } from './routes/app/chat'
 import { Route as AppCodeRouteImport } from './routes/app/code'
@@ -19,9 +20,12 @@ import { Route as AppFilePreviewRouteImport } from './routes/app/file-preview'
 import { Route as AppFilesRouteImport } from './routes/app/files'
 import { Route as AppKnowledgeRouteImport } from './routes/app/knowledge'
 import { Route as AppLaunchpadRouteImport } from './routes/app/launchpad'
+import { Route as AppMarketplaceRouteImport } from './routes/app/marketplace'
 import { Route as AppNotesRouteImport } from './routes/app/notes'
 import { Route as AppReleaseNotesRouteImport } from './routes/app/release-notes'
+import { Route as AppScheduledTasksRouteImport } from './routes/app/scheduled-tasks'
 import { Route as AppTranslateRouteImport } from './routes/app/translate'
+import { Route as AppUsageRouteImport } from './routes/app/usage'
 import { Route as SettingsIndexRouteImport } from './routes/settings.index'
 import { Route as SettingsAboutRouteImport } from './routes/settings/about'
 import { Route as SettingsApiGatewayRouteImport } from './routes/settings/api-gateway'
@@ -30,16 +34,21 @@ import { Route as SettingsArchiveRouteImport } from './routes/settings/archive'
 import { Route as SettingsBrowserRouteImport } from './routes/settings/browser'
 import { Route as SettingsChannelsRouteImport } from './routes/settings/channels'
 import { Route as SettingsCodeExecutionRouteImport } from './routes/settings/code-execution'
+import { Route as SettingsComputerUseRouteImport } from './routes/settings/computer-use'
 import { Route as SettingsDataRouteImport } from './routes/settings/data'
 import { Route as SettingsDependenciesRouteImport } from './routes/settings/dependencies'
 import { Route as SettingsDeviceConnectionsRouteImport } from './routes/settings/device-connections'
 import { Route as SettingsFileProcessingRouteImport } from './routes/settings/file-processing'
+import { Route as SettingsGenUiRouteImport } from './routes/settings/gen-ui'
 import { Route as SettingsGeneralRouteImport } from './routes/settings/general'
+import { Route as SettingsLocalAgentsRouteImport } from './routes/settings/local-agents'
 import { Route as SettingsLocalModelsRouteImport } from './routes/settings/local-models'
 import { Route as SettingsMcpRouteImport } from './routes/settings/mcp'
 import { Route as SettingsModelRouteImport } from './routes/settings/model'
 import { Route as SettingsNotificationsRouteImport } from './routes/settings/notifications'
 import { Route as SettingsOcrRouteImport } from './routes/settings/ocr'
+import { Route as SettingsPluginsRouteImport } from './routes/settings/plugins'
+import { Route as SettingsProfileRouteImport } from './routes/settings/profile'
 import { Route as SettingsPromptsRouteImport } from './routes/settings/prompts'
 import { Route as SettingsProviderRouteImport } from './routes/settings/provider'
 import { Route as SettingsQuickAssistantRouteImport } from './routes/settings/quick-assistant'
@@ -49,8 +58,10 @@ import { Route as SettingsSearchRouteImport } from './routes/settings/search'
 import { Route as SettingsSelectionAssistantRouteImport } from './routes/settings/selection-assistant'
 import { Route as SettingsShortcutRouteImport } from './routes/settings/shortcut'
 import { Route as SettingsSkillsRouteImport } from './routes/settings/skills'
+import { Route as SettingsSubscriptionRouteImport } from './routes/settings/subscription'
 import { Route as SettingsSystemRouteImport } from './routes/settings/system'
 import { Route as SettingsUsageRouteImport } from './routes/settings/usage'
+import { Route as SettingsVoiceRouteImport } from './routes/settings/voice'
 import { Route as SettingsWebsearchRouteImport } from './routes/settings/websearch'
 import { Route as AppMiniAppIndexRouteImport } from './routes/app/mini-app.index'
 import { Route as AppMiniAppAppIdRouteImport } from './routes/app/mini-app/$appId'
@@ -63,6 +74,8 @@ import { Route as SettingsMcpMarketplacesRouteImport } from './routes/settings/m
 import { Route as SettingsMcpMcpInstallRouteImport } from './routes/settings/mcp/mcp-install'
 import { Route as SettingsMcpNpxSearchRouteImport } from './routes/settings/mcp/npx-search'
 import { Route as SettingsMcpServersRouteImport } from './routes/settings/mcp/servers'
+import { Route as SettingsPluginsIndexRouteImport } from './routes/settings/plugins.index'
+import { Route as SettingsPluginsPluginIdRouteImport } from './routes/settings/plugins.$pluginId'
 import { Route as SettingsScheduledTasksIndexRouteImport } from './routes/settings/scheduled-tasks.index'
 import { Route as SettingsScheduledTasksTaskIdRouteImport } from './routes/settings/scheduled-tasks.$taskId'
 import { Route as SettingsSkillsIndexRouteImport } from './routes/settings/skills.index'
@@ -82,6 +95,11 @@ const SettingsRoute = SettingsRouteImport.update({
 const AppAgentsRoute = AppAgentsRouteImport.update({
   id: '/agents',
   path: '/agents',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppApiGatewayRoute = AppApiGatewayRouteImport.update({
+  id: '/api-gateway',
+  path: '/api-gateway',
   getParentRoute: () => AppRoute,
 } as any)
 const AppBrowserRoute = AppBrowserRouteImport.update({
@@ -119,6 +137,11 @@ const AppLaunchpadRoute = AppLaunchpadRouteImport.update({
   path: '/launchpad',
   getParentRoute: () => AppRoute,
 } as any)
+const AppMarketplaceRoute = AppMarketplaceRouteImport.update({
+  id: '/marketplace',
+  path: '/marketplace',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppNotesRoute = AppNotesRouteImport.update({
   id: '/notes',
   path: '/notes',
@@ -129,9 +152,19 @@ const AppReleaseNotesRoute = AppReleaseNotesRouteImport.update({
   path: '/release-notes',
   getParentRoute: () => AppRoute,
 } as any)
+const AppScheduledTasksRoute = AppScheduledTasksRouteImport.update({
+  id: '/scheduled-tasks',
+  path: '/scheduled-tasks',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppTranslateRoute = AppTranslateRouteImport.update({
   id: '/translate',
   path: '/translate',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppUsageRoute = AppUsageRouteImport.update({
+  id: '/usage',
+  path: '/usage',
   getParentRoute: () => AppRoute,
 } as any)
 const SettingsIndexRoute = SettingsIndexRouteImport.update({
@@ -174,6 +207,11 @@ const SettingsCodeExecutionRoute = SettingsCodeExecutionRouteImport.update({
   path: '/code-execution',
   getParentRoute: () => SettingsRoute,
 } as any)
+const SettingsComputerUseRoute = SettingsComputerUseRouteImport.update({
+  id: '/computer-use',
+  path: '/computer-use',
+  getParentRoute: () => SettingsRoute,
+} as any)
 const SettingsDataRoute = SettingsDataRouteImport.update({
   id: '/data',
   path: '/data',
@@ -195,9 +233,19 @@ const SettingsFileProcessingRoute = SettingsFileProcessingRouteImport.update({
   path: '/file-processing',
   getParentRoute: () => SettingsRoute,
 } as any)
+const SettingsGenUiRoute = SettingsGenUiRouteImport.update({
+  id: '/gen-ui',
+  path: '/gen-ui',
+  getParentRoute: () => SettingsRoute,
+} as any)
 const SettingsGeneralRoute = SettingsGeneralRouteImport.update({
   id: '/general',
   path: '/general',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsLocalAgentsRoute = SettingsLocalAgentsRouteImport.update({
+  id: '/local-agents',
+  path: '/local-agents',
   getParentRoute: () => SettingsRoute,
 } as any)
 const SettingsLocalModelsRoute = SettingsLocalModelsRouteImport.update({
@@ -223,6 +271,16 @@ const SettingsNotificationsRoute = SettingsNotificationsRouteImport.update({
 const SettingsOcrRoute = SettingsOcrRouteImport.update({
   id: '/ocr',
   path: '/ocr',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsPluginsRoute = SettingsPluginsRouteImport.update({
+  id: '/plugins',
+  path: '/plugins',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsProfileRoute = SettingsProfileRouteImport.update({
+  id: '/profile',
+  path: '/profile',
   getParentRoute: () => SettingsRoute,
 } as any)
 const SettingsPromptsRoute = SettingsPromptsRouteImport.update({
@@ -271,6 +329,11 @@ const SettingsSkillsRoute = SettingsSkillsRouteImport.update({
   path: '/skills',
   getParentRoute: () => SettingsRoute,
 } as any)
+const SettingsSubscriptionRoute = SettingsSubscriptionRouteImport.update({
+  id: '/subscription',
+  path: '/subscription',
+  getParentRoute: () => SettingsRoute,
+} as any)
 const SettingsSystemRoute = SettingsSystemRouteImport.update({
   id: '/system',
   path: '/system',
@@ -279,6 +342,11 @@ const SettingsSystemRoute = SettingsSystemRouteImport.update({
 const SettingsUsageRoute = SettingsUsageRouteImport.update({
   id: '/usage',
   path: '/usage',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsVoiceRoute = SettingsVoiceRouteImport.update({
+  id: '/voice',
+  path: '/voice',
   getParentRoute: () => SettingsRoute,
 } as any)
 const SettingsWebsearchRoute = SettingsWebsearchRouteImport.update({
@@ -341,6 +409,16 @@ const SettingsMcpServersRoute = SettingsMcpServersRouteImport.update({
   path: '/servers',
   getParentRoute: () => SettingsMcpRoute,
 } as any)
+const SettingsPluginsIndexRoute = SettingsPluginsIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => SettingsPluginsRoute,
+} as any)
+const SettingsPluginsPluginIdRoute = SettingsPluginsPluginIdRouteImport.update({
+  id: '/$pluginId',
+  path: '/$pluginId',
+  getParentRoute: () => SettingsPluginsRoute,
+} as any)
 const SettingsScheduledTasksIndexRoute =
   SettingsScheduledTasksIndexRouteImport.update({
     id: '/',
@@ -374,6 +452,7 @@ export interface FileRoutesByFullPath {
   '/app': typeof AppRouteWithChildren
   '/settings': typeof SettingsRouteWithChildren
   '/app/agents': typeof AppAgentsRoute
+  '/app/api-gateway': typeof AppApiGatewayRoute
   '/app/browser': typeof AppBrowserRoute
   '/app/chat': typeof AppChatRoute
   '/app/code': typeof AppCodeRoute
@@ -381,9 +460,12 @@ export interface FileRoutesByFullPath {
   '/app/files': typeof AppFilesRoute
   '/app/knowledge': typeof AppKnowledgeRoute
   '/app/launchpad': typeof AppLaunchpadRoute
+  '/app/marketplace': typeof AppMarketplaceRoute
   '/app/notes': typeof AppNotesRoute
   '/app/release-notes': typeof AppReleaseNotesRoute
+  '/app/scheduled-tasks': typeof AppScheduledTasksRoute
   '/app/translate': typeof AppTranslateRoute
+  '/app/usage': typeof AppUsageRoute
   '/settings/about': typeof SettingsAboutRoute
   '/settings/api-gateway': typeof SettingsApiGatewayRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
@@ -391,16 +473,21 @@ export interface FileRoutesByFullPath {
   '/settings/browser': typeof SettingsBrowserRoute
   '/settings/channels': typeof SettingsChannelsRoute
   '/settings/code-execution': typeof SettingsCodeExecutionRoute
+  '/settings/computer-use': typeof SettingsComputerUseRoute
   '/settings/data': typeof SettingsDataRoute
   '/settings/dependencies': typeof SettingsDependenciesRoute
   '/settings/device-connections': typeof SettingsDeviceConnectionsRoute
   '/settings/file-processing': typeof SettingsFileProcessingRoute
+  '/settings/gen-ui': typeof SettingsGenUiRoute
   '/settings/general': typeof SettingsGeneralRoute
+  '/settings/local-agents': typeof SettingsLocalAgentsRoute
   '/settings/local-models': typeof SettingsLocalModelsRoute
   '/settings/mcp': typeof SettingsMcpRouteWithChildren
   '/settings/model': typeof SettingsModelRoute
   '/settings/notifications': typeof SettingsNotificationsRoute
   '/settings/ocr': typeof SettingsOcrRoute
+  '/settings/plugins': typeof SettingsPluginsRouteWithChildren
+  '/settings/profile': typeof SettingsProfileRoute
   '/settings/prompts': typeof SettingsPromptsRoute
   '/settings/provider': typeof SettingsProviderRoute
   '/settings/quick-assistant': typeof SettingsQuickAssistantRoute
@@ -410,8 +497,10 @@ export interface FileRoutesByFullPath {
   '/settings/selection-assistant': typeof SettingsSelectionAssistantRoute
   '/settings/shortcut': typeof SettingsShortcutRoute
   '/settings/skills': typeof SettingsSkillsRouteWithChildren
+  '/settings/subscription': typeof SettingsSubscriptionRoute
   '/settings/system': typeof SettingsSystemRoute
   '/settings/usage': typeof SettingsUsageRoute
+  '/settings/voice': typeof SettingsVoiceRoute
   '/settings/websearch': typeof SettingsWebsearchRoute
   '/settings/': typeof SettingsIndexRoute
   '/app/mini-app/$appId': typeof AppMiniAppAppIdRoute
@@ -422,11 +511,13 @@ export interface FileRoutesByFullPath {
   '/settings/mcp/mcp-install': typeof SettingsMcpMcpInstallRoute
   '/settings/mcp/npx-search': typeof SettingsMcpNpxSearchRoute
   '/settings/mcp/servers': typeof SettingsMcpServersRoute
+  '/settings/plugins/$pluginId': typeof SettingsPluginsPluginIdRoute
   '/settings/scheduled-tasks/$taskId': typeof SettingsScheduledTasksTaskIdRoute
   '/settings/skills/$skillId': typeof SettingsSkillsSkillIdRoute
   '/app/mini-app/': typeof AppMiniAppIndexRoute
   '/app/paintings/': typeof AppPaintingsIndexRoute
   '/settings/mcp/': typeof SettingsMcpIndexRoute
+  '/settings/plugins/': typeof SettingsPluginsIndexRoute
   '/settings/scheduled-tasks/': typeof SettingsScheduledTasksIndexRoute
   '/settings/skills/': typeof SettingsSkillsIndexRoute
   '/settings/mcp/settings/$serverId': typeof SettingsMcpSettingsServerIdRoute
@@ -434,6 +525,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/app': typeof AppRouteWithChildren
   '/app/agents': typeof AppAgentsRoute
+  '/app/api-gateway': typeof AppApiGatewayRoute
   '/app/browser': typeof AppBrowserRoute
   '/app/chat': typeof AppChatRoute
   '/app/code': typeof AppCodeRoute
@@ -441,9 +533,12 @@ export interface FileRoutesByTo {
   '/app/files': typeof AppFilesRoute
   '/app/knowledge': typeof AppKnowledgeRoute
   '/app/launchpad': typeof AppLaunchpadRoute
+  '/app/marketplace': typeof AppMarketplaceRoute
   '/app/notes': typeof AppNotesRoute
   '/app/release-notes': typeof AppReleaseNotesRoute
+  '/app/scheduled-tasks': typeof AppScheduledTasksRoute
   '/app/translate': typeof AppTranslateRoute
+  '/app/usage': typeof AppUsageRoute
   '/settings/about': typeof SettingsAboutRoute
   '/settings/api-gateway': typeof SettingsApiGatewayRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
@@ -451,15 +546,19 @@ export interface FileRoutesByTo {
   '/settings/browser': typeof SettingsBrowserRoute
   '/settings/channels': typeof SettingsChannelsRoute
   '/settings/code-execution': typeof SettingsCodeExecutionRoute
+  '/settings/computer-use': typeof SettingsComputerUseRoute
   '/settings/data': typeof SettingsDataRoute
   '/settings/dependencies': typeof SettingsDependenciesRoute
   '/settings/device-connections': typeof SettingsDeviceConnectionsRoute
   '/settings/file-processing': typeof SettingsFileProcessingRoute
+  '/settings/gen-ui': typeof SettingsGenUiRoute
   '/settings/general': typeof SettingsGeneralRoute
+  '/settings/local-agents': typeof SettingsLocalAgentsRoute
   '/settings/local-models': typeof SettingsLocalModelsRoute
   '/settings/model': typeof SettingsModelRoute
   '/settings/notifications': typeof SettingsNotificationsRoute
   '/settings/ocr': typeof SettingsOcrRoute
+  '/settings/profile': typeof SettingsProfileRoute
   '/settings/prompts': typeof SettingsPromptsRoute
   '/settings/provider': typeof SettingsProviderRoute
   '/settings/quick-assistant': typeof SettingsQuickAssistantRoute
@@ -467,8 +566,10 @@ export interface FileRoutesByTo {
   '/settings/search': typeof SettingsSearchRoute
   '/settings/selection-assistant': typeof SettingsSelectionAssistantRoute
   '/settings/shortcut': typeof SettingsShortcutRoute
+  '/settings/subscription': typeof SettingsSubscriptionRoute
   '/settings/system': typeof SettingsSystemRoute
   '/settings/usage': typeof SettingsUsageRoute
+  '/settings/voice': typeof SettingsVoiceRoute
   '/settings/websearch': typeof SettingsWebsearchRoute
   '/settings': typeof SettingsIndexRoute
   '/app/mini-app/$appId': typeof AppMiniAppAppIdRoute
@@ -479,11 +580,13 @@ export interface FileRoutesByTo {
   '/settings/mcp/mcp-install': typeof SettingsMcpMcpInstallRoute
   '/settings/mcp/npx-search': typeof SettingsMcpNpxSearchRoute
   '/settings/mcp/servers': typeof SettingsMcpServersRoute
+  '/settings/plugins/$pluginId': typeof SettingsPluginsPluginIdRoute
   '/settings/scheduled-tasks/$taskId': typeof SettingsScheduledTasksTaskIdRoute
   '/settings/skills/$skillId': typeof SettingsSkillsSkillIdRoute
   '/app/mini-app': typeof AppMiniAppIndexRoute
   '/app/paintings': typeof AppPaintingsIndexRoute
   '/settings/mcp': typeof SettingsMcpIndexRoute
+  '/settings/plugins': typeof SettingsPluginsIndexRoute
   '/settings/scheduled-tasks': typeof SettingsScheduledTasksIndexRoute
   '/settings/skills': typeof SettingsSkillsIndexRoute
   '/settings/mcp/settings/$serverId': typeof SettingsMcpSettingsServerIdRoute
@@ -493,6 +596,7 @@ export interface FileRoutesById {
   '/app': typeof AppRouteWithChildren
   '/settings': typeof SettingsRouteWithChildren
   '/app/agents': typeof AppAgentsRoute
+  '/app/api-gateway': typeof AppApiGatewayRoute
   '/app/browser': typeof AppBrowserRoute
   '/app/chat': typeof AppChatRoute
   '/app/code': typeof AppCodeRoute
@@ -500,9 +604,12 @@ export interface FileRoutesById {
   '/app/files': typeof AppFilesRoute
   '/app/knowledge': typeof AppKnowledgeRoute
   '/app/launchpad': typeof AppLaunchpadRoute
+  '/app/marketplace': typeof AppMarketplaceRoute
   '/app/notes': typeof AppNotesRoute
   '/app/release-notes': typeof AppReleaseNotesRoute
+  '/app/scheduled-tasks': typeof AppScheduledTasksRoute
   '/app/translate': typeof AppTranslateRoute
+  '/app/usage': typeof AppUsageRoute
   '/settings/about': typeof SettingsAboutRoute
   '/settings/api-gateway': typeof SettingsApiGatewayRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
@@ -510,16 +617,21 @@ export interface FileRoutesById {
   '/settings/browser': typeof SettingsBrowserRoute
   '/settings/channels': typeof SettingsChannelsRoute
   '/settings/code-execution': typeof SettingsCodeExecutionRoute
+  '/settings/computer-use': typeof SettingsComputerUseRoute
   '/settings/data': typeof SettingsDataRoute
   '/settings/dependencies': typeof SettingsDependenciesRoute
   '/settings/device-connections': typeof SettingsDeviceConnectionsRoute
   '/settings/file-processing': typeof SettingsFileProcessingRoute
+  '/settings/gen-ui': typeof SettingsGenUiRoute
   '/settings/general': typeof SettingsGeneralRoute
+  '/settings/local-agents': typeof SettingsLocalAgentsRoute
   '/settings/local-models': typeof SettingsLocalModelsRoute
   '/settings/mcp': typeof SettingsMcpRouteWithChildren
   '/settings/model': typeof SettingsModelRoute
   '/settings/notifications': typeof SettingsNotificationsRoute
   '/settings/ocr': typeof SettingsOcrRoute
+  '/settings/plugins': typeof SettingsPluginsRouteWithChildren
+  '/settings/profile': typeof SettingsProfileRoute
   '/settings/prompts': typeof SettingsPromptsRoute
   '/settings/provider': typeof SettingsProviderRoute
   '/settings/quick-assistant': typeof SettingsQuickAssistantRoute
@@ -529,8 +641,10 @@ export interface FileRoutesById {
   '/settings/selection-assistant': typeof SettingsSelectionAssistantRoute
   '/settings/shortcut': typeof SettingsShortcutRoute
   '/settings/skills': typeof SettingsSkillsRouteWithChildren
+  '/settings/subscription': typeof SettingsSubscriptionRoute
   '/settings/system': typeof SettingsSystemRoute
   '/settings/usage': typeof SettingsUsageRoute
+  '/settings/voice': typeof SettingsVoiceRoute
   '/settings/websearch': typeof SettingsWebsearchRoute
   '/settings/': typeof SettingsIndexRoute
   '/app/mini-app/$appId': typeof AppMiniAppAppIdRoute
@@ -541,11 +655,13 @@ export interface FileRoutesById {
   '/settings/mcp/mcp-install': typeof SettingsMcpMcpInstallRoute
   '/settings/mcp/npx-search': typeof SettingsMcpNpxSearchRoute
   '/settings/mcp/servers': typeof SettingsMcpServersRoute
+  '/settings/plugins/$pluginId': typeof SettingsPluginsPluginIdRoute
   '/settings/scheduled-tasks/$taskId': typeof SettingsScheduledTasksTaskIdRoute
   '/settings/skills/$skillId': typeof SettingsSkillsSkillIdRoute
   '/app/mini-app/': typeof AppMiniAppIndexRoute
   '/app/paintings/': typeof AppPaintingsIndexRoute
   '/settings/mcp/': typeof SettingsMcpIndexRoute
+  '/settings/plugins/': typeof SettingsPluginsIndexRoute
   '/settings/scheduled-tasks/': typeof SettingsScheduledTasksIndexRoute
   '/settings/skills/': typeof SettingsSkillsIndexRoute
   '/settings/mcp/settings/$serverId': typeof SettingsMcpSettingsServerIdRoute
@@ -556,6 +672,7 @@ export interface FileRouteTypes {
     | '/app'
     | '/settings'
     | '/app/agents'
+    | '/app/api-gateway'
     | '/app/browser'
     | '/app/chat'
     | '/app/code'
@@ -563,9 +680,12 @@ export interface FileRouteTypes {
     | '/app/files'
     | '/app/knowledge'
     | '/app/launchpad'
+    | '/app/marketplace'
     | '/app/notes'
     | '/app/release-notes'
+    | '/app/scheduled-tasks'
     | '/app/translate'
+    | '/app/usage'
     | '/settings/about'
     | '/settings/api-gateway'
     | '/settings/appearance'
@@ -573,16 +693,21 @@ export interface FileRouteTypes {
     | '/settings/browser'
     | '/settings/channels'
     | '/settings/code-execution'
+    | '/settings/computer-use'
     | '/settings/data'
     | '/settings/dependencies'
     | '/settings/device-connections'
     | '/settings/file-processing'
+    | '/settings/gen-ui'
     | '/settings/general'
+    | '/settings/local-agents'
     | '/settings/local-models'
     | '/settings/mcp'
     | '/settings/model'
     | '/settings/notifications'
     | '/settings/ocr'
+    | '/settings/plugins'
+    | '/settings/profile'
     | '/settings/prompts'
     | '/settings/provider'
     | '/settings/quick-assistant'
@@ -592,8 +717,10 @@ export interface FileRouteTypes {
     | '/settings/selection-assistant'
     | '/settings/shortcut'
     | '/settings/skills'
+    | '/settings/subscription'
     | '/settings/system'
     | '/settings/usage'
+    | '/settings/voice'
     | '/settings/websearch'
     | '/settings/'
     | '/app/mini-app/$appId'
@@ -604,11 +731,13 @@ export interface FileRouteTypes {
     | '/settings/mcp/mcp-install'
     | '/settings/mcp/npx-search'
     | '/settings/mcp/servers'
+    | '/settings/plugins/$pluginId'
     | '/settings/scheduled-tasks/$taskId'
     | '/settings/skills/$skillId'
     | '/app/mini-app/'
     | '/app/paintings/'
     | '/settings/mcp/'
+    | '/settings/plugins/'
     | '/settings/scheduled-tasks/'
     | '/settings/skills/'
     | '/settings/mcp/settings/$serverId'
@@ -616,6 +745,7 @@ export interface FileRouteTypes {
   to:
     | '/app'
     | '/app/agents'
+    | '/app/api-gateway'
     | '/app/browser'
     | '/app/chat'
     | '/app/code'
@@ -623,9 +753,12 @@ export interface FileRouteTypes {
     | '/app/files'
     | '/app/knowledge'
     | '/app/launchpad'
+    | '/app/marketplace'
     | '/app/notes'
     | '/app/release-notes'
+    | '/app/scheduled-tasks'
     | '/app/translate'
+    | '/app/usage'
     | '/settings/about'
     | '/settings/api-gateway'
     | '/settings/appearance'
@@ -633,15 +766,19 @@ export interface FileRouteTypes {
     | '/settings/browser'
     | '/settings/channels'
     | '/settings/code-execution'
+    | '/settings/computer-use'
     | '/settings/data'
     | '/settings/dependencies'
     | '/settings/device-connections'
     | '/settings/file-processing'
+    | '/settings/gen-ui'
     | '/settings/general'
+    | '/settings/local-agents'
     | '/settings/local-models'
     | '/settings/model'
     | '/settings/notifications'
     | '/settings/ocr'
+    | '/settings/profile'
     | '/settings/prompts'
     | '/settings/provider'
     | '/settings/quick-assistant'
@@ -649,8 +786,10 @@ export interface FileRouteTypes {
     | '/settings/search'
     | '/settings/selection-assistant'
     | '/settings/shortcut'
+    | '/settings/subscription'
     | '/settings/system'
     | '/settings/usage'
+    | '/settings/voice'
     | '/settings/websearch'
     | '/settings'
     | '/app/mini-app/$appId'
@@ -661,11 +800,13 @@ export interface FileRouteTypes {
     | '/settings/mcp/mcp-install'
     | '/settings/mcp/npx-search'
     | '/settings/mcp/servers'
+    | '/settings/plugins/$pluginId'
     | '/settings/scheduled-tasks/$taskId'
     | '/settings/skills/$skillId'
     | '/app/mini-app'
     | '/app/paintings'
     | '/settings/mcp'
+    | '/settings/plugins'
     | '/settings/scheduled-tasks'
     | '/settings/skills'
     | '/settings/mcp/settings/$serverId'
@@ -674,6 +815,7 @@ export interface FileRouteTypes {
     | '/app'
     | '/settings'
     | '/app/agents'
+    | '/app/api-gateway'
     | '/app/browser'
     | '/app/chat'
     | '/app/code'
@@ -681,9 +823,12 @@ export interface FileRouteTypes {
     | '/app/files'
     | '/app/knowledge'
     | '/app/launchpad'
+    | '/app/marketplace'
     | '/app/notes'
     | '/app/release-notes'
+    | '/app/scheduled-tasks'
     | '/app/translate'
+    | '/app/usage'
     | '/settings/about'
     | '/settings/api-gateway'
     | '/settings/appearance'
@@ -691,16 +836,21 @@ export interface FileRouteTypes {
     | '/settings/browser'
     | '/settings/channels'
     | '/settings/code-execution'
+    | '/settings/computer-use'
     | '/settings/data'
     | '/settings/dependencies'
     | '/settings/device-connections'
     | '/settings/file-processing'
+    | '/settings/gen-ui'
     | '/settings/general'
+    | '/settings/local-agents'
     | '/settings/local-models'
     | '/settings/mcp'
     | '/settings/model'
     | '/settings/notifications'
     | '/settings/ocr'
+    | '/settings/plugins'
+    | '/settings/profile'
     | '/settings/prompts'
     | '/settings/provider'
     | '/settings/quick-assistant'
@@ -710,8 +860,10 @@ export interface FileRouteTypes {
     | '/settings/selection-assistant'
     | '/settings/shortcut'
     | '/settings/skills'
+    | '/settings/subscription'
     | '/settings/system'
     | '/settings/usage'
+    | '/settings/voice'
     | '/settings/websearch'
     | '/settings/'
     | '/app/mini-app/$appId'
@@ -722,11 +874,13 @@ export interface FileRouteTypes {
     | '/settings/mcp/mcp-install'
     | '/settings/mcp/npx-search'
     | '/settings/mcp/servers'
+    | '/settings/plugins/$pluginId'
     | '/settings/scheduled-tasks/$taskId'
     | '/settings/skills/$skillId'
     | '/app/mini-app/'
     | '/app/paintings/'
     | '/settings/mcp/'
+    | '/settings/plugins/'
     | '/settings/scheduled-tasks/'
     | '/settings/skills/'
     | '/settings/mcp/settings/$serverId'
@@ -758,6 +912,13 @@ declare module '@tanstack/react-router' {
       path: '/agents'
       fullPath: '/app/agents'
       preLoaderRoute: typeof AppAgentsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/api-gateway': {
+      id: '/app/api-gateway'
+      path: '/api-gateway'
+      fullPath: '/app/api-gateway'
+      preLoaderRoute: typeof AppApiGatewayRouteImport
       parentRoute: typeof AppRoute
     }
     '/app/browser': {
@@ -809,6 +970,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppLaunchpadRouteImport
       parentRoute: typeof AppRoute
     }
+    '/app/marketplace': {
+      id: '/app/marketplace'
+      path: '/marketplace'
+      fullPath: '/app/marketplace'
+      preLoaderRoute: typeof AppMarketplaceRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/app/notes': {
       id: '/app/notes'
       path: '/notes'
@@ -823,11 +991,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppReleaseNotesRouteImport
       parentRoute: typeof AppRoute
     }
+    '/app/scheduled-tasks': {
+      id: '/app/scheduled-tasks'
+      path: '/scheduled-tasks'
+      fullPath: '/app/scheduled-tasks'
+      preLoaderRoute: typeof AppScheduledTasksRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/app/translate': {
       id: '/app/translate'
       path: '/translate'
       fullPath: '/app/translate'
       preLoaderRoute: typeof AppTranslateRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/usage': {
+      id: '/app/usage'
+      path: '/usage'
+      fullPath: '/app/usage'
+      preLoaderRoute: typeof AppUsageRouteImport
       parentRoute: typeof AppRoute
     }
     '/settings/': {
@@ -886,6 +1068,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsCodeExecutionRouteImport
       parentRoute: typeof SettingsRoute
     }
+    '/settings/computer-use': {
+      id: '/settings/computer-use'
+      path: '/computer-use'
+      fullPath: '/settings/computer-use'
+      preLoaderRoute: typeof SettingsComputerUseRouteImport
+      parentRoute: typeof SettingsRoute
+    }
     '/settings/data': {
       id: '/settings/data'
       path: '/data'
@@ -914,11 +1103,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsFileProcessingRouteImport
       parentRoute: typeof SettingsRoute
     }
+    '/settings/gen-ui': {
+      id: '/settings/gen-ui'
+      path: '/gen-ui'
+      fullPath: '/settings/gen-ui'
+      preLoaderRoute: typeof SettingsGenUiRouteImport
+      parentRoute: typeof SettingsRoute
+    }
     '/settings/general': {
       id: '/settings/general'
       path: '/general'
       fullPath: '/settings/general'
       preLoaderRoute: typeof SettingsGeneralRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/local-agents': {
+      id: '/settings/local-agents'
+      path: '/local-agents'
+      fullPath: '/settings/local-agents'
+      preLoaderRoute: typeof SettingsLocalAgentsRouteImport
       parentRoute: typeof SettingsRoute
     }
     '/settings/local-models': {
@@ -954,6 +1157,20 @@ declare module '@tanstack/react-router' {
       path: '/ocr'
       fullPath: '/settings/ocr'
       preLoaderRoute: typeof SettingsOcrRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/plugins': {
+      id: '/settings/plugins'
+      path: '/plugins'
+      fullPath: '/settings/plugins'
+      preLoaderRoute: typeof SettingsPluginsRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/profile': {
+      id: '/settings/profile'
+      path: '/profile'
+      fullPath: '/settings/profile'
+      preLoaderRoute: typeof SettingsProfileRouteImport
       parentRoute: typeof SettingsRoute
     }
     '/settings/prompts': {
@@ -1019,6 +1236,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsSkillsRouteImport
       parentRoute: typeof SettingsRoute
     }
+    '/settings/subscription': {
+      id: '/settings/subscription'
+      path: '/subscription'
+      fullPath: '/settings/subscription'
+      preLoaderRoute: typeof SettingsSubscriptionRouteImport
+      parentRoute: typeof SettingsRoute
+    }
     '/settings/system': {
       id: '/settings/system'
       path: '/system'
@@ -1031,6 +1255,13 @@ declare module '@tanstack/react-router' {
       path: '/usage'
       fullPath: '/settings/usage'
       preLoaderRoute: typeof SettingsUsageRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/voice': {
+      id: '/settings/voice'
+      path: '/voice'
+      fullPath: '/settings/voice'
+      preLoaderRoute: typeof SettingsVoiceRouteImport
       parentRoute: typeof SettingsRoute
     }
     '/settings/websearch': {
@@ -1117,6 +1348,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsMcpServersRouteImport
       parentRoute: typeof SettingsMcpRoute
     }
+    '/settings/plugins/': {
+      id: '/settings/plugins/'
+      path: '/'
+      fullPath: '/settings/plugins/'
+      preLoaderRoute: typeof SettingsPluginsIndexRouteImport
+      parentRoute: typeof SettingsPluginsRoute
+    }
+    '/settings/plugins/$pluginId': {
+      id: '/settings/plugins/$pluginId'
+      path: '/$pluginId'
+      fullPath: '/settings/plugins/$pluginId'
+      preLoaderRoute: typeof SettingsPluginsPluginIdRouteImport
+      parentRoute: typeof SettingsPluginsRoute
+    }
     '/settings/scheduled-tasks/': {
       id: '/settings/scheduled-tasks/'
       path: '/'
@@ -1157,6 +1402,7 @@ declare module '@tanstack/react-router' {
 
 interface AppRouteChildren {
   AppAgentsRoute: typeof AppAgentsRoute
+  AppApiGatewayRoute: typeof AppApiGatewayRoute
   AppBrowserRoute: typeof AppBrowserRoute
   AppChatRoute: typeof AppChatRoute
   AppCodeRoute: typeof AppCodeRoute
@@ -1164,9 +1410,12 @@ interface AppRouteChildren {
   AppFilesRoute: typeof AppFilesRoute
   AppKnowledgeRoute: typeof AppKnowledgeRoute
   AppLaunchpadRoute: typeof AppLaunchpadRoute
+  AppMarketplaceRoute: typeof AppMarketplaceRoute
   AppNotesRoute: typeof AppNotesRoute
   AppReleaseNotesRoute: typeof AppReleaseNotesRoute
+  AppScheduledTasksRoute: typeof AppScheduledTasksRoute
   AppTranslateRoute: typeof AppTranslateRoute
+  AppUsageRoute: typeof AppUsageRoute
   AppMiniAppAppIdRoute: typeof AppMiniAppAppIdRoute
   AppPaintingsSplatRoute: typeof AppPaintingsSplatRoute
   AppMiniAppIndexRoute: typeof AppMiniAppIndexRoute
@@ -1175,6 +1424,7 @@ interface AppRouteChildren {
 
 const AppRouteChildren: AppRouteChildren = {
   AppAgentsRoute: AppAgentsRoute,
+  AppApiGatewayRoute: AppApiGatewayRoute,
   AppBrowserRoute: AppBrowserRoute,
   AppChatRoute: AppChatRoute,
   AppCodeRoute: AppCodeRoute,
@@ -1182,9 +1432,12 @@ const AppRouteChildren: AppRouteChildren = {
   AppFilesRoute: AppFilesRoute,
   AppKnowledgeRoute: AppKnowledgeRoute,
   AppLaunchpadRoute: AppLaunchpadRoute,
+  AppMarketplaceRoute: AppMarketplaceRoute,
   AppNotesRoute: AppNotesRoute,
   AppReleaseNotesRoute: AppReleaseNotesRoute,
+  AppScheduledTasksRoute: AppScheduledTasksRoute,
   AppTranslateRoute: AppTranslateRoute,
+  AppUsageRoute: AppUsageRoute,
   AppMiniAppAppIdRoute: AppMiniAppAppIdRoute,
   AppPaintingsSplatRoute: AppPaintingsSplatRoute,
   AppMiniAppIndexRoute: AppMiniAppIndexRoute,
@@ -1217,6 +1470,20 @@ const SettingsMcpRouteChildren: SettingsMcpRouteChildren = {
 
 const SettingsMcpRouteWithChildren = SettingsMcpRoute._addFileChildren(
   SettingsMcpRouteChildren,
+)
+
+interface SettingsPluginsRouteChildren {
+  SettingsPluginsPluginIdRoute: typeof SettingsPluginsPluginIdRoute
+  SettingsPluginsIndexRoute: typeof SettingsPluginsIndexRoute
+}
+
+const SettingsPluginsRouteChildren: SettingsPluginsRouteChildren = {
+  SettingsPluginsPluginIdRoute: SettingsPluginsPluginIdRoute,
+  SettingsPluginsIndexRoute: SettingsPluginsIndexRoute,
+}
+
+const SettingsPluginsRouteWithChildren = SettingsPluginsRoute._addFileChildren(
+  SettingsPluginsRouteChildren,
 )
 
 interface SettingsScheduledTasksRouteChildren {
@@ -1257,16 +1524,21 @@ interface SettingsRouteChildren {
   SettingsBrowserRoute: typeof SettingsBrowserRoute
   SettingsChannelsRoute: typeof SettingsChannelsRoute
   SettingsCodeExecutionRoute: typeof SettingsCodeExecutionRoute
+  SettingsComputerUseRoute: typeof SettingsComputerUseRoute
   SettingsDataRoute: typeof SettingsDataRoute
   SettingsDependenciesRoute: typeof SettingsDependenciesRoute
   SettingsDeviceConnectionsRoute: typeof SettingsDeviceConnectionsRoute
   SettingsFileProcessingRoute: typeof SettingsFileProcessingRoute
+  SettingsGenUiRoute: typeof SettingsGenUiRoute
   SettingsGeneralRoute: typeof SettingsGeneralRoute
+  SettingsLocalAgentsRoute: typeof SettingsLocalAgentsRoute
   SettingsLocalModelsRoute: typeof SettingsLocalModelsRoute
   SettingsMcpRoute: typeof SettingsMcpRouteWithChildren
   SettingsModelRoute: typeof SettingsModelRoute
   SettingsNotificationsRoute: typeof SettingsNotificationsRoute
   SettingsOcrRoute: typeof SettingsOcrRoute
+  SettingsPluginsRoute: typeof SettingsPluginsRouteWithChildren
+  SettingsProfileRoute: typeof SettingsProfileRoute
   SettingsPromptsRoute: typeof SettingsPromptsRoute
   SettingsProviderRoute: typeof SettingsProviderRoute
   SettingsQuickAssistantRoute: typeof SettingsQuickAssistantRoute
@@ -1276,8 +1548,10 @@ interface SettingsRouteChildren {
   SettingsSelectionAssistantRoute: typeof SettingsSelectionAssistantRoute
   SettingsShortcutRoute: typeof SettingsShortcutRoute
   SettingsSkillsRoute: typeof SettingsSkillsRouteWithChildren
+  SettingsSubscriptionRoute: typeof SettingsSubscriptionRoute
   SettingsSystemRoute: typeof SettingsSystemRoute
   SettingsUsageRoute: typeof SettingsUsageRoute
+  SettingsVoiceRoute: typeof SettingsVoiceRoute
   SettingsWebsearchRoute: typeof SettingsWebsearchRoute
   SettingsIndexRoute: typeof SettingsIndexRoute
 }
@@ -1290,16 +1564,21 @@ const SettingsRouteChildren: SettingsRouteChildren = {
   SettingsBrowserRoute: SettingsBrowserRoute,
   SettingsChannelsRoute: SettingsChannelsRoute,
   SettingsCodeExecutionRoute: SettingsCodeExecutionRoute,
+  SettingsComputerUseRoute: SettingsComputerUseRoute,
   SettingsDataRoute: SettingsDataRoute,
   SettingsDependenciesRoute: SettingsDependenciesRoute,
   SettingsDeviceConnectionsRoute: SettingsDeviceConnectionsRoute,
   SettingsFileProcessingRoute: SettingsFileProcessingRoute,
+  SettingsGenUiRoute: SettingsGenUiRoute,
   SettingsGeneralRoute: SettingsGeneralRoute,
+  SettingsLocalAgentsRoute: SettingsLocalAgentsRoute,
   SettingsLocalModelsRoute: SettingsLocalModelsRoute,
   SettingsMcpRoute: SettingsMcpRouteWithChildren,
   SettingsModelRoute: SettingsModelRoute,
   SettingsNotificationsRoute: SettingsNotificationsRoute,
   SettingsOcrRoute: SettingsOcrRoute,
+  SettingsPluginsRoute: SettingsPluginsRouteWithChildren,
+  SettingsProfileRoute: SettingsProfileRoute,
   SettingsPromptsRoute: SettingsPromptsRoute,
   SettingsProviderRoute: SettingsProviderRoute,
   SettingsQuickAssistantRoute: SettingsQuickAssistantRoute,
@@ -1309,8 +1588,10 @@ const SettingsRouteChildren: SettingsRouteChildren = {
   SettingsSelectionAssistantRoute: SettingsSelectionAssistantRoute,
   SettingsShortcutRoute: SettingsShortcutRoute,
   SettingsSkillsRoute: SettingsSkillsRouteWithChildren,
+  SettingsSubscriptionRoute: SettingsSubscriptionRoute,
   SettingsSystemRoute: SettingsSystemRoute,
   SettingsUsageRoute: SettingsUsageRoute,
+  SettingsVoiceRoute: SettingsVoiceRoute,
   SettingsWebsearchRoute: SettingsWebsearchRoute,
   SettingsIndexRoute: SettingsIndexRoute,
 }

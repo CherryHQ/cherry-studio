@@ -1,10 +1,29 @@
+import { fixedSamplingParameterSupport } from './parameterSupports'
 import type { Provider } from './types'
 import { openaiCompatible } from './types'
+import { EFFORT, modeWire } from './wires'
+
+export const minimaxM4Offer = {
+  modelId: 'minimax-m4',
+  apiModelId: 'MiniMax-M4',
+  endpointTypes: ['openai-chat-completions', 'anthropic-messages'],
+  parameterSupport: {
+    ...fixedSamplingParameterSupport,
+    topK: { supported: false },
+    frequencyPenalty: false,
+    presencePenalty: false,
+    stopSequences: false
+  },
+  reasoningContracts: {
+    'openai-chat-completions': { wire: modeWire('reasoningEffort', { effort: EFFORT }) },
+    'anthropic-messages': { wire: modeWire('effort', { effort: EFFORT }) }
+  }
+} satisfies NonNullable<Provider['overrides']>[number]
 
 export const minimaxOverrides = [
   {
-    modelId: 'minimax-m3-1-flash-preview',
-    apiModelId: 'MiniMax-M3.1-Flash-Preview',
+    modelId: 'minimax-m3-1-flash',
+    apiModelId: 'MiniMax-M3.1-Flash',
     endpointTypes: ['openai-chat-completions', 'anthropic-messages'],
     reasoningContracts: {
       'anthropic-messages': {
@@ -15,11 +34,36 @@ export const minimaxOverrides = [
     }
   },
   {
-    modelId: 'minimax-m3',
+    modelId: 'minimax-deepseek-flash',
+    apiModelId: 'DeepSeek-Flash',
+    endpointTypes: ['openai-chat-completions', 'anthropic-messages'],
+    reasoningContracts: {
+      'openai-chat-completions': {
+        wire: modeWire('reasoningEffort', { off: 'none', effort: EFFORT })
+      },
+      'anthropic-messages': {
+        wire: {
+          off: {
+            operations: [{ target: 'thinking.type', value: { source: 'literal', value: 'disabled' } }]
+          },
+          effort: {
+            operations: [{ target: 'effort', value: { source: 'effort' } }]
+          }
+        }
+      }
+    }
+  },
+  {
+    apiModelId: 'minimax-m3',
     endpointTypes: ['openai-chat-completions', 'anthropic-messages']
   },
   {
-    modelId: 'image-01',
+    modelId: 'minimax-h3-image',
+    apiModelId: 'MiniMax-H3-Image',
+    endpointTypes: ['openai-image-generation', 'openai-image-edit']
+  },
+  {
+    apiModelId: 'image-01',
     imageGeneration: {
       modes: {
         edit: {
@@ -60,7 +104,7 @@ export const minimaxOverrides = [
     }
   },
   {
-    modelId: 'image-01-live',
+    apiModelId: 'image-01-live',
     imageGeneration: {
       modes: {
         edit: {
@@ -110,5 +154,15 @@ export default openaiCompatible({
     models: 'https://platform.minimaxi.com/document/Models',
     official: 'https://platform.minimaxi.com/'
   },
-  overrides: minimaxOverrides
+  overrides: [
+    ...minimaxOverrides,
+    {
+      ...minimaxM4Offer,
+      pricing: {
+        input: { currency: 'CNY', perMillionTokens: 5 },
+        output: { currency: 'CNY', perMillionTokens: 20 },
+        cacheRead: { currency: 'CNY', perMillionTokens: 0.3 }
+      }
+    }
+  ]
 })

@@ -3,25 +3,10 @@ import * as z from 'zod'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY, type ModelCapability, objectValues } from '@cherrystudio/provider-registry'
 import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { createUniqueModelId } from '@shared/data/types/model'
+import { cherryCloudAccountPlansSchema, cherryCloudModelFeatureSchema } from '@shared/ipc/schemas/cherryCloud'
 
 const base64Url32BytesSchema = z.string().regex(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/)
 const utcDateTimeSchema = z.iso.datetime()
-
-function isSecureOrLoopbackUrl(value: string): boolean {
-  const url = new URL(value)
-  if (url.username || url.password) return false
-  if (url.protocol === 'https:') return true
-  return (
-    url.protocol === 'http:' &&
-    (url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]')
-  )
-}
-
-export const createDesktopAuthorizationResponseSchema = z.looseObject({
-  authorization_id: z.uuid(),
-  authorization_url: z.url().refine(isSecureOrLoopbackUrl, 'Authorization URL must use HTTPS or loopback HTTP'),
-  expires_at: utcDateTimeSchema
-})
 
 const tokenSetSchema = z.looseObject({
   token_type: z.literal('Bearer'),
@@ -42,7 +27,9 @@ const entitlementSchema = z.looseObject({
 
 const quotaPoolSchema = z.looseObject({
   model_ids: z.array(z.string().min(1)),
-  windows: z.array(z.looseObject({ remaining_units: z.number().int().nonnegative() })).min(1)
+  windows: z
+    .array(z.looseObject({ limit_units: z.number().int().nonnegative(), used_units: z.number().int().nonnegative() }))
+    .min(1)
 })
 
 export const accountSnapshotSchema = z.looseObject({
@@ -61,6 +48,8 @@ export const accountSnapshotSchema = z.looseObject({
   quota_pools: z.array(quotaPoolSchema).default([])
 })
 
+export const accountPlansSchema = cherryCloudAccountPlansSchema
+
 export const exchangeDesktopAuthorizationResponseSchema = z.looseObject({
   token_set: tokenSetSchema,
   account: accountSnapshotSchema
@@ -68,6 +57,11 @@ export const exchangeDesktopAuthorizationResponseSchema = z.looseObject({
 
 export const refreshProductSessionResponseSchema = z.looseObject({
   token_set: tokenSetSchema
+})
+
+export const amdDesktopEntryResponseSchema = z.looseObject({
+  entry_url: z.url(),
+  expires_in: z.number()
 })
 
 const cloudModelIdSchema = z
@@ -102,7 +96,45 @@ export const cloudModelListSchema = z.looseObject({
       endpoint_type: cloudEndpointTypeSchema,
       context_window: z.number().int().positive(),
       max_output_tokens: z.number().int().positive(),
-      capabilities: cloudModelCapabilitiesSchema
+      capabilities: cloudModelCapabilitiesSchema,
+      available_features: z.array(cherryCloudModelFeatureSchema).min(1),
+      /** `amd` marks AMD free models, served with the account's own AMD key instead of a plan entitlement. */
+      provider: z.string().nullish(),
+      activation_required: z.boolean().nullish(),
+      /** Same-origin API path that issues the browser activation link; never a page to open directly. */
+      activation_endpoint: z.string().nullish(),
+      /** Served by a server-side key outside any plan; `requires_login: false` also admits signed-out callers. */
+      standalone: z.boolean().nullish(),
+      requires_login: z.boolean().nullish(),
+      /** The administrator-selected catalog default; at most one entry is true. */
+      is_default: z.boolean().nullish()
     })
   )
 })
+
+// The fields of the CN client notification protocol (cloud-api `api/control-cn/notifications.yaml`) the client relies on.
+export const notificationReadySchema = z.looseObject({ cursor: z.string().min(1) })
+
+export const cloudNotificationSchema = z.looseObject({
+  id: z.string().min(1),
+  cursor: z.string().min(1),
+  refresh: z.array(z.string()).optional(),
+  type: z.string().optional(),
+  subscription_id: z.string().optional(),
+  title: z.string().optional(),
+  body: z.string().optional(),
+  occurred_at: z.string().optional(),
+  // Deadline for prominent presentation, not deletion or entitlement expiry.
+  expires_at: z.string().optional()
+})
+
+export const cloudNotificationPageSchema = z.looseObject({
+  items: z.array(cloudNotificationSchema),
+  next_cursor: z.string().min(1),
+  has_more: z.boolean()
+})
+
+// Stream error frames carry the code at the top level, unlike the JSON error bodies of HTTP responses.
+export const notificationErrorFrameSchema = z.looseObject({ code: z.string() })
+
+export type CloudNotification = z.infer<typeof cloudNotificationSchema>

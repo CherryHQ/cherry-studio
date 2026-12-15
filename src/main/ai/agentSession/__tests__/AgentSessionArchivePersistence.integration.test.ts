@@ -27,6 +27,7 @@ vi.mock('@application', async () => {
       cancelSessionForks: vi.fn().mockResolvedValue(undefined),
       recoverSessionForks: vi.fn().mockResolvedValue(undefined),
       isSessionBusy: mocks.isSessionBusy,
+      isSessionBusyForArchive: mocks.isSessionBusy,
       closeSession: mocks.closeSession
     }
   } as Parameters<typeof mockApplicationFactory>[0])
@@ -133,7 +134,9 @@ describe('Agent Session archive persistence', () => {
       }
     })
 
-    await expect(service.archiveSessions([SESSION_ID])).resolves.toEqual({ deletedIds: [SESSION_ID] })
+    await expect(service.archiveSessions([SESSION_ID])).resolves.toEqual({
+      deletedIds: [SESSION_ID]
+    })
     await service.restoreSession(SESSION_ID)
 
     expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)).toMatchObject({
@@ -156,7 +159,9 @@ describe('Agent Session archive persistence', () => {
   it('permanently deletes an idle active Session and its messages without deleting the user workspace', async () => {
     mocks.hasUnsettledTopicWork.mockReturnValue(false)
     const service = new AgentLifecycleService()
-    await expect(service.deleteActiveSessionsPermanently([SESSION_ID])).resolves.toEqual({ deletedIds: [SESSION_ID] })
+    await expect(service.deleteActiveSessionsPermanently([SESSION_ID])).resolves.toEqual({
+      deletedIds: [SESSION_ID]
+    })
     expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, SESSION_ID)).get()).toBeUndefined()
     expect(() => agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)).toThrow()
     expect(
@@ -169,7 +174,9 @@ describe('Agent Session archive persistence', () => {
     mocks.hasUnsettledTopicWork.mockReturnValue(false)
     const service = new AgentLifecycleService()
     await service.archiveSessions([SESSION_ID])
-    await expect(service.deleteActiveSessionsPermanently([SESSION_ID])).resolves.toEqual({ deletedIds: [] })
+    await expect(service.deleteActiveSessionsPermanently([SESSION_ID])).resolves.toEqual({
+      deletedIds: []
+    })
     await service.restoreSession(SESSION_ID)
     await expect(service.purgeSessions([SESSION_ID])).resolves.toEqual({ deletedIds: [] })
     expect(agentSessionService.getById(SESSION_ID).id).toBe(SESSION_ID)

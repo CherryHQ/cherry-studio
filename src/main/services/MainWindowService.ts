@@ -3,18 +3,23 @@ import path from 'path'
 
 import { optimizer } from '@electron-toolkit/utils'
 import type { BrowserWindow } from 'electron'
-import { app, dialog, nativeImage, nativeTheme, session, shell } from 'electron'
+import { app, dialog, nativeImage, nativeTheme, screen, session, shell } from 'electron'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { MCP_APP_PARTITION_PREFIX } from '@main/ai/mcp/mcpAppResource'
 import { installDevtoolsExtensions } from '@main/core/devtools'
-import { BaseService, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isLinux, isLinuxWayland, isMac, isWin } from '@main/core/platform'
 import { isAppRendererUrl } from '@main/core/security/validateSender'
+import { focusNativeWindow } from '@main/core/window/nativeWindow'
+import { getTitleBarOverlay, syncTitleBarOverlayWithTheme } from '@main/core/window/titleBarOverlay'
 import { WindowType } from '@main/core/window/types'
 import { isMiniAppPartition } from '@main/features/miniApp/runtime/partition'
 import { t } from '@main/i18n'
+import { desktopRegionService } from '@main/services/DesktopRegionService'
 import { openRequestPath } from '@main/services/file'
+import { fitMainWindowBounds, resolveMainWindowOptions } from '@main/services/mainWindowBounds'
 import { openTabInMainWindow, resetMainRendererTabAttachDelivery } from '@main/services/mainWindowNavigation'
 import {
   AgentDevPreviewRequestPolicy,
@@ -22,12 +27,12 @@ import {
   isAllowedAgentDevPreviewEntryUrl,
   isAllowedAgentHtmlArtifactEntryUrl
 } from '@main/utils/agentWebviewRequest'
-import { getAppEdition } from '@main/utils/appEdition'
 import { isAllowedHtmlArtifactRequest } from '@main/utils/htmlArtifactRequest'
 import { getWindowsBackgroundMaterial, replaceDevtoolsFont } from '@main/utils/windowUtil'
-import { IpcChannel } from '@shared/IpcChannel'
+import type { InputFor, WindowId } from '@shared/ipc/types'
 import type { MainWindowInitData } from '@shared/types/mainWindow'
 import { normalizeBrowserEntryUrl, normalizeBrowserUrl } from '@shared/utils/browserUrl'
+import { resolveSafeExternalUrl } from '@shared/utils/externalUrlSafety'
 import { HTML_ARTIFACT_PREVIEW_DATA_URL_PREFIX, HTML_ARTIFACT_PREVIEW_PARTITION } from '@shared/utils/htmlArtifact'
 import { getWebviewPartition, getWebviewSecurityProfile, WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH } from '@shared/utils/window'
@@ -40,9 +45,14 @@ const logger = loggerService.withContext('MainWindowService')
 
 // Create nativeImage for Linux window icon (required for Wayland)
 const linuxIcon = isLinux ? nativeImage.createFromPath(iconPath) : undefined
+// Matches the renderer's main tab bar height (AppShellTabBar `h-11`).
+const MAIN_TITLE_BAR_HEIGHT = 44
+
+type MainStartupState = InputFor<'window.main.report_startup_state'>
 
 @Injectable('MainWindowService')
 @ServicePhase(Phase.WhenReady)
+@DependsOn(['WindowManager'])
 export class MainWindowService extends BaseService {
   private readonly _onMainWindowCreated: Emitter<BrowserWindow>
   public readonly onMainWindowCreated: Event<BrowserWindow>
@@ -54,20 +64,21 @@ export class MainWindowService extends BaseService {
   // should NOT touch this field — use WindowManager.broadcastToType() / showMainWindow()
   // / getWindowsByType().
   private mainWindow: BrowserWindow | null = null
+  private hiddenToTrayWindow: BrowserWindow | null = null
   private lastRendererProcessCrashTime: number = 0
   private readonly agentDevPreviewRequestPolicy = new AgentDevPreviewRequestPolicy()
   private readonly agentHtmlArtifactRequestPolicy = new AgentHtmlArtifactRequestPolicy()
-  /**
-   * Armed only between onReady and the initial window's ready-to-show:
-   * launch-to-tray suppresses exactly one show — the process's first Main
-   * window. Runtime rebuilds (showMainWindow with init data) always show.
-   */
-  private suppressInitialLaunchShow = false
+  private initialLaunch?: 'foreground' | 'tray'
+  private pendingMainContent?: {
+    window: BrowserWindow
+    report: (phase: MainStartupState) => void
+    requestShow: () => boolean
+  }
   private architectureWarningShown = false
 
   constructor() {
     super()
-    this._onMainWindowCreated = this.registerDisposable(new Emitter<BrowserWindow>())
+    this._onMainWindowCreated = new Emitter<BrowserWindow>()
     this.onMainWindowCreated = (listener) => {
       const disposable = this._onMainWindowCreated.event(listener)
       if (this.mainWindow && !this.mainWindow.isDestroyed()) {
@@ -102,6 +113,7 @@ export class MainWindowService extends BaseService {
     this.registerDisposable(
       windowManager.onWindowCreatedByType(WindowType.Main, ({ window }) => {
         this.mainWindow = window
+        this.hiddenToTrayWindow = null
         this.setupMainWindow(window)
         this._onMainWindowCreated.fire(window)
         // Tab attach delivery is only valid while the renderer's listener is
@@ -116,19 +128,13 @@ export class MainWindowService extends BaseService {
     this.registerDisposable(
       windowManager.onWindowDestroyedByType(WindowType.Main, () => {
         this.mainWindow = null
-        // Destroyed-before-ready leaves the launch flag armed; clear it so the
-        // next rebuild is not suppressed. Also drops tab delivery readiness
-        // (queue is kept — it flushes into the next ready renderer).
-        this.suppressInitialLaunchShow = false
+        this.hiddenToTrayWindow = null
         resetMainRendererTabAttachDelivery()
       })
     )
 
     this.registerWindowShortcuts()
     this.registerContextMenu()
-    this.registerIpcHandlers()
-    this.registerActivateHandler()
-    this.registerSecondInstanceHandler()
   }
 
   private registerWindowShortcuts() {
@@ -161,9 +167,8 @@ export class MainWindowService extends BaseService {
     const isLaunchToTray = application.get('PreferenceService').get('app.tray.on_launch')
     if (isLaunchToTray) {
       application.get('WindowManager').behavior.setMacShowInDockByType(WindowType.Main, false)
-      // Suppress only the process-launch window; runtime rebuilds must show.
-      this.suppressInitialLaunchShow = true
     }
+    this.initialLaunch = isLaunchToTray ? 'tray' : 'foreground'
 
     // Dev-only: load DevTools extensions before the main window's page loads so
     // they attach to it. Fire-and-forget — a slow/failed install (React DevTools
@@ -171,6 +176,11 @@ export class MainWindowService extends BaseService {
     void installDevtoolsExtensions()
 
     this.openMainWindow()
+  }
+
+  protected async onDestroy() {
+    this.hiddenToTrayWindow = null
+    this._onMainWindowCreated.dispose()
   }
 
   private requireMainWindow(): BrowserWindow {
@@ -181,42 +191,28 @@ export class MainWindowService extends BaseService {
     return mainWindow
   }
 
-  private registerActivateHandler() {
-    // showMainWindow's fallback re-opens via WindowManager when the previous window
-    // has been destroyed; reuse path falls through to focus + restore.
-    const handler = () => this.showMainWindow()
-    app.on('activate', handler)
-    this.registerDisposable(() => app.removeListener('activate', handler))
-  }
-
-  private registerSecondInstanceHandler() {
-    // Protocol URL dispatch is handled by ProtocolService on the same event.
-    // Multiple listeners on 'second-instance' are intentional: ProtocolService
-    // dispatches the URL, MainWindowService restores the window.
-    const handler = () => this.showMainWindow()
-    app.on('second-instance', handler)
-    this.registerDisposable(() => app.removeListener('second-instance', handler))
-  }
-
-  private registerIpcHandlers() {
-    this.ipcHandle(IpcChannel.App_QuoteToMain, (event, text: string) => {
-      this.quoteToMainWindow(text, event.sender)
-    })
-  }
-
   /** Set the main window's minimum size (window.main.set_minimum_size). */
   public setMainWindowMinimumSize(width: number, height: number): void {
-    this.requireMainWindow().setMinimumSize(width, height)
+    const mainWindow = this.requireMainWindow()
+    const bounds = mainWindow.getBounds()
+    const { workArea } = screen.getDisplayMatching(bounds)
+    mainWindow.setMinimumSize(Math.min(width, workArea.width), Math.min(height, workArea.height))
+    if (mainWindow.isMaximized() || mainWindow.isFullScreen() || mainWindow.isMinimized()) return
+
+    const placed = fitMainWindowBounds(bounds, workArea, width, height)
+    if (
+      bounds.x !== placed.x ||
+      bounds.y !== placed.y ||
+      bounds.width !== placed.width ||
+      bounds.height !== placed.height
+    ) {
+      mainWindow.setBounds(placed)
+    }
   }
 
   /** Reset the main window's minimum size, growing it back if it shrank below the floor. */
   public resetMainWindowMinimumSize(): void {
-    const mainWindow = this.requireMainWindow()
-    mainWindow.setMinimumSize(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
-    const [width, height] = mainWindow.getSize() ?? [MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT]
-    if (width < MIN_WINDOW_WIDTH) {
-      mainWindow.setSize(MIN_WINDOW_WIDTH, height)
-    }
+    this.setMainWindowMinimumSize(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
   }
 
   /** Reload the main window if present (read at call time for singleton-reopen safety). */
@@ -257,11 +253,13 @@ export class MainWindowService extends BaseService {
     // and does nothing on singleton reuse (where this.mainWindow is already set).
     windowManager.open(WindowType.Main, {
       initData,
+      configureOptions: resolveMainWindowOptions,
       options: {
         darkTheme: nativeTheme.shouldUseDarkColors,
-        ...(isLinux && {
-          frame: preferenceService.get('app.use_system_title_bar'),
-          icon: linuxIcon
+        ...(isLinux && { icon: linuxIcon }),
+        ...(this.usesTitleBarOverlay() && {
+          titleBarStyle: 'hidden',
+          titleBarOverlay: getTitleBarOverlay(MAIN_TITLE_BAR_HEIGHT)
         }),
         ...(windowsBackgroundMaterial ? { backgroundMaterial: windowsBackgroundMaterial } : {}),
         ...(mainWindowBackgroundColor ? { backgroundColor: mainWindowBackgroundColor } : {}),
@@ -272,12 +270,19 @@ export class MainWindowService extends BaseService {
     })
   }
 
+  /** Windows uses WCO; Linux can opt into the system title bar instead. */
+  private usesTitleBarOverlay(): boolean {
+    return isWin || (isLinux && !application.get('PreferenceService').get('app.use_system_title_bar'))
+  }
+
   private setupMainWindow(mainWindow: BrowserWindow) {
     // Position/size are restored declaratively by WindowManager (rememberBounds);
     // re-apply the saved maximized state here, on our own show schedule (tray
     // launch defers it to first show — see setupMaximize).
     const saved = application.get('WindowManager').peekWindowBounds(WindowType.Main)
     this.setupMaximize(mainWindow, saved?.isMaximized ?? false)
+    // Runs inside openMainWindow's open() call, so it sees the same preference value.
+    if (this.usesTitleBarOverlay()) syncTitleBarOverlayWithTheme(mainWindow)
 
     this.setupWebviewSecurityProfiles(mainWindow)
     this.setupWindowEvents(mainWindow)
@@ -315,7 +320,16 @@ export class MainWindowService extends BaseService {
 
   private setupMainWindowMonitor(mainWindow: BrowserWindow) {
     mainWindow.webContents.on('render-process-gone', (_, details) => {
-      logger.error(`Renderer process crashed with: ${JSON.stringify(details)}`)
+      logger.error('Renderer process exited', {
+        operation: 'window.renderer.exit',
+        failure: {
+          source: 'application',
+          kind: ['clean-exit', 'killed'].includes(details.reason) ? 'expected' : 'reliability',
+          reason: details.reason,
+          outcome: 'failed'
+        },
+        exitCode: details.exitCode
+      })
       // A window being torn down can report its renderer gone after the webContents is
       // destroyed, where reload() throws and hides the real crash behind a dialog.
       if (mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
@@ -333,14 +347,9 @@ export class MainWindowService extends BaseService {
   }
 
   private setupMaximize(mainWindow: BrowserWindow, isMaximized: boolean) {
-    if (isMaximized) {
-      // 如果是从托盘启动，则需要延迟最大化，否则显示的就不是重启前的最大化窗口了
-      application.get('PreferenceService').get('app.tray.on_launch')
-        ? mainWindow.once('show', () => {
-            mainWindow.maximize()
-          })
-        : mainWindow.maximize()
-    }
+    if (!isMaximized) return
+    // Maximizing a hidden window can expose the boot overlay before the first presentation.
+    mainWindow.once('show', () => mainWindow.maximize())
   }
 
   private setupHtmlArtifactPreviewSession() {
@@ -430,6 +439,8 @@ export class MainWindowService extends BaseService {
     const agentArtifactSession = session.fromPartition(getWebviewPartition(WebviewSecurityProfile.AgentHtmlArtifact))
 
     mainWindow.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+      // MCP App attachments are authorized by McpAppViewService for every host.
+      if (params.partition?.startsWith(MCP_APP_PARTITION_PREFIX)) return
       const securityProfile = getWebviewSecurityProfile(params.partition ?? '')
       // Mini app partitions carry their own gate (installMiniAppWebviewHost) and the
       // shared `persist:webview` lockdown lives in WebviewService.attachWebviewPreload.
@@ -506,32 +517,124 @@ export class MainWindowService extends BaseService {
     })
     if (response === 0) {
       await shell.openExternal(
-        getAppEdition() === 'cn' ? 'https://cherryai.com.cn/download' : 'https://cherryai.com/download'
+        desktopRegionService.getEdition() === 'cn'
+          ? 'https://cherryai.com.cn/download'
+          : 'https://cherryai.com/download'
       )
     }
   }
 
+  public reportStartupState(windowId: string, phase: MainStartupState): void {
+    const pending = this.pendingMainContent
+    if (pending && application.get('WindowManager').getWindow(windowId) === pending.window) pending.report(phase)
+  }
+
+  private setupWindowPresentation(main: BrowserWindow): void {
+    const launch = this.initialLaunch
+    this.initialLaunch = undefined
+    main.once('ready-to-show', () => {
+      main.webContents.setZoomFactor(application.get('PreferenceService').get('app.zoom_factor'))
+    })
+    if (!launch) {
+      main.once('ready-to-show', () => main.show())
+      return
+    }
+
+    let requested = launch === 'foreground'
+    let drawable = false
+    let presentation: 'hidden' | 'main' | 'error' = 'hidden'
+    let content: MainStartupState | undefined
+    let logoTimer: NodeJS.Timeout | undefined
+
+    const stop = () => {
+      clearTimeout(logoTimer)
+      main.webContents.removeListener('did-fail-load', onLoadError)
+      main.webContents.removeListener('preload-error', onPreloadError)
+      this.pendingMainContent = undefined
+      main.off('closed', onClosed)
+    }
+    const onClosed = () => {
+      stop()
+      application.dismissStartupPanel()
+    }
+    const show = () => {
+      if (presentation !== 'hidden') return
+      presentation = 'main'
+      main.show()
+    }
+    const update = () => {
+      if (!requested || presentation === 'error') return
+      if (content === 'failed') {
+        presentation = 'error'
+        application.dismissStartupPanel()
+        void this.showMainLoadError()
+      } else if (drawable && content === 'painted') {
+        show()
+        stop()
+      } else if (drawable && !application.startupPanel && !content && !logoTimer) {
+        logoTimer = setTimeout(show, application.remainingStartupFeedbackMs)
+      }
+    }
+    const report = (phase: MainStartupState) => {
+      if (content === 'failed') return
+      content = phase
+      clearTimeout(logoTimer)
+      update()
+    }
+    const onLoadError = (
+      _event: Electron.Event,
+      code: number,
+      _description: string,
+      _url: string,
+      isMainFrame: boolean
+    ) => {
+      if (isMainFrame && code !== -3) report('failed') // ERR_ABORTED is an interrupted navigation.
+    }
+    const onPreloadError = () => report('failed')
+    this.pendingMainContent = {
+      window: main,
+      report,
+      requestShow: () => {
+        if (presentation !== 'hidden') return presentation === 'error'
+        requested = true
+        const panel = application.startupPanel
+        if (panel) focusNativeWindow(panel)
+        update()
+        return true
+      }
+    }
+    main.webContents.on('did-fail-load', onLoadError)
+    main.webContents.on('preload-error', onPreloadError)
+    main.once('closed', onClosed)
+    if (application.startupPanel) {
+      // Tray launches keep Main hidden, so dismiss the completed upgrade panel before Dock sync.
+      if (launch === 'tray') application.dismissStartupPanel()
+      else main.once('show', () => application.dismissStartupPanel())
+    }
+    main.once('ready-to-show', () => {
+      drawable = true
+      if (this.pendingMainContent?.window === main) update()
+    })
+  }
+
+  private async showMainLoadError(): Promise<void> {
+    const { response } = await dialog.showMessageBox({
+      type: 'error',
+      message: t('startup.main_load_failed'),
+      buttons: [t('startup.restart'), t('appMenu.quit')],
+      defaultId: 0,
+      cancelId: 1
+    })
+    if (response === 0) application.relaunch()
+    else application.quit()
+  }
+
   private setupWindowEvents(mainWindow: BrowserWindow) {
+    this.setupWindowPresentation(mainWindow)
     mainWindow.once('show', () => {
       void this.showArchitectureWarning(mainWindow).catch((error) => {
         logger.error('Failed to show architecture warning or open download page', error)
       })
-    })
-
-    mainWindow.once('ready-to-show', () => {
-      const preferenceService = application.get('PreferenceService')
-      mainWindow.webContents.setZoomFactor(preferenceService.get('app.zoom_factor'))
-
-      // showMode is 'manual' for the main window — first show is owned here.
-      // Launch-to-tray suppresses only the process's initial window (armed in
-      // onReady, consumed once); runtime rebuilds must always become visible.
-      const suppressShow = this.suppressInitialLaunchShow
-      this.suppressInitialLaunchShow = false
-      if (!suppressShow) {
-        //[mac]hacky-fix: quickAssistant set visibleOnFullScreen:true will cause dock icon disappeared
-        void app.dock?.show()
-        mainWindow.show()
-      }
     })
 
     // Workaround for electron#10572: zoom factor resets to the cached value when
@@ -546,10 +649,13 @@ export class MainWindowService extends BaseService {
       mainWindow.webContents.setZoomFactor(application.get('PreferenceService').get('app.zoom_factor'))
     })
 
-    // Windows: opacity is zeroed by minimize-to-tray; restore on show/restore for taskbar/Alt-Tab paths bypassing showMainWindow.
+    // Repair Windows tray appearance on show/restore paths that bypass showMainWindow.
     if (isWin) {
       const restoreOpacity = () => {
         if (!mainWindow.isDestroyed()) {
+          if (this.hiddenToTrayWindow === mainWindow) {
+            this.hiddenToTrayWindow = null
+          }
           mainWindow.setOpacity(1)
           mainWindow.setSkipTaskbar(false)
         }
@@ -567,21 +673,37 @@ export class MainWindowService extends BaseService {
     }
   }
 
-  async openWebsite(url: string, external = false): Promise<void> {
-    if (!isSafeExternalUrl(url)) {
+  async openWebsite(url: string, external = false, options?: Electron.OpenExternalOptions): Promise<void> {
+    const resolved = resolveSafeExternalUrl(url)
+    if (!resolved) {
       logger.warn('Blocked website URL with an unsupported scheme')
       return
     }
-    const parsed = new URL(url)
+    const { url: destination, protocol, requiresConfirmation } = resolved
     if (
       !external &&
-      ['http:', 'https:'].includes(parsed.protocol) &&
+      ['http:', 'https:'].includes(protocol) &&
       application.get('PreferenceService').get('app.browser.open_links_in_browser')
     ) {
       this.openBrowserTab(url)
       return
     }
-    await shell.openExternal(url)
+    if (requiresConfirmation) {
+      const { response } = await dialog.showMessageBox({
+        type: 'warning',
+        message: t('dialog.external_link.message'),
+        detail: destination,
+        buttons: [t('dialog.screen_capture_permission.cancel'), t('dialog.external_link.open')],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true
+      })
+      if (response !== 1) {
+        logger.warn('External URL opening cancelled', { protocol })
+        return
+      }
+    }
+    await shell.openExternal(destination, options)
   }
 
   openBrowserTab(url: string): void {
@@ -600,7 +722,7 @@ export class MainWindowService extends BaseService {
       void this.openWebsite(url).catch((error) => logger.warn('Failed to open website', { error }))
     }
     contents.setWindowOpenHandler(({ url }) => {
-      if (url.startsWith('http:') || url.startsWith('https:')) openWebsite(url)
+      if (resolveSafeExternalUrl(url)) openWebsite(url)
       return { action: 'deny' }
     })
     const navigate = (_event: Electron.Event, url: string) => {
@@ -644,29 +766,39 @@ export class MainWindowService extends BaseService {
       const { url } = details
 
       const oauthProviderUrls = [
-        'https://account.siliconflow.cn/oauth',
-        'https://cloud.siliconflow.cn/bills',
-        'https://cloud.siliconflow.cn/expensebill',
         'https://console.inferera.com/token',
-        'https://console.inferera.com/topup',
-        'https://console.inferera.com/statistics',
         'https://dash.302.ai/sso/login',
-        'https://dash.302.ai/charge',
         'https://maas.aiionly.com/login'
       ]
+      const billingUrls = [
+        'https://cloud.siliconflow.cn/bills',
+        'https://cloud.siliconflow.cn/expensebill',
+        'https://console.inferera.com/topup',
+        'https://console.inferera.com/statistics',
+        'https://dash.302.ai/charge'
+      ]
+      const matchesEntry = (entry: string) =>
+        url === entry || ['/', '?', '#'].some((separator) => url.startsWith(entry + separator))
+      const isOAuthPopup = oauthProviderUrls.some(matchesEntry)
 
-      if (oauthProviderUrls.some((link) => url.startsWith(link))) {
+      if (isOAuthPopup || billingUrls.some(matchesEntry)) {
         return {
           action: 'allow',
           overrideBrowserWindowOptions: {
             webPreferences: {
-              partition: getWebviewPartition(WebviewSecurityProfile.MiniApp)
+              partition: getWebviewPartition(WebviewSecurityProfile.MiniApp),
+              // Electron 45 needs the opener's sandbox mode to preserve postMessage callbacks.
+              sandbox: !isOAuthPopup,
+              nodeIntegration: false,
+              contextIsolation: true,
+              preload: undefined,
+              webviewTag: false
             }
           }
         }
       }
 
-      if (url.includes('http://file/')) {
+      if (/^https?:/i.test(url) && url.includes('http://file/')) {
         const fileName = url.replace('http://file/', '')
         if (!fileName) {
           logger.warn('Blocked empty file name in http://file/ URL')
@@ -702,12 +834,13 @@ export class MainWindowService extends BaseService {
       const isShowTray = preferenceService.get('app.tray.enabled')
       const isTrayOnClose = preferenceService.get('app.tray.on_close')
 
-      // 没有开启托盘，或者开启了托盘，但设置了直接关闭，应执行直接退出
-      if (!isShowTray || (isShowTray && !isTrayOnClose)) {
-        // 如果是Windows或Linux，直接退出
-        // mac按照系统默认行为，不退出
-        if (isWin || isLinux) {
-          return application.quit()
+      // Windows或Linux未开启托盘、设置了直接关闭或托盘不可用时，直接退出
+      if (isWin || isLinux) {
+        if (!isShowTray || (isShowTray && !isTrayOnClose) || application.get('TrayService').isActivated !== true) {
+          event.preventDefault()
+          // Let Electron finish cancelling this close before starting a new quit attempt.
+          setImmediate(() => application.quit())
+          return
         }
       }
 
@@ -731,9 +864,8 @@ export class MainWindowService extends BaseService {
         application.get('WindowManager').behavior.setMacShowInDockByType(WindowType.Main, false)
       }
 
-      // Windows: minimize() refocuses previous window unlike hide(); opacity 0 suppresses animation.
       if (isWin) {
-        this.minimizeToTrayOnWindows(mainWindow)
+        this.hideToTrayOnWindows(mainWindow)
         return
       }
 
@@ -750,14 +882,34 @@ export class MainWindowService extends BaseService {
 
     const mainWindow = this.mainWindow
     if (mainWindow && !mainWindow.isDestroyed()) {
-      if (mainWindow.isMinimized()) {
-        // Windows: restore opacity before restore() to avoid flash; listeners cover out-of-band restores.
-        if (isWin) {
-          mainWindow.setOpacity(1)
-          mainWindow.setSkipTaskbar(false)
-        }
+      if (this.pendingMainContent?.requestShow()) {
+        this.pushMainWindowInitData(initData)
+        return
+      }
+      const isMinimized = mainWindow.isMinimized()
+      const wasHiddenToTray = this.hiddenToTrayWindow === mainWindow
+      if (wasHiddenToTray) {
+        this.hiddenToTrayWindow = null
+      }
+      const minimumSize = isWin && isMinimized && wasHiddenToTray ? mainWindow.getMinimumSize() : undefined
+      if (minimumSize) {
+        // Avoid applying the minimum at the wrong DPI during Windows tray recovery.
+        mainWindow.setMinimumSize(0, 0)
+      }
+      // Repair tray appearance before exposing the window; listeners cover out-of-band restores.
+      if (isWin) {
+        mainWindow.setOpacity(1)
+        mainWindow.setSkipTaskbar(false)
+      }
+      if (isMinimized) {
         mainWindow.restore()
+        if (isWin) mainWindow.show()
+        if (minimumSize) {
+          const [width, height] = minimumSize
+          mainWindow.setMinimumSize(width, height)
+        }
         mainWindow.focus()
+        if (isMac) app.focus({ steal: true })
         this.pushMainWindowInitData(initData)
         return
       }
@@ -804,6 +956,7 @@ export class MainWindowService extends BaseService {
 
       mainWindow.show()
       mainWindow.focus()
+      if (isMac) app.focus({ steal: true })
       if (isWin) {
         mainWindow.setVisibleOnAllWorkspaces(false)
       }
@@ -839,9 +992,8 @@ export class MainWindowService extends BaseService {
           application.get('WindowManager').behavior.setMacShowInDockByType(WindowType.Main, false)
         }
 
-        // Windows: minimize() refocuses previous window; opacity 0 suppresses animation.
         if (isWin) {
-          this.minimizeToTrayOnWindows(mainWindow)
+          this.hideToTrayOnWindows(mainWindow)
         } else {
           mainWindow.hide()
         }
@@ -854,49 +1006,50 @@ export class MainWindowService extends BaseService {
     this.showMainWindow()
   }
 
-  private minimizeToTrayOnWindows(win: BrowserWindow) {
+  private hideToTrayOnWindows(win: BrowserWindow) {
+    // Retain the minimize step used for Windows focus handoff (#14370).
+    // Hide afterward to remove native window visibility in tray mode.
     win.setOpacity(0)
     win.setSkipTaskbar(true)
     win.minimize()
+    win.hide()
+    this.hiddenToTrayWindow = win
   }
 
   /**
-   * 引用文本到发起窗口（子窗口）或主窗口
-   * @param text 原始文本（未格式化）
-   * @param sourceWebContents 发起引用的 webContents（IPC 调用方）。当它属于一个
-   *   detached SubWindow（独立标签窗口）时，引用插入该子窗口自己的输入框，避免
-   *   内容总是落到主窗口；其余情况（主窗口、selection toolbar 等）保持发往主窗口。
+   * Quote text into the window that asked for it, or into the main window.
+   * @param text Raw, unformatted text
+   * @param sourceWindowId The IPC caller's window. When that window has its own composer
+   *   (a detached SubWindow or a selection agent window), the quote lands in that composer;
+   *   every other caller (main window, selection toolbar, …) quotes into the main window.
    */
-  public quoteToMainWindow(text: string, sourceWebContents?: Electron.WebContents): void {
+  public quoteToMainWindow(text: string, sourceWindowId?: WindowId | null): void {
     // Track the intended landing spot so a failure log names the right window:
     // quotes either go to a detached SubWindow (identified by id) or fall back
     // to the main window — debugging them requires telling the two paths apart.
     let quoteTarget = 'main window'
     try {
-      const sourceWindow = this.resolveQuoteSourceWindow(sourceWebContents)
-      if (sourceWindow) {
-        quoteTarget = `sub window ${sourceWindow.id}`
-        // SubWindow already has a composer mounted with the same App_QuoteToMain
-        // listener, so sending here inserts the quote into the detached window.
+      const ipcApi = application.get('IpcApiService')
+      const composerWindowId = this.resolveQuoteSourceWindowId(sourceWindowId)
+      if (composerWindowId) {
+        quoteTarget = `source window ${composerWindowId}`
+        // The source window already has a composer mounted with the same
+        // `window.quote_received` listener, so sending here inserts the quote into that window.
         // Deliberately no Dock-visibility side effects: quoting into a detached
         // window must not undo the user's close-to-tray choice (macOS keeps the
         // Dock icon hidden while Main stays hidden; the tray still shows the app).
-        sourceWindow.webContents.send(IpcChannel.App_QuoteToMain, text)
+        ipcApi.send(composerWindowId, 'window.quote_received', text)
         return
       }
 
       this.showMainWindow()
 
       const mainWindow = this.mainWindow
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        setTimeout(() => {
-          // Re-check at fire time: the window can be destroyed during the 100ms
-          // gap (e.g. user quits via tray), and sending to destroyed webContents
-          // would throw outside the enclosing try/catch.
-          if (!mainWindow.isDestroyed()) {
-            mainWindow.webContents.send(IpcChannel.App_QuoteToMain, text)
-          }
-        }, 100)
+      const mainWindowId = mainWindow && application.get('WindowManager').getWindowId(mainWindow)
+      if (mainWindowId) {
+        // `send` re-checks at fire time: the window can be destroyed during the 100ms
+        // gap (e.g. user quits via tray), and it skips a gone or destroyed window.
+        setTimeout(() => ipcApi.send(mainWindowId, 'window.quote_received', text), 100)
       }
     } catch (error) {
       logger.error(`Failed to quote to ${quoteTarget}:`, error as Error)
@@ -904,17 +1057,16 @@ export class MainWindowService extends BaseService {
   }
 
   /**
-   * Resolve the BrowserWindow that hosts a quote IPC sender, when it is a detached
-   * SubWindow. Returns null otherwise — including when that window is already
-   * destroyed — so callers need no further liveness check on the result.
+   * Resolve the id of the window that sent a quote request, when it is a window with its own
+   * composer. Returns null otherwise — including when that window is already destroyed — so
+   * callers need no further liveness check on the result.
    */
-  private resolveQuoteSourceWindow(sourceWebContents?: Electron.WebContents): BrowserWindow | null {
-    if (!sourceWebContents) return null
-    const windowManager = application.get('WindowManager')
-    const sourceWindowId = windowManager.getWindowIdByWebContents(sourceWebContents)
+  private resolveQuoteSourceWindowId(sourceWindowId?: WindowId | null): WindowId | null {
     if (!sourceWindowId) return null
-    if (windowManager.getWindowType(sourceWindowId) !== WindowType.SubWindow) return null
+    const windowManager = application.get('WindowManager')
+    const sourceWindowType = windowManager.getWindowType(sourceWindowId)
+    if (sourceWindowType !== WindowType.SubWindow && sourceWindowType !== WindowType.SelectionAgent) return null
     const sourceWindow = windowManager.getWindow(sourceWindowId)
-    return sourceWindow && !sourceWindow.isDestroyed() ? sourceWindow : null
+    return sourceWindow && !sourceWindow.isDestroyed() ? sourceWindowId : null
   }
 }

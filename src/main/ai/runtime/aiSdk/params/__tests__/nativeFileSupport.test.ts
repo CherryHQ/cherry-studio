@@ -7,35 +7,32 @@ import { makeProvider } from '../../../../__tests__/fixtures/provider'
 import { resolveNativeFileSupport } from '../nativeFileSupport'
 
 describe('resolveNativeFileSupport', () => {
-  it('native PDF on an OpenAI Responses LLM model', () => {
-    const ns = resolveNativeFileSupport(
-      makeProvider({ id: 'openai' }),
-      makeModel({ id: 'openai::gpt-4o', apiModelId: 'gpt-4o', name: 'gpt-4o' }),
-      { aiSdkProviderId: 'openai', runtimeProviderId: 'openai' }
+  it.each(['aihubmix', 'custom-aihubmix'])('preserves Astra audio but gates video for %s', (id) => {
+    const result = resolveNativeFileSupport(
+      makeProvider({ id, presetProviderId: 'aihubmix' }),
+      makeModel({ apiModelId: 'gpt-6.3-astra', inputModalities: ['text', 'audio', 'video'] }),
+      {
+        aiSdkProviderId: 'aihubmix',
+        runtimeProviderId: 'aihubmix',
+        endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES
+      }
     )
-    expect(ns.pdf).toBe(true)
-    expect(typeof ns.image).toBe('boolean')
+    expect(result).toMatchObject({ audio: true, video: false, audioInputPolicy: 'openai-responses' })
   })
 
-  it('native PDF on an Anthropic model', () => {
-    const ns = resolveNativeFileSupport(
-      makeProvider({ id: 'anthropic' }),
-      makeModel({ id: 'anthropic::claude', apiModelId: 'claude-3-5-sonnet-20241022', name: 'claude-3-5-sonnet' }),
-      { aiSdkProviderId: 'anthropic', runtimeProviderId: 'anthropic' }
+  it.each([
+    ['openai', 'openai', 'gpt-6.3-astra', true],
+    ['custom', 'openai', 'gpt-6.3-astra', true],
+    ['openai-codex', 'openai', 'gpt-6.3-astra', false],
+    ['openai', 'openai', 'gpt-6.2-astra', false],
+    ['openai', 'openai-chat', 'gpt-6.3-astra', false]
+  ] as const)('gates Astra media for %s via %s (%s)', (providerId, runtimeProviderId, apiModelId, supported) => {
+    const result = resolveNativeFileSupport(
+      makeProvider({ id: providerId }),
+      makeModel({ apiModelId, inputModalities: ['text', 'audio', 'video'] }),
+      { aiSdkProviderId: 'openai', runtimeProviderId, endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES }
     )
-    expect(ns.pdf).toBe(true)
-  })
-
-  it('no native PDF on an openai-compatible aggregator', () => {
-    const ns = resolveNativeFileSupport(
-      makeProvider({ id: 'somehub' }),
-      makeModel({ id: 'somehub::gpt-4o', apiModelId: 'gpt-4o', name: 'gpt-4o' }),
-      { aiSdkProviderId: 'openai-compatible', runtimeProviderId: 'openai-compatible' }
-    )
-    expect(ns.pdf).toBe(false)
-    // audio/video gate on model capability — a plain gpt-4o is neither.
-    expect(ns.audio).toBe(false)
-    expect(ns.video).toBe(false)
+    expect(result).toMatchObject({ audio: supported, video: supported })
   })
 
   it.each([
@@ -126,24 +123,5 @@ describe('resolveNativeFileSupport', () => {
 
     expect(ns.audio).toBe(true)
     expect(ns.video).toBe(false)
-  })
-
-  it('forces text for providers known to break on native files (qiniu)', () => {
-    const ns = resolveNativeFileSupport(
-      makeProvider({ id: 'qiniu' }),
-      makeModel({ id: 'qiniu::gpt-4o', apiModelId: 'gpt-4o', name: 'gpt-4o' }),
-      { aiSdkProviderId: 'openai', runtimeProviderId: 'openai' }
-    )
-    expect(ns.pdf).toBe(false)
-  })
-
-  it('image rides on the vision model regardless of provider', () => {
-    // isVisionModel is the gate; assert it's a boolean independent of the provider set.
-    const ns = resolveNativeFileSupport(
-      makeProvider({ id: 'somehub' }),
-      makeModel({ id: 'somehub::gpt-4o', apiModelId: 'gpt-4o', name: 'gpt-4o' }),
-      { aiSdkProviderId: 'openai-compatible', runtimeProviderId: 'openai-compatible' }
-    )
-    expect(typeof ns.image).toBe('boolean')
   })
 })

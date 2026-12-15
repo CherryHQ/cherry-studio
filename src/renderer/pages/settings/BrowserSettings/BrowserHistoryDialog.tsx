@@ -165,7 +165,7 @@ function BrowserHistoryContent({ onOpenPage }: { onOpenPage: () => void }) {
           </p>
         )}
       </div>
-      <div className="@container min-h-0 flex-1 px-4 pb-4" aria-busy={isRefreshing}>
+      <div className="@container min-h-0 flex-1" aria-busy={isRefreshing}>
         {isLoading && !items.length ? (
           <p role="status" className="flex items-center justify-center gap-2 py-10 text-muted-foreground text-sm">
             <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
@@ -186,6 +186,7 @@ function BrowserHistoryContent({ onOpenPage }: { onOpenPage: () => void }) {
           </div>
         ) : (
           <GroupedVirtualList
+            contentProps={{ className: 'px-4 pb-4' }}
             key={search}
             groups={groups}
             className="h-full"
@@ -208,7 +209,7 @@ function BrowserHistoryContent({ onOpenPage }: { onOpenPage: () => void }) {
                   <Tooltip asChild content={<p className="max-w-sm break-all text-xs">{visit.url}</p>}>
                     <Button
                       variant="ghost"
-                      className="h-10 min-w-0 flex-1 justify-start gap-3 px-2 text-start font-normal hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-1 focus-visible:ring-ring"
+                      className="h-10 min-w-0 flex-1 justify-start gap-3 px-2 text-start font-normal hover:bg-transparent focus-visible:bg-transparent"
                       aria-label={title}
                       aria-description={t('common.open_in_new_tab')}
                       disabled={busy || isRefreshing}
@@ -245,7 +246,7 @@ function BrowserHistoryContent({ onOpenPage }: { onOpenPage: () => void }) {
                         aria-label={t('common.more')}
                         aria-describedby={`browser-history-title-${visit.id}`}
                         disabled={busy || isRefreshing}
-                        className="shrink-0 text-muted-foreground hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-1 focus-visible:ring-ring">
+                        className="shrink-0 text-muted-foreground hover:bg-transparent focus-visible:bg-transparent">
                         <MoreHorizontal aria-hidden="true" className="size-4" />
                       </Button>
                     </DropdownMenuTrigger>

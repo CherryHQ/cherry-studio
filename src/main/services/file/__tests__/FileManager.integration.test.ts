@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, unlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { BaseService } from '@main/core/lifecycle'
+import * as fileUtils from '@main/utils/file'
 import { type FileEntryId } from '@shared/data/types/file'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -63,7 +64,10 @@ describe('FileManager (integration)', () => {
       if (key === 'feature.files.data') {
         return filename ? path.join(internalRoot, filename) : internalRoot
       }
-      return filename ? `/mock/${key}/${filename}` : `/mock/${key}`
+      if (key === 'feature.files.intakes') {
+        return path.join(tmp, 'intakes', filename ?? '')
+      }
+      return path.join(tmp, key, filename ?? '')
     })
     electronMocks.ipcMain.handle.mockReset()
     electronMocks.ipcMain.removeHandler.mockReset()
@@ -87,14 +91,6 @@ describe('FileManager (integration)', () => {
     await rm(tmp, { recursive: true, force: true })
   })
 
-  it('registers the content-hash backfill handler during onInit', async () => {
-    await (fm as unknown as { onInit: () => Promise<void> }).onInit()
-    expect(application.get('JobManager').registerHandler).toHaveBeenCalledWith(
-      'file.contenthash-backfill',
-      expect.objectContaining({ recovery: 'singleton' })
-    )
-  })
-
   it('enqueues one startup backfill only when internal hashes are pending', async () => {
     const countSpy = vi.spyOn(fileEntryService, 'countInternalMissingContentHash')
     countSpy.mockReturnValueOnce(0)
@@ -113,17 +109,13 @@ describe('FileManager (integration)', () => {
     )
   })
 
-  it('warns without rejecting readiness when the startup backfill enqueue fails', async () => {
+  it('does not reject readiness when the startup backfill enqueue fails', async () => {
     vi.spyOn(fileEntryService, 'countInternalMissingContentHash').mockReturnValueOnce(1)
     vi.mocked(application.get('JobManager').enqueue).mockImplementationOnce(() => {
       throw new Error('enqueue failed')
     })
 
     expect(() => (fm as unknown as { onAllReady: () => void }).onAllReady()).not.toThrow()
-    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
-      'contentHash backfill: failed to enqueue at startup',
-      expect.objectContaining({ err: expect.any(Error) })
-    )
   })
 
   it('INT-1: end-to-end internal entry read', async () => {
@@ -336,26 +328,40 @@ describe('FileManager (integration)', () => {
     }
   )
 
-  it('INT-3g: open allows non-dangerous file types through shell.openPath', async () => {
-    const id = '019606a0-0000-7000-8000-00000000ff37' as FileEntryId
-    const now = Date.now()
-    await dbh.db.insert(fileEntryTable).values({
-      id,
-      origin: 'internal',
-      name: 'doc',
-      ext: 'pdf',
-      size: 1,
-      externalPath: null,
-      deletedAt: null,
-      createdAt: now,
-      updatedAt: now
-    })
+  it.each([{ channel: 'file.open' } as const, undefined])(
+    'INT-3g: open preserves path and context %j',
+    async (context) => {
+      const id = '019606a0-0000-7000-8000-00000000ff37' as FileEntryId
+      const now = Date.now()
+      await dbh.db.insert(fileEntryTable).values({
+        id,
+        origin: 'internal',
+        name: 'doc',
+        ext: 'pdf',
+        size: 1,
+        externalPath: null,
+        deletedAt: null,
+        createdAt: now,
+        updatedAt: now
+      })
 
-    await writeFile(path.join(internalRoot, `${id}.pdf`), 'doc')
+      await writeFile(path.join(internalRoot, `${id}.pdf`), 'doc')
 
-    await fm.open(id)
-    expect(electronMocks.shell.openPath).toHaveBeenCalledWith(path.join(internalRoot, `${id}.pdf`))
-  })
+      mockMainLoggerService.info.mockClear()
+      await fm.open(id, context)
+      expect(electronMocks.shell.openPath).toHaveBeenCalledExactlyOnceWith(path.join(internalRoot, `${id}.pdf`))
+      expect(mockMainLoggerService.info).toHaveBeenCalledExactlyOnceWith('Default-app open handoff completed', {
+        path: path.join(internalRoot, `${id}.pdf`),
+        extension: 'pdf',
+        platform: process.platform,
+        channel: context?.channel ?? 'unknown',
+        targetKind: 'system_default',
+        targetApplication: 'unknown',
+        outcome: 'accepted',
+        durationMs: expect.any(Number)
+      })
+    }
+  )
 
   it('INT-3h: open refuses an entry whose file is gone instead of handing it to the OS', async () => {
     const id = '019606a0-0000-7000-8000-00000000ff38' as FileEntryId
@@ -607,6 +613,73 @@ describe('FileManager (integration)', () => {
     expect(typeof report.lastRunAt).toBe('number')
   })
 
+  it('retains volume limits for default sweeps while allowing cache cleanup to bypass them', async () => {
+    const orphanPaths = Array.from({ length: 25 }, (_, i) =>
+      path.join(internalRoot, `019606a0-0000-7000-8000-${String(i + 400).padStart(12, '0')}.txt`)
+    )
+    const ancient = (Date.now() - 10 * 60 * 1000) / 1000
+    for (const orphanPath of orphanPaths) {
+      await writeFile(orphanPath, 'orphan')
+      await utimes(orphanPath, ancient, ancient)
+    }
+
+    expect(await fm.inspectOrphanFiles()).toMatchObject({ outcome: 'aborted', abortReason: 'count-fraction' })
+    expect(await fm.cleanupOrphanFiles()).toMatchObject({ outcome: 'aborted', actualDeleteCount: 0 })
+    expect(await fm.runSweep()).toMatchObject({
+      outcome: 'partial',
+      fsSweepIssue: expect.stringContaining('count-fraction')
+    })
+
+    const preview = await fm.inspectOrphanFiles({ bypassSafetyThreshold: true })
+    expect(preview).toMatchObject({
+      outcome: 'completed',
+      plannedDeleteCount: 25,
+      plannedDeleteBytes: 150,
+      actualDeleteCount: 0
+    })
+    for (const orphanPath of orphanPaths) {
+      expect(await readFile(orphanPath, 'utf8')).toBe('orphan')
+    }
+
+    const cleanup = await fm.cleanupOrphanFiles({ bypassSafetyThreshold: true })
+    expect(cleanup).toMatchObject({ outcome: 'completed', actualDeleteCount: 25, actualDeleteBytes: 150 })
+    for (const orphanPath of orphanPaths) {
+      await expect(stat(orphanPath)).rejects.toMatchObject({ code: 'ENOENT' })
+    }
+  })
+
+  it.each(['active', 'trashed'] as const)(
+    'keeps %s imported blobs whose extension looks like tmp residue',
+    async (state) => {
+      const ext = 'tmp-22222222-2222-4222-8222-aaaaaaaaaaaa'
+      const sourcePath = path.join(tmp, `keep.${ext}`)
+      await writeFile(sourcePath, 'retained payload')
+      const entry = await fm.createInternalEntry({
+        source: 'path',
+        path: AbsoluteFilePathSchema.parse(sourcePath),
+        cleanupPolicy: 'manual'
+      })
+      expect(entry.ext).toBe(ext)
+      if (state === 'trashed') await fm.trash(entry.id)
+      const retainedEntry = fileEntryService.getById(entry.id)
+      const physicalPath = fm.getPhysicalPath(entry.id)
+      const residuePath = `${physicalPath}.tmp-33333333-3333-4333-8333-bbbbbbbbbbbb`
+      await writeFile(residuePath, 'abandoned write')
+      const ancient = (Date.now() - 10 * 60 * 1000) / 1000
+      await utimes(physicalPath, ancient, ancient)
+      await utimes(residuePath, ancient, ancient)
+
+      const preview = await fm.inspectOrphanFiles()
+      expect(preview).toMatchObject({ outcome: 'completed', plannedDeleteCount: 1, actualDeleteCount: 0 })
+      const report = await fm.runSweep()
+
+      expect(report.outcome).toBe('completed')
+      expect(await readFile(physicalPath, 'utf8')).toBe('retained payload')
+      expect(fileEntryService.getById(entry.id)).toEqual(retainedEntry)
+      await expect(stat(residuePath)).rejects.toThrow(/ENOENT/)
+    }
+  )
+
   it('INT-14a: a runDbSweep collapse propagates through to runSweep outcome="failed"', async () => {
     // Drive `runDbSweep` into its inner `'failed'` branch by spying on
     // `scanOrphanEntries`'s downstream `findManualUnreferenced` call to throw.
@@ -736,6 +809,7 @@ describe('FileManager (integration)', () => {
   it('INT-8: batchGetDanglingStates returns "unknown" for ids that have no entry', async () => {
     const known = '019606a0-0000-7000-8000-00000000ff11' as FileEntryId
     const ghost = '019606a0-0000-7000-8000-00000000ff99' as FileEntryId
+    await writeFile(path.join(internalRoot, `${known}.txt`), 'k')
     await dbh.db.insert(fileEntryTable).values({
       id: known,
       origin: 'internal',
@@ -750,5 +824,44 @@ describe('FileManager (integration)', () => {
     const out = await fm.batchGetDanglingStates({ ids: [known, ghost] })
     expect(out[known]).toBe('present')
     expect(out[ghost]).toBe('unknown')
+  })
+
+  it('detects an unlinked internal file and can trash its entry', async () => {
+    const payload = {
+      source: 'bytes',
+      data: new Uint8Array([1]),
+      ext: 'txt',
+      cleanupPolicy: 'manual'
+    } as const
+    const intact = await fm.createInternalEntry({ ...payload, name: 'intact' })
+    const unlinked = await fm.createInternalEntry({ ...payload, name: 'unlinked' })
+    const absentId = '019606a0-0000-7000-8000-00000000ff99' as FileEntryId
+
+    expect(await fm.getDanglingState({ id: unlinked.id })).toBe('present')
+    await unlink(path.join(internalRoot, `${unlinked.id}.txt`))
+
+    expect(await fm.getDanglingState({ id: intact.id })).toBe('present')
+    expect(await fm.getDanglingState({ id: unlinked.id })).toBe('missing')
+    expect(await fm.getDanglingState({ id: absentId })).toBe('unknown')
+    expect(await fm.batchGetDanglingStates({ ids: [intact.id, unlinked.id, absentId] })).toEqual({
+      [intact.id]: 'present',
+      [unlinked.id]: 'missing',
+      [absentId]: 'unknown'
+    })
+
+    const pathStatus = vi.spyOn(fileUtils, 'getPathStatus').mockResolvedValueOnce({
+      ok: false,
+      reason: 'inaccessible',
+      code: 'EACCES'
+    })
+    try {
+      expect(await fm.getDanglingState({ id: intact.id })).toBe('unknown')
+    } finally {
+      pathStatus.mockRestore()
+    }
+
+    expect(fileEntryService.listCursor().items.map(({ id }) => id)).toContain(unlinked.id)
+    expect(await fm.batchTrash([unlinked.id])).toEqual({ succeeded: [unlinked.id], failed: [] })
+    expect(fileEntryService.listCursor().items.map(({ id }) => id)).toEqual([intact.id])
   })
 })

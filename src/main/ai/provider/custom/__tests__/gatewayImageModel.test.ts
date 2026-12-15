@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { splitParamValues } from '../../../utils/imageOptions'
 import { buildVendorProviderOptions } from '../wire/buildImageRequest'
-import { DEFAULT_DIFFUSION_REGISTRATION } from '../wire/wireProfile'
+import { DEFAULT_DIFFUSION_REGISTRATION, WIRE_REGISTRY } from '../wire/wireProfile'
 
 const baseImageModel = vi.fn()
 const languageModel = vi.fn()
@@ -38,7 +38,8 @@ const fakeLanguageModel = (doGenerate: ReturnType<typeof vi.fn<(...args: any[]) 
 
 const gatewayProviderOptions = (paramValues: Record<string, unknown>) => {
   const { vendorBag } = splitParamValues(paramValues)
-  return buildVendorProviderOptions('gateway', paramValues, DEFAULT_DIFFUSION_REGISTRATION, vendorBag)
+  const registration = WIRE_REGISTRY.gateway ?? DEFAULT_DIFFUSION_REGISTRATION
+  return buildVendorProviderOptions('gateway', paramValues, registration, vendorBag)
 }
 
 describe('isGatewayGeminiImageModel', () => {
@@ -138,6 +139,98 @@ describe('createGatewayGeminiImageModel', () => {
     expect(doGenerate).not.toHaveBeenCalled()
   })
 
+  describe('Nano Banana 3', () => {
+    const imageResult = () =>
+      vi.fn().mockResolvedValue({
+        content: [{ type: 'file', mediaType: 'image/png', data: 'IMG' }],
+        finishReason: 'stop',
+        usage: {},
+        response: { headers: {} }
+      })
+    const baseImage = { type: 'file' as const, mediaType: 'image/png', data: 'BASE' }
+
+    it('matches Nano Banana aliases as Gemini image models', () => {
+      expect(isGatewayGeminiImageModel('google/gemini-nano-banana-3')).toBe(true)
+    })
+
+    it('moves inherited background and svg output into google.imageConfig and requests TEXT+IMAGE', async () => {
+      const doGenerate = imageResult()
+      const model = createGatewayGeminiImageModel(fakeLanguageModel(doGenerate), 'google/gemini-nano-banana-3')
+      const providerOptions = gatewayProviderOptions({
+        imageResolution: '8K',
+        background: 'transparent',
+        outputFormat: 'svg'
+      })
+      providerOptions.gateway.only = ['google']
+
+      await model.doGenerate(callOptions({ aspectRatio: '16:9', providerOptions }))
+
+      const sent = doGenerate.mock.calls[0][0]
+      expect(sent.providerOptions.gateway).toEqual({ only: ['google'] })
+      expect(sent.providerOptions.google).toEqual({
+        responseModalities: ['TEXT', 'IMAGE'],
+        imageConfig: { imageSize: '8K', aspectRatio: '16:9', background: 'TRANSPARENT', task: 'SVG_LAYERING' }
+      })
+    })
+
+    it('omits the prompt and aspectRatio for an UPSCALE task', async () => {
+      const doGenerate = imageResult()
+      const model = createGatewayGeminiImageModel(fakeLanguageModel(doGenerate), 'google/gemini-nano-banana-3')
+
+      await model.doGenerate(
+        callOptions({
+          prompt: 'ignored',
+          aspectRatio: '1:1',
+          files: [baseImage],
+          providerOptions: { google: { imageConfig: { aspectRatio: '1:1', imageSize: '4K', task: 'UPSCALE' } } }
+        })
+      )
+
+      const sent = doGenerate.mock.calls[0][0]
+      expect(sent.prompt).toEqual([{ role: 'user', content: [{ type: 'file', mediaType: 'image/png', data: 'BASE' }] }])
+      expect(sent.providerOptions.google.imageConfig).toEqual({ imageSize: '4K', task: 'UPSCALE' })
+    })
+
+    it('sends a hard mask as BASE_IMAGE + MASK imageMetadata file parts', async () => {
+      const doGenerate = imageResult()
+      const model = createGatewayGeminiImageModel(fakeLanguageModel(doGenerate), 'google/gemini-nano-banana-3')
+
+      await model.doGenerate(
+        callOptions({
+          prompt: 'replace the sky',
+          files: [baseImage],
+          mask: { type: 'url', url: 'https://example.com/mask.png' }
+        })
+      )
+
+      expect(doGenerate.mock.calls[0][0].prompt[0].content).toEqual([
+        { type: 'text', text: 'replace the sky' },
+        {
+          type: 'file',
+          mediaType: 'image/png',
+          data: 'BASE',
+          providerOptions: { google: { imageMetadata: { referenceType: 'BASE_IMAGE' } } }
+        },
+        {
+          type: 'file',
+          mediaType: 'image/*',
+          data: new URL('https://example.com/mask.png'),
+          providerOptions: { google: { imageMetadata: { referenceType: 'MASK' } } }
+        }
+      ])
+    })
+
+    it('rejects a mask without a base image', async () => {
+      const doGenerate = imageResult()
+      const model = createGatewayGeminiImageModel(fakeLanguageModel(doGenerate), 'google/gemini-nano-banana-3')
+
+      await expect(
+        model.doGenerate(callOptions({ mask: { type: 'file', mediaType: 'image/png', data: 'MASK' } }))
+      ).rejects.toThrow('Nano Banana 3 mask-based image editing requires a base image file.')
+      expect(doGenerate).not.toHaveBeenCalled()
+    })
+  })
+
   it('forwards input images as file parts and ignores non-image content', async () => {
     const doGenerate = vi.fn().mockResolvedValue({
       content: [
@@ -166,35 +259,67 @@ describe('createGatewayWithImageModel', () => {
     languageModel.mockReset()
   })
 
-  it('routes gemini image ids through the language→image adapter, not the gateway image route', () => {
-    languageModel.mockReturnValue(fakeLanguageModel(vi.fn()))
+  it.each([
+    'google/gemini-3-pro-image',
+    'gemini-2.5-flash-image',
+    'google/gemini-nano-banana-2.1',
+    'gemini-nano-banana-2.1',
+    'google/nano-banana-pro-preview',
+    'nano-banana-pro-preview'
+  ])('generates images from %s through both Gateway image entry points', async (modelId) => {
+    const doGenerate = vi.fn().mockResolvedValue({
+      content: [{ type: 'file', mediaType: 'image/png', data: 'AQID' }]
+    })
+    languageModel.mockReturnValue(fakeLanguageModel(doGenerate))
     const provider = createGatewayWithImageModel({})
 
-    const model = provider.imageModel('google/gemini-3-pro-image')
+    for (const entryPoint of ['imageModel', 'image'] as const) {
+      const model = provider[entryPoint](modelId)
+      const result = await model.doGenerate(
+        callOptions({
+          aspectRatio: '16:9',
+          providerOptions: gatewayProviderOptions({ imageResolution: '2K', quality: 'low', only: ['google'] })
+        })
+      )
 
-    expect(languageModel).toHaveBeenCalledWith('google/gemini-3-pro-image')
+      expect(model.modelId).toBe(modelId)
+      expect(result.images).toEqual(['AQID'])
+      expect(languageModel).toHaveBeenLastCalledWith(modelId)
+      expect(doGenerate).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          prompt: [{ role: 'user', content: [{ type: 'text', text: 'a fox' }] }],
+          providerOptions: {
+            gateway: { quality: 'low', only: ['google'] },
+            google: { responseModalities: ['IMAGE'], imageConfig: { imageSize: '2K', aspectRatio: '16:9' } }
+          }
+        })
+      )
+    }
     expect(baseImageModel).not.toHaveBeenCalled()
-    expect(model.modelId).toBe('google/gemini-3-pro-image')
   })
 
-  it('delegates non-gemini image ids to the native gateway image model', () => {
-    baseImageModel.mockReturnValue({ modelId: 'openai/gpt-image-1' })
-    const provider = createGatewayWithImageModel({})
+  it.each(['openai/gpt-image-1', 'google/imagen-4.0-generate-001'])(
+    'keeps %s generation on the native Gateway image route',
+    async (modelId) => {
+      const doGenerate = vi.fn().mockResolvedValue({ images: ['NATIVE_IMAGE'] })
+      baseImageModel.mockReturnValue({ modelId, doGenerate })
+      const provider = createGatewayWithImageModel({})
 
-    provider.imageModel('openai/gpt-image-1')
+      for (const entryPoint of ['imageModel', 'image'] as const) {
+        const providerOptions = { gateway: { quality: 'low', only: ['openai', 'google'] } }
+        const result = await provider[entryPoint](modelId).doGenerate(callOptions({ providerOptions }))
 
-    expect(baseImageModel).toHaveBeenCalledWith('openai/gpt-image-1')
-    expect(languageModel).not.toHaveBeenCalled()
-  })
-
-  it('also overrides the `image` alias so it does not hit the old route', () => {
-    languageModel.mockReturnValue(fakeLanguageModel(vi.fn()))
-    const provider = createGatewayWithImageModel({})
-
-    const model = provider.image('google/gemini-3-pro-image')
-
-    expect(languageModel).toHaveBeenCalledWith('google/gemini-3-pro-image')
-    expect(baseImageModel).not.toHaveBeenCalled()
-    expect(model.modelId).toBe('google/gemini-3-pro-image')
-  })
+        expect(result.images).toEqual(['NATIVE_IMAGE'])
+        expect(baseImageModel).toHaveBeenLastCalledWith(modelId)
+        expect(doGenerate).toHaveBeenLastCalledWith(
+          callOptions({
+            providerOptions: modelId.startsWith('openai/')
+              ? { gateway: { only: ['openai', 'google'] }, openai: { quality: 'low' } }
+              : providerOptions
+          })
+        )
+      }
+      expect(languageModel).not.toHaveBeenCalled()
+    }
+  )
 })

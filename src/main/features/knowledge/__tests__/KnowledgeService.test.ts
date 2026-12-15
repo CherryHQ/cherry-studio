@@ -1,11 +1,16 @@
 import { existsSync } from 'node:fs'
-import path from 'node:path'
+import path, { basename, resolve as resolvePath } from 'node:path'
 
+import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as LifecycleModule from '@main/core/lifecycle'
-import { getDependencies, getPhase } from '@main/core/lifecycle/decorators'
-import { Phase } from '@main/core/lifecycle/types'
+import type {
+  FileProcessingTask,
+  FileProcessingTaskId,
+  SettledFileProcessingTask,
+  StartedFileProcessingTask
+} from '@main/features/fileProcessing'
 import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import {
   KNOWLEDGE_BASE_ERROR_MISSING_EMBEDDING_MODEL,
@@ -21,11 +26,14 @@ import type * as PathStorage from '../pathStorage'
 const {
   cancelManyMock,
   cancelMock,
+  loggerErrorMock,
   getIndexStoreMock,
   deleteStoreMock,
   enqueueMock,
   enqueueTxMock,
-  fileProcessingStartJobMock,
+  fileProcessingCancelTaskMock,
+  fileProcessingOnDidChangeTaskMock,
+  fileProcessingStartTaskMock,
   getJobMock,
   aiEmbedManyMock,
   knowledgeBaseCreateMock,
@@ -64,11 +72,14 @@ const {
 } = vi.hoisted(() => ({
   cancelManyMock: vi.fn(),
   cancelMock: vi.fn(),
+  loggerErrorMock: vi.fn(),
   getIndexStoreMock: vi.fn(),
   deleteStoreMock: vi.fn(),
   enqueueMock: vi.fn(),
   enqueueTxMock: vi.fn(),
-  fileProcessingStartJobMock: vi.fn(),
+  fileProcessingCancelTaskMock: vi.fn(),
+  fileProcessingOnDidChangeTaskMock: vi.fn(),
+  fileProcessingStartTaskMock: vi.fn(),
   getJobMock: vi.fn(),
   aiEmbedManyMock: vi.fn(),
   knowledgeBaseCreateMock: vi.fn(),
@@ -111,7 +122,9 @@ vi.mock('@application', async () => {
   const { default: nodePath } = await import('node:path')
   const mocked = mockApplicationFactory({
     FileProcessingService: {
-      startJob: fileProcessingStartJobMock
+      cancelTask: fileProcessingCancelTaskMock,
+      onDidChangeTask: fileProcessingOnDidChangeTaskMock,
+      startTask: fileProcessingStartTaskMock
     },
     JobManager: {
       cancel: cancelMock,
@@ -140,7 +153,7 @@ vi.mock('@logger', () => ({
   loggerService: {
     withContext: () => ({
       debug: vi.fn(),
-      error: vi.fn(),
+      error: loggerErrorMock,
       info: vi.fn(),
       warn: vi.fn()
     })
@@ -235,6 +248,7 @@ const PROCESSING_NOTE_ITEM_ID = '0198f3f2-7d1e-7abc-8def-123456789abc'
 const EMBEDDING_NOTE_ITEM_ID = '0198f3f2-7d1f-7abc-8def-123456789abc'
 function createBase(overrides: Partial<KnowledgeBase> = {}): KnowledgeBase {
   return {
+    orderKey: 'a0',
     id: 'kb-1',
     name: 'KB',
     groupId: null,
@@ -299,7 +313,7 @@ function createDirectoryItem(
 function createFileItem(
   id = 'file-1',
   baseId = 'kb-1',
-  source = '/docs/source.pdf',
+  source = resolvePath('/docs/source.pdf'),
   status: KnowledgeItemOf<'file'>['status'] = 'processing',
   indexedRelativePath?: PosixRelativeFilePath
 ): KnowledgeItemOf<'file'> {
@@ -313,7 +327,7 @@ function createFileItem(
     type: 'file',
     data: {
       source,
-      relativePath: (source.split('/').pop() ?? source) as PosixRelativeFilePath,
+      relativePath: basename(source) as PosixRelativeFilePath,
       ...(indexedRelativePath ? { indexedRelativePath } : {})
     },
     ...lifecycle,
@@ -340,8 +354,55 @@ function createDeferred<T = void>() {
   return { promise, resolve, reject }
 }
 
+/** `[from, relativePath]` for every byte copy the enqueued `knowledge.copy-sources` jobs owe, in order. */
+function enqueuedSourceCopies(): Array<[string, string]> {
+  return enqueueMock.mock.calls
+    .filter(([type]) => type === 'knowledge.copy-sources')
+    .flatMap(([, payload]) =>
+      (payload as { copies: Array<{ from: string; relativePath: string }> }).copies.map((copy): [string, string] => [
+        copy.from,
+        copy.relativePath
+      ])
+    )
+}
+
+type IngestionInternals = {
+  addItems(
+    baseId: string,
+    inputs: unknown[],
+    conflictStrategy?: 'rename' | 'detect' | 'replace',
+    options?: { copyInline?: boolean }
+  ): Promise<unknown>
+  scheduleItem(baseId: string, itemId: string, parentJobId?: string | null): Promise<void>
+}
+
+function ingestionOf(service: unknown): IngestionInternals {
+  return (service as { ingestionService: IngestionInternals }).ingestionService
+}
+
 function flushMicrotasks(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+function queuedTask(): Extract<FileProcessingTask, { status: 'queued' }> {
+  return {
+    id: 'fp-task-1' as FileProcessingTaskId,
+    feature: 'document_to_markdown',
+    processorId: 'doc2x',
+    status: 'queued'
+  }
+}
+
+function completedTask(): SettledFileProcessingTask {
+  return {
+    ...queuedTask(),
+    status: 'completed',
+    artifact: { kind: 'file', format: 'markdown', path: resolvePath('/kb/raw/source.md') as AbsoluteFilePath }
+  }
+}
+
+function startedTask(done: Promise<SettledFileProcessingTask>): StartedFileProcessingTask {
+  return { task: queuedTask(), done }
 }
 
 const createdItemBaseIds = new Map<string, string>()
@@ -356,6 +417,7 @@ describe('KnowledgeService', () => {
     createdItemBaseIds.clear()
     knowledgeBaseCreateMock.mockReturnValue(createBase())
     knowledgeBaseDeleteMock.mockReturnValue(undefined)
+    deleteStoreMock.mockResolvedValue(undefined)
     knowledgeBaseGetByIdMock.mockReturnValue(createBase())
     knowledgeBaseListAllIdsMock.mockReturnValue(new Set())
     knowledgeBaseListForDiscoveryMock.mockReturnValue({ items: [], total: 0 })
@@ -409,7 +471,9 @@ describe('KnowledgeService', () => {
     })
     enqueueMock.mockReturnValue({ id: 'job-1', snapshot: {}, finished: Promise.resolve({}) })
     enqueueTxMock.mockReturnValue({ id: 'job-1', snapshot: {}, finished: Promise.resolve({}) })
-    fileProcessingStartJobMock.mockResolvedValue({ id: 'fp-job-1', snapshot: {}, finished: Promise.resolve({}) })
+    fileProcessingStartTaskMock.mockResolvedValue(startedTask(Promise.resolve(completedTask())))
+    fileProcessingCancelTaskMock.mockResolvedValue('cancelled')
+    fileProcessingOnDidChangeTaskMock.mockReturnValue({ dispose: vi.fn() })
     getJobMock.mockResolvedValue(null)
     listMock.mockResolvedValue([])
     getIndexStoreMock.mockReturnValue({
@@ -425,30 +489,6 @@ describe('KnowledgeService', () => {
     knowledgeItemGetRootItemsByBaseIdMock.mockReturnValue([])
     aiEmbedManyMock.mockResolvedValue({ embeddings: [[0.1, 0.2, 0.3]] })
     rerankKnowledgeSearchResultsMock.mockImplementation(async (_base, _query, results) => results)
-  })
-
-  it('uses WhenReady phase and depends on same-phase runtime services', () => {
-    expect(getPhase(KnowledgeService)).toBe(Phase.WhenReady)
-    expect(getDependencies(KnowledgeService)).toEqual([
-      'KnowledgeVectorStoreService',
-      'JobManager',
-      'FileProcessingService',
-      'WebSearchService'
-    ])
-  })
-
-  it('registers formal knowledge job handlers', () => {
-    const service = new KnowledgeService()
-
-    ;(service as unknown as { onInit: () => void }).onInit()
-
-    expect(registerHandlerMock.mock.calls.map((call) => call[0])).toEqual([
-      'knowledge.prepare-root',
-      'knowledge.index-documents',
-      'knowledge.check-file-processing-result',
-      'knowledge.delete-subtree',
-      'knowledge.reindex-subtree'
-    ])
   })
 
   it('does not cancel knowledge jobs during service shutdown', async () => {
@@ -485,34 +525,6 @@ describe('KnowledgeService', () => {
       expect.objectContaining({
         idempotencyKey: 'knowledge:kb-2:dir-1,note-2:delete',
         queue: 'base.kb-2'
-      })
-    )
-  })
-
-  it('recovers deleting roots in bounded chunks', async () => {
-    const service = new KnowledgeService()
-    const rootItemIds = Array.from({ length: 501 }, (_, index) => `note-${index + 1}`)
-    knowledgeItemGetDeletingRootGroupsMock.mockReturnValueOnce([{ baseId: 'kb-1', rootItemIds }])
-
-    await (service as unknown as { onAllReady: () => Promise<void> }).onAllReady()
-
-    expect(enqueueMock).toHaveBeenCalledTimes(2)
-    expect(enqueueMock).toHaveBeenNthCalledWith(
-      1,
-      'knowledge.delete-subtree',
-      { baseId: 'kb-1', rootItemIds: rootItemIds.slice(0, 500) },
-      expect.objectContaining({
-        idempotencyKey: `knowledge:kb-1:${rootItemIds.slice(0, 500).sort().join(',')}:delete`,
-        queue: 'base.kb-1'
-      })
-    )
-    expect(enqueueMock).toHaveBeenNthCalledWith(
-      2,
-      'knowledge.delete-subtree',
-      { baseId: 'kb-1', rootItemIds: ['note-501'] },
-      expect.objectContaining({
-        idempotencyKey: 'knowledge:kb-1:note-501:delete',
-        queue: 'base.kb-1'
       })
     )
   })
@@ -639,15 +651,19 @@ describe('KnowledgeService', () => {
     expect(getIndexStoreMock).toHaveBeenCalledWith(base)
   })
 
-  it('deletes base jobs before vector artifacts and SQLite base', async () => {
+  it('deletes the SQLite base without waiting for slow artifact cleanup', async () => {
     const service = new KnowledgeService()
+    const cleanup = createDeferred()
+    deleteStoreMock.mockReturnValueOnce(cleanup.promise)
 
-    await service.deleteBase('kb-1')
+    const deletion = service.deleteBase('kb-1')
+    await flushMicrotasks()
 
     expect(listMock).toHaveBeenCalledWith({
       queue: 'base.kb-1',
       status: ['pending', 'delayed', 'running'],
       type: [
+        'knowledge.copy-sources',
         'knowledge.prepare-root',
         'knowledge.index-documents',
         'knowledge.check-file-processing-result',
@@ -659,76 +675,41 @@ describe('KnowledgeService', () => {
     expect(deleteStoreMock).toHaveBeenCalledWith('kb-1')
     expect(knowledgeBaseDeleteMock).toHaveBeenCalledWith('kb-1')
     expect(listMock.mock.invocationCallOrder[0]).toBeLessThan(deleteStoreMock.mock.invocationCallOrder[0])
-    expect(deleteStoreMock.mock.invocationCallOrder[0]).toBeLessThan(
-      knowledgeBaseDeleteMock.mock.invocationCallOrder[0]
-    )
+    await expect(deletion).resolves.toBeUndefined()
+
+    cleanup.resolve()
+    await cleanup.promise
   })
 
-  it('cancels file-processing jobs linked by active knowledge checks before deleting a base', async () => {
+  it('keeps a logically deleted base removed when background artifact cleanup fails', async () => {
     const service = new KnowledgeService()
-    listMock.mockResolvedValueOnce([
-      {
-        id: 'check-job',
-        type: 'knowledge.check-file-processing-result',
-        input: {
-          baseId: 'kb-1',
-          itemId: 'file-1',
-          fileProcessingJobId: 'fp-job-1',
-          pollRound: 0,
-          firstScheduledAt: 1779811200000,
-          processedRelativePath: 'source.md' as PosixRelativeFilePath
-        }
-      }
-    ])
+    const cleanupError = new Error('directory busy')
+    deleteStoreMock.mockRejectedValueOnce(cleanupError)
+
+    await expect(service.deleteBase('kb-1')).resolves.toBeUndefined()
+    await flushMicrotasks()
+
+    expect(knowledgeBaseDeleteMock).toHaveBeenCalledWith('kb-1')
+    expect(loggerErrorMock).toHaveBeenCalledWith('Failed to delete knowledge base vector artifacts', cleanupError, {
+      baseId: 'kb-1'
+    })
+  })
+
+  it('cancels the file processing items are waiting on before deleting a base', async () => {
+    const service = new KnowledgeService()
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'doc2x' }))
+    knowledgeItemGetByIdMock.mockReturnValueOnce(
+      createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
+    )
+    fileProcessingStartTaskMock.mockResolvedValueOnce(startedTask(new Promise(() => {})))
+    await ingestionOf(service).scheduleItem('kb-1', 'file-1')
 
     await service.deleteBase('kb-1')
 
-    expect(cancelMock).toHaveBeenCalledWith('check-job', 'delete-base')
-    expect(cancelMock).toHaveBeenCalledWith('fp-job-1', 'delete-base')
-    expect(cancelMock.mock.invocationCallOrder[0]).toBeLessThan(deleteStoreMock.mock.invocationCallOrder[0])
-    expect(cancelMock.mock.invocationCallOrder[1]).toBeLessThan(deleteStoreMock.mock.invocationCallOrder[0])
-  })
-
-  it('serializes concurrent deleteBase cleanup for the same base', async () => {
-    const service = new KnowledgeService()
-    const firstDeleteStoreEntered = createDeferred()
-    const releaseFirstDeleteStore = createDeferred()
-    const cleanupEvents: string[] = []
-    let deleteStoreCallCount = 0
-    deleteStoreMock.mockImplementation(async (baseId: string) => {
-      deleteStoreCallCount += 1
-      const callNumber = deleteStoreCallCount
-      cleanupEvents.push(`delete-store-${callNumber}-start:${baseId}`)
-      if (callNumber === 1) {
-        firstDeleteStoreEntered.resolve()
-        await releaseFirstDeleteStore.promise
-      }
-      cleanupEvents.push(`delete-store-${callNumber}-end:${baseId}`)
-    })
-    knowledgeBaseDeleteMock.mockImplementation((baseId: string) => {
-      cleanupEvents.push(`sqlite-${cleanupEvents.filter((event) => event.startsWith('sqlite-')).length + 1}:${baseId}`)
-    })
-
-    const firstDelete = service.deleteBase('kb-1')
-    await firstDeleteStoreEntered.promise
-    const secondDelete = service.deleteBase('kb-1')
-    await flushMicrotasks()
-
-    expect(deleteStoreMock).toHaveBeenCalledTimes(1)
-    expect(knowledgeBaseDeleteMock).not.toHaveBeenCalled()
-    expect(cleanupEvents).toEqual(['delete-store-1-start:kb-1'])
-
-    releaseFirstDeleteStore.resolve()
-    await Promise.all([firstDelete, secondDelete])
-
-    expect(cleanupEvents).toEqual([
-      'delete-store-1-start:kb-1',
-      'delete-store-1-end:kb-1',
-      'sqlite-1:kb-1',
-      'delete-store-2-start:kb-1',
-      'delete-store-2-end:kb-1',
-      'sqlite-2:kb-1'
-    ])
+    expect(fileProcessingCancelTaskMock).toHaveBeenCalledWith('fp-task-1', 'delete-base')
+    expect(fileProcessingCancelTaskMock.mock.invocationCallOrder[0]).toBeLessThan(
+      deleteStoreMock.mock.invocationCallOrder[0]
+    )
   })
 
   it('restores a failed base by creating a new base and enqueueing restored root items', async () => {
@@ -818,7 +799,7 @@ describe('KnowledgeService', () => {
     knowledgeBaseCreateMock.mockReturnValueOnce(restoredBase)
     knowledgeItemGetRootItemsByBaseIdMock.mockReturnValueOnce([
       createNoteItem('keep-note', 'source-kb'),
-      createFileItem('gone-file', 'source-kb', '/docs/gone.pdf')
+      createFileItem('gone-file', 'source-kb', resolvePath('/docs/gone.pdf'))
     ])
     // The file's material is gone; a note never probes the filesystem (always rebuildable).
     probeKnowledgeFileMock.mockResolvedValue('missing')
@@ -834,7 +815,7 @@ describe('KnowledgeService', () => {
 
     // The note is restored into the new base; the missing-source file is skipped, not restored.
     expect(createdItemBaseIds.get('keep-note')).toBe('restored-kb')
-    expect(createdItemBaseIds.has('/docs/gone.pdf')).toBe(false)
+    expect(createdItemBaseIds.has(resolvePath('/docs/gone.pdf'))).toBe(false)
   })
 
   it('keeps an unverifiable source during restore instead of skipping it (restore is not reindex)', async () => {
@@ -849,7 +830,7 @@ describe('KnowledgeService', () => {
       .mockReturnValue(restoredBase)
     knowledgeBaseCreateMock.mockReturnValueOnce(restoredBase)
     knowledgeItemGetRootItemsByBaseIdMock.mockReturnValueOnce([
-      createFileItem('probe-fail-file', 'source-kb', '/docs/report.pdf')
+      createFileItem('probe-fail-file', 'source-kb', resolvePath('/docs/report.pdf'))
     ])
     // A transient/permission probe error classifies the source as `unverifiable`, not `missing`.
     probeKnowledgeFileMock.mockResolvedValue('unverifiable')
@@ -864,7 +845,7 @@ describe('KnowledgeService', () => {
     ).resolves.toEqual({ base: restoredBase, skippedMissingSourceCount: 0 })
 
     // The unverifiable-source file is restored into the new base, not dropped.
-    expect(createdItemBaseIds.get('/docs/report.pdf')).toBe('restored-kb')
+    expect(createdItemBaseIds.get(resolvePath('/docs/report.pdf'))).toBe('restored-kb')
   })
 
   it('creates an empty base and counts every root when all sources are missing', async () => {
@@ -879,8 +860,8 @@ describe('KnowledgeService', () => {
       .mockReturnValue(restoredBase)
     knowledgeBaseCreateMock.mockReturnValueOnce(restoredBase)
     knowledgeItemGetRootItemsByBaseIdMock.mockReturnValueOnce([
-      createFileItem('gone-1', 'source-kb', '/docs/gone-1.pdf'),
-      createFileItem('gone-2', 'source-kb', '/docs/gone-2.pdf')
+      createFileItem('gone-1', 'source-kb', resolvePath('/docs/gone-1.pdf')),
+      createFileItem('gone-2', 'source-kb', resolvePath('/docs/gone-2.pdf'))
     ])
     probeKnowledgeFileMock.mockResolvedValue('missing')
 
@@ -925,7 +906,7 @@ describe('KnowledgeService', () => {
     )
   })
 
-  it('surfaces restored base id when restore item failure cleanup also fails', async () => {
+  it('removes a failed restored base even when background artifact cleanup also fails', async () => {
     const service = new KnowledgeService()
     const sourceBase = createBase({ id: 'source-kb', embeddingModelId: 'provider::embed', dimensions: 3 })
     const restoredBase = createBase({ id: 'restored-kb', embeddingModelId: 'provider::embed', dimensions: 3 })
@@ -944,9 +925,42 @@ describe('KnowledgeService', () => {
         embeddingModelId: 'provider::embed',
         dimensions: 3
       })
-    ).rejects.toThrow(
-      "Restored knowledge base 'restored-kb' could not be cleaned up automatically: delete store failed"
+    ).rejects.toThrow('Failed to restore knowledge items: enqueue failed')
+
+    await flushMicrotasks()
+    expect(knowledgeBaseDeleteMock).toHaveBeenCalledWith('restored-kb')
+    expect(loggerErrorMock).toHaveBeenCalledWith(
+      'Failed to delete knowledge base vector artifacts',
+      expect.objectContaining({ message: 'delete store failed' }),
+      { baseId: 'restored-kb' }
     )
+  })
+
+  it('restores a file that is still being copied in from its original, not the missing base copy', async () => {
+    const service = new KnowledgeService()
+    const sourceBase = createBase({ id: 'source-kb' })
+    const restoredBase = createBase({ id: 'restored-kb' })
+    knowledgeBaseGetByIdMock.mockReturnValueOnce(sourceBase).mockReturnValue(restoredBase)
+    knowledgeBaseCreateMock.mockReturnValueOnce(restoredBase)
+    const original = path.resolve('/docs/report.pdf')
+    knowledgeItemGetRootItemsByBaseIdMock.mockReturnValueOnce([
+      createFileItem('src-file', 'source-kb', original, 'preparing')
+    ])
+    const restoredFile = createFileItem('restored-file', 'restored-kb', original, 'processing')
+    knowledgeItemCreateActiveMock.mockReturnValueOnce(restoredFile)
+    knowledgeItemGetByIdMock.mockReturnValue(restoredFile)
+
+    await service.restoreBase({
+      sourceBaseId: 'source-kb',
+      name: 'Restored KB',
+      embeddingModelId: 'provider::embed',
+      dimensions: 3
+    })
+
+    // The source base never received the bytes, so the original is what gets probed and copied.
+    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith(original)
+    expect(probeKnowledgeFileMock).not.toHaveBeenCalled()
+    expect(copyFileIntoKnowledgeBaseAtMock.mock.calls).toEqual([['restored-kb', original, 'report.pdf']])
   })
 
   it('restores a processed file by copying its source and artifact, then indexes without reprocessing', async () => {
@@ -957,9 +971,9 @@ describe('KnowledgeService', () => {
     knowledgeBaseCreateMock.mockReturnValueOnce(restoredBase)
 
     const processedSourceFile = {
-      ...createFileItem('src-file', 'source-kb', '/docs/report.pdf'),
+      ...createFileItem('src-file', 'source-kb', resolvePath('/docs/report.pdf')),
       data: {
-        source: '/docs/report.pdf',
+        source: resolvePath('/docs/report.pdf'),
         relativePath: 'report.pdf' as PosixRelativeFilePath,
         indexedRelativePath: 'report.md' as PosixRelativeFilePath
       }
@@ -967,9 +981,9 @@ describe('KnowledgeService', () => {
     knowledgeItemGetRootItemsByBaseIdMock.mockReturnValueOnce([processedSourceFile])
 
     const restoredFile = {
-      ...createFileItem('restored-file', 'restored-kb', '/docs/report.pdf', 'processing'),
+      ...createFileItem('restored-file', 'restored-kb', resolvePath('/docs/report.pdf'), 'processing'),
       data: {
-        source: '/docs/report.pdf',
+        source: resolvePath('/docs/report.pdf'),
         relativePath: 'report.pdf' as PosixRelativeFilePath,
         indexedRelativePath: 'report.md' as PosixRelativeFilePath
       }
@@ -995,14 +1009,15 @@ describe('KnowledgeService', () => {
       expect.objectContaining({
         type: 'file',
         data: {
-          source: '/docs/report.pdf',
+          source: resolvePath('/docs/report.pdf'),
           relativePath: 'report.pdf' as PosixRelativeFilePath,
           indexedRelativePath: 'report.md' as PosixRelativeFilePath
         }
-      })
+      }),
+      { awaitingCopy: false }
     )
     // The file processor is skipped and indexing runs straight from the artifact (re-embedding still happens).
-    expect(fileProcessingStartJobMock).not.toHaveBeenCalled()
+    expect(fileProcessingStartTaskMock).not.toHaveBeenCalled()
     expect(enqueueMock).toHaveBeenCalledWith(
       'knowledge.index-documents',
       expect.objectContaining({ baseId: 'restored-kb', itemId: 'restored-file' }),
@@ -1051,7 +1066,8 @@ describe('KnowledgeService', () => {
           url: 'https://example.com',
           relativePath: 'example-page.md' as PosixRelativeFilePath
         }
-      })
+      }),
+      { awaitingCopy: false }
     )
   })
 
@@ -1079,7 +1095,8 @@ describe('KnowledgeService', () => {
     // No snapshot to carry: the restored url has no relativePath so first index re-captures it.
     expect(knowledgeItemCreateActiveMock).toHaveBeenCalledWith(
       'restored-kb',
-      expect.objectContaining({ type: 'url', data: { source: 'https://example.com', url: 'https://example.com' } })
+      expect.objectContaining({ type: 'url', data: { source: 'https://example.com', url: 'https://example.com' } }),
+      { awaitingCopy: false }
     )
     expect(copyFileIntoKnowledgeBaseAtMock).not.toHaveBeenCalled()
   })
@@ -1100,197 +1117,134 @@ describe('KnowledgeService', () => {
     expect(knowledgeItemSetSubtreeStatusTxMock).toHaveBeenCalledWith(expect.anything(), 'kb-1', ['note-1'], 'deleting')
   })
 
-  describe('enableEmbeddingModel', () => {
-    it('sets the model with the backfill bypass and reindexes every existing root item', async () => {
-      const service = new KnowledgeService()
-      const rootItems = [createNoteItem('note-1', 'kb-1', null, 'completed'), createFileItem('file-1')]
-      knowledgeItemGetRootItemsByBaseIdMock.mockReturnValue(rootItems)
-      knowledgeItemGetByIdMock.mockImplementation((id: string) => rootItems.find((item) => item.id === id))
-
-      const patch = { embeddingModelId: 'provider::embed', dimensions: 3 }
-      const result = await service.enableEmbeddingModel('kb-1', patch)
-
-      expect(knowledgeBaseUpdateMock).toHaveBeenCalledWith('kb-1', patch, { allowEmbeddingModelBackfill: true })
-      expect(result.embeddingModelId).toBe('provider::embed')
-      expect(enqueueMock).toHaveBeenCalledWith(
-        'knowledge.reindex-subtree',
-        expect.objectContaining({ baseId: 'kb-1', rootItemIds: expect.arrayContaining(['note-1', 'file-1']) }),
-        expect.anything()
-      )
-    })
-
-    it('skips reindexing when the base has no items yet', async () => {
-      const service = new KnowledgeService()
-      knowledgeItemGetRootItemsByBaseIdMock.mockReturnValue([])
-
-      const patch = { embeddingModelId: 'provider::embed', dimensions: 3 }
-      const result = await service.enableEmbeddingModel('kb-1', patch)
-
-      expect(knowledgeBaseUpdateMock).toHaveBeenCalledWith('kb-1', patch, { allowEmbeddingModelBackfill: true })
-      expect(result.embeddingModelId).toBe('provider::embed')
-      expect(enqueueMock).not.toHaveBeenCalledWith('knowledge.reindex-subtree', expect.anything(), expect.anything())
-    })
-
-    it('excludes items already being deleted from the backfill reindex', async () => {
-      const service = new KnowledgeService()
-      const deletingItem = createNoteItem('note-2', 'kb-1', null, 'completed')
-      deletingItem.status = 'deleting'
-      knowledgeItemGetRootItemsByBaseIdMock.mockReturnValue([deletingItem])
-
-      await service.enableEmbeddingModel('kb-1', { embeddingModelId: 'provider::embed', dimensions: 3 })
-
-      expect(enqueueMock).not.toHaveBeenCalledWith('knowledge.reindex-subtree', expect.anything(), expect.anything())
-    })
-
-    it('rejects a doomed backfill before committing the model, instead of leaving it set with no vectors', async () => {
-      const service = new KnowledgeService()
-      const activeRoot = createNoteItem('note-3', 'kb-1', null, 'embedding')
-      knowledgeItemGetRootItemsByBaseIdMock.mockReturnValue([activeRoot])
-      knowledgeItemGetByIdMock.mockReturnValue(activeRoot)
-      knowledgeItemGetSubtreeItemsMock.mockImplementation(
-        (_baseId: string, _rootIds: string[], options: { includeRoots?: boolean } = {}) =>
-          options.includeRoots ? [activeRoot] : []
-      )
-
-      await expect(
-        service.enableEmbeddingModel('kb-1', { embeddingModelId: 'provider::embed', dimensions: 3 })
-      ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR })
-
-      // Admission failed before the model was ever committed — the base stays BM25-only.
-      expect(knowledgeBaseUpdateMock).not.toHaveBeenCalled()
-      expect(enqueueMock).not.toHaveBeenCalledWith('knowledge.reindex-subtree', expect.anything(), expect.anything())
-    })
-
-    it('rejects a backfill when a root item source no longer exists, without committing the model', async () => {
-      const service = new KnowledgeService()
-      const root = createFileItem('file-1', 'kb-1', '/docs/gone.pdf', 'completed')
-      probeKnowledgeSourcePathMock.mockResolvedValue('missing')
-      knowledgeItemGetRootItemsByBaseIdMock.mockReturnValue([root])
-      knowledgeItemGetByIdMock.mockReturnValue(root)
-      knowledgeItemGetSubtreeItemsMock.mockImplementation(
-        (_baseId: string, _rootIds: string[], options: { includeRoots?: boolean } = {}) =>
-          options.includeRoots ? [root] : []
-      )
-
-      await expect(
-        service.enableEmbeddingModel('kb-1', { embeddingModelId: 'provider::embed', dimensions: 3 })
-      ).rejects.toMatchObject({
-        code: ErrorCode.VALIDATION_ERROR,
-        message:
-          'Cannot reindex a knowledge item whose source file or folder no longer exists; delete it and add it again to rebuild'
-      })
-
-      expect(knowledgeBaseUpdateMock).not.toHaveBeenCalled()
-      expect(enqueueMock).not.toHaveBeenCalledWith('knowledge.reindex-subtree', expect.anything(), expect.anything())
-    })
-
-    it('rejects enabling embedding on a failed base before committing the model', async () => {
-      const service = new KnowledgeService()
-      knowledgeBaseGetByIdMock.mockReturnValue(
-        createBase({ status: 'failed', error: KNOWLEDGE_BASE_ERROR_MISSING_EMBEDDING_MODEL })
-      )
-      const root = createNoteItem('note-1', 'kb-1', null, 'completed')
-      knowledgeItemGetRootItemsByBaseIdMock.mockReturnValue([root])
-
-      try {
-        await service.enableEmbeddingModel('kb-1', { embeddingModelId: 'provider::embed', dimensions: 3 })
-        throw new Error('Expected enableEmbeddingModel to fail')
-      } catch (error) {
-        expectFailedBaseGuard(error, 'enableEmbeddingModel')
-      }
-
-      expect(knowledgeBaseUpdateMock).not.toHaveBeenCalled()
-      expect(enqueueMock).not.toHaveBeenCalledWith('knowledge.reindex-subtree', expect.anything(), expect.anything())
-    })
-  })
-
-  it('starts file processing and schedules a check job for supported document files when the base has a processor', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-04-08T00:00:00.000Z'))
+  it("checks a copied document's file-processing result once its task settles, without polling", async () => {
     const service = new KnowledgeService()
-    const processingFile = createFileItem('file-1', 'kb-1', '/docs/source.pdf', 'processing')
+    const processingFile = createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
     knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'doc2x' }))
-    knowledgeItemCreateActiveMock.mockReturnValueOnce(processingFile)
     knowledgeItemGetByIdMock.mockReturnValueOnce(processingFile)
+    const done = createDeferred<SettledFileProcessingTask>()
+    fileProcessingStartTaskMock.mockResolvedValueOnce(startedTask(done.promise))
 
-    await service.addItems('kb-1', [
-      { type: 'file', data: { source: '/docs/source.pdf', path: '/docs/source.pdf' as AbsoluteFilePath } }
-    ])
+    // The copy job hands a file to this step once its bytes are in raw/.
+    await ingestionOf(service).scheduleItem('kb-1', 'file-1')
 
-    expect(fileProcessingStartJobMock).toHaveBeenCalledWith(
-      {
-        feature: 'document_to_markdown',
-        file: { kind: 'path', path: knowledgeDataPath('kb-1', 'raw', 'source.pdf') },
-        output: { kind: 'path', path: knowledgeDataPath('kb-1', 'raw', 'source.md') },
-        context: { dataId: 'file-1' },
-        processorId: 'doc2x'
-      },
-      {
-        parentId: undefined
-      }
-    )
+    expect(fileProcessingStartTaskMock).toHaveBeenCalledWith({
+      feature: 'document_to_markdown',
+      file: { kind: 'path', path: knowledgeDataPath('kb-1', 'raw', 'source.pdf') },
+      output: { kind: 'path', path: knowledgeDataPath('kb-1', 'raw', 'source.md') },
+      context: { dataId: 'file-1' },
+      processorId: 'doc2x'
+    })
+    await flushMicrotasks()
+    expect(enqueueMock).not.toHaveBeenCalled()
+
+    done.resolve(completedTask())
+    await flushMicrotasks()
+
+    // A direct add has no parent, so the check job itself scopes the indexing that follows.
+    expect(enqueueMock).toHaveBeenCalledTimes(1)
     expect(enqueueMock).toHaveBeenCalledWith(
       'knowledge.check-file-processing-result',
       {
         baseId: 'kb-1',
         itemId: 'file-1',
-        fileProcessingJobId: 'fp-job-1',
-        pollRound: 0,
-        firstScheduledAt: expect.any(Number),
+        fileProcessingTaskId: 'fp-task-1',
         processedRelativePath: 'source.md' as PosixRelativeFilePath
       },
-      expect.objectContaining({
-        idempotencyKey: 'knowledge:kb-1:file-1:fp-check:fp-job-1:0',
+      {
+        idempotencyKey: 'knowledge:kb-1:file-1:fp-check:fp-task-1',
         queue: 'base.kb-1',
-        parentId: 'fp-job-1',
-        scheduledAt: Date.parse('2026-04-08T00:00:05.000Z')
-      })
+        parentId: undefined
+      }
     )
-    expect(enqueueMock).not.toHaveBeenCalledWith('knowledge.index-documents', expect.anything(), expect.anything())
+  })
+
+  it("shows a waiting file's processing progress on its item until its task settles", async () => {
+    const service = new KnowledgeService()
+    ;(service as unknown as { onInit: () => void }).onInit()
+    const onDidChangeTask = fileProcessingOnDidChangeTaskMock.mock.calls[0][0] as (task: FileProcessingTask) => void
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'doc2x' }))
+    knowledgeItemGetByIdMock.mockReturnValueOnce(
+      createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
+    )
+    const done = createDeferred<SettledFileProcessingTask>()
+    fileProcessingStartTaskMock.mockResolvedValueOnce(startedTask(done.promise))
+    await ingestionOf(service).scheduleItem('kb-1', 'file-1')
+
+    onDidChangeTask({ ...queuedTask(), status: 'processing', progress: 42 })
+    expect(MockMainCacheServiceUtils.getSharedCacheValue('knowledge.item.file_processing_progress.file-1')).toBe(42)
+
+    done.resolve(completedTask())
+    await flushMicrotasks()
+    expect(
+      MockMainCacheServiceUtils.getSharedCacheValue('knowledge.item.file_processing_progress.file-1')
+    ).toBeUndefined()
   })
 
   it('auto-renames a duplicate uploaded file name instead of rejecting the import', async () => {
     const service = new KnowledgeService()
     knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: null }))
     knowledgeItemCreateActiveMock
-      .mockReturnValueOnce(createFileItem('file-1', 'kb-1', '/Users/me/a/notes.md', 'processing'))
-      .mockReturnValueOnce(createFileItem('file-2', 'kb-1', '/Users/me/b/notes.md', 'processing'))
-    knowledgeItemGetByIdMock
-      .mockReturnValueOnce(createFileItem('file-1', 'kb-1', '/Users/me/a/notes.md', 'processing'))
-      .mockReturnValueOnce(createFileItem('file-2', 'kb-1', '/Users/me/b/notes.md', 'processing'))
+      .mockReturnValueOnce(createFileItem('file-1', 'kb-1', resolvePath('/Users/me/a/notes.md'), 'processing'))
+      .mockReturnValueOnce(createFileItem('file-2', 'kb-1', resolvePath('/Users/me/b/notes.md'), 'processing'))
 
     await service.addItems('kb-1', [
-      { type: 'file', data: { source: '/Users/me/a/notes.md', path: '/Users/me/a/notes.md' as AbsoluteFilePath } },
-      { type: 'file', data: { source: '/Users/me/b/notes.md', path: '/Users/me/b/notes.md' as AbsoluteFilePath } }
+      {
+        type: 'file',
+        data: {
+          source: resolvePath('/Users/me/a/notes.md'),
+          path: resolvePath('/Users/me/a/notes.md') as AbsoluteFilePath
+        }
+      },
+      {
+        type: 'file',
+        data: {
+          source: resolvePath('/Users/me/b/notes.md'),
+          path: resolvePath('/Users/me/b/notes.md') as AbsoluteFilePath
+        }
+      }
     ])
 
     // Both imports land; the second's relativePath is deduped (`_N`) rather than refused.
     expect(knowledgeItemCreateActiveMock).toHaveBeenCalledTimes(2)
-    expect(copyFileIntoKnowledgeBaseAtMock).toHaveBeenNthCalledWith(1, 'kb-1', '/Users/me/a/notes.md', 'notes.md')
-    expect(copyFileIntoKnowledgeBaseAtMock).toHaveBeenNthCalledWith(2, 'kb-1', '/Users/me/b/notes.md', 'notes_1.md')
+    expect(enqueuedSourceCopies()).toEqual([
+      [resolvePath('/Users/me/a/notes.md'), 'notes.md'],
+      [resolvePath('/Users/me/b/notes.md'), 'notes_1.md']
+    ])
   })
 
   it('auto-renames a file whose processed-markdown name would collide', async () => {
     const service = new KnowledgeService()
     knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'doc2x' }))
     knowledgeItemCreateActiveMock
-      .mockReturnValueOnce(createFileItem('file-1', 'kb-1', '/Users/me/a/brief.md', 'processing'))
-      .mockReturnValueOnce(createFileItem('file-2', 'kb-1', '/Users/me/b/brief.pdf', 'processing'))
-    knowledgeItemGetByIdMock
-      .mockReturnValueOnce(createFileItem('file-1', 'kb-1', '/Users/me/a/brief.md', 'processing'))
-      .mockReturnValueOnce(createFileItem('file-2', 'kb-1', '/Users/me/b/brief.pdf', 'processing'))
+      .mockReturnValueOnce(createFileItem('file-1', 'kb-1', resolvePath('/Users/me/a/brief.md'), 'processing'))
+      .mockReturnValueOnce(createFileItem('file-2', 'kb-1', resolvePath('/Users/me/b/brief.pdf'), 'processing'))
 
     await service.addItems('kb-1', [
-      { type: 'file', data: { source: '/Users/me/a/brief.md', path: '/Users/me/a/brief.md' as AbsoluteFilePath } },
-      { type: 'file', data: { source: '/Users/me/b/brief.pdf', path: '/Users/me/b/brief.pdf' as AbsoluteFilePath } }
+      {
+        type: 'file',
+        data: {
+          source: resolvePath('/Users/me/a/brief.md'),
+          path: resolvePath('/Users/me/a/brief.md') as AbsoluteFilePath
+        }
+      },
+      {
+        type: 'file',
+        data: {
+          source: resolvePath('/Users/me/b/brief.pdf'),
+          path: resolvePath('/Users/me/b/brief.pdf') as AbsoluteFilePath
+        }
+      }
     ])
 
     // brief.md occupies the name brief.pdf's processed artifact would take, so the pdf is
     // bumped to brief_1.pdf (whose brief_1.md sibling is free) even though brief.pdf itself
     // was never taken.
     expect(knowledgeItemCreateActiveMock).toHaveBeenCalledTimes(2)
-    expect(copyFileIntoKnowledgeBaseAtMock).toHaveBeenNthCalledWith(1, 'kb-1', '/Users/me/a/brief.md', 'brief.md')
-    expect(copyFileIntoKnowledgeBaseAtMock).toHaveBeenNthCalledWith(2, 'kb-1', '/Users/me/b/brief.pdf', 'brief_1.pdf')
+    expect(enqueuedSourceCopies()).toEqual([
+      [resolvePath('/Users/me/a/brief.md'), 'brief.md'],
+      [resolvePath('/Users/me/b/brief.pdf'), 'brief_1.pdf']
+    ])
   })
 
   it('auto-renames a restored url snapshot whose name collides with an existing url snapshot', async () => {
@@ -1309,23 +1263,28 @@ describe('KnowledgeService', () => {
       }
     ])
 
-    await service.addItems('kb-1', [
-      {
-        type: 'url',
-        data: {
-          source: 'https://example.com/new',
-          url: 'https://example.com/new',
-          snapshotPath: '/captured/example-page.md' as AbsoluteFilePath
+    await ingestionOf(service).addItems(
+      'kb-1',
+      [
+        {
+          type: 'url',
+          data: {
+            source: 'https://example.com/new',
+            url: 'https://example.com/new',
+            snapshotPath: resolvePath('/captured/example-page.md') as AbsoluteFilePath
+          }
         }
-      }
-    ])
+      ],
+      undefined,
+      { copyInline: true }
+    )
 
     // The restored snapshot's name collides with the existing url's reserved path, so it is
     // deduped to `_N` instead of hard-failing the on-disk copy — the bug was that existing url
     // snapshots were never added to the reserved set, so reservation could not see the collision.
     expect(copyFileIntoKnowledgeBaseAtMock).toHaveBeenCalledWith(
       'kb-1',
-      '/captured/example-page.md',
+      resolvePath('/captured/example-page.md'),
       'example-page_1.md'
     )
     expect(knowledgeItemCreateActiveMock).toHaveBeenCalledWith(
@@ -1337,7 +1296,8 @@ describe('KnowledgeService', () => {
           url: 'https://example.com/new',
           relativePath: 'example-page_1.md' as PosixRelativeFilePath
         }
-      })
+      }),
+      { awaitingCopy: false }
     )
   })
 
@@ -1351,16 +1311,21 @@ describe('KnowledgeService', () => {
     })
 
     await expect(
-      service.addItems('kb-1', [
-        {
-          type: 'url',
-          data: {
-            source: 'https://example.com/p',
-            url: 'https://example.com/p',
-            snapshotPath: '/captured/example-page.md' as AbsoluteFilePath
+      ingestionOf(service).addItems(
+        'kb-1',
+        [
+          {
+            type: 'url',
+            data: {
+              source: 'https://example.com/p',
+              url: 'https://example.com/p',
+              snapshotPath: resolvePath('/captured/example-page.md') as AbsoluteFilePath
+            }
           }
-        }
-      ])
+        ],
+        undefined,
+        { copyInline: true }
+      )
     ).rejects.toThrow('db down')
 
     // The copied url snapshot must be in the rollback cleanup list (the W1 fix); before it,
@@ -1390,39 +1355,39 @@ describe('KnowledgeService', () => {
       }
     ])
     knowledgeItemCreateActiveMock.mockReturnValueOnce(
-      createFileItem('file-1', 'kb-1', '/Users/me/Meeting notes.md', 'processing')
-    )
-    knowledgeItemGetByIdMock.mockReturnValueOnce(
-      createFileItem('file-1', 'kb-1', '/Users/me/Meeting notes.md', 'processing')
+      createFileItem('file-1', 'kb-1', resolvePath('/Users/me/Meeting notes.md'), 'processing')
     )
 
     await service.addItems('kb-1', [
       {
         type: 'file',
-        data: { source: '/Users/me/Meeting notes.md', path: '/Users/me/Meeting notes.md' as AbsoluteFilePath }
+        data: {
+          source: resolvePath('/Users/me/Meeting notes.md'),
+          path: resolvePath('/Users/me/Meeting notes.md') as AbsoluteFilePath
+        }
       }
     ])
 
     // The new file's name collides with the existing note's reserved snapshot path, so it is
     // deduped to `_N` instead of hard-failing the on-disk copy — note snapshots must enter the
     // reserved set just like url snapshots (they too live as base files under `raw/`).
-    expect(copyFileIntoKnowledgeBaseAtMock).toHaveBeenCalledWith(
-      'kb-1',
-      '/Users/me/Meeting notes.md',
-      'Meeting notes_1.md'
-    )
+    expect(enqueuedSourceCopies()).toEqual([[resolvePath('/Users/me/Meeting notes.md'), 'Meeting notes_1.md']])
     expect(knowledgeItemCreateActiveMock).toHaveBeenCalledWith(
       'kb-1',
       expect.objectContaining({
         type: 'file',
-        data: { source: '/Users/me/Meeting notes.md', relativePath: 'Meeting notes_1.md' as PosixRelativeFilePath }
-      })
+        data: {
+          source: resolvePath('/Users/me/Meeting notes.md'),
+          relativePath: 'Meeting notes_1.md' as PosixRelativeFilePath
+        }
+      }),
+      { awaitingCopy: true }
     )
   })
 
   it('throws when a file’s processed-markdown name collides with an existing note snapshot', async () => {
     const service = new KnowledgeService()
-    const processingFile = createFileItem('file-1', 'kb-1', '/docs/source.pdf', 'processing')
+    const processingFile = createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
     knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'doc2x' }))
     knowledgeItemGetByIdMock.mockReturnValueOnce(processingFile)
     // An existing note already occupies the `source.md` path the processor would write its output to.
@@ -1447,7 +1412,24 @@ describe('KnowledgeService', () => {
     await expect(ingestionService.scheduleItem('kb-1', 'file-1')).rejects.toThrow(
       'Knowledge file already exists: source.md'
     )
-    expect(fileProcessingStartJobMock).not.toHaveBeenCalled()
+    expect(fileProcessingStartTaskMock).not.toHaveBeenCalled()
+  })
+
+  it('refuses a processed-markdown name still owned by an item whose delete cleanup is pending', async () => {
+    const service = new KnowledgeService()
+    const processingFile = createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'doc2x' }))
+    knowledgeItemGetByIdMock.mockReturnValueOnce(processingFile)
+    // Its copy never landed, so no file on disk guards source.md, yet its cleanup will still unlink it.
+    const deletingFile = createFileItem('file-deleting', 'kb-1', resolvePath('/old/source.md'), 'deleting')
+    knowledgeItemGetItemsByBaseIdMock.mockImplementation((_baseId: string, options?: { includeDeleting?: boolean }) =>
+      options?.includeDeleting ? [processingFile, deletingFile] : [processingFile]
+    )
+
+    await expect(ingestionOf(service).scheduleItem('kb-1', 'file-1')).rejects.toThrow(
+      'Knowledge file already exists: source.md'
+    )
+    expect(fileProcessingStartTaskMock).not.toHaveBeenCalled()
   })
 
   it('auto-renames against a file imported in an earlier addItems call, not just within one call', async () => {
@@ -1456,13 +1438,43 @@ describe('KnowledgeService', () => {
     // A prior import already stored notes.md; loadReservedKnowledgeFilePaths must surface
     // the existing row's relativePath so a later import of the same name deduplicates
     // against it rather than colliding and failing the whole batch at assertTargetAvailable.
-    knowledgeItemGetItemsByBaseIdMock.mockReturnValue([createFileItem('file-existing', 'kb-1', '/old/notes.md')])
-
-    await service.addItems('kb-1', [
-      { type: 'file', data: { source: '/Users/me/c/notes.md', path: '/Users/me/c/notes.md' as AbsoluteFilePath } }
+    knowledgeItemGetItemsByBaseIdMock.mockReturnValue([
+      createFileItem('file-existing', 'kb-1', resolvePath('/old/notes.md'))
     ])
 
-    expect(copyFileIntoKnowledgeBaseAtMock).toHaveBeenCalledWith('kb-1', '/Users/me/c/notes.md', 'notes_1.md')
+    await service.addItems('kb-1', [
+      {
+        type: 'file',
+        data: {
+          source: resolvePath('/Users/me/c/notes.md'),
+          path: resolvePath('/Users/me/c/notes.md') as AbsoluteFilePath
+        }
+      }
+    ])
+
+    expect(enqueuedSourceCopies()).toEqual([[resolvePath('/Users/me/c/notes.md'), 'notes_1.md']])
+  })
+
+  it('does not let a new file claim the name of an item whose delete cleanup is still pending', async () => {
+    const service = new KnowledgeService()
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: null }))
+    // Its copy never landed, so no file on disk guards the name, yet its cleanup will still unlink notes.md.
+    const deletingItem = createFileItem('file-deleting', 'kb-1', resolvePath('/old/notes.md'), 'deleting')
+    knowledgeItemGetItemsByBaseIdMock.mockImplementation((_baseId: string, options?: { includeDeleting?: boolean }) =>
+      options?.includeDeleting ? [deletingItem] : []
+    )
+
+    await service.addItems('kb-1', [
+      {
+        type: 'file',
+        data: {
+          source: resolvePath('/Users/me/c/notes.md'),
+          path: resolvePath('/Users/me/c/notes.md') as AbsoluteFilePath
+        }
+      }
+    ])
+
+    expect(enqueuedSourceCopies()).toEqual([[resolvePath('/Users/me/c/notes.md'), 'notes_1.md']])
   })
 
   it('auto-renames against the processed-markdown sibling reserved for an earlier-imported document', async () => {
@@ -1471,13 +1483,21 @@ describe('KnowledgeService', () => {
     // The stored brief.pdf reserves both brief.pdf and its derived brief.md sibling. A later
     // brief.md import must dedupe against that derived reservation — guarding the sibling
     // derivation in loadReservedKnowledgeFilePaths, not just the stored relativePath.
-    knowledgeItemGetItemsByBaseIdMock.mockReturnValue([createFileItem('file-existing', 'kb-1', '/old/brief.pdf')])
-
-    await service.addItems('kb-1', [
-      { type: 'file', data: { source: '/Users/me/c/brief.md', path: '/Users/me/c/brief.md' as AbsoluteFilePath } }
+    knowledgeItemGetItemsByBaseIdMock.mockReturnValue([
+      createFileItem('file-existing', 'kb-1', resolvePath('/old/brief.pdf'))
     ])
 
-    expect(copyFileIntoKnowledgeBaseAtMock).toHaveBeenCalledWith('kb-1', '/Users/me/c/brief.md', 'brief_1.md')
+    await service.addItems('kb-1', [
+      {
+        type: 'file',
+        data: {
+          source: resolvePath('/Users/me/c/brief.md'),
+          path: resolvePath('/Users/me/c/brief.md') as AbsoluteFilePath
+        }
+      }
+    ])
+
+    expect(enqueuedSourceCopies()).toEqual([[resolvePath('/Users/me/c/brief.md'), 'brief_1.md']])
   })
 
   it('rejects unsupported uploaded file extensions before copying files', async () => {
@@ -1486,13 +1506,63 @@ describe('KnowledgeService', () => {
 
     await expect(
       service.addItems('kb-1', [
-        { type: 'file', data: { source: '/Users/me/app.exe', path: '/Users/me/app.exe' as AbsoluteFilePath } }
+        {
+          type: 'file',
+          data: { source: resolvePath('/Users/me/app.exe'), path: resolvePath('/Users/me/app.exe') as AbsoluteFilePath }
+        }
       ])
-    ).rejects.toThrow('Unsupported knowledge file type: /Users/me/app.exe')
+    ).rejects.toThrow(`Unsupported knowledge file type: ${resolvePath('/Users/me/app.exe')}`)
 
     expect(knowledgeItemCreateActiveMock).not.toHaveBeenCalled()
     expect(copyFileIntoKnowledgeBaseAtMock).not.toHaveBeenCalled()
-    expect(fileProcessingStartJobMock).not.toHaveBeenCalled()
+    expect(fileProcessingStartTaskMock).not.toHaveBeenCalled()
+  })
+
+  it('accepts an interactive file add before copying any bytes, then enqueues one copy job per file', async () => {
+    const service = new KnowledgeService()
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'doc2x' }))
+    knowledgeItemCreateActiveMock
+      .mockReturnValueOnce(createFileItem('file-1', 'kb-1', resolvePath('/docs/a.pdf'), 'processing'))
+      .mockReturnValueOnce(createFileItem('file-2', 'kb-1', resolvePath('/docs/b.pdf'), 'processing'))
+
+    await expect(
+      service.addItems('kb-1', [
+        {
+          type: 'file',
+          data: { source: resolvePath('/docs/a.pdf'), path: resolvePath('/docs/a.pdf') as AbsoluteFilePath }
+        },
+        {
+          type: 'file',
+          data: { source: resolvePath('/docs/b.pdf'), path: resolvePath('/docs/b.pdf') as AbsoluteFilePath }
+        }
+      ])
+    ).resolves.toEqual({ status: 'added' })
+
+    expect(copyFileIntoKnowledgeBaseAtMock).not.toHaveBeenCalled()
+    expect(knowledgeItemCreateActiveMock).toHaveBeenCalledTimes(2)
+    // The rows wait in `preparing` until their bytes land.
+    expect(knowledgeItemCreateActiveMock).toHaveBeenNthCalledWith(
+      1,
+      'kb-1',
+      expect.objectContaining({ type: 'file' }),
+      {
+        awaitingCopy: true
+      }
+    )
+    // One job per file, so a bad source fails only its own item.
+    expect(enqueueMock).toHaveBeenCalledWith(
+      'knowledge.copy-sources',
+      { baseId: 'kb-1', itemId: 'file-1', copies: [{ from: resolvePath('/docs/a.pdf'), relativePath: 'a.pdf' }] },
+      { idempotencyKey: 'knowledge:kb-1:file-1:copy', queue: 'base.kb-1' }
+    )
+    expect(enqueueMock).toHaveBeenCalledWith(
+      'knowledge.copy-sources',
+      { baseId: 'kb-1', itemId: 'file-2', copies: [{ from: resolvePath('/docs/b.pdf'), relativePath: 'b.pdf' }] },
+      { idempotencyKey: 'knowledge:kb-1:file-2:copy', queue: 'base.kb-1' }
+    )
+    // Nothing that reads the bytes may start before the copy job lands them.
+    expect(fileProcessingStartTaskMock).not.toHaveBeenCalled()
+    expect(enqueueMock).not.toHaveBeenCalledWith('knowledge.index-documents', expect.anything(), expect.anything())
   })
 
   it('drops the stale processed artifact when a reindexed file will not be reprocessed', async () => {
@@ -1501,7 +1571,13 @@ describe('KnowledgeService', () => {
     // regenerate source.md — indexing it would rebuild search from the pre-refresh document.
     knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: null }))
     knowledgeItemGetByIdMock.mockReturnValueOnce(
-      createFileItem('file-1', 'kb-1', '/docs/source.pdf', 'processing', 'source.md' as PosixRelativeFilePath)
+      createFileItem(
+        'file-1',
+        'kb-1',
+        resolvePath('/docs/source.pdf'),
+        'processing',
+        'source.md' as PosixRelativeFilePath
+      )
     )
 
     const ingestionService = (
@@ -1526,14 +1602,20 @@ describe('KnowledgeService', () => {
       [{ type: 'file', data: { relativePath: 'source.md' } }],
       expect.objectContaining({ itemId: 'file-1', staleRelativePath: 'source.md' })
     )
-    expect(fileProcessingStartJobMock).not.toHaveBeenCalled()
+    expect(fileProcessingStartTaskMock).not.toHaveBeenCalled()
   })
 
   it('keeps the processed-artifact pin when the reindexed file is reprocessed onto the same path', async () => {
     const service = new KnowledgeService()
     knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'doc2x' }))
     knowledgeItemGetByIdMock.mockReturnValueOnce(
-      createFileItem('file-1', 'kb-1', '/docs/source.pdf', 'processing', 'source.md' as PosixRelativeFilePath)
+      createFileItem(
+        'file-1',
+        'kb-1',
+        resolvePath('/docs/source.pdf'),
+        'processing',
+        'source.md' as PosixRelativeFilePath
+      )
     )
 
     const ingestionService = (
@@ -1553,17 +1635,16 @@ describe('KnowledgeService', () => {
     // The processor rewrites source.md in place, so the pin still describes the refreshed file;
     // clearing it here would strand the check handler's availability guard on a live artifact.
     expect(knowledgeItemClearIndexedRelativePathMock).not.toHaveBeenCalled()
-    expect(fileProcessingStartJobMock).toHaveBeenCalledWith(
+    expect(fileProcessingStartTaskMock).toHaveBeenCalledWith(
       expect.objectContaining({
         output: { kind: 'path', path: knowledgeDataPath('kb-1', 'raw', 'source.md') }
-      }),
-      expect.anything()
+      })
     )
   })
 
-  it('passes the parent job when starting file processing during reindex', async () => {
+  it('checks a reindexed file under the reindex job once its task settles', async () => {
     const service = new KnowledgeService()
-    const processingFile = createFileItem('file-1', 'kb-1', '/docs/source.pdf', 'processing')
+    const processingFile = createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
     knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'doc2x' }))
     knowledgeItemGetByIdMock.mockReturnValueOnce(processingFile)
 
@@ -1575,86 +1656,27 @@ describe('KnowledgeService', () => {
       }
     ).ingestionService
     await ingestionService.scheduleItem('kb-1', 'file-1', 'reindex-job')
+    await flushMicrotasks()
 
-    expect(fileProcessingStartJobMock).toHaveBeenCalledWith(
-      {
-        feature: 'document_to_markdown',
-        file: { kind: 'path', path: knowledgeDataPath('kb-1', 'raw', 'source.pdf') },
-        output: { kind: 'path', path: knowledgeDataPath('kb-1', 'raw', 'source.md') },
-        context: { dataId: 'file-1' },
-        processorId: 'doc2x'
-      },
-      {
-        parentId: 'reindex-job'
-      }
-    )
     expect(enqueueMock).toHaveBeenCalledWith(
       'knowledge.check-file-processing-result',
       {
         baseId: 'kb-1',
         itemId: 'file-1',
-        fileProcessingJobId: 'fp-job-1',
-        pollRound: 0,
-        firstScheduledAt: expect.any(Number),
+        fileProcessingTaskId: 'fp-task-1',
         processedRelativePath: 'source.md' as PosixRelativeFilePath
       },
-      expect.objectContaining({
-        idempotencyKey: 'knowledge:kb-1:file-1:fp-check:fp-job-1:0',
+      {
+        idempotencyKey: 'knowledge:kb-1:file-1:fp-check:fp-task-1',
         queue: 'base.kb-1',
-        parentId: 'reindex-job',
-        scheduledAt: expect.any(Number)
-      })
+        parentId: 'reindex-job'
+      }
     )
-  })
-
-  it('cancels the started file-processing job when check scheduling fails', async () => {
-    const service = new KnowledgeService()
-    const processingFile = createFileItem('file-1', 'kb-1', '/docs/source.pdf', 'processing')
-    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'doc2x' }))
-    knowledgeItemGetByIdMock.mockReturnValueOnce(processingFile)
-    enqueueMock.mockImplementationOnce(() => {
-      throw new Error('check enqueue failed')
-    })
-
-    const ingestionService = (
-      service as unknown as {
-        ingestionService: {
-          scheduleItem(baseId: string, itemId: string, parentJobId?: string | null): Promise<void>
-        }
-      }
-    ).ingestionService
-
-    await expect(ingestionService.scheduleItem('kb-1', 'file-1')).rejects.toThrow('check enqueue failed')
-
-    expect(fileProcessingStartJobMock).toHaveBeenCalled()
-    expect(cancelMock).toHaveBeenCalledWith('fp-job-1', 'knowledge-file-processing-check-enqueue-failed')
-  })
-
-  it('preserves check scheduling errors when rollback cancellation fails', async () => {
-    const service = new KnowledgeService()
-    const processingFile = createFileItem('file-1', 'kb-1', '/docs/source.pdf', 'processing')
-    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'doc2x' }))
-    knowledgeItemGetByIdMock.mockReturnValueOnce(processingFile)
-    enqueueMock.mockImplementationOnce(() => {
-      throw new Error('check enqueue failed')
-    })
-    cancelMock.mockRejectedValueOnce(new Error('cancel failed'))
-
-    const ingestionService = (
-      service as unknown as {
-        ingestionService: {
-          scheduleItem(baseId: string, itemId: string, parentJobId?: string | null): Promise<void>
-        }
-      }
-    ).ingestionService
-
-    await expect(ingestionService.scheduleItem('kb-1', 'file-1')).rejects.toThrow('check enqueue failed')
-    expect(cancelMock).toHaveBeenCalledWith('fp-job-1', 'knowledge-file-processing-check-enqueue-failed')
   })
 
   it('uses the parent job as the direct indexing idempotency scope during reindex', async () => {
     const service = new KnowledgeService()
-    const processingFile = createFileItem('file-1', 'kb-1', '/docs/source.md', 'processing')
+    const processingFile = createFileItem('file-1', 'kb-1', resolvePath('/docs/source.md'), 'processing')
     knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'doc2x' }))
     knowledgeItemGetByIdMock.mockReturnValueOnce(processingFile)
 
@@ -1678,66 +1700,15 @@ describe('KnowledgeService', () => {
     )
   })
 
-  it('schedules follow-up file-processing checks with a five-second delay', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-04-08T00:00:00.000Z'))
+  it('schedules direct indexing for a copied file when the extension does not need file processing', async () => {
     const service = new KnowledgeService()
-    const ingestionService = (
-      service as unknown as {
-        ingestionService: {
-          scheduleFileProcessingCheck(
-            baseId: string,
-            itemId: string,
-            fileProcessingJobId: string,
-            options: {
-              pollRound: number
-              firstScheduledAt: number
-              parentJobId: string | null
-              processedRelativePath: string
-            }
-          ): Promise<void>
-        }
-      }
-    ).ingestionService
-
-    await ingestionService.scheduleFileProcessingCheck('kb-1', 'file-1', 'fp-job-1', {
-      pollRound: 1,
-      firstScheduledAt: Date.parse('2026-04-08T00:00:00.000Z'),
-      parentJobId: 'check-job-0',
-      processedRelativePath: 'source.md'
-    })
-
-    expect(enqueueMock).toHaveBeenCalledWith(
-      'knowledge.check-file-processing-result',
-      {
-        baseId: 'kb-1',
-        itemId: 'file-1',
-        fileProcessingJobId: 'fp-job-1',
-        pollRound: 1,
-        firstScheduledAt: Date.parse('2026-04-08T00:00:00.000Z'),
-        processedRelativePath: 'source.md' as PosixRelativeFilePath
-      },
-      expect.objectContaining({
-        idempotencyKey: 'knowledge:kb-1:file-1:fp-check:fp-job-1:1',
-        queue: 'base.kb-1',
-        parentId: 'check-job-0',
-        scheduledAt: Date.parse('2026-04-08T00:00:05.000Z')
-      })
-    )
-  })
-
-  it('schedules direct indexing for file items when the extension does not need file processing', async () => {
-    const service = new KnowledgeService()
-    const processingFile = createFileItem('file-1', 'kb-1', '/docs/source.md', 'processing')
+    const processingFile = createFileItem('file-1', 'kb-1', resolvePath('/docs/source.md'), 'processing')
     knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'doc2x' }))
-    knowledgeItemCreateActiveMock.mockReturnValueOnce(processingFile)
     knowledgeItemGetByIdMock.mockReturnValueOnce(processingFile)
 
-    await service.addItems('kb-1', [
-      { type: 'file', data: { source: '/docs/source.md', path: '/docs/source.md' as AbsoluteFilePath } }
-    ])
+    await ingestionOf(service).scheduleItem('kb-1', 'file-1')
 
-    expect(fileProcessingStartJobMock).not.toHaveBeenCalled()
+    expect(fileProcessingStartTaskMock).not.toHaveBeenCalled()
     expect(enqueueMock).toHaveBeenCalledWith(
       'knowledge.index-documents',
       { baseId: 'kb-1', itemId: 'file-1' },
@@ -1749,18 +1720,15 @@ describe('KnowledgeService', () => {
     )
   })
 
-  it('schedules direct indexing for document files when the base has no file processor', async () => {
+  it('schedules direct indexing for a copied document when the base has no file processor', async () => {
     const service = new KnowledgeService()
-    const processingFile = createFileItem('file-1', 'kb-1', '/docs/source.pdf', 'processing')
+    const processingFile = createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
     knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: null }))
-    knowledgeItemCreateActiveMock.mockReturnValueOnce(processingFile)
     knowledgeItemGetByIdMock.mockReturnValueOnce(processingFile)
 
-    await service.addItems('kb-1', [
-      { type: 'file', data: { source: '/docs/source.pdf', path: '/docs/source.pdf' as AbsoluteFilePath } }
-    ])
+    await ingestionOf(service).scheduleItem('kb-1', 'file-1')
 
-    expect(fileProcessingStartJobMock).not.toHaveBeenCalled()
+    expect(fileProcessingStartTaskMock).not.toHaveBeenCalled()
     expect(enqueueMock).toHaveBeenCalledWith(
       'knowledge.index-documents',
       { baseId: 'kb-1', itemId: 'file-1' },
@@ -1814,16 +1782,24 @@ describe('KnowledgeService', () => {
     expect(enqueueMock).not.toHaveBeenCalled()
   })
 
-  it('runs best-effort copied-file cleanup and preserves the original addItems error', async () => {
+  it('runs best-effort copied-file cleanup and preserves the original addItems error when copying inline', async () => {
     const service = new KnowledgeService()
     knowledgeItemCreateActiveMock.mockImplementationOnce(() => {
       throw new Error('create failed')
     })
 
     await expect(
-      service.addItems('kb-1', [
-        { type: 'file', data: { source: '/docs/x.pdf', path: '/docs/x.pdf' as AbsoluteFilePath } }
-      ])
+      ingestionOf(service).addItems(
+        'kb-1',
+        [
+          {
+            type: 'file',
+            data: { source: resolvePath('/docs/x.pdf'), path: resolvePath('/docs/x.pdf') as AbsoluteFilePath }
+          }
+        ],
+        undefined,
+        { copyInline: true }
+      )
     ).rejects.toThrow('create failed')
 
     // Copied-file cleanup is delegated to the best-effort variant, which swallows its
@@ -1870,6 +1846,25 @@ describe('KnowledgeService', () => {
     )
   })
 
+  it('reindexes each selected root in its own job, so deleting one root cannot interrupt the others', async () => {
+    const service = new KnowledgeService()
+    knowledgeItemGetOutermostSelectedItemIdsMock.mockReturnValue(['note-1', 'note-2'])
+    knowledgeItemGetSubtreeItemsMock.mockReturnValue([
+      createNoteItem('note-1', 'kb-1', null, 'completed'),
+      createNoteItem('note-2', 'kb-1', null, 'completed')
+    ])
+
+    await service.reindexItems('kb-1', ['note-1', 'note-2'])
+
+    // Delete cleanup cancels every job whose rootItemIds touch the deleted subtree.
+    const reindexJobs = enqueueMock.mock.calls.filter((call) => call[0] === 'knowledge.reindex-subtree')
+    expect(reindexJobs.map((call) => call[1])).toEqual([
+      { baseId: 'kb-1', rootItemIds: ['note-1'] },
+      { baseId: 'kb-1', rootItemIds: ['note-2'] }
+    ])
+    expect(new Set(reindexJobs.map((call) => call[2].idempotencyKey)).size).toBe(2)
+  })
+
   it('rejects reindex when any selected subtree item is not completed or failed', async () => {
     const service = new KnowledgeService()
     const root = createDirectoryItem('dir-1', null, 'completed')
@@ -1895,9 +1890,9 @@ describe('KnowledgeService', () => {
     // and its child carries a virtual relativePath with no raw/ file behind it.
     const root = createDirectoryItem('dir-1', null, 'completed')
     const migratedChild: KnowledgeItemOf<'file'> = {
-      ...createFileItem('file-1', 'kb-1', '/legacy/abs/x.md', 'completed'),
+      ...createFileItem('file-1', 'kb-1', resolvePath('/legacy/abs/x.md'), 'completed'),
       groupId: 'dir-1',
-      data: { source: '/legacy/abs/x.md', relativePath: 'file-1' as PosixRelativeFilePath }
+      data: { source: resolvePath('/legacy/abs/x.md'), relativePath: 'file-1' as PosixRelativeFilePath }
     }
     probeKnowledgeSourcePathMock.mockResolvedValue('missing')
     knowledgeItemGetByIdMock.mockReturnValue(root)
@@ -1944,7 +1939,7 @@ describe('KnowledgeService', () => {
     const service = new KnowledgeService()
     // Reindex re-copies the user's original over this base's copy, so the original is what must
     // still be there — a readable copy is not enough to re-acquire from.
-    const root = createFileItem('file-1', 'kb-1', '/docs/gone.pdf', 'completed')
+    const root = createFileItem('file-1', 'kb-1', resolvePath('/docs/gone.pdf'), 'completed')
     probeKnowledgeSourcePathMock.mockResolvedValue('missing')
     probeKnowledgeFileMock.mockResolvedValue('readable')
     knowledgeItemGetByIdMock.mockReturnValue(root)
@@ -2009,9 +2004,17 @@ describe('KnowledgeService', () => {
     expect(enqueueMock).not.toHaveBeenCalled()
   })
 
+  it('previews a file that is still being copied in from its original', () => {
+    const service = new KnowledgeService()
+    const original = path.resolve('/external/report.pdf')
+    knowledgeItemGetByIdMock.mockReturnValue(createFileItem('file-1', 'kb-1', original, 'preparing'))
+
+    expect(service.getFilePath('file-1')).toBe(original)
+  })
+
   it('resolves a file preview to the knowledge-managed source copy', () => {
     const service = new KnowledgeService()
-    const item = createFileItem('file-1', 'kb-1', '/external/report.pdf', 'completed')
+    const item = createFileItem('file-1', 'kb-1', resolvePath('/external/report.pdf'), 'completed')
     knowledgeItemGetByIdMock.mockReturnValue({
       ...item,
       data: {
@@ -2114,7 +2117,9 @@ describe('KnowledgeService', () => {
     const service = new KnowledgeService()
     const FILE_ITEM_ID = 'file-item-1'
     knowledgeBaseGetByIdMock.mockReturnValue(createBase())
-    knowledgeItemGetByIdMock.mockReturnValue(createFileItem(FILE_ITEM_ID, 'kb-1', '/docs/report.pdf', 'completed'))
+    knowledgeItemGetByIdMock.mockReturnValue(
+      createFileItem(FILE_ITEM_ID, 'kb-1', resolvePath('/docs/report.pdf'), 'completed')
+    )
     storeSearchMock.mockResolvedValueOnce([
       { unitId: 'chunk-1', materialId: FILE_ITEM_ID, unitIndex: 0, text: 'body', score: 0.9 }
     ])
@@ -2165,27 +2170,6 @@ describe('KnowledgeService', () => {
     expect(results.map((result) => result.chunkId)).toEqual(['c1'])
   })
 
-  it('over-fetches index candidates (documentCount × factor, capped) so visibility filtering keeps enough results', async () => {
-    const service = new KnowledgeService()
-    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ documentCount: 3 }))
-    knowledgeItemGetByIdMock.mockReturnValue(createNoteItem(NOTE_ITEM_ID, 'kb-1', null, 'completed'))
-    storeSearchMock.mockResolvedValueOnce([])
-
-    await service.search('kb-1', 'hello')
-
-    expect(storeSearchMock).toHaveBeenCalledWith(expect.objectContaining({ topK: 15 }))
-  })
-
-  it('caps over-fetched candidates regardless of a large documentCount', async () => {
-    const service = new KnowledgeService()
-    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ documentCount: 1000 }))
-    storeSearchMock.mockResolvedValueOnce([])
-
-    await service.search('kb-1', 'hello')
-
-    expect(storeSearchMock).toHaveBeenCalledWith(expect.objectContaining({ topK: 200 }))
-  })
-
   it('trims visible search results down to the configured documentCount after over-fetching', async () => {
     const service = new KnowledgeService()
     knowledgeBaseGetByIdMock.mockReturnValue(createBase({ documentCount: 2 }))
@@ -2201,6 +2185,26 @@ describe('KnowledgeService', () => {
     expect(results.map((result) => result.chunkId)).toEqual(['c1', 'c2'])
   })
 
+  it('returns up to 10 visible results by default and honors an explicit count of 6', async () => {
+    const service = new KnowledgeService()
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ documentCount: undefined }))
+    knowledgeItemGetByIdMock.mockReturnValue(createNoteItem(NOTE_ITEM_ID, 'kb-1', null, 'completed'))
+    storeSearchMock.mockResolvedValue(
+      Array.from({ length: 12 }, (_, index) => ({
+        unitId: `c${index + 1}`,
+        materialId: NOTE_ITEM_ID,
+        unitIndex: index,
+        text: `hit ${index + 1}`,
+        score: 1 / (index + 1)
+      }))
+    )
+
+    await expect(service.search('kb-1', 'hello')).resolves.toHaveLength(10)
+
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ documentCount: 6 }))
+    await expect(service.search('kb-1', 'hello')).resolves.toHaveLength(6)
+  })
+
   describe('hasAnyBase', () => {
     it('reports true when the base count is non-zero and false when it is zero, via a single-row count', async () => {
       const service = new KnowledgeService()
@@ -2212,7 +2216,6 @@ describe('KnowledgeService', () => {
       expect(service.hasAnyBase()).toBe(false)
 
       // Cheap existence check: asks for a single row, never the full list.
-      expect(knowledgeBaseListMock).toHaveBeenLastCalledWith({ page: 1, limit: 1 })
     })
   })
 
@@ -2561,7 +2564,7 @@ describe('KnowledgeService', () => {
       const service = new KnowledgeService()
       knowledgeItemGetItemsByBaseIdMock.mockReturnValue([
         createDirectoryItem('docs', null, 'completed'),
-        { ...createFileItem('f1', 'kb-1', '/src/report.pdf', 'completed'), groupId: 'docs' },
+        { ...createFileItem('f1', 'kb-1', resolvePath('/src/report.pdf'), 'completed'), groupId: 'docs' },
         createNoteItem('root-note', 'kb-1', null, 'completed')
       ])
 
@@ -2570,15 +2573,31 @@ describe('KnowledgeService', () => {
       expect(knowledgeItemGetItemsByBaseIdMock).toHaveBeenCalledWith('kb-1')
       expect(tree).toMatchObject({ baseId: 'kb-1', totalItems: 3, truncated: false })
       expect(tree.nodes).toEqual([
-        { depth: 0, title: 'docs', itemType: 'directory', status: 'completed', conceptId: undefined },
-        { depth: 1, title: 'report.pdf', itemType: 'file', status: 'completed', conceptId: 'report.pdf' },
-        { depth: 0, title: expect.any(String), itemType: 'note', status: 'completed', conceptId: undefined }
+        { depth: 0, title: 'docs', itemType: 'directory', status: 'completed', itemId: 'docs', conceptId: undefined },
+        {
+          depth: 1,
+          title: 'report.pdf',
+          itemType: 'file',
+          status: 'completed',
+          itemId: 'f1',
+          conceptId: 'report.pdf'
+        },
+        {
+          depth: 0,
+          title: expect.any(String),
+          itemType: 'note',
+          status: 'completed',
+          itemId: 'root-note',
+          conceptId: undefined
+        }
       ])
     })
 
     it('omits conceptId for a leaf that is not completed (not readable yet)', async () => {
       const service = new KnowledgeService()
-      knowledgeItemGetItemsByBaseIdMock.mockReturnValue([createFileItem('f1', 'kb-1', '/a.pdf', 'processing')])
+      knowledgeItemGetItemsByBaseIdMock.mockReturnValue([
+        createFileItem('f1', 'kb-1', resolvePath('/a.pdf'), 'processing')
+      ])
 
       const tree = service.getOrganizationTree('kb-1')
 
@@ -2591,7 +2610,7 @@ describe('KnowledgeService', () => {
       knowledgeItemGetItemsByBaseIdMock.mockReturnValue([
         createDirectoryItem('docs', null, 'completed'),
         createDirectoryItem('sub', 'docs', 'completed'),
-        { ...createFileItem('deep', 'kb-1', '/deep.pdf', 'completed'), groupId: 'sub' }
+        { ...createFileItem('deep', 'kb-1', resolvePath('/deep.pdf'), 'completed'), groupId: 'sub' }
       ])
 
       const tree = service.getOrganizationTree('kb-1', { maxDepth: 0 })

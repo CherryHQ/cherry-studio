@@ -82,10 +82,11 @@ const NewMiniAppPanel: FC<Props> = ({ open, app, onClose }) => {
   }
 
   useEffect(() => {
+    if (!open) return
     revokePreviewObjectUrl()
     setStagedFile(null)
     setTab('site')
-    if (!open || !app) {
+    if (!app) {
       setName('')
       setUrl('')
       setLogo('')
@@ -195,7 +196,7 @@ const NewMiniAppPanel: FC<Props> = ({ open, app, onClose }) => {
           <div className="flex flex-col items-center gap-3">
             <button
               type="button"
-              className="rounded-md outline-none transition-opacity focus-visible:opacity-80"
+              className="rounded-[20%] transition-opacity focus-visible:opacity-80"
               onClick={() => fileInputRef.current?.click()}
               aria-label={t('settings.miniApps.custom.logo_upload_label')}>
               <MiniAppLogoAvatar logo={logoValue} size={64} alt="" />
@@ -289,7 +290,7 @@ const NewMiniAppPanel: FC<Props> = ({ open, app, onClose }) => {
                     <ExternalLink className="size-3.5" />
                   </Button>
                 </div>
-                <InstallMiniAppPicker onClose={handleClose} />
+                <InstallMiniAppPicker open={open} onClose={handleClose} />
               </TabsContent>
             )}
           </Tabs>

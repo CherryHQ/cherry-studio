@@ -8,14 +8,18 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import KnowledgeRowActionsMenu from '@renderer/pages/knowledge/components/KnowledgeRowActionsMenu'
-import { getKnowledgeItemFailureReason } from '@renderer/pages/knowledge/utils/error'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
+import { getKnowledgeItemFailureReason } from '@renderer/utils/knowledgeError'
 import { formatRelativeTime } from '@renderer/utils/time'
 import type { KnowledgeItem } from '@shared/data/types/knowledge'
 
 import { KNOWLEDGE_ITEM_ROW_GRID, knowledgeDataSourceCheckboxClassName } from './styles'
-import { type DataSourceStatusViewModel, dataSourceTypeDisplayConfig } from './utils/models'
+import {
+  type DataSourceStatusViewModel,
+  dataSourceTypeDisplayConfig,
+  resolveDataSourceStatusViewModel
+} from './utils/models'
 import { canReindexKnowledgeItem, toKnowledgeItemRowViewModel } from './utils/selectors'
 
 export interface KnowledgeItemRowProps {
@@ -37,6 +41,20 @@ export interface KnowledgeItemRowProps {
  */
 const KnowledgeItemEmbeddingProgress = ({ itemId }: { itemId: string }) => {
   const progress = useSharedCacheValue(`knowledge.item.embedding_progress.${itemId}` as const)
+  if (progress == null) {
+    return null
+  }
+  return ` ${progress}%`
+}
+
+/**
+ * Live " NN%" suffix for a row whose linked document processor is running (remote OCR /
+ * conversion). Mounted only while `item.status === 'processing'`; the main process mirrors the
+ * processor task's progress into the shared cache while the item waits on it and clears it once
+ * the task settles, so absence just means the conversion has not started.
+ */
+const KnowledgeItemFileProcessingProgress = ({ itemId }: { itemId: string }) => {
+  const progress = useSharedCacheValue(`knowledge.item.file_processing_progress.${itemId}` as const)
   if (progress == null) {
     return null
   }
@@ -100,6 +118,26 @@ const KnowledgeItemStatusBadge = ({
   return content
 }
 
+const DirectoryStatus = ({
+  itemId,
+  ...statusProps
+}: Parameters<typeof KnowledgeItemStatusBadge>[0] & { itemId: string }) => {
+  const { t } = useTranslation()
+  const blocked = useSharedCacheValue(`knowledge.item.reindex_blocked.${itemId}` as const)
+  if (!blocked) return <KnowledgeItemStatusBadge {...statusProps} />
+
+  const reason = t('knowledge.reindex.directory_blocked')
+  const status = resolveDataSourceStatusViewModel('failed')
+  return (
+    <div className="min-w-0">
+      <KnowledgeItemStatusBadge status={status} failureReason={reason} statusText={t(status.labelKey)} />
+      <div className="line-clamp-1 text-xs text-error" title={reason}>
+        {reason}
+      </div>
+    </div>
+  )
+}
+
 const KnowledgeItemRow = ({
   item,
   selected,
@@ -116,8 +154,7 @@ const KnowledgeItemRow = ({
   } = useTranslation()
   const { icon, status, title } = toKnowledgeItemRowViewModel(item, language)
   const Icon = icon.icon
-  // `failed` carries a reason code in `error` (e.g. a migrated folder whose vectors could not
-  // be migrated); surface it as the badge tooltip.
+  const Status = item.type === 'directory' ? DirectoryStatus : KnowledgeItemStatusBadge
   const failureReason = item.status === 'failed' ? getKnowledgeItemFailureReason(item, t) : null
   const canReindex = canReindexKnowledgeItem(item)
   const canViewChunks = item.status === 'completed'
@@ -215,8 +252,8 @@ const KnowledgeItemRow = ({
         onKeyDown={canActivate ? handleRowKeyDown : undefined}
         className={cn(
           KNOWLEDGE_ITEM_ROW_GRID,
-          'group/row rounded-md px-2.5 py-1.5 transition-colors',
-          canActivate && 'cursor-pointer focus-visible:bg-muted focus-visible:outline-none',
+          'group/row rounded-md px-2.5 py-1.5 transition-[color]',
+          canActivate && 'cursor-pointer focus-visible:bg-muted',
           // Match the navigator base rows: hover highlight for any row, solid selected background
           // for the checked one.
           selected ? 'bg-muted' : 'hover:bg-muted'
@@ -238,15 +275,21 @@ const KnowledgeItemRow = ({
           <span className="flex size-6 shrink-0 items-center justify-center rounded bg-background-subtle">
             <Icon className={cn('size-3.5', icon.iconClassName)} />
           </span>
-          <span className="min-w-0 flex-1 truncate text-sm text-foreground" title={fullTitle}>
-            {title}
-          </span>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-sm text-foreground" title={fullTitle}>
+              {title}
+            </span>
+            {item.status === 'failed' ? (
+              <span className="line-clamp-1 text-xs text-muted-foreground">{failureReason}</span>
+            ) : null}
+          </div>
         </div>
         <div role="gridcell" className="truncate text-xs text-muted-foreground">
           {typeLabel}
         </div>
         <div role="gridcell">
-          <KnowledgeItemStatusBadge
+          <Status
+            itemId={item.id}
             status={status}
             failureReason={failureReason}
             statusText={
@@ -255,6 +298,7 @@ const KnowledgeItemRow = ({
               ) : (
                 <>
                   {t(status.labelKey)}
+                  {item.status === 'processing' ? <KnowledgeItemFileProcessingProgress itemId={item.id} /> : null}
                   {item.status === 'embedding' ? <KnowledgeItemEmbeddingProgress itemId={item.id} /> : null}
                 </>
               )

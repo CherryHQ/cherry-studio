@@ -4,6 +4,8 @@ import type { AssistantTurnOptions, CherryMessagePart, CherryUIMessage } from '.
 import type { ServiceTierSelection, UniqueModelId } from '../../data/types/model'
 import type { ReasoningEffortOption } from '../../types/aiSdk'
 import type { SerializedError } from '../../types/error'
+import type { AbsoluteFilePath, FileType } from '../../types/file'
+import type { ExecutionId } from '../executionIdentity'
 
 export const aiStreamAdmissionReasons = {
   SINGLE_MODEL_REQUIRED: 'SINGLE_MODEL_REQUIRED',
@@ -31,6 +33,10 @@ export interface AiChatRequestBody extends AssistantTurnOptions {
   userMessageParts?: CherryMessagePart[]
   /** Uploaded file metadata. */
   files?: Array<{ id: string; name: string; type: string; size: number; url: string }>
+  /** Agent sessions: a busy session answers this input after its current work instead of steering it. */
+  followUp?: boolean
+  /** Temporary chats: the window shows this reply but cannot send another message, so inline UI is not offered. */
+  oneShot?: boolean
 }
 
 // ── Push payloads (Main → Renderer) ─────────────────────────────────
@@ -39,9 +45,13 @@ export interface AiChatRequestBody extends AssistantTurnOptions {
 export interface StreamChunkPayload {
   topicId: string
   /** Multi-model: source model that produced this chunk. Frontend demuxes by this plus anchorMessageId. */
-  executionId?: UniqueModelId
+  executionId?: ExecutionId
   /** Unique runtime attempt. Distinguishes repeated runs of the same model against the same row. */
   attemptId?: number
+  /** Last source chunk covered by this payload, monotonic within a managed execution attempt. */
+  sequence?: number
+  /** First source chunk in a coalesced live or replay payload, including a partially retained split delta. */
+  firstSequence?: number
   /** Assistant row this execution writes to. Disambiguates same-model chained turns. */
   anchorMessageId?: string
   chunk: UIMessageChunk
@@ -71,7 +81,7 @@ export type TopicStreamStatus =
  * a row (temporary topic).
  */
 export interface ActiveExecution {
-  executionId: UniqueModelId
+  executionId: ExecutionId
   /** Unique runtime attempt, monotonic within the Main-process lifetime; newer attempts have larger values. */
   attemptId: number
   anchorMessageId?: string
@@ -86,15 +96,26 @@ export interface ComposerChatTarget {
   mode: 'active-path' | 'reserved-branch'
 }
 
+/** Clone-safe composer attachment retained by the main-process follow-up queue. */
+export interface ComposerQueuedAttachment {
+  fileTokenSourceId: string
+  path?: AbsoluteFilePath
+  /** In-memory attachment bytes captured before the owning renderer can close. */
+  data?: Uint8Array
+  previewUrl?: string
+  name: string
+  origin_name: string
+  ext: string
+  size: number
+  type: FileType
+  composerFileKind?: 'pasted-text'
+}
+
 export interface ComposerQueuedMessagePayload {
   text: string
   userMessageParts: CherryMessagePart[]
-  /**
-   * Composer attachments held for this queued draft. Loosely typed here (the
-   * concrete `ComposerAttachment` lives in the renderer); main ignores it — only
-   * the renderer queue (re-edit/restore + send-time part build) reads it.
-   */
-  attachments?: Array<Record<string, unknown>>
+  /** Attachments held for this queued draft; main turns them into file parts at dispatch time. */
+  attachments?: ComposerQueuedAttachment[]
   /** Models selected by the composer model selector for this queued draft. */
   mentionedModels?: UniqueModelId[]
   /** Canonical reasoning selection captured with this queued draft. */
@@ -147,7 +168,9 @@ type AiStreamRegenerateTarget =
 /** Stream ended. */
 export interface StreamDonePayload {
   topicId: string
-  executionId?: UniqueModelId
+  /** Submitted Agent user row that owns this execution, including queued follow-ups. */
+  userMessageId?: string
+  executionId?: ExecutionId
   attemptId?: number
   /** Highest attempt owned by this topic lifecycle; attempts through it are terminal when isTopicDone is true. */
   topicAttemptWatermark?: number
@@ -159,8 +182,10 @@ export interface StreamDonePayload {
 /** Stream error. */
 export interface StreamErrorPayload {
   topicId: string
+  /** Submitted Agent user row that owns this execution, including queued follow-ups. */
+  userMessageId?: string
   /** Multi-model: which model's execution errored. */
-  executionId?: UniqueModelId
+  executionId?: ExecutionId
   attemptId?: number
   /** Highest attempt owned by this topic lifecycle; attempts through it are terminal when isTopicDone is true. */
   topicAttemptWatermark?: number
@@ -206,6 +231,12 @@ export type AiStreamOpenRequest = {
       serviceTier?: ServiceTierSelection
       /** Whether to request Fast processing for this turn. */
       fastMode?: boolean
+      /** Agent sessions: a busy session answers this input after its current work instead of steering it. */
+      followUp?: boolean
+      /** Temporary chats: the window shows this reply but cannot send another message, so inline UI is not offered. */
+      oneShot?: boolean
+      /** Agent sessions: replace this paused user input when the new attempt is saved. */
+      resendUnsentMessageId?: string
     }
   | ({
       /** Re-run the assistant under an existing user msg. */
@@ -241,9 +272,9 @@ export interface AiToolApprovalRespondRequest extends ApprovalDecision {
   anchorId?: string
 }
 
-export interface AiToolApprovalRespondResponse {
-  ok: boolean
-}
+export type AiToolApprovalRespondResponse =
+  | { ok: true; approved?: false }
+  | { ok: false; reason: 'undelivered' | 'rejected' }
 
 /** Subscribe to a topic's stream state. */
 export interface AiStreamAttachRequest {
@@ -260,24 +291,25 @@ export interface AiStreamAbortRequest {
   topicId: string
 }
 
-/** Resolve a tool output that was deferred at the boundary. See `transport/deferredToolResult`. */
-export interface AiToolResultRequest {
+/** Read the latest accepted tool result for an explicit consumer. */
+export type AiToolResultReadOptions =
+  | { purpose: 'preview' }
+  | { purpose: 'text-range'; cursor?: number }
+  | { purpose: 'full' }
+
+export type AiToolResultRequest = {
   topicId: string
   messageId: string
   toolCallId: string
-}
+  partId?: string
+} & AiToolResultReadOptions
 
-export type AiToolResultResponse = { found: true; output: unknown } | { found: false }
-
-/** Prewarm the next Claude Agent SDK query for an agent session. */
-export interface AiAgentSessionWarmRequest {
-  sessionId: string
-}
-
-/** Close any unused warm query for an agent session. */
-export interface AiAgentSessionWarmCloseRequest {
-  sessionId: string
-}
+export type AiToolResultResponse =
+  | { status: 'ready'; purpose: 'preview'; output: unknown; truncated: boolean }
+  | { status: 'ready'; purpose: 'text-range'; text: string; nextCursor?: number }
+  | { status: 'ready'; purpose: 'full'; output: unknown }
+  | { status: 'pending' }
+  | { status: 'unavailable' }
 
 /** Result of an attach attempt.
  *
@@ -293,7 +325,12 @@ export interface AiStreamAttachTerminal {
 }
 export type AiStreamAttachResponse =
   | { status: 'not-found' }
-  | { status: 'attached'; bufferedChunks: StreamChunkPayload[] }
+  | {
+      status: 'attached'
+      bufferedChunks: StreamChunkPayload[]
+      replayThrough: Record<number, number>
+      replayFrom?: Record<number, number>
+    }
   | ({ status: 'done' } & AiStreamAttachTerminal)
   | ({ status: 'paused' } & AiStreamAttachTerminal)
   | { status: 'error'; error?: SerializedError }

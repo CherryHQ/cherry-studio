@@ -32,9 +32,14 @@ import { toast } from '@renderer/services/toast'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import type { NotesTreeNode } from '@renderer/types/note'
 import type { Topic } from '@renderer/types/topic'
+import { readTextFile } from '@renderer/utils/file'
 import type { ContentType, MessageContentStats, TopicContentStats } from '@renderer/utils/knowledge'
 import { analyzeMessageContent, CONTENT_TYPES, processMessageContent } from '@renderer/utils/knowledge'
-import { resolveKnowledgeFileMetadataEntryData } from '@renderer/utils/knowledgeFileEntry'
+import {
+  resolveKnowledgeFileBatch,
+  resolveKnowledgeFileMetadataEntryData,
+  selectKnowledgeFileBatchOutcome
+} from '@renderer/utils/knowledgeFileEntry'
 import type { KnowledgeAddItemInput } from '@shared/data/types/knowledge'
 
 const logger = loggerService.withContext('SaveToKnowledgePopup')
@@ -320,19 +325,7 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
     let savedCount = 0
 
     try {
-      // Validate knowledge base configuration before proceeding
-      if (!selectedBaseId) {
-        throw new Error('No knowledge base selected')
-      }
-
-      const selectedBase = bases.find((base) => base.id === selectedBaseId)
-      if (!selectedBase) {
-        throw new Error('Selected knowledge base not found')
-      }
-
-      if (selectedBase.status !== 'completed') {
-        throw new Error('Knowledge base is not properly configured. Please check the knowledge base settings.')
-      }
+      if (!selectedBaseId) return
 
       const items: KnowledgeAddItemInput[] = []
       const noteSource = await getNoteSource(source, t('chat.save.topic.knowledge.source_fallback'), sourceTitle)
@@ -345,14 +338,18 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
 
         let content = ''
         try {
-          content = await window.api.file.readExternal(note.externalPath)
+          content = await readTextFile(note.externalPath)
         } catch (error) {
           logger.error('Failed to read note file:', error as Error)
-          throw new Error('Failed to read note content. Please ensure the file exists and is accessible.')
+          toast.error(t('chat.save.knowledge.error.note_read_failed'))
+          resolve({ success: false, savedCount: 0 })
+          return
         }
 
         if (!content || content.trim() === '') {
-          throw new Error('Note content is empty. Cannot export empty notes to knowledge base.')
+          toast.error(t('chat.save.knowledge.error.note_empty'))
+          resolve({ success: false, savedCount: 0 })
+          return
         }
 
         logger.debug('Note content loaded', { contentLength: content.length })
@@ -385,70 +382,59 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
         }
 
         if (result.files.length > 0 && selectedTypes.includes(CONTENT_TYPES.FILE)) {
-          const fileResults = await Promise.allSettled(result.files.map(resolveKnowledgeFileMetadataEntryData))
-          const fileData = fileResults.flatMap((item) => (item.status === 'fulfilled' ? [item.value] : []))
-          const failedFiles = fileResults.flatMap((item, index) =>
-            item.status === 'rejected'
-              ? [
-                  {
-                    index,
-                    source: result.files[index]?.origin_name || result.files[index]?.name,
-                    reason: item.reason instanceof Error ? item.reason.message : String(item.reason)
-                  }
-                ]
-              : []
+          const fileBatch = await resolveKnowledgeFileBatch(
+            result.files,
+            resolveKnowledgeFileMetadataEntryData,
+            (file) => file.origin_name || file.name
           )
-          const failedCount = failedFiles.length
+          const fileOutcome = selectKnowledgeFileBatchOutcome(fileBatch)
+          if (fileOutcome.fatal !== undefined) {
+            throw fileOutcome.fatal
+          }
 
-          if (failedCount > 0) {
+          if (fileOutcome.skipped.length > 0) {
             logger.warn('Failed to resolve some knowledge file entries', {
-              failedCount,
-              totalCount: fileResults.length,
-              failedFiles
+              failedCount: fileOutcome.skipped.length,
+              totalCount: result.files.length,
+              failedFiles: fileOutcome.skipped.map(({ index, source, reason }) => ({ index, source, reason }))
             })
-            toast.warning(t('chat.save.knowledge.error.file_partial_failed', { count: failedCount }))
+            toast.warning(t('chat.save.knowledge.error.file_partial_failed', { count: fileOutcome.skipped.length }))
           }
 
           items.push(
-            ...fileData.map((data) => ({
+            ...fileOutcome.resolved.map((data) => ({
               type: 'file' as const,
               data
             }))
           )
-          savedCount += fileData.length
+          savedCount += fileOutcome.resolved.length
         }
       }
 
-      if (items.length > 0) {
-        await submitKnowledgeItems(items)
-        // Only remember the base when the save actually produced knowledge items;
-        // a zero-item save (e.g. every file failed to resolve) should not be
-        // remembered as the last-used base.
-        preferenceService.set('chat.save.knowledge.last_base_id', selectedBaseId).catch((error) => {
-          logger.warn('Failed to persist last-used knowledge base:', error as Error)
-        })
+      if (items.length === 0) {
+        // Every selected entry was skipped (e.g. all referenced files are missing).
+        // Nothing was saved, so report failure instead of a zero-item success;
+        // the partial-failure warning above already tells the user why.
+        resolve({ success: false, savedCount: 0 })
+        return
       }
+
+      await submitKnowledgeItems(items)
+      // Only remember the base when the save actually produced knowledge items;
+      // a zero-item save returns early above and is not remembered as the
+      // last-used base.
+      preferenceService.set('chat.save.knowledge.last_base_id', selectedBaseId).catch((error) => {
+        logger.warn('Failed to persist last-used knowledge base:', error as Error)
+      })
 
       resolve({ success: true, savedCount })
     } catch (error) {
       logger.error('save failed:', error as Error)
-
-      // Provide more specific error messages
-      let errorMessage = t(
-        isConversationMode ? 'chat.save.topic.knowledge.error.save_failed' : 'chat.save.knowledge.error.save_failed'
+      toast.error(
+        t(isConversationMode ? 'chat.save.topic.knowledge.error.save_failed' : 'chat.save.knowledge.error.save_failed')
       )
-
-      if (error instanceof Error) {
-        if (error.message.includes('not properly configured')) {
-          errorMessage = error.message
-        } else if (error.message.includes('empty')) {
-          errorMessage = error.message
-        } else if (error.message.includes('read note content')) {
-          errorMessage = error.message
-        }
-      }
-
-      toast.error(errorMessage)
+      resolve({ success: false, savedCount: 0 })
+    } finally {
       setLoading(false)
     }
   }

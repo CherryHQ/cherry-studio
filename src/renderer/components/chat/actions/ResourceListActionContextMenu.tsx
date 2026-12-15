@@ -3,8 +3,10 @@ import { useCallback, useMemo } from 'react'
 
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
+import { useLongPressToContextMenu } from '@renderer/hooks/useLongPress'
 
 import { type ResourceListItemBase, useResourceListActions, useResourceListItemAccessors } from '../resourceList/base'
+import { useSessionHoverPreviewContextMenu } from '../resourceList/SessionHoverPreview'
 import { actionsToCommandMenuExtraItems } from './actionMenuItems'
 import type { ResolvedAction } from './actionTypes'
 
@@ -35,6 +37,7 @@ export function ResourceListActionContextMenu<T extends ResourceListItemBase, TA
 }: ResourceListActionContextMenuProps<T, TActionContext>) {
   const listActions = useResourceListActions()
   const { getItemId } = useResourceListItemAccessors<T>()
+  const onContextMenuOpenChange = useSessionHoverPreviewContextMenu(getItemId(item))
 
   const runAction = useCallback(
     async (action: ResolvedAction<TActionContext>) => {
@@ -76,12 +79,27 @@ export function ResourceListActionContextMenu<T extends ResourceListItemBase, TA
   // Cherry and native presentation modes.
   const markActiveItem = useCallback(() => listActions.openContextMenu(getItemId(item)), [listActions, getItemId, item])
 
+  // Touch pointers don't reliably fire `contextmenu`, so a sustained hold
+  // dispatches a synthetic one at the press point. The synthetic event bubbles
+  // through this same wrapper (row identity) into CommandContextMenu, which
+  // keeps cherry/native handling identical to right-click — including the
+  // topic pin (favorite) entry.
+  const longPress = useLongPressToContextMenu()
+
   return (
     <CommandContextMenu
       location="webcontents.context"
+      onOpenChange={onContextMenuOpenChange}
       extraItems={getActions ? EMPTY_EXTRA_ITEMS : extraItems}
       getExtraItems={getActions ? getExtraItems : undefined}>
-      <span className="contents" onContextMenu={markActiveItem}>
+      <span
+        className="contents"
+        onClickCapture={longPress.onClickCapture}
+        onContextMenu={markActiveItem}
+        onPointerCancel={longPress.onPointerCancel}
+        onPointerDown={longPress.onPointerDown}
+        onPointerMove={longPress.onPointerMove}
+        onPointerUp={longPress.onPointerUp}>
         {children}
       </span>
     </CommandContextMenu>

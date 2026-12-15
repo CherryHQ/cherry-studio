@@ -1,6 +1,6 @@
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { ArrowLeft, FolderOpen, MoreHorizontal, Play, RefreshCw, Trash2 } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { ArrowLeft, ExternalLink, FolderOpen, MoreHorizontal, Play, RefreshCw, Trash2 } from 'lucide-react'
+import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
@@ -9,13 +9,18 @@ import {
   Button,
   ConfirmDialog,
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
   EmptyState,
+  Label,
   Skeleton,
-  Switch
+  Switch,
+  Tooltip
 } from '@cherrystudio/ui'
+import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { SkillSourceBadge } from '@renderer/components/resourceCatalog/catalog'
 import { SettingDescription, SettingsContentBody } from '@renderer/components/SettingsPrimitives'
@@ -37,9 +42,13 @@ export function SkillDetails({ skillId }: { skillId: string }) {
   const navigate = useNavigate()
   const launchSkill = useSkillLauncher()
   // Received from the list route; handed back on return so the list restores the active tab.
-  const { scope } = useSearch({ strict: false }) as { scope?: 'all' | 'system' | 'builtin' }
+  const { scope }: { scope?: 'all' | 'system' | 'builtin' } = useSearch({ strict: false })
   const { data: skill, isLoading, error, refetch } = useQuery('/skills/:skillId', { params: { skillId } })
-  const { updateGlobalEnabled, uninstallSkill, isUpdating } = useSkillMutationsById(skillId)
+  const { updateGlobalEnabled, setMirrorEnabled, uninstallSkill, isUpdating } = useSkillMutationsById(skillId)
+  const [appExternalExportEnabled] = usePreference('agent.skills.external_export.enabled')
+  const mirrorToggleId = useId()
+  const globalToggleId = useId()
+  const [isUpdatingMirror, setIsUpdatingMirror] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [remoteCheck, setRemoteCheck] = useState<Extract<SkillRemoteUpdateCheck, { state: 'available' }> | null>(null)
@@ -50,6 +59,8 @@ export function SkillDetails({ skillId }: { skillId: string }) {
   const folder = useSWR(['skill.folder.resolve', skillId], () => ipcApi.request('skill.folder.resolve', { skillId }))
 
   useDataChange('/skills/:skillId', () => void refetch())
+
+  const isPluginManaged = Boolean(skill?.sourcePluginId) || skill?.source === 'plugin'
 
   const goBack = () => void navigate({ to: '/settings/skills', search: { scope } })
 
@@ -69,6 +80,20 @@ export function SkillDetails({ skillId }: { skillId: string }) {
     } catch (error) {
       logger.error('Failed to update Skill global state', error as Error, { skillId })
       toast.error(t('settings.skills.toggleFailed', { name: skill.name }))
+    }
+  }
+
+  const handleMirrorToggle = async (checked: boolean) => {
+    if (!skill || !appExternalExportEnabled) return
+    setIsUpdatingMirror(true)
+    try {
+      await setMirrorEnabled(checked)
+      await refetch()
+    } catch (error) {
+      logger.error('Failed to update Skill export', error as Error, { skillId })
+      toast.error(t('settings.skills.mirrorToggleFailed', { name: skill.name }))
+    } finally {
+      setIsUpdatingMirror(false)
     }
   }
 
@@ -163,7 +188,6 @@ export function SkillDetails({ skillId }: { skillId: string }) {
     return (
       <SettingsContentBody className="min-h-0 flex-1">
         <EmptyState
-          preset="no-resource"
           title={t('settings.skills.notFound')}
           description={error?.message}
           actionLabel={t('common.back')}
@@ -194,13 +218,19 @@ export function SkillDetails({ skillId }: { skillId: string }) {
                 {t('settings.skills.readOnly')}
               </Badge>
             ) : null}
-            <Switch
-              size="sm"
-              checked={skill.isGlobalEnabled}
-              disabled={isUpdating}
-              aria-label={t('settings.skills.globalToggle', { name: skill.name })}
-              onCheckedChange={(checked) => void handleToggle(checked)}
-            />
+            <div className="flex items-center gap-2">
+              <Label htmlFor={globalToggleId} className="text-xs text-muted-foreground">
+                {t('settings.skills.globalEnabled')}
+              </Label>
+              <Switch
+                id={globalToggleId}
+                size="sm"
+                checked={skill.isGlobalEnabled}
+                disabled={isUpdating}
+                aria-label={t('settings.skills.globalToggle', { name: skill.name })}
+                onCheckedChange={(checked) => void handleToggle(checked)}
+              />
+            </div>
           </div>
           <SettingDescription className="mt-1 line-clamp-2 text-sm leading-5">
             {skill.description || t('library.skill_detail.no_description')}
@@ -215,11 +245,11 @@ export function SkillDetails({ skillId }: { skillId: string }) {
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={t('common.more')}>
+              <Button variant="ghost" size="icon-sm" aria-label={t('common.more')} className="text-muted-foreground">
                 <MoreHorizontal size={16} />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="start">
               <DropdownMenuItem onSelect={() => void handleOpenFolder()}>
                 <FolderOpen size={14} />
                 {t('library.skill_detail.open_folder')}
@@ -230,10 +260,46 @@ export function SkillDetails({ skillId }: { skillId: string }) {
                   {checkingRemote ? t('settings.skills.remote.checking') : t('settings.skills.remote.check')}
                 </DropdownMenuItem>
               ) : null}
-              <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
-                <Trash2 size={14} />
-                {t('library.action.uninstall')}
-              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <Tooltip
+                title={t('settings.skills.externalAgentsDescription', { path: '~/.agents/skills' })}
+                placement="right"
+                asChild>
+                <DropdownMenuCheckboxItem
+                  checked={appExternalExportEnabled && skill.mirrorEnabled}
+                  disabled={!appExternalExportEnabled || isUpdating || isUpdatingMirror}
+                  aria-label={t('settings.skills.externalAgents')}
+                  aria-describedby={`${mirrorToggleId}-description`}
+                  onSelect={(event) => event.preventDefault()}
+                  onCheckedChange={(checked) => void handleMirrorToggle(checked)}>
+                  {t('settings.skills.externalAgents')}
+                  <span id={`${mirrorToggleId}-description`} className="sr-only">
+                    {t('settings.skills.externalAgentsDescription', { path: '~/.agents/skills' })}
+                  </span>
+                </DropdownMenuCheckboxItem>
+              </Tooltip>
+              {!appExternalExportEnabled && (
+                <SettingDescription>{t('settings.skills.externalExportOverridden')}</SettingDescription>
+              )}
+              <DropdownMenuSeparator />
+              {isPluginManaged ? (
+                <DropdownMenuItem
+                  onSelect={() =>
+                    void navigate(
+                      skill?.sourcePluginId
+                        ? { to: '/settings/plugins/$pluginId', params: { pluginId: skill.sourcePluginId } }
+                        : { to: '/settings/plugins' }
+                    )
+                  }>
+                  <ExternalLink size={14} />
+                  {t('settings.skills.manageInPlugins')}
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
+                  <Trash2 size={14} />
+                  {t('library.action.uninstall')}
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -253,7 +319,6 @@ export function SkillDetails({ skillId }: { skillId: string }) {
           />
         ) : (
           <EmptyState
-            preset="no-resource"
             title={t('library.skill_detail.no_files')}
             description={folder.error?.message}
             className="h-full min-h-80"

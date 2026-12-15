@@ -76,11 +76,12 @@ describe('CherryToolMetaSchema', () => {
 })
 
 describe('CherryFileMetaSchema', () => {
-  it('accepts fileEntryId, fileTokenSourceId, and the safe composer file kind', () => {
+  it('accepts fileEntryId, fileTokenSourceId, originalPath, and the safe composer file kind', () => {
     const ok = CherryFileMetaSchema.safeParse({
       fileEntryId: 'entry-1',
       fileTokenSourceId: 'source-1',
-      composerFileKind: 'pasted-text'
+      composerFileKind: 'pasted-text',
+      originalPath: '/Users/alice/report.md'
     })
 
     expect(ok.success).toBe(true)
@@ -96,6 +97,10 @@ describe('CherryFileMetaSchema', () => {
     const bad = CherryFileMetaSchema.safeParse({ composerFileKind: 'local-path' })
 
     expect(bad.success).toBe(false)
+  })
+
+  it('rejects a relative originalPath', () => {
+    expect(CherryFileMetaSchema.safeParse({ originalPath: 'documents/report.md' }).success).toBe(false)
   })
 })
 
@@ -313,11 +318,12 @@ describe('withCherryMeta', () => {
     const part: TextUIPart = {
       type: 'text',
       text: '',
-      providerMetadata: { cherry: { references: [{ a: 1 }] } }
+      providerMetadata: { cherry: { references: [{ a: 1 }], composer: { version: 1, tokens: [] } } }
     }
     const next = withCherryMeta(part, { references: [{ b: 2 }] })
-    // shallow merge: new patch overwrites the same key
-    expect(next.providerMetadata?.cherry).toEqual({ references: [{ b: 2 }] })
+    // shallow merge: the patch overwrites the same key, and a field the patch
+    // does not touch must survive.
+    expect(next.providerMetadata?.cherry).toEqual({ references: [{ b: 2 }], composer: { version: 1, tokens: [] } })
   })
 
   it('writes thinking metadata onto a ReasoningUIPart', () => {
@@ -348,20 +354,17 @@ describe('withCherryMeta', () => {
     const part: TextUIPart = { type: 'text', text: '' }
     // @ts-expect-error thinkingMs is not on CherryTextMeta
     withCherryMeta(part, { thinkingMs: 1 })
-    expect(true).toBe(true)
   })
 
   it('rejects writing references to ReasoningUIPart at compile time', () => {
     const part: ReasoningUIPart = { type: 'reasoning', text: '' }
     // @ts-expect-error references is not on CherryReasoningMeta
     withCherryMeta(part, { references: [] })
-    expect(true).toBe(true)
   })
 
   it('rejects writing transport to TextUIPart at compile time', () => {
     const part: TextUIPart = { type: 'text', text: '' }
     // @ts-expect-error transport is not on CherryTextMeta
     withCherryMeta(part, { transport: 'x' })
-    expect(true).toBe(true)
   })
 })

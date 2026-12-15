@@ -1,10 +1,166 @@
-import { APICallError, NoSuchToolError, RetryError } from 'ai'
+import { APICallError, JSONParseError, NoSuchToolError, RetryError, TypeValidationError } from 'ai'
+import Database from 'better-sqlite3'
 import { describe, expect, it } from 'vitest'
+
+import { normalizeProviderError } from '@main/ai/runtime/aiSdk/params/features/providerErrorBoundary'
+import { createLocalError } from '@shared/utils/localError'
 
 import { serializeError } from '../serializeError'
 
 describe('serializeError', () => {
+  it.each([false, true])('serializes a local SQLite query failure (wrapped=%s)', (wrapped) => {
+    const cause = new Database.SqliteError('no such column: "created_at"', 'SQLITE_ERROR')
+    const error = wrapped ? new Error('Failed query: private SQL and values', { cause }) : cause
+    const result = JSON.parse(JSON.stringify(serializeError(error)))
+
+    expect(result).toMatchObject({
+      name: 'SqliteError',
+      message: '[SQLITE_ERROR] no such column: "created_at"',
+      errorSource: 'local',
+      stack: null
+    })
+    expect(JSON.stringify(result)).not.toContain('private SQL')
+  })
+
+  it('retains only the allowlisted local source distinction', () => {
+    const local = serializeError(createLocalError('[SQLITE_BUSY] database is locked'))
+    expect(JSON.parse(JSON.stringify(local))).toMatchObject({
+      errorSource: 'local',
+      message: '[SQLITE_BUSY] database is locked'
+    })
+    expect(
+      serializeError(Object.assign(new Error('ordinary failure'), { errorSource: 'arbitrary' }))
+    ).not.toHaveProperty('errorSource')
+  })
+
+  it('redacts local credentials before bounding diagnostic length', () => {
+    const error = createLocalError(
+      `[SQLITE_BUSY] database is locked; sk-${'a'.repeat(25)}; https://user:pass@example.com\napiKey=short-secret\n${'x'.repeat(600)}`
+    )
+    const serialized = serializeError(error)
+    expect(serialized.message).toContain('[SQLITE_BUSY] database is locked; <redacted>; https://<redacted>@example.com')
+    expect(serialized.message).toContain('apiKey="<redacted>"')
+    expect(serialized.message).toHaveLength(501)
+    expect(serialized.message?.endsWith('…')).toBe(true)
+    expect(JSON.stringify(serialized)).not.toMatch(/short-secret|user:pass|sk-aaaa/)
+    expect(serializeError(createLocalError('x'.repeat(16_385))).message).toBe('')
+  })
+
+  it('preserves reporting ownership for API errors and structured stream events without leaking payloads', () => {
+    for (const error of [
+      new APICallError({
+        message: 'Unauthorized',
+        url: 'https://provider.invalid',
+        requestBodyValues: { prompt: 'private prompt' },
+        statusCode: 401
+      }),
+      new JSONParseError({ text: 'private prompt', cause: new SyntaxError('private prompt') }),
+      new TypeValidationError({ value: { prompt: 'private prompt' }, cause: new Error('private prompt') }),
+      { type: 'error', error: { message: 'Unauthorized' }, prompt: 'private prompt' }
+    ]) {
+      Object.defineProperty(error, 'reportingHandled', { value: true })
+      const serialized = serializeError(error)
+      expect(serialized.reportingHandled).toBe(true)
+      expect(JSON.stringify(serialized)).not.toContain('private prompt')
+    }
+  })
   describe('unknown thrown values', () => {
+    it('preserves the HTTP status from a string provider code without a type', () => {
+      const message = 'At most 3 image(s) may be provided in one prompt.'
+      expect(serializeError({ message, code: '400' })).toStrictEqual({
+        name: null,
+        message,
+        stack: null,
+        statusCode: 400,
+        providerErrorCategory: 'bad_request'
+      })
+    })
+
+    it.each([
+      ['content_policy_violation', 'content'],
+      ['invalid_request_error', 'bad_request']
+    ] as const)('classifies provider type %s without exposing it or the raw code', (type, category) => {
+      const message = 'Request rejected by provider.'
+      const result = serializeError({ message, code: 400, type })
+
+      expect(result).toStrictEqual({
+        name: null,
+        message,
+        stack: null,
+        statusCode: 400,
+        providerErrorCategory: category
+      })
+      expect(result).not.toHaveProperty('code')
+      expect(result).not.toHaveProperty('type')
+    })
+
+    it.each([{ status: 429 }, { statusCode: 'bad', status: 429 }])(
+      'prefers valid explicit HTTP status fields %j over the code and message',
+      (fields) => {
+        const message = 'Error code: 400 - throttled'
+        expect(serializeError({ ...fields, code: 400, message })).toStrictEqual({
+          name: null,
+          message,
+          stack: null,
+          statusCode: 429,
+          providerErrorCategory: 'rate_limit'
+        })
+      }
+    )
+
+    it('preserves HTTP 200 over provider error code and text', () => {
+      const message = 'Error code: 400 - bad'
+      expect(serializeError({ status: 200, code: 400, message })).toStrictEqual({
+        name: null,
+        message,
+        stack: null,
+        statusCode: 200
+      })
+    })
+
+    it.each([200, '200'])('ignores a vendor success code %j in an error record', (code) => {
+      const message = 'Error code: 400 - bad'
+      expect(serializeError({ code, message })).toStrictEqual({ name: null, message, stack: null })
+    })
+
+    it('keeps unrelated non-HTTP provider records statusless', () => {
+      const message = 'Upstream idle timeout exceeded'
+      expect(serializeError({ message, type: 'server_error', code: 'mock_error' })).toStrictEqual({
+        name: null,
+        message,
+        stack: null
+      })
+    })
+
+    it('omits metadata from opaque and local records even if they contain a provider code', () => {
+      expect(serializeError({ code: 400, apiKey: 'object-secret', prompt: 'private prompt' })).toStrictEqual({
+        name: null,
+        message: null,
+        stack: null
+      })
+      expect(
+        serializeError({ errorSource: 'local', code: 400, message: 'local detail', apiKey: 'object-secret' })
+      ).toStrictEqual({ name: null, message: 'local detail', stack: null })
+    })
+
+    it('preserves only the safe fields of a structured provider rejection', () => {
+      const message = 'At most 3 image(s) may be provided in one prompt.'
+      const result = serializeError({
+        message,
+        code: 400,
+        type: 'invalid_request_error',
+        apiKey: 'object-secret',
+        prompt: 'private prompt'
+      })
+      expect(result).toStrictEqual({
+        name: null,
+        message,
+        stack: null,
+        statusCode: 400,
+        providerErrorCategory: 'bad_request'
+      })
+    })
+
     it('serializes only the safe message from a structured provider event', () => {
       const result = serializeError({
         type: 'error',
@@ -31,6 +187,28 @@ describe('serializeError', () => {
       expect(result).toEqual({ name: null, message: null, stack: null })
       expect(JSON.stringify(result)).not.toMatch(/object-secret|nested-secret|\[object Object\]/)
     })
+
+    it('preserves validated status and category after the provider boundary classifies a code-only overflow', () => {
+      const providerError = {
+        type: 'error',
+        status: 400,
+        error: {
+          code: 'context_length_exceeded',
+          message: 'The request cannot be processed.'
+        },
+        apiKey: 'object-secret',
+        prompt: 'private prompt'
+      }
+      const result = serializeError(normalizeProviderError(providerError))
+
+      expect(result).toMatchObject({
+        message: 'The request cannot be processed.',
+        stack: null,
+        statusCode: 400,
+        providerErrorCategory: 'context_length'
+      })
+      expect(JSON.stringify(result)).not.toMatch(/object-secret|private prompt/)
+    })
   })
 
   it('retains quota diagnosis in serialized retry errors without retaining the payload', () => {
@@ -46,6 +224,31 @@ describe('serializeError', () => {
     )
     expect(serialized.lastError).toMatchObject({ providerErrorCategory: 'quota', responseBody: null, data: null })
     expect(JSON.stringify(serialized)).not.toContain('private prompt')
+  })
+
+  // The renderer consumer (ErrorBlock description + ErrorDetailModal detail row)
+  // reads these fields to tell empty OCR output apart from a failing processor;
+  // dropping them at the IPC boundary would reintroduce the generic unknown
+  // error the diagnostic detail exists to replace (#20343).
+  it('retains the OCR diagnostic detail fields across the serialization boundary', () => {
+    const error = new Error(
+      "The selected model isn't configured for image input, and Cherry Studio couldn't extract readable text from the attachment. Enable Vision for this model in Provider Settings, choose another vision-capable model, or remove the image and try again."
+    )
+    Object.assign(error, {
+      name: 'NonVisionImageOcrError',
+      i18nKey: 'image_unreadable_for_non_vision_model',
+      detailI18nKey: 'ocr_detail_failed',
+      detailI18nValues: { reason: 'Unauthorized' },
+      providerErrorCategory: 'ocr'
+    })
+    const serialized = serializeError(error)
+    expect(serialized).toMatchObject({
+      name: 'NonVisionImageOcrError',
+      i18nKey: 'image_unreadable_for_non_vision_model',
+      detailI18nKey: 'ocr_detail_failed',
+      detailI18nValues: { reason: 'Unauthorized' },
+      providerErrorCategory: 'ocr'
+    })
   })
 
   describe('null preservation (FIX error-1)', () => {

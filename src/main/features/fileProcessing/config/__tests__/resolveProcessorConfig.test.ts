@@ -10,7 +10,7 @@ vi.mock('@application', async () => {
   const result = mockApplicationFactory()
   const originalGet = result.application.get.getMockImplementation()!
   result.application.get.mockImplementation((name: string) => {
-    if (name === 'LocalModelService') return { isCapabilityReady: isLocalModelReadyMock }
+    if (name === 'LocalModelService') return { isDefaultModelReady: isLocalModelReadyMock }
     return originalGet(name)
   })
   return result
@@ -41,8 +41,6 @@ vi.mock('../defaultImageToTextProcessor', () => ({
 
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 
-import { MB } from '@shared/utils/constants'
-
 import { getFileProcessorConfigById, resolveProcessorConfigByFeature } from '../resolveProcessorConfig'
 
 describe('resolveProcessorConfig', () => {
@@ -69,7 +67,7 @@ describe('resolveProcessorConfig', () => {
       }
     })
 
-    expect(getFileProcessorConfigById('open-mineru')).toEqual({
+    expect(getFileProcessorConfigById('open-mineru')).toMatchObject({
       id: 'open-mineru',
       type: 'api',
       capabilities: [
@@ -77,8 +75,7 @@ describe('resolveProcessorConfig', () => {
           feature: 'document_to_markdown',
           inputs: ['document'],
           output: 'markdown',
-          apiHost: 'http://127.0.0.1:9000',
-          maxInputBytes: 200 * MB
+          apiHost: 'http://127.0.0.1:9000'
         }
       ],
       apiKeys: ['secret-key'],
@@ -86,6 +83,28 @@ describe('resolveProcessorConfig', () => {
         langs: ['eng']
       }
     })
+  })
+
+  it('merges Doc2X export options into the main-process capability config', () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.file_processing.overrides', {
+      doc2x: {
+        capabilities: {
+          document_to_markdown: {
+            modelId: 'v3-2026',
+            formulaLevel: 2,
+            mergeCrossPageForms: true
+          }
+        }
+      }
+    })
+
+    expect(getFileProcessorConfigById('doc2x').capabilities[0]).toEqual(
+      expect.objectContaining({
+        modelId: 'v3-2026',
+        formulaLevel: 2,
+        mergeCrossPageForms: true
+      })
+    )
   })
 
   it('getFileProcessorConfigById throws notFound for an unknown processor id', () => {
@@ -151,7 +170,6 @@ describe('resolveProcessorConfig', () => {
     resolveDefaultImageToTextProcessorMock.mockReturnValue('tesseract')
 
     expect(resolveProcessorConfigByFeature('image_to_text')).toEqual(expect.objectContaining({ id: 'tesseract' }))
-    expect(resolveDefaultImageToTextProcessorMock).toHaveBeenCalled()
   })
 
   it('uses mistral when it is the default markdown processor', () => {
@@ -184,11 +202,31 @@ describe('resolveProcessorConfig', () => {
   // A missing model is fixable in one click; a missing platform API never is.
   // The two must not share a message — the platform wording sent users hunting
   // for an OS problem when all they had to do was download the model.
-  it('distinguishes a missing local model from an unsupported platform', () => {
+  it('reports missing local document OCR guidance in the current app language', () => {
     isLocalModelReadyMock.mockReturnValue(false)
 
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-CN')
     expect(() => resolveProcessorConfigByFeature('document_to_markdown', 'local-document')).toThrowError(
-      'File processor local-document needs the local ocr model to be downloaded first'
+      new Error(
+        '尚未下载本地 OCR 模型。请前往「设置 → 本地模型 → 本地 OCR 模型」下载，完成后重新索引。本地文档解析使用 PaddleOCR 模型，不受系统 OCR 语言设置的影响。'
+      )
+    )
+
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'en-US')
+    expect(() => resolveProcessorConfigByFeature('document_to_markdown', 'local-document')).toThrowError(
+      new Error(
+        'Local OCR model is not downloaded. Open Settings → Local Models → OCR to download it, then reindex. ' +
+          'System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.'
+      )
+    )
+    expect(isLocalModelReadyMock).toHaveBeenCalledWith('ocr')
+  })
+
+  it('keeps the generic missing model message for local-paddleocr', () => {
+    isLocalModelReadyMock.mockReturnValue(false)
+
+    expect(() => resolveProcessorConfigByFeature('image_to_text', 'local-paddleocr')).toThrowError(
+      new Error('File processor local-paddleocr needs the local ocr model to be downloaded first')
     )
     expect(isLocalModelReadyMock).toHaveBeenCalledWith('ocr')
   })

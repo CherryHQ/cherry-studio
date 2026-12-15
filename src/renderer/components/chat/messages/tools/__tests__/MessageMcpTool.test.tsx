@@ -1,23 +1,24 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { McpToolResponse } from '@renderer/types/mcpTool'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
+import { MessagePartsScopeProvider } from '../../blocks/MessagePartsContext'
+import { ToolPartRenderer } from '../frame/ToolPartRenderer'
 import MessageMcpTool from '../mcp/MessageMcpTool'
+import { projectToolCall } from '../model/projectToolCall'
+import type { ToolCallView, ToolExecutionState } from '../model/toolCallView'
 
-const mockApproval = vi.hoisted(() => vi.fn())
 const mockActions = vi.hoisted(() => vi.fn(() => ({})))
 const mockIsToolAutoApproved = vi.hoisted(() => vi.fn(() => false))
 const mockHighlightCode = vi.hoisted(() => vi.fn(async (code: string) => `<pre>${code}</pre>`))
 
-// Control approval state directly so the test doesn't need the MCP-server data hooks.
-vi.mock('../hooks/useToolApproval', () => ({
-  useToolApproval: () => mockApproval()
-}))
-
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
   useOptionalMessageListActions: () => mockActions(),
+  useOptionalMessageListTopicId: () => undefined,
   useOptionalMessageListUi: () => ({ isToolAutoApproved: mockIsToolAutoApproved }),
+  useOptionalMessageListUiSelectors: () => ({ isToolAutoApproved: mockIsToolAutoApproved }),
   useMessageRenderConfig: () => ({ messageFont: 'sans-serif', fontSize: 14 })
 }))
 
@@ -35,7 +36,8 @@ vi.mock('@renderer/components/icons/CopyIcon', () => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, fallback?: string) => {
+    t: (key: string, fallback?: string | { count: number }) => {
+      if (key === 'message.tools.linksOmitted' && typeof fallback === 'object') return `Omitted: ${fallback.count}`
       if (key === 'agent.toolPermission.decisionDenied') return 'Denied'
       return typeof fallback === 'string' ? fallback : key
     }
@@ -49,77 +51,65 @@ vi.mock('@logger', () => ({
   }
 }))
 
-const createMcpToolResponse = (overrides: Partial<McpToolResponse> = {}): McpToolResponse => ({
-  id: 'call-1',
-  tool: {
-    id: 'CherryBrowser__execute',
-    name: 'execute',
-    type: 'mcp',
-    serverId: 'CherryBrowser',
-    serverName: 'CherryBrowser',
-    inputSchema: { type: 'object', properties: {}, required: [] }
-  },
-  arguments: { url: 'https://example.com' },
-  status: 'pending',
-  response: undefined,
-  toolCallId: 'call-1',
-  ...overrides
-})
+function createMcpToolView(
+  overrides: {
+    id?: string
+    serverName?: string
+    toolName?: string
+    input?: unknown
+    rawOutput?: unknown
+    execution?: ToolExecutionState
+    approval?: ToolCallView['approval']
+  } = {}
+): ToolCallView {
+  const serverName = overrides.serverName ?? 'CherryBrowser'
+  const toolName = overrides.toolName ?? 'execute'
+  const hasRawOutput = 'rawOutput' in overrides
+  return {
+    id: overrides.id ?? 'call-1',
+    identity: {
+      toolCallId: overrides.id ?? 'call-1',
+      wireName: `${serverName}__${toolName}`,
+      displayName: toolName,
+      toolType: 'mcp',
+      mcp: {
+        serverId: serverName,
+        serverName,
+        toolName
+      }
+    },
+    input: overrides.input ?? { url: 'https://example.com' },
+    execution:
+      overrides.execution ??
+      (hasRawOutput
+        ? { phase: 'done', output: { storage: 'inline', raw: overrides.rawOutput, isError: false } }
+        : { phase: 'running' }),
+    ...(overrides.approval ? { approval: overrides.approval } : {}),
+    turnEnded: false
+  }
+}
 
 describe('MessageMcpTool', () => {
   beforeEach(() => {
-    // An abort handler is available, so the removed v1 ActionsBar *would* have
-    // rendered its destructive abort button — making the absence assertion meaningful.
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected renderer fetch'))
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (_route, input) => ({
+      ok: true,
+      data: (input as { imageHint: boolean }).imageHint ? 'data:image/png;base64,aW1hZ2U=' : null
+    }))
     mockActions.mockReturnValue({ abortTool: vi.fn() })
-    mockApproval.mockReturnValue({
-      isWaiting: false,
-      isExecuting: true,
-      isSubmitting: false,
-      confirm: vi.fn(),
-      cancel: vi.fn()
-    })
     mockIsToolAutoApproved.mockReturnValue(false)
   })
 
-  afterEach(() => vi.clearAllMocks())
-
-  it('renders nothing while awaiting approval (the composer owns that surface)', () => {
-    mockApproval.mockReturnValue({
-      isWaiting: true,
-      isExecuting: false,
-      isSubmitting: false,
-      confirm: vi.fn(),
-      cancel: vi.fn()
-    })
-
-    const { container } = render(<MessageMcpTool toolResponse={createMcpToolResponse()} />)
-
-    expect(container).toBeEmptyDOMElement()
-  })
-
-  it('shows only the disclosure header while executing — no abort bar (v2 style)', () => {
-    const { container } = render(<MessageMcpTool toolResponse={createMcpToolResponse({ status: 'pending' })} />)
-
-    // Header still identifies the tool.
-    expect(container.textContent).toContain('CherryBrowser : execute')
-    // The v1 destructive abort button is gone.
-    expect(container.textContent).not.toContain('chat.input.pause')
-    // Only the collapse header is interactive — no separate actions-bar controls.
-    expect(screen.getAllByRole('button')).toHaveLength(1)
+  afterEach(() => {
+    vi.clearAllMocks()
+    vi.restoreAllMocks()
   })
 
   it('keeps a lightweight copy action for completed tool payloads', async () => {
     const copyText = vi.fn()
     mockActions.mockReturnValue({ copyText })
 
-    render(
-      <MessageMcpTool
-        toolResponse={createMcpToolResponse({
-          status: 'done',
-          response: { content: [{ type: 'text', text: 'ok' }] }
-        })}
-      />
-    )
+    render(<MessageMcpTool view={createMcpToolView({ rawOutput: { content: [{ type: 'text', text: 'ok' }] } })} />)
 
     const copyButton = screen.getByRole('button', { name: 'common.copy' })
     const triggerButton = screen.getByRole('button', { name: /CherryBrowser : execute/ })
@@ -136,19 +126,60 @@ describe('MessageMcpTool', () => {
     })
   })
 
-  it('shows the auto-approve badge when the MCP tool is auto-approved', () => {
-    mockIsToolAutoApproved.mockReturnValue(true)
-
-    render(<MessageMcpTool toolResponse={createMcpToolResponse({ status: 'done' })} />)
-
-    expect(screen.getByLabelText('message.tools.autoApproveEnabled')).toBeInTheDocument()
+  it.each([false, true])('shows plain response text and only copies raw output (deferred: %s)', async (deferred) => {
+    const { act } = await import('@testing-library/react')
+    const copyText = vi.fn()
+    mockActions.mockReturnValue({ copyText })
+    const ref = { topicId: 'topic', messageId: 'message', toolCallId: 'call' }
+    const raw = { isError: true, content: [{ type: 'text', text: 'Original error' }] }
+    const input = { query: 'sample' }
+    const view = projectToolCall({
+      type: 'dynamic-tool',
+      toolName: 'mcp__example__lookup',
+      toolCallId: ref.toolCallId,
+      input,
+      state: 'output-error',
+      errorText: 'Original error',
+      ...(deferred ? { resultProviderMetadata: { cherry: { deferredToolOutput: { $deferredToolResult: ref } } } } : {})
+    })!
+    vi.mocked(window.api.ipcApi.request).mockResolvedValue({
+      ok: true,
+      data: { status: 'ready', purpose: 'full', output: raw }
+    })
+    const text = 'Explanation\n- <details>'
+    vi.useFakeTimers()
+    try {
+      render(<MessageMcpTool view={view} responseText={text} />)
+      fireEvent.click(screen.getByRole('button', { name: /lookup/ }))
+      // Flush each effect before advancing the next timer for mount, reveal and highlighting.
+      for (const delay of [40, 220, 500]) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(delay)
+        })
+      }
+      expect(mockHighlightCode).not.toHaveBeenCalled()
+      const heading = screen.getByText('message.tools.sections.response')
+      const section = heading.parentElement!
+      expect(within(section).getByText((_, node) => node?.textContent === text)).toBeVisible()
+      expect(screen.queryByText('Original error')).not.toBeInTheDocument()
+      expect(window.api.ipcApi.request).not.toHaveBeenCalledWith('ai.tool.get_result', expect.anything())
+      fireEvent.click(screen.getByRole('button', { name: 'common.copy' }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(JSON.parse(copyText.mock.lastCall![0])).toEqual({ params: input, response: raw })
+      if (deferred)
+        expect(window.api.ipcApi.request).toHaveBeenCalledWith('ai.tool.get_result', { ...ref, purpose: 'full' })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('keeps a custom rejection reason visible in MCP tool history', () => {
     render(
       <MessageMcpTool
-        toolResponse={createMcpToolResponse({
-          status: 'cancelled',
+        view={createMcpToolView({
+          execution: { phase: 'denied', reason: 'Use the read-only endpoint instead' },
           approval: { approved: false, reason: 'Use the read-only endpoint instead' }
         })}
       />
@@ -160,7 +191,12 @@ describe('MessageMcpTool', () => {
 
   it('shows the model-facing denial wording when the user gave no reason', () => {
     render(
-      <MessageMcpTool toolResponse={createMcpToolResponse({ status: 'cancelled', approval: { approved: false } })} />
+      <MessageMcpTool
+        view={createMcpToolView({
+          execution: { phase: 'denied' },
+          approval: { approved: false }
+        })}
+      />
     )
 
     expect(screen.getByText('Denied')).toBeInTheDocument()
@@ -174,9 +210,8 @@ describe('MessageMcpTool', () => {
   it('renders structured tool output that is not an MCP content envelope', async () => {
     const { container } = render(
       <MessageMcpTool
-        toolResponse={createMcpToolResponse({
-          status: 'done',
-          response: {
+        view={createMcpToolView({
+          rawOutput: {
             status: 'ready',
             tools: [{ name: 'lark-cli', installedVersion: '1.0.77' }]
           }
@@ -190,5 +225,204 @@ describe('MessageMcpTool', () => {
       expect(container.textContent).toContain('"status": "ready"')
       expect(container.textContent).toContain('"installedVersion": "1.0.77"')
     })
+  })
+
+  it('keeps all 200 Dify knowledge bases readable in one expansion', async () => {
+    const user = userEvent.setup()
+    const ids = Array.from({ length: 200 }, (_, index) => `KB-${String(index + 1).padStart(3, '0')}`)
+    const description =
+      'This knowledge base contains onboarding guides, product documentation, and troubleshooting notes for the support team. ' +
+      'It includes procedures for account setup, answers to common customer questions, and examples from resolved support requests. ' +
+      'The team reviews these materials regularly and links each procedure to its source documents.'
+    const entries = ids.map((id) => `- **Knowledge Base ${id.slice(3)}** (ID: ${id})\n  ${description}`)
+    const text = `### Available Knowledge Bases:\n\n${entries.join('\n')}`
+    const view = createMcpToolView({
+      serverName: '@cherry/dify-knowledge',
+      toolName: 'list_knowledges',
+      rawOutput: { content: [{ type: 'text', text }] }
+    })
+    const { container } = render(<MessageMcpTool view={view} />)
+    const trigger = screen.getByRole('button', { name: /@cherry\/dify-knowledge : list_knowledges/ })
+
+    await user.click(trigger)
+
+    expect(await screen.findByText('message.tools.sections.response')).toBeVisible()
+    expect(container.textContent?.match(/KB-\d{3}/g)).toEqual(ids)
+    expect(screen.queryByText(/message\.tools\.truncated/)).toBeNull()
+    expect(mockHighlightCode).not.toHaveBeenCalled()
+
+    await user.click(trigger)
+
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText(/KB-200/)).not.toBeInTheDocument()
+  })
+
+  it('renders the full 50,001-character inline result without syntax highlighting', async () => {
+    const user = userEvent.setup()
+    const text = 'a'.repeat(49_992) + 'END_50001'
+    const { container } = render(
+      <MessageMcpTool view={createMcpToolView({ rawOutput: { content: [{ type: 'text', text }] } })} />
+    )
+
+    await user.click(screen.getByRole('button', { name: /CherryBrowser : execute/ }))
+
+    expect(await screen.findByText('message.tools.sections.response')).toBeVisible()
+    expect(container.textContent?.endsWith('END_50001')).toBe(true)
+    expect(container.textContent?.includes(text)).toBe(true)
+    expect(screen.queryByText(/message\.tools\.truncated/)).toBeNull()
+    expect(mockHighlightCode).not.toHaveBeenCalled()
+  })
+
+  it('keeps syntax highlighting for a 50,000-character inline result', async () => {
+    const user = userEvent.setup()
+    const text = 'b'.repeat(49_991) + 'END_50000'
+    render(<MessageMcpTool view={createMcpToolView({ rawOutput: { content: [{ type: 'text', text }] } })} />)
+
+    await user.click(screen.getByRole('button', { name: /CherryBrowser : execute/ }))
+
+    expect(await screen.findByText(/END_50000/)).toBeVisible()
+    expect(screen.queryByText(/message\.tools\.truncated/)).toBeNull()
+    expect(mockHighlightCode).toHaveBeenCalledWith(text, 'json')
+  })
+
+  it('shows an image and its summary from a completed Agent MCP part without result metadata', async () => {
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jT9sAAAAASUVORK5CYII='
+    const view = projectToolCall({
+      type: 'dynamic-tool',
+      toolCallId: 'call-image',
+      toolName: 'mcp__images__generate',
+      state: 'output-available',
+      input: {},
+      output: {
+        content: [
+          { type: 'text', text: 'Image generated' },
+          { type: 'image', data: png, mimeType: 'image/png' }
+        ]
+      }
+    } as unknown as CherryMessagePart)
+    if (!view) throw new Error('Expected ToolCallView')
+
+    render(<ToolPartRenderer view={view} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: /images : generate/ }))
+
+    expect(await screen.findByRole('img', { name: 'message.tools.output_image_alt' })).toHaveAttribute(
+      'src',
+      `data:image/png;base64,${png}`
+    )
+    expect(await screen.findByText('Image generated')).toBeVisible()
+  })
+
+  it('keeps the JSON preview for unwrapped results containing audio', async () => {
+    const { container } = render(
+      <MessageMcpTool
+        view={createMcpToolView({ rawOutput: [{ type: 'audio', data: 'YXVkaW8=', mimeType: 'audio/wav' }] })}
+      />
+    )
+
+    await userEvent.setup().click(screen.getByRole('button', { name: /CherryBrowser : execute/ }))
+    await waitFor(() => expect(container).toHaveTextContent('"mimeType": "audio/wav"'))
+  })
+
+  it('previews links in MCP text and resource blocks without displaying their JSON', async () => {
+    const user = userEvent.setup()
+    render(
+      <MessageMcpTool
+        view={createMcpToolView({
+          rawOutput: {
+            content: [
+              { type: 'text', text: '"https://example.com/result.png?signature=abc"' },
+              { type: 'text', text: 'https://example.com/docs' },
+              {
+                type: 'resource_link',
+                uri: 'https://example.com/download?id=1',
+                name: 'Generated image',
+                mimeType: 'image/webp'
+              }
+            ]
+          }
+        })}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: /CherryBrowser : execute/ }))
+
+    expect(await screen.findByRole('img', { name: 'Generated image' })).toHaveAttribute(
+      'src',
+      'data:image/png;base64,aW1hZ2U='
+    )
+    expect(await screen.findByRole('img', { name: 'message.tools.sections.output' })).toHaveAttribute(
+      'src',
+      'data:image/png;base64,aW1hZ2U='
+    )
+    expect(screen.getByRole('link', { name: 'https://example.com/docs' })).toHaveAttribute(
+      'href',
+      'https://example.com/docs'
+    )
+    expect(screen.queryByText('"https://example.com/result.png?signature=abc"')).not.toBeInTheDocument()
+  })
+
+  it('previews a direct URL result outside an MCP envelope', async () => {
+    const user = userEvent.setup()
+    render(<MessageMcpTool view={createMcpToolView({ rawOutput: 'https://example.com/result.webp' })} />)
+    await user.click(screen.getByRole('button', { name: /CherryBrowser : execute/ }))
+    expect(await screen.findByRole('img')).toHaveAttribute('src', 'data:image/png;base64,aW1hZ2U=')
+    expect(screen.queryByText('"https://example.com/result.webp"')).not.toBeInTheDocument()
+  })
+
+  it('previews a large URL array inside an MCP text block without exceeding the argument limit', async () => {
+    const user = userEvent.setup()
+    const urls = Array.from({ length: 200000 }, (_, index) => `https://example.com/large-mcp/${index}`)
+    render(
+      <MessageMcpTool
+        view={createMcpToolView({ rawOutput: { content: [{ type: 'text', text: JSON.stringify(urls) }] } })}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: /CherryBrowser : execute/ }))
+    expect(await screen.findByText('Omitted: 199980')).toBeInTheDocument()
+    expect(screen.getAllByRole('link')).toHaveLength(20)
+    expect(screen.getByRole('link', { name: urls[0] })).toHaveAttribute('href', urls[0])
+    expect(screen.getByRole('link', { name: urls[19] })).toHaveAttribute('href', urls[19])
+    expect(screen.queryByRole('link', { name: urls[20] })).not.toBeInTheDocument()
+  })
+
+  it('caps previews across MCP blocks and reports the omitted count', async () => {
+    const user = userEvent.setup()
+    render(
+      <MessageMcpTool
+        view={createMcpToolView({
+          rawOutput: {
+            content: Array.from({ length: 25 }, (_, index) => ({
+              type: 'resource_link',
+              name: `Link ${index}`,
+              uri: `https://example.com/capped/${index}`,
+              mimeType: 'text/html'
+            }))
+          }
+        })}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: /CherryBrowser : execute/ }))
+    expect(await screen.findByText('Omitted: 5')).toBeInTheDocument()
+    expect(screen.getAllByRole('link')).toHaveLength(20)
+    expect(screen.queryByRole('link', { name: 'Link 20' })).not.toBeInTheDocument()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('hides the tool card while its scoped tool part is awaiting approval', () => {
+    const part: CherryMessagePart = {
+      type: 'dynamic-tool',
+      toolName: 'mcp__CherryBrowser__execute',
+      toolCallId: 'call-1',
+      state: 'approval-requested',
+      approval: { id: 'approval-1' },
+      input: { url: 'https://example.com' }
+    } as never
+
+    const { container } = render(
+      <MessagePartsScopeProvider messageId="message-1" parts={[part]}>
+        <MessageMcpTool view={createMcpToolView({ execution: { phase: 'awaiting-approval' } })} />
+      </MessagePartsScopeProvider>
+    )
+
+    expect(container.firstChild).toBeNull()
   })
 })

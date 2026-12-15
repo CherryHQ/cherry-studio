@@ -5,11 +5,42 @@
  */
 
 import { defineUtilityProcess } from '../../../src/main/core/utilityProcess/defineUtilityProcess'
-import type { UtilityProcessMethod } from '../../../src/main/core/utilityProcess/types'
+import type {
+  UtilityProcessMethod,
+  UtilityProcessStreamMethod,
+  UtilityProcessStreamFrame
+} from '../../../src/main/core/utilityProcess/types'
+
+export const streamLimits = { maxFrameBytes: 4096, maxBufferedBytes: 8192, maxBufferedFrames: 3, maxPendingWrites: 2 }
+export const streamOptions = { input: streamLimits, output: streamLimits }
 
 export type SmokeContract = {
+  streams: {
+    duplex: UtilityProcessStreamMethod<void, UtilityProcessStreamFrame, UtilityProcessStreamFrame, number>
+    produce: UtilityProcessStreamMethod<number, never, UtilityProcessStreamFrame, number>
+    streamStall: UtilityProcessStreamMethod<void, never, UtilityProcessStreamFrame, never>
+  }
   methods: {
     ping: UtilityProcessMethod<void, string>
+    identity: UtilityProcessMethod<void, { label: string; pid: number }>
+    ghostty: UtilityProcessMethod<
+      string,
+      {
+        node: string
+        revision: string
+        unicode: string
+        reply: string
+        normalKey: string
+        applicationKey: string
+        paste: string
+        alternate: string
+        restored: string
+        cols: number
+        rows: number
+        siblingText: string
+        siblingReply: string
+      }
+    >
     /** Round-trips a large typed array and reports what the child received. */
     echoBytes: UtilityProcessMethod<Uint8Array, { byteLength: number; checksum: number; bytes: Uint8Array }>
     /** Never settles and ignores its abort signal — models a wedged native call. */

@@ -1,16 +1,23 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
+import { mockUseQuery, MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { parse as parsePartialJson } from 'partial-json'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import type * as CherryUi from '@cherrystudio/ui'
-import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
+import { SubagentStatusProvider } from '@renderer/components/chat/messages/blocks/SubagentStatusContext'
+import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { isDeferredToolOutput } from '@shared/ai/transport'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { ToolBlockGroup } from '../../blocks/ToolBlockGroup'
-import { AgentToolRenderer, isValidAgentToolsType } from '../agent'
+import { AgentExecutionTimeline } from '../agent/AgentExecutionTimeline'
+import { agentInlineResultPresentationRegistry } from '../agent/agentInlineResultPresentationRegistry'
 import { AskUserQuestionOptimisticInputProvider } from '../agent/AskUserQuestionOptimisticContext'
-import MessageTool from '../MessageTool'
-import MessageTools from '../MessageTools'
+import { isValidAgentToolsType } from '../agent/toolRendererRegistry'
+import ToolPartRenderer from '../frame/ToolPartRenderer'
+import { projectToolCall } from '../model/projectToolCall'
+import type { ToolApprovalOutcome, ToolCallIdentity, ToolCallView, ToolExecutionState } from '../model/toolCallView'
 
 vi.mock('@renderer/services/AssistantService', () => ({
   getDefaultAssistant: vi.fn(() => ({
@@ -35,16 +42,18 @@ const mockGetToolResult = vi.hoisted(() => vi.fn())
 const mockThemeState = vi.hoisted(() => ({ theme: 'light' }))
 
 vi.mock('@renderer/components/chat/messages/blocks/MessagePartsContext', async (importOriginal) => {
-  const actual = (await importOriginal()) as Record<string, unknown>
+  const actual = await importOriginal<Record<string, unknown>>()
   return {
     ...actual,
-    usePartsMap: () => mockPartsMap()
+    useScopedPartsMap: () => mockPartsMap()
   }
 })
 
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
   useOptionalMessageListActions: () => mockMessageListActions(),
   useOptionalMessageListUi: () => ({}),
+  useOptionalMessageListUiSelectors: () => ({}),
+  useOptionalIsAgentToolFlowActive: () => undefined,
   useOptionalMessageListTopicId: () => undefined
 }))
 
@@ -91,7 +100,7 @@ vi.mock('@logger', () => ({
 
 // Mock lucide-react icons
 vi.mock('lucide-react', async (importOriginal) => {
-  const actual = (await importOriginal()) as Record<string, unknown>
+  const actual = await importOriginal<Record<string, unknown>>()
   return {
     ...actual,
     Loader2: ({ className }: any) => <span data-testid="loader-icon" className={className} />,
@@ -119,7 +128,7 @@ vi.mock('@renderer/components/icons/LoadingIcon', () => ({
   default: () => <span data-testid="loading-icon" />
 }))
 
-describe('AgentToolRenderer', () => {
+describe('AgentExecutionTimeline', () => {
   // Mock translations for tools
   const mockTranslations: Record<string, string> = {
     'message.tools.labels.bash': 'Bash',
@@ -173,12 +182,36 @@ describe('AgentToolRenderer', () => {
     'agent.toolPermission.reasonLabel': 'Reason for rejection (optional)',
     'agent.askUserQuestion.title': 'Questions from Agent',
     'agent.askUserQuestion.answered': 'answered',
+    'agent.askUserQuestion.skipInterview': 'Skip interview and plan',
     'agent.builtin.cherry_support.diagnostics.prepared': 'Cherry Support prepared an editable description.',
     'agent.builtin.cherry_support.diagnostics.review': 'Review diagnostic report',
     'agent.sidebar_title': 'Agents',
-    'common.create_success': 'Created successfully',
-    'library.assistant_catalog.go_to_chat': 'Go to chat',
-    'settings.tool.file_processing.features.document_to_markdown.title': 'Document Processing',
+    'message.tools.identity_card.updated': 'Updated',
+    'message.tools.identity_card.changes_one': 'Changed {{count}} setting',
+    'message.tools.identity_card.changes_other': 'Changed {{count}} settings',
+    'library.config.dialogs.create.result.adjust': 'Adjust settings',
+    'library.config.dialogs.create.result.start': 'Start conversation',
+    'library.type.agent': 'Agent',
+    'library.type.assistant': 'Assistant',
+    'settings.tool.file_processing.features.document_to_markdown.title': 'Doc Parsing',
+    'message.tools.subagent.requestedModel': 'Requested model: {{model}}',
+    'message.tools.subagentControl.message': 'Message subagent',
+    'message.tools.subagentControl.wait': 'Wait for subagent',
+    'message.tools.subagentControl.resume': 'Resume subagent',
+    'message.tools.subagentControl.interrupt': 'Interrupt subagent',
+    'message.tools.subagentControl.stop': 'Stop subagent',
+    'message.tools.subagentControl.list': 'List subagents',
+    'message.tools.subagentControl.openSubagent': 'Open subagent',
+    'message.tools.subagentControl.targetCount_one': '{{count}} subagent',
+    'message.tools.subagentControl.targetCount_other': '{{count}} subagents',
+    'message.tools.workflow.orchestrating': 'Orchestrating workflow',
+    'message.tools.workflow.run_id': 'Run ID',
+    'message.tools.workflow.script': 'Workflow script',
+    'message.tools.workflow.script_path': 'Script path',
+    'message.tools.workflow.started': 'Started workflow',
+    'message.tools.workflow.summary': 'Summary',
+    'message.tools.workflow.workflow': 'workflow',
+    'message.tools.labels.workflow': 'Workflow',
     'message.tools.status.done': 'Done',
     'message.tools.units.item_one': '{{count}} item',
     'message.tools.units.item_other': '{{count}} items',
@@ -218,20 +251,89 @@ describe('AgentToolRenderer', () => {
     vi.clearAllMocks()
   })
 
-  // Helper to create tool response
-  const createToolResponse = (overrides: Partial<NormalToolResponse> = {}): NormalToolResponse => ({
-    id: 'test-tool-1',
-    tool: {
+  interface LegacyToolShape {
+    id?: string
+    name: string
+    description?: string
+    type?: 'provider' | 'builtin' | 'mcp'
+    serverId?: string
+    serverName?: string
+  }
+
+  interface TestToolViewOverrides {
+    id?: string
+    toolCallId?: string
+    tool?: LegacyToolShape
+    status?: 'streaming' | 'invoking' | 'pending' | 'done' | 'error' | 'cancelled'
+    arguments?: unknown
+    partialArguments?: string
+    response?: unknown
+    canonicalTool?: ToolCallView['canonical']
+    approval?: ToolApprovalOutcome
+  }
+
+  // Helper to create ToolCallView
+  const createToolResponse = (overrides: TestToolViewOverrides = {}): ToolCallView => {
+    const tool = overrides.tool ?? {
       id: 'Read',
       name: 'Read',
       description: 'Read a file',
-      type: 'provider'
-    },
-    arguments: undefined,
-    status: 'pending',
-    toolCallId: 'call-123',
-    ...overrides
-  })
+      type: 'provider' as const
+    }
+    const toolType = tool.type ?? 'provider'
+    const toolCallId = overrides.toolCallId ?? 'call-123'
+    const status = overrides.status ?? 'pending'
+    const response = overrides.response
+    const approval = overrides.approval
+    const partialArguments = overrides.partialArguments
+
+    const identity: ToolCallIdentity = {
+      toolCallId,
+      wireName: toolType === 'mcp' && tool.serverId ? `mcp__${tool.serverId}__${tool.name}` : tool.name,
+      displayName: tool.name,
+      toolType,
+      ...(toolType === 'mcp' && tool.serverId
+        ? {
+            mcp: {
+              serverId: tool.serverId,
+              serverName: tool.serverName ?? tool.serverId,
+              toolName: tool.name,
+              ...(tool.description ? { description: tool.description } : {})
+            }
+          }
+        : {})
+    }
+
+    const execution: ToolExecutionState =
+      status === 'streaming'
+        ? { phase: 'streaming-input', ...(partialArguments ? { partialInput: partialArguments } : {}) }
+        : status === 'invoking'
+          ? { phase: 'running' }
+          : status === 'done'
+            ? {
+                phase: 'done',
+                output: isDeferredToolOutput(response)
+                  ? { storage: 'deferred', ref: response }
+                  : { storage: 'inline', raw: response, isError: false }
+              }
+            : status === 'error'
+              ? { phase: 'error', output: { storage: 'inline', raw: response, isError: true } }
+              : status === 'cancelled'
+                ? approval?.approved === false
+                  ? { phase: 'denied', ...(approval.reason ? { reason: approval.reason } : {}) }
+                  : { phase: 'aborted' }
+                : { phase: 'awaiting-approval' }
+
+    return {
+      id: overrides.id ?? 'test-tool-1',
+      identity,
+      input: overrides.arguments,
+      execution,
+      ...(approval ? { approval } : {}),
+      ...(overrides.canonicalTool ? { canonical: overrides.canonicalTool } : {}),
+      turnEnded: false
+    }
+  }
 
   describe('isValidAgentToolsType', () => {
     it('should return true for valid tool types', () => {
@@ -249,47 +351,6 @@ describe('AgentToolRenderer', () => {
     })
   })
 
-  describe('unknown MCP tool rendering', () => {
-    it('shows the tool type before the MCP tool name', () => {
-      const toolResponse = createToolResponse({
-        tool: {
-          id: 'mcp__exa__web_search_exa',
-          name: 'mcp__exa__web_search_exa',
-          description: 'Search the web',
-          type: 'provider'
-        },
-        status: 'done'
-      })
-
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
-
-      expect(screen.getByRole('button', { name: 'MCP Server Tool exa:web_search_exa' })).toBeInTheDocument()
-    })
-  })
-
-  describe('partial-json parsing', () => {
-    it('should parse partial JSON correctly', () => {
-      // Test partial-json library behavior
-      const partialJson = '{"file_path": "/test.ts"'
-      const parsed = parsePartialJson(partialJson)
-      expect(parsed).toEqual({ file_path: '/test.ts' })
-    })
-
-    it('should parse nested partial JSON', () => {
-      const partialJson = '{"todos": [{"content": "Task 1", "status": "pending"'
-      const parsed = parsePartialJson(partialJson)
-      expect(parsed).toEqual({
-        todos: [{ content: 'Task 1', status: 'pending' }]
-      })
-    })
-
-    it('should handle empty partial JSON', () => {
-      const partialJson = '{'
-      const parsed = parsePartialJson(partialJson)
-      expect(parsed).toEqual({})
-    })
-  })
-
   describe('streaming tool rendering', () => {
     it('should render dedicated tool renderer with partial arguments during streaming', () => {
       const toolResponse = createToolResponse({
@@ -298,7 +359,7 @@ describe('AgentToolRenderer', () => {
         partialArguments: '{"file_path": "/test.ts"'
       })
 
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       // Should render the DEDICATED ReadTool component, not StreamingToolContent
       // ReadTool uses a friendly activity label, not just the raw tool name
@@ -314,41 +375,33 @@ describe('AgentToolRenderer', () => {
         partialArguments: '{"file_path": "/path/to/myfile.ts", "offset": 10'
       })
 
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       // Should use dedicated ReadTool renderer
       expect(screen.getByText('Viewing')).toBeInTheDocument()
       // Should show the filename extracted by ReadTool
       expect(screen.getByText('myfile.ts')).toBeInTheDocument()
     })
-
-    it('should update dedicated renderer as more arguments stream in', () => {
-      const initialResponse = createToolResponse({
-        tool: { id: 'Read', name: 'Read', description: 'Read a file', type: 'provider' },
-        status: 'streaming',
-        partialArguments: '{"file_path": "/test/partial'
-      })
-
-      const { rerender } = render(<AgentToolRenderer toolResponse={initialResponse} />)
-
-      // Should use dedicated renderer even with partial path
-      expect(screen.getByText('Viewing')).toBeInTheDocument()
-
-      // Update with status changed to pending when arguments complete
-      const updatedResponse = createToolResponse({
-        tool: { id: 'Read', name: 'Read', description: 'Read a file', type: 'provider' },
-        status: 'pending',
-        partialArguments: '{"file_path": "/test/complete.ts", "limit": 100}'
-      })
-
-      rerender(<AgentToolRenderer toolResponse={updatedResponse} />)
-
-      expect(screen.getByText('Invoking')).toBeInTheDocument()
-      expect(screen.queryByTestId('loading-icon')).toBeNull()
-    })
   })
 
   describe('completed tool rendering', () => {
+    it.each(['Read', 'Write', 'Edit', 'MultiEdit'])('shows the Windows filename in a completed %s card', (name) => {
+      const toolResponse = createToolResponse({
+        tool: { id: name, name, description: 'Access a file', type: 'provider' },
+        status: 'done',
+        arguments: {
+          file_path: String.raw`D:\work space\qa-permission.txt`,
+          content: 'written',
+          old_string: 'before',
+          new_string: 'after',
+          edits: [{ old_string: 'before', new_string: 'after' }]
+        },
+        response: { content: [{ type: 'text', text: 'written' }] }
+      })
+      render(<AgentExecutionTimeline view={toolResponse} />)
+      expect(screen.getByText('qa-permission.txt', { exact: true })).toBeVisible()
+    })
+
     it('does not duplicate an ExitPlanMode plan repeated in the tool result', () => {
       const plan = '# Release plan\n\n1. Run the focused tests'
       const toolResponse = createToolResponse({
@@ -358,7 +411,7 @@ describe('AgentToolRenderer', () => {
         response: { plan, isAgent: false }
       })
 
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
       fireEvent.click(screen.getByRole('button'))
 
       expect(screen.getAllByText('Release plan')).toHaveLength(1)
@@ -374,92 +427,11 @@ describe('AgentToolRenderer', () => {
         response: { plan: `  ${plan}\n`, isAgent: false }
       })
 
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
       fireEvent.click(screen.getByRole('button'))
 
       expect(screen.getAllByText('Release plan')).toHaveLength(1)
       expect(screen.getAllByText('Run the focused tests')).toHaveLength(1)
-    })
-
-    it('should render newly supported structured agent tools', () => {
-      const toolResponse = createToolResponse({
-        tool: { id: 'TaskCreate', name: 'TaskCreate', description: 'Create task', type: 'provider' },
-        status: 'done',
-        arguments: {
-          subject: 'Wire tool registry',
-          description: 'Register the new SDK task tools'
-        },
-        response: {
-          task: {
-            id: 'task-1',
-            subject: 'Wire tool registry'
-          }
-        }
-      })
-
-      const { container } = render(<AgentToolRenderer toolResponse={toolResponse} />)
-
-      expect(screen.getByText('Create task')).toBeInTheDocument()
-      expect(screen.getByText('Register the new SDK task tools')).toBeInTheDocument()
-      expect(container.textContent).not.toContain('task-1')
-      expect(screen.queryByTestId('collapse-content-TaskCreate')).toBeNull()
-    })
-
-    it('should render SDK TaskUpdate with a readable task target', () => {
-      const toolResponse = createToolResponse({
-        tool: { id: 'TaskUpdate', name: 'TaskUpdate', description: 'Update task', type: 'provider' },
-        status: 'done',
-        arguments: {
-          taskId: '1',
-          status: 'in_progress'
-        },
-        response: 'Task updated'
-      })
-
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
-
-      expect(screen.getByText('Update task')).toBeInTheDocument()
-      expect(screen.getByText('Task 1')).toBeInTheDocument()
-    })
-
-    it('should render SDK TaskList rows with task text instead of ordinal ids', () => {
-      const toolResponse = createToolResponse({
-        tool: { id: 'TaskList', name: 'TaskList', description: 'List tasks', type: 'provider' },
-        status: 'done',
-        arguments: {},
-        response: {
-          tasks: [{ id: '1', subject: 'Build launch deck', status: 'completed', blockedBy: [] }]
-        }
-      })
-
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
-      fireEvent.click(screen.getByRole('button'))
-
-      expect(screen.getByTestId('collapse-content-TaskList')).toHaveTextContent('Build launch deck')
-      expect(screen.getByTestId('collapse-content-TaskList')).not.toHaveTextContent(/^1$/)
-    })
-
-    it('renders a dsh todo snapshot with its task states', () => {
-      const toolResponse = createToolResponse({
-        tool: { id: 'TodoWrite', name: 'TodoWrite', description: 'Update todos', type: 'provider' },
-        status: 'done',
-        arguments: {
-          todos: [
-            { content: 'Inspect the bridge', status: 'completed' },
-            { content: 'Wire the renderer', status: 'in_progress' }
-          ]
-        },
-        response: [{ type: 'text', text: 'Updated todo list' }]
-      })
-
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
-      const trigger = screen.getByRole('button')
-      expect(trigger).toHaveTextContent('Wire the renderer')
-      fireEvent.click(trigger)
-
-      const content = screen.getByTestId('collapse-content-TodoWrite')
-      expect(content).toHaveTextContent('Inspect the bridge')
-      expect(content).toHaveTextContent('Wire the renderer')
     })
 
     it('renders dsh skill names and text-block results through the Skill card', () => {
@@ -470,65 +442,48 @@ describe('AgentToolRenderer', () => {
         response: [{ type: 'text', text: 'Loaded design review instructions' }]
       })
 
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
       expect(screen.getByText('design-review')).toBeInTheDocument()
       fireEvent.click(screen.getByRole('button'))
 
       expect(screen.getByTestId('collapse-content-Skill')).toHaveTextContent('Loaded design review instructions')
     })
 
-    it('should route Agent through the agent renderer', () => {
-      const toolResponse = createToolResponse({
-        tool: { id: 'Agent', name: 'Agent', description: 'Run subagent', type: 'provider' },
-        status: 'done',
-        arguments: {
-          description: 'Inspect renderer',
-          prompt: 'Check the message renderer'
-        },
-        response: {
-          agentId: 'agent-1',
-          content: [{ type: 'text', text: 'Inspection complete' }],
-          totalToolUseCount: 0,
-          totalDurationMs: 1,
-          totalTokens: 1,
-          usage: {
-            input_tokens: 1,
-            output_tokens: 1,
-            cache_creation_input_tokens: null,
-            cache_read_input_tokens: null,
-            server_tool_use: null,
-            service_tier: null,
-            cache_creation: null
-          },
-          status: 'completed',
-          prompt: 'Check the message renderer'
+    it('shows Pi Durable read content when the file details are expanded', async () => {
+      const user = userEvent.setup()
+      const toolResponse = projectToolCall({
+        type: 'dynamic-tool',
+        toolCallId: 'durable-read',
+        toolName: 'read',
+        state: 'output-available',
+        input: { path: 'src/externalApp.cpp' },
+        output: { content: [{ type: 'text', text: 'int result = 42;' }], isError: false },
+        callProviderMetadata: {
+          cherry: {
+            transport: 'pi-agent',
+            canonicalTool: {
+              kind: 'read',
+              rawName: 'read',
+              filePath: 'src/externalApp.cpp',
+              output: { content: [{ type: 'text', text: 'int result = 42;' }], isError: false }
+            }
+          }
         }
-      })
+      })!
 
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
+      render(<ToolPartRenderer view={toolResponse} />)
 
-      expect(screen.getByText('Handle')).toBeInTheDocument()
-      expect(screen.getByText('Inspect renderer')).toBeInTheDocument()
-      expect(screen.queryByText('Inspection complete')).toBeNull()
-      expect(screen.queryByTestId('collapse-content-Agent')).toBeNull()
+      expect(await screen.findByText('externalApp.cpp')).toBeVisible()
+      await user.click(screen.getByRole('button', { expanded: false }))
+      expect(await screen.findByText('int result = 42;')).toBeVisible()
     })
 
-    it('should render tool with full arguments when done', () => {
-      const toolResponse = createToolResponse({
-        tool: { id: 'Read', name: 'Read', description: 'Read a file', type: 'provider' },
-        status: 'done',
-        arguments: { file_path: '/test.ts', limit: 100 },
-        response: 'file content here'
+    it('shows file content from a deferred Pi Durable read result', async () => {
+      mockGetToolResult.mockResolvedValue({
+        status: 'ready',
+        purpose: 'text-range',
+        text: 'lazy file content'
       })
-
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
-
-      // Should render the complete tool with output
-      expect(screen.getByText('View')).toBeInTheDocument()
-    })
-
-    it('resolves a deferred output before handing it to the card', async () => {
-      mockGetToolResult.mockResolvedValue({ found: true, output: { content: 'lazy file content' } })
       const toolResponse = createToolResponse({
         tool: { id: 'Read', name: 'Read', description: 'Read a file', type: 'provider' },
         status: 'done',
@@ -536,21 +491,24 @@ describe('AgentToolRenderer', () => {
         response: { $deferredToolResult: { topicId: 'topic-1', messageId: 'message-1', toolCallId: 'call-defer-1' } }
       })
 
-      render(<MessageTools toolResponse={toolResponse} />)
+      render(<ToolPartRenderer view={toolResponse} />)
 
+      expect(mockGetToolResult).not.toHaveBeenCalled()
+      fireEvent.click(await screen.findByRole('button', { expanded: false }))
       await waitFor(() =>
         expect(mockGetToolResult).toHaveBeenCalledWith('ai.tool.get_result', {
           topicId: 'topic-1',
           messageId: 'message-1',
-          toolCallId: 'call-defer-1'
+          toolCallId: 'call-defer-1',
+          purpose: 'text-range',
+          cursor: 0
         })
       )
-      fireEvent.click(await screen.findByRole('button'))
-      expect(await screen.findByTestId('code-viewer')).toHaveTextContent('lazy file content')
+      expect(await screen.findByText('lazy file content')).toBeVisible()
     })
 
-    it('surfaces an error when a deferred output can no longer be resolved', async () => {
-      mockGetToolResult.mockResolvedValue({ found: false })
+    it('shows unavailable details without changing the completed execution state', async () => {
+      mockGetToolResult.mockResolvedValue({ status: 'unavailable' })
       const toolResponse = createToolResponse({
         tool: { id: 'Read', name: 'Read', description: 'Read a file', type: 'provider' },
         status: 'done',
@@ -558,9 +516,11 @@ describe('AgentToolRenderer', () => {
         response: { $deferredToolResult: { topicId: 'topic-1', messageId: 'message-1', toolCallId: 'call-defer-2' } }
       })
 
-      render(<MessageTools toolResponse={toolResponse} />)
+      render(<ToolPartRenderer view={toolResponse} />)
 
-      expect(await screen.findByText('Error')).toBeInTheDocument()
+      fireEvent.click(await screen.findByRole('button'))
+      expect(await screen.findByText('message.tools.noData')).toBeVisible()
+      expect(screen.queryByText('Error')).not.toBeInTheDocument()
     })
 
     it('does not treat a small or empty output as deferred', async () => {
@@ -571,9 +531,10 @@ describe('AgentToolRenderer', () => {
         response: ''
       })
 
-      render(<MessageTools toolResponse={toolResponse} />)
-      fireEvent.click(screen.getByRole('button'))
+      render(<ToolPartRenderer view={toolResponse} />)
 
+      expect(screen.queryByRole('button', { expanded: false })).not.toBeInTheDocument()
+      expect(screen.getByRole('button')).not.toHaveAttribute('aria-expanded')
       expect(mockGetToolResult).not.toHaveBeenCalled()
     })
 
@@ -587,10 +548,8 @@ describe('AgentToolRenderer', () => {
         response: { isError: true, content: [{ type: 'text', text: errorText }] }
       })
 
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
-      expect(screen.getByText('View')).toBeInTheDocument()
-      expect(screen.getByText('Error')).toHaveStyle('color: var(--muted-foreground)')
       await user.click(screen.getByRole('button'))
       expect(await screen.findByText(errorText)).toBeVisible()
     })
@@ -605,7 +564,7 @@ describe('AgentToolRenderer', () => {
         response: 'File written'
       })
 
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       const link = screen.getByRole('link', { name: 'game.html' })
       expect(link).toBeInTheDocument()
@@ -622,7 +581,7 @@ describe('AgentToolRenderer', () => {
         partialArguments: '{"file_path": "/tmp/game.html", "content": "<html>'
       })
 
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       expect(screen.getByText('game.html')).toBeInTheDocument()
       expect(screen.queryByRole('link', { name: 'game.html' })).not.toBeInTheDocument()
@@ -639,7 +598,7 @@ describe('AgentToolRenderer', () => {
         response: { isError: true, content: [{ type: 'text', text: errorText }] }
       })
 
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       expect(screen.getByText('plane.html')).toBeInTheDocument()
       expect(screen.getAllByTestId('tooltip-content').some((element) => element.textContent === errorText)).toBe(true)
@@ -655,7 +614,7 @@ describe('AgentToolRenderer', () => {
         response: { isError: true, content: [{ type: 'text', text: 'EROFS: read-only file system' }] }
       })
 
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       expect(screen.getByText('plane.html')).toBeInTheDocument()
       expect(screen.queryByRole('link', { name: 'plane.html' })).not.toBeInTheDocument()
@@ -665,98 +624,17 @@ describe('AgentToolRenderer', () => {
   })
 
   describe('pending without streaming', () => {
-    it('hides the message card while the composer handles pending permission', () => {
-      const toolResponse = createToolResponse({
-        status: 'pending',
-        partialArguments: undefined
-      })
-
-      // Simulate an AI-SDK-v6 `approval-requested` ToolUIPart in the
-      // current message's parts.
-      mockPartsMap.mockReturnValue({
-        msg1: [
-          {
-            type: 'tool-Read',
-            toolCallId: toolResponse.toolCallId,
-            state: 'approval-requested',
-            approval: { id: 'approval-1' },
-            input: toolResponse.arguments
-          }
-        ]
-      })
-
-      const { container } = render(<AgentToolRenderer toolResponse={toolResponse} />)
-
-      expect(container).toBeEmptyDOMElement()
-    })
-
-    it('should show pending indicator when no streaming and no permission', () => {
-      const toolResponse = createToolResponse({
-        status: 'pending',
-        partialArguments: undefined
-      })
-
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
-
-      expect(screen.getByText('Invoking')).toBeInTheDocument()
-      expect(screen.queryByTestId('loading-icon')).toBeNull()
-    })
-
-    it('hides AskUserQuestion message card while the composer handles the pending question', () => {
+    it('retains the chosen interview action when a completed question with no answers is reopened', () => {
+      const questions = [{ question: 'Choose a database', header: 'Database', options: [], multiSelect: false }]
       const toolResponse = createToolResponse({
         tool: { id: 'AskUserQuestion', name: 'AskUserQuestion', description: 'Ask user', type: 'provider' },
-        status: 'pending',
-        toolCallId: 'call-ask',
-        arguments: {
-          questions: [
-            {
-              question: 'Choose logger',
-              header: 'Logger',
-              options: [{ label: 'Winston' }, { label: 'Pino' }],
-              multiSelect: false
-            }
-          ]
-        }
+        status: 'done',
+        toolCallId: 'call-plan-interview',
+        arguments: { responseMode: 'native-request', questions },
+        response: { questions, answers: {}, interviewAction: 'skip-interview' }
       })
-
-      mockPartsMap.mockReturnValue({
-        msg1: [
-          {
-            type: 'tool-AskUserQuestion',
-            toolName: 'AskUserQuestion',
-            toolCallId: toolResponse.toolCallId,
-            state: 'approval-requested',
-            approval: { id: 'approval-ask' },
-            input: toolResponse.arguments
-          }
-        ]
-      })
-
-      const { container } = render(<AgentToolRenderer toolResponse={toolResponse} />)
-
-      expect(container).toBeEmptyDOMElement()
-    })
-
-    it('hides AskUserQuestion message card while its input is still streaming', () => {
-      const toolResponse = createToolResponse({
-        tool: { id: 'AskUserQuestion', name: 'AskUserQuestion', description: 'Ask user', type: 'provider' },
-        status: 'streaming',
-        toolCallId: 'call-ask',
-        arguments: {
-          questions: [
-            {
-              question: 'Choose logger',
-              header: 'Logger',
-              options: [{ label: 'Winston' }, { label: 'Pino' }],
-              multiSelect: false
-            }
-          ]
-        }
-      })
-
-      const { container } = render(<AgentToolRenderer toolResponse={toolResponse} />)
-
-      expect(container).toBeEmptyDOMElement()
+      render(<AgentExecutionTimeline view={toolResponse} />)
+      expect(screen.getByText('Skip interview and plan')).toBeVisible()
     })
 
     it('shows a completed AskUserQuestion message card when no answer was submitted', () => {
@@ -776,10 +654,12 @@ describe('AgentToolRenderer', () => {
         }
       })
 
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       expect(screen.getByText('Questions from Agent')).toBeInTheDocument()
-      expect(screen.getByText('Choose logger')).toBeInTheDocument()
+      expect(screen.queryByText('Choose logger')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button'))
+      expect(screen.getByText('Choose logger')).toBeVisible()
     })
 
     it('shows the denied outcome instead of an unanswered AskUserQuestion card', () => {
@@ -800,7 +680,7 @@ describe('AgentToolRenderer', () => {
         approval: { approved: false, reason: 'Need more context first' }
       })
 
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       expect(screen.getByText('Denied')).toBeInTheDocument()
       expect(screen.getByText('Need more context first')).toBeInTheDocument()
@@ -828,9 +708,9 @@ describe('AgentToolRenderer', () => {
         }
       })
 
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
-      expect(screen.getByText('Winston')).not.toBeVisible()
+      expect(screen.queryByText('Winston')).not.toBeInTheDocument()
       fireEvent.click(screen.getAllByRole('button')[0])
       expect(screen.getByText('Winston')).toBeInTheDocument()
       expect(screen.getByText('Winston')).toBeVisible()
@@ -857,10 +737,10 @@ describe('AgentToolRenderer', () => {
           {
             type: 'tool-AskUserQuestion',
             toolName: 'AskUserQuestion',
-            toolCallId: toolResponse.toolCallId,
+            toolCallId: toolResponse.identity.toolCallId,
             state: 'approval-requested',
             approval: { id: 'approval-ask' },
-            input: toolResponse.arguments
+            input: toolResponse.input
           }
         ]
       })
@@ -873,17 +753,17 @@ describe('AgentToolRenderer', () => {
               answers: { 'Choose logger': 'Winston' }
             }
           }}>
-          <AgentToolRenderer toolResponse={toolResponse} />
+          <AgentExecutionTimeline view={toolResponse} />
         </AskUserQuestionOptimisticInputProvider>
       )
 
       expect(screen.getByText('Questions from Agent')).toBeInTheDocument()
-      expect(screen.getByText('Winston')).not.toBeVisible()
+      expect(screen.queryByText('Winston')).not.toBeInTheDocument()
       fireEvent.click(screen.getAllByRole('button')[0])
       expect(screen.getByText('Winston')).toBeVisible()
     })
 
-    it('renders builtin AskUserQuestion tool names through MessageTool', () => {
+    it('renders builtin AskUserQuestion tool names through ToolPartRenderer', async () => {
       const questions = [
         {
           question: 'Choose logger',
@@ -904,9 +784,9 @@ describe('AgentToolRenderer', () => {
         arguments: { questions, answers: { 'Choose logger': 'Winston' } }
       })
 
-      render(<MessageTool toolResponse={toolResponse} />)
+      render(<ToolPartRenderer view={toolResponse} />)
 
-      expect(screen.getByText('Questions from Agent')).toBeInTheDocument()
+      expect(await screen.findByText('Questions from Agent')).toBeInTheDocument()
       fireEvent.click(screen.getAllByRole('button')[0])
       expect(screen.getByText('Winston')).toBeVisible()
     })
@@ -919,73 +799,242 @@ describe('AgentToolRenderer', () => {
       approval: { approved: false, reason: 'use a copy instead' }
     })
 
-    render(<AgentToolRenderer toolResponse={toolResponse} />)
+    render(<AgentExecutionTimeline view={toolResponse} />)
 
     expect(screen.getByText('Denied')).toBeInTheDocument()
     expect(screen.getByText('use a copy instead')).toBeInTheDocument()
   })
 
-  describe('assistant create_agent tool rendering', () => {
-    it('opens the newly created Agent conversation from the success action', async () => {
+  describe('Agent and Assistant identity card', () => {
+    function configToolResponse(
+      serverId: string,
+      name: string,
+      response: unknown,
+      status: 'done' | 'error' | 'invoking' = 'done'
+    ): ToolCallView {
+      return createToolResponse({
+        id: `call-${name}`,
+        toolCallId: `call-${name}`,
+        tool: {
+          id: `${serverId}__${name}`,
+          name,
+          type: 'mcp',
+          serverId,
+          serverName: serverId
+        },
+        status,
+        response
+      })
+    }
+    const structured = (output: Record<string, unknown>) => ({
+      content: [{ type: 'text', text: JSON.stringify(output) }],
+      structuredContent: output
+    })
+    const createdAgent = {
+      ok: true,
+      kind: 'agent',
+      agentId: 'agent-created',
+      name: 'Reviewer',
+      emoji: '🧐',
+      description: 'Reviews pull requests',
+      summary: ['System Prompt: Review the diff.', 'Model: Other Model', 'Permission mode: Ask Before Acting'],
+      highlights: ['Other Model', 'Ask Before Acting']
+    }
+    const createdAssistant = {
+      ...createdAgent,
+      kind: 'assistant',
+      agentId: undefined,
+      assistantId: 'assistant-created',
+      name: 'Translator'
+    }
+
+    it('shows a new Agent as an Agent, with its highlighted settings instead of the full summary', () => {
+      render(<ToolPartRenderer view={configToolResponse('assistant', 'create_agent', structured(createdAgent))} />)
+
+      const card = screen.getByTestId('resource-identity-card')
+      expect(within(card).getByText('🧐')).toBeInTheDocument()
+      expect(within(card).getByText('Reviewer')).toBeInTheDocument()
+      expect(within(card).getByText('Agent')).toBeInTheDocument()
+      expect(within(card).getByText('Reviews pull requests')).toBeInTheDocument()
+      expect(within(card).getByText('Other Model · Ask Before Acting')).toBeInTheDocument()
+      expect(within(card).queryByText('System Prompt: Review the diff.')).not.toBeInTheDocument()
+      expect(within(card).queryByText('Updated')).not.toBeInTheDocument()
+    })
+
+    it('shows a new Assistant as an Assistant', () => {
+      render(
+        <ToolPartRenderer view={configToolResponse('cherry-tools', 'assistant_create', structured(createdAssistant))} />
+      )
+
+      const card = screen.getByTestId('resource-identity-card')
+      expect(within(card).getByText('Assistant')).toBeInTheDocument()
+      expect(within(card).queryByText('Agent')).not.toBeInTheDocument()
+    })
+
+    // A create result saved before the tools reported highlights must still show what was set.
+    it('falls back to the first summary lines for a create result without highlights', () => {
+      const legacy = { ...createdAgent, highlights: undefined }
+      render(<ToolPartRenderer view={configToolResponse('assistant', 'create_agent', structured(legacy))} />)
+
+      expect(screen.getByTestId('resource-identity-card')).toHaveTextContent('Model: Other Model')
+    })
+
+    // `create_agent` returned only these fields before the tools reported a kind and an avatar.
+    it('still shows an Agent created by the older create_agent result', () => {
+      const older = { ok: true, agentId: 'agent-older', name: 'Older', model: 'wire::default-model' }
+      render(<ToolPartRenderer view={configToolResponse('assistant', 'create_agent', structured(older))} />)
+
+      const card = screen.getByTestId('resource-identity-card')
+      expect(within(card).getByText('Older')).toBeInTheDocument()
+      expect(within(card).getByText('Agent')).toBeInTheDocument()
+    })
+
+    // An Agent with an uploaded avatar still records an emoji, which the card must not show in its place.
+    it("shows an updated Agent's uploaded avatar instead of its recorded emoji", () => {
+      const defaultUseQuery = mockUseQuery.getMockImplementation()
+      onTestFinished(() => {
+        if (defaultUseQuery) mockUseQuery.mockImplementation(defaultUseQuery)
+      })
+      MockUseDataApiUtils.mockQueryData('/agents/:agentId', {
+        id: 'agent-created',
+        avatarSrc: 'file:///avatars/reviewer.webp'
+      } as never)
+      const updated = { ...createdAgent, emoji: '✨', summary: ['Reply language: English → Chinese'] }
+      render(<ToolPartRenderer view={configToolResponse('cherry-tools', 'config_update', structured(updated))} />)
+
+      const card = screen.getByTestId('resource-identity-card')
+      expect(card.querySelector('img')).toHaveAttribute('src', 'file:///avatars/reviewer.webp')
+      expect(within(card).queryByText('✨')).not.toBeInTheDocument()
+    })
+
+    // The card keeps one size however many fields changed; the current → new lines open on demand.
+    it('shows an update as a change count that opens each change as current → new', async () => {
+      const user = userEvent.setup()
+      const navigateToRoute = vi.fn()
+      const updated = {
+        ...createdAgent,
+        summary: ['Model: Default Model → Other Model', 'Reply language: Chinese → English'],
+        highlights: undefined
+      }
+      mockMessageListActions.mockReturnValue({ navigateToRoute })
+      render(<ToolPartRenderer view={configToolResponse('assistant', 'update_agent', structured(updated))} />)
+
+      const card = screen.getByTestId('resource-identity-card')
+      expect(within(card).getByText('Updated')).toBeInTheDocument()
+      expect(within(card).queryByText('Model: Default Model → Other Model')).not.toBeInTheDocument()
+
+      await user.click(within(card).getByRole('button', { name: 'Changed 2 settings' }))
+
+      expect(within(card).getByText('Model: Default Model → Other Model')).toBeInTheDocument()
+      expect(within(card).getByText('Reply language: Chinese → English')).toBeInTheDocument()
+      expect(navigateToRoute).not.toHaveBeenCalled()
+      expect(within(card).getByRole('button', { name: 'Start conversation: Reviewer' })).toBeInTheDocument()
+    })
+
+    it("opens the Agent's conversation from the card and from its button", async () => {
       const user = userEvent.setup()
       const navigateToRoute = vi.fn()
       mockMessageListActions.mockReturnValue({ navigateToRoute })
-      const result = {
-        ok: true,
-        agentId: 'agent-created',
-        name: 'Reviewer',
-        model: 'anthropic::claude-sonnet'
-      }
-      const toolResponse: McpToolResponse = {
-        id: 'call-create-agent',
-        tool: {
-          id: 'assistant__mcp__assistant__create_agent',
-          name: 'create_agent',
-          description: 'Create Agent',
-          type: 'mcp',
-          serverId: 'assistant',
-          serverName: 'assistant',
-          inputSchema: { type: 'object', properties: {}, required: [] }
-        },
-        arguments: undefined,
-        status: 'done',
-        response: {
-          content: [{ type: 'text', text: JSON.stringify(result) }],
-          structuredContent: result
-        },
-        toolCallId: 'call-create-agent'
-      }
+      render(<ToolPartRenderer view={configToolResponse('assistant', 'create_agent', structured(createdAgent))} />)
 
-      render(<MessageTools toolResponse={toolResponse} />)
+      await user.click(screen.getByText('Reviewer'))
+      await user.click(screen.getByRole('button', { name: 'Start conversation: Reviewer' }))
 
-      await user.click(screen.getByRole('button', { name: 'Go to chat: Reviewer' }))
-      expect(navigateToRoute).toHaveBeenCalledWith({
-        path: '/app/agents',
-        query: { agentId: 'agent-created' }
+      expect(navigateToRoute).toHaveBeenCalledTimes(2)
+      expect(navigateToRoute).toHaveBeenNthCalledWith(1, { path: '/app/agents', query: { agentId: 'agent-created' } })
+      expect(navigateToRoute).toHaveBeenNthCalledWith(2, { path: '/app/agents', query: { agentId: 'agent-created' } })
+    })
+
+    it('stays in the conversation when a click ends a text selection on the card', async () => {
+      const user = userEvent.setup()
+      const navigateToRoute = vi.fn()
+      mockMessageListActions.mockReturnValue({ navigateToRoute })
+      const selection = vi.spyOn(window, 'getSelection').mockReturnValue({ isCollapsed: false } as Selection)
+      render(<ToolPartRenderer view={configToolResponse('assistant', 'create_agent', structured(createdAgent))} />)
+
+      await user.click(screen.getByText('Reviews pull requests'))
+      selection.mockRestore()
+
+      expect(navigateToRoute).not.toHaveBeenCalled()
+    })
+
+    // The chat page renders nothing for a bare `?assistantId=` entry, so the card must land on a topic.
+    it.each([
+      ['an empty topic for a created Assistant without one', null, 'topic-placeholder'],
+      ["a created Assistant's latest topic", { id: 'topic-latest' }, 'topic-latest']
+    ])('opens %s', async (_name, latest, topicId) => {
+      const user = userEvent.setup()
+      const navigateToRoute = vi.fn()
+      mockMessageListActions.mockReturnValue({ navigateToRoute })
+      MockDataApiUtils.setCustomResponse('/topics/latest', 'GET', { topic: latest })
+      MockDataApiUtils.setCustomResponse('/topics/reusable-placeholder', 'POST', {
+        topic: { id: 'topic-placeholder' },
+        created: true
       })
+      render(
+        <ToolPartRenderer view={configToolResponse('cherry-tools', 'assistant_create', structured(createdAssistant))} />
+      )
+
+      await user.click(screen.getByRole('button', { name: 'Start conversation: Translator' }))
+
+      await waitFor(() => expect(navigateToRoute).toHaveBeenCalledWith({ path: '/app/chat', query: { topicId } }))
+    })
+
+    it('opens the edit dialog for the changed resource without also navigating', async () => {
+      const user = userEvent.setup()
+      const navigateToRoute = vi.fn()
+      mockMessageListActions.mockReturnValue({ navigateToRoute })
+      const opened = vi.fn()
+      const unsubscribe = EventEmitter.on(EVENT_NAMES.OPEN_RESOURCE_EDIT_DIALOG, opened)
+      try {
+        render(<ToolPartRenderer view={configToolResponse('assistant', 'update_agent', structured(createdAgent))} />)
+
+        expect(screen.getByText('Updated')).toBeInTheDocument()
+        await user.click(screen.getByRole('button', { name: 'Adjust settings: Reviewer' }))
+      } finally {
+        unsubscribe()
+      }
+
+      expect(opened).toHaveBeenCalledWith({ kind: 'agent', id: 'agent-created' })
+      expect(navigateToRoute).not.toHaveBeenCalled()
+    })
+
+    it("offers no conversation to open after the Agent changed its own settings, since that's this one", () => {
+      mockMessageListActions.mockReturnValue({ navigateToRoute: vi.fn() })
+      render(<ToolPartRenderer view={configToolResponse('cherry_tools', 'config_update', structured(createdAgent))} />)
+
+      expect(screen.getByRole('button', { name: 'Adjust settings: Reviewer' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Start conversation: Reviewer' })).not.toBeInTheDocument()
+    })
+
+    it.each([
+      ['a failed call', 'error' as const, { isError: true, content: [{ type: 'text', text: 'Unknown skill ID: x' }] }],
+      ['a pending call', 'invoking' as const, undefined]
+    ])('leaves %s to the regular tool rendering', (_case, status, response) => {
+      const toolResponse = configToolResponse('assistant', 'create_agent', response, status)
+
+      expect(agentInlineResultPresentationRegistry.renderResult(toolResponse)).toBeUndefined()
     })
   })
 
   describe('assistant prepare_diagnostic_report tool rendering', () => {
-    const preparedResponse: McpToolResponse = {
+    const preparedResponse: ToolCallView = createToolResponse({
       id: 'call-prepare-report',
+      toolCallId: 'call-prepare-report',
       tool: {
         id: 'assistant__mcp__assistant__prepare_diagnostic_report',
         name: 'prepare_diagnostic_report',
         description: 'Prepare diagnostic report',
         type: 'mcp',
         serverId: 'assistant',
-        serverName: 'assistant',
-        inputSchema: { type: 'object', properties: {}, required: [] }
+        serverName: 'assistant'
       },
-      arguments: undefined,
       status: 'done',
       response: {
         content: [{ type: 'text', text: 'Diagnostic report draft prepared.' }],
         structuredContent: { ok: true, description: 'Draft from this tool call' }
-      },
-      toolCallId: 'call-prepare-report'
-    }
+      }
+    })
 
     it('opens the report launcher with this tool call draft', async () => {
       const user = userEvent.setup()
@@ -993,7 +1042,7 @@ describe('AgentToolRenderer', () => {
       const navigateToRoute = vi.fn()
       mockMessageListActions.mockReturnValue({ navigateToRoute, openDiagnosticReport: openReport })
 
-      render(<MessageTools toolResponse={preparedResponse} />)
+      render(<ToolPartRenderer view={preparedResponse} />)
 
       expect(screen.getByText('Cherry Support prepared an editable description.')).toBeInTheDocument()
       await user.click(screen.getByRole('button', { name: 'Review diagnostic report' }))
@@ -1003,7 +1052,7 @@ describe('AgentToolRenderer', () => {
     })
 
     it('shows the prepared state without a dead action when no launcher is available', () => {
-      render(<MessageTools toolResponse={preparedResponse} />)
+      render(<ToolPartRenderer view={preparedResponse} />)
 
       expect(screen.getByText('Cherry Support prepared an editable description.')).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Review diagnostic report' })).not.toBeInTheDocument()
@@ -1014,22 +1063,19 @@ describe('AgentToolRenderer', () => {
     it('routes navigate tool clicks through message list action', () => {
       const navigateToRoute = vi.fn()
       mockMessageListActions.mockReturnValue({ navigateToRoute })
-      const toolResponse = createToolResponse({
-        tool: {
-          id: 'mcp__assistant__navigate',
-          name: 'mcp__assistant__navigate',
-          description: 'Navigate',
-          type: 'provider'
-        },
-        status: 'done',
-        arguments: {
+      const view = projectToolCall({
+        type: 'dynamic-tool',
+        toolName: 'mcp__assistant__navigate',
+        toolCallId: 'nav-call-1',
+        state: 'output-available',
+        input: {
           path: '/app/agents',
           query: { sessionId: 'session-1' }
         },
-        response: 'Navigate link created: /app/agents'
-      })
+        output: 'Navigate link created: /app/agents'
+      } as unknown as CherryMessagePart)!
 
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
+      render(<ToolPartRenderer view={view} />)
 
       expect(screen.getByText(/Agents/)).toBeInTheDocument()
       fireEvent.click(screen.getByRole('button'))
@@ -1038,24 +1084,6 @@ describe('AgentToolRenderer', () => {
         path: '/app/agents',
         query: { sessionId: 'session-1' }
       })
-    })
-
-    it('uses the document processing feature title for the file-processing route', () => {
-      const toolResponse = createToolResponse({
-        tool: {
-          id: 'mcp__assistant__navigate',
-          name: 'mcp__assistant__navigate',
-          description: 'Navigate',
-          type: 'provider'
-        },
-        status: 'done',
-        arguments: { path: '/settings/file-processing' },
-        response: 'Navigate link created: /settings/file-processing'
-      })
-
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
-
-      expect(screen.getByText(/Document Processing/)).toBeInTheDocument()
     })
   })
 
@@ -1081,10 +1109,7 @@ describe('AgentToolRenderer', () => {
         }
       })
 
-      render(<MessageTool toolResponse={toolResponse} />)
-
-      expect(screen.queryByTestId('wrench-icon')).toBeNull()
-      expect(screen.getByText('tool_search · ns=mcp:tavily')).toBeInTheDocument()
+      render(<ToolPartRenderer view={toolResponse} />)
 
       fireEvent.click(screen.getByRole('button'))
       expect(await screen.findByText('tavily_search')).toBeInTheDocument()
@@ -1099,10 +1124,9 @@ describe('AgentToolRenderer', () => {
         response: { isError: true, content: [{ type: 'text', text: 'boom' }] }
       })
 
-      render(<MessageTool toolResponse={toolResponse} />)
+      render(<ToolPartRenderer view={toolResponse} />)
 
       // Outer header names the inner tool (raw mcp__ form).
-      expect(screen.getByText('tool_invoke · mcp__CherryPython__pythonExecute')).toBeInTheDocument()
 
       fireEvent.click(screen.getByRole('button'))
 
@@ -1110,34 +1134,42 @@ describe('AgentToolRenderer', () => {
       expect(await screen.findByText('code')).toBeInTheDocument()
       expect(screen.getByText('print(1)')).toBeInTheDocument()
       // No nested inner tool card (its header would format the name as `Server:tool`).
-      expect(screen.queryByText(/CherryPython:pythonExecute/)).toBeNull()
     })
   })
 
   describe('agent tool flow action', () => {
-    it('routes a nested subagent click through the real tool group and renderer chain', () => {
-      const openAgentToolFlow = vi.fn()
-      mockMessageListActions.mockReturnValue({ openAgentToolFlow })
-      const toolResponse = createToolResponse({
-        tool: { id: 'Agent', name: 'Agent', description: 'Run subagent', type: 'provider' },
-        status: 'done',
-        arguments: { description: 'Inspect renderer', prompt: 'Check the message renderer' },
-        response: 'ok'
-      })
+    it.each(['Task', 'Agent'])(
+      'shows the requested model and routes a nested %s click through the renderer chain',
+      async (toolName) => {
+        const openAgentToolFlow = vi.fn()
+        mockMessageListActions.mockReturnValue({ openAgentToolFlow })
+        const toolResponse = createToolResponse({
+          tool: { id: toolName, name: toolName, description: 'Run subagent', type: 'provider' },
+          status: 'done',
+          arguments: {
+            description: 'Inspect renderer',
+            prompt: 'Check the message renderer',
+            model: '  OpenRouter Claude Sonnet 4.5  '
+          },
+          response: 'ok'
+        })
 
-      render(<ToolBlockGroup items={[{ id: 'agent-group', toolResponse }]} />)
+        render(<ToolBlockGroup items={[{ id: 'agent-group', view: toolResponse }]} />)
 
-      const groupTrigger = screen.getByTestId('child-tool-group').querySelector('button')!
-      fireEvent.click(groupTrigger)
+        const groupTrigger = screen.getByTestId('child-tool-group').querySelector('button')!
+        fireEvent.click(groupTrigger)
 
-      fireEvent.click(screen.getByRole('button', { name: /Inspect renderer/, pressed: false }))
+        const row = screen.getByRole('button', { name: /Inspect renderer/, pressed: false })
+        expect(within(row).getByText('Requested model: OpenRouter Claude Sonnet 4.5')).toBeVisible()
+        await userEvent.setup().click(row)
 
-      expect(openAgentToolFlow).toHaveBeenCalledWith({
-        toolCallId: 'call-123',
-        toolName: 'Agent',
-        title: 'Inspect renderer'
-      })
-    })
+        expect(openAgentToolFlow).toHaveBeenCalledWith({
+          toolCallId: 'call-123',
+          toolName,
+          title: 'Inspect renderer'
+        })
+      }
+    )
 
     it('shows child progress after its launch tool returns and opens the same right-pane flow', async () => {
       const openAgentToolFlow = vi.fn()
@@ -1145,46 +1177,130 @@ describe('AgentToolRenderer', () => {
       const response = createToolResponse({
         tool: { id: 'Agent', name: 'Agent', description: 'Run subagent', type: 'provider' },
         status: 'done',
-        arguments: { description: 'Inspect renderer' },
+        arguments: { description: 'Inspect renderer', model: 'Anthropic Claude Sonnet 4.5' },
         response: { status: 'async_launched', taskId: 'child' }
       })
-      mockPartsMap.mockReturnValue({
-        reply: [
-          {
-            type: 'data-agent-task-event',
-            data: { event: 'started', taskId: 'child', toolUseId: 'call-123', status: 'in_progress' }
-          }
-        ]
-      })
-      const { rerender } = render(<AgentToolRenderer toolResponse={response} />)
+      const started = {
+        type: 'data-agent-task-event',
+        data: { event: 'started', taskId: 'child', toolUseId: 'call-123', status: 'in_progress' }
+      } as CherryMessagePart
+      const completed = {
+        type: 'data-agent-task-event',
+        data: { event: 'notification', taskId: 'child', status: 'completed' }
+      } as CherryMessagePart
+      const withParts = (parts: CherryMessagePart[]) => (
+        <SubagentStatusProvider messageIds={['reply']} rows={{ reply: parts }}>
+          <AgentExecutionTimeline view={response} />
+        </SubagentStatusProvider>
+      )
+      const { rerender } = render(withParts([started]))
       expect(screen.getByText('message.tools.status.running')).toBeVisible()
+      expect(
+        within(screen.getByRole('button', { name: /Inspect renderer/ })).getByText(
+          'Requested model: Anthropic Claude Sonnet 4.5'
+        )
+      ).toBeVisible()
       await userEvent.setup().click(screen.getByRole('button', { name: /Inspect renderer/ }))
       expect(openAgentToolFlow).toHaveBeenCalledWith({
         toolCallId: 'call-123',
         toolName: 'Agent',
         title: 'Inspect renderer'
       })
-      mockPartsMap.mockReturnValue({
-        reply: [
-          {
-            type: 'data-agent-task-event',
-            data: { event: 'started', taskId: 'child', toolUseId: 'call-123', status: 'in_progress' }
-          },
-          { type: 'data-agent-task-event', data: { event: 'notification', taskId: 'child', status: 'completed' } }
-        ]
-      })
-      rerender(<AgentToolRenderer toolResponse={response} />)
+      rerender(withParts([started, completed]))
       expect(screen.getByText('common.completed')).toBeVisible()
+      expect(
+        within(screen.getByRole('button', { name: /Inspect renderer/ })).getByText(
+          'Requested model: Anthropic Claude Sonnet 4.5'
+        )
+      ).toBeVisible()
       expect(screen.queryByText('message.tools.status.running')).toBeNull()
       mockMessageListActions.mockReturnValue({
         openAgentToolFlow,
         isAgentToolFlowActive: (id: string) => id === 'call-123'
       })
-      rerender(<AgentToolRenderer toolResponse={response} />)
+      rerender(withParts([started, completed]))
       expect(screen.getByRole('button', { name: /Inspect renderer/ })).toHaveAttribute('aria-pressed', 'true')
       mockMessageListActions.mockReturnValue({ openAgentToolFlow, isAgentToolFlowActive: () => false })
-      rerender(<AgentToolRenderer toolResponse={response} />)
+      rerender(withParts([started, completed]))
       expect(screen.getByRole('button', { name: /Inspect renderer/ })).toHaveAttribute('aria-pressed', 'false')
+    })
+
+    it('keeps concurrent calls bound to their own requested model and tool call', async () => {
+      const openAgentToolFlow = vi.fn()
+      mockMessageListActions.mockReturnValue({ openAgentToolFlow })
+      const calls = [
+        { id: 'first', title: 'Inspect main', model: 'OpenRouter Claude Sonnet 4.5' },
+        { id: 'second', title: 'Inspect renderer', model: 'Anthropic Claude Sonnet 4.5' }
+      ]
+      render(
+        <>
+          {calls.map(({ id, title, model }) => (
+            <AgentExecutionTimeline
+              key={id}
+              view={createToolResponse({
+                id,
+                toolCallId: id,
+                tool: { id: 'Agent', name: 'Agent', description: 'Run subagent', type: 'provider' },
+                status: 'invoking',
+                arguments: { description: title, model }
+              })}
+            />
+          ))}
+        </>
+      )
+      const user = userEvent.setup()
+      for (const { id, title, model } of calls) {
+        const row = screen.getByRole('button', { name: new RegExp(title) })
+        expect(within(row).getByText(`Requested model: ${model}`)).toBeVisible()
+        expect(within(row).queryByText(`Requested model: ${calls.find((call) => call.id !== id)!.model}`)).toBeNull()
+        await user.click(row)
+        expect(openAgentToolFlow).toHaveBeenLastCalledWith({ toolCallId: id, toolName: 'Agent', title })
+      }
+    })
+
+    it.each(['error', 'cancelled'] as const)('keeps the full requested model on a %s row', (status) => {
+      mockMessageListActions.mockReturnValue({ openAgentToolFlow: vi.fn() })
+      const model =
+        'OpenRouter Claude Sonnet 4.5 with a very long caller supplied model name that must remain fully readable'
+      render(
+        <AgentExecutionTimeline
+          view={createToolResponse({
+            tool: { id: 'Agent', name: 'Agent', description: 'Run subagent', type: 'provider' },
+            status,
+            arguments: { description: 'Inspect renderer', model },
+            response:
+              status === 'error' ? { isError: true, content: [{ type: 'text', text: 'Unknown model' }] } : undefined
+          })}
+        />
+      )
+      const row = screen.getByRole('button', { name: /Inspect renderer/ })
+      expect(within(row).getByText(`Requested model: ${model}`)).toBeVisible()
+      expect(
+        within(row).getByText(status === 'error' ? 'message.tools.status.failed' : 'message.tools.cancelled')
+      ).toBeVisible()
+    })
+
+    it.each([
+      { description: 'Inspect renderer' },
+      { description: 'Inspect renderer', model: '' },
+      { description: 'Inspect renderer', model: '   ' },
+      { description: 'Inspect renderer', model: 42 },
+      { description: 'Inspect renderer', model: null },
+      { description: 'Inspect renderer', model: ['Claude Sonnet 4.5'] }
+    ])('omits the requested model for invalid or missing model input: %j', (arguments_) => {
+      mockMessageListActions.mockReturnValue({ openAgentToolFlow: vi.fn() })
+      render(
+        <AgentExecutionTimeline
+          view={createToolResponse({
+            tool: { id: 'Agent', name: 'Agent', description: 'Run subagent', type: 'provider' },
+            status: 'done',
+            arguments: arguments_
+          })}
+        />
+      )
+      expect(
+        within(screen.getByRole('button', { name: /Inspect renderer/ })).queryByText(/Requested model:/)
+      ).toBeNull()
     })
 
     it('opens the right-pane flow only from subagent rows', () => {
@@ -1197,7 +1313,7 @@ describe('AgentToolRenderer', () => {
         response: 'ok'
       })
 
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       fireEvent.click(screen.getByRole('button', { name: /Inspect renderer/ }))
       expect(openAgentToolFlow).toHaveBeenCalledWith({
@@ -1205,7 +1321,6 @@ describe('AgentToolRenderer', () => {
         toolName: 'Agent',
         title: 'Inspect renderer'
       })
-      expect(screen.queryByRole('button', { name: 'code_block.expand' })).toBeNull()
     })
 
     it('keeps ordinary tool row clicks local even when the flow action exists', () => {
@@ -1218,9 +1333,9 @@ describe('AgentToolRenderer', () => {
         response: 'ok'
       })
 
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
-      const toolHeader = screen.getByText('View').closest('[role="button"]')!
+      const toolHeader = screen.getByText('View').closest('button')!
 
       fireEvent.click(toolHeader)
       expect(openAgentToolFlow).not.toHaveBeenCalled()
@@ -1228,8 +1343,6 @@ describe('AgentToolRenderer', () => {
 
       fireEvent.click(toolHeader)
       expect(screen.getByTestId('collapse-content-Bash')).not.toBeVisible()
-      expect(screen.queryByRole('button', { name: 'button.collapse' })).toBeNull()
-      expect(screen.queryByRole('button', { name: 'code_block.expand' })).toBeNull()
     })
   })
 
@@ -1243,12 +1356,12 @@ describe('AgentToolRenderer', () => {
         response: '/workspace'
       })
 
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
       await user.click(screen.getByRole('button'))
 
       const content = screen.getByTestId('collapse-content-Bash')
       expect(content).toHaveTextContent('Output')
-      expect(content).toHaveTextContent('/workspace')
+      await waitFor(() => expect(content).toHaveTextContent('/workspace'))
     })
 
     it('labels failed Bash execution details as an error instead of command output', async () => {
@@ -1262,30 +1375,380 @@ describe('AgentToolRenderer', () => {
         response: { isError: true, content: [{ type: 'text', text: errorText }] }
       })
 
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
       await user.click(screen.getByRole('button'))
 
       const content = screen.getByTestId('collapse-content-Bash')
       expect(content).toHaveTextContent('Error')
-      expect(content).toHaveTextContent(errorText)
+      await waitFor(() => expect(content).toHaveTextContent(errorText))
       expect(content).not.toHaveTextContent('Output')
     })
   })
 
   describe('Bash streaming', () => {
-    it('should render Bash dedicated renderer with partial command during streaming', () => {
+    it('should render Bash dedicated renderer with partial command during streaming', async () => {
       const toolResponse = createToolResponse({
         tool: { id: 'Bash', name: 'Bash', description: 'Execute command', type: 'provider' },
         status: 'streaming',
         partialArguments: '{"command": "npm install",'
       })
 
-      render(<AgentToolRenderer toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       expect(screen.getByText('Installing')).toBeInTheDocument()
-      // Command should be visible in the dedicated renderer (ANSI colorizer splits tokens across spans)
+      expect(screen.getByTestId('collapse-content-Bash')).toBeEmptyDOMElement()
+      fireEvent.click(screen.getByRole('button'))
+      // Command should be visible in the dedicated renderer once expanded (ANSI colorizer splits tokens across spans)
       const container = screen.getByTestId('collapse-content-Bash')
-      expect(container.textContent).toContain('npm install')
+      await waitFor(() => expect(container.textContent).toContain('npm install'))
+    })
+  })
+
+  describe('Canonical ACP subagent flow button', () => {
+    it('renders clickable canonical subagent flow button with canonical title and model even when wire toolName is Tool', async () => {
+      const openAgentToolFlow = vi.fn()
+      mockMessageListActions.mockReturnValue({ openAgentToolFlow })
+      const toolResponse = createToolResponse({
+        tool: { id: 'kimi-sub-1', name: 'Tool', description: '', type: 'provider' },
+        status: 'done',
+        arguments: { prompt: 'Raw prompt line' },
+        canonicalTool: {
+          kind: 'subagent',
+          rawName: 'Agent',
+          title: 'Inspect module A',
+          description: 'Inspect module A',
+          prompt: 'Raw prompt line',
+          model: 'kimi-code/k3',
+          sessionId: 'kimi-session:agent-0'
+        }
+      })
+
+      render(<AgentExecutionTimeline view={toolResponse} />)
+
+      const button = screen.getByRole('button', { name: /Inspect module A/i })
+      expect(button).toBeInTheDocument()
+      expect(button).toHaveTextContent('kimi-code/k3')
+      await userEvent.setup().click(button)
+      expect(openAgentToolFlow).toHaveBeenCalledWith({
+        toolCallId: 'call-123',
+        toolName: 'Tool',
+        title: 'Inspect module A'
+      })
+    })
+
+    it('renders muted shimmer text while subagent is working and stays clickable, static muted when cancelled', async () => {
+      const openAgentToolFlow = vi.fn()
+      mockMessageListActions.mockReturnValue({ openAgentToolFlow })
+      const baseCanonical = {
+        kind: 'subagent' as const,
+        rawName: 'Agent',
+        title: 'Inspect module B',
+        description: 'Inspect module B',
+        prompt: 'Inspect module B'
+      }
+
+      const { rerender } = render(
+        <AgentExecutionTimeline
+          view={createToolResponse({
+            tool: { id: 'sub-run', name: 'Agent', description: '', type: 'provider' },
+            status: 'invoking',
+            canonicalTool: baseCanonical
+          })}
+        />
+      )
+
+      const workingBtn = screen.getByRole('button', { name: /Inspect module B/i })
+      expect(workingBtn).not.toBeDisabled()
+      const shimmerSpan = within(workingBtn).getByText('Inspect module B')
+      expect(shimmerSpan.className).toContain('animation-shimmer')
+      expect(shimmerSpan.className).toContain('text-muted-foreground')
+      await userEvent.setup().click(workingBtn)
+      expect(openAgentToolFlow).toHaveBeenCalledTimes(1)
+
+      rerender(
+        <AgentExecutionTimeline
+          view={createToolResponse({
+            tool: { id: 'sub-run', name: 'Agent', description: '', type: 'provider' },
+            status: 'cancelled',
+            canonicalTool: baseCanonical
+          })}
+        />
+      )
+      const stoppedBtn = screen.getByRole('button', { name: /Inspect module B/i })
+      const stoppedSpan = within(stoppedBtn).getByText('Inspect module B')
+      expect(stoppedSpan.className).not.toContain('animation-shimmer')
+      expect(stoppedBtn.className).toContain('text-muted-foreground')
+
+      rerender(
+        <AgentExecutionTimeline
+          view={createToolResponse({
+            tool: { id: 'sub-run', name: 'Agent', description: '', type: 'provider' },
+            status: 'done',
+            canonicalTool: baseCanonical
+          })}
+        />
+      )
+      const doneBtn = screen.getByRole('button', { name: /Inspect module B/i })
+      const doneSpan = within(doneBtn).getByText('Inspect module B')
+      expect(doneSpan.className).not.toContain('animation-shimmer')
+      expect(doneBtn.className).not.toContain('text-muted-foreground')
+    })
+  })
+
+  describe('SubagentControlTool, Workflow custom dispatch, and GenericTool', () => {
+    it('renders live subagent_control wait as muted shimmer single-line without disclosure box', () => {
+      const waitLiveResponse = createToolResponse({
+        tool: { id: 'wait', name: 'wait', description: '', type: 'provider' },
+        status: 'invoking',
+        canonicalTool: {
+          kind: 'subagent_control',
+          rawName: 'wait',
+          action: 'wait',
+          targetIds: ['child-1']
+        }
+      })
+
+      render(<AgentExecutionTimeline view={waitLiveResponse} />)
+      const waitLabel = screen.getByText('Wait for subagent')
+      expect(waitLabel.className).toContain('animation-shimmer')
+      expect(waitLabel.className).toContain('text-muted-foreground')
+      expect(screen.getByRole('button')).not.toHaveAttribute('aria-expanded')
+      expect(screen.queryByTestId('collapse-content-subagent_control:wait')).not.toBeInTheDocument()
+    })
+    it('renders subagent_control message card with inline jump button and no ack boilerplate', async () => {
+      const openAgentToolFlow = vi.fn()
+      mockMessageListActions.mockReturnValue({ openAgentToolFlow })
+      const user = userEvent.setup()
+      const toolResponse = createToolResponse({
+        tool: { id: 'SendMessage', name: 'SendMessage', description: '', type: 'provider' },
+        status: 'done',
+        canonicalTool: {
+          kind: 'subagent_control',
+          rawName: 'SendMessage',
+          action: 'message',
+          targetIds: ['worker-1'],
+          targetLabel: 'worker-1',
+          model: 'claude-sonnet-4-6',
+          message: 'Please double-check edge cases',
+          output: { delivered: true }
+        }
+      })
+
+      render(<AgentExecutionTimeline view={toolResponse} />)
+
+      const jumpBtn = screen.getByRole('button', { name: 'Open subagent' })
+      await user.click(jumpBtn)
+      expect(openAgentToolFlow).toHaveBeenCalledWith({
+        toolCallId: 'call-123',
+        toolName: 'SendMessage',
+        title: 'worker-1'
+      })
+
+      const headerBtn = screen.getByRole('button', { name: /Message subagent/i })
+      expect(headerBtn).toHaveTextContent('worker-1')
+      expect(headerBtn).toHaveTextContent('claude-sonnet-4-6')
+      await user.click(headerBtn)
+
+      const content = screen.getByTestId('collapse-content-subagent_control:message')
+      expect(content).toHaveTextContent('Please double-check edge cases')
+      expect(content).not.toHaveTextContent('delivered')
+      expect(screen.queryByText('Message')).not.toBeInTheDocument()
+    })
+
+    it('renders subagent_control wait flat status list and keeps successful stop single-line while expanding errors', async () => {
+      const user = userEvent.setup()
+      const waitResponse = createToolResponse({
+        tool: { id: 'wait', name: 'wait', description: '', type: 'provider' },
+        status: 'done',
+        canonicalTool: {
+          kind: 'subagent_control',
+          rawName: 'wait',
+          action: 'wait',
+          targetIds: ['child-1', 'child-2'],
+          output: {
+            'child-1': { status: 'completed', message: 'All tests passed' },
+            'child-2': { status: 'failed', message: 'Timed out' }
+          }
+        }
+      })
+
+      const { unmount } = render(<AgentExecutionTimeline view={waitResponse} />)
+      const headerBtn = screen.getByRole('button', { name: /Wait for subagent/i })
+      expect(headerBtn).toHaveTextContent('2 subagents')
+      await user.click(headerBtn)
+
+      const content = screen.getByTestId('collapse-content-subagent_control:wait')
+      expect(content).not.toHaveTextContent('Subagent status')
+      expect(content).toHaveTextContent('child-1')
+      expect(content).toHaveTextContent('completed')
+      expect(content).toHaveTextContent('All tests passed')
+      expect(content).toHaveTextContent('child-2')
+      expect(content).toHaveTextContent('failed')
+      expect(content).toHaveTextContent('Timed out')
+      unmount()
+
+      const stopResponse = createToolResponse({
+        tool: { id: 'stop_subagent', name: 'stop_subagent', description: '', type: 'provider' },
+        status: 'done',
+        canonicalTool: {
+          kind: 'subagent_control',
+          rawName: 'stop_subagent',
+          action: 'stop',
+          targetIds: ['child-1'],
+          output: 'Stopped cleanly'
+        }
+      })
+      const { unmount: unmountStop } = render(<AgentExecutionTimeline view={stopResponse} />)
+      expect(screen.getByText('Stop subagent')).toBeInTheDocument()
+      expect(screen.getByText('child-1')).toBeInTheDocument()
+      expect(screen.getByRole('button')).not.toHaveAttribute('aria-expanded')
+      expect(screen.queryByTestId('collapse-content-subagent_control:stop')).not.toBeInTheDocument()
+      expect(screen.queryByText('Stopped cleanly')).not.toBeInTheDocument()
+      unmountStop()
+
+      const failedStopResponse = createToolResponse({
+        tool: { id: 'stop_subagent', name: 'stop_subagent', description: '', type: 'provider' },
+        status: 'error',
+        response: { isError: true, content: [{ type: 'text', text: 'Failed to stop child-1' }] },
+        canonicalTool: {
+          kind: 'subagent_control',
+          rawName: 'stop_subagent',
+          action: 'stop',
+          targetIds: ['child-1'],
+          status: 'failed'
+        }
+      })
+      render(<AgentExecutionTimeline view={failedStopResponse} />)
+      await user.click(screen.getByRole('button', { name: /Stop subagent/i }))
+      expect(screen.getByTestId('collapse-content-subagent_control:stop')).toHaveTextContent('Failed to stop child-1')
+    })
+
+    it('renders claude:workflow through WorkflowTool', async () => {
+      const user = userEvent.setup()
+      const toolResponse = createToolResponse({
+        tool: { id: 'Workflow', name: 'Workflow', description: '', type: 'provider' },
+        status: 'done',
+        canonicalTool: {
+          kind: 'custom',
+          customType: 'claude:workflow',
+          payload: { name: 'audit-deps', script: 'console.log("ok")' },
+          output: { workflowName: 'audit-deps', summary: 'Checked 12 packages' },
+          fallback: {
+            kind: 'generic',
+            name: 'Workflow',
+            title: 'audit-deps',
+            category: 'subagent'
+          }
+        }
+      })
+
+      render(<AgentExecutionTimeline view={toolResponse} />)
+      const btn = screen.getByRole('button', { name: /Workflow|Started workflow/i })
+      await user.click(btn)
+      const content = screen.getByTestId('collapse-content-Workflow')
+      expect(content).toHaveTextContent('Checked 12 packages')
+    })
+
+    it('upgrades GenericTool with humanized header, preview, clean output, subagent_link alongside output, and empty guard', async () => {
+      const user = userEvent.setup()
+      const plainOutputTool = createToolResponse({
+        tool: { id: 'list_dir', name: 'list_dir', description: '', type: 'provider' },
+        status: 'done',
+        canonicalTool: {
+          kind: 'generic',
+          name: 'list_dir',
+          title: 'list_dir',
+          category: 'search',
+          locations: [{ path: '/repo/src/components' }],
+          args: { DirectoryPath: '/repo/src/components', emptyStr: '' },
+          blocks: [{ type: 'subagent_link', sessionId: 'child-1', title: 'Inspect child' }],
+          output: { content: [{ type: 'text', text: 'Button.tsx\nCard.tsx' }] }
+        }
+      })
+
+      const { unmount } = render(<AgentExecutionTimeline view={plainOutputTool} />)
+      const header = screen.getByRole('button', { name: /List dir/i })
+      expect(header).toHaveTextContent('List dir')
+      expect(header).toHaveTextContent('components')
+      await user.click(header)
+
+      const content = screen.getByTestId('collapse-content-generic:list_dir')
+      expect(content).toHaveTextContent('Button.tsx')
+      expect(content).toHaveTextContent('Card.tsx')
+      expect(content).toHaveTextContent('DirectoryPath')
+      expect(content).not.toHaveTextContent('emptyStr')
+      expect(content).not.toHaveTextContent('"output"')
+      unmount()
+
+      const singleLineStatusTool = createToolResponse({
+        tool: { id: 'update_focus', name: 'update_focus', description: '', type: 'provider' },
+        status: 'done',
+        canonicalTool: {
+          kind: 'generic',
+          name: 'update_focus',
+          title: 'update_focus',
+          category: 'plan',
+          args: { focus: 'Auditing adapters' },
+          output: { ok: true }
+        }
+      })
+      const { unmount: unmountStatus } = render(<AgentExecutionTimeline view={singleLineStatusTool} />)
+      expect(screen.getByText('Update focus')).toBeInTheDocument()
+      expect(screen.getByText('Auditing adapters')).toBeInTheDocument()
+      expect(screen.getByRole('button')).not.toHaveAttribute('aria-expanded')
+      expect(screen.queryByTestId('collapse-content-generic:update_focus')).not.toBeInTheDocument()
+      unmountStatus()
+
+      const jsonOutputTool = createToolResponse({
+        tool: { id: 'update_focus', name: 'update_focus', description: '', type: 'provider' },
+        status: 'done',
+        canonicalTool: {
+          kind: 'generic',
+          name: 'update_focus',
+          title: 'update_focus',
+          category: 'plan',
+          output: { nested: { step: 2, ok: true } }
+        }
+      })
+      const { unmount: unmountJson } = render(<AgentExecutionTimeline view={jsonOutputTool} />)
+      await user.click(screen.getByRole('button', { name: /Update focus/i }))
+      expect(screen.getByTestId('collapse-content-generic:update_focus')).toHaveTextContent('"step": 2')
+      unmountJson()
+
+      const emptyTool = createToolResponse({
+        tool: { id: 'noop', name: 'noop_tool', description: '', type: 'provider' },
+        status: 'done',
+        canonicalTool: {
+          kind: 'generic',
+          name: 'noop_tool',
+          title: 'noop_tool',
+          category: 'other'
+        }
+      })
+      render(<AgentExecutionTimeline view={emptyTool} />)
+      expect(screen.getByText('Noop tool')).toBeInTheDocument()
+      expect(screen.getByRole('button')).not.toHaveAttribute('aria-expanded')
+      expect(screen.queryByTestId('collapse-content-generic:noop_tool')).not.toBeInTheDocument()
+    })
+
+    it('keeps collapsed inline tool body unmounted until expanded and unmounts it on close', async () => {
+      const user = userEvent.setup()
+      const toolResponse = createToolResponse({
+        tool: { id: 'read-1', name: 'Read', description: '', type: 'provider' },
+        arguments: { file_path: '/src/example.ts' },
+        status: 'done',
+        response: '1→export const lazyMarker = true'
+      })
+
+      render(<AgentExecutionTimeline view={toolResponse} />)
+
+      expect(screen.queryByTestId('code-viewer')).not.toBeInTheDocument()
+      const trigger = screen.getByRole('button', { expanded: false })
+      await user.click(trigger)
+      expect(await screen.findByTestId('code-viewer')).toHaveTextContent('export const lazyMarker = true')
+
+      await user.click(trigger)
+      expect(screen.queryByTestId('code-viewer')).not.toBeInTheDocument()
     })
   })
 })

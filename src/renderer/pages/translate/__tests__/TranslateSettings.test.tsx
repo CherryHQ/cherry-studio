@@ -1,8 +1,10 @@
 import { mockUsePreference, MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type React from 'react'
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 
+import type * as CherryUi from '@cherrystudio/ui'
 import { toast } from '@renderer/services/toast'
 import { TRANSLATE_PROMPT } from '@shared/ai/prompts'
 import { parsePersistedLangCode } from '@shared/data/preference/preferenceTypes'
@@ -39,7 +41,7 @@ vi.mock('@renderer/utils/style', () => ({
   cn: (...classes: Array<string | false | null | undefined>) => classes.filter(Boolean).join(' ')
 }))
 
-vi.mock('../components/LanguagePicker', () => ({
+vi.mock('@renderer/components/translate/LanguagePicker', () => ({
   default: ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (
     <button type="button" data-testid={`language-picker-${value}`} onClick={() => onChange('zh-cn')}>
       {value}
@@ -47,7 +49,7 @@ vi.mock('../components/LanguagePicker', () => ({
   )
 }))
 
-vi.mock('../components/IconButton', () => ({
+vi.mock('@renderer/components/translate/IconButton', () => ({
   default: ({ children, ...props }: React.ComponentProps<'button'> & { active?: boolean; size?: string }) => (
     <button type="button" {...props}>
       {children}
@@ -55,7 +57,7 @@ vi.mock('../components/IconButton', () => ({
   )
 }))
 
-vi.mock('@cherrystudio/ui', () => ({
+vi.mock('@cherrystudio/ui', async (importOriginal) => ({
   Button: ({ children, ...props }: React.ComponentProps<'button'>) => (
     <button type="button" {...props}>
       {children}
@@ -115,9 +117,11 @@ vi.mock('@cherrystudio/ui', () => ({
       {children}
     </section>
   ),
-  Popover: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  PopoverContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  PopoverTrigger: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  ...(await importOriginal<typeof CherryUi>().then(({ Popover, PopoverContent, PopoverTrigger }) => ({
+    Popover,
+    PopoverContent,
+    PopoverTrigger
+  }))),
   SegmentedControl: <TValue extends string>({
     options,
     onValueChange
@@ -177,7 +181,7 @@ vi.mock('@cherrystudio/ui', () => ({
   Tooltip: ({ children }: { children: React.ReactNode }) => <>{children}</>
 }))
 
-import TranslateSettings, { TranslateSettingsPanelContent } from '../TranslateSettings'
+import TranslateSettings, { TranslateSettingsPanelContent } from '@renderer/components/translate/TranslateSettings'
 
 const getPromptTextarea = () => screen.getAllByRole('textbox')[0]
 const getAddLanguageButton = () => screen.getByRole('button', { name: 'common.add common.language' })
@@ -449,6 +453,58 @@ describe('TranslateSettingsPanelContent', () => {
     expect(translateLanguageMutationsMock.update).not.toHaveBeenCalled()
   })
 
+  it('uses Enter and Escape inside the emoji picker without submitting or cancelling the add form', async () => {
+    const user = userEvent.setup()
+    render(<TranslateSettingsPanelContent />)
+    openAddLanguageForm()
+    const name = screen.getByPlaceholderText('settings.translate.custom.value.placeholder')
+    const code = screen.getByPlaceholderText('settings.translate.custom.langCode.placeholder')
+    await user.type(name, 'Klingon')
+    await user.type(code, 'xk-la')
+
+    const trigger = screen.getByRole('button', { name: '🌐' })
+    trigger.focus()
+    await user.keyboard('{Enter}')
+    const option = await screen.findByRole('button', { name: '🇨🇳' })
+    option.focus()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(name).toHaveValue('Klingon')
+    expect(trigger).toHaveFocus()
+
+    await user.keyboard('{Enter}')
+    const reopenedOption = await screen.findByRole('button', { name: '🇨🇳' })
+    reopenedOption.focus()
+    await user.keyboard('{Enter}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(translateLanguageMutationsMock.add).not.toHaveBeenCalled()
+
+    code.focus()
+    await user.keyboard('{Enter}')
+    expect(translateLanguageMutationsMock.add).toHaveBeenCalledWith({
+      value: 'Klingon',
+      langCode: 'xk-la',
+      emoji: '🇨🇳'
+    })
+  })
+
+  it('discards edits when Cancel is activated with Enter', async () => {
+    const user = userEvent.setup()
+    mockLanguages = [createCustomLanguage('xk-la', 'Klingon', '🖖')]
+    render(<TranslateSettingsPanelContent />)
+
+    await user.click(screen.getByRole('button', { name: 'common.edit' }))
+    const name = screen.getByRole('textbox', { name: 'settings.translate.custom.value.label' })
+    await user.clear(name)
+    await user.type(name, 'Klingon Prime')
+    screen.getByRole('button', { name: 'common.cancel' }).focus()
+    await user.keyboard('{Enter}')
+
+    expect(screen.getByText('Klingon')).toBeInTheDocument()
+    expect(name).not.toBeInTheDocument()
+    expect(translateLanguageMutationsMock.update).not.toHaveBeenCalled()
+  })
+
   it('deletes custom language after confirm', async () => {
     mockLanguages = [createCustomLanguage('xk-la', 'Klingon', '🖖')]
     render(<TranslateSettingsPanelContent />)
@@ -579,6 +635,8 @@ describe('translate model parameters', () => {
   it('persists the effort the user picks', async () => {
     mockTranslateModel = reasoningModel
     render(<TranslateSettingsPanelContent />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'agent.speed.title' }))
 
     // The effort slider commits on change, unlike the sampling sliders below it.
     fireEvent.click(within(screen.getByRole('slider', { name: 'agent.speed.effort' })).getByTestId('slider-drag'))

@@ -2,6 +2,7 @@ import type { TFunction } from 'i18next'
 import { Bot } from 'lucide-react'
 
 import { EmojiIcon } from '@cherrystudio/ui'
+import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import type { AgentSessionStreamState } from '@renderer/hooks/agent/useAgentSessionStreamStatuses'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -110,7 +111,17 @@ export function buildAssistantSources(
       .map((assistant) => ({
         id: assistant.id,
         label: assistant.name,
-        icon: assistant.emoji ? <span className="text-sm leading-none">{assistant.emoji}</span> : <Bot size={15} />
+        icon: assistant.emoji ? (
+          <AssistantAvatarImage
+            src={assistant.avatarSrc}
+            alt=""
+            size={16}
+            animated={false}
+            fallback={assistant.emoji}
+          />
+        ) : (
+          <Bot size={15} />
+        )
       })),
     ...(hasUnlinkedAssistant
       ? [
@@ -147,10 +158,18 @@ export function buildAgentSources(
           id: agent.id,
           label: agent.name,
           icon: (
-            <EmojiIcon
-              emoji={getAgentAvatarFromConfiguration(agent.configuration)}
+            <AssistantAvatarImage
+              src={agent.avatarSrc}
+              alt=""
               size={18}
-              className="text-foreground"
+              className="rounded-full object-cover"
+              fallback={
+                <EmojiIcon
+                  emoji={getAgentAvatarFromConfiguration(agent.configuration)}
+                  size={18}
+                  className="text-foreground"
+                />
+              }
             />
           )
         }

@@ -15,6 +15,76 @@ const { pathToFileURL } = require('node:url')
 
 const CATALOG_FILES = ['models.json', 'providers.json', 'provider-models.json']
 
+// Frozen v1-v3 share this closed vocabulary; newer application/SDK keys do not belong here.
+const V1_V3_IMAGE_PARAM_KEYS = new Set([
+  'addWatermark',
+  'aspectRatio',
+  'background',
+  'bottomScale',
+  'cfg',
+  'customSize',
+  'detail',
+  'enableInterleave',
+  'function',
+  'guidanceScale',
+  'imageResolution',
+  'imageWeight',
+  'isSketch',
+  'leftScale',
+  'magicPromptOption',
+  'maxImages',
+  'moderation',
+  'negativePrompt',
+  'numImages',
+  'numInferenceSteps',
+  'outputCompression',
+  'outputFormat',
+  'personGeneration',
+  'promptEnhancement',
+  'promptExtend',
+  'quality',
+  'refMode',
+  'refStrength',
+  'renderingSpeed',
+  'resemblance',
+  'resolution',
+  'rightScale',
+  'safetyTolerance',
+  'seed',
+  'sequentialImageGeneration',
+  'size',
+  'sourceLang',
+  'strength',
+  'style',
+  'styleType',
+  'targetLang',
+  'thinkingMode',
+  'topScale',
+  'upscaleFactor'
+])
+
+// Historical OpenAI image calls consume four native bindings and four mapped vendor fields.
+const V1_V3_OPENAI_IMAGE_PARAM_KEYS = new Set([
+  'numImages',
+  'size',
+  'seed',
+  'aspectRatio',
+  'quality',
+  'background',
+  'moderation',
+  'style'
+])
+const V1_V3_OPENAI_IMAGE_ADAPTERS = new Set(['openai', 'azure', 'huggingface'])
+const OPENAI_IMAGE_ENDPOINTS = new Set(['openai-image-generation', 'openai-image-edit'])
+
+function usesLegacyOpenAIImageWire(file, entry, catalog) {
+  const endpoint = (entry?.endpointTypes ?? catalog.models.get(entry?.modelId)?.endpointTypes)?.[0]
+  if (!OPENAI_IMAGE_ENDPOINTS.has(endpoint)) return false
+  if (file === 'models.json') return true
+  const adapter = catalog.providers.get(entry.providerId)?.endpointConfigs?.[endpoint]?.adapterFamily
+  return V1_V3_OPENAI_IMAGE_ADAPTERS.has(adapter)
+}
+
 /** Published schema versions, oldest first: every frozen baseline up to the current one. */
 function listSchemaVersions(compatDirectory, currentVersion) {
   return fs
@@ -49,19 +119,67 @@ function dropIssuePaths(document, issuePaths) {
   return dropped
 }
 
-/** Prune until the frozen validator accepts, or `null` when a break is not droppable. */
-function downconvert(validateCatalogFile, file, document) {
+function projectLegacyImageParams(schemaVersion, file, document, catalog) {
+  if (schemaVersion > 3 || file === 'providers.json') return 0
+  const entries = file === 'models.json' ? document?.models : document?.overrides
+  if (!Array.isArray(entries)) return 0
   let dropped = 0
+  for (const entry of entries) {
+    const openai = usesLegacyOpenAIImageWire(file, entry, catalog)
+    for (const mode of Object.values(entry?.imageGeneration?.modes ?? {})) {
+      const supports = mode?.supports
+      if (!supports || typeof supports !== 'object' || Array.isArray(supports)) continue
+      for (const key of Object.keys(supports)) {
+        if (V1_V3_IMAGE_PARAM_KEYS.has(key) && (!openai || V1_V3_OPENAI_IMAGE_PARAM_KEYS.has(key))) continue
+        delete supports[key]
+        dropped += 1
+      }
+      // Legacy image controls cannot execute animated output; retain their static choices.
+      const format = supports.outputFormat
+      if (format?.type === 'enum' && Array.isArray(format.options) && format.options.includes('gif')) {
+        format.options = format.options.filter((option) => option !== 'gif')
+        if (format.options.length === 0) delete supports.outputFormat
+        else if (format.default === 'gif') delete format.default
+        dropped += 1
+      }
+    }
+  }
+  return dropped
+}
+
+/** Prune until the frozen validator accepts, or `null` when a break is not droppable. */
+function downconvert(validateCatalogFile, file, document, schemaVersion, catalog, normalization) {
+  let changed = projectLegacyImageParams(schemaVersion, file, document, catalog) > 0
+  if (schemaVersion <= 4 && file === 'provider-models.json' && Array.isArray(document.overrides)) {
+    const { normalizeModelId, providerOfferCanonicalPriority: canonicalPriority } = normalization
+    const groups = Map.groupBy(
+      document.overrides.filter((offer) => !(offer.providerId === 'cherryin' && offer.apiModelId === 'qwen/qwen4-max')),
+      ({ providerId, modelId }) => {
+        // Legacy CherryIN fallback strips variant suffixes but keeps the parameter size.
+        const key = providerId === 'cherryin' ? normalizeModelId(modelId, { keepParameterSize: true }) : modelId
+        return `${providerId}::${key}`
+      }
+    )
+    // Legacy indexes use the first row as the canonical offer. Without a standard CherryIN row, variant prices bleed into fallback.
+    const projected = [...groups.values()].flatMap((offers) => {
+      offers.sort((a, b) => canonicalPriority(b) - canonicalPriority(a))
+      if (offers[0].providerId !== 'cherryin' || canonicalPriority(offers[0]) >= 2) return offers
+      return offers.filter((offer) => !offer.pricing)
+    })
+    changed ||=
+      projected.length !== document.overrides.length || projected.some((offer, i) => offer !== document.overrides[i])
+    document.overrides = projected
+  }
   for (;;) {
     try {
       validateCatalogFile(file, document)
-      return { document, dropped }
+      return { document, changed }
     } catch (error) {
       const issues = error && typeof error === 'object' ? error.issues : null
       if (!Array.isArray(issues) || issues.length === 0) return null
       const pruned = dropIssuePaths(document, issues.map((issue) => issue.path).sort(comparePathsDescending))
       if (pruned === 0) return null
-      dropped += pruned
+      changed = true
     }
   }
 }
@@ -84,7 +202,18 @@ async function publishRegistryCatalog({
   sourceAppVersion,
   revision
 }) {
+  const { stampAndSerialize } = await import('../packages/provider-registry/scripts/catalogSerialization.mjs')
+  const normalization = await import('../packages/provider-registry/src/utils/normalize.ts')
   const published = []
+  const originals = Object.fromEntries(
+    CATALOG_FILES.map((file) => [file, fs.readFileSync(path.join(sourceDirectory, file))])
+  )
+  const models = JSON.parse(originals['models.json']).models
+  const providers = JSON.parse(originals['providers.json']).providers
+  const catalog = {
+    models: new Map((Array.isArray(models) ? models : []).map((model) => [model?.id, model])),
+    providers: new Map((Array.isArray(providers) ? providers : []).map((provider) => [provider?.id, provider]))
+  }
 
   for (const version of listSchemaVersions(compatDirectory, currentVersion)) {
     const { validateCatalogFile } = await import(
@@ -93,18 +222,23 @@ async function publishRegistryCatalog({
 
     const contents = {}
     for (const file of CATALOG_FILES) {
-      const original = fs.readFileSync(path.join(sourceDirectory, file))
+      const original = originals[file]
       if (version === currentVersion) {
         contents[file] = original
         continue
       }
-      const result = downconvert(validateCatalogFile, file, JSON.parse(original))
+      const result = downconvert(validateCatalogFile, file, JSON.parse(original), version, catalog, normalization)
       if (!result) {
         console.error(`v${version}: ${file} has a break that cannot be dropped, leaving the dir untouched`)
         break
       }
       // Re-serialize only what actually changed, so an untouched file stays byte-identical.
-      contents[file] = result.dropped === 0 ? original : Buffer.from(`${JSON.stringify(result.document, null, 2)}\n`)
+      if (!result.changed) {
+        contents[file] = original
+      } else {
+        delete result.document.version
+        contents[file] = Buffer.from(stampAndSerialize(result.document))
+      }
     }
     if (Object.keys(contents).length !== CATALOG_FILES.length) continue
 
@@ -112,7 +246,8 @@ async function publishRegistryCatalog({
     const manifestPath = path.join(destination, 'manifest.json')
     // An older dir keeps the semantic floor it was published with; only the
     // current version tracks REGISTRY_MIN_APP_VERSION.
-    const floor = (version === currentVersion ? null : readPublishedMinAppVersion(manifestPath)) ?? minAppVersion
+    const legacyFloor = version === currentVersion ? null : readPublishedMinAppVersion(manifestPath)
+    const floor = legacyFloor ?? (version === 4 && version < currentVersion ? '2.1.11' : minAppVersion)
     const manifest = {
       minAppVersion: floor,
       sourceAppVersion,

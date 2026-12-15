@@ -1,8 +1,11 @@
 import '@data/services/AgentSessionMessageService'
+import type { Client } from '@modelcontextprotocol/client'
+import { McpServer } from '@modelcontextprotocol/server'
 import { setupTestDatabase } from '@test-helpers/db'
+import { connectMcpTestClient } from '@test-helpers/mcp/client'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentChannelTable } from '@data/db/schemas/agentChannel'
 import { jobScheduleTable } from '@data/db/schemas/job'
@@ -15,7 +18,7 @@ import { JobManager } from '@main/core/job/JobManager'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { SchedulerService } from '@main/core/scheduler/SchedulerService'
 
-import { CherryAutonomyTools } from '../cherryAutonomyTools'
+import { registerAutonomyTools } from '../cherryAutonomyTools'
 
 vi.mock('@main/ai/agents/runAgentTask', () => ({ runAgentTask: vi.fn(async () => ({})) }))
 
@@ -24,19 +27,32 @@ const OTHER_AGENT_ID = 'cron-other'
 const CHANNEL_ID = 'cron-channel'
 const FUTURE_TIME = Date.now() + 3_600_000
 
-function createTools(agentId = AGENT_ID, channelIds: string[] = []) {
-  return new CherryAutonomyTools({
-    agentId,
-    sessionId: 'cron-session',
-    workspaceSource: { type: 'system' },
-    workspacePath: '/tmp/cherry-cron-test',
-    trustedNotifyChannels: channelIds.map((id) => ({ id, type: 'telegram' })),
-    getKnowledgeBaseIds: () => []
+type Result = { isError?: boolean; content: Array<{ type: string; text?: string }> }
+const clients: Client[] = []
+
+async function createTools(agentId = AGENT_ID, channelIds: string[] = []) {
+  const client = await connectMcpTestClient(() => {
+    const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
+    registerAutonomyTools(server, {
+      agentId,
+      sessionId: 'cron-session',
+      workspaceSource: { type: 'system' },
+      workspacePath: '/tmp/cherry-cron-test',
+      trustedNotifyChannels: channelIds.map((id) => ({ id, type: 'telegram' })),
+      allowAnyOwnedNotifyChannel: false
+    })
+    return server
   })
+  clients.push(client)
+  return {
+    call: (name: string, args: Record<string, unknown>) =>
+      client.callTool({ name, arguments: args }) as Promise<Result>,
+    listTools: () => client.listTools()
+  }
 }
 
-function resultText(result: Awaited<ReturnType<CherryAutonomyTools['call']>>): string {
-  return result.content.flatMap((item) => (item.type === 'text' ? [item.text] : [])).join('\n')
+function resultText(result: Result): string {
+  return result.content.flatMap((item) => (item.type === 'text' ? [item.text ?? ''] : [])).join('\n')
 }
 
 describe('cron tool persisted task contract', () => {
@@ -44,19 +60,18 @@ describe('cron tool persisted task contract', () => {
   let scheduler: SchedulerService
   let jobs: JobManager
   let tasks: AgentJobsService
+  const getInteractionState = vi.fn()
 
   beforeEach(async () => {
     BaseService.resetInstances()
     scheduler = new SchedulerService()
     jobs = new JobManager()
     tasks = new AgentJobsService()
-    const originalGet = vi.mocked(application.get).getMockImplementation()!
-    vi.mocked(application.get).mockImplementation((name) => {
-      if (name === 'SchedulerService') return scheduler
-      if (name === 'JobManager') return jobs
-      if (name === 'AgentJobsService') return tasks
-      return originalGet(name)
-    })
+    getInteractionState.mockReturnValue({ currentTurn: 'interactive', userResponse: 'stream' })
+    MockApplicationUtils.setService('SchedulerService', scheduler)
+    MockApplicationUtils.setService('JobManager', jobs)
+    MockApplicationUtils.setService('AgentJobsService', tasks)
+    MockApplicationUtils.setService('AgentSessionRuntimeService', { getInteractionState })
     await scheduler._doInit()
     await jobs._doInit()
     jobs.registerHandler('agent.task', { recovery: 'abandon', execute: async () => ({}) })
@@ -86,8 +101,10 @@ describe('cron tool persisted task contract', () => {
   })
 
   afterEach(async () => {
+    await Promise.all(clients.splice(0).map((client) => client.close()))
     await jobs._doStop()
     await scheduler._doStop()
+    MockApplicationUtils.resetServices()
     BaseService.resetInstances()
   })
 
@@ -104,12 +121,40 @@ describe('cron tool persisted task contract', () => {
     })
   }
 
-  it('advertises update and reuse_session to the Agent', () => {
-    const schema = createTools()
-      .tools()
-      .find((tool) => tool.name === 'cron')!.inputSchema
+  it('advertises update and reuse_session to the Agent', async () => {
+    const { tools } = await (await createTools()).listTools()
+    const schema = tools.find((tool) => tool.name === 'cron')!.inputSchema
     expect(schema.properties?.action).toMatchObject({ enum: ['add', 'update', 'list', 'remove'] })
     expect(schema.properties?.reuse_session).toMatchObject({ type: 'boolean' })
+  })
+
+  it('keeps schedules unchanged on a channel turn and accepts an authorized follow-up update', async () => {
+    const task = createTask()
+    const before = dbh.db.select().from(jobScheduleTable).all()
+    const { call } = await createTools()
+    getInteractionState.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+    const update = { action: 'update', id: task.id, message: 'Edit workspace files' }
+    for (const args of [
+      { action: 'add', name: 'follow-up', message: 'Edit workspace files', every: '1h' },
+      update,
+      { action: 'remove', id: task.id }
+    ]) {
+      const result = await call('cron', args)
+      expect.soft(result.isError, args.action).toBe(true)
+      expect.soft(resultText(result)).toContain('cannot create, update, or remove scheduled tasks')
+      expect.soft(dbh.db.select().from(jobScheduleTable).all()).toEqual(before)
+    }
+    const list = await call('cron', { action: 'list' })
+    expect(resultText(list)).toContain(task.name)
+
+    getInteractionState.mockReturnValue({
+      currentTurn: 'headless',
+      userResponse: 'unavailable',
+      autoApproveHeadlessTools: true
+    })
+    const result = await call('cron', update)
+    expect(result.isError, resultText(result)).not.toBe(true)
+    expect(agentTaskService.getTask(AGENT_ID, task.id)?.prompt).toBe(update.message)
   })
 
   it('updates the prompt in place while preserving the schedule, workspace, timeout, reuse and recipients', async () => {
@@ -127,7 +172,9 @@ describe('cron tool persisted task contract', () => {
       })
     ).toBe(true)
     const before = jobScheduleService.getById(task.id)!
-    const result = await createTools().call('cron', { action: 'update', id: task.id, message: 'New instructions' })
+    const result = await (
+      await createTools()
+    ).call('cron', { action: 'update', id: task.id, message: 'New instructions' })
     expect(result.isError, resultText(result)).not.toBe(true)
     expect(resultText(result)).toContain('Job updated:')
     expect(agentTaskService.getTask(AGENT_ID, task.id)).toMatchObject({
@@ -151,7 +198,9 @@ describe('cron tool persisted task contract', () => {
   })
 
   it.each([true, false, undefined])('persists reuse_session=%s on add', async (reuseSession) => {
-    const result = await createTools().call('cron', {
+    const result = await (
+      await createTools()
+    ).call('cron', {
       action: 'add',
       name: 'reuse-option',
       message: 'Run report',
@@ -167,7 +216,7 @@ describe('cron tool persisted task contract', () => {
   it('can toggle reuse without replacing the task or changing its prompt', async () => {
     const task = createTask()
     for (const enabled of [false, true]) {
-      const result = await createTools().call('cron', { action: 'update', id: task.id, reuse_session: enabled })
+      const result = await (await createTools()).call('cron', { action: 'update', id: task.id, reuse_session: enabled })
       expect(result.isError, resultText(result)).not.toBe(true)
       expect(agentTaskService.getTask(AGENT_ID, task.id)).toMatchObject({
         id: task.id,
@@ -183,7 +232,9 @@ describe('cron tool persisted task contract', () => {
     { at: new Date(FUTURE_TIME).toISOString(), trigger: { kind: 'once', at: FUTURE_TIME } }
   ])('updates a schedule using $trigger.kind', async ({ trigger, ...schedule }) => {
     const task = createTask()
-    const result = await createTools().call('cron', {
+    const result = await (
+      await createTools()
+    ).call('cron', {
       action: 'update',
       id: task.id,
       name: 'renamed',
@@ -196,7 +247,7 @@ describe('cron tool persisted task contract', () => {
 
   it('clears notification subscriptions only when an empty array is supplied', async () => {
     const task = createTask()
-    const tools = createTools(AGENT_ID, [CHANNEL_ID])
+    const tools = await createTools(AGENT_ID, [CHANNEL_ID])
     const result = await tools.call('cron', { action: 'update', id: task.id, channel_ids: [] })
     expect(result.isError, resultText(result)).not.toBe(true)
     expect(agentTaskService.getTask(AGENT_ID, task.id)?.channelIds).toEqual([])
@@ -207,14 +258,16 @@ describe('cron tool persisted task contract', () => {
 
   it('supports an explicit unlimited timeout', async () => {
     const task = createTask()
-    const result = await createTools().call('cron', { action: 'update', id: task.id, timeout_minutes: null })
+    const result = await (await createTools()).call('cron', { action: 'update', id: task.id, timeout_minutes: null })
     expect(result.isError, resultText(result)).not.toBe(true)
     expect(agentTaskService.getTask(AGENT_ID, task.id)?.timeoutMinutes).toBe(0)
   })
 
   it('rejects foreign task ids without changing the task', async () => {
     const task = createTask()
-    const result = await createTools(OTHER_AGENT_ID).call('cron', {
+    const result = await (
+      await createTools(OTHER_AGENT_ID)
+    ).call('cron', {
       action: 'update',
       id: task.id,
       message: 'Hijacked'
@@ -237,7 +290,7 @@ describe('cron tool persisted task contract', () => {
   ])('rejects invalid or unauthorized updates atomically: %j', async (patch) => {
     const task = createTask()
     const before = jobScheduleService.getById(task.id)
-    const result = await createTools().call('cron', { action: 'update', id: task.id, ...patch })
+    const result = await (await createTools()).call('cron', { action: 'update', id: task.id, ...patch })
     expect(result.isError).toBe(true)
     expect(jobScheduleService.getById(task.id)).toEqual(before)
     expect(agentTaskService.getTask(AGENT_ID, task.id)?.channelIds).toEqual([CHANNEL_ID])
@@ -254,7 +307,7 @@ describe('cron tool persisted task contract', () => {
         trigger: { kind: 'interval', ms: 3_600_000 },
         workspace: { type: 'system' }
       })
-      const tools = createTools(OTHER_AGENT_ID)
+      const tools = await createTools(OTHER_AGENT_ID)
       const listed = resultText(await tools.call('cron', { action: 'list' }))
       expect(listed).not.toContain(occupied.id)
       const result = await tools.call('cron', {

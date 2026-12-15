@@ -1,65 +1,30 @@
-import { BookOpen, CircleQuestionMark, MessageSquareText, Sparkles, Stethoscope } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { BookOpen, CircleQuestionMark, FileArchive, MessageSquareText, Sparkles, Stethoscope } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, MenuItem, MenuList, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@cherrystudio/ui'
-import { loggerService } from '@logger'
+import { DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from '@cherrystudio/ui'
 import AppLogo from '@renderer/assets/images/logo.png'
 import { DoctorPopup } from '@renderer/components/doctor'
-import type { SidebarVisibleLayout } from '@renderer/components/Sidebar'
 import { useMiniAppPopup } from '@renderer/hooks/useMiniAppPopup'
 import { useOpenReleaseNotes } from '@renderer/hooks/useOpenReleaseNotes'
 
-const logger = loggerService.withContext('HelpMenu')
-
 export function HelpMenu({
-  layout,
   onFeedbackClick,
-  onOverlayOpenChange
+  runAfterClose
 }: {
-  layout: SidebarVisibleLayout
   onFeedbackClick: () => void
-  onOverlayOpenChange?: (open: boolean) => void
+  /** Runs the action once the whole account menu has closed and focus has settled. */
+  runAfterClose: (action: () => void | Promise<void>, options?: { restoreFocus?: boolean }) => void
 }) {
   const { t, i18n } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const triggerRef = useRef<HTMLDivElement>(null)
   const { openSmartMiniApp } = useMiniAppPopup()
   const openReleaseNotes = useOpenReleaseNotes()
-  const [menuOpen, setMenuOpen] = useState(false)
-  const firstActionRef = useRef<HTMLButtonElement>(null)
-  const menuOpenRef = useRef(false)
-  const onOverlayOpenChangeRef = useRef(onOverlayOpenChange)
-  const pendingActionRef = useRef<(() => void | Promise<void>) | null>(null)
-
-  useEffect(() => {
-    onOverlayOpenChangeRef.current = onOverlayOpenChange
-  }, [onOverlayOpenChange])
-
-  useEffect(
-    () => () => {
-      if (menuOpenRef.current) {
-        onOverlayOpenChangeRef.current?.(false)
-      }
-    },
-    []
-  )
-
-  const handleMenuOpenChange = (open: boolean) => {
-    menuOpenRef.current = open
-    setMenuOpen(open)
-    onOverlayOpenChange?.(open)
-  }
-
-  const runAfterClose = (action: () => void | Promise<void>) => {
-    pendingActionRef.current = action
-    handleMenuOpenChange(false)
-  }
-
   const openDocs = () => {
     const language = i18n.resolvedLanguage ?? i18n.language
     const url =
-      language === 'zh-CN' || language === 'zh-TW'
-        ? 'https://docs.cherryai.com.cn/'
-        : 'https://docs.cherryai.com.cn/docs/en-us'
+      language === 'zh-CN' || language === 'zh-TW' ? 'https://cherryai.com.cn/docs' : 'https://cherryai.com/docs'
     openSmartMiniApp({
       appId: 'cherrystudio-guide',
       name: t('help.guide'),
@@ -68,93 +33,52 @@ export function HelpMenu({
     })
   }
 
-  const trigger =
-    layout === 'icon' ? (
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        aria-label={t('help.title')}
-        className="flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground dark:text-muted-foreground">
-        <CircleQuestionMark size={18} strokeWidth={1.6} />
-      </Button>
-    ) : (
-      <Button
-        type="button"
-        variant="ghost"
-        aria-label={t('help.title')}
-        className="flex w-full min-w-0 items-center justify-start gap-2.5 overflow-hidden rounded-lg px-2.5 py-1.75 text-[13px] text-foreground transition-colors hover:bg-accent/60">
-        <CircleQuestionMark size={16} strokeWidth={1.6} />
-        <span className="min-w-0 truncate">{t('help.title')}</span>
-      </Button>
-    )
-
   return (
-    <>
-      <Popover open={menuOpen} onOpenChange={handleMenuOpenChange}>
-        <Tooltip
-          content={t('help.title')}
-          placement="right"
-          delay={800}
-          fullWidthTrigger={layout !== 'icon'}
-          isDisabled={layout !== 'icon'}>
-          <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-        </Tooltip>
-        <PopoverContent
-          align="end"
-          side="right"
-          sideOffset={8}
-          className="w-52 rounded-xl p-1.5"
-          onCloseAutoFocus={(event) => {
-            const action = pendingActionRef.current
-            if (!action) return
-            pendingActionRef.current = null
-            event.preventDefault()
-            void Promise.resolve()
-              .then(action)
-              .catch((error) => logger.error('Failed to run help menu action', error as Error))
-          }}
-          onOpenAutoFocus={(event) => {
-            event.preventDefault()
-            firstActionRef.current?.focus()
-          }}>
-          <MenuList>
-            <MenuItem
-              size="sm"
-              className="h-8"
-              ref={firstActionRef}
-              icon={<Sparkles size={16} />}
-              label={t('help.whats_new')}
-              onClick={() => runAfterClose(openReleaseNotes)}
-            />
-            <MenuItem
-              size="sm"
-              className="h-8"
-              icon={<BookOpen size={16} />}
-              label={t('help.guide')}
-              onClick={() => runAfterClose(openDocs)}
-            />
-            <MenuItem
-              size="sm"
-              className="h-8"
-              icon={<MessageSquareText size={16} />}
-              label={t('help.feedback')}
-              onClick={() => runAfterClose(onFeedbackClick)}
-            />
-            <MenuItem
-              size="sm"
-              className="h-8"
-              icon={<Stethoscope size={16} />}
-              label={t('settings.doctor.entry.title')}
-              onClick={() =>
-                runAfterClose(async () => {
-                  await DoctorPopup.show({ initialPanel: 'checks' })
-                })
-              }
-            />
-          </MenuList>
-        </PopoverContent>
-      </Popover>
-    </>
+    <DropdownMenuSub open={open} onOpenChange={setOpen}>
+      <DropdownMenuSubTrigger ref={triggerRef} aria-label={t('help.title')} className="h-8 min-h-8 gap-2 py-0">
+        <CircleQuestionMark className="size-4 !text-muted-foreground" aria-hidden />
+        <span className="min-w-0 flex-1 truncate text-left">{t('help.title')}</span>
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent
+        sideOffset={8}
+        className="w-52"
+        onEscapeKeyDown={(event) => {
+          if (!open) return
+          event.preventDefault()
+          setOpen(false)
+          triggerRef.current?.focus()
+        }}>
+        <DropdownMenuItem onSelect={() => runAfterClose(openReleaseNotes, { restoreFocus: true })}>
+          <Sparkles aria-hidden />
+          {t('help.whats_new')}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => runAfterClose(openDocs, { restoreFocus: true })}>
+          <BookOpen aria-hidden />
+          {t('help.guide')}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onSelect={() =>
+            runAfterClose(async () => {
+              await DoctorPopup.show({ initialPanel: 'report' })
+            })
+          }>
+          <FileArchive aria-hidden />
+          {t('settings.about.feedback.diagnostics.title')}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => runAfterClose(onFeedbackClick)}>
+          <MessageSquareText aria-hidden />
+          {t('help.feedback')}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onSelect={() =>
+            runAfterClose(async () => {
+              await DoctorPopup.show({ initialPanel: 'checks' })
+            })
+          }>
+          <Stethoscope aria-hidden />
+          {t('settings.doctor.entry.title')}
+        </DropdownMenuItem>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
   )
 }

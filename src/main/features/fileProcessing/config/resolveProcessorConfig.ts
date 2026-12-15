@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { t } from '@main/i18n'
 import type { FileProcessorFeature, FileProcessorId, PreferenceKeyType } from '@shared/data/preference/preferenceTypes'
 import {
   FILE_PROCESSOR_LOCAL_MODEL,
@@ -37,7 +38,11 @@ export function getFileProcessorConfigById(processorId: FileProcessorId): FilePr
       return {
         ...capability,
         ...(capabilityOverride?.apiHost !== undefined ? { apiHost: capabilityOverride.apiHost } : {}),
-        ...(capabilityOverride?.modelId !== undefined ? { modelId: capabilityOverride.modelId } : {})
+        ...(capabilityOverride?.modelId !== undefined ? { modelId: capabilityOverride.modelId } : {}),
+        ...(capabilityOverride?.formulaLevel !== undefined ? { formulaLevel: capabilityOverride.formulaLevel } : {}),
+        ...(capabilityOverride?.mergeCrossPageForms !== undefined
+          ? { mergeCrossPageForms: capabilityOverride.mergeCrossPageForms }
+          : {})
       }
     }),
     apiKeys: override?.apiKeys,
@@ -59,7 +64,10 @@ function assertProcessorUsable(config: FileProcessorMerged, feature: FileProcess
   // platform" sent people hunting for an OS problem when all they had to do was
   // download the model.
   const requiredModel = FILE_PROCESSOR_LOCAL_MODEL[config.id]
-  if (requiredModel && !application.get('LocalModelService').isCapabilityReady(requiredModel)) {
+  if (requiredModel && !application.get('LocalModelService').isDefaultModelReady(requiredModel)) {
+    if (config.id === 'local-document') {
+      throw new Error(t('file_processing.errors.local_ocr_model_not_downloaded'))
+    }
     throw new Error(`File processor ${config.id} needs the local ${requiredModel} model to be downloaded first`)
   }
 }

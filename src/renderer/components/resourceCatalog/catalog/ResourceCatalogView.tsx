@@ -1,7 +1,8 @@
-import { lazy, type ReactNode, Suspense, useEffect, useState } from 'react'
+import { lazy, type ReactNode, Suspense, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Alert, Button } from '@cherrystudio/ui'
+import { archiveAgentSessionsPopup } from '@renderer/components/chat/archiveAgentSessionsPopup'
 import { ResourceDeleteConfirmDialog } from '@renderer/components/resourceCatalog/dialogs/delete'
 import { useResourceCatalogController } from '@renderer/hooks/resourceCatalog'
 import type { ResourceItem, ResourceType } from '@renderer/types/resourceCatalog'
@@ -19,6 +20,7 @@ type ResourceCatalogViewType = Extract<ResourceType, 'assistant' | 'agent' | 'sk
 export type ResourceCatalogViewProps = {
   className?: string
   onOpenAssistantChat?: (assistantId: string) => void
+  onOpenAgentChat?: (agentId: string) => void
   onOpenSkill?: (skill: InstalledSkill) => void
   onLaunchSkill?: (skill: InstalledSkill) => Promise<void>
   resourceType: ResourceCatalogViewType
@@ -27,14 +29,16 @@ export type ResourceCatalogViewProps = {
   variant?: 'library' | 'settings'
   title?: ReactNode
   description?: ReactNode
+  headerActions?: ReactNode
   toolbarFooter?: ReactNode
-  allowColumnToggle?: boolean
   filterResource?: (resource: ResourceItem) => boolean
+  onManagePlugin?: (pluginId?: string) => void
 }
 
 export function ResourceCatalogView({
   className,
   onOpenAssistantChat,
+  onOpenAgentChat,
   onOpenSkill,
   onLaunchSkill,
   resourceType,
@@ -42,17 +46,20 @@ export function ResourceCatalogView({
   variant = 'library',
   title,
   description,
+  headerActions,
   toolbarFooter,
-  allowColumnToggle,
-  filterResource
+  filterResource,
+  onManagePlugin
 }: ResourceCatalogViewProps) {
   const { t } = useTranslation()
   const { resourceError, refetch, gridProps, dialogs } = useResourceCatalogController(resourceType, {
     onOpenSkill,
-    onLaunchSkill
+    onLaunchSkill,
+    onConfirmArchiveAgentSessions: (agentName, action) => archiveAgentSessionsPopup.show({ agentName, t, action })
   })
   const hasActiveDialog = Boolean(
     dialogs.assistantImportOpen ||
+    (resourceType === 'assistant' && dialogs.assistantExportOpen) ||
     (resourceType === 'assistant' && dialogs.assistantLibraryOpen) ||
     dialogs.skillImportOpen ||
     dialogs.skillMarketplaceOpen ||
@@ -62,6 +69,11 @@ export function ResourceCatalogView({
     dialogs.editDialogTarget
   )
   const [dialogsActivated, setDialogsActivated] = useState(hasActiveDialog)
+  const visibleResources = useMemo(
+    () => (filterResource ? gridProps.resources.filter(filterResource) : gridProps.resources),
+    [filterResource, gridProps.resources]
+  )
+  const hasHiddenResources = Boolean(filterResource && gridProps.resources.length > 0 && visibleResources.length === 0)
 
   useEffect(() => {
     if (hasActiveDialog) setDialogsActivated(true)
@@ -100,10 +112,12 @@ export function ResourceCatalogView({
         ) : (
           <ResourceGrid
             {...gridProps}
-            resources={filterResource ? gridProps.resources.filter(filterResource) : gridProps.resources}
+            resources={visibleResources}
+            hasHiddenResources={hasHiddenResources}
+            headerActions={headerActions}
             toolbarFooter={toolbarFooter}
-            allowColumnToggle={allowColumnToggle}
             onOpenSystemSkills={resourceType === 'skill' ? gridProps.onOpenSystemSkills : undefined}
+            onManagePlugin={onManagePlugin}
             toolbarLeading={toolbarLeading}
             variant={variant}
             title={title}
@@ -118,8 +132,10 @@ export function ResourceCatalogView({
           <ResourceCatalogDialogs
             dialogs={dialogs}
             onOpenAssistantChat={onOpenAssistantChat}
+            onOpenAgentChat={onOpenAgentChat}
             onRefetch={refetch}
             resourceType={resourceType}
+            settingsLayout={variant === 'settings'}
           />
         </Suspense>
       ) : null}

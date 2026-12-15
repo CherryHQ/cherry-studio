@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, or, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, or, type SQL, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
@@ -11,9 +11,12 @@ import {
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { type PluginComponentRow, pluginComponentTable } from '@data/db/schemas/pluginComponent'
+import { type PluginInstallationRow, pluginInstallationTable } from '@data/db/schemas/pluginInstallation'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
+import { pluginComponentService } from '@data/services/PluginComponentService'
 import { timestampToISO } from '@data/services/utils/rowMappers'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentSkillUpdateDto } from '@shared/data/api/schemas/agents'
@@ -35,25 +38,44 @@ export class AgentGlobalSkillService {
     return application.get('DbService').getDb()
   }
 
+  private selectWithComponent(dbOrTx: DbOrTx) {
+    return dbOrTx
+      .select({
+        skill: agentGlobalSkillTable,
+        component: pluginComponentTable,
+        installation: pluginInstallationTable
+      })
+      .from(agentGlobalSkillTable)
+      .leftJoin(
+        pluginComponentTable,
+        and(eq(pluginComponentTable.kind, 'skill'), eq(pluginComponentTable.targetId, agentGlobalSkillTable.id))
+      )
+      .leftJoin(
+        pluginInstallationTable,
+        eq(
+          pluginInstallationTable.id,
+          sql`coalesce(${pluginComponentTable.pluginId}, ${agentGlobalSkillTable.sourcePluginId})`
+        )
+      )
+  }
+
   getById(id: string): InstalledSkill | null {
     return this.getByIdTx(this.db, id)
   }
 
   getByIdTx(tx: DbOrTx, id: string): InstalledSkill | null {
-    const rows = tx.select().from(agentGlobalSkillTable).where(eq(agentGlobalSkillTable.id, id)).limit(1).all()
+    const rows = this.selectWithComponent(tx).where(eq(agentGlobalSkillTable.id, id)).limit(1).all()
     if (!rows[0]) return null
-    return this.rowToInstalledSkill(rows[0])
+    return this.rowToInstalledSkill(rows[0].skill, rows[0].component, rows[0].installation)
   }
 
   getByFolderName(folderName: string): InstalledSkill | null {
-    const rows = this.db
-      .select()
-      .from(agentGlobalSkillTable)
+    const rows = this.selectWithComponent(this.db)
       .where(eq(agentGlobalSkillTable.folderName, folderName))
       .limit(1)
       .all()
     if (!rows[0]) return null
-    return this.rowToInstalledSkill(rows[0])
+    return this.rowToInstalledSkill(rows[0].skill, rows[0].component, rows[0].installation)
   }
 
   /**
@@ -71,6 +93,11 @@ export class AgentGlobalSkillService {
       const agent = agentService.getAgent(query.agentId)
       if (!agent) throw DataApiErrorFactory.notFound('Agent', query.agentId)
       conditions.push(eq(agentGlobalSkillTable.isEnabled, true))
+      const pluginEnabledClause = or(
+        isNull(pluginInstallationTable.id),
+        eq(pluginInstallationTable.installState, 'installed-enabled')
+      )
+      if (pluginEnabledClause) conditions.push(pluginEnabledClause)
     }
 
     if (query.search) {
@@ -81,29 +108,39 @@ export class AgentGlobalSkillService {
       if (searchClause) conditions.push(searchClause)
     }
 
+    const baseQuery = this.selectWithComponent(this.db)
     const rows =
       conditions.length > 0
-        ? this.db
-            .select()
-            .from(agentGlobalSkillTable)
+        ? baseQuery
             .where(and(...conditions))
             .orderBy(asc(agentGlobalSkillTable.createdAt))
             .all()
-        : this.db.select().from(agentGlobalSkillTable).orderBy(asc(agentGlobalSkillTable.createdAt)).all()
-    const skills = rows.map((row) => this.rowToInstalledSkill(row))
+        : baseQuery.orderBy(asc(agentGlobalSkillTable.createdAt)).all()
+    const skills = rows.map((row) => this.rowToInstalledSkill(row.skill, row.component, row.installation))
     if (!query.agentId) return skills
 
     const enabledMap = this.loadEnabledMap(query.agentId)
+    const isLocalAgent = agentService.getAgent(query.agentId)?.type === 'local'
     return skills.map((s) => ({
       ...s,
-      isEnabled: enabledMap.get(s.id) ?? s.source === 'builtin'
+      isEnabled: enabledMap.get(s.id) ?? (isLocalAgent || s.source === 'builtin')
     }))
   }
 
   /** Every row from `agent_global_skill`, ordered by createdAt. Used to seed new agents with builtins. */
   listAll(): InstalledSkill[] {
-    const rows = this.db.select().from(agentGlobalSkillTable).orderBy(asc(agentGlobalSkillTable.createdAt)).all()
-    return rows.map((row) => this.rowToInstalledSkill(row))
+    const rows = this.selectWithComponent(this.db).orderBy(asc(agentGlobalSkillTable.createdAt)).all()
+    return rows.map((row) => this.rowToInstalledSkill(row.skill, row.component, row.installation))
+  }
+
+  listBySourcePluginId(sourcePluginId: string): InstalledSkill[] {
+    const rows = this.selectWithComponent(this.db)
+      .where(
+        or(eq(pluginComponentTable.pluginId, sourcePluginId), eq(agentGlobalSkillTable.sourcePluginId, sourcePluginId))
+      )
+      .orderBy(asc(agentGlobalSkillTable.createdAt))
+      .all()
+    return rows.map((row) => this.rowToInstalledSkill(row.skill, row.component, row.installation))
   }
 
   insert(values: InsertAgentGlobalSkillRow): AgentGlobalSkillRow {
@@ -133,17 +170,37 @@ export class AgentGlobalSkillService {
       .all()
     if (!updated) return null
 
+    this.notifyGlobalEnabledChange(id)
+    return this.getById(id)
+  }
+
+  notifyGlobalEnabledChange(skillId: string): void {
     notifyDataApiDataChange([
-      { endpoint: '/skills', kind: 'projection', entityIds: [id] },
+      { endpoint: '/skills', kind: 'projection', entityIds: [skillId] },
       {
         endpoint: '/skills',
         kind: 'membership',
         dimension: SKILL_LIST_MEMBERSHIP_DIMENSIONS.AGENT_ID,
-        entityIds: [id]
+        entityIds: [skillId]
       },
+      { endpoint: '/skills/:skillId', entityIds: [skillId] }
+    ])
+  }
+
+  updateMirrorEnabled(id: string, mirrorEnabled: boolean): InstalledSkill | null {
+    const [updated] = this.db
+      .update(agentGlobalSkillTable)
+      .set({ mirrorEnabled })
+      .where(eq(agentGlobalSkillTable.id, id))
+      .returning()
+      .all()
+    if (!updated) return null
+
+    notifyDataApiDataChange([
+      { endpoint: '/skills', kind: 'projection', entityIds: [id] },
       { endpoint: '/skills/:skillId', entityIds: [id] }
     ])
-    return this.rowToInstalledSkill(updated)
+    return this.getById(id)
   }
 
   updateTx(
@@ -156,10 +213,13 @@ export class AgentGlobalSkillService {
 
   /** Hard delete a global-skill row. FK cascades remove the agent_skill join rows. */
   deleteById(id: string): void {
-    this.deleteByIdTx(application.get('DbService').getDb(), id)
+    application.get('DbService').withWriteTx((tx) => {
+      this.deleteByIdTx(tx, id)
+    })
   }
 
   deleteByIdTx(tx: DbOrTx, id: string): void {
+    pluginComponentService.deleteByTargetTx(tx, 'skill', id)
     tx.delete(agentGlobalSkillTable).where(eq(agentGlobalSkillTable.id, id)).run()
   }
 
@@ -309,7 +369,11 @@ export class AgentGlobalSkillService {
     return map
   }
 
-  private rowToInstalledSkill(row: AgentGlobalSkillRow): InstalledSkill {
+  private rowToInstalledSkill(
+    row: AgentGlobalSkillRow,
+    component: PluginComponentRow | null = null,
+    installation: PluginInstallationRow | null = null
+  ): InstalledSkill {
     return {
       id: row.id,
       name: row.name,
@@ -317,12 +381,15 @@ export class AgentGlobalSkillService {
       folderName: row.folderName,
       source: row.source,
       sourceUrl: row.sourceUrl,
+      sourcePluginId: component?.pluginId ?? row.sourcePluginId,
+      sourcePluginSkillPath: component?.relativePath ?? null,
       namespace: row.namespace,
       author: row.author,
       version: row.version,
       sourceTags: row.tags,
       contentHash: row.contentHash,
-      isGlobalEnabled: row.isEnabled,
+      isGlobalEnabled: row.isEnabled && (installation == null || installation.installState === 'installed-enabled'),
+      mirrorEnabled: row.mirrorEnabled,
       isEnabled: false,
       createdAt: timestampToISO(row.createdAt),
       updatedAt: timestampToISO(row.updatedAt)

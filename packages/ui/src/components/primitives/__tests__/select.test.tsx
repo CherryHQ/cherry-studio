@@ -29,23 +29,6 @@ afterEach(() => {
 })
 
 describe('SelectContent', () => {
-  it('keeps the resting border when opened and reserves the theme border for keyboard focus', () => {
-    render(
-      <Select defaultValue="alpha">
-        <SelectTrigger aria-label="Mode">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="alpha">Alpha</SelectItem>
-        </SelectContent>
-      </Select>
-    )
-
-    const trigger = screen.getByRole('combobox', { name: 'Mode' })
-    expect(trigger).toHaveClass('focus-visible:border-primary')
-    expect(trigger).not.toHaveClass('aria-expanded:border-primary')
-  })
-
   it('opens and closes without controlled open props', async () => {
     render(
       <Select defaultValue="alpha">
@@ -106,5 +89,23 @@ describe('SelectContent', () => {
     )
 
     expect(screen.getByTestId('content')).toHaveClass('[-webkit-app-region:no-drag]')
+  })
+
+  it('supports ghost variant for borderless grouped settings triggers', () => {
+    render(
+      <Select defaultValue="alpha">
+        <SelectTrigger variant="ghost" size="sm" aria-label="Mode">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="alpha">Alpha</SelectItem>
+        </SelectContent>
+      </Select>
+    )
+
+    const trigger = screen.getByRole('combobox', { name: 'Mode' })
+    expect(trigger).toHaveAttribute('data-variant', 'ghost')
+    expect(trigger).toHaveAttribute('data-size', 'sm')
+    expect(trigger).toHaveClass('border-transparent')
   })
 })

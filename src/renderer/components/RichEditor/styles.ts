@@ -65,6 +65,8 @@ const STYLE_CONTENT = `
 
 .ToolbarWrapper {
   display: flex;
+  /* The wrapper is a flex column: without this a growing note body squeezes the toolbar out of view. */
+  flex-shrink: 0;
   align-items: center;
   gap: 4px;
   padding: 4px 8px;
@@ -186,7 +188,8 @@ const STYLE_CONTENT = `
   min-height: 100%;
 }
 
-.RichEditorContent .ProseMirror:not([contenteditable='true']) {
+.RichEditorContent .ProseMirror:not([contenteditable='true']),
+.RichEditorContent [data-front-matter-host][data-readonly='true'] {
   user-select: text;
   -webkit-user-select: text;
   -moz-user-select: text;
@@ -194,7 +197,8 @@ const STYLE_CONTENT = `
   cursor: text;
 }
 
-.RichEditorContent .ProseMirror:not([contenteditable='true']) * {
+.RichEditorContent .ProseMirror:not([contenteditable='true']) *,
+.RichEditorContent [data-front-matter-host][data-readonly='true'] * {
   user-select: text;
   -webkit-user-select: text;
   -moz-user-select: text;
@@ -543,8 +547,6 @@ export const RichEditorWrapper = ({
   })
 }
 RichEditorWrapper.displayName = 'RichEditorWrapper'
-
-export const ToolbarWrapper = createDivComponent('ToolbarWrapper', 'ToolbarWrapper')
 
 export const ToolbarButton = ({
   ref,

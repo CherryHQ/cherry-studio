@@ -36,6 +36,39 @@ export const OpenAIModelsResponseSchema = z
     }
   })
 
+// === Poe (OpenAI-compatible with declared endpoint paths) ===
+
+const PoeModelSchema = OpenAIModelSchema.extend({
+  supported_endpoints: z.array(z.string()).optional()
+})
+
+export const PoeModelsResponseSchema = z
+  .looseObject({
+    data: z.array(
+      z.unknown().transform((model) => {
+        const parsed = PoeModelSchema.safeParse(model)
+        return parsed.success ? parsed.data : undefined
+      })
+    ),
+    object: z.string().optional()
+  })
+  .transform((response) => {
+    const data = response.data.filter((model): model is z.output<typeof PoeModelSchema> => model !== undefined)
+    return { ...response, data, skippedModelCount: response.data.length - data.length }
+  })
+
+// === OpenAI Codex (/models?client_version=) ===
+export const CodexModelsResponseSchema = z.object({
+  models: z.array(
+    z.looseObject({
+      slug: z.string(),
+      display_name: z.string().nullish(),
+      visibility: z.string().nullish(),
+      context_window: z.number().nullish()
+    })
+  )
+})
+
 // === GitHub Copilot (/models) ===
 export const CopilotModelsResponseSchema = z.object({
   data: z.array(
@@ -113,7 +146,10 @@ export const GeminiModelsResponseSchema = z.object({
       supportedGenerationMethods: z.array(z.string()).optional()
     })
   ),
-  nextPageToken: z.string().optional()
+  nextPageToken: z
+    .string()
+    .nullish()
+    .transform((token) => token ?? undefined)
 })
 
 // === Vertex AI Model Garden ===
@@ -220,6 +256,25 @@ export const TokenDanceModelsResponseSchema = z.object({
   )
 })
 
+// === Command Code (OpenAI-compatible with advertised endpoint routes) ===
+
+export const CommandCodeModelsResponseSchema = z.object({
+  data: z.array(
+    z.looseObject({
+      id: z.string(),
+      name: z.string().optional(),
+      created: z.number().optional(),
+      owned_by: z.string().optional(),
+      context_length: z.number().optional(),
+      supported_endpoints: z
+        .array(z.string())
+        .nullable()
+        .optional()
+        .transform((v) => v ?? undefined)
+    })
+  )
+})
+
 // === OVMS (OpenVINO Model Server) ===
 
 export const OVMSConfigResponseSchema = z.record(
@@ -291,6 +346,7 @@ export const AIHubMixModelsResponseSchema = z.object({
           input: z.number().optional(),
           output: z.number().optional()
         })
+        .nullable()
         .optional(),
       types: z.string().optional(),
       features: z.string().optional(),

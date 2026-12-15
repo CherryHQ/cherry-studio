@@ -7,17 +7,17 @@ import type { BrowserWindow, BrowserWindowConstructorOptions, VisibleOnAllWorksp
  */
 export enum WindowType {
   Main = 'main',
+  DatabaseUpgrade = 'databaseUpgrade',
   Print = 'print',
   QuickAssistant = 'quickAssistant',
   SubWindow = 'subWindow',
   SelectionToolbar = 'selectionToolbar',
   SelectionAction = 'selectionAction',
+  SelectionAgent = 'selectionAgent',
+  SelectionCapsule = 'selectionCapsule',
   McpBrowser = 'mcpBrowser',
   Screenshot = 'screenshot'
 }
-
-/** Valid WindowType values for runtime validation */
-export const VALID_WINDOW_TYPES = new Set<string>(Object.values(WindowType))
 
 /** Window lifecycle mode — determines how WindowManager handles creation, reuse, and destruction */
 export type WindowLifecycleMode = 'default' | 'singleton' | 'pooled'
@@ -50,7 +50,7 @@ export type WarmupMode = 'eager' | 'lazy'
  * temporarily have `managed = in-use + standbySize` windows during bursts
  * where in-use exceeds `recycleMaxSize`; close paths converge back over time.
  *
- * See `docs/references/window-manager/window-manager-warmup-mechanics.md` for the
+ * See `docs/dev/references/window-manager/window-manager-warmup-mechanics.md` for the
  * full behavior matrix and scenario walk-throughs.
  */
 export interface PoolConfig {
@@ -110,7 +110,8 @@ export interface PoolConfig {
 
   // ─── Warmup mode ───
   /**
-   * `'eager'` pre-creates `initialSize` windows during `onAllReady()`.
+   * `'eager'` pre-creates `initialSize` windows at startup (`onAllReady()`, or
+   * right after `gatesEagerWarmup` windows emit `ready-to-show`).
    * `'lazy'` defers until the first `close()` returns a window, then backfills
    * to `initialSize`. When `standbySize > 0` or `initialSize > 0` and `warmup`
    * is omitted, defaults to `'eager'` (standby implies zero-wait intent).
@@ -127,7 +128,8 @@ export interface PoolConfig {
 export interface SingletonConfig {
   /**
    * When to create the hidden instance.
-   *   - `'eager'` : create during `onAllReady()` (pay cost at boot, zero-wait first open)
+   *   - `'eager'` : create at startup (`onAllReady()`, or right after
+   *                 `gatesEagerWarmup` windows emit `ready-to-show`)
    *   - `'lazy'`  : defer until the first `open()` (default when omitted)
    */
   warmup?: WarmupMode
@@ -322,6 +324,14 @@ interface WindowTypeMetadataBase {
    * @default false
    */
   rememberBounds?: boolean
+  /**
+   * Defer eager warmup of other window types during `onAllReady()` while an
+   * instance of this window type has not yet emitted `ready-to-show` (bounded
+   * by a fallback timeout). Prevents standby renderers from competing with
+   * cold-start first paint without coupling `WindowManager` to concrete types.
+   * @default false
+   */
+  gatesEagerWarmup?: boolean
   /** Electron `BrowserWindow` constructor parameters (plus `platformOverrides`). */
   windowOptions: WindowOptions
   /**
@@ -388,7 +398,7 @@ export interface WindowInfo {
 /**
  * Arguments for `WindowManager.open()` / `create()`.
  *
- * Both fields are optional — callers can pass any combination:
+ * Fields are optional — callers can pass any combination:
  *   wm.open(type)
  *   wm.open(type, { initData })
  *   wm.open(type, { options })
@@ -409,6 +419,8 @@ export interface OpenWindowArgs<T = unknown> {
   initData?: T
   /** Optional BrowserWindow configuration overrides. */
   options?: Partial<WindowOptions>
+  /** Mutate merged options after saved bounds are restored, before fresh construction; skipped on reuse. */
+  configureOptions?: (options: WindowOptions) => void
 }
 
 /**

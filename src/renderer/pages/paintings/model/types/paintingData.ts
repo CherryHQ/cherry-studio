@@ -22,7 +22,7 @@ export type PaintingGenerationStatus = 'running' | 'failed' | 'canceled'
  * `files` at display time when needed.
  *
  * `inputFiles` is v2-native `FileEntry[]` (the prompt-box attachment
- * surface registers each File via `window.api.file.createInternalEntry`
+ * surface registers each File via the `file.create_internal_entry` route
  * and pushes the returned `FileEntry`). `files` (output) still uses v1
  * `FileMetadata` until the `cherrystudio://file/internal/{uuid}.{ext}`
  * custom protocol cleanup tracked at TODO #15353 lands.
@@ -49,4 +49,16 @@ export interface PaintingData {
    * omitted from the wire — server applies its default.
    */
   params?: Record<string, unknown>
+  /**
+   * Per-draft request timeout for one image-generation attempt, in ms. Omitted
+   * means "use the transport default". A draft concern like `mode` — the
+   * persisted painting record does not carry it.
+   */
+  requestTimeoutMs?: number
+  /**
+   * Hard edit mask for the first input image, as a `data:image/png` URL sized to
+   * that image's natural dimensions (white = edit, black = preserve). Draft-only:
+   * never persisted, and dropped whenever the base image or model changes.
+   */
+  maskDataUrl?: string
 }

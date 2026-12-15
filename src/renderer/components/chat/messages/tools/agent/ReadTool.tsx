@@ -1,20 +1,24 @@
+import { lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import CodeViewer from '@renderer/components/CodeViewer'
 import { getLanguageByFilePath } from '@renderer/utils/codeLanguage'
 import { formatFileSize } from '@renderer/utils/file'
+import { getFilePreviewFileName } from '@renderer/utils/filePreview'
 
 import type {
   ReadToolInput as ReadToolInputType,
   ReadToolOutput as ReadToolOutputType,
+  ResolvedAgentToolPresentation,
   TextOutput
 } from '../shared/agentToolTypes'
 import { AgentToolsType } from '../shared/agentToolTypes'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
-import { SkeletonValue, ToolHeader, TruncatedIndicator } from '../shared/GenericTools'
-import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
+import { SkeletonValue, TruncatedIndicator } from '../shared/GenericTools'
 import { truncateOutput } from '../shared/truncateOutput'
 import { extractToolErrorText } from '../toolError'
+import ToolHeader from '../ToolHeader'
+
+const LazyCodeViewer = lazy(() => import('@renderer/components/CodeViewer'))
 
 const removeSystemReminderTags = (text: string): string => {
   return text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, '')
@@ -29,13 +33,33 @@ const stripLineNumbers = (text: string): string => {
   return text.replace(/^ *\d+→/gm, '')
 }
 
+const READ_IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp'])
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const getReadImages = (output: unknown): Array<{ data: string; mimeType: string }> => {
+  const items = Array.isArray(output) ? output : [output]
+  return items.flatMap((item) => {
+    if (!isRecord(item) || item.type !== 'image') return []
+    const source = isRecord(item.source) && item.source.type === 'base64' ? item.source : undefined
+    const file = isRecord(item.file) ? item.file : undefined
+    const data = source?.data ?? file?.base64
+    const mimeType = source?.media_type ?? file?.type
+    if (typeof data !== 'string' || !data || typeof mimeType !== 'string' || !READ_IMAGE_MIME_TYPES.has(mimeType))
+      return []
+    return [{ data, mimeType }]
+  })
+}
+
 const normalizeOutputString = (output?: ReadToolOutputType): string | null => {
   if (!output) return null
 
   const toText = (item: TextOutput) => removeSystemReminderTags(item.text)
+  const content = typeof output === 'object' && 'content' in output ? output.content : output
 
-  if (Array.isArray(output)) {
-    return output
+  if (Array.isArray(content)) {
+    return content
       .filter((item): item is TextOutput => item.type === 'text')
       .map(toText)
       .join('')
@@ -62,6 +86,106 @@ const getOutputStats = (outputString: string | null) => {
   }
 }
 
+function formatReadLineRange(offset?: number, limit?: number): string | undefined {
+  const hasOffset = typeof offset === 'number' && Number.isFinite(offset) && offset > 0
+  const hasLimit = typeof limit === 'number' && Number.isFinite(limit) && limit > 0
+  if (hasOffset && hasLimit) return `L${offset}-${offset + limit - 1}`
+  if (hasOffset) return `L${offset}+`
+  if (hasLimit) return `L1-${limit}`
+  return undefined
+}
+
+function ReadToolHeader({ input }: { input?: ReadToolInputType }) {
+  return (
+    <ToolHeader
+      toolName={AgentToolsType.Read}
+      args={input}
+      hideDescription={Boolean(input?.file_path)}
+      params={!input?.file_path ? <SkeletonValue value={undefined} width="120px" /> : undefined}
+      variant="collapse-label"
+      showStatus={false}
+    />
+  )
+}
+
+function ReadToolTrailing({
+  input,
+  output,
+  hasError
+}: {
+  input?: ReadToolInputType
+  output?: ReadToolOutputType
+  hasError?: boolean
+}) {
+  const { t } = useTranslation()
+  const errorText = hasError ? extractToolErrorText(output) : undefined
+  const outputString = errorText ? null : normalizeOutputString(output)
+  const stats = getOutputStats(outputString)
+  const lineRange = formatReadLineRange(input?.offset, input?.limit)
+  const statsLabel = stats
+    ? `${t('message.tools.units.line', { count: stats.lineCount })}, ${formatFileSize(stats.fileSize)}`
+    : undefined
+
+  if (!lineRange && !statsLabel) return null
+
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+      {lineRange && <span className="shrink-0 font-mono text-xs text-muted-foreground">{lineRange}</span>}
+      {statsLabel && <span className="shrink-0 font-normal text-[13px] text-muted-foreground">{statsLabel}</span>}
+    </span>
+  )
+}
+
+function ReadToolBody({
+  input,
+  output,
+  hasError
+}: {
+  input?: ReadToolInputType
+  output?: ReadToolOutputType
+  hasError?: boolean
+}) {
+  const { t } = useTranslation()
+  const errorText = hasError ? extractToolErrorText(output) : undefined
+  const outputString = errorText ?? normalizeOutputString(output)
+  const images = hasError ? [] : getReadImages(output)
+  const language = getLanguageByFilePath(input?.file_path ?? '')
+  const { data: truncatedOutput, isTruncated, originalLength } = truncateOutput(outputString)
+  const strippedOutput = truncatedOutput ? (errorText ? truncatedOutput : stripLineNumbers(truncatedOutput)) : null
+
+  if (!strippedOutput && images.length === 0) {
+    return <SkeletonValue value={null} width="100%" fallback={null} />
+  }
+
+  return (
+    <div className="space-y-2">
+      {strippedOutput && (
+        <div>
+          <Suspense fallback={null}>
+            <LazyCodeViewer
+              value={strippedOutput}
+              language={errorText ? 'text' : language}
+              expanded={false}
+              wrapped={false}
+              maxHeight={240}
+              options={{ lineNumbers: true }}
+            />
+          </Suspense>
+          {isTruncated && <TruncatedIndicator originalLength={originalLength} />}
+        </div>
+      )}
+      {images.map((image, index) => (
+        <img
+          key={index}
+          src={`data:${image.mimeType};base64,${image.data}`}
+          alt={t('message.tools.sections.output')}
+          className="max-w-[300px] rounded"
+        />
+      ))}
+    </div>
+  )
+}
+
 export function ReadTool({
   input,
   output,
@@ -70,51 +194,19 @@ export function ReadTool({
   input?: ReadToolInputType
   output?: ReadToolOutputType
   hasError?: boolean
-}): ToolDisclosureItem {
-  const { t } = useTranslation()
-  const errorText = hasError ? extractToolErrorText(output) : undefined
-  const outputString = errorText ?? normalizeOutputString(output)
-  const stats = errorText ? null : getOutputStats(outputString)
-  const filename = input?.file_path?.split('/').pop()
-  const language = getLanguageByFilePath(input?.file_path ?? '')
-  const { data: truncatedOutput, isTruncated, originalLength } = truncateOutput(outputString)
-  const strippedOutput = truncatedOutput ? (errorText ? truncatedOutput : stripLineNumbers(truncatedOutput)) : null
+}): ResolvedAgentToolPresentation {
+  const filename = input?.file_path ? getFilePreviewFileName(input.file_path) : undefined
+  const line = typeof input?.offset === 'number' && input.offset > 0 ? input.offset : undefined
+  const hasErrorText = hasError ? Boolean(extractToolErrorText(output)) : false
+  const hasBody = hasErrorText || Boolean(normalizeOutputString(output)) || getReadImages(output).length > 0
 
   return {
     key: AgentToolsType.Read,
-    label: (
-      <ToolHeader
-        toolName={AgentToolsType.Read}
-        args={input}
-        params={
-          <SkeletonValue
-            value={input?.file_path ? <ClickableFilePath path={input.file_path} displayName={filename} /> : undefined}
-            width="120px"
-          />
-        }
-        stats={
-          stats
-            ? `${t('message.tools.units.line', { count: stats.lineCount })}, ${formatFileSize(stats.fileSize)}`
-            : undefined
-        }
-        variant="collapse-label"
-        showStatus={false}
-      />
-    ),
-    children: strippedOutput ? (
-      <div>
-        <CodeViewer
-          value={strippedOutput}
-          language={errorText ? 'text' : language}
-          expanded={false}
-          wrapped={false}
-          maxHeight={240}
-          options={{ lineNumbers: true }}
-        />
-        {isTruncated && <TruncatedIndicator originalLength={originalLength} />}
-      </div>
-    ) : (
-      <SkeletonValue value={null} width="100%" fallback={null} />
-    )
+    header: <ReadToolHeader input={input} />,
+    headerLink: input?.file_path ? (
+      <ClickableFilePath path={input.file_path} displayName={filename} line={line} />
+    ) : undefined,
+    headerTrailing: <ReadToolTrailing input={input} output={output} hasError={hasError} />,
+    renderBody: hasBody ? () => <ReadToolBody input={input} output={output} hasError={hasError} /> : undefined
   }
 }

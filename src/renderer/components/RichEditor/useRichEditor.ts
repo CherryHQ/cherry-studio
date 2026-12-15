@@ -1,5 +1,6 @@
-import '@renderer/assets/styles/vendor/katex.css'
 import type { Editor } from '@tiptap/core'
+
+import '@renderer/assets/styles/vendor/katex.css'
 import { migrateMathStrings } from '@tiptap/extension-mathematics'
 import type { TableOfContentDataItem } from '@tiptap/extension-table-of-contents'
 import { useEditor, useEditorState } from '@tiptap/react'
@@ -9,12 +10,20 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { loggerService } from '@logger'
 import type { FormattingState } from '@renderer/components/RichEditor/types'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
+import { ipcApi } from '@renderer/ipc'
+import { toFileUrl } from '@shared/utils/file'
 
 import { createRichEditorExtensions } from './createExtensions'
 import { blobToArrayBuffer, compressImage, shouldCompressImage } from './helpers/imageUtils'
 import { pickInlinePasteContent, stripImageNodes, stripImageNodesFromSlice } from './helpers/markdownPaste'
+import { isUserCommandTransaction } from './userCommandIntent'
 
 const logger = loggerService.withContext('useRichEditor')
+
+function canAutoFocus(editor: Editor): boolean {
+  const active = editor.view.dom.ownerDocument.activeElement
+  return !active?.matches('input, textarea, [contenteditable="true"]') || editor.view.dom.contains(active)
+}
 
 export interface UseRichEditorOptions {
   /** Initial markdown content */
@@ -42,6 +51,8 @@ export interface UseRichEditorOptions {
   enableSpellCheck?: boolean
   /** Accessible name for the editing surface, for editors with no visible label */
   ariaLabel?: string
+  /** Directory used to resolve relative image sources for display only. */
+  imageBaseDir?: string
   /** Whether users can insert images */
   enableImageInsertion?: boolean
   /** Slash-menu commands hidden for this editor instance */
@@ -58,7 +69,7 @@ export interface UseRichEditorOptions {
 
 export interface UseRichEditorReturn {
   /** TipTap editor instance */
-  editor: Editor
+  editor: Editor | null
   /** Current markdown content */
   markdown: string
   /** Whether editor is disabled */
@@ -77,7 +88,7 @@ export interface UseRichEditorReturn {
     onCancel: () => void
   }
 
-  /** Set markdown content */
+  /** Load or synchronize Markdown content without firing content-change callbacks. */
   setMarkdown: (content: string) => void
   /** Clear all content */
   clear: () => void
@@ -101,6 +112,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
     autoFocus = true,
     enableSpellCheck = false,
     ariaLabel,
+    imageBaseDir,
     enableImageInsertion = true,
     disabledCommands,
     onShowTableActionMenu,
@@ -110,7 +122,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
   const [markdown, setMarkdownState] = useState<string>(initialContent)
 
   // Get theme and language mapping from CodeStyleProvider
-  const { activeShikiTheme } = useCodeStyle()
+  const { activeCodeTheme } = useCodeStyle()
 
   const [tableOfContentsItems, setTableOfContentsItems] = useState<TableOfContentDataItem[]>([])
 
@@ -161,7 +173,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
         editable,
         paragraphLayout,
         placeholder,
-        shikiTheme: activeShikiTheme,
+        codeTheme: activeCodeTheme,
         onLinkHover: handleLinkHover,
         onLinkHoverEnd: handleLinkHoverEnd,
         tocScrollParent: scrollParent,
@@ -270,15 +282,17 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
         onColumnActionClick: ({ colIndex, position }) => {
           showTableActionMenu('column', colIndex, position)
         },
+        imageBaseDir,
         enableImageInsertion,
         disabledCommands
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       placeholder,
-      activeShikiTheme,
+      activeCodeTheme,
       handleLinkHover,
       handleLinkHoverEnd,
+      imageBaseDir,
       enableImageInsertion,
       disabledCommands,
       paragraphLayout
@@ -396,7 +410,8 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
     onUpdate: ({ editor, transaction }) => {
       // Ignore non-user updates (initialization/mode toggles/programmatic transactions)
       // to avoid re-serializing markdown while switching view modes.
-      if (!editable || !transaction.docChanged || !editor.isFocused) return
+      if (!editable || !transaction.docChanged) return
+      if (!editor.isFocused && !isUserCommandTransaction(transaction)) return
 
       const content = editor.getText()
       try {
@@ -418,7 +433,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
     },
     onCreate: ({ editor: currentEditor }) => {
       migrateMathStrings(currentEditor)
-      if (!autoFocus) return
+      if (!autoFocus || !canAutoFocus(currentEditor)) return
       try {
         currentEditor.commands.focus('end')
       } catch (error) {
@@ -462,7 +477,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
         const arrayBuffer = await blobToArrayBuffer(processedFile)
         const buffer = new Uint8Array(arrayBuffer)
 
-        const entry = await window.api.file.createInternalEntry({
+        const entry = await ipcApi.request('file.create_internal_entry', {
           source: 'bytes',
           data: buffer,
           name: 'Pasted Image',
@@ -478,11 +493,12 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
           // content scan over the notes tree, not a ref table.
           cleanupPolicy: 'manual'
         })
-        const physicalPath = await window.api.file.getPhysicalPath({ id: entry.id })
+        const physicalPath = await ipcApi.request('file.get_physical_path', { id: entry.id })
 
         // Insert image into editor using local file path
         if (editor && !editor.isDestroyed) {
-          const imageUrl = `file://${physicalPath}`
+          // The editor writes image destinations inside Markdown parentheses.
+          const imageUrl = toFileUrl(physicalPath).replaceAll('(', '%28').replaceAll(')', '%29')
           const alt = `${entry.name}${entry.ext ? `.${entry.ext}` : ''}`
           editor.chain().focus().setImage({ src: imageUrl, alt }).run()
         }
@@ -497,11 +513,11 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
 
   useEffect(() => {
     if (editor && !editor.isDestroyed) {
-      editor.setEditable(editable)
+      editor.setEditable(editable, false)
       if (editable && autoFocus) {
         try {
           setTimeout(() => {
-            if (editor && !editor.isDestroyed) {
+            if (editor && !editor.isDestroyed && canAutoFocus(editor)) {
               const isLong = editor.getText().length > 2000
               if (!isLong) {
                 editor.commands.focus('end')
@@ -716,18 +732,14 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
   const setMarkdown = useCallback(
     (content: string) => {
       try {
+        // Loading a snapshot must not feed back into the consumer's autosave.
+        editor.commands.setContent(content, { contentType: 'markdown', emitUpdate: false })
         setMarkdownState(content)
-        onChange?.(content)
-
-        // Parse markdown straight into the ProseMirror doc via the native AST.
-        editor.commands.setContent(content, { contentType: 'markdown' })
-
-        onHtmlChange?.(editor.getHTML())
       } catch (error) {
         logger.error('Error setting markdown content:', error as Error)
       }
     },
-    [editor, onChange, onHtmlChange]
+    [editor]
   )
 
   const clear = useCallback(() => {

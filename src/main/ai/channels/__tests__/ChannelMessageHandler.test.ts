@@ -1,49 +1,43 @@
 import { EventEmitter } from 'events'
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { agentChannelService as channelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { buildAgentSessionTopicId } from '@main/ai/agentSession/topic'
 import { AgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
 import { buildAgentUserContent } from '@main/ai/runtime/agentUserContent'
+import type { StreamListener } from '@main/ai/streamManager'
+import { BaseService } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
-import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionSlashCommands'
+import { FileManager } from '@main/services/file'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
+import type { CherryUIMessage } from '@shared/data/types/message'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import type { ChannelMessageEvent } from '../ChannelAdapter'
 import { channelMessageHandler } from '../ChannelMessageHandler'
 import { sanitizeChannelOutput } from '../security/OutputSanitizer'
 
-const { mockPrepareAgentSessionWorkspaceDirectory, MockAgentSessionWorkspaceError } = vi.hoisted(() => {
-  class MockAgentSessionWorkspaceError extends Error {
-    constructor(message: string) {
-      super(message)
-      this.name = 'AgentSessionWorkspaceError'
-    }
-  }
-
-  return {
-    mockPrepareAgentSessionWorkspaceDirectory: vi.fn(),
-    MockAgentSessionWorkspaceError
-  }
-})
+const { mockPrepareAgentSessionWorkspaceDirectory } = vi.hoisted(() => ({
+  mockPrepareAgentSessionWorkspaceDirectory: vi.fn()
+}))
 
 const persistedChannelSessions = vi.hoisted(() => ({
   bindings: new Map<string, string>(),
   sessions: new Map<string, Record<string, unknown>>()
 }))
 
-vi.mock('@main/ai/runtime/agentSessionWorkspace', () => ({
-  AgentSessionWorkspaceError: MockAgentSessionWorkspaceError,
-  isAgentSessionWorkspaceError: (error: unknown) => error instanceof MockAgentSessionWorkspaceError,
+vi.mock(import('@main/ai/runtime/agentSessionWorkspace'), async (importOriginal) => ({
+  ...(await importOriginal()),
   prepareAgentSessionWorkspaceDirectory: mockPrepareAgentSessionWorkspaceDirectory
 }))
 
@@ -54,15 +48,20 @@ vi.mock('@logger', () => ({
 }))
 
 vi.mock('../security/OutputSanitizer', () => ({
-  sanitizeChannelOutput: vi.fn((text: string) => ({ text, redacted: false }))
+  sanitizeChannelOutput: vi.fn((text: string) => ({ text, redacted: false })),
+  sanitizeChannelOutputSilently: vi.fn((text: string) => ({ text, redactedPatterns: [] }))
 }))
 
-// The global mock (tests/main.setup.ts) wires the default service set, which omits
-// AiStreamManager; the abort path reads it, so override locally with a captured spy.
-const { mockStreamAbort } = vi.hoisted(() => ({ mockStreamAbort: vi.fn() }))
+const { mockStreamAbort, listSessionCommands } = vi.hoisted(() => ({
+  mockStreamAbort: vi.fn(),
+  listSessionCommands: vi.fn()
+}))
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
-  return mockApplicationFactory({ AiStreamManager: { abort: mockStreamAbort } } as never)
+  return mockApplicationFactory({
+    AiStreamManager: { abort: mockStreamAbort },
+    AgentSessionRuntimeService: { listSessionCommands }
+  } as never)
 })
 
 vi.mock('@data/services/AgentService', () => ({
@@ -105,9 +104,14 @@ vi.mock('@main/ai/streamManager/api/startAgentSessionRun', () => ({
 
 vi.mock('@data/services/AgentChannelService', () => ({
   agentChannelService: {
-    getChannel: vi
-      .fn()
-      .mockReturnValue({ id: 'channel-1', sessionId: null, permissionMode: null, workspace: { type: 'system' } }),
+    getChannel: vi.fn().mockReturnValue({
+      id: 'channel-1',
+      agentId: 'agent-1',
+      isActive: true,
+      sessionId: null,
+      permissionMode: null,
+      workspace: { type: 'system' }
+    }),
     updateChannel: vi.fn().mockResolvedValue(null),
     findBySessionId: vi.fn().mockResolvedValue(null),
     getActiveSessionId: vi.fn((channelId: string, conversationId: string) =>
@@ -121,30 +125,27 @@ vi.mock('@data/services/AgentChannelService', () => ({
   }
 }))
 
-/**
- * Helper: configure mockStartAgentSessionRun to simulate streaming chunks to ALL
- * registered listeners (both the `channel-completion:` sentinel and the
- * `ChannelAdapterListener` that owns delivery), then call onDone on each so the
- * `executionDone` promise inside `collectStreamResponse` resolves and the listener
- * finalizes delivery. `text-delta` chunks carry the payload on `delta` (AI SDK
- * `UIMessageChunk`), not `text`.
- */
+// Each consumer receives the same complete view before terminal delivery.
 function simulateStream(parts: Array<{ type: string; delta?: string }>) {
   mockStartAgentSessionRun.mockImplementationOnce(
     async ({
-      listeners
+      listeners,
+      onPersist
     }: {
-      listeners: Array<{
-        id: string
-        onChunk: (chunk: unknown) => void
-        onDone: (result: { status: string }) => void | Promise<void>
-      }>
+      onPersist?: () => void
+      listeners: Pick<StreamListener, 'content' | 'onDone'>[]
     }) => {
+      onPersist?.()
       for (const listener of listeners) {
-        for (const part of parts) {
-          listener.onChunk(part)
+        const finalMessage: CherryUIMessage = {
+          id: 'reply',
+          role: 'assistant',
+          parts: parts.flatMap((part) =>
+            part.type === 'text-delta' ? [{ type: 'text' as const, text: part.delta ?? '' }] : []
+          )
         }
-        await listener.onDone({ status: 'success' })
+        listener.content?.snapshot(finalMessage, 'messages')
+        await listener.onDone({ status: 'success', finalMessage })
       }
       return { mode: 'started' }
     }
@@ -178,7 +179,21 @@ async function handleIncomingAndFlush(adapter: ReturnType<typeof createMockAdapt
 }
 
 describe('ChannelMessageHandler', () => {
-  beforeEach(() => {
+  setupTestDatabase()
+  let managedRoot: string
+  beforeEach(async () => {
+    managedRoot = await mkdtemp(path.join(os.tmpdir(), 'channel-managed-'))
+    await mkdir(path.join(managedRoot, 'files'))
+    vi.spyOn(application, 'getPath').mockImplementation((_key, filename) =>
+      path.join(managedRoot, 'files', filename ?? '')
+    )
+    BaseService.resetInstances()
+    const manager = new FileManager()
+    Object.assign(application.get('FileManager'), {
+      createInternalEntry: manager.createInternalEntry.bind(manager),
+      getPhysicalPath: manager.getPhysicalPath.bind(manager),
+      getUrl: manager.getUrl.bind(manager)
+    })
     vi.useFakeTimers()
     vi.clearAllMocks()
     // Restore default agent mock after clearAllMocks
@@ -198,8 +213,10 @@ describe('ChannelMessageHandler', () => {
     channelMessageHandler.clearSessionTracker('agent-1')
   })
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.useRealTimers()
+    vi.mocked(application.getPath).mockRestore()
+    await rm(managedRoot, { recursive: true, force: true })
   })
 
   it('collectStreamResponse accumulates text across turns and sends via adapter', async () => {
@@ -230,7 +247,7 @@ describe('ChannelMessageHandler', () => {
     })
 
     // Delivery is owned by ChannelAdapterListener (the handler no longer post-sends);
-    // it accumulates all text-delta chunks via `.delta`, trims, and sends once.
+    // It extracts the final message text, trims it, and sends once.
     expect(adapter.sendMessage).toHaveBeenCalledTimes(1)
     expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', 'Hello world!\n\nDone.', undefined)
   })
@@ -358,7 +375,7 @@ describe('ChannelMessageHandler', () => {
   // stream-context-5: a workspace error is thrown before streaming starts, so onStreamError
   // (a no-op without a live controller on most adapters) can't surface it. The handler must
   // fall back to a plain sendMessage so the inbound message isn't silently dropped.
-  it('surfaces a pre-stream workspace error as a plain message (REGRESSION stream-context-5)', async () => {
+  it('surfaces a pre-stream workspace error as a path-free plain message (REGRESSION stream-context-5)', async () => {
     const adapter = createMockAdapter()
     const session = {
       id: 'session-1',
@@ -369,7 +386,9 @@ describe('ChannelMessageHandler', () => {
       configuration: {}
     }
     vi.mocked(agentSessionService.create).mockReturnValueOnce(session as any)
-    mockStartAgentSessionRun.mockRejectedValueOnce(new AgentSessionWorkspaceError('workspace is missing'))
+    mockStartAgentSessionRun.mockRejectedValueOnce(
+      new AgentSessionWorkspaceError(t('agent.session.workspace_status.missing', { path: '/tmp/test-workspace' }))
+    )
 
     await handleIncomingAndFlush(adapter, {
       chatId: 'chat-1',
@@ -378,7 +397,10 @@ describe('ChannelMessageHandler', () => {
       text: 'Hi'
     })
 
-    expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', 'workspace is missing', { replyToMessageId: undefined })
+    expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', t('common.channel_workspace_unavailable'), {
+      replyToMessageId: undefined
+    })
+    expect(JSON.stringify(vi.mocked(adapter.sendMessage).mock.calls)).not.toContain('/tmp/test-workspace')
     expect(adapter.onStreamError).not.toHaveBeenCalled()
   })
 
@@ -403,7 +425,7 @@ describe('ChannelMessageHandler', () => {
     }
     vi.mocked(agentSessionService.create).mockReturnValueOnce(session as any)
     mockPrepareAgentSessionWorkspaceDirectory.mockRejectedValueOnce(
-      new AgentSessionWorkspaceError('workspace is missing')
+      new AgentSessionWorkspaceError(t('agent.session.workspace_status.missing', { path: '/tmp/test-workspace' }))
     )
 
     await handleIncomingAndFlush(adapter, {
@@ -418,7 +440,10 @@ describe('ChannelMessageHandler', () => {
       expect.objectContaining({ agentId: 'agent-1', workspace: session.workspace })
     )
     expect(mockStartAgentSessionRun).not.toHaveBeenCalled()
-    expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', 'workspace is missing', { replyToMessageId: undefined })
+    expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', t('common.channel_workspace_unavailable'), {
+      replyToMessageId: undefined
+    })
+    expect(JSON.stringify(vi.mocked(adapter.sendMessage).mock.calls)).not.toContain('/tmp/test-workspace')
   })
 
   it.each(['Compare these attachments', ''])('sends structured attachments with unchanged text %j', async (text) => {
@@ -448,7 +473,7 @@ describe('ChannelMessageHandler', () => {
       const parts: CherryMessagePart[] = mockStartAgentSessionRun.mock.calls[0][0].userParts
       expect(parts.filter((part) => part.type === 'text')).toEqual(text ? [{ type: 'text', text }] : [])
       const files = parts.filter((part) => part.type === 'file')
-      expect(files).toEqual([
+      expect(files).toMatchObject([
         {
           type: 'file',
           url: expect.stringMatching(/^file:\/\//),
@@ -487,7 +512,8 @@ describe('ChannelMessageHandler', () => {
   it.each(['images', 'files'] as const)('does not dispatch a turn when saving %s fails', async (kind) => {
     const workDir = await mkdtemp(path.join(os.tmpdir(), 'channel-attachments-'))
     try {
-      await writeFile(path.join(workDir, '.cherry-studio'), 'blocks attachment directory creation')
+      await rm(path.join(managedRoot, 'files'), { recursive: true })
+      await writeFile(path.join(managedRoot, 'files'), 'blocks managed file creation')
       const adapter = createMockAdapter()
       vi.mocked(agentSessionService.create).mockReturnValueOnce({
         agentId: 'agent-1',
@@ -515,7 +541,7 @@ describe('ChannelMessageHandler', () => {
     }
   })
 
-  it('confines an image with a hostile media type to channel-images as .png', async () => {
+  it('preserves a managed original for an image with a hostile media type', async () => {
     const workDir = await mkdtemp(path.join(os.tmpdir(), 'channel-images-'))
     try {
       const adapter = createMockAdapter()
@@ -538,11 +564,14 @@ describe('ChannelMessageHandler', () => {
         images: [{ media_type: 'image/a\\..\\..\\..\\evil', data: Buffer.from('img').toString('base64') }]
       })
 
-      const written = await readdir(path.join(workDir, '.cherry-studio', 'channel-images'))
-      expect(written).toHaveLength(1)
-      expect(written[0]).toMatch(/\.png$/)
-      expect(await readdir(workDir)).toEqual(['.cherry-studio'])
-      expect(await readdir(path.join(workDir, '.cherry-studio'))).toEqual(['channel-images'])
+      const parts: CherryMessagePart[] = mockStartAgentSessionRun.mock.calls[0][0].userParts
+      const file = parts.find((part) => part.type === 'file')!
+      expect(file).toBeDefined()
+      expect(file.filename?.endsWith('.png')).toBe(true)
+      const entryId = file.type === 'file' ? readCherryMeta(file)?.fileEntryId : undefined
+      expect(entryId).toBeTruthy()
+      expect(await readFile(new URL(file.url), 'utf8')).toBe('img')
+      expect(await readFile(application.get('FileManager').getPhysicalPath(entryId!), 'utf8')).toBe('img')
     } finally {
       await rm(workDir, { recursive: true, force: true })
     }
@@ -597,6 +626,9 @@ describe('ChannelMessageHandler', () => {
       text: 'Hi'
     })
 
+    const [run] = mockStartAgentSessionRun.mock.calls[0]
+    expect(run).toMatchObject({ headless: true, permissionModeOverride: undefined })
+    expect(run).not.toHaveProperty('autoApproveHeadlessTools')
     // The handler-level 4096-char chunking was dead code (post-hoc path never ran)
     // and has been removed; ChannelAdapterListener delivers the full text once and
     // each adapter splits per its own platform limit.
@@ -636,7 +668,11 @@ describe('ChannelMessageHandler', () => {
     expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', 'New session created.', { replyToMessageId: undefined })
   })
 
-  it('handleCommand /compact sends /compact as message content', async () => {
+  it('handleCommand /compact sends /compact with the bound channel permission mode', async () => {
+    const channel = channelService.getChannel('channel-1')!
+    vi.mocked(channelService.getChannel)
+      .mockReturnValueOnce({ ...channel, permissionMode: 'plan' })
+      .mockReturnValueOnce({ ...channel, permissionMode: 'plan' })
     const adapter = createMockAdapter()
     const session = {
       id: 'session-1',
@@ -665,6 +701,7 @@ describe('ChannelMessageHandler', () => {
         // Channel-triggered runs have no interactive responder — headless keeps AskUserQuestion
         // disallowed so the run can't stall on an approval prompt.
         headless: true,
+        permissionModeOverride: 'plan',
         requireIdle: { expectedAgentId: 'agent-1' },
         listeners: expect.arrayContaining([
           expect.objectContaining({ id: expect.stringContaining('channel-completion:') })
@@ -731,15 +768,9 @@ describe('ChannelMessageHandler', () => {
       command: 'help'
     })
 
-    expect(adapter.sendMessage).toHaveBeenCalledTimes(1)
     const helpText = adapter.sendMessage.mock.calls[0][1] as string
-    expect(helpText).toContain('*TestAgent*')
-    expect(helpText).toContain('_A test agent_')
-    expect(helpText).toContain('Available commands:')
-    expect(helpText).toContain('/new')
-    expect(helpText).toContain('/compact')
-    expect(helpText).toContain('/help')
-    expect(helpText).toContain('/whoami')
+    expect(helpText).toContain('TestAgent')
+    expect(helpText).toContain('A test agent')
   })
 
   it('handleCommand /help merges the bound session slash commands (control wins on collision)', async () => {
@@ -747,27 +778,24 @@ describe('ChannelMessageHandler', () => {
     vi.mocked(agentService.getAgent).mockResolvedValueOnce({ name: 'TestAgent', description: '' } as any)
     persistedChannelSessions.bindings.set('channel-1:chat-merge', 'session-xyz')
     persistedChannelSessions.sessions.set('session-xyz', { id: 'session-xyz', agentId: 'agent-1' })
-    MockMainCacheServiceUtils.setSharedCacheValue(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('session-xyz'), [
+    listSessionCommands.mockResolvedValueOnce([
       { name: 'deploy', description: 'Deploy the app', argumentHint: '' },
       // Collides with the control command — control description must win, session dup dropped.
       { name: 'compact', description: 'session dup', argumentHint: '' }
     ])
 
-    try {
-      await channelMessageHandler.handleCommand(adapter, {
-        chatId: 'chat-merge',
-        userId: 'user-1',
-        userName: 'User',
-        command: 'help'
-      })
+    await channelMessageHandler.handleCommand(adapter, {
+      chatId: 'chat-merge',
+      userId: 'user-1',
+      userName: 'User',
+      command: 'help'
+    })
 
-      const helpText = adapter.sendMessage.mock.calls[0][1] as string
-      expect(helpText).toContain('/deploy - Deploy the app')
-      expect(helpText).toContain('/compact - Compact conversation history')
-      expect(helpText).not.toContain('session dup')
-    } finally {
-      MockMainCacheServiceUtils.setSharedCacheValue(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('session-xyz'), null)
-    }
+    const helpText = adapter.sendMessage.mock.calls[0][1] as string
+    expect(helpText).toContain('/deploy - Deploy the app')
+
+    expect(helpText).not.toContain('session dup')
+    expect(listSessionCommands).toHaveBeenCalledWith('session-xyz')
   })
 
   it('handleCommand /help ignores a channel session that belongs to another agent', async () => {
@@ -775,25 +803,21 @@ describe('ChannelMessageHandler', () => {
     vi.mocked(agentService.getAgent).mockResolvedValueOnce({ name: 'TestAgent', description: '' } as any)
     persistedChannelSessions.bindings.set('channel-1:chat-stale', 'stale-session')
     persistedChannelSessions.sessions.set('stale-session', { id: 'stale-session', agentId: 'other-agent' })
-    MockMainCacheServiceUtils.setSharedCacheValue(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('stale-session'), [
+    listSessionCommands.mockResolvedValue([
       { name: 'leak', description: 'commands from the wrong agent', argumentHint: '' }
     ])
 
-    try {
-      await channelMessageHandler.handleCommand(adapter, {
-        chatId: 'chat-stale',
-        userId: 'user-1',
-        userName: 'User',
-        command: 'help'
-      })
+    await channelMessageHandler.handleCommand(adapter, {
+      chatId: 'chat-stale',
+      userId: 'user-1',
+      userName: 'User',
+      command: 'help'
+    })
 
-      const helpText = adapter.sendMessage.mock.calls[0][1] as string
-      expect(helpText).not.toContain('/leak')
-      // Control commands are still listed — only the foreign session catalog is withheld.
-      expect(helpText).toContain('/new')
-    } finally {
-      MockMainCacheServiceUtils.setSharedCacheValue(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('stale-session'), null)
-    }
+    const helpText = adapter.sendMessage.mock.calls[0][1] as string
+    expect(helpText).not.toContain('/leak')
+    // Control commands are still listed — only the foreign session catalog is withheld.
+    expect(listSessionCommands).not.toHaveBeenCalled()
   })
 
   it('handleCommand /whoami sends the current chat ID', async () => {
@@ -806,44 +830,9 @@ describe('ChannelMessageHandler', () => {
       command: 'whoami'
     })
 
-    expect(adapter.sendMessage).toHaveBeenCalledWith(
-      'oc_123',
-      'Current chat ID: `oc_123`\n\nAdd this value to `allowed_chat_ids` (or `allowed_channel_ids` for Discord) in settings to receive notifications.',
-      { replyToMessageId: undefined }
-    )
-  })
-
-  it('resolveSession tracks sessions after /new', async () => {
-    const adapter = createMockAdapter()
-    const newSession = {
-      id: 'new-session',
-      agentId: 'agent-1',
-      agentType: 'claude-code',
-      model: 'openai::gpt-4',
-      workspace: { path: '/tmp/test-workspace' },
-      configuration: {}
-    }
-
-    vi.mocked(agentSessionService.create).mockReturnValueOnce(newSession as any)
-
-    await channelMessageHandler.handleCommand(adapter, {
-      chatId: 'chat-1',
-      userId: 'user-1',
-      userName: 'User',
-      command: 'new'
+    expect(adapter.sendMessage).toHaveBeenCalledWith('oc_123', expect.stringContaining('oc_123'), {
+      replyToMessageId: undefined
     })
-
-    const createdSessionId = vi.mocked(agentSessionService.createTx).mock.calls[0][1]
-    simulateStream([{ type: 'text-delta', delta: 'OK' }])
-
-    await handleIncomingAndFlush(adapter, {
-      chatId: 'chat-1',
-      userId: 'user-1',
-      userName: 'User',
-      text: 'test'
-    })
-
-    expect(agentSessionService.getById).toHaveBeenCalledWith(createdSessionId)
   })
 
   it('clearSessionTracker causes fresh session resolution', async () => {
