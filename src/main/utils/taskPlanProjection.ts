@@ -2,6 +2,7 @@ import { isDataUIPart, isToolUIPart } from 'ai'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import { type LocalAgentPlanEntry, LocalAgentPlanSchema } from '@shared/ai/localAgent'
+import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryCallMeta } from '@shared/data/types/uiParts'
 import { isPlainRecord } from '@shared/utils/type'
@@ -183,7 +184,6 @@ interface TaskPlanLedgerState {
   tasks: Map<string, LocalAgentPlanEntry>
   currentPlanTaskIds?: Set<string>
   planMessageId?: string
-  listSnapshotMessageId?: string
 }
 
 function applyTaskLedgerPart(
@@ -201,23 +201,20 @@ function applyTaskLedgerPart(
   if (toolName === 'TaskCreate') {
     const currentPlanCompleted =
       taskMap.size > 0 && Array.from(taskMap.values()).every((task) => task.status === 'completed')
-    const currentPlanFromEarlierMessage =
-      state.currentPlanTaskIds !== undefined && state.planMessageId !== undefined && state.planMessageId !== messageId
-    const listOnlyFromEarlierMessage =
-      state.currentPlanTaskIds === undefined &&
-      taskMap.size > 0 &&
-      state.listSnapshotMessageId !== undefined &&
-      state.listSnapshotMessageId !== messageId
-    if (currentPlanCompleted || currentPlanFromEarlierMessage || listOnlyFromEarlierMessage) {
+    const startsFreshPlan =
+      currentPlanCompleted || (state.planMessageId !== undefined && state.planMessageId !== messageId)
+
+    if (startsFreshPlan) {
       taskMap.clear()
-      state.currentPlanTaskIds = new Set()
-      state.planMessageId = messageId
-      state.listSnapshotMessageId = undefined
-    } else if (taskMap.size === 0 && !state.currentPlanTaskIds) {
-      state.currentPlanTaskIds = new Set()
-      state.planMessageId = messageId
+      state.currentPlanTaskIds = undefined
+    }
+    state.planMessageId = messageId
+
+    if (isDeferredToolOutput(output) || isPersistedToolOutput(output)) {
+      return startsFreshPlan
     }
 
+    if (taskMap.size === 0) state.currentPlanTaskIds ??= new Set()
     const inputRecord = isPlainRecord(input) ? input : {}
     const outputRecord = isPlainRecord(output) ? output : {}
     const outputTask = isPlainRecord(outputRecord.task) ? outputRecord.task : undefined
@@ -249,6 +246,7 @@ function applyTaskLedgerPart(
       state.currentPlanTaskIds?.delete(id)
       return true
     }
+    state.planMessageId ??= messageId
     const existing = taskMap.get(id)
     const status = normalizeTaskStatus(inputRecord.status)
     const content = getTaskTitle(inputRecord, existing?.content ?? id) ?? existing?.content ?? id
@@ -274,9 +272,7 @@ function applyTaskLedgerPart(
       return false
     }
 
-    if (state.currentPlanTaskIds === undefined && state.listSnapshotMessageId === undefined) {
-      state.listSnapshotMessageId = messageId
-    }
+    state.planMessageId ??= messageId
     const snapshotTaskIds = new Set<string>()
     for (const task of rows) {
       if (!isPlainRecord(task)) continue
@@ -435,10 +431,15 @@ function hasSyntheticTaskPlanPart(parts: readonly CherryMessagePart[]): boolean 
 
 export function synthesizeLegacyHistoryTaskPlans<T extends LegacyTaskPlanHistoryItem>(
   items: readonly T[],
-  readPrior?: () => readonly LegacyTaskPlanHistoryItem[]
+  readPrior?: () => readonly LegacyTaskPlanHistoryItem[],
+  readProjectionParts?: (
+    messageId: string,
+    parts: CherryMessagePart[],
+    partIds?: readonly string[]
+  ) => readonly CherryMessagePart[]
 ): void {
-  const needsPrior =
-    readPrior &&
+  const needsProjection =
+    Boolean(readPrior || readProjectionParts) &&
     items.some(
       (item) =>
         item.role === 'assistant' &&
@@ -447,7 +448,7 @@ export function synthesizeLegacyHistoryTaskPlans<T extends LegacyTaskPlanHistory
         !hasSyntheticTaskPlanPart(item.parts) &&
         hasTaskPlanToolPart(item.parts).hasIncrementalLedger
     )
-  const priorItems = needsPrior ? readPrior() : []
+  const priorItems = needsProjection && readPrior ? readPrior() : []
   const priorCount = priorItems.length
   const ordered = (priorCount > 0 ? [...priorItems, ...items] : items).map((item, index) => ({ item, index }))
   ordered.sort((left, right) => {
@@ -473,7 +474,9 @@ export function synthesizeLegacyHistoryTaskPlans<T extends LegacyTaskPlanHistory
   for (const { item, index } of ordered) {
     if (item.role !== 'assistant' || !Array.isArray(item.parts) || item.parts.length === 0) continue
 
-    const outcome = projector.applyMessage(item.id, item.parts)
+    const projectionParts =
+      needsProjection && readProjectionParts ? readProjectionParts(item.id, item.parts, item.partIds) : item.parts
+    const outcome = projector.applyMessage(item.id, projectionParts)
     if (index < priorCount) continue
     if (outcome.writer !== 'tool' || outcome.entries === undefined) continue
 

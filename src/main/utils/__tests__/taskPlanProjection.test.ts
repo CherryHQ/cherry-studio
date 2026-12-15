@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { CherryMessagePart } from '@shared/data/types/message'
 
@@ -136,6 +136,116 @@ describe('main taskPlanProjection', () => {
     })
   })
 
+  const unresolvedCreate = toolPart(
+    'c',
+    'TaskCreate',
+    undefined,
+    'output-available',
+    { subject: 'Unknown ID' },
+    {
+      $deferredToolResult: { topicId: 'agent-session:s1', messageId: 'm1', toolCallId: 'c' }
+    }
+  )
+  const updateSeven = toolPart('u7', 'TaskUpdate', undefined, 'output-available', {
+    taskId: '7',
+    status: 'in_progress'
+  })
+
+  it('publishes an empty replacement for an unresolved new plan and recovers from a later list', () => {
+    const projector = createTaskPlanProjector()
+    projector.applyMessage('m0', [updateSeven])
+    expect(projector.applyMessage('m1', [unresolvedCreate])).toEqual({ writer: 'tool', entries: [] })
+    expect(
+      projector.applyMessage('m2', [
+        toolPart(
+          'list',
+          'TaskList',
+          undefined,
+          'output-available',
+          {},
+          {
+            tasks: [{ id: '12', subject: 'Recovered Title', status: 'in_progress' }]
+          }
+        )
+      ]).entries
+    ).toEqual([{ id: '12', content: 'Recovered Title', status: 'in_progress' }])
+  })
+
+  it('does not publish an unresolved creation alone or count a phantom task after completion', () => {
+    const projector = createTaskPlanProjector()
+    expect(projector.applyMessage('m1', [unresolvedCreate])).toEqual({ writer: 'none' })
+    expect(
+      projector.applyMessage('m2', [
+        toolPart(
+          'u12',
+          'TaskUpdate',
+          undefined,
+          'output-available',
+          { taskId: '12', status: 'completed' },
+          'Updated task #12 status'
+        )
+      ])
+    ).toEqual({ writer: 'tool', entries: [{ id: '12', content: '12', status: 'completed' }] })
+  })
+
+  it('keeps the established list scope after an unresolved sibling creation', () => {
+    const projector = createTaskPlanProjector()
+    expect(
+      projector.applyMessage('m1', [
+        toolPart(
+          'c11',
+          'TaskCreate',
+          undefined,
+          'output-available',
+          { subject: 'Known' },
+          'Task #11 created successfully: Known'
+        ),
+        unresolvedCreate,
+        toolPart(
+          'list',
+          'TaskList',
+          undefined,
+          'output-available',
+          {},
+          {
+            tasks: ['1', '11', '12'].map((id) => ({ id, subject: 'Task ' + id, status: 'in_progress' }))
+          }
+        )
+      ]).entries
+    ).toEqual([{ id: '11', content: 'Task 11', status: 'in_progress' }])
+  })
+
+  it('resets an update-only ledger once when the next message updates it then creates two tasks', () => {
+    const projector = createTaskPlanProjector()
+    expect(projector.applyMessage('m1', [updateSeven]).entries).toEqual([
+      { id: '7', content: '7', status: 'in_progress' }
+    ])
+    expect(
+      projector.applyMessage('m2', [
+        updateSeven,
+        toolPart(
+          'c12',
+          'TaskCreate',
+          undefined,
+          'output-available',
+          { subject: 'Step A' },
+          'Task #12 created successfully: Step A'
+        ),
+        toolPart(
+          'c13',
+          'TaskCreate',
+          undefined,
+          'output-available',
+          { subject: 'Step B' },
+          'Task #13 created successfully: Step B'
+        )
+      ]).entries
+    ).toEqual([
+      { id: '12', content: 'Step A', status: 'pending' },
+      { id: '13', content: 'Step B', status: 'pending' }
+    ])
+  })
+
   it('handles TaskCreate, TaskUpdate, TaskList scoping, deletions, and multi-message plan transitions', () => {
     const projector1 = createTaskPlanProjector()
     const scoped = projector1.applyMessage('m2', [
@@ -241,6 +351,54 @@ describe('main taskPlanProjection', () => {
       writer: 'tool',
       entries: [{ id: 'todo:0:Main work', content: 'Main work', status: 'in_progress' }]
     })
+  })
+
+  const persistedPlan: CherryMessagePart = {
+    type: 'data-agent-plan',
+    id: SYNTHETIC_TASK_PLAN_DATA_ID,
+    data: { entries: [{ id: '12', content: 'Original Title', status: 'pending' }] }
+  }
+
+  it('hydrates a deferred creation with a persisted plan for a later legacy update on the same page', () => {
+    const originalParts = [unresolvedCreate, persistedPlan]
+    const m1 = { id: 'm1', role: 'assistant', parts: originalParts }
+    const m2 = {
+      id: 'm2',
+      role: 'assistant',
+      parts: [toolPart('u', 'TaskUpdate', undefined, 'output-available', { taskId: '12', status: 'completed' })]
+    }
+    const hydratedCreate = toolPart(
+      'c',
+      'TaskCreate',
+      undefined,
+      'output-available',
+      { subject: 'Unknown ID' },
+      { task: { id: '12', subject: 'Original Title' } }
+    )
+    const readProjectionParts = vi.fn((messageId: string, parts: CherryMessagePart[]) =>
+      messageId === 'm1' ? [hydratedCreate, persistedPlan] : parts
+    )
+
+    synthesizeLegacyHistoryTaskPlans([m1, m2], undefined, readProjectionParts)
+
+    expect(m2.parts.at(-1)).toEqual({
+      type: 'data-agent-plan',
+      id: SYNTHETIC_TASK_PLAN_DATA_ID,
+      data: { entries: [{ id: '12', content: 'Original Title', status: 'completed' }] }
+    })
+    expect(readProjectionParts).toHaveBeenCalledWith('m1', originalParts, undefined)
+    expect(m1.parts).toBe(originalParts)
+    expect(m1.parts).toEqual([unresolvedCreate, persistedPlan])
+  })
+
+  it('skips projection reads when the page already has a persisted plan for every task message', () => {
+    const m1 = { id: 'm1', role: 'assistant', parts: [unresolvedCreate, persistedPlan] }
+    const readProjectionParts = vi.fn((_messageId: string, parts: CherryMessagePart[]) => parts)
+
+    synthesizeLegacyHistoryTaskPlans([m1], undefined, readProjectionParts)
+
+    expect(readProjectionParts).not.toHaveBeenCalled()
+    expect(m1.parts).toEqual([unresolvedCreate, persistedPlan])
   })
 
   it('synthesizes legacy history task plans chronologically even on desc-sorted pages and skips already-persisted replies', () => {

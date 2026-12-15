@@ -59,7 +59,11 @@ import { normalizeStoredMessageParts, normalizeStoredMessagePartsWithIds } from 
 import { projectMessagePartForRenderer, projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
 import { asMessagePartId, MessagePartBody, type MessagePartId, newMessagePartId } from '@main/utils/MessagePartBody'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
-import { type LegacyTaskPlanHistoryItem, synthesizeLegacyHistoryTaskPlans } from '@main/utils/taskPlanProjection'
+import {
+  hasTaskPlanToolPart,
+  type LegacyTaskPlanHistoryItem,
+  synthesizeLegacyHistoryTaskPlans
+} from '@main/utils/taskPlanProjection'
 import {
   extractFtsTokens,
   extractMatchTerms,
@@ -131,6 +135,7 @@ import {
   ensureAgentSessionRootTx,
   getAgentSessionHead,
   hydrateAgentSessionMessageDataTx,
+  hydrateAgentSessionMessagePartRefsTx,
   hydrateAgentSessionMessageRowsTx,
   orderAgentSessionPath,
   readAgentSessionAncestry,
@@ -2415,8 +2420,7 @@ export class AgentSessionMessageService {
     const tail = selectedRows.at(-1)
     const readPrior =
       head && hasNext && tail
-        ? () =>
-            this.readPriorTaskPlanHistory(database, sessionId, head, ordering.whereRow(tail), options.deferToolOutputs)
+        ? () => this.readPriorTaskPlanHistory(database, sessionId, head, ordering.whereRow(tail))
         : undefined
     const items = this.toHistoryMessages(database, sessionId, storedRows, options.deferToolOutputs, readPrior)
     const nextCursor = hasNext && tail ? ordering.encode(tail) : undefined
@@ -2428,8 +2432,7 @@ export class AgentSessionMessageService {
     database: DbOrTx,
     sessionId: string,
     pathHead: string,
-    olderThan: SQL,
-    deferToolOutputs?: boolean
+    olderThan: SQL
   ): LegacyTaskPlanHistoryItem[] {
     const parts = sessionMessagePartsTable
     const rows = database
@@ -2472,12 +2475,12 @@ export class AgentSessionMessageService {
       message.data.parts.push(row.payload)
       message.partIds.push(row.partId)
     }
-    const history = deferToolOutputs ? groupedRows : hydrateAgentSessionMessageRowsTx(database, groupedRows)
-    return history.map((row) => ({
+    return groupedRows.map((row) => ({
       id: row.id,
       role: 'assistant',
       createdAt: row.createdAt,
-      parts: deferToolOutputs ? normalizeStoredMessageParts(row.data.parts) : row.data.parts
+      parts: normalizeStoredMessageParts(row.data.parts),
+      partIds: row.partIds
     }))
   }
 
@@ -2537,7 +2540,15 @@ export class AgentSessionMessageService {
     })
 
     const planItems = prepared.map(({ historyItem }) => historyItem)
-    synthesizeLegacyHistoryTaskPlans(planItems, readPrior)
+    synthesizeLegacyHistoryTaskPlans(planItems, readPrior, (messageId, parts, partIds) =>
+      hydrateAgentSessionMessagePartRefsTx(
+        database,
+        messageId,
+        parts,
+        partIds,
+        (part) => hasTaskPlanToolPart([part]).hasIncrementalLedger
+      )
+    )
 
     return prepared.map(({ row, entity }, index) => {
       const item = planItems[index]
@@ -2622,8 +2633,7 @@ export class AgentSessionMessageService {
                 database,
                 sessionId,
                 row.id,
-                sessionMessageOrdering(database, sessionId, 'desc').whereRow(row),
-                true
+                sessionMessageOrdering(database, sessionId, 'desc').whereRow(row)
               )
           : undefined
       return this.toHistoryMessages(database, sessionId, [row], true, readPrior)[0]
