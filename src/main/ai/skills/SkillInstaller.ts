@@ -379,6 +379,7 @@ export class SkillInstaller {
       const entries = await fs.promises.readdir(dir, { withFileTypes: true })
       for (const entry of entries) {
         const relativePath = relativeDir ? `${relativeDir}/${entry.name}` : entry.name
+        if (relativePath === '.git' || relativePath.startsWith('.git/')) continue
         const fullPath = path.join(dir, entry.name)
         const stats = await fs.promises.lstat(fullPath)
         if (stats.isSymbolicLink()) continue
@@ -778,6 +779,7 @@ export class SkillInstaller {
 
     for (const entry of entries) {
       const relativePath = relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name
+      if (relativePath === '.git' || relativePath.startsWith('.git/')) continue
       if (ignored.has(relativePath)) continue
 
       const fullPath = path.join(directory, entry.name)
@@ -843,6 +845,7 @@ export class SkillInstaller {
 
     for (const entry of entries) {
       const relativePath = relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name
+      if (relativePath === '.git' || relativePath.startsWith('.git/')) continue
       if (ignored.has(relativePath)) continue
 
       const fullPath = path.join(directory, entry.name)

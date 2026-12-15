@@ -32,6 +32,7 @@ import { toast } from '@renderer/services/toast'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { skillErrorCodes } from '@shared/ipc/errors/skill'
 import type { SkillRemoteUpdateCheck } from '@shared/types/skill'
+import { hasSkillLocalUpdateProvenance } from '@shared/utils/skillMarketplace'
 
 import { SkillFileBrowser, type SkillFileBrowserHandles } from './SkillFileBrowser'
 
@@ -254,7 +255,7 @@ export function SkillDetails({ skillId }: { skillId: string }) {
                 <FolderOpen size={14} />
                 {t('library.skill_detail.open_folder')}
               </DropdownMenuItem>
-              {skill.source === 'marketplace' || skill.source === 'system' || skill.sourceUrl?.startsWith('file:') ? (
+              {(skill.source === 'marketplace' && !skill.sourcePluginId) || hasSkillLocalUpdateProvenance(skill) ? (
                 <DropdownMenuItem disabled={checkingRemote || applyingRemote} onSelect={() => void checkRemoteUpdate()}>
                   <RefreshCw className={checkingRemote ? 'animate-spin' : undefined} size={14} />
                   {checkingRemote ? t('settings.skills.remote.checking') : t('settings.skills.remote.check')}

@@ -161,6 +161,11 @@ async function snapshotLocalSkillSource(canonicalPath: string): Promise<{ snapsh
       const baseName = path.basename(canonicalPath)
       const snapshotDir = path.join(tempDir, baseName && baseName !== '.' && baseName !== '..' ? baseName : 'source')
       await copyDirectoryRecursive(canonicalPath, snapshotDir, { strict: true })
+      // `.git` is never installed (the staged package tree strips it) and is excluded from
+      // content hashes, so remove it from the immutable snapshot. Otherwise the persisted
+      // snapshot digest would cover files that never reach the managed copy and Git metadata
+      // changes would surface as false updates or false local edits.
+      await fs.promises.rm(path.join(snapshotDir, '.git'), { recursive: true, force: true })
       await normalizeSnapshotDescriptor(snapshotDir)
       const [snapshotHash, sourceHash] = await Promise.all([
         systemSkillInstaller.computeDirectoryHash(snapshotDir),
@@ -498,60 +503,67 @@ async function resyncSystemSkill(
     if (!skill.sourcePluginId) {
       // Legacy `source: 'system'` row stored directly in `Data/Skills`: replace the managed
       // copy in place via the installer so the skill id and `agent_skill` rows survive.
+      // Publish under the shared skill mutation lock so a scoped reconcile cannot observe
+      // the `rename(dest, .bak)` → recreate window as `ENOENT` and prune the row.
       const destPath = path.join(application.getPath('feature.agents.skills'), skill.folderName)
-      const prepared = await systemSkillInstaller.prepareInstall(snapshot.snapshotDir, destPath, skill.contentHash)
-      let databaseUpdated = false
-      const previous = { ...skill }
-      try {
-        await skillService.linkMirror(skill.folderName, { throwOnError: true })
-        const sourceUrl = pathToFileURL(canonicalPath).href
-        application.get('DbService').withWriteTx((tx) => {
-          agentGlobalSkillService.updateTx(tx, skillId, {
-            name: metadata.name,
-            description: metadata.description ?? null,
-            author: metadata.author ?? null,
-            version: metadata.version ?? null,
-            tags: metadata.tags ?? [],
-            contentHash,
-            sourceUrl,
-            namespace: skill.namespace
-          })
-        })
-        databaseUpdated = true
-        const updated = agentGlobalSkillService.getById(skillId)
-        if (!updated) throw new Error(`Skill disappeared after re-sync: ${skillId}`)
-        await prepared.commit()
-        agentGlobalSkillService.notifySkillProjectionChange(skillId)
-        return updated
-      } catch (error) {
-        const recoveryErrors: unknown[] = []
-        await prepared.rollback().catch((recoveryError) => recoveryErrors.push(recoveryError))
-        if (databaseUpdated) {
-          try {
-            application.get('DbService').withWriteTx((tx) => {
-              agentGlobalSkillService.updateTx(tx, skillId, {
-                name: previous.name,
-                description: previous.description,
-                author: previous.author,
-                version: previous.version,
-                tags: previous.sourceTags,
-                contentHash: previous.contentHash,
-                sourceUrl: previous.sourceUrl,
-                namespace: previous.namespace
-              })
+      return await skillService.runSkillMutationExclusive(async () => {
+        const prepared = await systemSkillInstaller.prepareInstall(snapshot.snapshotDir, destPath, skill.contentHash)
+        let databaseUpdated = false
+        const previous = { ...skill }
+        try {
+          await skillService.linkMirror(skill.folderName, { throwOnError: true })
+          const sourceUrl = pathToFileURL(canonicalPath).href
+          application.get('DbService').withWriteTx((tx) => {
+            agentGlobalSkillService.updateTx(tx, skillId, {
+              name: metadata.name,
+              description: metadata.description ?? null,
+              author: metadata.author ?? null,
+              version: metadata.version ?? null,
+              tags: metadata.tags ?? [],
+              contentHash,
+              sourceUrl,
+              namespace: skill.namespace
             })
-          } catch (recoveryError) {
-            recoveryErrors.push(recoveryError)
+          })
+          databaseUpdated = true
+          const updated = agentGlobalSkillService.getById(skillId)
+          if (!updated) throw new Error(`Skill disappeared after re-sync: ${skillId}`)
+          await prepared.commit()
+          agentGlobalSkillService.notifySkillProjectionChange(skillId)
+          return updated
+        } catch (error) {
+          const recoveryErrors: unknown[] = []
+          await prepared.rollback().catch((recoveryError) => recoveryErrors.push(recoveryError))
+          if (databaseUpdated) {
+            try {
+              application.get('DbService').withWriteTx((tx) => {
+                agentGlobalSkillService.updateTx(tx, skillId, {
+                  name: previous.name,
+                  description: previous.description,
+                  author: previous.author,
+                  version: previous.version,
+                  tags: previous.sourceTags,
+                  contentHash: previous.contentHash,
+                  sourceUrl: previous.sourceUrl,
+                  namespace: previous.namespace
+                })
+              })
+            } catch (recoveryError) {
+              recoveryErrors.push(recoveryError)
+            }
           }
+          await skillService
+            .linkMirror(skill.folderName, { throwOnError: true })
+            .catch((recoveryError) => recoveryErrors.push(recoveryError))
+          if (recoveryErrors.length > 0) {
+            throw new AggregateError(
+              [error, ...recoveryErrors],
+              `Failed to apply and restore system re-sync: ${skillId}`
+            )
+          }
+          throw error
         }
-        await skillService
-          .linkMirror(skill.folderName, { throwOnError: true })
-          .catch((recoveryError) => recoveryErrors.push(recoveryError))
-        if (recoveryErrors.length > 0) {
-          throw new AggregateError([error, ...recoveryErrors], `Failed to apply and restore system re-sync: ${skillId}`)
-        }
-        throw error
-      }
+      })
     }
 
     // Plugin-backed system skill (`source: 'plugin'`, `skill-system-*`): reinstall the same
@@ -582,7 +594,9 @@ async function resyncSystemSkill(
         parseMode: 'skills-only',
         minProjectedSkills: 1
       })
-      const updated = projectedSkills.find((entry) => entry.id === skill.id) ?? projectedSkills[0]
+      // Require the expected installation identity: accepting a fallback with a new id
+      // would resurrect an uninstalled skill as a successful re-sync.
+      const updated = projectedSkills.find((entry) => entry.id === skill.id)
       if (!updated) {
         throw new Error(`Plugin "${pluginId}" did not project re-synced system skill: ${skill.folderName}`)
       }
@@ -921,6 +935,11 @@ export async function checkLegacySkillRemoteUpdate(skillId: string): Promise<Ski
   if (hasSupportedSystemFileProvenance(skill)) {
     return checkSystemFileSkillUpdate(skill)
   }
+  // System ownership is classified before provenance validation so a system row with a
+  // missing or non-file origin reports `missing_provenance` (AC2) instead of `not_remote`.
+  if (skill.source === 'system' || (skill.source === 'plugin' && skill.sourcePluginId?.startsWith('skill-system-'))) {
+    return { state: 'unsupported', reason: 'missing_provenance' }
+  }
   if (skill.source !== 'marketplace' || skill.sourcePluginId) {
     return { state: 'unsupported', reason: 'not_remote' }
   }
@@ -930,12 +949,49 @@ export async function checkLegacySkillRemoteUpdate(skillId: string): Promise<Ski
 
   const fetched = await fetchRemoteSkillBySourceUrl(skill.sourceUrl!)
   try {
+    const installedDir = skillService.getInstalledSkillDirectory(skill)
     const [currentHash, remoteHash, metadata] = await Promise.all([
-      skillService.computeDirectoryContentHash(skillService.getInstalledSkillDirectory(skill)),
+      skillService.computeDirectoryContentHash(installedDir),
       skillService.computeDirectoryContentHash(fetched.skillDir),
       parseSkillMetadata(fetched.skillDir, skill.folderName, 'skills')
     ])
-    const localChanges = currentHash !== skill.contentHash
+    // A pre-migration `directory-sha256:` baseline never equals a `directory-sha256-v2:`
+    // hash, so an unchanged upstream would otherwise report `available` with false
+    // `localChanges`. Compare in the baseline's format: an unchanged source with an
+    // edited managed copy stays `up_to_date` with `localChanges:true` instead of
+    // offering a destructive overwrite.
+    if (isLegacyContentBaseline(skill.contentHash)) {
+      try {
+        const [legacyCurrentHash, legacyRemoteHash] = await Promise.all([
+          systemSkillInstaller.computeLegacyContentHash(installedDir),
+          systemSkillInstaller.computeLegacyContentHash(fetched.skillDir)
+        ])
+        if (legacyRemoteHash === skill.contentHash) {
+          if (legacyCurrentHash !== skill.contentHash) {
+            // Managed copy edited, source unchanged. Heal the stale baseline when the
+            // managed tree already matches the source in the new format; otherwise stay
+            // `up_to_date` with edits preserved.
+            if (remoteHash === currentHash) {
+              agentGlobalSkillService.update(skillId, { contentHash: remoteHash })
+              return { state: 'up_to_date', localChanges: false, remoteVersion: metadata.version ?? null }
+            }
+            return { state: 'up_to_date', localChanges: true, remoteVersion: metadata.version ?? null }
+          }
+          // Untouched legacy install: heal to the new baseline when the trees agree,
+          // otherwise stay `up_to_date` without edits.
+          if (remoteHash === currentHash) {
+            agentGlobalSkillService.update(skillId, { contentHash: remoteHash })
+          }
+          return { state: 'up_to_date', localChanges: false, remoteVersion: metadata.version ?? null }
+        }
+      } catch (error) {
+        logger.warn('Failed to compare legacy marketplace baseline for update check', {
+          skillId,
+          error: error instanceof Error ? error.message : String(error)
+        })
+      }
+    }
+    const localChanges = await hasManagedLocalChanges(installedDir, currentHash, skill.contentHash)
     if (remoteHash === skill.contentHash) {
       return { state: 'up_to_date', localChanges, remoteVersion: metadata.version ?? null }
     }
@@ -1147,64 +1203,68 @@ async function applySystemFileSkillUpdate(
 
     try {
       if (!currentSkill.sourcePluginId) {
-        const destPath = path.join(application.getPath('feature.agents.skills'), currentSkill.folderName)
-        const prepared = await systemSkillInstaller.prepareInstall(
-          fetched.snapshotDir,
-          destPath,
-          currentSkill.contentHash
-        )
-        let databaseUpdated = false
-        const previous = { ...currentSkill }
-        try {
-          await skillService.linkMirror(currentSkill.folderName, { throwOnError: true })
-          application.get('DbService').withWriteTx((tx) => {
-            agentGlobalSkillService.updateTx(tx, currentSkill.id, {
-              name: metadata.name,
-              description: metadata.description ?? null,
-              author: metadata.author ?? null,
-              version: metadata.version ?? null,
-              tags: metadata.tags ?? [],
-              sourceUrl: fetched.sourceUrl,
-              contentHash: remoteHash
-            })
-          })
-          databaseUpdated = true
-          const updated = agentGlobalSkillService.getById(currentSkill.id)
-          if (!updated) throw new Error(`Skill disappeared after remote update: ${options.skillId}`)
-          await prepared.commit()
-          agentGlobalSkillService.notifySkillProjectionChange(currentSkill.id)
-          return updated
-        } catch (error) {
-          const recoveryErrors: unknown[] = []
-          await prepared.rollback().catch((recoveryError) => recoveryErrors.push(recoveryError))
-          if (databaseUpdated) {
-            try {
-              application.get('DbService').withWriteTx((tx) => {
-                agentGlobalSkillService.updateTx(tx, currentSkill.id, {
-                  name: previous.name,
-                  description: previous.description,
-                  author: previous.author,
-                  version: previous.version,
-                  tags: previous.sourceTags,
-                  sourceUrl: previous.sourceUrl,
-                  contentHash: previous.contentHash
-                })
+        // Publish under the shared skill mutation lock so a scoped reconcile cannot
+        // observe the `rename(dest, .bak)` → recreate window as `ENOENT` and prune the row.
+        return await skillService.runSkillMutationExclusive(async () => {
+          const destPath = path.join(application.getPath('feature.agents.skills'), currentSkill.folderName)
+          const prepared = await systemSkillInstaller.prepareInstall(
+            fetched.snapshotDir,
+            destPath,
+            currentSkill.contentHash
+          )
+          let databaseUpdated = false
+          const previous = { ...currentSkill }
+          try {
+            await skillService.linkMirror(currentSkill.folderName, { throwOnError: true })
+            application.get('DbService').withWriteTx((tx) => {
+              agentGlobalSkillService.updateTx(tx, currentSkill.id, {
+                name: metadata.name,
+                description: metadata.description ?? null,
+                author: metadata.author ?? null,
+                version: metadata.version ?? null,
+                tags: metadata.tags ?? [],
+                sourceUrl: fetched.sourceUrl,
+                contentHash: remoteHash
               })
-            } catch (recoveryError) {
-              recoveryErrors.push(recoveryError)
+            })
+            databaseUpdated = true
+            const updated = agentGlobalSkillService.getById(currentSkill.id)
+            if (!updated) throw new Error(`Skill disappeared after remote update: ${options.skillId}`)
+            await prepared.commit()
+            agentGlobalSkillService.notifySkillProjectionChange(currentSkill.id)
+            return updated
+          } catch (error) {
+            const recoveryErrors: unknown[] = []
+            await prepared.rollback().catch((recoveryError) => recoveryErrors.push(recoveryError))
+            if (databaseUpdated) {
+              try {
+                application.get('DbService').withWriteTx((tx) => {
+                  agentGlobalSkillService.updateTx(tx, currentSkill.id, {
+                    name: previous.name,
+                    description: previous.description,
+                    author: previous.author,
+                    version: previous.version,
+                    tags: previous.sourceTags,
+                    sourceUrl: previous.sourceUrl,
+                    contentHash: previous.contentHash
+                  })
+                })
+              } catch (recoveryError) {
+                recoveryErrors.push(recoveryError)
+              }
             }
+            await skillService
+              .linkMirror(currentSkill.folderName, { throwOnError: true })
+              .catch((recoveryError) => recoveryErrors.push(recoveryError))
+            if (recoveryErrors.length > 0) {
+              throw new AggregateError(
+                [error, ...recoveryErrors],
+                `Failed to apply and restore remote Skill update: ${options.skillId}`
+              )
+            }
+            throw error
           }
-          await skillService
-            .linkMirror(currentSkill.folderName, { throwOnError: true })
-            .catch((recoveryError) => recoveryErrors.push(recoveryError))
-          if (recoveryErrors.length > 0) {
-            throw new AggregateError(
-              [error, ...recoveryErrors],
-              `Failed to apply and restore remote Skill update: ${options.skillId}`
-            )
-          }
-          throw error
-        }
+        })
       }
 
       const manager = application.get('PluginManagerService')
@@ -1237,7 +1297,7 @@ async function applySystemFileSkillUpdate(
           parseMode: 'skills-only',
           minProjectedSkills: 1
         })
-        const updated = projectedSkills.find((entry) => entry.id === currentSkill.id) ?? projectedSkills[0]
+        const updated = projectedSkills.find((entry) => entry.id === currentSkill.id)
         if (!updated) {
           throw new Error(`Plugin "${pluginId}" did not project updated system skill: ${currentSkill.folderName}`)
         }

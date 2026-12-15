@@ -360,4 +360,24 @@ describe('PluginSkillDistribution legacy remote updates', () => {
     ).rejects.toMatchObject({ code: skillErrorCodes.REMOTE_UNSUPPORTED })
     expect(fetchRemoteSkillMock).not.toHaveBeenCalled()
   })
+
+  it('reports a legacy baseline with an edited managed copy and unchanged source as up_to_date', async () => {
+    const skillDir = path.join(skillsRoot, 'writer')
+    await writeSkill(skillDir, { supportingContent: 'echo baseline\n' })
+    const legacyBaseline = await installer.computeLegacyContentHash(skillDir)
+    await seedSkill(SKILL_ID, 'writer', { contentHash: legacyBaseline })
+    // Managed edit after the legacy install.
+    await fs.promises.writeFile(path.join(skillDir, 'scripts', 'run.sh'), 'echo local\n', 'utf-8')
+    fetchRemoteSkillMock.mockImplementation(() => createFetchedSkill('1.0.0', 'echo baseline\n'))
+
+    const check = await checkLegacySkillRemoteUpdate(SKILL_ID)
+    expect(check).toMatchObject({ state: 'up_to_date', localChanges: true })
+
+    // No `available` revision is issued for an unchanged source, so any apply is stale.
+    if (check.state === 'available') throw new Error('Expected up_to_date for an unchanged legacy source')
+    await expect(
+      applyLegacySkillRemoteUpdate({ skillId: SKILL_ID, revision: 'stale', overwriteLocalChanges: true })
+    ).rejects.toMatchObject({ code: skillErrorCodes.REMOTE_STALE })
+    await expect(fs.promises.readFile(path.join(skillDir, 'scripts', 'run.sh'), 'utf-8')).resolves.toBe('echo local\n')
+  })
 })
