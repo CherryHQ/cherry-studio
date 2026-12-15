@@ -181,8 +181,10 @@ supplements its launch path.
 
 Automatic reclaim reserves each candidate and its artifacts against overlapping
 admissions. Other workspaces remain usable. Each eligible sweep also checks a snapshot
-of same-user process working directories on macOS and Linux, including after restart.
-A failed probe defers deletion. Windows relies on managed terminal Job Object cleanup
+of visible same-user process working directories on macOS and Linux, including after restart.
+Linux skips individual processes that exit or deny access. Their directories remain
+protected by any active registrations. If the scan cannot read its own working directory
+or encounters an unexpected I/O error, deletion is deferred. Windows relies on managed terminal Job Object cleanup
 and live registrations. No usage journal or process replay is required. Releasing a
 registration does not schedule deletion or bypass existing claims and freshness rules.
 
