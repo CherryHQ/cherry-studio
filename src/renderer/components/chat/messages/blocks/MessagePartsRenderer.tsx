@@ -70,23 +70,24 @@ import {
 } from '../MessageListProvider'
 import {
   getLocalWrittenFilePaths,
-  isCherrySessionToolResponse,
   isReportArtifactsToolResponse,
   MessageReportArtifacts
-} from '../tools/agent'
+} from '../tools/agent/ReportArtifacts'
+import { isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
+import ToolPartRenderer from '../tools/frame/ToolPartRenderer'
 import { McpAppResultCards } from '../tools/mcp/McpAppResultCards'
-import MessageTools, { canRenderMessageTool } from '../tools/MessageTools'
+import { projectToolCall } from '../tools/model/projectToolCall'
+import { isToolCallError, settleToolCallView, type ToolCallView } from '../tools/model/toolCallView'
+import { canRenderToolCall, resolveToolRoute } from '../tools/registry/resolveToolRoute'
 import { SessionResultCards } from '../tools/SessionResultCards'
 import { isAskUserQuestionToolName } from '../tools/shared/agentToolTypes'
 import { hasPartParentToolCallId } from '../tools/toolParentMetadata'
 import {
-  buildToolResponseFromPart,
   collectSubagentIdentifiersFromPart,
   getCanonicalToolName,
-  isSubagentToolResponse,
+  isSubagentToolCall,
   shouldAbsorbSubagentControlInStream,
-  type ToolRenderItem,
-  type ToolResponseLike
+  type ToolRenderItem
 } from '../tools/toolResponse'
 import type { MessageListItem } from '../types'
 import { getMessageListPartId } from '../utils/messageListItem'
@@ -756,8 +757,9 @@ function visiblePart(part: CherryMessagePart, id: string): boolean {
     return isSubstantiveAnswerPart(part)
   }
   if (isToolUIPart(part)) {
-    const toolResponse = getCachedToolProjection(part, id).toolResponse
-    return !!toolResponse && (canRenderMessageTool(toolResponse) || isReportArtifactsToolResponse(toolResponse))
+    const cached = getCachedToolProjection(part, id)
+    if (!cached.view) return false
+    return canRenderToolCall(cached.view) || resolveToolRoute(cached.view).kind === 'report-artifacts'
   }
   if (partType === 'file') return Boolean((part as { url?: string }).url || fileHandleFromPart(part))
   if (partType === 'data-video' || partType === 'data-error') return 'data' in part && !!part.data
@@ -844,7 +846,10 @@ function AudioFileBlock({ url }: { url: string }) {
 function DownloadResourceLink({ url, filename }: { url: string; filename?: string }) {
   const { t } = useTranslation()
   return (
-    <a className="inline-block text-sm text-link hover:underline" download={filename || 'resource'} href={url}>
+    <a
+      className="inline-block text-sm text-link hover:underline focus-visible:underline focus-visible:outline-hidden"
+      download={filename || 'resource'}
+      href={url}>
       {filename || t('common.download')}
     </a>
   )
@@ -1098,8 +1103,8 @@ function renderPart(
 }
 
 interface CachedToolProjection {
+  view: ToolCallView | null
   renderItem?: ToolRenderItem
-  toolResponse: ToolResponseLike | null
 }
 
 const toolProjectionCache = new WeakMap<object, Map<string, CachedToolProjection>>()
@@ -1115,18 +1120,13 @@ function getCachedToolProjection(part: CherryMessagePart, partId: string): Cache
   const cached = projectionsById.get(partId)
   if (cached) return cached
 
-  const toolResponse = buildToolResponseFromPart(part, partId)
-  const projection: CachedToolProjection = { toolResponse }
-  if (toolResponse && canRenderMessageTool(toolResponse)) {
-    projection.renderItem = { id: partId, part, toolResponse }
+  const view = projectToolCall(part, partId)
+  const projection: CachedToolProjection = { view }
+  if (view && canRenderToolCall(view)) {
+    projection.renderItem = { id: partId, part, view }
   }
   projectionsById.set(partId, projection)
   return projection
-}
-
-function settleToolResponse(toolResponse: ToolResponseLike): ToolResponseLike {
-  if (!['pending', 'invoking', 'streaming'].includes(toolResponse.status)) return toolResponse
-  return { ...toolResponse, status: 'cancelled' }
 }
 
 const ToolPartView = React.memo(function ToolPartView({
@@ -1140,11 +1140,11 @@ const ToolPartView = React.memo(function ToolPartView({
 }) {
   const messageId = useMessagePartsScopeId()
   const part = useProjectionPart(partId, fallback) ?? fallback
-  const toolResponse = getCachedToolProjection(part, partId).toolResponse
-  if (!toolResponse) return null
+  const view = getCachedToolProjection(part, partId).view
+  if (!view) return null
   return (
     <ToolPartScopeProvider messageId={messageId} part={part}>
-      <MessageTools toolResponse={settleActiveTools ? settleToolResponse(toolResponse) : toolResponse} />
+      <ToolPartRenderer view={settleActiveTools ? settleToolCallView(view) : view} />
     </ToolPartScopeProvider>
   )
 })
@@ -1154,8 +1154,8 @@ function renderToolPart(part: CherryMessagePart, partId: string, settleActiveToo
 }
 
 function settleToolRenderItem(item: ToolRenderItem): ToolRenderItem {
-  const toolResponse = settleToolResponse(item.toolResponse)
-  return toolResponse === item.toolResponse ? item : { ...item, toolResponse }
+  const view = settleToolCallView(item.view)
+  return view === item.view ? item : { ...item, view }
 }
 
 function buildToolRenderItems(
@@ -1170,22 +1170,16 @@ function buildToolRenderItems(
   })
 }
 
-function getReportArtifactToolResponses(entries: readonly PartEntry[], messageId: string) {
+function getReportArtifactToolViews(entries: readonly PartEntry[], messageId: string): ToolCallView[] {
   return entries.flatMap((entry) => {
-    const toolResponse = getCachedToolProjection(
-      entry.part,
-      entry.partId ?? `${messageId}-part-${entry.index}`
-    ).toolResponse
-    return toolResponse && isReportArtifactsToolResponse(toolResponse) ? [toolResponse] : []
+    const view = getCachedToolProjection(entry.part, entry.partId ?? `${messageId}-part-${entry.index}`).view
+    return view && isReportArtifactsToolResponse(view) ? [view] : []
   })
 }
 
 function isReportArtifactEntry(entry: PartEntry, messageId: string): boolean {
-  const toolResponse = getCachedToolProjection(
-    entry.part,
-    entry.partId ?? `${messageId}-part-${entry.index}`
-  ).toolResponse
-  return !!toolResponse && isReportArtifactsToolResponse(toolResponse)
+  const view = getCachedToolProjection(entry.part, entry.partId ?? `${messageId}-part-${entry.index}`).view
+  return !!view && isReportArtifactsToolResponse(view)
 }
 
 function useStableItemArray<T>(items: T[]): T[] {
@@ -1783,10 +1777,9 @@ function CompletedProcessHistory({
   const lastPart = lastOutcome?.part
   const lastTool =
     lastOutcome && lastPart && isToolUIPart(lastPart)
-      ? getCachedToolProjection(lastPart, lastOutcome.partId ?? `${message.id}-part-${lastOutcome.index}`).toolResponse
+      ? getCachedToolProjection(lastPart, lastOutcome.partId ?? `${message.id}-part-${lastOutcome.index}`).view
       : undefined
-  const hasError =
-    lastPart?.type === 'data-error' || lastTool?.status === 'error' || lastTool?.response?.isError === true
+  const hasError = lastPart?.type === 'data-error' || (lastTool ? isToolCallError(lastTool) : false)
 
   return (
     <MessageProcessGroup
@@ -1921,13 +1914,17 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
 }: MessagePartsRendererContentProps) {
   const { expandLiveToolSteps, expandToolSteps, subagentListTitle, thoughtAutoCollapse, userMessageDefaultExpanded } =
     useMessageRenderConfig()
-  const { openAgentToolFlow, isAgentToolFlowActive, openFile, previewFile, previewInputFile } = useMessageListActions()
+  const { openAgentToolFlow, openFile, previewFile, previewInputFile } = useMessageListActions()
   const hoistNonImageFiles = !!hoistAttachments && !!(previewInputFile || previewFile || openFile)
+  const isUserMessage = message.role === 'user'
   const subscribeDisclosures = React.useCallback(
-    (listener: () => void) => subscribeCachedMessageUiState(message.id, listener),
-    [message.id]
+    (listener: () => void) => (isUserMessage ? subscribeCachedMessageUiState(message.id, listener) : () => {}),
+    [isUserMessage, message.id]
   )
-  const getDisclosures = React.useCallback(() => getCachedMessageUiState(message.id).disclosures, [message.id])
+  const getDisclosures = React.useCallback(
+    () => (isUserMessage ? getCachedMessageUiState(message.id).disclosures : undefined),
+    [isUserMessage, message.id]
+  )
   const disclosures = React.useSyncExternalStore(subscribeDisclosures, getDisclosures, getDisclosures)
   const expandedTextPartIds = useMemo(() => {
     if (message.role !== 'user') return EMPTY_EXPANDED_TEXT_PART_IDS
@@ -1989,7 +1986,7 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
     [liveLayout?.status, partEntries]
   )
   const nextReportArtifactToolResponses = useMemo(
-    () => getReportArtifactToolResponses(partEntries, message.id),
+    () => getReportArtifactToolViews(partEntries, message.id),
     [partEntries, message.id]
   )
   const changedPaths = useMemo(() => getLocalWrittenFilePaths(messageParts), [messageParts])
@@ -1999,7 +1996,7 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
       isActiveTurnProcessing
         ? []
         : buildToolRenderItems(partEntries, message.id, true)
-            .map((item) => item.toolResponse)
+            .map((item) => item.view)
             .filter(isCherrySessionToolResponse),
     [isActiveTurnProcessing, message.id, partEntries]
   )
@@ -2043,11 +2040,8 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
       openAgentToolFlow
         ? displayProjection.entries.filter((entry) => {
             if (!isToolUIPart(entry.part)) return false
-            const response = getCachedToolProjection(
-              entry.part,
-              entry.partId ?? `${message.id}-part-${entry.index}`
-            ).toolResponse
-            return isSubagentToolResponse(response)
+            const view = getCachedToolProjection(entry.part, entry.partId ?? `${message.id}-part-${entry.index}`).view
+            return isSubagentToolCall(view)
           })
         : [],
     [displayProjection.entries, message.id, openAgentToolFlow]
@@ -2078,11 +2072,8 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
     return displayProjection.entries.filter((entry) => {
       if (subtasks.has(entry)) return false
       if (!isToolUIPart(entry.part)) return true
-      const response = getCachedToolProjection(
-        entry.part,
-        entry.partId ?? `${message.id}-part-${entry.index}`
-      ).toolResponse
-      return !shouldAbsorbSubagentControlInStream(response, ownSubagentIds)
+      const view = getCachedToolProjection(entry.part, entry.partId ?? `${message.id}-part-${entry.index}`).view
+      return !shouldAbsorbSubagentControlInStream(view, ownSubagentIds)
     })
   }, [displayProjection.entries, message.id, openAgentToolFlow, ownSubagentIds, subagentEntries])
   const hasVisibleNonArtifactEntry = useMemo(
@@ -2226,7 +2217,7 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
       />
       {unsettledTextPlayoutPartIds.size === 0 && sessionToolResponses.length > 0 && (
         <AnimatedBlockWrapper key={`session-results-${message.id}`} enableAnimation={false} animation="fade">
-          <SessionResultCards toolResponses={sessionToolResponses} />
+          <SessionResultCards toolCalls={sessionToolResponses} />
         </AnimatedBlockWrapper>
       )}
       {message.role === 'assistant' && message.status !== 'pending' && (
@@ -2248,8 +2239,7 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
             entries={subagentEntries}
             title={subagentListTitle}
             isActiveTurnProcessing={isActiveTurnProcessing}
-            getToolResponse={(part, partId) => getCachedToolProjection(part, partId).toolResponse ?? undefined}
-            isAgentToolFlowActive={isAgentToolFlowActive}
+            getToolCall={(part, partId) => getCachedToolProjection(part, partId).view ?? undefined}
             renderEntry={({ part, partId, index }) =>
               renderToolPart(part, partId ?? `${message.id}-part-${index}`, !isActiveTurnProcessing)
             }
@@ -2550,8 +2540,8 @@ function collectPartSubagentOwnership(part: CherryMessagePart | undefined, partI
       : EMPTY_SUBAGENT_OWNERSHIP
   }
   if (!isToolUIPart(part)) return EMPTY_SUBAGENT_OWNERSHIP
-  const response = getCachedToolProjection(part, partId).toolResponse
-  if (!isSubagentToolResponse(response)) return EMPTY_SUBAGENT_OWNERSHIP
+  const view = getCachedToolProjection(part, partId).view
+  if (!isSubagentToolCall(view)) return EMPTY_SUBAGENT_OWNERSHIP
   const spawnCallId = typeof part.toolCallId === 'string' && part.toolCallId ? [part.toolCallId] : []
   const directIds = collectSubagentIdentifiersFromPart(part)
   return spawnCallId.length || directIds.length
@@ -2613,10 +2603,9 @@ function useAddressedMessageParts(
           }
         const cached = isToolUIPart(part) ? getCachedToolProjection(part, partId) : undefined
         const tool = cached?.renderItem
-        const response = cached?.toolResponse
-        if (hasTaskList && isSubagentToolResponse(response))
-          return { layout: { side: single(partId, entry), visible: true } }
-        if (hasTaskList && shouldAbsorbSubagentControlInStream(response, ownSubagentIds)) {
+        const view = cached?.view
+        if (hasTaskList && isSubagentToolCall(view)) return { layout: { side: single(partId, entry), visible: true } }
+        if (hasTaskList && shouldAbsorbSubagentControlInStream(view, ownSubagentIds)) {
           return { layout: EMPTY_LAYOUT }
         }
         if (hoistAttachments && isHoistableFilePart(part, hoistFiles))
@@ -2624,7 +2613,7 @@ function useAddressedMessageParts(
         const text = part.type === 'text' || part.type === 'reasoning'
         const blank = text && !part.text.trim() && !isSubstantiveAnswerPart(part)
         if (blank && part.state !== 'streaming') return { layout: { lastBody: partId } }
-        const report = !!response && isReportArtifactsToolResponse(response)
+        const report = !!view && isReportArtifactsToolResponse(view)
         const role = classifyMessagePart(part, { keepIntermediateAssistantText })
         const isSubagentMsg = role === 'subagent-message'
         const kind = getPartHistoryKind(part, report)
@@ -2683,12 +2672,10 @@ const MessagePartsRenderer: React.FC<Props> = ({ message, hoistAttachments }) =>
     isActiveTurnProcessing && message.role === 'assistant'
       ? layouts?.row(message.sourceMessageId ?? message.id)
       : undefined
+  const filteredPartIds = message.isFilteredSlice ? message.partIds : undefined
   const row = useMemo(
-    () =>
-      sourceRow && message.sourceMessageId && message.partIds
-        ? filterProjectionRow(sourceRow, message.partIds)
-        : sourceRow,
-    [sourceRow, message.sourceMessageId, message.partIds]
+    () => (sourceRow && filteredPartIds ? filterProjectionRow(sourceRow, filteredPartIds) : sourceRow),
+    [sourceRow, filteredPartIds]
   )
   const { layout, auxiliary, sideParts } = useAddressedMessageParts(
     row,

@@ -4,6 +4,7 @@ import type { DoctorFixRequest, DoctorFixResult, DoctorScopeKey } from './doctor
 export interface DoctorAgentIncident {
   readonly topicId: string
   readonly messageId: string
+  readonly traceAttemptId?: string
 }
 
 /** Identity of one analysis: a scope, or a scope narrowed to one failed message. */

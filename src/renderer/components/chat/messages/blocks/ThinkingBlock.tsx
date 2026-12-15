@@ -161,7 +161,7 @@ const ThinkingBlock: React.FC<Props> = ({
         tabIndex={0}
         aria-expanded={isExpanded}
         aria-controls={contentId}
-        className="w-full rounded border-0 bg-transparent p-0 text-left focus-visible:bg-accent/50 focus-visible:outline-none"
+        className="w-full rounded border-0 bg-transparent p-0 text-left focus-visible:bg-accent/50"
         onClick={() => withScrollAnchor(toggleExpanded, { enterReadingMode: !isExpanded })}
         onKeyDown={(e) => {
           if (e.target !== e.currentTarget) return

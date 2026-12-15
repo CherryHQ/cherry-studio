@@ -522,10 +522,10 @@ export const PRESETS_MINI_APPS: MiniAppPreset[] = [
     id: 'kling',
     name: 'Kling AI',
     nameKey: 'miniApps.kling',
-    url: 'https://klingai.kuaishou.com/',
+    url: 'https://app.klingai.com/',
     logo: 'kling',
     bordered: true,
-    supportedRegions: ['CN']
+    supportedRegions: ['CN', 'Global']
   },
   {
     id: 'coze-cn',

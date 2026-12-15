@@ -170,7 +170,7 @@ const ModelRow: FC<ModelRowProps> = ({ id, capability, onStatusChange }) => {
               <SettingTitleExternalLink
                 key={source}
                 href={`https://huggingface.co/${source}`}
-                className="max-w-full truncate text-muted-foreground hover:text-link focus-visible:rounded-sm focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+                className="max-w-full truncate text-muted-foreground hover:text-link focus-visible:text-link focus-visible:underline focus-visible:outline-hidden"
                 title={source}>
                 {source}
               </SettingTitleExternalLink>

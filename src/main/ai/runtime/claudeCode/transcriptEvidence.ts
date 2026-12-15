@@ -1,5 +1,7 @@
-import fs from 'node:fs/promises'
 import path from 'node:path'
+
+import { readTailLines } from '@main/utils/file'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { listEntries } from '../orphanSessionReclaim'
 
@@ -24,20 +26,6 @@ async function findTranscript(projectsRoot: string, sessionId: string): Promise<
     if (match) return path.join(directory, match.name)
   }
   return undefined
-}
-
-async function readTailLines(file: string): Promise<string[]> {
-  const handle = await fs.open(file, 'r')
-  try {
-    const { size } = await handle.stat()
-    const start = Math.max(0, size - TAIL_BYTES)
-    const buffer = Buffer.alloc(size - start)
-    await handle.read(buffer, 0, buffer.length, start)
-    const lines = buffer.toString('utf-8').split('\n')
-    return start > 0 ? lines.slice(1) : lines
-  } finally {
-    await handle.close()
-  }
 }
 
 /** One transcript line → the diagnostic event it carries; conversation text never leaves except error text. */
@@ -102,5 +90,5 @@ export async function readClaudeTranscriptEvidence(
   if (!/^[a-f0-9-]{36}$/i.test(sessionId)) return undefined
   const file = await findTranscript(projectsRoot, sessionId)
   if (!file) return undefined
-  return (await readTailLines(file)).flatMap(projectEntry).slice(-maxEntries)
+  return (await readTailLines(AbsoluteFilePathSchema.parse(file), TAIL_BYTES)).flatMap(projectEntry).slice(-maxEntries)
 }

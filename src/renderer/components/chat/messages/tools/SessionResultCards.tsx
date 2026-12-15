@@ -7,10 +7,10 @@ import { AGENT_DELEGATE_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { CONVERSATION_ROUTES } from '@shared/utils/conversationRoute'
 
 import { useOptionalMessageListActions } from '../MessageListProvider'
-import { getSessionToolTargets, type SessionToolTarget } from './agent'
+import { getSessionToolTargets, type SessionToolTarget } from './agent/sessionToolResult'
 import { AgentDelegationCard } from './AgentDelegationCard'
-import type { ToolResponseLike } from './toolResponse'
-import { useToolResponsePreview } from './useToolResponsePreview'
+import { getToolCallRawOutput, type ToolCallView } from './model/toolCallView'
+import { useToolCallPreview } from './useToolCallPreview'
 
 const KIND_LABEL_KEYS = {
   create: 'message.tools.sessionCreate.created',
@@ -19,32 +19,25 @@ const KIND_LABEL_KEYS = {
   send: 'message.tools.sessionSend.sent'
 } as const satisfies Record<SessionToolTarget['kind'], string>
 
-export const SessionResultCards = React.memo(function SessionResultCards({
-  toolResponses
-}: {
-  toolResponses: ToolResponseLike[]
-}) {
+export const SessionResultCards = React.memo(function SessionResultCards({ toolCalls }: { toolCalls: ToolCallView[] }) {
   return (
     <div className="mt-3 flex w-[calc(100%-2.5rem)] flex-col gap-2 empty:hidden" data-testid="session-result-cards">
-      {toolResponses.map((toolResponse) => (
-        <SessionToolResultCards key={toolResponse.toolCallId ?? toolResponse.id} toolResponse={toolResponse} />
+      {toolCalls.map((view) => (
+        <SessionToolResultCards key={view.identity.toolCallId || view.id} view={view} />
       ))}
     </div>
   )
 })
 
-function SessionToolResultCards({ toolResponse }: { toolResponse: ToolResponseLike }) {
-  const { toolResponse: resolvedToolResponse } = useToolResponsePreview(toolResponse)
-  const targets = getSessionToolTargets(resolvedToolResponse)
+function SessionToolResultCards({ view: originalView }: { view: ToolCallView }) {
+  const { view } = useToolCallPreview(originalView)
+  const targets = getSessionToolTargets(view)
   const { t } = useTranslation()
   const actions = useOptionalMessageListActions()
 
-  if (
-    [AGENT_DELEGATE_TOOL_NAME, `mcp__cherry-tools__${AGENT_DELEGATE_TOOL_NAME}`].includes(
-      resolvedToolResponse.tool.name
-    )
-  )
-    return <AgentDelegationCard output={resolvedToolResponse.response} />
+  if ([AGENT_DELEGATE_TOOL_NAME, `mcp__cherry-tools__${AGENT_DELEGATE_TOOL_NAME}`].includes(view.identity.wireName)) {
+    return <AgentDelegationCard output={getToolCallRawOutput(view)} />
+  }
 
   if (targets.length === 0) return null
 

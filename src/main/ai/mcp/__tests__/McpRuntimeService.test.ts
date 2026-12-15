@@ -1,5 +1,8 @@
 import crypto from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
 
 import { SdkError, SdkErrorCode, SseError, UnauthorizedError, type Tool } from '@modelcontextprotocol/client'
 import { createMcpHandler, Server } from '@modelcontextprotocol/server'
@@ -7,6 +10,7 @@ import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { net } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { BaseService } from '@main/core/lifecycle'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
@@ -43,6 +47,7 @@ vi.mock('../connections/ExternalMcpConnection', () => ({
 
 const getByIdMock = vi.fn<(id: string) => McpServer>()
 const deleteServerMock = vi.fn()
+const listServersMock = vi.fn<() => { items: McpServer[] }>(() => ({ items: [] }))
 const onServerChangedMock = vi.fn<(listener: (serverId: string) => void) => { dispose: () => void }>()
 vi.mock('@data/services/McpServerService', () => ({
   mcpServerService: {
@@ -50,7 +55,7 @@ vi.mock('@data/services/McpServerService', () => ({
     delete: (id: string) => deleteServerMock(id),
     findByIdOrName: (id: string) => getByIdMock(id),
     onChanged: (listener: (serverId: string) => void) => onServerChangedMock(listener),
-    list: () => ({ items: [] })
+    list: () => listServersMock()
   }
 }))
 
@@ -262,6 +267,85 @@ describe('McpRuntimeService connection ownership', () => {
     getByIdMock.mockReturnValue(server)
     await service.stopServer(server.id)
     expect(service.getConnectedServerInstructions(server.id)).toBeUndefined()
+  })
+
+  it('answers capability queries with an empty list once the server is disabled', async () => {
+    const service = new McpRuntimeService()
+    getByIdMock.mockReturnValue({ ...server, isActive: false })
+    const create = vi.spyOn(service as any, 'createConnection')
+
+    await expect(service.listResources(server.id)).resolves.toEqual([])
+    await expect(service.listResourceTemplates(server.id)).resolves.toEqual([])
+    await expect(service.listPrompts(server.id)).resolves.toEqual([])
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('cancels both pending resource lists when the user disables the server', async () => {
+    const service = new McpRuntimeService()
+    const resourcesStarted = createDeferred<void>()
+    const templatesStarted = createDeferred<void>()
+    const pending = createDeferred<[]>()
+    vi.spyOn(service as any, 'createConnection').mockResolvedValue({
+      listResources: () => {
+        resourcesStarted.resolve()
+        return pending.promise
+      },
+      listResourceTemplates: () => {
+        templatesStarted.resolve()
+        return pending.promise
+      },
+      close: async () => pending.reject(new Error('Connection closed'))
+    })
+
+    const lists = Promise.all([service.listResources(server.id), service.listResourceTemplates(server.id)])
+    await Promise.all([resourcesStarted.promise, templatesStarted.promise])
+    getByIdMock.mockReturnValue({ ...server, isActive: false })
+    await Promise.all([service.stopServer(server.id), expect(lists).resolves.toEqual([[], []])])
+  })
+
+  it.each(['listResources', 'listResourceTemplates'] as const)(
+    'propagates %s failures while active',
+    async (method) => {
+      const service = new McpRuntimeService()
+      const error = new Error('Connection closed')
+      vi.spyOn(service as any, 'createConnection').mockResolvedValue({
+        [method]: async () => {
+          throw error
+        }
+      })
+
+      await expect(service[method](server.id)).rejects.toBe(error)
+    }
+  )
+
+  it('keeps the original resource error when the server state cannot be read again', async () => {
+    const service = new McpRuntimeService()
+    const error = new Error('Connection closed')
+    vi.spyOn(service as any, 'createConnection').mockResolvedValue({
+      listResources: async () => {
+        getByIdMock.mockImplementationOnce(() => {
+          throw new Error('Server unavailable')
+        })
+        throw error
+      }
+    })
+
+    await expect(service.listResources(server.id)).rejects.toBe(error)
+  })
+
+  it('identifies the source server on both resource lists', async () => {
+    const service = new McpRuntimeService()
+    const resource = { name: 'Readme', uri: 'file:///README.md' }
+    const template = { name: 'File', uriTemplate: 'file:///{name}' }
+    vi.spyOn(service as any, 'createConnection').mockResolvedValue({
+      listResources: async () => [resource],
+      listResourceTemplates: async () => [template]
+    })
+
+    const source = { serverId: server.id, serverName: server.name }
+    await expect(
+      Promise.all([service.listResources(server.id), service.listResourceTemplates(server.id)])
+    ).resolves.toEqual([[{ ...resource, ...source }], [{ ...template, ...source }]])
   })
 
   it('invalidates an in-flight Skill request and cached connection when only the package directory changes', async () => {
@@ -483,6 +567,106 @@ describe('McpRuntimeService connection ownership', () => {
     expect(deleteServerMock).not.toHaveBeenCalled()
     expect(mcpCatalogMock.clearSharedToolsCache).toHaveBeenCalledWith(server.id)
     expect(MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${server.id}` as any)).toBeUndefined()
+  })
+
+  it('rejects removeServer for plugin-managed servers unless allowPluginManaged is set', async () => {
+    const service = new McpRuntimeService()
+    const pluginServer: McpServer = {
+      ...server,
+      id: 'plugin-srv-1',
+      name: 'Plugin MCP',
+      installSource: 'plugin',
+      sourcePluginId: 'acme-tools'
+    }
+    getByIdMock.mockReturnValue(pluginServer)
+
+    await expect(service.removeServer(pluginServer.id)).rejects.toThrow(/managed by plugin "acme-tools"/)
+    expect(deleteServerMock).not.toHaveBeenCalled()
+
+    await service.removeServer(pluginServer.id, { allowPluginManaged: true })
+    expect(deleteServerMock).toHaveBeenCalledWith(pluginServer.id)
+  })
+
+  it('removes the recorded legacy dxtPath directory even when display name differs from package name', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-runtime-dxt-cleanup-'))
+    const mcpDir = path.join(tempRoot, 'mcp')
+    const recordedDxtDir = path.join(mcpDir, 'server-manifest-name')
+    fs.mkdirSync(recordedDxtDir, { recursive: true })
+    fs.writeFileSync(path.join(recordedDxtDir, 'manifest.json'), JSON.stringify({ name: 'manifest-name' }))
+
+    const getPathSpy = vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+      const base = key === 'feature.mcp' ? mcpDir : path.join(tempRoot, key)
+      return filename ? path.join(base, filename) : base
+    })
+
+    try {
+      const service = new McpRuntimeService()
+      const legacyServer: McpServer = {
+        ...server,
+        id: 'legacy-dxt-1',
+        name: 'Custom Manifest Display Name',
+        type: 'stdio',
+        dxtPath: recordedDxtDir
+      }
+      getByIdMock.mockReturnValue(legacyServer)
+
+      await service.removeServer(legacyServer.id)
+
+      expect(deleteServerMock).toHaveBeenCalledWith(legacyServer.id)
+      expect(fs.existsSync(recordedDxtDir)).toBe(false)
+    } finally {
+      getPathSpy.mockRestore()
+      fs.rmSync(tempRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps shared dxtPath directory until the last dependent row is removed', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-runtime-shared-dxt-'))
+    const mcpDir = path.join(tempRoot, 'mcp')
+    const sharedDxtDir = path.join(mcpDir, 'server-shared-pkg')
+    fs.mkdirSync(sharedDxtDir, { recursive: true })
+    fs.writeFileSync(path.join(sharedDxtDir, 'manifest.json'), JSON.stringify({ name: 'shared-pkg' }))
+
+    const getPathSpy = vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+      const base = key === 'feature.mcp' ? mcpDir : path.join(tempRoot, key)
+      return filename ? path.join(base, filename) : base
+    })
+
+    try {
+      const service = new McpRuntimeService()
+      const originalServer: McpServer = {
+        ...server,
+        id: 'legacy-shared-1',
+        name: 'Custom Shared Name',
+        type: 'stdio',
+        dxtPath: sharedDxtDir
+      }
+      const duplicateServer: McpServer = {
+        ...server,
+        id: 'legacy-shared-2',
+        name: 'Duplicate Shared Name',
+        type: 'stdio',
+        dxtPath: sharedDxtDir
+      }
+
+      // Removing the duplicate leaves the original row in DB -> shared files must remain on disk
+      getByIdMock.mockReturnValue(duplicateServer)
+      listServersMock.mockReturnValue({ items: [originalServer] })
+      await service.removeServer(duplicateServer.id)
+      expect(deleteServerMock).toHaveBeenCalledWith(duplicateServer.id)
+      expect(fs.existsSync(path.join(sharedDxtDir, 'manifest.json'))).toBe(true)
+
+      // Removing the last remaining owner removes the directory from disk
+      getByIdMock.mockReturnValue(originalServer)
+      listServersMock.mockReturnValue({ items: [] })
+      await service.removeServer(originalServer.id)
+      expect(deleteServerMock).toHaveBeenCalledWith(originalServer.id)
+      expect(fs.existsSync(sharedDxtDir)).toBe(false)
+    } finally {
+      listServersMock.mockReturnValue({ items: [] })
+      getPathSpy.mockRestore()
+      fs.rmSync(tempRoot, { recursive: true, force: true })
+    }
   })
 })
 
@@ -925,6 +1109,23 @@ describe('McpRuntimeService connect retry gate', () => {
     expect(connectionFactoryMocks.createExternal).toHaveBeenCalledTimes(2)
   })
 
+  it('restarts a server that needs sign-in without opening the browser unless the caller can sign in', async () => {
+    const service = new McpRuntimeService()
+    const connection = { era: 'modern', close: async () => {} }
+    connectionFactoryMocks.createExternal.mockImplementation(
+      async ({ allowInteractiveAuthorization }: { allowInteractiveAuthorization: boolean }) => {
+        if (!allowInteractiveAuthorization) throw new UnauthorizedError('sign-in required')
+        return connection
+      }
+    )
+
+    await expect(service.restartServer(server.id, null)).rejects.toBeInstanceOf(UnauthorizedError)
+    await expect(service.restartServer(server.id)).resolves.toBeUndefined()
+    expect(
+      connectionFactoryMocks.createExternal.mock.calls.map(([options]) => options.allowInteractiveAuthorization)
+    ).toEqual([false, true])
+  })
+
   it('reads a version passively without connecting or starting sign-in', async () => {
     const service = new McpRuntimeService()
     const create = vi.spyOn(service as any, 'createConnection').mockResolvedValue({
@@ -1335,5 +1536,24 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
 
     expect(mcpCatalogMock.clearSharedToolsCache).toHaveBeenCalledWith('server-1')
     expect(mcpCatalogMock.refreshTools).not.toHaveBeenCalled()
+  })
+
+  it('hides old tools during a slow shutdown and does not reconnect after a stop that supersedes it', async () => {
+    const service = new McpRuntimeService()
+    const exited = createDeferred<void>()
+    ;(service as any).connections.set(service.getServerKey(getByIdMock('server-1')), { close: () => exited.promise })
+    const connect = vi.spyOn(service as any, 'getOrCreateConnection').mockResolvedValue({})
+
+    const restarting = service.restartServer('server-1', null)
+    expect(mcpCatalogMock.clearSharedToolsCache).toHaveBeenCalledWith('server-1')
+
+    getByIdMock.mockReturnValue({ id: 'server-1', name: 'docs', isActive: false })
+    const stopping = service.stopServer('server-1')
+    exited.resolve()
+    await Promise.all([restarting, stopping])
+
+    expect(connect).not.toHaveBeenCalled()
+    expect(mcpCatalogMock.refreshTools).not.toHaveBeenCalled()
+    expect(MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1')).toMatchObject({ state: 'disabled' })
   })
 })

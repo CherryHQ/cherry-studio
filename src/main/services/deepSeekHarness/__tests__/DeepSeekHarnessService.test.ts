@@ -89,6 +89,11 @@ vi.mock('../config', async () => {
 const { DeepSeekHarnessService } = await import('../DeepSeekHarnessService')
 
 class FakeChild extends EventEmitter {
+  override once(event: string, listener: (...args: unknown[]) => void): this {
+    if (event === 'spawn' && this.pid) queueMicrotask(() => this.emit('spawn'))
+    return super.once(event, listener)
+  }
+
   stdout = new PassThrough()
   stderr = new PassThrough()
   pid: number
@@ -139,12 +144,16 @@ const startInput = {
   permissionMode: 'workspace-write' as const
 }
 
+const { ProcessManager } = await import('@main/services/process')
+let processManager: InstanceType<typeof ProcessManager>
+
 describe('DeepSeekHarnessService', () => {
   const children: FakeChild[] = []
   let processKill: MockInstance<typeof process.kill>
 
   beforeEach(() => {
     BaseService.resetInstances()
+    processManager = new ProcessManager()
     vi.clearAllMocks()
     mocks.isWin = false
     children.length = 0
@@ -163,6 +172,7 @@ describe('DeepSeekHarnessService', () => {
       ) => callback(null, '', '')
     )
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
       if (name === 'BinaryManager') {
         return {
           getToolSnapshots: vi.fn(async () => ({
@@ -869,8 +879,8 @@ describe('DeepSeekHarnessService', () => {
 
     expect(mocks.execFile).toHaveBeenCalledWith(
       'taskkill',
-      ['/PID', String(child.pid), '/T'],
-      { windowsHide: true },
+      ['/PID', String(child.pid), '/T', '/F'],
+      { windowsHide: true, timeout: expect.any(Number), killSignal: 'SIGKILL' },
       expect.any(Function)
     )
     expect(processKill).not.toHaveBeenCalled()

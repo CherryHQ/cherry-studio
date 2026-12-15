@@ -15,8 +15,11 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { runInNewContext } from 'node:vm'
 
+import type { Plugin } from 'vite'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import electronViteConfig from '../../electron.vite.config'
+import { listLocalAgentAvatarSourceFiles } from '../../src/main/services/remoteAccess/localAgentAvatarAssets'
 import { mergeStagedUnits, verifyBundle, writeBundle } from '../release/js-bundle'
 import { BUNDLE_UNITS, computeAllUnitCacheKeys } from '../release/js-bundle-cache'
 import { readReleaseMetadata, renderReleaseMetadataScript, writeReleaseMetadata } from '../release/release-metadata'
@@ -220,6 +223,43 @@ describe('release metadata script', () => {
   })
 })
 
+describe('remote avatar bundle inputs', () => {
+  it('registers the avatar generator SVGs as watched build inputs', async () => {
+    const { main } = electronViteConfig as { main: { plugins: Plugin[] } }
+    const plugin = main.plugins.find(({ name }) => name === 'cherry-remote-agent-avatars')
+    const buildStart = plugin?.buildStart
+    if (typeof buildStart !== 'function') throw new Error('Remote avatar SVGs need to be watched from buildStart')
+
+    const watched = new Set<string>()
+    const context = { addWatchFile: (file: string) => watched.add(file) }
+    await buildStart.call(
+      context as unknown as ThisParameterType<typeof buildStart>,
+      {} as Parameters<typeof buildStart>[0]
+    )
+    const iconsDir = path.resolve('packages/ui/icons')
+    expect(watched).toEqual(new Set(listLocalAgentAvatarSourceFiles(iconsDir)))
+    expect(watched).toContain(path.join(iconsDir, 'general', 'claude-code.svg'))
+    expect(watched).toContain(path.join(iconsDir, 'providers', 'light', 'minimax.svg'))
+    expect(watched).toContain(path.join(iconsDir, 'providers', 'dark', 'minimax.svg'))
+  })
+
+  it.each(['packages/ui/icons/general/claude-code.svg', 'packages/ui/icons/providers/dark/minimax.svg'])(
+    'invalidates the main bundle when avatar artwork changes in %s',
+    (sourceFile) => {
+      const root = createBundleRepoFixture()
+      const options = { rootDir: root, env: {} }
+      writeFixtureFile(root, sourceFile, '<svg viewBox="0 0 24 24"/>')
+      const before = computeAllUnitCacheKeys(options)
+
+      writeFixtureFile(root, sourceFile, '<svg viewBox="0 0 48 48"/>')
+      const after = computeAllUnitCacheKeys(options)
+      expect(after.main).not.toBe(before.main)
+      expect(after['utility-process']).toBe(before['utility-process'])
+      expect(after['ui-icons']).toBe(before['ui-icons'])
+    }
+  )
+})
+
 describe('unit cache key isolation', () => {
   it('keeps all 7 unit keys invariant on version bumps, releaseNotes edits, SENTRY_AUTH_TOKEN, tests, and docs', () => {
     const root = createBundleRepoFixture('2.2.6')
@@ -261,6 +301,21 @@ describe('unit cache key isolation', () => {
     expect(computeAllUnitCacheKeys({ rootDir: root, env: { ...baseEnv, SENTRY_AUTH_TOKEN: 'token-2' } })).toEqual(
       baseKeys
     )
+  })
+
+  it.each([
+    ['quickAssistant', 'renderer-main'],
+    ['selection/action', 'renderer-main'],
+    ['selection/agent', 'renderer-main'],
+    ['selection/capsule', 'renderer-aux'],
+    ['selection/toolbar', 'renderer-aux']
+  ] as const)('assigns changes in %s exclusively to the %s cache', (window, owner) => {
+    const root = createBundleRepoFixture()
+    const before = computeAllUnitCacheKeys({ rootDir: root })
+    writeFixtureFile(root, `src/renderer/windows/${window}/index.html`, '<html><body>Updated</body></html>\n')
+    const after = computeAllUnitCacheKeys({ rootDir: root })
+
+    expect(Object.keys(before).filter((name) => before[name] !== after[name])).toEqual([owner])
   })
 
   it('isolates main, renderer-main, renderer-aux, ui-icons, env, and lockfile changes', () => {
@@ -427,8 +482,8 @@ describe('js-bundle cache orchestration', () => {
 const fs = require('node:fs')
 const path = require('node:path')
 const storePath = ${JSON.stringify(storePath)}
-const store = JSON.parse(fs.readFileSync(storePath, 'utf8'))
 const [cmd, unit, key, dir, ...rest] = process.argv.slice(2)
+const objectPath = storePath + '-' + unit + '-' + key
 const excludes = new Set()
 for (let i = 0; i < rest.length; i += 2) {
   if (rest[i] === '--exclude') excludes.add(rest[i + 1])
@@ -445,7 +500,9 @@ function walk(base, rel = '') {
   return out
 }
 if (cmd === 'cache-restore') {
-  const hit = store[unit + ':' + key]
+  const hit = fs.existsSync(objectPath)
+    ? JSON.parse(fs.readFileSync(objectPath, 'utf8'))
+    : JSON.parse(fs.readFileSync(storePath, 'utf8'))[unit + ':' + key]
   if (!hit) {
     process.stdout.write('miss\\n')
   } else {
@@ -458,8 +515,7 @@ if (cmd === 'cache-restore') {
     process.stdout.write('hit\\n')
   }
 } else if (cmd === 'cache-save') {
-  store[unit + ':' + key] = walk(dir)
-  fs.writeFileSync(storePath, JSON.stringify(store, null, 2))
+  fs.writeFileSync(objectPath, JSON.stringify(walk(dir)))
 }
 `,
       'utf8'
@@ -626,9 +682,10 @@ if (outDir) {
       expect(existsSync(path.join(root, 'out/renderer/release-metadata.js'))).toBe(true)
 
       execFileSync(process.execPath, [jsBundleScript, 'save-cache'], { cwd: root, env, stdio: 'pipe' })
-      const updatedStore = JSON.parse(readFileSync(storePath, 'utf8'))
-      expect(updatedStore[`main:${keys.main}`]).toEqual({ 'main.js': 'built-main' })
-      expect(updatedStore[`preload:${keys.preload}`]).toEqual({ 'preload.js': 'built-preload' })
+      expect(JSON.parse(readFileSync(`${storePath}-main-${keys.main}`, 'utf8'))).toEqual({ 'main.js': 'built-main' })
+      expect(JSON.parse(readFileSync(`${storePath}-preload-${keys.preload}`, 'utf8'))).toEqual({
+        'preload.js': 'built-preload'
+      })
 
       // Force rebuild with CHERRY_REBUILD_BUNDLE=true -> rebuilds all 7 units
       writeFileSync(invocationsPath, '', 'utf8')

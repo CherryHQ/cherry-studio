@@ -12,13 +12,7 @@ import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/c
 import { isWin } from '@main/core/platform'
 import { getGatewayModelCatalog } from '@main/features/apiGateway/utils/models'
 import { t } from '@main/i18n'
-import {
-  createOutputTail,
-  crossPlatformSpawn,
-  executeCommand,
-  terminateProcessTree,
-  waitForProcessExit
-} from '@main/utils/processRunner'
+import { createOutputTail, executeCommand } from '@main/utils/processRunner'
 import { getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import { parseUniqueModelId, type Model, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
@@ -55,8 +49,6 @@ import {
 const logger = loggerService.withContext('DeepSeekHarnessService')
 
 const START_TIMEOUT_MS = 30_000
-const GRACEFUL_STOP_TIMEOUT_MS = 3000
-const FORCE_STOP_TIMEOUT_MS = 1000
 const OUTPUT_CAPTURE_LIMIT = 32 * 1024
 const DIAGNOSTIC_LIMIT = 2000
 const NO_KEY_PLACEHOLDER = 'no-key-required'
@@ -105,7 +97,7 @@ export type DeepSeekHarnessModelOverride =
 
 @Injectable('DeepSeekHarnessService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['ApiGatewayService'])
+@DependsOn(['ApiGatewayService', 'ProcessManager'])
 export class DeepSeekHarnessService extends BaseService {
   private readonly operationMutex = new Mutex()
   private status: ManagedToolStatus = 'stopped'
@@ -545,16 +537,14 @@ export class DeepSeekHarnessService extends BaseService {
     })
     const patch = gateway ? ['--patch', gateway.patchPath] : []
 
-    const child = crossPlatformSpawn(
-      runtime.path,
-      ['web', ...patch, '--host', '127.0.0.1', '--port', '0', '--no-open'],
-      {
+    const child = application
+      .get('ProcessManager')
+      .spawn('deepseek-harness', runtime.path, ['web', ...patch, '--host', '127.0.0.1', '--port', '0', '--no-open'], {
         cwd: application.getPath('feature.deepseek_harness.workspace'),
         env,
         detached: !isWin,
         stdio: ['ignore', 'pipe', 'pipe']
-      }
-    )
+      })
     this.child = child
     const handleTermination = (code: number | null, signal: NodeJS.Signals | null) =>
       this.handleChildTermination(child, code, signal)
@@ -596,21 +586,7 @@ export class DeepSeekHarnessService extends BaseService {
     const child = this.child
     if (!child) return
     this.stoppingChild = child
-    if (process.platform === 'win32') {
-      // Headless Windows console trees ignore non-forced taskkill /T, avoiding a 3s stall on stop.
-      await terminateProcessTree(child, true, 'DeepSeek Harness')
-      if (!(await waitForProcessExit(child, GRACEFUL_STOP_TIMEOUT_MS))) {
-        throw new Error('DeepSeek Harness did not exit after forced termination')
-      }
-      return
-    }
-    await terminateProcessTree(child, false, 'DeepSeek Harness')
-    if (await waitForProcessExit(child, GRACEFUL_STOP_TIMEOUT_MS)) return
-
-    await terminateProcessTree(child, true, 'DeepSeek Harness')
-    if (!(await waitForProcessExit(child, FORCE_STOP_TIMEOUT_MS))) {
-      throw new Error('DeepSeek Harness did not exit after forced termination')
-    }
+    await application.get('ProcessManager').get('deepseek-harness')?.stop()
   }
 }
 

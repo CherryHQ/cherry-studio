@@ -1,12 +1,11 @@
-import { CallToolResultSchema } from '@modelcontextprotocol/core'
 import { useTranslation } from 'react-i18next'
 
 import { getFilePreviewFileName } from '@renderer/utils/filePreview'
 
-import { TO_MARKDOWN_RUNTIME_TOOL_NAME } from '../shared/agentToolTypes'
+import { parseCallToolResult } from '../model/normalizeToolOutput'
+import { type ResolvedAgentToolPresentation, TO_MARKDOWN_RUNTIME_TOOL_NAME } from '../shared/agentToolTypes'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
 import { SkeletonValue } from '../shared/GenericTools'
-import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import ToolHeader from '../ToolHeader'
 
 function readSourcePath(input: unknown): string | undefined {
@@ -17,10 +16,10 @@ function readSourcePath(input: unknown): string | undefined {
 
 /** The tool answers with a JSON receipt — the converted Markdown stays on disk, out of context. */
 function parseReceipt(output: unknown): { path: string; chars: number } | null {
-  const result = CallToolResultSchema.safeParse(output)
-  if (!result.success || result.data.isError) return null
+  const result = parseCallToolResult(output)
+  if (!result || result.isError) return null
 
-  const text = result.data.content.find((item) => item.type === 'text')?.text
+  const text = result.content.find((item) => item.type === 'text')?.text
   if (typeof text !== 'string') return null
   try {
     const parsed = JSON.parse(text) as { path?: unknown; chars?: unknown }
@@ -31,37 +30,59 @@ function parseReceipt(output: unknown): { path: string; chars: number } | null {
   }
 }
 
-export function ToMarkdownTool({ input, output }: { input?: unknown; output?: unknown }): ToolDisclosureItem {
+function ToMarkdownHeader({ input }: { input?: unknown }) {
+  const sourcePath = readSourcePath(input)
+
+  return (
+    <ToolHeader
+      toolName={TO_MARKDOWN_RUNTIME_TOOL_NAME}
+      args={input}
+      hideDescription={Boolean(sourcePath)}
+      params={!sourcePath ? <SkeletonValue value={undefined} width="120px" /> : undefined}
+      variant="collapse-label"
+      showStatus={false}
+    />
+  )
+}
+
+function ToMarkdownTrailing({ chars }: { chars: number }) {
   const { t } = useTranslation()
+
+  return (
+    <span className="shrink-0 whitespace-nowrap font-normal text-[13px] text-muted-foreground">
+      {t('message.tools.units.char', { count: chars })}
+    </span>
+  )
+}
+
+function ToMarkdownBody({ receiptPath }: { receiptPath: string }) {
+  const { t } = useTranslation()
+
+  return (
+    <div className="flex min-w-0 items-center gap-1.5 py-1 text-[13px] text-muted-foreground">
+      <span className="shrink-0">{t('message.tools.labels.toMarkdownOutput')}</span>
+      <ClickableFilePath path={receiptPath} />
+    </div>
+  )
+}
+
+export function ToMarkdownTool({
+  input,
+  output
+}: {
+  input?: unknown
+  output?: unknown
+}): ResolvedAgentToolPresentation {
   const sourcePath = readSourcePath(input)
   const receipt = parseReceipt(output)
 
   return {
     key: TO_MARKDOWN_RUNTIME_TOOL_NAME,
-    label: (
-      <ToolHeader
-        toolName={TO_MARKDOWN_RUNTIME_TOOL_NAME}
-        args={input}
-        params={
-          <SkeletonValue
-            value={
-              sourcePath ? (
-                <ClickableFilePath path={sourcePath} displayName={getFilePreviewFileName(sourcePath)} />
-              ) : undefined
-            }
-            width="120px"
-          />
-        }
-        stats={receipt ? t('message.tools.units.char', { count: receipt.chars }) : undefined}
-        variant="collapse-label"
-        showStatus={false}
-      />
-    ),
-    children: receipt ? (
-      <div className="flex min-w-0 items-center gap-1.5 py-1 text-[13px] text-muted-foreground">
-        <span className="shrink-0">{t('message.tools.labels.toMarkdownOutput')}</span>
-        <ClickableFilePath path={receipt.path} />
-      </div>
-    ) : null
+    header: <ToMarkdownHeader input={input} />,
+    headerLink: sourcePath ? (
+      <ClickableFilePath path={sourcePath} displayName={getFilePreviewFileName(sourcePath)} />
+    ) : undefined,
+    headerTrailing: receipt ? <ToMarkdownTrailing chars={receipt.chars} /> : undefined,
+    renderBody: receipt ? () => <ToMarkdownBody receiptPath={receipt.path} /> : undefined
   }
 }

@@ -106,7 +106,12 @@ export async function capturePiConnectionSnapshot(
       JSON.stringify(
         stableValue({
           agent: { ...agent, updatedAt: undefined, configuration },
-          session: { workspaceId: session.workspaceId, workspace: session.workspace },
+          session: {
+            workspaceId: session.workspaceId,
+            workspace: session.workspace,
+            environmentId: session.environmentId ?? null,
+            environment: session.environment ?? null
+          },
           compactionPercent,
           modelId,
           provider,

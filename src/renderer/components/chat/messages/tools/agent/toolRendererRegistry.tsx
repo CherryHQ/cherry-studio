@@ -1,45 +1,51 @@
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import { isPlainRecord } from '@shared/utils/type'
 
-import { AgentToolsType, type ToolInputMap, type ToolOutputMap, type ToolRenderersMap } from '../shared/agentToolTypes'
+import { getCanonicalCoreDisplayToolName } from '../model/projectToolCall'
+import {
+  type AgentToolPresentersMap,
+  AgentToolsType,
+  type ResolvedAgentToolPresentation,
+  type ToolInputMap,
+  type ToolOutputMap
+} from '../shared/agentToolTypes'
 import type { ToolStatus } from '../shared/GenericTools'
-import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { AgentTool } from './AgentTool'
 import { BashOutputTool } from './BashOutputTool'
 import { BashTool } from './BashTool'
 import { EditTool } from './EditTool'
 import { ExitPlanModeTool } from './ExitPlanModeTool'
-import { getGenericToolDisclosure } from './GenericTool'
+import { presentGenericTool } from './GenericTool'
 import { GlobTool } from './GlobTool'
 import { GrepTool } from './GrepTool'
 import { MultiEditTool } from './MultiEditTool'
 import { NotebookEditTool } from './NotebookEditTool'
 import { ReadTool } from './ReadTool'
-import { SearchTool } from './SearchTool'
 import { SkillTool } from './SkillTool'
 import { createStructuredAgentTool } from './StructuredAgentTool'
-import { getSubagentControlDisclosure } from './SubagentControlTool'
-import { TaskCreateTool, TaskGetTool, TaskListTool, TaskOutputTool, TaskStopTool, TaskUpdateTool } from './TaskTool'
-import { TodoWriteTool } from './TodoWriteTool'
+import { presentSubagentControlTool } from './SubagentControlTool'
+import { TaskOutputTool, TaskStopTool } from './TaskTool'
 import { ToolSearchTool } from './ToolSearchTool'
 import { WebFetchTool } from './WebFetchTool'
-import { WebSearchTool } from './WebSearchTool'
 import { WorkflowTool } from './WorkflowTool'
 import { WriteTool } from './WriteTool'
 
 const AGENT_TOOL_VALUES = new Set<string>(Object.values(AgentToolsType))
 
-export const toolRenderers: ToolRenderersMap = {
+export const agentToolPresenters: AgentToolPresentersMap = {
   [AgentToolsType.Agent]: AgentTool,
   [AgentToolsType.Read]: ReadTool,
   [AgentToolsType.Task]: createStructuredAgentTool(AgentToolsType.Task),
   [AgentToolsType.TaskOutput]: TaskOutputTool,
   [AgentToolsType.TaskStop]: TaskStopTool,
   [AgentToolsType.Bash]: BashTool,
-  [AgentToolsType.Search]: SearchTool,
+  [AgentToolsType.Search]: ({ input, output }) =>
+    GrepTool({
+      input: typeof input === 'string' ? { pattern: input } : undefined,
+      output
+    }),
   [AgentToolsType.Glob]: GlobTool,
-  [AgentToolsType.TodoWrite]: TodoWriteTool,
-  [AgentToolsType.WebSearch]: WebSearchTool,
+  [AgentToolsType.WebSearch]: createStructuredAgentTool(AgentToolsType.WebSearch),
   [AgentToolsType.Grep]: GrepTool,
   [AgentToolsType.Write]: WriteTool,
   [AgentToolsType.WebFetch]: WebFetchTool,
@@ -52,10 +58,6 @@ export const toolRenderers: ToolRenderersMap = {
   [AgentToolsType.ToolSearch]: ToolSearchTool,
   [AgentToolsType.ListMcpResources]: createStructuredAgentTool(AgentToolsType.ListMcpResources),
   [AgentToolsType.ReadMcpResource]: createStructuredAgentTool(AgentToolsType.ReadMcpResource),
-  [AgentToolsType.TaskCreate]: TaskCreateTool,
-  [AgentToolsType.TaskGet]: TaskGetTool,
-  [AgentToolsType.TaskUpdate]: TaskUpdateTool,
-  [AgentToolsType.TaskList]: TaskListTool,
   [AgentToolsType.SendMessage]: createStructuredAgentTool(AgentToolsType.SendMessage),
   [AgentToolsType.TeamCreate]: createStructuredAgentTool(AgentToolsType.TeamCreate),
   [AgentToolsType.TeamDelete]: createStructuredAgentTool(AgentToolsType.TeamDelete),
@@ -64,73 +66,23 @@ export const toolRenderers: ToolRenderersMap = {
   [AgentToolsType.Workflow]: WorkflowTool
 }
 
-export function renderTool<T extends AgentToolsType>(
+/** Pure presentation lookup (must not invoke React hooks) returning header + lazy body slot. */
+export function resolveAgentToolPresentation<T extends AgentToolsType>(
   toolName: T,
   input?: ToolInputMap[T],
   output?: ToolOutputMap[T],
   hasError?: boolean
-): ToolDisclosureItem {
-  const renderer = toolRenderers[toolName]
-  if (!renderer) return { key: toolName, label: null }
-  return renderer({ input, output, hasError })
+): ResolvedAgentToolPresentation {
+  const presenter = agentToolPresenters[toolName]
+  if (!presenter) return { key: toolName, header: null }
+  return presenter({ input, output, hasError })
 }
 
 export function isValidAgentToolsType(toolName: unknown): toolName is AgentToolsType {
   return typeof toolName === 'string' && AGENT_TOOL_VALUES.has(toolName)
 }
 
-export function getCanonicalCoreDisplayToolName(canonical: CanonicalToolCall): AgentToolsType | undefined {
-  switch (canonical.kind) {
-    case 'read':
-      return AgentToolsType.Read
-    case 'write':
-      return AgentToolsType.Write
-    case 'edit':
-      return AgentToolsType.Edit
-    case 'multi_edit':
-      return AgentToolsType.MultiEdit
-    case 'grep':
-      return AgentToolsType.Grep
-    case 'glob':
-      return AgentToolsType.Glob
-    case 'shell':
-      return AgentToolsType.Bash
-    case 'shell_output':
-      return AgentToolsType.BashOutput
-    case 'web_search':
-      return AgentToolsType.WebSearch
-    case 'web_fetch':
-      return AgentToolsType.WebFetch
-    case 'ask_user_question':
-      return AgentToolsType.AskUserQuestion
-    case 'todo_write':
-      return AgentToolsType.TodoWrite
-    case 'exit_plan_mode':
-      return AgentToolsType.ExitPlanMode
-    case 'subagent':
-      return AgentToolsType.Task
-    case 'skill':
-      return AgentToolsType.Skill
-    case 'task_control':
-      switch (canonical.action) {
-        case 'create':
-          return AgentToolsType.TaskCreate
-        case 'get':
-          return AgentToolsType.TaskGet
-        case 'update':
-          return AgentToolsType.TaskUpdate
-        case 'list':
-          return AgentToolsType.TaskList
-        case 'output':
-          return AgentToolsType.TaskOutput
-        case 'stop':
-          return AgentToolsType.TaskStop
-      }
-      return undefined
-    default:
-      return undefined
-  }
-}
+export { getCanonicalCoreDisplayToolName }
 
 function isTerminalReferenceItem(value: unknown): boolean {
   return isPlainRecord(value) && value.type === 'terminal' && typeof value.terminalId === 'string'
@@ -142,28 +94,33 @@ function isTerminalReferenceOnlyOutput(value: unknown): boolean {
   return Array.isArray(value) && value.every(isTerminalReferenceItem)
 }
 
-export function renderCanonicalTool(
+function CanonicalFallbackLabel({ label }: { label: string }) {
+  return <span className="truncate">{label}</span>
+}
+
+/** Pure canonical tool presentation lookup (must not invoke React hooks). */
+export function resolveCanonicalToolPresentation(
   canonical: CanonicalToolCall,
   options: { output?: unknown; hasError?: boolean; toolCallId?: string; status?: ToolStatus } = {}
-): ToolDisclosureItem {
+): ResolvedAgentToolPresentation {
   const effectiveOutput = options.output ?? canonical.output
   switch (canonical.kind) {
     case 'read':
-      return renderTool(
+      return resolveAgentToolPresentation(
         AgentToolsType.Read,
         { file_path: canonical.filePath ?? '', offset: canonical.offset, limit: canonical.limit },
         effectiveOutput as ToolOutputMap['Read'],
         options.hasError
       )
     case 'write':
-      return renderTool(
+      return resolveAgentToolPresentation(
         AgentToolsType.Write,
         { file_path: canonical.filePath ?? '', content: canonical.content ?? '' },
         effectiveOutput as ToolOutputMap['Write'],
         options.hasError
       )
     case 'edit':
-      return renderTool(
+      return resolveAgentToolPresentation(
         AgentToolsType.Edit,
         {
           file_path: canonical.filePath ?? '',
@@ -175,7 +132,7 @@ export function renderCanonicalTool(
         options.hasError
       )
     case 'multi_edit':
-      return renderTool(
+      return resolveAgentToolPresentation(
         AgentToolsType.MultiEdit,
         {
           file_path: canonical.filePath ?? '',
@@ -189,7 +146,7 @@ export function renderCanonicalTool(
         options.hasError
       )
     case 'grep':
-      return renderTool(
+      return resolveAgentToolPresentation(
         AgentToolsType.Grep,
         {
           pattern: canonical.pattern ?? '',
@@ -204,7 +161,7 @@ export function renderCanonicalTool(
         options.hasError
       )
     case 'glob':
-      return renderTool(
+      return resolveAgentToolPresentation(
         AgentToolsType.Glob,
         { pattern: canonical.pattern ?? '', path: canonical.path },
         effectiveOutput as ToolOutputMap['Glob'],
@@ -227,7 +184,7 @@ export function renderCanonicalTool(
       })
     }
     case 'shell_output':
-      return renderTool(
+      return resolveAgentToolPresentation(
         AgentToolsType.BashOutput,
         {
           task_id: canonical.taskId,
@@ -240,7 +197,7 @@ export function renderCanonicalTool(
         options.hasError
       )
     case 'web_search':
-      return renderTool(
+      return resolveAgentToolPresentation(
         AgentToolsType.WebSearch,
         {
           query: canonical.query ?? '',
@@ -251,21 +208,19 @@ export function renderCanonicalTool(
         options.hasError
       )
     case 'web_fetch':
-      return renderTool(
+      return resolveAgentToolPresentation(
         AgentToolsType.WebFetch,
         { url: canonical.url ?? canonical.urls?.[0] ?? '', prompt: canonical.prompt ?? '' },
         effectiveOutput as ToolOutputMap['WebFetch'],
         options.hasError
       )
     case 'todo_write':
-      return renderTool(
-        AgentToolsType.TodoWrite,
-        { todos: canonical.todos },
-        effectiveOutput as ToolOutputMap['TodoWrite'],
-        options.hasError
-      )
+      return {
+        key: AgentToolsType.TodoWrite,
+        header: <CanonicalFallbackLabel label={canonical.title ?? canonical.rawName ?? AgentToolsType.TodoWrite} />
+      }
     case 'exit_plan_mode':
-      return renderTool(
+      return resolveAgentToolPresentation(
         AgentToolsType.ExitPlanMode,
         {
           plan: canonical.plan,
@@ -275,7 +230,7 @@ export function renderCanonicalTool(
         options.hasError
       )
     case 'subagent':
-      return renderTool(
+      return resolveAgentToolPresentation(
         AgentToolsType.Task,
         {
           description: canonical.description ?? canonical.title ?? '',
@@ -289,7 +244,7 @@ export function renderCanonicalTool(
         options.hasError
       )
     case 'skill':
-      return renderTool(
+      return resolveAgentToolPresentation(
         AgentToolsType.Skill,
         { skill: canonical.name ?? '', args: canonical.args },
         effectiveOutput as ToolOutputMap['Skill'],
@@ -297,7 +252,13 @@ export function renderCanonicalTool(
       )
     case 'task_control': {
       const targetName = getCanonicalCoreDisplayToolName(canonical)!
-      return renderTool(
+      if (canonical.action !== 'output' && canonical.action !== 'stop') {
+        return {
+          key: targetName,
+          header: <CanonicalFallbackLabel label={canonical.rawName ?? targetName} />
+        }
+      }
+      return resolveAgentToolPresentation(
         targetName,
         (canonical.rawInput ?? {
           taskId: canonical.taskId,
@@ -308,7 +269,7 @@ export function renderCanonicalTool(
       )
     }
     case 'subagent_control':
-      return getSubagentControlDisclosure({
+      return presentSubagentControlTool({
         tool: canonical,
         output: effectiveOutput,
         toolCallId: options.toolCallId,
@@ -316,16 +277,19 @@ export function renderCanonicalTool(
         status: options.status
       })
     case 'ask_user_question':
-      return { key: AgentToolsType.AskUserQuestion, label: canonical.title ?? AgentToolsType.AskUserQuestion }
+      return {
+        key: AgentToolsType.AskUserQuestion,
+        header: <CanonicalFallbackLabel label={canonical.title ?? AgentToolsType.AskUserQuestion} />
+      }
     case 'generic':
-      return getGenericToolDisclosure({
+      return presentGenericTool({
         tool: canonical,
         output: effectiveOutput,
         toolCallId: options.toolCallId
       })
     case 'custom':
       if (canonical.customType === 'claude:workflow') {
-        return renderTool(
+        return resolveAgentToolPresentation(
           AgentToolsType.Workflow,
           canonical.payload as ToolInputMap['Workflow'],
           effectiveOutput as ToolOutputMap['Workflow'],
@@ -333,14 +297,14 @@ export function renderCanonicalTool(
         )
       }
       if (canonical.customType === 'claude:notebook_edit') {
-        return renderTool(
+        return resolveAgentToolPresentation(
           AgentToolsType.NotebookEdit,
           canonical.payload as ToolInputMap['NotebookEdit'],
           effectiveOutput as ToolOutputMap['NotebookEdit'],
           options.hasError
         )
       }
-      return getGenericToolDisclosure({
+      return presentGenericTool({
         tool: canonical.fallback,
         output: effectiveOutput,
         toolCallId: options.toolCallId
