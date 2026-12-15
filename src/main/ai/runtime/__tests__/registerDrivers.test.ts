@@ -1,3 +1,4 @@
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
@@ -10,8 +11,22 @@ import { runtimeDriverRegistry } from '../registry'
 
 describe('registerRuntimeDrivers', () => {
   afterEach(() => {
+    MockApplicationUtils.resetServices()
     runtimeDriverRegistry.clearForTest()
     vi.restoreAllMocks()
+  })
+
+  it('routes cleanup through the registered Claude driver without starting the SDK', async () => {
+    const retryWorkspaceCleanup = vi.fn(async (id: string) => id === 'warm')
+    MockApplicationUtils.setService('ClaudeCodeWarmQueryManager', { retryWorkspaceCleanup })
+    const load = vi.spyOn(claudeCode, 'createClaudeCodeRuntimeDriver')
+    registerRuntimeDrivers()
+    const driver = runtimeDriverRegistry.getAgentSessionDriver('claude-code')!
+    expect(await driver.retryWorkspaceCleanup?.('other')).toBe(false)
+    retryWorkspaceCleanup.mockRejectedValueOnce(new Error('still closing'))
+    await expect(driver.retryWorkspaceCleanup!('warm')).rejects.toThrow('still closing')
+    expect(await driver.retryWorkspaceCleanup!('warm')).toBe(true)
+    expect(load).not.toHaveBeenCalled()
   })
 
   it('forwards native forks through the registered lazy Claude driver without opening a connection', async () => {

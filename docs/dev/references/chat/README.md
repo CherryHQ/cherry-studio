@@ -224,7 +224,7 @@ With the context-build layer enabled, the following behavior applies:
 | Sliding-window fallback when no compression model resolves | Absent; it also requires a known window |
 | `max_messages` | Still applies, independently of the master toggle |
 | Persist-time tool-output trimming | Still applies at `truncate_threshold`; offloads individual oversized tool results, with per-tool exemptions and fail-open behaviour, so it is not a cap on total history |
-| Attachment budgeting | Falls back to a fixed per-file character cap for inlined text |
+| Attachment budgeting | Uses a valid `maxInputTokens` limit when available. If the budget cannot be computed, a fixed per-file character cap applies |
 
 There is no hidden default window. If no selected runtime model declares a valid window, that request
 has no window-derived compaction trigger, and it also runs without the in-loop hook. With unlimited

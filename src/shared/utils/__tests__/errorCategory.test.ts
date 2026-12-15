@@ -211,6 +211,47 @@ describe('classifyErrorCategory oMLX prefill memory rejection', () => {
   })
 })
 
+describe('DashScope moderation wording', () => {
+  const sentence = 'Input text data may contain inappropriate content.'
+  const code = 'data_inspection_failed'
+  const body = JSON.stringify({
+    error: { code, param: null, message: sentence, type: code },
+    id: 'chatcmpl-<redacted>'
+  })
+  const frame = `data: ${body}`
+  const workError = `400: ${JSON.stringify({ message: frame, error: { message: frame, type: 'invalid_request_error', code: 'bad_request' } })}`
+
+  it.each([
+    sentence,
+    sentence.toUpperCase(),
+    body,
+    workError,
+    `Request declined.\n${code}\nbad_request`,
+    JSON.stringify({ error: { type: code, message: 'Request declined.' } }),
+    JSON.stringify({ message: JSON.stringify({ code }) }),
+    JSON.stringify({ message: JSON.stringify({ type: code }) })
+  ])('recognizes the rejection in %s', (text) => {
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
+  })
+
+  it('recognizes the Work envelope without a structured status', () => {
+    expect(classifyErrorCategory({ text: workError })).toBe('content')
+  })
+
+  it.each([
+    'Invalid parameter: temperature',
+    'Unknown field data_inspection_failed',
+    'Unknown field data_inspection_failed_flag',
+    'Input text data is too long for field name'
+  ])('keeps validation errors as bad requests for %s', (text) => {
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it('preserves server status precedence', () => {
+    expect(classifyErrorCategory({ text: workError, status: 503 })).toBe('server')
+  })
+})
+
 describe('classifyErrorCategory content-filter rejection wording', () => {
   const report = 'This request was blocked by our content filtering policy. Please revise your message.'
   const safetySettingsRejection =
@@ -230,6 +271,31 @@ describe('classifyErrorCategory content-filter rejection wording', () => {
   ])('diagnoses a rejected request: %s', (text) => {
     expect(classifyErrorCategory({ text })).toBe('content')
     expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
+  })
+
+  const sensenovaSecurityRejection = 'Inappropriate input/output rejected for security reasons'
+  const sensenovaRecordedPayload = `HTTP 400 {"error":{"message":"${sensenovaSecurityRejection}","type":"invalid_request_error","code":"18"}}`
+  const sensenovaInvalidParameterPayload =
+    'HTTP 400 {"error":{"message":"Invalid parameter","type":"invalid_request_error","code":"18"}}'
+
+  it.each([
+    sensenovaSecurityRejection,
+    'INAPPROPRIATE INPUT/OUTPUT REJECTED FOR SECURITY REASONS',
+    sensenovaRecordedPayload
+  ])('diagnoses SenseNova security rejection wording: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('content')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
+  })
+
+  it('does not infer content from SenseNova invalid-parameter payload with code 18', () => {
+    const statuslessJson = '{"error":{"message":"Invalid parameter","type":"invalid_request_error","code":"18"}}'
+    expect(classifyErrorCategory({ text: sensenovaInvalidParameterPayload })).toBe('bad_request')
+    expect(classifyErrorCategory({ text: sensenovaInvalidParameterPayload, status: 400 })).toBe('bad_request')
+    expect(classifyErrorCategory({ text: statuslessJson })).toBe('bad_request')
+  })
+
+  it('does not infer content from a shortened security rejection phrase', () => {
+    expect(classifyErrorCategory({ text: 'rejected for security reasons', status: 400 })).toBe('bad_request')
   })
 
   it.each([

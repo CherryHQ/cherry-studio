@@ -6,6 +6,7 @@ import { Button, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
 
 import { PlaceholderShimmerText } from '../../blocks/PlaceholderShimmerText'
+import { useOptionalIsAgentToolFlowActive } from '../../MessageListProvider'
 import type { ToolInput } from '../shared/agentToolTypes'
 import type { ToolStatus } from '../shared/GenericTools'
 
@@ -17,11 +18,12 @@ export interface SubagentTaskRowProps {
   canonicalTool?: CanonicalToolCall
   status?: ToolStatus
   hasError?: boolean
-  selected: boolean
+  selected?: boolean
   onOpenFlow: () => void
 }
 
 export function SubagentTaskRow({
+  toolCallId,
   input,
   canonicalTool,
   status,
@@ -31,6 +33,8 @@ export function SubagentTaskRow({
   onOpenFlow
 }: SubagentTaskRowProps) {
   const { t } = useTranslation()
+  const isToolFlowActive = useOptionalIsAgentToolFlowActive()
+  const isSelected = selected ?? (toolCallId ? (isToolFlowActive?.(toolCallId) ?? false) : false)
   const requestedModel =
     (canonicalTool?.kind === 'subagent' ? canonicalTool.model?.trim() : undefined) ||
     (input && typeof input === 'object' && 'model' in input && typeof input.model === 'string'
@@ -57,12 +61,12 @@ export function SubagentTaskRow({
     <Tooltip content={title} delay={600} asChild>
       <Button
         variant="ghost"
-        aria-pressed={selected}
+        aria-pressed={isSelected}
         onClick={onOpenFlow}
         className={cn(
           'h-8 w-full justify-start gap-2 rounded-md px-2 text-sm font-normal',
           (working || stopped) && 'text-muted-foreground',
-          selected && 'bg-accent'
+          isSelected && 'bg-accent'
         )}>
         <span
           className={cn(

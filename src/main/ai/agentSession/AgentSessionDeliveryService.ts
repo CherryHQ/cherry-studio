@@ -50,6 +50,7 @@ export type CreateSessionDeliveryInput = {
   targetAgentId?: string
   sessionName: string
   workspace: AgentSessionWorkspaceSource
+  environmentId?: string | null
   content: string
 }
 

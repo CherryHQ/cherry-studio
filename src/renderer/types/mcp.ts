@@ -1,7 +1,7 @@
 import * as z from 'zod'
 
 import { McpConfigSampleSchema } from '@shared/data/types/mcpServer'
-import { isBuiltinMcpServerName } from '@shared/utils/mcp'
+import { isInMemoryBuiltinMcpServerName } from '@shared/utils/mcp'
 
 /**
  * 定义 MCP 服务器的通信类型。
@@ -184,7 +184,7 @@ export const McpServerConfigSchema = z
   // 在这里定义额外的校验逻辑
   .refine(
     (schema) => {
-      if (schema.type === 'inMemory' && schema.name && !isBuiltinMcpServerName(schema.name)) {
+      if (schema.type === 'inMemory' && schema.name && !isInMemoryBuiltinMcpServerName(schema.name)) {
         return false
       }
       return true
