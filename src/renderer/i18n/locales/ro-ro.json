@@ -4730,6 +4730,7 @@
   "settings.about.diagnostics.upload.unknown.title": "Rezultatul trimiterii este necunoscut",
   "settings.about.diagnostics.warning": "Unele informații de diagnosticare nu au fost disponibile. Este posibil ca pachetul exportat să fie incomplet.",
   "settings.about.downloading": "Se descarcă...",
+  "settings.about.editions.title": "Comunitate vs Enterprise",
   "settings.about.enterprise.title": "Enterprise",
   "settings.about.feedback.agent.description": "Obține ajutor sau trimite feedback.",
   "settings.about.feedback.agent.title": "Asistent de feedback",

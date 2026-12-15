@@ -4726,6 +4726,7 @@
   "settings.about.diagnostics.upload.unknown.title": "提交結果未知",
   "settings.about.diagnostics.warning": "部分診斷資訊目前無法取得，匯出的診斷包可能不完整。",
   "settings.about.downloading": "正在下載...",
+  "settings.about.editions.title": "社區版與企業版對比",
   "settings.about.enterprise.title": "企業版",
   "settings.about.feedback.agent.description": "取得使用協助或回報問題。",
   "settings.about.feedback.agent.title": "回饋助手",

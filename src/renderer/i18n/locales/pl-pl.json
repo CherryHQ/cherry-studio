@@ -4792,6 +4792,7 @@
   "settings.about.diagnostics.upload.unknown.title": "Wynik przesłania jest nieznany",
   "settings.about.diagnostics.warning": "Część informacji diagnostycznych była niedostępna. Wyeksportowany pakiet może być niekompletny.",
   "settings.about.downloading": "Pobieranie...",
+  "settings.about.editions.title": "Społeczność vs Enterprise",
   "settings.about.enterprise.title": "Enterprise",
   "settings.about.feedback.agent.description": "Uzyskaj pomoc lub podziel się opinią.",
   "settings.about.feedback.agent.title": "Asystent ds. opinii",
