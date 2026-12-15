@@ -16,7 +16,7 @@ import {
   agentTaskRunOutcomeFromJob,
   agentTaskRunService
 } from '@data/services/AgentTaskRunService'
-import { agentTaskService } from '@data/services/AgentTaskService'
+import { agentTaskService, writeTaskSessionReuse } from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
@@ -77,6 +77,49 @@ describe('AgentTaskService active-Agent read contract', () => {
       agentTaskRunService.recordOutcomeTx(tx, agentTaskRunFactsFromJob(job)!, agentTaskRunOutcomeFromJob(job))
     )
   }
+
+  // A conversation shows its task's state only while that task is bound to it and still reuses it.
+  it('lists only tasks that report to a bound conversation', async () => {
+    seedAgent('owner')
+    const bound = seedTask('bound', 'owner')
+    const unbound = seedTask('unbound', 'owner')
+    const reuseOff = seedTask('reuse off', 'owner')
+    for (const id of [bound, unbound])
+      jobScheduleService.update(id, { metadata: writeTaskSessionReuse({}, { enabled: true, revision: 0 }) })
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws', name: 'ws', type: 'system', path: '/tmp/ws', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values([
+        {
+          id: 'conv',
+          type: 'conversation',
+          agentId: 'owner',
+          workspaceId: 'ws',
+          name: 'c',
+          orderKey: 'a0',
+          taskId: bound,
+          isTaskReuseTarget: true
+        },
+        {
+          id: 'old',
+          type: 'conversation',
+          agentId: 'owner',
+          workspaceId: 'ws',
+          name: 'o',
+          orderKey: 'a1',
+          taskId: reuseOff,
+          isTaskReuseTarget: true
+        }
+      ])
+      .run()
+
+    await expect(agentHandlers['/agent-task-conversations'].GET({})).resolves.toEqual([
+      expect.objectContaining({ id: bound, reuseSessionId: 'conv' })
+    ])
+  })
 
   // Background run sessions are hidden from session reads, so this is the only way to see a failed run's steps.
   it('reads a retained run session as its assistant texts and tool calls, oldest first', async () => {

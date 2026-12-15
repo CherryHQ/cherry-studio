@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
+import type { AgentTaskRunAttention, ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 import type { AgentTaskRunFilter } from '@shared/data/api/schemas/agentTaskRuns'
 
 const RUNS_PAGE_SIZE = 50
@@ -49,4 +50,26 @@ export function useTaskRunAttention() {
   useDataChange('/agent-task-runs/attention', () => void refetch())
   useDataChange('/notifications', () => void refetch())
   return data
+}
+
+/** A conversation's bound task, with the task's run in progress if there is one. */
+export type TaskConversation = {
+  task: ScheduledTaskEntity
+  run?: AgentTaskRunAttention['running'][number]
+}
+
+/** The bound task of each conversation, keyed by conversation id. */
+export function useTaskConversations(): ReadonlyMap<string, TaskConversation> {
+  const { data, refetch } = useQuery('/agent-task-conversations')
+  useDataChange('/agent-task-conversations', () => void refetch())
+  const attention = useTaskRunAttention()
+  return useMemo(() => {
+    const runs = new Map<string, AgentTaskRunAttention['running'][number]>()
+    for (const run of attention?.running ?? []) if (!runs.has(run.taskId)) runs.set(run.taskId, run)
+    return new Map(
+      (data ?? []).flatMap((task) =>
+        task.reuseSessionId ? [[task.reuseSessionId, { task, run: runs.get(task.id) }]] : []
+      )
+    )
+  }, [attention, data])
 }

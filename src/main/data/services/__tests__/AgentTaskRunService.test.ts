@@ -665,7 +665,7 @@ describe('AgentTaskRunService', () => {
     seed('in-a', { scheduledAt: 4000, report: 'relayed', reportSessionId: 'conv-a' })
     seed('in-b', { scheduledAt: 3000, report: 'relayed', reportSessionId: 'conv-b' })
     seed('quiet', { scheduledAt: 2000 })
-    seed('live', { scheduledAt: 1000, status: 'running', runSessionId: 'run-session' })
+    seed('live', { scheduledAt: 1000, startedAt: 1500, status: 'running', runSessionId: 'run-session' })
     const unread = () =>
       agentTaskRunService
         .listAll({ limit: 10 })
@@ -675,7 +675,7 @@ describe('AgentTaskRunService', () => {
     expect(unread()).toEqual(['in-a', 'in-b'])
     expect(agentTaskRunService.attention()).toEqual({
       unread: [{ taskId, count: 2 }],
-      running: [{ taskId }]
+      running: [{ taskId, startedAt: new Date(1500).toISOString() }]
     })
 
     notificationRecordService.markConversationRead({ conversationType: 'agent', conversationId: 'conv-a' })

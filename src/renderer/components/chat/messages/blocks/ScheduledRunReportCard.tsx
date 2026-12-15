@@ -1,4 +1,4 @@
-import { Clock } from 'lucide-react'
+import { AlarmClock, ArrowUpRight } from 'lucide-react'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -9,10 +9,9 @@ import { useMessageListActions } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
 import { formatScheduledRunReportLabel } from '../utils/scheduledRunReport'
 import { MessageDisclosure } from './MessageDisclosure'
-import MessageTimelineMarker from './MessageTimelineMarker'
 
 /**
- * Centered single-line marker for a scheduled task run report. Collapsed by default so the
+ * Left-aligned single-line marker for a scheduled task run report. Collapsed by default so the
  * conversation highlights the Agent's relay reply; expanding reveals the raw report (useful
  * when inspecting details or recovering from a failed relay).
  */
@@ -44,30 +43,30 @@ export function ScheduledRunReportCard({
       messageId={message.id}
       defaultExpanded={false}
       expandInCapture={false}
-      className="my-1 flex w-full flex-col items-center"
+      className="my-1 flex w-full flex-col items-start"
       data-testid="scheduled-run-report-marker">
-      <MessageTimelineMarker>
+      <div className="flex max-w-full min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
         <MessageDisclosure.Trigger
           expandable={hasDetails}
           chevron={hasDetails ? 'always' : 'none'}
-          className="min-h-6 max-w-[min(36rem,85%)] shrink-0 rounded-full px-2.5 py-0.5 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground">
-          <Clock aria-hidden="true" className="size-3.5 shrink-0" />
+          className="h-6 min-w-0 max-w-[min(36rem,85%)] shrink-0 rounded-full px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground">
+          <AlarmClock aria-hidden="true" className="size-3.5 shrink-0" />
           <span className="min-w-0 truncate">{label}</span>
-          {failed && (
-            <Tooltip content={errorMessage ?? label}>
-              <Badge
-                variant="outline"
-                className="h-5 shrink-0 border-error-border bg-error-subtle px-1.5 text-error-subtle-foreground">
-                {t('agent.session_delivery.status.failed')}
-              </Badge>
-            </Tooltip>
-          )}
         </MessageDisclosure.Trigger>
+        {failed && (
+          <Tooltip content={errorMessage ?? label}>
+            <Badge
+              variant="outline"
+              className="h-5 shrink-0 border-error-border bg-error-subtle px-1.5 text-error-subtle-foreground">
+              {t('agent.session_delivery.status.failed')}
+            </Badge>
+          </Tooltip>
+        )}
         {navigateToRoute && (
           <Button
             variant="ghost"
             size="sm"
-            className="shrink-0"
+            className="h-6 shrink-0 gap-0.5 px-1.5 text-xs font-normal text-muted-foreground"
             onClick={() =>
               void navigateToRoute({
                 path: '/app/scheduled-tasks',
@@ -75,13 +74,14 @@ export function ScheduledRunReportCard({
               })
             }>
             {t('agent.session_delivery.scheduled_run.open')}
+            <ArrowUpRight aria-hidden className="size-3" />
           </Button>
         )}
-      </MessageTimelineMarker>
+      </div>
       {hasDetails && (
         <MessageDisclosure.Content
           data-testid="scheduled-run-report-content"
-          className="mx-auto mb-2 max-h-[min(28rem,55dvh)] w-full max-w-[min(42rem,100%)] space-y-2.5 overflow-auto rounded-lg border border-border-subtle bg-muted/40 px-3.5 py-2.5 text-xs">
+          className="mt-1.5 mb-2 max-h-[min(28rem,55dvh)] w-full max-w-[min(42rem,100%)] space-y-2.5 overflow-auto rounded-lg border border-border-subtle bg-muted/40 px-3.5 py-2.5 text-xs">
           {failed && errorMessage && (
             <div className="rounded-md border border-error-border bg-error-subtle px-2.5 py-1.5 text-error-subtle-foreground">
               {errorMessage}

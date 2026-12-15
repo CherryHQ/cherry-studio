@@ -1,10 +1,11 @@
 ---
-description: Scheduled tasks page navigation, recent runs, task detail, run process, pagination, and upgrade behavior
+description: Scheduled tasks page navigation, recent runs, task detail, run process, bound-conversation status, pagination, and upgrade behavior
 sources:
   - src/renderer/pages/agents/ScheduledTasksPage.tsx
   - src/renderer/pages/agents/components/ScheduledTaskSidebar.tsx
   - src/renderer/pages/agents/components/ScheduledTaskViews.tsx
   - src/renderer/pages/agents/components/ScheduledTaskRuns.tsx
+  - src/renderer/pages/agents/components/ScheduledTaskConversation.tsx
   - src/renderer/hooks/agent/useTaskRuns.ts
   - src/renderer/components/app/sidebarIcons.tsx
   - src/main/data/services/AgentTaskService.ts
@@ -48,11 +49,20 @@ Per-run task conversations stay out of desktop ordinary Agent topic lists and re
 
 A task that reuses a session starts each run from a fork of its bound conversation and never runs in the conversation itself, so a busy conversation does not skip a run. A scheduled Claude tool permission denial or ACP output limit is recorded as a failed run, with any reply preserved in its run session.
 
+## In the bound conversation
+
+The conversation a task uses shows the task's state in three places, and each report in it is marked:
+
+- Its row in the Agent's conversation list ends with the task's state: a run in progress, Paused for a paused or missed task, Ended for a completed one, or the next run time. An unread conversation keeps the task's state and shows its unread dot in place of the alarm clock. The row's own approval, reply in progress, or error takes that place first. Hovering or focusing the row shows its actions instead.
+- The header offers Scheduled task, which opens the task on this page.
+- Above the composer, a run in progress says how long it has run and that its result comes to this conversation; a queued run says it is about to run. A paused or missed task says that it is paused and offers Manage task.
+- Each report starts with a marker that names its task and time, with View run, which opens that run on this page.
+
 ## Read and command boundaries
 
 `GET /agent-tasks` accepts optional `status`: `active`, `paused`, `completed`, or `missed`, or a non-empty list of those states. Paused requests `['paused', 'missed']` and receives one combined ordering, total, and page. Omission preserves the existing unfiltered list. The service derives and filters status before counting and slicing; it still scans candidate schedules in the main process.
 
-Each of the three task groups returns at most 50 items per page, for at most 150 displayed tasks. Group pagination, retries, and collapse are independent; state changes preserve the selection. `GET /agent-task-runs` reads the run audit (`agent_task_run`) with SQL limit, offset, and count, filtered by `taskId` and by `all`, `reported`, or `problems`. Each row carries its task name, Agent, and unread flag. `GET /agent-task-runs/attention` returns unread counts per task and the runs in progress. `GET /agent-task-runs/:runId/process` reads a run's retained session, which session endpoints do not serve because it is a background session. Run summaries and Agent names use batch reads. Run and notification changes refresh the lists; only the process dialog of a run in progress polls.
+Each of the three task groups returns at most 50 items per page, for at most 150 displayed tasks. Group pagination, retries, and collapse are independent; state changes preserve the selection. `GET /agent-task-runs` reads the run audit (`agent_task_run`) with SQL limit, offset, and count, filtered by `taskId` and by `all`, `reported`, or `problems`. Each row carries its task name, Agent, and unread flag. `GET /agent-task-runs/attention` returns unread counts per task and the runs in progress with their start times. `GET /agent-task-conversations` lists the tasks bound to a conversation, for that conversation's state. `GET /agent-task-runs/:runId/process` reads a run's retained session, which session endpoints do not serve because it is a background session. Run summaries and Agent names use batch reads. Run and notification changes refresh the lists; only the process dialog of a run in progress polls.
 
 Creation, pause, resume, explicit execution, editing, and deletion use the existing `ai.agent.task.*` commands. Opening the menu does not execute a command.
 

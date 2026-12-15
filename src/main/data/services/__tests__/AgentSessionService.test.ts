@@ -1270,6 +1270,7 @@ describe('AgentSessionService', () => {
       { endpoint: '/agents/:agentId/tasks', kind: 'projection', entityIds: [task.id] },
       { endpoint: '/agent-tasks/:taskId', entityIds: [task.id] },
       { endpoint: '/agents/:agentId/tasks/:taskId', entityIds: [task.id] },
+      { endpoint: '/agent-task-conversations', kind: 'membership' },
       { endpoint: '/agent-task-runs', kind: 'projection' },
       { endpoint: '/agent-task-runs/attention' },
       { endpoint: '/agent-workspaces', kind: 'membership' }

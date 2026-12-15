@@ -407,7 +407,7 @@
     },
     {
       "path": "docs/dev/references/job-and-scheduler/scheduled-tasks-page.md",
-      "sources": ["src/main/data/db/seeding/seeders/scheduledTasksShortcutSeeder.ts","src/main/data/services/AgentTaskRunService.ts","src/main/data/services/AgentTaskService.ts","src/main/data/services/NotificationRecordService.ts","src/renderer/components/app/sidebarIcons.tsx","src/renderer/hooks/agent/useTaskRuns.ts","src/renderer/pages/agents/ScheduledTasksPage.tsx","src/renderer/pages/agents/components/ScheduledTaskRuns.tsx","src/renderer/pages/agents/components/ScheduledTaskSidebar.tsx","src/renderer/pages/agents/components/ScheduledTaskViews.tsx"]
+      "sources": ["src/main/data/db/seeding/seeders/scheduledTasksShortcutSeeder.ts","src/main/data/services/AgentTaskRunService.ts","src/main/data/services/AgentTaskService.ts","src/main/data/services/NotificationRecordService.ts","src/renderer/components/app/sidebarIcons.tsx","src/renderer/hooks/agent/useTaskRuns.ts","src/renderer/pages/agents/ScheduledTasksPage.tsx","src/renderer/pages/agents/components/ScheduledTaskConversation.tsx","src/renderer/pages/agents/components/ScheduledTaskRuns.tsx","src/renderer/pages/agents/components/ScheduledTaskSidebar.tsx","src/renderer/pages/agents/components/ScheduledTaskViews.tsx"]
     },
     {
       "path": "docs/dev/references/job-and-scheduler/scheduler-usage.md",

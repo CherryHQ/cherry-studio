@@ -1,10 +1,11 @@
 ---
-description: 定时任务页面的导航、最近运行、任务详情、运行过程、分页和升级行为
+description: 定时任务页面的导航、最近运行、任务详情、运行过程、绑定对话状态、分页和升级行为
 sources:
   - src/renderer/pages/agents/ScheduledTasksPage.tsx
   - src/renderer/pages/agents/components/ScheduledTaskSidebar.tsx
   - src/renderer/pages/agents/components/ScheduledTaskViews.tsx
   - src/renderer/pages/agents/components/ScheduledTaskRuns.tsx
+  - src/renderer/pages/agents/components/ScheduledTaskConversation.tsx
   - src/renderer/hooks/agent/useTaskRuns.ts
   - src/renderer/components/app/sidebarIcons.tsx
   - src/main/data/services/AgentTaskService.ts
@@ -48,11 +49,20 @@ sources:
 
 开启复用会话的任务每次运行都从绑定对话的分叉开始，不在对话本身中运行，因此对话忙碌不会让运行跳过。定时运行的 Claude 工具请求被拒绝或 ACP 达到输出上限时，运行记为失败，其运行会话保留已生成的回复。
 
+## 在绑定的对话中
+
+任务使用的对话在三处显示任务状态，对话中的每份报告也带有标记：
+
+- 智能体对话列表中，该对话行末显示任务状态：进行中的运行；任务暂停或错过时显示“已暂停”；已完成时显示“已结束”；否则显示下次运行时间。对话有未读内容时仍显示任务状态，并以未读圆点代替闹钟图标。对话自身的待审批、正在回复或出错状态优先占用这个位置。悬停或聚焦该行时改为显示操作按钮。
+- 顶栏提供“定时任务”按钮，在本页打开该任务。
+- 输入框上方：运行进行中时，说明已运行多久，结果会发到这个对话；排队中的运行说明即将运行。任务暂停或错过时，说明任务已暂停，并提供“管理任务”。
+- 每份报告前有标记，写明任务和时间，并提供“查看运行”，在本页打开这次运行。
+
 ## 读取与命令边界
 
 `GET /agent-tasks` 接受可选的 `status`：`active`、`paused`、`completed` 或 `missed`，也可传入由这些状态组成的非空列表。已暂停请求 `['paused', 'missed']`，统一排序、总数和分页。省略时保留原有未筛选列表。服务先派生并筛选状态，再计算总数和截取当页；主进程仍会扫描候选计划。
 
-三个任务分组各自每页最多返回 50 个任务，合计最多展示 150 个任务。分组分页、重试和折叠各自独立；状态变化保留当前选择。`GET /agent-task-runs` 以 SQL limit、offset 和 count 读取运行审计表（`agent_task_run`），可按 `taskId` 以及 `all`、`reported`、`problems` 筛选，每行带有任务名称、智能体和未读标记。`GET /agent-task-runs/attention` 返回各任务的未读数和进行中的运行。`GET /agent-task-runs/:runId/process` 读取运行保留的会话；它是后台会话，会话接口不提供。运行摘要和智能体名称批量读取。运行和通知变化时刷新列表；只有进行中运行的运行过程弹窗会轮询。
+三个任务分组各自每页最多返回 50 个任务，合计最多展示 150 个任务。分组分页、重试和折叠各自独立；状态变化保留当前选择。`GET /agent-task-runs` 以 SQL limit、offset 和 count 读取运行审计表（`agent_task_run`），可按 `taskId` 以及 `all`、`reported`、`problems` 筛选，每行带有任务名称、智能体和未读标记。`GET /agent-task-runs/attention` 返回各任务的未读数，以及进行中的运行及其开始时间。`GET /agent-task-conversations` 列出绑定了对话的任务，供该对话显示任务状态。`GET /agent-task-runs/:runId/process` 读取运行保留的会话；它是后台会话，会话接口不提供。运行摘要和智能体名称批量读取。运行和通知变化时刷新列表；只有进行中运行的运行过程弹窗会轮询。
 
 创建、暂停、恢复、主动执行、编辑和删除使用现有的 `ai.agent.task.*` 命令。打开菜单不执行命令。
 

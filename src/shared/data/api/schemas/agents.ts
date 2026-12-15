@@ -276,7 +276,8 @@ export type AgentTaskRunProcess = {
 /** What the scheduled tasks page flags: unread reports per task and the runs in progress. */
 export type AgentTaskRunAttention = {
   unread: Array<{ taskId: string; count: number }>
-  running: Array<{ taskId: string }>
+  /** `startedAt` is null while the run is queued. */
+  running: Array<{ taskId: string; startedAt: string | null }>
 }
 
 // ============================================================================
@@ -447,6 +448,13 @@ export type AgentSchemas = {
   '/agent-task-runs/attention': {
     GET: {
       response: AgentTaskRunAttention
+    }
+  }
+
+  /** Tasks whose runs report to a conversation they are bound to, for that conversation's status */
+  '/agent-task-conversations': {
+    GET: {
+      response: ScheduledTaskEntity[]
     }
   }
 

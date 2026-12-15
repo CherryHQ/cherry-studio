@@ -444,6 +444,11 @@ export class AgentTaskService {
     return this.queryTasks({ ...options, agentId })
   }
 
+  /** Tasks of active Agents that are bound to a conversation. */
+  listBoundTasks(): ScheduledTaskEntity[] {
+    return this.queryTasks({}).tasks.filter((task) => task.reuseSessionId !== null)
+  }
+
   /** Cross-agent listing for the settings overview — one scan instead of one per agent. */
   listAllTasks(
     options: Omit<ListOptions, 'sortBy'> & {

@@ -21,6 +21,10 @@ const history = vi.hoisted(() => ({
 }))
 const defaultQuery = mockUseQuery.getMockImplementation()!
 
+vi.mock('../components/ScheduledTaskConversation', () => ({
+  TaskConversationButton: () => null,
+  TaskConversationNotice: () => null
+}))
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
 vi.mock('@renderer/components/chat/shell/ConversationShell', () => ({
