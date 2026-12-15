@@ -1,0 +1,675 @@
+import { describe, expect, it } from 'vitest'
+
+import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
+import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import { withCherryCallMeta } from '@shared/data/types/uiParts'
+
+import {
+  buildAgentSessionTurnDiffModel,
+  computeHunkLineStats,
+  createBuiltInSessionDiffSource,
+  getCanonicalDiffBlocks,
+  isAgentDiffToolPart,
+  normalizeDiffDisplayPath,
+  reconstructScopedFileContents,
+  SESSION_ALL_SCOPE_ID,
+  TOOL_CALL_SCOPE_PREFIX,
+  TURN_SCOPE_PREFIX
+} from '../agentTurnDiffModel'
+
+function makeToolPart({
+  toolCallId,
+  toolName,
+  state = 'output-available',
+  input,
+  output = 'ok',
+  canonicalTool
+}: {
+  toolCallId: string
+  toolName: string
+  state?: 'output-available' | 'output-error' | 'input-available' | 'output-denied'
+  input: Record<string, unknown>
+  output?: unknown
+  canonicalTool?: Record<string, unknown>
+}): CherryMessagePart {
+  const basePart = {
+    type: 'dynamic-tool',
+    toolCallId,
+    toolName,
+    state,
+    input,
+    output
+  } as unknown as CherryMessagePart & { callProviderMetadata?: Record<string, unknown> }
+  return canonicalTool ? withCherryCallMeta(basePart, { canonicalTool: canonicalTool as never }) : basePart
+}
+
+function makeMessage(id: string, role: 'user' | 'assistant', parts: CherryMessagePart[]): CherryUIMessage {
+  return {
+    id,
+    role,
+    parts
+  }
+}
+
+describe('agentTurnDiffModel helpers', () => {
+  it('computes accurate line additions and deletions across edits and writes', () => {
+    expect(computeHunkLineStats('', 'a\nb\n')).toEqual({ additions: 2, deletions: 0 })
+    expect(computeHunkLineStats('a\nb\nc', 'a\nx\nc')).toEqual({ additions: 1, deletions: 1 })
+    expect(computeHunkLineStats('a\nb', 'a\nb\nc')).toEqual({ additions: 1, deletions: 0 })
+    expect(computeHunkLineStats('same', 'same')).toEqual({ additions: 0, deletions: 0 })
+  })
+
+  it('normalizes paths relative to workspacePath and avoids sibling prefix false positives', () => {
+    expect(normalizeDiffDisplayPath('/repo/app/src/index.ts', '/repo/app')).toBe('src/index.ts')
+    expect(normalizeDiffDisplayPath('/repo/app/', '/repo/app')).toBe('/repo/app/')
+    expect(normalizeDiffDisplayPath('/repo/app-other/file.ts', '/repo/app')).toBe('/repo/app-other/file.ts')
+    expect(normalizeDiffDisplayPath('C:\\Repo\\src\\a.ts', 'c:\\Repo\\')).toBe('src/a.ts')
+  })
+
+  it('identifies edit/write tool parts quickly for useAgentToolParts filtering', () => {
+    expect(isAgentDiffToolPart(makeToolPart({ toolCallId: '1', toolName: 'Edit', input: {} }))).toBe(true)
+    expect(isAgentDiffToolPart(makeToolPart({ toolCallId: '2', toolName: 'Write', input: {} }))).toBe(true)
+    expect(isAgentDiffToolPart(makeToolPart({ toolCallId: '3', toolName: 'Bash', input: {} }))).toBe(false)
+    expect(isAgentDiffToolPart({ type: 'text', text: 'hello' } as unknown as CherryMessagePart)).toBe(false)
+  })
+})
+
+describe('buildAgentSessionTurnDiffModel', () => {
+  it('aggregates canonical and legacy edits across turns, skipping errored/denied/streaming calls', () => {
+    const turn1Parts = [
+      makeToolPart({
+        toolCallId: 'tc-legacy-edit',
+        toolName: 'Edit',
+        input: {
+          file_path: '/ws/src/foo.ts',
+          old_string: 'const x = 1\nconst y = 2',
+          new_string: 'const x = 10\nconst y = 2'
+        }
+      }),
+      makeToolPart({
+        toolCallId: 'tc-canonical-write',
+        toolName: 'write_file',
+        input: {},
+        canonicalTool: {
+          kind: 'write',
+          filePath: '/ws/src/new.ts',
+          content: 'line1\nline2',
+          status: 'completed'
+        }
+      }),
+      makeToolPart({
+        toolCallId: 'tc-failed',
+        toolName: 'Edit',
+        state: 'output-error',
+        input: { file_path: '/ws/src/ignored.ts', old_string: 'a', new_string: 'b' }
+      }),
+      makeToolPart({
+        toolCallId: 'tc-denied',
+        toolName: 'Write',
+        state: 'output-denied',
+        input: { file_path: '/ws/src/denied.ts', content: 'nope' }
+      })
+    ]
+
+    const turn2Parts = [
+      makeToolPart({
+        toolCallId: 'tc-canonical-multi',
+        toolName: 'multi_edit',
+        input: {},
+        canonicalTool: {
+          kind: 'multi_edit',
+          filePath: '/ws/src/foo.ts',
+          edits: [
+            { oldString: 'const z = 0', newString: 'const z = 1\nconst w = 2' },
+            { oldString: 'return 1', newString: 'return 2' }
+          ],
+          status: 'completed'
+        }
+      }),
+      makeToolPart({
+        toolCallId: 'tc-outside',
+        toolName: 'MultiEdit',
+        input: {
+          file_path: '/tmp/notes.txt',
+          edits: [{ old_string: 'hi', new_string: 'hello' }]
+        }
+      }),
+      makeToolPart({
+        toolCallId: 'tc-running',
+        toolName: 'Write',
+        state: 'input-available',
+        input: { file_path: '/ws/src/streaming.ts', content: 'wip' }
+      })
+    ]
+
+    const messages = [
+      makeMessage('u1', 'user', []),
+      makeMessage('turn-1', 'assistant', []),
+      makeMessage('u2', 'user', []),
+      makeMessage('turn-2', 'assistant', [])
+    ]
+    const partsByMessageId: MessagePartRows = {
+      'turn-1': turn1Parts,
+      'turn-2': turn2Parts
+    }
+
+    const model = buildAgentSessionTurnDiffModel(messages, partsByMessageId, '/ws')
+
+    expect(model.turns).toHaveLength(2)
+    expect(model.turns[0].turnNumber).toBe(1)
+    expect(model.turns[0].files.map((f) => f.path)).toEqual(['src/foo.ts', 'src/new.ts'])
+    expect(model.turns[0].totalAdditions).toBe(3)
+    expect(model.turns[0].totalDeletions).toBe(1)
+
+    expect(model.turns[1].turnNumber).toBe(2)
+    expect(model.turns[1].files.map((f) => f.path)).toEqual(['src/foo.ts', '/tmp/notes.txt'])
+    expect(model.turns[1].totalAdditions).toBe(4)
+    expect(model.turns[1].totalDeletions).toBe(3)
+
+    expect(model.sessionFiles).toHaveLength(3)
+    expect(model.sessionFileHunks.get('src/foo.ts')).toHaveLength(3)
+    expect(model.toolDiffById.has('tc-failed')).toBe(false)
+    expect(model.toolDiffById.has('tc-denied')).toBe(false)
+    expect(model.toolDiffById.has('tc-running')).toBe(false)
+    expect(model.toolDiffById.get('tc-canonical-multi')?.displayPath).toBe('src/foo.ts')
+  })
+
+  it('exposes scopes, files, and hunks via createBuiltInSessionDiffSource', async () => {
+    const messages = [
+      makeMessage('a1', 'assistant', [
+        makeToolPart({
+          toolCallId: 'tc-1',
+          toolName: 'Edit',
+          input: { file_path: '/ws/a.ts', old_string: 'old', new_string: 'new\nline2' }
+        })
+      ])
+    ]
+    const model = buildAgentSessionTurnDiffModel(messages, {}, '/ws')
+    const source = createBuiltInSessionDiffSource(model, {
+      sessionAll: 'All session changes',
+      turnLabel: (n, count) => `Turn ${n} (${count})`,
+      emptyMessage: 'No changes'
+    })
+
+    const ctx = {
+      scope: {
+        sessionId: 's1',
+        workspaceId: 'w1',
+        workspacePath: '/ws',
+        isStreaming: false
+      },
+      signal: new AbortController().signal
+    }
+    const scopes = await source.listScopes(ctx)
+    expect(scopes.map((s) => s.id)).toEqual([SESSION_ALL_SCOPE_ID, `${TURN_SCOPE_PREFIX}a1`])
+
+    const turnFiles = await source.listFiles(ctx, `${TURN_SCOPE_PREFIX}a1`)
+    expect(turnFiles).toHaveLength(1)
+    expect(turnFiles[0]).toMatchObject({ path: 'a.ts', additions: 2, deletions: 1 })
+
+    const diffContent = await source.loadFileDiff(ctx, `${TOOL_CALL_SCOPE_PREFIX}tc-1`, turnFiles[0])
+    expect(diffContent).toEqual({
+      format: 'hunks',
+      path: 'a.ts',
+      previousPath: null,
+      kind: 'modified',
+      binary: false,
+      hunks: [{ oldString: 'old', newString: 'new\nline2' }],
+      truncated: false
+    })
+  })
+
+  it('aggregates Codex multi-file generic diff blocks and deletions across tool-call and turn scopes', async () => {
+    const multiPart = makeToolPart({
+      toolCallId: 'tc-codex-multi',
+      toolName: 'fileChange',
+      input: {},
+      canonicalTool: {
+        kind: 'generic',
+        name: 'fileChange',
+        title: 'Edit 2 files',
+        category: 'file',
+        status: 'completed',
+        writtenPaths: ['/ws/src/updated.ts', '/ws/src/added.ts'],
+        blocks: [
+          { type: 'diff', path: '/ws/src/updated.ts', oldText: 'const v = 1', newText: 'const v = 2' },
+          { type: 'diff', path: '/ws/src/added.ts', newText: 'export const added = true\nline 2' }
+        ]
+      }
+    })
+    const deletePart = makeToolPart({
+      toolCallId: 'tc-codex-delete',
+      toolName: 'fileChange',
+      input: {},
+      canonicalTool: {
+        kind: 'generic',
+        name: 'fileChange',
+        title: '/ws/src/obsolete.ts',
+        category: 'file',
+        status: 'completed',
+        blocks: [{ type: 'diff', path: '/ws/src/obsolete.ts', oldText: 'old1\nold2', newText: '' }]
+      }
+    })
+
+    expect(isAgentDiffToolPart(multiPart)).toBe(true)
+    expect(isAgentDiffToolPart(deletePart)).toBe(true)
+
+    const messages = [makeMessage('a-codex', 'assistant', [multiPart, deletePart])]
+    const model = buildAgentSessionTurnDiffModel(messages, {}, '/ws')
+
+    expect(model.sessionFiles).toEqual([
+      expect.objectContaining({ path: 'src/updated.ts', kind: 'modified', additions: 1, deletions: 1 }),
+      expect.objectContaining({ path: 'src/added.ts', kind: 'added', additions: 2, deletions: 0 }),
+      expect.objectContaining({ path: 'src/obsolete.ts', kind: 'deleted', additions: 0, deletions: 2 })
+    ])
+    expect(model.totalAdditions).toBe(3)
+    expect(model.totalDeletions).toBe(3)
+
+    const toolEntry = model.toolDiffById.get('tc-codex-multi')
+    expect(toolEntry?.files.map((f) => f.path)).toEqual(['src/updated.ts', 'src/added.ts'])
+
+    const source = createBuiltInSessionDiffSource(model, {
+      sessionAll: 'All changes',
+      turnLabel: (n) => `Turn ${n}`,
+      emptyMessage: 'Empty'
+    })
+    const ctx = {
+      scope: { sessionId: 's', workspaceId: 'w', workspacePath: '/ws', isStreaming: false },
+      signal: new AbortController().signal
+    }
+    const toolFiles = await source.listFiles(ctx, `${TOOL_CALL_SCOPE_PREFIX}tc-codex-multi`)
+    expect(toolFiles.map((f) => f.path)).toEqual(['src/updated.ts', 'src/added.ts'])
+
+    const secondFileDiff = await source.loadFileDiff(ctx, `${TOOL_CALL_SCOPE_PREFIX}tc-codex-multi`, toolFiles[1])
+    expect(secondFileDiff).toMatchObject({
+      path: 'src/added.ts',
+      kind: 'added',
+      hunks: [{ oldString: '', newString: 'export const added = true\nline 2' }]
+    })
+  })
+
+  it('extracts structured Cursor edit hunks and ACP custom fallback diff blocks with line offsets', () => {
+    const cursorPart = makeToolPart({
+      toolCallId: 'tc-cursor',
+      toolName: 'Edit',
+      input: {},
+      canonicalTool: {
+        kind: 'edit',
+        filePath: '/ws/src/cursor.ts',
+        oldString: 'const keep = true\nconst retries = 1\nexport { keep, retries }',
+        newString: 'const keep = true\nconst retries = 3\nexport { keep, retries }',
+        oldStartLine: 10,
+        newStartLine: 10
+      }
+    })
+    const customFallbackPart = makeToolPart({
+      toolCallId: 'tc-custom-diff',
+      toolName: 'acp_edit',
+      input: {},
+      canonicalTool: {
+        kind: 'custom',
+        customType: 'acme:patch',
+        payload: {},
+        fallback: {
+          kind: 'generic',
+          title: 'Patch',
+          blocks: [
+            {
+              type: 'diff',
+              path: '/ws/src/acp.ts',
+              oldText: '',
+              newText: 'added line',
+              oldStartLine: 1,
+              newStartLine: 1
+            },
+            { type: 'diff', path: '/ws/src/acp.ts', oldText: 'a', newText: 'b', oldStartLine: 20, newStartLine: 21 }
+          ]
+        }
+      }
+    })
+
+    expect(getCanonicalDiffBlocks({ kind: 'edit' } as never)).toEqual([])
+    expect(isAgentDiffToolPart(cursorPart)).toBe(true)
+    expect(isAgentDiffToolPart(customFallbackPart)).toBe(true)
+
+    const model = buildAgentSessionTurnDiffModel(
+      [makeMessage('a1', 'assistant', [cursorPart, customFallbackPart])],
+      {},
+      '/ws'
+    )
+    expect(model.sessionFiles).toEqual([
+      expect.objectContaining({ path: 'src/cursor.ts', kind: 'modified', additions: 1, deletions: 1 }),
+      expect.objectContaining({ path: 'src/acp.ts', kind: 'modified', additions: 2, deletions: 1 })
+    ])
+    expect(model.sessionFileHunks.get('src/cursor.ts')).toEqual([
+      {
+        oldString: 'const keep = true\nconst retries = 1\nexport { keep, retries }',
+        newString: 'const keep = true\nconst retries = 3\nexport { keep, retries }',
+        oldStartLine: 10,
+        newStartLine: 10
+      }
+    ])
+    expect(model.sessionFileHunks.get('src/acp.ts')).toEqual([
+      { oldString: '', newString: 'added line', oldStartLine: 1, newStartLine: 1 },
+      { oldString: 'a', newString: 'b', oldStartLine: 20, newStartLine: 21 }
+    ])
+  })
+
+  it('supports legacy non-canonical pi-durable lowercase write and edit inputs', () => {
+    const legacyWrite = makeToolPart({
+      toolCallId: 'tc-pi-write',
+      toolName: 'write',
+      input: { path: '/ws/src/new-pi.ts', content: 'line 1\nline 2' }
+    })
+    const legacyEdit = makeToolPart({
+      toolCallId: 'tc-pi-edit',
+      toolName: 'edit',
+      input: {
+        path: '/ws/src/edit-pi.ts',
+        edits: [{ oldText: 'old line', newText: 'new line\nextra' }]
+      }
+    })
+
+    expect(isAgentDiffToolPart(legacyWrite)).toBe(true)
+    expect(isAgentDiffToolPart(legacyEdit)).toBe(true)
+
+    const model = buildAgentSessionTurnDiffModel(
+      [makeMessage('a-pi', 'assistant', [legacyWrite, legacyEdit])],
+      {},
+      '/ws'
+    )
+    expect(model.sessionFiles).toEqual([
+      expect.objectContaining({ path: 'src/new-pi.ts', kind: 'added', additions: 2, deletions: 0 }),
+      expect.objectContaining({ path: 'src/edit-pi.ts', kind: 'modified', additions: 2, deletions: 1 })
+    ])
+  })
+
+  it('preserves literal @@ unified-diff syntax inside write content and edit snippets without regex splitting', () => {
+    const literalPatchFixture = ['@@ -1,2 +1,2 @@', '-const a = 1', '+const a = 2', ' export { a }'].join('\n')
+    const writeFixturePart = makeToolPart({
+      toolCallId: 'tc-write-diff-fixture',
+      toolName: 'Write',
+      input: {},
+      canonicalTool: {
+        kind: 'write',
+        filePath: '/ws/src/diff.fixture.ts',
+        content: literalPatchFixture
+      }
+    })
+    const editFixturePart = makeToolPart({
+      toolCallId: 'tc-edit-diff-fixture',
+      toolName: 'Edit',
+      input: {},
+      canonicalTool: {
+        kind: 'edit',
+        filePath: '/ws/src/other.ts',
+        newString: literalPatchFixture
+      }
+    })
+
+    const model = buildAgentSessionTurnDiffModel(
+      [makeMessage('a-lit', 'assistant', [writeFixturePart, editFixturePart])],
+      {},
+      '/ws'
+    )
+
+    expect(model.sessionFileHunks.get('src/diff.fixture.ts')).toEqual([
+      { oldString: '', newString: literalPatchFixture, newStartLine: 1 }
+    ])
+    expect(model.sessionFileHunks.get('src/other.ts')).toEqual([{ oldString: '', newString: literalPatchFixture }])
+  })
+
+  it('reconstructs scoped full-file contents across single, multi-hunk, turn, tool-call, and write steps', async () => {
+    const turn1Multi = makeToolPart({
+      toolCallId: 'tc-multi-1',
+      toolName: 'edit',
+      input: {},
+      canonicalTool: {
+        kind: 'multi_edit',
+        filePath: '/ws/src/math.ts',
+        edits: [
+          {
+            oldString: 'export function add(a: number, b: number) {\n  return a + b\n}',
+            newString: 'export function add(a: number, b: number) {\n  return a + b + 0\n}'
+          },
+          {
+            oldString: 'export function subtract(a: number, b: number) {\n  return a - b\n}',
+            newString:
+              'export function subtract(a: number, b: number) {\n  return a - b\n}\n\nexport function multiply(a: number, b: number) {\n  return a * b\n}'
+          }
+        ]
+      }
+    })
+    const turn2Edit = makeToolPart({
+      toolCallId: 'tc-edit-2',
+      toolName: 'Edit',
+      input: {},
+      canonicalTool: {
+        kind: 'edit',
+        filePath: '/ws/src/math.ts',
+        oldString: 'export function multiply(a: number, b: number) {\n  return a * b\n}',
+        newString: 'export function multiply(a: number, b: number): number {\n  return a * b\n}'
+      }
+    })
+    const turn1Write = makeToolPart({
+      toolCallId: 'tc-write-1',
+      toolName: 'Write',
+      input: {},
+      canonicalTool: {
+        kind: 'write',
+        filePath: '/ws/src/version.ts',
+        content: "export const VERSION = '1.0.0'\n"
+      }
+    })
+
+    const initialMath = [
+      'export function add(a: number, b: number) {',
+      '  return a + b',
+      '}',
+      '',
+      'const HELPER = 42',
+      '',
+      'export function subtract(a: number, b: number) {',
+      '  return a - b',
+      '}'
+    ].join('\n')
+
+    const afterTurn1Math = [
+      'export function add(a: number, b: number) {',
+      '  return a + b + 0',
+      '}',
+      '',
+      'const HELPER = 42',
+      '',
+      'export function subtract(a: number, b: number) {',
+      '  return a - b',
+      '}',
+      '',
+      'export function multiply(a: number, b: number) {',
+      '  return a * b',
+      '}'
+    ].join('\n')
+
+    const finalMath = [
+      'export function add(a: number, b: number) {',
+      '  return a + b + 0',
+      '}',
+      '',
+      'const HELPER = 42',
+      '',
+      'export function subtract(a: number, b: number) {',
+      '  return a - b',
+      '}',
+      '',
+      'export function multiply(a: number, b: number): number {',
+      '  return a * b',
+      '}'
+    ].join('\n')
+
+    const model = buildAgentSessionTurnDiffModel(
+      [makeMessage('m1', 'assistant', [turn1Multi, turn1Write]), makeMessage('m2', 'assistant', [turn2Edit])],
+      {},
+      '/ws'
+    )
+
+    expect(reconstructScopedFileContents(model, SESSION_ALL_SCOPE_ID, 'src/math.ts', finalMath)).toEqual({
+      oldContents: initialMath,
+      newContents: finalMath
+    })
+    expect(reconstructScopedFileContents(model, `${TURN_SCOPE_PREFIX}m1`, 'src/math.ts', finalMath)).toEqual({
+      oldContents: initialMath,
+      newContents: afterTurn1Math
+    })
+    expect(
+      reconstructScopedFileContents(model, `${TOOL_CALL_SCOPE_PREFIX}tc-edit-2`, 'src/math.ts', finalMath)
+    ).toEqual({
+      oldContents: afterTurn1Math,
+      newContents: finalMath
+    })
+    expect(
+      reconstructScopedFileContents(model, `${TURN_SCOPE_PREFIX}m1`, 'src/version.ts', "export const VERSION = '1.0.0'")
+    ).toEqual({
+      oldContents: '',
+      newContents: "export const VERSION = '1.0.0'"
+    })
+
+    const source = createBuiltInSessionDiffSource(
+      model,
+      { sessionAll: 'All', turnLabel: (n) => `Turn ${n}`, emptyMessage: 'Empty' },
+      {
+        readWorkspaceFile: async (path) => (path === 'src/math.ts' ? finalMath : null)
+      }
+    )
+    const ctx = {
+      scope: { sessionId: 's', workspaceId: 'w', workspacePath: '/ws', isStreaming: false },
+      signal: new AbortController().signal
+    }
+    const files = await source.listFiles(ctx, SESSION_ALL_SCOPE_ID)
+    expect(await source.loadFileContents?.(ctx, `${TURN_SCOPE_PREFIX}m1`, files[0])).toEqual({
+      oldContents: initialMath,
+      newContents: afterTurn1Math
+    })
+  })
+
+  it('returns null instead of guessing when disk file diverged, match is ambiguous, or replaceAll was used', () => {
+    const uniqueEdit = makeToolPart({
+      toolCallId: 'tc-ambiguous',
+      toolName: 'Edit',
+      input: {},
+      canonicalTool: {
+        kind: 'edit',
+        filePath: '/ws/src/dup.ts',
+        oldString: 'const x = 1',
+        newString: 'const x = 2'
+      }
+    })
+    const replaceAllEdit = makeToolPart({
+      toolCallId: 'tc-replace-all',
+      toolName: 'Edit',
+      input: {},
+      canonicalTool: {
+        kind: 'edit',
+        filePath: '/ws/src/all.ts',
+        oldString: 'foo',
+        newString: 'bar',
+        replaceAll: true
+      }
+    })
+    const writeFile = makeToolPart({
+      toolCallId: 'tc-write',
+      toolName: 'Write',
+      input: {},
+      canonicalTool: {
+        kind: 'write',
+        filePath: '/ws/src/written.ts',
+        content: 'hello'
+      }
+    })
+
+    const model = buildAgentSessionTurnDiffModel(
+      [makeMessage('m1', 'assistant', [uniqueEdit, replaceAllEdit, writeFile])],
+      {},
+      '/ws'
+    )
+
+    // Diverged disk file
+    expect(reconstructScopedFileContents(model, SESSION_ALL_SCOPE_ID, 'src/dup.ts', 'completely different')).toBeNull()
+    // Ambiguous repeated match on disk
+    expect(
+      reconstructScopedFileContents(model, SESSION_ALL_SCOPE_ID, 'src/dup.ts', 'const x = 2\nconst x = 2')
+    ).toBeNull()
+    // replaceAll cannot be safely reversed
+    expect(reconstructScopedFileContents(model, SESSION_ALL_SCOPE_ID, 'src/all.ts', 'bar baz')).toBeNull()
+    // Diverged added file returns null rather than partial slice
+    expect(reconstructScopedFileContents(model, SESSION_ALL_SCOPE_ID, 'src/written.ts', 'hello\nextra')).toBeNull()
+  })
+
+  it('preserves coordinate provenance across offset-less edits, unified-diff edits, and full-file writes', () => {
+    const plainEdit = makeToolPart({
+      toolCallId: 'tc-plain-edit',
+      toolName: 'Edit',
+      input: {
+        file_path: '/ws/src/plain.ts',
+        old_string: 'const x = 1',
+        new_string: 'const x = 2'
+      }
+    })
+    const writeFile = makeToolPart({
+      toolCallId: 'tc-write-file',
+      toolName: 'Write',
+      input: {
+        file_path: '/ws/src/created.ts',
+        content: 'line 1\nline 2'
+      }
+    })
+    const offsetEdit = makeToolPart({
+      toolCallId: 'tc-offset-edit',
+      toolName: 'edit',
+      input: {},
+      canonicalTool: {
+        kind: 'edit',
+        filePath: '/ws/src/shifted.ts',
+        oldString: 'const y = 1',
+        newString: 'const y = 2',
+        oldStartLine: 120,
+        newStartLine: 120
+      }
+    })
+    const acpGenericOffset = makeToolPart({
+      toolCallId: 'tc-generic-offset',
+      toolName: 'edit',
+      input: {},
+      canonicalTool: {
+        kind: 'generic',
+        title: 'Edit shifted',
+        blocks: [
+          {
+            type: 'diff',
+            path: '/ws/src/block.ts',
+            oldText: 'const z = 1',
+            newText: 'const z = 2',
+            oldStartLine: 45,
+            newStartLine: 48
+          }
+        ]
+      }
+    })
+
+    const model = buildAgentSessionTurnDiffModel(
+      [makeMessage('m1', 'assistant', [plainEdit, writeFile, offsetEdit, acpGenericOffset])],
+      {},
+      '/ws'
+    )
+
+    expect(model.sessionFileHunks.get('src/plain.ts')).toEqual([{ oldString: 'const x = 1', newString: 'const x = 2' }])
+    expect(model.sessionFileHunks.get('src/created.ts')).toEqual([
+      { oldString: '', newString: 'line 1\nline 2', newStartLine: 1 }
+    ])
+    expect(model.sessionFileHunks.get('src/shifted.ts')).toEqual([
+      { oldString: 'const y = 1', newString: 'const y = 2', oldStartLine: 120, newStartLine: 120 }
+    ])
+    expect(model.sessionFileHunks.get('src/block.ts')).toEqual([
+      { oldString: 'const z = 1', newString: 'const z = 2', oldStartLine: 45, newStartLine: 48 }
+    ])
+  })
+})

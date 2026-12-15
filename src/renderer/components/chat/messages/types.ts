@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 
+import type { DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
 import type { DeleteMessageOptions, MessageDeleteAvailability } from '@renderer/hooks/chat/ChatWriteContext'
 import type { SerializedError } from '@renderer/types/error'
 import type { FileMetadata } from '@renderer/types/file'
@@ -362,6 +363,8 @@ export interface MessageListState {
   messageTail?: MessageTailSlot
   /** Optional adapter-owned content rendered above the list group that opens with this message. */
   messageHead?: MessageTailSlot
+  /** Optional adapter-owned footer nodes keyed by message id (for example, turn diff summary bars). */
+  messageFooters?: ReadonlyMap<string, ReactNode>
   /** Renders the live turn's processing status inline, replacing the default placeholder. Receives
    *  that placeholder as a fallback, so an override (e.g. an ephemeral agent api-retry line) can take
    *  over while active and fall back to the placeholder otherwise. Called only in the message that owns
@@ -442,6 +445,7 @@ export interface MessageListActions {
   openCitationsPanel?: (data: { citations: Citation[] }) => void
   isAgentToolFlowActive?: (toolCallId: string) => boolean
   openAgentToolFlow?: (input: OpenAgentToolFlowInput) => void
+  openDiffReview?: (target?: DiffReviewTarget) => void
   openBrowserUrl?: (url: string) => void
   openExternalUrl?: (url: string) => void | Promise<void>
   navigateToRoute?: (target: { path: string; query?: Record<string, string> }) => void | Promise<void>
