@@ -126,6 +126,16 @@ export function usePaintingModelSwitch({
       }
 
       const targetPainting = createDefaultPainting({ providerId })
+      const resetPatch = await computeModelFieldReset({
+        oldProviderId: currentProviderId,
+        newProviderId: providerId,
+        oldModelId: painting.model,
+        newModelId: modelId,
+        mode: 'generate',
+        oldMode: tabToImageGenerationMode(painting.mode),
+        currentValues: painting.params ?? {},
+        preserveKeys: ['size']
+      })
 
       onPaintingChange({
         ...targetPainting,
@@ -135,6 +145,7 @@ export function usePaintingModelSwitch({
         providerId,
         mode: 'generate',
         model: modelId,
+        params: resetPatch,
         ...clearMask,
         // Switching providers resets the form context; never carry input
         // images across to a different provider's model.

@@ -30,10 +30,7 @@ const logger = loggerService.withContext('paintings/modelFieldReset')
  * Returns `{}` when the new model has no registry block (custom or
  * user-named models without an `imageGeneration` entry) — no info, no
  * patch. Same-provider switches (including the first model selection, where
- * `oldModelId` is undefined) and cross-provider switches to the same
- * `apiModelId` diff through here; cross-provider switches to a *different*
- * model still go through `createDefaultPainting`, which starts from a clean
- * slate.
+ * `oldModelId` is undefined) and cross-provider switches diff through here.
  */
 export async function computeModelFieldReset(input: {
   /** Legacy single-provider shorthand; prefer oldProviderId/newProviderId. */
@@ -49,11 +46,12 @@ export async function computeModelFieldReset(input: {
    */
   oldMode?: ImageGenerationMode
   currentValues?: Record<string, unknown>
+  preserveKeys?: readonly string[]
 }): Promise<Record<string, unknown>> {
   const oldProvider = input.oldProviderId ?? input.providerId
   const newProvider = input.newProviderId ?? input.providerId
   if (!newProvider) return {}
-  const { oldModelId, newModelId, mode, oldMode, currentValues = {} } = input
+  const { oldModelId, newModelId, mode, oldMode, currentValues = {}, preserveKeys = [] } = input
   // Same model on the same provider: nothing to diff. Note the same
   // `apiModelId` on a *different* provider intentionally falls through —
   // registry blocks can differ per provider, so diff them instead of
@@ -98,7 +96,7 @@ export async function computeModelFieldReset(input: {
     if (!newKeys.has(key)) patch[key] = undefined
   }
 
-  return reconcileFieldValues(newItems, currentValues, patch)
+  return reconcileFieldValues(newItems, currentValues, patch, new Set(preserveKeys))
 }
 
 async function fetchSupport(providerId: string, modelId: string): Promise<ImageGenerationSupport | undefined> {
@@ -120,7 +118,8 @@ async function fetchSupport(providerId: string, modelId: string): Promise<ImageG
 function reconcileFieldValues(
   items: BaseConfigItem[],
   currentValues: Record<string, unknown>,
-  patch: Record<string, unknown> = {}
+  patch: Record<string, unknown> = {},
+  preserveKeys: ReadonlySet<string> = new Set()
 ): Record<string, unknown> {
   for (const item of items) {
     if (!item.key) continue
@@ -147,6 +146,7 @@ function reconcileFieldValues(
       const allowedValues = new Set(options.map((option) => controlValue(option.value)))
       if (!allowedValues.has(controlValue(currentValue)))
         patch[item.key] = item.key === 'size' ? undefined : item.initialValue
+      else if (preserveKeys.has(item.key)) patch[item.key] = currentValue
       continue
     }
 
@@ -154,6 +154,7 @@ function reconcileFieldValues(
       const numeric = optionalParamNumber(item.key, currentValue)
       const outOfRange = numeric === null || numeric < item.min || numeric > item.max
       if (outOfRange) patch[item.key] = item.initialValue
+      else if (preserveKeys.has(item.key)) patch[item.key] = currentValue
     }
   }
 

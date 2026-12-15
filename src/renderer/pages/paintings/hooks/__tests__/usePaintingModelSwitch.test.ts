@@ -186,13 +186,17 @@ describe('usePaintingModelSwitch cross-provider same model', () => {
     expect(patch).not.toHaveProperty('mode')
   })
 
-  it('still fully resets when the model actually differs across providers', async () => {
+  it('clears a selected size when a different provider model rejects it', async () => {
+    prefetchMock.mockImplementation(async (_path: string, options?: unknown) => {
+      const { providerId } = (options as { params: { providerId: string } }).params
+      return sizeSupport(providerId === 'aggregator' ? ['1024x1024'] : ['1024x1024', '1536x1024'], '1024x1024')
+    })
     mockUseModels.mockReturnValue({ models: [] })
 
     const onPaintingChange = vi.fn()
     const { result } = renderHook(() =>
       usePaintingModelSwitch({
-        painting: basePainting(),
+        painting: basePainting({ params: { size: '1536x1024' } }),
         onPaintingChange,
         ensureProviderCatalog: async () => [makeOption('aggregator', 'other-model', false)]
       })
@@ -204,9 +208,32 @@ describe('usePaintingModelSwitch cross-provider same model', () => {
     expect(patch.model).toBe('other-model')
     expect(patch.providerId).toBe('aggregator')
     expect(patch.mode).toBe('generate')
-    expect(patch.params).toEqual({})
+    expect(patch.params).toEqual({ size: undefined })
     expect(patch.inputFiles).toEqual([])
-    expect(prefetchMock).not.toHaveBeenCalled()
+    expect(prefetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps a selected size when a different provider model still supports it', async () => {
+    prefetchMock.mockImplementation(async (_path: string, options?: unknown) => {
+      const { providerId } = (options as { params: { providerId: string } }).params
+      return sizeSupport(providerId === 'aggregator' ? ['1024x1024', '1536x1024'] : ['1024x1024'], '1024x1024')
+    })
+    mockUseModels.mockReturnValue({ models: [] })
+
+    const onPaintingChange = vi.fn()
+    const { result } = renderHook(() =>
+      usePaintingModelSwitch({
+        painting: basePainting({ params: { size: '1536x1024' } }),
+        onPaintingChange,
+        ensureProviderCatalog: async () => [makeOption('aggregator', 'other-model', false)]
+      })
+    )
+
+    await result.current({ providerId: 'aggregator', modelId: 'other-model' })
+
+    const patch = onPaintingChange.mock.calls[0][0] as Partial<PaintingData>
+    expect(patch.params).toEqual({ size: '1536x1024' })
+    expect(patch.mode).toBe('generate')
   })
 })
 
