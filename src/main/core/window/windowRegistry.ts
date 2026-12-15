@@ -1,12 +1,9 @@
 import { isDev, isLinux, isMac, isWin } from '@main/core/platform'
 import { type WindowOptions, WindowType, type WindowTypeMetadata } from '@main/core/window/types'
-import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH } from '@shared/utils/window'
+import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, SUB_WINDOW_TITLE_BAR_HEIGHT } from '@shared/utils/window'
 
 // Match the renderer's --app-top-chrome-height at 100% zoom.
-export const MAIN_TITLE_BAR_HEIGHT = 40
-
-// Matches the renderer's sub-window title bar (TITLE_BAR_HEIGHT_PX = 37.5px), rounded down to whole DIPs.
-const SUB_WINDOW_TITLE_BAR_HEIGHT = 37
+export const MAIN_TITLE_BAR_HEIGHT = 42
 
 export const SUB_WINDOW_DEFAULT_CONTENT_SIZE = { width: 1000, height: 720 } as const
 
@@ -238,9 +235,8 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
       platformOverrides: {
         mac: {
           titleBarStyle: 'hidden',
-          trafficLightPosition: { x: 8, y: 13 },
-          // WCO height; consumed by renderer's env(titlebar-area-height)
-          titleBarOverlay: { height: 42 }
+          trafficLightPosition: { x: 8, y: (SUB_WINDOW_TITLE_BAR_HEIGHT - 14) / 2 },
+          titleBarOverlay: { height: SUB_WINDOW_TITLE_BAR_HEIGHT }
         },
         win: {
           titleBarStyle: 'hidden',

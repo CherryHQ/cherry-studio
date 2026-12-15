@@ -250,6 +250,16 @@ describe('Sidebar resize handle', () => {
     expect(getSidebarDisplayWidth(SIDEBAR_FULL_THRESHOLD)).toBe(SIDEBAR_FULL_THRESHOLD)
   })
 
+  it.each(['macOS', 'Windows', 'Linux'])('renders a 48px icon sidebar on %s', (platform) => {
+    uiMocks.isMac = platform === 'macOS'
+    uiMocks.isWin = platform === 'Windows'
+    uiMocks.isLinux = platform === 'Linux'
+
+    const { container } = render(<Sidebar width={SIDEBAR_ICON_WIDTH} setWidth={vi.fn()} entries={entries} />)
+
+    expect(container.firstElementChild).toHaveStyle({ width: '48px' })
+  })
+
   it('normalizes persisted intermediate widths to icon width', () => {
     expect(normalizeSidebarWidth(SIDEBAR_ICON_WIDTH)).toBe(SIDEBAR_ICON_WIDTH)
     expect(normalizeSidebarWidth(INTERMEDIATE_WIDTH)).toBe(SIDEBAR_ICON_WIDTH)

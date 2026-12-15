@@ -1,8 +1,8 @@
-import { isMac } from '@renderer/utils/platform'
+import { DefaultRendererPersistCache } from '@shared/data/cache/cacheSchemas'
 
 import type { SidebarLayout } from './types'
 
-export const SIDEBAR_ICON_WIDTH = 50
+export const SIDEBAR_ICON_WIDTH = DefaultRendererPersistCache['ui.sidebar.width']
 export const SIDEBAR_MAX_WIDTH = 280
 
 export const SIDEBAR_HIDDEN_THRESHOLD = 20
@@ -42,6 +42,5 @@ export function getSidebarDisplayWidth(width: number): number {
 }
 
 export function getSidebarDisplayWidthCss(width: number): string {
-  const displayWidth = getSidebarDisplayWidth(width)
-  return !isMac && displayWidth === SIDEBAR_ICON_WIDTH ? '46px' : `${displayWidth}px`
+  return `${getSidebarDisplayWidth(width)}px`
 }

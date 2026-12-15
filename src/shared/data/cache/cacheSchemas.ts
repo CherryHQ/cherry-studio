@@ -586,6 +586,8 @@ export type RendererPersistCacheSchema = {
   'plugin.ui_persist_cache': Record<string, Record<string, unknown>>
 }
 
+const DEFAULT_SIDEBAR_ICON_WIDTH = 48
+
 export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'local_agent.model_catalogs': {},
   'ui.model_selector.presentation': 'popover',
@@ -598,8 +600,8 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.tab.active_tab_id': '',
   'ui.global_search.recent_items': [],
   'ui.sidebar.docked_tabs': [],
-  'ui.sidebar.last_visible_width': 50,
-  'ui.sidebar.width': 50, // keep in sync with SIDEBAR_ICON_WIDTH (renderer Sidebar/constants.ts)
+  'ui.sidebar.last_visible_width': DEFAULT_SIDEBAR_ICON_WIDTH,
+  'ui.sidebar.width': DEFAULT_SIDEBAR_ICON_WIDTH,
   'ui.chat.sidebar.width': 275,
   'ui.chat.artifact_pane.width': 280,
   'ui.chat.resource_pane.width': 275, // keep in sync with 'ui.chat.sidebar.width'

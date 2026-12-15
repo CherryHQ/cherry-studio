@@ -34,6 +34,15 @@ afterEach(() => {
 })
 
 describe('app Sidebar continuous resize', () => {
+  it('updates the old 50px icon width and aligns the shell to 48px', () => {
+    cacheService.setPersist('ui.sidebar.width', 50)
+
+    render(<Sidebar />)
+
+    expect(cacheService.getPersist('ui.sidebar.width')).toBe(48)
+    expect(document.documentElement.style.getPropertyValue('--sidebar-width')).toBe('48px')
+  })
+
   it('remembers the width before a drag that hides the sidebar', () => {
     cacheService.setPersist('ui.sidebar.width', 170)
     cacheService.setPersist('ui.sidebar.last_visible_width', 50)
@@ -54,7 +63,7 @@ describe('app Sidebar continuous resize', () => {
       name: 'hidden through icon width',
       startWidth: 0,
       firstMove: 25,
-      previewWidth: '46px'
+      previewWidth: '48px'
     },
     { name: 'hidden through an intermediate preview', startWidth: 0, firstMove: 80, previewWidth: '80px' },
     { name: 'full through hidden width', startWidth: 170, firstMove: 10, previewWidth: '0px' }

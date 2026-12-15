@@ -1,9 +1,9 @@
 /* xl, xxl, default style */
 :root {
   /* Native controls can occupy more CSS pixels when the page is zoomed out. */
-  --app-top-chrome-height: max(40px, env(titlebar-area-height, 0px));
+  --app-top-chrome-height: max(42px, env(titlebar-area-height, 0px));
   --navbar-height: 44px;
-  --sidebar-width: 200px;
+  --sidebar-width: 48px;
   --assistants-width: 275px;
   --topic-list-width: 275px;
   --settings-width: 250px;

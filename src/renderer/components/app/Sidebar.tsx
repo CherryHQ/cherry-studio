@@ -70,7 +70,8 @@ export default function Sidebar({
   const [previewSidebarWidth, setPreviewSidebarWidth] = useState<number | null>(null)
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const [hoverVisible, setHoverVisible] = useState(false)
-  const activeSidebarWidth = previewSidebarWidth ?? sidebarWidth
+  const normalizedSidebarWidth = normalizeSidebarWidth(sidebarWidth)
+  const activeSidebarWidth = previewSidebarWidth ?? normalizedSidebarWidth
   const layout = getSidebarLayout(activeSidebarWidth)
 
   useLayoutEffect(() => {
@@ -81,9 +82,8 @@ export default function Sidebar({
 
   useEffect(() => {
     if (previewSidebarWidth !== null) return
-    const normalizedWidth = normalizeSidebarWidth(sidebarWidth)
-    if (normalizedWidth !== sidebarWidth) setSidebarWidth(normalizedWidth)
-  }, [previewSidebarWidth, setSidebarWidth, sidebarWidth])
+    if (normalizedSidebarWidth !== sidebarWidth) setSidebarWidth(normalizedSidebarWidth)
+  }, [normalizedSidebarWidth, previewSidebarWidth, setSidebarWidth, sidebarWidth])
 
   useEffect(() => {
     if (layout === 'hidden') {

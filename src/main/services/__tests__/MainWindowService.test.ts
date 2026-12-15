@@ -1665,8 +1665,8 @@ describe('MainWindowService', () => {
 
       const [type, args] = windowManagerMock.open.mock.calls[0]
       const options = mergeWindowOptions(type, args?.options)
-      expect(options.titleBarOverlay).toMatchObject({ height: 40 })
-      if (platform === 'macOS') expect(options.trafficLightPosition?.y).toBe(13)
+      expect(options.titleBarOverlay).toMatchObject({ height: 42 })
+      if (platform === 'macOS') expect(options.trafficLightPosition?.y).toBe(14)
     })
 
     it('provides screen fitting for fresh main window construction', () => {
