@@ -71,13 +71,16 @@ describe('TranslateOutputPane', () => {
     await waitFor(() => expect(screen.queryByTestId('message-status-placeholder')).toBeNull())
   })
 
-  it('dismisses Thinking when a text-free inline SVG is rendered', async () => {
+  it.each([false, true])('dismisses Thinking for a text-free inline SVG (aria-hidden %s)', async (ariaHidden) => {
     const props = { ...baseProps(), translating: true, enableMarkdown: true }
     const view = render(<TranslateOutputPane {...props} />, { wrapper: CodeStyleProvider })
     expect(await screen.findByTestId('message-status-placeholder')).toBeInTheDocument()
-    const svg = '<svg width="120" height="60"><rect width="120" height="60" /></svg>\n'
+    const attribute = ariaHidden ? ' aria-hidden="true"' : ''
+    const svg = `<svg width="120" height="60"${attribute}><rect width="120" height="60" /></svg>\n`
     view.rerender(<TranslateOutputPane {...props} translatedContent={svg} />)
     await waitFor(() => expect(view.container.querySelector('[data-stream-text] svg rect')).toBeInTheDocument())
+    if (ariaHidden)
+      expect(view.container.querySelector('[data-stream-text] svg')).toHaveAttribute('aria-hidden', 'true')
     await waitFor(() => expect(screen.queryByTestId('message-status-placeholder')).toBeNull())
   })
 
