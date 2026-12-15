@@ -2270,7 +2270,22 @@ describe('listModels — Lunomi routing', () => {
     }
   })
 
-  it.each([chat, responses, anthropic])('keeps discovery on chat when %s has been customized', async (endpoint) => {
+  it.each([chat, responses, anthropic])('uses the selected default %s with stock URLs', async (endpoint) => {
+    const preset = makeProvider({ ...provider, defaultChatEndpoint: endpoint })
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: { data: [{ id: 'deepseek-v4.1-flash-uncensored' }, { id: 'eg2-web3-v2' }] }
+    })
+    const { models } = await listModels(preset, undefined, { throwOnError: true })
+    expect(aiSdkGetFromApiMock).toHaveBeenCalledWith(expect.objectContaining({ url: baseUrl + '/models' }))
+    const model = makeModel({ ...models[0] })
+    expect(resolveEffectiveEndpoint(preset, model).endpointType).toBe(endpoint)
+    for (const preferred of [chat, responses, anthropic]) {
+      expect(resolveEffectiveEndpoint(preset, model, preferred).endpointType).toBe(preferred)
+    }
+    expect(resolveEmbeddingEndpoint(preset, makeModel({ ...models[1] })).baseUrl).toBe(baseUrl)
+  })
+
+  it.each([chat, responses, anthropic])('skips stale routes after editing %s', async (endpoint) => {
     const custom = 'https://relay.example/v1'
     const preset = makeProvider({
       ...provider,
@@ -2278,12 +2293,11 @@ describe('listModels — Lunomi routing', () => {
     })
     aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data: [{ id: 'deepseek-v4.1-flash-uncensored' }] } })
     const { models } = await listModels(preset, undefined, { throwOnError: true })
-    expect(models).toHaveLength(1)
-    expect(models[0].endpointTypes).toBeUndefined()
     for (const preferred of [anthropic, responses]) {
+      const expected = endpoint === chat || endpoint === preferred ? chat : preferred
       expect(resolveEffectiveEndpoint(preset, makeModel({ ...models[0] }), preferred)).toMatchObject({
-        endpointType: chat,
-        baseUrl: endpoint === chat ? custom : baseUrl
+        endpointType: expected,
+        baseUrl: preset.endpointConfigs?.[expected]?.baseUrl
       })
     }
   })
@@ -2327,6 +2341,7 @@ describe('listModels — Lunomi routing', () => {
     }
     for (const found of models.slice(6, 8)) {
       const model = makeModel({ ...found })
+      expect(found.capabilities).toContain(MODEL_CAPABILITY.EMBEDDING)
       expect(found.endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_EMBEDDINGS])
       expect(resolveEmbeddingEndpoint(preset, model)).toMatchObject({
         endpointType: ENDPOINT_TYPE.OPENAI_EMBEDDINGS,

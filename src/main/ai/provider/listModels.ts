@@ -59,7 +59,6 @@ import { buildCodexFetch } from './config'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
 import { listWorkflows } from './custom/comfyui/comfyuiWorkflowDiscovery'
 import { partitionListableWorkflows } from './custom/comfyui/comfyuiWorkflows'
-import { hasStockLunomiEndpoints } from './endpoint'
 import {
   createVertexModelListRequest,
   DEFAULT_VERTEX_MODEL_PUBLISHERS,
@@ -87,6 +86,7 @@ import {
   VercelGatewayModelsResponseSchema,
   VertexPublisherModelsResponseSchema
 } from './listModelsSchemas'
+import { lunomiRoutes } from './lunomi'
 import { isVertexMaasModelId } from './vertex'
 
 const logger = loggerService.withContext('ModelListService')
@@ -1180,19 +1180,19 @@ const lunomiChatIds = new Set([
 const lunomiFetcher: ModelFetcher = {
   match: (provider) => matchesPreset(provider, SystemProviderIds.lunomi),
   fetch: async (provider, signal) => {
-    const result = await listOpenAICompatibleModels(provider, formatApiHost(getBaseUrl(provider)), signal)
-    if (!hasStockLunomiEndpoints(provider)) return result
+    const routes = lunomiRoutes(provider)
+    const useChat = routes?.includes(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    const baseUrl = getBaseUrl(provider, useChat ? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS : undefined)
+    const result = await listOpenAICompatibleModels(provider, formatApiHost(baseUrl), signal)
+    if (!routes?.length) return result
     for (const model of result.models) {
-      if (model.apiModelId === 'eg2-web3-v2' || model.apiModelId === 'pplx-web3-v2') {
+      if (useChat && (model.apiModelId === 'eg2-web3-v2' || model.apiModelId === 'pplx-web3-v2')) {
+        model.capabilities = [MODEL_CAPABILITY.EMBEDDING]
         model.endpointTypes = [ENDPOINT_TYPE.OPENAI_EMBEDDINGS]
         continue
       }
       if (!model.apiModelId || !lunomiChatIds.has(model.apiModelId)) continue
-      model.endpointTypes = [
-        ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
-        ENDPOINT_TYPE.OPENAI_RESPONSES,
-        ENDPOINT_TYPE.ANTHROPIC_MESSAGES
-      ]
+      model.endpointTypes = [...routes]
     }
     return result
   }
