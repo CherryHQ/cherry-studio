@@ -4,6 +4,7 @@ import * as z from 'zod'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { getClientId } from '@main/utils/systemInfo'
 import { announcementPlainText } from '@shared/utils/announcementMarkdown'
 
 const logger = loggerService.withContext('OfficialAnnouncementService')
@@ -137,10 +138,12 @@ export class OfficialAnnouncementService extends BaseService {
         language,
         limit: String(PAGE_SIZE)
       }).toString()
+      const headers = { 'Client-Id': getClientId(), 'X-Announcement-Targeting': '1' }
       let offset = 0
       while (!controller.signal.aborted) {
         url.searchParams.set('offset', String(offset))
         const response = await net.fetch(url.toString(), {
+          headers,
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
         })
         if (!response.ok) throw new Error(`Announcement request failed with HTTP ${response.status}`)
