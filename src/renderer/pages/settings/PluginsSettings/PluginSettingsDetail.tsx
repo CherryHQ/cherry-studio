@@ -1,6 +1,7 @@
 import { useNavigate } from '@tanstack/react-router'
+import { debounce } from 'es-toolkit/compat'
 import { ArrowLeft, ChevronRight, ExternalLink, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
@@ -70,11 +71,24 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
         ? resolvedValue
         : ''
   )
-  const pendingTimerRef = useRef<number | null>(null)
-  const latestOnChangeRef = useRef(onChange)
-  latestOnChangeRef.current = onChange
+
+  const commitText = (raw: string) => {
+    if (field.type === 'number') {
+      const trimmed = raw.trim()
+      if (!trimmed) return
+      const parsed = Number(trimmed)
+      if (Number.isFinite(parsed) && parsed !== resolvedValue) onChange(parsed)
+    } else if (raw !== resolvedValue) {
+      onChange(raw)
+    }
+  }
+
+  const latestCommitTextRef = useRef(commitText)
+  latestCommitTextRef.current = commitText
+  const commitTextLater = useMemo(() => debounce((raw: string) => latestCommitTextRef.current(raw), 250), [])
 
   useEffect(() => {
+    commitTextLater.cancel()
     setDraft(
       field.type === 'number'
         ? typeof resolvedValue === 'number'
@@ -84,37 +98,20 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
           ? resolvedValue
           : ''
     )
-  }, [field.type, resolvedValue])
+  }, [field.type, resolvedValue, commitTextLater])
 
-  useEffect(
-    () => () => {
-      if (pendingTimerRef.current !== null) window.clearTimeout(pendingTimerRef.current)
-    },
-    []
-  )
-
-  const commitText = (raw: string) => {
-    if (pendingTimerRef.current !== null) {
-      window.clearTimeout(pendingTimerRef.current)
-      pendingTimerRef.current = null
+  useEffect(() => {
+    if (field.type !== 'string' && field.type !== 'number') return
+    window.addEventListener('beforeunload', commitTextLater.flush)
+    return () => {
+      window.removeEventListener('beforeunload', commitTextLater.flush)
+      commitTextLater.cancel()
     }
-    if (field.type === 'number') {
-      const trimmed = raw.trim()
-      if (!trimmed) return
-      const parsed = Number(trimmed)
-      if (Number.isFinite(parsed) && parsed !== resolvedValue) latestOnChangeRef.current(parsed)
-    } else if (raw !== resolvedValue) {
-      latestOnChangeRef.current(raw)
-    }
-  }
+  }, [field.type, commitTextLater])
 
   const scheduleCommitText = (raw: string) => {
+    commitTextLater(raw)
     setDraft(raw)
-    if (pendingTimerRef.current !== null) window.clearTimeout(pendingTimerRef.current)
-    pendingTimerRef.current = window.setTimeout(() => {
-      pendingTimerRef.current = null
-      commitText(raw)
-    }, 250)
   }
 
   return (
@@ -135,7 +132,7 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
             placeholder={field.placeholderKey ? t(field.placeholderKey) : undefined}
             value={draft}
             onChange={(event) => scheduleCommitText(event.target.value)}
-            onBlur={() => commitText(draft)}
+            onBlur={commitTextLater.flush}
           />
         )}
         {field.type === 'number' && (
@@ -144,7 +141,7 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
             className={cn('h-8 text-right text-sm tabular-nums', settingsControlClasses.compact)}
             value={draft}
             onChange={(event) => scheduleCommitText(event.target.value)}
-            onBlur={() => commitText(draft)}
+            onBlur={commitTextLater.flush}
           />
         )}
         {field.type === 'select' && (
