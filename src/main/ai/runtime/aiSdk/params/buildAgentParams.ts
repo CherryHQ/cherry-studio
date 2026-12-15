@@ -269,7 +269,9 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     const { providerParams } = customParameters
     const { reasoning_effort: effort, thinking } = providerParams
     if (typeof effort === 'string' && !effort.trim()) delete providerParams.reasoning_effort
-    if (isPlainObject(thinking) && thinking.type === undefined) delete providerParams.thinking
+    if (thinking === null || (isPlainObject(thinking) && thinking.type === undefined)) {
+      delete providerParams.thinking
+    }
   }
   customParameters.standardParams = filterStandardParams(customParameters.standardParams, model)
   const requestedMaxOutputTokens = resolveRequestedMaxOutputTokens(
