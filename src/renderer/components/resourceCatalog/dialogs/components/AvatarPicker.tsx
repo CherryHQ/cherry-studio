@@ -406,7 +406,7 @@ export function AvatarPicker({
                           onClick={() => onPresetSelect(resolvedPreset ?? DEFAULT_CHERRY_IP_OUTFIT, true, colorId)}
                           style={{ backgroundColor: colorMeta.swatch }}
                           className={cn(
-                            'size-6.5 cursor-pointer rounded-full transition-transform hover:scale-110',
+                            'size-6.5 cursor-pointer rounded-full border border-foreground/30 transition-transform hover:scale-110',
                             isColorSelected && 'ring-2 ring-foreground/65 ring-offset-2 ring-offset-background'
                           )}
                         />
