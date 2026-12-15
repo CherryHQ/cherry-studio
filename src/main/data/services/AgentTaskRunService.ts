@@ -14,6 +14,7 @@ import {
   desc,
   eq,
   gt,
+  gte,
   inArray,
   isNotNull,
   isNull,
@@ -41,7 +42,7 @@ import { notificationRecordTable } from '@data/db/schemas/notificationRecord'
 import type { DbOrTx } from '@data/db/types'
 import { jobService } from '@data/services/JobService'
 import { NOTIFICATION_RETENTION_MS } from '@data/services/NotificationRecordService'
-import type { AgentTaskRunAttention } from '@shared/data/api/schemas/agents'
+import type { AgentTaskRunAttention, TaskRecentOutcomes } from '@shared/data/api/schemas/agents'
 import {
   ACTIVE_AGENT_TASK_RUN_STATUSES,
   AGENT_TASK_RUN_COALESCED_REASON,
@@ -691,8 +692,8 @@ export class AgentTaskRunService {
   } {
     const db = application.get('DbService').getDb()
     const where = and(
-      options.filter === 'reported'
-        ? ne(agentTaskRunTable.report, 'none')
+      options.filter === 'completed'
+        ? eq(agentTaskRunTable.status, 'completed')
         : options.filter === 'problems'
           ? inArray(agentTaskRunTable.status, [...AGENT_TASK_RUN_PROBLEM_STATUSES])
           : undefined,
@@ -758,6 +759,26 @@ export class AgentTaskRunService {
       if (row.runId && targetIds.has(row.runId)) unread.add(row.runId)
     }
     return unread
+  }
+
+  /** Settled runs of a task fired at or after `since`, by outcome; a missed record counts every fire it covers. */
+  countOutcomesSince(taskId: string, since: number): TaskRecentOutcomes {
+    const rows = application
+      .get('DbService')
+      .getDb()
+      .select({
+        status: agentTaskRunTable.status,
+        total: count(),
+        fires: sql<number>`sum(coalesce(${agentTaskRunTable.missedCount}, 1))`
+      })
+      .from(agentTaskRunTable)
+      .where(and(eq(agentTaskRunTable.taskId, taskId), gte(agentTaskRunTable.scheduledAt, since)))
+      .groupBy(agentTaskRunTable.status)
+      .all()
+    const sum = (...statuses: AgentTaskRunRow['status'][]) =>
+      rows.reduce((total, row) => (statuses.includes(row.status) ? total + row.total : total), 0)
+    const missed = rows.find((row) => row.status === 'missed')?.fires ?? 0
+    return { completed: sum('completed'), failed: sum('failed', 'interrupted'), missed }
   }
 
   /** Unread reports per task, and the tasks with a run still queued or running with its start time, newest first. */

@@ -1,13 +1,6 @@
+import * as RovingFocusGroup from '@radix-ui/react-roving-focus'
 import type { TFunction } from 'i18next'
-import {
-  ArrowUpRight,
-  CircleCheck,
-  CircleDashed,
-  CircleStop,
-  CircleX,
-  type LucideIcon,
-  LoaderCircle
-} from 'lucide-react'
+import { CircleCheck, CircleDashed, CircleStop, CircleX, type LucideIcon, LoaderCircle } from 'lucide-react'
 import { type ReactNode, useEffect, useReducer, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -139,19 +132,23 @@ function TaskRunRow({
     return () => clearTimeout(timer)
   }, [focused])
 
-  return (
-    <div
-      ref={ref}
-      className={cn(
-        'flex items-start gap-2.5 rounded-lg px-2.5 py-2 transition-colors duration-700',
-        flash && 'bg-primary/10'
-      )}>
+  const open = conversationId
+    ? { label: t('scheduledTasks.run.viewConversation'), run: () => onViewConversation(run, conversationId) }
+    : run.sessionId
+      ? { label: t('scheduledTasks.run.viewProcess'), run: () => onViewProcess(run) }
+      : null
+  const content = (
+    <>
       <Icon
         aria-hidden
-        className={cn('mt-0.5 size-4 shrink-0', TONE_CLASS[status.tone], status.spin && 'motion-safe:animate-spin')}
+        className={cn(
+          'lucide-custom mt-0.5 size-4 shrink-0',
+          TONE_CLASS[status.tone],
+          status.spin && 'motion-safe:animate-spin'
+        )}
       />
-      <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-[13px] leading-5">
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-[13px] leading-5">
           <span className="tabular-nums">{clock(run.startedAt)}</span>
           {showTask && <span className="min-w-0 truncate font-medium">{run.taskName}</span>}
           {showTask && agentLabel && <span className="min-w-0 truncate text-muted-foreground">{agentLabel}</span>}
@@ -159,25 +156,31 @@ function TaskRunRow({
           {run.durationMs !== null && !running && (
             <span className="text-foreground-tertiary">{formatDuration(run.durationMs, t)}</span>
           )}
-        </div>
-        {detail && <p className="line-clamp-2 text-xs leading-5 text-muted-foreground">{detail}</p>}
-      </div>
+        </span>
+        {detail && <span className="line-clamp-2 text-xs leading-5 text-muted-foreground">{detail}</span>}
+      </span>
       {run.unread && (
         <span className="mt-2 size-1.5 shrink-0 rounded-full bg-primary">
           <span className="sr-only">{t('scheduledTasks.run.unread')}</span>
         </span>
       )}
-      {conversationId ? (
-        <Button variant="ghost" size="sm" className="shrink-0" onClick={() => onViewConversation(run, conversationId)}>
-          {t('scheduledTasks.run.viewConversation')}
-          <ArrowUpRight aria-hidden className="size-3" />
-        </Button>
-      ) : (
-        run.sessionId && (
-          <Button variant="ghost" size="sm" className="shrink-0" onClick={() => onViewProcess(run)}>
-            {t('scheduledTasks.run.viewProcess')}
+      {open && <span className="sr-only">{open.label}</span>}
+    </>
+  )
+
+  return (
+    <div ref={ref} className={cn('rounded-lg transition-colors duration-700', flash && 'bg-primary/10')}>
+      {open ? (
+        <RovingFocusGroup.Item asChild focusable>
+          <Button
+            variant="ghost"
+            className="h-auto w-full cursor-pointer items-start justify-start gap-2.5 whitespace-normal rounded-lg px-2.5 py-2 text-left font-normal hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover focus-visible:text-foreground"
+            onClick={open.run}>
+            {content}
           </Button>
-        )
+        </RovingFocusGroup.Item>
+      ) : (
+        <div className="flex items-start gap-2.5 px-2.5 py-2">{content}</div>
       )}
     </div>
   )
@@ -235,25 +238,28 @@ export function TaskRunList({
     if (days.at(-1)?.label === label) days.at(-1)!.runs.push(run)
     else days.push({ label, runs: [run] })
   }
+  // One tab stop for the whole list: arrow keys move between the runs that open something.
   return (
     <div className="flex flex-col gap-1">
-      {days.map((day) => (
-        <section key={day.label} aria-label={day.label}>
-          <h3 className="px-2.5 pt-3 pb-1 text-xs font-medium text-foreground-tertiary">{day.label}</h3>
-          {day.runs.map((run) => (
-            <TaskRunRow
-              key={run.id}
-              run={run}
-              task={tasks.get(run.scheduleId)}
-              agentLabel={agentLabels.get(run.agentId)}
-              showTask={showTask}
-              focused={run.id === focusRunId}
-              onViewConversation={onViewConversation}
-              onViewProcess={onViewProcess}
-            />
-          ))}
-        </section>
-      ))}
+      <RovingFocusGroup.Root orientation="vertical" className="flex flex-col gap-1 outline-none">
+        {days.map((day) => (
+          <section key={day.label} aria-label={day.label}>
+            <h3 className="px-2.5 pt-3 pb-1 text-xs font-medium text-foreground-tertiary">{day.label}</h3>
+            {day.runs.map((run) => (
+              <TaskRunRow
+                key={run.id}
+                run={run}
+                task={tasks.get(run.scheduleId)}
+                agentLabel={agentLabels.get(run.agentId)}
+                showTask={showTask}
+                focused={run.id === focusRunId}
+                onViewConversation={onViewConversation}
+                onViewProcess={onViewProcess}
+              />
+            ))}
+          </section>
+        ))}
+      </RovingFocusGroup.Root>
       {hasMore && (
         <Button variant="ghost" size="sm" className="self-start" disabled={loading} onClick={onLoadMore}>
           {t('scheduledTasks.recent.more')}

@@ -1419,6 +1419,9 @@ describe('MessageGroup', () => {
       expect(screen.queryByTestId('message-parts-content')).not.toBeInTheDocument()
       expect(within(marker).queryByText('agent.session_delivery.status.failed') !== null).toBe(failed)
 
+      // Multi-select mode takes clicks for selection.
+      if (multiSelect) return
+
       const trigger = within(marker).getByRole('button', { expanded: false })
       fireEvent.click(trigger)
       expect(trigger).toHaveAttribute('aria-expanded', 'true')

@@ -7,7 +7,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import en from '@renderer/i18n/locales/en-us.json'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import type { ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
+import type { ScheduledTaskDetail } from '@shared/data/api/schemas/agents'
 
 vi.unmock('@cherrystudio/ui')
 
@@ -24,7 +24,7 @@ beforeAll(async () => {
   await i18n.init({ lng: 'en', resources: { en: { translation: en } }, keySeparator: false })
 })
 
-function scheduledTask(overrides: Partial<ScheduledTaskListItem> = {}): ScheduledTaskListItem {
+function scheduledTask(overrides: Partial<ScheduledTaskDetail> = {}): ScheduledTaskDetail {
   return {
     id: 'task-1',
     agentId: 'agent-1',
@@ -43,11 +43,12 @@ function scheduledTask(overrides: Partial<ScheduledTaskListItem> = {}): Schedule
     createdAt: '2026-10-16T06:40:55.806Z',
     updatedAt: '2026-10-16T06:40:55.808Z',
     runSummary: null,
+    recentOutcomes: { completed: 0, failed: 0, missed: 0 },
     ...overrides
   }
 }
 
-function setTask(task: ScheduledTaskListItem) {
+function setTask(task: ScheduledTaskDetail) {
   MockUseDataApiUtils.mockQueryResult('/agent-tasks/:taskId', { data: task })
 }
 

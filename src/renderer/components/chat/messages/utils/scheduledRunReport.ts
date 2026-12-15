@@ -1,4 +1,3 @@
-import dayjs from 'dayjs'
 import type { TFunction } from 'i18next'
 
 import type { AgentSessionScheduledRun } from '@shared/ai/agentSessionDelivery'
@@ -37,7 +36,6 @@ export function formatScheduledRunReportLabel(
   senderSessionName?: string
 ): string {
   return t('agent.session_delivery.scheduled_run.label', {
-    task: run.taskName ?? (senderSessionName?.trim() || run.taskId),
-    time: dayjs(run.firedAt).format('MM/DD HH:mm')
+    task: run.taskName ?? (senderSessionName?.trim() || run.taskId)
   })
 }

@@ -31,6 +31,7 @@ import type {
   AgentTaskRunProcessStep,
   ListTasksQuery,
   ScheduledTaskEntity,
+  ScheduledTaskDetail,
   ScheduledTaskListItem,
   TaskRunLogEntity,
   TaskRunSummary
@@ -218,6 +219,8 @@ function deriveStatus(snapshot: JobScheduleSnapshot): ScheduledTaskEntity['statu
   if (!snapshot.enabled) return 'paused'
   return 'active'
 }
+
+const RECENT_OUTCOMES_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
 
 export class AgentTaskService {
   completeMissedRunTx(tx: DbOrTx, taskId: string, jobId: string, finishedAt: number, output: unknown): boolean {
@@ -408,10 +411,14 @@ export class AgentTaskService {
     return this.toScheduledTaskEntity(snapshot, agentSessionService.getByTaskScheduleId(snapshot.id)?.id ?? null)
   }
 
-  getTaskDetail(taskId: string): ScheduledTaskListItem | null {
+  getTaskDetail(taskId: string): ScheduledTaskDetail | null {
     const task = this.getTaskById(taskId)
     if (!task) return null
-    return { ...task, runSummary: this.getRunSummariesByScheduleIds([taskId]).get(taskId) ?? null }
+    return {
+      ...task,
+      runSummary: this.getRunSummariesByScheduleIds([taskId]).get(taskId) ?? null,
+      recentOutcomes: agentTaskRunService.countOutcomesSince(taskId, Date.now() - RECENT_OUTCOMES_WINDOW_MS)
+    }
   }
 
   /**

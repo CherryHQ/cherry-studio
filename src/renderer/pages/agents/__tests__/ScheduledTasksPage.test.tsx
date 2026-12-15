@@ -121,7 +121,9 @@ it('opens a report at its message and a failed run at its retained process', asy
 
   expect(screen.getByLabelText(i18next.t('scheduledTasks.recent.unread', { count: 2 }))).toHaveTextContent('2')
   expect(screen.getByText('Model request timed out')).toBeInTheDocument()
-  act(() => screen.getByRole('button', { name: i18next.t('scheduledTasks.run.viewConversation') }).click())
+  act(() =>
+    screen.getByRole('button', { name: new RegExp(`${i18next.t('scheduledTasks.run.viewConversation')}$`) }).click()
+  )
   await waitFor(() =>
     expect(window.api.ipcApi.request).toHaveBeenCalledWith('navigation.focus_or_open_conversation', {
       target: { conversationType: 'agent', conversationId: 'conv' },
@@ -134,7 +136,7 @@ it('opens a report at its message and a failed run at its retained process', asy
     contextReason: null,
     steps: [{ kind: 'tool', name: 'web_search', input: '{"query":"AI news"}', failed: false }]
   })
-  act(() => screen.getByRole('button', { name: i18next.t('scheduledTasks.run.viewProcess') }).click())
+  act(() => screen.getByRole('button', { name: new RegExp(`${i18next.t('scheduledTasks.run.viewProcess')}$`) }).click())
   const dialog = await screen.findByRole('dialog')
   expect(within(dialog).getByText('web_search {"query":"AI news"}')).toBeInTheDocument()
   expect(within(dialog).getByText('Model request timed out')).toBeInTheDocument()
@@ -164,7 +166,7 @@ it('follows a running run in its process dialog until it settles', async () => {
   const processPolling = () =>
     mockUseQuery.mock.calls.filter(([path]) => path === '/agent-task-runs/:runId/process').at(-1)?.[1]?.swrOptions
       ?.refreshInterval
-  act(() => screen.getByRole('button', { name: i18next.t('scheduledTasks.run.viewProcess') }).click())
+  act(() => screen.getByRole('button', { name: new RegExp(`${i18next.t('scheduledTasks.run.viewProcess')}$`) }).click())
   const dialog = await screen.findByRole('dialog')
   expect(processPolling()).toBe(3000)
 

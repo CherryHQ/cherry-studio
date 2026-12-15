@@ -230,6 +230,9 @@ export type TaskRunSummary =
   | { status: 'running' }
   | { status: 'completed' | 'failed' | 'cancelled' | 'skipped'; finishedAt: string }
 export type ScheduledTaskListItem = ScheduledTaskEntity & { runSummary: TaskRunSummary | null }
+/** Settled runs fired in the last 7 days, by outcome; `failed` includes interrupted runs, `missed` counts missed fires. */
+export type TaskRecentOutcomes = { completed: number; failed: number; missed: number }
+export type ScheduledTaskDetail = ScheduledTaskListItem & { recentOutcomes: TaskRecentOutcomes }
 
 export const TaskRunLogEntitySchema = z.strictObject({
   id: z.string(),
@@ -462,7 +465,7 @@ export type AgentSchemas = {
   '/agent-tasks/:taskId': {
     GET: {
       params: { taskId: string }
-      response: ScheduledTaskListItem
+      response: ScheduledTaskDetail
     }
   }
 

@@ -41,7 +41,7 @@ describe('archiving a bound conversation', () => {
     const result = open()
 
     expect(await screen.findByRole('dialog', { name: 'Archive “Inbox”?' })).toBeInTheDocument()
-    expect(screen.getByText(/Scheduled task “Daily digest” reports to this conversation/)).toBeInTheDocument()
+    expect(screen.getByText(/This conversation is bound to scheduled task “Daily digest”/)).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: 'Also delete this scheduled task' })).not.toBeChecked()
 
     await user.click(screen.getByRole('button', { name: 'Cancel' }))

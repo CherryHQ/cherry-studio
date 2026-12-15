@@ -25,6 +25,7 @@ import {
   DialogHeader,
   DialogTitle,
   Field,
+  FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
@@ -33,7 +34,6 @@ import {
   InputGroupAddon,
   InputGroupInput,
   InputGroupText,
-  ItemDescription,
   RadioGroup,
   RadioGroupItem,
   RowFlex,
@@ -514,7 +514,7 @@ const TaskRunModeField: FC<{
       {value && agentType === 'local' && (
         <Alert type="warning" showIcon description={t('agent.tasks.runMode.forkUnsupported')} />
       )}
-      <ItemDescription>{t('agent.tasks.runMode.hint')}</ItemDescription>
+      <FieldDescription>{t('agent.tasks.runMode.hint')}</FieldDescription>
     </Field>
   )
 }
