@@ -9,7 +9,6 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import { agentSessionHandlers } from '@data/api/handlers/agentSessions'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
@@ -19,6 +18,7 @@ import { terminalConversationId } from '@main/services/terminal/contracts'
 import type { IpcContext } from '@shared/ipc/types'
 import { GHOSTTY_KEY_CODES } from '@shared/types/terminal'
 
+import { aiHandlers } from '../ai'
 import { terminalHandlers } from '../terminal'
 
 describe.skipIf(process.platform === 'win32')('terminal IPC with native scopes', { tags: ['native/macos'] }, () => {
@@ -86,6 +86,15 @@ describe.skipIf(process.platform === 'win32')('terminal IPC with native scopes',
     })
     expect(await terminalHandlers['terminal.cleanup.status']({}, owner)).toMatchObject({ count: 1 })
   })
+  it('rejects background sessions before switching workspaces', async () => {
+    const background = agentSessionService.create(
+      { agentId: 'terminal-agent', name: 'background', workspace: { type: 'system' } },
+      'background'
+    )
+    await expect(
+      aiHandlers['ai.agent.session.workspace.set']({ sessionId: background.id, workspace: { type: 'system' } }, owner)
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' })
+  })
   it('switches workspace while preserving the old terminal and protecting both resource scopes', async () => {
     expect(existsSync(session.workspace.path)).toBe(false)
     const terminal = await open()
@@ -95,10 +104,10 @@ describe.skipIf(process.platform === 'win32')('terminal IPC with native scopes',
     mkdirSync(otherPath)
     const other = agentWorkspaceService.findOrCreateByPath(otherPath)
     const change = () =>
-      agentSessionHandlers['/agent-sessions/:sessionId/workspace'].PUT({
-        params: { sessionId: session.id },
-        body: { type: 'user', workspaceId: other.id }
-      })
+      aiHandlers['ai.agent.session.workspace.set'](
+        { sessionId: session.id, workspace: { type: 'user', workspaceId: other.id } },
+        owner
+      )
     await vi.waitFor(() =>
       expect(service.list(terminalConversationId.parse(session.id))[0]?.shellFacts?.kind).toBe('prompt')
     )

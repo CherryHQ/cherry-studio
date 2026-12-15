@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -8,6 +8,7 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import * as workspaceStorage from '@main/ai/agents/agentWorkspaceStorage'
 import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { BaseService } from '@main/core/lifecycle'
 import * as shellEnv from '@main/utils/shellEnv'
@@ -46,6 +47,7 @@ let starting: Promise<void> | undefined
 let stopping: Promise<void> | undefined
 let rejectNextAdmissionBarrier: boolean
 let binding: Promise<void> | undefined
+let withholdFrames = false
 let loseStart = false
 let stopRequests: number
 let faults: Map<string, () => void>
@@ -66,6 +68,7 @@ beforeEach(async () => {
   stopping = undefined
   rejectNextAdmissionBarrier = false
   binding = undefined
+  withholdFrames = false
   loseStart = false
   stopRequests = 0
   faults = new Map()
@@ -158,6 +161,7 @@ beforeEach(async () => {
               logger,
               input: (async function* () {})(),
               write: async (frame) => {
+                if (withholdFrames) return
                 queue.push(frame)
                 changed.resolve()
               }
@@ -207,6 +211,12 @@ afterEach(async () => {
 })
 
 describe.skipIf(process.platform === 'win32')('TerminalService native Host', { tags: ['native/macos'] }, () => {
+  it('does not consume terminal capacity for workspace-only conversations', async () => {
+    for (let i = 0; i <= 1024; i++) {
+      expect(await service.changeWorkspace('unused-' + i, () => i)).toBe(i)
+    }
+  })
+
   it('fences an old launch after a workspace change without stopping retained work', async () => {
     const lease = await service.attachRuntime({ conversationId: 'workspace', contextId: 'agent', bindingId: 'binding' })
     const running = await service.start({
@@ -313,6 +323,28 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     await closing
     expect(service.hasActiveResources('preparing')).toBe(false)
     expect(created).toEqual([])
+  })
+
+  it('keeps the launch receipt when only the preparation journal release fails', async () => {
+    const sync = workspaceStorage.syncWorkspaceStorageDirectory
+    const checkpoint = vi
+      .spyOn(workspaceStorage, 'syncWorkspaceStorageDirectory')
+      .mockImplementation(async (directory) => {
+        const records = JSON.parse(await readFile(path.join(storageRoot, 'workspace-usage.json'), 'utf8'))
+        if (records.length === 1 && records[0].owner.kind === 'terminal') throw new Error('disk full')
+        await sync(directory)
+      })
+    try {
+      const receipt = await service.createUserTerminal('receipt', root, 'bash', 'launch', 0, async () => {})
+      expect(receipt).toMatchObject({ kind: 'resource', resource: { control: { kind: 'user' } } })
+      const [pending] = await storage.listUnconfirmedUsage('receipt')
+      expect(pending.owner.kind).toBe('preparation')
+      checkpoint.mockRestore()
+      expect(await storage.retryUsageJournal(pending.id)).toBe(true)
+      expect(service.list(terminalConversationId.parse('receipt'))).toHaveLength(1)
+    } finally {
+      checkpoint.mockRestore()
+    }
   })
 
   it('preserves the configured user shell and toolchain environment', async () => {
@@ -815,7 +847,11 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     expect(state.retention).toEqual({ kind: 'session' })
     expect(state.process.kind).toBe('running')
     expect(state.control).toEqual({ kind: 'unassigned' })
+    withholdFrames = true
     expect((await service.closeConversation(lease.conversationId))[0].cleanup).toBe('confirmed')
+    await vi.waitFor(async () =>
+      expect(JSON.parse(await readFile(path.join(storageRoot, 'workspace-usage.json'), 'utf8'))).toEqual([])
+    )
     expect(service.list(terminalConversationId.parse('missing'))).toEqual([])
   })
 

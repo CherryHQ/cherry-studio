@@ -136,6 +136,20 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     }
   })
 
+  it('rejects a same-workspace request once the conversation has messages', async () => {
+    insertAgentSessionMessages(dbh.db, {
+      parentId: seedSessionRoot(dbh.db, 'system'),
+      id: 'existing-message',
+      sessionId: 'system',
+      role: 'assistant',
+      data: { parts: [{ type: 'text', text: 'Existing message' }] },
+      status: 'success'
+    })
+    await expect(lifecycle.setSessionWorkspace('system', { type: 'system' })).rejects.toMatchObject({
+      code: 'INVALID_OPERATION'
+    })
+  })
+
   it('finishes the retained runtime before confirming a failed journal release', async () => {
     const storage = agentWorkspaceStorageService
     const id = await storage.acquireUsage({
