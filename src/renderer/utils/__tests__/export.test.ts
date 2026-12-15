@@ -528,6 +528,35 @@ describe('export', () => {
 })
 
 describe('processCitations', () => {
+  test.each(['normalize', 'remove'] as const)('preserves paired tildes inside <pre> in %s mode', (mode) => {
+    const block = '<pre>\n~~~\nconst value = items[1]\n~~~\n</pre>'
+    expect(processCitations(block + '\nBody reference [3].', mode)).toBe(
+      block + (mode === 'normalize' ? '\nBody reference [^3].' : '\nBody reference .')
+    )
+  })
+
+  test('preserves spaces and unmatched tildes inside attributed <PRE>', () => {
+    const block = '<PRE class="code">\n~~~\nconst value  =  items[1]\n</PRE>'
+    const input = block + '\n\nBody reference [3].'
+    expect(processCitations(input, 'normalize')).toBe(block + '\n\nBody reference [^3].')
+    expect(processCitations(input, 'remove')).toBe(block + '\n\nBody reference .')
+  })
+
+  test('preserves a nested <pre> while processing list citations', () => {
+    const block = '\n   <pre>\n   const value = items[2]\n   </pre>\n'
+    const input = '1. Run [1]:' + block + '2. Done [3].'
+    expect(processCitations(input, 'normalize')).toBe('1. Run [^1]:' + block + '2. Done [^3].')
+    expect(processCitations(input, 'remove')).toBe('1. Run :' + block + '2. Done .')
+  })
+
+  test.each([
+    ['<prefix>\ntext [1]\n</prefix>\nBody [3].', '<prefix>\ntext [^1]\n</prefix>\nBody [^3].'],
+    ['<div>\nText [1].\n</div>\nBody [3].', '<div>\nText [^1].\n</div>\nBody [^3].'],
+    ['Intro [1] <pre>a[2]</pre> outro [3].', 'Intro [^1] <pre>a[^2]</pre> outro [^3].']
+  ])('processes prose citations in ordinary or inline HTML: %s', (input, expected) => {
+    expect(processCitations(input, 'normalize')).toBe(expected)
+  })
+
   // Tests for 'remove' mode
   test('should remove basic citation format [<sup data-citation="...">...</sup>](...)', () => {
     const input = "This is a test with a citation [<sup data-citation='test'>1</sup>](http://example.com)"

@@ -42,18 +42,26 @@ export function getTitleFromString(str: string, length: number = 80): string {
   return title
 }
 
-interface MarkdownSegment {
+export interface MarkdownSegment {
   text: string
   isCode: boolean
 }
 
+const FLOW_HTML_PARENTS = new Set(['root', 'blockquote', 'listItem'])
+const PRE_BLOCK_START_REGEX = /^[ \t]*<pre(?=[\s>]|$)/i
 const markdownParser = unified().use(remarkParse).freeze()
 
 function splitMarkdownCodeBlocks(content: string): MarkdownSegment[] {
   const segments: MarkdownSegment[] = []
   let cursor = 0
 
-  visit(markdownParser.parse(content), 'code', ({ position }) => {
+  visit(markdownParser.parse(content), ['code', 'html'], (node, _index, parent) => {
+    if (
+      node.type === 'html' &&
+      (!parent || !FLOW_HTML_PARENTS.has(parent.type) || !PRE_BLOCK_START_REGEX.test(node.value))
+    )
+      return
+    const { position } = node
     if (!position) return
     const { start, end } = position
     if (typeof start.offset !== 'number' || typeof end.offset !== 'number') return
@@ -73,6 +81,20 @@ function splitMarkdownCodeBlocks(content: string): MarkdownSegment[] {
   return segments
 }
 
+export function mapMarkdownProseBlocks<T extends { contents: string[] }>(
+  content: string,
+  transform: (proseParts: string[]) => T
+): Omit<T, 'contents'> & { content: string; segments: MarkdownSegment[] } {
+  const segments = splitMarkdownCodeBlocks(content)
+  const proseParts = segments.filter((segment) => !segment.isCode).map((segment) => segment.text)
+  const { contents: resolvedProse, ...rest } = transform(proseParts)
+  let proseIndex = 0
+  const resolvedSegments: MarkdownSegment[] = segments.map((segment) =>
+    segment.isCode ? segment : { text: resolvedProse[proseIndex++] ?? '', isCode: false }
+  )
+  return { ...rest, content: resolvedSegments.map((segment) => segment.text).join(''), segments: resolvedSegments }
+}
+
 /**
  * 处理文本中的引用标记
  * @param content 原始文本内容
@@ -84,7 +106,14 @@ export const processCitations = (
   mode: 'remove' | 'normalize' = 'remove',
   formatFootnoteLabel: (num: string) => string = (num) => num
 ): string => {
-  const segments = splitMarkdownCodeBlocks(content)
+  return processCitationSegments(splitMarkdownCodeBlocks(content), mode, formatFootnoteLabel)
+}
+
+export const processCitationSegments = (
+  segments: readonly MarkdownSegment[],
+  mode: 'remove' | 'normalize' = 'remove',
+  formatFootnoteLabel: (num: string) => string = (num) => num
+): string => {
   const processedParts = segments.map(({ text: part, isCode }) => {
     if (isCode) {
       return part

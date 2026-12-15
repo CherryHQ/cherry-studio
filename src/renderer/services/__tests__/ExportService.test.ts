@@ -95,6 +95,7 @@ vi.mock('@renderer/utils/message/find', async (importOriginal) => ({
   // `[cite:id]` resolution is the behaviour under test in the tool-part cases below,
   // so keep the real implementation rather than restating it as a mock.
   getToolCitationExport: (await importOriginal<typeof MessageFind>()).getToolCitationExport,
+  getToolCitationExportParts: (await importOriginal<typeof MessageFind>()).getToolCitationExportParts,
   // Provide type safety for mocked message
   getMainTextContent: vi.fn((message: Message & { _fullBlocks?: MessageBlock[]; parts?: any[] }) => {
     if (message.parts?.length) {
@@ -754,6 +755,63 @@ describe('ExportService', () => {
 
       expect(markdown).not.toContain('[cite:')
       expect(markdown).toContain('[^1]: One.md')
+    })
+
+    function withSources(text: string) {
+      return createExportView([
+        { type: 'source-url', sourceId: 'citation-0', url: 'https://source-one.example', title: 'Source One' },
+        { type: 'source-url', sourceId: 'citation-1', url: 'https://source-two.example', title: 'Source Two' },
+        { type: 'text', text }
+      ])
+    }
+
+    const indented = '    const value = items[2]\n\nSee reference [1].'
+
+    it('numbers only prose sources after indented code', async () => {
+      const markdown = await messageToMarkdown(withSources(indented))
+      expect(markdown).toContain('\n\n    const value = items[2]\n\nSee reference [^1].')
+      expect(markdown).toContain('[^1]: [Source One](https://source-one.example)')
+      expect(markdown).not.toContain('Source Two')
+      expect(markdown).not.toContain('source-two.example')
+      expect(markdown).not.toContain('[^2]')
+    })
+
+    it('preserves indented subscripts when excluding sources', async () => {
+      const markdown = await messageToMarkdown(withSources(indented), true)
+      expect(markdown).toContain('\n\n    const value = items[2]\n\nSee reference .')
+      expect(markdown).not.toContain('source-one.example')
+      expect(markdown).not.toContain('source-two.example')
+    })
+
+    it('preserves indented subscripts when standardization is disabled', async () => {
+      await preferenceService.set('data.export.markdown.standardize_citations', false)
+      try {
+        const markdown = await messageToMarkdown(withSources(indented))
+        expect(markdown).toContain('\n\n    const value = items[2]\n\nSee reference [1].')
+        expect(markdown).toContain('[1] [Source One](https://source-one.example)')
+        expect(markdown).not.toContain('Source Two')
+      } finally {
+        await preferenceService.set('data.export.markdown.standardize_citations', true)
+      }
+    })
+
+    it('shares source numbering and deduplicates definitions across code blocks', async () => {
+      const message = withSources('First [2].\n\n    const value = items[1]\n\nThen [1] and [2].')
+      const markdown = await messageToMarkdown(message)
+      expect(markdown).toContain('\n\nFirst [^1].\n\n    const value = items[1]\n\nThen [^2] and [^1].')
+      expect(markdown.split('[^1]: [Source Two](https://source-two.example)')).toHaveLength(2)
+      expect(markdown.split('[^2]: [Source One](https://source-one.example)')).toHaveLength(2)
+    })
+
+    it('ignores source numbers inside <pre> in both citation modes', async () => {
+      const block = '<pre>\n~~~\nconst value = items[2]\n~~~\n</pre>'
+      const message = withSources(block + '\nBody reference [1].')
+      const markdown = await messageToMarkdown(message)
+      expect(markdown).toContain(block + '\nBody reference [^1].')
+      expect(markdown).toContain('[^1]: [Source One](https://source-one.example)')
+      expect(markdown).not.toContain('Source Two')
+      expect(markdown).not.toContain('source-two.example')
+      expect(await messageToMarkdown(message, true)).toContain(block + '\nBody reference .')
     })
 
     it('preserves leading indented code and processes the following paragraph in both citation modes', async () => {

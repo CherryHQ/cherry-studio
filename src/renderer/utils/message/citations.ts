@@ -567,27 +567,39 @@ export function resolveCitationMarkers(content: string, citations: MessageCitati
  * Rendering drops unresolved ids too (`mapCitationMarksToTags`), so screen,
  * export and clipboard agree that the internal id never reaches the user.
  */
+export function toExportableCitationParts(
+  contents: readonly string[],
+  parts: readonly CherryMessagePart[],
+  priorParts: readonly CherryMessagePart[] = EMPTY_PARTS
+): { contents: string[]; cited: Citation[] } {
+  if (contents.length === 0) return { contents: [], cited: [] }
+
+  // Earlier turns only answer ids own parts do not mint, so fold them only on an unresolved
+  // marker: eager folding made a whole-topic export quadratic in the number of search calls.
+  let resolutions = resolveCitationMarkerParts(contents, resolveMessageCitations(parts))
+  if (priorParts.length > 0 && resolutions.some(hasUnresolvedMarker)) {
+    resolutions = resolveCitationMarkerParts(contents, resolveMessageCitations(parts, priorParts))
+  }
+  const cited = new Set<Citation>()
+  const exportedContents = resolutions.map(({ content: resolved, byMarker, cited: partCited }) => {
+    for (const citation of partCited) cited.add(citation)
+    return mapMarkdownOutsideCode(resolved, (text) =>
+      text.replace(CITATION_MARKER_PATTERN, (_match, space: string, id: string) => {
+        const citation = byMarker.get(id)
+        return citation ? `${space}[${citation.number}]` : ''
+      })
+    )
+  })
+  return { contents: exportedContents, cited: Array.from(cited) }
+}
+
 export function toExportableCitations(
   content: string,
   parts: readonly CherryMessagePart[],
   priorParts: readonly CherryMessagePart[] = EMPTY_PARTS
 ): { content: string; cited: Citation[] } {
-  // Earlier turns only answer ids own parts do not mint, so fold them only on an unresolved
-  // marker: eager folding made a whole-topic export quadratic in the number of search calls.
-  let resolution = resolveCitationMarkers(content, resolveMessageCitations(parts))
-  if (priorParts.length > 0 && hasUnresolvedMarker(resolution)) {
-    resolution = resolveCitationMarkers(content, resolveMessageCitations(parts, priorParts))
-  }
-  const { content: resolved, byMarker, cited } = resolution
-  return {
-    content: mapMarkdownOutsideCode(resolved, (text) =>
-      text.replace(CITATION_MARKER_PATTERN, (_match, space: string, id: string) => {
-        const citation = byMarker.get(id)
-        return citation ? `${space}[${citation.number}]` : ''
-      })
-    ),
-    cited
-  }
+  const { contents, cited } = toExportableCitationParts([content], parts, priorParts)
+  return { content: contents[0], cited }
 }
 
 function hasUnresolvedMarker({ content, byMarker }: ResolvedCitationMarkers): boolean {
