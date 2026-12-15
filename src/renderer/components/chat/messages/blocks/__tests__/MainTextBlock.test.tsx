@@ -1131,6 +1131,22 @@ Hidden answer
       expect(openCitationsPanel).toHaveBeenCalledWith({ citations })
     })
 
+    it('removes a citation-only emphasis line while keeping the sources footer', () => {
+      mockRenderConfig.showCitationMarkers = false
+      const citations: Citation[] = [
+        { number: 1, url: 'https://example.com', title: 'Source title', content: 'Evidence' }
+      ]
+      renderMainTextBlock({
+        content: 'Claim.\n\n**[cite:abc-1][cite:def-3]**\n\n**Still emphasized.**',
+        role: 'assistant',
+        citations,
+        citationReferences: [{ citationBlockSource: WEB_SEARCH_SOURCE.OPENAI }]
+      })
+      expect(getRenderedMarkdown()).toHaveAttribute('data-content', 'Claim.\n\n\n\n**Still emphasized.**')
+      fireEvent.click(screen.getByRole('button', { name: /message.citation/ }))
+      expect(openCitationsPanel).toHaveBeenCalledWith({ citations })
+    })
+
     it('keeps a literal [cite:id] typed by the user', () => {
       mockRenderConfig.renderInputMessageAsMarkdown = true
       renderMainTextBlock({ content: 'What does [cite:2598d0ab-1] mean?', role: 'user' })
