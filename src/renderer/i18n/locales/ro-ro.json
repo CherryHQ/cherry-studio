@@ -6369,6 +6369,8 @@
   "settings.provider.basic_auth.user_name.label": "Nume utilizator",
   "settings.provider.basic_auth.user_name.tip": "Lasă gol pentru a dezactiva",
   "settings.provider.billing.add_period": "Adăugați interval",
+  "settings.provider.billing.cache_write_one_hour": "1 oră",
+  "settings.provider.billing.cache_write_short_term": "Termen scurt",
   "settings.provider.billing.cn_weekdays": "Aplică intervalele de luni până vineri",
   "settings.provider.billing.default_multiplier": "Multiplicator implicit",
   "settings.provider.billing.description": "Configurați estimările locale pentru acest grup de furnizori. Modificările se aplică doar apelurilor viitoare.",

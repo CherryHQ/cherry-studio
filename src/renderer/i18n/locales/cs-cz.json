@@ -6369,6 +6369,8 @@
   "settings.provider.basic_auth.user_name.label": "Uživatelské jméno",
   "settings.provider.basic_auth.user_name.tip": "Ponechte prázdné pro vypnutí",
   "settings.provider.billing.add_period": "Přidat období",
+  "settings.provider.billing.cache_write_one_hour": "1 hodina",
+  "settings.provider.billing.cache_write_short_term": "Krátkodobé",
   "settings.provider.billing.cn_weekdays": "Použít období pondělí–pátek",
   "settings.provider.billing.default_multiplier": "Výchozí násobitel",
   "settings.provider.billing.description": "Nastavte lokální odhad nákladů pro tuto skupinu poskytovatelů. Změny se použijí pouze pro budoucí volání.",

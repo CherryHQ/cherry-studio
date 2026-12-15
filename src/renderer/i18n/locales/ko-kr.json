@@ -6365,6 +6365,8 @@
   "settings.provider.basic_auth.user_name.label": "사용자 이름",
   "settings.provider.basic_auth.user_name.tip": "비워 두면 비활성화됩니다",
   "settings.provider.billing.add_period": "시간대 추가",
+  "settings.provider.billing.cache_write_one_hour": "1시간",
+  "settings.provider.billing.cache_write_short_term": "단기",
   "settings.provider.billing.cn_weekdays": "월요일~금요일에 시간대 적용",
   "settings.provider.billing.default_multiplier": "기본 배율",
   "settings.provider.billing.description": "이 제공자 그룹의 로컬 비용 추정을 설정합니다. 변경 사항은 이후 호출에만 적용됩니다.",

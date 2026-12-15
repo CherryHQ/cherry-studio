@@ -6365,6 +6365,8 @@
   "settings.provider.basic_auth.user_name.label": "Nome de utilizador",
   "settings.provider.basic_auth.user_name.tip": "Deixe em branco para desativar",
   "settings.provider.billing.add_period": "Adicionar período",
+  "settings.provider.billing.cache_write_one_hour": "1 hora",
+  "settings.provider.billing.cache_write_short_term": "Curta duração",
   "settings.provider.billing.cn_weekdays": "Aplicar períodos de segunda a sexta",
   "settings.provider.billing.default_multiplier": "Multiplicador predefinido",
   "settings.provider.billing.description": "Configure estimativas locais para este grupo de fornecedores. As alterações aplicam-se apenas a chamadas futuras.",
