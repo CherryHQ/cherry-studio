@@ -20,7 +20,11 @@ import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
 import { resolveEffectiveEndpoint } from '../endpoint'
 import { DEFAULT_VERTEX_MODEL_PUBLISHERS } from '../listModels/vertex'
-import { AIHubMixModelsResponseSchema, OpenAIModelsResponseSchema } from '../listModelsSchemas'
+import {
+  AIHubMixModelsResponseSchema,
+  OpenAIModelsResponseSchema,
+  TrustedRouterModelsResponseSchema
+} from '../listModelsSchemas'
 
 // The fetchers resolve the rotated API key (and, for Vertex, the iam-gcp auth
 // config + signed auth headers) off main-process singletons, then perform the
@@ -58,9 +62,12 @@ vi.mock('@main/data/services/ProviderRegistryService', async (importOriginal) =>
     providerRegistryService: {
       resolveModel: actual.providerRegistryService.resolveModel.bind(actual.providerRegistryService),
       isRegistryProvider: isRegistryProviderMock,
-      getProviderPreset: () => ({
+      getProviderPreset: (providerId?: string) => ({
         endpointConfigs: {
-          'openai-chat-completions': { baseUrl: 'https://router.huggingface.co/v1' }
+          'openai-chat-completions': {
+            baseUrl:
+              providerId === 'trustedrouter' ? 'https://api.trustedrouter.com/v1' : 'https://router.huggingface.co/v1'
+          }
         }
       })
     }
@@ -342,6 +349,9 @@ describe('listModels — TokenDance protocol routing', () => {
 })
 
 describe('listModels — TrustedRouter text-output filter', () => {
+  // `mergeEndpointConfigs` keeps the preset's absolute `modelsApiUrls.default`
+  // even when a duplicated provider points its base URL at a user proxy, so
+  // the fixture always carries the registry URL like production runtime state.
   function makeTrustedRouterProvider(id = 'trustedrouter', baseUrl = 'https://api.trustedrouter.com/v1') {
     return makeProvider({
       id,
@@ -350,9 +360,7 @@ describe('listModels — TrustedRouter text-output filter', () => {
       endpointConfigs: {
         [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
           baseUrl,
-          ...(baseUrl === 'https://api.trustedrouter.com/v1'
-            ? { modelsApiUrls: { default: 'https://api.trustedrouter.com/v1/models?output_modalities=text' } }
-            : {})
+          modelsApiUrls: { default: 'https://api.trustedrouter.com/v1/models?output_modalities=text' }
         }
       }
     })
@@ -365,15 +373,25 @@ describe('listModels — TrustedRouter text-output filter', () => {
           {
             id: 'trustedrouter/auto',
             name: 'TrustedRouter Auto',
-            architecture: { modality: 'text+image->text', output_modalities: ['text'] }
+            architecture: { modality: 'text+image->text', output_modalities: ['text'] },
+            trustedrouter: { supports_chat: true }
           },
           {
             id: 'lightricks/ltx-2.3',
             name: 'Lightricks LTX 2.3',
-            architecture: { modality: 'text+image->video', output_modalities: ['video'] }
+            architecture: { modality: 'text+image->video', output_modalities: ['video'] },
+            trustedrouter: { supports_chat: false }
           },
-          { id: 'qwen/qwen3-embedding-8b', architecture: { output_modalities: ['embeddings'] } },
-          { id: 'openai/gpt-5', architecture: { output_modalities: ['text'] } },
+          {
+            id: 'qwen/qwen3-embedding-8b',
+            architecture: { output_modalities: ['embeddings'] },
+            trustedrouter: { supports_chat: false }
+          },
+          {
+            id: 'openai/gpt-5',
+            architecture: { output_modalities: ['text'] },
+            trustedrouter: { supports_chat: true }
+          },
           { id: 'vendor/plain-text-model' }
         ]
       }
@@ -392,15 +410,44 @@ describe('listModels — TrustedRouter text-output filter', () => {
     expect(call.url).toBe('https://api.trustedrouter.com/v1/models?output_modalities=text')
   })
 
+  it('drops text-output tool models without chat support (e.g. deepseek/fetch)', async () => {
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: {
+        data: [
+          {
+            id: 'deepseek/fetch',
+            architecture: { modality: 'text->text', output_modalities: ['text'] },
+            trustedrouter: { supports_chat: false }
+          },
+          {
+            id: 'trustedrouter/auto',
+            architecture: { output_modalities: ['text'] },
+            trustedrouter: { supports_chat: true }
+          },
+          { id: 'vendor/plain-text-model' }
+        ]
+      }
+    })
+
+    const { models } = await listModels(makeTrustedRouterProvider())
+
+    expect(models.map((model) => model.apiModelId)).toEqual(['trustedrouter/auto', 'vendor/plain-text-model'])
+  })
+
   it('uses the TrustedRouter fetcher for copied providers, deriving the filtered URL from a custom base URL', async () => {
     aiSdkGetFromApiMock.mockResolvedValue({
       value: {
         data: [
           {
             id: 'lightricks/ltx-2.3',
-            architecture: { modality: 'text+image->video', output_modalities: ['video'] }
+            architecture: { modality: 'text+image->video', output_modalities: ['video'] },
+            trustedrouter: { supports_chat: false }
           },
-          { id: 'trustedrouter/auto', architecture: { output_modalities: ['text'] } }
+          {
+            id: 'trustedrouter/auto',
+            architecture: { output_modalities: ['text'] },
+            trustedrouter: { supports_chat: true }
+          }
         ]
       }
     })
@@ -411,8 +458,33 @@ describe('listModels — TrustedRouter text-output filter', () => {
 
     expect(models.map((model) => model.apiModelId)).toEqual(['trustedrouter/auto'])
 
+    // REGRESSION: the copied row still carries the registry's absolute
+    // modelsApiUrls.default, but discovery must hit the proxy host so the
+    // proxy-specific key is never sent to api.trustedrouter.com.
     const call = aiSdkGetFromApiMock.mock.calls[0][0] as { url: string }
     expect(call.url).toBe('https://proxy.example/v1/models?output_modalities=text')
+  })
+
+  it('parses the raw TrustedRouter catalog through the response schema (architecture + supports_chat)', async () => {
+    const raw = {
+      data: [
+        {
+          id: 'trustedrouter/auto',
+          architecture: { modality: 'text+image->text', output_modalities: ['text'] },
+          trustedrouter: { supports_chat: true }
+        },
+        {
+          id: 'deepseek/fetch',
+          architecture: { modality: 'text->text', output_modalities: ['text'] },
+          trustedrouter: { supports_chat: false }
+        },
+        { id: 'broken-row', architecture: { output_modalities: 'text' } }
+      ]
+    }
+    const parsed = TrustedRouterModelsResponseSchema.parse(raw)
+    expect(parsed.data.map((m) => m.id)).toEqual(['trustedrouter/auto', 'deepseek/fetch'])
+    expect(parsed.skippedModelCount).toBe(1)
+    expect(parsed.data[0].trustedrouter?.supports_chat).toBe(true)
   })
 })
 

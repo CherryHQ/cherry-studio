@@ -1197,13 +1197,29 @@ const poeFetcher: ModelFetcher = {
 // and excludes e.g. the video-only `lightricks/ltx-2.3`) and drops any entry
 // whose declared output modalities still exclude text — a proxy that ignores
 // the query must not resurrect non-chat rows into the generic importer, which
-// would otherwise present them as chat models.
+// would otherwise present them as chat models. `output_modalities=text` still
+// returns tool/embedding rows (e.g. `deepseek/fetch` with `supports_chat:false`
+// on `/v1/tools/fetch`), so entries that explicitly declare no chat support
+// are also dropped; rows without that metadata stay included so a proxy that
+// strips fields cannot hide chat models.
 const trustedRouterFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.trustedrouter),
   fetch: async (provider, signal) => {
+    const baseUrl = formatApiHost(getBaseUrl(provider))
+    const presetBaseUrl = providerRegistryService.getProviderPreset(SystemProviderIds.trustedrouter, [
+      'endpointConfigs'
+    ]).endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.baseUrl
+    const registryModelsUrl = provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default
+    // A duplicated provider keeps the preset's absolute `modelsApiUrls.default`
+    // while its base URL may point at a user proxy (see `mergeEndpointConfigs`):
+    // preferring the registry URL would send the proxy-specific key to
+    // api.trustedrouter.com. Only trust the registry URL for the canonical
+    // host; otherwise derive the text-filtered URL from the provider's own
+    // base URL so credentials stay on the configured host.
     const modelsUrl =
-      provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default ??
-      `${formatApiHost(getBaseUrl(provider))}/models?output_modalities=text`
+      presetBaseUrl && baseUrl === formatApiHost(presetBaseUrl) && registryModelsUrl
+        ? registryModelsUrl
+        : `${baseUrl}/models?output_modalities=text`
     const response = await getFromApi({
       url: modelsUrl,
       headers: defaultHeaders(provider),
@@ -1215,7 +1231,9 @@ const trustedRouterFetcher: ModelFetcher = {
       dedup(response.data, (m) => m.id)
         .filter((m) => {
           const outputModalities = m.architecture?.output_modalities
-          return !outputModalities?.length || outputModalities.includes('text')
+          if (outputModalities?.length && !outputModalities.includes('text')) return false
+          if (m.trustedrouter?.supports_chat === false) return false
+          return true
         })
         .map((m) =>
           toModel(m.id, provider, {
