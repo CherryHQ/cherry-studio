@@ -28,6 +28,24 @@ describe('serializeError', () => {
     }
   })
 
+  it.each([
+    [{ code: 400 }, 400, 'bad_request'],
+    [{ code: 429 }, 429, 'rate_limit'],
+    [{ status: 429 }, 429, 'rate_limit']
+  ] as const)('preserves inline image error priority for plain objects with %j', (status, statusCode, category) => {
+    const message = 'Too many requests (image/jpeg inlineData is not valid base64)'
+    const error = serializeError({ ...status, type: 'rate_limit_error', message })
+
+    expect(error).toStrictEqual({
+      name: null,
+      message,
+      stack: null,
+      statusCode,
+      providerErrorCategory: category,
+      providerErrorCodeCategory: 'rate_limit'
+    })
+  })
+
   it.each([false, true])('serializes a local SQLite query failure (wrapped=%s)', (wrapped) => {
     const cause = new Database.SqliteError('no such column: "created_at"', 'SQLITE_ERROR')
     const error = wrapped ? new Error('Failed query: private SQL and values', { cause }) : cause

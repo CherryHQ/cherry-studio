@@ -168,6 +168,8 @@ function providerErrorCodes(value: unknown, decodeDepth = 0): string {
         (code): code is string => typeof code === 'string' && code.length <= MAX_PROVIDER_ERROR_MESSAGE_LENGTH
       )
     })
+    .map((code) => code.trim())
+    .filter(Boolean)
     .join('\n')
 }
 
@@ -193,14 +195,18 @@ function prefixedPayload(value: unknown): string | undefined {
   return stripped !== trimmed ? stripped : undefined
 }
 
-export function classifyProviderErrorCodes(source: ProviderErrorSource): ErrorCategory {
-  const text = [
+export function getProviderErrorCodes(source: ProviderErrorSource): string {
+  return [
     providerErrorCodes(source.responseBody),
     providerErrorCodes(source.data),
     providerErrorCodes(prefixedPayload(source.message))
   ]
     .filter(Boolean)
     .join('\n')
+}
+
+export function classifyProviderErrorCodes(source: ProviderErrorSource): ErrorCategory {
+  const text = getProviderErrorCodes(source)
   return text ? classifyErrorCategory({ text }) : 'unknown'
 }
 

@@ -390,6 +390,24 @@ describe('classifyError', () => {
     expect(classifyError(error).category).toBe(category)
   })
 
+  it.each([
+    [400, 'bad_request'],
+    [429, 'rate_limit']
+  ] as const)('classifies a plain inline image error with HTTP %i as %s', (code, category) => {
+    const message = 'Too many requests (image/jpeg inlineData is not valid base64)'
+    expect(classifyError(serializeError({ code, type: 'rate_limit_error', message })).category).toBe(category)
+  })
+
+  it.each([
+    ['invalid_api_key', 'invalid api key', 'auth'],
+    ['rate_limit_exceeded', 'rate limit exceeded', 'rate_limit'],
+    ['invalid_api_key', 'rate limit exceeded', 'auth'],
+    ['rate_limit_exceeded', 'invalid api key', 'rate_limit']
+  ] as const)('preserves plain HTTP 400 code %s when Pi relays %s', (code, downstream, category) => {
+    const message = `${piRefusal}: downstream ${downstream}`
+    expect(classifyError(serializeError({ status: 400, code, message })).category).toBe(category)
+  })
+
   it('uses the terminal structured type for a retried Pi relay', () => {
     const message = `${piRefusal}: downstream invalid api key`
     const attempt = new APICallError({
