@@ -110,8 +110,20 @@ export function useProviderEndpointActions({
         return false
       }
 
-      await patchProvider({ endpointConfigs: nextEndpointConfigs })
+      // Claim the host synchronously before the awaited mutation so an
+      // overlapping blur + debounce pair with the same value cannot both
+      // persist a stale sibling snapshot (#27843/2). Revert on failure so a
+      // retry can proceed.
+      const previousPersistedApiHost = lastPersistedApiHostRef.current
       lastPersistedApiHostRef.current = trimmedApiHost
+      try {
+        await patchProvider({ endpointConfigs: nextEndpointConfigs })
+      } catch (error) {
+        if (lastPersistedApiHostRef.current === trimmedApiHost) {
+          lastPersistedApiHostRef.current = previousPersistedApiHost
+        }
+        throw error
+      }
       return true
     },
     [buildNextApiEndpointConfigs, patchProvider, provider]
@@ -182,8 +194,18 @@ export function useProviderEndpointActions({
         }
 
         if (trimmedApiHost !== lastPersistedApiHostRef.current) {
-          await patchProvider({ endpointConfigs: nextEndpointConfigs })
+          // Same synchronous claim as the debounced path: overlapping saves
+          // with the same host collapse into one mutation (#27843/2).
+          const previousPersistedApiHost = lastPersistedApiHostRef.current
           lastPersistedApiHostRef.current = trimmedApiHost
+          try {
+            await patchProvider({ endpointConfigs: nextEndpointConfigs })
+          } catch (error) {
+            if (lastPersistedApiHostRef.current === trimmedApiHost) {
+              lastPersistedApiHostRef.current = previousPersistedApiHost
+            }
+            throw error
+          }
         }
 
         return true

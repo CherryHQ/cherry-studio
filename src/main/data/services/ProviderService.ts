@@ -50,9 +50,10 @@ import type {
 import { DEFAULT_PROVIDER_SETTINGS } from '@shared/data/types/provider'
 import { ProviderBillingSchema } from '@shared/data/types/providerBilling'
 import { maskApiKey } from '@shared/utils/api'
-import { getCoHostedSiblingEndpoints, resolveEndpointDialect } from '@shared/utils/provider'
+import { resolveEndpointDialect } from '@shared/utils/provider'
 
 import { isRetiredProvider } from '../retiredProviders'
+import { getCoHostedSiblingEndpoints } from './utils/coHostedEndpoints'
 
 const logger = loggerService.withContext('DataApi:ProviderService')
 
@@ -274,6 +275,10 @@ function projectEndpointConfigOverrides(
   const coHostedSiblings = primary ? getCoHostedSiblingEndpoints(presetConfigs, primary) : new Set<EndpointType>()
   const incomingPrimaryBaseUrl = primary ? configs[primary]?.baseUrl : undefined
   const storedPrimaryBaseUrl = primary ? storedConfigs?.[primary]?.baseUrl : undefined
+  const presetPrimaryBaseUrl = primary ? presetConfigs?.[primary]?.baseUrl : undefined
+  // Effective primary for explicit-vendor detection: the in-flight primary
+  // when the PATCH touches it, otherwise the currently stored primary.
+  const effectivePrimaryBaseUrl = incomingPrimaryBaseUrl ?? storedPrimaryBaseUrl
 
   const result: Partial<Record<EndpointType, StoredEndpointConfigOverride>> = {}
   for (const [key, config] of Object.entries(configs)) {
@@ -282,16 +287,42 @@ function projectEndpointConfigOverrides(
     const presetConfig = presetConfigs?.[ep]
     const override: StoredEndpointConfigOverride = {}
     if (config.baseUrl !== undefined && config.baseUrl !== presetConfig?.baseUrl) override.baseUrl = config.baseUrl
+    // Explicitly re-selecting the preset host for a co-hosted sibling while
+    // the primary stays custom is an intentional split (Request Configuration
+    // drawer): the delta would otherwise drop it as catalog-equal and the
+    // read-time inheritance would then replace it with the custom primary.
+    // Preserve it so the sibling resolves to the vendor URL (#27843/3).
+    // Reset (primary back to preset) is not custom, so both drop — reverting
+    // siblings to the preset.
+    if (
+      primary &&
+      ep !== primary &&
+      coHostedSiblings.has(ep) &&
+      override.baseUrl === undefined &&
+      config.baseUrl !== undefined &&
+      config.baseUrl === presetConfig?.baseUrl &&
+      effectivePrimaryBaseUrl !== undefined &&
+      presetPrimaryBaseUrl !== undefined &&
+      effectivePrimaryBaseUrl !== presetPrimaryBaseUrl
+    ) {
+      override.baseUrl = config.baseUrl
+    }
     // Co-hosted siblings inherit the primary host at read time — drop the
     // echoed value instead of freezing it, unless the row already holds an
     // explicit sibling override (user diverged it via Request Configuration).
     if (primary && ep !== primary && coHostedSiblings.has(ep) && override.baseUrl !== undefined) {
       const storedSiblingBaseUrl = storedConfigs?.[ep]?.baseUrl
       if (storedSiblingBaseUrl === undefined) {
-        if (override.baseUrl === incomingPrimaryBaseUrl) {
+        // A PATCH without the primary (e.g. Responses-only replacement) is
+        // not a Host-editor echo: never treat its sibling as stale (#27843/1).
+        if (incomingPrimaryBaseUrl !== undefined && override.baseUrl === incomingPrimaryBaseUrl) {
           // Same-as-primary echo: inherited, not an explicit pin.
           delete override.baseUrl
-        } else if (storedPrimaryBaseUrl !== undefined && override.baseUrl === storedPrimaryBaseUrl) {
+        } else if (
+          incomingPrimaryBaseUrl !== undefined &&
+          storedPrimaryBaseUrl !== undefined &&
+          override.baseUrl === storedPrimaryBaseUrl
+        ) {
           // Stale inherited value from the previous primary host (main Host
           // editor spreads the runtime snapshot and overwrites only the
           // primary) — drop so the sibling follows the new primary.

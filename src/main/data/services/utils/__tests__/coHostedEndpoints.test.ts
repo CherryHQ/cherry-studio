@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
-import { getCoHostedSiblingEndpoints, normalizePresetBaseUrlForComparison } from '@shared/utils/provider'
+
+import { getCoHostedSiblingEndpoints, normalizePresetBaseUrlForComparison } from '../coHostedEndpoints'
 
 describe('co-hosted sibling detection (#27221)', () => {
   const CHAT = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS

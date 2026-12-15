@@ -194,6 +194,48 @@ describe('useProviderEndpointActions', () => {
     expect(patchProviderMock).not.toHaveBeenCalled()
   })
 
+  it('collapses overlapping commits with the same host into one mutation (#27843/2)', async () => {
+    let resolveFirst!: () => void
+    const firstGate = new Promise<void>((resolve) => {
+      resolveFirst = resolve
+    })
+    patchProviderMock.mockImplementationOnce(() => firstGate)
+
+    const { result } = renderHook(() =>
+      useProviderEndpointActions({
+        provider,
+        primaryEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        apiHost: 'https://proxy.example.com',
+        setApiHost: setApiHostMock,
+        providerApiHost: 'https://api.openai.com',
+        anthropicApiHost: '',
+        setAnthropicApiHost: setAnthropicApiHostMock,
+        defaultApiHost: 'https://api.openai.com',
+        apiVersion: '',
+        patchProvider: patchProviderMock
+      })
+    )
+
+    let first!: Promise<boolean>
+    await act(async () => {
+      first = result.current.commitApiHost()
+      // Second overlapping commit with the same host sees the synchronously
+      // claimed ref and skips instead of persisting a stale sibling snapshot.
+      await result.current.commitApiHost()
+      await flushEndpointAction()
+    })
+
+    expect(patchProviderMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolveFirst()
+      expect(await first).toBe(true)
+      await flushEndpointAction()
+    })
+
+    expect(patchProviderMock).toHaveBeenCalledTimes(1)
+  })
+
   it('resets invalid hosts on blur without persisting or syncing', async () => {
     const { result } = renderHook(() =>
       useProviderEndpointActions({

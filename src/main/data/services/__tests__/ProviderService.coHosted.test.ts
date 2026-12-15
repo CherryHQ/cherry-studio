@@ -157,4 +157,33 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
     expect(provider.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_A)
     expect(provider.endpointConfigs?.[RESPONSES]?.dialect).toMatchObject({ developerRole: true })
   })
+
+  it('keeps a Responses-only replacement when the PATCH omits the primary (#27843/1)', () => {
+    seedRow({ [CHAT]: { baseUrl: CUSTOM_A } })
+
+    // Replacement PATCH supplies only the sibling (e.g. add-endpoint drawer):
+    // without a primary in the payload there is no Host-editor echo to drop.
+    providerService.update('cohost', {
+      endpointConfigs: { [RESPONSES]: { baseUrl: CUSTOM_A } }
+    })
+
+    expect(rowConfigs()).toEqual({ [RESPONSES]: { baseUrl: CUSTOM_A } })
+  })
+
+  it('preserves an explicitly selected preset sibling while the primary stays custom (#27843/3)', () => {
+    seedRow({ [CHAT]: { baseUrl: CUSTOM_A } })
+    const runtime = providerService.getByProviderId('cohost')
+    expect(runtime.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_A)
+
+    // Request Configuration: keep Chat on the proxy but pin Responses back
+    // to the catalog URL. The delta must not drop it as catalog-equal.
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs, [RESPONSES]: { baseUrl: PRESET_BASE } }
+    })
+
+    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_A }, [RESPONSES]: { baseUrl: PRESET_BASE } })
+    const next = providerService.getByProviderId('cohost')
+    expect(next.endpointConfigs?.[CHAT]?.baseUrl).toBe(CUSTOM_A)
+    expect(next.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
+  })
 })

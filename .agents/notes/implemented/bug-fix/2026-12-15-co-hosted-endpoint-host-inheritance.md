@@ -10,9 +10,10 @@ English | [中文](2026-12-15-co-hosted-endpoint-host-inheritance.zh.md)
 
 ## Decision
 
-- Detect co-hosted siblings in `getCoHostedSiblingEndpoints` (`src/shared/utils/provider.ts`): preset endpoints whose normalized `baseUrl` (trimmed, trailing-slash-insensitive) equals the effective primary's preset host.
+- Detect co-hosted siblings in `getCoHostedSiblingEndpoints` (`src/main/data/services/utils/coHostedEndpoints.ts`, main-only per `docs/dev/references/architecture/shared-layer.md`): preset endpoints whose normalized `baseUrl` (trimmed, trailing-slash-insensitive) equals the effective primary's preset host.
 - Inherit at read time in `ProviderRegistryService.mergeEndpointConfigs`: a co-hosted sibling without an explicit row `baseUrl` uses the row's primary override, including dialect-only rows. Distinct hosts (e.g. dashscope `anthropic-messages`) never inherit.
-- Reduce at write time in `ProviderService.projectEndpointConfigOverrides`: drop same-as-primary echoes and stale inherited values (incoming sibling equals the stored primary) so the next primary edit or reset is not frozen into the row; preserve explicitly diverged siblings (stored sibling override present, or incoming diverges from both current and stored primary).
+- Reduce at write time in `ProviderService.projectEndpointConfigOverrides`: drop same-as-primary echoes and stale inherited values only when the PATCH contains the primary (`incomingPrimaryBaseUrl` present), so a Responses-only replacement keeps its URL (#27843/1); preserve explicitly diverged siblings (stored sibling override present, or incoming diverges from both current and stored primary) and preserve an explicitly selected preset sibling while the primary stays custom, so a Request Configuration split to the catalog URL survives (#27843/3).
+- Collapse overlapping Host saves in `useProviderEndpointActions`: claim `lastPersistedApiHostRef` synchronously before the awaited mutation and revert on failure, so a debounced autosave overlapping a blur commit with the same host cannot persist a stale sibling snapshot twice (#27843/2).
 - Thread the effective `defaultChatEndpoint` through merge and projection callers (`rowToRuntimeProvider`, `rowToReasoningProviderContext`, `create`, `update`).
 
 ## Alternatives considered
@@ -23,11 +24,12 @@ English | [中文](2026-12-15-co-hosted-endpoint-host-inheritance.zh.md)
 
 ## Consequences
 
-No database migration or catalog regeneration; stale seed rows are covered by read-time inheritance. Explicitly diverged sibling hosts survive primary edits; resets revert siblings to the preset. No preset `src/providers/*.ts` change, so `data/*.json` is untouched.
+No database migration or catalog regeneration; fresh rows inherit immediately. Stale seed rows that already persist a sibling `baseUrl` (including an older catalog URL) are not covered by read-time inheritance until the next primary-host edit or reset drops the frozen value. Explicitly diverged sibling hosts survive primary edits; resets revert siblings to the preset. No preset `src/providers/*.ts` change, so `data/*.json` is untouched.
 
 ## Verification
 
-- Regression — `src/main/data/services/__tests__/ProviderService.coHosted.test.ts` (6 tests): inherit, diverge preserved, stale drop, explicit survives edit, reset reverts, dialect-only inherits.
-- Regression — `src/shared/utils/__tests__/providerCoHosted.test.ts` (3 tests): grouping, trailing-slash, empty cases.
-- Regression — `ProviderService.readMerge.test.ts` (30 tests), `ProviderRegistryService.test.ts`, `endpoint.test.ts`, `provider.test.ts`, `providerTopology.test.ts`: existing merge and routing behavior unchanged.
+- Regression — `src/main/data/services/__tests__/ProviderService.coHosted.test.ts` (8 tests): inherit, diverge preserved, stale drop, explicit survives edit, reset reverts, dialect-only inherits, Responses-only replacement keeps URL (#27843/1), explicit preset sibling preserved while primary stays custom (#27843/3).
+- Regression — `src/main/data/services/utils/__tests__/coHostedEndpoints.test.ts` (3 tests, main-only): grouping, trailing-slash, empty cases.
+- Regression — `src/renderer/pages/settings/ProviderSettings/hooks/providerSetting/__tests__/useProviderEndpointActions.test.tsx` (18 tests): overlapping commits with the same host collapse into one mutation (#27843/2).
+- Regression — `ProviderService.readMerge.test.ts`, `ProviderRegistryService.test.ts`, `ProviderService.updateEndpoints.test.ts` (including the CherryIN Responses replacement regression), `endpoint.test.ts`, `provider.test.ts`, `providerTopology.test.ts`: existing merge and routing behavior unchanged (214 passed across 8 files).
 - Regression — `tsc --noEmit -p tsconfig.json`: clean; `oxlint` on touched files: clean.

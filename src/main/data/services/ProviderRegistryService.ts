@@ -68,9 +68,9 @@ import type {
 import { createUniqueModelId, CURRENCY, ReasoningSummarySchema } from '@shared/data/types/model'
 import type { EndpointConfig, Provider, ProviderWebsites } from '@shared/data/types/provider'
 import { projectModelParameterSupport } from '@shared/utils/model'
-import { getCoHostedSiblingEndpoints } from '@shared/utils/provider'
 
 import { getDataService, registerDataService } from './dataServiceRegistry'
+import { getCoHostedSiblingEndpoints } from './utils/coHostedEndpoints'
 import { resolveRegistryPaths } from './utils/registryDataPaths'
 import { describeRegistryLoadFailure } from './utils/registryLoadFailure'
 
