@@ -2,10 +2,12 @@ import { FolderOpen, Globe, Package } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { PluginGrantPermission } from '@cherrystudio/plugin-sdk'
 import {
   Alert,
   Badge,
   Button,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -23,6 +25,8 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem, PluginInstallPreview } from '@shared/ipc/schemas/plugin'
+
+import { getPluginPermissionLabelKey } from './pluginGrantLabels'
 
 type SourceTab = 'url' | 'local_dir' | 'zip'
 
@@ -52,6 +56,8 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
   const [installing, setInstalling] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [preview, setPreview] = useState<PluginInstallPreview | null>(null)
+  const [selectedPermissions, setSelectedPermissions] = useState<ReadonlySet<PluginGrantPermission>>(() => new Set())
+  const [selectedNetworkHosts, setSelectedNetworkHosts] = useState<ReadonlySet<string>>(() => new Set())
 
   const cancelActivePreview = useCallback(async (activePreview: PluginInstallPreview | null) => {
     if (!activePreview) return
@@ -62,6 +68,8 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
     setTarget('')
     setErrorMessage(null)
     setPreview(null)
+    setSelectedPermissions(new Set())
+    setSelectedNetworkHosts(new Set())
     setLoading(false)
     setInstalling(false)
   }, [])
@@ -119,6 +127,22 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
         kind: sourceTab,
         target: trimmed
       })
+      if (result.serverGrants) {
+        if (result.isUpgrade) {
+          const addedPermSet = new Set(result.serverGrants.addedPermissions)
+          const addedHostSet = new Set(result.serverGrants.addedNetworkHosts)
+          setSelectedPermissions(new Set(result.serverGrants.requestedPermissions.filter((p) => !addedPermSet.has(p))))
+          setSelectedNetworkHosts(
+            new Set(result.serverGrants.requestedNetworkHosts.filter((h) => !addedHostSet.has(h)))
+          )
+        } else {
+          setSelectedPermissions(new Set(result.serverGrants.requestedPermissions))
+          setSelectedNetworkHosts(new Set(result.serverGrants.requestedNetworkHosts))
+        }
+      } else {
+        setSelectedPermissions(new Set())
+        setSelectedNetworkHosts(new Set())
+      }
       setPreview(result)
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : t('settings.plugins.installPreviewFailed'))
@@ -130,8 +154,31 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
   const handleBackToSource = () => {
     const active = preview
     setPreview(null)
+    setSelectedPermissions(new Set())
+    setSelectedNetworkHosts(new Set())
     setErrorMessage(null)
     void cancelActivePreview(active)
+  }
+
+  const toggleSetEntry = <T,>(
+    setter: React.Dispatch<React.SetStateAction<ReadonlySet<T>>>,
+    item: T,
+    checked: boolean
+  ) => {
+    setter((prev) => {
+      const next = new Set(prev)
+      if (checked) next.add(item)
+      else next.delete(item)
+      return next
+    })
+  }
+
+  const handleTogglePermission = (permission: PluginGrantPermission, checked: boolean) => {
+    toggleSetEntry(setSelectedPermissions, permission, checked)
+  }
+
+  const handleToggleNetworkHost = (host: string, checked: boolean) => {
+    toggleSetEntry(setSelectedNetworkHosts, host, checked)
   }
 
   const handleConfirm = async () => {
@@ -139,7 +186,18 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
     setInstalling(true)
     setErrorMessage(null)
     try {
-      const installed = await ipcApi.request('plugin.install.confirm', { previewId: preview.previewId })
+      const installed = await ipcApi.request(
+        'plugin.install.confirm',
+        preview.serverGrants
+          ? {
+              previewId: preview.previewId,
+              approvedPermissions: preview.serverGrants.requestedPermissions.filter((p) => selectedPermissions.has(p)),
+              approvedNetworkHosts: preview.serverGrants.requestedNetworkHosts.filter((h) =>
+                selectedNetworkHosts.has(h)
+              )
+            }
+          : { previewId: preview.previewId }
+      )
       toast.success({ title: t('settings.plugins.installSuccess', { name: installed.display.displayName }) })
       resetState()
       onOpenChange(false)
@@ -152,6 +210,14 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
   }
 
   const hasStdioServer = Boolean(preview?.mcpServers.some((server) => server.type === 'stdio'))
+  const serverGrants = preview?.serverGrants
+  const addedPermSet = new Set(serverGrants?.addedPermissions ?? [])
+  const addedHostSet = new Set(serverGrants?.addedNetworkHosts ?? [])
+  const hasPermissionExpansion = Boolean(
+    preview?.isUpgrade &&
+    serverGrants &&
+    (serverGrants.addedPermissions.length > 0 || serverGrants.addedNetworkHosts.length > 0)
+  )
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -293,6 +359,93 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
 
             {hasStdioServer && (
               <Alert type="warning" showIcon description={t('settings.plugins.stdioCommandWarning')} />
+            )}
+
+            {hasPermissionExpansion && (
+              <Alert type="warning" showIcon description={t('settings.plugins.grants.upgradeExpansionWarning')} />
+            )}
+
+            {serverGrants && (
+              <div className="flex flex-col gap-2">
+                <div className="text-xs font-semibold text-foreground">
+                  {t('settings.plugins.grants.permissionsSection')}
+                </div>
+                {serverGrants.requestedPermissions.length === 0 && serverGrants.requestedNetworkHosts.length === 0 ? (
+                  <p className="py-1 text-xs text-muted-foreground">{t('settings.plugins.grants.noneRequested')}</p>
+                ) : (
+                  <div className="divide-y divide-border-subtle border-y border-border-subtle">
+                    {serverGrants.requestedPermissions.map((permission) => {
+                      const label = t(getPluginPermissionLabelKey(permission))
+                      const checkboxId = `plugin-preview-perm-${permission}`
+                      return (
+                        <div key={permission} className="flex items-center justify-between gap-3 py-2">
+                          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                            <Checkbox
+                              id={checkboxId}
+                              aria-label={label}
+                              checked={selectedPermissions.has(permission)}
+                              disabled={installing}
+                              onCheckedChange={(checked) => handleTogglePermission(permission, Boolean(checked))}
+                            />
+                            <label htmlFor={checkboxId} className="min-w-0 flex-1 cursor-pointer">
+                              <div className="text-xs font-medium text-foreground">{label}</div>
+                              <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+                                {permission}
+                              </div>
+                            </label>
+                          </div>
+                          {preview.isUpgrade && addedPermSet.has(permission) && (
+                            <Badge
+                              variant="secondary"
+                              className="shrink-0 border border-warning-border bg-warning-subtle px-1.5 py-px text-[11px] font-normal text-warning-subtle-foreground">
+                              {t('settings.plugins.grants.newBadge')}
+                            </Badge>
+                          )}
+                        </div>
+                      )
+                    })}
+
+                    {serverGrants.requestedNetworkHosts.length > 0 && (
+                      <div className="py-2">
+                        <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">
+                          {t('settings.plugins.grants.networkHostsTitle')}
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                          {serverGrants.requestedNetworkHosts.map((host) => {
+                            const checkboxId = `plugin-preview-host-${host}`
+                            return (
+                              <div key={host} className="flex items-center justify-between gap-3">
+                                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                  <Checkbox
+                                    id={checkboxId}
+                                    aria-label={host}
+                                    checked={selectedNetworkHosts.has(host)}
+                                    disabled={installing}
+                                    className="shrink-0"
+                                    onCheckedChange={(checked) => handleToggleNetworkHost(host, Boolean(checked))}
+                                  />
+                                  <label
+                                    htmlFor={checkboxId}
+                                    className="min-w-0 flex-1 cursor-pointer truncate font-mono text-xs text-foreground">
+                                    {host}
+                                  </label>
+                                </div>
+                                {preview.isUpgrade && addedHostSet.has(host) && (
+                                  <Badge
+                                    variant="secondary"
+                                    className="shrink-0 border border-warning-border bg-warning-subtle px-1.5 py-px text-[11px] font-normal text-warning-subtle-foreground">
+                                    {t('settings.plugins.grants.newBadge')}
+                                  </Badge>
+                                )}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
 
             {preview.skills.length > 0 && (
