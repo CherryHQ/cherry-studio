@@ -168,6 +168,16 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     mocks.enqueueTx.mockClear()
   }
 
+  it('retains workspace files while terminal scope cleanup remains unconfirmed', async () => {
+    const terminal = vi.mocked(application.get('TerminalService').closeConversation)
+    terminal.mockResolvedValueOnce([{ cleanup: 'unconfirmed' } as Awaited<ReturnType<typeof terminal>>[number]])
+    await expect(
+      agentWorkspaceStorageService.archiveWorkspace({ id: 'system', path: path.join(root, '2026-10-12', 'system') })
+    ).rejects.toThrow('Terminal cleanup remains unconfirmed')
+    expect(await readFile(path.join(root, '2026-10-12', 'system', 'output.txt'), 'utf8')).toBe('system output')
+    expect(existsSync(path.join(root, '2026-10-12', 'system.tar.gz'))).toBe(false)
+  })
+
   const workspacePath = (root: string, id: string) => path.join(root, '2026-10-12', id)
   const registerWorkspace = async (workspacePath: string) => {
     return aiHandlers['ai.agent.workspace.register'](
@@ -1317,7 +1327,10 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     dbh.db.update(agentSessionTable).set({ deletedAt: 1 }).where(eq(agentSessionTable.id, 'system')).run()
     await lifecycle.archiveAgent('agent', { archiveSessions: true })
     await flushArchiveJobs()
+    const prepare = vi.mocked(application.get('TerminalService').prepareReopenConversation)
+    prepare.mockClear()
     await lifecycle.restoreAgent('agent')
+    expect(prepare).not.toHaveBeenCalledWith('system')
     expect(existsSync(workspacePath(root, 'system'))).toBe(false)
     expect(existsSync(`${workspacePath(root, 'system')}.tar.gz`)).toBe(true)
     expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'system')).get()?.deletedAt).toBe(1)

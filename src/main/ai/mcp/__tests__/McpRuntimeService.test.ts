@@ -280,6 +280,74 @@ describe('McpRuntimeService connection ownership', () => {
     expect(create).not.toHaveBeenCalled()
   })
 
+  it('cancels both pending resource lists when the user disables the server', async () => {
+    const service = new McpRuntimeService()
+    const resourcesStarted = createDeferred<void>()
+    const templatesStarted = createDeferred<void>()
+    const pending = createDeferred<[]>()
+    vi.spyOn(service as any, 'createConnection').mockResolvedValue({
+      listResources: () => {
+        resourcesStarted.resolve()
+        return pending.promise
+      },
+      listResourceTemplates: () => {
+        templatesStarted.resolve()
+        return pending.promise
+      },
+      close: async () => pending.reject(new Error('Connection closed'))
+    })
+
+    const lists = Promise.all([service.listResources(server.id), service.listResourceTemplates(server.id)])
+    await Promise.all([resourcesStarted.promise, templatesStarted.promise])
+    getByIdMock.mockReturnValue({ ...server, isActive: false })
+    await Promise.all([service.stopServer(server.id), expect(lists).resolves.toEqual([[], []])])
+  })
+
+  it.each(['listResources', 'listResourceTemplates'] as const)(
+    'propagates %s failures while active',
+    async (method) => {
+      const service = new McpRuntimeService()
+      const error = new Error('Connection closed')
+      vi.spyOn(service as any, 'createConnection').mockResolvedValue({
+        [method]: async () => {
+          throw error
+        }
+      })
+
+      await expect(service[method](server.id)).rejects.toBe(error)
+    }
+  )
+
+  it('keeps the original resource error when the server state cannot be read again', async () => {
+    const service = new McpRuntimeService()
+    const error = new Error('Connection closed')
+    vi.spyOn(service as any, 'createConnection').mockResolvedValue({
+      listResources: async () => {
+        getByIdMock.mockImplementationOnce(() => {
+          throw new Error('Server unavailable')
+        })
+        throw error
+      }
+    })
+
+    await expect(service.listResources(server.id)).rejects.toBe(error)
+  })
+
+  it('identifies the source server on both resource lists', async () => {
+    const service = new McpRuntimeService()
+    const resource = { name: 'Readme', uri: 'file:///README.md' }
+    const template = { name: 'File', uriTemplate: 'file:///{name}' }
+    vi.spyOn(service as any, 'createConnection').mockResolvedValue({
+      listResources: async () => [resource],
+      listResourceTemplates: async () => [template]
+    })
+
+    const source = { serverId: server.id, serverName: server.name }
+    await expect(
+      Promise.all([service.listResources(server.id), service.listResourceTemplates(server.id)])
+    ).resolves.toEqual([[{ ...resource, ...source }], [{ ...template, ...source }]])
+  })
+
   it('invalidates an in-flight Skill request and cached connection when only the package directory changes', async () => {
     const service = new McpRuntimeService()
     const started = createDeferred<void>()
@@ -1041,6 +1109,23 @@ describe('McpRuntimeService connect retry gate', () => {
     expect(connectionFactoryMocks.createExternal).toHaveBeenCalledTimes(2)
   })
 
+  it('restarts a server that needs sign-in without opening the browser unless the caller can sign in', async () => {
+    const service = new McpRuntimeService()
+    const connection = { era: 'modern', close: async () => {} }
+    connectionFactoryMocks.createExternal.mockImplementation(
+      async ({ allowInteractiveAuthorization }: { allowInteractiveAuthorization: boolean }) => {
+        if (!allowInteractiveAuthorization) throw new UnauthorizedError('sign-in required')
+        return connection
+      }
+    )
+
+    await expect(service.restartServer(server.id, null)).rejects.toBeInstanceOf(UnauthorizedError)
+    await expect(service.restartServer(server.id)).resolves.toBeUndefined()
+    expect(
+      connectionFactoryMocks.createExternal.mock.calls.map(([options]) => options.allowInteractiveAuthorization)
+    ).toEqual([false, true])
+  })
+
   it('reads a version passively without connecting or starting sign-in', async () => {
     const service = new McpRuntimeService()
     const create = vi.spyOn(service as any, 'createConnection').mockResolvedValue({
@@ -1451,5 +1536,24 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
 
     expect(mcpCatalogMock.clearSharedToolsCache).toHaveBeenCalledWith('server-1')
     expect(mcpCatalogMock.refreshTools).not.toHaveBeenCalled()
+  })
+
+  it('hides old tools during a slow shutdown and does not reconnect after a stop that supersedes it', async () => {
+    const service = new McpRuntimeService()
+    const exited = createDeferred<void>()
+    ;(service as any).connections.set(service.getServerKey(getByIdMock('server-1')), { close: () => exited.promise })
+    const connect = vi.spyOn(service as any, 'getOrCreateConnection').mockResolvedValue({})
+
+    const restarting = service.restartServer('server-1', null)
+    expect(mcpCatalogMock.clearSharedToolsCache).toHaveBeenCalledWith('server-1')
+
+    getByIdMock.mockReturnValue({ id: 'server-1', name: 'docs', isActive: false })
+    const stopping = service.stopServer('server-1')
+    exited.resolve()
+    await Promise.all([restarting, stopping])
+
+    expect(connect).not.toHaveBeenCalled()
+    expect(mcpCatalogMock.refreshTools).not.toHaveBeenCalled()
+    expect(MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1')).toMatchObject({ state: 'disabled' })
   })
 })

@@ -3,10 +3,17 @@ import { closeSync, existsSync, lstatSync, openSync, realpathSync, unlinkSync } 
 import path from 'node:path'
 
 import { application } from '@application'
+import type { DbOrTx } from '@data/db/types'
+import {
+  agentWorkspaceEnvironmentService,
+  containsResolvedPath,
+  resolvePathVariantsSafe
+} from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { loggerService } from '@logger'
 import { newestMtimeMs } from '@main/ai/runtime/orphanSessionReclaim'
 import type { OrphanSessionReclaimOptions } from '@main/ai/runtime/types'
+import { terminalConversationId } from '@main/services/terminal/contracts'
 import {
   createPathContainmentCheck,
   createPathOverlapCheck,
@@ -67,11 +74,67 @@ class AgentWorkspaceStorageService {
     contains: (candidate: string) => boolean
   }>()
 
-  registerWorkspace(workspacePath: string, options: { name?: string } = {}) {
-    if ([...this.reservations].some((reservation) => reservation.contains(workspacePath.trim()))) {
+  assertWorkspacePathRegistrable(workspacePath: string): void {
+    const trimmed = workspacePath.trim()
+    if ([...this.reservations].some((reservation) => reservation.contains(trimmed))) {
       throw new Error('Workspace storage is in use; retry after the operation completes')
     }
+    if (trimmed && path.isAbsolute(trimmed)) {
+      const activeEnvPaths = agentWorkspaceEnvironmentService.listActivePaths()
+      if (activeEnvPaths.length > 0) {
+        const candidate = resolvePathVariantsSafe(trimmed)
+        if (activeEnvPaths.some((envPath) => containsResolvedPath(resolvePathVariantsSafe(envPath), candidate))) {
+          throw DataApiErrorFactory.conflict(
+            `Workspace path '${trimmed}' is in use by an active workspace environment`,
+            'Workspace'
+          )
+        }
+      }
+    }
+  }
+
+  registerWorkspace(workspacePath: string, options: { name?: string } = {}) {
+    this.assertWorkspacePathRegistrable(workspacePath)
     return agentWorkspaceService.findOrCreateByPathResult(workspacePath, options).workspace
+  }
+
+  /** Runs workspace path admission synchronously outside `withWriteTx`, then enters the write transaction with no await gap. */
+  runWithAdmittedWorkspace<T>(
+    workspacePath: string | null | undefined,
+    run: (tx: DbOrTx, resolveWorkspaceIdTx: () => string) => T
+  ): T {
+    if (workspacePath != null) {
+      this.assertWorkspacePathRegistrable(workspacePath)
+    }
+    return application.get('DbService').withWriteTx((tx) =>
+      run(tx, () => {
+        if (workspacePath == null) {
+          throw DataApiErrorFactory.validation({ path: ['Workspace path is required'] })
+        }
+        return agentWorkspaceService.findOrCreateByPathTx(tx, workspacePath).id
+      })
+    )
+  }
+
+  /** Reserves an environment directory against concurrent workspace registration while releasing. */
+  reserveEnvironmentPath(envPath: string): () => void {
+    const paths = [envPath]
+    const reserved = resolvePathVariantsSafe(envPath)
+    const reservation = {
+      paths,
+      overlaps: (candidate: string) => {
+        const target = resolvePathVariantsSafe(candidate)
+        return containsResolvedPath(reserved, target) || containsResolvedPath(target, reserved)
+      },
+      contains: (candidate: string) => containsResolvedPath(reserved, resolvePathVariantsSafe(candidate))
+    }
+    this.reservations.add(reservation)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.reservations.delete(reservation)
+    }
   }
 
   /**
@@ -322,9 +385,14 @@ class AgentWorkspaceStorageService {
   }
 
   private async quiesce(sessionId: string): Promise<void> {
+    const terminals = await application
+      .get('TerminalService')
+      .closeConversation(terminalConversationId.parse(sessionId))
     const runtime = application.get('AgentSessionRuntimeService')
     await runtime.cancelSessionForks(sessionId)
     await runtime.closeSessionForArchive(sessionId)
+    if (terminals.some((state) => state.cleanup !== 'confirmed'))
+      throw new Error('Terminal cleanup remains unconfirmed')
   }
 
   private async inspect(root: string, workspace: Workspace) {

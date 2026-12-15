@@ -8,7 +8,7 @@ export function isExportableMcpServer(server: McpServer): boolean {
     server.installSource !== 'builtin' &&
     server.installSource !== 'plugin' &&
     !server.sourcePluginId &&
-    !isBuiltinMcpServerName(server.name)
+    (server.installSource === 'manual' || !isBuiltinMcpServerName(server.name))
   )
 }
 

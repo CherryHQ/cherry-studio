@@ -124,9 +124,10 @@ const DirectoryStatus = ({
   ...statusProps
 }: Parameters<typeof KnowledgeItemStatusBadge>[0] & { itemId: string }) => {
   const { t } = useTranslation()
-  const reason = useSharedCacheValue(`knowledge.item.reindex_blocked.${itemId}` as const)
-  if (!reason) return <KnowledgeItemStatusBadge {...statusProps} />
+  const blocked = useSharedCacheValue(`knowledge.item.reindex_blocked.${itemId}` as const)
+  if (!blocked) return <KnowledgeItemStatusBadge {...statusProps} />
 
+  const reason = t('knowledge.reindex.directory_blocked')
   const status = resolveDataSourceStatusViewModel('failed')
   return (
     <div className="min-w-0">

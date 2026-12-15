@@ -10,7 +10,7 @@ import {
 import { OpenAIImageModel } from '@ai-sdk/openai/internal'
 import type { EmbeddingModelV3, ImageModelV3, LanguageModelV3, ProviderV3 } from '@ai-sdk/provider'
 import type { FetchFunction } from '@ai-sdk/provider-utils'
-import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
+import { createIdGenerator, loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
 import { resolveDmxapiChatFamily } from '@shared/data/presets/gatewayChatRouting'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
@@ -23,6 +23,7 @@ import { createDmxapiTransport, resolveDmxapiFamily } from './dmxapiTransport'
 export { dmxapiUsesCustomTransport } from './dmxapiImageRouting'
 
 export const DMXAPI_PROVIDER_NAME = 'dmxapi' as const
+const generateGeminiId = createIdGenerator({ prefix: DMXAPI_PROVIDER_NAME })
 
 export interface DmxapiProviderSettings {
   apiKey?: string
@@ -141,7 +142,7 @@ export function createDmxapiProvider(settings: DmxapiProviderSettings = {}): Dmx
           baseURL: geminiBaseURL,
           headers: () => ({ 'x-goog-api-key': resolveApiKey(), ...settings.headers }),
           fetch: customFetch,
-          generateId: () => `${DMXAPI_PROVIDER_NAME}-${Date.now()}`,
+          generateId: generateGeminiId,
           supportedUrls: () => ({})
         })
       case 'openai':

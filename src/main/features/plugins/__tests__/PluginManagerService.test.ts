@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { mcpServerService } from '@data/services/McpServerService'
@@ -98,7 +99,7 @@ describe('PluginManagerService (SQLite integration)', () => {
   let stopServerSpy: ReturnType<typeof vi.fn>
   let removeServerSpy: ReturnType<typeof vi.fn>
   let cleanupRemovedServerSpy: ReturnType<typeof vi.fn>
-  let clearToolsCacheSpy: ReturnType<typeof vi.fn>
+  let restartServerSpy: ReturnType<typeof vi.fn>
   let refreshToolsSpy: ReturnType<typeof vi.fn>
   let listToolsWithContextSpy: ReturnType<typeof vi.fn>
   let setServerStatusSpy: ReturnType<typeof vi.fn>
@@ -120,7 +121,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       mcpServerService.delete(id)
     })
     cleanupRemovedServerSpy = vi.fn().mockResolvedValue(undefined)
-    clearToolsCacheSpy = vi.fn()
+    restartServerSpy = vi.fn().mockResolvedValue(undefined)
     refreshToolsSpy = vi.fn().mockResolvedValue(undefined)
     listToolsWithContextSpy = vi.fn().mockResolvedValue([])
     setServerStatusSpy = vi.fn((serverId: string, state: string, error?: unknown) => {
@@ -142,6 +143,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       if (name === 'McpRuntimeService') {
         return {
           stopServer: stopServerSpy,
+          restartServer: restartServerSpy,
           removeServer: removeServerSpy,
           cleanupRemovedServer: cleanupRemovedServerSpy,
           listToolsWithContext: listToolsWithContextSpy,
@@ -149,7 +151,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         }
       }
       if (name === 'McpCatalogService') {
-        return catalogServiceOverride ?? { clearSharedToolsCache: clearToolsCacheSpy, refreshTools: refreshToolsSpy }
+        return catalogServiceOverride ?? { refreshTools: refreshToolsSpy }
       }
       if (name === 'IpcApiService') {
         return { broadcast: broadcastSpy }
@@ -311,6 +313,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const upgraded = await manager.confirmInstall(upgradePreview.previewId, 'win-1')
     expect(upgraded.version).toBe('1.1.0')
     expect(upgraded.installState).toBe('installed-disabled')
+    expect(restartServerSpy).not.toHaveBeenCalled()
     const upgradedSkills = agentGlobalSkillService.listBySourcePluginId('acme-tools')
     expect(upgradedSkills.map((s) => s.name)).toEqual(['acme-deploy'])
     expect(upgradedSkills[0].isGlobalEnabled).toBe(false)
@@ -965,14 +968,13 @@ describe('PluginManagerService (SQLite integration)', () => {
       expect(sharedCache.get(`mcp.status.${serverId1}`)).toMatchObject({ state: 'connected' })
     })
 
-    // Also transitions to error on initial connect failure (upgrade of same package clears cache and reconnects)
     const zipV2 = new JSZip()
     zipV2.file(
       'manifest.json',
       JSON.stringify({
         dxt_version: '0.1',
-        name: 'Auto Connect DXT',
-        version: '1.1.0',
+        name: 'Auto Connect Failing DXT',
+        version: '1.0.0',
         server: { type: 'node', entry_point: 'server.js', mcp_config: { command: 'node', args: ['server.js'] } }
       })
     )
@@ -980,11 +982,37 @@ describe('PluginManagerService (SQLite integration)', () => {
     const arrayBufferV2 = Uint8Array.from(await zipV2.generateAsync({ type: 'nodebuffer' })).buffer
 
     listToolsWithContextSpy.mockRejectedValueOnce(new Error('ECONNREFUSED'))
-    const p2 = await manager.previewInstallArchiveBuffer(arrayBufferV2, 'auto-connect-v2.dxt', 'win-1')
-    await manager.confirmInstall(p2.previewId, 'win-1')
+    const p2 = await manager.previewInstallArchiveBuffer(arrayBufferV2, 'auto-connect-failing.dxt', 'win-1')
+    const installed2 = await manager.confirmInstall(p2.previewId, 'win-1')
+    const serverId2 = installed2.mcpServers[0]?.installedServerId
+    expect(serverId2).toBeTruthy()
     await vi.waitFor(() => {
-      expect(sharedCache.get(`mcp.status.${serverId1}`)).toMatchObject({ state: 'error' })
+      expect(sharedCache.get(`mcp.status.${serverId2}`)).toMatchObject({ state: 'error' })
     })
+  })
+
+  it('restarts running MCP servers when an enabled plugin upgrades with an unchanged launch config', async () => {
+    const sourceV1 = path.join(tempRoot, 'source-restart-v1')
+    createSamplePackage(sourceV1, { version: '1.0.0' })
+    const p1 = await manager.previewInstall({ kind: 'local_dir', target: sourceV1 }, 'win-1')
+    await manager.confirmInstall(p1.previewId, 'win-1')
+    const before = mcpServerService.listBySourcePluginId('acme-tools')
+    expect(before).toHaveLength(2)
+    expect(restartServerSpy).not.toHaveBeenCalled()
+
+    const sourceV2 = path.join(tempRoot, 'source-restart-v2')
+    createSamplePackage(sourceV2, { version: '1.1.0' })
+    const p2 = await manager.previewInstall({ kind: 'local_dir', target: sourceV2 }, 'win-1')
+    const upgraded = await manager.confirmInstall(p2.previewId, 'win-1')
+    expect(upgraded.version).toBe('1.1.0')
+
+    const after = mcpServerService.listBySourcePluginId('acme-tools')
+    for (const server of before) {
+      const current = after.find((s) => s.id === server.id)!
+      expect(current).toMatchObject({ command: server.command, args: server.args, cwd: server.cwd, env: server.env })
+      expect(restartServerSpy).toHaveBeenCalledWith(server.id, null)
+    }
+    expect(restartServerSpy).toHaveBeenCalledTimes(before.length)
   })
 
   it('preserves MCP server ID and agent bindings across contained sibling arg upgrades and invalid replacement upgrades', async () => {
@@ -1179,5 +1207,129 @@ describe('PluginManagerService (SQLite integration)', () => {
     await manager.uninstall('standalone-search-mcp')
     expect(pluginComponentService.listByPlugin('standalone-search-mcp')).toEqual([])
     expect(mcpServerService.listBySourcePluginId('standalone-search-mcp')).toHaveLength(0)
+  })
+
+  it('preserves per-skill disable preferences across parent plugin disable/enable and disabled upgrades', async () => {
+    const sourceV1 = path.join(tempRoot, 'source-pref-v1')
+    createSamplePackage(sourceV1, { version: '1.0.0', extraSkill: true })
+
+    const p1 = await manager.previewInstall({ kind: 'local_dir', target: sourceV1 }, 'win-1')
+    await manager.confirmInstall(p1.previewId, 'win-1')
+
+    const agentId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    await dbh.db.insert(agentTable).values({
+      id: agentId,
+      type: 'claude-code',
+      name: 'Skill Pref Agent',
+      instructions: 'Be helpful.',
+      model: null,
+      orderKey: 'a0'
+    })
+
+    const rawById = async (id: string) => {
+      const rows = await dbh.db.select().from(agentGlobalSkillTable)
+      return rows.find((r) => r.id === id)?.isEnabled
+    }
+    const effectiveById = (id: string) => ({
+      fromGet: agentGlobalSkillService.getById(id)?.isGlobalEnabled,
+      fromList: agentGlobalSkillService.list().find((s) => s.id === id)?.isGlobalEnabled
+    })
+    const agentSkillIds = () => agentGlobalSkillService.list({ agentId }).map((s) => s.id)
+
+    const initialSkills = agentGlobalSkillService.listBySourcePluginId('acme-tools')
+    const skillA = initialSkills.find((s) => s.name === 'acme-lint')!
+    const skillB = initialSkills.find((s) => s.name === 'acme-deploy')!
+    expect(skillA).toBeDefined()
+    expect(skillB).toBeDefined()
+
+    // 1. Fresh install -> both skills raw true, effective true, both in list({ agentId })
+    expect(await rawById(skillA.id)).toBe(true)
+    expect(await rawById(skillB.id)).toBe(true)
+    expect(effectiveById(skillA.id)).toEqual({ fromGet: true, fromList: true })
+    expect(effectiveById(skillB.id)).toEqual({ fromGet: true, fromList: true })
+    expect(agentSkillIds()).toEqual(expect.arrayContaining([skillA.id, skillB.id]))
+
+    // 2. Individually disable A -> A raw false, effective false, absent from list({ agentId }); B unchanged
+    agentGlobalSkillService.updateGlobalEnabled(skillA.id, false)
+    expect(await rawById(skillA.id)).toBe(false)
+    expect(await rawById(skillB.id)).toBe(true)
+    expect(effectiveById(skillA.id)).toEqual({ fromGet: false, fromList: false })
+    expect(effectiveById(skillB.id)).toEqual({ fromGet: true, fromList: true })
+    expect(agentSkillIds()).not.toContain(skillA.id)
+    expect(agentSkillIds()).toContain(skillB.id)
+
+    // 3. Disable parent plugin -> raw unchanged (false / true), both effective false, neither in list({ agentId })
+    await manager.setEnabled('acme-tools', false)
+    expect(await rawById(skillA.id)).toBe(false)
+    expect(await rawById(skillB.id)).toBe(true)
+    expect(effectiveById(skillA.id)).toEqual({ fromGet: false, fromList: false })
+    expect(effectiveById(skillB.id)).toEqual({ fromGet: false, fromList: false })
+    expect(agentSkillIds()).not.toContain(skillA.id)
+    expect(agentSkillIds()).not.toContain(skillB.id)
+
+    // 4. Re-enable parent plugin -> A stays raw false / effective false / absent; B raw true / effective true / present
+    await manager.setEnabled('acme-tools', true)
+    expect(await rawById(skillA.id)).toBe(false)
+    expect(await rawById(skillB.id)).toBe(true)
+    expect(effectiveById(skillA.id)).toEqual({ fromGet: false, fromList: false })
+    expect(effectiveById(skillB.id)).toEqual({ fromGet: true, fromList: true })
+    expect(agentSkillIds()).not.toContain(skillA.id)
+    expect(agentSkillIds()).toContain(skillB.id)
+
+    // 5. While parent disabled, disable B, then re-enable -> B raw false, effective false, absent
+    await manager.setEnabled('acme-tools', false)
+    agentGlobalSkillService.updateGlobalEnabled(skillB.id, false)
+    expect(await rawById(skillB.id)).toBe(false)
+    expect(effectiveById(skillB.id)).toEqual({ fromGet: false, fromList: false })
+    expect(agentSkillIds()).not.toContain(skillB.id)
+    await manager.setEnabled('acme-tools', true)
+    expect(await rawById(skillB.id)).toBe(false)
+    expect(effectiveById(skillB.id)).toEqual({ fromGet: false, fromList: false })
+    expect(agentSkillIds()).not.toContain(skillB.id)
+
+    // 6. While parent disabled, re-enable A, then re-enable parent -> A raw true, effective true, present
+    await manager.setEnabled('acme-tools', false)
+    agentGlobalSkillService.updateGlobalEnabled(skillA.id, true)
+    expect(await rawById(skillA.id)).toBe(true)
+    expect(effectiveById(skillA.id)).toEqual({ fromGet: false, fromList: false })
+    expect(agentSkillIds()).not.toContain(skillA.id)
+    await manager.setEnabled('acme-tools', true)
+    expect(await rawById(skillA.id)).toBe(true)
+    expect(effectiveById(skillA.id)).toEqual({ fromGet: true, fromList: true })
+    expect(agentSkillIds()).toContain(skillA.id)
+
+    // 7. Upgrade while parent disabled -> surviving skills keep raw is_enabled (A: true, B: false);
+    //    newly added skill C reads effective false while disabled and effective true after re-enable
+    await manager.setEnabled('acme-tools', false)
+    const sourceV2 = path.join(tempRoot, 'source-pref-v2')
+    createSamplePackage(sourceV2, { version: '2.0.0', extraSkill: true })
+    writeFile(sourceV2, 'skills/audit/SKILL.md', '---\nname: acme-audit\ndescription: Audit Acme app\n---\n# Audit\n')
+    const p2 = await manager.previewInstall({ kind: 'local_dir', target: sourceV2 }, 'win-1')
+    await manager.confirmInstall(p2.previewId, 'win-1')
+
+    const v2Skills = agentGlobalSkillService.listBySourcePluginId('acme-tools')
+    const skillC = v2Skills.find((s) => s.name === 'acme-audit')!
+    expect(skillC).toBeDefined()
+
+    expect(await rawById(skillA.id)).toBe(true)
+    expect(await rawById(skillB.id)).toBe(false)
+    expect(await rawById(skillC.id)).toBe(true)
+    expect(effectiveById(skillA.id)).toEqual({ fromGet: false, fromList: false })
+    expect(effectiveById(skillB.id)).toEqual({ fromGet: false, fromList: false })
+    expect(effectiveById(skillC.id)).toEqual({ fromGet: false, fromList: false })
+    expect(agentSkillIds()).not.toContain(skillA.id)
+    expect(agentSkillIds()).not.toContain(skillB.id)
+    expect(agentSkillIds()).not.toContain(skillC.id)
+
+    await manager.setEnabled('acme-tools', true)
+    expect(await rawById(skillA.id)).toBe(true)
+    expect(await rawById(skillB.id)).toBe(false)
+    expect(await rawById(skillC.id)).toBe(true)
+    expect(effectiveById(skillA.id)).toEqual({ fromGet: true, fromList: true })
+    expect(effectiveById(skillB.id)).toEqual({ fromGet: false, fromList: false })
+    expect(effectiveById(skillC.id)).toEqual({ fromGet: true, fromList: true })
+    expect(agentSkillIds()).toContain(skillA.id)
+    expect(agentSkillIds()).not.toContain(skillB.id)
+    expect(agentSkillIds()).toContain(skillC.id)
   })
 })
