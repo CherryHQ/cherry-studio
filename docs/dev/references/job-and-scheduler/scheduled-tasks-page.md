@@ -10,6 +10,7 @@ sources:
   - src/renderer/pages/agents/components/AgentRightPane/AgentSessionDetailsSections.tsx
   - src/renderer/pages/agents/components/AgentRightPane/SessionAutomationsSection.tsx
   - src/renderer/pages/agents/components/AgentRightPane/SessionMcpConnectorsSection.tsx
+  - src/renderer/components/ScheduledTask/BoundConversationDelete.tsx
   - src/renderer/hooks/agent/useTaskRuns.ts
   - src/renderer/components/app/sidebarIcons.tsx
   - src/main/data/services/AgentTaskService.ts
@@ -60,6 +61,8 @@ The conversation a task uses shows the task's state in two places, and each repo
 - Its row in the Agent's conversation list ends with the task's state: a run in progress, Paused for a paused or missed task, Ended for a completed one, or the next run time. An unread conversation keeps the task's state and shows its unread dot in place of the alarm clock. The row's own approval, reply in progress, or error takes that place first. Hovering or focusing the row shows its actions instead.
 - Session Details groups the bound task alongside MCP event watches in the Automations section, showing its current state (running duration, queued, paused or missed, completed, or next run) with a Manage action that opens the task on this page. When a run is queued or running, or a task is missed, the Session Details button reflects that state with its indicator dot.
 - Each report starts with a marker that names its task and time, with View run, which opens that run on this page.
+
+Archiving or permanently deleting the conversation from the conversation list or history asks whether to delete its task too; the option starts unchecked. A kept task's next run creates and binds a new conversation. A deleted task goes as it would from this page, and restoring the conversation brings back only the conversation. Deleting several conversations at once, a working directory group, or an Agent does not ask.
 
 ## Read and command boundaries
 
