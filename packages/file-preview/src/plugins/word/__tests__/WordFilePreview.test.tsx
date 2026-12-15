@@ -509,6 +509,45 @@ describe('WordFilePreview', () => {
     expect(screen.getByTestId('docx-preview-zoom-value')).toHaveTextContent('110%')
   })
 
+  it('paginates a continuous section into multiple pages by rendered flow', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this instanceof HTMLParagraphElement) return 400
+        return 0
+      }
+    })
+    try {
+      mocks.renderAsync.mockImplementationOnce(async (_data: Uint8Array, body: HTMLElement) => {
+        body.innerHTML =
+          '<section style="min-height:800pt;padding-top:50pt;padding-bottom:50pt">' +
+          '<article><p>Flow para 1</p><p>Flow para 2</p><p>Flow para 3</p></article>' +
+          '</section>'
+      })
+      render(
+        <WordFilePreview
+          sourceId={filePath}
+          fileName="report.docx"
+          document={previewTestDocument(22, 1, mocks.fsRead, 0)}
+        />
+      )
+
+      expect(await screen.findByText('Flow para 3')).toBeVisible()
+      expect(screen.getByText('Flow para 1')).toBeVisible()
+      // 3 x 400px blocks over a ~933px usable page split 2 + 1.
+      await waitFor(() => expect(screen.getByTestId('docx-preview-page-indicator')).toHaveTextContent('1 / 2'))
+
+      fireEvent.click(screen.getByRole('button', { name: 'common.next' }))
+      await waitFor(() => expect(screen.getByTestId('docx-preview-page-indicator')).toHaveTextContent('2 / 2'))
+
+      fireEvent.click(screen.getByRole('button', { name: 'preview.zoom_in' }))
+      expect(screen.getByTestId('docx-preview-zoom-value')).toHaveTextContent('110%')
+    } finally {
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', descriptor)
+    }
+  })
+
   it('loads and renders DOCX pages', async () => {
     render(
       <WordFilePreview

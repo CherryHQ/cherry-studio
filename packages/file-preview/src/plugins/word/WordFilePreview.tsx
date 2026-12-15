@@ -23,6 +23,7 @@ import { PreviewError, readPreviewDocument } from '../../source'
 import { attachTouchPinch } from '../../touchPinch'
 import type { FilePreviewPluginProps } from '../../types'
 import { paragraphToDocxAnchor } from './docxSelectionAnchor'
+import { paginateContinuousDocument } from './paginateContinuousDocx'
 import { WordFilePreviewToolbar } from './WordFilePreviewToolbar'
 
 const DOCX_PREVIEW_DEFAULT_ZOOM = 1
@@ -228,8 +229,9 @@ export default function WordFilePreview({
           wrapper.style.background = 'transparent'
           wrapper.style.padding = '0'
         }
-        const pages = getRenderedPages(stagingBody)
-        pages.forEach((page, index) => {
+        const pages = paginateContinuousDocument(stagingBody)
+        const paginatedPages = pages.length > 0 ? pages : getRenderedPages(stagingBody)
+        paginatedPages.forEach((page, index) => {
           page.id = `docx-preview-page-${index + 1}`
           page.dataset.docxPreviewPage = String(index + 1)
           page.classList.add('docx-preview-page', 'docx-preview')
@@ -244,7 +246,7 @@ export default function WordFilePreview({
           containerRef.current.scrollLeft = scrollLeft
         }
 
-        const nextPageCount = Math.max(pages.length, 1)
+        const nextPageCount = Math.max(paginatedPages.length, 1)
         setPageCount(nextPageCount)
         setCurrentPage((page) => clamp(page, 1, nextPageCount))
         focusContainer()
