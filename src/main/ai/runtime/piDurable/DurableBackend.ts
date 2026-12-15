@@ -272,6 +272,7 @@ export class DurableBackend {
       } finally {
         await closeFailedOpen()
       }
+      input.onStartupReleased?.()
       throw error
     }
   }

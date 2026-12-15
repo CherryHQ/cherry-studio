@@ -17,6 +17,7 @@ import { BaseService, LifecycleManager, ServiceContainer } from '@main/core/life
 import { deriveRootSpanId } from '@shared/data/types/trace'
 
 import { prepareClaudeBranch } from '../claudeContext'
+import * as diagnostics from '../processExitDiagnostics'
 
 const { startupMock, buildWarmRequestMock, traceModeEnabledMock, prepareTraceMock } = vi.hoisted(() => ({
   startupMock: vi.fn(),
@@ -498,6 +499,28 @@ describe('ClaudeCodeWarmQueryManager', () => {
       expect(await manager.consume({ key: 'session-1', options: { model: 'sonnet' } })).toBeUndefined()
     }
   )
+
+  it.each([false, true])('holds the workspace until CLI exit after startup rejection=%s', async (reject) => {
+    const manager = new ClaudeCodeWarmQueryManager()
+    const exit = createDeferred<void>()
+    const warm = warmQuery()
+    const storage = application.get('AgentWorkspaceStorageService')
+    vi.spyOn(diagnostics, 'createClaudeCodeProcessDiagnostics').mockReturnValueOnce({
+      reference: 'delayed',
+      exited: exit.promise
+    })
+    buildWarmRequestMock.mockResolvedValueOnce({ key: 'session-1', options: { model: 'sonnet' } })
+    if (reject) startupMock.mockRejectedValueOnce(new Error('startup failed'))
+    else startupMock.mockResolvedValueOnce(warm)
+    await manager.prewarmAgentSession('session-1')
+    const closing = manager.close('session-1')
+    await vi.advanceTimersByTimeAsync(0)
+    if (!reject) expect(warm.close).toHaveBeenCalled()
+    expect(storage.releaseUsage).not.toHaveBeenCalled()
+    exit.resolve()
+    await closing
+    expect(storage.releaseUsage).toHaveBeenCalledOnce()
+  })
 
   it('blocks storage shutdown after failed disposal and retries the same resource', async () => {
     const manager = new ClaudeCodeWarmQueryManager()

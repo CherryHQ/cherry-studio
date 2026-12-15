@@ -93,7 +93,15 @@ describe.skipIf(process.platform === 'win32')('terminal IPC with native scopes',
     )
     await expect(
       aiHandlers['ai.agent.session.workspace.set']({ sessionId: background.id, workspace: { type: 'system' } }, owner)
-    ).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    ).rejects.toMatchObject({ code: 'AI_AGENT_SESSION_NOT_FOUND' })
+  })
+  it('reports a workspace removed before the switch as an expected IPC failure', async () => {
+    await expect(
+      aiHandlers['ai.agent.session.workspace.set'](
+        { sessionId: session.id, workspace: { type: 'user', workspaceId: 'missing' } },
+        owner
+      )
+    ).rejects.toMatchObject({ code: 'AI_AGENT_WORKSPACE_NOT_FOUND' })
   })
   it('switches workspace while preserving the old terminal and protecting both resource scopes', async () => {
     expect(existsSync(session.workspace.path)).toBe(false)
