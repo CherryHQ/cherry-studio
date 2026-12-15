@@ -1129,7 +1129,7 @@ describe('AgentJobsService', () => {
       expect(scheduler.has(`schedule:${task.id}`)).toBe(false)
     })
 
-    it('archives every linked task conversation, cancels queued runs, and preserves ordinary and other task sessions', async () => {
+    it('archives per-run task conversations, unbinds the bound one, cancels queued runs, and preserves other sessions', async () => {
       const task = service.createTask(AGENT_ID, form)
       const other = service.createTask(AGENT_ID, { ...form, name: 'other' })
       const create = (name: string, scheduleId: string | null = null) =>
@@ -1169,19 +1169,26 @@ describe('AgentJobsService', () => {
           })
           .run()
       }
+      runtime.closeSessionForArchive.mockClear()
       expect(await service.deleteTask(AGENT_ID, task.id)).toBe(true)
       expect(jobScheduleService.getById(task.id)).toBeNull()
       expect(jobService.getById('queued')?.status).toBe('cancelled')
-      for (const session of [sticky, fresh, legacy]) {
+      for (const session of [fresh, legacy]) {
         expect(
           dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, session.id)).get()?.deletedAt
         ).toEqual(expect.any(Number))
       }
+      expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, sticky.id)).get()).toMatchObject({
+        deletedAt: null,
+        taskId: null,
+        isTaskReuseTarget: false
+      })
+      expect(runtime.closeSessionForArchive).not.toHaveBeenCalledWith(sticky.id)
       for (const session of [ordinary, foreign]) {
         expect(agentSessionService.getById(session.id).id).toBe(session.id)
       }
       expect(jobScheduleService.getById(other.id)).not.toBeNull()
-      for (const session of [sticky, fresh, legacy]) {
+      for (const session of [fresh, legacy]) {
         agentSessionService.restore(session.id)
       }
       const restoredIds = agentSessionService

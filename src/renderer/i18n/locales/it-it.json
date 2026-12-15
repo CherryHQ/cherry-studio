@@ -558,7 +558,7 @@
   "agent.tasks.channels.noActiveChatIds": "I canali selezionati non hanno destinatari disponibili (ID chat). I risultati dell'attività potrebbero non essere recapitati. Invia prima un messaggio al bot sulla piattaforma.",
   "agent.tasks.channels.placeholder": "Seleziona i canali per ricevere i risultati",
   "agent.tasks.delete.confirm": "Eliminare questa attività?",
-  "agent.tasks.delete.description": "Anche tutte le conversazioni associate verranno spostate nel cestino.",
+  "agent.tasks.delete.description": "La cronologia delle esecuzioni verrà eliminata. Le conversazioni in cui riporta vengono mantenute, mentre le vecchie conversazioni per esecuzione vengono spostate nel cestino.",
   "agent.tasks.delete.label": "Elimina",
   "agent.tasks.error.createFailed": "Impossibile creare l'attività",
   "agent.tasks.error.deleteFailed": "Impossibile eliminare l'attività",
