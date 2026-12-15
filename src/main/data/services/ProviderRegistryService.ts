@@ -68,6 +68,7 @@ import type {
 import { createUniqueModelId, CURRENCY, ReasoningSummarySchema } from '@shared/data/types/model'
 import type { EndpointConfig, Provider, ProviderWebsites } from '@shared/data/types/provider'
 import { projectModelParameterSupport } from '@shared/utils/model'
+import { getCoHostedSiblingEndpoints } from '@shared/utils/provider'
 
 import { getDataService, registerDataService } from './dataServiceRegistry'
 import { resolveRegistryPaths } from './utils/registryDataPaths'
@@ -961,11 +962,20 @@ class ProviderRegistryService {
    * the historical write-path backfill. Outputs are rebuilt field by field,
    * so legacy registry-only row fields (e.g. `reasoningFormatType`) never
    * cross into runtime state.
+   *
+   * Co-hosted inheritance (#27221): when the preset declares the identical
+   * `baseUrl` for the primary endpoint and a sibling (e.g. dashscope
+   * `openai-chat-completions` + `openai-responses`), a user override of the
+   * primary host is inherited by siblings without an explicit row override.
+   * Without this, the main API-Host editor (which writes only the primary)
+   * leaves siblings silently pointing at the preset host — leaking
+   * credentials to the wrong domain (401 on Token Plan hosts).
    */
   mergeEndpointConfigs(
     rowConfigs: Partial<Record<EndpointType, StoredEndpointConfigOverride>> | null | undefined,
     providerId: string,
-    presetProviderId?: string | null
+    presetProviderId?: string | null,
+    effectiveDefaultChatEndpoint?: EndpointType | null
   ): Partial<Record<EndpointType, EndpointConfig>> | null {
     try {
       // Provider rows already supply their preset identity; reading them again
@@ -979,6 +989,18 @@ class ProviderRegistryService {
 
       if (!rowConfigs && !presetConfigs) return null
 
+      // Primary for co-hosted detection prefers the effective (row-overridden)
+      // default when the caller knows it; otherwise the registry default.
+      // Falls back to the preset default when the effective endpoint has no
+      // preset entry (e.g. a custom endpoint promotion).
+      const presetPrimary = preset?.defaultChatEndpoint
+      const effectivePrimary =
+        effectiveDefaultChatEndpoint && presetConfigs?.[effectiveDefaultChatEndpoint]
+          ? effectiveDefaultChatEndpoint
+          : presetPrimary
+      const coHostedSiblings = getCoHostedSiblingEndpoints(presetConfigs, effectivePrimary)
+      const primaryRowBaseUrl = effectivePrimary ? rowConfigs?.[effectivePrimary]?.baseUrl : undefined
+
       const keys = new Set([...Object.keys(presetConfigs ?? {}), ...Object.keys(rowConfigs ?? {})]) as Set<EndpointType>
       const merged: Partial<Record<EndpointType, EndpointConfig>> = {}
       for (const ep of keys) {
@@ -988,7 +1010,13 @@ class ProviderRegistryService {
         const config: EndpointConfig = {
           adapterFamily: presetConfig?.adapterFamily ?? rowConfig?.adapterFamily ?? inferAdapterFamily(ep)
         }
-        const baseUrl = rowConfig?.baseUrl ?? presetConfig?.baseUrl
+        // Co-hosted siblings without an explicit row baseUrl inherit the
+        // user's primary override instead of resurrecting the preset host.
+        // A dialect-only row entry (no baseUrl) still inherits — the row
+        // states dialect deviations, not a host pin.
+        const inheritedBaseUrl =
+          coHostedSiblings.has(ep) && rowConfig?.baseUrl === undefined ? primaryRowBaseUrl : undefined
+        const baseUrl = rowConfig?.baseUrl ?? inheritedBaseUrl ?? presetConfig?.baseUrl
         if (baseUrl !== undefined) config.baseUrl = baseUrl
         if (presetConfig?.modelsApiUrls !== undefined) config.modelsApiUrls = presetConfig.modelsApiUrls
         // Dialect merges per key: the row states only the deviations the user found.

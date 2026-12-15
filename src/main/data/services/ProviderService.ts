@@ -50,7 +50,7 @@ import type {
 import { DEFAULT_PROVIDER_SETTINGS } from '@shared/data/types/provider'
 import { ProviderBillingSchema } from '@shared/data/types/providerBilling'
 import { maskApiKey } from '@shared/utils/api'
-import { resolveEndpointDialect } from '@shared/utils/provider'
+import { getCoHostedSiblingEndpoints, resolveEndpointDialect } from '@shared/utils/provider'
 
 import { isRetiredProvider } from '../retiredProviders'
 
@@ -96,14 +96,19 @@ function rowToReasoningProviderContext(
   metadata: ProviderDisplayMetadata
 ): ReasoningProviderContext {
   const providerRegistryService = getDataService('ProviderRegistryService')
+  const effectiveDefaultChatEndpoint = row.defaultChatEndpoint ?? metadata.defaultChatEndpoint
 
   return {
     id: row.providerId,
     presetProviderId: row.presetProviderId,
     endpointConfigs:
-      providerRegistryService.mergeEndpointConfigs(row.endpointConfigs, row.providerId, row.presetProviderId) ??
-      undefined,
-    defaultChatEndpoint: row.defaultChatEndpoint ?? metadata.defaultChatEndpoint
+      providerRegistryService.mergeEndpointConfigs(
+        row.endpointConfigs,
+        row.providerId,
+        row.presetProviderId,
+        effectiveDefaultChatEndpoint
+      ) ?? undefined,
+    defaultChatEndpoint: effectiveDefaultChatEndpoint
   }
 }
 
@@ -232,23 +237,43 @@ function unknownCredential(value: string): ResolvedProviderApiKey {
  * custom (preset-less) providers, where it is a legacy relay routing hint
  * (new-api/gateway) that endpoint-type inference cannot reproduce. Everything
  * else resolves from the registry at read time (#17096).
+ *
+ * Co-hosted delta (#27221): siblings sharing the preset primary host must not
+ * freeze an inherited URL into the row. The main Host editor writes only the
+ * primary, so the runtime snapshot it echoes still carries the sibling's old
+ * (stale inherited) or new (same-as-primary) value — persisting either would
+ * pin the sibling and defeat read-time inheritance on the next edit/reset.
  */
 function projectEndpointConfigOverrides(
   configs: Partial<Record<EndpointType, EndpointConfigOverride>> | null | undefined,
   providerId: string,
   presetProviderId: string | null,
-  storedConfigs?: Partial<Record<EndpointType, StoredEndpointConfigOverride>> | null
+  storedConfigs?: Partial<Record<EndpointType, StoredEndpointConfigOverride>> | null,
+  effectiveDefaultChatEndpoint?: EndpointType | null
 ): Partial<Record<EndpointType, StoredEndpointConfigOverride>> | null {
   if (!configs || Object.keys(configs).length === 0) return null
 
   // Registry baseline for delta reduction. Renderer PATCHes echo the merged
   // runtime snapshot, so without this every settings edit would re-freeze
   // registry baseUrls into the row and defeat the delta.
-  const presetConfigs = getDataService('ProviderRegistryService').getProviderPreset(
+  const registryService = getDataService('ProviderRegistryService')
+  const presetConfigs = registryService.getProviderPreset(
     providerId,
     ['endpointConfigs'],
     presetProviderId
   ).endpointConfigs
+  const presetPrimary =
+    registryService.getProviderDisplayMetadata(providerId, presetProviderId).defaultChatEndpoint ?? null
+  // Prefer the effective default when the caller knows it (row override or
+  // in-flight PATCH); fall back to the registry default when it has no
+  // preset entry.
+  const primary: EndpointType | null =
+    effectiveDefaultChatEndpoint && presetConfigs?.[effectiveDefaultChatEndpoint]
+      ? effectiveDefaultChatEndpoint
+      : presetPrimary
+  const coHostedSiblings = primary ? getCoHostedSiblingEndpoints(presetConfigs, primary) : new Set<EndpointType>()
+  const incomingPrimaryBaseUrl = primary ? configs[primary]?.baseUrl : undefined
+  const storedPrimaryBaseUrl = primary ? storedConfigs?.[primary]?.baseUrl : undefined
 
   const result: Partial<Record<EndpointType, StoredEndpointConfigOverride>> = {}
   for (const [key, config] of Object.entries(configs)) {
@@ -257,6 +282,27 @@ function projectEndpointConfigOverrides(
     const presetConfig = presetConfigs?.[ep]
     const override: StoredEndpointConfigOverride = {}
     if (config.baseUrl !== undefined && config.baseUrl !== presetConfig?.baseUrl) override.baseUrl = config.baseUrl
+    // Co-hosted siblings inherit the primary host at read time — drop the
+    // echoed value instead of freezing it, unless the row already holds an
+    // explicit sibling override (user diverged it via Request Configuration).
+    if (primary && ep !== primary && coHostedSiblings.has(ep) && override.baseUrl !== undefined) {
+      const storedSiblingBaseUrl = storedConfigs?.[ep]?.baseUrl
+      if (storedSiblingBaseUrl === undefined) {
+        if (override.baseUrl === incomingPrimaryBaseUrl) {
+          // Same-as-primary echo: inherited, not an explicit pin.
+          delete override.baseUrl
+        } else if (storedPrimaryBaseUrl !== undefined && override.baseUrl === storedPrimaryBaseUrl) {
+          // Stale inherited value from the previous primary host (main Host
+          // editor spreads the runtime snapshot and overwrites only the
+          // primary) — drop so the sibling follows the new primary.
+          delete override.baseUrl
+        }
+        // Otherwise the sibling diverges from both the current primary and
+        // the previous primary: an explicit Request Configuration edit — keep.
+      }
+      // A stored sibling override is an explicit user pin: preserve it even
+      // when it currently equals the primary host.
+    }
     // Same delta rule per dialect key: a value equal to the registry's is not an override.
     const baselineDialect = resolveEndpointDialect({ endpointConfigs: presetConfigs ?? undefined }, ep)
     const dialect = Object.fromEntries(
@@ -330,9 +376,14 @@ function rowToRuntimeProvider(
     // (#17096 — the seeder is insert-only, so the row alone goes stale);
     // the row contributes user-owned baseUrl and dialect overrides. Legacy
     // registry-only fields such as `reasoningFormatType` are stripped first.
+    // Co-hosted siblings (#27221) inherit the user's primary host here.
     endpointConfigs:
-      providerRegistryService.mergeEndpointConfigs(row.endpointConfigs, row.providerId, row.presetProviderId) ??
-      undefined,
+      providerRegistryService.mergeEndpointConfigs(
+        row.endpointConfigs,
+        row.providerId,
+        row.presetProviderId,
+        row.defaultChatEndpoint ?? presetMetadata.defaultChatEndpoint
+      ) ?? undefined,
     defaultChatEndpoint: row.defaultChatEndpoint ?? presetMetadata.defaultChatEndpoint,
     modelListSource: presetMetadata.modelListSource,
     supplementModelsFromRegistry: presetMetadata.supplementModelsFromRegistry,
@@ -503,14 +554,16 @@ class ProviderService {
     }
     assertManagedCherryProviderMutationAllowed(dto.providerId, `create provider ${dto.providerId}`)
 
-    const endpointConfigs = projectEndpointConfigOverrides(
-      dto.endpointConfigs,
-      dto.providerId,
-      dto.presetProviderId ?? null
-    )
     const presetMetadata = getDataService('ProviderRegistryService').getProviderDisplayMetadata(
       dto.providerId,
       dto.presetProviderId ?? null
+    )
+    const endpointConfigs = projectEndpointConfigOverrides(
+      dto.endpointConfigs,
+      dto.providerId,
+      dto.presetProviderId ?? null,
+      undefined,
+      dto.defaultChatEndpoint ?? presetMetadata.defaultChatEndpoint ?? null
     )
     const defaultChatEndpoint =
       dto.defaultChatEndpoint !== presetMetadata.defaultChatEndpoint ? (dto.defaultChatEndpoint ?? null) : null
@@ -569,7 +622,8 @@ class ProviderService {
         .select({
           ...providerAvailabilityColumns,
           endpointConfigs: userProviderTable.endpointConfigs,
-          providerSettings: userProviderTable.providerSettings
+          providerSettings: userProviderTable.providerSettings,
+          defaultChatEndpoint: userProviderTable.defaultChatEndpoint
         })
         .from(userProviderTable)
         .where(eq(userProviderTable.providerId, providerId))
@@ -588,12 +642,16 @@ class ProviderService {
       }
       // PATCH replaces endpointConfigs wholesale; only the user-owned override
       // shape is persisted — registry-owned fields resolve at read time.
+      // Co-hosted siblings (#27221) inherit the primary host, so an echoed
+      // inherited URL must not freeze into the row.
       if (dto.endpointConfigs !== undefined) {
+        const effectiveDefaultChatEndpoint = dto.defaultChatEndpoint ?? current.defaultChatEndpoint ?? null
         updates.endpointConfigs = projectEndpointConfigOverrides(
           dto.endpointConfigs,
           providerId,
           current.presetProviderId,
-          current.endpointConfigs
+          current.endpointConfigs,
+          effectiveDefaultChatEndpoint
         )
       }
       if (dto.authConfig !== undefined) updates.authConfig = dto.authConfig

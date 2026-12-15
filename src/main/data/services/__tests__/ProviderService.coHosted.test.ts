@@ -1,0 +1,160 @@
+// Load the sibling so it self-registers in the data-service registry (prod loads it via its DataApi handler).
+import '@data/services/ProviderRegistryService'
+import { setupTestDatabase } from '@test-helpers/db'
+import { eq } from 'drizzle-orm'
+import { describe, expect, it, vi } from 'vitest'
+
+import { userProviderTable } from '@data/db/schemas/userProvider'
+import { providerService } from '@data/services/ProviderService'
+import { makeModel } from '@main/ai/__tests__/fixtures/model'
+import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
+
+vi.mock('@main/utils/appEdition', () => ({ getAppEdition: () => 'global' }))
+
+const PRESET_BASE = 'https://preset.example/compatible-mode/v1/'
+const PRESET_ANTHROPIC = 'https://preset.example/apps/anthropic'
+const CUSTOM_A = 'https://token-plan.example/compatible-mode/v1'
+const CUSTOM_B = 'https://token-plan-b.example/compatible-mode/v1'
+const CUSTOM_R = 'https://explicit-responses.example/v1'
+
+// Minimal dashscope-shaped preset: chat + responses co-hosted, anthropic distinct.
+vi.mock('@cherrystudio/provider-registry/node', async () => {
+  class RegistryLoader {
+    loadProviders() {
+      return [
+        {
+          id: 'cohost',
+          endpointConfigs: {
+            'openai-chat-completions': { adapterFamily: 'openai-compatible', baseUrl: PRESET_BASE },
+            'openai-responses': { adapterFamily: 'openai', baseUrl: PRESET_BASE },
+            'anthropic-messages': { adapterFamily: 'anthropic', baseUrl: PRESET_ANTHROPIC }
+          },
+          defaultChatEndpoint: 'openai-chat-completions',
+          availableInEditions: ['global', 'cn']
+        }
+      ]
+    }
+    loadModels() {
+      return []
+    }
+    loadProviderModels() {
+      return []
+    }
+    findModel() {
+      return null
+    }
+    findOverride() {
+      return null
+    }
+  }
+  return { RegistryLoader }
+})
+
+describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
+  const dbh = setupTestDatabase()
+  const CHAT = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  const RESPONSES = ENDPOINT_TYPE.OPENAI_RESPONSES
+  const ANTHROPIC = ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+
+  function seedRow(endpointConfigs: Record<string, { baseUrl?: string; dialect?: Record<string, unknown> }> | null) {
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId: 'cohost',
+        presetProviderId: 'cohost',
+        name: 'Cohost',
+        orderKey: 'a0',
+        endpointConfigs: endpointConfigs as never
+      })
+      .run()
+  }
+
+  function rowConfigs() {
+    const [row] = dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, 'cohost')).all()
+    return row?.endpointConfigs as Record<string, { baseUrl?: string }> | null
+  }
+
+  it('inherits the primary override for a sibling without an explicit row override', () => {
+    seedRow({ [CHAT]: { baseUrl: CUSTOM_A } })
+
+    const provider = providerService.getByProviderId('cohost')
+    expect(provider.endpointConfigs?.[CHAT]?.baseUrl).toBe(CUSTOM_A)
+    expect(provider.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_A)
+    expect(provider.endpointConfigs?.[ANTHROPIC]?.baseUrl).toBe(PRESET_ANTHROPIC)
+
+    const model = makeModel({
+      id: 'cohost::responses-model',
+      providerId: 'cohost',
+      apiModelId: 'responses-model',
+      endpointTypes: [RESPONSES, CHAT]
+    })
+    expect(resolveEffectiveEndpoint(provider, model)).toMatchObject({
+      endpointType: RESPONSES,
+      baseUrl: CUSTOM_A
+    })
+  })
+
+  it('preserves an explicitly diverged sibling and leaves distinct hosts alone', () => {
+    seedRow({ [CHAT]: { baseUrl: CUSTOM_A }, [RESPONSES]: { baseUrl: CUSTOM_R } })
+
+    const provider = providerService.getByProviderId('cohost')
+    expect(provider.endpointConfigs?.[CHAT]?.baseUrl).toBe(CUSTOM_A)
+    expect(provider.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_R)
+    expect(provider.endpointConfigs?.[ANTHROPIC]?.baseUrl).toBe(PRESET_ANTHROPIC)
+  })
+
+  it('drops a stale inherited sibling when the primary host is edited', () => {
+    seedRow({ [CHAT]: { baseUrl: CUSTOM_A } })
+    const runtime = providerService.getByProviderId('cohost')
+    expect(runtime.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_A)
+
+    // Main Host editor spreads the runtime snapshot and overwrites only the primary.
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_B } }
+    })
+
+    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B } })
+    const next = providerService.getByProviderId('cohost')
+    expect(next.endpointConfigs?.[CHAT]?.baseUrl).toBe(CUSTOM_B)
+    expect(next.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_B)
+  })
+
+  it('preserves an explicitly diverged sibling across later primary edits', () => {
+    seedRow({ [CHAT]: { baseUrl: CUSTOM_A }, [RESPONSES]: { baseUrl: CUSTOM_R } })
+    const runtime = providerService.getByProviderId('cohost')
+
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_B } }
+    })
+
+    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B }, [RESPONSES]: { baseUrl: CUSTOM_R } })
+    const next = providerService.getByProviderId('cohost')
+    expect(next.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_R)
+  })
+
+  it('reverts siblings when the primary host is reset to the preset', () => {
+    seedRow({ [CHAT]: { baseUrl: CUSTOM_A } })
+    const runtime = providerService.getByProviderId('cohost')
+
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs, [CHAT]: { baseUrl: PRESET_BASE } }
+    })
+
+    expect(rowConfigs()).toBeNull()
+    const next = providerService.getByProviderId('cohost')
+    expect(next.endpointConfigs?.[CHAT]?.baseUrl).toBe(PRESET_BASE)
+    expect(next.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
+  })
+
+  it('keeps a dialect-only sibling entry while inheriting the primary host', () => {
+    seedRow({
+      [CHAT]: { baseUrl: CUSTOM_A },
+      [RESPONSES]: { dialect: { developerRole: true } }
+    })
+
+    const provider = providerService.getByProviderId('cohost')
+    expect(provider.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_A)
+    expect(provider.endpointConfigs?.[RESPONSES]?.dialect).toMatchObject({ developerRole: true })
+  })
+})
