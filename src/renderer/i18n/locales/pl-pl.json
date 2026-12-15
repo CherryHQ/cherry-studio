@@ -5982,6 +5982,7 @@
   "settings.mcp.builtinServersDescriptions.browser": "Przeglądaj strony z migawkami, klikaj i wprowadzaj tekst w elementach, przełączaj karty i obsługuj okna dialogowe. Domyślnie działa w tle.",
   "settings.mcp.builtinServersDescriptions.didi_mcp": "Serwer MCP DiDi zapewniający usługi zamawiania przejazdów, w tym wyszukiwanie na mapie, szacowanie ceny, zarządzanie zamówieniami i śledzenie kierowcy. Dostępny tylko w Chinach kontynentalnych. Wymaga skonfigurowania zmiennej środowiskowej DIDI_API_KEY",
   "settings.mcp.builtinServersDescriptions.dify_knowledge": "Implementacja serwera MCP Dify zapewnia proste API do interakcji z Dify. Wymaga skonfigurowania klucza Dify",
+  "settings.mcp.builtinServersDescriptions.empiriolabs": "Połącz się z EmpirioLabs AI, aby korzystać z ponad 200 modeli AI do czatu oraz generowania obrazów, wideo, mowy, muzyki i 3D, a także wyszukiwania w sieci z cytowaniami, zadań wsadowych i asynchronicznych, GPU Cloud oraz hostowanych agentów. Wymaga autoryzacji konta EmpirioLabs AI.",
   "settings.mcp.builtinServersDescriptions.fetch": "Serwer MCP do pobierania zawartości stron internetowych z adresów URL",
   "settings.mcp.builtinServersDescriptions.filesystem": "Serwer Node.js implementujący Model Context Protocol (MCP) do operacji na systemie plików. Wymaga skonfigurowania katalogów z uprawnieniami dostępu.",
   "settings.mcp.builtinServersDescriptions.flomo": "Połącz się z flomo, aby szybko rejestrować notatki i pomysły za pomocą AI. Wymaga autoryzacji konta flomo.",
