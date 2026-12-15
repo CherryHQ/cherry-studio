@@ -9,7 +9,8 @@ import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
 import { OpenInNewWindowIcon } from '@renderer/components/icons/WindowIcons'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import { toast } from '@renderer/services/toast'
-import { isLaunchpadSidebarShortcut } from '@renderer/utils/sidebar'
+import { createSidebarShortcutTarget, SIDEBAR_SHORTCUT_PROVIDER_IDS } from '@renderer/utils/sidebar'
+import { createSidebarShortcutId, type SidebarShortcutItem } from '@shared/data/preference/preferenceTypes'
 
 import { AppUpdateButton } from '../layout/ShellTabBarActions'
 import { useAccountTrigger, UserAccountMenu } from '../layout/UserAccountMenu'
@@ -28,6 +29,13 @@ import {
   useSidebarShortcutActivation,
   useSidebarShortcutRegistry
 } from './sidebarShortcuts'
+
+const launchpadTarget = createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.LAUNCHPAD, 'launchpad')
+const launchpadShortcut: SidebarShortcutItem = {
+  type: 'shortcut',
+  id: createSidebarShortcutId(launchpadTarget),
+  target: launchpadTarget
+}
 
 function applyEntryOrder(entries: ResolvedSidebarEntry[], orderedKeys: readonly string[]): ResolvedSidebarEntry[] {
   const byKey = new Map(entries.map((entry) => [entry.key, entry]))
@@ -52,7 +60,8 @@ export default function Sidebar({
   const { user, renderUserTrigger } = useAccountTrigger('sidebar')
   const { shortcuts, remove, reorder } = useSidebarShortcuts()
   const registry = useSidebarShortcutRegistry()
-  const resolutions = useResolvedSidebarShortcuts(shortcuts, registry)
+  const entriesToResolve = useMemo(() => [launchpadShortcut, ...shortcuts], [shortcuts])
+  const resolutions = useResolvedSidebarShortcuts(entriesToResolve, registry)
   const activateShortcut = useSidebarShortcutActivation()
   const navigation = useSidebarNavigationSnapshot()
 
@@ -95,11 +104,14 @@ export default function Sidebar({
     () =>
       resolutions.map((resolution) => {
         const { shortcut } = resolution
+        const isLaunchpad = shortcut.id === launchpadShortcut.id
         const provider = registry.resolve(shortcut.target)
         const isResolved = resolution.status === 'resolved'
         const label = isResolved
           ? resolution.resource.label
-          : shortcut.fallbackLabel || shortcut.target.locator.resourceId
+          : isLaunchpad
+            ? t('title.launchpad')
+            : shortcut.fallbackLabel || shortcut.target.locator.resourceId
         const renderIcon = isResolved
           ? resolution.resource.renderIcon
           : ({ glyphSize }: SidebarIconPresentation) => {
@@ -156,7 +168,7 @@ export default function Sidebar({
                   }
                 ]
               : []),
-            ...(isLaunchpadSidebarShortcut(shortcut.target)
+            ...(isLaunchpad
               ? []
               : [
                   {
@@ -172,7 +184,9 @@ export default function Sidebar({
       }),
     [activateShortcut, navigation, registry, remove, resolutions, t]
   )
-  const [entries, setOptimisticEntryOrder] = useOptimistic(resolvedEntries, applyEntryOrder)
+  const fixedEntry = resolvedEntries[0]
+  const sortableEntries = useMemo(() => resolvedEntries.slice(1), [resolvedEntries])
+  const [entries, setOptimisticEntryOrder] = useOptimistic(sortableEntries, applyEntryOrder)
 
   const handleReorder = useCallback(
     ({ oldIndex, newIndex }: { oldIndex: number; newIndex: number }) => {
@@ -194,6 +208,7 @@ export default function Sidebar({
   const sidebarProps = {
     isFullscreen,
     entries,
+    fixedEntry,
     emptyHint: t('sidebar.empty_hint', { launchpad: t('title.launchpad') }),
     user,
     userAction: layout === 'full' ? <AppUpdateButton placement="top" /> : undefined,

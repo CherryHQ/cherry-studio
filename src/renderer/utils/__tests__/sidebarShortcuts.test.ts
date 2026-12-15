@@ -20,14 +20,14 @@ const shortcut = (providerId: string, resourceId: string, activationId?: string)
 }
 
 describe('sidebar shortcut storage transforms', () => {
-  it('keeps Launchpad when asked to remove it and lets it move before other shortcuts', () => {
+  it('discards the old Launchpad preference without changing the order of saved shortcuts', () => {
     const launchpad = shortcut('core.launchpad', 'launchpad')
     const marketplace = shortcut('core.app', 'marketplace')
-    const stored = [marketplace, launchpad]
+    const notes = shortcut('core.app', 'notes')
+    const stored = [marketplace, launchpad, notes]
 
-    expect(removeSidebarShortcut(stored, launchpad.target)).toEqual(stored)
-    expect(removeSidebarShortcut(stored, marketplace.target)).toEqual([launchpad])
-    expect(reorderSidebarShortcuts(stored, [launchpad, marketplace])).toEqual([launchpad, marketplace])
+    expect(getVisibleSidebarShortcutItems(stored)).toEqual([marketplace, notes])
+    expect(addSidebarShortcut(stored, launchpad.target)).toEqual([marketplace, notes])
   })
 
   it('inserts a new marketplace after paintings without resetting a saved launchpad order', () => {

@@ -62,12 +62,11 @@ describe('DefaultPreferences', () => {
       'scheduled_tasks',
       'translate',
       'paintings',
-      'knowledge',
-      'launchpad'
+      'knowledge'
     ].map((resourceId) => {
       const target: SidebarShortcutTarget = {
         kind: 'resource',
-        locator: { providerId: resourceId === 'launchpad' ? 'core.launchpad' : 'core.app', resourceId }
+        locator: { providerId: 'core.app', resourceId }
       }
       return { type: 'shortcut', id: createSidebarShortcutId(target), target }
     })

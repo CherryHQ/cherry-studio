@@ -23,6 +23,7 @@ export interface SidebarProps {
   width: number
   setWidth: (width: number) => void
   entries: ResolvedSidebarEntry[]
+  fixedEntry?: ResolvedSidebarEntry
   emptyHint?: string
   user?: SidebarUser
   isFloating?: boolean
@@ -46,6 +47,7 @@ export function Sidebar({
   width,
   setWidth,
   entries,
+  fixedEntry,
   emptyHint,
   user,
   isFloating = false,
@@ -144,6 +146,21 @@ export function Sidebar({
     entries.length === 0 && contentLayout === 'full' && emptyHint ? (
       <p className="px-4 py-3 text-xs text-muted-foreground [-webkit-app-region:no-drag]">{emptyHint}</p>
     ) : null
+  const shortcutsContent = contentLayout !== 'hidden' && (
+    <>
+      <SidebarList layout={contentLayout} {...listProps} />
+      {fixedEntry && (
+        <div className={cn(entries.length > 0 && (contentLayout === 'icon' ? 'mt-1' : 'mt-0.5'))}>
+          <SidebarList
+            layout={contentLayout}
+            entries={[fixedEntry]}
+            onContextMenuOpenChange={handleContextMenuOpenChange}
+          />
+        </div>
+      )}
+      {emptyState}
+    </>
+  )
 
   const footerProps = {
     user,
@@ -202,10 +219,7 @@ export function Sidebar({
             </div>
           )}
 
-          <div className="min-h-0 flex-1 overflow-y-auto py-1 [&::-webkit-scrollbar]:hidden">
-            <SidebarList layout="full" {...listProps} />
-            {emptyState}
-          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto py-1 [&::-webkit-scrollbar]:hidden">{shortcutsContent}</div>
 
           {showFooter && (
             <div className="shrink-0">
@@ -294,8 +308,7 @@ export function Sidebar({
           // Keep the focus halo inside the scroll clip while aligning the first icon with the tab bar.
           isMac && !isFullscreen && layout === 'icon' && '-mt-1'
         )}>
-        <SidebarList layout={layout} {...listProps} />
-        {emptyState}
+        {shortcutsContent}
       </div>
 
       {/* Footer */}

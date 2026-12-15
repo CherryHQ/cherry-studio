@@ -70,7 +70,12 @@ vi.mock('@renderer/hooks/useSidebarShortcuts', () => ({
 }))
 vi.mock('../sidebarShortcuts', () => ({
   useSidebarNavigationSnapshot: () => ({ url: '/' }),
-  useResolvedSidebarShortcuts: () => mocks.resolutions,
+  useResolvedSidebarShortcuts: (shortcuts: SidebarShortcutItem[]) =>
+    shortcuts.map((item) =>
+      item.target.locator.providerId === 'core.launchpad'
+        ? { status: 'resolved', shortcut: item, resource: { label: 'title.launchpad', renderIcon: () => null } }
+        : mocks.resolutions.find(({ shortcut }) => shortcut.id === item.id)
+    ),
   useSidebarShortcutActivation: () => mocks.activate,
   useSidebarShortcutRegistry: () => ({ resolve: mocks.registryResolve })
 }))
@@ -102,6 +107,29 @@ vi.mock('../../Sidebar', async () => {
   const constants = await vi.importActual<typeof SidebarConstantsModule>('../../Sidebar/constants')
   const { SidebarFooter } = await vi.importActual<typeof SidebarFooterModule>('../../Sidebar/SidebarFooter')
 
+  type Entry = {
+    key: string
+    label: string
+    disabled?: boolean
+    onOpen: () => void
+    contextMenuItems: Array<{ id: string; label: string; enabled?: boolean; onSelect: () => void }>
+  }
+  const renderEntry = (entry: Entry) => (
+    <li key={entry.key} aria-label={entry.label}>
+      <button
+        type="button"
+        aria-disabled={entry.disabled || undefined}
+        onClick={() => !entry.disabled && entry.onOpen()}>
+        {entry.label}
+      </button>
+      {entry.contextMenuItems.map((item) => (
+        <button key={item.id} type="button" disabled={item.enabled === false} onClick={item.onSelect}>
+          {item.label}
+        </button>
+      ))}
+    </li>
+  )
+
   return {
     getSidebarDisplayWidthCss: constants.getSidebarDisplayWidthCss,
     getSidebarLayout: constants.getSidebarLayout,
@@ -110,6 +138,7 @@ vi.mock('../../Sidebar', async () => {
     Sidebar: ({
       width = 170,
       entries,
+      fixedEntry,
       isFloating = false,
       floatingOpen = true,
       onEntriesReorder,
@@ -120,13 +149,8 @@ vi.mock('../../Sidebar', async () => {
       userAction
     }: {
       width?: number
-      entries: Array<{
-        key: string
-        label: string
-        disabled?: boolean
-        onOpen: () => void
-        contextMenuItems: Array<{ id: string; label: string; enabled?: boolean; onSelect: () => void }>
-      }>
+      entries: Entry[]
+      fixedEntry?: Entry
       isFloating?: boolean
       floatingOpen?: boolean
       onEntriesReorder: (event: { oldIndex: number; newIndex: number }) => void
@@ -155,23 +179,8 @@ vi.mock('../../Sidebar', async () => {
               renderUserTrigger={renderUserTrigger}
             />
           </div>
-          <ol aria-label="shortcuts">
-            {entries.map((entry) => (
-              <li key={entry.key} aria-label={entry.label}>
-                <button
-                  type="button"
-                  aria-disabled={entry.disabled || undefined}
-                  onClick={() => !entry.disabled && entry.onOpen()}>
-                  {entry.label}
-                </button>
-                {entry.contextMenuItems.map((item) => (
-                  <button key={item.id} type="button" disabled={item.enabled === false} onClick={item.onSelect}>
-                    {item.label}
-                  </button>
-                ))}
-              </li>
-            ))}
-          </ol>
+          <ol aria-label="shortcuts">{entries.map(renderEntry)}</ol>
+          {fixedEntry && <ul aria-label="fixed shortcut">{renderEntry(fixedEntry)}</ul>}
           <button type="button" onClick={() => onEntriesReorder({ oldIndex: 0, newIndex: 1 })}>
             reorder
           </button>
@@ -212,10 +221,10 @@ describe('app Sidebar', () => {
     mocks.reorder.mockResolvedValue(undefined)
   })
 
-  it('reorders Launchpad with other shortcuts and offers no remove action for it', async () => {
-    const launchpad = shortcut('core.launchpad', 'launchpad')
+  it('shows one fixed Launchpad entry and reorders only saved shortcuts', async () => {
     const marketplace = shortcut('core.app', 'marketplace')
-    mocks.shortcuts = [marketplace, launchpad]
+    const notes = shortcut('core.app', 'notes')
+    mocks.shortcuts = [marketplace, notes]
     mocks.resolutions = mocks.shortcuts.map((item) => ({
       status: 'resolved',
       shortcut: item,
@@ -224,17 +233,17 @@ describe('app Sidebar', () => {
     const user = userEvent.setup()
     render(<Sidebar />)
 
-    const entry = screen.getByRole('listitem', { name: 'launchpad' })
+    const entry = within(screen.getByRole('list', { name: 'fixed shortcut' })).getByRole('listitem', {
+      name: 'title.launchpad'
+    })
+    expect(screen.getAllByRole('button', { name: 'title.launchpad' })).toHaveLength(1)
     expect(within(entry).queryByRole('button', { name: 'launchpad.unpin_from_sidebar' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'reorder' }))
-    expect(mocks.reorder).toHaveBeenCalledWith([launchpad, marketplace])
+    expect(mocks.reorder).toHaveBeenCalledWith([notes, marketplace])
   })
 
-  it('activates Launchpad through the shortcuts list and dismisses the floating sidebar', async () => {
+  it('opens the fixed Launchpad entry with an empty preference and dismisses the floating sidebar', async () => {
     const launchpad = shortcut('core.launchpad', 'launchpad')
-    const resource = { label: 'title.launchpad', renderIcon: () => null }
-    mocks.shortcuts = [launchpad]
-    mocks.resolutions = [{ status: 'resolved', shortcut: launchpad, resource }]
     mocks.sidebarWidth = 0
     const user = userEvent.setup()
     render(<Sidebar />)
@@ -243,7 +252,12 @@ describe('app Sidebar', () => {
     const floating = screen.getByTestId('floating-sidebar')
     await user.click(within(floating).getByRole('button', { name: 'title.launchpad' }))
 
-    expect(mocks.activate).toHaveBeenCalledWith(expect.anything(), launchpad.target, resource, 'current')
+    expect(mocks.activate).toHaveBeenCalledWith(
+      expect.anything(),
+      launchpad.target,
+      expect.objectContaining({ label: 'title.launchpad' }),
+      'current'
+    )
     expect(floating).not.toBeInTheDocument()
   })
 
@@ -544,17 +558,26 @@ describe('app Sidebar', () => {
     const item = shortcut(providerId, id)
     const provider = CORE_SIDEBAR_SHORTCUT_PROVIDERS.find((candidate) => candidate.id === providerId)!
     const resource = (await provider.resolveMany([item.target])).get(item.id)
+    const isLaunchpad = providerId === 'core.launchpad'
     mocks.sidebarWidth = width
     mocks.registryResolve.mockReturnValue(provider)
-    mocks.shortcuts = [item]
-    mocks.resolutions = [{ status: 'resolved', shortcut: item, resource }]
+    if (!isLaunchpad) {
+      mocks.shortcuts = [item]
+      mocks.resolutions = [{ status: 'resolved', shortcut: item, resource }]
+    }
     render(<Sidebar />)
     if (width === 0) fireEvent.mouseEnter(screen.getByTestId('docked-sidebar'))
 
     const sidebar = within(screen.getByTestId(width === 0 ? 'floating-sidebar' : 'docked-sidebar'))
-    expect(sidebar.getByRole('button', { name: 'tab.open_in_new_window' })).toBeVisible()
-    await user.click(sidebar.getByRole('button', { name: 'common.open_in_new_tab' }))
-    expect(mocks.activate).toHaveBeenCalledWith(provider, item.target, resource, 'new-tab')
+    const shortcuts = within(sidebar.getByRole('list', { name: isLaunchpad ? 'fixed shortcut' : 'shortcuts' }))
+    expect(shortcuts.getByRole('button', { name: 'tab.open_in_new_window' })).toBeVisible()
+    await user.click(shortcuts.getByRole('button', { name: 'common.open_in_new_tab' }))
+    expect(mocks.activate).toHaveBeenCalledWith(
+      provider,
+      item.target,
+      isLaunchpad ? expect.objectContaining({ label: 'title.launchpad' }) : resource,
+      'new-tab'
+    )
   })
 
   it('keeps a missing resource in place, disables activation, and allows removal', () => {

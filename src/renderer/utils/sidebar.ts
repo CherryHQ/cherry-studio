@@ -171,7 +171,12 @@ export const SIDEBAR_SHORTCUT_PROVIDER_IDS = {
   LOCAL_AGENT: 'core.local-agent'
 } as const
 
-const RETIRED_SIDEBAR_SHORTCUT_PROVIDER_IDS = new Set(['core.skill', 'core.mcp-server', 'core.provider'])
+const NON_PERSISTED_SIDEBAR_SHORTCUT_PROVIDER_IDS = new Set([
+  'core.skill',
+  'core.mcp-server',
+  'core.provider',
+  SIDEBAR_SHORTCUT_PROVIDER_IDS.LAUNCHPAD
+])
 
 export function createSidebarShortcutTarget(
   providerId: string,
@@ -217,7 +222,7 @@ export function isSidebarShortcutItem(value: unknown): value is SidebarShortcutI
 function normalizeKnownSidebarShortcut(value: StoredSidebarItem): SidebarShortcutItem | undefined {
   if (value.type === 'shortcut') {
     if (!isSidebarShortcutTarget(value.target)) return undefined
-    if (RETIRED_SIDEBAR_SHORTCUT_PROVIDER_IDS.has(value.target.locator.providerId)) return undefined
+    if (NON_PERSISTED_SIDEBAR_SHORTCUT_PROVIDER_IDS.has(value.target.locator.providerId)) return undefined
     return {
       type: 'shortcut',
       id: createSidebarShortcutId(value.target),
@@ -314,6 +319,7 @@ export function addSidebarShortcut(
   fallbackLabel?: string
 ): SidebarShortcutItem[] {
   const items = normalizeSidebarShortcutItems(values)
+  if (NON_PERSISTED_SIDEBAR_SHORTCUT_PROVIDER_IDS.has(target.locator.providerId)) return items
   const id = createSidebarShortcutId(target)
   if (items.some((item) => isSidebarShortcutItem(item) && item.id === id)) return items
   const chatIndex =
@@ -344,7 +350,6 @@ export function removeSidebarShortcut(
 ): SidebarShortcutItem[] {
   const id = createSidebarShortcutId(target)
   const items = normalizeSidebarShortcutItems(values)
-  if (isLaunchpadSidebarShortcut(target)) return items
   return items.filter((item) => !isSidebarShortcutItem(item) || item.id !== id)
 }
 
