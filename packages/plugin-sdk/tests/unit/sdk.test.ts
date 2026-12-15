@@ -109,6 +109,11 @@ describe('HookRegistry', () => {
     pluginId,
     generation
   })
+  const makeCtxWithSignal = (pluginId: string, generation: number, signal?: AbortSignal): CallContext => ({
+    signal: signal ?? new AbortController().signal,
+    pluginId,
+    generation
+  })
 
   it('supports observe, transform, collect, and policy semantics independently per token', async () => {
     const hooks = new HookRegistry()
@@ -150,6 +155,81 @@ describe('HookRegistry', () => {
     const decision = await hooks.runPolicy(onGate, { op: 'delete' }, makeCtx)
     expect(decision).toEqual({ action: 'deny', reason: 'blocked' })
     expect(secondPolicy).not.toHaveBeenCalled()
+  })
+
+  it('reports only onTimeout when a timed-out collector handler rejects on abort', async () => {
+    vi.useFakeTimers()
+    try {
+      const hooks = new HookRegistry()
+      const onProvide = defineCollectorHook<{ id: string }, string>('fixture.provide')
+      const onError = vi.fn()
+      const onTimeout = vi.fn()
+      let syncAbortSignal: AbortSignal | undefined
+      let asyncAbortSignal: AbortSignal | undefined
+
+      hooks.tap('fixture.fast', 1, onProvide, async () => 'context:fast')
+      hooks.tap('fixture.syncAbort', 1, onProvide, (_input, ctx) => {
+        syncAbortSignal = ctx.signal
+        return new Promise<string | null>((_resolve, reject) => {
+          ctx.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
+        })
+      })
+      hooks.tap('fixture.asyncAbort', 1, onProvide, (_input, ctx) => {
+        asyncAbortSignal = ctx.signal
+        return new Promise<string | null>((_resolve, reject) => {
+          ctx.signal.addEventListener(
+            'abort',
+            () => {
+              queueMicrotask(() => reject(new DOMException('Aborted', 'AbortError')))
+            },
+            { once: true }
+          )
+        })
+      })
+      hooks.tap('fixture.failing', 1, onProvide, async () => {
+        throw new Error('plugin-boom')
+      })
+
+      const pending = hooks.runCollector(onProvide, { id: '1' }, makeCtxWithSignal, onError, {
+        timeoutMs: 100,
+        onTimeout
+      })
+      await vi.advanceTimersByTimeAsync(100)
+      const collected = await pending
+
+      expect(collected).toEqual(['context:fast'])
+      expect(syncAbortSignal?.aborted).toBe(true)
+      expect(asyncAbortSignal?.aborted).toBe(true)
+      expect(onTimeout.mock.calls.map(([id]) => id).toSorted()).toEqual(['fixture.asyncAbort', 'fixture.syncAbort'])
+      expect(onError).toHaveBeenCalledTimes(1)
+      expect(onError).toHaveBeenCalledWith('fixture.failing', expect.objectContaining({ message: 'plugin-boom' }))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('propagates a throwing onTimeout callback cleanly without hanging runCollector', async () => {
+    vi.useFakeTimers()
+    try {
+      const hooks = new HookRegistry()
+      const onProvide = defineCollectorHook<{ id: string }, string>('fixture.provide')
+      const onError = vi.fn()
+
+      hooks.tap('fixture.slow', 1, onProvide, () => new Promise<string | null>(() => {}))
+
+      const pending = hooks.runCollector(onProvide, { id: '1' }, makeCtxWithSignal, onError, {
+        timeoutMs: 100,
+        onTimeout: () => {
+          throw new Error('timeout-callback-boom')
+        }
+      })
+      const assertion = expect(pending).rejects.toThrow('timeout-callback-boom')
+      await vi.advanceTimersByTimeAsync(100)
+      await assertion
+      expect(onError).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
