@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import type { BrowserWindow } from 'electron'
 import { vi } from 'vitest'
@@ -160,7 +161,8 @@ export const defaultServiceInstances = {
   },
   PluginRegistryService: {
     registerProtectedDataPathsProvider: vi.fn(() => ({ dispose: vi.fn() })),
-    getProtectedDataPaths: vi.fn(() => [])
+    getProtectedDataPaths: vi.fn(() => []),
+    getHooks: vi.fn(() => ({ runCollector: vi.fn(async () => []) }))
   },
   RuntimeActivityService: { begin: vi.fn(() => ({ dispose: vi.fn() })), hasActiveTasks: vi.fn(() => false) }
 } as const
@@ -201,10 +203,11 @@ export function createMockApplication(overrides: ServiceOverrides = {}) {
     // Mirror real ServiceContainer semantics: resolve without creating, and
     // return undefined (never throw) for an unregistered service.
     getInstance(name: string) {
+      if (serviceOverrides.has(name)) return serviceOverrides.get(name)
       return name in serviceInstances ? serviceInstances[name as keyof typeof serviceInstances] : undefined
     }
     has(name: string) {
-      return name in serviceInstances
+      return serviceOverrides.has(name) || name in serviceInstances
     }
     register() {}
     setInstance() {}
@@ -218,11 +221,15 @@ export function createMockApplication(overrides: ServiceOverrides = {}) {
     getContainer: vi.fn(() => container),
     // Keep registry paths absolute on every host, including a drive on Windows.
     // Override per-test with vi.spyOn when a fixture needs a specific location.
-    getPath: vi.fn((key: string, filename?: string) =>
-      key === 'feature.agents.command_parser_assets'
-        ? resolve(dirname(createRequire(import.meta.url).resolve('@vscode/tree-sitter-wasm')), filename ?? '')
-        : resolve('/mock', key, filename ?? '')
-    ),
+    getPath: vi.fn((key: string, filename?: string) => {
+      if (key === 'feature.agents.command_parser_assets') {
+        return resolve(dirname(createRequire(import.meta.url).resolve('@vscode/tree-sitter-wasm')), filename ?? '')
+      }
+      if (key === 'feature.agents.local_avatar_sources') {
+        return resolve(fileURLToPath(new URL('../../../packages/ui/icons', import.meta.url)), filename ?? '')
+      }
+      return resolve('/mock', key, filename ?? '')
+    }),
     registerAll: vi.fn(),
     initPathRegistry: vi.fn(),
     get startupPanel(): BrowserWindow | undefined {

@@ -23,7 +23,7 @@ import { regionService } from '@main/services/RegionService'
 import { mergeBinaryExecutionEnv, mergePathPrefixes } from '@main/utils/binaryEnv'
 import { isManagedBinaryPath } from '@main/utils/binaryResolver'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
-import { CHINA_NPM_REGISTRY, CHINA_PIP_INDEXES } from '@main/utils/packageRegistry'
+import { CHINA_NPM_REGISTRY, CHINA_PIP_INDEXES, OFFICIAL_NPM_REGISTRY } from '@main/utils/packageRegistry'
 import {
   createOutputTail,
   crossPlatformSpawn,
@@ -330,7 +330,7 @@ export class LocalAgentInstallService extends BaseService {
         const name = recipe.package.replace(recipe.manager === 'npm' ? /@[^@/]+$/ : /[=[].*$/, '')
         const url =
           recipe.manager === 'npm'
-            ? `https://registry.npmjs.org/${encodeURIComponent(name)}/latest`
+            ? `${OFFICIAL_NPM_REGISTRY}/${encodeURIComponent(name)}/latest`
             : `https://pypi.org/pypi/${encodeURIComponent(name)}/json`
         const response = await fetch(url, { signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(10_000)]) })
         if (!response.ok) throw new Error(`Version lookup failed: HTTP ${response.status}`)
@@ -826,7 +826,7 @@ export class LocalAgentInstallService extends BaseService {
     if (manager === 'npm') {
       if (Object.keys(env).some((key) => key.toLowerCase() === 'npm_config_registry')) return [env]
       const registry = await this.run(command, ['config', 'get', 'registry', '--global'], env, 8000).catch(() => '')
-      if (registry.trim().replace(/\/$/, '') !== 'https://registry.npmjs.org') return [env]
+      if (registry.trim().replace(/\/$/, '') !== OFFICIAL_NPM_REGISTRY) return [env]
       return [{ ...env, NPM_CONFIG_REGISTRY: CHINA_NPM_REGISTRY }, env]
     }
     // An existing uv configuration keeps ownership of index and authentication policy.

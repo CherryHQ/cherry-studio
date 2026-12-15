@@ -112,18 +112,25 @@ export function createSkillsServer(agentId: string, sessionId?: string): McpServ
         )
       }
 
-      // SkillService validates the source prefix and (for claude-plugins) resolves the exact directory,
-      // rejecting a path that escapes the clone root. The tool never builds the identifier itself.
-      const installed = await skillService.install({ installSource })
+      // PluginManagerService validates the source prefix and resolves the exact directory through the
+      // unified plugin pipeline without exposing direct ai/ -> features/ imports.
+      const installed = await application.get('PluginManagerService').installRemoteSkill({ installSource })
       // Enable the freshly-installed skill for the CURRENT agent only; enablement is per-agent.
       const enabled = skillService.toggle({ skillId: installed.id, agentId, isEnabled: true })
+
+      const status =
+        enabled?.isGlobalEnabled && enabled.isEnabled
+          ? ' and enabled for this agent'
+          : enabled?.isGlobalEnabled === false
+            ? ' (not active for this agent: currently disabled in Settings)'
+            : ' (warning: failed to enable)'
 
       logger.info('Skill installed via tool', { agentId, installSource, name: installed.name })
       return {
         content: [
           {
             type: 'text',
-            text: `Skill installed${enabled?.isEnabled ? ' and enabled for this agent' : ' (warning: failed to enable)'}:\n  Name: ${installed.name}\n  Description: ${installed.description ?? 'N/A'}\n  Folder: ${installed.folderName}`
+            text: `Skill installed${status}:\n  Name: ${installed.name}\n  Description: ${installed.description ?? 'N/A'}\n  Folder: ${installed.folderName}`
           }
         ]
       }

@@ -271,7 +271,7 @@ function formatFileChange(
     category: 'file',
     status,
     ...(locations.length > 0 && { locations }),
-    ...(!isDeleteOnly && writtenPaths.length > 0 && { writtenPaths }),
+    ...((writtenPaths.length > 0 || isDeleteOnly) && { writtenPaths }),
     ...(blocks.length > 0 && { blocks }),
     args: locations.length > 0 ? { files: locations.map((l) => l.path) } : {},
     ...(options.complete && { output: { status: outputItem?.status ?? item.status ?? status } })
