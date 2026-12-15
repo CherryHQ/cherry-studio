@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
 import { defineUiPlugin, UiPluginRegistry } from '@cherrystudio/plugin-sdk/ui'
@@ -14,6 +14,7 @@ import {
   clearPluginUiPersistCache,
   uiPluginRegistry
 } from '@renderer/services/plugins/uiPluginRegistry'
+import { toast } from '@renderer/services/toast'
 
 import { PluginSettingsDetail } from '../PluginSettingsDetail'
 import { PluginsSettings } from '../PluginsSettings'
@@ -39,7 +40,7 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigateMock
 }))
 
-vi.mock('@renderer/ipc', () => ({
+vi.mock('@renderer/ipc/ipcApi', () => ({
   ipcApi: {
     request: vi.fn(),
     on: vi.fn((event: string, listener: (payload: unknown) => void) => {
@@ -50,11 +51,6 @@ vi.mock('@renderer/ipc', () => ({
         bucket.delete(listener)
       }
     })
-  },
-  useIpcOn: (event: string, listener: (payload: unknown) => void) => {
-    const bucket = listeners.get(event) ?? new Set()
-    bucket.add(listener)
-    listeners.set(event, bucket)
   }
 }))
 
@@ -948,5 +944,343 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       expect(screen.queryByRole('button', { name: 'DXT Server' })).not.toBeInTheDocument()
       expect(screen.getByText(/no results|没有结果|未找到/i)).toBeInTheDocument()
     })
+  })
+})
+
+describe('PluginSettingsDetail settings synchronization', () => {
+  const pluginId = 'fixture.settings'
+  const otherId = 'fixture.other'
+  const settingsChanged = 'plugin.settings_changed'
+  const reads = () => vi.mocked(ipcApi.request).mock.calls.filter(([route]) => route === 'plugin.settings.get')
+  const saves = () => vi.mocked(ipcApi.request).mock.calls.filter(([route]) => route === 'plugin.settings.set')
+  const save = (key: string, value: unknown) => ['plugin.settings.set', { pluginId, key, value }]
+  const pathInput = () => screen.getByPlaceholderText<HTMLInputElement>('Path input')
+  const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+  const notify = (id = pluginId) => act(async () => emitIpcEvent(settingsChanged, { pluginId: id }))
+
+  async function openSettings(
+    initial: Record<string, unknown> = { path: 'stored' },
+    firstRead?: () => Promise<Record<string, unknown>>
+  ) {
+    const registry = new UiPluginRegistry()
+    for (const id of [pluginId, otherId]) {
+      registry.registerPlugin(
+        defineUiPlugin({
+          id,
+          settings: {
+            titleKey: id,
+            schema: [
+              { key: 'path', type: 'string', labelKey: 'Path', placeholderKey: 'Path input', defaultValue: 'default' },
+              { key: 'retries', type: 'number', labelKey: 'Retries', defaultValue: 10 },
+              { key: 'enabled', type: 'boolean', labelKey: 'Enabled', defaultValue: false },
+              {
+                key: 'mode',
+                type: 'select',
+                labelKey: 'Mode',
+                defaultValue: 'normal',
+                options: [
+                  { value: 'normal', labelKey: 'Normal' },
+                  { value: 'strict', labelKey: 'Strict' }
+                ]
+              }
+            ]
+          },
+          setup() {}
+        }),
+        { enabled: true }
+      )
+    }
+    const get = vi.fn<(input: { pluginId: string }) => Promise<Record<string, unknown>>>().mockResolvedValue(initial)
+    if (firstRead) get.mockImplementationOnce(firstRead)
+    const set = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+    vi.mocked(ipcApi.request).mockImplementation(((route: string, input: { pluginId: string }) => {
+      if (route === 'plugin.settings.get') return get(input)
+      if (route === 'plugin.settings.set') return set()
+      return Promise.resolve([])
+    }) as typeof ipcApi.request)
+    const view = render(<PluginSettingsDetail pluginId={pluginId} registry={registry} />)
+    await act(async () => {})
+    return {
+      ...view,
+      get,
+      set,
+      switchPlugin: (id: string) => view.rerender(<PluginSettingsDetail pluginId={id} registry={registry} />)
+    }
+  }
+
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    listeners.clear()
+    await i18n.changeLanguage('en-US')
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('refreshes only the matching detail, including its own save echo, and never saves on a read or untouched blur', async () => {
+    vi.useRealTimers()
+    const { get, set } = await openSettings()
+    const user = userEvent.setup()
+    const input = pathInput()
+    await user.click(input)
+
+    get.mockResolvedValue({ path: 'remote', retries: 4 })
+    await notify(otherId)
+    expect(reads()).toEqual([['plugin.settings.get', { pluginId }]])
+    expect(input).toHaveValue('stored')
+
+    await notify()
+    expect(input).toHaveValue('remote')
+    expect(input).toHaveFocus()
+    expect(screen.getByRole('spinbutton')).toHaveValue(4)
+    await user.tab()
+    expect(saves()).toEqual([])
+
+    set.mockImplementationOnce(async () => {
+      get.mockResolvedValue({ path: '', retries: 4 })
+      emitIpcEvent(settingsChanged, { pluginId })
+    })
+    await user.clear(input)
+    await user.tab()
+    expect(input).toHaveValue('')
+    expect(reads()).toEqual(Array.from({ length: 3 }, () => ['plugin.settings.get', { pluginId }]))
+    expect(saves()).toEqual([save('path', '')])
+  })
+
+  it('keeps the latest snapshot through out-of-order reads and failures, and uses defaults after data is cleared', async () => {
+    const { get } = await openSettings({ path: 'stored', retries: 3 })
+    const oldRead = Promise.withResolvers<Record<string, unknown>>()
+    get.mockReturnValueOnce(oldRead.promise).mockResolvedValueOnce({ path: 'newest' })
+    await notify()
+    expect(pathInput()).toHaveValue('stored')
+    await notify()
+    expect(pathInput()).toHaveValue('newest')
+    expect(screen.getByRole('spinbutton')).toHaveValue(10)
+
+    get.mockRejectedValueOnce(new Error('read failed'))
+    await notify()
+    await act(async () => oldRead.resolve({ path: 'stale', retries: 7 }))
+    expect(pathInput()).toHaveValue('newest')
+    expect(screen.getByRole('spinbutton')).toHaveValue(10)
+
+    get.mockResolvedValue({})
+    await act(async () => {
+      emitIpcEvent('plugin.storage_cleared', { pluginId: otherId, scope: 'data' })
+      emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'cache' })
+    })
+    expect(pathInput()).toHaveValue('newest')
+    await act(async () => emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data' }))
+    expect(pathInput()).toHaveValue('default')
+    expect(reads()).toEqual(Array.from({ length: 5 }, () => ['plugin.settings.get', { pluginId }]))
+    expect(saves()).toEqual([])
+  })
+
+  it('handles a save notification during the initial read without restoring the old snapshot', async () => {
+    const initialRead = Promise.withResolvers<Record<string, unknown>>()
+    await openSettings({ path: 'newly saved' }, () => {
+      emitIpcEvent(settingsChanged, { pluginId })
+      return initialRead.promise
+    })
+    expect(pathInput()).toHaveValue('newly saved')
+    await act(async () => initialRead.resolve({ path: 'old initial data' }))
+    expect(pathInput()).toHaveValue('newly saved')
+    expect(reads()).toEqual(Array.from({ length: 2 }, () => ['plugin.settings.get', { pluginId }]))
+    expect(saves()).toEqual([])
+  })
+
+  it('discards late reads, failed saves and pending drafts on plugin switch or unmount', async () => {
+    const { get, set, switchPlugin, unmount } = await openSettings()
+    const oldRead = Promise.withResolvers<Record<string, unknown>>()
+    const newRead = Promise.withResolvers<Record<string, unknown>>()
+    const oldSave = Promise.withResolvers<void>()
+    get.mockReturnValueOnce(oldRead.promise).mockReturnValueOnce(newRead.promise)
+    set.mockReturnValueOnce(oldSave.promise)
+
+    fireEvent.change(pathInput(), { target: { value: 'sent' } })
+    await tick(250)
+    fireEvent.change(pathInput(), { target: { value: 'unsent' } })
+    await notify()
+    const oldInput = pathInput()
+    switchPlugin(otherId)
+    expect(oldInput).not.toBeInTheDocument()
+    expect(pathInput()).toHaveValue('default')
+    await act(async () => newRead.resolve({ path: 'other stored' }))
+    await act(async () => {
+      oldRead.resolve({ path: 'wrong plugin' })
+      oldSave.reject(new Error('old save failed'))
+    })
+    await tick(250)
+    expect(pathInput()).toHaveValue('other stored')
+    expect(saves()).toEqual([save('path', 'sent')])
+
+    const unmountedRead = Promise.withResolvers<Record<string, unknown>>()
+    get.mockReturnValueOnce(unmountedRead.promise)
+    await notify(otherId)
+    fireEvent.change(pathInput(), { target: { value: 'discard on unmount' } })
+    unmount()
+    await notify(otherId)
+    await act(async () => unmountedRead.resolve({ path: 'unmounted' }))
+    await tick(250)
+    expect(reads()).toEqual([
+      ['plugin.settings.get', { pluginId }],
+      ['plugin.settings.get', { pluginId }],
+      ['plugin.settings.get', { pluginId: otherId }],
+      ['plugin.settings.get', { pluginId: otherId }]
+    ])
+    expect(saves()).toEqual([save('path', 'sent')])
+  })
+
+  it.each(['timer', 'blur'] as const)(
+    'keeps text, focus and selection during a refresh and commits once on %s',
+    async (commit) => {
+      const { get } = await openSettings()
+      const input = pathInput()
+      act(() => input.focus())
+      fireEvent.change(input, { target: { value: 'local draft' } })
+      input.setSelectionRange(2, 5)
+
+      await tick(150)
+      get.mockResolvedValue({ path: 'remote', retries: 8 })
+      await notify()
+      expect(input).toHaveValue('local draft')
+      expect(input).toHaveFocus()
+      expect([input.selectionStart, input.selectionEnd]).toEqual([2, 5])
+      expect(screen.getByRole('spinbutton')).toHaveValue(8)
+      expect(saves()).toEqual([])
+
+      if (commit === 'timer') {
+        await tick(99)
+        expect(saves()).toEqual([])
+        await tick(1)
+      } else {
+        act(() => input.blur())
+      }
+      expect(saves()).toEqual([save('path', 'local draft')])
+      await tick(250)
+      act(() => input.blur())
+      expect(saves()).toEqual([save('path', 'local draft')])
+    }
+  )
+
+  it.each(['timer', 'blur'] as const)(
+    'consumes a pending draft without a write on %s when the refreshed value matches',
+    async (commit) => {
+      const { get } = await openSettings()
+      const input = pathInput()
+      act(() => input.focus())
+      fireEvent.change(input, { target: { value: 'shared' } })
+      get.mockResolvedValue({ path: 'shared' })
+      await notify()
+      if (commit === 'blur') act(() => input.blur())
+      await tick(250)
+      act(() => input.blur())
+      expect(input).toHaveValue('shared')
+      expect(saves()).toEqual([])
+    }
+  )
+
+  it.each(['blur without a new edit', 'edit again'] as const)(
+    'preserves an auto-saved draft when a remote value arrives before %s',
+    async (action) => {
+      const { get } = await openSettings()
+      const input = pathInput()
+      act(() => input.focus())
+      fireEvent.change(input, { target: { value: 'first edit' } })
+      await tick(250)
+      expect(saves()).toEqual([save('path', 'first edit')])
+      get.mockResolvedValue({ path: 'later remote value' })
+      await notify()
+      expect(input).toHaveValue('first edit')
+
+      if (action === 'edit again') {
+        fireEvent.change(input, { target: { value: 'second edit' } })
+        await tick(250)
+        expect(saves()).toEqual([save('path', 'first edit'), save('path', 'second edit')])
+      } else {
+        act(() => input.blur())
+        expect(input).toHaveValue('later remote value')
+        expect(saves()).toEqual([save('path', 'first edit')])
+      }
+    }
+  )
+
+  it('rolls back a rejected optimistic write and reconciles with the current stored settings', async () => {
+    const { get, set } = await openSettings({})
+    const pendingSave = Promise.withResolvers<void>()
+    const refresh = Promise.withResolvers<Record<string, unknown>>()
+    set.mockReturnValueOnce(pendingSave.promise)
+    get.mockReturnValueOnce(refresh.promise)
+    const input = pathInput()
+    act(() => input.focus())
+    fireEvent.change(input, { target: { value: 'rejected' } })
+    act(() => input.blur())
+    expect(input).toHaveValue('rejected')
+
+    await act(async () => pendingSave.reject(new Error('save failed')))
+    expect(toast.error).toHaveBeenCalledTimes(1)
+    expect(input).toHaveValue('default')
+    await act(async () => refresh.resolve({ path: 'actual stored value' }))
+    expect(input).toHaveValue('actual stored value')
+    expect(reads()).toEqual(Array.from({ length: 2 }, () => ['plugin.settings.get', { pluginId }]))
+    expect(saves()).toEqual([save('path', 'rejected')])
+  })
+
+  it('keeps a newer successful value when an older same-key write rejects', async () => {
+    const { get, set } = await openSettings()
+    const oldSave = Promise.withResolvers<void>()
+    const refresh = Promise.withResolvers<Record<string, unknown>>()
+    set.mockReturnValueOnce(oldSave.promise)
+    get.mockReturnValueOnce(refresh.promise)
+    const input = pathInput()
+    for (const value of ['will fail', 'success']) {
+      act(() => input.focus())
+      fireEvent.change(input, { target: { value } })
+      act(() => input.blur())
+    }
+    expect(input).toHaveValue('success')
+
+    await act(async () => oldSave.reject(new Error('old save failed')))
+    expect(toast.error).toHaveBeenCalledTimes(1)
+    expect(input).toHaveValue('success')
+    await act(async () => refresh.resolve({ path: 'success' }))
+    expect(input).toHaveValue('success')
+    expect(reads()).toEqual(Array.from({ length: 2 }, () => ['plugin.settings.get', { pluginId }]))
+    expect(saves()).toEqual([save('path', 'will fail'), save('path', 'success')])
+  })
+
+  it('keeps a number blank on blur after auto-saving in the same edit', async () => {
+    await openSettings({ retries: 10 })
+    const input = screen.getByRole('spinbutton')
+    expect(input).toHaveValue(10)
+    act(() => input.focus())
+    fireEvent.change(input, { target: { value: '12' } })
+    await tick(320)
+    expect(input).toHaveFocus()
+    expect(saves()).toEqual([save('retries', 12)])
+
+    fireEvent.change(input, { target: { value: '' } })
+    act(() => input.blur())
+    expect(input).toHaveValue(null)
+    expect(saves()).toEqual([save('retries', 12)])
+  })
+
+  it('saves switches and selects directly and uses a refreshed value when a blank number loses focus', async () => {
+    vi.useRealTimers()
+    const { get } = await openSettings()
+    const user = userEvent.setup()
+    const input = screen.getByRole('spinbutton')
+    await user.clear(input)
+    get.mockResolvedValue({ retries: 6 })
+    await notify()
+    expect(input).toHaveValue(null)
+    await user.tab()
+    expect(input).toHaveValue(6)
+    expect(saves()).toEqual([])
+
+    await user.click(screen.getByRole('switch', { name: '' }))
+    await user.click(screen.getByRole('button', { name: 'Strict' }))
+    expect(saves()).toEqual([save('enabled', true), save('mode', 'strict')])
   })
 })

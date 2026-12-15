@@ -696,6 +696,34 @@ describe('PluginRegistryService', () => {
       expect(summary?.runtimeState).toBe('active')
     })
 
+    it('broadcasts settings changes only after the new value is readable from SQLite', async () => {
+      const pluginId = 'fixture.settings.broadcast'
+      const key = 'mode'
+      const value = 'strict'
+      await service.registerPlugin(defineServerPlugin({ id: pluginId, setup() {} }))
+      const baseGet = vi.mocked(application.get).getMockImplementation()!
+      vi.mocked(application.get).mockImplementation((name) =>
+        name === 'PluginRegistryService' ? service : baseGet(name)
+      )
+      broadcastSpy.mockClear()
+      const snapshots: Record<string, unknown>[] = []
+      broadcastSpy.mockImplementation(() => {
+        snapshots.push(service.getPluginSettings(pluginId))
+      })
+
+      await expect(
+        pluginHandlers['plugin.settings.set']({ pluginId, key, value }, {} as never)
+      ).resolves.toBeUndefined()
+      expect(broadcastSpy.mock.calls).toEqual([['plugin.settings_changed', { pluginId }]])
+      expect(snapshots).toEqual([{ mode: value }])
+
+      await expect(pluginHandlers['plugin.settings.set']({ pluginId, key, value: NaN }, {} as never)).rejects.toThrow(
+        'Plugin storage numbers must be finite'
+      )
+      expect(broadcastSpy).toHaveBeenCalledTimes(1)
+      expect(service.getPluginSettings(pluginId)).toEqual({ mode: value })
+    })
+
     it('enforces consistent settings key bounds up to MAX_PLUGIN_SETTING_KEY_LENGTH and rejects or filters reserved keys safely', async () => {
       const pluginId = 'fixture.settings.bounds'
       await service.registerPlugin(defineServerPlugin({ id: pluginId, setup() {} }))
@@ -706,6 +734,7 @@ describe('PluginRegistryService', () => {
       ).toBe(true)
       service.setPluginSetting(pluginId, maxKey, 'ok')
       expect(service.getPluginSettings(pluginId)).toEqual({ [maxKey]: 'ok' })
+      broadcastSpy.mockClear()
 
       const tooLongKey = 'k'.repeat(MAX_PLUGIN_SETTING_KEY_LENGTH + 1)
       expect(
@@ -723,6 +752,7 @@ describe('PluginRegistryService', () => {
         ).toBe(false)
         expect(() => service.setPluginSetting(pluginId, reserved, { polluted: true })).toThrowError(PluginError)
       }
+      expect(broadcastSpy).not.toHaveBeenCalled()
 
       // Even if SQLite holds a manually injected reserved key row, getPluginSettings skips it safely.
       pluginStorageService.setKv(pluginId, 'settings.__proto__', { polluted: true })
