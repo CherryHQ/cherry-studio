@@ -150,22 +150,21 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     })
   })
 
-  it('finishes the retained runtime before confirming a failed journal release', async () => {
+  it('retains the directory until runtime cleanup succeeds', async () => {
     const storage = agentWorkspaceStorageService
     const id = await storage.acquireUsage({
       sessionId: 'system',
       cwd: path.join(root, '2026-10-12', 'system'),
       owner: { kind: 'runtime', contextId: 'root' }
     })
-    vi.spyOn(workspaceArchive, 'syncWorkspaceStorageDirectory').mockRejectedValueOnce(new Error('disk full'))
-    await expect(storage.releaseUsage(id)).rejects.toThrow('disk full')
+    storage.markUsageUnconfirmed(id)
     vi.mocked(application.get('AgentSessionRuntimeService').retryWorkspaceCleanup)
       .mockRejectedValueOnce(new Error('still closing'))
       .mockResolvedValueOnce(true)
     await expect(lifecycle.retryWorkspaceCleanup(id)).rejects.toThrow('still closing')
-    expect(await storage.listUnconfirmedUsage()).toMatchObject([{ id }])
+    expect(storage.listUnconfirmedUsage()).toMatchObject([{ id }])
     expect(await lifecycle.retryWorkspaceCleanup(id)).toEqual({ status: 'confirmed' })
-    expect(await storage.listUnconfirmedUsage()).toEqual([])
+    expect(storage.listUnconfirmedUsage()).toEqual([])
   })
 
   afterEach(async () => {

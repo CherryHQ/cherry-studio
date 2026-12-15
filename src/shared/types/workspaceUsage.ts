@@ -10,8 +10,7 @@ export const workspaceUsageRecordSchema = z.strictObject({
     z.strictObject({ kind: z.literal('preparation'), operationId: z.string().min(1).max(512) }),
     z.strictObject({ kind: z.literal('runtime'), contextId: z.string().min(1).max(512) }),
     z.strictObject({ kind: z.literal('terminal'), resourceId: z.uuid(), generation: z.uuid() })
-  ]),
-  createdAt: z.number().int().nonnegative()
+  ])
 })
 
 export type WorkspaceUsageRecord = z.infer<typeof workspaceUsageRecordSchema>

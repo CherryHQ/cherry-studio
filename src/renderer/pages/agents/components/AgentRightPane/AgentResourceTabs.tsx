@@ -128,7 +128,7 @@ export function AgentResourceTabs({
   const pages = useSyncExternalStore(browser.subscribe, () => browser.getPages(terminal.sessionId))
   const page = useSyncExternalStore(browser.subscribe, () => browser.get(terminal.sessionId))
   const cleanup = useSWR(menuOpen ? 'terminal-cleanup-list' : null, () => ipcApi.request('terminal.cleanup.list', {}))
-  const warning = (terminal.cleanup.data?.count ?? 0) > 0 || terminal.cleanup.data?.recoveryFailed
+  const warning = (terminal.cleanup.data?.count ?? 0) > 0
   const setTabs = terminal.setTabs
   const filesActive = panel.activePanelId === 'files' && panel.presentationOpen
   useEffect(() => {
@@ -447,7 +447,7 @@ export function AgentResourceTabs({
                   </span>
                 </DropdownMenuItem>
               ))}
-              {(terminal.cleanup.data?.recoveryFailed || cleanup.error) && (
+              {cleanup.error && (
                 <p role="alert" className="px-2 py-1.5 text-xs text-warning">
                   {t('terminal.cleanup.protected')}
                 </p>

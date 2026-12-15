@@ -705,7 +705,7 @@ export class DurableBackend {
     if (errors.length) throw errors[0]
     // The shared scheduler retains desktops across individual connection releases.
     for (const id of this.recoveryUsage) {
-      await application.get('AgentWorkspaceStorageService').releaseUsage(id)
+      application.get('AgentWorkspaceStorageService').releaseUsage(id)
       this.recoveryUsage.delete(id)
     }
   }

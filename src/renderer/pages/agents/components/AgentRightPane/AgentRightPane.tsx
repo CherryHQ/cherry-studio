@@ -2113,7 +2113,7 @@ const AgentRightPaneShortcuts = memo(function AgentRightPaneShortcuts({
   const { t } = useTranslation()
   const [browserControlEnabled] = usePreference('app.browser.agent_control.enabled')
   const terminal = useOptionalTerminalResources()
-  const cleanupWarning = (terminal?.cleanup.data?.count ?? 0) > 0 || terminal?.cleanup.data?.recoveryFailed
+  const cleanupWarning = (terminal?.cleanup.data?.count ?? 0) > 0
 
   return (
     <>
