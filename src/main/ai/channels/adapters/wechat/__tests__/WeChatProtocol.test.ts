@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { access, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -179,5 +179,262 @@ describe('WeixinBot media protocol', () => {
       { filename: 'video-42.mp4', mediaType: 'video/mp4' },
       { filename: 'voice-42.mp3', mediaType: 'audio/mpeg' }
     ])
+  })
+})
+
+describe('WeixinBot lifecycle and abort handling', () => {
+  let capturedSignal: AbortSignal | undefined
+
+  function abortablePendingFetch(): Promise<Response> {
+    return new Promise((_, reject) => {
+      const rejectAbort = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+      if (capturedSignal?.aborted) {
+        rejectAbort()
+        return
+      }
+      capturedSignal?.addEventListener('abort', rejectAbort, { once: true })
+    })
+  }
+
+  beforeEach(() => {
+    capturedSignal = undefined
+  })
+
+  it('aborts in-flight get_bot_qrcode HTTP request when login signal aborts', async () => {
+    const missingTokenPath = path.join(tokenDir, 'no-creds.json')
+    netFetchMock.mockImplementation((_url: string, options?: RequestInit) => {
+      capturedSignal = options?.signal ?? undefined
+      return abortablePendingFetch()
+    })
+
+    const ac = new AbortController()
+    const bot = new WeixinBot({ tokenPath: missingTokenPath })
+    const login = bot.login({ signal: ac.signal })
+
+    await vi.waitFor(() => expect(netFetchMock).toHaveBeenCalledTimes(1))
+    expect(capturedSignal).toBeInstanceOf(AbortSignal)
+    expect(capturedSignal?.aborted).toBe(false)
+
+    ac.abort()
+    expect(capturedSignal?.aborted).toBe(true)
+    await expect(login).rejects.toThrow()
+  })
+
+  it('aborts in-flight get_qrcode_status HTTP request when bot.stop() is called', async () => {
+    const missingTokenPath = path.join(tokenDir, 'no-creds.json')
+    let statusSignal: AbortSignal | undefined
+    netFetchMock.mockImplementation((url: string, options?: RequestInit) => {
+      if (url.includes('/get_bot_qrcode')) {
+        return Promise.resolve(jsonResponse({ qrcode: 'qr-1', qrcode_img_content: 'https://qr.example/1' }))
+      }
+      if (url.includes('/get_qrcode_status')) {
+        statusSignal = options?.signal ?? undefined
+        return new Promise((_, reject) => {
+          statusSignal?.addEventListener(
+            'abort',
+            () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })),
+            { once: true }
+          )
+        })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
+
+    const bot = new WeixinBot({ tokenPath: missingTokenPath })
+    const login = bot.login()
+
+    await vi.waitFor(() => expect(netFetchMock).toHaveBeenCalledTimes(2))
+    expect(statusSignal).toBeInstanceOf(AbortSignal)
+    expect(statusSignal?.aborted).toBe(false)
+
+    bot.stop()
+    expect(statusSignal?.aborted).toBe(true)
+    await expect(login).rejects.toThrow()
+    await expect(access(missingTokenPath)).rejects.toThrow()
+  })
+
+  it('aborts QR poll interval sleep promptly without waiting for the 2s delay', async () => {
+    const missingTokenPath = path.join(tokenDir, 'no-creds.json')
+    netFetchMock.mockImplementation((url: string) => {
+      if (url.includes('/get_bot_qrcode')) {
+        return Promise.resolve(jsonResponse({ qrcode: 'qr-1', qrcode_img_content: 'https://qr.example/1' }))
+      }
+      if (url.includes('/get_qrcode_status')) {
+        return Promise.resolve(jsonResponse({ status: 'wait' }))
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
+
+    const ac = new AbortController()
+    const bot = new WeixinBot({ tokenPath: missingTokenPath })
+    const login = bot.login({ signal: ac.signal })
+
+    await vi.waitFor(() => expect(netFetchMock).toHaveBeenCalledTimes(2))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    ac.abort()
+    const outcome = await Promise.race([
+      login.then(
+        () => 'resolved',
+        () => 'rejected'
+      ),
+      new Promise<string>((resolve) => setTimeout(() => resolve('timed-out'), 250))
+    ])
+
+    expect(outcome).toBe('rejected')
+    expect(netFetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('aborts in-flight notifystart on stop() and sends notifystop only once on repeated stop()', async () => {
+    let startSignal: AbortSignal | undefined
+    netFetchMock.mockImplementation((url: string, options?: RequestInit) => {
+      if (url.endsWith('/notifystart')) {
+        startSignal = options?.signal ?? undefined
+        return new Promise((_, reject) => {
+          startSignal?.addEventListener(
+            'abort',
+            () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })),
+            { once: true }
+          )
+        })
+      }
+      if (url.endsWith('/notifystop')) {
+        return Promise.resolve(jsonResponse({ ret: 0 }))
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
+
+    const bot = new WeixinBot({ tokenPath })
+    const run = bot.run()
+
+    await vi.waitFor(() => expect(netFetchMock).toHaveBeenCalledTimes(1))
+    expect(startSignal).toBeInstanceOf(AbortSignal)
+    expect(startSignal?.aborted).toBe(false)
+
+    bot.stop()
+    bot.stop()
+
+    expect(startSignal?.aborted).toBe(true)
+    await run
+
+    const urls = netFetchMock.mock.calls.map(([url]) => String(url))
+    expect(urls.some((url) => url.endsWith('/getupdates'))).toBe(false)
+    expect(urls.filter((url) => url.endsWith('/notifystop'))).toHaveLength(1)
+  })
+
+  it('aborts retry backoff sleep cleanly on stop()', async () => {
+    netFetchMock.mockImplementation((url: string) => {
+      if (url.endsWith('/notifystart') || url.endsWith('/notifystop')) {
+        return Promise.resolve(jsonResponse({ ret: 0 }))
+      }
+      if (url.endsWith('/getupdates')) {
+        return Promise.reject(new Error('network down'))
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
+
+    const onError = vi.fn()
+    const bot = new WeixinBot({ tokenPath, onError })
+    const run = bot.run()
+
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    bot.stop()
+    const outcome = await Promise.race([
+      run.then(
+        () => 'resolved',
+        () => 'rejected'
+      ),
+      new Promise<string>((resolve) => setTimeout(() => resolve('timed-out'), 250))
+    ])
+
+    expect(outcome).toBe('resolved')
+    expect(netFetchMock.mock.calls.filter(([url]) => String(url).endsWith('/getupdates'))).toHaveLength(1)
+  })
+
+  it('aborts session-expired re-authentication cleanly on stop() without sleeping or reporting spurious error', async () => {
+    let qrSignal: AbortSignal | undefined
+    netFetchMock.mockImplementation((url: string, options?: RequestInit) => {
+      if (url.endsWith('/notifystart') || url.endsWith('/notifystop')) {
+        return Promise.resolve(jsonResponse({ ret: 0 }))
+      }
+      if (url.endsWith('/getupdates')) {
+        return Promise.resolve(jsonResponse({ ret: -14, errcode: -14, errmsg: 'session expired' }))
+      }
+      if (url.includes('/get_bot_qrcode')) {
+        qrSignal = options?.signal ?? undefined
+        return new Promise((_, reject) => {
+          qrSignal?.addEventListener(
+            'abort',
+            () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })),
+            { once: true }
+          )
+        })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
+
+    const onError = vi.fn()
+    const bot = new WeixinBot({ tokenPath, onError })
+    const run = bot.run()
+
+    await vi.waitFor(() =>
+      expect(netFetchMock.mock.calls.some(([url]) => String(url).includes('/get_bot_qrcode'))).toBe(true)
+    )
+    expect(qrSignal).toBeInstanceOf(AbortSignal)
+    expect(qrSignal?.aborted).toBe(false)
+
+    bot.stop()
+    expect(qrSignal?.aborted).toBe(true)
+
+    const outcome = await Promise.race([
+      run.then(
+        () => 'resolved',
+        () => 'rejected'
+      ),
+      new Promise<string>((resolve) => setTimeout(() => resolve('timed-out'), 250))
+    ])
+
+    expect(outcome).toBe('resolved')
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it('aborts long-polling cleanly when run({ signal }) is aborted externally', async () => {
+    let updatesSignal: AbortSignal | undefined
+    netFetchMock.mockImplementation((url: string, options?: RequestInit) => {
+      if (url.endsWith('/notifystart')) {
+        return Promise.resolve(jsonResponse({ ret: 0 }))
+      }
+      if (url.endsWith('/getupdates')) {
+        updatesSignal = options?.signal ?? undefined
+        return new Promise((_, reject) => {
+          updatesSignal?.addEventListener(
+            'abort',
+            () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })),
+            { once: true }
+          )
+        })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
+
+    const ac = new AbortController()
+    const onError = vi.fn()
+    const bot = new WeixinBot({ tokenPath, onError })
+    const run = bot.run({ signal: ac.signal })
+
+    await vi.waitFor(() =>
+      expect(netFetchMock.mock.calls.some(([url]) => String(url).endsWith('/getupdates'))).toBe(true)
+    )
+    expect(updatesSignal).toBeInstanceOf(AbortSignal)
+    expect(updatesSignal?.aborted).toBe(false)
+
+    ac.abort()
+    expect(updatesSignal?.aborted).toBe(true)
+    await run
+
+    expect(onError).not.toHaveBeenCalled()
+    expect(netFetchMock.mock.calls.some(([url]) => String(url).endsWith('/notifystop'))).toBe(false)
   })
 })

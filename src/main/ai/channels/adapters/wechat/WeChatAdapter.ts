@@ -35,24 +35,35 @@ class WeChatAdapter extends ChannelAdapter {
   }
 
   protected override async performConnect(signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return
+    if (this.bot) {
+      this.bot.stop()
+      this.bot = null
+    }
+
     const bot = new WeixinBot({
       tokenPath: this.tokenPath,
       onError: (error) => {
+        if (this.bot !== bot || signal.aborted) return
         this.log.error('WeChat bot error', {
           error: error instanceof Error ? error.message : String(error)
         })
       },
       onQrUrl: (url) => {
+        if (this.bot !== bot || signal.aborted) return
         this.emit('qr', url)
         this.emitQrLogin(url, 'pending')
       }
     })
     this.bot = bot
 
-    // Abort guard — if disconnect() was called before login completes
-    if (signal.aborted) return
-
-    const credentials = await bot.login({ signal }).catch((error) => {
+    let credentials: Awaited<ReturnType<WeixinBot['login']>>
+    try {
+      credentials = await bot.login({ signal })
+    } catch (error) {
+      if (this.bot === bot) {
+        this.bot = null
+      }
       if (!signal.aborted) {
         const isExpired =
           error instanceof Error &&
@@ -60,8 +71,13 @@ class WeChatAdapter extends ChannelAdapter {
         this.emitQrLogin('', isExpired ? 'expired' : 'error')
       }
       throw error
-    })
-    if (signal.aborted) return
+    }
+    if (signal.aborted || this.bot !== bot) {
+      if (this.bot === bot) {
+        this.bot = null
+      }
+      return
+    }
 
     this.emitQrLogin('', 'confirmed', credentials.userId)
     this.registerMessageHandler(bot)
@@ -69,8 +85,8 @@ class WeChatAdapter extends ChannelAdapter {
     this.log.info('WeChat bot logged in and polling started', { userId: credentials.userId })
 
     // Start long-polling (fire-and-forget)
-    bot.run().catch((err) => {
-      if (!signal.aborted) {
+    bot.run({ signal }).catch((err) => {
+      if (this.bot === bot && !signal.aborted) {
         const msg = err instanceof Error ? err.message : String(err)
         this.markDisconnected(msg)
         this.log.error(`Polling stopped: ${msg}`)
@@ -141,6 +157,7 @@ class WeChatAdapter extends ChannelAdapter {
 
   private registerMessageHandler(bot: WeixinBot): void {
     bot.onMessage(async (msg: IncomingMessage) => {
+      if (this.bot !== bot) return
       if (this.allowedChatIds.length > 0 && !this.allowedChatIds.includes(msg.userId)) {
         this.log.debug('Dropping message from unauthorized user', { userId: msg.userId })
         return
@@ -181,15 +198,19 @@ class WeChatAdapter extends ChannelAdapter {
         if (downloaded.length > 0) files = downloaded
       }
 
+      if (this.bot !== bot) return
+
       const text = msg.text.trim()
       if (!text && !images && !files) return
 
       if (isSlashCommand(text)) {
         if (text.startsWith('/whoami')) {
-          this.sendWhoami(msg).catch((err) => {
-            this.log.error('Failed to send whoami response', {
-              error: err instanceof Error ? err.message : String(err)
-            })
+          this.sendWhoami(bot, msg).catch((err) => {
+            if (this.bot === bot) {
+              this.log.error('Failed to send whoami response', {
+                error: err instanceof Error ? err.message : String(err)
+              })
+            }
           })
           return
         }
@@ -215,7 +236,7 @@ class WeChatAdapter extends ChannelAdapter {
     })
   }
 
-  private async sendWhoami(msg: IncomingMessage): Promise<void> {
+  private async sendWhoami(bot: WeixinBot, msg: IncomingMessage): Promise<void> {
     const message = [
       `Chat Info`,
       ``,
@@ -229,7 +250,7 @@ class WeChatAdapter extends ChannelAdapter {
       `Then use the notify tool or scheduled tasks will send messages here.`
     ].join('\n')
 
-    await this.bot!.reply(msg, message)
+    await bot.reply(msg, message)
   }
 }
 

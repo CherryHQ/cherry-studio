@@ -33,7 +33,9 @@ const mockBot = {
   reply: vi.fn().mockResolvedValue(undefined),
   sendTyping: vi.fn().mockResolvedValue(undefined),
   stopTyping: vi.fn().mockResolvedValue(undefined),
-  sendFile: vi.fn().mockResolvedValue(undefined)
+  sendFile: vi.fn().mockResolvedValue(undefined),
+  downloadImage: vi.fn().mockResolvedValue(null),
+  downloadFile: vi.fn().mockResolvedValue(null)
 }
 
 vi.mock('../wechat/WeChatProtocol', () => ({
@@ -43,10 +45,14 @@ vi.mock('../wechat/WeChatProtocol', () => ({
 }))
 
 import { createWeChatAdapter } from '../wechat/WeChatAdapter'
+import { WeixinBot } from '../wechat/WeChatProtocol'
 
 describe('WeChatAdapter', () => {
   beforeEach(() => {
     messageHandler = null
+    vi.mocked(WeixinBot).mockImplementation(function WeixinBotMock() {
+      return mockBot as never
+    })
     mockBot.hasCredentials.mockClear().mockResolvedValue(true)
     mockBot.login.mockClear().mockResolvedValue({ userId: 'test-user' })
     mockBot.onMessage.mockClear().mockImplementation((handler: any) => {
@@ -60,6 +66,8 @@ describe('WeChatAdapter', () => {
     mockBot.sendTyping.mockClear().mockResolvedValue(undefined)
     mockBot.stopTyping.mockClear().mockResolvedValue(undefined)
     mockBot.sendFile.mockClear().mockResolvedValue(undefined)
+    mockBot.downloadImage.mockClear().mockResolvedValue(null)
+    mockBot.downloadFile.mockClear().mockResolvedValue(null)
   })
 
   afterEach(() => {
@@ -262,5 +270,203 @@ describe('WeChatAdapter', () => {
     expect(commandSpy).not.toHaveBeenCalled()
     expect(mockBot.reply).toHaveBeenCalledTimes(1)
     expect(mockBot.reply.mock.calls[0][1]).toContain('user-123')
+  })
+
+  it('clears bot reference when login() fails so stale instance cannot be used or stopped', async () => {
+    mockBot.login.mockRejectedValueOnce(new Error('network error'))
+    const adapter = createAdapter()
+    const qrLogin = vi.fn()
+    adapter.on('qrLogin', qrLogin)
+
+    await expect(adapter.connect()).rejects.toThrow('network error')
+    await expect(adapter.sendMessage('user-1', 'hello')).rejects.toThrow('Bot is not connected')
+
+    qrLogin.mockClear()
+    await adapter.disconnect()
+
+    expect(mockBot.stop).not.toHaveBeenCalled()
+    expect(qrLogin).not.toHaveBeenCalled()
+  })
+
+  it('clears bot reference and ignores late callbacks when background connect is aborted', async () => {
+    let capturedOpts: { onError?: (err: unknown) => void; onQrUrl?: (url: string) => void } | undefined
+    const loginStarted = vi.fn()
+    const bot = {
+      ...mockBot,
+      hasCredentials: vi.fn().mockResolvedValue(false),
+      login: vi.fn().mockImplementation((opts?: { signal?: AbortSignal }) => {
+        loginStarted()
+        return new Promise((_, reject) => {
+          opts?.signal?.addEventListener('abort', () => reject(new Error('Login cancelled')), { once: true })
+        })
+      })
+    }
+
+    vi.mocked(WeixinBot).mockImplementation(function WeixinBotMock(opts?: any) {
+      if (!opts?.onQrUrl) {
+        return { hasCredentials: vi.fn().mockResolvedValue(false) } as never
+      }
+      capturedOpts = opts
+      return bot as never
+    })
+
+    const adapter = createAdapter()
+    const qr = vi.fn()
+    const qrLogin = vi.fn()
+    const log = vi.fn()
+    adapter.on('qr', qr)
+    adapter.on('qrLogin', qrLogin)
+    adapter.on('log', log)
+
+    await adapter.connect()
+    await vi.waitFor(() => expect(loginStarted).toHaveBeenCalledTimes(1))
+
+    adapter.abortConnect()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    capturedOpts?.onQrUrl?.('https://stale.qr')
+    capturedOpts?.onError?.(new Error('stale error'))
+
+    expect(qr).not.toHaveBeenCalled()
+    expect(qrLogin).not.toHaveBeenCalled()
+    expect(log).not.toHaveBeenCalledWith(expect.objectContaining({ level: 'error' }))
+    await expect(adapter.sendMessage('user-1', 'hello')).rejects.toThrow('Bot is not connected')
+  })
+
+  it('stops previous bot on overlapping connect(), forwards signal to run(), and ignores stale bot callbacks', async () => {
+    type BotHarness = {
+      bot: Record<string, any>
+      opts: { onError?: (err: unknown) => void; onQrUrl?: (url: string) => void }
+      getMessageHandler: () => ((msg: any) => void | Promise<void>) | null
+      getRunSignal: () => AbortSignal | undefined
+      rejectRun: (error: unknown) => void
+    }
+
+    const createBotHarness = (userId: string): BotHarness => {
+      let handler: ((msg: any) => void | Promise<void>) | null = null
+      let runSignal: AbortSignal | undefined
+      let rejectRun!: (error: unknown) => void
+      const bot: Record<string, any> = {
+        hasCredentials: vi.fn().mockResolvedValue(true),
+        login: vi.fn().mockResolvedValue({ userId }),
+        onMessage: vi.fn().mockImplementation((fn: any) => {
+          handler = fn
+          return bot
+        }),
+        run: vi.fn().mockImplementation((opts?: { signal?: AbortSignal }) => {
+          runSignal = opts?.signal
+          return new Promise<void>((_resolve, reject) => {
+            rejectRun = reject
+          })
+        }),
+        stop: vi.fn(),
+        send: vi.fn().mockResolvedValue(undefined),
+        reply: vi.fn().mockResolvedValue(undefined),
+        sendTyping: vi.fn().mockResolvedValue(undefined),
+        stopTyping: vi.fn().mockResolvedValue(undefined),
+        sendFile: vi.fn().mockResolvedValue(undefined),
+        downloadImage: vi.fn().mockResolvedValue(null),
+        downloadFile: vi.fn().mockResolvedValue(null)
+      }
+      return {
+        bot,
+        opts: {},
+        getMessageHandler: () => handler,
+        getRunSignal: () => runSignal,
+        rejectRun: (error: unknown) => rejectRun(error)
+      }
+    }
+
+    const harnesses = [createBotHarness('user-1'), createBotHarness('user-2')]
+    let connectIndex = 0
+    vi.mocked(WeixinBot).mockImplementation(function WeixinBotMock(opts?: any) {
+      if (!opts?.onQrUrl) {
+        return { hasCredentials: vi.fn().mockResolvedValue(true) } as never
+      }
+      const current = harnesses[connectIndex++]
+      current.opts = opts
+      return current.bot as never
+    })
+
+    const adapter = createAdapter()
+    await adapter.connect()
+
+    expect(harnesses[0].bot.run).toHaveBeenCalledWith({ signal: expect.any(AbortSignal) })
+    expect(adapter.connected).toBe(true)
+
+    await adapter.connect()
+
+    expect(harnesses[0].bot.stop).toHaveBeenCalledTimes(1)
+    expect(harnesses[1].bot.stop).not.toHaveBeenCalled()
+    expect(harnesses[1].getRunSignal()).toBeInstanceOf(AbortSignal)
+    expect(harnesses[1].getRunSignal()?.aborted).toBe(false)
+
+    const qr = vi.fn()
+    const qrLogin = vi.fn()
+    const statusChange = vi.fn()
+    const message = vi.fn()
+    const log = vi.fn()
+    adapter.on('qr', qr)
+    adapter.on('qrLogin', qrLogin)
+    adapter.on('statusChange', statusChange)
+    adapter.on('message', message)
+    adapter.on('log', log)
+
+    harnesses[0].opts.onQrUrl?.('https://stale.qr')
+    harnesses[0].opts.onError?.(new Error('stale error'))
+    harnesses[0].rejectRun(new Error('stale polling error'))
+    await harnesses[0].getMessageHandler()?.({
+      userId: 'user-1',
+      text: 'stale message',
+      _contextToken: 'ctx-stale'
+    })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    expect(qr).not.toHaveBeenCalled()
+    expect(qrLogin).not.toHaveBeenCalled()
+    expect(statusChange).not.toHaveBeenCalled()
+    expect(message).not.toHaveBeenCalled()
+    expect(log).not.toHaveBeenCalledWith(expect.objectContaining({ level: 'error' }))
+    expect(adapter.connected).toBe(true)
+    expect(harnesses[1].getRunSignal()?.aborted).toBe(false)
+
+    await harnesses[1].getMessageHandler()?.({
+      userId: 'user-2',
+      text: 'fresh message',
+      _contextToken: 'ctx-fresh'
+    })
+    expect(message).toHaveBeenCalledTimes(1)
+    expect(message).toHaveBeenCalledWith(expect.objectContaining({ text: 'fresh message' }))
+  })
+
+  it('drops inbound message whose async media download completes after disconnect()', async () => {
+    let resolveImage!: (uri: string) => void
+    mockBot.downloadImage.mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveImage = resolve
+        })
+    )
+
+    const adapter = createAdapter()
+    await adapter.connect()
+
+    const messageSpy = vi.fn()
+    adapter.on('message', messageSpy)
+
+    const handling = messageHandler!({
+      userId: 'user-123',
+      text: '',
+      _contextToken: 'ctx-1',
+      _imageItems: [{ media: { encrypt_query_param: 'img-1' } }]
+    })
+
+    await vi.waitFor(() => expect(mockBot.downloadImage).toHaveBeenCalledTimes(1))
+    await adapter.disconnect()
+
+    resolveImage('data:image/png;base64,aGVsbG8=')
+    await handling
+
+    expect(messageSpy).not.toHaveBeenCalled()
   })
 })
