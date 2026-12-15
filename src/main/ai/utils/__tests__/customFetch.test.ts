@@ -85,6 +85,88 @@ describe('customFetch', () => {
     })
   })
 
+  it.each([
+    [
+      'CR-only SSE',
+      'event: error\rdata: {"error":{"message":"failed","access_token":"private","max_tokens":100}}\r\r',
+      'event: error\ndata: {"error":{"message":"failed","access_token":"<redacted>","max_tokens":100}}\n\n'
+    ],
+    [
+      'CRLF SSE',
+      'event: error\r\ndata: {"access_token":"private","max_tokens":100}\r\ndata: {broken\r\n\r\n',
+      'event: error\ndata: <omitted incomplete or non-JSON event>\n\n'
+    ],
+    [
+      'LF multiline SSE with blank-line reset',
+      'data: {"error":{"access_token":\n' +
+        ': keepalive\n' +
+        'data: "private"\n' +
+        'data: }}\n\n' +
+        'data: {"access_token":"private2","ok":true}\n\n',
+      ': keepalive\n' +
+        'data: {"error":{"access_token":"<redacted>"}}\n\n' +
+        'data: {"access_token":"<redacted>","ok":true}\n\n'
+    ],
+    [
+      'CRLF valid fragment before unparseable multiline fragment and plain JSON string event',
+      'data: {"access_token":"private"}\r\n' +
+        'data: {"secret":\r\n' +
+        'data: "private2"\r\n' +
+        'data: }\r\n\r\n' +
+        'data: "hello"\r\n\r\n',
+      'data: <omitted incomplete or non-JSON event>\n\ndata: "hello"\n\n'
+    ],
+    [
+      'LF BOM-prefixed multiline SSE',
+      '\uFEFFdata: {"error":{"message":"failed","access_token":\n' + 'data: "TOKENVALUE_ABC123"\n' + 'data: }}\n\n',
+      'data: {"error":{"message":"failed","access_token":"<redacted>"}}\n\n'
+    ],
+    [
+      'LF BOM-prefixed single-field SSE',
+      '\uFEFFdata: {"access_token":"private"}\n\n',
+      'data: {"access_token":"<redacted>"}\n\n'
+    ],
+    [
+      'CRLF unprefixed sensitive key before a standalone JSON value',
+      '  "access_token":\r\ndata: "private"\r\n\r\ndata: "hello"\r\n\r\n',
+      'data: <omitted incomplete or non-JSON event>\n\ndata: "hello"\n\n'
+    ],
+    [
+      'LF untrusted metadata and an unterminated multiline sensitive container',
+      'id: private\n' +
+        ': keepalive private\n' +
+        'event: private\n' +
+        'retry: 1234\n' +
+        'data: {"ok":true}\n\n' +
+        'data: {"env":\n' +
+        ': keepalive\n' +
+        'data: {"URL":"private"}\n' +
+        'data: }',
+      'data: {"ok":true}\n\n: keepalive\ndata: {"env":"<redacted>"}'
+    ],
+    [
+      'LF split inside a JSON string and incomplete final event',
+      'data: {"access_token":"pri\n' + 'data: vate"}\n\n' + 'data: 7\n\n' + 'data: {"secret":\n' + 'data: "private"',
+      'data: <omitted incomplete or non-JSON event>\n\n' +
+        'data: 7\n\n' +
+        'data: <omitted incomplete or non-JSON event>'
+    ]
+  ])('redacts %s failed HTTP trace payloads across line endings', async (name, rawBody, expectedBody) => {
+    vi.mocked(net.fetch).mockResolvedValue(new Response(rawBody))
+    const attempt = beginProviderExchangeAttempt('sse-eol-topic', name, 1)
+    const settings = { fetch: customFetch }
+    applyHttpTrace(settings, { topicId: 'sse-eol-topic', attempt })
+
+    const response = await settings.fetch('https://api.test/v1/chat', { method: 'POST', body: '{}' })
+    expect(Buffer.from(await response.arrayBuffer()).toString('utf8')).toBe(rawBody)
+    finishProviderExchangeAttempt(attempt, true)
+
+    expect(readFailedHttpTrace('sse-eol-topic', name, attempt.reference)?.spans[0]?.response).toEqual({
+      status: 'complete',
+      body: expectedBody
+    })
+  })
+
   it('keeps an interrupted response partial and forwards cancellation to the provider stream', async () => {
     const chunk = new TextEncoder().encode('data: {"delta":"received"}\n\n')
     let cancelled = false

@@ -101,9 +101,10 @@ import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { CherryMessagePart, CherryUIMessage, FileUIPart } from '@shared/data/types/message'
 import type { Model, ServiceTierSelection } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/data/types/uiParts'
-import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
+import { type AbsoluteFilePath, AbsoluteFilePathSchema, FILE_TYPE } from '@shared/types/file'
 import type { LocalSkill } from '@shared/types/skill'
 import { archiveExts, audioExts, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
+import { isVisionModel } from '@shared/utils/model'
 
 import { AgentGoalPanel } from '../AgentGoalPanel'
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
@@ -147,6 +148,7 @@ import {
   writeAgentDraftCache
 } from './agent/agentDraftCache'
 import { buildAgentFilePartsForAttachments, toAccessiblePaths } from './agent/agentFileParts'
+import { AgentNonVisionImageNotice } from './agent/AgentNonVisionImageNotice'
 import { useAgentPromptSuggestion } from './agent/useAgentPromptSuggestion'
 import { createAttachmentFromPath, useAgentResourceMentionSource } from './agent/useAgentResourceMentionSource'
 import {
@@ -200,6 +202,7 @@ const createSkillQuickPanelItems = (
 
 type AgentComposerSessionSnapshot = {
   workspace?: AgentConversationWorkspace | null
+  environment?: { path: string } | null
   workspaceId?: string | null
 }
 
@@ -255,6 +258,8 @@ type Props = {
   steerWhileBusy?: boolean
   /** The latest reply failed because a provider other than Cherry Cloud ran out of quota. */
   providerQuotaExhausted?: boolean
+  aboveControls?: React.ReactNode
+  belowControls?: React.ReactNode
 }
 
 type AgentComposerRootProps = Props & {
@@ -290,6 +295,8 @@ const AgentComposerRoot = ({
   onEditQueuedFollowup,
   steerWhileBusy = false,
   providerQuotaExhausted = false,
+  aboveControls,
+  belowControls,
   renderControls,
   forceNarrowLayout = false,
   deferQuickPanel = false
@@ -458,7 +465,9 @@ const AgentComposerRoot = ({
   }, [agent, commands, compact, t])
   const sessionData = useMemo(() => {
     if (!session || !agent) return undefined
-    const accessiblePaths = toAccessiblePaths(session.workspace?.type === 'user' ? session.workspace.path : undefined)
+    const accessiblePaths = toAccessiblePaths(
+      session.workspace?.type === 'user' ? (session.environment?.path ?? session.workspace.path) : undefined
+    )
     return {
       agentId,
       sessionId,
@@ -505,6 +514,7 @@ const AgentComposerRoot = ({
         sessionData={sessionData}
         agentSlashCommands={sessionSlashCommands}
         workspace={session?.workspace ?? null}
+        workingDirectory={session?.environment?.path ?? session?.workspace?.path}
         workspaceId={resolvedWorkspaceId}
         actionsRef={actionsRef}
         chatSendMessage={sendMessage}
@@ -526,6 +536,8 @@ const AgentComposerRoot = ({
         onEditQueuedFollowup={onEditQueuedFollowup}
         steerWhileBusy={steerWhileBusy}
         providerQuotaExhausted={providerQuotaExhausted}
+        aboveControls={aboveControls}
+        belowControls={belowControls}
         renderControls={renderControls}
         forceNarrowLayout={forceNarrowLayout}
         deferQuickPanel={deferQuickPanel}
@@ -560,6 +572,7 @@ interface InnerProps {
   sessionData?: ToolContext['session']
   agentSlashCommands?: ComposerSurfaceProps['agentSlashCommands']
   workspace?: AgentConversationWorkspace | null
+  workingDirectory?: string
   workspaceId?: string | null
   actionsRef: React.MutableRefObject<ProviderActionHandlers>
   chatSendMessage: Props['sendMessage']
@@ -581,6 +594,8 @@ interface InnerProps {
   onEditQueuedFollowup?: (topicId: string, item: AgentSessionFollowup) => void
   steerWhileBusy: boolean
   providerQuotaExhausted: boolean
+  aboveControls?: React.ReactNode
+  belowControls?: React.ReactNode
   renderControls: AgentComposerControlsRenderer
   forceNarrowLayout?: boolean
   deferQuickPanel?: boolean
@@ -656,6 +671,7 @@ const AgentComposerInner = ({
   sessionData,
   agentSlashCommands,
   workspace,
+  workingDirectory,
   workspaceId,
   actionsRef,
   chatSendMessage,
@@ -677,6 +693,8 @@ const AgentComposerInner = ({
   onEditQueuedFollowup,
   steerWhileBusy,
   providerQuotaExhausted,
+  aboveControls,
+  belowControls,
   renderControls,
   forceNarrowLayout = false,
   deferQuickPanel = false,
@@ -850,7 +868,7 @@ const AgentComposerInner = ({
   })
   const accessiblePaths = sessionData?.accessiblePaths ?? EMPTY_ACCESSIBLE_PATHS
   const enableResourceMention = accessiblePaths.length > 0
-  const userWorkspacePath = workspace?.type === 'user' ? workspace.path : undefined
+  const userWorkspacePath = workspace?.type === 'user' ? (workingDirectory ?? workspace.path) : undefined
   const workspaceWarning = resolvedWorkspaceWarning ?? undefined
   const compaction = useAgentSessionCompaction(sessionId)
   const quickPanel = useOptionalQuickPanel()
@@ -894,6 +912,15 @@ const AgentComposerInner = ({
   const { bases: allKnowledgeBases, isLoading: isKnowledgeBasesLoading } = useKnowledgeBases({
     enabled: knowledgeBasesDataEnabled
   })
+
+  const showNonVisionImageNotice =
+    agent?.type === 'pi-durable' &&
+    model != null &&
+    !isVisionModel(model) &&
+    files.some((file) => file.type === FILE_TYPE.IMAGE)
+  const handleRemoveImageAttachments = useCallback(() => {
+    setFiles((prev) => prev.filter((file) => file.type !== FILE_TYPE.IMAGE))
+  }, [setFiles])
 
   const fileCapabilities = useComposerFileCapabilities(model)
   const canAddImageFile = agent?.type === 'local' ? true : fileCapabilities.canAddImageFile
@@ -2395,6 +2422,12 @@ const AgentComposerInner = ({
           queueContent={
             <>
               {quotaExhaustion ? <CherryCloudQuotaNotice exhaustion={quotaExhaustion} /> : null}
+              {showNonVisionImageNotice ? (
+                <AgentNonVisionImageNotice
+                  canChangeModel={canChangeModel}
+                  onRemoveImages={handleRemoveImageAttachments}
+                />
+              ) : null}
               {showProviderQuotaNotice ? <ProviderQuotaNotice /> : null}
               {sessionId && goalCommand && !launchOptions?.editing && (
                 <AgentGoalPanel sessionId={sessionId} active={layerActive} subcommands={goalCommand.subcommands} />
@@ -2487,6 +2520,17 @@ const AgentComposerInner = ({
           previewInputFile={previewInputFile}
           deferQuickPanel={deferQuickPanel}
           {...controlSlots}
+          renderAboveControls={aboveControls ? () => aboveControls : undefined}
+          renderBelowControls={
+            belowControls || controlSlots.renderBelowControls
+              ? (inputAdapter, unifiedPanelControl) => (
+                  <>
+                    {belowControls}
+                    {controlSlots.renderBelowControls?.(inputAdapter, unifiedPanelControl)}
+                  </>
+                )
+              : undefined
+          }
         />
       </ComposerPinnedToolsProvider>
     </ComposerToolDerivedStateProvider>

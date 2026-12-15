@@ -12,6 +12,7 @@ import { TraceIdSchema } from '@shared/data/types/trace'
 import { ConversationListSortBySchema, ConversationListSortLocaleSchema } from '../../types/conversationList'
 import type { CursorPaginationResponse } from '../types'
 import { type OrderEndpoints, OrderRequestSchema } from './_endpointHelpers'
+import { AgentWorkspaceEnvironmentEntitySchema } from './agentWorkspaceEnvironments'
 import {
   type AgentSessionWorkspaceSource,
   AgentSessionWorkspaceSourceSchema,
@@ -43,6 +44,8 @@ export const AgentSessionEntitySchema = z.strictObject({
   importMetadata: AgentSessionImportMetadataSchema.nullable().optional(),
   workspaceId: z.string(),
   workspace: AgentWorkspaceEntitySchema,
+  environmentId: z.string().nullable().optional(),
+  environment: AgentWorkspaceEnvironmentEntitySchema.nullable().optional(),
   /** Container-level OTel trace id — one trace tree per session. */
   traceId: TraceIdSchema.optional(),
   orderKey: z.string(),
@@ -54,6 +57,14 @@ export const AgentSessionEntitySchema = z.strictObject({
   deletedAt: z.string().optional()
 })
 export type AgentSessionEntity = z.infer<typeof AgentSessionEntitySchema>
+
+/**
+ * Canonical working directory for an Agent Session: the bound plugin-provisioned
+ * environment path when present, otherwise the logical workspace path.
+ */
+export function getSessionWorkingDirectory(session: Pick<AgentSessionEntity, 'workspace' | 'environment'>): string {
+  return session.environment?.path ?? session.workspace.path
+}
 
 // Create requires a real `agentId` — orphans only happen via cascade, never on insert.
 export const CreateAgentSessionSchema = z.strictObject({

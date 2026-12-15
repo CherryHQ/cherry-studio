@@ -6,7 +6,8 @@ sources:
   - src/main/ai/agentSession/RootMessageProjection.ts
   - src/main/ipc/handlers/ai.ts
   - src/renderer/pages/home/hooks/useToolApprovalBridge.ts
-  - src/renderer/components/chat/messages/tools/hooks/useToolApproval.ts
+  - src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts
+  - src/renderer/pages/settings/McpSettings/McpSettings.tsx
   - src/main/ai/runtime/claudeCode/settingsBuilder.ts
   - src/main/ai/runtime/claudeCode/sandboxSettings.ts
   - src/main/ai/toolApproval/sandboxPolicy.ts
@@ -37,7 +38,7 @@ sources:
   - src/shared/ai/tools/mcpSourcePolicy.ts
   - src/shared/ai/claudecode/toolRules.ts
   - src/renderer/components/composer/variants/PermissionRequestComposer.tsx
-  - src/renderer/components/chat/messages/tools/toolResponse.ts
+  - src/renderer/components/chat/messages/tools/model/projectToolCall.ts
   - src/renderer/components/chat/messages/tools/shared/ArgsTable.tsx
   - src/shared/ipc/schemas/ai.ts
   - src/main/services/ComputerUseApproval.ts
@@ -298,16 +299,42 @@ and `dangerouslyDisableSandbox` runs the unwrapped tool on the host after `sandb
 `sandboxed`, which `decideApproval` allows outside plan mode unless a rule or the command policy
 requires approval.
 
+## Pi Durable headless tool approval
+
+Scheduled tasks (including Heartbeat) and validated cross-session deliveries grant
+`autoApproveHeadlessTools` for their active headless turn. Pi can run native file
+tools within their allowed roots without a card. The same applies to mounted
+external MCP tools with Auto Approve enabled. Tools in `disabledAutoApproveTools`
+require manual approval (`prompt`). Unattended turns block these calls both
+directly and through `codemode`, except in Full Access (`bypassPermissions`).
+An external `filesystem` server can write or delete within its own `baseDir` as
+checked by `validatePath`. Pi's native roots do not constrain that server. Use
+`disabledTools` to prevent the Agent from calling a tool.
+
+The grant stays in memory and expires with the turn. Interactive turns, channels
+with inherited or overridden permissions, autonomous runs, Pi Durable runtime-recovered
+runs, and stale contexts receive no such grant. A scheduled job retried as a new
+turn after restart receives a fresh grant. Shell commands, built-in privileged tools and
+cross-session delegation retain their own checks. Plan restrictions, disabled tools,
+protected SQLite files and native path checks still apply. Claude Code keeps its
+existing SDK and workspace rules.
+
+Pi Durable checks the calling root's own turn for `cron` mutations. External
+channels and other headless turns without the grant can use `cron list`
+but cannot create, update, or remove scheduled tasks through `cron`. This applies
+even when the channel uses Full Access.
+
 ## Persistent decisions
 
-`useToolApproval`
-(`src/renderer/components/chat/messages/tools/hooks/useToolApproval.ts`)
-exposes an `autoApprove` action **only for MCP tools** — when an `mcpTool`
-descriptor is passed. It persists the opt-out by PATCHing the server's
-`disabledAutoApproveTools`, so the MCP settings page reflects it and
-subsequent calls skip the approval card in chat (and in Agent sessions when
-the session's permission mode allows automatic execution). There is no
-generic per-tool default for non-MCP agent-runtime tools.
+MCP tool auto-approve opt-outs (`disabledAutoApproveTools`) apply **only for MCP tools**.
+Users toggle them in MCP Settings
+(`src/renderer/pages/settings/McpSettings/McpSettings.tsx`), which persists the server's
+`disabledAutoApproveTools` list, while chat message leaves read that setting through
+`useMessageLeafCapabilities`
+(`src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts`) so
+subsequent calls skip the approval card when auto-approved (and in Agent sessions when
+the session's permission mode allows automatic execution). There is no generic
+per-tool default for non-MCP agent-runtime tools.
 
 For what a single approval authorizes, see [External MCP per-call approval guarantees](#external-mcp-per-call-approval-guarantees).
 
@@ -354,19 +381,19 @@ does not set `updatedInput`, the decision adapter returns `originalInput`
 unchanged as the SDK's execution input
 (`src/main/ai/runtime/claudeCode/ToolApprovalRegistry.ts:16`).
 
-Pi file-tool cards adapt native `path`, `oldText` and `newText` fields to the
-shared renderer's `file_path`, `old_string` and `new_string` fields in
-`toolResponse.ts`. This presentation mapping preserves the original message
-and execution input; it does not rewrite the approved operation.
-Native Pi `edits` arrays use the shared MultiEdit card and map each hunk's
-`oldText` / `newText` independently, preserving all edit hunks.
+Pi file-tool cards preserve native `path`, `oldText` and `newText` fields or
+map them cleanly through canonical/fallback projection in
+`src/renderer/components/chat/messages/tools/model/projectToolCall.ts`. This presentation
+mapping preserves the original message and execution input; it does not rewrite the
+approved operation. Native Pi `edits` arrays use the shared MultiEdit card and map
+each hunk's `oldText` / `newText` independently, preserving all edit hunks.
 
 The rendered card is not byte-bound to that object: the stream approval chunk
 carries only IDs, the card uses earlier streamed tool input, and a configured
 `PreToolUse` hook may rewrite input before approval
 (`src/main/ai/agentSession/AgentSessionRuntimeService.ts:2582`,
 `src/main/ai/runtime/claudeCode/ClaudeCodeRuntimeDriver.ts`,
-`src/renderer/components/chat/messages/tools/toolResponse.ts:238`,
+`src/renderer/components/chat/messages/tools/model/projectToolCall.ts`,
 `src/main/ai/runtime/claudeCode/settingsBuilder.ts:335`). The pinned
 `@anthropic-ai/claude-agent-sdk` 0.3.311 (`package.json`) permits this through
 `PreToolUseHookSpecificOutput.updatedInput`. The renderer also
@@ -469,5 +496,5 @@ The complete `allowedTools` list also includes `TaskCreate`, `TaskGet`,
 - IpcApi route: `src/main/ipc/handlers/ai.ts` (`ai.tool.respond_approval`)
 - Main decision owner: `src/main/ai/AiService.ts` (`respondToolApproval`)
 - Renderer bridge: `src/renderer/pages/home/hooks/useToolApprovalBridge.ts`
-- Persistent decisions: `src/renderer/components/chat/messages/tools/hooks/useToolApproval.ts`
+- Persistent decisions: `src/renderer/pages/settings/McpSettings/McpSettings.tsx` & `src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts`
 - Status broadcast: [Stream Manager](./stream-manager.md)

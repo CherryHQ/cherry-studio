@@ -5,7 +5,11 @@ import { ProviderSchema } from '@shared/data/types/provider'
 import { BillingResolutionSchema, ProviderBillingSchema } from '@shared/data/types/providerBilling'
 
 import { resolveProviderBilling } from '../providerBilling'
-import { getDefaultProviderBilling } from '../providerBillingDefaults'
+import {
+  getCherryInOneHourCacheWriteMultiplier,
+  getCherryInPublishedOneHourCacheWriteMultiplier,
+  getDefaultProviderBilling
+} from '../providerBillingDefaults'
 import { computeLanguageCost, createAiUsagePricingSnapshot } from '../usagePricing'
 
 const provider = ProviderSchema.parse({
@@ -148,6 +152,52 @@ describe('CherryIN production weekday billing defaults', () => {
         baseUrl
       )
     ).toBeUndefined()
+  })
+
+  it.each([
+    ['anthropic/claude-haiku-5.5', 1.6],
+    ['moonshotai/kimi-k3.1-pro', 2],
+    ['moonshotai/kimi-k3.1-pro-highspeed', 2]
+  ] as const)('shares the published one-hour multiplier for %s with usage billing', (id, multiplier) => {
+    expect(getCherryInPublishedOneHourCacheWriteMultiplier(id)).toBe(multiplier)
+    expect(getCherryInOneHourCacheWriteMultiplier(id)).toBe(multiplier)
+  })
+
+  it.each(['agent/deepseek-v4-flash', 'openai/gpt-image-1', 'unknown'])(
+    'keeps unpublished one-hour rates for %s out of previews',
+    (id) => {
+      expect(getCherryInPublishedOneHourCacheWriteMultiplier(id)).toBeUndefined()
+      expect(getCherryInOneHourCacheWriteMultiplier(id)).toBe(1.6)
+    }
+  )
+
+  it('scales published writes for saved and scheduled multipliers while honoring explicit prices', () => {
+    const apiModelId = 'moonshotai/kimi-k3.1-pro'
+    const defaults = getDefaultProviderBilling(cherryInProvider, { ...cherryInModel, apiModelId }, baseUrl)
+    const unknown = { currency: 'USD' as const, perMillionTokens: null }
+    const catalog = { input: unknown, output: unknown, cacheRead: unknown, cacheWrite: unknown, inputTokenTiers: [] }
+    const override = { ...model.pricing!, cacheWrite: { currency: 'USD' as const, perMillionTokens: 7 } }
+    const saved = ProviderBillingSchema.parse({
+      defaultMultiplier: 3,
+      timeZone: '+08:00',
+      scheduleEnabled: true,
+      periods: [
+        { id: 'peak', name: 'Peak', start: '09:00', end: '12:00', mode: 'multiplier', multiplier: 2 },
+        {
+          id: 'fixed',
+          name: 'Fixed',
+          start: '12:00',
+          end: '14:00',
+          mode: 'prices',
+          models: [{ modelId: apiModelId, pricing: override }]
+        }
+      ]
+    })
+    const resolveAt = (time: string) =>
+      resolveProviderBilling(catalog, saved, apiModelId, new Date(`2026-11-16T${time}:00+08:00`), defaults)
+    expect(resolveAt('08:00').pricing?.cacheWrite?.perMillionTokens).toBe(6)
+    expect(resolveAt('09:00').pricing?.cacheWrite?.perMillionTokens).toBe(4)
+    expect(resolveAt('12:00')).toMatchObject({ billing: { mode: 'prices' }, pricing: override })
   })
 
   it('uses the published cache-duration rates without applying peak or off-peak discounts', () => {

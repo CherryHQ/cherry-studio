@@ -1,13 +1,14 @@
 import { getToolName, isToolUIPart } from 'ai'
-import { parse as parsePartialJson } from 'partial-json'
 
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
-import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-export function isGenUiToolResponse(response: McpToolResponse | NormalToolResponse): boolean {
-  const { tool } = response
-  return isGenUiToolName(tool.name, tool.type === 'mcp' && 'serverId' in tool ? tool.serverId : undefined)
+import { parsePartialToolInput } from '../model/textBudget'
+import type { ToolCallView } from '../model/toolCallView'
+
+export function isGenUiToolResponse(view: ToolCallView): boolean {
+  const { wireName, mcp } = view.identity
+  return isGenUiToolName(mcp?.toolName ?? wireName, mcp?.serverId)
 }
 
 /** A `render_ui` part the reply shows inline; a failed call stays with the other tool calls. */
@@ -16,11 +17,9 @@ export function isGenUiResultPart(part: CherryMessagePart): boolean {
 }
 
 /** The tool input as far as it has arrived; the renderer reads it leniently. */
-export function readGenUiInput(response: McpToolResponse | NormalToolResponse): unknown {
-  if (!response.partialArguments) return response.arguments
-  try {
-    return parsePartialJson(response.partialArguments)
-  } catch {
-    return undefined
+export function readGenUiInput(view: ToolCallView): unknown {
+  if (view.execution.phase === 'streaming-input' && view.execution.partialInput) {
+    return parsePartialToolInput(view.execution.partialInput)
   }
+  return view.input
 }
