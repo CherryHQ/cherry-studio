@@ -396,6 +396,7 @@ export const apiKeyListClasses = {
   keyValue: 'min-w-0 flex-1 truncate font-mono text-foreground text-xs leading-tight',
   keyDraftRow: 'flex min-w-0 items-center gap-2',
   keyDraftInputs: 'grid min-w-0 flex-1 gap-2 sm:grid-cols-[minmax(4.5rem,6rem)_minmax(0,1fr)]',
+  keyDraftKeyGroup: 'h-8 rounded-md bg-background px-2.5 shadow-none dark:bg-input/30',
   keyDraftInput: 'h-8 rounded-md bg-background px-2.5 text-sm leading-5',
   keyIconButton:
     'inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground disabled:pointer-events-none disabled:opacity-30 [&_svg]:size-3',

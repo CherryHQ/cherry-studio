@@ -150,11 +150,10 @@ export function applyPluginMcpProjectionTx(
 function triggerServerToolsRefresh(
   catalog: ReturnType<typeof application.get<'McpCatalogService'>>,
   pluginId: string,
-  serverId: string,
-  windowId?: string | null
+  serverId: string
 ): void {
   try {
-    void catalog.refreshTools(serverId, windowId).catch((error) => {
+    void catalog.refreshTools(serverId).catch((error) => {
       logger.warn('Failed to refresh tools for plugin MCP server', { pluginId, serverId, error })
     })
   } catch (error) {
@@ -169,8 +168,7 @@ function triggerServerToolsRefresh(
 export async function finalizePluginMcpProjection(
   pluginId: string,
   staged: StagedPluginMcpProjection,
-  enabled: boolean,
-  windowId?: string | null
+  enabled: boolean
 ): Promise<void> {
   const runtime = application.get('McpRuntimeService')
   const catalog = application.get('McpCatalogService')
@@ -178,7 +176,7 @@ export async function finalizePluginMcpProjection(
   for (const id of staged.createdIds) {
     mcpServerService.notifyChanged(id)
     if (enabled) {
-      triggerServerToolsRefresh(catalog, pluginId, id, windowId)
+      triggerServerToolsRefresh(catalog, pluginId, id)
     }
   }
 

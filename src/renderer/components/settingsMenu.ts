@@ -3,7 +3,6 @@ import {
   Archive,
   AudioLines,
   Bell,
-  Blocks,
   Bot,
   Cloud,
   Command,
@@ -25,7 +24,6 @@ import {
   Settings2,
   Terminal,
   TextCursorInput,
-  ToolCase,
   UserRound,
   Zap
 } from 'lucide-react'
@@ -33,7 +31,6 @@ import type { ReactNode } from 'react'
 import { createElement } from 'react'
 
 import { GatewayIcon } from '@renderer/components/icons/GatewayIcon'
-import { McpLogo } from '@renderer/components/icons/SvgIcon'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import { isSettingsPath } from '@shared/data/types/settingsPath'
 
@@ -86,24 +83,6 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     icon: createElement(FileBox)
   },
   { route: '/settings/api-gateway', titleKey: 'apiGateway.title', icon: createElement(GatewayIcon) },
-  {
-    route: '/settings/mcp',
-    titleKey: 'agent.settings.toolsMcp.mcp.tab',
-    icon: createElement(McpLogo, { width: 16, height: 16, className: 'text-foreground' }),
-    groupKey: 'settings.menuGroups.capabilities'
-  },
-  {
-    route: '/settings/skills',
-    titleKey: 'settings.skills.title',
-    icon: createElement(ToolCase),
-    groupKey: 'settings.menuGroups.capabilities'
-  },
-  {
-    route: '/settings/plugins',
-    titleKey: 'settings.plugins.title',
-    icon: createElement(Blocks),
-    groupKey: 'settings.menuGroups.capabilities'
-  },
   {
     route: '/settings/prompts',
     titleKey: 'settings.prompts.title',
