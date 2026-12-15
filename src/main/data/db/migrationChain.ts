@@ -389,10 +389,6 @@ function normalizeSql(input: string): string {
       }
       continue
     }
-    if (char === "'" || char === '"' || char === '`') {
-      quote = char
-      continue
-    }
     if (/\s/.test(char)) {
       pendingSpace = true
       continue
@@ -401,6 +397,11 @@ function normalizeSql(input: string): string {
       normalized += ' '
     }
     pendingSpace = false
+    if (char === "'" || char === '"' || char === '`') {
+      quote = char
+      if (char === "'") normalized += char
+      continue
+    }
     normalized += char.toLowerCase()
   }
   return normalized

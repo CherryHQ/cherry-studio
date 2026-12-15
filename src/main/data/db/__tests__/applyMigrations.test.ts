@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { applyMigrations } from '@data/db/applyMigrations'
 import { MigrationChainMismatchError } from '@data/db/migrationChain'
 import { readAppliedChain } from '@data/db/restore/appliedChain'
+import { AGENT_SESSION_MESSAGE_FTS_STATEMENTS } from '@data/db/schemas/agentSessionMessage'
 import { MESSAGE_FTS_STATEMENTS } from '@data/db/schemas/message'
 import type { DbType } from '@data/db/types'
 
@@ -121,6 +122,20 @@ describe('applyMigrations', () => {
 
     expect(readAppliedChain(sqlite)).toEqual(bundled)
     expect(String(sqlite.pragma('integrity_check', { simple: true }))).toBe('ok')
+  })
+
+  it('reconciles a fork with the equivalent FTS definition created on an earlier boot', () => {
+    const folder = resolveMigrationsPath()
+    applyMigrations(db, folder)
+    const bundled = readAppliedChain(sqlite)
+    sqlite.exec('DROP TABLE agent_session_message_fts')
+    // Earlier boots could create this table before the bundled migration reached it.
+    sqlite.exec(AGENT_SESSION_MESSAGE_FTS_STATEMENTS.find((statement) => statement.startsWith('CREATE VIRTUAL TABLE'))!)
+    forkLatestMigration()
+
+    applyMigrations(db, folder)
+
+    expect(readAppliedChain(sqlite)).toEqual(bundled)
   })
 
   it('refuses a forked ledger when this build expects schema the database lacks', () => {
