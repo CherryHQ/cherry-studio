@@ -1,6 +1,10 @@
 import { isToolUIPart } from 'ai'
 
-import { getCanonicalToolDisplayTitle, type ToolApprovalOption } from '@cherrystudio/agent-runtime/tools'
+import {
+  type CanonicalToolCall,
+  getCanonicalToolDisplayTitle,
+  type ToolApprovalOption
+} from '@cherrystudio/agent-runtime/tools'
 import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
 import type { ToolCallView } from '@renderer/components/chat/messages/tools/model/toolCallView'
 import { AgentToolsType } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
@@ -60,6 +64,15 @@ function getStringField(value: unknown, fields: string[]): string | undefined {
   }
 
   return undefined
+}
+
+/** A shell call has no canonical title, so its `description` argument names the purpose of the approval. */
+function getCanonicalRequestTitle(canonical: CanonicalToolCall): string | undefined {
+  if (canonical.kind === 'shell') {
+    const description = canonical.description?.trim()
+    if (description) return description
+  }
+  return getCanonicalToolDisplayTitle(canonical)
 }
 
 function getPermissionTitle(part: PermissionToolPart, fallback: string): string {
@@ -160,7 +173,7 @@ export function findNextPendingPermissionRequest(
       if (!toolCall) continue
 
       const parentToolCallId = getPartParentToolCallId(part)
-      const canonicalTitle = toolCall.canonical ? getCanonicalToolDisplayTitle(toolCall.canonical) : undefined
+      const canonicalTitle = toolCall.canonical ? getCanonicalRequestTitle(toolCall.canonical) : undefined
       return {
         ...(parentToolCallId && { source: permissionSource(sourcePartsByMessageId, parentToolCallId) }),
         commandPolicy: getCommandPolicy(toolPart),
