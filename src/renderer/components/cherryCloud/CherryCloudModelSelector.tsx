@@ -24,7 +24,7 @@ import {
   CHERRYAI_PROVIDER_ID,
   isManagedCherryAiProviderId
 } from '@shared/data/presets/cherryai'
-import type { Model } from '@shared/data/types/model'
+import { type Model, parseUniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 import { getAmdActionLabelKey, openAmdRegistration } from './amdFreeModels'
@@ -146,7 +146,12 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
         }
       }
       // A subscribed plan model ends its row with the plan's name, where a free model shows Free.
-      if (activePaid && activePlanModelIds.has(model.id) && !presentation.tags.includes('free')) {
+      if (
+        activePaid &&
+        model.providerId === CHERRY_CLOUD_PROVIDER_ID &&
+        activePlanModelIds.has(parseUniqueModelId(model.id).modelId) &&
+        !presentation.tags.includes('free')
+      ) {
         return {
           ...presentation,
           endBadge: <SubscriptionTag size={9} locked={false} label={activePaid.plan.display_name} className="h-full" />
@@ -178,7 +183,9 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
           )
           if (owned) return []
           const row = lockedRows[kind]
-          const tags = kind === 'subscription' ? capabilityTags : ([...capabilityTags, 'free'] as const)
+          const tags = kind === 'subscription' ? capabilityTags : (['free', ...capabilityTags] as const)
+          // Free ends the row, as on model rows; filters and the detail card keep the order above.
+          const rowTags = kind === 'subscription' ? capabilityTags : ([...capabilityTags, 'free'] as const)
           return [
             {
               key: `offer-${modelId}`,
@@ -192,7 +199,7 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
               trailing: (
                 <div className="ml-2 flex h-[18px] max-w-[65%] shrink-0 items-center justify-end gap-1 overflow-hidden">
                   <SubscriptionTag size={9} label={row.label} className="h-full" />
-                  {tags.map((tag) => (
+                  {rowTags.map((tag) => (
                     <ModelTag
                       key={tag}
                       tag={tag}
@@ -260,12 +267,30 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
               </Button>
             </Tooltip>
           ),
-          trailing: paidPlan || signedOut ? null : subscribeEntry
+          // The header names the plan only when no row can: its models are unknown or not yet active.
+          trailing:
+            paidPlan && activePlanModelIds.size === 0 ? (
+              <span className="truncate rounded-full border border-border px-1.5 font-medium text-[10px] text-foreground leading-4">
+                {paidPlan.plan.display_name}
+              </span>
+            ) : paidPlan || signedOut ? null : (
+              subscribeEntry
+            )
         }
       ],
       emptyContent: subscribeEntry
     }),
-    [actions, isCherryAIPinned, paidPlan, pinLabel, presentModel, setCherryAIPinned, signedOut, subscribeEntry]
+    [
+      actions,
+      activePlanModelIds,
+      isCherryAIPinned,
+      paidPlan,
+      pinLabel,
+      presentModel,
+      setCherryAIPinned,
+      signedOut,
+      subscribeEntry
+    ]
   )
   return (
     <ModelSelector

@@ -25,12 +25,13 @@ vi.mock('react-i18next', () => ({
 }))
 const plans = vi.hoisted(() => ({
   phase: 'signed-out' as 'signed-out' | 'signed-in',
-  activePaid: undefined as unknown
+  activePaid: undefined as unknown,
+  data: undefined as unknown
 }))
 vi.mock('@renderer/hooks/useCherryCloudPlans', () => ({
   useCherryCloudPlans: () => ({
     session: { status: { phase: plans.phase } },
-    plansQuery: {},
+    plansQuery: { data: plans.data },
     activePaid: plans.activePaid,
     upcomingPaid: undefined,
     isPlansReady: plans.phase === 'signed-in'
@@ -66,6 +67,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   plans.phase = 'signed-out'
   plans.activePaid = undefined
+  plans.data = undefined
   mockUseQuery.mockReturnValue({
     data: [],
     isLoading: false,
@@ -421,29 +423,11 @@ describe('Subscribed plan models', () => {
     isEnabled: true
   })
 
-  afterEach(() => {
-    availability.hidesEveryModel = true
-  })
-
-  // The plan name replaces the locked Subscription tag, so subscribers see which models their plan covers.
-  it('labels models the active plan includes with the plan name, and only those', async () => {
+  const renderSubscribed = (activePaid: unknown, models: ReturnType<typeof model>[]) => {
     plans.phase = 'signed-in'
-    plans.activePaid = {
-      state: 'active',
-      plan: {
-        id: 'b6a3c1f0-6a0e-4c43-9d5e-2f7f3c1d2a10',
-        display_name: 'Flash',
-        is_free: false,
-        models: [{ id: 'claude', display_name: 'Claude', available_features: ['chat', 'translate'] }]
-      }
-    }
+    plans.activePaid = activePaid
     availability.hidesEveryModel = false
     const providers = [provider('cherryai-subscription', 'CherryAI'), provider('openai', 'OpenAI')]
-    const models = [
-      model('cherryai-subscription', 'claude'),
-      model('cherryai-subscription', 'extra'),
-      model('openai', 'gpt-4')
-    ]
     mockUseQuery.mockImplementation((path: string) => ({
       data: path === '/models' ? models : path === '/providers' ? providers : [],
       isLoading: false,
@@ -459,7 +443,34 @@ describe('Subscribed plan models', () => {
         trigger={<button type="button">Models</button>}
       />
     )
-    const row = (id: string) => screen.getByTestId(`model-selector-item-${id}`)
+  }
+  const row = (id: string) => screen.getByTestId(`model-selector-item-${id}`)
+  // The China billing entitlement the account-plans contract accepts: no model lists, only quota pools.
+  const billingPlus = (poolModelIds: string[]) => ({
+    state: 'active',
+    plan: { id: '00000000-0000-4000-8000-000000000011', display_name: 'Plus', is_free: false, model_count: 1 },
+    quota_pools: [{ display_name: 'Plus', model_ids: poolModelIds, windows: [] }]
+  })
+
+  afterEach(() => {
+    availability.hidesEveryModel = true
+  })
+
+  // The plan name replaces the locked Subscription tag, so subscribers see which models their plan covers.
+  it('labels models the active plan includes with the plan name, and only those', async () => {
+    renderSubscribed(
+      {
+        state: 'active',
+        plan: {
+          id: 'b6a3c1f0-6a0e-4c43-9d5e-2f7f3c1d2a10',
+          display_name: 'Flash',
+          is_free: false,
+          models: [{ id: 'claude', display_name: 'Claude', available_features: ['chat', 'translate'] }]
+        },
+        quota_pools: []
+      },
+      [model('cherryai-subscription', 'claude'), model('cherryai-subscription', 'extra'), model('openai', 'gpt-4')]
+    )
     expect(within(row('cherryai-subscription::claude')).getByText('Flash')).toBeInTheDocument()
     expect(within(row('cherryai-subscription::extra')).queryByText('Flash')).not.toBeInTheDocument()
     expect(screen.queryByText('models.type.subscription')).not.toBeInTheDocument()
@@ -468,5 +479,43 @@ describe('Subscribed plan models', () => {
     // The selector shows one provider group at a time.
     await userEvent.click(screen.getByTestId('model-selector-group-provider-openai'))
     expect(within(row('openai::gpt-4')).queryByText('Flash')).not.toBeInTheDocument()
+  })
+
+  // The account-plans schema accepts any string as a plan model id, unlike the model catalog.
+  it('still lists and labels the valid models when the active plan names an id no model can have', () => {
+    renderSubscribed(
+      {
+        state: 'active',
+        plan: {
+          id: 'b6a3c1f0-6a0e-4c43-9d5e-2f7f3c1d2a10',
+          display_name: 'Flash',
+          is_free: false,
+          models: [
+            { id: 'model#preview', display_name: 'Preview', available_features: ['chat', 'translate'] },
+            { id: 'claude', display_name: 'Claude', available_features: ['chat', 'translate'] }
+          ]
+        },
+        quota_pools: []
+      },
+      [model('cherryai-subscription', 'claude')]
+    )
+    expect(within(row('cherryai-subscription::claude')).getByText('Flash')).toBeInTheDocument()
+  })
+
+  it('labels the models of an entitlement that lists them only in its quota pools', () => {
+    plans.data = { measured_at: '2026-11-09T00:00:00Z', entitlements: [], available_plans: [] }
+    renderSubscribed(billingPlus(['cn-model']), [
+      model('cherryai-subscription', 'cn-model'),
+      model('cherryai-subscription', 'extra')
+    ])
+    expect(within(row('cherryai-subscription::cn-model')).getByText('Plus')).toBeInTheDocument()
+    expect(screen.getAllByText('Plus')).toHaveLength(1)
+  })
+
+  // With no way to tell which rows the plan covers, the header is the only place left to name it.
+  it('keeps the plan name in the group header when the plan models are unknown', () => {
+    renderSubscribed(billingPlus([]), [model('cherryai-subscription', 'cn-model')])
+    expect(within(row('cherryai-subscription::cn-model')).queryByText('Plus')).not.toBeInTheDocument()
+    expect(screen.getByText('Plus')).toBeInTheDocument()
   })
 })
