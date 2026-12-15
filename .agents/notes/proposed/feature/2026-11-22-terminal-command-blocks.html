@@ -1035,7 +1035,7 @@
         act(button.dataset.action, b, button)
       }
       updateRunning()
-      if (state.search) highlightSearch()
+      if (state.search) highlightSearch(false)
     }
     function updateRunning() {
       $('#tab-agent').hidden = !state.agent
@@ -1049,7 +1049,17 @@
       $$('.run-button').forEach((b) => (b.disabled = !canRun()))
     }
     async function copyText(b, part) {
-      const text = part === 'command' ? b.command : part === 'output' ? b.output : b.command + '\n' + b.output
+      let text = part === 'command' ? b.command : b.output
+      if (part === 'block') {
+        const metadata = {
+          cwd: '~/cherry-studio',
+          status: b.running ? 'running' : 'completed',
+          exitCode: b.running ? null : b.exit,
+          commandAvailable: true,
+          partial: []
+        }
+        text = [JSON.stringify(metadata), b.command, b.output].join('\n')
+      }
       try {
         if (!navigator.clipboard) throw new Error('clipboard unavailable')
         await navigator.clipboard.writeText(text)
@@ -1218,7 +1228,7 @@
       $('#match-count').textContent = '0/0'
       $('#search-input').focus()
     }
-    function highlightSearch() {
+    function highlightSearch(reveal = true) {
       const b = blocks.find((x) => x.id === state.search)
       if (!b) return
       const group = document.querySelector(`[data-block="${b.id}"]`)
@@ -1252,6 +1262,12 @@
       state.match = count ? ((state.match % count) + count) % count : 0
       $('#match-count').textContent = count ? `${state.match + 1}/${count}` : '0/0'
       const match = group.querySelector(`[data-match="${state.match}"]`)
+      if (match && b.collapsed && match.closest('pre')) {
+        if (!reveal) return
+        b.collapsed = false
+        renderBlocks()
+        return
+      }
       if (match) {
         match.style.boxShadow = 'inset 0 -1.5px var(--primary)'
         match.scrollIntoView({ block: 'nearest', inline: 'nearest' })
