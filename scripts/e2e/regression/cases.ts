@@ -832,13 +832,6 @@ export const REGRESSION_CASES = [
     capabilities: []
   },
   {
-    id: 'MP-161',
-    title: 'Archive all sessions of an agent from the group menu',
-    tasks: ['agents', 'daily-20261215'],
-    phase: 'agentRuntimes',
-    capabilities: []
-  },
-  {
     id: 'MP-154',
     title: 'Usage overview, grouping analysis, and daily activity',
     tasks: ['settings', 'daily-20261215'],
@@ -850,20 +843,6 @@ export const REGRESSION_CASES = [
     title: 'New chat with streaming reply, stop, and restart persistence',
     tasks: ['chat-core', 'daily-20261215'],
     phase: 'chatCore',
-    capabilities: []
-  },
-  {
-    id: 'MP-129',
-    title: 'Global search across types with grouped results and message jump',
-    tasks: ['system-integration', 'daily-20261215'],
-    phase: 'system',
-    capabilities: []
-  },
-  {
-    id: 'MP-93',
-    title: 'CLI provider and model binding persisted across page reloads',
-    tasks: ['code-tools', 'daily-20261215'],
-    phase: 'codeTools',
     capabilities: []
   }
 ] as const

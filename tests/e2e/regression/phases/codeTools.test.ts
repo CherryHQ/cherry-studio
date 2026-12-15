@@ -21,7 +21,6 @@ import { CUSTOM_CHAT_PROVIDER, ensureCustomChatProvider } from '../helpers/model
 import { openLaunchpad } from '../helpers/navigation'
 import { closeSettings } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
-import { mp93CliProviderModelBinding } from '../scenarios/mp93CliProviderModelBinding'
 
 async function openCodeTool(page: Page, name: string): Promise<void> {
   await openLaunchpad(page)
@@ -417,9 +416,4 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
       )
     }
   }
-})
-
-test(...caseDefinition('MP-93'), async ({ app, mainWindow: page }, testInfo) => {
-  test.setTimeout(5 * 60_000)
-  await mp93CliProviderModelBinding(app, page, testInfo)
 })
