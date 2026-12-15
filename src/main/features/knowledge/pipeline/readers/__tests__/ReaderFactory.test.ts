@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import { resolve as resolvePath } from 'node:path'
 
+import type * as MarkdownReaderModule from '@vectorstores/readers/markdown'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as FsUtils from '@main/utils/file'
@@ -17,6 +18,7 @@ const readerSpies = vi.hoisted(() => ({
   csv: vi.fn(async (filePath: string) => [{ metadata: { reader: 'csv', filePath } }]),
   html: vi.fn(async (filePath: string) => [{ metadata: { reader: 'html', filePath } }]),
   json: vi.fn(async (filePath: string) => [{ metadata: { reader: 'json', filePath } }]),
+  markdown: vi.fn(async (filePath: string) => [{ metadata: { reader: 'markdown', filePath } }]),
   pdf: vi.fn(async (filePath: string) => [{ metadata: { reader: 'pdf', filePath } }]),
   text: vi.fn(async (filePath: string) => [{ metadata: { reader: 'text', filePath } }])
 }))
@@ -77,6 +79,19 @@ vi.mock('@vectorstores/readers/json', () => ({
     loadData = readerSpies.json
   }
 }))
+
+vi.mock('@vectorstores/readers/markdown', async (importOriginal) => {
+  const actual = await importOriginal<typeof MarkdownReaderModule>()
+  return {
+    ...actual,
+    MarkdownReader: class extends actual.MarkdownReader {
+      override async loadData(filePath: string) {
+        void readerSpies.markdown(filePath)
+        return super.loadData(filePath)
+      }
+    }
+  }
+})
 
 vi.mock('@vectorstores/readers/pdf', () => ({
   PDFReader: class {
@@ -193,6 +208,19 @@ describe('loadKnowledgeItemDocuments', () => {
     vi.clearAllMocks()
     toMarkdownBytesMock.mockRejectedValue(new Error('anydoc conversion failed'))
   })
+
+  it.each(['[manual](https://example.com/reference)', '![[INVOICE-2026]]'])(
+    'preserves literal OCR text: %s',
+    async (text) => {
+      const item = createFileItem('.png')
+      item.data.indexedRelativePath = 'sample.md' as PosixRelativeFilePath
+      readFileMock.mockResolvedValueOnce(text)
+      const docs = await loadKnowledgeItemDocuments(item)
+      expect(docs[0].text).toBe(text)
+      expect(readerSpies.markdown).not.toHaveBeenCalled()
+      expect(readFileMock).toHaveBeenCalledWith(resolvePath('/mock/feature.knowledgebase.data/base-1/raw/sample.md'))
+    }
+  )
 
   it('can read a processed artifact path while preserving source metadata', async ({ onTestFinished }) => {
     const item = {
