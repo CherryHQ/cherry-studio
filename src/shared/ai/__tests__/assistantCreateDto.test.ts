@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
-import { buildCreateAgentCommand } from '../agentCreateCommand'
+import { type AgentCreateValues, buildCreateAgentCommand } from '../agentCreateCommand'
 import { type AssistantCreateValues, buildCreateAssistantDto } from '../assistantCreateDto'
 
 const values: AssistantCreateValues = {
@@ -52,18 +52,13 @@ describe('buildCreateAssistantDto', () => {
     expect(buildCreateAssistantDto({ ...values, reviewedMcpServerIds: [] })).toMatchObject({
       reviewedMcpServerIds: []
     })
-    const sharedFormValues = {
-      agentType: 'pi-durable' as const,
-      permissionMode: 'acceptEdits' as const,
-      avatar: '🤖',
-      name: 'Researcher',
-      modelId: 'provider::model',
-      description: 'Investigates a topic',
-      prompt: 'Use cited sources',
-      knowledgeBaseIds: ['kb-1'],
-      skillIds: [],
-      reviewedMcpServerIds: ['mcp-a']
+    const agentValues: AgentCreateValues = {
+      ...values,
+      agentType: 'pi-durable',
+      permissionMode: 'acceptEdits',
+      skillIds: []
     }
+    const sharedFormValues = { ...agentValues, reviewedMcpServerIds: ['mcp-a'] }
     expect(buildCreateAgentCommand(sharedFormValues)).not.toHaveProperty('reviewedMcpServerIds')
   })
 
