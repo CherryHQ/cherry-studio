@@ -4,6 +4,7 @@ import { useWindowInitData } from '@renderer/hooks/useWindowInitData'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
+import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import { isSettingsPath, normalizeSettingsPath, type SettingsPath } from '@shared/data/types/settingsPath'
 import type { MainWindowInitData } from '@shared/types/mainWindow'
 
@@ -99,8 +100,8 @@ function useMainRouteEventBridge(handleRoute: (path: string) => void) {
  *   re-attached (openTabInMainWindow rebuilt the window around it); same
  *   request-id dedupe, delivered to `attachTab`.
  *
- * Settings and Notes requests reuse their existing tab, as do bare Knowledge, Chat and Agents
- * requests; everything else goes through `openTab`'s exact-URL dedupe.
+ * Settings, Notes and scheduled-task notification requests reuse their existing tab, as do
+ * bare Knowledge, Chat and Agents requests. Other requests use `openTab`'s exact-URL dedupe.
  */
 const BARE_REUSED_ROUTES: ReadonlySet<string> = new Set(['/app/knowledge', '/app/chat', '/app/agents'])
 
@@ -139,6 +140,7 @@ export function useMainWindowNavigation() {
   const handleRoute = useCallback(
     (requestedPath: string) => {
       const to = redirectLegacyCodePath(requestedPath)
+      const route = parseAppRouteUrl(to)
       if (isSettingsPath(to)) {
         openSettingsRoute(to)
       } else if (to.split('?')[0] === '/app/notes') {
@@ -159,6 +161,21 @@ export function useMainWindowNavigation() {
           tabs.find((tab) => tab.type === 'route' && tab.url.split('?')[0] === to)
         if (openTabOfRoute) setActiveTab(openTabOfRoute.id)
         else openTab(to)
+      } else if (
+        route?.pathname === '/app/scheduled-tasks' &&
+        route.searchParams.get('taskId')?.trim() &&
+        route.searchParams.get('notificationId')?.trim()
+      ) {
+        const taskTabs = tabs.filter(
+          (tab) => tab.type === 'route' && parseAppRouteUrl(tab.url)?.pathname === route.pathname
+        )
+        const taskTab = taskTabs.find((tab) => tab.id === activeTabId) ?? taskTabs[0]
+        if (taskTab) {
+          updateTab(taskTab.id, { url: to })
+          setActiveTab(taskTab.id)
+        } else {
+          openTab(to)
+        }
       } else {
         openTab(to)
       }

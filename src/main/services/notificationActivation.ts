@@ -48,9 +48,9 @@ export async function activateNotification(id: string): Promise<void> {
         // Legacy notifications without a valid run identity still open the task.
       }
     }
-    const search = new URLSearchParams({ notificationId: id })
+    const search = new URLSearchParams({ taskId: target.taskId, notificationId: id })
     if (runId) search.set('runId', runId)
-    openRouteInMainWindow(`/settings/scheduled-tasks/${encodeURIComponent(target.taskId)}?${search}`)
+    openRouteInMainWindow(`/app/scheduled-tasks?${search}`)
   } else if (target.kind === 'settings') {
     openRouteInMainWindow(`/settings/${target.tab}`)
   } else if (target.kind === 'knowledge') {
