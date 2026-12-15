@@ -115,6 +115,11 @@ describe('AvatarPicker', () => {
     const popover = document.querySelector('[data-slot="popover-content"]')
     expect(popover?.className).toContain('w-80')
 
+    // Ink stays visible on dark backgrounds thanks to its border, even when unselected
+    const inkSwatch = screen.getByRole('button', { name: 'library.config.dialogs.create.avatar_colors.ink' })
+    expect(inkSwatch).toHaveAttribute('aria-pressed', 'false')
+    expect(inkSwatch.className).toContain('border-foreground/30')
+
     // Click Cobalt swatch at the bottom -> calls onPresetSelect with keepOpen=true and color='cobalt'
     await user.click(screen.getByRole('button', { name: 'library.config.dialogs.create.avatar_colors.cobalt' }))
     expect(onPresetSelect).toHaveBeenCalledWith('sprout', true, 'cobalt')
