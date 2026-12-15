@@ -2226,7 +2226,7 @@ function AgentFlowRightPanel({
   if (!tab) return null
 
   const flowHeader = group ? (
-    <div className="flex shrink-0 items-center border-b-[0.5px] border-border bg-card px-2 py-1 text-sm font-medium text-foreground">
+    <div className="flex shrink-0 items-center border-b-[0.5px] border-border px-2 py-1 text-sm font-medium text-foreground">
       <AgentFlowPanelTitle
         title={tab.title}
         previousTab={scope.previousFlowTab}
@@ -2241,6 +2241,7 @@ function AgentFlowRightPanel({
       <div className="flex h-full min-h-0 flex-col overflow-hidden">
         {flowHeader}
         <EmptyState
+          className="[&_h3]:font-medium [&_h3]:text-foreground"
           icon={GitBranch}
           title={tab.title || t('agent.right_pane.flow.no_messages.title')}
           description={t('agent.right_pane.flow.no_messages.description')}

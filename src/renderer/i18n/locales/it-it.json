@@ -810,7 +810,7 @@
   "agent.workbench.pin_to_toolbar": "Fissa nella barra strumenti",
   "agent.workbench.pin_tool_name": "Fissa {{name}} nella barra strumenti",
   "agent.workbench.restore_defaults": "Ripristina predefiniti",
-  "agent.workbench.tab_drag_tooltip": "Trascina questa scheda per ancorarla a destra o in basso, oppure usa il menu contestuale o Altro.",
+  "agent.workbench.tab_drag_tooltip": "Trascina per ancorare",
   "agent.workbench.terminal_dock_hint": "Sposta questa scheda terminale in basso per avere un terminale più ampio.",
   "agent.workbench.title": "Workbench",
   "agent.workbench.toggle_label": "Workbench",

@@ -23,7 +23,7 @@ Status: implemented
 
 ### 字重排版与快捷键
 
-启动台工具标题采用常规 `400` 字重（`text-xs leading-4 font-normal`）替代过重的 `font-medium`，工作台普通标签保持 `400`、选中标签（含「新标签页」）最高为 `500` 中等字重（`data-[state=active]:font-medium`），通过 [AgentWorkbenchGroupPane](../../../../src/renderer/pages/agents/components/AgentRightPane/AgentWorkbenchGroupPane.tsx) 与 [RightPaneTabs](../../../../src/renderer/components/RightPaneTabs.tsx) 的 `triggerClassName` 严格限定作用域，不影响其他页面。过长标签省略截断并在提示中展示完整名称与实际按键绑定。
+启动台工具标题采用常规 `400` 字重（`text-xs leading-4 font-normal`）替代过重的 `font-medium`，工作台普通标签保持 `400`、选中标签（含「新标签页」）最高为 `500` 中等字重（`data-[state=active]:font-medium`），通过 [AgentWorkbenchGroupPane](../../../../src/renderer/pages/agents/components/AgentRightPane/AgentWorkbenchGroupPane.tsx) 与 [RightPaneTabs](../../../../src/renderer/components/RightPaneTabs.tsx) 的 `triggerClassName` 严格限定作用域，不影响其他页面。启动台内置工具图标下方仅以轻量 `<Kbd>` 样式展示本页单键（`F`、`C`、`B`、`T`、`R`，`400` 常规字重，绝不拼接全局组合键如 `T · ⌘J`）；可自定义全局组合键仅展示在对应工具的悬停/聚焦提示（终端为本地化「新建终端」搭配实时组合键）、终端标签右键菜单「新建终端」旁（同时兼容 Cherry 菜单及原生弹窗菜单 `registerAccelerator: false`）以及[快捷键设置](../../../../src/renderer/pages/settings/ShortcutSettings.tsx)，改键或禁用后即时更新。
 
 键盘快捷键通过接入共享[命令注册表](../../../../src/shared/utils/command/definitions.ts)与[快捷键设置](../../../../src/renderer/pages/settings/ShortcutSettings.tsx)（经由 [AgentWorkbenchShortcuts](../../../../src/renderer/pages/agents/components/AgentRightPane/AgentWorkbenchShortcuts.tsx)）实现，按命令 ID 稳定绑定而非随网格排序变化：
 
@@ -36,6 +36,15 @@ Status: implemented
 | 焦点位于启动台时的单键 | `F`、`C`、`B`、`T`、`R` | 仅在可见启动台持有焦点时生效（`F` 文件、`C` 变更、`B` 浏览器、`T` 终端、`R` 调用链）。点击 `+` 或触发 `agent.workbench.new_tab` 会聚焦启动台以支持紧接按 `T`；点击右上角工作台按钮仍按 AC4 规则保留按钮焦点。 |
 
 全局工作台快捷键与启动台单键均会自动跳过不可用/隐藏工具，且绝不拦截文本输入框、[TerminalPane](../../../../src/renderer/components/terminal/TerminalPane.tsx) 表面（`data-terminal-surface`）、`<webview>` 网页容器（`!webview.focused`）及 IME 输入法组合态。
+
+### 深色工作台表面与对比度
+
+在深色模式下，由 [AgentWorkbenchGroupPane](../../../../src/renderer/pages/agents/components/AgentRightPane/AgentWorkbenchGroupPane.tsx) 容器统一为右侧和底部窗格提供单一不透明基底（`dark:bg-sidebar`，即 `--sidebar` = `#1f1f1f`），并通过 `[data-workbench-group]` 局部覆盖三项派生变量，而不改动全局 `.dark` token、亮色模式或经典侧栏页面：
+
+- `--background: var(--sidebar)` 让后代视图（包括 [TerminalCanvas](../../../../src/renderer/components/terminal/TerminalCanvas.tsx) 与 [ArtifactPane](../../../../src/renderer/components/chat/panes/ArtifactPane.tsx) 吸顶文件夹背景）统一继承 `#1f1f1f`，同时移除启动台与 [TerminalPane](../../../../src/renderer/components/terminal/TerminalPane.tsx) 的重复半透明 `bg-background` 叠加，以及标签条/流程标题栏独立的 `bg-card`，配合 `0.5px` 细分隔线。
+- `--resource-list-row-hover: color-mix(in oklab, var(--accent) 55%, transparent)` 将悬停态（`#2b2b2b`）与选中态 `--resource-list-row-selected`（`#3f3f3f`）在标签、启动台磁贴、文件树行与调用链行上清晰分离。
+- `--muted-foreground: color-mix(in oklab, var(--sidebar-foreground) 76%, var(--sidebar))` 将非激活标签、辅助文本、图标与 `<Kbd>` 胶囊（`dark:bg-muted/70`）提升至 `#bfbfbf`（在 `#1f1f1f` 上 `WCAG 8.96:1`、`APCA |Lc| = 66.1`；`<Kbd>` `|Lc| = 63.2`），并通过 `[&_h3]:font-medium [&_h3]:text-foreground` 为 `ArtifactPane` / `AgentFlowPanel` 的 `<EmptyState>` 标题与说明建立明确层级。
+- 借助作用域限定的 `dark:[[data-workbench-group]_&]:bg-transparent`，[BrowserChrome](../../../../src/renderer/components/BrowserChrome.tsx)、[WebviewNavigation](../../../../src/renderer/components/WebviewNavigation.tsx) 地址栏外框、[TracePage](../../../../src/renderer/components/chat/trace/TracePage.tsx) 与 [TraceTree](../../../../src/renderer/components/chat/trace/TraceTree.tsx) 直接继承 `#1f1f1f`，浏览器地址 `<Input>` 通过 `dark:[[data-workbench-group]_&]:bg-input/30` 保留 `#262626` 输入框层级，并完整保留原网页 `bg-white`、终端 ANSI 配色、语法高亮与告警语义色。
 
 ### 水平悬浮工具栏
 
@@ -51,7 +60,7 @@ Status: implemented
 | --- | --- | --- |
 | 初次进入启动台 | 底部轻提示「拖动图标可排序，右键可固定到右上角。」 | 关闭提示、离开启动台、排序或固定 |
 | 首次手动在右侧打开终端标签 | 锚定在该终端标签上提示「将此终端标签移至底部，可获得更宽终端。」并提供动作与关闭按钮。 | 关闭提示、离开该终端标签或此前已移动过标签 |
-| 标签页悬停或聚焦 | 工具提示说明可拖动标签页或通过右键 / 更多菜单移动；拖动时高亮可用落位并展示位置预览。 | 失焦或移出后隐藏；落位或取消后清除预览与高亮 |
+| 标签页悬停或聚焦 | 简洁工具提示「拖动以停靠」；拖动时高亮可用落位并展示位置预览（右键与更多菜单保留移动操作）。 | 失焦或移出后隐藏；落位或取消后清除预览与高亮 |
 | 新安装的工具 | 新声明启动台元数据的插件首次展示「新」角标一轮。 | 打开该工具或离开启动台后清除；初始内置工具与常规重启不触发 |
 
 每次最多显示一条主动提示。展示与关闭状态按用户跨会话持久化，自动跳过已学会的操作，两条主动提示均提供「不再显示引导」。引导绝不抢占焦点、不遮挡输入框、也不主动展开面板；被动标签提示与菜单始终可用。
@@ -100,7 +109,7 @@ Status: implemented
 
 ## 验证
 
-最终代码修改后在 Node v26.15.0 下通过了全部受影响验证：命令定义测试（`keybindings.test.ts` 与 `definitions.i18n.test.ts`：共 `2` 个文件 / `80` 项通过）、受影响渲染测试套件（共 `8` 个文件 / `186` 项通过，覆盖 `AgentWorkbench.test.tsx`、`AgentRightPane.test.tsx`、`AgentChatArtifactPane.test.tsx`、`RightPaneTabs.test.tsx`、`ShortcutSettings.test.tsx`、`useCommandShortcuts.test.tsx`、`AgentWorkspaceOpenShortcut.test.tsx` 与 `agentWorkbenchTabLayout.test.ts`）、`pnpm --filter @cherrystudio/plugin-sdk typecheck`、`pnpm typecheck:web`、`pnpm typecheck:node`、`pnpm i18n:check`（`146,070` 条翻译）与 `pnpm lint`（`11,213` 个文件 `0` 错误 / `0` 警告；`15,944` 个文件大小写冲突检查通过）。修订前真机 Electron 脚本（`verify-electron-all.mjs`、`verify-electron-restart.mjs`）已覆盖单标签跨区拖拽、冷启动恢复、尺寸调节与连续性，修订后真机 Electron（`verify-new-tab-page.mjs`，CDP 端口 `9226`）验证了临时「新标签页」、字重排版与确认后的快捷键方案：
+最终代码修改后在 Node v26.15.0 下通过了全部受影响验证：主进程菜单适配测试（`nativeMenuAdapter.test.ts` 与 `nativePopupMenu.test.ts`：共 `2` 个文件 / `11` 项通过）、共享命令定义测试（`keybindings.test.ts` 与 `definitions.i18n.test.ts`：共 `2` 个文件 / `80` 项通过）、受影响渲染测试套件（共 `14` 个文件 / `327` 项通过，覆盖 `CommandMenus.test.tsx`、`useCommandShortcuts.test.tsx`、`ShortcutSettings.test.tsx`、`agentWorkbenchTabLayout.test.ts`、`AgentWorkbench.test.tsx`、`AgentRightPane.test.tsx`、`AgentWorkspaceOpenShortcut.test.tsx`、`AgentChatArtifactPane.test.tsx`、`RightPaneTabs.test.tsx`、`SessionBrowserView.test.tsx`、`WebviewNavigation.test.tsx`、`TracePage.test.tsx`、`TraceTree.test.tsx` 与 `ArtifactPane.test.tsx`）、`pnpm --filter @cherrystudio/plugin-sdk typecheck`、`pnpm typecheck:web`、`pnpm typecheck:node`、`pnpm i18n:check` 与 `pnpm lint`。修订前真机 Electron 脚本（`verify-electron-all.mjs`、`verify-electron-restart.mjs`）已覆盖单标签跨区拖拽、冷启动恢复、尺寸调节与连续性，修订后真机 Electron（`verify-new-tab-page.mjs` 与 `verify-dark-workbench.mjs`，CDP 端口 `9226`）验证了临时「新标签页」、字重排版、实时快捷键、简洁「拖动以停靠」/「Drag to dock」提示、深色工作台前后对比取色与对比度（`#1f1f1f` 不透明容器、`#2b2b2b` 悬停 vs `#3f3f3f` 选中、`#bfbfbf` 辅助文本与标签 `WCAG 8.96:1` / `APCA |Lc| = 66.1`）及亮色模式回归无污染：
 
 - AC1 — `AgentRightPane.test.tsx`、`AgentChatArtifactPane.test.tsx`、`AgentWorkbench.test.tsx` 与 `verify-new-tab-page.mjs`：默认工具栏只保留会话详情与工作台入口且无分隔线；打开详情不改变停靠几何；启动台展示本地化工具（文件、变更、浏览器、终端、Trace）并采用 `400` 常规字重（英文与窄屏简体中文实测 `12px`/`16px`），浏览器禁用时排除对应条目。
 - AC2 — `AgentWorkbench.test.tsx`、`AgentRightPane.test.tsx`、`AgentChatArtifactPane.test.tsx`、`RightPaneTabs.test.tsx`、`agentWorkbenchTabLayout.test.ts` 与 `verify-new-tab-page.mjs`：点击 `+` 在末尾追加可关闭的临时「新标签页」，无下拉菜单及返回/`Escape` 导航，原地新建 `Terminal`/`Browser` 实例，终端右键菜单保留「新建终端」，支持 `Cmd/Ctrl+J`（`CommandOrControl+J`），保留 `Cmd/Ctrl+]` 与 `topic.rename`（`keybindings.test.ts` 校验 `CommandOrControl+T` 全平台仅归属 `topic.rename`），焦点位于启动台时按工具 ID 触发 `F/C/B/T/R` 且在输入框/终端/网页/IME/禁用态下安全拦截。
@@ -118,4 +127,5 @@ Status: implemented
 
 - 若用户在 [快捷键设置](../../../../src/renderer/pages/settings/ShortcutSettings.tsx) 中同时启用 `topic.rename` 并为 `agent.workbench.new_tab` 手动绑定同一快捷键，需要用户清除或改绑其中一个命令；默认配置下 `agent.workbench.new_tab` 为空且禁用，`CommandOrControl+T` 仅归属 `topic.rename`。
 - 单个 Agent 会话在 [TerminalService](../../../../src/main/services/terminal/TerminalService.ts) 中存在最多同时打开 4 个 PTY 终端实例的硬上限；达到上限后继续触发 `Cmd/Ctrl+J` 将无法新建第 5 个终端，直到关闭已有终端。
+- 为保持共享告警语义色而不改全局 `.dark` token，深色调用链错误行沿用的 `text-destructive`（`#f04546`）在 `#1f1f1f` 背景上实测对比度为 `4.43:1`（略低于 `4.5:1`）。
 - 按需 Playwright E2E（[agent-panel-intent.ts](../../../../tests/e2e/ondemand/specs/agent-panel-intent.ts)）已从 `workbench-grid-button` 更新为 `agent-resources-plus` 并通过类型检查，但未在本地针对完整构建运行按需 E2E 套件。

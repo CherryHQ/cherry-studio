@@ -11,6 +11,7 @@ import {
   ContextMenuItemContent,
   ContextMenuSeparator,
   ContextMenuTrigger,
+  Kbd,
   ReorderableList,
   ScrollArea,
   Tooltip
@@ -57,12 +58,13 @@ function LauncherToolTile({
   const Icon = tool.icon
   const quickKey = getWorkbenchLauncherQuickKey(tool.id)
   const globalShortcut = useWorkbenchShortcutLabel(getWorkbenchToolCommandId(tool.id))
-  const shortcutHint = [quickKey, globalShortcut].filter((part): part is string => Boolean(part)).join(' · ')
   const accessibleLabel = tool.warningLabel ? `${tool.label} — ${tool.warningLabel}` : tool.label
-  const tooltipContent = shortcutHint ? (
-    <TooltipLabelWithShortcut label={accessibleLabel} shortcutLabel={shortcutHint} />
+  const tooltipBaseLabel = tool.id === 'terminal' ? t('terminal.new_terminal') : tool.label
+  const tooltipLabel = tool.warningLabel ? `${tooltipBaseLabel} — ${tool.warningLabel}` : tooltipBaseLabel
+  const tooltipContent = globalShortcut ? (
+    <TooltipLabelWithShortcut label={tooltipLabel} shortcutLabel={globalShortcut} />
   ) : (
-    accessibleLabel
+    tooltipLabel
   )
 
   return (
@@ -75,7 +77,7 @@ function LauncherToolTile({
             aria-label={accessibleLabel}
             className={cn(
               'group relative flex w-full flex-col items-center justify-start gap-1 rounded-lg px-2 py-2 text-center transition-colors',
-              'hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-ring'
+              'hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-ring dark:hover:bg-resource-list-row-hover'
             )}
             onClick={() => onOpen(tool.id, { manual: true, group, createNew: true, replaceTabKey })}>
             {tool.isNew && (
@@ -97,13 +99,13 @@ function LauncherToolTile({
               <Icon className={cn('size-5', tool.hasWarning && 'text-warning')} />
             </div>
             <span className="w-full truncate text-xs leading-4 font-normal text-foreground">{tool.label}</span>
-            {shortcutHint && (
-              <span
+            {quickKey && (
+              <Kbd
                 aria-hidden="true"
                 data-testid={`workbench-tool-shortcut-${tool.id}`}
-                className="w-full truncate text-[11px] leading-4 font-normal text-muted-foreground tabular-nums">
-                {shortcutHint}
-              </span>
+                className="h-4.5 min-w-4.5 rounded-sm bg-muted px-1 py-0 text-[11px] leading-none font-normal text-muted-foreground shadow-none dark:bg-muted/70">
+                {quickKey}
+              </Kbd>
             )}
           </button>
         </ContextMenuTrigger>
@@ -191,7 +193,7 @@ export function AgentWorkbenchLauncher({
       tabIndex={-1}
       data-testid="agent-workbench-launcher"
       onKeyDown={handleKeyDown}
-      className="flex h-full min-h-0 flex-col bg-background outline-none">
+      className="flex h-full min-h-0 flex-col outline-none">
       <ScrollArea className="min-h-0 flex-1">
         {gridTools.length > 0 ? (
           <div className="mx-auto w-full max-w-md px-3 py-2.5">

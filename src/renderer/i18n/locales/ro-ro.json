@@ -810,7 +810,7 @@
   "agent.workbench.pin_to_toolbar": "Fixează în bară",
   "agent.workbench.pin_tool_name": "Fixează {{name}} în bară",
   "agent.workbench.restore_defaults": "Restaurează valorile implicite",
-  "agent.workbench.tab_drag_tooltip": "Trage această filă pentru a o fixa în dreapta sau jos, ori folosește meniul contextual sau Mai multe.",
+  "agent.workbench.tab_drag_tooltip": "Trage pentru a fixa",
   "agent.workbench.terminal_dock_hint": "Mută această filă de terminal jos pentru un terminal mai lat.",
   "agent.workbench.title": "Spațiu de lucru",
   "agent.workbench.toggle_label": "Spațiu de lucru",

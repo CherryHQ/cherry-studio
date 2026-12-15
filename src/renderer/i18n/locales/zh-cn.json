@@ -810,7 +810,7 @@
   "agent.workbench.pin_to_toolbar": "固定到工具栏",
   "agent.workbench.pin_tool_name": "将 {{name}} 固定到工具栏",
   "agent.workbench.restore_defaults": "恢复默认",
-  "agent.workbench.tab_drag_tooltip": "拖动此标签页可停靠到右侧或底部，也可通过右键菜单或更多操作移动。",
+  "agent.workbench.tab_drag_tooltip": "拖动以停靠",
   "agent.workbench.terminal_dock_hint": "将此终端标签页移至底部，可获得更宽敞的终端视图。",
   "agent.workbench.title": "工作台",
   "agent.workbench.toggle_label": "工作台",

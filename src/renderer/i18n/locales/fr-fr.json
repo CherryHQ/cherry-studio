@@ -810,7 +810,7 @@
   "agent.workbench.pin_to_toolbar": "Épingler à la barre d'outils",
   "agent.workbench.pin_tool_name": "Épingler {{name}} à la barre d'outils",
   "agent.workbench.restore_defaults": "Restaurer par défaut",
-  "agent.workbench.tab_drag_tooltip": "Faites glisser cet onglet pour l'ancrer à droite ou en bas, ou utilisez le menu contextuel ou Plus.",
+  "agent.workbench.tab_drag_tooltip": "Glisser pour ancrer",
   "agent.workbench.terminal_dock_hint": "Déplacez cet onglet terminal en bas pour disposer d'un terminal plus large.",
   "agent.workbench.title": "Workbench",
   "agent.workbench.toggle_label": "Workbench",

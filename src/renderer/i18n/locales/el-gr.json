@@ -810,7 +810,7 @@
   "agent.workbench.pin_to_toolbar": "Καρφίτσωμα στη γραμμή εργαλείων",
   "agent.workbench.pin_tool_name": "Καρφίτσωμα {{name}} στη γραμμή εργαλείων",
   "agent.workbench.restore_defaults": "Επαναφορά προεπιλογών",
-  "agent.workbench.tab_drag_tooltip": "Σύρετε αυτή την καρτέλα για προσάρτηση δεξιά ή κάτω, ή χρησιμοποιήστε το μενού περιβάλλοντος ή Περισσότερα.",
+  "agent.workbench.tab_drag_tooltip": "Σύρετε για προσάρτηση",
   "agent.workbench.terminal_dock_hint": "Μετακινήστε αυτή την καρτέλα τερματικού κάτω για ευρύτερη προβολή.",
   "agent.workbench.title": "Πάγκος εργασίας",
   "agent.workbench.toggle_label": "Πάγκος εργασίας",

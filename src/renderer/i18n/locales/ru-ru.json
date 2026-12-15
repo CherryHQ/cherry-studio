@@ -828,7 +828,7 @@
   "agent.workbench.pin_to_toolbar": "Закрепить на панели",
   "agent.workbench.pin_tool_name": "Закрепить {{name}} на панели",
   "agent.workbench.restore_defaults": "Сбросить настройки",
-  "agent.workbench.tab_drag_tooltip": "Перетащите вкладку, чтобы закрепить её справа или снизу, или используйте контекстное меню и меню «Ещё».",
+  "agent.workbench.tab_drag_tooltip": "Перетащите для закрепления",
   "agent.workbench.terminal_dock_hint": "Переместите эту вкладку терминала вниз, чтобы сделать терминал шире.",
   "agent.workbench.title": "Рабочая область",
   "agent.workbench.toggle_label": "Рабочая область",

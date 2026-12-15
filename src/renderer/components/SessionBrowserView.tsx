@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
 import { Avatar, AvatarFallback, AvatarImage, Button, Tooltip } from '@cherrystudio/ui'
+import { cn } from '@cherrystudio/ui/lib/utils'
 import { BrowserChrome } from '@renderer/components/BrowserChrome'
 import { BrowserOverlays } from '@renderer/components/BrowserOverlays'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
@@ -81,7 +82,7 @@ export function SessionBrowserView({
   ]
   const executing = pages.find((page) => page.executing)
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
+    <div className={cn('flex h-full min-h-0 flex-col overflow-hidden', props.header === undefined && 'bg-background')}>
       {props.header === undefined ? (
         <div className="flex min-h-(--navbar-height) min-w-0 shrink-0 items-center gap-2 border-border border-b-[0.5px] bg-card px-2">
           <RightPaneTabs

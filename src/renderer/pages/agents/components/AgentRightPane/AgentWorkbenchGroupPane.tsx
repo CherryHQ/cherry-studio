@@ -286,10 +286,15 @@ function WorkbenchGroupPaneInner({
       data-workbench-group={group}
       onPointerDownCapture={() => workbench.focusGroup(group)}
       onFocusCapture={() => workbench.focusGroup(group)}
-      className="flex size-full min-h-0 flex-col bg-background text-foreground">
+      className={cn(
+        'flex size-full min-h-0 flex-col bg-background text-foreground',
+        'dark:bg-sidebar dark:[--background:var(--sidebar)]',
+        'dark:[--resource-list-row-hover:color-mix(in_oklab,var(--accent)_55%,transparent)]',
+        'dark:[--muted-foreground:color-mix(in_oklab,var(--sidebar-foreground)_76%,var(--sidebar))]'
+      )}>
       {!isGroupOpen ? null : (
         <div
-          className="flex min-h-(--navbar-height) min-w-0 shrink-0 items-center gap-1 border-b-[0.5px] border-border bg-card px-2 [-webkit-app-region:no-drag]"
+          className="flex min-h-(--navbar-height) min-w-0 shrink-0 items-center gap-1 border-b-[0.5px] border-border px-2 [-webkit-app-region:no-drag]"
           data-testid={group === 'bottom' ? 'agent-bottom-resource-header' : 'agent-resource-header'}
           data-workbench-group-header={group}>
           {groupTabs.length > 0 ? (
@@ -388,6 +393,7 @@ function WorkbenchGroupPaneInner({
                             id: 'workbench.new-terminal',
                             label: t('terminal.new_terminal'),
                             icon: <TerminalSquare className="size-3.5" />,
+                            shortcutCommand: 'agent.workbench.open_terminal',
                             enabled: !terminal.creating,
                             onSelect: () => workbench.openNewTerminalInGroup(group, { manual: true })
                           }

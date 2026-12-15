@@ -810,7 +810,7 @@
   "agent.workbench.pin_to_toolbar": "ツールバーにピン留め",
   "agent.workbench.pin_tool_name": "{{name}} をツールバーにピン留め",
   "agent.workbench.restore_defaults": "既定に戻す",
-  "agent.workbench.tab_drag_tooltip": "このタブをドラッグして右側または下部に配置できます。メニューやその他からも移動可能です。",
+  "agent.workbench.tab_drag_tooltip": "ドラッグして配置",
   "agent.workbench.terminal_dock_hint": "このターミナルタブを下部に移動すると、より広く表示できます。",
   "agent.workbench.title": "ワークベンチ",
   "agent.workbench.toggle_label": "ワークベンチ",

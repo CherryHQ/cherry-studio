@@ -577,9 +577,9 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(screen.getByTestId('probe-right-active')).toHaveTextContent('terminal:term-1')
     expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('terminal')
 
-    // Terminal tab right-click menu offers "New terminal"
+    // Terminal tab right-click menu offers "New terminal" with live shortcut
     fireEvent.contextMenu(document.querySelector<HTMLElement>('[data-workbench-tab-key="terminal:term-1"]')!)
-    expect(await screen.findByRole('menuitem', { name: enUs['terminal.new_terminal'] })).toBeInTheDocument()
+    expect(await screen.findByRole('menuitem', { name: new RegExp(enUs['terminal.new_terminal']) })).toBeInTheDocument()
     await user.keyboard('{Escape}')
 
     // More menu warning dot & menu retain unconfirmed cleanup without duplicating New terminal, Files, or All tools
@@ -696,6 +696,7 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(screen.queryByTestId('workbench-terminal-dock-hint')).not.toBeInTheDocument()
 
     // Tab hover and focus tooltip explains per-tab drag and menu moves
+    expect(enUs['agent.workbench.tab_drag_tooltip']).toBe('Drag to dock')
     const termTabTrigger = document.querySelector<HTMLElement>(
       '[data-workbench-tab-key="terminal:term-1"] [role="tab"]'
     )!
@@ -1218,18 +1219,141 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     const launcher = screen.getByTestId('agent-workbench-launcher')
     expect(launcher).toBeVisible()
 
-    for (const id of ['files', 'changes', 'browser', 'terminal', 'trace'] as const) {
+    for (const [id, key] of [
+      ['files', 'F'],
+      ['changes', 'C'],
+      ['browser', 'B'],
+      ['terminal', 'T'],
+      ['trace', 'R']
+    ] as const) {
       const tile = screen.getByTestId(`workbench-tool-tile-${id}`)
       const labelSpan = tile.querySelector('span.truncate.text-xs')
       expect(labelSpan).toHaveClass('font-normal')
       expect(labelSpan).not.toHaveClass('font-medium')
+      const kbdEl = screen.getByTestId(`workbench-tool-shortcut-${id}`)
+      expect(kbdEl.tagName).toBe('KBD')
+      expect(kbdEl).toHaveAttribute('data-slot', 'kbd')
+      expect(kbdEl).toHaveClass('font-normal')
+      expect(kbdEl.textContent).toBe(key)
     }
-    expect(screen.getByTestId('workbench-tool-shortcut-files')).toHaveTextContent('F')
-    expect(screen.getByTestId('workbench-tool-shortcut-changes')).toHaveTextContent('C')
-    expect(screen.getByTestId('workbench-tool-shortcut-browser')).toHaveTextContent('B')
-    expect(screen.getByTestId('workbench-tool-shortcut-terminal')).toHaveTextContent(`T · ${terminalShortcutDisplay}`)
-    expect(screen.getByTestId('workbench-tool-shortcut-trace')).toHaveTextContent('R')
+    expect(screen.getByTestId('workbench-tool-shortcut-terminal').textContent).not.toContain('·')
+    expect(screen.getByTestId('workbench-tool-shortcut-terminal').textContent).not.toContain(terminalShortcutDisplay)
     expect(screen.queryByTestId('workbench-tool-shortcut-custom-slot')).not.toBeInTheDocument()
+
+    // Tool hover/focus Tooltips expose live global chords while Launcher <Kbd> stays purely local single keys
+    const terminalTile = screen.getByTestId('workbench-tool-tile-terminal')
+    await user.hover(terminalTile)
+    await waitFor(() => {
+      const tips = screen.queryAllByRole('tooltip').map((el) => el.textContent ?? '')
+      expect(tips.some((t) => t.includes(enUs['terminal.new_terminal']) && t.includes(terminalShortcutDisplay))).toBe(
+        true
+      )
+    })
+    await user.unhover(terminalTile)
+    fireEvent.pointerMove(document.body, { clientX: 500, clientY: 500 })
+
+    const origTerminalMatches = terminalTile.matches.bind(terminalTile)
+    const terminalMatchesSpy = vi
+      .spyOn(terminalTile, 'matches')
+      .mockImplementation((selector) => (selector === ':focus-visible' ? true : origTerminalMatches(selector)))
+    try {
+      fireEvent.focus(terminalTile)
+      await waitFor(() => {
+        const tips = screen.queryAllByRole('tooltip').map((el) => el.textContent ?? '')
+        expect(tips.some((t) => t.includes(enUs['terminal.new_terminal']) && t.includes(terminalShortcutDisplay))).toBe(
+          true
+        )
+      })
+      fireEvent.blur(terminalTile)
+    } finally {
+      terminalMatchesSpy.mockRestore()
+    }
+
+    const filesTile = screen.getByTestId('workbench-tool-tile-files')
+    await user.hover(filesTile)
+    await waitFor(() => {
+      const tips = screen.queryAllByRole('tooltip').map((el) => el.textContent ?? '')
+      expect(tips).toContain(enUs['agent.right_pane.tabs.files'])
+    })
+    await user.unhover(filesTile)
+    fireEvent.pointerMove(document.body, { clientX: 500, clientY: 500 })
+
+    // Rebinding & disabling open_files updates Files Tooltip immediately without altering its F <Kbd>
+    const customFilesDisplay = formatShortcutDisplay(['CommandOrControl', 'Shift', 'O'], isMac)
+    act(() => {
+      prefStore.setPref('shortcut.agent.workbench.open_files', {
+        binding: ['CommandOrControl', 'Shift', 'O'],
+        enabled: true
+      })
+    })
+    await user.hover(filesTile)
+    await waitFor(() => {
+      const tips = screen.queryAllByRole('tooltip').map((el) => el.textContent ?? '')
+      expect(tips.some((t) => t.includes(enUs['agent.right_pane.tabs.files']) && t.includes(customFilesDisplay))).toBe(
+        true
+      )
+    })
+    expect(screen.getByTestId('workbench-tool-shortcut-files')).toHaveTextContent('F')
+    await user.unhover(filesTile)
+    fireEvent.pointerMove(document.body, { clientX: 500, clientY: 500 })
+
+    act(() => {
+      prefStore.setPref('shortcut.agent.workbench.open_files', {
+        binding: ['CommandOrControl', 'Shift', 'O'],
+        enabled: false
+      })
+    })
+    await user.hover(filesTile)
+    await waitFor(() => {
+      const tips = screen.queryAllByRole('tooltip').map((el) => el.textContent ?? '')
+      expect(tips).toContain(enUs['agent.right_pane.tabs.files'])
+      expect(tips.every((t) => !t.includes(customFilesDisplay))).toBe(true)
+    })
+    await user.unhover(filesTile)
+    fireEvent.pointerMove(document.body, { clientX: 500, clientY: 500 })
+    act(() => {
+      prefStore.setPref('shortcut.agent.workbench.open_files', { binding: [], enabled: false })
+    })
+
+    // Rebinding & disabling open_terminal also updates Launcher Terminal Tooltip live while keeping T <Kbd>
+    const reboundTerminalTooltipDisplay = formatShortcutDisplay(['CommandOrControl', 'Shift', 'J'], isMac)
+    act(() => {
+      prefStore.setPref('shortcut.agent.workbench.open_terminal', {
+        binding: ['CommandOrControl', 'Shift', 'J'],
+        enabled: true
+      })
+    })
+    await user.hover(terminalTile)
+    await waitFor(() => {
+      const tips = screen.queryAllByRole('tooltip').map((el) => el.textContent ?? '')
+      expect(
+        tips.some((t) => t.includes(enUs['terminal.new_terminal']) && t.includes(reboundTerminalTooltipDisplay))
+      ).toBe(true)
+    })
+    expect(screen.getByTestId('workbench-tool-shortcut-terminal')).toHaveTextContent('T')
+    await user.unhover(terminalTile)
+    fireEvent.pointerMove(document.body, { clientX: 500, clientY: 500 })
+
+    act(() => {
+      prefStore.setPref('shortcut.agent.workbench.open_terminal', {
+        binding: ['CommandOrControl', 'Shift', 'J'],
+        enabled: false
+      })
+    })
+    await user.hover(terminalTile)
+    await waitFor(() => {
+      const tips = screen.queryAllByRole('tooltip').map((el) => el.textContent ?? '')
+      expect(tips).toContain(enUs['terminal.new_terminal'])
+      expect(tips.every((t) => !t.includes(reboundTerminalTooltipDisplay))).toBe(true)
+    })
+    await user.unhover(terminalTile)
+    fireEvent.pointerMove(document.body, { clientX: 500, clientY: 500 })
+    act(() => {
+      prefStore.setPref('shortcut.agent.workbench.open_terminal', {
+        binding: ['CommandOrControl', 'J'],
+        enabled: true
+      })
+    })
 
     // Focus Launcher then single-key R opens Call Chain despite reordered grid (trace was first in config.order!)
     launcher.focus()
@@ -1257,12 +1381,59 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(traceTrigger).toHaveClass('font-normal')
     expect(traceTrigger).toHaveClass('data-[state=active]:font-medium')
 
-    // 4. Cmd/Ctrl+J directly creates Terminal 1 -> Terminal 2 -> Terminal 3 even with multiple existing terminals
+    // 4. Terminal context menu "New terminal" reflects live binding/rebind/disable & Launcher tooltip follows; Cmd/Ctrl+J spawns terminals
+    prefStore.setPref('menu.presentation_mode', 'cherry')
     plusBtn.focus()
     fireEvent.keyDown(window, { key: 'j', code: 'KeyJ', ...modInit })
     await waitFor(() => {
       expect(screen.getByTestId('probe-right-keys').textContent).toContain('terminal:term-1')
     })
+
+    const termTabForMenu = document.querySelector<HTMLElement>(
+      '[data-workbench-tab-key="terminal:term-1"] [role="tab"]'
+    )!
+    fireEvent.contextMenu(termTabForMenu)
+    await waitFor(() => {
+      const menuItem = screen.getByRole('menuitem', { name: new RegExp(enUs['terminal.new_terminal']) })
+      expect(menuItem).toHaveTextContent(terminalShortcutDisplay)
+    })
+    await user.keyboard('{Escape}')
+
+    const reboundTerminalDisplay = formatShortcutDisplay(['CommandOrControl', 'Shift', 'J'], isMac)
+    act(() => {
+      prefStore.setPref('shortcut.agent.workbench.open_terminal', {
+        binding: ['CommandOrControl', 'Shift', 'J'],
+        enabled: true
+      })
+    })
+    fireEvent.contextMenu(termTabForMenu)
+    await waitFor(() => {
+      const menuItem = screen.getByRole('menuitem', { name: new RegExp(enUs['terminal.new_terminal']) })
+      expect(menuItem).toHaveTextContent(reboundTerminalDisplay)
+    })
+    await user.keyboard('{Escape}')
+
+    act(() => {
+      prefStore.setPref('shortcut.agent.workbench.open_terminal', {
+        binding: ['CommandOrControl', 'Shift', 'J'],
+        enabled: false
+      })
+    })
+    fireEvent.contextMenu(termTabForMenu)
+    await waitFor(() => {
+      const menuItem = screen.getByRole('menuitem', { name: new RegExp(enUs['terminal.new_terminal']) })
+      expect(menuItem.textContent).toBe(enUs['terminal.new_terminal'])
+    })
+    await user.keyboard('{Escape}')
+
+    act(() => {
+      prefStore.setPref('shortcut.agent.workbench.open_terminal', {
+        binding: ['CommandOrControl', 'J'],
+        enabled: true
+      })
+    })
+
+    plusBtn.focus()
     fireEvent.keyDown(window, { key: 'j', code: 'KeyJ', ...modInit })
     await waitFor(() => {
       expect(screen.getByTestId('probe-right-keys').textContent).toContain('terminal:term-2')
@@ -1330,9 +1501,8 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
       'agent-workbench-launcher'
     )
     expect(document.activeElement).toBe(rightLauncher)
-    expect(within(rightLauncher).getByTestId('workbench-tool-shortcut-files')).toHaveTextContent(
-      `F · ${formatShortcutDisplay(['CommandOrControl', 'Shift', 'O'], isMac)}`
-    )
+    expect(within(rightLauncher).getByTestId('workbench-tool-shortcut-files')).toHaveTextContent('F')
+    expect(within(rightLauncher).getByTestId('workbench-tool-shortcut-files').textContent).toBe('F')
 
     // Press T on Launcher to open Terminal 5 in-place
     fireEvent.keyDown(rightLauncher, { key: 't', code: 'KeyT' })
@@ -1389,5 +1559,60 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(terminalState.resources).toHaveLength(beforeCount)
 
     uiPluginRegistry.disablePlugin('plugin.shortcut-check')
+  })
+
+  it('scopes opaque dark workbench surface, hover/selected, and muted contrast tokens without bg-card/bg-background stacking', async () => {
+    const user = userEvent.setup()
+    terminalState.resources = [
+      {
+        id: 'term-dark-1',
+        host: { conversationId: 'session-wb', generation: 'gen-1' },
+        title: 'zsh 1',
+        kind: 'pty',
+        shell: 'zsh',
+        createdAt: Date.now(),
+        retention: { kind: 'session' },
+        process: { kind: 'running' },
+        revision: 1,
+        controlRevision: 1,
+        cleanup: 'none'
+      }
+    ]
+
+    render(<TestWorkbenchHarness />)
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+
+    const rightGroup = screen.getByTestId('agent-workbench-right-group')
+    expect(rightGroup.className).toContain('bg-background')
+    expect(rightGroup.className).toContain('dark:bg-sidebar')
+    expect(rightGroup.className).toContain('dark:[--background:var(--sidebar)]')
+    expect(rightGroup.className).toContain(
+      'dark:[--resource-list-row-hover:color-mix(in_oklab,var(--accent)_55%,transparent)]'
+    )
+    expect(rightGroup.className).toContain(
+      'dark:[--muted-foreground:color-mix(in_oklab,var(--sidebar-foreground)_76%,var(--sidebar))]'
+    )
+
+    const rightHeader = screen.getByTestId('agent-resource-header')
+    expect(rightHeader.className).not.toContain('bg-card')
+
+    const launcher = screen.getByTestId('agent-workbench-launcher')
+    expect(launcher.className).not.toContain('bg-background')
+    expect(screen.getByTestId('workbench-tool-tile-files').className).toContain('dark:hover:bg-resource-list-row-hover')
+    expect(screen.getByTestId('workbench-tool-shortcut-files').className).toContain('dark:bg-muted/70')
+
+    // Move a terminal to Bottom and verify Bottom group mirrors the exact same scoped dark tokens
+    await user.click(screen.getByTestId('workbench-tool-tile-terminal'))
+    await waitFor(() => expect(screen.getByTestId('probe-right-keys').textContent).toContain('terminal:term-dark-1'))
+    await user.click(screen.getByTestId('workbench-more-button'))
+    await user.click(screen.getByTestId('workbench-move-tab-bottom'))
+
+    const bottomGroup = screen.getByTestId('agent-workbench-bottom-group')
+    expect(bottomGroup.className).toContain('dark:bg-sidebar')
+    expect(bottomGroup.className).toContain('dark:[--background:var(--sidebar)]')
+    expect(bottomGroup.className).toContain(
+      'dark:[--muted-foreground:color-mix(in_oklab,var(--sidebar-foreground)_76%,var(--sidebar))]'
+    )
+    expect(screen.getByTestId('agent-bottom-resource-header').className).not.toContain('bg-card')
   })
 })

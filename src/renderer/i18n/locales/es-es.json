@@ -810,7 +810,7 @@
   "agent.workbench.pin_to_toolbar": "Fijar en la barra de herramientas",
   "agent.workbench.pin_tool_name": "Fijar {{name}} en la barra de herramientas",
   "agent.workbench.restore_defaults": "Restaurar valores",
-  "agent.workbench.tab_drag_tooltip": "Arrastra esta pestaña para acoplarla a la derecha o abajo. También puedes moverla desde el menú contextual o Más.",
+  "agent.workbench.tab_drag_tooltip": "Arrastra para acoplar",
   "agent.workbench.terminal_dock_hint": "Mueve esta pestaña de terminal abajo para tener una vista más ancha.",
   "agent.workbench.title": "Banco de trabajo",
   "agent.workbench.toggle_label": "Banco de trabajo",
