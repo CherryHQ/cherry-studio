@@ -8,7 +8,7 @@ import {
   Command,
   Crop,
   FileBox,
-  FileCode,
+  FileText,
   Globe,
   HardDrive,
   Info,
@@ -24,7 +24,6 @@ import {
   Settings2,
   Terminal,
   TextCursorInput,
-  ToolCase,
   UserRound,
   Zap
 } from 'lucide-react'
@@ -32,7 +31,6 @@ import type { ReactNode } from 'react'
 import { createElement } from 'react'
 
 import { GatewayIcon } from '@renderer/components/icons/GatewayIcon'
-import { McpLogo } from '@renderer/components/icons/SvgIcon'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import { isSettingsPath } from '@shared/data/types/settingsPath'
 
@@ -86,18 +84,6 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
   },
   { route: '/settings/api-gateway', titleKey: 'apiGateway.title', icon: createElement(GatewayIcon) },
   {
-    route: '/settings/mcp',
-    titleKey: 'agent.settings.toolsMcp.mcp.tab',
-    icon: createElement(McpLogo, { width: 16, height: 16, className: 'text-foreground' }),
-    groupKey: 'settings.menuGroups.capabilities'
-  },
-  {
-    route: '/settings/skills',
-    titleKey: 'settings.skills.title',
-    icon: createElement(ToolCase),
-    groupKey: 'settings.menuGroups.capabilities'
-  },
-  {
     route: '/settings/prompts',
     titleKey: 'settings.prompts.title',
     icon: createElement(Zap),
@@ -130,7 +116,7 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
   {
     route: '/settings/file-processing',
     titleKey: 'settings.tool.file_processing.features.document_to_markdown.title',
-    icon: createElement(FileCode),
+    icon: createElement(FileText),
     groupKey: BUILTIN_TOOLS_GROUP_KEY
   },
   {

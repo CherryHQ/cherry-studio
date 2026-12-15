@@ -39,6 +39,7 @@ describe('core sidebar shortcut providers', () => {
   it.each([
     ['core.app', 'files', 'workspace', '/app/files'],
     ['core.app', 'api_gateway', 'workspace', '/app/api-gateway'],
+    ['core.app', 'usage', 'workspace', '/app/usage'],
     ['core.app', 'code_tools', 'workspace', '/settings/local-agents'],
     ['core.mini-app', 'mini app/one', 'workspace', '/app/mini-app/mini%20app%2Fone'],
     ['core.agent', 'agent/one', 'workspace', '/app/agents?agentId=agent%2Fone'],
@@ -76,6 +77,56 @@ describe('core sidebar shortcut providers', () => {
     const resolved = await app.resolveMany([target])
     expect([...resolved.values()][0]?.label).toBe('code.api_gateway.title')
     expect(app.isActive?.(target, { url: '/app/api-gateway' })).toBe(true)
+  })
+
+  it('resolves the usage shortcut label and active route', async () => {
+    const app = provider('core.app')
+    const target = createSidebarShortcutTarget('core.app', 'usage')
+    expect(app.validate(target)).toBe(true)
+    const resolved = await app.resolveMany([target])
+    expect([...resolved.values()][0]?.label).toBe('settings.usage.title')
+    expect(app.isActive?.(target, { url: '/app/usage' })).toBe(true)
+  })
+
+  it('resolves the marketplace shortcut as Extensions with Blocks icon and /app/marketplace* tab reuse', async () => {
+    const app = provider('core.app')
+    const target = createSidebarShortcutTarget('core.app', 'marketplace')
+    expect(app.validate(target)).toBe(true)
+
+    const resolved = await app.resolveMany([target])
+    const resource = [...resolved.values()][0]
+    expect(resource?.label).toBe('extensions.title')
+    expect(resource?.supportsNewTab).toBe(true)
+    expect(app.isActive?.(target, { url: '/app/marketplace' })).toBe(true)
+    expect(app.isActive?.(target, { url: '/app/marketplace/plugins' })).toBe(true)
+    expect(app.isActive?.(target, { url: '/app/chat' })).toBe(false)
+
+    await app.activate(target, gateway)
+    const call = openWorkspace.mock.calls.at(-1)?.[0]
+    expect(call).toEqual(
+      expect.objectContaining({
+        url: '/app/marketplace',
+        title: 'extensions.title'
+      })
+    )
+    expect(call.matchesTab('/app/marketplace')).toBe(true)
+    expect(call.matchesTab('/app/marketplace/mcp')).toBe(true)
+    expect(call.matchesTab('/app/chat')).toBe(false)
+
+    openWorkspace.mockClear()
+    await app.activate(createSidebarShortcutTarget('core.app', 'files'), gateway)
+    const filesCall = openWorkspace.mock.calls.at(-1)?.[0]
+    expect(filesCall.matchesTab('/app/files')).toBe(false)
+
+    const outline = render(<SidebarIcon icon="marketplace" size={16} />)
+    expect(outline.container.querySelector('svg.lucide-blocks')).toBeInTheDocument()
+
+    const active = render(<SidebarIcon icon="marketplace" active size={16} />)
+    const activeSvg = active.container.querySelector('svg')!
+    expect(activeSvg).toHaveAttribute('fill', 'currentColor')
+    expect(activeSvg).toHaveAttribute('stroke', 'none')
+    expect(activeSvg).toHaveAttribute('fill-rule', 'evenodd')
+    expect(activeSvg).toHaveAttribute('viewBox', '-1 -1 26 26')
   })
 
   it.each(CORE_SIDEBAR_SHORTCUT_PROVIDERS)('rejects unknown activations for $id', (shortcutProvider) => {

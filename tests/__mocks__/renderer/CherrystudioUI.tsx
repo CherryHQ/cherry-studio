@@ -102,6 +102,22 @@ export const MockCherrystudioUI = {
     </button>
   ),
   ContextMenuTrigger: ({ children }: { children?: ReactNode }) => <>{children}</>,
+  ControlRow: ({ as = 'label', control, slotClassName, children, ...props }: any) => {
+    const Comp = as === 'div' ? 'div' : 'label'
+    return (
+      <Comp data-slot="control-row" {...props}>
+        <span data-slot="control-slot" className={slotClassName}>
+          {control}
+        </span>
+        {children}
+      </Comp>
+    )
+  },
+  ControlSlot: ({ children, ...props }: any) => (
+    <span data-slot="control-slot" {...props}>
+      {children}
+    </span>
+  ),
   CustomTag: ({ children, ...props }: { children?: ReactNode }) => <span {...props}>{children}</span>,
   DescriptionSwitch: ({ checked, description, disabled, label, onCheckedChange, position = 'right' }: any) => (
     <label data-position={position}>

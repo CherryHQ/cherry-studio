@@ -4,6 +4,8 @@ import { parseBooleanLoginStatus } from '@cherrystudio/agent-runtime/cli'
 
 export const qoderCli = {
   id: 'qoder',
+  legacyCliId: 'qoder-cli',
+  modelSupport: { endpoints: [], providerPolicy: 'none' },
   accountProbe: {
     signedOutExitCode: 1,
     args: ['status', '-o', 'json'],
@@ -36,6 +38,7 @@ export const qoderCli = {
 export const qoderGlobalCli = {
   ...qoderCli,
   id: 'qoder-global',
+  legacyCliId: undefined,
   name: 'Qoder',
   executable: 'qodercli',
   aliases: ['qoder'],

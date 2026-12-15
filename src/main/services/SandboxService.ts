@@ -9,6 +9,7 @@ import type {
   HostRpcBinding,
   RawSandboxInstance,
   RpcSandboxInstance,
+  SandboxHostSupport,
   SandboxInstance,
   SandboxLimits,
   SandboxProbe,
@@ -39,9 +40,19 @@ export class SandboxService extends BaseService {
   private manager = new SandboxManager()
 
   protected async onInit() {
-    // FFI loads need a real filesystem path, outside Electron's ASAR virtual filesystem.
-    if (app.isPackaged) process.env.MXC_FFI_DIR = application.getPath('feature.sandbox.native.builtin')
     this.manager = new SandboxManager()
+    const support = this.getHostSupport()
+    // FFI loads need a real filesystem path, outside Electron's ASAR virtual filesystem.
+    if (app.isPackaged && support.supported)
+      process.env.MXC_FFI_DIR = application.getPath('feature.sandbox.native.builtin')
+    if (!support.supported) {
+      logger.info('Sandbox disabled on unsupported host environment', {
+        code: support.code,
+        platform: support.platform,
+        osRelease: support.osRelease,
+        reason: support.reason
+      })
+    }
   }
 
   protected async onStop() {
@@ -51,11 +62,31 @@ export class SandboxService extends BaseService {
     }
   }
 
+  getHostSupport(): SandboxHostSupport {
+    return this.manager.getHostSupport()
+  }
+
   getTempRoot(): string {
     return application.getPath('feature.sandbox.temp')
   }
 
   async probe(spec?: SandboxSpec): Promise<SandboxProbe> {
+    if (!spec) {
+      const support = this.getHostSupport()
+      if (!support.supported) {
+        return {
+          environment: {
+            id: 'native',
+            kind: 'native',
+            os: support.platform === 'darwin' ? 'macos' : support.platform
+          },
+          backend: null,
+          status: 'unavailable',
+          checks: [{ feature: 'host-os', status: 'unsupported', reason: support.reason }],
+          requirements: []
+        }
+      }
+    }
     const targetSpec =
       spec ??
       (await this.createNodeSpec({

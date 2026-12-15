@@ -18,7 +18,7 @@ Cherry Studio 的自动化不是单独的一组“机器人设置”。智能体
 | 定时任务 | 在明确时间运行智能体 | 日报、周报、一次性提醒 |
 | 心跳 | 智能体按间隔检查持续工作 | 监控长流程、检查待处理事项 |
 
-<figure><img src="../../assets/e2328ba60a3ff5012831c39e.webp" alt="频道设置中的平台列表和添加入口"><figcaption><p>频道负责把智能体接到飞书、Telegram、QQ、微信、Discord 或 Slack。</p></figcaption></figure>
+<figure><img src="../../assets/channels-overview-zh.webp" alt="频道总览和添加频道入口"><figcaption><p>在同一列表查看各平台的频道和连接状态。</p></figcaption></figure>
 
 ## 正确的配置顺序
 

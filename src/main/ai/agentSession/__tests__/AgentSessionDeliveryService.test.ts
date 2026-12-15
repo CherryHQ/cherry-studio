@@ -95,15 +95,6 @@ vi.mock('@main/ai/runtime/agentSessionWorkspace', () => ({
     error instanceof Error && error.name === 'AgentSessionWorkspaceError'
 }))
 
-vi.mock('@main/ai/agents/AgentWorkspaceStorageService', () => ({
-  agentWorkspaceStorageService: {
-    archiveWorkspace: vi.fn(),
-    restoreWorkspaces: (_workspaces: unknown[], activate: () => unknown) => activate(),
-    reconcileWorkspace: vi.fn(),
-    purgeWorkspace: mocks.purgeSystemWorkspace
-  }
-}))
-
 vi.mock('@data/services/JobService', () => ({
   jobService: {
     findActiveByIdempotencyKey: () => undefined,
@@ -142,6 +133,14 @@ vi.mock('@data/services/AgentTaskService', () => ({
   agentTaskService: {
     setOwnerStateTx: () => ({ scheduleIds: [], deletedSchedules: [] }),
     notifyReadModelChange: vi.fn()
+  }
+}))
+
+vi.mock('@data/services/AgentWorkspaceEnvironmentService', () => ({
+  agentWorkspaceEnvironmentService: {
+    listAllByPlugin: () => [],
+    listActiveByWorkspace: () => [],
+    listEnvironmentIdsBySessions: () => new Map<string, string>()
   }
 }))
 
@@ -193,6 +192,21 @@ vi.mock('@application', () => ({
   application: {
     getPath: mocks.getPath,
     get: (name: string) => {
+      if (name === 'TerminalService')
+        return {
+          closeConversation: async () => [],
+          prepareReopenConversation: async () => {},
+          reopenConversation: async () => {}
+        }
+      if (name === 'AgentWorkspaceStorageService')
+        return {
+          reserveWorkspaceStorage: () => () => {},
+          workspaceStoragePaths: (path: string) => [path],
+          archiveWorkspace: async () => {},
+          restoreWorkspaces: (_workspaces: unknown[], activate: () => unknown) => activate(),
+          reconcileWorkspace: async () => {},
+          purgeWorkspace: mocks.purgeSystemWorkspace
+        }
       if (name === 'AgentSessionRuntimeService') return runtime
       if (name === 'AiStreamManager') return manager
       if (name === 'DbService') return dbService
@@ -417,6 +431,9 @@ describe('AgentSessionDeliveryService', () => {
       model: 'provider::model',
       type: 'claude-code'
     })
+    expect(mocks.validateDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ headless: true, agentDeliveryMessage: accepted })
+    )
     expect(mocks.claim).toHaveBeenCalledWith({}, 'target', 'delivery-1', 'assistant-1')
     expect(mocks.publishDispatchChanges).toHaveBeenCalledWith('target', [accepted, assistant])
     expect(mocks.send).toHaveBeenCalledOnce()
@@ -880,7 +897,10 @@ describe('AgentSessionDeliveryService', () => {
       deletedIds: ['target']
     })
 
-    expect(order).toEqual(['forks-cancelled', 'runtime-closed', 'workspace-removed'])
+    expect(order).toEqual(expect.arrayContaining(['forks-cancelled', 'runtime-closed']))
+    expect(order.at(-1)).toBe('workspace-removed')
+    expect(order.indexOf('forks-cancelled')).toBeLessThan(order.indexOf('workspace-removed'))
+    expect(order.indexOf('runtime-closed')).toBeLessThan(order.indexOf('workspace-removed'))
   })
 
   it('keeps a committed archive successful when fork cleanup fails', async () => {

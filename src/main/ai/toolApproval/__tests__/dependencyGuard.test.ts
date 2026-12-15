@@ -160,6 +160,19 @@ describe('matches executed commands, not command text', () => {
     await expect(detectMiseMutation("sh -c 'mise use -g fd'", 'bash')).resolves.toBe(
       'direct mise mutation (use cli_search / cli_install)'
     )
+    for (const command of [
+      "sh >/dev/null <<< 'mise use -g fd'",
+      "bash 2>&1 <<< 'mise install node'",
+      "sh <<< 'echo ok' <<< 'mise use -g fd'",
+      "sh <<'EOF' <<< 'mise use -g fd'\necho ok\nEOF"
+    ]) {
+      await expect(detectMiseMutation(command, 'bash')).resolves.toBe(
+        'direct mise mutation (use cli_search / cli_install)'
+      )
+    }
+    for (const command of ["sh >/dev/null <<< 'npm i -g typescript'", "sh <<< 'echo ok' <<< 'npm i -g typescript'"]) {
+      await expect(detectGlobalInstall(command, 'bash')).resolves.toBe('global JS package install (-g/--global)')
+    }
   })
 
   it('parses PowerShell commands with the PowerShell grammar', async () => {
@@ -167,5 +180,16 @@ describe('matches executed commands, not command text', () => {
       'global JS package install (-g/--global)'
     )
     await expect(detectMiseMutation('Write-Output "mise use fd"', 'powershell')).resolves.toBeNull()
+  })
+
+  it('handles Object.prototype subcommands without crashing or bypassing chained guards', async () => {
+    await expect(detectMiseMutation('mise toString', 'bash')).resolves.toBeNull()
+    await expect(detectMiseMutation('mise constructor', 'bash')).resolves.toBeNull()
+    await expect(detectGlobalInstall('rg toString src && npm install -g typescript', 'bash')).resolves.toBe(
+      'global JS package install (-g/--global)'
+    )
+    await expect(detectMiseMutation('echo toString && mise use -g fd', 'bash')).resolves.toBe(
+      'direct mise mutation (use cli_search / cli_install)'
+    )
   })
 })

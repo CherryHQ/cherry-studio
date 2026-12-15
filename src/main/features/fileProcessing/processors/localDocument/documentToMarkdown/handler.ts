@@ -4,6 +4,7 @@ import type { formatFromExtension, toMarkdownBytes } from '@firecrawl/anydoc'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { t } from '@main/i18n'
 import {
   extractPdfTextLayerMarkdown,
   inspectPdfText,
@@ -51,7 +52,7 @@ export const localDocumentToMarkdownHandler: FileProcessingCapabilityHandler<'do
       throw new Error(`Local document processing only supports PDF files, got ${file.ext ?? 'no extension'}`)
     }
     if (!application.get('LocalModelService').isDefaultModelReady('ocr')) {
-      throw new Error('Local OCR model is not downloaded')
+      throw new Error(t('file_processing.errors.local_ocr_model_not_downloaded'))
     }
 
     const pdfBytes = await readFile(file.path)

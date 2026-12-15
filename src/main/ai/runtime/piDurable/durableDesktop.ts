@@ -4,26 +4,29 @@ import { application } from '@application'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { mcpServerService } from '@data/services/McpServerService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
-import { resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { resolveAgentCapabilities, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
-import { rtkRewrite } from '@main/utils/rtk'
+import { autoDiscoverGitBash } from '@main/utils/commandResolver'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { isMcpToolForcePromptBySource } from '@shared/ai/tools/mcpSourcePolicy'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { isUniqueModelId } from '@shared/data/types/model'
 
 import { buildAgentMcpServers, warmAgentMcpToolCatalogs } from '../agentMcpServers'
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
+import { TerminalTools, terminalToolSchemas } from '../terminal/TerminalTools'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { createDurableMcp } from './durableMcp'
 import { buildDurablePrompt } from './durablePrompt'
+import { type DurableSandbox, prepareDurableSandbox } from './durableSandbox'
 import { withDurableShellTimeout } from './durableShellTimeout'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
 import { buildPiMcpToolName, isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { loadPiSdk } from './piSdk'
-import { buildPiLoginPathPrefix, mergePiShellExecutionEnv, resolvePiShellPath } from './piShell'
+import { buildPiLoginPathPrefix, mergePiShellExecutionEnv } from './piShell'
 
 export async function prepareDurableDesktop(
   input: AgentRuntimeConnectInput,
@@ -46,10 +49,16 @@ export async function prepareDurableDesktop(
     input.knowledgeBaseIds
   )
   const { session, agent } = snapshot
-  const cwd = session.workspace.path
+  const cwd = getSessionWorkingDirectory(session)
   await prepareAgentSessionWorkspaceDirectory(session)
   let permissionMode = input.permissionModeOverride ?? agent.configuration?.permission_mode ?? 'default'
-  let disabled = new Set((agent.disabledTools ?? []).map(normalizePiDisabledToolId))
+  const disabledNames = (owner: typeof agent) => {
+    const configured = owner.disabledTools ?? []
+    return resolveAgentCapabilities(owner).hostTools?.doctor
+      ? [...configured, 'bash', 'powershell', ...Object.keys(terminalToolSchemas)]
+      : configured
+  }
+  let disabled = new Set(disabledNames(agent).map(normalizePiDisabledToolId))
   const agentDataPath = await ensureAgentDataDirectory(application.getPath('feature.agents.data'), agent.id)
   const mountedServers = resolveMountedMcpServers(agent, {
     browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
@@ -109,17 +118,28 @@ export async function prepareDurableDesktop(
       agentDataPath,
       input.knowledgeBaseIds,
       undefined,
-      input.modelId
+      input.modelId,
+      root?.contextId
     )
   )
+  const shellEnv = mergePiShellExecutionEnv(env)
+  const terminalTools = new TerminalTools(input.sessionId, cwd, shellEnv)
+  let sandbox: DurableSandbox | undefined
   try {
-    disabled = resolvePiDisabledTools(agent.disabledTools ?? [], mcp.metadata)
+    disabled = resolvePiDisabledTools(disabledNames(agent), mcp.metadata)
+    sandbox = await prepareDurableSandbox({
+      overlay: resolveAgentCapabilities(agent).sandbox,
+      sessionId: input.sessionId,
+      cwd,
+      agentDataPath,
+      shellEnv
+    })
     const isDisabled = (name: string) => isPiToolDisabled(disabled, name, mcp.metadata.get(name))
-    const isMcpToolApprovalRequired = (toolName: string): boolean => {
+    const getExternalMcpApproval = (toolName: string): 'auto' | 'prompt' | undefined => {
       const meta = mcp.metadata.get(toolName)
-      if (!meta) return false
+      if (!meta) return undefined
       const snapshotServer = snapshot.mcpServerSnapshots.get(meta.serverName)
-      if (!snapshotServer || snapshotServer.id !== meta.serverId) return false
+      if (!snapshotServer || snapshotServer.id !== meta.serverId) return undefined
       let server = snapshotServer
       try {
         server = mcpServerService.getById(snapshotServer.id)
@@ -131,18 +151,35 @@ export async function prepareDurableDesktop(
         id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: meta.name }),
         name: meta.name
       })
+        ? 'prompt'
+        : 'auto'
     }
     const registry = native.createRegistry()
     const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
-    const commandPrefix = buildPiLoginPathPrefix(getPathFromEnvironment(env))
-    const bash = tools.createBashTool({ commandPrefix })
+    const loginPath = getPathFromEnvironment(env)
+    // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
+    const commandPrefix = buildPiLoginPathPrefix(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
+    const bash = sandbox
+      ? sandbox.wrapBash(withDurableShellTimeout(tools.createBashTool({ commandPrefix })))
+      : terminalTools.bindDurable(
+          withDurableShellTimeout(
+            tools.createBashTool({ commandPrefix, background: terminalTools.durableBackground() })
+          )
+        )
     registry.install(
       native.defineExtension({
         ...coding,
         tools: [
           ...(coding.tools ?? []).filter((tool) => tool.name !== 'bash'),
-          withDurableShellTimeout(bash),
-          ...(process.platform === 'win32' ? [withDurableShellTimeout(tools.createPowerShellTool())] : [])
+          bash,
+          ...(process.platform === 'win32'
+            ? [
+                sandbox
+                  ? withDurableShellTimeout(tools.createPowerShellTool())
+                  : terminalTools.bindDurable(withDurableShellTimeout(tools.createPowerShellTool()))
+              ]
+            : []),
+          ...(sandbox || resolveAgentCapabilities(agent).hostTools?.doctor ? [] : await terminalTools.durableTools())
         ]
       })
     )
@@ -167,9 +204,9 @@ export async function prepareDurableDesktop(
       .filter((tool) => isDisabled(tool.name))
     const environment = new NodeExecutionEnv({
       cwd,
-      shellPath: resolvePiShellPath(),
+      shellPath: process.platform === 'win32' ? (autoDiscoverGitBash() ?? undefined) : undefined,
       // Per-call PATH overrides the SDK's inherited environment. Merge the complete PATH here.
-      shellEnv: mergePiShellExecutionEnv(env)
+      shellEnv
     })
     const agentConfig: AgentChange = {
       extensions: installed.filter((extension) => extension.name !== childDesktopName),
@@ -209,31 +246,9 @@ export async function prepareDurableDesktop(
           application.get('AgentSessionRuntimeService').getInteractionState(input.sessionId, root?.contextId),
         getPermissionMode: () => permissionMode,
         builtinRole: agent.configuration?.builtin_role,
+        sandboxed: sandbox !== undefined,
         isDisabled,
-        isMcpToolApprovalRequired,
-        async rewriteBashCommand(command: string): Promise<string | null> {
-          // The tool argument can replace PATH after Bash has started.
-          if (/(?:^|[\s;&|()'"])(?:PATH|'PATH'|"PATH")\+?=/.test(command)) return null
-          try {
-            const candidate = await rtkRewrite(command)
-            if (candidate === null) return null
-            // A startup hook can change what the approved Bash would resolve.
-            if (env.BASH_ENV ?? process.env.BASH_ENV) return null
-            // A relative lookup can stop resolving after the command changes directories.
-            const absolutePath =
-              process.platform === 'win32' ? '( "$rtk_path" == /* || "$rtk_path" == [a-zA-Z]:/* )' : '"$rtk_path" == /*'
-            const probe = `rtk_path=$(command -v rtk) && [[ ${absolutePath} && -f "$rtk_path" && -x "$rtk_path" ]]`
-            const lookup = commandPrefix ? `${commandPrefix}\n${probe}` : probe
-            const result = await environment.exec(
-              lookup,
-              { cwd, env: { BASH_ENV: '' }, inheritEnv: true, timeout: 2 },
-              BACKGROUND_CONTEXT
-            )
-            return result.ok && result.value.exitCode === 0 ? candidate : null
-          } catch {
-            return null
-          }
-        },
+        getExternalMcpApproval,
         additionalReadOnlyRoots: [...prompt.skillPaths, application.getPath('feature.agents.outputs')],
         autoApprovedTools: policies('auto'),
         approvalRequiredTools: policies('required'),
@@ -248,7 +263,7 @@ export async function prepareDurableDesktop(
           next.modelId,
           next.knowledgeBaseIds
         )
-        const names = resolvePiDisabledTools(current.agent.disabledTools ?? [], mcp.metadata)
+        const names = resolvePiDisabledTools(disabledNames(current.agent), mcp.metadata)
         const mode = next.permissionModeOverride ?? current.agent.configuration?.permission_mode ?? 'default'
         // The approval gate reads the mode per tool call, so a change applies mid-turn from the next call.
         const permissionChanged = mode !== permissionMode
@@ -257,12 +272,20 @@ export async function prepareDurableDesktop(
         return { signature: current.signature, permissionChanged }
       },
       async close() {
-        await mcp.close()
-        await environment.cleanup(BACKGROUND_CONTEXT)
+        try {
+          await mcp.close()
+          await environment.cleanup(BACKGROUND_CONTEXT)
+        } finally {
+          await Promise.all([terminalTools.close(), sandbox?.close()])
+        }
       }
     }
   } catch (error) {
-    await mcp.close()
+    try {
+      await mcp.close()
+    } finally {
+      await Promise.all([terminalTools.close(), sandbox?.close()])
+    }
     throw error
   }
 }

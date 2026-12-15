@@ -8,13 +8,14 @@ import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
 import { resolveBrowserToolPermission } from '@main/ai/toolApproval/browserToolPolicy'
 import { resolveMcpSkillToolAccess } from '@main/ai/toolApproval/builtinToolPolicy'
-import { type CommandCheck, checkCommand, commandContextChangedReason } from '@main/ai/toolApproval/commandPolicy'
+import { checkCommand, commandContextChangedReason } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
-import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
+import { evaluateToolGuards, runsInSandbox, SANDBOX_ESCAPE_GUARD_RULE } from '@main/ai/toolApproval/toolGuards'
 import { evaluateUserDataSqliteGuard, normalizePiNativePathInput } from '@main/ai/toolApproval/userDataSqliteGuard'
 import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import { t } from '@main/i18n'
+import { terminalConversationId } from '@main/services/terminal/contracts'
 import { canonicalizePathForContainment } from '@main/utils/file'
 import { PI_BUILTIN_TOOLS } from '@shared/ai/piBuiltinTools'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
@@ -27,13 +28,14 @@ export interface PiApprovalContext {
   getInteractionState(): ToolGuardInteractionState
   getPermissionMode(): AgentPermissionMode | undefined
   isDisabled(toolName: string): boolean
-  rewriteBashCommand?(command: string): Promise<string | null>
   autoApprovedTools: ReadonlySet<string>
   approvalRequiredTools: ReadonlySet<string>
   nonBypassableApprovalTools: ReadonlySet<string>
   delegationTools: ReadonlySet<string>
   builtinRole?: string
-  isMcpToolApprovalRequired?(toolName: string): boolean
+  getExternalMcpApproval?(toolName: string): 'auto' | 'prompt' | undefined
+  /** Contained `bash` calls run in the connection's shell sandbox. */
+  sandboxed?: boolean
 }
 
 export const MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL =
@@ -67,40 +69,81 @@ export async function readPiApprovalFacts(
   const interaction = ctx.getInteractionState()
   const mode = ctx.getPermissionMode() ?? 'default'
   const skillAccess = resolveMcpSkillToolAccess(name, input)
-  const mcpApprovalRequired = ctx.isMcpToolApprovalRequired?.(name) === true
-  const disabled = ctx.isDisabled(name) || browser === 'deny' || skillAccess?.enabled === false
+  const headlessToolsAuthorized =
+    interaction.currentTurn === 'headless' &&
+    interaction.userResponse === 'unavailable' &&
+    interaction.autoApproveHeadlessTools === true
+  const externalMcpApproval = ctx.getExternalMcpApproval?.(name)
+  const isNativeFileTool = category === 'read' || category === 'edit'
+  const mcpApprovalRequired = externalMcpApproval === 'prompt'
+  const allowUnattended = headlessToolsAuthorized && (externalMcpApproval === 'auto' || isNativeFileTool)
+  const terminal =
+    name === 'terminal_send' && typeof input.terminal_id === 'string'
+      ? application
+          .get('TerminalService')
+          .list(terminalConversationId.parse(ctx.sessionId))
+          .find((item) => item.id === input.terminal_id && item.kind === 'pty')
+      : undefined
+  const terminalCommand =
+    name === 'terminal_send' && input.kind === 'command' && typeof input.data === 'string' ? input.data : ''
+  const blockInput =
+    input.kind === 'input' &&
+    terminal?.shellFacts?.kind === 'program' &&
+    terminal.shellFacts.commandId === input.command_id &&
+    terminal.shellFacts.programRevision === input.program_revision
+  const disabled =
+    ctx.isDisabled(name) ||
+    browser === 'deny' ||
+    skillAccess?.enabled === false ||
+    (name === 'terminal_send' &&
+      ((!terminalCommand && !blockInput) ||
+        !terminal ||
+        terminal.control.kind === 'user' ||
+        terminal.controlRevision !== input.control_revision))
+  const cwd = terminal?.shellFacts?.kind === 'prompt' ? terminal.shellFacts.cwd : ctx.workspacePath
+  const shellTool = terminalCommand ? (terminal?.shell === 'powershell' ? 'powershell' : 'bash') : name
+  const shellInput = terminalCommand ? { ...input, command: terminalCommand } : input
   const sqlite = disabled
     ? undefined
     : await evaluateUserDataSqliteGuard({
         runtime: 'pi-durable',
-        toolName: name,
-        args: input,
-        cwd: ctx.workspacePath,
+        toolName: shellTool,
+        args: shellInput,
+        cwd,
         workspacePath: ctx.workspacePath
       })
-  const command = (name === 'bash' || name === 'powershell') && typeof input.command === 'string' ? input.command : ''
-  const dialect = name === 'powershell' ? 'powershell' : 'bash'
+  const command =
+    terminalCommand ||
+    ((name === 'bash' || name === 'powershell') && typeof input.command === 'string' ? input.command : '')
+  const dialect = shellTool === 'powershell' ? 'powershell' : 'bash'
   const globalInstall = command ? ((await detectGlobalInstall(command, dialect)) ?? undefined) : undefined
   const miseMutation = command ? ((await detectMiseMutation(command, dialect)) ?? undefined) : undefined
-  const rewritten =
-    name === 'bash' && !disabled && !sqlite && !globalInstall && !miseMutation && command
-      ? await ctx.rewriteBashCommand?.(command)
+  const commandPolicy =
+    command && !disabled
+      ? await checkCommand({
+          dialect,
+          cwd,
+          builtinRole: ctx.builtinRole,
+          permissionMode: mode,
+          command
+        })
       : undefined
-  const commandPolicy = command && !disabled ? await checkPiCommand(ctx, name, mode, command, rewritten) : undefined
-  const guard = ctx.builtinRole
-    ? await evaluateToolGuards(BUILTIN_AGENT_TOOL_GUARD_RULES, {
-        toolName: name === 'bash' || name === 'powershell' ? 'Bash' : name,
-        input,
-        permissionMode: mode,
-        builtinRole: ctx.builtinRole,
-        mountedServers: new Set(),
-        pluginDirectories: new Map(),
-        cwd: ctx.workspacePath,
-        agentDataPath: ctx.agentDataPath,
-        interaction,
-        isDisabled: ctx.isDisabled
-      })
-    : undefined
+  const guard =
+    ctx.builtinRole || ctx.sandboxed
+      ? await evaluateToolGuards([SANDBOX_ESCAPE_GUARD_RULE, ...BUILTIN_AGENT_TOOL_GUARD_RULES], {
+          toolName: shellTool === 'bash' ? 'Bash' : shellTool === 'powershell' ? 'PowerShell' : name,
+          input: shellInput,
+          permissionMode: mode,
+          builtinRole: ctx.builtinRole,
+          mountedServers: new Set(),
+          pluginDirectories: new Map(),
+          cwd,
+          agentDataPath: ctx.agentDataPath,
+          interaction,
+          isDisabled: ctx.isDisabled,
+          sandboxed: ctx.sandboxed
+        })
+      : undefined
   const mandatoryBlock =
     call.fromSubagent && isGenUiToolName(name)
       ? GEN_UI_SUBAGENT_DENIAL
@@ -112,6 +155,7 @@ export async function readPiApprovalFacts(
   const policyAsk = commandPolicy?.effect === 'ask'
   return {
     category,
+    ...(allowUnattended ? { allowUnattended: true } : {}),
     disabled,
     autoApproved:
       browser === 'allow' || (skillAccess ? skillAccess.approval === 'auto' : ctx.autoApprovedTools.has(name)),
@@ -137,6 +181,9 @@ export async function readPiApprovalFacts(
     ...(globalInstall ? { globalInstallPermissionMode: ctx.getPermissionMode() ?? 'default' } : {}),
     permissionMode: mode,
     destructive: policyAsk,
+    ...(name === 'bash' && runsInSandbox({ toolName: 'Bash', input, sandboxed: ctx.sandboxed })
+      ? { sandboxed: true }
+      : {}),
     ...(mandatoryBlock ? { mandatoryBlock } : {}),
     ...(commandPolicy
       ? {
@@ -153,7 +200,6 @@ export async function readPiApprovalFacts(
           }
         }
       : {}),
-    ...(rewritten ? { rewrittenArgs: { ...input, command: rewritten } } : {}),
     ...(ctx.delegationTools.has(name)
       ? {
           delegation:
@@ -163,29 +209,6 @@ export async function readPiApprovalFacts(
         }
       : {})
   }
-}
-
-/** Check the command as written and after the rtk rewrite; the stricter result governs. */
-async function checkPiCommand(
-  ctx: PiApprovalContext,
-  name: string,
-  permissionMode: AgentPermissionMode,
-  command: string,
-  rewritten: string | null | undefined
-): Promise<CommandCheck> {
-  const input = {
-    dialect: name === 'powershell' ? ('powershell' as const) : ('bash' as const),
-    cwd: ctx.workspacePath,
-    builtinRole: ctx.builtinRole,
-    permissionMode
-  }
-  const checks = await Promise.all(
-    [command, ...(rewritten && rewritten !== command ? [rewritten] : [])].map((text) =>
-      checkCommand({ ...input, command: text })
-    )
-  )
-  const severity = { allow: 0, ask: 1, deny: 2 }
-  return checks.reduce((strictest, check) => (severity[check.effect] > severity[strictest.effect] ? check : strictest))
 }
 
 async function isToolPathInsideAllowedRoots(

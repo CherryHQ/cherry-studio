@@ -19,6 +19,22 @@ const THEME: ChartTheme = {
   popoverForeground: '#popover-foreground'
 }
 
+const CATEGORY_DATA = [
+  { name: 'Electronics', value: 45 },
+  { name: 'Home', value: 30 },
+  { name: 'Apparel', value: 25 }
+]
+
+function renderedSvgTexts(option: ReturnType<typeof buildPieChart>) {
+  const chart = init(null, undefined, { renderer: 'svg', ssr: true, width: 320, height: 192 })
+  try {
+    chart.setOption(option)
+    return Array.from(chart.renderToSVGString().matchAll(/<text\b[^>]*>(.*?)<\/text>/gs), (match) => match[1])
+  } finally {
+    chart.dispose()
+  }
+}
+
 describe('buildPieChart', () => {
   it('draws no usage sectors when switching the timeline to a day with zero usage', () => {
     const frames = [
@@ -98,6 +114,100 @@ describe('buildPieChart', () => {
         { series: [{ id: 'distribution', type: 'pie', data: frames[0].data }] },
         { series: [{ id: 'distribution', type: 'pie', data: frames[1].data }] }
       ]
+    })
+  })
+
+  it('renders a themed category legend by default without option.legend', () => {
+    const data = CATEGORY_DATA
+    const option = buildPieChart({ data }, false, THEME)
+
+    expect(renderedSvgTexts(option)).toEqual(['Electronics', 'Home', 'Apparel'])
+    expect(option).not.toHaveProperty('baseOption')
+    expect(option).toMatchObject({
+      timeline: undefined,
+      animation: false,
+      color: THEME.colors,
+      tooltip: { trigger: 'item', confine: true },
+      legend: {
+        type: 'scroll',
+        left: 'center',
+        bottom: 0,
+        icon: 'circle',
+        textStyle: { color: THEME.mutedForeground },
+        pageIconColor: THEME.mutedForeground,
+        pageIconInactiveColor: THEME.border,
+        pageTextStyle: { color: THEME.foregroundTertiary }
+      },
+      series: [
+        {
+          id: 'distribution',
+          type: 'pie',
+          radius: ['38%', '64%'],
+          center: ['50%', '43%'],
+          label: { show: false },
+          stillShowZeroSum: false
+        }
+      ]
+    })
+
+    const singleFrame = buildPieChart(
+      { data, timeline: { currentIndex: 0, frames: [{ label: 'Jul 27', data }] } },
+      false,
+      THEME
+    )
+    expect(singleFrame).not.toHaveProperty('baseOption')
+    expect(singleFrame).toMatchObject({
+      timeline: undefined,
+      legend: { bottom: 0 },
+      series: [{ radius: ['38%', '64%'], center: ['50%', '43%'] }]
+    })
+  })
+
+  it('forwards custom legend.formatter, tooltip.valueFormatter, and explicit empty legend options', () => {
+    const data = CATEGORY_DATA
+    const valueFormatter = (value: unknown) => `${value} units`
+    const custom = buildPieChart(
+      {
+        data,
+        option: { legend: { formatter: (name) => `Category: ${name}` }, tooltip: { valueFormatter } }
+      },
+      true,
+      THEME
+    )
+
+    expect(renderedSvgTexts(custom)).toEqual(
+      expect.arrayContaining(['Category: Electronics', 'Category: Home', 'Category: Apparel'])
+    )
+    const tooltip = custom.tooltip as { valueFormatter: typeof valueFormatter }
+    expect(tooltip.valueFormatter).toBe(valueFormatter)
+    expect(tooltip.valueFormatter(45)).toBe('45 units')
+    expect(custom).toMatchObject({ animation: true, color: THEME.colors })
+
+    const emptyLegend = buildPieChart({ data, option: { legend: {} } }, false, THEME)
+    expect(renderedSvgTexts(emptyLegend)).toEqual(['Electronics', 'Home', 'Apparel'])
+    expect(emptyLegend).toMatchObject({
+      legend: { formatter: undefined, bottom: 0 },
+      series: [{ radius: ['38%', '64%'], center: ['50%', '43%'] }]
+    })
+
+    const withTimeline = buildPieChart(
+      {
+        data,
+        option: { legend: {} },
+        timeline: {
+          currentIndex: 0,
+          frames: [
+            { label: 'Jul 27', data },
+            { label: 'Jul 28', data: [{ name: 'Electronics', value: 20 }] }
+          ]
+        }
+      },
+      false,
+      THEME
+    )
+    expect(withTimeline.baseOption).toMatchObject({
+      legend: { bottom: 46 },
+      series: [{ radius: ['32%', '56%'], center: ['50%', '37%'] }]
     })
   })
 })

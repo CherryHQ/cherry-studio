@@ -1,5 +1,6 @@
 import { GEN_UI_FIELD_TYPES, type GenUiFieldType } from './catalog'
 import { genUiPlaceholders } from './form'
+import { genUiImageSource } from './image'
 import type { GenUiInput, GenUiInputElement } from './schema'
 
 const quoted = (values: readonly string[]) => values.map((value) => `"${value}"`).join(', ')
@@ -8,15 +9,28 @@ function isField(element: GenUiInputElement): element is Extract<GenUiInputEleme
   return (GEN_UI_FIELD_TYPES as readonly string[]).includes(element.type)
 }
 
-/**
- * Structural problems the input schema cannot express. Each issue is a sentence the model can act on;
- * an empty list means the UI renders as written.
- */
-export function findGenUiIssues({ elements }: GenUiInput): string[] {
-  const issues: string[] = []
+export type GenUiIssue =
+  | { code: 'duplicate_element_id'; id: string }
+  | { code: 'missing_child'; id: string; childId: string }
+  | { code: 'duplicate_child'; childId: string }
+  | { code: 'tabs_invalid_child'; id: string; childId: string }
+  | { code: 'duplicate_field_name'; name: string }
+  | { code: 'tab_outside_tabs'; id: string }
+  | { code: 'button_missing_field'; id: string; fieldName: string }
+  | { code: 'image_invalid_source'; id: string }
+  | { code: 'field_default_outside_options'; name: string; invalidDefaults: string[]; options: string[] }
+  | { code: 'pie_multiple_series'; id: string; count: number }
+  | { code: 'chart_series_length_mismatch'; id: string; seriesName: string; valueCount: number; categoryCount: number }
+  | { code: 'pie_negative_value'; id: string; seriesName: string; value: number; category?: string }
+  | { code: 'element_cycle'; id: string }
+  | { code: 'image_file_path_unsupported'; id: string }
+
+/** Structural problems the input schema cannot express, in model feedback order. */
+export function collectGenUiIssues({ elements }: GenUiInput, options?: { localImages?: boolean }): GenUiIssue[] {
+  const issues: GenUiIssue[] = []
   const types = new Map<string, string>()
   for (const element of elements) {
-    if (types.has(element.id)) issues.push(`Duplicate element ID "${element.id}".`)
+    if (types.has(element.id)) issues.push({ code: 'duplicate_element_id', id: element.id })
     else types.set(element.id, element.type)
   }
 
@@ -26,59 +40,66 @@ export function findGenUiIssues({ elements }: GenUiInput): string[] {
     for (const child of 'children' in element ? (element.children ?? []) : []) {
       const childType = types.get(child)
       if (!childType) {
-        issues.push(`Element "${element.id}" lists missing child "${child}".`)
+        issues.push({ code: 'missing_child', id: element.id, childId: child })
         continue
       }
-      if (parents.has(child)) issues.push(`Element "${child}" is listed as a child more than once.`)
+      if (parents.has(child)) issues.push({ code: 'duplicate_child', childId: child })
       else parents.set(child, element.id)
       if (element.type === 'Tabs' && childType !== 'Tab')
-        issues.push(`Tabs "${element.id}" child "${child}" must be a Tab.`)
+        issues.push({ code: 'tabs_invalid_child', id: element.id, childId: child })
     }
     if (!isField(element)) continue
-    if (fields.has(element.props.name)) issues.push(`Duplicate field name "${element.props.name}".`)
+    if (fields.has(element.props.name)) issues.push({ code: 'duplicate_field_name', name: element.props.name })
     fields.add(element.props.name)
   }
 
   const inCycle = new Set<string>()
   for (const element of elements) {
     if (element.type === 'Tab' && types.get(parents.get(element.id) ?? '') !== 'Tabs') {
-      issues.push(`Tab "${element.id}" must be a child of a Tabs.`)
+      issues.push({ code: 'tab_outside_tabs', id: element.id })
     }
     if (element.type === 'Button') {
       for (const name of genUiPlaceholders(element.props.message)) {
-        if (!fields.has(name)) issues.push(`Button "${element.id}" message references missing field {${name}}.`)
+        if (!fields.has(name)) issues.push({ code: 'button_missing_field', id: element.id, fieldName: name })
       }
+    }
+    if (element.type === 'Image' && !genUiImageSource(element.props.src)) {
+      issues.push({ code: 'image_invalid_source', id: element.id })
     }
     // A default outside the options shows nothing selected, yet a Button would send it.
     if ('options' in element.props && element.props.defaultValue !== undefined) {
       const { name, options, defaultValue } = element.props
       const outside = [defaultValue].flat().filter((value) => !options.includes(value))
       if (outside.length > 0) {
-        const subject =
-          outside.length > 1
-            ? `defaults ${quoted(outside)} are not among its options`
-            : `default ${quoted(outside)} is not one of its options`
-        issues.push(`Field "${name}" ${subject}: ${quoted(options)}. Use one of them or leave the default out.`)
+        issues.push({ code: 'field_default_outside_options', name, invalidDefaults: outside, options })
       }
     }
     if (element.type === 'Chart') {
       const { type, categories, series } = element.props
       if (type === 'pie' && series.length > 1) {
-        issues.push(`Chart "${element.id}" is a pie, which takes a single series; it has ${series.length}.`)
+        issues.push({ code: 'pie_multiple_series', id: element.id, count: series.length })
       }
       for (const { name, values } of series) {
         if (values.length !== categories.length) {
-          issues.push(
-            `Chart "${element.id}" series "${name}" has ${values.length} values for ${categories.length} categories; give one value per category.`
-          )
+          issues.push({
+            code: 'chart_series_length_mismatch',
+            id: element.id,
+            seriesName: name,
+            valueCount: values.length,
+            categoryCount: categories.length
+          })
         }
         // ECharts leaves out a negative slice, so the pie would show only the positive categories.
         const negative = type === 'pie' ? values.findIndex((value) => value < 0) : -1
         if (negative >= 0) {
           const category = categories[negative]
-          issues.push(
-            `Chart "${element.id}" is a pie with a negative value in series "${name}" (${values[negative]}${category === undefined ? '' : ` for "${category}"`}). A pie shows parts of a positive total; use a bar chart for values below zero.`
-          )
+          issues.push({
+            code: 'pie_negative_value',
+            id: element.id,
+            seriesName: name,
+            value: values[negative],
+            category
+          })
         }
       }
     }
@@ -90,8 +111,57 @@ export function findGenUiIssues({ elements }: GenUiInput): string[] {
     }
     if (id === element.id && !inCycle.has(id)) {
       for (const member of ancestors) inCycle.add(member)
-      issues.push(`Element "${element.id}" is nested inside itself.`)
+      issues.push({ code: 'element_cycle', id: element.id })
+    }
+  }
+  if (options?.localImages === false) {
+    for (const element of elements) {
+      if (element.type === 'Image' && genUiImageSource(element.props.src)?.kind === 'file') {
+        issues.push({ code: 'image_file_path_unsupported', id: element.id })
+      }
     }
   }
   return issues
+}
+
+export function formatGenUiIssue(issue: GenUiIssue): string {
+  switch (issue.code) {
+    case 'duplicate_element_id':
+      return `Duplicate element ID "${issue.id}".`
+    case 'missing_child':
+      return `Element "${issue.id}" lists missing child "${issue.childId}".`
+    case 'duplicate_child':
+      return `Element "${issue.childId}" is listed as a child more than once.`
+    case 'tabs_invalid_child':
+      return `Tabs "${issue.id}" child "${issue.childId}" must be a Tab.`
+    case 'duplicate_field_name':
+      return `Duplicate field name "${issue.name}".`
+    case 'tab_outside_tabs':
+      return `Tab "${issue.id}" must be a child of a Tabs.`
+    case 'button_missing_field':
+      return `Button "${issue.id}" message references missing field {${issue.fieldName}}.`
+    case 'image_invalid_source':
+      return `Image "${issue.id}" src must be an http(s) URL or the path of a local image file.`
+    case 'field_default_outside_options': {
+      const subject =
+        issue.invalidDefaults.length > 1
+          ? `defaults ${quoted(issue.invalidDefaults)} are not among its options`
+          : `default ${quoted(issue.invalidDefaults)} is not one of its options`
+      return `Field "${issue.name}" ${subject}: ${quoted(issue.options)}. Use one of them or leave the default out.`
+    }
+    case 'pie_multiple_series':
+      return `Chart "${issue.id}" is a pie, which takes a single series; it has ${issue.count}.`
+    case 'chart_series_length_mismatch':
+      return `Chart "${issue.id}" series "${issue.seriesName}" has ${issue.valueCount} values for ${issue.categoryCount} categories; give one value per category.`
+    case 'pie_negative_value':
+      return `Chart "${issue.id}" is a pie with a negative value in series "${issue.seriesName}" (${issue.value}${issue.category === undefined ? '' : ` for "${issue.category}"`}). A pie shows parts of a positive total; use a bar chart for values below zero.`
+    case 'element_cycle':
+      return `Element "${issue.id}" is nested inside itself.`
+    case 'image_file_path_unsupported':
+      return `Image "${issue.id}" src is a file path, which this conversation cannot show; use an http(s) URL or leave the Image out.`
+  }
+}
+
+export function findGenUiIssues(input: GenUiInput): string[] {
+  return collectGenUiIssues(input).map(formatGenUiIssue)
 }

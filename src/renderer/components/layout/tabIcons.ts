@@ -1,4 +1,5 @@
 import {
+  Blocks,
   Code,
   Clock,
   FileSearch,
@@ -13,8 +14,7 @@ import {
   Rocket,
   ScanSearch,
   Settings,
-  Sparkles,
-  Store
+  Sparkles
 } from 'lucide-react'
 
 import { SIDEBAR_ICON_COMPONENTS } from '@renderer/components/app/sidebarIcons'
@@ -31,11 +31,12 @@ export const ROUTE_ICONS: Record<string, IconComponent> = {
   '/app/agents': MousePointerClick,
   '/app/scheduled-tasks': Clock,
   '/app/paintings': Palette,
-  '/app/marketplace': Store,
+  '/app/marketplace': Blocks,
   '/app/translate': Languages,
   '/app/mini-app': LayoutGrid,
   '/app/launchpad': Rocket,
   '/app/api-gateway': SIDEBAR_ICON_COMPONENTS.api_gateway,
+  '/app/usage': SIDEBAR_ICON_COMPONENTS.usage,
   '/app/knowledge': FileSearch,
   '/app/file-preview': ScanSearch,
   '/app/files': Folder,

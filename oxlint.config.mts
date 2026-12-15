@@ -155,6 +155,24 @@ export default defineConfig({
                 deny: ['bg-*', 'border-*', 'rounded-*', 'p-*', 'px-*', 'py-*', 'text-*', 'font-*'],
                 message:
                   'SettingTitle typography, color, and padding are owned by SettingsPrimitives. Keep className limited to layout alignment (e.g. justify-start, gap-*).'
+              },
+              {
+                pattern: '^(?:Checkbox|RadioGroupItem)$',
+                deny: ['m-*', 'mt-*', 'mb-*', 'my-*', 'translate-y-*', 'self-*'],
+                message:
+                  'Do not vertically offset Checkbox or RadioGroupItem via className (m-*, mt-*, mb-*, my-*, translate-y-*, self-*). Align inline controls with ControlRow or ControlSlot from @cherrystudio/ui.'
+              },
+              {
+                pattern: '^ControlRow$',
+                deny: ['items-*'],
+                message:
+                  'ControlRow owns first-line alignment via items-start and ControlSlot (h-[1lh]). Do not override align-items (e.g. items-center) via className.'
+              },
+              {
+                pattern: '^ControlSlot$',
+                deny: ['h-*', 'm-*', 'mt-*', 'mb-*', 'my-*', 'translate-y-*', 'items-*', 'self-*'],
+                message:
+                  'ControlSlot owns single-line (h-[1lh]) vertical centering. Do not override height, alignment, or vertical offsets via className.'
               }
             ]
           }

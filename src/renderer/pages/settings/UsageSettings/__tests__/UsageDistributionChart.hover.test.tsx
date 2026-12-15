@@ -1,7 +1,7 @@
 import { createCanvas } from '@napi-rs/canvas'
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { mockUseInfiniteQuery, mockUseQuery, MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { getInstanceByDom } from 'echarts/core'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -92,7 +92,15 @@ describe('UsageDistributionChart hover legend', () => {
     render(<UsageSettings />)
 
     const plot = await screen.findByRole('img', { name: label }, { timeout: 5000 })
-    const chart = getInstanceByDom(plot)!
+    // The container renders before the lazy chart's effects create its ECharts instance.
+    const chart = await waitFor(
+      () => {
+        const instance = getInstanceByDom(plot)
+        expect(instance).toBeDefined()
+        return instance!
+      },
+      { timeout: 5000 }
+    )
     chart.resize()
     const renderer = chart.getZr()
     renderer.flush()

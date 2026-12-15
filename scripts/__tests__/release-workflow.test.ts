@@ -1452,6 +1452,8 @@ describe('release workflow gates', () => {
     ['mac', 'arm64'],
     ['linux', 'x64'],
     ['linux', 'arm64'],
+    ['windows', 'x64'],
+    ['windows', 'arm64'],
     ['windows', 'all']
   ])('validates only the selected preview target %s-%s and rejects missing output', (platform, architecture) => {
     const workflow = parse(fs.readFileSync(path.join(workflowRoot, 'preview-release.yml'), 'utf8'))
@@ -1468,7 +1470,8 @@ describe('release workflow gates', () => {
       platform,
       architecture: architecture === 'all' ? undefined : architecture,
       productName: 'Cherry Studio',
-      version
+      version,
+      previewOnly: true
     })
     fs.rmSync(path.join(root, 'dist'), { recursive: true, force: true })
     for (const file of expected.files) write(root, `dist/${file}`, 'installer')
@@ -1796,5 +1799,137 @@ describe('release workflow gates', () => {
     const installIndex = buildLinuxStep.run.indexOf('apt-get install')
     expect(updateIndex).toBeGreaterThanOrEqual(0)
     expect(installIndex).toBeGreaterThan(updateIndex)
+  })
+
+  it('restores and saves unit JS bundle caches in release workflow and gates pnpm install on full hit', () => {
+    const workflow = parse(fs.readFileSync(path.join(workflowRoot, 'release.yml'), 'utf8'))
+    expect(workflow.on.workflow_dispatch.inputs.rebuild_bundle).toMatchObject({
+      type: 'boolean',
+      default: false
+    })
+
+    const bundleSteps = workflow.jobs.bundle.steps as Array<{
+      id?: string
+      name?: string
+      if?: string
+      uses?: string
+      run?: string
+      with?: Record<string, unknown>
+      env?: Record<string, string>
+    }>
+
+    const trustedToolsStep = bundleSteps.find((step) => step.name === 'Check out trusted cache scripts')
+    expect(trustedToolsStep?.with).toMatchObject({
+      ref: '${{ github.workflow_sha }}',
+      path: 'release-tools',
+      'sparse-checkout': 'scripts/release'
+    })
+
+    const restoreStep = bundleSteps.find((step) => step.id === 'js-cache')
+    expect(restoreStep?.env?.CHERRY_BUNDLE_CACHE_HELPER).toBe('release-tools/scripts/release/release-cos.py')
+    expect(restoreStep?.env?.CHERRY_REBUILD_BUNDLE).toBe('${{ inputs.rebuild_bundle }}')
+    expect(restoreStep?.run).toContain('restore-cache')
+
+    const installStep = bundleSteps.find((step) => step.name === 'Install Dependencies')
+    expect(installStep?.if).toBe("steps.js-cache.outputs.all-hit != 'true'")
+
+    const agentCacheStep = bundleSteps.find((step) => step.id === 'agent-runtimes-cache')
+    expect(agentCacheStep?.if).toBe(
+      "steps.js-cache.outputs.all-hit != 'true' && steps.js-cache.outputs.needs-agent-runtimes == 'true'"
+    )
+
+    const saveStep = bundleSteps.find((step) => step.name === 'Save JS bundle unit caches')
+    expect(saveStep?.if).toBe("steps.js-cache.outputs.all-hit != 'true'")
+    expect(saveStep?.run).toContain('save-cache')
+  })
+
+  it('caches ui-icons and passes CHERRY_SKIP_UI_ICONS in preview-release workflow', () => {
+    const workflow = parse(fs.readFileSync(path.join(workflowRoot, 'preview-release.yml'), 'utf8'))
+    const bundleSteps = workflow.jobs.bundle.steps as Array<{
+      id?: string
+      name?: string
+      uses?: string
+      with?: Record<string, unknown>
+      env?: Record<string, string>
+    }>
+
+    const uiIconsCache = bundleSteps.find((step) => step.id === 'ui-icons-cache')
+    expect(uiIconsCache?.uses).toBe('actions/cache@v6')
+    expect(uiIconsCache?.with?.path).toBe('out/ui-icons')
+
+    const buildStep = bundleSteps.find((step) => step.name === 'Build JS bundle')
+    expect(buildStep?.env?.CHERRY_SKIP_UI_ICONS).toBe(
+      "${{ steps.ui-icons-cache.outputs.cache-hit == 'true' && 'true' || 'false' }}"
+    )
+  })
+
+  it('uses sparse script checkouts, shared macOS pnpm store, Electron caches, and single-target previews', () => {
+    const releaseWorkflow = parse(fs.readFileSync(path.join(workflowRoot, 'release.yml'), 'utf8'))
+    const prepareTools = releaseWorkflow.jobs.prepare.steps.find(
+      (step: { name?: string }) => step.name === 'Check out workflow scripts'
+    )
+    expect(prepareTools.with['sparse-checkout']).toBe('scripts/release')
+    const finalizeTools = releaseWorkflow.jobs['finalize-build'].steps.find(
+      (step: { name?: string }) => step.name === 'Check out trusted workflow scripts'
+    )
+    expect(finalizeTools.with['sparse-checkout']).toBe('scripts/release')
+    const publishTools = releaseWorkflow.jobs.publish.steps.find(
+      (step: { name?: string }) => step.name === 'Check out trusted publication code without credentials'
+    )
+    expect(publishTools.with['sparse-checkout']).toBe('scripts/release')
+    expect(publishTools.with['fetch-depth']).toBe(0)
+
+    const targetWorkflow = parse(fs.readFileSync(path.join(workflowRoot, 'release-target.yml'), 'utf8'))
+    const targetCacheLabel = targetWorkflow.jobs.package.steps.find((step: { name?: string }) =>
+      step.name?.startsWith('Dependency cache: ')
+    )
+    const targetInstall = targetWorkflow.jobs.package.steps.find(
+      (step: { name?: string }) => step.name === 'Install Dependencies'
+    )
+    expect(targetCacheLabel?.name).toContain('restore-key-hit')
+    expect(targetCacheLabel?.name).toContain('miss')
+    expect(targetInstall?.run).toContain('pnpm install --frozen-lockfile --ignore-scripts')
+    expect(targetInstall?.run).toContain('@cherrystudio/sandbox...')
+    const savePnpm = targetWorkflow.jobs.package.steps.find(
+      (step: { name?: string }) => step.name === 'Save pnpm dependencies'
+    )
+    expect(savePnpm.if).toContain("arch == 'arm64'")
+    const electronCache = targetWorkflow.jobs.package.steps.find(
+      (step: { id?: string }) => step.id === 'electron-cache'
+    )
+    expect(electronCache?.uses).toBe('actions/cache/restore@v6')
+
+    const previewWorkflow = parse(fs.readFileSync(path.join(workflowRoot, 'preview-release.yml'), 'utf8'))
+    const previewCacheLabel = previewWorkflow.jobs.build.steps.find((step: { name?: string }) =>
+      step.name?.startsWith('Dependency cache: ')
+    )
+    const previewInstall = previewWorkflow.jobs.build.steps.find(
+      (step: { name?: string }) => step.name === 'Install dependencies'
+    )
+    expect(previewCacheLabel?.name).toContain('restore-key-hit')
+    expect(previewCacheLabel?.name).toContain('miss')
+    expect(previewInstall?.run).toContain('pnpm install --frozen-lockfile --ignore-scripts')
+    expect(previewInstall?.run).toContain('@cherrystudio/agent-behavior...')
+    const selectTargets = previewWorkflow.jobs.resolve.steps.find(
+      (step: { name?: string }) => step.name === 'Select preview targets'
+    )
+    const restoreElectron = previewWorkflow.jobs.build.steps.find(
+      (step: { id?: string }) => step.id === 'electron-cache'
+    )
+    const cacheNative = previewWorkflow.jobs.build.steps.find(
+      (step: { name?: string }) => step.name === 'Cache Electron native artifacts'
+    )
+    const buildLinux = previewWorkflow.jobs.build.steps.find((step: { name?: string }) => step.name === 'Build Linux')
+    const buildMac = previewWorkflow.jobs.build.steps.find((step: { name?: string }) => step.name === 'Build Mac')
+    const buildWin = previewWorkflow.jobs.build.steps.find((step: { name?: string }) => step.name === 'Build Windows')
+    expect(selectTargets.run).toContain('--preview')
+    expect(restoreElectron.if).toBeUndefined()
+    expect(restoreElectron.with.path).toContain('AppData/Local/electron')
+    expect(cacheNative.if).toContain("matrix.target.platform == 'windows'")
+    expect(buildLinux.run).toContain('electron-builder --linux AppImage')
+    expect(buildMac.run).toContain('electron-builder --mac dmg')
+    expect(buildWin.run).toContain('electron-builder --win nsis --${{ matrix.target.arch }}')
+    expect(buildWin.env.CHERRY_ELECTRON_NATIVE_CACHE).toBe('${{ github.workspace }}/.cache/electron-native')
+    expect(buildLinux.env.ELECTRON_BUILDER_COMPRESSION_LEVEL).toBe('5')
   })
 })
