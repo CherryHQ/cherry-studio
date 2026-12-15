@@ -29,7 +29,7 @@ export interface DiscoverLocalMcpOptions {
   readonly platform?: NodeJS.Platform
   readonly sources?: readonly LocalMcpSource[]
   readonly existingServers?: readonly (Pick<McpServer, 'name'> &
-    Partial<Pick<McpServer, 'type' | 'command' | 'args' | 'env' | 'cwd' | 'baseUrl' | 'headers'>> & {
+    Partial<Pick<McpServer, 'type' | 'command' | 'args' | 'env' | 'cwd' | 'baseUrl' | 'headers' | 'reference'>> & {
       manualAuthEnvVars?: readonly string[]
     })[]
 }
@@ -427,9 +427,13 @@ export async function discoverLocalMcpServers(options: DiscoverLocalMcpOptions =
   const existingServers = options.existingServers ?? mcpServerService.list({}).items
 
   const installedFingerprints = new Set<string>()
+  const installedCandidateIds = new Set<string>()
   for (const server of existingServers) {
     const fp = buildServerFingerprint(server)
     if (fp) installedFingerprints.add(fp)
+    if (server.reference?.startsWith('local-mcp-')) {
+      installedCandidateIds.add(server.reference)
+    }
   }
 
   const byFingerprint = new Map<
@@ -475,9 +479,10 @@ export async function discoverLocalMcpServers(options: DiscoverLocalMcpOptions =
 
   return [...byFingerprint.entries()]
     .map(([fingerprint, { entry, placements }]): LocalMcpCandidate => {
-      const isInstalled = installedFingerprints.has(fingerprint)
+      const id = deriveCandidateId(fingerprint)
+      const isInstalled = installedFingerprints.has(fingerprint) || installedCandidateIds.has(id)
       return {
-        id: deriveCandidateId(fingerprint),
+        id,
         name: entry.name,
         description: entry.description,
         type: entry.type,

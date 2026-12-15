@@ -234,6 +234,7 @@ interface ScanCandidateRowProps {
   warningNote?: string
   statusBadge?: string | null
   importing: boolean
+  disabled?: boolean
   importLabel: string
   onImport: () => void
 }
@@ -248,6 +249,7 @@ function ScanCandidateRow({
   warningNote,
   statusBadge,
   importing,
+  disabled,
   importLabel,
   onImport
 }: ScanCandidateRowProps) {
@@ -279,7 +281,12 @@ function ScanCandidateRow({
             {statusBadge}
           </Badge>
         ) : (
-          <Button variant="outline" size="sm" disabled={importing} className="h-8 shrink-0 gap-1.5" onClick={onImport}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={importing || disabled}
+            className="h-8 shrink-0 gap-1.5"
+            onClick={onImport}>
             {importing ? (
               <Loader2 className="size-3.5 animate-spin" aria-hidden />
             ) : (
@@ -329,7 +336,7 @@ export function ExtensionsScanPage() {
   const [mcpCandidates, setMcpCandidates] = useState<LocalMcpCandidate[]>([])
   const [mcpLoading, setMcpLoading] = useState(true)
   const [mcpError, setMcpError] = useState<string | null>(null)
-  const [importingPluginIds, setImportingPluginIds] = useState<Set<string>>(() => new Set())
+  const [importingPluginId, setImportingPluginId] = useState<string | null>(null)
   const [importingMcpIds, setImportingMcpIds] = useState<Set<string>>(() => new Set())
   const [pendingPluginReview, setPendingPluginReview] = useState<{
     candidate: LocalPluginCandidate
@@ -339,6 +346,8 @@ export function ExtensionsScanPage() {
 
   const mountedRef = useRef(true)
   const activePreviewIdRef = useRef<string | null>(null)
+  const pluginPreviewInFlightRef = useRef(false)
+  const confirmingPluginReviewRef = useRef(false)
   const pluginRequestSeqRef = useRef(0)
   const mcpRequestSeqRef = useRef(0)
 
@@ -406,52 +415,58 @@ export function ExtensionsScanPage() {
   }, [loadLocalPlugins, loadLocalMcp, refreshSkills])
 
   const handleImportPlugin = async (plugin: LocalPluginCandidate) => {
-    if (importingPluginIds.has(plugin.id) || confirmingPluginReview) return
-    setImportingPluginIds((prev) => new Set(prev).add(plugin.id))
+    if (pluginPreviewInFlightRef.current || activePreviewIdRef.current !== null || confirmingPluginReviewRef.current) {
+      return
+    }
+    pluginPreviewInFlightRef.current = true
+    setImportingPluginId(plugin.id)
     try {
       const preview = await ipcApi.request('plugin.install.preview', {
         kind: 'local_dir',
         target: plugin.directoryPath
       })
-      if (!mountedRef.current) {
+      if (!mountedRef.current || activePreviewIdRef.current !== null || confirmingPluginReviewRef.current) {
         void ipcApi.request('plugin.install.cancel', { previewId: preview.previewId }).catch(() => undefined)
         return
-      }
-      if (activePreviewIdRef.current && activePreviewIdRef.current !== preview.previewId) {
-        void ipcApi.request('plugin.install.cancel', { previewId: activePreviewIdRef.current }).catch(() => undefined)
       }
       activePreviewIdRef.current = preview.previewId
       setPendingPluginReview({ candidate: plugin, preview })
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('settings.plugins.installFailed'))
     } finally {
+      pluginPreviewInFlightRef.current = false
       if (mountedRef.current) {
-        setImportingPluginIds((prev) => {
-          const next = new Set(prev)
-          next.delete(plugin.id)
-          return next
-        })
+        setImportingPluginId(null)
       }
     }
   }
 
   const handleCancelPluginReview = useCallback(() => {
-    if (confirmingPluginReview || !pendingPluginReview) return
+    if (confirmingPluginReviewRef.current || !pendingPluginReview) return
     const previewId = pendingPluginReview.preview.previewId
     activePreviewIdRef.current = null
     setPendingPluginReview(null)
     void ipcApi.request('plugin.install.cancel', { previewId }).catch(() => undefined)
-  }, [confirmingPluginReview, pendingPluginReview])
+  }, [pendingPluginReview])
 
   const handleConfirmPluginReview = async () => {
-    if (!pendingPluginReview || confirmingPluginReview) return
+    if (
+      !pendingPluginReview ||
+      confirmingPluginReviewRef.current ||
+      activePreviewIdRef.current !== pendingPluginReview.preview.previewId
+    ) {
+      return
+    }
     const { candidate, preview } = pendingPluginReview
+    confirmingPluginReviewRef.current = true
     setConfirmingPluginReview(true)
     try {
       const installed = await ipcApi.request('plugin.install.confirm', { previewId: preview.previewId })
-      activePreviewIdRef.current = null
-      if (mountedRef.current) {
-        setPendingPluginReview(null)
+      if (activePreviewIdRef.current === preview.previewId) {
+        activePreviewIdRef.current = null
+        if (mountedRef.current) {
+          setPendingPluginReview(null)
+        }
       }
       await Promise.allSettled([
         invalidateCache('/mcp-servers'),
@@ -461,13 +476,16 @@ export function ExtensionsScanPage() {
       toast.success(t('extensions.scan.import_plugin_success', { name: candidate.name }))
       await loadLocalPlugins()
     } catch (error) {
-      activePreviewIdRef.current = null
-      if (mountedRef.current) {
-        setPendingPluginReview(null)
+      if (activePreviewIdRef.current === preview.previewId) {
+        activePreviewIdRef.current = null
+        if (mountedRef.current) {
+          setPendingPluginReview(null)
+        }
       }
       void ipcApi.request('plugin.install.cancel', { previewId: preview.previewId }).catch(() => undefined)
       toast.error(error instanceof Error ? error.message : t('settings.plugins.installFailed'))
     } finally {
+      confirmingPluginReviewRef.current = false
       if (mountedRef.current) {
         setConfirmingPluginReview(false)
       }
@@ -495,6 +513,7 @@ export function ExtensionsScanPage() {
         cwd: candidate.cwd,
         baseUrl: candidate.baseUrl,
         headers: candidate.headers,
+        reference: candidate.id,
         isActive: false,
         isTrusted: false,
         installSource: 'manual',
@@ -657,7 +676,8 @@ export function ExtensionsScanPage() {
                         description={plugin.description}
                         detailPath={plugin.directoryPath}
                         statusBadge={plugin.status === 'installed' ? t('library.system_skill.imported') : null}
-                        importing={importingPluginIds.has(plugin.id)}
+                        importing={importingPluginId === plugin.id}
+                        disabled={importingPluginId !== null || pendingPluginReview !== null || confirmingPluginReview}
                         importLabel={t('library.system_skill.import')}
                         onImport={() => void handleImportPlugin(plugin)}
                       />

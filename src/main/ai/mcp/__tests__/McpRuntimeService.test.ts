@@ -23,7 +23,7 @@ import type { McpServer } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 import { fetchMcpHandler } from '../connections/__tests__/fetchMcpHandler'
-import type { createExternalMcpConnection } from '../connections/ExternalMcpConnection'
+import type * as ExternalMcpConnectionModule from '../connections/ExternalMcpConnection'
 import type { McpConnectionEvents } from '../connections/McpConnection'
 
 const mcpCatalogMock = vi.hoisted(() => ({
@@ -49,10 +49,14 @@ vi.mock('@application', async () => {
   } as Record<string, unknown>)
 })
 
-vi.mock('../connections/ExternalMcpConnection', () => ({
-  createExternalMcpConnection: connectionFactoryMocks.createExternal,
-  authorizeExternalMcpScope: connectionFactoryMocks.authorizeExternalScope
-}))
+vi.mock('../connections/ExternalMcpConnection', async (importOriginal) => {
+  const actual = await importOriginal<typeof ExternalMcpConnectionModule>()
+  return {
+    ...actual,
+    createExternalMcpConnection: connectionFactoryMocks.createExternal,
+    authorizeExternalMcpScope: connectionFactoryMocks.authorizeExternalScope
+  }
+})
 
 const getByIdMock = vi.fn<(id: string) => McpServer>()
 const deleteServerMock = vi.fn()
@@ -732,9 +736,9 @@ describe('McpRuntimeService tools/list legacy fallback', () => {
       const body = await response.json()
       return Response.json({ ...body, result: { tools: [tool] } }, response)
     })
-    const real = await vi.importActual<{ createExternalMcpConnection: typeof createExternalMcpConnection }>(
-      '../connections/ExternalMcpConnection'
-    )
+    const real = await vi.importActual<{
+      createExternalMcpConnection: typeof ExternalMcpConnectionModule.createExternalMcpConnection
+    }>('../connections/ExternalMcpConnection')
     connectionFactoryMocks.createExternal.mockImplementation(real.createExternalMcpConnection)
     try {
       await expect(service.listTools(server.id)).resolves.toContainEqual(tool)
@@ -1172,6 +1176,7 @@ describe('McpRuntimeService connect retry gate', () => {
       era: 'modern' as const,
       serverVersion: '1.0.0',
       callTool: vi.fn().mockRejectedValueOnce(scopeError),
+      listTools: vi.fn().mockResolvedValue([]),
       health: vi.fn().mockResolvedValue(undefined),
       close: vi.fn().mockResolvedValue(undefined)
     }
@@ -1196,6 +1201,11 @@ describe('McpRuntimeService connect retry gate', () => {
     expect(status()).toMatchObject({ state: 'error', authRequired: true })
     expect(connectionFactoryMocks.authorizeExternalScope).not.toHaveBeenCalled()
 
+    // Subsequent healthy probes or catalog status updates must keep the pending scope challenge visible.
+    await expect(service.listTools(server.id)).resolves.toEqual([])
+    service.setServerStatus(server.id, 'connected')
+    expect(status()).toMatchObject({ state: 'error', authRequired: true })
+
     await expect(service.authorizeServer(server.id, 'window-1')).resolves.toBeUndefined()
     expect(connectionFactoryMocks.authorizeExternalScope).toHaveBeenCalledTimes(1)
     expect(connectionFactoryMocks.authorizeExternalScope).toHaveBeenCalledWith(
@@ -1218,6 +1228,37 @@ describe('McpRuntimeService connect retry gate', () => {
     // Step-up challenge is cleared after success so a subsequent authorizeServer reconnects normally.
     await expect(service.authorizeServer(server.id, 'window-1')).resolves.toBeUndefined()
     expect(connectionFactoryMocks.authorizeExternalScope).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not publish authRequired or record OAuth step-up challenges for servers with static Authorization headers', async () => {
+    const service = new McpRuntimeService()
+    const staticServer = {
+      ...server,
+      headers: { authorization: 'Bearer static-token' }
+    } as McpServer
+    getByIdMock.mockReturnValue(staticServer)
+
+    const scopeError = new InsufficientScopeError({ requiredScope: 'write:repo' })
+    const staticConnection = {
+      era: 'modern' as const,
+      serverVersion: '1.0.0',
+      callTool: vi.fn().mockRejectedValueOnce(scopeError),
+      listTools: vi.fn().mockRejectedValueOnce(new UnauthorizedError('invalid static token')),
+      health: vi.fn().mockResolvedValue(undefined),
+      close: vi.fn().mockResolvedValue(undefined)
+    }
+    connectionFactoryMocks.createExternal.mockResolvedValue(staticConnection)
+
+    await expect(service.callTool({ serverId: staticServer.id, name: 'write_file', args: {} })).rejects.toBe(scopeError)
+    const status = () => MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${staticServer.id}`)
+    expect(status()).toMatchObject({ state: 'error' })
+    expect(status()).not.toHaveProperty('authRequired')
+    expect((service as any).pendingScopeChallenges.size).toBe(0)
+
+    await expect(service.listTools(staticServer.id)).rejects.toBeInstanceOf(UnauthorizedError)
+    expect(status()).toMatchObject({ state: 'error' })
+    expect(status()).not.toHaveProperty('authRequired')
+    expect((service as any).pendingScopeChallenges.size).toBe(0)
   })
 
   it('reads a version passively without connecting or starting sign-in', async () => {

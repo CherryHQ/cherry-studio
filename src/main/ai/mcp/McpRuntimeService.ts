@@ -50,7 +50,11 @@ import type { BuiltinMcpServerName } from '@shared/utils/mcp'
 import { isSensitiveKey, REDACTED, redactSecretText } from '@shared/utils/redaction'
 import { safeSerialize } from '@shared/utils/serialize'
 
-import { authorizeExternalMcpScope, createExternalMcpConnection } from './connections/ExternalMcpConnection'
+import {
+  authorizeExternalMcpScope,
+  createExternalMcpConnection,
+  supportsExternalMcpOAuth
+} from './connections/ExternalMcpConnection'
 import { createInProcessMcpConnection } from './connections/InProcessMcpConnection'
 import type { McpConnection, McpConnectionEvents, McpInteractionContext } from './connections/McpConnection'
 import type { McpForwardMethod, McpForwardOptions, McpForwardResult } from './connections/McpConnection'
@@ -257,7 +261,10 @@ export class McpRuntimeService extends BaseService {
   private pendingProbes = new Map<string, Promise<McpConnection | undefined>>()
   // Keyed by server key, so a config change starts fresh; restart/stop/remove clear it.
   private connectFailures = new Map<string, ConnectFailure>()
-  private readonly pendingScopeChallenges = new Map<string, { requiredScope?: string; resourceMetadataUrl?: URL }>()
+  private readonly pendingScopeChallenges = new Map<
+    string,
+    { requiredScope?: string; resourceMetadataUrl?: URL; error: unknown }
+  >()
   // An explicit auto entry records an attempted fallback that has yet to succeed.
   private readonly connectionVersionModes = new Map<string, 'auto' | 'legacy'>()
   private removedServerIds = new Set<string>()
@@ -330,12 +337,46 @@ export class McpRuntimeService extends BaseService {
     return mcpServerService.getById(serverId)
   }
 
+  private supportsOAuth(server: McpServer): boolean {
+    return supportsExternalMcpOAuth(resolveBuiltinExternalMcpServer(server))
+  }
+
+  private getPendingScopeChallengeForServer(
+    serverId: string
+  ): { requiredScope?: string; resourceMetadataUrl?: URL; error: unknown } | undefined {
+    try {
+      const currentKey = this.getServerKey(this.getServerById(serverId))
+      return this.pendingScopeChallenges.get(currentKey)
+    } catch {
+      for (const [key, challenge] of this.pendingScopeChallenges) {
+        if (this.isServerKeyForId(key, serverId)) return challenge
+      }
+      return undefined
+    }
+  }
+
   public setServerStatus(serverId: string, state: McpRuntimeState, error?: unknown, authorizing?: boolean): void {
     if (this.removedServerIds.has(serverId)) return
 
+    if (state === 'connected') {
+      const pendingScope = this.getPendingScopeChallengeForServer(serverId)
+      if (pendingScope) {
+        state = 'error'
+        error = pendingScope.error
+      }
+    }
+
     const lastError =
       state === 'error' ? (error instanceof Error ? error.message : String(error ?? 'Unknown error')) : undefined
-    const authRequired = state === 'error' && isAuthorizationRequiredError(error) ? true : undefined
+    let oauthCapable = false
+    if (state === 'error' && isAuthorizationRequiredError(error)) {
+      try {
+        oauthCapable = this.supportsOAuth(this.getServerById(serverId))
+      } catch {
+        oauthCapable = false
+      }
+    }
+    const authRequired = state === 'error' && oauthCapable && isAuthorizationRequiredError(error) ? true : undefined
     const cacheService = application.get('CacheService')
     const key = mcpStatusCacheKey(serverId)
     const current = cacheService.getShared(key) as McpRuntimeStatus | undefined
@@ -518,10 +559,13 @@ export class McpRuntimeService extends BaseService {
   private recordAuthorizationChallenge(server: McpServer, error: unknown): void {
     const insufficient = findInsufficientScopeError(error)
     if (insufficient) {
-      this.pendingScopeChallenges.set(this.getServerKey(server), {
-        requiredScope: insufficient.requiredScope,
-        resourceMetadataUrl: insufficient.resourceMetadataUrl
-      })
+      if (this.supportsOAuth(server)) {
+        this.pendingScopeChallenges.set(this.getServerKey(server), {
+          requiredScope: insufficient.requiredScope,
+          resourceMetadataUrl: insufficient.resourceMetadataUrl,
+          error
+        })
+      }
       this.setServerStatus(server.id, 'error', error)
       return
     }
@@ -1241,7 +1285,7 @@ export class McpRuntimeService extends BaseService {
     const scopeChallenge = this.pendingScopeChallenges.get(serverKey)
     await this.closeConnectionsForServer(server.id)
     this.connectFailures.delete(serverKey)
-    if (scopeChallenge) {
+    if (scopeChallenge && this.supportsOAuth(server)) {
       this.setServerStatus(server.id, 'connecting')
       const controller = new AbortController()
       this.pendingConnectionControllers.set(serverKey, controller)
@@ -1552,6 +1596,7 @@ export class McpRuntimeService extends BaseService {
 
   public async stopServer(serverId: string): Promise<void> {
     const server = this.getServerById(serverId)
+    this.deleteScopeChallengesForServer(server.id)
     await this.closeConnectionsForServer(server.id)
     application.get('McpCatalogService').clearSharedToolsCache(server.id)
     this.setServerStatus(server.id, 'disabled')

@@ -907,6 +907,7 @@ describe('ExtensionsScanPage', () => {
         expect.objectContaining({
           name: 'codex-api',
           baseUrl: 'https://api.example.com/mcp',
+          reference: 'local-mcp-codex',
           isActive: false,
           isTrusted: false
         })
@@ -914,5 +915,75 @@ describe('ExtensionsScanPage', () => {
       expect(mocks.toastWarning).toHaveBeenCalledWith(expect.stringContaining('API_TOKEN, ORG_HEADER_KEY'))
     })
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
+  })
+
+  it('prevents concurrent scan plugin previews from replacing an open review dialog', async () => {
+    const user = userEvent.setup()
+    mocks.systemSkillsState.skills = []
+    const deferredA = Promise.withResolvers<unknown>()
+    const localPlugins = [
+      {
+        id: 'alpha-tools',
+        name: 'Alpha Tools',
+        version: '1.0.0',
+        description: 'Alpha plugin',
+        directoryPath: '/Users/demo/.claude/plugins/alpha-tools',
+        skillCount: 0,
+        mcpServerCount: 1,
+        status: 'available',
+        placements: [{ sourceName: 'Claude Code', directoryPath: '/Users/demo/.claude/plugins/alpha-tools' }]
+      },
+      {
+        id: 'beta-tools',
+        name: 'Beta Tools',
+        version: '1.0.0',
+        description: 'Beta plugin',
+        directoryPath: '/Users/demo/.claude/plugins/beta-tools',
+        skillCount: 0,
+        mcpServerCount: 1,
+        status: 'available',
+        placements: [{ sourceName: 'Claude Code', directoryPath: '/Users/demo/.claude/plugins/beta-tools' }]
+      }
+    ]
+
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.discover_local') return localPlugins
+      if (route === 'mcp.server.discover_local') return []
+      if (route === 'plugin.install.preview') return deferredA.promise
+      return undefined
+    })
+
+    render(<ExtensionsScanPage />)
+    const pluginsList = await screen.findByRole('list', { name: 'Plugins' })
+    const importButtons = within(pluginsList).getAllByRole('button', { name: 'Import' })
+
+    await user.click(importButtons[0])
+    expect(importButtons[1]).toBeDisabled()
+    await user.click(importButtons[1])
+    expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'plugin.install.preview')).toHaveLength(1)
+
+    deferredA.resolve({
+      previewId: 'prev-alpha',
+      pluginId: 'alpha-tools',
+      name: 'Alpha Tools',
+      version: '1.0.0',
+      digest: 'sha256:alpha',
+      source: 'local',
+      sourceUrl: null,
+      manifestSource: 'plugin.json',
+      isUpgrade: false,
+      existingVersion: null,
+      display: { displayName: 'Alpha Tools' },
+      skills: [],
+      mcpServers: [{ key: 'a', name: 'a', type: 'stdio', command: 'node', args: ['a.js'], sourceFile: 'mcp.json' }],
+      diagnostics: []
+    })
+
+    const reviewDialog = await screen.findByTestId('plugin-install-review-dialog')
+    expect(within(reviewDialog).getByText('node a.js')).toBeVisible()
+    expect(importButtons[1]).toBeDisabled()
+    fireEvent.click(importButtons[1])
+    expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'plugin.install.preview')).toHaveLength(1)
+    expect(within(screen.getByTestId('plugin-install-review-dialog')).getByText('node a.js')).toBeVisible()
   })
 })

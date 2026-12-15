@@ -63,10 +63,16 @@ function transportCandidates(server: McpServer): McpServerType[] | null {
  * QVeris prefers OAuth sign-in; its static Bearer header (from QVERIS_API_KEY) is only a
  * fallback credential, so the OAuth provider stays attached and a cached token overrides it.
  */
-function prefersOAuth(server: Pick<McpServer, 'installSource' | 'name' | 'headers'>): boolean {
+export function prefersOAuth(server: Pick<McpServer, 'installSource' | 'name' | 'headers'>): boolean {
   if (server.installSource === 'builtin' && server.name === BuiltinMcpServerNames.qveris) return true
   // `headers` reaches here unnormalized, so match Authorization case-insensitively.
   return !Object.keys(server.headers ?? {}).some((key) => key.toLowerCase() === 'authorization')
+}
+
+export function supportsExternalMcpOAuth(
+  server: Pick<McpServer, 'installSource' | 'name' | 'headers' | 'baseUrl' | 'type'>
+): boolean {
+  return server.type !== 'inMemory' && Boolean(server.baseUrl) && prefersOAuth(server)
 }
 
 function isTransportFallbackError(error: unknown): boolean {
@@ -201,6 +207,9 @@ export async function authorizeExternalMcpScope({
 }): Promise<void> {
   if (!server.baseUrl) {
     throw new McpConfigurationError(`MCP server ${server.name} does not configure an HTTP endpoint for OAuth`)
+  }
+  if (!prefersOAuth(server)) {
+    throw new McpConfigurationError(`MCP server ${server.name} uses a static Authorization header instead of OAuth`)
   }
   const serverUrl = new URL(server.baseUrl)
   const authProvider = new McpOAuthClientProvider({

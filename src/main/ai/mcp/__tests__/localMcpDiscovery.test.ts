@@ -244,5 +244,54 @@ describe('localMcpDiscovery', () => {
 
     const secureApi = result.find((item) => item.name === 'secureApi')
     expect(secureApi?.manualAuthEnvVars).toEqual(['CODEX_API_TOKEN', 'CODEX_WORKSPACE_KEY'])
+    expect(secureApi?.id).toMatch(/^local-mcp-[a-f0-9]{12}$/)
+
+    // Persisting reference = candidate.id marks the Codex manual-auth candidate installed even after user adds Authorization headers.
+    const afterImport = await discoverLocalMcpServers({
+      home: root,
+      sources: [{ id: 'codex', name: 'Codex', configPath: codexPath, format: 'codex-toml' }],
+      existingServers: [
+        {
+          name: 'secureApi',
+          type: 'streamableHttp',
+          baseUrl: 'https://api.example.com/v1',
+          headers: { Authorization: 'Bearer user-token' },
+          reference: secureApi!.id
+        }
+      ]
+    })
+    expect(afterImport.find((item) => item.name === 'secureApi')).toMatchObject({
+      id: secureApi!.id,
+      status: 'installed'
+    })
+
+    // Changing bearer_token_env_var yields a new candidate ID so it becomes available again.
+    await fs.promises.writeFile(
+      codexPath,
+      [
+        '[mcp_servers.secureApi]',
+        'url = "https://api.example.com/v1"',
+        'bearer_token_env_var = "CODEX_NEW_TOKEN"',
+        '[mcp_servers.secureApi.env_http_headers]',
+        'X-Workspace = "CODEX_WORKSPACE_KEY"'
+      ].join('\n')
+    )
+    const afterEnvChange = await discoverLocalMcpServers({
+      home: root,
+      sources: [{ id: 'codex', name: 'Codex', configPath: codexPath, format: 'codex-toml' }],
+      existingServers: [
+        {
+          name: 'secureApi',
+          type: 'streamableHttp',
+          baseUrl: 'https://api.example.com/v1',
+          reference: secureApi!.id
+        }
+      ]
+    })
+    expect(afterEnvChange.find((item) => item.name === 'secureApi')).toMatchObject({
+      status: 'available',
+      manualAuthEnvVars: ['CODEX_NEW_TOKEN', 'CODEX_WORKSPACE_KEY']
+    })
+    expect(afterEnvChange.find((item) => item.name === 'secureApi')?.id).not.toBe(secureApi!.id)
   })
 })
