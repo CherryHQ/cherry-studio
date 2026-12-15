@@ -751,6 +751,22 @@ describe('desktop Pi Durable connection', () => {
     await recovered.connection.close()
   })
 
+  it('releases workspace protection when the durable store cannot be probed', async () => {
+    const stores = join(directory, 'feature.agents.durable.stores')
+    writeFileSync(stores, 'not a directory')
+    const onStartupReleased = vi.fn()
+    try {
+      await expect(driver.connect({ ...input, onStartupReleased })).rejects.toThrow(
+        'Could not access the work session database'
+      )
+      expect(onStartupReleased).toHaveBeenCalledOnce()
+    } finally {
+      unlinkSync(stores)
+    }
+    const retry = await connect()
+    await retry.connection.close()
+  })
+
   it('does not detach or rebuild a healthy durable context when main-DB preparation fails with no such table', async () => {
     const first = await connect()
     await first.connection.send({ message: message('Remember the silver notebook') })
