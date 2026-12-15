@@ -3,12 +3,15 @@ import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataA
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { PropsWithChildren, ReactNode } from 'react'
+import { Activity } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
+import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { CherryUIMessage } from '@shared/data/types/message'
+import type { WorkspaceEnvironmentProgress } from '@shared/ipc/schemas/agent'
 
 import AgentChat from '../AgentChat'
 import { WORKSPACE_ENVIRONMENT_CANCELLED_CODE } from '../components/WorkspaceEnvironmentAction'
@@ -172,6 +175,7 @@ const bootstrap: AgentConversationBootstrap = {
 describe('AgentChat concurrent worktree provisioning guard', () => {
   beforeEach(async () => {
     vi.restoreAllMocks()
+    agentWorkspaceProvisioningService.reset()
     MockUseCacheUtils.resetMocks()
     MockUseDataApiUtils.resetMocks()
     mocks.sendMessage.mockReset().mockResolvedValue(true)
@@ -350,6 +354,428 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
     )
 
     resolveCreate?.({ ...baseSession, environmentId: 'env-1' })
+    expect(await pending).toBe(false)
+    expect(onEnvironmentSessionUpdated).not.toHaveBeenCalled()
+    expect(mocks.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('preserves active provisioning operation ownership, progress, and Cancel across Activity hide and reveal', async () => {
+    const createRequests: Array<{ operationId: string }> = []
+    let rejectCreate: ((error: unknown) => void) | undefined
+    const cancelRequests: Array<{ operationId: string }> = []
+    let progressHandler:
+      | ((payload: { operationId: string; progress: WorkspaceEnvironmentProgress }) => void)
+      | undefined
+
+    vi.spyOn(ipcApi, 'on').mockImplementation((event, callback) => {
+      if (event === 'agent.workspace.environment.progress') {
+        progressHandler = callback as typeof progressHandler
+      }
+      return () => {}
+    })
+
+    vi.spyOn(ipcApi, 'request').mockImplementation((route, input) => {
+      if (route === 'agent.workspace.environment.list_provisioners') {
+        return Promise.resolve([{ pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'New worktree' }]) as never
+      }
+      if (route === 'agent.workspace.environment.list_by_workspace') {
+        return Promise.resolve({ workspacePath: workspace.path, environments: [] }) as never
+      }
+      if (route === 'agent.workspace.environment.create_session') {
+        createRequests.push(input as { operationId: string })
+        return new Promise((_resolve, reject) => {
+          rejectCreate = reject
+        })
+      }
+      if (route === 'agent.workspace.environment.cancel') {
+        const payload = input as { operationId: string }
+        cancelRequests.push(payload)
+        rejectCreate?.(Object.assign(new Error('Cancelled'), { code: WORKSPACE_ENVIRONMENT_CANCELLED_CODE }))
+        return Promise.resolve(undefined) as never
+      }
+      return Promise.resolve(undefined) as never
+    })
+
+    const user = userEvent.setup()
+    const { rerender } = render(
+      <Activity mode="visible">
+        <AgentChat
+          conversationBootstrap={bootstrap}
+          onSessionWorkspaceChange={vi.fn()}
+          showResourceListControls={false}
+        />
+      </Activity>
+    )
+
+    await user.click(await screen.findByRole('checkbox', { name: 'New worktree' }))
+    await user.click(screen.getByTestId('composer-send'))
+    await waitFor(() => expect(createRequests).toHaveLength(1))
+
+    rerender(
+      <Activity mode="hidden">
+        <AgentChat
+          conversationBootstrap={bootstrap}
+          onSessionWorkspaceChange={vi.fn()}
+          showResourceListControls={false}
+        />
+      </Activity>
+    )
+
+    act(() => {
+      progressHandler?.({ operationId: createRequests[0].operationId, progress: { stageKey: 'stages.fetching' } })
+    })
+
+    rerender(
+      <Activity mode="visible">
+        <AgentChat
+          conversationBootstrap={bootstrap}
+          onSessionWorkspaceChange={vi.fn()}
+          showResourceListControls={false}
+        />
+      </Activity>
+    )
+
+    expect(await screen.findByText('stages.fetching')).toBeInTheDocument()
+    const cancelButton = await screen.findByRole('button', {
+      name: i18n.t('agent.session.derived_workspace.cancel')
+    })
+    expect(screen.getByTestId('composer-send')).toBeDisabled()
+
+    await user.click(cancelButton)
+
+    expect(cancelRequests).toEqual([{ operationId: createRequests[0].operationId }])
+    expect(mocks.sendMessage).not.toHaveBeenCalled()
+    await waitFor(() => expect(screen.getByTestId('composer-send')).toBeEnabled())
+  })
+
+  it('dispatches the submitted composer turn once when create_session completes while hidden in Activity', async () => {
+    let resolveCreate: ((value: unknown) => void) | undefined
+    const createRequests: Array<{ operationId: string }> = []
+    const updatedSession: AgentSessionEntity = {
+      ...baseSession,
+      environmentId: 'env-1',
+      environment: {
+        id: 'env-1',
+        workspaceId: workspace.id,
+        name: 'my-workspace (fix)',
+        path: '/tmp/worktrees/fix',
+        pluginId: 'vcs',
+        provisionerId: 'worktree',
+        releasedAt: null,
+        createdAt: timestamp,
+        updatedAt: timestamp
+      }
+    }
+    const onEnvironmentSessionUpdated = vi.fn()
+
+    vi.spyOn(ipcApi, 'request').mockImplementation((route, input) => {
+      if (route === 'agent.workspace.environment.list_provisioners') {
+        return Promise.resolve([{ pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'New worktree' }]) as never
+      }
+      if (route === 'agent.workspace.environment.list_by_workspace') {
+        return Promise.resolve({ workspacePath: workspace.path, environments: [] }) as never
+      }
+      if (route === 'agent.workspace.environment.create_session') {
+        createRequests.push(input as { operationId: string })
+        return new Promise((resolve) => {
+          resolveCreate = resolve
+        })
+      }
+      return Promise.resolve(undefined) as never
+    })
+
+    const user = userEvent.setup()
+    const { rerender } = render(
+      <Activity mode="visible">
+        <AgentChat
+          conversationBootstrap={bootstrap}
+          onSessionWorkspaceChange={vi.fn()}
+          onEnvironmentSessionUpdated={onEnvironmentSessionUpdated}
+          showResourceListControls={false}
+        />
+      </Activity>
+    )
+
+    await user.click(await screen.findByRole('checkbox', { name: 'New worktree' }))
+    await user.click(screen.getByTestId('composer-send'))
+    await waitFor(() => expect(createRequests).toHaveLength(1))
+
+    rerender(
+      <Activity mode="hidden">
+        <AgentChat
+          conversationBootstrap={bootstrap}
+          onSessionWorkspaceChange={vi.fn()}
+          onEnvironmentSessionUpdated={onEnvironmentSessionUpdated}
+          showResourceListControls={false}
+        />
+      </Activity>
+    )
+
+    await act(async () => {
+      resolveCreate?.(updatedSession)
+    })
+
+    expect(onEnvironmentSessionUpdated).toHaveBeenCalledTimes(1)
+    expect(onEnvironmentSessionUpdated).toHaveBeenCalledWith(updatedSession)
+    expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+    expect(mocks.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ text: 'From composer' }))
+
+    rerender(
+      <Activity mode="visible">
+        <AgentChat
+          conversationBootstrap={bootstrap}
+          onSessionWorkspaceChange={vi.fn()}
+          onEnvironmentSessionUpdated={onEnvironmentSessionUpdated}
+          showResourceListControls={false}
+        />
+      </Activity>
+    )
+
+    await waitFor(() => expect(screen.getByTestId('composer-send')).toBeEnabled())
+  })
+
+  it('routes a delayed sendAgentPrompt while hidden through the session worktree provisioner instead of bypassing into the original workspace', async () => {
+    const createRequests: Array<{ operationId: string }> = []
+    let resolveCreate: ((value: AgentSessionEntity) => void) | undefined
+    let rejectCreate: ((error: unknown) => void) | undefined
+    const onEnvironmentSessionUpdated = vi.fn()
+    const updatedSession: AgentSessionEntity = {
+      ...baseSession,
+      environmentId: 'env-1',
+      environment: {
+        id: 'env-1',
+        workspaceId: workspace.id,
+        name: 'my-workspace (autofix)',
+        path: '/tmp/worktrees/autofix',
+        pluginId: 'vcs',
+        provisionerId: 'worktree',
+        releasedAt: null,
+        createdAt: timestamp,
+        updatedAt: timestamp
+      }
+    }
+
+    vi.spyOn(ipcApi, 'request').mockImplementation((route, input) => {
+      if (route === 'agent.workspace.environment.list_provisioners') {
+        return Promise.resolve([{ pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'New worktree' }]) as never
+      }
+      if (route === 'agent.workspace.environment.list_by_workspace') {
+        return Promise.resolve({ workspacePath: workspace.path, environments: [] }) as never
+      }
+      if (route === 'agent.workspace.environment.create_session') {
+        createRequests.push(input as { operationId: string })
+        return new Promise<AgentSessionEntity>((resolve, reject) => {
+          resolveCreate = resolve
+          rejectCreate = reject
+        })
+      }
+      return Promise.resolve(undefined) as never
+    })
+
+    const user = userEvent.setup()
+    const { rerender } = render(
+      <Activity mode="visible">
+        <AgentChat
+          conversationBootstrap={bootstrap}
+          onSessionWorkspaceChange={vi.fn()}
+          onEnvironmentSessionUpdated={onEnvironmentSessionUpdated}
+          showResourceListControls={false}
+        />
+      </Activity>
+    )
+
+    await user.click(await screen.findByRole('checkbox', { name: 'New worktree' }))
+    const capturedSend = mocks.onSendAgentPrompt!
+
+    rerender(
+      <Activity mode="hidden">
+        <AgentChat
+          conversationBootstrap={bootstrap}
+          onSessionWorkspaceChange={vi.fn()}
+          onEnvironmentSessionUpdated={onEnvironmentSessionUpdated}
+          showResourceListControls={false}
+        />
+      </Activity>
+    )
+
+    let cancelledHidden!: Promise<boolean>
+    act(() => {
+      cancelledHidden = capturedSend('Autofix CI', { sessionId: 'session-1' })
+    })
+    await waitFor(() => expect(createRequests).toHaveLength(1))
+    expect(mocks.sendMessage).not.toHaveBeenCalled()
+
+    await act(async () => {
+      rejectCreate?.(Object.assign(new Error('Cancelled'), { code: WORKSPACE_ENVIRONMENT_CANCELLED_CODE }))
+    })
+    expect(await cancelledHidden).toBe(false)
+    expect(onEnvironmentSessionUpdated).not.toHaveBeenCalled()
+    expect(mocks.sendMessage).not.toHaveBeenCalled()
+
+    let pendingHidden!: Promise<boolean>
+    act(() => {
+      pendingHidden = capturedSend('Autofix CI', { sessionId: 'session-1' })
+    })
+    await waitFor(() => expect(createRequests).toHaveLength(2))
+    expect(mocks.sendMessage).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveCreate?.(updatedSession)
+    })
+
+    expect(await pendingHidden).toBe(true)
+    expect(onEnvironmentSessionUpdated).toHaveBeenCalledTimes(1)
+    expect(onEnvironmentSessionUpdated).toHaveBeenCalledWith(updatedSession)
+    expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+    expect(mocks.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ text: 'Autofix CI' }))
+  })
+
+  it('preserves active progress and Cancel across switching to another session and switching back', async () => {
+    const createRequests: Array<{ operationId: string }> = []
+    let rejectCreate: ((error: unknown) => void) | undefined
+    const cancelRequests: Array<{ operationId: string }> = []
+    let progressHandler:
+      | ((payload: { operationId: string; progress: WorkspaceEnvironmentProgress }) => void)
+      | undefined
+
+    vi.spyOn(ipcApi, 'on').mockImplementation((event, callback) => {
+      if (event === 'agent.workspace.environment.progress') {
+        progressHandler = callback as typeof progressHandler
+      }
+      return () => {}
+    })
+
+    vi.spyOn(ipcApi, 'request').mockImplementation((route, input) => {
+      if (route === 'agent.workspace.environment.list_provisioners') {
+        return Promise.resolve([{ pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'New worktree' }]) as never
+      }
+      if (route === 'agent.workspace.environment.list_by_workspace') {
+        return Promise.resolve({ workspacePath: workspace.path, environments: [] }) as never
+      }
+      if (route === 'agent.workspace.environment.create_session') {
+        createRequests.push(input as { operationId: string })
+        return new Promise((_resolve, reject) => {
+          rejectCreate = reject
+        })
+      }
+      if (route === 'agent.workspace.environment.cancel') {
+        const payload = input as { operationId: string }
+        cancelRequests.push(payload)
+        rejectCreate?.(Object.assign(new Error('Cancelled'), { code: WORKSPACE_ENVIRONMENT_CANCELLED_CODE }))
+        return Promise.resolve(undefined) as never
+      }
+      return Promise.resolve(undefined) as never
+    })
+
+    const user = userEvent.setup()
+    const { rerender } = render(
+      <AgentChat
+        conversationBootstrap={bootstrap}
+        onSessionWorkspaceChange={vi.fn()}
+        showResourceListControls={false}
+      />
+    )
+
+    await user.click(await screen.findByRole('checkbox', { name: 'New worktree' }))
+    await user.click(screen.getByTestId('composer-send'))
+    await waitFor(() => expect(createRequests).toHaveLength(1))
+
+    const otherBootstrap: AgentConversationBootstrap = {
+      ...bootstrap,
+      session: { ...baseSession, id: 'session-2', name: 'Other session' }
+    }
+    rerender(
+      <AgentChat
+        conversationBootstrap={otherBootstrap}
+        onSessionWorkspaceChange={vi.fn()}
+        showResourceListControls={false}
+      />
+    )
+
+    expect(screen.getByTestId('composer-send')).toBeEnabled()
+    expect(screen.queryByRole('button', { name: i18n.t('agent.session.derived_workspace.cancel') })).toBeNull()
+
+    act(() => {
+      progressHandler?.({ operationId: createRequests[0].operationId, progress: { stageKey: 'stages.preparing' } })
+    })
+
+    rerender(
+      <AgentChat
+        conversationBootstrap={bootstrap}
+        onSessionWorkspaceChange={vi.fn()}
+        showResourceListControls={false}
+      />
+    )
+
+    expect(await screen.findByText('stages.preparing')).toBeInTheDocument()
+    const cancelButton = await screen.findByRole('button', {
+      name: i18n.t('agent.session.derived_workspace.cancel')
+    })
+    expect(screen.getByTestId('composer-send')).toBeDisabled()
+
+    await user.click(cancelButton)
+    expect(cancelRequests).toEqual([{ operationId: createRequests[0].operationId }])
+    expect(mocks.sendMessage).not.toHaveBeenCalled()
+    await waitFor(() => expect(screen.getByTestId('composer-send')).toBeEnabled())
+  })
+
+  it('ignores stale create_session completion after replacing the session workspace', async () => {
+    let resolveCreate: ((value: unknown) => void) | undefined
+    const nextWorkspace = { ...workspace, id: 'workspace-2', name: 'Other workspace', path: '/projects/other' }
+    const onEnvironmentSessionUpdated = vi.fn()
+    mockUseQuery.mockImplementation((path, options) => {
+      const result = defaultQuery(path, options)
+      return path === '/agent-workspaces' ? { ...result, data: [workspace, nextWorkspace] } : result
+    })
+
+    vi.spyOn(ipcApi, 'request').mockImplementation((route) => {
+      if (route === 'agent.workspace.environment.list_provisioners') {
+        return Promise.resolve([{ pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'New worktree' }]) as never
+      }
+      if (route === 'agent.workspace.environment.list_by_workspace') {
+        return Promise.resolve({ workspacePath: workspace.path, environments: [] }) as never
+      }
+      if (route === 'agent.workspace.environment.create_session') {
+        return new Promise((resolve) => {
+          resolveCreate = resolve
+        })
+      }
+      return Promise.resolve(undefined) as never
+    })
+
+    const user = userEvent.setup()
+    const { rerender } = render(
+      <AgentChat
+        conversationBootstrap={bootstrap}
+        onSessionWorkspaceChange={vi.fn()}
+        onEnvironmentSessionUpdated={onEnvironmentSessionUpdated}
+        showResourceListControls={false}
+      />
+    )
+
+    await user.click(await screen.findByRole('checkbox', { name: 'New worktree' }))
+
+    let pending!: Promise<boolean>
+    act(() => {
+      pending = mocks.onSendAgentPrompt!('Fix CI')
+    })
+
+    const nextBootstrap: AgentConversationBootstrap = {
+      ...bootstrap,
+      session: { ...baseSession, workspaceId: nextWorkspace.id, workspace: nextWorkspace }
+    }
+    rerender(
+      <AgentChat
+        conversationBootstrap={nextBootstrap}
+        onSessionWorkspaceChange={vi.fn()}
+        onEnvironmentSessionUpdated={onEnvironmentSessionUpdated}
+        showResourceListControls={false}
+      />
+    )
+
+    await act(async () => {
+      resolveCreate?.({ ...baseSession, environmentId: 'env-1' })
+    })
     expect(await pending).toBe(false)
     expect(onEnvironmentSessionUpdated).not.toHaveBeenCalled()
     expect(mocks.sendMessage).not.toHaveBeenCalled()

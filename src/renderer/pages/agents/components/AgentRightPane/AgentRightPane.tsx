@@ -16,7 +16,7 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { type RegisteredSlotEntry, useUiPluginRegistrySnapshot } from '@cherrystudio/plugin-sdk/ui'
+import { PluginScopeProvider, type RegisteredSlotEntry, useUiPluginRegistrySnapshot } from '@cherrystudio/plugin-sdk/ui'
 import {
   agentRightPanelSlot,
   type AgentRightPanelSlotContribution,
@@ -83,6 +83,7 @@ import type { ResourceListRevealRequest } from '@renderer/components/chat/resour
 import ComposerFloatingCapsule from '@renderer/components/composer/ComposerFloatingCapsule'
 import { type DiffReviewTargetRequest, LazyDiffReviewPanel } from '@renderer/components/diff/LazyDiffReviewPanel'
 import type { DiffLineComment } from '@renderer/components/diff/StyledDiffView'
+import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { FilePreviewNavigationProvider, hasRenderedFilePreview } from '@renderer/components/FilePreview'
 import { usePluginRightPanelCapabilities } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import { letters, StreamStyleContext } from '@renderer/components/StreamText'
@@ -2311,6 +2312,10 @@ const AgentRightPaneViewport = memo(function AgentRightPaneViewport() {
   )
 })
 
+function PluginShortcutErrorFallback(): ReactNode {
+  return null
+}
+
 const PluginRightPanelShortcut = memo(function PluginRightPanelShortcut({
   entry
 }: {
@@ -2362,7 +2367,13 @@ const AgentRightPaneShortcuts = memo(function AgentRightPaneShortcuts({
         icon={<TerminalSquare className={cleanupWarning ? 'size-3.5 text-warning' : 'size-3.5'} />}
       />
       {pluginShortcuts.map((entry) => (
-        <PluginRightPanelShortcut key={`${entry.pluginId}:${entry.contribution.id}`} entry={entry} />
+        <ErrorBoundary
+          key={`${entry.pluginId}:${entry.contribution.id}`}
+          fallbackComponent={PluginShortcutErrorFallback}>
+          <PluginScopeProvider pluginId={entry.pluginId}>
+            <PluginRightPanelShortcut entry={entry} />
+          </PluginScopeProvider>
+        </ErrorBoundary>
       ))}
       <AgentSessionDetailsToggle>
         <AgentDetailsContent />
