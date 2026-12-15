@@ -1208,7 +1208,11 @@ describe('buildAgentParams provider resolution', () => {
 })
 
 describe('buildAgentParams standard model parameters', () => {
-  async function deepSeekRequestBody(apiModelId: string, customParameters: Model['customParameters']) {
+  async function deepSeekRequestBody(
+    apiModelId: string,
+    customParameters: Model['customParameters'],
+    reasoningEffort?: AiChatRequest['reasoningEffort']
+  ) {
     const requests: { url: string; body: unknown }[] = []
     const fetch: typeof globalThis.fetch = async (input, init) => {
       requests.push({ url: String(input), body: JSON.parse(String(init?.body)) })
@@ -1227,7 +1231,7 @@ describe('buildAgentParams standard model parameters', () => {
       credentialReceipt: { attribution: 'auth', method: 'api-key' }
     })
     const { sdkConfig, options } = await buildAgentParams({
-      request: { conversation: CONVERSATION },
+      request: { conversation: CONVERSATION, ...(reasoningEffort !== undefined && { reasoningEffort }) },
       signal: undefined,
       provider: makeProvider({
         id: 'deepseek',
@@ -1246,6 +1250,7 @@ describe('buildAgentParams standard model parameters', () => {
       prompt: 'hello',
       providerOptions: options.providerOptions
     })
+    expect(requests).toHaveLength(1)
     expect(requests[0].url).toBe('https://api.deepseek.com/v1/chat/completions')
     return requests[0].body
   }
@@ -1270,6 +1275,37 @@ describe('buildAgentParams standard model parameters', () => {
   it.each(['enabled', 'disabled'])('preserves DeepSeek custom thinking type %s', async (type) => {
     const body = await deepSeekRequestBody('deepseek-flash', [{ name: 'thinking', type: 'json', value: { type } }])
     expect(body).toHaveProperty('thinking', { type })
+  })
+
+  it.each(['', '  ', '\t\n', 'high'])(
+    'serializes DeepSeek namespace effort %j without sending blanks (#27849)',
+    async (value) => {
+      const body = await deepSeekRequestBody('deepseek-flash', [
+        { name: 'deepseek', type: 'json', value: JSON.stringify({ reasoningEffort: value }) }
+      ])
+      expect(body).not.toHaveProperty('reasoningEffort')
+      expect(body).not.toHaveProperty('deepseek')
+      if (value === 'high') expect(body).toHaveProperty('reasoning_effort', 'high')
+      else expect(body).not.toHaveProperty('reasoning_effort')
+    }
+  )
+
+  it('preserves DeepSeek namespace siblings without mutating the custom parameter', async () => {
+    const namespace = { reasoningEffort: '  ', logprobs: true }
+    const body = await deepSeekRequestBody('deepseek-flash', [{ name: 'deepseek', type: 'json', value: namespace }])
+    expect(body).toHaveProperty('logprobs', true)
+    expect(body).not.toHaveProperty('reasoning_effort')
+    expect(body).not.toHaveProperty('reasoningEffort')
+    expect(namespace).toEqual({ reasoningEffort: '  ', logprobs: true })
+  })
+
+  it('keeps the base effort when DeepSeek namespace effort is blank', async () => {
+    const body = await deepSeekRequestBody(
+      'deepseek-flash',
+      [{ name: 'deepseek', type: 'json', value: '{"reasoningEffort":"  "}' }],
+      'low'
+    )
+    expect(body).toHaveProperty('reasoning_effort', 'low')
   })
 
   it('keeps OpenAI store out of native Gemini requests while preserving custom Gemini fields', async () => {

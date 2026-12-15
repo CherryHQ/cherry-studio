@@ -265,11 +265,14 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     : model
   const customParameters = extractAiSdkStandardParams(getCustomParameters(model))
   if (runtimeProviderId === 'deepseek') {
-    // Raw body passthrough would restore malformed fields omitted by the SDK.
+    // Raw body passthrough and @ai-sdk/deepseek reject malformed custom thinking or blank effort.
     const { providerParams } = customParameters
-    const { reasoning_effort: effort, thinking } = providerParams
+    const { reasoning_effort: effort, thinking, deepseek } = providerParams
     if (typeof effort === 'string' && !effort.trim()) delete providerParams.reasoning_effort
     if (isPlainObject(thinking) && thinking.type === undefined) delete providerParams.thinking
+    if (isPlainObject(deepseek) && typeof deepseek.reasoningEffort === 'string' && !deepseek.reasoningEffort.trim()) {
+      providerParams.deepseek = omit(deepseek, ['reasoningEffort'])
+    }
   }
   customParameters.standardParams = filterStandardParams(customParameters.standardParams, model)
   const requestedMaxOutputTokens = resolveRequestedMaxOutputTokens(
