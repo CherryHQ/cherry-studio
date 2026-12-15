@@ -251,6 +251,80 @@ describe('EditModelDrawer', () => {
     expect(updateModelMock.mock.calls.map(([, , patch]) => patch.pricing.input.perMillionTokens)).toEqual([2, 2])
   })
 
+  const partialRates = {
+    input: { perMillionTokens: null, currency: CURRENCY.USD },
+    output: { perMillionTokens: 0, currency: CURRENCY.USD }
+  }
+  const partialModel = { ...modelWithFullPricing, pricing: partialRates }
+
+  it('distinguishes an unknown input price from a free output price', () => {
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={partialModel} />)
+
+    const input = screen.getByRole('textbox', { name: 'models.price.input' })
+    expect(input).not.toHaveAttribute('aria-valuenow')
+    expect(input).not.toHaveAttribute('aria-valuemin')
+    expect(input).toHaveAttribute('aria-invalid', 'false')
+    expect(input).toHaveAccessibleDescription('common.unknown')
+    expect(input).toHaveAttribute('placeholder', 'common.unknown')
+    expect(input).toHaveValue('')
+
+    const output = screen.getByRole('spinbutton', { name: 'models.price.output' })
+    expect(output).toHaveAttribute('aria-valuenow', '0')
+    expect(output).toHaveAttribute('aria-valuemin', '0')
+    expect(output).toHaveAttribute('aria-invalid', 'false')
+    expect(output).not.toHaveAccessibleDescription()
+    expect(output).toHaveValue('0')
+  })
+
+  it('updates price roles and descriptions when stepping, clearing and typing', async () => {
+    const user = userEvent.setup()
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={partialModel} />)
+
+    const input = screen.getByRole('textbox', { name: 'models.price.input' })
+    await user.click(input)
+    await user.keyboard('{ArrowUp}')
+    expect(input).toHaveFocus()
+    expect(input).toHaveRole('spinbutton')
+    expect(input).toHaveValue('0')
+    expect(input).toHaveAttribute('aria-valuenow', '0')
+    expect(input).not.toHaveAccessibleDescription()
+
+    const output = screen.getByRole('spinbutton', { name: 'models.price.output' })
+    await user.clear(output)
+    expect(output).toHaveRole('textbox')
+    expect(output).toHaveAccessibleDescription('common.unknown')
+    expect(output).not.toHaveAttribute('aria-valuenow')
+    await user.tab()
+    expect(updateModelMock.mock.lastCall?.[2].pricing.output.perMillionTokens).toBeNull()
+
+    await user.type(output, '2.5')
+    expect(output).toHaveRole('spinbutton')
+    expect(output).toHaveAttribute('aria-valuenow', '2.5')
+    expect(output).not.toHaveAccessibleDescription()
+  })
+
+  it.each(['saved', 'new'])('exposes unknown, free and fallback rates in a %s second tier', async (source) => {
+    const user = userEvent.setup()
+    const model =
+      source === 'saved'
+        ? makePricingModel({ inputTokenTiers: [{ minInputTokens: 100_000, ...partialRates }] })
+        : partialModel
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    if (source === 'new') await user.click(screen.getByRole('button', { name: 'models.price.add_tier' }))
+
+    const input = screen.getByRole('textbox', { name: 'models.price.input, tier 2' })
+    expect(input).toHaveAccessibleDescription('common.unknown')
+    expect(input).toHaveAttribute('aria-invalid', 'false')
+    expect(input).not.toHaveAttribute('aria-valuenow')
+    expect(screen.getByRole('spinbutton', { name: 'models.price.output, tier 2' })).toHaveAttribute(
+      'aria-valuenow',
+      '0'
+    )
+    for (const name of ['models.price.cache_read, tier 2', 'models.price.cache_write, tier 2']) {
+      expect(screen.getByRole('textbox', { name })).toHaveAccessibleDescription('models.price.use_input_price')
+    }
+  })
+
   it('keeps unentered token rates unknown and saves an explicit zero', async () => {
     const user = userEvent.setup()
     render(
@@ -803,7 +877,9 @@ describe('EditModelDrawer', () => {
 
     expect(minInputTokens).toHaveValue('0')
     expect(minInputTokens).toHaveAttribute('aria-invalid', 'true')
-    expect(screen.getByRole('alert')).toHaveTextContent('models.price.validation_min_input_tokens')
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent('models.price.validation_min_input_tokens')
+    expect(minInputTokens).toHaveAttribute('aria-describedby', alert.id)
     expect(updateModelMock).not.toHaveBeenCalled()
   })
 
