@@ -1,5 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { type ComponentProps, type MouseEvent, type ReactNode, useEffect, useState } from 'react'
+import { type ComponentProps, memo, type MouseEvent, type ReactNode, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -50,7 +50,7 @@ export function MarketplaceCategoryFilter({
   )
 }
 
-export function MarketplaceCard({
+export const MarketplaceCard = memo(function MarketplaceCard({
   name,
   description,
   icon,
@@ -85,7 +85,7 @@ export function MarketplaceCard({
       {action}
     </div>
   )
-}
+})
 
 export function MarketplaceCardAction({ className, ...props }: ComponentProps<typeof Button>) {
   return (
@@ -101,20 +101,29 @@ export function MarketplaceCardAction({ className, ...props }: ComponentProps<ty
 export function MarketplaceGrid<T extends { id: string }>({
   items,
   renderItem,
-  virtualized = false
+  virtualized = false,
+  resetScrollKey
 }: {
   items: readonly T[]
   renderItem: (item: T) => ReactNode
   virtualized?: boolean
+  resetScrollKey?: string
 }) {
   const [element, setElement] = useState<HTMLDivElement | null>(null)
   const [columns, setColumns] = useState(1)
   useEffect(() => {
     if (!element || !virtualized) return
+    setColumns(element.clientWidth >= 720 ? 2 : 1)
+    if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(([entry]) => setColumns(entry.contentRect.width >= 720 ? 2 : 1))
     observer.observe(element)
     return () => observer.disconnect()
   }, [element, virtualized])
+  useEffect(() => {
+    if (element && resetScrollKey !== undefined) {
+      element.scrollTo?.({ top: 0 })
+    }
+  }, [element, resetScrollKey])
   const rows = useVirtualizer({
     count: virtualized ? Math.ceil(items.length / columns) : 0,
     getScrollElement: () => element,
@@ -160,6 +169,152 @@ export function MarketplaceGrid<T extends { id: string }>({
           </div>
         ))}
       </div>
+    </ScrollArea>
+  )
+}
+
+type VirtualSectionRow<T> =
+  | { readonly type: 'heading'; readonly key: string; readonly title: string; readonly isFirstSection: boolean }
+  | { readonly type: 'row'; readonly key: string; readonly items: readonly T[]; readonly isLastInSection: boolean }
+
+export function MarketplaceVirtualSections<T extends { id: string }>({
+  sections,
+  renderItem,
+  resetScrollKey,
+  header
+}: {
+  sections: ReadonlyArray<{ readonly key: string; readonly title?: string; readonly items: readonly T[] }>
+  renderItem: (item: T) => ReactNode
+  resetScrollKey?: string
+  header?: ReactNode
+}) {
+  const [element, setElement] = useState<HTMLDivElement | null>(null)
+  const [viewportSize, setViewportSize] = useState({ height: 0, columns: 1 })
+  const columns = viewportSize.columns
+  const isVirtualized = viewportSize.height > 0
+
+  useEffect(() => {
+    if (!element) return
+    const updateSize = (width: number, height: number) => {
+      const nextColumns = width >= 720 ? 2 : 1
+      setViewportSize((prev) =>
+        prev.height === height && prev.columns === nextColumns ? prev : { height, columns: nextColumns }
+      )
+    }
+    updateSize(element.clientWidth, element.clientHeight)
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => {
+      updateSize(entry.contentRect.width, entry.contentRect.height)
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [element])
+
+  useEffect(() => {
+    if (element && resetScrollKey !== undefined) {
+      element.scrollTo?.({ top: 0 })
+    }
+  }, [element, resetScrollKey])
+
+  const virtualRows = useMemo<VirtualSectionRow<T>[]>(() => {
+    const rows: VirtualSectionRow<T>[] = []
+    sections.forEach((section, sectionIndex) => {
+      if (section.title) {
+        rows.push({
+          type: 'heading',
+          key: `heading:${section.key}`,
+          title: section.title,
+          isFirstSection: sectionIndex === 0
+        })
+      }
+      for (let i = 0; i < section.items.length; i += columns) {
+        rows.push({
+          type: 'row',
+          key: `row:${section.key}:${section.items[i].id}`,
+          items: section.items.slice(i, i + columns),
+          isLastInSection: i + columns >= section.items.length
+        })
+      }
+    })
+    return rows
+  }, [columns, sections])
+
+  const rowVirtualizer = useVirtualizer({
+    count: isVirtualized ? virtualRows.length : 0,
+    getScrollElement: () => element,
+    estimateSize: (index) => (virtualRows[index]?.type === 'heading' ? 40 : 88),
+    getItemKey: (index) => virtualRows[index].key,
+    overscan: 5,
+    enabled: isVirtualized
+  })
+
+  return (
+    <ScrollArea
+      viewportProps={{ ref: setElement }}
+      className="-mt-[3px] -ml-[3px] min-h-0 flex-1"
+      contentProps={{ className: 'pt-[3px] pr-5 pb-4 pl-[3px]' }}
+      data-testid="marketplace-virtual-sections">
+      {header}
+      {virtualRows.length > 0 ? (
+        isVirtualized ? (
+          <div style={{ height: rowVirtualizer.getTotalSize(), position: 'relative' }}>
+            {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+              const entry = virtualRows[virtualRow.index]
+              if (!entry) return null
+              if (entry.type === 'heading') {
+                return (
+                  <div
+                    key={virtualRow.key}
+                    ref={rowVirtualizer.measureElement}
+                    data-index={virtualRow.index}
+                    className="absolute top-0 left-0 w-full"
+                    style={{ transform: `translateY(${virtualRow.start}px)` }}>
+                    <h2 className={cn('pb-3 text-sm font-medium', !entry.isFirstSection && 'pt-7')}>{entry.title}</h2>
+                  </div>
+                )
+              }
+              return (
+                <div
+                  key={virtualRow.key}
+                  ref={rowVirtualizer.measureElement}
+                  data-index={virtualRow.index}
+                  className={cn('absolute top-0 left-0 grid w-full gap-4', entry.isLastInSection ? 'pb-0' : 'pb-2')}
+                  style={{
+                    transform: `translateY(${virtualRow.start}px)`,
+                    gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`
+                  }}>
+                  {entry.items.map((item) => (
+                    <div key={item.id} className="min-w-0">
+                      {renderItem(item)}
+                    </div>
+                  ))}
+                </div>
+              )
+            })}
+          </div>
+        ) : (
+          <div>
+            {virtualRows.slice(0, 20).map((entry) =>
+              entry.type === 'heading' ? (
+                <h2 key={entry.key} className={cn('pb-3 text-sm font-medium', !entry.isFirstSection && 'pt-7')}>
+                  {entry.title}
+                </h2>
+              ) : (
+                <div
+                  key={entry.key}
+                  className={cn('grid w-full gap-4', entry.isLastInSection ? 'pb-0' : 'pb-2')}
+                  style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+                  {entry.items.map((item) => (
+                    <div key={item.id} className="min-w-0">
+                      {renderItem(item)}
+                    </div>
+                  ))}
+                </div>
+              )
+            )}
+          </div>
+        )
+      ) : null}
     </ScrollArea>
   )
 }

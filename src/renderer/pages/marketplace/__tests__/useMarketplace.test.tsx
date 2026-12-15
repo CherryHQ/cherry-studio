@@ -529,3 +529,98 @@ it('blocks uninstall when plugin ownership is unresolved due to loading, errored
       .mock.calls.filter(([route]) => route === 'plugin.uninstall' || route === 'skill.uninstall')
   ).toEqual([])
 })
+
+it('resolves installedMembers accurately via indexed lookups when membersKnown is false', () => {
+  const feedUrl = 'https://example.com/team-feed.json'
+  const unknownCurated: MarketplaceSkill = {
+    ...skill,
+    id: 'curated-pack',
+    membersKnown: false,
+    members: []
+  }
+  const unknownSub: MarketplaceSkill = {
+    ...skill,
+    id: 'sub-pack',
+    membersKnown: false,
+    members: [],
+    subscription: { sourceId: 'team', url: feedUrl, kind: 'zip' }
+  }
+  const unrelatedSub: MarketplaceSkill = {
+    ...skill,
+    id: 'other-sub-pack',
+    membersKnown: false,
+    members: [],
+    subscription: { sourceId: 'other', url: 'https://example.com/other.json', kind: 'zip' }
+  }
+
+  const installedRows: InstalledSkill[] = [
+    ...Array.from({ length: 20 }, (_, i) => ({
+      id: `noise-${i}`,
+      name: `Noise ${i}`,
+      description: null,
+      folderName: `noise-${i}`,
+      source: 'plugin' as const,
+      sourceUrl: `https://example.com/noise/${i}`,
+      sourcePluginId: `noise-plugin-${i}`,
+      namespace: `noise:ns-${i}`,
+      author: null,
+      version: '1.0.0',
+      sourceTags: [],
+      contentHash: `hn-${i}`,
+      isGlobalEnabled: true,
+      mirrorEnabled: true,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      isEnabled: false
+    })),
+    {
+      id: 'curated-member-1',
+      name: 'Curated One',
+      description: null,
+      folderName: 'cherryin-curated-pack--one',
+      source: 'plugin',
+      sourceUrl: marketplaceSkillSource('curated-pack', 'one'),
+      sourcePluginId: 'cherryin-curated-pack',
+      namespace: 'cherryin:curated-pack',
+      author: null,
+      version: '1.0.0',
+      sourceTags: [],
+      contentHash: 'hc1',
+      isGlobalEnabled: true,
+      mirrorEnabled: true,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      isEnabled: false
+    },
+    {
+      id: 'sub-member-1',
+      name: 'Sub One',
+      description: null,
+      folderName: 'sub-one',
+      source: 'plugin',
+      sourceUrl: `${feedUrl}#skills%2Fsub-one`,
+      sourcePluginId: 'sub-plugin',
+      namespace: 'sub:team',
+      author: null,
+      version: '1.0.0',
+      sourceTags: [],
+      contentHash: 'hs1',
+      isGlobalEnabled: true,
+      mirrorEnabled: true,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      isEnabled: false
+    }
+  ]
+
+  MockUseDataApiUtils.mockQueryData('/skills', installedRows)
+  const { result } = renderHook(() => useMarketplace(null, false), { wrapper })
+
+  expect(result.current.installedMembers(unknownCurated)).toEqual([
+    { path: 'one', name: 'Curated One', skillId: 'curated-member-1', sourcePluginId: 'cherryin-curated-pack' }
+  ])
+  expect(result.current.installedMembers(unknownSub)).toEqual([
+    { path: 'skills/sub-one', name: 'Sub One', skillId: 'sub-member-1', sourcePluginId: 'sub-plugin' }
+  ])
+  expect(result.current.installedMembers(unrelatedSub)).toEqual([])
+})
