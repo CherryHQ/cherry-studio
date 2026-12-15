@@ -40,6 +40,7 @@ export const UpdatePaintingSchema = z
     providerId: TrimmedStringSchema.optional(),
     modelId: OptionalNullableTrimmedStringSchema.optional(),
     prompt: z.string().optional(),
+    requestedSize: TrimmedStringSchema.optional(),
     files: PaintingFilesSchema.optional()
   })
   .strict()

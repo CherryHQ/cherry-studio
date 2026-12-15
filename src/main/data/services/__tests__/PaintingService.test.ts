@@ -1,8 +1,11 @@
+import { resolve } from 'node:path'
+
 import { setupTestDatabase } from '@test-helpers/db'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { asc, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { applyMigrations } from '@data/db/applyMigrations'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { paintingFileRefTable } from '@data/db/schemas/fileRelations'
 import { paintingTable } from '@data/db/schemas/painting'
@@ -210,6 +213,22 @@ describe('PaintingService', () => {
   })
 
   describe('file refs', () => {
+    it('preserves the requested size and file refs across a prompt-only save', async () => {
+      const output = '019606a0-0000-7000-8000-00000000c101'
+      const input = '019606a0-0000-7000-8000-00000000c102'
+      await seedFileEntry(output)
+      await seedFileEntry(input)
+      const { id } = paintingService.create(p({ providerId: 'openai', prompt: 'landscape' }))
+      const receipt = { requestedSize: '1792x1024', files: { output: [output], input: [input] } }
+      paintingService.update(id, receipt)
+      expect(paintingService.getById(id)).toMatchObject(receipt)
+      paintingService.update(id, { prompt: 'edited' })
+      expect(dbh.db.select().from(paintingTable).where(eq(paintingTable.id, id)).get()?.requestedSize).toBe('1792x1024')
+      expect(paintingService.list({ limit: 20 }).items).toEqual([
+        expect.objectContaining({ id, ...receipt, prompt: 'edited' })
+      ])
+    })
+
     it('creates painting_file_ref rows for output and input files', async () => {
       const outputId = '019606a0-0000-7000-8000-00000000c101'
       const inputId = '019606a0-0000-7000-8000-00000000c102'
@@ -557,5 +576,25 @@ describe('PaintingService', () => {
 
       expect(paintingService.purgeExpiredTx(dbh.db, cutoff, 1)).toEqual([])
     })
+  })
+})
+
+describe('painting requested size migration (0057)', () => {
+  const dbh = setupTestDatabase({ beforeMigration: '0057_painting_requested_size' })
+
+  it('upgrades existing paintings without inventing a requested size or losing references', () => {
+    dbh.sqlite.exec(`
+      INSERT INTO painting (id, provider_id, prompt, order_key, created_at, updated_at)
+      VALUES ('legacy', 'openai', 'landscape', 'a0', 1, 1);
+      INSERT INTO file_entry (id, origin, name, ext, size, created_at, updated_at)
+      VALUES ('in', 'internal', 'source', 'png', 1, 1, 1), ('out', 'internal', 'result', 'png', 1, 1, 1);
+      INSERT INTO painting_file_ref (id, source_id, file_entry_id, role, created_at, updated_at)
+      VALUES ('ref1', 'legacy', 'in', 'input', 1, 1), ('ref2', 'legacy', 'out', 'output', 1, 1);
+    `)
+    applyMigrations(dbh.db, resolve('migrations/sqlite-drizzle'))
+    expect(dbh.db.select().from(paintingTable).get()?.requestedSize).toBeNull()
+    const painting = paintingService.getById('legacy')
+    expect(painting.requestedSize).toBeUndefined()
+    expect(painting.files).toEqual({ input: ['in'], output: ['out'] })
   })
 })

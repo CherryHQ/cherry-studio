@@ -63,7 +63,7 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
       const base: PaintingData = { ...painting, inputFiles }
       const shouldCreate = hasOutput(base) || !base.persistedAt
       const targetPainting: PaintingData = shouldCreate
-        ? { ...base, id: uuid(), files: hasOutput(base) ? [] : base.files }
+        ? { ...base, id: uuid(), files: hasOutput(base) ? [] : base.files, requestedSize: undefined }
         : { ...base }
 
       try {
@@ -95,21 +95,23 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
       onPrepared()
 
       try {
-        const generatedFiles = await paintingGenerate({
+        const { files, requestedSize } = await paintingGenerate({
           painting: targetPainting,
           provider,
           tab: 'default',
           abortController: controller
         })
         await updatePainting(targetPainting.id, {
+          requestedSize,
           files: {
-            output: generatedFiles.map((file) => file.id),
+            output: files.map((file) => file.id),
             input: targetPainting.inputFiles?.map((entry) => entry.id) ?? []
           }
         })
         cacheService.set(cacheKey, null)
         applyIfVisible(targetPainting.id, {
-          files: generatedFiles,
+          files,
+          requestedSize,
           generationStatus: null,
           generationTaskId: null,
           generationError: null,
