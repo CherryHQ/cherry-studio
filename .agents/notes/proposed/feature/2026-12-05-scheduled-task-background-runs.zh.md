@@ -14,12 +14,13 @@ Status: proposed
 4. **运行不可审计。** 运行历史由 `job` 行派生，终态 GC 会在七天后删除它们（[JobManager.ts](../../../../src/main/core/job/JobManager.ts) 的 `GC_TERMINAL_TTL_MS`）。智能体任务使用 `skip-missed` 补跑策略（[AgentJobsService.ts](../../../../src/main/ai/agents/AgentJobsService.ts)），且 `agent.task` handler 没有实现 `onMissed`，所以 Cherry Studio 未运行期间错过的触发不留任何记录。熔断暂停只存在于调度元数据里。
 5. **智能体读不到运行历史。** `cron` 工具只提供 `add`、`update`、`list` 和 `remove`（[cherryAutonomyTools.ts](../../../../src/main/ai/mcp/servers/cherryAutonomyTools.ts)），被问到任务为何没有运行时，智能体无处可查。
 6. **心跳是一个隐藏的定时任务，结果无处可去。** 智能体的心跳是一个 `agent.task` 计划，由 [heartbeatSchedule.ts](../../../../src/main/ai/agents/heartbeatSchedule.ts) 根据智能体的 `heartbeat_*` 设置生成，并以一个保留 prompt 识别。每次触发都从智能体数据目录读取 `heartbeat.md`，在隔离的后台会话中运行。这个计划没有频道收件人，而 `notify` 只在有收件人时挂载，所以心跳框定语要求使用的 `notify` 并不存在。用户唯一能看到的痕迹是一条以内部计划名为标题的任务结果通知，任务页还打不开它的目标。任务列表、远程 Task API、智能体统计和运行审计都各自为它开了例外。这个概念随 CherryClaw（#13359）从 OpenClaw 引入；在 OpenClaw 中，心跳在主会话中运行，并提醒最近使用的频道，而 OpenClaw 2026.11.13 已把它退役为普通的自动化任务。
+7. **任务不能向用户已有的对话报告。** 使用已有会话的任务只能沿用第一次触发创建的对话。想更换只能关掉再打开该选项，而且仍然选不了目标（#21190，[会话选择器](2026-11-13-scheduled-task-session-picker.md)）。
 
 ## Proposal
 
 ### 范围
 
-本 Spec 确定技术契约：运行在哪里执行、从什么上下文开始、如何以概要和报告结束、报告如何进入对话、重叠处理、工作区共享、进入列表的资格、运行审计，以及智能体的查询入口。呈现和策略遵循 #27567 中的产品方向：选项文案（「使用已有会话」和「新建会话」）、报告标记、侧边栏状态位、取代现有任务页的管理页、通知策略、用户如何切换选项、报告对话的清理，以及删除交互。本 Spec 只写明契约需要它们提供什么。本 Spec 同时下线智能体心跳（§9）。
+本 Spec 确定技术契约：运行在哪里执行、从什么上下文开始、如何以概要和报告结束、报告如何进入对话、重叠处理、工作区共享、进入列表的资格、运行审计，以及智能体的查询入口。本 Spec 还确定任务如何绑定用户选择的对话（§10，#21190），以及管理页和绑定的对话如何显示任务（§11）。视觉设计和策略遵循 #27567 中的产品方向：选项文案（「使用已有会话」和「新建会话」）、报告标记、侧边栏状态位、取代现有任务页的管理页、通知策略、用户如何切换选项、报告对话的清理，以及删除交互。本 Spec 同时下线智能体心跳（§9）。
 
 ### 1. 每次触发都在后台会话中运行
 
@@ -31,8 +32,9 @@ Status: proposed
 | 使用已有会话 | 开启 `reuseSession`；通过 `taskId` 和 `isTaskReuseTarget` 绑定的对话 | 绑定对话的一个 fork（§2） | 绑定的对话 |
 | 新建会话 | 关闭 `reuseSession` | 空上下文 | 为这份报告新建的对话（§4） |
 
-- 存储和开关保持不变。绑定的对话丢失时，沿用现有的重新绑定行为和[会话选择器](2026-11-13-scheduled-task-session-picker.md)的规则。
+- 存储和开关保持不变。绑定的对话由用户选择，或由第一次运行创建（§10）。绑定的对话丢失时，沿用现有的重新绑定行为：下一次运行创建并绑定一个新对话。
 - 频道订阅者收到的是接收方智能体的转述回复（§4），从不收到报告或运行的流式输出，因此频道消息要等转述轮回复后才发出。没有报告的运行不向频道发送任何内容。现有的 `[Task failed]` 通知不变。
+- 运行从不等待用户确认。运行无人值守，每个工具调用都按现在的无人值守规则决定（[runAgentTask.ts](../../../../src/main/ai/agents/runAgentTask.ts) 中的 `autoApproveHeadlessTools`）。
 
 ### 2. 使用已有会话：fork 绑定的对话
 
@@ -103,7 +105,7 @@ Status: proposed
 
 - 写入点：在入队、开始、结束和转述时按 `jobId` upsert。`onMissed` 在每次启动补跑检测时写一行 `missed`，带上 `missedCount`（错过的触发时间个数）和 `lastFireAt`，且不执行任何运行。启动时，一次对账会用尚存的 job 行修复丢失了终态写入的行。
 - 保留期：审计行保留 180 天。已完成运行的会话在报告被接受投递、或运行以无报告结束后，立即通过现有的永久删除会话路径删除。投递位于接收方对话中，只以软引用记录发送方（[agentSessionMessage.ts](../../../../src/main/data/db/schemas/agentSessionMessage.ts) 的 `deliverySenderSessionId`），因此删除后仍然存在。未完成运行的会话（包括失败、超时、中断和取消）保留 7 天，以便从运行记录排查失败，之后以同样方式删除。报告为 `undelivered` 的已完成运行，其会话同样处理。审计行保留并清空 `runSessionId`。删除运行会话从不删除仍被其他会话引用的工作区（§6），保留期清理也从不删除绑定对话或报告对话。与回收站清除一样，删除运行会话会释放不再被其他会话使用的工作区环境，因为没有人会被询问。崩溃后重放的运行会删除被它替换的运行会话。由 `AgentJobsService` 拥有的周期清理以有界批次执行 7 天和 180 天的限制，并删除因崩溃而没能立即删除的已完成运行会话。这些数值是常量，#27567 可以调整。
-- 删除任务会删除其审计行，并永久删除其运行会话，仍在其中运行的工作会被中止。报告对话属于用户，予以保留。绑定的对话沿用现在的归档行为，直到 #27567 另作决定；任务不再复用的对话已不属于该任务（§6），予以保留。
+- 删除任务会删除其审计行，并永久删除其运行会话，仍在其中运行的工作会被中止。报告对话属于用户，予以保留。绑定的对话同样保留，它可能是用户原有的对话（§10）：删除任务只解除绑定，不关闭该对话，它作为普通对话保留。升级前每次运行新建的对话随任务移入回收站。任务不再复用的对话已不属于该任务（§6），予以保留。
 - 读模型的消费方改为读审计表：桌面端任务日志端点、远程 Task API 的运行列表（`agentTaskQueries.ts`）和运行通知（`agentTaskNotification.ts`）。新增状态不得破坏现有远程客户端；远程映射要保持已发布 schema 的兼容。跳过或合并的运行映射为结果为 skipped 的已完成运行，中断的运行映射为失败。已完成运行的结果指向接收其报告的对话。错过的触发从未运行，因此在协议能描述它之前，远程运行列表不包含它。
 
 ### 8. 智能体查询入口
@@ -124,7 +126,32 @@ Status: proposed
 - `heartbeat.md` 留在磁盘上，不再被读取。已存储的 `heartbeat_*` 键被忽略。
 - 「使用已有会话」选项正符合心跳的本意：运行从对话的上下文开始，报告进入同一个对话，而不是每次各建一个。与任何未选择对话就创建的「使用已有会话」任务一样，第一次运行时创建绑定对话。
 
-### 10. 升级
+### 10. 绑定用户选择的对话
+
+- 在「使用已有会话」选项下，任务表单列出该智能体仍存在的对话，标出已被其他任务使用的对话，默认由第一次运行创建对话。这实现了 #21190 的[会话选择器](2026-11-13-scheduled-task-session-picker.md)。
+- 任务命令接受 `reuseSessionId`。所选对话必须是该任务所属智能体仍存在、且没有被其他任务使用的对话；否则命令失败，若被其他任务占用则报出该任务的名字。绑定在一个写事务中把任务的 `taskId` 关联从当前对话移到所选对话，任务改用该对话的工作区。传 `null` 解除绑定，下一次运行会创建对话；更新时不带 `reuseSessionId` 则保持绑定不变。
+- `cron` 工具的 `add` 带 `reuse_session` 时，若调用方智能体所在的对话没有被其他任务使用，就绑定该对话，使报告回到设置任务的地方。
+- 绑定丢失从不会让触发失败（§1）。任务照常报告，新对话出现在智能体的列表里。
+- 从对话列表或历史记录归档或永久删除绑定的对话时，会询问是否同时删除它的任务，默认不勾选。任务在对话之后删除，效果与在管理页删除相同；恢复对话时只恢复对话本身。批量删除、删除工作目录分组和删除智能体时不会询问。
+- 撤销归档或从回收站恢复对话时，不恢复它的绑定。任务保留的话，由用户在任务表单中重新绑定该对话。
+
+### 11. 管理页与绑定的对话
+
+视觉设计和文案遵循 #27567。本节确定界面显示什么，以及背后的读取接口。
+
+- 定时任务页面改为管理页。默认视图「最近运行」先列出即将到来的触发，再按从新到旧列出所有任务的运行，可筛选为全部运行、有报告的运行，或失败和错过的运行。任务视图列出该任务的运行。页面不嵌入对话：运行在「工作」里打开其报告所在的报告标记处，保留的运行会话在运行过程弹窗中打开。
+- 已转述的报告在其任务结果通知未读时即为未读。读过或清除该通知，或打开接收该报告的对话，都会把它标为已读。除此之外不存储其他未读状态。
+- 绑定的对话显示其任务的状态。它在列表中的那一行以进行中的运行、「已暂停」、「已结束」或下一次运行时间结尾；该行自身的待审批、正在回复或出错状态优先显示，未读的行保留任务状态并显示未读点。对话顶栏可打开该任务。输入框上方提示排队或进行中的运行，任务暂停时提供管理任务的入口。
+- 运行从不等待用户（§1），因此两处界面都没有 #27567 草图中的「待确认」状态。
+
+| 读取接口 | 返回内容 |
+|---|---|
+| `GET /agent-task-runs` | 跨任务或单个任务的审计行，从新到旧分页，每行带任务名、智能体、报告状态、接收报告的对话和消息，以及未读标记 |
+| `GET /agent-task-runs/attention` | 每个任务的未读报告数，以及排队或进行中的运行及其开始时间 |
+| `GET /agent-task-runs/:runId/process` | 运行记录所指运行会话中的回复和工具调用。会话接口不提供后台会话 |
+| `GET /agent-task-conversations` | 绑定了对话的任务 |
+
+### 12. 升级
 
 - 任务不需要迁移选项：开启 `reuseSession` 的任务使用已有会话，未开启的任务使用新建会话。心跳按 §9 转换。
 - 一个追加的迁移创建 `agent_task_run`。启动对账会用 GC 后尚存的 job 行回填审计行；更早的历史无法恢复。
@@ -141,10 +168,10 @@ Status: proposed
 ### 与现有笔记和工作的关系
 
 - 满足 #25687 决策（2026-11-28，单一对话、隔离上下文）的两半：每个结果都到达同一个对话，且没有任何运行带上之前运行的过程。PR #26640 以另一种机制实现该决策；最终采用哪一种需要在 #25687 上定下来。
-- 部分取代[定时任务页面](2026-10-31-scheduled-tasks-page.md)：其“任务对话不出现在普通智能体列表中”的规则不再适用于绑定对话和报告对话，其心跳排除规则随心跳一同终止。#27567 把该页面改为管理页。
+- 部分取代[定时任务页面](2026-10-31-scheduled-tasks-page.md)：其“任务对话不出现在普通智能体列表中”的规则不再适用于绑定对话和报告对话，其心跳排除规则随心跳一同终止，该页面改为不嵌入对话的管理页（§11）。
 - 部分取代[远程 Task API](2026-11-12-remote-task-api.md)：运行列表读取运行审计，已完成运行指向其报告对话，心跳排除规则随心跳一同终止。
 - 跟随 OpenClaw：它在 2026.11.13 中把心跳退役为普通的自动化任务。Cherry 的心跳随 CherryClaw（#13359）源自这一设计。
-- 与[会话选择器](2026-11-13-scheduled-task-session-picker.md)保持兼容：选择器仍是选择绑定对话的方式。
+- 实现[会话选择器](2026-11-13-scheduled-task-session-picker.md)（§10）并部分取代它：绑定丢失时由下一次运行替换，而不是让触发失败（其 AC3）；其上下文增长警告（其 AC5）随之去掉，因为运行不再把过程写进对话。
 - 建立在[智能体历史操作边界](../architecture/2026-11-08-agent-history-operation-boundaries.md)的 fork 边界之上，并新增一种共享而非复制源工作区的 fork 目标。
 - 使 PR #19747（为逐次运行会话分组）的现有形态失去意义。
 - 运行会话是没有对话成员身份的纯执行会话，与 #20635 的方向一致。
@@ -158,12 +185,18 @@ Status: proposed
 | `src/main/ai/runtime/claudeCode/`、`packages/agent-runtime-codex/`、`src/main/ai/runtime/piDurable/` | 为运行结果提供回合结束时的输出 schema |
 | `src/main/ai/agentSession/fork/AgentSessionForkOperations.ts`、`src/main/data/services/AgentSessionForkService.ts` | fork 到引用源工作区的、归属任务的后台会话 |
 | `src/main/ai/agentSession/AgentSessionDeliveryService.ts`、`src/main/data/services/AgentSessionMessageService.ts` | 定时运行信封判别字段；向任务订阅的频道流式输出的转述轮；引用运行工作区的报告对话 |
-| `src/main/data/services/AgentSessionService.ts`、`src/main/ai/agents/AgentLifecycleService.ts` | 共享的系统工作区引用；感知引用的归档与清除；`ordinaryConversationFilter` 放行复用目标 |
+| `src/main/data/services/AgentSessionService.ts`、`src/main/ai/agents/AgentLifecycleService.ts` | 共享的系统工作区引用；感知引用的归档与清除；`ordinaryConversationFilter` 放行复用目标；所选对话的绑定事实；删除任务时保留绑定的对话 |
 | `src/main/data/db/schemas/`、`migrations/sqlite-drizzle/` | `agent_task_run` 表与追加的迁移 |
-| `src/main/data/services/AgentTaskService.ts` | 基于审计的运行读模型；删除；暂停原因 |
-| `src/main/data/services/AgentTaskRunService.ts` | 审计写入；可释放与已过期运行的查询；智能体的运行分页 |
-| `src/main/ai/mcp/servers/cherryAutonomyTools.ts` | `cron` 的 `runs` 动作与暂停原因 |
-| `src/main/ai/agents/AgentJobsService.ts` | `releaseRunSession`；注册每日保留期任务 |
+| `src/main/data/services/AgentTaskService.ts` | 基于审计的运行读模型；删除；暂停原因；绑定了对话的任务 |
+| `src/main/data/services/AgentTaskRunService.ts` | 审计写入；可释放与已过期运行的查询；智能体的运行分页；跨任务运行、关注项与运行过程的读取 |
+| `src/main/ai/mcp/servers/cherryAutonomyTools.ts` | `cron` 的 `runs` 动作与暂停原因；`add` 绑定调用方所在的对话 |
+| `src/main/ai/agents/AgentJobsService.ts` | `releaseRunSession`；注册每日保留期任务；绑定所选对话 |
+| `src/main/data/services/NotificationRecordService.ts` | 打开对话时把其中报告的任务结果通知标为已读 |
+| `src/main/data/api/handlers/agents.ts`、`src/shared/data/api/schemas/agents.ts`、`src/shared/ipc/schemas/ai.ts` | 管理页读取接口；任务命令的 `reuseSessionId` |
+| `src/renderer/components/ScheduledTask/TaskFormDialog.tsx` | 两个会话选项与对话选择 |
+| `src/renderer/components/ScheduledTask/BoundConversationDelete.tsx`、`src/renderer/components/chat/DeleteConversationOwnerConfirmDialog.tsx`、`src/renderer/pages/agents/components/sessions/Sessions.tsx`、`src/renderer/components/history/AgentHistoryRecords.tsx` | 删除对话时询问是否同时删除绑定的任务 |
+| `src/renderer/pages/agents/ScheduledTasksPage.tsx`、`src/renderer/pages/agents/components/ScheduledTask*.tsx`、`src/renderer/hooks/agent/useTaskRuns.ts` | 管理页、运行过程弹窗，以及绑定对话的任务状态 |
+| `src/renderer/pages/agents/components/sessions/SessionItem.tsx`、`src/renderer/pages/agents/AgentChat.tsx`、`src/renderer/components/chat/messages/frame/MessageFrame.tsx` | 对话行、顶栏和输入框上方的任务状态；报告标记 |
 | `src/main/ai/agents/agentTaskRunRetentionJobHandler.ts` | 以有界批次执行保留期清理 |
 | `src/main/services/remoteAccess/agentTaskQueries.ts`、`src/main/ai/agents/agentTaskNotification.ts` | 从审计表读取运行 |
 | `src/main/ai/agents/heartbeatConversion.ts` | 启动时把心跳计划转换为任务 |
@@ -192,6 +225,14 @@ Status: proposed
 | 把心跳转换为「新建会话」任务 | 高频检查会为每份报告新建一个对话，且其运行失去对话上下文 |
 | 转换后的任务继续读取 `heartbeat.md` | 为一个用途引入基于文件的 prompt；清单移入任务表单本来就能编辑的 prompt |
 | 像 OpenClaw 的 `skipIfScratchEmpty` 那样，清单为空就跳过运行 | 转换出的 prompt 从不为空，而任务也不读取可能变空的文件 |
+| 让运行等待用户确认，显示为「待确认」（#27567） | 定时运行本应在无人看着时完成，而现在的无人值守规则已经决定每个调用；等待中的运行会一直占着并发槽位，直到用户回来 |
+| 删除绑定的对话时总是保留任务，或总是一起删除 | 哪种默认都会让一部分用户失望；只有绑定的对话才会多问这一次 |
+| 像以前一样，删除任务时一并归档绑定的对话 | 绑定的对话可能是用户原有、仍在使用的对话；删除任务不应把它带走 |
+| 恢复已归档的对话时一并恢复绑定 | 归档时需要记住绑定关系，而任务在此期间可能已绑定其他对话；在任务表单里重新绑定只需一步 |
+| 像会话选择器提议的那样，绑定的对话不在时让触发失败 | 在用户重新绑定之前报告会中断；新的绑定对话让报告继续送达，并出现在智能体的列表里 |
+| 像现在的页面那样在管理页里嵌入任务的对话 | 同一个对话会有两个归处；报告和转述属于「工作」，与智能体的其他对话放在一起（#27567） |
+| 在运行上存储未读状态 | 任务结果通知已经带有已读状态，由通知和对话负责清除；再加一个标记会与它不一致 |
+| 通过会话接口提供运行过程 | 会话接口有意排除后台会话；按运行限定的读取只暴露运行记录所指的会话 |
 | 通过 skills 和 API 网关的 MCP 代理把任务数据暴露给本地 CLI | 让外部 CLI 依赖 Cherry 的任务领域，需要手动配置网关，且没有调用方身份 |
 
 ## Acceptance criteria
@@ -212,10 +253,16 @@ Status: proposed
 - AC14 — cron 工具的 runs 动作只返回调用方智能体的审计行，包含原因、概要、上下文来源和报告状态，且智能体可以读取自己仍保留的运行会话。(verification: unit; owner: implementation author)
 - AC15 — 桌面端运行日志、远程 Task API 运行列表和运行通知都读取审计表，已完成的远程运行指向其报告对话，现有远程客户端仍能解析响应，频道订阅者收到的是转述回复，从不收到报告或运行的流式输出。(verification: unit + renderer; owner: implementation author)
 - AC16 — 升级已有数据的数据库后，每个复用任务的对话都成为其绑定对话，历史上的逐次运行对话保持可读且不变，携带旧 payload 的排队 job 按新规则运行。(verification: migration test; owner: implementation author)
-- AC17 — 删除任务后不留下任何审计行和运行会话，且保留其报告对话。(verification: unit; owner: implementation author)
+- AC17 — 删除任务后不留下任何审计行和运行会话，保留其报告对话，绑定的对话保持打开、解除绑定，并作为普通对话列出。(verification: unit; owner: implementation author)
 - AC18 — 启动时每个心跳计划都就地变成普通任务，以其清单为 prompt、使用「使用已有会话」选项，并保留间隔、超时和暂停状态；清单为空时则被删除；第二次启动不做任何改动。(verification: unit with setupTestDatabase; owner: implementation author)
 - AC19 — 不再留有任何心跳设置、页面、创建步骤、命令、接口、`config` 工具字段、runtime 能力标记或保留 prompt，原保留 prompt 成为普通的任务 prompt。(verification: unit + renderer; owner: implementation author)
 - AC20 — 投递未被接受的报告（目标对话已被删除，或投递写入暂停）记为 `undelivered`，其运行会话保留 7 天。(verification: unit; owner: implementation author)
+- AC21 — 在「使用已有会话」选项下，任务表单列出该智能体仍存在的对话，并标出已被其他任务使用的对话；保存所选对话即绑定它，并让任务使用其工作区；其他智能体的对话或已被其他任务使用的对话会被拒绝，并报出该任务的名字；传 `null` 解除绑定，下一次运行创建对话；不改选择的编辑保持绑定不变；`cron` 工具的 `add` 带 `reuse_session` 时绑定调用方所在的对话。(verification: unit + renderer; owner: implementation author)
+- AC22 — 管理页默认打开「最近运行」，在「全部」「有结果」「失败和错过」筛选下列出即将到来的触发和所有任务从新到旧的运行；任务视图列出该任务的运行；运行在「工作」里打开其报告标记处，保留的运行会话在运行过程弹窗中打开；页面不嵌入对话。(verification: unit + renderer + Electron; owner: implementation author)
+- AC23 — 已转述的报告在其任务结果通知被读过或清除、或接收它的对话被打开之前都是未读，未读数和进行中的运行会显示在任务列表和「最近运行」中。(verification: unit + renderer; owner: implementation author)
+- AC24 — 绑定的对话在列表中的那一行以任务状态结尾，排在该行自身的待审批、正在回复或出错状态之后；对话顶栏可打开该任务；输入框上方提示排队或进行中的运行，任务暂停时提供管理任务的入口。(verification: renderer + Electron; owner: implementation author)
+- AC25 — 运行从不等待用户确认：每次运行都无人值守、按无人值守规则批准工具，没有任何界面显示等待确认的运行。(verification: unit; owner: implementation author)
+- AC26 — 从对话列表或历史记录归档或永久删除单个绑定的对话时，会询问是否同时删除它的任务，默认不勾选；只有用户勾选时才删除任务，且在对话之后删除；否则下一次运行会绑定一个新对话。(verification: unit + renderer + Electron; owner: implementation author)
 
 ## Risks
 

@@ -4,7 +4,7 @@ Status: proposed
 
 [English](2026-10-31-scheduled-tasks-page.md) | 中文
 
-部分被[定时任务后台运行](2026-12-05-scheduled-task-background-runs.md)取代：绑定对话和报告对话与普通智能体对话一起列出，心跳排除规则随心跳一同终止。
+部分被[定时任务后台运行](2026-12-05-scheduled-task-background-runs.md)取代：绑定对话和报告对话与普通智能体对话一起列出，心跳排除规则随心跳一同终止，该页面改为不嵌入对话的管理页。
 
 ## Problem
 

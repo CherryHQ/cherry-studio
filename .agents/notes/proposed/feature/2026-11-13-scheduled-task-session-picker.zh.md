@@ -4,6 +4,8 @@ Status: proposed
 
 [English](2026-11-13-scheduled-task-session-picker.md) | 中文
 
+部分被[定时任务后台运行](2026-12-05-scheduled-task-background-runs.md)取代，后者实现了选择器：绑定丢失时由下一次运行替换，而不是让触发失败；上下文增长警告随之去掉，因为运行不再把过程写进对话。
+
 ## Problem
 
 开启 `reuseSession` 的定时任务会继续其首次执行时碰巧创建的会话，用户无法选择一个已有会话作为任务目标。要把任务迁移到另一个会话，只能先关闭保存再开启保存，既不易发现，也无法选定目标（issue #21190）。
