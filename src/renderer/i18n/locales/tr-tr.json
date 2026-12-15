@@ -6174,6 +6174,8 @@
   "settings.plugins.clearDataConfirmDescription": "Bu işlem {{name}} için kayıtlı ayarları, özel eklenti verilerini ve önbellek dosyalarını kaldırır. Kendi dosyalarınız ve çalışma alanlarınız etkilenmez.",
   "settings.plugins.clearDataConfirmTitle": "{{name}} verileri temizlensin mi?",
   "settings.plugins.clearDataFailed": "{{name}} verileri temizlenemedi",
+  "settings.plugins.clearDataFailedAfterPrivateRemoval": "Özel dosyalar silindi ve kaydedilen ayarlar korundu. Önbellekte veri kalmış olabilir.",
+  "settings.plugins.clearDataFailedPrivateRemoval": "Kaydedilen ayarlar korundu. Özel veri klasörü tamamen kaldırılamadı. Bazı dosyalar zaten silinmiş olabilir.",
   "settings.plugins.clearDataSuccess": "{{name}} verileri temizlendi",
   "settings.plugins.configure": "Yapılandır",
   "settings.plugins.confirmInstall": "Yükle",

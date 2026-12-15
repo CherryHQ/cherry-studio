@@ -6174,6 +6174,8 @@
   "settings.plugins.clearDataConfirmDescription": "Esto elimina la configuración guardada, los datos privados del complemento y los archivos en caché de {{name}}. Tus propios archivos y espacios de trabajo no se verán afectados.",
   "settings.plugins.clearDataConfirmTitle": "¿Borrar los datos de {{name}}?",
   "settings.plugins.clearDataFailed": "Error al borrar los datos de {{name}}",
+  "settings.plugins.clearDataFailedAfterPrivateRemoval": "Se eliminaron los archivos privados y se conservaron los ajustes guardados. Es posible que queden datos en la caché.",
+  "settings.plugins.clearDataFailedPrivateRemoval": "Se conservaron los ajustes guardados. No se pudo eliminar por completo la carpeta de datos privados. Es posible que ya se hayan eliminado algunos archivos.",
   "settings.plugins.clearDataSuccess": "Datos de {{name}} borrados",
   "settings.plugins.configure": "Configurar",
   "settings.plugins.confirmInstall": "Instalar",

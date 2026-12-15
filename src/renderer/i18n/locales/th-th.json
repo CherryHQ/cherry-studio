@@ -6174,6 +6174,8 @@
   "settings.plugins.clearDataConfirmDescription": "การดำเนินการนี้จะลบการตั้งค่าที่บันทึกไว้ ข้อมูลส่วนตัวของปลั๊กอิน และไฟล์แคชของ {{name}} ไฟล์และพื้นที่ทำงานของคุณเองจะไม่ได้รับผลกระทบ",
   "settings.plugins.clearDataConfirmTitle": "ล้างข้อมูลสำหรับ {{name}} หรือไม่?",
   "settings.plugins.clearDataFailed": "ล้างข้อมูลสำหรับ {{name}} ไม่สำเร็จ",
+  "settings.plugins.clearDataFailedAfterPrivateRemoval": "ลบไฟล์ส่วนตัวแล้วและยังคงเก็บการตั้งค่าที่บันทึกไว้ ข้อมูลบางส่วนอาจยังอยู่ในแคช",
+  "settings.plugins.clearDataFailedPrivateRemoval": "การตั้งค่าที่บันทึกไว้ยังคงอยู่ ไม่สามารถลบโฟลเดอร์ข้อมูลส่วนตัวได้ทั้งหมด ไฟล์บางส่วนอาจถูกลบไปแล้ว",
   "settings.plugins.clearDataSuccess": "ล้างข้อมูลสำหรับ {{name}} แล้ว",
   "settings.plugins.configure": "กำหนดค่า",
   "settings.plugins.confirmInstall": "ติดตั้ง",

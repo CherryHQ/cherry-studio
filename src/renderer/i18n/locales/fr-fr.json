@@ -6174,6 +6174,8 @@
   "settings.plugins.clearDataConfirmDescription": "Cela supprime les paramètres enregistrés, les données privées du plugin et les fichiers en cache pour {{name}}. Vos propres fichiers et espaces de travail ne sont pas affectés.",
   "settings.plugins.clearDataConfirmTitle": "Effacer les données de {{name}} ?",
   "settings.plugins.clearDataFailed": "Échec de la suppression des données de {{name}}",
+  "settings.plugins.clearDataFailedAfterPrivateRemoval": "Les fichiers privés ont été supprimés et les paramètres enregistrés ont été conservés. Des données peuvent subsister dans le cache.",
+  "settings.plugins.clearDataFailedPrivateRemoval": "Les paramètres enregistrés ont été conservés. Le dossier de données privées n’a pas pu être entièrement supprimé. Certains fichiers ont peut-être déjà été supprimés.",
   "settings.plugins.clearDataSuccess": "Données de {{name}} effacées",
   "settings.plugins.configure": "Configurer",
   "settings.plugins.confirmInstall": "Installer",

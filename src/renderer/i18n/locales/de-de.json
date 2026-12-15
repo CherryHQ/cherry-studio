@@ -6174,6 +6174,8 @@
   "settings.plugins.clearDataConfirmDescription": "Dadurch werden gespeicherte Einstellungen, private Plugin-Daten und Cache-Dateien für {{name}} entfernt. Ihre eigenen Dateien und Arbeitsbereiche bleiben unberührt.",
   "settings.plugins.clearDataConfirmTitle": "Daten für {{name}} löschen?",
   "settings.plugins.clearDataFailed": "Daten für {{name}} konnten nicht gelöscht werden",
+  "settings.plugins.clearDataFailedAfterPrivateRemoval": "Die privaten Dateien wurden gelöscht und die gespeicherten Einstellungen blieben erhalten. Im Cache können noch Daten vorhanden sein.",
+  "settings.plugins.clearDataFailedPrivateRemoval": "Die gespeicherten Einstellungen blieben erhalten. Der private Datenordner konnte nicht vollständig entfernt werden. Einige Dateien wurden möglicherweise bereits gelöscht.",
   "settings.plugins.clearDataSuccess": "Daten für {{name}} gelöscht",
   "settings.plugins.configure": "Konfigurieren",
   "settings.plugins.confirmInstall": "Installieren",

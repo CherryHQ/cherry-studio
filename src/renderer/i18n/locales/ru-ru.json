@@ -6272,6 +6272,8 @@
   "settings.plugins.clearDataConfirmDescription": "Будут удалены сохранённые настройки, личные данные плагина и файлы кеша для {{name}}. Ваши собственные файлы и рабочие пространства не будут затронуты.",
   "settings.plugins.clearDataConfirmTitle": "Очистить данные для {{name}}?",
   "settings.plugins.clearDataFailed": "Не удалось очистить данные для {{name}}",
+  "settings.plugins.clearDataFailedAfterPrivateRemoval": "Личные файлы удалены, сохранённые настройки не изменились. Некоторые данные могли остаться в кэше.",
+  "settings.plugins.clearDataFailedPrivateRemoval": "Сохранённые настройки не изменились. Не удалось полностью удалить папку с личными данными. Некоторые файлы уже могли быть удалены.",
   "settings.plugins.clearDataSuccess": "Данные для {{name}} очищены",
   "settings.plugins.configure": "Настроить",
   "settings.plugins.confirmInstall": "Установить",

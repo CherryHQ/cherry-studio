@@ -6174,6 +6174,8 @@
   "settings.plugins.clearDataConfirmDescription": "Thao tác này sẽ xóa cài đặt đã lưu, dữ liệu riêng của tiện ích và tệp bộ nhớ đệm của {{name}}. Tệp và không gian làm việc của riêng bạn sẽ không bị ảnh hưởng.",
   "settings.plugins.clearDataConfirmTitle": "Xóa dữ liệu của {{name}}?",
   "settings.plugins.clearDataFailed": "Không thể xóa dữ liệu của {{name}}",
+  "settings.plugins.clearDataFailedAfterPrivateRemoval": "Các tệp riêng tư đã được xóa và các cài đặt đã lưu vẫn được giữ lại. Dữ liệu có thể vẫn còn trong bộ nhớ đệm.",
+  "settings.plugins.clearDataFailedPrivateRemoval": "Các cài đặt đã lưu vẫn được giữ lại. Không thể xóa hoàn toàn thư mục dữ liệu riêng tư. Một số tệp có thể đã bị xóa.",
   "settings.plugins.clearDataSuccess": "Đã xóa dữ liệu của {{name}}",
   "settings.plugins.configure": "Cấu hình",
   "settings.plugins.confirmInstall": "Cài đặt",

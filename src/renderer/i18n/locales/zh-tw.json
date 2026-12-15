@@ -6174,6 +6174,8 @@
   "settings.plugins.clearDataConfirmDescription": "將刪除 {{name}} 已儲存的設定、外掛私有資料和快取檔案。您自己的檔案與工作區不會受到影響。",
   "settings.plugins.clearDataConfirmTitle": "清除 {{name}} 的資料？",
   "settings.plugins.clearDataFailed": "清除 {{name}} 的資料失敗",
+  "settings.plugins.clearDataFailedAfterPrivateRemoval": "私人檔案已清除，已儲存的設定已保留。快取中可能仍有資料。",
+  "settings.plugins.clearDataFailedPrivateRemoval": "已儲存的設定已保留。無法完整刪除私人資料資料夾，部分檔案可能已被刪除。",
   "settings.plugins.clearDataSuccess": "已清除 {{name}} 的資料",
   "settings.plugins.configure": "設定",
   "settings.plugins.confirmInstall": "安裝",
