@@ -52,20 +52,19 @@ describe('buildCreateAssistantDto', () => {
     expect(buildCreateAssistantDto({ ...values, reviewedMcpServerIds: [] })).toMatchObject({
       reviewedMcpServerIds: []
     })
-    expect(
-      buildCreateAgentCommand({
-        agentType: 'pi-durable',
-        permissionMode: 'acceptEdits',
-        avatar: '🤖',
-        name: 'Researcher',
-        modelId: 'provider::model',
-        description: 'Investigates a topic',
-        prompt: 'Use cited sources',
-        knowledgeBaseIds: ['kb-1'],
-        skillIds: [],
-        reviewedMcpServerIds: ['mcp-a']
-      })
-    ).not.toHaveProperty('reviewedMcpServerIds')
+    const sharedFormValues = {
+      agentType: 'pi-durable' as const,
+      permissionMode: 'acceptEdits' as const,
+      avatar: '🤖',
+      name: 'Researcher',
+      modelId: 'provider::model',
+      description: 'Investigates a topic',
+      prompt: 'Use cited sources',
+      knowledgeBaseIds: ['kb-1'],
+      skillIds: [],
+      reviewedMcpServerIds: ['mcp-a']
+    }
+    expect(buildCreateAgentCommand(sharedFormValues)).not.toHaveProperty('reviewedMcpServerIds')
   })
 
   it('stores a chosen reply language in the settings', () => {
