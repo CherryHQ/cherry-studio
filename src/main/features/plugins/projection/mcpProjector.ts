@@ -233,13 +233,18 @@ export async function setPluginMcpProjectionEnabled(pluginId: string, enabled: b
 
   for (const server of servers) {
     mcpServerService.update(server.id, { isActive: enabled })
-    if (!enabled) {
-      await runtime.stopServer(server.id).catch((error) => {
-        logger.warn('Failed to stop disabled plugin MCP server', { pluginId, serverId: server.id, error })
-      })
-    } else {
+    if (enabled) {
       triggerServerToolsRefresh(catalog, pluginId, server.id)
     }
+  }
+  if (!enabled && servers.length > 0) {
+    await Promise.allSettled(
+      servers.map((server) =>
+        runtime.stopServer(server.id).catch((error) => {
+          logger.warn('Failed to stop disabled plugin MCP server', { pluginId, serverId: server.id, error })
+        })
+      )
+    )
   }
   logger.info('Updated plugin MCP servers enabled state', { pluginId, count: servers.length, enabled })
 }
