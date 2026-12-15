@@ -279,10 +279,6 @@ export class ClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
     }
   }
 
-  retryWorkspaceCleanup(usageId: string): Promise<boolean> {
-    return application.get('ClaudeCodeWarmQueryManager').retryWorkspaceCleanup(usageId)
-  }
-
   onSessionIdle(sessionId: string): void {
     // `prewarmAgentSession` bakes the session's trace env when trace mode is on, so the park it
     // leaves behind matches what the next turn asks for either way — no driver-side guard needed.
