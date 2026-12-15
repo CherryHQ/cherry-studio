@@ -198,6 +198,7 @@
   "common.agent_compaction_unavailable": "Cet agent ne peut pas compacter la conversation.",
   "common.agent_compaction_unchanged": "Aucun résumé n’a été enregistré ; la conversation reste inchangée.",
   "common.agent_session_cleared": "Nouvelle conversation démarrée avec un contexte vide.",
+  "common.agent_slash_command_unavailable": "L'agent connecté ne peut pas gérer {{command}}. Il n'a pas été envoyé comme message.",
   "common.channel_available_commands": "Commandes disponibles :",
   "common.channel_command_processing_error": "⚠️ Une erreur s’est produite lors du traitement de la commande. Veuillez réessayer plus tard.",
   "common.channel_error": "Erreur : {{error}}",

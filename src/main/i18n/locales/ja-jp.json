@@ -198,6 +198,7 @@
   "common.agent_compaction_unavailable": "このエージェントは会話を圧縮できません。",
   "common.agent_compaction_unchanged": "要約は保存されませんでした。会話は変更されていません。",
   "common.agent_session_cleared": "コンテキストを空にして新しい会話を開始しました。",
+  "common.agent_slash_command_unavailable": "接続中のエージェントは {{command}} を処理できません。メッセージとして送信されませんでした。",
   "common.channel_available_commands": "利用可能なコマンド：",
   "common.channel_command_processing_error": "⚠️ コマンドの処理中にエラーが発生しました。しばらくしてからもう一度お試しください。",
   "common.channel_error": "エラー: {{error}}",

@@ -198,6 +198,7 @@
   "common.agent_compaction_unavailable": "目前 Agent 無法壓縮工作階段。",
   "common.agent_compaction_unchanged": "未寫入摘要，對話內容保持不變。",
   "common.agent_session_cleared": "已開啟全新對話，上下文已清空。",
+  "common.agent_slash_command_unavailable": "已連接的代理程式無法處理 {{command}}。該命令未作為訊息傳送。",
   "common.channel_available_commands": "可用指令：",
   "common.channel_command_processing_error": "⚠️ 處理指令時發生錯誤。請稍後再試。",
   "common.channel_error": "錯誤：{{error}}",

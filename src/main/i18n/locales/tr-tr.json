@@ -198,6 +198,7 @@
   "common.agent_compaction_unavailable": "Bu aracı görüşmeyi sıkıştıramaz.",
   "common.agent_compaction_unchanged": "Özet kaydedilmedi; konuşma değişmedi.",
   "common.agent_session_cleared": "Boş bağlamla yeni bir konuşma başlatıldı.",
+  "common.agent_slash_command_unavailable": "Bağlı ajan {{command}} komutunu işleyemiyor. Mesaj olarak gönderilmedi.",
   "common.channel_available_commands": "Kullanılabilir komutlar:",
   "common.channel_command_processing_error": "⚠️ Komut işlenirken bir hata oluştu. Lütfen daha sonra tekrar deneyin.",
   "common.channel_error": "Hata: {{error}}",

@@ -198,6 +198,7 @@
   "common.agent_compaction_unavailable": "Αυτός ο πράκτορας δεν μπορεί να συμπιέσει τη συνομιλία.",
   "common.agent_compaction_unchanged": "Δεν καταχωρίστηκε σύνοψη· η συνομιλία παραμένει αμετάβλητη.",
   "common.agent_session_cleared": "Ξεκίνησε νέα συνομιλία με κενό πλαίσιο.",
+  "common.agent_slash_command_unavailable": "Ο συνδεδεμένος πράκτορας δεν μπορεί να χειριστεί το {{command}}. Δεν στάλθηκε ως μήνυμα.",
   "common.channel_available_commands": "Διαθέσιμες εντολές:",
   "common.channel_command_processing_error": "⚠️ Παρουσιάστηκε σφάλμα κατά την επεξεργασία της εντολής. Δοκιμάστε ξανά αργότερα.",
   "common.channel_error": "Σφάλμα: {{error}}",

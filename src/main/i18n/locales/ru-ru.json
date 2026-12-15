@@ -198,6 +198,7 @@
   "common.agent_compaction_unavailable": "Этот агент не может сжать разговор.",
   "common.agent_compaction_unchanged": "Сводка не сохранена; разговор остался без изменений.",
   "common.agent_session_cleared": "Начат новый разговор с пустым контекстом.",
+  "common.agent_slash_command_unavailable": "Подключённый агент не может обработать {{command}}. Команда не была отправлена как сообщение.",
   "common.channel_available_commands": "Доступные команды:",
   "common.channel_command_processing_error": "⚠️ При обработке команды произошла ошибка. Повторите попытку позже.",
   "common.channel_error": "Ошибка: {{error}}",

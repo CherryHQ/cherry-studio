@@ -198,6 +198,7 @@
   "common.agent_compaction_unavailable": "Agent này không thể nén cuộc hội thoại.",
   "common.agent_compaction_unchanged": "Không có bản tóm tắt nào được lưu; cuộc trò chuyện không thay đổi.",
   "common.agent_session_cleared": "Đã bắt đầu cuộc trò chuyện mới với ngữ cảnh trống.",
+  "common.agent_slash_command_unavailable": "Tác nhân được kết nối không thể xử lý {{command}}. Nó đã không được gửi dưới dạng tin nhắn.",
   "common.channel_available_commands": "Các lệnh có sẵn:",
   "common.channel_command_processing_error": "⚠️ Đã xảy ra lỗi khi xử lý lệnh. Vui lòng thử lại sau.",
   "common.channel_error": "Lỗi: {{error}}",

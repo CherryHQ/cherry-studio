@@ -3775,6 +3775,21 @@ export class AgentSessionRuntimeService extends BaseService {
     }
     if (!command) {
       if (capabilities?.liveCatalog === 'query' && !live) return { accepted: false }
+      // ACP slash commands are parsed on the client: an unhandled command must never be
+      // downgraded to an ordinary prompt by the composer.
+      if (capabilities?.liveCatalog === 'push') {
+        return {
+          accepted: false,
+          ...discovered,
+          notice:
+            compact && (!connection.compact || (invocation.args && !connection.compactWithInstructions))
+              ? this.compactionRejectionNotice('unavailable')
+              : {
+                  severity: 'warning' as const,
+                  title: t('common.agent_slash_command_unavailable', { command: `/${invocation.name}` })
+                }
+        }
+      }
       return missing()
     }
     if (!connection.executeCommand)

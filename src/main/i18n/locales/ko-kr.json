@@ -198,6 +198,7 @@
   "common.agent_compaction_unavailable": "이 에이전트는 대화를 압축할 수 없습니다.",
   "common.agent_compaction_unchanged": "요약이 저장되지 않아 대화가 변경되지 않았습니다.",
   "common.agent_session_cleared": "빈 컨텍스트로 새 대화를 시작했습니다.",
+  "common.agent_slash_command_unavailable": "연결된 에이전트가 {{command}}를 처리할 수 없습니다. 메시지로 전송되지 않았습니다.",
   "common.channel_available_commands": "사용 가능한 명령:",
   "common.channel_command_processing_error": "⚠️ 명령을 처리하는 중 오류가 발생했습니다. 나중에 다시 시도하세요.",
   "common.channel_error": "오류: {{error}}",

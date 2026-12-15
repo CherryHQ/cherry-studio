@@ -198,6 +198,7 @@
   "common.agent_compaction_unavailable": "Tento agent nedokáže zkomprimovat konverzaci.",
   "common.agent_compaction_unchanged": "Shrnutí nebylo uloženo; konverzace zůstala beze změny.",
   "common.agent_session_cleared": "Zahájena nová konverzace s prázdným kontextem.",
+  "common.agent_slash_command_unavailable": "Připojený agent nemůže zpracovat {{command}}. Nebylo odesláno jako zpráva.",
   "common.channel_available_commands": "Dostupné příkazy:",
   "common.channel_command_processing_error": "⚠️ Při zpracování příkazu došlo k chybě. Zkuste to prosím později.",
   "common.channel_error": "Chyba: {{error}}",

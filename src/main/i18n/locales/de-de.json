@@ -198,6 +198,7 @@
   "common.agent_compaction_unavailable": "Dieser Agent kann die Unterhaltung nicht komprimieren.",
   "common.agent_compaction_unchanged": "Es wurde keine Zusammenfassung übernommen; die Unterhaltung bleibt unverändert.",
   "common.agent_session_cleared": "Neue Konversation mit leerem Kontext gestartet.",
+  "common.agent_slash_command_unavailable": "Der verbundene Agent kann {{command}} nicht verarbeiten. Es wurde nicht als Nachricht gesendet.",
   "common.channel_available_commands": "Verfügbare Befehle:",
   "common.channel_command_processing_error": "⚠️ Beim Verarbeiten des Befehls ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.",
   "common.channel_error": "Fehler: {{error}}",

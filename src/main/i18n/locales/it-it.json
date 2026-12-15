@@ -198,6 +198,7 @@
   "common.agent_compaction_unavailable": "Questo agente non può compattare la conversazione.",
   "common.agent_compaction_unchanged": "Nessun riepilogo è stato salvato; la conversazione resta invariata.",
   "common.agent_session_cleared": "Avviata una nuova conversazione con contesto vuoto.",
+  "common.agent_slash_command_unavailable": "L'agente connesso non può gestire {{command}}. Non è stato inviato come messaggio.",
   "common.channel_available_commands": "Comandi disponibili:",
   "common.channel_command_processing_error": "⚠️ Si è verificato un errore durante l'elaborazione del comando. Riprova più tardi.",
   "common.channel_error": "Errore: {{error}}",

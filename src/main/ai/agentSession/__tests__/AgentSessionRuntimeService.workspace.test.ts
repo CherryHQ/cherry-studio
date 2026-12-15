@@ -354,12 +354,46 @@ it('rejects a missing command without submitting a prompt to ACP', async () => {
 
   await expect(
     service.runSlashCommand('session', '/removed-command', undefined, undefined, 'removed-command')
-  ).resolves.toEqual({ accepted: false })
-  await expect(service.runSlashCommand('session', '/plain-text')).resolves.toEqual({
+  ).resolves.toMatchObject({
+    accepted: false,
+    notice: expect.objectContaining({ severity: 'warning' })
+  })
+  await expect(service.runSlashCommand('session', '/plain-text')).resolves.toMatchObject({
+    accepted: false,
+    notice: expect.objectContaining({ severity: 'warning' })
+  })
+  expect((await readAcpRequests()).some(({ method }) => method === 'session/prompt')).toBe(false)
+})
+
+it('does not forward unhandled ACP slash commands as plain prompts', async () => {
+  setup('acp', false, 'workspace')
+  agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Existing conversation' }] } }
+  })
+  await service.refreshSessionCommands('session')
+
+  for (const text of ['/compact', '/goal', '/plan', '/unknown-command']) {
+    const result = await service.runSlashCommand('session', text)
+    expect(result).toMatchObject({
+      accepted: false,
+      notice: expect.objectContaining({ severity: 'warning', title: expect.any(String) })
+    })
+    expect(result.notice?.title).toBeTruthy()
+    expect(result).not.toHaveProperty('unrecognized')
+    expect(result).not.toHaveProperty('submitAsMessage')
+  }
+  expect((await readAcpRequests()).some(({ method }) => method === 'session/prompt')).toBe(false)
+})
+
+it('still submits unknown slash text on non-ACP runtimes', async () => {
+  setup('codex', false, 'workspace')
+  await service.refreshSessionCommands('session')
+
+  await expect(service.runSlashCommand('session', '/unknown-command')).resolves.toEqual({
     accepted: false,
     unrecognized: true
   })
-  expect((await readAcpRequests()).some(({ method }) => method === 'session/prompt')).toBe(false)
 })
 
 it('leaves Skill input to the ordinary message path without opening a command connection', async () => {
