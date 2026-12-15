@@ -2833,6 +2833,20 @@ describe('Topics', () => {
     expect(topicStreamStatusMocks.markSeen).toHaveBeenCalledWith('topic-a')
   })
 
+  it('shows every topic in the right panel without clicking Show more', () => {
+    renderTopicList({
+      assistantIdFilter: 'assistant-1',
+      assistantTopicsSource: createAssistantTopicsSource(withEarlierTopic(createTopicPageItems(56))),
+      presentation: 'right-panel'
+    })
+
+    for (let index = 1; index <= 56; index++) {
+      expect(getByRowText(`Topic ${index}`)).toBeInTheDocument()
+    }
+    expect(getByRowText('Earlier topic')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show more conversations' })).not.toBeInTheDocument()
+  })
+
   it.each(['time', 'assistant'])(
     'expands all topics in %s groups with one click and collapses back',
     async (displayMode) => {
