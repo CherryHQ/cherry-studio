@@ -10,7 +10,7 @@ import {
   useRef,
   useState
 } from 'react'
-import { useTranslation } from 'react-i18next'
+import { Trans, useTranslation } from 'react-i18next'
 
 import {
   Alert,
@@ -457,7 +457,15 @@ const TaskConversationPicker: FC<{
           return (
             <SelectItem key={session.id} value={session.id} disabled={!!owner}>
               {session.name || t('common.unnamed')}
-              {owner && ` · ${t('agent.tasks.runMode.conversation.usedBy', { task: owner })}`}
+              {owner && (
+                <span className="ml-3 text-muted-foreground">
+                  <Trans
+                    i18nKey="agent.tasks.runMode.conversation.usedBy"
+                    values={{ task: owner }}
+                    components={{ name: <strong className="mx-0.5 font-semibold" /> }}
+                  />
+                </span>
+              )}
             </SelectItem>
           )
         })}
@@ -470,10 +478,9 @@ const TaskRunModeField: FC<{
   value: boolean
   onChange: (value: boolean) => void
   disabled?: boolean
-  agentType?: AgentType
   /** The conversation picker shown while the existing session option is chosen. */
   conversationPicker: ReactNode
-}> = ({ value, onChange, disabled, agentType, conversationPicker }) => {
+}> = ({ value, onChange, disabled, conversationPicker }) => {
   const { t } = useTranslation()
   const labelId = useId()
   const options = [
@@ -511,9 +518,6 @@ const TaskRunModeField: FC<{
         ))}
       </RadioGroup>
       {value && conversationPicker}
-      {value && agentType === 'local' && (
-        <Alert type="warning" showIcon description={t('agent.tasks.runMode.forkUnsupported')} />
-      )}
       <FieldDescription>{t('agent.tasks.runMode.hint')}</FieldDescription>
     </Field>
   )
@@ -823,7 +827,6 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
             <TaskRunModeField
               value={reuseSession}
               disabled={saving}
-              agentType={selectedAgent?.type}
               onChange={setReuseSession}
               conversationPicker={
                 <TaskConversationPicker

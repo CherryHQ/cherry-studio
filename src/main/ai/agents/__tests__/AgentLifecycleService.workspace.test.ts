@@ -12,6 +12,7 @@ import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobTable } from '@data/db/schemas/job'
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
@@ -229,7 +230,7 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     )
   }
 
-  it('archives every non-reusing task session after jobs have been collected', async () => {
+  it('archives the per-run conversations of earlier versions after jobs have been collected', async () => {
     const task = jobScheduleService.create({
       type: 'agent.task',
       name: 'retained-task',
@@ -273,6 +274,44 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     expect(agentSessionService.getById('user').deletedAt).toBeUndefined()
     await lifecycle.restoreSession(sessions[0].id)
     expect(agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((s) => s.id)).toContain(sessions[0].id)
+  })
+
+  // The option reaches the bound conversation and those its reports reached through run records, nothing else.
+  it.each([false, true])('archives related conversations only when asked (deleteConversations: %s)', async (asked) => {
+    const task = jobScheduleService.create({
+      type: 'agent.task',
+      name: 'digest',
+      trigger: { kind: 'interval', ms: 60_000 },
+      jobInputTemplate: { agentId: 'agent', prompt: 'run' },
+      catchUpPolicy: { kind: 'skip-missed' }
+    })
+    const conversation = (name: string) =>
+      agentSessionService.create({ agentId: 'agent', name, workspace: { type: 'user', workspaceId: 'user' } }).id
+    const [bound, reported, unrelated] = ['bound', 'reported', 'unrelated'].map(conversation)
+    dbh.db
+      .update(agentSessionTable)
+      .set({ taskId: task.id, isTaskReuseTarget: true })
+      .where(eq(agentSessionTable.id, bound))
+      .run()
+    dbh.db
+      .insert(agentTaskRunTable)
+      .values({
+        taskId: task.id,
+        agentId: 'agent',
+        trigger: 'schedule',
+        status: 'completed',
+        scheduledAt: 0,
+        report: 'relayed',
+        reportSessionId: reported
+      })
+      .run()
+
+    await lifecycle.deleteTaskWithSessions(task.id, { deleteConversations: asked })
+
+    expect(jobScheduleService.getById(task.id)).toBeNull()
+    const archived = agentSessionService.listByCursor({ scope: 'ordinary', inTrash: true }).items.map((s) => s.id)
+    expect(archived.sort()).toEqual(asked ? [bound, reported].sort() : [])
+    expect(agentSessionService.getById(unrelated).deletedAt).toBeUndefined()
   })
 
   const createChild = (ownerSessionId: string) => {

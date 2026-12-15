@@ -204,15 +204,21 @@ export class AgentLifecycleService extends BaseService {
   }
 
   /**
-   * Delete a task: its run sessions permanently, its per-run conversations to the Recycle Bin, then
-   * the schedule, whose audit records cascade. Deleting the schedule unbinds the bound conversation,
-   * which stays an ordinary conversation, as report conversations do.
+   * Delete a task: its run sessions permanently, its per-run conversations from earlier versions and,
+   * with `deleteConversations`, its related conversations to the Recycle Bin, then the schedule, whose
+   * audit records cascade. Otherwise deleting the schedule unbinds the bound conversation, which stays
+   * an ordinary conversation, as report conversations do.
    */
-  deleteTaskWithSessions(taskId: string) {
+  deleteTaskWithSessions(taskId: string, options: { deleteConversations?: boolean } = {}) {
     return this.runOperation('delete-task:' + taskId, async () => {
       const runSessionIds = agentSessionService.listTaskSessionIds(taskId, 'background')
       if (runSessionIds.length > 0) await this.deleteSessionsInternal(runSessionIds, true, 'active', true, true)
-      const taskSessionIds = () => agentSessionService.listUnboundTaskSessionIds(taskId)
+      const taskSessionIds = () => [
+        ...new Set([
+          ...agentSessionService.listLegacyRunConversationIds(taskId),
+          ...(options.deleteConversations ? agentTaskService.listRelatedConversationIds(taskId) : [])
+        ])
+      ]
       return this.withStableSessions(
         taskSessionIds,
         async () => {

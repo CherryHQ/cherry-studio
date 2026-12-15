@@ -67,7 +67,7 @@ it('takes one tab stop and moves between the runs that open something with arrow
       />
     </I18nextProvider>
   )
-  const delivered = screen.getByRole('button', { name: /^.*delivered.*View in conversation$/ })
+  const delivered = screen.getByRole('button', { name: /^.*delivered.*View in session$/ })
   const failed = screen.getByRole('button', { name: /failed.*View run process$/ })
   expect(screen.queryByRole('button', { name: /missed/ })).not.toBeInTheDocument()
 

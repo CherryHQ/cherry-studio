@@ -12,9 +12,7 @@ import { AgentPromptOverridesPatchSchema, AgentPromptOverridesSchema } from '@sh
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { LocalAgentAccountSchema, LocalAgentConfigurationSchema, LocalAgentRuntimeSchema } from '@shared/ai/localAgent'
 import {
-  type AgentTaskRunContextSource,
   AgentTaskRunFilterSchema,
-  type AgentTaskRunFreshReason,
   AgentTaskRunReportStateSchema,
   AgentTaskRunTriggerSchema
 } from '@shared/data/api/schemas/agentTaskRuns'
@@ -269,11 +267,11 @@ export type AgentTaskRunProcessStep =
   | { kind: 'text'; text: string }
   | { kind: 'tool'; name: string; input: string | null; failed: boolean }
 
-/** How a run started and what it did, for "View run process". */
+/** What a run did, for "View run process". */
 export type AgentTaskRunProcess = {
-  contextSource: AgentTaskRunContextSource | null
-  contextReason: AgentTaskRunFreshReason | null
   steps: AgentTaskRunProcessStep[]
+  /** When retention clears this process; null while the run is still active. */
+  clearsAt: string | null
 }
 
 /** What the scheduled tasks page flags: unread reports per task and the runs in progress. */
@@ -466,6 +464,14 @@ export type AgentSchemas = {
     GET: {
       params: { taskId: string }
       response: ScheduledTaskDetail
+    }
+  }
+
+  /** How many conversations deleting the task with its related conversations would remove */
+  '/agent-tasks/:taskId/related-conversations': {
+    GET: {
+      params: { taskId: string }
+      response: { count: number }
     }
   }
 

@@ -108,7 +108,7 @@ describe('convertHeartbeatSchedules', () => {
     const converted = jobScheduleService.getById(heartbeat.id)
     expect(converted).toMatchObject({
       id: heartbeat.id,
-      name: 'Heartbeat · Agent A',
+      name: 'Agent A heartbeat',
       trigger: { kind: 'interval', ms: HOUR },
       enabled: true,
       jobInputTemplate: {
@@ -120,7 +120,7 @@ describe('convertHeartbeatSchedules', () => {
       },
       metadata: { reuse: { enabled: true, revision: 0 } }
     })
-    expect(agentTaskService.getTaskById(heartbeat.id)).toMatchObject({ name: 'Heartbeat · Agent A', status: 'active' })
+    expect(agentTaskService.getTaskById(heartbeat.id)).toMatchObject({ name: 'Agent A heartbeat', status: 'active' })
     expect(await readFile(path.join(root, 'agent-a', 'heartbeat.md'), 'utf-8')).toContain('- Check the inbox')
   })
 
@@ -138,7 +138,7 @@ describe('convertHeartbeatSchedules', () => {
     expect(taskPauseReason(breaker)).toBe('circuit-breaker')
     expect(jobScheduleService.getById(archived.id)).toMatchObject({
       enabled: false,
-      name: 'Heartbeat · Agent B',
+      name: 'Agent B heartbeat',
       metadata: { agentTrash: { resumeOnRestore: true }, reuse: { enabled: true, revision: 0 } }
     })
   })
@@ -186,16 +186,16 @@ describe('convertHeartbeatSchedules', () => {
   it('gives each converted task a name no other task has', async () => {
     await seedAgent('agent-a', 'Twin', '- Check the inbox')
     await seedAgent('agent-b', 'Twin', '- Check the build')
-    const userTask = seedTask('agent-a', 'Heartbeat · Twin')
+    const userTask = seedTask('agent-a', 'Twin heartbeat')
     const first = seedHeartbeat('agent-a')
     const second = seedHeartbeat('agent-b')
 
     await convertHeartbeatSchedules()
 
-    expect(jobScheduleService.getById(userTask.id)?.name).toBe('Heartbeat · Twin')
+    expect(jobScheduleService.getById(userTask.id)?.name).toBe('Twin heartbeat')
     expect([jobScheduleService.getById(first.id)?.name, jobScheduleService.getById(second.id)?.name].sort()).toEqual([
-      'Heartbeat · Twin (2)',
-      'Heartbeat · Twin (3)'
+      'Twin heartbeat (2)',
+      'Twin heartbeat (3)'
     ])
   })
 

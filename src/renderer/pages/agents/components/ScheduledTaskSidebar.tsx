@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next'
 
 import {
   Button,
-  ConfirmDialog,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
@@ -15,6 +14,7 @@ import {
 } from '@cherrystudio/ui'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
+import { TaskDeleteConfirmDialog } from '@renderer/components/ScheduledTask/TaskDeleteConfirmDialog'
 import {
   type useAllTasks,
   useDeleteTask,
@@ -177,21 +177,16 @@ function TaskRow({
         </Suspense>
       )}
       {deleteOpen !== undefined && (
-        <ConfirmDialog
+        <TaskDeleteConfirmDialog
           open={deleteOpen}
           onOpenChange={setDeleteOpen}
-          title={t('agent.tasks.delete.confirm')}
-          description={t('agent.tasks.delete.description')}
-          confirmText={t('agent.tasks.delete.label')}
-          cancelText={t('agent.tasks.cancel')}
-          destructive
-          confirmLoading={busy}
-          cancelDisabled={busy}
-          onConfirm={async () => {
+          taskId={task.id}
+          busy={busy}
+          onConfirm={async ({ deleteConversations }) => {
             if (busy) return false
             setBusy(true)
             try {
-              return await deleteTask(task.agentId, task.id, { onDeleted })
+              return await deleteTask(task.agentId, task.id, { onDeleted, deleteConversations })
             } finally {
               setBusy(false)
             }

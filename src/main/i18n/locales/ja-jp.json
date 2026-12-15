@@ -79,7 +79,7 @@
   "agent.session.workspace_status.outside_root": "システムワークスペースのパスが管理対象のワークスペースルート外にあります: {{path}}",
   "agent.session.workspace_status.relocation_pending": "システムワークスペースの移動には復旧が必要です: {{path}}",
   "agent.session.workspace_status.unsupported_type": "サポートされていないワークスペースの種類です: {{type}}",
-  "agent.task.converted_heartbeat_name": "ハートビート · {{agentName}}",
+  "agent.task.converted_heartbeat_name": "{{agentName}} のハートビート",
   "agent.tools.to_markdown.unsupported_windows_arm64": "同梱のドキュメント変換ツールにはこのプラットフォーム向けのネイティブビルドがないため、Windows ARM64 では to_markdown を利用できません。依存関係を再インストールしても、この制限は解消されません。",
   "ai.tool_schema.skipped_message": "Gemini は次のツールのスキーマ参照を使用できません：{{tools}}。これらのツールを除いて会話を続行します。",
   "ai.tool_schema.skipped_title": "一部のツールは利用できません",

@@ -46,7 +46,7 @@ function scheduledTaskSubtitle({ task, run }: TaskConversation, t: TFunction): s
   if (run) {
     if (!run.startedAt) return t('scheduledTasks.conversation.queued')
     const minutes = Math.max(1, Math.round((Date.now() - new Date(run.startedAt).getTime()) / 60_000))
-    return t('scheduledTasks.run.running', { minutes })
+    return `${t('agent.tasks.runSummary.running')} ${t('scheduledTasks.run.elapsed', { minutes })}`
   }
   if (task.status === 'paused') return t('agent.tasks.status.paused')
   if (task.status === 'missed') return t('scheduledTasks.missedTime')

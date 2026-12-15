@@ -7,7 +7,7 @@ import type { AgentSessionScheduledRun } from '@shared/ai/agentSessionDelivery'
 
 import { useMessageListActions } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
-import { formatScheduledRunReportLabel } from '../utils/scheduledRunReport'
+import { scheduledRunReportTaskName } from '../utils/scheduledRunReport'
 import { MessageDisclosure } from './MessageDisclosure'
 
 /**
@@ -35,7 +35,8 @@ export function ScheduledRunReportCard({
   const errorMessage = delivery?.error?.message
   const trimmedReport = reportText?.trim() ?? ''
   const hasDetails = Boolean(trimmedReport || (failed && errorMessage))
-  const label = formatScheduledRunReportLabel(t, scheduledRun, delivery?.senderSnapshot?.sessionName)
+  const label = t('agent.session_delivery.scheduled_run.label')
+  const taskName = scheduledRunReportTaskName(scheduledRun, delivery?.senderSnapshot?.sessionName)
 
   return (
     <MessageDisclosure.Root
@@ -51,7 +52,7 @@ export function ScheduledRunReportCard({
           chevron={hasDetails ? 'always' : 'none'}
           className="h-6 min-w-0 max-w-[min(36rem,85%)] shrink-0 rounded-full px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground">
           <AlarmClock aria-hidden="true" className="size-3.5 shrink-0" />
-          <span className="min-w-0 truncate">{label}</span>
+          <span className="shrink-0">{label}</span> <span className="ml-1 min-w-0 truncate">{taskName}</span>
         </MessageDisclosure.Trigger>
         {failed && (
           <Tooltip content={errorMessage ?? label}>

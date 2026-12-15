@@ -79,7 +79,7 @@
   "agent.session.workspace_status.outside_root": "系統工作區路徑不在受管理的工作區根目錄內：{{path}}",
   "agent.session.workspace_status.relocation_pending": "系統工作區遷移需要復原：{{path}}",
   "agent.session.workspace_status.unsupported_type": "不支援的工作區類型：{{type}}",
-  "agent.task.converted_heartbeat_name": "心跳 · {{agentName}}",
+  "agent.task.converted_heartbeat_name": "{{agentName}} 的心跳",
   "agent.tools.to_markdown.unsupported_windows_arm64": "Windows ARM64 不支援 to_markdown，因為內建文件轉換器沒有適用於此平台的原生建置版本。重新安裝相依套件無法解決此限制。",
   "ai.tool_schema.skipped_message": "Gemini 無法使用這些工具的結構描述參照：{{tools}}。對話將不使用這些工具繼續進行。",
   "ai.tool_schema.skipped_title": "部分工具無法使用",

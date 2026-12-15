@@ -3,9 +3,7 @@ import { lazy, type ReactNode, Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
-  Alert,
   Button,
-  ConfirmDialog,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -13,13 +11,9 @@ import {
   SegmentedControl,
   Tooltip
 } from '@cherrystudio/ui'
+import { TaskDeleteConfirmDialog } from '@renderer/components/ScheduledTask/TaskDeleteConfirmDialog'
 import { useDeleteTask, useRunTask, useSetTaskEnabled, useUpdateTask } from '@renderer/hooks/agent/useTasks'
-import type {
-  AgentTaskRunListItem,
-  AgentType,
-  ScheduledTaskDetail,
-  ScheduledTaskListItem
-} from '@shared/data/api/schemas/agents'
+import type { AgentTaskRunListItem, ScheduledTaskDetail, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
 import type { AgentTaskRunFilter } from '@shared/data/api/schemas/agentTaskRuns'
 
 import { formatRunWhen, TaskRunList } from './ScheduledTaskRuns'
@@ -183,21 +177,16 @@ export function TaskDetailActions({
         </Suspense>
       )}
       {deleteOpen !== undefined && (
-        <ConfirmDialog
+        <TaskDeleteConfirmDialog
           open={deleteOpen}
           onOpenChange={setDeleteOpen}
-          title={t('agent.tasks.delete.confirm')}
-          description={t('agent.tasks.delete.description')}
-          confirmText={t('agent.tasks.delete.label')}
-          cancelText={t('agent.tasks.cancel')}
-          destructive
-          confirmLoading={busy}
-          cancelDisabled={busy}
-          onConfirm={async () => {
+          taskId={task.id}
+          busy={busy}
+          onConfirm={async ({ deleteConversations }) => {
             if (busy) return false
             setBusy(true)
             try {
-              return await deleteTask(task.agentId, task.id, { onDeleted })
+              return await deleteTask(task.agentId, task.id, { onDeleted, deleteConversations })
             } finally {
               setBusy(false)
             }
@@ -228,7 +217,6 @@ function taskStateLine(task: ScheduledTaskListItem, t: ReturnType<typeof useTran
 export function TaskDetailView({
   task,
   agentLabel,
-  agentType,
   runs,
   focusRunId,
   onOpenConversation,
@@ -236,7 +224,6 @@ export function TaskDetailView({
 }: RunListProps & {
   task: ScheduledTaskDetail
   agentLabel: ReactNode
-  agentType?: AgentType
   runs: AgentTaskRunListItem[]
   focusRunId?: string
   onOpenConversation: (conversationId: string) => void
@@ -262,9 +249,6 @@ export function TaskDetailView({
               <span className="min-w-0 truncate">{agentLabel}</span>
             </div>
             <div>{taskStateLine(task, t)}</div>
-            {task.reuseSession && agentType === 'local' && (
-              <Alert type="warning" showIcon description={t('agent.tasks.runMode.forkUnsupported')} />
-            )}
             {task.reuseSession && !task.reuseSessionId && (
               <p className="text-xs text-foreground-tertiary">{t('agent.tasks.reuseSession.pending')}</p>
             )}

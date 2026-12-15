@@ -59,10 +59,16 @@ function formatDuration(ms: number, t: TFunction): string {
 function presentRun(
   run: AgentTaskRunListItem,
   t: TFunction
-): { icon: LucideIcon; tone: RunTone; label: string; spin?: boolean } {
+): { icon: LucideIcon; tone: RunTone; label: string; elapsed?: string; spin?: boolean } {
   if (run.status === 'running') {
     const minutes = Math.max(1, Math.round((Date.now() - new Date(run.startedAt).getTime()) / 60_000))
-    return { icon: LoaderCircle, tone: 'info', label: t('scheduledTasks.run.running', { minutes }), spin: true }
+    return {
+      icon: LoaderCircle,
+      tone: 'info',
+      label: t('agent.tasks.runSummary.running'),
+      elapsed: t('scheduledTasks.run.elapsed', { minutes }),
+      spin: true
+    }
   }
   if (run.status === 'completed') {
     if (run.report === 'none') return { icon: CircleCheck, tone: 'muted', label: t('scheduledTasks.run.silent') }
@@ -161,6 +167,7 @@ function TaskRunRow({
           {showTask && <span className="min-w-0 truncate font-medium">{run.taskName}</span>}
           {showTask && agentLabel && <span className="min-w-0 truncate text-muted-foreground">{agentLabel}</span>}
           <span className={TONE_CLASS[status.tone]}>{status.label}</span>
+          {status.elapsed && <span className="text-foreground-tertiary">{status.elapsed}</span>}
           {run.durationMs !== null && !running && (
             <span className="text-foreground-tertiary">{formatDuration(run.durationMs, t)}</span>
           )}
@@ -315,6 +322,11 @@ export function TaskRunIndicator({
 }
 
 /** A run's retained steps, for a failed or running run with no conversation to show them. */
+/** Whole days until a time, at least one: retention sweeps once a day, so a due process can linger until then. */
+function daysUntil(time: string): number {
+  return Math.max(1, Math.ceil((new Date(time).getTime() - Date.now()) / 86_400_000))
+}
+
 export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem | null; onClose: () => void }) {
   const { t } = useTranslation()
   const running = run?.status === 'running'
@@ -325,8 +337,6 @@ export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem |
   })
   const lines: Array<{ text: string; tone?: 'mono' | 'error' }> = []
   if (data) {
-    if (data.contextSource === 'fork') lines.push({ text: t('scheduledTasks.process.context.fork') })
-    if (data.contextSource === 'fresh') lines.push({ text: t('scheduledTasks.process.context.fresh') })
     for (const step of data.steps) {
       if (step.kind === 'text') lines.push({ text: step.text })
       else
@@ -341,10 +351,24 @@ export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem |
     <Dialog open={!!run} onOpenChange={(open) => !open && onClose()}>
       <DialogContent size="lg" className="flex max-h-[calc(100dvh-2rem)] flex-col">
         <DialogHeader>
-          <DialogTitle>
-            {run && t('scheduledTasks.process.title', { name: run.taskName, time: formatRunWhen(run.startedAt, t) })}
+          <DialogTitle className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+            {t('scheduledTasks.process.title')}
+            {run && (
+              <>
+                {' '}
+                <span className="min-w-0 truncate font-normal text-muted-foreground">{run.taskName}</span>{' '}
+                <span className="font-normal text-sm text-foreground-tertiary tabular-nums">
+                  {formatRunWhen(run.startedAt, t)}
+                </span>
+              </>
+            )}
           </DialogTitle>
-          <DialogDescription>{t('scheduledTasks.process.retention')}</DialogDescription>
+          <DialogDescription>
+            {t('scheduledTasks.process.retention')}
+            {data?.clearsAt && (
+              <span className="ms-1">{t('scheduledTasks.process.clearsIn', { count: daysUntil(data.clearsAt) })}</span>
+            )}
+          </DialogDescription>
         </DialogHeader>
         {data ? (
           <ol className="flex min-h-0 flex-col gap-1.5 overflow-y-auto rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs leading-5 select-text">

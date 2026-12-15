@@ -40,8 +40,9 @@ describe('archiving a bound conversation', () => {
     const user = userEvent.setup()
     const result = open()
 
-    expect(await screen.findByRole('dialog', { name: 'Archive “Inbox”?' })).toBeInTheDocument()
-    expect(screen.getByText(/This conversation is bound to scheduled task “Daily digest”/)).toBeInTheDocument()
+    // jsdom pads the bold conversation name with spaces when it computes the dialog's name.
+    const dialog = await screen.findByRole('dialog', { name: /^Archive\s+Inbox\s*\?$/ })
+    expect(dialog).toHaveTextContent(/This conversation is bound to scheduled task Daily digest/)
     expect(screen.getByRole('checkbox', { name: 'Also delete this scheduled task' })).not.toBeChecked()
 
     await user.click(screen.getByRole('button', { name: 'Cancel' }))

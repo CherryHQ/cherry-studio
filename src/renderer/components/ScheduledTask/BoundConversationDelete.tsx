@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react'
-import { useTranslation } from 'react-i18next'
+import { Trans, useTranslation } from 'react-i18next'
 
 import { Checkbox, ConfirmDialog, ControlRow, Label } from '@cherrystudio/ui'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
@@ -21,7 +21,11 @@ export function BoundTaskDeleteOption({
   return (
     <div className="space-y-2">
       <p className="text-muted-foreground text-xs">
-        {t('scheduledTasks.conversation.delete.description', { name: taskName })}
+        <Trans
+          i18nKey="scheduledTasks.conversation.delete.description"
+          values={{ name: taskName }}
+          components={{ name: <strong className="mx-0.5 font-semibold" /> }}
+        />
       </p>
       <ControlRow
         as="div"
@@ -59,7 +63,13 @@ function BoundConversationArchiveDialog({
   return (
     <ConfirmDialog
       open={open}
-      title={t('scheduledTasks.conversation.delete.archiveTitle', { name: conversationName })}
+      title={
+        <Trans
+          i18nKey="scheduledTasks.conversation.delete.archiveTitle"
+          values={{ name: conversationName }}
+          components={{ name: <strong className="mx-0.5 font-semibold" /> }}
+        />
+      }
       content={<BoundTaskDeleteOption taskName={taskName} checked={deleteTask} onCheckedChange={setDeleteTask} />}
       confirmText={t('common.archive')}
       cancelText={t('common.cancel')}

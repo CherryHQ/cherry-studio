@@ -32,7 +32,11 @@ import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { type AgentSessionType, agentSessionTable } from '@data/db/schemas/agentSession'
 import {
+  AGENT_TASK_RUN_CONTEXT_SOURCES,
+  AGENT_TASK_RUN_FRESH_REASONS,
   type AgentTaskRunContext,
+  type AgentTaskRunContextSource,
+  type AgentTaskRunFreshReason,
   type AgentTaskRunRow,
   agentTaskRunTable,
   type InsertAgentTaskRunRow
@@ -46,12 +50,8 @@ import type { AgentTaskRunAttention, TaskRecentOutcomes } from '@shared/data/api
 import {
   ACTIVE_AGENT_TASK_RUN_STATUSES,
   AGENT_TASK_RUN_COALESCED_REASON,
-  AGENT_TASK_RUN_CONTEXT_SOURCES,
-  AGENT_TASK_RUN_FRESH_REASONS,
   AGENT_TASK_RUN_PROBLEM_STATUSES,
-  type AgentTaskRunContextSource,
   type AgentTaskRunFilter,
-  type AgentTaskRunFreshReason,
   type AgentTaskRunStatus,
   type AgentTaskRunTrigger,
   isActiveAgentTaskRunStatus
@@ -63,6 +63,17 @@ const AGENT_TASK_TYPE = 'agent.task'
 
 /** Idempotency-key prefix of the manual run that replaces a missed one-shot task. */
 export const MISSED_TASK_RUN_IDEMPOTENCY_PREFIX = 'agent-task-missed:'
+
+/** How long the session of a run that did not complete stays readable from its run record. */
+export const RETAINED_RUN_SESSION_MS = 7 * 86_400_000
+
+/** When retention clears a settled run's session; null while the run is still active. */
+export function runSessionClearsAt(
+  run: Pick<AgentTaskRunRecord, 'status' | 'finishedAt' | 'scheduledAt'>
+): number | null {
+  if (isActiveAgentTaskRunStatus(run.status)) return null
+  return (run.finishedAt ?? run.scheduledAt) + RETAINED_RUN_SESSION_MS
+}
 
 export type AgentTaskRunJobFacts = {
   jobId: string

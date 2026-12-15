@@ -713,14 +713,23 @@ export class AgentSessionService {
       .map((row) => row.id)
   }
 
-  /** Read the task's sessions other than its bound conversation, which leaves the task with it instead. */
-  listUnboundTaskSessionIds(taskScheduleId: string): string[] {
+  /**
+   * The per-run conversations earlier versions created for the task. A conversation now carries its
+   * task only while bound to it and loses it on unbind, so a tagged, unbound one predates this version.
+   */
+  listLegacyRunConversationIds(taskScheduleId: string): string[] {
     return application
       .get('DbService')
       .getDb()
       .select({ id: sessionsTable.id })
       .from(sessionsTable)
-      .where(and(eq(sessionsTable.taskId, taskScheduleId), eq(sessionsTable.isTaskReuseTarget, false)))
+      .where(
+        and(
+          eq(sessionsTable.taskId, taskScheduleId),
+          eq(sessionsTable.type, 'conversation'),
+          eq(sessionsTable.isTaskReuseTarget, false)
+        )
+      )
       .all()
       .map((row) => row.id)
   }

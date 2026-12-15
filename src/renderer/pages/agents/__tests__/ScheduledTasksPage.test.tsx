@@ -132,9 +132,8 @@ it('opens a report at its message and a failed run at its retained process', asy
     })
   )
   queryData.set('/agent-task-runs/:runId/process', {
-    contextSource: null,
-    contextReason: null,
-    steps: [{ kind: 'tool', name: 'web_search', input: '{"query":"AI news"}', failed: false }]
+    steps: [{ kind: 'tool', name: 'web_search', input: '{"query":"AI news"}', failed: false }],
+    clearsAt: null
   })
   act(() => screen.getByRole('button', { name: new RegExp(`${i18next.t('scheduledTasks.run.viewProcess')}$`) }).click())
   const dialog = await screen.findByRole('dialog')

@@ -942,7 +942,7 @@ describe('permanent deletion confirmation', () => {
 
       const checkbox = await screen.findByRole('checkbox', { name: 'Also delete this scheduled task' })
       expect(checkbox).not.toBeChecked()
-      expect(screen.getByText(/This conversation is bound to scheduled task “Daily digest”/)).toBeInTheDocument()
+      expect(document.body).toHaveTextContent(/This conversation is bound to scheduled task Daily digest/)
       if (deleteBoundTask) await user.click(checkbox)
       await user.click(screen.getByRole('button', { name: 'Delete Permanently' }))
       await expect(result).resolves.toBe(true)

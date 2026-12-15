@@ -142,8 +142,10 @@ describe('AgentTaskService active-Agent read contract', () => {
       .run()
     seedJob(taskId, 'run', {
       status: 'failed',
+      finishedAt: Date.UTC(2026, 11, 10, 8),
       metadata: { sessionId: 'run-session', contextSource: 'fresh', contextReason: 'runtime-unsupported' }
     })
+    seedJob(taskId, 'live', { status: 'running', startedAt: 2000, metadata: { sessionId: 'run-session' } })
     seedJob(taskId, 'gone', { metadata: {} })
     reconcileRuns()
     const save = (role: 'user' | 'assistant', parts: unknown[]) =>
@@ -161,15 +163,18 @@ describe('AgentTaskService active-Agent read contract', () => {
       { type: 'dynamic-tool', toolName: 'fetch', toolCallId: 'b', state: 'output-error', input: {}, errorText: '403' }
     ])
 
+    // Retention clears a settled run's process seven days after it finished; an active run has no date yet.
     await expect(agentHandlers['/agent-task-runs/:runId/process'].GET({ params: { runId: 'run' } })).resolves.toEqual({
-      contextSource: 'fresh',
-      contextReason: 'runtime-unsupported',
       steps: [
         { kind: 'text', text: 'Checking dependencies.' },
         { kind: 'tool', name: 'bash', input: '{"command":"npm audit"}', failed: false },
         { kind: 'tool', name: 'fetch', input: '{}', failed: true }
-      ]
+      ],
+      clearsAt: '2026-12-17T08:00:00.000Z'
     })
+    await expect(
+      agentHandlers['/agent-task-runs/:runId/process'].GET({ params: { runId: 'live' } })
+    ).resolves.toMatchObject({ clearsAt: null })
     await expect(
       agentHandlers['/agent-task-runs/:runId/process'].GET({ params: { runId: 'gone' } })
     ).rejects.toMatchObject({ code: 'NOT_FOUND' })
@@ -214,11 +219,9 @@ describe('AgentTaskService active-Agent read contract', () => {
     save('user', [{ type: 'text', text: 'Run the audit' }])
     save('assistant', [{ type: 'text', text: 'Checking dependencies.' }])
 
-    await expect(agentHandlers['/agent-task-runs/:runId/process'].GET({ params: { runId: 'run' } })).resolves.toEqual({
-      contextSource: 'fork',
-      contextReason: null,
-      steps: [{ kind: 'text', text: 'Checking dependencies.' }]
-    })
+    await expect(
+      agentHandlers['/agent-task-runs/:runId/process'].GET({ params: { runId: 'run' } })
+    ).resolves.toMatchObject({ steps: [{ kind: 'text', text: 'Checking dependencies.' }] })
   })
 
   it('retains actual execution facts through queueing, cancellation request and terminal settlement', () => {

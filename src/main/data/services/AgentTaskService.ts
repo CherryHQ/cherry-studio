@@ -7,18 +7,25 @@
  */
 
 import { getToolName, isToolUIPart } from 'ai'
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNull, or } from 'drizzle-orm'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentProviderBindingTable } from '@data/db/schemas/agentProvider'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { jobTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { type AgentTaskRunRecord, agentTaskRunService, taskReadModelEffects } from '@data/services/AgentTaskRunService'
+import {
+  type AgentTaskRunRecord,
+  agentTaskRunService,
+  runSessionClearsAt,
+  taskReadModelEffects
+} from '@data/services/AgentTaskRunService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
@@ -411,6 +418,39 @@ export class AgentTaskService {
     return this.toScheduledTaskEntity(snapshot, agentSessionService.getByTaskScheduleId(snapshot.id)?.id ?? null)
   }
 
+  /**
+   * Live conversations of the task's Agent that the task bound or sent a report to: what "also delete
+   * related conversations" removes. Reports are found through run records, so older ones are not.
+   */
+  listRelatedConversationIds(taskId: string): string[] {
+    const task = this.getTaskById(taskId)
+    if (!task) return []
+    const reportSessionIds = application
+      .get('DbService')
+      .getDb()
+      .select({ id: agentTaskRunTable.reportSessionId })
+      .from(agentTaskRunTable)
+      .where(eq(agentTaskRunTable.taskId, taskId))
+    return application
+      .get('DbService')
+      .getDb()
+      .select({ id: agentSessionTable.id })
+      .from(agentSessionTable)
+      .where(
+        and(
+          eq(agentSessionTable.agentId, task.agentId),
+          eq(agentSessionTable.type, 'conversation'),
+          isNull(agentSessionTable.deletedAt),
+          or(
+            and(eq(agentSessionTable.taskId, taskId), eq(agentSessionTable.isTaskReuseTarget, true)),
+            inArray(agentSessionTable.id, reportSessionIds)
+          )
+        )
+      )
+      .all()
+      .map((row) => row.id)
+  }
+
   getTaskDetail(taskId: string): ScheduledTaskDetail | null {
     const task = this.getTaskById(taskId)
     if (!task) return null
@@ -616,7 +656,8 @@ export class AgentTaskService {
         const input = part.input === undefined ? null : truncate(JSON.stringify(part.input), 160)
         return [{ kind: 'tool', name: getToolName(part), input, failed: part.state === 'output-error' }]
       })
-    return { contextSource: run.contextSource, contextReason: run.contextReason, steps }
+    const clearsAt = runSessionClearsAt(run)
+    return { steps, clearsAt: clearsAt === null ? null : new Date(clearsAt).toISOString() }
   }
 
   private toTaskRunListItem(run: AgentTaskRunRecord & { taskName: string; unread: boolean }): AgentTaskRunListItem {

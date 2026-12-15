@@ -366,7 +366,7 @@ export class AgentJobsService extends BaseService {
   }
 
   /** @returns `false` when the task is not found / not owned by `agentId` (no distinction — no existence leak). */
-  async deleteTask(agentId: string, taskId: string): Promise<boolean> {
+  async deleteTask(agentId: string, taskId: string, options: { deleteConversations?: boolean } = {}): Promise<boolean> {
     return this.taskLocks.runExclusive(taskId, async () => {
       const existing = this.getActiveTask(agentId, taskId)
       if (!existing) return false
@@ -378,7 +378,7 @@ export class AgentJobsService extends BaseService {
         for (const job of jobService.list({ scheduleId: taskId, status: ['pending', 'delayed', 'running'] })) {
           await jobs.cancel(job.id, 'Task deleted')
         }
-        deleted = await application.get('AgentLifecycleService').deleteTaskWithSessions(taskId)
+        deleted = await application.get('AgentLifecycleService').deleteTaskWithSessions(taskId, options)
       } catch (error) {
         if (wasEnabled) jobs.resumeJobScheduleById(taskId)
         throw error

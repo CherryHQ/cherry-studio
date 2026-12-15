@@ -152,7 +152,7 @@ Agents have no heartbeat. At startup, before JobManager's recovery,
 reserved `__heartbeat__` prompt into an ordinary task in place:
 
 - The Agent's `heartbeat.md` checklist, without HTML comments, becomes the prompt.
-- The task is named `Heartbeat · <Agent name>`, made unique, and runs from one
+- The task is named `<Agent name> heartbeat`, made unique, and runs from one
   bound conversation in the system workspace.
 - Its id, interval, timeout, enabled state and pause metadata are kept.
 

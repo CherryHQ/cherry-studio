@@ -43,14 +43,6 @@ export const AGENT_TASK_RUN_REPORT_STATES = ['none', 'pending', 'relayed', 'rela
 export const AgentTaskRunReportStateSchema = z.enum(AGENT_TASK_RUN_REPORT_STATES)
 export type AgentTaskRunReportState = z.infer<typeof AgentTaskRunReportStateSchema>
 
-/** Where an existing-session run's context came from. */
-export const AGENT_TASK_RUN_CONTEXT_SOURCES = ['fork', 'fresh'] as const
-export type AgentTaskRunContextSource = (typeof AGENT_TASK_RUN_CONTEXT_SOURCES)[number]
-
-/** Why an existing-session run started from empty context instead of a fork of its conversation. */
-export const AGENT_TASK_RUN_FRESH_REASONS = ['runtime-unsupported', 'no-forkable-reply', 'fork-failed'] as const
-export type AgentTaskRunFreshReason = (typeof AGENT_TASK_RUN_FRESH_REASONS)[number]
-
 /**
  * Run list filters of the scheduled tasks page: `completed` keeps completed runs whether or not they
  * sent a message, `problems` keeps runs that failed, were interrupted or were missed.
