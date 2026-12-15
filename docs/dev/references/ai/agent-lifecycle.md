@@ -165,8 +165,8 @@ Retention disabled does not disable reconciliation or make archived rows orphans
 
 ## Default workspace changes
 
-`AgentLifecycleService.setSessionWorkspace()` coordinates the existing empty-conversation
-workspace endpoint. Active Agent work must finish or stop first. Retained terminal resources
+`AgentLifecycleService.setSessionWorkspace()` handles the `ai.agent.session.workspace.set` IPC
+command for empty conversations. Active Agent work must finish or stop first. Retained terminal resources
 alone do not prevent a change. A Host admission barrier precedes the database commit;
 new commands use the new binding, while existing shells retain their cwd, environment,
 program and input control. Pending preparations recheck their captured workspace revision.
@@ -178,6 +178,9 @@ root, outside reclaimable system workspaces. Registration precedes storage use; 
 scope/context cleanup releases it. A restart loads unresolved records before reclaim and
 keeps them protected without restoring processes. Preparation-only records expire on restart
 because their filesystem work ran in the old process. Native launches have separate records.
+Claude warm queries acquire a runtime record before preparation and keep it until disposal
+or handoff to an already protected connection. A failed close keeps its record available
+for retry. Runtime records use the effective working directory, including plugin environments.
 Missing PIDs and an unreadable journal
 cannot authorize reclaim. Automatic system-workspace reclaim waits while any profile
 execution/context remains preparing, active or cleanup-unconfirmed, including shells

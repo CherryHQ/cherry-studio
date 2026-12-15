@@ -25,6 +25,7 @@ import { loggerService } from '@logger'
 import { openDurableStorage, prepareDurableRoot } from '@main/ai/agentSession/durableNativeContext'
 import { createPiTelemetry } from '@main/ai/observability'
 import { planModelTransportRetry, type RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { Model } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { Sequencer } from '@shared/utils/async'
@@ -144,7 +145,7 @@ export class DurableBackend {
           const usageId = await application.get('AgentWorkspaceStorageService').acquireUsage(
             {
               sessionId: binding.sessionId,
-              cwd: agentSessionService.getById(binding.sessionId).workspace.path,
+              cwd: getSessionWorkingDirectory(agentSessionService.getById(binding.sessionId)),
               owner: { kind: 'runtime', contextId: binding.id }
             },
             { waitForReclaim: true }

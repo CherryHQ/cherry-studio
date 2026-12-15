@@ -464,6 +464,8 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     )
     return { deletedIds: result.deletedIds }
   },
+  'ai.agent.session.workspace.set': ({ sessionId, workspace }) =>
+    application.get('AgentLifecycleService').setSessionWorkspace(sessionId, workspace),
   'ai.agent.session.restore': ({ sessionId }) => restoreAgentSession(sessionId),
   'ai.agent.session.reassign': ({ sessionId, agentId }) => reassignAgentSession(sessionId, agentId),
   'ai.agent.session.delete_permanently': async ({ sessionIds }) => {

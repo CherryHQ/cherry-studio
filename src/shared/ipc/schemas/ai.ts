@@ -855,6 +855,10 @@ export const aiRequestSchemas = {
     }),
     output: z.strictObject({ deletedIds: z.array(z.string()) })
   }),
+  'ai.agent.session.workspace.set': defineRoute({
+    input: z.strictObject({ sessionId: z.string().min(1), workspace: AgentSessionWorkspaceSourceSchema }),
+    output: AgentSessionEntitySchema
+  }),
   'ai.agent.session.restore': defineRoute({
     input: z.strictObject({ sessionId: z.string().min(1) }),
     output: AgentSessionEntitySchema

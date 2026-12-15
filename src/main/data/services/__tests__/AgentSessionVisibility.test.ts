@@ -283,12 +283,6 @@ describe('background session isolation', () => {
       sessionRoutes['/agent-sessions/:sessionId'].PATCH({ params: { sessionId: background.id }, body: { name: 'x' } })
     )
     await expectNotFound(
-      sessionRoutes['/agent-sessions/:sessionId/workspace'].PUT({
-        params: { sessionId: background.id },
-        body: { type: 'system' }
-      })
-    )
-    await expectNotFound(
       messageRoutes['/agent-sessions/:sessionId/messages'].GET({ params: { sessionId: background.id } })
     )
     await expectNotFound(
