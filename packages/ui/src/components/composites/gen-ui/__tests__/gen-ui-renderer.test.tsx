@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // @vitest-environment jsdom
 import { buildGenUiView } from '@cherrystudio/gen-ui-protocol'
@@ -260,6 +260,43 @@ describe('GenUiRenderer', () => {
   })
 
   describe('Image', () => {
+    const resizeCallbacks = new Set<() => void>()
+    beforeEach(() => {
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(private callback: () => void) {}
+          observe() {
+            resizeCallbacks.add(this.callback)
+          }
+          unobserve() {
+            resizeCallbacks.delete(this.callback)
+          }
+          disconnect() {
+            this.unobserve()
+          }
+        }
+      )
+    })
+
+    afterEach(() => {
+      resizeCallbacks.clear()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    })
+
+    function measureViewport(viewport: HTMLElement, offsetHeight: number, scrollHeight: number) {
+      Object.defineProperties(viewport, {
+        offsetHeight: { value: offsetHeight },
+        scrollHeight: { value: scrollHeight }
+      })
+      vi.useFakeTimers()
+      act(() => {
+        for (const resize of resizeCallbacks) resize()
+        vi.runAllTimers()
+      })
+    }
+
     const image = (id: string, src: string, alt: string) => ({ id, type: 'Image', props: { src, alt } })
     const sourceOf = (name: string) => screen.getByRole('img', { name }).getAttribute('src')
 
@@ -294,6 +331,47 @@ describe('GenUiRenderer', () => {
       ])
       expect(document.querySelector('img')).toBeNull()
       expect(resolveImagePath).not.toHaveBeenCalled()
+    })
+
+    it.each([true, false])(
+      'shows a scrollbar for a failed full image with overflowing alt text (interactive=%s)',
+      (interactive) => {
+        const alt = 'The trail winds uphill through the forest and crosses a river. '.repeat(12) + 'END-27820'
+        renderUi({ elements: [image('gone', 'https://example.com/gone.png', alt)] }, { interactive })
+        fireEvent.error(screen.getByRole('img', { name: alt }))
+
+        const viewport = screen.getByRole('img', { name: alt })
+        expect(viewport.getAttribute('aria-label')).toBe(alt)
+        expect(viewport.textContent).toBe(alt)
+        // The three-line clamp hid the ending even though the DOM contained the complete description.
+        expect.soft(screen.getByText(alt).closest('.line-clamp-3')).toBeNull()
+        expect(viewport.getAttribute('data-slot')).toBe('scroll-area-viewport')
+        measureViewport(viewport, 122, 160)
+        expect(document.querySelector('[data-slot="scroll-area-scrollbar"][data-state="visible"]')).not.toBeNull()
+      }
+    )
+
+    it('shows fitting alt text without a scrollbar after a full image fails', () => {
+      renderUi({ elements: [image('gone', 'https://example.com/gone.png', 'Trail')] })
+      fireEvent.error(screen.getByRole('img', { name: 'Trail' }))
+
+      const viewport = screen.getByRole('img', { name: 'Trail' })
+      expect(viewport.textContent).toBe('Trail')
+      expect(viewport.getAttribute('data-slot')).toBe('scroll-area-viewport')
+      measureViewport(viewport, 16, 16)
+      expect(document.querySelector('[data-slot="scroll-area-scrollbar"]')).toBeNull()
+    })
+
+    it('keeps a failed thumbnail named and titled without visible text or a scroll area', () => {
+      const thumbnail = image('thumb', 'https://example.com/thumb.png', 'Trail')
+      renderUi({ elements: [{ ...thumbnail, props: { ...thumbnail.props, size: 'thumbnail' } }] })
+      fireEvent.error(screen.getByRole('img', { name: 'Trail' }))
+
+      const placeholder = screen.getByRole('img', { name: 'Trail' })
+      expect(placeholder.getAttribute('aria-label')).toBe('Trail')
+      expect(placeholder.title).toBe('Trail')
+      expect(placeholder.textContent).toBe('')
+      expect(document.querySelector('[data-slot="scroll-area"]')).toBeNull()
     })
 
     it('shows the alt text for a file path when the host has no files', () => {
