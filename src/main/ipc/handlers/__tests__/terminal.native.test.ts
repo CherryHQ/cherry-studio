@@ -95,6 +95,18 @@ describe.skipIf(process.platform === 'win32')('terminal IPC with native scopes',
       aiHandlers['ai.agent.session.workspace.set']({ sessionId: background.id, workspace: { type: 'system' } }, owner)
     ).rejects.toMatchObject({ code: 'AI_AGENT_SESSION_NOT_FOUND' })
   })
+  it('reports a busy workspace switch as a session edit failure', async () => {
+    const runtime = application.get('AgentSessionRuntimeService')
+    vi.spyOn(runtime, 'isSessionBusy').mockReturnValueOnce(true)
+    const other = agentWorkspaceService.findOrCreateByPath(root)
+    await expect(
+      aiHandlers['ai.agent.session.workspace.set'](
+        { sessionId: session.id, workspace: { type: 'user', workspaceId: other.id } },
+        owner
+      )
+    ).rejects.toMatchObject({ code: 'AI_AGENT_SESSION_EDIT_FAILED', message: 'busy' })
+  })
+
   it('reports a workspace removed before the switch as an expected IPC failure', async () => {
     await expect(
       aiHandlers['ai.agent.session.workspace.set'](
