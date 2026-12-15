@@ -24,6 +24,8 @@ import type { TerminalResourceView } from '@shared/types/terminal'
 import type { TopicStatusSnapshotEntry } from '../../ai/transport'
 import type * as CacheValueTypes from './cacheValueTypes'
 
+export type RemoteIdentityFailure = { status: 'retry' } | { status: 'reset'; revision: string; devices: number }
+
 export type RemoteRelayState =
   | { status: 'connected'; endpoint: RelayEndpoint }
   | {
@@ -381,6 +383,7 @@ export type SharedCacheSchema = {
   // API gateway  runtime running state.
   'feature.api_gateway.running': boolean
   'feature.api_gateway.endpoint': { host: string; port: number } | null
+  'feature.remote_access.identity_failure': RemoteIdentityFailure | null
   'feature.remote_access.discovery_status': 'inactive' | 'starting' | 'available' | 'unavailable'
   'feature.remote_access.relay_status': RemoteRelayState
   'feature.api_gateway.lan_running': boolean
@@ -478,6 +481,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'feature.hermes_dashboard.status': { status: 'stopped' },
   'feature.api_gateway.running': false,
   'feature.api_gateway.endpoint': null,
+  'feature.remote_access.identity_failure': null,
   'feature.remote_access.discovery_status': 'inactive',
   'feature.remote_access.relay_status': { status: 'disabled' },
   'feature.api_gateway.lan_running': false,
