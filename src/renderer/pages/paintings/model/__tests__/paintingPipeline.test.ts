@@ -69,9 +69,13 @@ describe('paintingGenerate', () => {
     prefetchMock.mockResolvedValue({
       modes: { generate: { supports: {} }, edit: { requirePrompt: true, supports: {} } }
     })
-    const result = await paintingGenerate(makeInput({ mode: 'generate', inputFiles: [image] }))
+    const result = await paintingGenerate(
+      makeInput({ mode: 'generate', inputFiles: [image], params: { size: '1792x1024' } })
+    )
     expect(sentPayload()).toMatchObject({ mode: 'edit', inputImages: ['data:image/png;base64,AQID'] })
-    expect(result[0]).toMatchObject({ path: '/generated.png', ext: '.png' })
+    expect(sentPayload().paramValues.size).toBe('1792x1024')
+    expect(result.requestedSize).toBe('1792x1024')
+    expect(result.files[0]).toMatchObject({ path: '/generated.png', ext: '.png' })
   })
 
   it('sends generation when the selected model only supports generation', async () => {

@@ -1,10 +1,11 @@
-import { useEffect, useRef } from 'react'
+import { use, useEffect, useRef } from 'react'
 
-import { useIsActiveTab } from './useCurrentTab'
+import { TabRouteReadyContext, useIsActiveTab } from './useCurrentTab'
 
 /** Give the mounted input one chance to take focus per tab activation, once it is ready. */
 export function useTabInputFocus(focus: (() => boolean) | undefined, enabled = true) {
   const active = useIsActiveTab()
+  const routeReady = use(TabRouteReadyContext)
   const initialFocusRef = useRef<Element | null>(null)
 
   useEffect(() => {
@@ -21,7 +22,7 @@ export function useTabInputFocus(focus: (() => boolean) | undefined, enabled = t
       return
     }
     const initialFocus = initialFocusRef.current
-    if (!active || !initialFocus || !focus) return
+    if (!active || !routeReady || !initialFocus || !focus) return
 
     // Yield to another control if the user moved focus while this input was unavailable.
     const currentFocus = document.activeElement
@@ -30,5 +31,5 @@ export function useTabInputFocus(focus: (() => boolean) | undefined, enabled = t
       return
     }
     if (focus()) initialFocusRef.current = null
-  }, [active, enabled, focus])
+  }, [active, enabled, focus, routeReady])
 }

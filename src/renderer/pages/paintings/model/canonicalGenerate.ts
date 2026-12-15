@@ -8,6 +8,9 @@ import type { ImageGenerationMode, ImageGenerationSupport } from '@shared/data/t
 import { FILE_TYPE } from '@shared/types/file'
 import { createFileEntryHandle, getFileTypeByExt } from '@shared/utils/file'
 
+import { isOptionsConfigItem } from '../form/baseConfigItem'
+import { imageGenerationToFields } from '../form/imageGenerationToFields'
+import { SIZE_PREVIEW_KEYS } from '../form/paintingSize'
 import { checkProviderEnabled } from '../utils/checkProviderEnabled'
 import { validateSeedreamPaintingParams } from '../utils/validateSeedreamPaintingParams'
 import { validateSeedreamPaintingProvider } from '../utils/validateSeedreamPaintingProvider'
@@ -23,6 +26,19 @@ function bytesToDataUrl(bytes: Uint8Array, mime: string): string {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))
   }
   return `data:${mime || 'image/png'};base64,${btoa(binary)}`
+}
+
+export interface PaintingGenerationResult {
+  files: FileMetadata[]
+  requestedSize?: string
+}
+
+function requestedSizeFromParams(params: Record<string, unknown>): string | undefined {
+  for (const key of SIZE_PREVIEW_KEYS) {
+    const value = params[key]
+    if (typeof value === 'string' && value.trim() && value !== 'auto' && value !== 'custom') return value
+  }
+  return undefined
 }
 
 export interface CanonicalGenerateOptions<T extends PaintingData> {
@@ -59,12 +75,13 @@ export interface CanonicalGenerateOptions<T extends PaintingData> {
  * mapping — the renderer stays vendor-agnostic.
  *
  * Empty / undefined / empty-string entries are dropped here (and again in main)
- * so the server applies its own default, except for explicit Seedream 5.5 defaults.
+ * so the server applies its own default, except for the Paintings size selection
+ * and explicit Seedream 5.5 defaults.
  */
 export async function canonicalGenerate<T extends PaintingData>(
   input: GenerateInput<T>,
   options: CanonicalGenerateOptions<T> = {}
-): Promise<FileMetadata[]> {
+): Promise<PaintingGenerationResult> {
   const { painting, provider, abortController } = input
 
   validateSeedreamPaintingProvider(painting.model, provider)
@@ -106,6 +123,10 @@ export async function canonicalGenerate<T extends PaintingData>(
   // 1. Validate / coerce raw form params through the central catalog. Soft-fail:
   //    a bad / legacy value must never break submit, so fall back to raw params.
   const rawParams = { ...painting.params }
+  if (rawParams.size === undefined || rawParams.size === null || rawParams.size === '') {
+    const sizeField = imageGenerationToFields(options.support, { mode }).find((field) => field.key === 'size')
+    if (sizeField && isOptionsConfigItem(sizeField)) rawParams.size = sizeField.initialValue
+  }
   const outputFormat = options.support?.modes?.[mode]?.supports?.outputFormat
   // A generation draft can retain GIF after references select a static-only edit adapter.
   if (rawParams.outputFormat === 'gif' && outputFormat?.type === 'enum' && !outputFormat.options.includes('gif')) {
@@ -180,15 +201,18 @@ export async function canonicalGenerate<T extends PaintingData>(
   // A mask only applies to an edit of the first input image.
   const mask = mode === 'edit' && inputImageFiles.length > 0 ? painting.maskDataUrl : undefined
 
-  return generatePainting({
+  const submittedParams = isSeedream5xTargetModel(modelId) ? sanitizeSeedreamImageParams(paramValues) : paramValues
+  const requestedSize = requestedSizeFromParams(submittedParams)
+  const files = await generatePainting({
     provider,
     signal: abortController.signal,
     modelId,
     prompt,
     ...(options.mode && { mode: options.mode }),
-    paramValues: isSeedream5xTargetModel(modelId) ? sanitizeSeedreamImageParams(paramValues) : paramValues,
+    paramValues: submittedParams,
     ...(painting.requestTimeoutMs && { requestTimeoutMs: painting.requestTimeoutMs }),
     ...(inputImages && { inputImages }),
     ...(mask && { mask })
   })
+  return { files, requestedSize }
 }

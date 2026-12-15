@@ -63,13 +63,13 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
       const base: PaintingData = { ...painting, inputFiles }
       const shouldCreate = hasOutput(base) || !base.persistedAt
       const targetPainting: PaintingData = shouldCreate
-        ? { ...base, id: uuid(), files: hasOutput(base) ? [] : base.files }
-        : { ...base }
+        ? { ...base, id: uuid(), files: hasOutput(base) ? [] : base.files, requestedSize: undefined }
+        : { ...base, requestedSize: undefined }
 
       try {
         const persisted = shouldCreate
           ? await createPainting(paintingDataToCreateDto(targetPainting))
-          : await updatePainting(targetPainting.id, paintingDataToUpdateDto(targetPainting))
+          : await updatePainting(targetPainting.id, { ...paintingDataToUpdateDto(targetPainting), requestedSize: null })
         targetPainting.persistedAt = persisted.createdAt
       } catch (error) {
         presentPaintingGenerateError(error)
@@ -95,21 +95,23 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
       onPrepared()
 
       try {
-        const generatedFiles = await paintingGenerate({
+        const { files, requestedSize } = await paintingGenerate({
           painting: targetPainting,
           provider,
           tab: 'default',
           abortController: controller
         })
         await updatePainting(targetPainting.id, {
+          requestedSize: requestedSize ?? null,
           files: {
-            output: generatedFiles.map((file) => file.id),
+            output: files.map((file) => file.id),
             input: targetPainting.inputFiles?.map((entry) => entry.id) ?? []
           }
         })
         cacheService.set(cacheKey, null)
         applyIfVisible(targetPainting.id, {
-          files: generatedFiles,
+          files,
+          requestedSize,
           generationStatus: null,
           generationTaskId: null,
           generationError: null,

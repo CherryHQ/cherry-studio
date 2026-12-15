@@ -112,10 +112,10 @@ const SplitPanePicker: FC<Props> = ({ occupiedAppId, onClose, className }) => {
   return (
     // `pointer-events-auto`: the page's split container is `pointer-events-none`
     // so pooled webviews stay clickable through it, which would leave this inert.
-    <div className={cn('pointer-events-auto flex h-full min-h-0 flex-col bg-background', className)}>
+    <div className={cn('pointer-events-auto flex h-full min-h-0 flex-col', className)}>
       {/* Matches MinimalToolbar's height so the close button lines up with the
           split button it replaces in the other pane. */}
-      <div className="flex h-8.75 shrink-0 items-center justify-end bg-background px-3">
+      <div className="flex h-8.75 shrink-0 items-center justify-end px-3">
         <Tooltip content={t('miniApp.split.close')} placement="bottom">
           <Button
             type="button"

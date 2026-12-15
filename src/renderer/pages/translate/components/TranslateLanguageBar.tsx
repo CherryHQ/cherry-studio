@@ -174,9 +174,7 @@ const TranslateLanguageBar: FC<Props> = ({
 
       {isBidirectional ? (
         <Tooltip content={t('translate.bidirectional_hint')} placement="bottom" asChild>
-          <span
-            tabIndex={0}
-            className="inline-flex rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+          <span tabIndex={0} className="inline-flex rounded-md">
             <Button
               variant="outline"
               size="default"

@@ -1,12 +1,14 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
-import { findSkillMdPath, parseSkillMetadata } from '@main/utils/markdownParser'
+import { findAllSkillDirectories, findSkillMdPath, parseSkillMetadata } from '@main/utils/markdownParser'
 import { applyPlatformOverrides, buildResolvedEnv, validateCommand } from '@main/utils/mcpPackageManifest'
 
 import {
+  deriveDeterministicPluginId,
   derivePluginIdFromName,
   expandPluginPlaceholders,
+  hasNonAsciiChars,
   isPathWithinAnyRoot,
   resolveContainedPath,
   validatePluginName
@@ -88,6 +90,7 @@ export interface ParsedPluginMcpServer {
   readonly args?: readonly string[]
   readonly env?: Readonly<Record<string, string>>
   readonly cwd?: string
+  readonly relativeDir?: string
   readonly baseUrl?: string
   readonly headers?: Readonly<Record<string, string>>
   readonly sourceFile: string
@@ -118,6 +121,12 @@ export interface ParsePluginPackageOptions {
   readonly pluginDataDir?: string
   /** Optional fallback name when deriving an ID for a bare `SKILL.md` directory. */
   readonly fallbackName?: string
+  /** Override the canonical plugin ID when deterministic distribution mapping applies. */
+  readonly pluginIdOverride?: string
+  /** Override the top-level plugin display name when distribution metadata supplies one. */
+  readonly displayNameOverride?: string
+  /** Restrict parsing to standalone SKILL.md / skill collections (ignoring stray manifests). */
+  readonly parseMode?: 'auto' | 'skills-only'
 }
 
 type JsonObject = Record<string, unknown>
@@ -191,7 +200,7 @@ async function readJsonFileIfPresent(
   relativePath: string,
   diagnostics: PluginPackageDiagnostic[]
 ): Promise<JsonObject | null> {
-  const resolved = await resolveContainedPath(packageRoot, relativePath)
+  const resolved = await resolveContainedPath(packageRoot, relativePath, { realRoot: packageRoot })
   if (!resolved) return null
   try {
     const raw = await fs.promises.readFile(resolved, 'utf-8')
@@ -239,7 +248,7 @@ async function loadContainedLogoDataUrl(
 ): Promise<string | undefined> {
   for (const candidate of candidates) {
     const normalized = candidate.startsWith('./') ? candidate : `./${candidate.replace(/^\/+/, '')}`
-    const resolved = await resolveContainedPath(packageRoot, normalized)
+    const resolved = await resolveContainedPath(packageRoot, normalized, { realRoot: packageRoot })
     if (!resolved) continue
     const ext = path.extname(resolved).toLowerCase()
     const mime = LOGO_MIME_BY_EXT[ext]
@@ -422,7 +431,7 @@ async function discoverSkills(
     return []
   }
 
-  const skillsDir = await resolveContainedPath(packageRoot, relativeSkillsRoot)
+  const skillsDir = await resolveContainedPath(packageRoot, relativeSkillsRoot, { realRoot: packageRoot })
   if (!skillsDir) return []
 
   const stat = await fs.promises.stat(skillsDir).catch(() => null)
@@ -435,7 +444,7 @@ async function discoverSkills(
   for (const entry of entries) {
     if (entry.name.startsWith('.')) continue
     const relChild = path.posix.join(relativeSkillsRoot.replace(/^\.\//, ''), entry.name)
-    const resolvedChild = await resolveContainedPath(packageRoot, `./${relChild}`)
+    const resolvedChild = await resolveContainedPath(packageRoot, `./${relChild}`, { realRoot: packageRoot })
     if (!resolvedChild) {
       diagnostics.push({
         level: 'warning',
@@ -460,7 +469,7 @@ async function discoverSkills(
     }
 
     try {
-      const metadata = await parseSkillMetadata(resolvedChild, entry.name, 'skills')
+      const metadata = await parseSkillMetadata(resolvedChild, entry.name, 'skills', { calculateSize: false })
       skills.push({
         id: entry.name,
         name: metadata.name || entry.name,
@@ -554,7 +563,7 @@ async function parseDxtOrMcpbPackage(
   const resolvedConfig = applyPlatformOverrides(sanitizedMcpConfig, realRoot)
   let command = String(resolvedConfig.command)
   if (command.startsWith('./') || command.startsWith('../')) {
-    const contained = await resolveContainedPath(realRoot, command, { requireDotSlash: true })
+    const contained = await resolveContainedPath(realRoot, command, { requireDotSlash: true, realRoot })
     if (!contained) {
       throw new Error(`Invalid manifest: relative command "${command}" escapes package or does not exist`)
     }
@@ -619,6 +628,7 @@ async function parseDxtOrMcpbPackage(
         args: resolvedConfig.args,
         env: resolvedEnv,
         cwd: realRoot,
+        relativeDir: '.',
         sourceFile: 'manifest.json'
       }
     ],
@@ -855,7 +865,10 @@ async function discoverMcpServers(
 
     let resolvedCommand = rawCommand
     if (rawCommand.startsWith('./') || rawCommand.startsWith('../')) {
-      const contained = await resolveContainedPath(packageRoot, rawCommand, { requireDotSlash: true })
+      const contained = await resolveContainedPath(packageRoot, rawCommand, {
+        requireDotSlash: true,
+        realRoot: packageRoot
+      })
       if (!contained) {
         diagnostics.push({
           level: 'warning',
@@ -873,7 +886,7 @@ async function discoverMcpServers(
     const rawCwd = asNonEmptyString(rawCfg.cwd)
     if (rawCwd) {
       if (rawCwd.startsWith('./') || rawCwd === '.') {
-        const containedCwd = await resolveContainedPath(packageRoot, rawCwd)
+        const containedCwd = await resolveContainedPath(packageRoot, rawCwd, { realRoot: packageRoot })
         if (!containedCwd) {
           diagnostics.push({
             level: 'warning',
@@ -937,6 +950,14 @@ async function discoverMcpServers(
       continue
     }
 
+    const relFromPackageRoot = path.relative(packageRoot, resolvedCwd)
+    const relativeDir =
+      relFromPackageRoot === ''
+        ? '.'
+        : !isPathInsideCwdOutsidePackage(relFromPackageRoot)
+          ? relFromPackageRoot.split(path.sep).join('/')
+          : undefined
+
     servers.push({
       key,
       name: serverName,
@@ -946,11 +967,16 @@ async function discoverMcpServers(
       ...(validatedArgs && validatedArgs.length > 0 ? { args: validatedArgs } : {}),
       env,
       cwd: resolvedCwd,
+      ...(relativeDir !== undefined ? { relativeDir } : {}),
       sourceFile
     })
   }
 
   return { servers, rejectedKeys }
+}
+
+function isPathInsideCwdOutsidePackage(relativePath: string): boolean {
+  return relativePath === '..' || relativePath.startsWith(`..${path.sep}`) || path.isAbsolute(relativePath)
 }
 
 /**
@@ -972,55 +998,186 @@ export async function parsePluginPackage(
   let primary: JsonObject | null = null
   let manifestSource = ''
 
-  for (const candidate of PRIMARY_MANIFEST_CANDIDATES) {
-    const parsed = await readJsonFileIfPresent(realRoot, candidate, diagnostics)
-    if (parsed) {
-      primary = parsed
-      manifestSource = candidate
-      break
+  if (options.parseMode !== 'skills-only') {
+    for (const candidate of PRIMARY_MANIFEST_CANDIDATES) {
+      const parsed = await readJsonFileIfPresent(realRoot, candidate, diagnostics)
+      if (parsed) {
+        primary = parsed
+        manifestSource = candidate
+        break
+      }
     }
   }
 
   if (!primary) {
-    const legacyManifest = await readJsonFileIfPresent(realRoot, 'manifest.json', diagnostics)
-    if (
-      legacyManifest &&
-      (asNonEmptyString(legacyManifest.dxt_version) || asNonEmptyString(legacyManifest.manifest_version))
-    ) {
-      return parseDxtOrMcpbPackage(realRoot, legacyManifest, options.pluginDataDir, diagnostics)
+    if (options.parseMode !== 'skills-only') {
+      const legacyManifest = await readJsonFileIfPresent(realRoot, 'manifest.json', diagnostics)
+      if (
+        legacyManifest &&
+        (asNonEmptyString(legacyManifest.dxt_version) || asNonEmptyString(legacyManifest.manifest_version))
+      ) {
+        return parseDxtOrMcpbPackage(realRoot, legacyManifest, options.pluginDataDir, diagnostics)
+      }
     }
 
-    // Support standalone SKILL.md packages as single-skill plugins
-    const skillMdPath = await findSkillMdPath(realRoot)
-    if (!skillMdPath) {
-      throw new Error('Package does not contain plugin.json, DXT/MCPB manifest.json, or SKILL.md')
-    }
-    const fallbackName = options.fallbackName ?? path.basename(realRoot)
-    const meta = await parseSkillMetadata(realRoot, fallbackName, 'skills')
-    const id = derivePluginIdFromName(meta.name || fallbackName)
-    const displayName = meta.name || titleCasePluginName(id)
-    return {
-      id,
-      name: id,
-      version: meta.version ?? '0.0.0',
-      ...(meta.description ? { description: meta.description } : {}),
-      manifestSource: 'SKILL.md',
-      display: {
+    // Support standalone SKILL.md and multi-skill collections without plugin.json
+    const rootSkillMd = await findSkillMdPath(realRoot)
+    const fallback = options.fallbackName ?? path.basename(realRoot)
+    const resolveOverrideId = (defaultName: string): string =>
+      options.pluginIdOverride && validatePluginName(options.pluginIdOverride)
+        ? options.pluginIdOverride
+        : derivePluginIdFromName(defaultName)
+
+    const buildSingleSkillPackage = async (skillDir: string, relativeDir: string): Promise<ParsedPluginPackage> => {
+      const meta = await parseSkillMetadata(skillDir, fallback, 'skills', { calculateSize: false })
+      const id = resolveOverrideId(meta.name || fallback)
+      const displayName = options.displayNameOverride || meta.name || titleCasePluginName(id)
+      const display: PluginDisplayMetadata = {
         displayName,
         ...(meta.description ? { shortDescription: meta.description, longDescription: meta.description } : {}),
         ...(meta.author ? { developerName: meta.author, author: { name: meta.author } } : {}),
         ...(meta.tags && meta.tags.length > 0 ? { keywords: meta.tags } : {})
-      },
-      skills: [
-        {
-          id,
-          name: displayName,
-          ...(meta.description ? { description: meta.description } : {}),
-          relativeDir: '.',
-          absoluteDir: realRoot
+      }
+      const mcpDiscovery =
+        options.parseMode === 'skills-only'
+          ? { servers: [], rejectedKeys: [] }
+          : await discoverMcpServers(realRoot, display, {}, options.pluginDataDir, diagnostics)
+      return {
+        id,
+        name: id,
+        version: meta.version ?? '0.0.0',
+        ...(meta.description ? { description: meta.description } : {}),
+        manifestSource: 'SKILL.md',
+        display,
+        skills: [
+          {
+            id,
+            name: meta.name || displayName,
+            ...(meta.description ? { description: meta.description } : {}),
+            relativeDir,
+            absoluteDir: skillDir
+          }
+        ],
+        mcpServers: mcpDiscovery.servers,
+        ...(mcpDiscovery.rejectedKeys.length > 0 ? { rejectedMcpServerKeys: mcpDiscovery.rejectedKeys } : {}),
+        diagnostics
+      }
+    }
+
+    if (rootSkillMd) {
+      return buildSingleSkillPackage(realRoot, '.')
+    }
+
+    const rawCandidates = await findAllSkillDirectories(realRoot, realRoot)
+    const validCandidates: Array<{ relPath: string; absoluteDir: string }> = []
+    for (const candidate of rawCandidates) {
+      const relPath = candidate.sourcePath.split(path.sep).join('/')
+      const resolved = await resolveContainedPath(realRoot, relPath ? `./${relPath}` : '.', { realRoot })
+      if (!resolved) {
+        diagnostics.push({
+          level: 'warning',
+          code: 'SKILL_PATH_ESCAPES_PACKAGE',
+          message: `Skipped skill outside package root: ${relPath || '.'}`,
+          path: relPath || '.'
+        })
+        continue
+      }
+      validCandidates.push({ relPath, absoluteDir: resolved })
+    }
+
+    const fallbackId = resolveOverrideId(fallback)
+    const fallbackDisplayName = options.displayNameOverride || titleCasePluginName(fallbackId)
+
+    if (validCandidates.length === 0) {
+      if (options.parseMode !== 'skills-only') {
+        const mcpDisplay: PluginDisplayMetadata = { displayName: fallbackDisplayName }
+        const mcpDiscovery = await discoverMcpServers(realRoot, mcpDisplay, {}, options.pluginDataDir, diagnostics)
+        if (mcpDiscovery.servers.length > 0) {
+          return {
+            id: fallbackId,
+            name: fallbackId,
+            version: '0.0.0',
+            manifestSource: mcpDiscovery.servers[0].sourceFile,
+            display: mcpDisplay,
+            skills: [],
+            mcpServers: mcpDiscovery.servers,
+            ...(mcpDiscovery.rejectedKeys.length > 0 ? { rejectedMcpServerKeys: mcpDiscovery.rejectedKeys } : {}),
+            diagnostics
+          }
         }
-      ],
-      mcpServers: [],
+      }
+      throw new Error(
+        options.parseMode === 'skills-only'
+          ? 'Package does not contain SKILL.md'
+          : 'Package does not contain plugin.json, DXT/MCPB manifest.json, mcp.json, or SKILL.md'
+      )
+    }
+
+    validCandidates.sort((a, b) => a.relPath.localeCompare(b.relPath))
+
+    if (validCandidates.length === 1) {
+      const only = validCandidates[0]
+      return buildSingleSkillPackage(only.absoluteDir, only.relPath || '.')
+    }
+
+    const id = fallbackId
+    const displayName = fallbackDisplayName
+    const usedIds = new Set<string>()
+    const skills: ParsedPluginSkill[] = []
+
+    for (const candidate of validCandidates) {
+      const leaf = path.basename(candidate.absoluteDir)
+      try {
+        const meta = await parseSkillMetadata(candidate.absoluteDir, leaf, 'skills', { calculateSize: false })
+        const rawCandidate = meta.filename || meta.name || leaf
+        let skillId = derivePluginIdFromName(rawCandidate)
+        const hasNonAsciiSlugLoss = hasNonAsciiChars(rawCandidate) && !/^[a-z0-9.-]+$/i.test(rawCandidate.trim())
+        if (skillId === 'plugin' || hasNonAsciiSlugLoss || usedIds.has(skillId.toLowerCase())) {
+          skillId = deriveDeterministicPluginId('s', candidate.relPath, meta.name || leaf)
+        }
+        let dedupe = 2
+        const baseSkillId = skillId
+        while (usedIds.has(skillId.toLowerCase())) {
+          const suffix = `-${dedupe++}`
+          skillId = derivePluginIdFromName(`${baseSkillId.slice(0, 64 - suffix.length)}${suffix}`)
+        }
+        usedIds.add(skillId.toLowerCase())
+        skills.push({
+          id: skillId,
+          name: meta.name || leaf,
+          ...(meta.description ? { description: meta.description } : {}),
+          relativeDir: candidate.relPath,
+          absoluteDir: candidate.absoluteDir
+        })
+      } catch (error) {
+        diagnostics.push({
+          level: 'warning',
+          code: 'SKILL_PARSE_ERROR',
+          message: `Failed to parse skill "${leaf}": ${error instanceof Error ? error.message : String(error)}`,
+          path: candidate.relPath
+        })
+      }
+    }
+
+    if (skills.length === 0) {
+      throw new Error('Package does not contain any readable SKILL.md files')
+    }
+
+    const collectionDisplay: PluginDisplayMetadata = { displayName }
+    const mcpDiscovery =
+      options.parseMode === 'skills-only'
+        ? { servers: [], rejectedKeys: [] }
+        : await discoverMcpServers(realRoot, collectionDisplay, {}, options.pluginDataDir, diagnostics)
+
+    return {
+      id,
+      name: id,
+      version: '0.0.0',
+      manifestSource: 'skills-collection',
+      display: collectionDisplay,
+      skills,
+      mcpServers: mcpDiscovery.servers,
+      ...(mcpDiscovery.rejectedKeys.length > 0 ? { rejectedMcpServerKeys: mcpDiscovery.rejectedKeys } : {}),
       diagnostics
     }
   }

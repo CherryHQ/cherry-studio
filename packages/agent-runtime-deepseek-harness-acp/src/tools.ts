@@ -10,6 +10,7 @@ import {
   isPlainRecord,
   nonEmptyString,
   normalizeAcpTodoItems,
+  projectAcpSameFileDiffFallback,
   resolveAcpShellFields,
   resolveAcpSubagentSessionId,
   resolveAcpToolName
@@ -77,22 +78,25 @@ export function projectDeepSeekToolCall(tool: AcpToolCallState, output?: unknown
         ...(asString(args.content) !== undefined && { content: asString(args.content) }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
-    case 'edit':
+    case 'edit': {
+      const oldString = asString(args.old_string ?? args.oldText)
+      const newString = asString(args.new_string ?? args.newText)
+      if (oldString === undefined && newString === undefined) {
+        const acpFallback = projectAcpSameFileDiffFallback(tool, common, filePath, resolvedOutput)
+        if (acpFallback) return acpFallback
+      }
       return {
         kind: 'edit',
         ...common,
         ...(filePath && { filePath }),
-        ...(asString(args.old_string ?? args.oldText) !== undefined && {
-          oldString: asString(args.old_string ?? args.oldText)
-        }),
-        ...(asString(args.new_string ?? args.newText) !== undefined && {
-          newString: asString(args.new_string ?? args.newText)
-        }),
+        ...(oldString !== undefined && { oldString }),
+        ...(newString !== undefined && { newString }),
         ...(asBoolean(args.replace_all ?? args.replaceAll) !== undefined && {
           replaceAll: asBoolean(args.replace_all ?? args.replaceAll)
         }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
+    }
     case 'bash':
     case 'pwsh':
       return {

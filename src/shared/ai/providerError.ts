@@ -3,7 +3,7 @@ import { AISDKError, APICallError, EmptyResponseBodyError, JSONParseError, Retry
 
 import type { SerializedError } from '../types/error'
 import type { Serializable } from '../types/serializable'
-import { classifyErrorCategory } from '../utils/errorCategory'
+import { classifyErrorCategory, isDashScopeModerationError } from '../utils/errorCategory'
 import { redactSecretText } from '../utils/redaction'
 
 const MAX_PROVIDER_ERROR_MESSAGE_LENGTH = 500
@@ -107,11 +107,21 @@ function validationIssueText(...containers: Array<Record<string, unknown> | null
   return ''
 }
 
+const DATA_OBJECT_PREFIX = /^\s*data:[ \t]*(?=\{)/
+
+function parseProviderJson(value: string): unknown {
+  const prefix = DATA_OBJECT_PREFIX.exec(value)
+  if (!prefix) return JSON.parse(value)
+  // Decoding unrelated frames could turn validation messages mentioning timeout into network errors.
+  if (!isDashScopeModerationError(value.toLowerCase())) return null
+  return JSON.parse(value.slice(prefix[0].length))
+}
+
 function payloadText(value: unknown, decodeDepth = 0): string {
   if (typeof value === 'string') {
     if (value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH || decodeDepth >= MAX_PROVIDER_ERROR_DECODE_DEPTH) return ''
     try {
-      return payloadText(JSON.parse(value), decodeDepth + 1)
+      return payloadText(parseProviderJson(value), decodeDepth + 1)
     } catch {
       return ''
     }
@@ -129,7 +139,11 @@ function payloadText(value: unknown, decodeDepth = 0): string {
   if (issueText) return issueText
   return (
     [error?.message, payload.message, detailError?.message, detail?.message, payload.msg, payload.detail, payload.error]
-      .map(providerPayloadText)
+      .map((candidate) =>
+        typeof candidate === 'string' && DATA_OBJECT_PREFIX.test(candidate)
+          ? payloadText(candidate, decodeDepth)
+          : providerPayloadText(candidate)
+      )
       .find(Boolean) ?? ''
   )
 }
@@ -138,7 +152,7 @@ function providerErrorCodes(value: unknown, decodeDepth = 0): string {
   if (typeof value === 'string') {
     if (value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH || decodeDepth >= MAX_PROVIDER_ERROR_DECODE_DEPTH) return ''
     try {
-      return providerErrorCodes(JSON.parse(value), decodeDepth + 1)
+      return providerErrorCodes(parseProviderJson(value), decodeDepth + 1)
     } catch {
       return ''
     }
@@ -312,9 +326,11 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
             ].join('\n'),
             status: value.statusCode
           })
+    const code = (value.data as { error?: { code?: unknown } } | undefined)?.error?.code
     return {
       name: value.name,
       message,
+      ...(value.statusCode === 422 && code === 'reasoning_off_unsupported' ? { providerErrorCode: code } : {}),
       providerErrorCategory:
         diagnostic === INTERRUPTED_RESPONSE_MESSAGE
           ? 'network'
