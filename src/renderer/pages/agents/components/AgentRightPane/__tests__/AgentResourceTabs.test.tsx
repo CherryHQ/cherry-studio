@@ -224,6 +224,7 @@ function Content({ attachment = false, emptyFiles = false }: { attachment?: bool
         }}
       />
       <ShellExecutionActions toolCallId="pending-bash" toolTaskId="1" running={bashRunning} />
+      <output aria-label="Cleanup warning">{Number(terminal.cleanupWarning)}</output>
       <output aria-label="Cleanup count">{terminal.cleanup.data?.count}</output>
       <ShellExecutionActions toolCallId="pending-bash" toolTaskId="2" />
       <output aria-label="Terminal error">{terminal.error}</output>
@@ -846,10 +847,15 @@ it('observes lost Host cleanup with the terminal pane hidden', async () => {
     return () => {}
   })
   render(<App open={false} />)
-  await waitFor(() => expect(screen.getByLabelText('Cleanup count')).toHaveTextContent('0'))
-  pendingCleanup = true
+  await waitFor(() => expect(screen.getByLabelText('Cleanup warning')).toHaveTextContent('0'))
+  resources = [
+    { ...original, cleanup: 'unconfirmed', process: { kind: 'lost', message: 'Host disconnected' }, revision: 2 }
+  ]
   act(() => notify())
-  await waitFor(() => expect(screen.getByLabelText('Cleanup count')).toHaveTextContent('1'))
+  await waitFor(() => expect(screen.getByLabelText('Cleanup warning')).toHaveTextContent('1'))
+  resources = [{ ...resources[0], cleanup: 'confirmed', revision: 3 }]
+  act(() => notify())
+  await waitFor(() => expect(screen.getByLabelText('Cleanup warning')).toHaveTextContent('0'))
 })
 
 it.each([true, false])('refreshes hidden Bash results on settlement (initial miss %s)', async (miss) => {

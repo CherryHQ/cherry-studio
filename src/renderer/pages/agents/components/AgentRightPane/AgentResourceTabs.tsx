@@ -128,7 +128,7 @@ export function AgentResourceTabs({
   const pages = useSyncExternalStore(browser.subscribe, () => browser.getPages(terminal.sessionId))
   const page = useSyncExternalStore(browser.subscribe, () => browser.get(terminal.sessionId))
   const cleanup = useSWR(menuOpen ? 'terminal-cleanup-list' : null, () => ipcApi.request('terminal.cleanup.list', {}))
-  const warning = (terminal.cleanup.data?.count ?? 0) > 0
+  const warning = terminal.cleanupWarning
   const setTabs = terminal.setTabs
   const filesActive = panel.activePanelId === 'files' && panel.presentationOpen
   useEffect(() => {
@@ -162,7 +162,7 @@ export function AgentResourceTabs({
         kind: 'browser',
         id: item.pageId,
         key: `browser:${item.pageId}`,
-        title: item.title || (item.url === 'about:blank' ? t('webview.tabs.new') : item.url),
+        title: item.title || (item.url === 'about:blank' ? t('agent.resources.new_web_page') : item.url),
         path: item.url,
         icon: item.loading ? (
           <LoaderCircle className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />
@@ -180,13 +180,17 @@ export function AgentResourceTabs({
         const resource = terminal.resources.find((resource) => resource.id === item.id)
         const unconfirmed = resource?.cleanup === 'unconfirmed' || resource?.process.kind === 'lost'
         const agent = resource?.control.kind === 'agent'
+        const title =
+          (resource?.process.kind === 'running' && resource.shellFacts?.kind === 'program'
+            ? resource.shellFacts.command?.replace(/\s+/gu, ' ').trim()
+            : null) || item.title
         const closing = terminal.closingIds.includes(item.id)
         return {
           kind: 'terminal',
           id: item.id,
           key: `terminal:${item.id}`,
-          title: item.title,
-          path: item.title,
+          title,
+          path: title,
           icon: <TerminalSquare className="size-3.5 shrink-0" aria-hidden />,
           status: closing ? (
             <span role="status" className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
@@ -426,7 +430,7 @@ export function AgentResourceTabs({
                 actions.requestOpen('browser', { userInitiated: true })
               }}>
               <Globe className="size-4" />
-              {t('webview.tabs.new')}
+              {t('agent.resources.new_web_page')}
             </DropdownMenuItem>
           )}
           <DropdownMenuItem

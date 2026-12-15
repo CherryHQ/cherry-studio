@@ -10,6 +10,7 @@ import type { TerminalResourceState, TerminalResourceView } from '@shared/types/
 import type { WorkspaceUsageRecord } from '@shared/types/workspaceUsage'
 
 import { useRightPanelActions, useRightPanelState } from '../chat/panes/Shell'
+import { newTerminalPresentation, type TerminalPresentation } from './terminalBlockLayout'
 
 type TerminalRef = Pick<TerminalResourceView, 'id' | 'host'>
 type TerminalCloseResult = 'closed' | 'unconfirmed' | 'rejected' | 'cancelled'
@@ -29,6 +30,16 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
   const [liveCalls, setLiveCalls] = useState(0)
   const [creating, setCreating] = useState(false)
   const [closingIds, setClosingIds] = useState<string[]>([])
+  const presentations = useRef(new Map<string, TerminalPresentation>())
+  const presentation = (ref: TerminalRef) => {
+    const key = `${ref.host.generation}:${ref.id}`
+    let value = presentations.current.get(key)
+    if (!value) {
+      value = newTerminalPresentation()
+      presentations.current.set(key, value)
+    }
+    return value
+  }
   const closes = useRef(new Map<string, Promise<TerminalCloseResult>>())
   const closeIntents = tabs.closeIntents
   const visible = useRightPanelState().presentationOpen && active
@@ -96,7 +107,10 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
   const cleanup = useSWR('terminal-cleanup-status', () => ipcApi.request('terminal.cleanup.status', {}), {
     refreshInterval: visible ? 2000 : 0
   })
-  useIpcOn('agent.workspace.cleanup_changed', () => void cleanup.mutate())
+  useIpcOn('agent.workspace.cleanup_changed', () => {
+    void cleanup.mutate()
+    void mutate()
+  })
   const completeList = useRef(false)
   completeList.current = !!data && !data.truncated
   const queuedRefresh = useRef<string | null>(null)
@@ -154,6 +168,7 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
   }, [data, setTabs, sessionId])
   const finishClose = useCallback(
     (closed: TerminalRef[]) => {
+      for (const ref of closed) presentations.current.delete(`${ref.host.generation}:${ref.id}`)
       const ids = new Set<string>(closed.map((ref) => ref.id))
       const matches = (ref: TerminalRef) =>
         closed.some((item) => item.id === ref.id && item.host.generation === ref.host.generation)
@@ -351,7 +366,9 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
   return {
     sessionId,
     observeCall,
+    cleanupWarning: (cleanup.data?.count ?? 0) > 0 || resources.some((item) => item.cleanup === 'unconfirmed'),
     visible,
+    presentation,
     resources,
     tabs,
     setTabs,
