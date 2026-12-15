@@ -929,20 +929,20 @@ export class TerminalService extends BaseService {
   }
 
   private async command(conversation: Conversation, host: Host, command: TerminalCommand): Promise<TerminalReceipt> {
-    const sequence = ++host.sequence
     const admissionRevision = conversation.revision
-    if ((command.kind === 'bind' || command.kind === 'start') && host.admissionRevision !== admissionRevision) {
-      await host.instance.request('advanceAdmission', { host: host.identity, admissionRevision })
-      host.admissionRevision = Math.max(host.admissionRevision, admissionRevision)
-    }
-    const mutation: TerminalMutation = {
-      host: host.identity,
-      admissionRevision,
-      operation: { id: terminalOperationId.parse(`${host.identity.generation}:${sequence}`), sequence },
-      command
-    }
     host.pending++
     try {
+      if ((command.kind === 'bind' || command.kind === 'start') && host.admissionRevision !== admissionRevision) {
+        await host.instance.request('advanceAdmission', { host: host.identity, admissionRevision })
+        host.admissionRevision = Math.max(host.admissionRevision, admissionRevision)
+      }
+      const sequence = ++host.sequence
+      const mutation: TerminalMutation = {
+        host: host.identity,
+        admissionRevision,
+        operation: { id: terminalOperationId.parse(`${host.identity.generation}:${sequence}`), sequence },
+        command
+      }
       let receipt: TerminalReceipt
       try {
         receipt = await host.instance.request('mutate', mutation)

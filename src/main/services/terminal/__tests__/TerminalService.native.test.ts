@@ -45,10 +45,12 @@ let created: TerminalHost[]
 let starting: Promise<void> | undefined
 let stopping: Promise<void> | undefined
 let rejectNextAdmissionBarrier: boolean
+let advancingAdmission: (() => Promise<void>) | undefined
 let binding: Promise<void> | undefined
 let withholdFrames = false
 let loseStart = false
 let stopRequests: number
+let releasedCount: number
 let faults: Map<string, () => void>
 
 beforeAll(() => {
@@ -66,10 +68,12 @@ beforeEach(async () => {
   starting = undefined
   stopping = undefined
   rejectNextAdmissionBarrier = false
+  advancingAdmission = undefined
   binding = undefined
   withholdFrames = false
   loseStart = false
   stopRequests = 0
+  releasedCount = 0
   faults = new Map()
   vi.mocked(application.getPath).mockImplementation((key) =>
     key.endsWith('ghostty')
@@ -124,12 +128,19 @@ beforeEach(async () => {
             }
             case 'release': {
               const value = input as TerminalHostContract['methods']['release']['input']
-              return host.release(value.host, value.id)
+              const released = host.release(value.host, value.id)
+              if (released) releasedCount++
+              return released
             }
             case 'advanceAdmission': {
               if (rejectNextAdmissionBarrier) {
                 rejectNextAdmissionBarrier = false
                 throw new Error('Injected admission transport failure')
+              }
+              if (advancingAdmission) {
+                const hook = advancingAdmission
+                advancingAdmission = undefined
+                await hook()
               }
               const value = input as TerminalHostContract['methods']['advanceAdmission']['input']
               return host.advanceAdmission(value.host, value.admissionRevision)
@@ -297,6 +308,108 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     expect(service.list(lease.conversationId).find((item) => item.id === retained.resource.id)?.process.kind).toBe(
       'running'
     )
+  })
+
+  it('preserves monotonic mutation sequence when another mutation runs during admission resync', async () => {
+    const lease = await service.attachRuntime({
+      conversationId: 'admission-order',
+      contextId: 'agent',
+      bindingId: 'binding'
+    })
+    const retained = await service.start({
+      lease,
+      replayKey: 'retained',
+      turnId: 'turn',
+      background: true,
+      launch: launch('sleep 60')
+    })
+    if (retained.kind !== 'resource') throw new Error('No retained execution')
+    rejectNextAdmissionBarrier = true
+    await expect(service.changeWorkspace('admission-order', () => 'B')).rejects.toThrow('transport failure')
+    const barrierEntered = Promise.withResolvers<void>()
+    const releaseBarrier = Promise.withResolvers<void>()
+    advancingAdmission = async () => {
+      barrierEntered.resolve()
+      await releaseBarrier.promise
+    }
+    const nextPromise = service.start({
+      lease,
+      replayKey: 'after-failure',
+      turnId: 'turn',
+      launch: launch('printf ORDERED')
+    })
+    await barrierEntered.promise
+    const taken = await service.mutate(
+      { host: retained.resource.host, id: retained.resource.id },
+      {
+        kind: 'control',
+        id: retained.resource.id,
+        actor: { kind: 'user' },
+        controlRevision: retained.resource.controlRevision,
+        target: { kind: 'user' }
+      }
+    )
+    expect(taken.kind).toBe('resource')
+    releaseBarrier.resolve()
+    const next = await nextPromise
+    expect(next).toMatchObject({ kind: 'resource' })
+    if (next.kind !== 'resource') throw new Error('Expected start to succeed after concurrent mutation')
+    await service.wait({ host: next.resource.host, id: next.resource.id }, {})
+    expect(service.readText({ host: next.resource.host, id: next.resource.id }).output).toBe('ORDERED')
+    expect(service.list(lease.conversationId).find((item) => item.id === retained.resource.id)?.process.kind).toBe(
+      'running'
+    )
+  })
+
+  it('does not recycle an idle Host while attachRuntime awaits admission resync', async () => {
+    const lease = await service.attachRuntime({
+      conversationId: 'admission-recycle',
+      contextId: 'agent',
+      bindingId: 'binding'
+    })
+    const retained = await service.start({
+      lease,
+      replayKey: 'retained',
+      turnId: 'turn',
+      background: true,
+      launch: launch('sleep 60')
+    })
+    if (retained.kind !== 'resource') throw new Error('No retained execution')
+    rejectNextAdmissionBarrier = true
+    await expect(service.changeWorkspace('admission-recycle', () => 'B')).rejects.toThrow('transport failure')
+    const barrierEntered = Promise.withResolvers<void>()
+    const releaseBarrier = Promise.withResolvers<void>()
+    advancingAdmission = async () => {
+      barrierEntered.resolve()
+      await releaseBarrier.promise
+    }
+    const attachPromise = service.attachRuntime({
+      conversationId: 'admission-recycle',
+      contextId: 'second',
+      bindingId: 'binding-2'
+    })
+    await barrierEntered.promise
+    const stopped = await service.mutate(
+      { host: retained.resource.host, id: retained.resource.id },
+      {
+        kind: 'stop',
+        id: retained.resource.id,
+        actor: { kind: 'agent', context: lease.context },
+        cancelRevision: retained.resource.cancelRevision,
+        controlRevision: retained.resource.controlRevision,
+        reason: 'task_stop'
+      }
+    )
+    expect(stopped.kind).toBe('resource')
+    await expect.poll(() => releasedCount).toBe(1)
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(stopRequests).toBe(0)
+    releaseBarrier.resolve()
+    await expect(attachPromise).resolves.toMatchObject({
+      conversationId: 'admission-recycle',
+      context: { contextId: 'second', bindingId: 'binding-2' }
+    })
+    await expect.poll(() => stopRequests).toBe(1)
   })
 
   it('waits for admitted filesystem preparation before confirming conversation cleanup', async () => {
