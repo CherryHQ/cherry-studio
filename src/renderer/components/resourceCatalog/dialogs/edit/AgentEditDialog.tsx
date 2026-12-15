@@ -693,6 +693,7 @@ function AgentEditDialogContent({
         <AgentTasksPage
           agentId={resource.id}
           agentName={values.name.trim() || resource.name}
+          agentType={resource.type}
           onCreateWithAgent={createTaskWithAgent}
         />
       ) : null}
