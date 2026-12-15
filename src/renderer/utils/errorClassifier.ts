@@ -44,7 +44,7 @@ function navTargetFor(category: ErrorCategory, providerSuffix: string): string |
     case 'proxy':
       return '/settings/general'
     case 'mcp':
-      return '/settings/mcp/servers'
+      return '/app/marketplace/mcp'
     case 'knowledge':
       return '/app/knowledge'
     default:

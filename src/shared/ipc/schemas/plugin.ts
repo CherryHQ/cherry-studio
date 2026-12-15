@@ -110,6 +110,26 @@ export type PluginCatalogItem = z.infer<typeof pluginCatalogItemSchema>
 export type PluginInstallPreview = z.infer<typeof pluginInstallPreviewSchema>
 export type PluginInstallSourceRequest = z.infer<typeof pluginInstallSourceInputSchema>
 
+export const localPluginPlacementSchema = z.object({
+  sourceName: z.string(),
+  directoryPath: z.string()
+})
+
+export const localPluginCandidateSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  version: z.string(),
+  description: z.string().optional(),
+  directoryPath: z.string(),
+  skillCount: z.number().int().nonnegative(),
+  mcpServerCount: z.number().int().nonnegative(),
+  status: z.enum(['available', 'installed']),
+  placements: z.array(localPluginPlacementSchema)
+})
+
+export type LocalPluginPlacement = z.infer<typeof localPluginPlacementSchema>
+export type LocalPluginCandidate = z.infer<typeof localPluginCandidateSchema>
+
 export const pluginRequestSchemas = {
   'plugin.rpc.call': defineRoute({
     input: z
@@ -136,6 +156,10 @@ export const pluginRequestSchemas = {
   'plugin.catalog': defineRoute({
     input: z.void(),
     output: z.array(pluginCatalogItemSchema)
+  }),
+  'plugin.discover_local': defineRoute({
+    input: z.void(),
+    output: z.array(localPluginCandidateSchema)
   }),
   'plugin.set_enabled': defineRoute({
     input: z.object({ pluginId: z.string().min(1).max(128), enabled: z.boolean() }).strict(),
