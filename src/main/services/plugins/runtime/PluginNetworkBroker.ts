@@ -49,7 +49,7 @@ export interface PluginNetworkRequest {
   readonly headers?: Readonly<Record<string, string>>
   readonly body?: string | Uint8Array
   readonly connectionId?: string
-  readonly redirect?: 'error' | 'manual'
+  readonly redirect?: 'error' | 'follow' | 'manual'
   readonly timeoutMs?: number
   readonly signal?: AbortSignal
 }
@@ -425,7 +425,7 @@ export class PluginNetworkBroker {
     readonly secretValues: readonly string[]
     readonly bodyBytes: Uint8Array | undefined
     readonly grants: readonly NetworkDestinationGrant[]
-    readonly redirectMode: 'error' | 'manual'
+    readonly redirectMode: 'error' | 'follow' | 'manual'
     readonly signal: AbortSignal
   }): Promise<{ readonly response: UndiciResponse; readonly finalMethod: string }> {
     let currentUrl = params.initialUrl
@@ -464,7 +464,7 @@ export class PluginNetworkBroker {
         throw err
       }
 
-      if (params.redirectMode !== 'manual' || !REDIRECT_STATUS_CODES.has(response.status)) {
+      if (params.redirectMode !== 'follow' || !REDIRECT_STATUS_CODES.has(response.status)) {
         return { response, finalMethod: currentMethod }
       }
 

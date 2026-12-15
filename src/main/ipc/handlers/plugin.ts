@@ -5,7 +5,12 @@ import type { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 
 export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
-  'plugin.rpc.call': async (input) => application.get('PluginRegistryService').invokeRpc(input),
+  'plugin.rpc.call': async ({ entityScopes, ...input }, ctx) => {
+    if (entityScopes !== undefined && !ctx.senderId) {
+      throw new IpcError(IpcErrorCode.FORBIDDEN_SENDER, 'Entity scopes require a managed application window')
+    }
+    return application.get('PluginRegistryService').invokeRpc(input, entityScopes ? { entityScopes } : undefined)
+  },
   'plugin.rpc.cancel': async ({ callId }) => ({
     cancelled: application.get('PluginRegistryService').cancelRpc(callId)
   }),
@@ -13,6 +18,7 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
   'plugin.catalog': async () => application.get('PluginManagerService').listCatalog(),
   'plugin.set_enabled': async ({ pluginId, enabled }) =>
     application.get('PluginManagerService').setEnabled(pluginId, enabled),
+  'plugin.retry': async ({ pluginId }) => application.get('PluginManagerService').retryPlugin(pluginId),
   'plugin.clear_cache': async ({ pluginId }) => {
     application.get('PluginManagerService').clearCache(pluginId)
   },

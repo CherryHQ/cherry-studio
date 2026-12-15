@@ -559,12 +559,24 @@ export function createRemotePluginContext(options: {
     const headers = serializeHeaders(init?.headers, requestInput?.headers)
     const body = await serializeBody(init?.body, requestInput, method, headers, signal)
     const connectionId = init?.connectionId
+    let redirect: 'error' | 'follow' | 'manual' | undefined
+    if (init?.redirect !== undefined) {
+      if (init.redirect !== 'error' && init.redirect !== 'follow' && init.redirect !== 'manual') {
+        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid redirect mode "${String(init.redirect)}"`, {
+          outcome: 'not-dispatched'
+        })
+      }
+      redirect = init.redirect
+    } else if (requestInput?.redirect === 'manual' || requestInput?.redirect === 'error') {
+      redirect = requestInput.redirect
+    }
     const params: Record<string, unknown> = {
       url,
       method,
       headers,
       ...(body !== undefined ? { body } : {}),
-      ...(connectionId !== undefined ? { connectionId } : {})
+      ...(connectionId !== undefined ? { connectionId } : {}),
+      ...(redirect !== undefined ? { redirect } : {})
     }
     return { params, method, signal }
   }

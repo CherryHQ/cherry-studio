@@ -8,7 +8,7 @@ import {
   pluginInstallationTable
 } from '@data/db/schemas/pluginInstallation'
 import type { DbOrTx } from '@data/db/types'
-import { pluginGrantsSnapshotSchema } from '@shared/types/pluginGrants'
+import { pluginGrantsSnapshotSchema } from '@shared/utils/pluginGrants'
 
 /**
  * Pure synchronous SQLite CRUD for `plugin_installation`.

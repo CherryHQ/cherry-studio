@@ -193,6 +193,7 @@ export function PluginSettingsDetail({
   const [loading, setLoading] = useState(true)
   const [clearingCache, setClearingCache] = useState(false)
   const [clearingData, setClearingData] = useState(false)
+  const [retrying, setRetrying] = useState(false)
   const [uninstalling, setUninstalling] = useState(false)
   const [toggling, setToggling] = useState(false)
   const [confirmClearDataOpen, setConfirmClearDataOpen] = useState(false)
@@ -359,6 +360,19 @@ export function PluginSettingsDetail({
     }
   }
 
+  const handleRetryPlugin = async () => {
+    setRetrying(true)
+    try {
+      const updated = await ipcApi.request('plugin.retry', { pluginId })
+      setCatalogItem((prev) => (prev ? { ...prev, ...updated } : prev))
+      await reloadCatalogItem()
+    } catch {
+      toast.error({ title: t('settings.plugins.toggleFailed', { name: title }) })
+    } finally {
+      setRetrying(false)
+    }
+  }
+
   const handleConfirmClearData = async () => {
     setClearingData(true)
     try {
@@ -395,7 +409,8 @@ export function PluginSettingsDetail({
   const visibleSkills = showAllSkills ? skills : skills.slice(0, INITIAL_VISIBLE_SKILLS)
   const mcpServers = catalogItem?.mcpServers ?? []
   const isExternalPackage = Boolean(catalogItem && !catalogItem.builtin)
-  const isBusy = clearingCache || clearingData || uninstalling
+  const isBusy = clearingCache || clearingData || retrying || uninstalling
+  const isFaulted = catalogItem?.runtimeState === 'faulted'
   const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
   const subtitleText = display?.longDescription ?? display?.shortDescription ?? description
 
@@ -481,6 +496,16 @@ export function PluginSettingsDetail({
                 disabled={toggling || isBusy}
                 onCheckedChange={(checked) => void handleToggleEnabled(checked)}
               />
+            )}
+            {isFaulted && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8"
+                disabled={isBusy}
+                onClick={() => void handleRetryPlugin()}>
+                {t('common.retry')}
+              </Button>
             )}
             <Button
               variant="outline"

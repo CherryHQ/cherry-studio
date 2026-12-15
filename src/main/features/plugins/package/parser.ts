@@ -4,7 +4,7 @@ import * as path from 'node:path'
 import { expandPluginPermissionDeclarations, type PluginGrantPermission } from '@cherrystudio/plugin-sdk'
 import { findAllSkillDirectories, findSkillMdPath, parseSkillMetadata } from '@main/utils/markdownParser'
 import { applyPlatformOverrides, buildResolvedEnv, validateCommand } from '@main/utils/mcpPackageManifest'
-import { isExactPublicHostname } from '@shared/types/pluginGrants'
+import { isExactPublicHostname } from '@shared/utils/pluginGrants'
 
 import {
   deriveDeterministicPluginId,

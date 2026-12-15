@@ -14,6 +14,7 @@ import {
 import { loggerService } from '@logger'
 import type { RightPanelCapability, RightPanelComponentProps } from '@renderer/components/chat/panes/Shell'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { ScopedPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 const logger = loggerService.withContext('PluginRightPanel')
@@ -26,12 +27,24 @@ function createPluginRightPanelCapability<TScope>(
 
   function PluginRightPanelSlotWrapper({ active, panelId, scope }: RightPanelComponentProps<TScope>) {
     const sessionScope = toSessionScopeRef.current(scope)
+    const entityScopes = useMemo(
+      () =>
+        sessionScope
+          ? {
+              session: [sessionScope.sessionId],
+              ...(sessionScope.workspaceId ? { workspace: [sessionScope.workspaceId] } : {})
+            }
+          : undefined,
+      [sessionScope]
+    )
     if (!sessionScope) return null
     return (
       <ErrorBoundary>
-        <PluginScopeProvider pluginId={entry.pluginId}>
-          <PluginComponent active={active} panelId={panelId} scope={sessionScope} />
-        </PluginScopeProvider>
+        <ScopedPluginUiHostProvider entityScopes={entityScopes}>
+          <PluginScopeProvider pluginId={entry.pluginId}>
+            <PluginComponent active={active} panelId={panelId} scope={sessionScope} />
+          </PluginScopeProvider>
+        </ScopedPluginUiHostProvider>
       </ErrorBoundary>
     )
   }

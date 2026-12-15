@@ -87,7 +87,8 @@ async function invokePluginRpc(
   pluginId: string,
   path: readonly string[],
   input: unknown,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  entityScopes?: Readonly<Record<string, readonly string[]>>
 ): Promise<unknown> {
   if (signal?.aborted) {
     throw new PluginError(PluginErrorCode.CANCELLED, 'Plugin RPC call was aborted before dispatch', {
@@ -104,7 +105,8 @@ async function invokePluginRpc(
       pluginId,
       path: [...path],
       input,
-      callId
+      callId,
+      ...(entityScopes ? { entityScopes } : {})
     })
     if (response.ok) return response.data
     throw PluginError.fromJSON(response.error)
@@ -131,6 +133,26 @@ const CHERRY_PLUGIN_UI_HOST_BRIDGE: PluginUiHostBridge = {
   usePersistCache: usePluginPersistCacheBridge,
   useContextKey: usePluginContextKeyBridge,
   useTranslation: usePluginTranslationBridge
+}
+
+export function ScopedPluginUiHostProvider({
+  entityScopes,
+  children
+}: {
+  readonly entityScopes?: Readonly<Record<string, readonly string[]>>
+  readonly children: ReactNode
+}) {
+  const bridge = useMemo<PluginUiHostBridge>(
+    () =>
+      entityScopes
+        ? {
+            ...CHERRY_PLUGIN_UI_HOST_BRIDGE,
+            invokeRpc: (pluginId, path, input, signal) => invokePluginRpc(pluginId, path, input, signal, entityScopes)
+          }
+        : CHERRY_PLUGIN_UI_HOST_BRIDGE,
+    [entityScopes]
+  )
+  return <PluginUiHostProvider bridge={bridge}>{children}</PluginUiHostProvider>
 }
 
 export function CherryPluginUiHostProvider({ children }: { readonly children: ReactNode }) {

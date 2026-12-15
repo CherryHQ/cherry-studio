@@ -281,6 +281,12 @@ export class PluginStorageService {
     return Number(row.value)
   }
 
+  assertEntityExists(entityType: EntityType, entityId: string): void {
+    assertValidEntityType(entityType)
+    assertEntityId(entityId)
+    this.assertEntityExistsTx(this.db, entityType, entityId)
+  }
+
   private assertEntityExistsTx(tx: DbOrTx, entityType: EntityType, entityId: string): void {
     const table = ENTITY_EXISTENCE_TABLES[entityType]
     // Query without deletedAt filter so soft-deleted Trash entities stay writable until permanent purge.

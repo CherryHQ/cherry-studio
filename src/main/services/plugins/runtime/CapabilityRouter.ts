@@ -10,6 +10,7 @@ import {
 } from '@cherrystudio/plugin-sdk'
 import type { PluginStorageBatchOp, PluginStoredRecord } from '@cherrystudio/plugin-sdk/server'
 import type { JsonObject, JsonValue, RpcStreamSink } from '@cherrystudio/sandbox/types'
+import type { DbOrTx } from '@data/db/types'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { type EntityType, EntityTypeSchema } from '@shared/data/types/entityType'
@@ -73,6 +74,8 @@ export interface PluginStorageBackend {
     key?: string
   ): Readonly<Record<string, readonly { readonly key: string; readonly record: PluginStoredRecord }[]>>
   executeBatch(pluginId: string, ops: readonly PluginStorageBatchOp[]): void
+  executeBatchTx?(tx: DbOrTx, pluginId: string, ops: readonly PluginStorageBatchOp[]): void
+  assertEntityExists?(entityType: EntityType, entityId: string): void
   purgeForPlugin(pluginId: string, options?: { readonly includeSecrets?: boolean }): void
 }
 
@@ -132,6 +135,32 @@ export interface CapabilityRouterOptions {
 interface MemoryCacheEntry {
   readonly value: unknown
   readonly expiresAt?: number
+}
+
+interface StagedEntityOverlayEntry {
+  readonly entityType: EntityType
+  readonly entityId: string
+  readonly namespace: string
+  readonly key: string
+  readonly record: PluginStoredRecord | null
+}
+
+interface StagedGenerationOverlay {
+  readonly storageOps: PluginStorageBatchOp[]
+  readonly kvOverlay: Map<string, PluginStoredRecord | null>
+  readonly entityOverlay: Map<string, StagedEntityOverlayEntry>
+  persistCacheCleared: boolean
+  readonly persistCacheOverlay: Map<string, MemoryCacheEntry | null>
+  nextVirtualRev: number
+  sqlCommitted: boolean
+}
+
+function stagedKey(pluginId: string, generation: number): string {
+  return `${pluginId}:${generation}`
+}
+
+function stagedEntityMapKey(entityType: EntityType, entityId: string, namespace: string, key: string): string {
+  return `${entityType}\0${entityId}\0${namespace}\0${key}`
 }
 
 export interface HandlerRegistryChangeListener {
@@ -267,6 +296,7 @@ export class CapabilityRouter {
   private readonly inFlightCounts = new Map<string, number>()
   private readonly activeControllers = new Map<string, Set<AbortController>>()
   private readonly auditLogs = new Map<string, CapabilityAuditEntry[]>()
+  private readonly stagedWrites = new Map<string, StagedGenerationOverlay>()
 
   private readonly persistCache: CapabilityPersistCacheAdapter
   private readonly storageBackend: PluginStorageBackend
@@ -749,13 +779,30 @@ export class CapabilityRouter {
         return { hit: true, value: (entry.value === undefined ? null : entry.value) as JsonValue }
       }
 
+      const overlay = this.getActiveOverlay(ctx.caller)
+      if (overlay) {
+        if (overlay.persistCacheOverlay.has(key)) {
+          const staged = overlay.persistCacheOverlay.get(key) ?? null
+          if (!staged || (staged.expiresAt !== undefined && staged.expiresAt <= Date.now())) {
+            overlay.persistCacheOverlay.set(key, null)
+            return { hit: false }
+          }
+          return { hit: true, value: (staged.value === undefined ? null : staged.value) as JsonValue }
+        }
+        if (overlay.persistCacheCleared) return { hit: false }
+      }
+
       const bucket = this.readPersistCacheBucket(pluginId)
       const entry = bucket[key]
       if (!entry) return { hit: false }
       if (entry.expiresAt !== undefined && entry.expiresAt <= Date.now()) {
         ctx.assertActive()
-        delete bucket[key]
-        this.writePersistCacheBucket(pluginId, bucket)
+        if (overlay) {
+          overlay.persistCacheOverlay.set(key, null)
+        } else {
+          delete bucket[key]
+          this.writePersistCacheBucket(pluginId, bucket)
+        }
         return { hit: false }
       }
       return { hit: true, value: (entry.value === undefined ? null : entry.value) as JsonValue }
@@ -789,6 +836,12 @@ export class CapabilityRouter {
         return null
       }
 
+      const overlay = this.getActiveOverlay(ctx.caller)
+      if (overlay) {
+        overlay.persistCacheOverlay.set(key, entry)
+        return null
+      }
+
       const bucket = this.readPersistCacheBucket(pluginId)
       const keys = Object.keys(bucket)
       if (keys.length >= MAX_PLUGIN_CACHE_ENTRIES && !(key in bucket)) {
@@ -808,6 +861,11 @@ export class CapabilityRouter {
         this.memoryCaches.get(pluginId)?.delete(key)
         return null
       }
+      const overlay = this.getActiveOverlay(ctx.caller)
+      if (overlay) {
+        overlay.persistCacheOverlay.set(key, null)
+        return null
+      }
       const bucket = this.readPersistCacheBucket(pluginId)
       if (key in bucket) {
         delete bucket[key]
@@ -819,8 +877,17 @@ export class CapabilityRouter {
     this.registerHandler(STDIO_RPC_METHODS.CAP_CACHE_CLEAR, (params, ctx) => {
       const tier = assertCacheTier(params.tier)
       ctx.assertActive()
-      if (tier === 'memory') this.clearMemoryCache(ctx.caller.pluginId)
-      else this.clearPersistCache(ctx.caller.pluginId)
+      if (tier === 'memory') {
+        this.clearMemoryCache(ctx.caller.pluginId)
+      } else {
+        const overlay = this.getActiveOverlay(ctx.caller)
+        if (overlay) {
+          overlay.persistCacheCleared = true
+          overlay.persistCacheOverlay.clear()
+        } else {
+          this.clearPersistCache(ctx.caller.pluginId)
+        }
+      }
       return null
     })
 
@@ -830,26 +897,52 @@ export class CapabilityRouter {
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_KV_GET, (params, ctx) => {
       const key = assertStringField(params, 'key')
       ctx.assertActive()
-      return (store.getKv(ctx.caller.pluginId, key) ?? null) as unknown as JsonValue
+      return (this.readMergedKv(ctx.caller, key) ?? null) as unknown as JsonValue
     })
 
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_KV_SET, (params, ctx) => {
       const key = assertStringField(params, 'key')
       ctx.assertActive()
-      return store.setKv(ctx.caller.pluginId, key, params.value)
+      const overlay = this.getActiveOverlay(ctx.caller)
+      if (!overlay) {
+        return store.setKv(ctx.caller.pluginId, key, params.value)
+      }
+      const revision = overlay.nextVirtualRev--
+      overlay.kvOverlay.set(key, { value: params.value, revision, updatedAt: Date.now() })
+      overlay.storageOps.push({ op: 'setKv', key, value: params.value })
+      return { revision }
     })
 
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_KV_DELETE, (params, ctx) => {
       const key = assertStringField(params, 'key')
       ctx.assertActive()
-      store.deleteKv(ctx.caller.pluginId, key)
+      const overlay = this.getActiveOverlay(ctx.caller)
+      if (!overlay) {
+        store.deleteKv(ctx.caller.pluginId, key)
+        return null
+      }
+      overlay.kvOverlay.set(key, null)
+      overlay.storageOps.push({ op: 'deleteKv', key })
       return null
     })
 
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_KV_LIST, (params, ctx) => {
       const prefix = params.prefix === undefined ? undefined : assertStringField(params, 'prefix')
       ctx.assertActive()
-      return store.listKv(ctx.caller.pluginId, prefix) as unknown as JsonValue
+      const base = store.listKv(ctx.caller.pluginId, prefix)
+      const overlay = this.getActiveOverlay(ctx.caller)
+      if (!overlay || overlay.kvOverlay.size === 0) {
+        return base as unknown as JsonValue
+      }
+      const merged = new Map(base.map((item) => [item.key, item.record]))
+      for (const [k, v] of overlay.kvOverlay.entries()) {
+        if (prefix !== undefined && !k.startsWith(prefix)) continue
+        if (v === null) merged.delete(k)
+        else merged.set(k, v)
+      }
+      return [...merged.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, record]) => ({ key: k, record })) as unknown as JsonValue
     })
 
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_ENTITY_GET, (params, ctx) => {
@@ -859,8 +952,7 @@ export class CapabilityRouter {
       const namespace = assertStringField(params, 'namespace')
       const key = assertStringField(params, 'key')
       ctx.assertActive()
-      return (store.getEntity(ctx.caller.pluginId, entityType, entityId, namespace, key) ??
-        null) as unknown as JsonValue
+      return (this.readMergedEntity(ctx.caller, entityType, entityId, namespace, key) ?? null) as unknown as JsonValue
     })
 
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_ENTITY_SET, (params, ctx) => {
@@ -870,7 +962,21 @@ export class CapabilityRouter {
       const namespace = assertStringField(params, 'namespace')
       const key = assertStringField(params, 'key')
       ctx.assertActive()
-      return store.setEntity(ctx.caller.pluginId, entityType, entityId, namespace, key, params.value)
+      const overlay = this.getActiveOverlay(ctx.caller)
+      if (!overlay) {
+        return store.setEntity(ctx.caller.pluginId, entityType, entityId, namespace, key, params.value)
+      }
+      store.assertEntityExists?.(entityType, entityId)
+      const revision = overlay.nextVirtualRev--
+      overlay.entityOverlay.set(stagedEntityMapKey(entityType, entityId, namespace, key), {
+        entityType,
+        entityId,
+        namespace,
+        key,
+        record: { value: params.value, revision, updatedAt: Date.now() }
+      })
+      overlay.storageOps.push({ op: 'setEntity', entityType, entityId, namespace, key, value: params.value })
+      return { revision }
     })
 
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_ENTITY_DELETE, (params, ctx) => {
@@ -880,7 +986,19 @@ export class CapabilityRouter {
       const namespace = assertStringField(params, 'namespace')
       const key = assertStringField(params, 'key')
       ctx.assertActive()
-      store.deleteEntity(ctx.caller.pluginId, entityType, entityId, namespace, key)
+      const overlay = this.getActiveOverlay(ctx.caller)
+      if (!overlay) {
+        store.deleteEntity(ctx.caller.pluginId, entityType, entityId, namespace, key)
+        return null
+      }
+      overlay.entityOverlay.set(stagedEntityMapKey(entityType, entityId, namespace, key), {
+        entityType,
+        entityId,
+        namespace,
+        key,
+        record: null
+      })
+      overlay.storageOps.push({ op: 'deleteEntity', entityType, entityId, namespace, key })
       return null
     })
 
@@ -890,7 +1008,25 @@ export class CapabilityRouter {
       this.assertEntityScope(ctx, entityType, entityId)
       const namespace = params.namespace === undefined ? undefined : assertStringField(params, 'namespace')
       ctx.assertActive()
-      return store.listByEntity(ctx.caller.pluginId, entityType, entityId, namespace) as unknown as JsonValue
+      const base = store.listByEntity(ctx.caller.pluginId, entityType, entityId, namespace)
+      const overlay = this.getActiveOverlay(ctx.caller)
+      if (!overlay || overlay.entityOverlay.size === 0) {
+        return base as unknown as JsonValue
+      }
+      const merged = new Map<
+        string,
+        { readonly namespace: string; readonly key: string; readonly record: PluginStoredRecord }
+      >(base.map((item) => [`${item.namespace}\0${item.key}`, item]))
+      for (const entry of overlay.entityOverlay.values()) {
+        if (entry.entityType !== entityType || entry.entityId !== entityId) continue
+        if (namespace !== undefined && entry.namespace !== namespace) continue
+        const mapKey = `${entry.namespace}\0${entry.key}`
+        if (entry.record === null) merged.delete(mapKey)
+        else merged.set(mapKey, { namespace: entry.namespace, key: entry.key, record: entry.record })
+      }
+      return [...merged.values()].sort(
+        (a, b) => a.namespace.localeCompare(b.namespace) || a.key.localeCompare(b.key)
+      ) as unknown as JsonValue
     })
 
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_ENTITY_LIST_BY_ENTITIES, (params, ctx) => {
@@ -908,7 +1044,33 @@ export class CapabilityRouter {
       const namespace = assertStringField(params, 'namespace')
       const key = params.key === undefined ? undefined : assertStringField(params, 'key')
       ctx.assertActive()
-      return store.listByEntities(ctx.caller.pluginId, entityType, entityIds, namespace, key) as unknown as JsonValue
+      const base = store.listByEntities(ctx.caller.pluginId, entityType, entityIds, namespace, key)
+      const overlay = this.getActiveOverlay(ctx.caller)
+      if (!overlay || overlay.entityOverlay.size === 0) {
+        return base as unknown as JsonValue
+      }
+      const wantedIds = new Set(entityIds)
+      const result: Record<string, Array<{ readonly key: string; readonly record: PluginStoredRecord }>> = {}
+      const perEntity = new Map<string, Map<string, PluginStoredRecord>>()
+      for (const [eid, rows] of Object.entries(base)) {
+        perEntity.set(eid, new Map(rows.map((r) => [r.key, r.record])))
+      }
+      for (const entry of overlay.entityOverlay.values()) {
+        if (entry.entityType !== entityType || !wantedIds.has(entry.entityId) || entry.namespace !== namespace) continue
+        if (key !== undefined && entry.key !== key) continue
+        const map = perEntity.get(entry.entityId) ?? new Map<string, PluginStoredRecord>()
+        if (entry.record === null) map.delete(entry.key)
+        else map.set(entry.key, entry.record)
+        perEntity.set(entry.entityId, map)
+      }
+      for (const [eid, map] of perEntity.entries()) {
+        if (map.size > 0) {
+          result[eid] = [...map.entries()]
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([k, record]) => ({ key: k, record }))
+        }
+      }
+      return result as unknown as JsonValue
     })
 
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_BATCH, (params, ctx) => {
@@ -926,7 +1088,13 @@ export class CapabilityRouter {
         }
       }
       ctx.assertActive()
-      store.executeBatch(ctx.caller.pluginId, params.ops as unknown as readonly PluginStorageBatchOp[])
+      const ops = params.ops as unknown as readonly PluginStorageBatchOp[]
+      const overlay = this.getActiveOverlay(ctx.caller)
+      if (!overlay) {
+        store.executeBatch(ctx.caller.pluginId, ops)
+        return null
+      }
+      this.stageBatchOps(ctx.caller, overlay, ops)
       return null
     })
 
@@ -937,7 +1105,7 @@ export class CapabilityRouter {
       const headers = parseHeadersMap(params.headers)
       const body = decodeRequestBody(params.body)
       const connectionId = params.connectionId === undefined ? undefined : assertStringField(params, 'connectionId')
-      const redirect = params.redirect === 'manual' ? 'manual' : params.redirect === 'error' ? 'error' : undefined
+      const redirect = parseRedirectMode(params.redirect)
       const timeoutMs =
         typeof params.timeoutMs === 'number' && Number.isFinite(params.timeoutMs) ? params.timeoutMs : undefined
 
@@ -968,7 +1136,7 @@ export class CapabilityRouter {
       const headers = parseHeadersMap(params.headers)
       const body = decodeRequestBody(params.body)
       const connectionId = params.connectionId === undefined ? undefined : assertStringField(params, 'connectionId')
-      const redirect = params.redirect === 'manual' ? 'manual' : params.redirect === 'error' ? 'error' : undefined
+      const redirect = parseRedirectMode(params.redirect)
       const timeoutMs =
         typeof params.timeoutMs === 'number' && Number.isFinite(params.timeoutMs) ? params.timeoutMs : undefined
 
@@ -1007,6 +1175,191 @@ export class CapabilityRouter {
     })
 
     logger.debug('Registered Phase 1 built-in capability handlers')
+  }
+
+  beginStagedWrites(pluginId: string, generation: number): void {
+    this.stagedWrites.set(stagedKey(pluginId, generation), {
+      storageOps: [],
+      kvOverlay: new Map(),
+      entityOverlay: new Map(),
+      persistCacheCleared: false,
+      persistCacheOverlay: new Map(),
+      nextVirtualRev: -1,
+      sqlCommitted: false
+    })
+  }
+
+  commitStagedWritesTx(tx: DbOrTx, pluginId: string, generation: number): void {
+    const key = stagedKey(pluginId, generation)
+    const overlay = this.stagedWrites.get(key)
+    if (!overlay || overlay.sqlCommitted) return
+    if (overlay.storageOps.length > 0) {
+      if (this.storageBackend.executeBatchTx) {
+        this.storageBackend.executeBatchTx(tx, pluginId, overlay.storageOps)
+      } else {
+        this.storageBackend.executeBatch(pluginId, overlay.storageOps)
+      }
+    }
+    overlay.sqlCommitted = true
+  }
+
+  flushStagedPersistCache(pluginId: string, generation: number): void {
+    const key = stagedKey(pluginId, generation)
+    const overlay = this.stagedWrites.get(key)
+    if (!overlay) return
+    this.stagedWrites.delete(key)
+    if (!overlay.persistCacheCleared && overlay.persistCacheOverlay.size === 0) return
+
+    const bucket = overlay.persistCacheCleared ? {} : this.readPersistCacheBucket(pluginId)
+    for (const [k, entry] of overlay.persistCacheOverlay.entries()) {
+      if (entry === null) {
+        delete bucket[k]
+      } else {
+        const keys = Object.keys(bucket)
+        if (keys.length >= MAX_PLUGIN_CACHE_ENTRIES && !(k in bucket)) {
+          delete bucket[keys[0]]
+        }
+        bucket[k] = entry
+      }
+    }
+    if (Object.keys(bucket).length === 0) {
+      this.clearPersistCache(pluginId)
+    } else {
+      this.writePersistCacheBucket(pluginId, bucket)
+    }
+  }
+
+  commitStagedWrites(pluginId: string, generation: number): void {
+    const overlay = this.stagedWrites.get(stagedKey(pluginId, generation))
+    if (!overlay) return
+    if (overlay.storageOps.length > 0 && !overlay.sqlCommitted) {
+      if (this.storageBackend.executeBatchTx) {
+        application.get('DbService').withWriteTx((tx) => this.commitStagedWritesTx(tx, pluginId, generation))
+      } else {
+        this.storageBackend.executeBatch(pluginId, overlay.storageOps)
+        overlay.sqlCommitted = true
+      }
+    }
+    this.flushStagedPersistCache(pluginId, generation)
+  }
+
+  discardStagedWrites(pluginId: string, generation?: number): void {
+    if (generation !== undefined) {
+      this.stagedWrites.delete(stagedKey(pluginId, generation))
+      return
+    }
+    const prefix = `${pluginId}:`
+    for (const key of this.stagedWrites.keys()) {
+      if (key.startsWith(prefix)) {
+        this.stagedWrites.delete(key)
+      }
+    }
+  }
+
+  private getActiveOverlay(caller: VerifiedCaller): StagedGenerationOverlay | undefined {
+    const overlay = this.stagedWrites.get(stagedKey(caller.pluginId, caller.generation))
+    return overlay && !overlay.sqlCommitted ? overlay : undefined
+  }
+
+  private readMergedKv(caller: VerifiedCaller, key: string): PluginStoredRecord | undefined {
+    const overlay = this.getActiveOverlay(caller)
+    if (overlay && overlay.kvOverlay.has(key)) {
+      return overlay.kvOverlay.get(key) ?? undefined
+    }
+    return this.storageBackend.getKv(caller.pluginId, key)
+  }
+
+  private readMergedEntity(
+    caller: VerifiedCaller,
+    entityType: EntityType,
+    entityId: string,
+    namespace: string,
+    key: string
+  ): PluginStoredRecord | undefined {
+    const overlay = this.getActiveOverlay(caller)
+    if (overlay) {
+      const mKey = stagedEntityMapKey(entityType, entityId, namespace, key)
+      if (overlay.entityOverlay.has(mKey)) {
+        return overlay.entityOverlay.get(mKey)?.record ?? undefined
+      }
+    }
+    return this.storageBackend.getEntity(caller.pluginId, entityType, entityId, namespace, key)
+  }
+
+  private stageBatchOps(
+    caller: VerifiedCaller,
+    overlay: StagedGenerationOverlay,
+    ops: readonly PluginStorageBatchOp[]
+  ): void {
+    const now = Date.now()
+    for (const item of ops) {
+      switch (item.op) {
+        case 'assertKvRevision': {
+          const current = this.readMergedKv(caller, item.key)
+          const actual = current?.revision ?? null
+          if (actual !== item.expectedRevision) {
+            throw new PluginError(
+              PluginErrorCode.CONFLICT,
+              `KV revision conflict for key "${item.key}": expected ${String(item.expectedRevision)}, actual ${String(actual)}`,
+              { outcome: 'response-received' }
+            )
+          }
+          if (!overlay.kvOverlay.has(item.key)) {
+            overlay.storageOps.push(item)
+          }
+          break
+        }
+        case 'setKv': {
+          const revision = overlay.nextVirtualRev--
+          overlay.kvOverlay.set(item.key, { value: item.value, revision, updatedAt: now })
+          overlay.storageOps.push(item)
+          break
+        }
+        case 'deleteKv':
+          overlay.kvOverlay.set(item.key, null)
+          overlay.storageOps.push(item)
+          break
+        case 'assertEntityRevision': {
+          const current = this.readMergedEntity(caller, item.entityType, item.entityId, item.namespace, item.key)
+          const actual = current?.revision ?? null
+          if (actual !== item.expectedRevision) {
+            throw new PluginError(
+              PluginErrorCode.CONFLICT,
+              `Entity state revision conflict for "${item.entityType}:${item.entityId}:${item.namespace}:${item.key}": expected ${String(item.expectedRevision)}, actual ${String(actual)}`,
+              { outcome: 'response-received' }
+            )
+          }
+          const mKey = stagedEntityMapKey(item.entityType, item.entityId, item.namespace, item.key)
+          if (!overlay.entityOverlay.has(mKey)) {
+            overlay.storageOps.push(item)
+          }
+          break
+        }
+        case 'setEntity': {
+          this.storageBackend.assertEntityExists?.(item.entityType, item.entityId)
+          const revision = overlay.nextVirtualRev--
+          overlay.entityOverlay.set(stagedEntityMapKey(item.entityType, item.entityId, item.namespace, item.key), {
+            entityType: item.entityType,
+            entityId: item.entityId,
+            namespace: item.namespace,
+            key: item.key,
+            record: { value: item.value, revision, updatedAt: now }
+          })
+          overlay.storageOps.push(item)
+          break
+        }
+        case 'deleteEntity':
+          overlay.entityOverlay.set(stagedEntityMapKey(item.entityType, item.entityId, item.namespace, item.key), {
+            entityType: item.entityType,
+            entityId: item.entityId,
+            namespace: item.namespace,
+            key: item.key,
+            record: null
+          })
+          overlay.storageOps.push(item)
+          break
+      }
+    }
   }
 
   private readPersistCacheBucket(pluginId: string): Record<string, MemoryCacheEntry> {
@@ -1049,6 +1402,14 @@ function assertValidEntityType(entityType: string): EntityType {
     })
   }
   return parsed.data
+}
+
+function parseRedirectMode(value: unknown): 'error' | 'follow' | 'manual' | undefined {
+  if (value === undefined) return undefined
+  if (value === 'error' || value === 'follow' || value === 'manual') return value
+  throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid redirect mode "${String(value)}"`, {
+    outcome: 'not-dispatched'
+  })
 }
 
 function assertCacheKey(key: unknown): string {

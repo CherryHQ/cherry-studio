@@ -258,16 +258,8 @@ function configureSupervisorPeer(
     }
 
     const expectedPluginDir = path.resolve(realPluginsRoot, pluginId)
+    const expectedRevisionsDir = path.resolve(realPluginsRoot, '.revisions', pluginId)
     let realPluginDir: string
-    try {
-      realPluginDir = realpathSync(expectedPluginDir)
-    } catch {
-      throw new PluginError(PluginErrorCode.NOT_FOUND, `Plugin directory for "${pluginId}" does not exist`)
-    }
-    if (!isStrictlyInside(realPluginDir, realPluginsRoot)) {
-      throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Plugin directory escapes pluginsRoot')
-    }
-
     if (params.pluginRoot !== undefined) {
       let suppliedRoot: string
       try {
@@ -275,8 +267,37 @@ function configureSupervisorPeer(
       } catch {
         throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Supplied pluginRoot does not exist')
       }
-      if (suppliedRoot !== realPluginDir) {
+      let matchesCanonical = false
+      try {
+        matchesCanonical = suppliedRoot === realpathSync(expectedPluginDir)
+      } catch {
+        matchesCanonical = false
+      }
+      let matchesRevisionDir = false
+      if (!matchesCanonical) {
+        try {
+          const realRevisionsDir = realpathSync(expectedRevisionsDir)
+          matchesRevisionDir =
+            isStrictlyInside(suppliedRoot, realRevisionsDir) && path.dirname(suppliedRoot) === realRevisionsDir
+        } catch {
+          matchesRevisionDir = false
+        }
+      }
+      if (!matchesCanonical && !matchesRevisionDir) {
         throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Supplied pluginRoot does not match pluginsRoot/<id>')
+      }
+      if (!isStrictlyInside(suppliedRoot, realPluginsRoot)) {
+        throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Plugin directory escapes pluginsRoot')
+      }
+      realPluginDir = suppliedRoot
+    } else {
+      try {
+        realPluginDir = realpathSync(expectedPluginDir)
+      } catch {
+        throw new PluginError(PluginErrorCode.NOT_FOUND, `Plugin directory for "${pluginId}" does not exist`)
+      }
+      if (!isStrictlyInside(realPluginDir, realPluginsRoot)) {
+        throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Plugin directory escapes pluginsRoot')
       }
     }
 

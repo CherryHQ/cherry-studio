@@ -73,4 +73,14 @@ describe('collectAgentPluginContext', () => {
     )
     expect(slowSignal?.aborted).toBe(true)
   })
+
+  it('ignores malformed non-string items returned by external hook providers', async () => {
+    await register('fixture.malformed', async () => ({ id: 'bad', content: { nested: true } }))
+    await register('fixture.empty-id', async () => ({ id: '   ', content: 'ignored' }))
+    await register('fixture.valid', async () => ({ id: 'good', content: 'usable context' }))
+
+    expect(await collectAgentPluginContext('/repo')).toBe(
+      '## Workspace Context from Plugins\n\n<plugin_context id="good">\nusable context\n</plugin_context>'
+    )
+  })
 })

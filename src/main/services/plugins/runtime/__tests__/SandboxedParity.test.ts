@@ -19,6 +19,7 @@ import { SandboxManager } from '@cherrystudio/sandbox'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { pluginStorageService } from '@data/services/PluginStorageService'
+import { collectAgentPluginContext } from '@main/ai/agents/prompt/pluginContext'
 import { BaseService } from '@main/core/lifecycle'
 import { pluginHandlers } from '@main/ipc/handlers/plugin'
 import { createScopedProxyDispatcher } from '@main/services/proxy/NodeProxyBackend'
@@ -962,6 +963,98 @@ export default defineServerPlugin({
         })
       },
       { timeout: 5000, interval: 25 }
+    )
+  })
+
+  it('isolates malformed external agent.context.provide hook results and grants workspace entity scope during prompt collection', async () => {
+    const harness = await setupSandboxedHarness()
+
+    mkdirSync(path.join(harness.pluginsRoot, 'fixture.ctx.bad'), { recursive: true })
+    writeFileSync(
+      path.join(harness.pluginsRoot, 'fixture.ctx.bad', 'index.mjs'),
+      `
+import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
+
+export default defineServerPlugin({
+  id: 'fixture.ctx.bad',
+  setup(ctx) {
+    ctx.hooks.tap(agentContextProviderHook, async () => ({ id: 'bad', content: { notAString: true } }))
+  }
+})
+`,
+      'utf8'
+    )
+
+    mkdirSync(path.join(harness.pluginsRoot, 'fixture.ctx.ws'), { recursive: true })
+    writeFileSync(
+      path.join(harness.pluginsRoot, 'fixture.ctx.ws', 'index.mjs'),
+      `
+import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
+
+export default defineServerPlugin({
+  id: 'fixture.ctx.ws',
+  setup(ctx) {
+    ctx.hooks.tap(agentContextProviderHook, async () => {
+      await ctx.storage.entity.set('workspace', 'ws-prompt-1', 'state', 'note', 'scoped-ws-ok')
+      const got = await ctx.storage.entity.get('workspace', 'ws-prompt-1', 'state', 'note')
+      let unrelatedDenied = false
+      try {
+        await ctx.storage.entity.get('workspace', 'ws-prompt-other', 'state', 'note')
+      } catch (err) {
+        unrelatedDenied = err && err.code === 'PERMISSION_DENIED'
+      }
+      return { id: 'ws-ctx', content: String(got?.value) + ':deniedOther=' + String(unrelatedDenied) }
+    })
+  }
+})
+`,
+      'utf8'
+    )
+
+    const wsPath = path.join(harness.baseDir, 'ws-prompt-dir')
+    const db = application.get('DbService').getDb()
+    db.insert(agentWorkspaceTable)
+      .values([
+        { id: 'ws-prompt-1', name: 'Prompt WS', path: wsPath, type: 'user', orderKey: 'a0' },
+        {
+          id: 'ws-prompt-other',
+          name: 'Other WS',
+          path: path.join(harness.baseDir, 'ws-other'),
+          type: 'user',
+          orderKey: 'a1'
+        }
+      ])
+      .onConflictDoNothing()
+      .run()
+
+    vi.spyOn(application, 'getExisting').mockImplementation((name: string) => {
+      if (name === 'PluginRegistryService') return harness.registryService
+      if (name === 'DbService') return application.get('DbService')
+      return undefined
+    })
+
+    await harness.registryService.registerSandboxedPlugin({
+      id: 'fixture.ctx.bad',
+      version: '1.0.0',
+      entryPath: 'index.mjs',
+      lazy: false
+    })
+    await harness.registryService.registerSandboxedPlugin({
+      id: 'fixture.ctx.ws',
+      version: '1.0.0',
+      entryPath: 'index.mjs',
+      lazy: false,
+      policy: {
+        capabilityGrants: ['cap.storage.entity.get', 'cap.storage.entity.set'],
+        networkGrants: []
+      }
+    })
+
+    const collected = await collectAgentPluginContext(wsPath)
+    expect(collected).toBe(
+      '## Workspace Context from Plugins\n\n<plugin_context id="ws-ctx">\nscoped-ws-ok:deniedOther=true\n</plugin_context>'
     )
   })
 })

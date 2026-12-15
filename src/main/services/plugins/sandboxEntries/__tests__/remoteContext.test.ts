@@ -146,4 +146,39 @@ describe('createRemotePluginContext', () => {
 
     expect(actualBody.replaceAll(actualBoundary, 'BOUNDARY')).toBe(nativeBody.replaceAll(nativeBoundary, 'BOUNDARY'))
   })
+
+  it('forwards explicit init.redirect and non-default Request.redirect to cap.network.fetch', async () => {
+    const portRpc = createFakePortRpc(async () => ({
+      __capEnvelope: true,
+      ok: true,
+      data: {
+        status: 200,
+        headers: {},
+        bodyEncoding: 'utf8',
+        body: 'ok'
+      }
+    }))
+    const runtime = createRemotePluginContext({
+      pluginId: 'plugin.test',
+      generation: 1,
+      version: '1.0.0',
+      portRpc
+    })
+
+    await runtime.fetchShim('https://api.example.com/a', { redirect: 'follow' })
+    await runtime.fetchShim('https://api.example.com/b', { redirect: 'manual' })
+    await runtime.fetchShim('https://api.example.com/c', { redirect: 'error' })
+    await runtime.fetchShim(new Request('https://api.example.com/d', { redirect: 'manual' }))
+    await runtime.fetchShim(new Request('https://api.example.com/e', { redirect: 'error' }))
+    await runtime.fetchShim(new Request('https://api.example.com/f'))
+
+    expect(portRpc.request.mock.calls.map(([, p]) => (p as { redirect?: string }).redirect)).toEqual([
+      'follow',
+      'manual',
+      'error',
+      'manual',
+      'error',
+      undefined
+    ])
+  })
 })

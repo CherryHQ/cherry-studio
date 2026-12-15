@@ -298,7 +298,7 @@ describe('PluginNetworkBroker', () => {
         })
       ).rejects.toMatchObject({ code: PluginErrorCode.PERMISSION_DENIED })
 
-      // redirect: 'manual' validates hops & strips cross-origin credentials
+      // redirect: 'follow' validates hops & strips cross-origin credentials
       const brokerWithBoth = new PluginNetworkBroker({
         proxyService: createProxyMock(controller, keyRef),
         resolvePluginPolicy: () => ({
@@ -309,11 +309,20 @@ describe('PluginNetworkBroker', () => {
           headers: { authorization: 'Bearer super-secret-token-1234' }
         })
       })
-      const redirected = await brokerWithBoth.fetch({
+      const manualRedirectRes = await brokerWithBoth.fetch({
         pluginId: 'plugin.alpha',
         url: `${serverA.url}/redirect-cross`,
         connectionId: 'conn-a',
         redirect: 'manual'
+      })
+      expect(manualRedirectRes.status).toBe(302)
+      expect(manualRedirectRes.headers.location).toBe(`${serverB.url}/landed`)
+
+      const redirected = await brokerWithBoth.fetch({
+        pluginId: 'plugin.alpha',
+        url: `${serverA.url}/redirect-cross`,
+        connectionId: 'conn-a',
+        redirect: 'follow'
       })
       expect(Buffer.from(redirected.body).toString('utf8')).toBe('cross-origin')
       expect(serverBHeaders[0].authorization).toBeUndefined()

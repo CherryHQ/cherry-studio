@@ -20,6 +20,7 @@ import type {
   SandboxInstance,
   SandboxSpec
 } from '@cherrystudio/sandbox/types'
+import type { DbOrTx } from '@data/db/types'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -140,6 +141,7 @@ interface Bucket1Lease {
   effectivePolicy?: EffectivePolicy
   idleSince: number | null
   idleTimer: ReturnType<typeof setTimeout> | null
+  intentionalStop: boolean
 }
 
 interface DedicatedLease {
@@ -150,6 +152,7 @@ interface DedicatedLease {
   readonly boundCallers: Map<string, VerifiedCaller>
   effectivePolicy?: EffectivePolicy
   lastActiveAt: number
+  intentionalStop: boolean
 }
 
 const SANDBOX_RPC_LIMITS = {
@@ -343,12 +346,14 @@ export class PluginHostService extends BaseService {
       }
       lease.workers.clear()
       lease.boundCallers.clear()
+      lease.intentionalStop = true
       stopTasks.push(lease.instance.stop().catch((err) => logger.warn('Error stopping Bucket 1 sandbox', err as Error)))
     }
 
     for (const [key, lease] of this.dedicatedLeases.entries()) {
       this.activeWorkerKeys.delete(key)
       lease.boundCallers.clear()
+      lease.intentionalStop = true
       stopTasks.push(
         lease.instance.stop().catch((err) => logger.warn(`Error stopping dedicated sandbox "${key}"`, err as Error))
       )
@@ -397,13 +402,35 @@ export class PluginHostService extends BaseService {
   clearPluginRuntimeData(pluginId: string): void {
     this.capabilityRouter.abortPlugin(pluginId)
     this.capabilityRouter.clearCaches(pluginId)
+    this.capabilityRouter.discardStagedWrites(pluginId)
   }
 
   purgePluginData(pluginId: string): void {
+    this.capabilityRouter.discardStagedWrites(pluginId)
     this.capabilityRouter.purgePlugin(pluginId)
     this.removePluginPolicy(pluginId)
     this.pluginConnections.delete(pluginId)
     this.entityScopeBindings.delete(pluginId)
+  }
+
+  beginStagedWrites(pluginId: string, generation: number): void {
+    this.capabilityRouter.beginStagedWrites(pluginId, generation)
+  }
+
+  commitStagedWritesTx(tx: DbOrTx, pluginId: string, generation: number): void {
+    this.capabilityRouter.commitStagedWritesTx(tx, pluginId, generation)
+  }
+
+  flushStagedPersistCache(pluginId: string, generation: number): void {
+    this.capabilityRouter.flushStagedPersistCache(pluginId, generation)
+  }
+
+  commitStagedWrites(pluginId: string, generation: number): void {
+    this.capabilityRouter.commitStagedWrites(pluginId, generation)
+  }
+
+  discardStagedWrites(pluginId: string, generation: number): void {
+    this.capabilityRouter.discardStagedWrites(pluginId, generation)
   }
 
   /** Binds a trusted entity scope lease (`entityType:entityId`) for a plugin until disposed. */
@@ -774,11 +801,12 @@ export class PluginHostService extends BaseService {
       const key = workerKey(target.pluginId, generation)
       const boundCallers = new Map<string, VerifiedCaller>()
       const onUnexpectedExit = (completion: SandboxCompletion) => {
-        if (this.dedicatedLeases.get(key)?.instance !== instance) return
+        const activeLease = this.dedicatedLeases.get(key)
+        if (!activeLease || activeLease.instance !== instance) return
         this.dedicatedLeases.delete(key)
         this.activeWorkerKeys.delete(key)
         boundCallers.clear()
-        if (!this.stopping && completion.reason !== 'stopped') {
+        if (!this.stopping && !activeLease.intentionalStop) {
           this.lifecycleBridge?.onPluginCrashed(
             target.pluginId,
             generation,
@@ -821,7 +849,8 @@ export class PluginHostService extends BaseService {
         generation,
         instance,
         boundCallers,
-        lastActiveAt: Date.now()
+        lastActiveAt: Date.now(),
+        intentionalStop: false
       }
       this.dedicatedLeases.set(key, lease)
       void instance.completion
@@ -871,6 +900,7 @@ export class PluginHostService extends BaseService {
         this.dedicatedLeases.delete(key)
         this.activeWorkerKeys.delete(key)
         boundCallers.clear()
+        lease.intentionalStop = true
         await instance.stop().catch(() => undefined)
         throw normalizeHostSandboxError(err, `Dedicated sandbox failed ready/activate for "${target.pluginId}"`)
       }
@@ -908,6 +938,7 @@ export class PluginHostService extends BaseService {
           )
           .catch(() => undefined)
       }
+      dedicated.intentionalStop = true
       await dedicated.instance.stop().catch(() => undefined)
       this.removePluginPolicy(pluginId, generation)
       return
@@ -1052,6 +1083,7 @@ export class PluginHostService extends BaseService {
     this.clearBucket1IdleTimer(lease)
     this.bucket1Lease = null
     lease.boundCallers.clear()
+    lease.intentionalStop = true
     await lease.instance.stop().catch((err) => logger.warn('Failed to stop idle Bucket 1 sandbox', err as Error))
     return { stoppedBucket1: true }
   }
@@ -1126,7 +1158,8 @@ export class PluginHostService extends BaseService {
         boundCallers,
         workers: new Map(),
         idleSince: Date.now(),
-        idleTimer: null
+        idleTimer: null,
+        intentionalStop: false
       }
 
       void instance.completion
@@ -1145,6 +1178,7 @@ export class PluginHostService extends BaseService {
         return lease
       } catch (err) {
         rpcBinding.dispose()
+        lease.intentionalStop = true
         await instance.stop().catch(() => undefined)
         throw normalizeHostSandboxError(err, 'Failed to initialize Bucket 1 sandbox')
       }
@@ -1173,7 +1207,7 @@ export class PluginHostService extends BaseService {
       const key = workerKey(worker.pluginId, worker.generation)
       this.activeWorkerKeys.delete(key)
       this.capabilityRouter.abortGeneration(worker.pluginId, worker.generation)
-      if (!this.stopping && completion.reason !== 'stopped') {
+      if (!this.stopping && !lease.intentionalStop) {
         this.lifecycleBridge?.onPluginCrashed(
           worker.pluginId,
           worker.generation,

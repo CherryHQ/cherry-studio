@@ -8,6 +8,7 @@ import * as pluginSdkShared from '@cherrystudio/plugin-sdk'
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import * as pluginSdkServer from '@cherrystudio/plugin-sdk/server'
 import type { SandboxedServerPluginModule } from '@cherrystudio/plugin-sdk/server'
+import * as pluginSdkServerAgent from '@cherrystudio/plugin-sdk/server/agent'
 
 import { PortRpcClient } from './portRpc'
 import { WORKER_RPC_METHODS, type WorkerBootstrapData } from './protocol'
@@ -18,6 +19,7 @@ const BLOCKED_BUILTINS = new Set(['child_process', 'worker_threads', 'cluster', 
 const SDK_BRIDGE_KEY = '__cherry_plugin_sdk_bridge_v1__'
 const SDK_SHARED_URL = 'cherry-sdk:shared'
 const SDK_SERVER_URL = 'cherry-sdk:server'
+const SDK_SERVER_AGENT_URL = 'cherry-sdk:server/agent'
 
 function scrubProcessEnv(): void {
   for (const key of Object.keys(process.env)) {
@@ -42,7 +44,7 @@ function isPathInside(targetPath: string, rootPath: string): boolean {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
 }
 
-function buildSdkBridgeSource(section: 'shared' | 'server', exportsObj: object): string {
+function buildSdkBridgeSource(section: 'shared' | 'server' | 'serverAgent', exportsObj: object): string {
   const lines = [`const _sdk = globalThis[Symbol.for(${JSON.stringify(SDK_BRIDGE_KEY)})].${section};`]
   for (const key of Object.keys(exportsObj)) {
     if (key === 'default') {
@@ -68,7 +70,8 @@ function installConfinementHooks(realPluginRoot: string): void {
     Object.defineProperty(globalThis, bridgeSymbol, {
       value: Object.freeze({
         shared: pluginSdkShared,
-        server: pluginSdkServer
+        server: pluginSdkServer,
+        serverAgent: pluginSdkServerAgent
       }),
       enumerable: false,
       configurable: false,
@@ -78,6 +81,7 @@ function installConfinementHooks(realPluginRoot: string): void {
 
   const sharedSource = buildSdkBridgeSource('shared', pluginSdkShared)
   const serverSource = buildSdkBridgeSource('server', pluginSdkServer)
+  const serverAgentSource = buildSdkBridgeSource('serverAgent', pluginSdkServerAgent)
 
   registerHooks({
     resolve(specifier, context, nextResolve) {
@@ -89,6 +93,9 @@ function installConfinementHooks(realPluginRoot: string): void {
       }
       if (specifier === '@cherrystudio/plugin-sdk/server') {
         return { url: SDK_SERVER_URL, shortCircuit: true }
+      }
+      if (specifier === '@cherrystudio/plugin-sdk/server/agent') {
+        return { url: SDK_SERVER_AGENT_URL, shortCircuit: true }
       }
       if (specifier.startsWith('@cherrystudio/plugin-sdk/')) {
         throw new Error(`Subpath "${specifier}" of @cherrystudio/plugin-sdk is not available in plugin worker`)
@@ -135,6 +142,9 @@ function installConfinementHooks(realPluginRoot: string): void {
       }
       if (url === SDK_SERVER_URL) {
         return { format: 'module', source: serverSource, shortCircuit: true }
+      }
+      if (url === SDK_SERVER_AGENT_URL) {
+        return { format: 'module', source: serverAgentSource, shortCircuit: true }
       }
       return nextLoad(url, context)
     }

@@ -1638,5 +1638,149 @@ describe('PluginRegistryService', () => {
       expect(activatedVersions).toEqual(['1.0.0', '2.0.0', '1.0.0'])
       await r3Service._doStop()
     })
+
+    it('protects newly activating plugin via pending-call reservation when maxActiveSandboxedPlugins is exceeded', async () => {
+      await service._doStop()
+      BaseService.resetInstances()
+
+      let releaseCallA!: () => void
+      const callAGate = new Promise<void>((r) => {
+        releaseCallA = r
+      })
+      let signalCallAEntered!: () => void
+      const callAEntered = new Promise<void>((r) => {
+        signalCallAEntered = r
+      })
+      let releaseActivateB!: () => void
+      const activateBGate = new Promise<void>((r) => {
+        releaseActivateB = r
+      })
+      let signalActivateBEntered!: () => void
+      const activateBEntered = new Promise<void>((r) => {
+        signalActivateBEntered = r
+      })
+      const deactivated: string[] = []
+
+      const capHost = {
+        activatePlugin: async (target: any) => {
+          if (target.pluginId === 'fixture.b') {
+            signalActivateBEntered()
+            await activateBGate
+          }
+          return { hookTokenIds: [], hookTaps: [] }
+        },
+        deactivatePlugin: async (pluginId: string) => {
+          deactivated.push(pluginId)
+        },
+        invokeRpc: async ({ pluginId }: { pluginId: string }) => {
+          if (pluginId === 'fixture.a') {
+            signalCallAEntered()
+            await callAGate
+          }
+          return { ok: true, data: pluginId }
+        },
+        setPluginPolicy: () => undefined,
+        getPluginPolicy: () => ({ capabilityGrants: [], networkGrants: [] }),
+        removePluginPolicy: () => undefined,
+        clearPluginRuntimeData: () => undefined,
+        purgePluginData: () => undefined,
+        capabilityRouter: { abortGeneration: () => undefined, clearCaches: () => undefined },
+        setLifecycleBridge: () => undefined,
+        getSandboxStatus: () => ({ bucket1Running: true, bucket1WorkerCount: 1, dedicatedCount: 0 }),
+        reclaimIdleWorkers: async () => ({ stoppedBucket1: false }),
+        registerNetworkBroker: () => undefined
+      }
+
+      const capService = new PluginRegistryService({
+        hostService: capHost as any,
+        maxActiveSandboxedPlugins: 1,
+        idleTimeoutMs: 60_000
+      })
+      await capService.registerSandboxedPlugin({ id: 'fixture.a', version: '1.0.0', entryPath: 'a.mjs', lazy: true })
+      await capService.registerSandboxedPlugin({ id: 'fixture.b', version: '1.0.0', entryPath: 'b.mjs', lazy: true })
+
+      // Plugin A becomes active and busy.
+      const callA = capService.invokeRpc({ pluginId: 'fixture.a', path: ['work'], input: {} })
+      await callAEntered
+
+      // Plugin B begins activating for an incoming RPC while A is busy; before B's activation completes,
+      // an intermediate reclaim tick runs and finishes after B becomes active but before B dispatches.
+      const callB = capService.invokeRpc({ pluginId: 'fixture.b', path: ['work'], input: {} })
+      await activateBEntered
+      releaseActivateB()
+      await Promise.resolve()
+
+      const reclaimResult = await capService.reclaimIdlePlugins(Date.now())
+      expect(reclaimResult.reclaimedPlugins).not.toContain('fixture.b')
+      expect(deactivated).not.toContain('fixture.b')
+
+      expect(await callB).toEqual({ ok: true, data: 'fixture.b' })
+      releaseCallA()
+      expect(await callA).toEqual({ ok: true, data: 'fixture.a' })
+      await capService._doStop()
+    })
+
+    it('refreshes lastActiveAt on regular hook invocations to prevent premature idle reclamation', async () => {
+      await service._doStop()
+      BaseService.resetInstances()
+
+      const hookToken = defineCollectorHook<Record<string, never>, string>('fixture.keepalive.hook')
+      const fakeNow = { value: 1000 }
+      const dateSpy = vi.spyOn(Date, 'now').mockImplementation(() => fakeNow.value)
+
+      const hookHost = {
+        activatePlugin: async () => ({
+          hookTokenIds: [hookToken.id],
+          hookTaps: [{ tokenId: hookToken.id, tapId: 'tap-1' }]
+        }),
+        deactivatePlugin: async () => undefined,
+        invokeRpc: async () => ({ ok: true, data: 'pong' }),
+        invokeHook: async ({ generation }: { generation: number }) => ({ ok: true, data: `alive-gen-${generation}` }),
+        setPluginPolicy: () => undefined,
+        getPluginPolicy: () => ({ capabilityGrants: [], networkGrants: [] }),
+        removePluginPolicy: () => undefined,
+        clearPluginRuntimeData: () => undefined,
+        purgePluginData: () => undefined,
+        capabilityRouter: { abortGeneration: () => undefined, clearCaches: () => undefined },
+        setLifecycleBridge: () => undefined,
+        getSandboxStatus: () => ({ bucket1Running: true, bucket1WorkerCount: 1, dedicatedCount: 0 }),
+        reclaimIdleWorkers: async () => ({ stoppedBucket1: false }),
+        registerNetworkBroker: () => undefined
+      }
+
+      const hookService = new PluginRegistryService({
+        hostService: hookHost as any,
+        idleTimeoutMs: 500
+      })
+      try {
+        await hookService.registerSandboxedPlugin({
+          id: 'fixture.hooked',
+          version: '1.0.0',
+          entryPath: 'h.mjs',
+          lazy: false
+        })
+
+        // Advance near idle timeout, fire hook (no RPC), then check reclamation at +200ms (past initial idle).
+        fakeNow.value = 1400
+        const results = await hookService
+          .getHooks()
+          .runCollector(hookToken, {}, (id, gen, signal) => hookService.makeHookContext(id, gen, signal))
+        expect(results).toEqual(['alive-gen-1'])
+
+        fakeNow.value = 1600
+        const firstReclaim = await hookService.reclaimIdlePlugins(fakeNow.value)
+        expect(firstReclaim.reclaimedPlugins).not.toContain('fixture.hooked')
+        expect(hookService.getPlugin('fixture.hooked')?.runtimeState).toBe('active')
+
+        // Once 500ms elapses with neither hook nor RPC activity, reclamation succeeds.
+        fakeNow.value = 2000
+        const secondReclaim = await hookService.reclaimIdlePlugins(fakeNow.value)
+        expect(secondReclaim.reclaimedPlugins).toContain('fixture.hooked')
+        expect(hookService.getPlugin('fixture.hooked')?.runtimeState).toBe('dormant')
+      } finally {
+        dateSpy.mockRestore()
+        await hookService._doStop()
+      }
+    })
   })
 })

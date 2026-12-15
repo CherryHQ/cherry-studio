@@ -31,7 +31,6 @@ import type {
   PluginInstallSourceRequest
 } from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
-import { computeRequestedGrants, diffPluginGrants, parseStoredPluginGrants } from '@shared/types/pluginGrants'
 import type {
   SkillImportSystemOptions,
   SkillInstallFromDirectoryOptions,
@@ -44,6 +43,7 @@ import type { MarketplaceInstallResult, MarketplaceSkillDetail } from '@shared/t
 import { computeDirectoryDigest, isPathWithinAnyRoot } from './package/containment'
 import { type ParsedPluginPackage, type ParsedPluginServerRuntime, parsePluginPackage } from './package/parser'
 import { type FetchedPluginSource, fetchPluginArchiveBuffer, fetchPluginSource } from './package/sourceFetcher'
+import { computeRequestedGrants, diffPluginGrants, parseStoredPluginGrants } from './pluginGrants'
 import {
   applyPluginMcpProjectionTx,
   finalizePluginMcpProjection,
@@ -105,6 +105,7 @@ interface PendingPreview {
   readonly digest: string
   readonly isUpgrade: boolean
   readonly existingVersion: string | null
+  readonly previewedGrants: PluginGrantsSnapshot | null
 }
 
 function titleCaseId(id: string): string {
@@ -498,6 +499,7 @@ export class PluginManagerService extends BaseService {
     }
     const isUpgrade = existing !== null
     const existingVersion = existing?.version ?? null
+    const existingGrants = existing ? parseStoredPluginGrants(existing.grantsJson).grants : null
 
     const pending: PendingPreview = {
       previewId,
@@ -508,7 +510,8 @@ export class PluginManagerService extends BaseService {
       parsed,
       digest,
       isUpgrade,
-      existingVersion
+      existingVersion,
+      previewedGrants: existingGrants
     }
     this.pendingPreviews.set(previewId, pending)
 
@@ -516,7 +519,6 @@ export class PluginManagerService extends BaseService {
     let serverGrants: PluginInstallPreview['serverGrants']
     if (parsed.serverRuntime) {
       const requested = computeRequestedGrants(parsed.serverRuntime)
-      const existingGrants = existing ? parseStoredPluginGrants(existing.grantsJson).grants : null
       const diff = diffPluginGrants(requested, existingGrants)
       serverGrants = {
         requestedPermissions: [...requested.permissions],
@@ -583,6 +585,7 @@ export class PluginManagerService extends BaseService {
         digest: entry.digest,
         verifyStagedDigest: true,
         isUpgrade: entry.isUpgrade,
+        previewedGrants: entry.previewedGrants,
         senderId,
         grantOptions: options
       })
@@ -715,14 +718,17 @@ export class PluginManagerService extends BaseService {
     readonly minProjectedSkills?: number
     readonly verifyStagedDigest?: boolean
     readonly isUpgrade?: boolean
+    readonly previewedGrants?: PluginGrantsSnapshot | null
     readonly senderId?: WindowId | null
     readonly grantOptions?: PluginInstallConfirmOptions
   }): Promise<{ catalogItem: PluginCatalogItem; projectedSkills: readonly InstalledSkill[] }> {
     const pluginId = params.parsed.id
     return this.getPluginLock(pluginId).runExclusive(async () => {
-      if (application.get('PluginRegistryService').isBuiltinPlugin(pluginId)) {
+      const registry = application.get('PluginRegistryService')
+      if (registry.isBuiltinPlugin(pluginId)) {
         throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Plugin "${pluginId}" conflicts with a built-in plugin`)
       }
+      const prevTarget = registry.getPluginTarget(pluginId)
 
       if (params.verifyStagedDigest) {
         const currentDigest = await computeDirectoryDigest(params.fetched.packageRoot)
@@ -762,6 +768,8 @@ export class PluginManagerService extends BaseService {
       let savedRow!: ReturnType<typeof pluginInstallationService.upsertTx>
       let finalParsed!: Awaited<ReturnType<typeof parsePluginPackage>>
       let grantsNarrowed = false
+      let candidateRuntime: { readonly runtimeRoot: string; readonly revisionId: string } | null = null
+      let stagedCandidateGen: number | undefined
 
       try {
         await copyDirectoryRecursive(params.fetched.packageRoot, tmpDest)
@@ -844,15 +852,49 @@ export class PluginManagerService extends BaseService {
         )
         grantsNarrowed = resolvedGrants.narrowed
 
+        if (params.previewedGrants && resolvedGrants.grants) {
+          const currentPrevGrants = previousRow ? parseStoredPluginGrants(previousRow.grantsJson).grants : null
+          const currentPrevPerms = new Set(currentPrevGrants?.permissions ?? [])
+          const currentPrevHosts = new Set(currentPrevGrants?.networkHosts ?? [])
+          const nextPermSet = new Set(resolvedGrants.grants.permissions)
+          const nextHostSet = new Set(resolvedGrants.grants.networkHosts)
+          const reapprovedRevokedPerm = params.previewedGrants.permissions.some(
+            (p) => !currentPrevPerms.has(p) && nextPermSet.has(p)
+          )
+          const reapprovedRevokedHost = params.previewedGrants.networkHosts.some(
+            (h) => !currentPrevHosts.has(h) && nextHostSet.has(h)
+          )
+          if (reapprovedRevokedPerm || reapprovedRevokedHost) {
+            throw new IpcError(
+              IpcErrorCode.VALIDATION_FAILED,
+              'Plugin grants changed since preview; please preview again'
+            )
+          }
+        }
+
+        if (finalParsed.serverRuntime) {
+          candidateRuntime = await this.materializeRuntimeRevision(pluginId, finalPackageDir, params.digest)
+        }
+
         // Validate/cutover candidate server runtime before DB commit so failed live activation rolls back cleanly.
         await this.syncInstalledServerRuntime(
           pluginId,
           finalParsed.version,
-          finalPackageDir,
+          candidateRuntime?.runtimeRoot ?? finalPackageDir,
           enabled,
           finalParsed.serverRuntime,
           resolvedGrants.grants,
-          { revokeImmediate: grantsNarrowed, throwOnFailure: Boolean(previousRow) }
+          {
+            revisionId: candidateRuntime?.revisionId,
+            revokeImmediate: grantsNarrowed,
+            throwOnFailure: Boolean(previousRow),
+            isReplacement: Boolean(previousRow),
+            deferStagedCommit: Boolean(previousRow),
+            holdUpdatingOnFailure: Boolean(previousRow),
+            onCandidateGeneration: (gen) => {
+              stagedCandidateGen = gen
+            }
+          }
         )
         runtimeSynced = true
 
@@ -872,9 +914,20 @@ export class PluginManagerService extends BaseService {
           stagedMcp = applyPluginMcpProjectionTx(tx, pluginId, finalParsed.mcpServers, enabled, {
             preserveServerKeys: finalParsed.rejectedMcpServerKeys
           })
+          if (stagedCandidateGen !== undefined) {
+            registry.commitStagedWritesTx(tx, pluginId, stagedCandidateGen)
+          }
           return row
         })
+
+        if (stagedCandidateGen !== undefined) {
+          registry.flushStagedPersistCache(pluginId, stagedCandidateGen)
+        }
+        await this.pruneUnusedRuntimeRevisions(pluginId).catch(() => {})
       } catch (error) {
+        if (stagedCandidateGen !== undefined) {
+          registry.discardStagedWrites(pluginId, stagedCandidateGen)
+        }
         this.metadataCache.delete(pluginId)
         await fs.promises.rm(tmpDest, { recursive: true, force: true }).catch(() => {})
         if (swapped) {
@@ -887,14 +940,35 @@ export class PluginManagerService extends BaseService {
           if (previousRow && (await this.pathExists(finalPackageDir))) {
             try {
               const prevParsed = await this.parseInstalledPackage(pluginId, finalPackageDir, finalDataDir, previousRow)
+              let restoredRoot = finalPackageDir
+              let restoredRevisionId: string | undefined
+              if (prevParsed.serverRuntime) {
+                if (
+                  prevTarget &&
+                  prevTarget.mode !== 'in-process' &&
+                  prevTarget.pluginRoot &&
+                  (await this.pathExists(prevTarget.pluginRoot))
+                ) {
+                  restoredRoot = prevTarget.pluginRoot
+                  restoredRevisionId = prevTarget.revisionId
+                } else {
+                  const rev = await this.materializeRuntimeRevision(pluginId, finalPackageDir, previousRow.digest)
+                  restoredRoot = rev.runtimeRoot
+                  restoredRevisionId = rev.revisionId
+                }
+              }
               await this.syncInstalledServerRuntime(
                 pluginId,
                 previousRow.version ?? prevParsed.version,
-                finalPackageDir,
+                restoredRoot,
                 previousRow.installState === 'installed-enabled',
                 prevParsed.serverRuntime,
                 previousRow.grantsJson,
-                { revokeImmediate: true }
+                {
+                  revisionId: restoredRevisionId,
+                  revokeImmediate: true,
+                  isReplacement: runtimeSynced
+                }
               )
             } catch (revertError) {
               logger.warn('Failed to restore previous server plugin runtime on rollback', {
@@ -915,6 +989,15 @@ export class PluginManagerService extends BaseService {
           await relinkPluginSkillsMirrors(pluginId).catch((relinkError) => {
             logger.warn('Failed to rebuild plugin skill mirrors after rollback', { pluginId, error: relinkError })
           })
+        }
+        if (previousRow) {
+          registry.finishReplacementRollback(
+            pluginId,
+            previousRow.installState === 'installed-enabled' ? 'installed-enabled' : 'installed-disabled'
+          )
+        }
+        if (candidateRuntime) {
+          await this.pruneUnusedRuntimeRevisions(pluginId).catch(() => {})
         }
         throw error
       }
@@ -1004,6 +1087,12 @@ export class PluginManagerService extends BaseService {
     this.broadcastStorageCleared(pluginId, 'cache')
   }
 
+  async retryPlugin(pluginId: string): Promise<PluginDescriptorSummary> {
+    const summary = await application.get('PluginRegistryService').retryPlugin(pluginId)
+    const existing = pluginInstallationService.getById(pluginId)
+    return existing ? rowToDescriptorSummary(existing, summary) : summary
+  }
+
   async clearData(pluginId: string, options?: { readonly includeSecrets?: boolean }): Promise<void> {
     const registry = application.get('PluginRegistryService')
     if (
@@ -1072,6 +1161,7 @@ export class PluginManagerService extends BaseService {
       this.purgePluginDir('feature.plugins.cache', pluginId)
       this.purgePluginDir('feature.plugins.data', pluginId)
       this.purgePluginDir('feature.plugins.packages', pluginId)
+      await fs.promises.rm(this.getPluginRevisionsRoot(pluginId), { recursive: true, force: true }).catch(() => {})
 
       application.get('DbService').withWriteTx((tx) => {
         pluginInstallationService.deleteByIdTx(tx, pluginId)
@@ -1127,15 +1217,17 @@ export class PluginManagerService extends BaseService {
       const updated = application
         .get('DbService')
         .withWriteTx((tx) => pluginInstallationService.setGrantsTx(tx, pluginId, snapshot))
+      const { runtimeRoot, revisionId } = await this.resolveOrMaterializeRevision(pluginId, packageDir, updated.digest)
       await this.syncInstalledServerRuntime(
         pluginId,
         updated.version ?? snapshot.grantedVersion,
-        packageDir,
+        runtimeRoot,
         updated.installState === 'installed-enabled',
         serverRuntime,
         updated.grantsJson,
-        { revokeImmediate: narrowed }
+        { revisionId, revokeImmediate: narrowed, isReplacement: false }
       )
+      await this.pruneUnusedRuntimeRevisions(pluginId).catch(() => {})
       return resolveCatalogGrants(pluginId, serverRuntime, updated.grantsJson)
     })
   }
@@ -1166,15 +1258,17 @@ export class PluginManagerService extends BaseService {
       const updated = application
         .get('DbService')
         .withWriteTx((tx) => pluginInstallationService.setGrantsTx(tx, pluginId, snapshot))
+      const { runtimeRoot, revisionId } = await this.resolveOrMaterializeRevision(pluginId, packageDir, updated.digest)
       await this.syncInstalledServerRuntime(
         pluginId,
         updated.version ?? snapshot.grantedVersion,
-        packageDir,
+        runtimeRoot,
         updated.installState === 'installed-enabled',
         serverRuntime,
         updated.grantsJson,
-        { revokeImmediate: narrowed }
+        { revisionId, revokeImmediate: narrowed, isReplacement: false }
       )
+      await this.pruneUnusedRuntimeRevisions(pluginId).catch(() => {})
       return resolveCatalogGrants(pluginId, serverRuntime, updated.grantsJson)
     })
   }
@@ -1252,28 +1346,11 @@ export class PluginManagerService extends BaseService {
     }
 
     const projectedSkillComponents = pluginComponentService.listByPluginAndKind(pluginId, 'skill')
-    const hasProjectedSkills =
-      projectedSkillComponents.length > 0 || agentGlobalSkillService.listBySourcePluginId(pluginId).length > 0
-    const projectedMcpCount =
-      pluginComponentService.listByPluginAndKind(pluginId, 'mcp').length +
-      mcpServerService.listBySourcePluginId(pluginId).length
+    const projectedSkillRows = agentGlobalSkillService.listBySourcePluginId(pluginId)
+    const hasProjectedSkills = projectedSkillComponents.length > 0 || projectedSkillRows.length > 0
     // Legacy rows predating `install_mode` and `grants_json` must never silently activate a server runtime.
     const isLegacyPreServerRow =
       effectiveRow != null && effectiveRow.installMode == null && effectiveRow.grantsJson == null
-
-    if (
-      isLegacyPreServerRow &&
-      hasProjectedSkills &&
-      projectedMcpCount === 0 &&
-      (await this.pathExists(path.join(packageDir, 'SKILL.md')))
-    ) {
-      return parsePluginPackage(packageDir, {
-        pluginDataDir: dataDir,
-        fallbackName: pluginId,
-        pluginIdOverride: pluginId,
-        parseMode: 'skills-only'
-      })
-    }
 
     const projectedSkillKeys = new Set(projectedSkillComponents.map((component) => component.componentKey))
 
@@ -1284,11 +1361,18 @@ export class PluginManagerService extends BaseService {
         pluginIdOverride: pluginId
       })
       const parsedSkillIds = new Set(parsed.skills.map((skill) => skill.id))
+      const parsedSkillFolderKeys = new Set(
+        parsed.skills.map((skill) => normalizeFolderKey(resolvePluginSkillFolderName(pluginId, skill.id)))
+      )
       const matchesProjectedSkills =
         !hasProjectedSkills ||
         (parsed.id === pluginId &&
           parsed.skills.length > 0 &&
-          [...projectedSkillKeys].every((skillId) => parsedSkillIds.has(skillId)))
+          (projectedSkillKeys.size > 0
+            ? [...projectedSkillKeys].every((skillId) => parsedSkillIds.has(skillId))
+            : projectedSkillRows.every((skillRow) =>
+                parsedSkillFolderKeys.has(normalizeFolderKey(skillRow.folderName))
+              )))
 
       if (matchesProjectedSkills || effectiveRow?.installMode === 'auto') {
         if (isLegacyPreServerRow && parsed.serverRuntime) {
@@ -1380,20 +1464,77 @@ export class PluginManagerService extends BaseService {
         const parsed = await this.parseInstalledPackage(row.id, packageDir, dataDir, row)
         this.metadataCache.set(row.id, { digest: row.digest, metadata: toCatalogMetadata(parsed) })
         if (!parsed.serverRuntime) continue
+        const runtimeRev = await this.materializeRuntimeRevision(row.id, packageDir, row.digest)
         await this.syncInstalledServerRuntime(
           row.id,
           parsed.version || row.version || '0.0.0',
-          packageDir,
+          runtimeRev.runtimeRoot,
           row.installState === 'installed-enabled',
           parsed.serverRuntime,
-          row.grantsJson
+          row.grantsJson,
+          { revisionId: runtimeRev.revisionId }
         )
+        await this.pruneUnusedRuntimeRevisions(row.id).catch(() => {})
       } catch (error) {
         logger.warn('Failed to discover installed server plugin on startup', {
           pluginId: row.id,
           packageDir,
           error
         })
+      }
+    }
+  }
+
+  private getPluginRevisionsRoot(pluginId: string): string {
+    return path.join(application.getPath('feature.plugins.packages'), '.revisions', pluginId)
+  }
+
+  private async resolveOrMaterializeRevision(
+    pluginId: string,
+    packageDir: string,
+    digest: string
+  ): Promise<{ readonly runtimeRoot: string; readonly revisionId?: string }> {
+    const liveTarget = application.get('PluginRegistryService').getPluginTarget(pluginId)
+    if (
+      liveTarget &&
+      liveTarget.mode !== 'in-process' &&
+      liveTarget.pluginRoot &&
+      (await this.pathExists(liveTarget.pluginRoot))
+    ) {
+      return { runtimeRoot: liveTarget.pluginRoot, revisionId: liveTarget.revisionId }
+    }
+    return this.materializeRuntimeRevision(pluginId, packageDir, digest)
+  }
+
+  private async materializeRuntimeRevision(
+    pluginId: string,
+    sourceDir: string,
+    digest: string
+  ): Promise<{ readonly runtimeRoot: string; readonly revisionId: string }> {
+    const safePrefix = digest.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16) || 'rev'
+    const revisionId = `${safePrefix}-${randomUUID().slice(0, 8)}`
+    const revisionsRoot = this.getPluginRevisionsRoot(pluginId)
+    await fs.promises.mkdir(revisionsRoot, { recursive: true })
+    const runtimeRoot = path.join(revisionsRoot, revisionId)
+    await copyDirectoryRecursive(sourceDir, runtimeRoot)
+    return { runtimeRoot, revisionId }
+  }
+
+  private async pruneUnusedRuntimeRevisions(pluginId: string): Promise<void> {
+    const revisionsRoot = this.getPluginRevisionsRoot(pluginId)
+    let entries: string[]
+    try {
+      entries = await fs.promises.readdir(revisionsRoot)
+    } catch {
+      return
+    }
+    const referenced = new Set(
+      [...application.get('PluginRegistryService').getReferencedPluginRoots(pluginId)].map((root) => path.resolve(root))
+    )
+    for (const entry of entries) {
+      const candidate = path.resolve(revisionsRoot, entry)
+      if (!referenced.has(candidate)) {
+        await fs.promises.rm(candidate, { recursive: true, force: true }).catch(() => {})
       }
     }
   }
@@ -1405,7 +1546,15 @@ export class PluginManagerService extends BaseService {
     enabled: boolean,
     serverRuntime: ParsedPluginServerRuntime | undefined,
     storedGrantsJson: unknown,
-    options?: { readonly revokeImmediate?: boolean; readonly throwOnFailure?: boolean }
+    options?: {
+      readonly revisionId?: string
+      readonly revokeImmediate?: boolean
+      readonly throwOnFailure?: boolean
+      readonly isReplacement?: boolean
+      readonly deferStagedCommit?: boolean
+      readonly holdUpdatingOnFailure?: boolean
+      readonly onCandidateGeneration?: (generation: number) => void
+    }
   ): Promise<void> {
     const registry = application.get('PluginRegistryService')
     if (!serverRuntime) {
@@ -1425,11 +1574,18 @@ export class PluginManagerService extends BaseService {
         activateIfDormant: false,
         ...(options?.revokeImmediate ? { revokeImmediate: true } : {}),
         ...(options?.throwOnFailure ? { throwOnFailure: true } : {}),
+        ...(options?.isReplacement !== undefined ? { isReplacement: options.isReplacement } : {}),
+        ...(options?.deferStagedCommit !== undefined ? { deferStagedCommit: options.deferStagedCommit } : {}),
+        ...(options?.holdUpdatingOnFailure !== undefined
+          ? { holdUpdatingOnFailure: options.holdUpdatingOnFailure }
+          : {}),
+        ...(options?.onCandidateGeneration ? { onCandidateGeneration: options.onCandidateGeneration } : {}),
         target: {
           mode,
           pluginId,
           version,
           pluginRoot: packageDir,
+          ...(options?.revisionId !== undefined ? { revisionId: options.revisionId } : {}),
           entryPath: serverRuntime.entryPath,
           policy
         }
@@ -1444,6 +1600,7 @@ export class PluginManagerService extends BaseService {
       lazy: true,
       mode,
       pluginRoot: packageDir,
+      ...(options?.revisionId !== undefined ? { revisionId: options.revisionId } : {}),
       entryPath: serverRuntime.entryPath,
       policy
     })

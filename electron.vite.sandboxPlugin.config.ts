@@ -54,6 +54,7 @@ export default defineConfig({
     plugins: [sandboxPluginEntryGuard()],
     resolve: {
       alias: {
+        '@cherrystudio/plugin-sdk/server/agent': resolve(__dirname, 'packages/plugin-sdk/src/server/agent/index.ts'),
         '@cherrystudio/plugin-sdk/server': resolve(__dirname, 'packages/plugin-sdk/src/server/index.ts'),
         '@cherrystudio/plugin-sdk': resolve(__dirname, 'packages/plugin-sdk/src/shared/index.ts')
       }

@@ -748,4 +748,150 @@ export default defineServerPlugin({
       }
     }
   )
+
+  it('notifies lifecycleBridge.onPluginCrashed on unexpected transport stopped exit for Bucket 1 and dedicated workers, but not on host-initiated stop', async () => {
+    const pluginsRoot = makeTempDir('cherry-unexpected-stop-plugins-')
+    const storageDir = makeTempDir('cherry-unexpected-stop-storage-')
+
+    type CompletionPayload = {
+      reason: 'stopped' | 'failed'
+      target: { status: 'exited'; exitCode: number }
+      tree: 'gone'
+      cleanup: 'complete'
+      issues: []
+    }
+    const completionResolvers: Array<(payload: CompletionPayload) => void> = []
+    let instanceSeq = 0
+
+    const host = new PluginHostService({
+      sandboxService: {
+        getHostSupport: () => ({ supported: true, platform: process.platform, osRelease: '15.0', limitations: [] }),
+        createNodeSpec: vi.fn(async (opts: any) => ({
+          ownerId: opts.ownerId,
+          environmentId: 'native',
+          runtimeProfileId: 'mxc-command-v1',
+          command: { executable: process.execPath, args: [...opts.args], cwd: opts.cwd, env: { ...opts.env } },
+          filesystem: { read: [...(opts.read ?? [])], write: [...(opts.write ?? [])], denyRead: [], denyWrite: [] },
+          network: opts.network ?? { mode: 'deny' },
+          channel: opts.channel,
+          limits: {
+            startupTimeoutMs: 15000,
+            stopGraceMs: 2000,
+            stopTimeoutMs: 5000,
+            cleanupTimeoutMs: 5000,
+            ioDrainTimeoutMs: 1000,
+            ioBufferBytes: 65536,
+            ...opts.limits
+          }
+        })) as any,
+        start: vi.fn((spec: SandboxSpec, options?: { rpc?: HostRpcBinding }) => {
+          const fakePeer = createFakePeer()
+          options?.rpc?.configure(fakePeer)
+          const completion = new Promise<CompletionPayload>((resolve) => {
+            completionResolvers.push(resolve)
+          })
+          return {
+            id: `sbx-${++instanceSeq}`,
+            ownerId: spec.ownerId,
+            channel: 'stdio' as const,
+            rpc: fakePeer,
+            stdin: null,
+            stdout: null,
+            ready: Promise.resolve({
+              backendId: 'mxc',
+              effectivePolicy: {
+                runtimeProfile: { id: 'mxc-command-v1', version: '1' },
+                filesystem: spec.filesystem,
+                mounts: [],
+                network: spec.network,
+                runtimeAccess: [],
+                limits: spec.limits,
+                channel: 'stdio' as const
+              }
+            }),
+            completion,
+            stderr: (async function* () {})(),
+            snapshot: () => ({ state: 'running' as const }),
+            stop: vi.fn(async () => ({
+              reason: 'stopped' as const,
+              target: { status: 'exited' as const, exitCode: 0 },
+              tree: 'gone' as const,
+              cleanup: 'complete' as const,
+              issues: []
+            }))
+          }
+        }) as any
+      },
+      proxyService: {
+        appliedProxyKey: 'direct||',
+        createScopedDispatcher: vi.fn() as any,
+        resolveActiveUpstreamProxyUrl: vi.fn(async () => undefined)
+      },
+      pluginsRoot,
+      sandboxPluginDir: bundleDir,
+      storageDir
+    })
+
+    const onPluginCrashed = vi.fn()
+    host.setLifecycleBridge({ onPluginCrashed, isGenerationActive: () => true })
+    await host._doInit()
+
+    try {
+      await host.activatePlugin(
+        { mode: 'sandbox-bucket-1', pluginId: 'plugin.b1', version: '1.0.0', entryPath: 'index.mjs' },
+        1
+      )
+      await host.activatePlugin(
+        {
+          mode: 'sandbox-dedicated',
+          pluginId: 'plugin.ded',
+          version: '1.0.0',
+          pluginRoot: path.join(pluginsRoot, 'plugin.ded'),
+          entryPath: 'index.mjs'
+        },
+        2
+      )
+
+      // External SIGTERM/abort yields reason: 'stopped' on sandbox.completion while lease.intentionalStop is false.
+      completionResolvers[0]({
+        reason: 'stopped',
+        target: { status: 'exited', exitCode: 0 },
+        tree: 'gone',
+        cleanup: 'complete',
+        issues: []
+      })
+      completionResolvers[1]({
+        reason: 'stopped',
+        target: { status: 'exited', exitCode: 0 },
+        tree: 'gone',
+        cleanup: 'complete',
+        issues: []
+      })
+
+      await vi.waitFor(() => {
+        expect(onPluginCrashed).toHaveBeenCalledTimes(2)
+      })
+      expect(onPluginCrashed).toHaveBeenCalledWith('plugin.b1', 1, expect.stringContaining('stopped'), 0)
+      expect(onPluginCrashed).toHaveBeenCalledWith('plugin.ded', 2, expect.stringContaining('stopped'), 0)
+
+      // Host-initiated stop after restart must NOT fire onPluginCrashed.
+      onPluginCrashed.mockClear()
+      await host.activatePlugin(
+        { mode: 'sandbox-bucket-1', pluginId: 'plugin.b1', version: '1.0.0', entryPath: 'index.mjs' },
+        3
+      )
+      await host._doStop()
+      completionResolvers[2]({
+        reason: 'stopped',
+        target: { status: 'exited', exitCode: 0 },
+        tree: 'gone',
+        cleanup: 'complete',
+        issues: []
+      })
+      await Promise.resolve()
+      expect(onPluginCrashed).not.toHaveBeenCalled()
+    } finally {
+      await host._doStop().catch(() => undefined)
+    }
+  })
 })

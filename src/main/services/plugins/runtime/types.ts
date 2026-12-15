@@ -72,6 +72,7 @@ export type PluginActivationTarget =
       readonly version: string
       readonly entryPath: string
       readonly pluginRoot?: string
+      readonly revisionId?: string
       readonly resourceLimits?: WorkerResourceLimits
       readonly policy?: PluginPolicySnapshot
     }
@@ -81,6 +82,7 @@ export type PluginActivationTarget =
       readonly version: string
       readonly entryPath?: string
       readonly pluginRoot: string
+      readonly revisionId?: string
       readonly executable?: string
       readonly args?: readonly string[]
       readonly cwd?: string

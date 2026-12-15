@@ -30,6 +30,7 @@ import {
   type ServerPluginModule
 } from '@cherrystudio/plugin-sdk/server'
 import type { SandboxLimits } from '@cherrystudio/sandbox/types'
+import type { DbOrTx } from '@data/db/types'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -142,10 +143,15 @@ function isSameRevisionTarget(a: PluginActivationTarget, b: PluginActivationTarg
     return a.module === b.module
   }
   if (a.mode === 'sandbox-bucket-1' && b.mode === 'sandbox-bucket-1') {
-    return a.entryPath === b.entryPath && a.pluginRoot === b.pluginRoot
+    return a.entryPath === b.entryPath && a.pluginRoot === b.pluginRoot && a.revisionId === b.revisionId
   }
   if (a.mode === 'sandbox-dedicated' && b.mode === 'sandbox-dedicated') {
-    return a.entryPath === b.entryPath && a.pluginRoot === b.pluginRoot && a.executable === b.executable
+    return (
+      a.entryPath === b.entryPath &&
+      a.pluginRoot === b.pluginRoot &&
+      a.revisionId === b.revisionId &&
+      a.executable === b.executable
+    )
   }
   return false
 }
@@ -182,6 +188,7 @@ export interface RegisterSandboxedPluginOptions {
   readonly version?: string
   readonly entryPath?: string
   readonly pluginRoot?: string
+  readonly revisionId?: string
   readonly mode?: 'sandbox-bucket-1' | 'sandbox-dedicated'
   readonly enabled?: boolean
   readonly lazy?: boolean
@@ -269,6 +276,7 @@ export class PluginRegistryService extends BaseService {
   private readonly pendingActivationAborts = new Map<string, AbortController>()
   private readonly protectedDataPathProviders = new Set<(pluginId: string) => readonly string[]>()
   private readonly lifecycleQueues = new Map<string, Promise<void>>()
+  private readonly pendingCallReservations = new Map<string, number>()
 
   private readonly inProcessRuntime = new InProcessPluginRuntime()
   private readonly lifecycleConfig: LifecycleMachineConfig
@@ -422,6 +430,7 @@ export class PluginRegistryService extends BaseService {
             pluginId: options.id,
             version,
             pluginRoot: options.pluginRoot ?? options.cwd ?? '.',
+            ...(options.revisionId !== undefined ? { revisionId: options.revisionId } : {}),
             ...(options.entryPath !== undefined ? { entryPath: options.entryPath } : {}),
             ...(options.executable !== undefined ? { executable: options.executable } : {}),
             ...(options.args !== undefined ? { args: options.args } : {}),
@@ -443,6 +452,7 @@ export class PluginRegistryService extends BaseService {
             version,
             entryPath: options.entryPath ?? 'index.mjs',
             ...(options.pluginRoot !== undefined ? { pluginRoot: options.pluginRoot } : {}),
+            ...(options.revisionId !== undefined ? { revisionId: options.revisionId } : {}),
             ...(options.resourceLimits !== undefined ? { resourceLimits: options.resourceLimits } : {}),
             policy
           }
@@ -566,6 +576,46 @@ export class PluginRegistryService extends BaseService {
     return this.toSummary(record)
   }
 
+  getPluginTarget(pluginId: string): PluginActivationTarget | undefined {
+    return this.plugins.get(pluginId)?.target
+  }
+
+  getReferencedPluginRoots(pluginId: string): ReadonlySet<string> {
+    const roots = new Set<string>()
+    const record = this.plugins.get(pluginId)
+    if (!record) return roots
+    if ('pluginRoot' in record.target && record.target.pluginRoot) {
+      roots.add(record.target.pluginRoot)
+    }
+    for (const target of record.generationTargets.values()) {
+      if ('pluginRoot' in target && target.pluginRoot) {
+        roots.add(target.pluginRoot)
+      }
+    }
+    return roots
+  }
+
+  finishReplacementRollback(pluginId: string, nextInstallState: 'installed-enabled' | 'installed-disabled'): void {
+    const record = this.plugins.get(pluginId)
+    if (!record) return
+    if (record.installState === 'updating') {
+      record.installState = nextInstallState
+      this.broadcastStateChanged(this.toSummary(record))
+    }
+  }
+
+  commitStagedWritesTx(tx: DbOrTx, pluginId: string, generation: number): void {
+    this.getHostService()?.commitStagedWritesTx?.(tx, pluginId, generation)
+  }
+
+  flushStagedPersistCache(pluginId: string, generation: number): void {
+    this.getHostService()?.flushStagedPersistCache?.(pluginId, generation)
+  }
+
+  discardStagedWrites(pluginId: string, generation: number): void {
+    this.getHostService()?.discardStagedWrites?.(pluginId, generation)
+  }
+
   async updatePlugin(
     pluginId: string,
     next?: {
@@ -576,6 +626,10 @@ export class PluginRegistryService extends BaseService {
       readonly activateIfDormant?: boolean
       readonly revokeImmediate?: boolean
       readonly throwOnFailure?: boolean
+      readonly isReplacement?: boolean
+      readonly deferStagedCommit?: boolean
+      readonly holdUpdatingOnFailure?: boolean
+      readonly onCandidateGeneration?: (generation: number) => void
     }
   ): Promise<PluginDescriptorSummary> {
     const record = this.plugins.get(pluginId)
@@ -584,7 +638,8 @@ export class PluginRegistryService extends BaseService {
     }
     if (
       record.installState !== 'installed-enabled' &&
-      !(record.installState === 'installed-disabled' && next?.allowDisabled)
+      !(record.installState === 'installed-disabled' && next?.allowDisabled) &&
+      !(record.installState === 'updating' && next?.allowDisabled)
     ) {
       throw new PluginError(PluginErrorCode.UNAVAILABLE, `Cannot update disabled plugin "${pluginId}"`, {
         outcome: 'not-dispatched'
@@ -610,11 +665,17 @@ export class PluginRegistryService extends BaseService {
       if (state.kind === 'activating') {
         const activatingGen = state.generation
         const activatingTarget = record.generationTargets.get(activatingGen) ?? record.target
-        const sameRevision = isSameRevisionTarget(activatingTarget, nextTarget)
+        const sameRevision = !next?.isReplacement && isSameRevisionTarget(activatingTarget, nextTarget)
 
         const reconciledActivating =
           nextTarget.mode !== 'in-process' && nextTarget.policy
-            ? this.reconcileGenerationPolicy(record, activatingGen, nextTarget, Boolean(next?.revokeImmediate))
+            ? this.reconcileGenerationPolicy(
+                record,
+                activatingGen,
+                nextTarget,
+                Boolean(next?.revokeImmediate),
+                Boolean(next?.isReplacement)
+              )
             : undefined
 
         if (sameRevision && !next?.throwOnFailure) {
@@ -660,6 +721,8 @@ export class PluginRegistryService extends BaseService {
           if (nextTarget.mode !== 'in-process' && nextTarget.policy) {
             host?.setPluginPolicy(pluginId, nextTarget.policy, replaceGen)
           }
+          host?.beginStagedWrites?.(pluginId, replaceGen)
+          next?.onCandidateGeneration?.(replaceGen)
         })
 
         if (fellThrough) {
@@ -677,11 +740,14 @@ export class PluginRegistryService extends BaseService {
           resolveHandle(newHandle)
         } catch (err) {
           rejectHandle(err)
+          host?.discardStagedWrites?.(pluginId, replaceGen)
           host?.removePluginPolicy(pluginId, replaceGen)
           record.generationTargets.delete(replaceGen)
           const message = err instanceof Error ? err.message : String(err)
           await this.enqueueLifecycleOp(pluginId, async () => {
-            if (record.installState === 'updating') record.installState = 'installed-enabled'
+            if (!next?.holdUpdatingOnFailure && record.installState === 'updating') {
+              record.installState = 'installed-enabled'
+            }
             record.lastError = message
             await this.applyTransition(
               record,
@@ -702,6 +768,9 @@ export class PluginRegistryService extends BaseService {
           const isMatching =
             record.lifecycleState.kind === 'activating' && record.lifecycleState.generation === replaceGen
           if (isMatching) {
+            if (!next?.deferStagedCommit) {
+              host?.commitStagedWrites?.(pluginId, replaceGen)
+            }
             record.target = nextTarget
             record.version = nextVersion
             record.lastError = undefined
@@ -711,6 +780,7 @@ export class PluginRegistryService extends BaseService {
               host?.setPluginPolicy(pluginId, resolvedTarget.policy)
             }
           } else {
+            host?.discardStagedWrites?.(pluginId, replaceGen)
             host?.removePluginPolicy(pluginId, replaceGen)
             record.generationTargets.delete(replaceGen)
           }
@@ -725,11 +795,23 @@ export class PluginRegistryService extends BaseService {
 
       if (state.kind === 'updating') {
         if (nextTarget.mode !== 'in-process' && nextTarget.policy) {
-          this.reconcileGenerationPolicy(record, state.generation, nextTarget, Boolean(next?.revokeImmediate))
-          this.reconcileGenerationPolicy(record, state.previous.generation, nextTarget, Boolean(next?.revokeImmediate))
+          this.reconcileGenerationPolicy(
+            record,
+            state.generation,
+            nextTarget,
+            Boolean(next?.revokeImmediate),
+            Boolean(next?.isReplacement)
+          )
+          this.reconcileGenerationPolicy(
+            record,
+            state.previous.generation,
+            nextTarget,
+            Boolean(next?.revokeImmediate),
+            Boolean(next?.isReplacement)
+          )
         }
         const updatingTarget = record.generationTargets.get(state.generation) ?? nextTarget
-        if (!isSameRevisionTarget(updatingTarget, nextTarget) || next?.throwOnFailure) {
+        if (next?.isReplacement || !isSameRevisionTarget(updatingTarget, nextTarget) || next?.throwOnFailure) {
           await state.nextPromise.catch(() => undefined)
           return this.updatePlugin(pluginId, next)
         }
@@ -767,7 +849,13 @@ export class PluginRegistryService extends BaseService {
     ) {
       // Security revocation always preempts graceful draining for active generations without expanding older revisions.
       const prevGen = record.lifecycleState.generation
-      const reconciledPrev = this.reconcileGenerationPolicy(record, prevGen, nextTarget, true)
+      const reconciledPrev = this.reconcileGenerationPolicy(
+        record,
+        prevGen,
+        nextTarget,
+        true,
+        Boolean(next?.isReplacement)
+      )
       if (reconciledPrev) {
         const host = this.getHostService()
         host?.setPluginPolicy(pluginId, reconciledPrev)
@@ -776,7 +864,13 @@ export class PluginRegistryService extends BaseService {
         }
       }
       if (record.lifecycleState.retiring) {
-        this.reconcileGenerationPolicy(record, record.lifecycleState.retiring.generation, nextTarget, true)
+        this.reconcileGenerationPolicy(
+          record,
+          record.lifecycleState.retiring.generation,
+          nextTarget,
+          true,
+          Boolean(next?.isReplacement)
+        )
       }
     }
 
@@ -787,6 +881,11 @@ export class PluginRegistryService extends BaseService {
       await this.applyTransition(record, { type: 'update_start', nextPromise }, { broadcast: false })
       updateGen = record.lifecycleState.generation
       record.generationTargets.set(updateGen, nextTarget)
+      if (nextTarget.mode !== 'in-process' && nextTarget.policy) {
+        this.getHostService()?.setPluginPolicy(pluginId, nextTarget.policy, updateGen)
+      }
+      this.getHostService()?.beginStagedWrites?.(pluginId, updateGen)
+      next?.onCandidateGeneration?.(updateGen)
     })
 
     if (updateGen === 0) {
@@ -801,11 +900,14 @@ export class PluginRegistryService extends BaseService {
       resolveHandle(newHandle)
     } catch (err) {
       rejectHandle(err)
+      this.getHostService()?.discardStagedWrites?.(pluginId, updateGen)
       this.getHostService()?.removePluginPolicy(pluginId, updateGen)
       record.generationTargets.delete(updateGen)
       const message = err instanceof Error ? err.message : String(err)
       await this.enqueueLifecycleOp(pluginId, async () => {
-        if (record.installState === 'updating') record.installState = 'installed-enabled'
+        if (!next?.holdUpdatingOnFailure && record.installState === 'updating') {
+          record.installState = 'installed-enabled'
+        }
         record.lastError = message
         await this.applyTransition(
           record,
@@ -826,6 +928,9 @@ export class PluginRegistryService extends BaseService {
       const isMatchingUpdate =
         record.lifecycleState.kind === 'updating' && record.lifecycleState.generation === updateGen
       if (isMatchingUpdate) {
+        if (!next?.deferStagedCommit) {
+          this.getHostService()?.commitStagedWrites?.(pluginId, updateGen)
+        }
         const resolvedTarget = record.generationTargets.get(updateGen) ?? nextTarget
         record.target = resolvedTarget
         record.version = resolvedTarget.version
@@ -835,6 +940,7 @@ export class PluginRegistryService extends BaseService {
           this.getHostService()?.setPluginPolicy(pluginId, resolvedTarget.policy)
         }
       } else {
+        this.getHostService()?.discardStagedWrites?.(pluginId, updateGen)
         this.getHostService()?.removePluginPolicy(pluginId, updateGen)
         record.generationTargets.delete(updateGen)
       }
@@ -923,7 +1029,10 @@ export class PluginRegistryService extends BaseService {
     this.plugins.delete(pluginId)
   }
 
-  async reclaimIdlePlugins(now = Date.now()): Promise<{
+  async reclaimIdlePlugins(
+    now = Date.now(),
+    options?: { readonly excludePluginId?: string }
+  ): Promise<{
     readonly reclaimedPlugins: readonly string[]
     readonly stoppedBucket1: boolean
   }> {
@@ -935,7 +1044,11 @@ export class PluginRegistryService extends BaseService {
       if (record.lifecycleState.kind === 'active') {
         activeSandboxed.push(record)
         const totalInFlight = this.getTotalInFlightCount(record)
-        if (totalInFlight === 0 && now - record.lastActiveAt >= this.idleTimeoutMs) {
+        if (
+          record.id !== options?.excludePluginId &&
+          totalInFlight === 0 &&
+          now - record.lastActiveAt >= this.idleTimeoutMs
+        ) {
           candidates.push(record)
         }
       }
@@ -945,7 +1058,9 @@ export class PluginRegistryService extends BaseService {
     const candidateIds = new Set(candidates.map((r) => r.id))
     if (activeSandboxed.length - candidates.length > this.maxActiveSandboxedPlugins) {
       const remainingIdle = activeSandboxed
-        .filter((r) => !candidateIds.has(r.id) && this.getTotalInFlightCount(r) === 0)
+        .filter(
+          (r) => r.id !== options?.excludePluginId && !candidateIds.has(r.id) && this.getTotalInFlightCount(r) === 0
+        )
         .sort((a, b) => a.lastActiveAt - b.lastActiveAt)
       let excess = activeSandboxed.length - candidates.length - this.maxActiveSandboxedPlugins
       for (const rec of remainingIdle) {
@@ -1170,7 +1285,20 @@ export class PluginRegistryService extends BaseService {
     })
   }
 
+  private reservePendingCall(pluginId: string): () => void {
+    this.pendingCallReservations.set(pluginId, (this.pendingCallReservations.get(pluginId) ?? 0) + 1)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const next = (this.pendingCallReservations.get(pluginId) ?? 0) - 1
+      if (next <= 0) this.pendingCallReservations.delete(pluginId)
+      else this.pendingCallReservations.set(pluginId, next)
+    }
+  }
+
   async invokeRpc(req: PluginRpcCallRequest, hostOptions?: PluginHostCallOptions): Promise<PluginRpcCallResponse> {
+    const releaseReservation = this.reservePendingCall(req.pluginId)
     const scopeLease = this.acquireCallEntityScopes(req.pluginId, hostOptions?.entityScopes)
     try {
       const callId = req.callId ?? randomUUID()
@@ -1223,10 +1351,12 @@ export class PluginRegistryService extends BaseService {
       }
     } finally {
       scopeLease.dispose()
+      releaseReservation()
     }
   }
 
   async *invokeRpcStream(req: PluginRpcCallRequest, hostOptions?: PluginHostCallOptions): AsyncIterable<unknown> {
+    const releaseReservation = this.reservePendingCall(req.pluginId)
     const scopeLease = this.acquireCallEntityScopes(req.pluginId, hostOptions?.entityScopes)
     try {
       const callId = req.callId ?? randomUUID()
@@ -1275,6 +1405,7 @@ export class PluginRegistryService extends BaseService {
       }
     } finally {
       scopeLease.dispose()
+      releaseReservation()
     }
   }
 
@@ -1377,7 +1508,7 @@ export class PluginRegistryService extends BaseService {
   }
 
   private getTotalInFlightCount(record: PluginRecord): number {
-    let total = 0
+    let total = this.pendingCallReservations.get(record.id) ?? 0
     for (const map of record.inFlightCallsByGen.values()) {
       total += map.size
     }
@@ -1475,7 +1606,7 @@ export class PluginRegistryService extends BaseService {
     })
 
     if (record.target.mode !== 'in-process' && record.lifecycleState.kind === 'active') {
-      void this.reclaimIdlePlugins()
+      void this.reclaimIdlePlugins(Date.now(), { excludePluginId: record.id })
     }
   }
 
@@ -1545,7 +1676,7 @@ export class PluginRegistryService extends BaseService {
       { broadcast: false }
     )
     if (record.target.mode !== 'in-process' && endTransition.nextState.kind === 'active') {
-      void this.reclaimIdlePlugins()
+      void this.reclaimIdlePlugins(Date.now(), { excludePluginId: record.id })
     }
   }
 
@@ -1690,13 +1821,14 @@ export class PluginRegistryService extends BaseService {
     record: PluginRecord,
     generation: number,
     nextTarget: PluginActivationTarget,
-    revokeImmediate: boolean
+    revokeImmediate: boolean,
+    forceCrossRevision = false
   ): PluginPolicySnapshot | undefined {
     const host = this.getHostService()
     if (!host || nextTarget.mode === 'in-process' || !nextTarget.policy) return undefined
     const genTarget = record.generationTargets.get(generation)
     let resolvedPolicy: PluginPolicySnapshot
-    if (genTarget && isSameRevisionTarget(genTarget, nextTarget)) {
+    if (!forceCrossRevision && genTarget && isSameRevisionTarget(genTarget, nextTarget)) {
       resolvedPolicy = nextTarget.policy
       host.setPluginPolicy(record.id, resolvedPolicy, generation)
       record.generationTargets.set(generation, nextTarget)
@@ -1804,6 +1936,7 @@ export class PluginRegistryService extends BaseService {
       tap: ((tapPluginId, tapGeneration, token, handler) =>
         this.hooks.tap(tapPluginId, tapGeneration, token, async (input, callCtx) => {
           const callId = callCtx.requestId ?? randomUUID()
+          record.lastActiveAt = Date.now()
           const controller = this.trackCallStart(record, tapGeneration, callId)
           if (callCtx.signal.aborted) controller.abort()
           const onAbort = () => controller.abort()
@@ -1812,6 +1945,7 @@ export class PluginRegistryService extends BaseService {
             return await handler(input, { ...callCtx, signal: controller.signal })
           } finally {
             callCtx.signal.removeEventListener('abort', onAbort)
+            record.lastActiveAt = Date.now()
             this.trackCallEnd(record, tapGeneration, callId)
           }
         })) as HookRegistry['tap']

@@ -221,9 +221,11 @@ export interface AsyncPluginCacheHandle {
   clear(): Promise<void>
 }
 
-export interface PluginNetworkFetchInit extends RequestInit {
+export interface PluginNetworkFetchInit extends Omit<RequestInit, 'redirect'> {
   readonly connectionId?: string
   readonly stream?: boolean
+  /** Redirect handling (defaults to `'error'`, rejecting 3xx responses per egress policy). */
+  readonly redirect?: 'error' | 'follow' | 'manual'
 }
 
 export interface PluginNetworkHandle {

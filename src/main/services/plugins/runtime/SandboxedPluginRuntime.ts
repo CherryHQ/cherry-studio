@@ -19,6 +19,24 @@ function isPluginRpcCallResponse(value: unknown): value is PluginRpcCallResponse
   return false
 }
 
+function validateRemoteHookResult(tokenId: string, value: unknown): unknown {
+  if (value === null || value === undefined) return value
+  if (tokenId === 'agent.context.provide') {
+    if (
+      typeof value !== 'object' ||
+      Array.isArray(value) ||
+      typeof (value as { id?: unknown }).id !== 'string' ||
+      (value as { id: string }).id.trim().length === 0 ||
+      typeof (value as { content?: unknown }).content !== 'string'
+    ) {
+      throw new PluginError(PluginErrorCode.INTERNAL, 'Malformed remote hook result for "agent.context.provide"', {
+        outcome: 'response-received'
+      })
+    }
+  }
+  return value
+}
+
 /**
  * Bucket 1 / Bucket 2..k runtime backed by `PluginHostService`.
  * Bridges Main's `HookRegistry`, `invokeRpc`, `invokeRpcStream`, and `deactivate`
@@ -201,7 +219,7 @@ export class SandboxedPluginRuntime implements PluginExecutionRuntime {
       const proxyToken = { id: tap.tokenId, mode: 'observe' } as HookToken<unknown, unknown>
       hookStore.add(
         hostCtx.hooks.tap(pluginId, generation, proxyToken, async (input, callCtx) => {
-          return await invokeHook(tap.tokenId, input, callCtx, tap.tapId)
+          return validateRemoteHookResult(tap.tokenId, await invokeHook(tap.tokenId, input, callCtx, tap.tapId))
         })
       )
     }

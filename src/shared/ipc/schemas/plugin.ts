@@ -6,7 +6,8 @@ import {
   type PluginDescriptorSummary,
   type PluginEventEnvelope
 } from '@cherrystudio/plugin-sdk'
-import { pluginApprovedHostSchema, pluginGrantPermissionSchema } from '@shared/types/pluginGrants'
+import { EntityTypeSchema } from '@shared/data/types/entityType'
+import { pluginApprovedHostSchema, pluginGrantPermissionSchema } from '@shared/utils/pluginGrants'
 
 import { defineRoute } from '../define'
 
@@ -154,7 +155,8 @@ export const pluginRequestSchemas = {
         pluginId: z.string().min(1).max(128),
         path: z.array(z.string().min(1).max(128)).min(1).max(16),
         input: z.unknown(),
-        callId: z.string().min(1).max(128).optional()
+        callId: z.string().min(1).max(128).optional(),
+        entityScopes: z.partialRecord(EntityTypeSchema, z.array(z.string().min(1).max(256)).max(100)).optional()
       })
       .strict(),
     output: z.discriminatedUnion('ok', [
@@ -176,6 +178,10 @@ export const pluginRequestSchemas = {
   }),
   'plugin.set_enabled': defineRoute({
     input: z.object({ pluginId: z.string().min(1).max(128), enabled: z.boolean() }).strict(),
+    output: pluginDescriptorSummarySchema
+  }),
+  'plugin.retry': defineRoute({
+    input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),
     output: pluginDescriptorSummarySchema
   }),
   'plugin.clear_cache': defineRoute({
