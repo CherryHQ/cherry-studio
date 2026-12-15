@@ -126,6 +126,55 @@ describe('MessageMcpTool', () => {
     })
   })
 
+  it.each([false, true])('shows plain response text and only copies raw output (deferred: %s)', async (deferred) => {
+    const { act } = await import('@testing-library/react')
+    const copyText = vi.fn()
+    mockActions.mockReturnValue({ copyText })
+    const ref = { topicId: 'topic', messageId: 'message', toolCallId: 'call' }
+    const raw = { isError: true, content: [{ type: 'text', text: 'Original error' }] }
+    const input = { query: 'sample' }
+    const view = projectToolCall({
+      type: 'dynamic-tool',
+      toolName: 'mcp__example__lookup',
+      toolCallId: ref.toolCallId,
+      input,
+      state: 'output-error',
+      errorText: 'Original error',
+      ...(deferred ? { resultProviderMetadata: { cherry: { deferredToolOutput: { $deferredToolResult: ref } } } } : {})
+    })!
+    vi.mocked(window.api.ipcApi.request).mockResolvedValue({
+      ok: true,
+      data: { status: 'ready', purpose: 'full', output: raw }
+    })
+    const text = 'Explanation\n- <details>'
+    vi.useFakeTimers()
+    try {
+      render(<MessageMcpTool view={view} responseText={text} />)
+      fireEvent.click(screen.getByRole('button', { name: /lookup/ }))
+      // Flush each effect before advancing the next timer for mount, reveal and highlighting.
+      for (const delay of [40, 220, 500]) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(delay)
+        })
+      }
+      expect(mockHighlightCode).not.toHaveBeenCalled()
+      const heading = screen.getByText('message.tools.sections.response')
+      expect(heading.nextElementSibling).toBeVisible()
+      expect(heading.nextElementSibling?.textContent).toBe(text)
+      expect(screen.queryByText('Original error')).not.toBeInTheDocument()
+      expect(window.api.ipcApi.request).not.toHaveBeenCalledWith('ai.tool.get_result', expect.anything())
+      fireEvent.click(screen.getByRole('button', { name: 'common.copy' }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(JSON.parse(copyText.mock.lastCall![0])).toEqual({ params: input, response: raw })
+      if (deferred)
+        expect(window.api.ipcApi.request).toHaveBeenCalledWith('ai.tool.get_result', { ...ref, purpose: 'full' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps a custom rejection reason visible in MCP tool history', () => {
     render(
       <MessageMcpTool

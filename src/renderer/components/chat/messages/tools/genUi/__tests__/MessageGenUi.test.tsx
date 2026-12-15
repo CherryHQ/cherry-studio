@@ -13,17 +13,24 @@ import type { ToolCallView, ToolExecutionState } from '../../model/toolCallView'
 const list = vi.hoisted(() => ({
   sendMessage: undefined as ((text: string) => Promise<boolean>) | undefined,
   resolvePath: undefined as ((path: string) => string) | undefined,
+  copyText: vi.fn(),
   generating: false
 }))
 vi.mock('../../../MessageListProvider', () => ({
-  useOptionalMessageListActions: () => ({ sendMessage: list.sendMessage, resolvePath: list.resolvePath }),
+  useOptionalMessageListActions: () => ({
+    copyText: list.copyText,
+    sendMessage: list.sendMessage,
+    resolvePath: list.resolvePath
+  }),
   useOptionalMessageListGenerating: () => list.generating,
   useOptionalMessageListUi: () => ({}),
   useOptionalMessageListUiSelectors: () => ({}),
   useOptionalMessageListTopicId: () => 'topic',
   useMessageRenderConfig: () => ({ messageFont: 'sans-serif', fontSize: 14 })
 }))
-vi.mock('@renderer/hooks/useCodeStyle', () => ({ useCodeStyle: () => ({ highlightCode: vi.fn() }) }))
+vi.mock('@renderer/hooks/useCodeStyle', () => ({
+  useCodeStyle: () => ({ highlightCode: vi.fn(async (code: string) => `<pre>${code}</pre>`) })
+}))
 
 const elements = [
   { id: 'root', type: 'Stack', props: {}, children: ['city', 'go'] },
@@ -131,6 +138,12 @@ describe('render_ui in a message', () => {
   describe('Image', () => {
     const picture = (src: string) => ({
       input: { elements: [{ id: 'p', type: 'Image', props: { src, alt: 'Sales chart' } }] }
+    })
+
+    it('displays an HTTPS picture without a workspace', () => {
+      const src = 'https://example.org/map.png'
+      render(<ToolPartRenderer view={genUiCall(picture(src))} />)
+      expect(screen.getByRole('img', { name: 'Sales chart' })).toHaveAttribute('src', src)
     })
 
     it('loads a workspace picture and opens it on click', async () => {
@@ -261,6 +274,128 @@ describe('render_ui in a message', () => {
     expect(await screen.findByText(hint)).toBeVisible()
     expect(screen.getByRole('button', { name: 'Visit' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
+  })
+
+  describe('failed render_ui responses', () => {
+    const header = 'The UI was not rendered. Fix these issues and call render_ui again:'
+    const image = (id: string, src: string) => ({ id, type: 'Image', props: { src, alt: 'City map' } })
+    const local = image('map', 'out/map.png')
+    const pathError =
+      header +
+      '\n- Image "map" src is a file path, which this conversation cannot show; use an http(s) URL or leave the Image out.'
+    const invalid = (id: string) => `- Image "${id}" src must be an http(s) URL or the path of a local image file.`
+    const pathMessage =
+      '图片“map”的 src 是本地文件路径，当前会话不支持显示本地图片。请改用 HTTP 或 HTTPS 图片地址，或移除该图片。'
+    const invalidMessage =
+      '图片“bad”的 src 无效。请使用 HTTP 或 HTTPS 图片地址，或在支持本地图片的会话中使用本地图片文件路径。'
+
+    async function expand(elements: unknown[], errorText: string, toolName?: string, resultProviderMetadata?: unknown) {
+      await i18n.changeLanguage('zh-CN')
+      const user = userEvent.setup()
+      const part = {
+        ...(toolName ? { type: 'dynamic-tool', toolName } : { type: 'tool-render_ui' }),
+        toolCallId: 'failed',
+        state: 'output-error',
+        input: { elements },
+        errorText,
+        resultProviderMetadata
+      }
+      render(inMessage(projectToolCall(part as CherryMessagePart)!))
+      await user.click(screen.getByRole('button', { name: /render_ui/ }))
+      const heading = await screen.findByText('响应')
+      expect(heading).toBeVisible()
+      expect(heading.nextElementSibling).toBeVisible()
+      return heading.parentElement!
+    }
+
+    it.each(['out/map.png', '/tmp/a.png', 'C:\\out\\a.png'])(
+      'explains unsupported Assistant path %s in Chinese',
+      async (src) => {
+        const response = await expand([image('map', src)], pathError)
+        expect(response).toHaveTextContent(pathMessage)
+        expect(response).not.toHaveTextContent(/src is a file path|The UI was not rendered\./)
+      }
+    )
+
+    it('updates an expanded failure in place and copies the original payload', async () => {
+      const response = await expand([local], pathError)
+      expect(response).toHaveTextContent('界面未能渲染。请修复以下问题后重新调用 render_ui：')
+      await act(async () => {
+        await i18n.changeLanguage('en-US')
+      })
+      expect(response).toHaveTextContent('Response')
+      expect(response).toHaveTextContent(header)
+      expect(response).toHaveTextContent('Use an HTTP or HTTPS image URL, or remove the Image.')
+      await act(async () => {
+        await i18n.changeLanguage('ja-JP')
+      })
+      expect(response).toHaveTextContent('レスポンス')
+      expect(response).toHaveTextContent('UI を描画できませんでした')
+      expect(response).toHaveTextContent('この会話ではローカル画像を表示できません')
+      await userEvent.click(screen.getByRole('button', { name: 'コピー' }))
+      expect(JSON.parse(list.copyText.mock.lastCall![0])).toEqual({
+        params: { elements: [local] },
+        response: { isError: true, content: [{ type: 'text', text: pathError }] }
+      })
+    })
+
+    it.each([undefined, 'mcp__cherry-tools__render_ui', 'mcp__cherry_tools__render_ui'])(
+      'shows ordered issues for %s respecting local image support',
+      async (toolName) => {
+        const group = { id: 'root', type: 'Stack', props: {}, children: ['missing'] }
+        const errors = [header, '- Element "root" lists missing child "missing".', invalid('bad'), invalid('network')]
+        if (!toolName) errors.push(pathError.split('\n')[1])
+        const response = await expand(
+          [local, image('bad', 'data:image/png;base64,AAAA'), group, image('network', '\\\\host\\share\\a.png')],
+          errors.join('\n'),
+          toolName
+        )
+        const messages = [
+          '界面未能渲染。请修复以下问题后重新调用 render_ui：',
+          '元素“root”引用了不存在的子元素“missing”。',
+          invalidMessage,
+          invalidMessage.replace('bad', 'network')
+        ]
+        if (!toolName) messages.push(pathMessage)
+        expect(response.textContent).toBe('响应' + messages.join('\n- '))
+      }
+    )
+
+    it('keeps field braces in a localized Button error', async () => {
+      const button = { id: 'send', type: 'Button', props: { label: 'Send', message: '{city}' } }
+      const response = await expand([button], header + '\n- Button "send" message references missing field {city}.')
+      expect(response).toHaveTextContent('按钮“send”的消息引用了不存在的字段 {city}。')
+    })
+
+    it('recovers the full list from input when Agent feedback exceeds 32 KiB', async () => {
+      const images = Array.from({ length: 500 }, (_, i) => image('bad' + i, 'file:///tmp/a.png'))
+      const full = [header, ...images.map(({ id }) => invalid(id))].join('\n')
+      expect(full.length).toBeGreaterThan(32 * 1024)
+      const ref = { topicId: 'topic', messageId: 'message-1', toolCallId: 'failed' }
+      const response = await expand(images, full.slice(0, 511) + '…', 'mcp__cherry-tools__render_ui', {
+        cherry: { deferredToolOutput: { $deferredToolResult: ref } }
+      })
+      expect(response.textContent?.split('\n- ')).toHaveLength(501)
+      expect(response).toHaveTextContent('图片“bad499”的 src 无效')
+      expect(screen.queryByText(/The UI was not rendered/)).not.toBeInTheDocument()
+      expect(window.api.ipcApi.request).not.toHaveBeenCalledWith('ai.tool.get_result', expect.anything())
+    })
+
+    it.each([
+      ['timeout', [local], 'Tool timed out', undefined],
+      ['third party', [local], pathError, 'mcp__weather__render_ui'],
+      [
+        'missing alt',
+        [local, { id: 'x', type: 'Image', props: { src: 'a.png' } }],
+        header + '\nInvalid input: missing alt',
+        undefined
+      ],
+      ['no issues', [image('map', 'https://example.org/map.png')], pathError, undefined]
+    ] as const)('preserves raw text for %s', async (_, input, error, toolName) => {
+      const response = await expand([...input], error, toolName)
+      expect(response).toHaveTextContent(error.replaceAll('\n', ' '))
+      expect(response).not.toHaveTextContent('界面未能渲染')
+    })
   })
 
   it('names a failed Assistant call without an empty server prefix', () => {
