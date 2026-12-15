@@ -116,6 +116,8 @@ import type { InputHistoryDirection } from '../inputHistoryNavigation'
 import { NativeQueuedFollowups } from '../NativeQueuedFollowups'
 import { ProviderQuotaNotice } from '../ProviderQuotaNotice'
 import { QueuedFollowupsDock } from '../QueuedFollowupsDock'
+import { SubscriptionModelNotice } from '../SubscriptionModelNotice'
+import { shouldSuggestSubscriptionModel } from '../subscriptionModelSuggestion'
 import {
   createComposerSkillCommandToken,
   isSameComposerSerializedDraft,
@@ -739,6 +741,10 @@ const AgentComposerInner = ({
   const { t } = useTranslation()
   const knowledgeBaseRetrievalLabel = t('chat.input.knowledge_base_retrieval_label')
   const agentModelFilter = useAgentModelFilter(agent?.type)
+  const suggestSubscriptionModel = useMemo(
+    () => !!agent && canChangeModel && !!messages && shouldSuggestSubscriptionModel(messages),
+    [agent, canChangeModel, messages]
+  )
   const isModelUnavailable = Boolean(agent) && agent?.type !== 'local' && !model && !modelPending
   const missingModelMessage =
     agent?.type === 'local' && !agent.localRuntime?.enabled
@@ -2429,6 +2435,13 @@ const AgentComposerInner = ({
                 />
               ) : null}
               {showProviderQuotaNotice ? <ProviderQuotaNotice /> : null}
+              <SubscriptionModelNotice
+                providerFailed={suggestSubscriptionModel}
+                currentModel={model}
+                filter={agentModelFilter}
+                includeAgentOnlyModels
+                onSelect={handleModelSelect}
+              />
               {sessionId && goalCommand && !launchOptions?.editing && (
                 <AgentGoalPanel sessionId={sessionId} active={layerActive} subcommands={goalCommand.subcommands} />
               )}
