@@ -193,6 +193,9 @@ export interface DynamicVirtualListProps<T> extends InheritedVirtualizerOptions 
   /** Opaque surface behind a pinned item. Defaults to the card color. */
   stickyItemBackground?: string
 
+  /** Leave sticky rows transparent until they are pinned. */
+  stickyItemBackgroundOnlyWhenStuck?: boolean
+
   /** Item indexes that must remain mounted outside the visible range. */
   keepMountedIndexes?: readonly number[]
 
@@ -280,6 +283,7 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
     estimateSize,
     isSticky,
     stickyItemBackground = 'var(--card)',
+    stickyItemBackgroundOnlyWhenStuck = false,
     keepMountedIndexes = [],
     getItemDepth,
     rangeExtractor: customRangeExtractor,
@@ -529,6 +533,7 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
 
           const isItemClamped =
             isItemSticky && (isItemActiveSticky || virtualItem.index >= (virtualizer.range?.startIndex ?? 0))
+          const paintOnlyWhenStuck = isItemClamped && stickyItemBackgroundOnlyWhenStuck
           const depth = getItemDepth?.(virtualItem.index) ?? 0
           let ancestorDepth = depth
           let stickyOffset = 0
@@ -571,9 +576,10 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
             ...(isItemClamped && { flexShrink: 0 }),
             zIndex: isItemSticky ? 1 + maxStickyDepth - depth : 0,
             pointerEvents: isCoveredBySticky ? 'none' : 'auto',
-            ...(isItemClamped && {
-              backgroundColor: stickyItemBackground
-            }),
+            ...(isItemClamped &&
+              (paintOnlyWhenStuck
+                ? { containerType: 'scroll-state', '--sticky-item-background': stickyItemBackground }
+                : { backgroundColor: stickyItemBackground })),
             ...(horizontal
               ? {
                   ...(isItemClamped && { marginLeft: flowGap }),
@@ -588,7 +594,21 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
           }
 
           return (
-            <div key={virtualItem.key} data-index={virtualItem.index} ref={measureItemElement} style={style}>
+            <div
+              key={virtualItem.key}
+              data-index={virtualItem.index}
+              ref={measureItemElement}
+              style={style}
+              className={
+                paintOnlyWhenStuck
+                  ? cn(
+                      'bg-(--sticky-item-background) supports-[container-type:scroll-state]:bg-transparent before:pointer-events-none before:absolute before:inset-0 before:-z-10',
+                      horizontal
+                        ? '[@container_scroll-state(stuck:left)]:before:bg-(--sticky-item-background)'
+                        : '[@container_scroll-state(stuck:top)]:before:bg-(--sticky-item-background)'
+                    )
+                  : undefined
+              }>
               {children(list[virtualItem.index], virtualItem.index)}
             </div>
           )

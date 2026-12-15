@@ -896,7 +896,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
   const paneHeader = (
     <div
       data-testid="artifact-pane-header"
-      className="flex min-h-(--navbar-height) shrink-0 items-center gap-2 border-b-[0.5px] border-border bg-card px-2 [-webkit-app-region:no-drag]">
+      className="flex min-h-(--navbar-height) shrink-0 items-center gap-2 border-b-[0.5px] border-border px-2 [-webkit-app-region:no-drag]">
       {treeToggleOnRight ? null : treeToggle}
       {fileTabs.length ? (
         <RightPaneTabs
@@ -1044,7 +1044,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
         data-testid="artifact-file-preview-overlay"
         tabIndex={-1}
         onKeyDown={handleOverlayKeyDown}
-        className="absolute inset-0 z-20 flex min-h-0 flex-col overflow-hidden bg-card text-card-foreground">
+        className="absolute inset-0 z-20 flex min-h-0 flex-col overflow-hidden bg-chat-message-well-solid text-card-foreground">
         <FilePreviewToolbarPortalProvider>
           <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-2 border-b-[0.5px] border-border py-1 pr-2 pl-3">
             <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm font-medium text-foreground">
@@ -1181,6 +1181,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
           searchClearLabel={t('common.clear')}
           getMenuItems={getFileTreeMenuItems}
           showFolderIcons={false}
+          stuckFolderBackground="var(--chat-message-well-solid)"
           emptyState={
             <div className="px-2 py-3 text-xs text-muted-foreground">
               {treeErrorKeys
@@ -1213,7 +1214,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
 
   if (!workspacePath && !overlaySelection) {
     return (
-      <div ref={artifactPaneRef} className="flex h-full min-h-0 flex-col overflow-hidden bg-card text-card-foreground">
+      <div ref={artifactPaneRef} className="flex h-full min-h-0 flex-col overflow-hidden text-card-foreground">
         {paneHeader}
         <EmptyState
           icon={Sparkles}
