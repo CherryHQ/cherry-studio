@@ -1,7 +1,7 @@
 import '@data/services/ProviderRegistryService'
 import { resolve } from 'node:path'
 
-import { setupTestDatabase, withRoot } from '@test-helpers/db'
+import { insertAgentSessionMessages, seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { tool, type UIMessageChunk } from 'ai'
 import { eq } from 'drizzle-orm'
@@ -10,9 +10,10 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { aiUsageRecordHandlers } from '@data/api/handlers/aiUsageRecords'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
-import { messageTable } from '@data/db/schemas/message'
-import { topicTable } from '@data/db/schemas/topic'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
@@ -148,25 +149,25 @@ describe('provider billing through AiService and the real SDK', () => {
         .run()
       const messageId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
       const messageTiming = { timeFirstTokenMs: 300, timeCompletionMs: 900, timeThinkingMs: 200 }
-      dbh.db.insert(topicTable).values({ id: 'cache-topic', orderKey: 'a0' }).run()
       dbh.db
-        .insert(messageTable)
-        .values(
-          withRoot('cache-topic', [
-            {
-              id: messageId,
-              topicId: 'cache-topic',
-              parentId: null,
-              role: 'assistant',
-              data: { parts: [] },
-              status: 'success',
-              stats: messageTiming,
-              createdAt: Date.now(),
-              updatedAt: Date.now()
-            }
-          ])
-        )
+        .insert(agentWorkspaceTable)
+        .values({ id: 'cache-ws', name: 'Cache WS', path: '/tmp/cache-ws', type: 'user', orderKey: 'a0' })
         .run()
+      dbh.db
+        .insert(agentSessionTable)
+        .values({ id: 'cache-session', name: 'Cache Session', workspaceId: 'cache-ws', orderKey: 'a0' })
+        .run()
+      insertAgentSessionMessages(dbh.db, {
+        id: messageId,
+        sessionId: 'cache-session',
+        parentId: seedSessionRoot(dbh.db, 'cache-session'),
+        role: 'assistant',
+        data: { parts: [] },
+        status: 'success',
+        stats: messageTiming,
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      })
       const service = new (AiService as unknown as new () => AiService)()
       for (const details of [{ cache_creation_tokens: 155712 }, { cache_read_tokens: 155712 }]) {
         transport.mockImplementationOnce(async () =>
@@ -187,7 +188,12 @@ describe('provider billing through AiService and the real SDK', () => {
             ...request,
             messageId,
             trigger: 'submit-message',
-            conversation: { id: 'cache-topic', topicId: 'cache-topic' },
+            conversation: { id: 'cache-session', topicId: 'cache-session' },
+            usageContext: {
+              agentSessionId: 'cache-session',
+              source: { type: 'agent', id: 'cache-agent', name: 'Cache Agent', icon: null },
+              assistantMessageId: messageId
+            },
             messages: [{ id: 'user', role: 'user', parts: [{ type: 'text', text: 'Return ok' }] }],
             requestOptions: { maxRetries: 0, signal: new AbortController().signal }
           })
@@ -252,10 +258,14 @@ describe('provider billing through AiService and the real SDK', () => {
       })
       if (mode === 'stream') {
         expect(rows.map((row) => [row.messageKind, row.messageId])).toEqual([
-          ['chat', messageId],
-          ['chat', messageId]
+          ['agent-session', messageId],
+          ['agent-session', messageId]
         ])
-        const message = dbh.db.select().from(messageTable).where(eq(messageTable.id, messageId)).get()
+        const message = dbh.db
+          .select()
+          .from(agentSessionMessageTable)
+          .where(eq(agentSessionMessageTable.id, messageId))
+          .get()
         expect(message?.stats).toMatchObject({
           ...messageTiming,
           inputTokens: 311440,

@@ -5,8 +5,8 @@
  * TypeScript will error if any endpoint from ApiSchemas is missing.
  *
  * Handler files are organized by domain:
- * - topics.ts - Topic API handlers
- * - messages.ts - Message API handlers
+ * - agents.ts - Agent API handlers
+ * - agentSessions.ts - Agent session API handlers
  * - models.ts - Model API handlers
  * - providers.ts - Provider API handlers
  * - translate.ts - Translate API handlers
@@ -22,7 +22,6 @@ import { aiUsageRecordHandlers } from './aiUsageRecords'
 import { apiGatewayPairedDeviceHandlers } from './apiGatewayPairedDevices'
 import { archiveHandlers } from './archives'
 import { artifactHandlers } from './artifacts'
-import { assistantHandlers } from './assistants'
 import { browserVisitHandlers } from './browserVisits'
 import { diagnosticReportHandlers } from './diagnosticReports'
 import { fileHandlers } from './files'
@@ -30,7 +29,6 @@ import { groupHandlers } from './groups'
 import { jobHandlers } from './jobs'
 import { knowledgeHandlers } from './knowledges'
 import { mcpServerHandlers } from './mcpServers'
-import { messageHandlers } from './messages'
 import { miniAppHandlers } from './miniApps'
 import { modelHandlers } from './models'
 import { noteHandlers } from './notes'
@@ -42,7 +40,6 @@ import { providerHandlers } from './providers'
 import { searchHandlers } from './search'
 import { skillHandlers } from './skills'
 import { tagHandlers } from './tags'
-import { topicHandlers } from './topics'
 import { translateHandlers } from './translate'
 
 /**
@@ -57,12 +54,9 @@ export const apiHandlers: ApiImplementation = {
   ...agentHandlers,
   ...artifactHandlers,
   ...archiveHandlers,
-  ...assistantHandlers,
   ...agentChannelHandlers,
   ...browserVisitHandlers,
   ...diagnosticReportHandlers,
-  ...topicHandlers,
-  ...messageHandlers,
   ...fileHandlers,
   ...modelHandlers,
   ...paintingHandlers,

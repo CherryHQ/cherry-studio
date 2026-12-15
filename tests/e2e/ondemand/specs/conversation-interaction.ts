@@ -10,7 +10,7 @@ import { expect, type Page } from '@playwright/test'
 
 import type { ScenarioContext } from '../../../../scripts/e2e/ondemand/steps'
 import type { AgentSessionMessageEntity } from '../../../../src/shared/data/api/schemas/agentSessionMessages'
-import type { CherryMessagePart, Message } from '../../../../src/shared/data/types/message'
+import type { CherryMessagePart, MessageStatus } from '../../../../src/shared/data/types/message'
 import type { IpcResult } from '../../../../src/shared/ipc/errors/IpcError'
 import type { OutputFor } from '../../../../src/shared/ipc/types'
 import { efficiencyImage } from '../../regression/fixtures/chatEfficiencyServer'
@@ -318,7 +318,7 @@ export default async function conversationInteraction(context: ScenarioContext) 
     const catalogueTypes = [...new Set([...fixture.history.flat(), fixture.clear].map((part) => part.type))].sort()
     expect([...storedParts]).toEqual(expect.arrayContaining(catalogueTypes))
     process.stdout.write(`conversation-interaction ${JSON.stringify({ historyTurns: 32, catalogueTypes })}\n`)
-    const saved = async (assistantReply: ReturnType<typeof reply>, status: Message['status']) => {
+    const saved = async (assistantReply: ReturnType<typeof reply>, status: MessageStatus) => {
       const id = await assistantReply.locator('xpath=ancestor::*[@data-message-id][1]').getAttribute('data-message-id')
       expect(id).toBeTruthy()
       await expect.poll(async () => (await api<AgentSessionMessageEntity>('GET', `${path}/${id}`)).status).toBe(status)

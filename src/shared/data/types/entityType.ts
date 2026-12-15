@@ -23,17 +23,16 @@ import { UniqueModelIdSchema } from './model'
  *   so we trust the renderer-side contract instead of paying for a second layer
  *   of schema-level cross-field validation.
  */
-export const EntityTypeSchema = z.enum(['assistant', 'topic', 'model', 'agent', 'knowledge', 'session', 'workspace'])
+export const EntityTypeSchema = z.enum(['model', 'agent', 'knowledge', 'session', 'workspace'])
 export type EntityType = z.infer<typeof EntityTypeSchema>
 
 /**
  * Canonical ID schema for any entity referenced polymorphically
  * (entity_tag, pin, group, ...). Accepts:
- * - UUID v4 — current default for assistant / topic / group / pin tables
- *   (`uuidPrimaryKey()` helper)
+ * - UUID v4 — current default for group / pin tables (`uuidPrimaryKey()` helper)
  * - UUID v5 — deterministic IDs generated for migrated agents and sessions
  * - UUID v7 — used by tables that benefit from time-ordered inserts
- *   (`uuidPrimaryKeyOrdered()` helper);
+ *   (`uuidPrimaryKeyOrdered()` helper)
  * - UniqueModelId — `providerId::modelId` composite for model pins
  * - Built-in Agent id — the fixed `cherry-support` slug (not a UUID)
  *

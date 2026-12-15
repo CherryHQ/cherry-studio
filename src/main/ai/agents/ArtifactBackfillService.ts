@@ -10,7 +10,7 @@ const STARTUP_DELAY_MS = 5_000
 export async function backfillPastOutputs(signal?: AbortSignal): Promise<void> {
   if (artifactService.hasBackfilledPastOutputs()) return
   signal?.throwIfAborted()
-  artifactService.commitPastOutputs(artifactService.readPastAgentReports(), artifactService.readPastAssistantImages())
+  artifactService.commitPastOutputs(artifactService.readPastAgentReports())
 }
 
 @Injectable('ArtifactBackfillService')

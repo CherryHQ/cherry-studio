@@ -257,13 +257,13 @@ describe('Migration 0054 atomic cutover (assistants/topics/messages -> unified s
 
     sqlite
       .prepare(
-        `INSERT INTO message (id, parent_id, topic_id, role, data, status, siblings_group_id, model_id, compaction_summary, created_at, updated_at, deleted_at) VALUES
-         (?, NULL, ?, 'root', '{"parts":[]}', 'success', 0, NULL, NULL, ?, ?, NULL),
-         (?, ?, ?, 'user', ?, 'success', 0, NULL, NULL, ?, ?, NULL),
-         (?, ?, ?, 'assistant', ?, 'success', 7, ?, 'Summary up to here', ?, ?, NULL),
-         (?, ?, ?, 'assistant', '{"parts":[{"type":"text","text":"deleted text"}]}', 'success', 0, ?, NULL, ?, ?, ?),
-         (?, NULL, ?, 'root', '{"parts":[]}', 'success', 0, NULL, NULL, ?, ?, ?),
-         (?, ?, ?, 'user', '{"parts":[{"type":"text","text":"flamingo orphan message"}]}', 'success', 0, NULL, NULL, ?, ?, NULL)`
+        `INSERT INTO message (id, parent_id, topic_id, role, data, searchable_text, status, siblings_group_id, model_id, compaction_summary, created_at, updated_at, deleted_at) VALUES
+         (?, NULL, ?, 'root', '{"parts":[]}', '', 'success', 0, NULL, NULL, ?, ?, NULL),
+         (?, ?, ?, 'user', ?, 'platypus question', 'success', 0, NULL, NULL, ?, ?, NULL),
+         (?, ?, ?, 'assistant', ?, 'narwhal answer', 'success', 7, ?, 'Summary up to here', ?, ?, NULL),
+         (?, ?, ?, 'assistant', '{"parts":[{"type":"text","text":"deleted text"}]}', 'deleted text', 'success', 0, ?, NULL, ?, ?, ?),
+         (?, NULL, ?, 'root', '{"parts":[]}', '', 'success', 0, NULL, NULL, ?, ?, ?),
+         (?, ?, ?, 'user', '{"parts":[{"type":"text","text":"flamingo orphan message"}]}', 'flamingo orphan message', 'success', 0, NULL, NULL, ?, ?, NULL)`
       )
       .run(
         rootMsgId,
@@ -471,7 +471,8 @@ describe('Migration 0054 atomic cutover (assistants/topics/messages -> unified s
       .all()
     expect(sessionFileRefs).toEqual([
       { role: 'attachment', file_entry_id: 'file-attach' },
-      { role: 'author_avatar', file_entry_id: 'file-avatar' }
+      { role: 'author_avatar', file_entry_id: 'file-avatar' },
+      { role: 'tool_output', file_entry_id: 'file-tool' }
     ])
 
     // Pins and tags copied
@@ -575,8 +576,8 @@ describe('Migration 0054 atomic cutover (assistants/topics/messages -> unified s
        VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?)`
     )
     const insertMsg = sqlite.prepare(
-      `INSERT INTO message (id, parent_id, topic_id, role, data, status, siblings_group_id, model_id, compaction_summary, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'success', 0, ?, ?, ?, ?)`
+      `INSERT INTO message (id, parent_id, topic_id, role, data, searchable_text, status, siblings_group_id, model_id, compaction_summary, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'success', 0, ?, ?, ?, ?)`
     )
 
     const settingsJson = JSON.stringify(DEFAULT_ASSISTANT_SETTINGS)
@@ -594,12 +595,13 @@ describe('Migration 0054 atomic cutover (assistants/topics/messages -> unified s
         const astId = assistantIds[t % assistantCount]
         const msgIds = Array.from({ length: msgsPerTopic }, () => randomUUID())
         insertTopic.run(tId, `Topic ${t}`, astId, msgIds.at(-1)!, `t${t}`, now + t, now + t, now + t)
-        insertMsg.run(rootId, null, tId, 'root', '{"parts":[]}', null, null, now + t, now + t)
+        insertMsg.run(rootId, null, tId, 'root', '{"parts":[]}', '', null, null, now + t, now + t)
         let prev = rootId
         for (let m = 0; m < msgsPerTopic; m += 1) {
           const mId = msgIds[m]
           const isAssistant = m % 2 === 1
           const summary = isAssistant && (t * msgsPerTopic + m) % 100 === 1 ? `compaction ${t}-${m}` : null
+          const text = `benchmark topic ${t} message ${m} searchabletoken`
           insertMsg.run(
             mId,
             prev,
@@ -607,10 +609,11 @@ describe('Migration 0054 atomic cutover (assistants/topics/messages -> unified s
             isAssistant ? 'assistant' : 'user',
             JSON.stringify({
               parts: [
-                { type: 'text', text: `benchmark topic ${t} message ${m} searchabletoken` },
+                { type: 'text', text },
                 { type: 'reasoning', text: `internal thought ${t}` }
               ]
             }),
+            text,
             isAssistant ? modelId : null,
             summary,
             now + t + m + 1,

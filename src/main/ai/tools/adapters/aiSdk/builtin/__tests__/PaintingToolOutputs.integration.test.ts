@@ -3,17 +3,18 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { assistantTable } from '@data/db/schemas/assistant'
+import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { fileEntryTable } from '@data/db/schemas/file'
-import { topicTable } from '@data/db/schemas/topic'
 import { artifactService } from '@data/services/ArtifactService'
-import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 
 import { createGenerateImageToolEntry } from '../PaintingTool'
 
 const IMAGE_ID = '019606a0-0000-7000-8000-000000000001'
 
-describe('generate_image in an Assistant topic', () => {
+describe('generate_image in an Agent session', () => {
   const dbh = setupTestDatabase()
   const generateImage = vi.fn()
 
@@ -36,23 +37,30 @@ describe('generate_image in an Assistant topic', () => {
 
   function seed() {
     dbh.db
-      .insert(assistantTable)
-      .values({ id: 'writer', name: 'Writer', emoji: '🌟', settings: DEFAULT_ASSISTANT_SETTINGS, orderKey: 'a' })
+      .insert(agentTable)
+      .values({ id: 'writer', type: 'default', name: 'Writer', instructions: '', orderKey: 'a' })
       .run()
-    dbh.db.insert(topicTable).values({ id: 'topic-1', name: 'Launch post', assistantId: 'writer', orderKey: 'a' }).run()
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-1', name: 'Workspace', path: '/tmp/ws-1', type: 'user', orderKey: 'a' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 'session-1', name: 'Launch post', agentId: 'writer', workspaceId: 'ws-1', orderKey: 'a' })
+      .run()
     dbh.db
       .insert(fileEntryTable)
       .values({ id: IMAGE_ID, origin: 'internal', name: 'cover', ext: 'png', size: 4096, createdAt: 1, updatedAt: 1 })
       .run()
   }
 
-  it("adds the generated image to the Assistant's outputs", async () => {
+  it("adds the generated image to the Agent's outputs", async () => {
     seed()
 
-    const output = await generateIn('topic-1')
+    const output = await generateIn(buildAgentSessionTopicId('session-1'))
 
     expect(output).toEqual([{ id: IMAGE_ID, name: 'cover.png' }])
-    expect(artifactService.list({ assistantId: 'writer' }).items).toEqual([
+    expect(artifactService.list({ agentId: 'writer' }).items).toEqual([
       expect.objectContaining({
         fileEntryId: IMAGE_ID,
         title: 'cover.png',
@@ -63,10 +71,12 @@ describe('generate_image in an Assistant topic', () => {
     ])
   })
 
-  it('returns the image even when the topic is not stored', async () => {
+  it('returns the image even when the session is not stored', async () => {
     seed()
 
-    await expect(generateIn('temporary-topic')).resolves.toEqual([{ id: IMAGE_ID, name: 'cover.png' }])
-    expect(artifactService.list({ assistantId: 'writer' }).counts.all).toBe(0)
+    await expect(generateIn(buildAgentSessionTopicId('temporary-session'))).resolves.toEqual([
+      { id: IMAGE_ID, name: 'cover.png' }
+    ])
+    expect(artifactService.list({ agentId: 'writer' }).counts.all).toBe(0)
   })
 })

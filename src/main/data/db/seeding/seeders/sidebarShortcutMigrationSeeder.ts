@@ -1,7 +1,6 @@
 import { and, eq } from 'drizzle-orm'
 
 import { agentTable } from '@data/db/schemas/agent'
-import { assistantTable } from '@data/db/schemas/assistant'
 import { miniAppTable } from '@data/db/schemas/miniApp'
 import { preferenceTable } from '@data/db/schemas/preference'
 import {
@@ -17,8 +16,7 @@ const SIDEBAR_SHORTCUT_KEY = 'ui.sidebar_shortcut'
 const LEGACY_PROVIDER_BY_TYPE = {
   app: 'core.app',
   mini_app: 'core.mini-app',
-  agent: 'core.agent',
-  assistant: 'core.assistant'
+  agent: 'core.agent'
 } as const
 
 type StoredSidebarItem = Record<string, unknown>
@@ -82,11 +80,6 @@ export class SidebarShortcutMigrationSeeder implements ISeeder {
     if (legacyTypes.has('agent')) {
       for (const item of db.select({ id: agentTable.id, name: agentTable.name }).from(agentTable).all()) {
         names.set(`agent:${item.id}`, item.name)
-      }
-    }
-    if (legacyTypes.has('assistant')) {
-      for (const item of db.select({ id: assistantTable.id, name: assistantTable.name }).from(assistantTable).all()) {
-        names.set(`assistant:${item.id}`, item.name)
       }
     }
 

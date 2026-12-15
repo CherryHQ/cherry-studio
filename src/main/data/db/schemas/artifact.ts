@@ -4,23 +4,25 @@ import { check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-o
 import { uuidPrimaryKey } from './_columnHelpers'
 import { agentTable } from './agent'
 import { agentSessionTable } from './agentSession'
-import { topicTable } from './topic'
 
 /**
- * Outputs of an Agent (files reported through `report_artifacts`, owned by a session) or of an
- * Assistant (images from `generate_image`, owned by a topic).
+ * Outputs of an Agent (workspace files reported through `report_artifacts` or generated images
+ * persisted as `file_entry` rows), owned by a session and agent.
  */
 export const artifactTable = sqliteTable(
   'artifact',
   {
     id: uuidPrimaryKey(),
-    agentId: text().references(() => agentTable.id, { onDelete: 'cascade' }),
-    sessionId: text().references(() => agentSessionTable.id, { onDelete: 'cascade' }),
-    topicId: text().references(() => topicTable.id, { onDelete: 'cascade' }),
+    agentId: text()
+      .notNull()
+      .references(() => agentTable.id, { onDelete: 'cascade' }),
+    sessionId: text()
+      .notNull()
+      .references(() => agentSessionTable.id, { onDelete: 'cascade' }),
     /** Path relative to the session workspace; legacy rows may store an absolute path. */
     path: text(),
-    /** Managed file; Assistant outputs. No FK: an output must not keep its file from cleanup, and a
-     * removed file shows as unavailable (see persistentFileRefTablesBySourceType). */
+    /** Managed file (e.g. `generate_image` output). No FK: an output must not keep its file
+     * from cleanup, and a removed file shows as unavailable. */
     fileEntryId: text(),
     title: text().notNull(),
     // Null when the size was unknown at report time.
@@ -31,11 +33,10 @@ export const artifactTable = sqliteTable(
   (t) => [
     uniqueIndex('artifact_session_path_uq').on(t.sessionId, t.path),
     index('artifact_agent_reported_idx').on(t.agentId, t.reportedAt),
-    index('artifact_topic_idx').on(t.topicId),
     index('artifact_file_entry_idx').on(t.fileEntryId),
     check(
       'artifact_owner_check',
-      sql`(${t.agentId} IS NOT NULL AND ${t.sessionId} IS NOT NULL AND ${t.topicId} IS NULL AND ${t.path} IS NOT NULL AND ${t.fileEntryId} IS NULL) OR (${t.agentId} IS NULL AND ${t.sessionId} IS NULL AND ${t.topicId} IS NOT NULL AND ${t.path} IS NULL AND ${t.fileEntryId} IS NOT NULL)`
+      sql`(${t.path} IS NOT NULL AND ${t.fileEntryId} IS NULL) OR (${t.path} IS NULL AND ${t.fileEntryId} IS NOT NULL)`
     )
   ]
 )

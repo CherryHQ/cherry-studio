@@ -5,8 +5,8 @@ import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { agentTable } from '@data/db/schemas/agent'
 import { appStateTable } from '@data/db/schemas/appState'
-import { assistantTable } from '@data/db/schemas/assistant'
 import { preferenceTable } from '@data/db/schemas/preference'
 import { seeders } from '@data/db/seeding/seederRegistry'
 import { SeedRunner } from '@data/db/seeding/SeedRunner'
@@ -180,14 +180,16 @@ describe('SeedRunner', () => {
     expect(journalRows).toHaveLength(0)
   })
 
-  it('runs production seeders in fresh-user order without duplicating the default assistant', async () => {
+  it('runs production seeders idempotently without duplicating builtin agents', async () => {
     const runner = new SeedRunner(dbh.db)
 
     runner.runAll(seeders)
+    const afterFirst = await dbh.db.select().from(agentTable)
     runner.runAll(seeders)
+    const afterSecond = await dbh.db.select().from(agentTable)
 
-    const assistants = await dbh.db.select().from(assistantTable)
-    expect(assistants).toHaveLength(1)
+    expect(afterFirst.length).toBeGreaterThan(0)
+    expect(afterSecond).toHaveLength(afterFirst.length)
   })
 
   it('seeds a fresh database before DbService is available', () => {

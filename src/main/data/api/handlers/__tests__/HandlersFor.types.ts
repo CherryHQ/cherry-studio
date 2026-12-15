@@ -11,41 +11,30 @@
  * zero diagnostics in this file proves the entire matrix holds.
  */
 
-import type { TopicSchemas } from '@shared/data/api/schemas/topics'
+import type { GroupSchemas } from '@shared/data/api/schemas/groups'
 import type { HandlersFor } from '@shared/data/api/types'
 
-// Response shapes are complex zod-inferred types; the matrix tests
-// path/method/param invariants, not response types, so short-circuit via cast.
 const ok = async (): Promise<any> => ({}) as any
-const auxiliaryTopicHandlers = {
-  '/topics/:id/move': { POST: ok }
-} satisfies Pick<HandlersFor<TopicSchemas>, '/topics/:id/move'>
 
 // ============================================================================
 // P1 — POSITIVE: a fully-covered, correctly-typed handler compiles.
 // Each negative case changes one dimension of this valid shape.
 // ============================================================================
 
-const _p1_new: HandlersFor<TopicSchemas> = {
-  '/topics': { GET: ok, POST: ok },
-  '/topics/:id': { GET: ok, PATCH: ok, DELETE: async () => undefined },
-  '/topics/latest': { GET: ok },
-  '/topics/reusable-placeholder': { POST: ok },
-  '/topics/:id/active-node': { PUT: ok },
-  '/topics/:id/duplicate': { POST: ok },
-  '/topics/:id/restore': { POST: ok },
-  '/topics/:id/order': { PATCH: async () => undefined },
-  '/topics/order:batch': { PATCH: async () => undefined },
-  ...auxiliaryTopicHandlers
+const _p1_new: HandlersFor<GroupSchemas> = {
+  '/groups': { GET: ok, POST: ok },
+  '/groups/:id': { GET: ok, PATCH: ok, DELETE: async () => undefined },
+  '/groups/:id/order': { PATCH: async () => undefined },
+  '/groups/order:batch': { PATCH: async () => undefined }
 }
 
 // ============================================================================
 // N1 — NEGATIVE: missing entire path(s). Exhaustiveness must reject this.
 // ============================================================================
 
-// @ts-expect-error - all '/topics/:id*' paths missing
-const _n1_new: HandlersFor<TopicSchemas> = {
-  '/topics': { GET: ok, POST: ok }
+// @ts-expect-error - all '/groups/*' paths missing
+const _n1_new: HandlersFor<GroupSchemas> = {
+  '/groups': { GET: ok, POST: ok }
 }
 
 // ============================================================================
@@ -53,18 +42,12 @@ const _n1_new: HandlersFor<TopicSchemas> = {
 // exhaustiveness must reject this.
 // ============================================================================
 
-const _n2_new: HandlersFor<TopicSchemas> = {
-  '/topics': { GET: ok, POST: ok },
-  // @ts-expect-error - DELETE missing on '/topics/:id'
-  '/topics/:id': { GET: ok, PATCH: ok },
-  '/topics/latest': { GET: ok },
-  '/topics/reusable-placeholder': { POST: ok },
-  '/topics/:id/active-node': { PUT: ok },
-  '/topics/:id/duplicate': { POST: ok },
-  '/topics/:id/restore': { POST: ok },
-  '/topics/:id/order': { PATCH: async () => undefined },
-  '/topics/order:batch': { PATCH: async () => undefined },
-  ...auxiliaryTopicHandlers
+const _n2_new: HandlersFor<GroupSchemas> = {
+  '/groups': { GET: ok, POST: ok },
+  // @ts-expect-error - DELETE missing on '/groups/:id'
+  '/groups/:id': { GET: ok, PATCH: ok },
+  '/groups/:id/order': { PATCH: async () => undefined },
+  '/groups/order:batch': { PATCH: async () => undefined }
 }
 
 // ============================================================================
@@ -72,74 +55,53 @@ const _n2_new: HandlersFor<TopicSchemas> = {
 // property check must reject this.
 // ============================================================================
 
-const _n3_new: HandlersFor<TopicSchemas> = {
-  '/topics': { GET: ok, POST: ok },
-  '/topics/:id': { GET: ok, PATCH: ok, DELETE: async () => undefined },
-  '/topics/latest': { GET: ok },
-  '/topics/reusable-placeholder': { POST: ok },
-  '/topics/:id/active-node': { PUT: ok },
-  '/topics/:id/duplicate': { POST: ok },
-  '/topics/:id/restore': { POST: ok },
-  '/topics/:id/order': { PATCH: async () => undefined },
-  '/topics/order:batch': { PATCH: async () => undefined },
-  ...auxiliaryTopicHandlers,
-  // @ts-expect-error - '/tpoic' is a typo; not in TopicSchemas
-  '/tpoic': { GET: ok }
+const _n3_new: HandlersFor<GroupSchemas> = {
+  '/groups': { GET: ok, POST: ok },
+  '/groups/:id': { GET: ok, PATCH: ok, DELETE: async () => undefined },
+  '/groups/:id/order': { PATCH: async () => undefined },
+  '/groups/order:batch': { PATCH: async () => undefined },
+  // @ts-expect-error - '/gropus' is a typo; not in GroupSchemas
+  '/gropus': { GET: ok }
 }
 
 // ============================================================================
-// N4 — NEGATIVE: cross-module path leak. `/messages/:id` exists in ApiSchemas
-// (via MessageSchemas) but not in TopicSchemas; a path narrowing that only
-// looked at ApiPaths would incorrectly accept it.
+// N4 — NEGATIVE: cross-module path leak. `/agent-sessions/:sessionId` exists in
+// ApiSchemas (via AgentSessionSchemas) but not in GroupSchemas.
 // ============================================================================
 
-const _n4_new: HandlersFor<TopicSchemas> = {
-  '/topics': { GET: ok, POST: ok },
-  '/topics/:id': { GET: ok, PATCH: ok, DELETE: async () => undefined },
-  '/topics/latest': { GET: ok },
-  '/topics/reusable-placeholder': { POST: ok },
-  '/topics/:id/active-node': { PUT: ok },
-  '/topics/:id/duplicate': { POST: ok },
-  '/topics/:id/restore': { POST: ok },
-  '/topics/:id/order': { PATCH: async () => undefined },
-  '/topics/order:batch': { PATCH: async () => undefined },
-  ...auxiliaryTopicHandlers,
-  // @ts-expect-error - '/messages/:id' belongs to MessageSchemas, not TopicSchemas
-  '/messages/:id': { GET: ok }
+const _n4_new: HandlersFor<GroupSchemas> = {
+  '/groups': { GET: ok, POST: ok },
+  '/groups/:id': { GET: ok, PATCH: ok, DELETE: async () => undefined },
+  '/groups/:id/order': { PATCH: async () => undefined },
+  '/groups/order:batch': { PATCH: async () => undefined },
+  // @ts-expect-error - '/agent-sessions/:sessionId' belongs to AgentSessionSchemas, not GroupSchemas
+  '/agent-sessions/:sessionId': { GET: ok }
 }
 
 // ============================================================================
-// N5 — NEGATIVE: extra method on an otherwise-valid path (method not declared
-// in schema). TopicSchemas['/topics'] declares GET + POST; DELETE must be
-// rejected even though it is a valid HTTP method elsewhere.
+// N5 — NEGATIVE: extra method on an otherwise-valid path.
 // ============================================================================
 
-const _n5_new: HandlersFor<TopicSchemas> = {
-  '/topics': {
+const _n5_new: HandlersFor<GroupSchemas> = {
+  '/groups': {
     GET: ok,
     POST: ok,
-    // @ts-expect-error - DELETE not declared on '/topics' in TopicSchemas
+    // @ts-expect-error - DELETE not declared on '/groups' in GroupSchemas
     DELETE: ok
   },
-  '/topics/:id': { GET: ok, PATCH: ok, DELETE: async () => undefined },
-  '/topics/latest': { GET: ok },
-  '/topics/reusable-placeholder': { POST: ok },
-  '/topics/:id/active-node': { PUT: ok },
-  '/topics/:id/duplicate': { POST: ok },
-  '/topics/:id/restore': { POST: ok },
-  '/topics/:id/order': { PATCH: async () => undefined },
-  '/topics/order:batch': { PATCH: async () => undefined },
-  ...auxiliaryTopicHandlers
+  '/groups/:id': { GET: ok, PATCH: ok, DELETE: async () => undefined },
+  '/groups/:id/order': { PATCH: async () => undefined },
+  '/groups/order:batch': { PATCH: async () => undefined }
 }
 
 // ============================================================================
 // N6 — NEGATIVE: wrong param name. Schema declares `params: { id: string }`
-// for `/topics/:id`; accessing `params.wrongKey` must be rejected.
+// for `/groups/:id`; accessing `params.wrongKey` must be rejected.
 // ============================================================================
 
-const _n6_new: HandlersFor<TopicSchemas> = {
-  '/topics': { GET: ok, POST: ok },
-  '/topics/:id': {
+const _n6_new: HandlersFor<GroupSchemas> = {
+  '/groups': { GET: ok, POST: ok },
+  '/groups/:id': {
     GET: async ({ params }) => {
       // @ts-expect-error - 'wrongKey' does not exist on params (only 'id' does)
       void params.wrongKey
@@ -148,40 +110,26 @@ const _n6_new: HandlersFor<TopicSchemas> = {
     PATCH: ok,
     DELETE: async () => undefined
   },
-  '/topics/latest': { GET: ok },
-  '/topics/reusable-placeholder': { POST: ok },
-  '/topics/:id/active-node': { PUT: ok },
-  '/topics/:id/duplicate': { POST: ok },
-  '/topics/:id/restore': { POST: ok },
-  '/topics/:id/order': { PATCH: async () => undefined },
-  '/topics/order:batch': { PATCH: async () => undefined },
-  ...auxiliaryTopicHandlers
+  '/groups/:id/order': { PATCH: async () => undefined },
+  '/groups/order:batch': { PATCH: async () => undefined }
 }
 
 // ============================================================================
-// N7 — NEGATIVE: wrong body field. POST /topics has body: CreateTopicDto
-// (fields: name/assistantId, both optional). Accessing a field that is not in
-// the DTO must be rejected.
+// N7 — NEGATIVE: wrong body field on POST /groups (`CreateGroupDto` has `entityType` & `name`).
 // ============================================================================
 
-const _n7_new: HandlersFor<TopicSchemas> = {
-  '/topics': {
+const _n7_new: HandlersFor<GroupSchemas> = {
+  '/groups': {
     GET: ok,
     POST: async ({ body }) => {
-      // @ts-expect-error - 'nonExistentField' is not part of CreateTopicDto
-      void body?.nonExistentField
+      // @ts-expect-error - 'nonExistentField' is not part of CreateGroupDto
+      void body.nonExistentField
       return {} as any
     }
   },
-  '/topics/:id': { GET: ok, PATCH: ok, DELETE: async () => undefined },
-  '/topics/latest': { GET: ok },
-  '/topics/reusable-placeholder': { POST: ok },
-  '/topics/:id/active-node': { PUT: ok },
-  '/topics/:id/duplicate': { POST: ok },
-  '/topics/:id/restore': { POST: ok },
-  '/topics/:id/order': { PATCH: async () => undefined },
-  '/topics/order:batch': { PATCH: async () => undefined },
-  ...auxiliaryTopicHandlers
+  '/groups/:id': { GET: ok, PATCH: ok, DELETE: async () => undefined },
+  '/groups/:id/order': { PATCH: async () => undefined },
+  '/groups/order:batch': { PATCH: async () => undefined }
 }
 
 // Prevent "declared but never used" diagnostics — these are type-level probes.

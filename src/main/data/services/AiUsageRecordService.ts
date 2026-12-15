@@ -22,7 +22,6 @@ import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { type AiUsageRecordRow, aiUsageRecordTable, type InsertAiUsageRecordRow } from '@data/db/schemas/aiUsageRecord'
-import { messageTable } from '@data/db/schemas/message'
 import type { DbOrTx } from '@data/db/types'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
@@ -1184,32 +1183,20 @@ function rebuildMessageUsageProjectionTx(
   db: DbOrTx,
   ref: MessageRef
 ): { changed: boolean; target: MessageReadModelTarget } | null {
+  if (ref.kind === 'chat') return null
   const projection = getMessageUsageProjectionTx(db, ref)
-  if (ref.kind === 'chat') {
-    const row = db
-      .select({ stats: messageTable.stats, topicId: messageTable.topicId })
-      .from(messageTable)
-      .where(eq(messageTable.id, ref.id))
-      .get()
-    if (!row) return null
-    const nextStats = mergeMessageUsageProjection(row.stats, projection)
-    const changed = !isDeepStrictEqual(row.stats, nextStats)
-    if (changed) db.update(messageTable).set({ stats: nextStats }).where(eq(messageTable.id, ref.id)).run()
-    return { changed, target: { ...ref, containerId: row.topicId } }
-  } else {
-    const row = db
-      .select({ stats: agentSessionMessageTable.stats, sessionId: agentSessionMessageTable.sessionId })
-      .from(agentSessionMessageTable)
-      .where(eq(agentSessionMessageTable.id, ref.id))
-      .get()
-    if (!row) return null
-    const nextStats = mergeMessageUsageProjection(row.stats, projection)
-    const changed = !isDeepStrictEqual(row.stats, nextStats)
-    if (changed) {
-      db.update(agentSessionMessageTable).set({ stats: nextStats }).where(eq(agentSessionMessageTable.id, ref.id)).run()
-    }
-    return { changed, target: { ...ref, containerId: row.sessionId } }
+  const row = db
+    .select({ stats: agentSessionMessageTable.stats, sessionId: agentSessionMessageTable.sessionId })
+    .from(agentSessionMessageTable)
+    .where(eq(agentSessionMessageTable.id, ref.id))
+    .get()
+  if (!row) return null
+  const nextStats = mergeMessageUsageProjection(row.stats, projection)
+  const changed = !isDeepStrictEqual(row.stats, nextStats)
+  if (changed) {
+    db.update(agentSessionMessageTable).set({ stats: nextStats }).where(eq(agentSessionMessageTable.id, ref.id)).run()
   }
+  return { changed, target: { ...ref, containerId: row.sessionId } }
 }
 
 const logger = loggerService.withContext('DataApi:AiUsageRecordService')
@@ -1450,27 +1437,15 @@ function insertRowsTx(
 }
 
 function messageReadModelEffects(refs: readonly MessageReadModelTarget[]): DataApiDataChangeEffect[] {
-  const chatIds = refs.filter((ref) => ref.kind === 'chat').map((ref) => ref.id)
   const agentIds = refs.filter((ref) => ref.kind === 'agent-session').map((ref) => ref.id)
-  const chatIdsByTopic = new Map<string, string[]>()
   const agentIdsBySession = new Map<string, string[]>()
   for (const ref of refs) {
-    const idsByContainer = ref.kind === 'chat' ? chatIdsByTopic : agentIdsBySession
-    const ids = idsByContainer.get(ref.containerId) ?? []
+    if (ref.kind !== 'agent-session') continue
+    const ids = agentIdsBySession.get(ref.containerId) ?? []
     ids.push(ref.id)
-    idsByContainer.set(ref.containerId, ids)
+    agentIdsBySession.set(ref.containerId, ids)
   }
   return [
-    ...[...chatIdsByTopic].map(
-      ([topicId, entityIds]) =>
-        ({
-          endpoint: '/topics/:topicId/messages',
-          kind: 'projection',
-          routeParams: { topicId },
-          entityIds
-        }) as const
-    ),
-    ...(chatIds.length > 0 ? [{ endpoint: '/messages/:id', entityIds: chatIds } as const] : []),
     ...[...agentIdsBySession].map(
       ([sessionId, entityIds]) =>
         ({

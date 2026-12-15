@@ -90,7 +90,7 @@ describe('GroupSelector', () => {
   const groups = [
     {
       id: '11111111-1111-4111-8111-111111111111',
-      entityType: 'assistant' as const,
+      entityType: 'agent' as const,
       name: 'work',
       orderKey: 'a0',
       createdAt: '2024-01-01T00:00:00.000Z',

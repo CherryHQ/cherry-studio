@@ -2,7 +2,7 @@
  * FileRefService — cross-source read facade.
  *
  * Persistent business refs are owned by their source domains and stored in
- * FK-constrained association tables (`chat_message_file_ref`, `painting_file_ref`,
+ * FK-constrained association tables (`agent_session_message_file_ref`, `painting_file_ref`,
  * `job_file_ref`, …). This service does not create, copy, or replace those
  * persistent relationships; source services/migrators write their own tables. It
  * only aggregates a unified FileRef projection across sources, because File
@@ -14,9 +14,7 @@ import { and, asc, count, eq, inArray } from 'drizzle-orm'
 import { application } from '@application'
 import {
   agentAvatarFileRefTable,
-  assistantAvatarFileRefTable,
   agentSessionMessageFileRefTable,
-  chatMessageFileRefTable,
   jobFileRefTable,
   type MiniAppFileRefRow,
   miniAppFileRefTable,
@@ -34,9 +32,7 @@ import type { DbOrTx } from '@data/db/types'
 import type { FileEntryId, FileRef, FileRefSourceType } from '@shared/data/types/file'
 import {
   agentAvatarRef,
-  assistantAvatarRef,
   agentSessionMessageSourceType,
-  chatMessageSourceType,
   FileRefSchema,
   jobSourceType,
   miniAppFileRef,
@@ -71,7 +67,6 @@ export interface FileRefService {
 const SQLITE_INARRAY_CHUNK = 500
 
 type AgentSessionMessageFileRefRow = typeof agentSessionMessageFileRefTable.$inferSelect
-type ChatMessageFileRefRow = typeof chatMessageFileRefTable.$inferSelect
 type PaintingFileRefRow = typeof paintingFileRefTable.$inferSelect
 type JobFileRefRow = typeof jobFileRefTable.$inferSelect
 type TranslateHistoryFileRefRow = typeof translateHistoryFileRefTable.$inferSelect
@@ -84,10 +79,6 @@ function compareRefs(left: FileRef, right: FileRef): number {
 
 function agentSessionMessageRowToFileRef(row: AgentSessionMessageFileRefRow): FileRef {
   return FileRefSchema.parse({ ...row, sourceType: agentSessionMessageSourceType })
-}
-
-function chatMessageRowToFileRef(row: ChatMessageFileRefRow): FileRef {
-  return FileRefSchema.parse({ ...row, sourceType: chatMessageSourceType })
 }
 
 function paintingRowToFileRef(row: PaintingFileRefRow): FileRef {
@@ -103,7 +94,6 @@ function singleFileRowToFileRef(
   row: ProviderLogoFileRefRow | MiniAppLogoFileRefRow | MiniAppFileRefRow,
   sourceType:
     | typeof agentAvatarRef.sourceType
-    | typeof assistantAvatarRef.sourceType
     | typeof providerLogoRef.sourceType
     | typeof miniAppLogoRef.sourceType
     | typeof miniAppFileRef.sourceType
@@ -139,15 +129,6 @@ class FileRefServiceImpl implements FileRefService {
           .all()
         return rows.map(agentSessionMessageRowToFileRef)
       },
-      [chatMessageSourceType]: () => {
-        const rows = this.getDb()
-          .select()
-          .from(chatMessageFileRefTable)
-          .where(eq(chatMessageFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(chatMessageFileRefTable.createdAt), asc(chatMessageFileRefTable.id))
-          .all()
-        return rows.map(chatMessageRowToFileRef)
-      },
       [paintingSourceType]: () => {
         const rows = this.getDb()
           .select()
@@ -165,15 +146,6 @@ class FileRefServiceImpl implements FileRefService {
           .orderBy(asc(agentAvatarFileRefTable.createdAt), asc(agentAvatarFileRefTable.id))
           .all()
         return rows.map((row) => singleFileRowToFileRef(row, agentAvatarRef.sourceType))
-      },
-      [assistantAvatarRef.sourceType]: () => {
-        const rows = this.getDb()
-          .select()
-          .from(assistantAvatarFileRefTable)
-          .where(eq(assistantAvatarFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(assistantAvatarFileRefTable.createdAt), asc(assistantAvatarFileRefTable.id))
-          .all()
-        return rows.map((row) => singleFileRowToFileRef(row, assistantAvatarRef.sourceType))
       },
       [providerLogoRef.sourceType]: () => {
         const rows = this.getDb()
@@ -238,15 +210,6 @@ class FileRefServiceImpl implements FileRefService {
           .all()
         return rows.map(agentSessionMessageRowToFileRef)
       }
-      case chatMessageSourceType: {
-        const rows = this.getDb()
-          .select()
-          .from(chatMessageFileRefTable)
-          .where(eq(chatMessageFileRefTable.sourceId, source.sourceId))
-          .orderBy(asc(chatMessageFileRefTable.createdAt), asc(chatMessageFileRefTable.id))
-          .all()
-        return rows.map(chatMessageRowToFileRef)
-      }
       case paintingSourceType: {
         const rows = this.getDb()
           .select()
@@ -264,15 +227,6 @@ class FileRefServiceImpl implements FileRefService {
           .orderBy(asc(agentAvatarFileRefTable.createdAt), asc(agentAvatarFileRefTable.id))
           .all()
         return rows.map((row) => singleFileRowToFileRef(row, agentAvatarRef.sourceType))
-      }
-      case assistantAvatarRef.sourceType: {
-        const rows = this.getDb()
-          .select()
-          .from(assistantAvatarFileRefTable)
-          .where(eq(assistantAvatarFileRefTable.sourceId, source.sourceId))
-          .orderBy(asc(assistantAvatarFileRefTable.createdAt), asc(assistantAvatarFileRefTable.id))
-          .all()
-        return rows.map((row) => singleFileRowToFileRef(row, assistantAvatarRef.sourceType))
       }
       case providerLogoRef.sourceType: {
         const rows = this.getDb()
@@ -340,13 +294,6 @@ class FileRefServiceImpl implements FileRefService {
             .where(inArray(agentSessionMessageFileRefTable.fileEntryId, chunk))
             .groupBy(agentSessionMessageFileRefTable.fileEntryId)
             .all(),
-        [chatMessageSourceType]: () =>
-          this.getDb()
-            .select({ entryId: chatMessageFileRefTable.fileEntryId, refCount: count() })
-            .from(chatMessageFileRefTable)
-            .where(inArray(chatMessageFileRefTable.fileEntryId, chunk))
-            .groupBy(chatMessageFileRefTable.fileEntryId)
-            .all(),
         [paintingSourceType]: () =>
           this.getDb()
             .select({ entryId: paintingFileRefTable.fileEntryId, refCount: count() })
@@ -360,13 +307,6 @@ class FileRefServiceImpl implements FileRefService {
             .from(agentAvatarFileRefTable)
             .where(inArray(agentAvatarFileRefTable.fileEntryId, chunk))
             .groupBy(agentAvatarFileRefTable.fileEntryId)
-            .all(),
-        [assistantAvatarRef.sourceType]: () =>
-          this.getDb()
-            .select({ entryId: assistantAvatarFileRefTable.fileEntryId, refCount: count() })
-            .from(assistantAvatarFileRefTable)
-            .where(inArray(assistantAvatarFileRefTable.fileEntryId, chunk))
-            .groupBy(assistantAvatarFileRefTable.fileEntryId)
             .all(),
         [providerLogoRef.sourceType]: () =>
           this.getDb()

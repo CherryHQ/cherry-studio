@@ -7,23 +7,13 @@ import type { AgentSessionStreamState } from '@renderer/hooks/agent/useAgentSess
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentEntity } from '@shared/data/types/agent'
-import type { Assistant } from '@shared/data/types/assistant'
-import type { Topic as ApiTopic } from '@shared/data/types/topic'
 
 import type { HistorySourceOption, HistorySourceStatus, HistoryStatusOption } from './historyRecordsTypes'
 
 export const ALL_SOURCE_ID = 'all'
-const UNLINKED_ASSISTANT_SOURCE_ID = '__unlinked_assistant__'
 const UNKNOWN_AGENT_SOURCE_ID = '__unknown_agent__'
 
 type AgentHistorySessionStatus = Exclude<HistorySourceStatus, 'all'>
-
-export function getTopicSourceId(topic: Pick<ApiTopic, 'assistantId'>, assistantById?: ReadonlyMap<string, Assistant>) {
-  if (!topic.assistantId) return UNLINKED_ASSISTANT_SOURCE_ID
-  if (assistantById && !assistantById.has(topic.assistantId)) return UNLINKED_ASSISTANT_SOURCE_ID
-
-  return topic.assistantId
-}
 
 export function getSessionAgentSourceId(
   session: Pick<AgentSessionEntity, 'agentId'>,
@@ -87,44 +77,6 @@ export function buildAgentStatusItems(t: TFunction): HistoryStatusOption[] {
   ]
 }
 
-export function buildAssistantSources(
-  topics: readonly ApiTopic[],
-  assistantById: ReadonlyMap<string, Assistant>,
-  assistantRankById: ReadonlyMap<string, number>,
-  unlinkedAssistantLabel: string,
-  t: TFunction
-): HistorySourceOption[] {
-  const hasUnlinkedAssistant = topics.some(
-    (topic) => getTopicSourceId(topic, assistantById) === UNLINKED_ASSISTANT_SOURCE_ID
-  )
-
-  return [
-    {
-      id: ALL_SOURCE_ID,
-      label: t('common.all')
-    },
-    ...Array.from(assistantById.values())
-      .sort(
-        (left, right) =>
-          getAssistantSourceRank(left.id, assistantRankById) - getAssistantSourceRank(right.id, assistantRankById)
-      )
-      .map((assistant) => ({
-        id: assistant.id,
-        label: assistant.name,
-        icon: assistant.emoji ? <span className="text-sm leading-none">{assistant.emoji}</span> : <Bot size={15} />
-      })),
-    ...(hasUnlinkedAssistant
-      ? [
-          {
-            id: UNLINKED_ASSISTANT_SOURCE_ID,
-            label: unlinkedAssistantLabel,
-            icon: <Bot size={15} />
-          }
-        ]
-      : [])
-  ]
-}
-
 export function buildAgentSources(
   sessions: readonly AgentSessionEntity[],
   agentById: ReadonlyMap<string, AgentEntity>,
@@ -174,13 +126,6 @@ export function buildAgentSources(
         ]
       : [])
   ]
-}
-
-function getAssistantSourceRank(sourceId: string, assistantRankById: ReadonlyMap<string, number>) {
-  const assistantRank = assistantRankById.get(sourceId)
-  if (assistantRank !== undefined) return assistantRank
-
-  return Number.MAX_SAFE_INTEGER
 }
 
 function getAgentSourceRank(sourceId: string, agentRankById: ReadonlyMap<string, number>) {

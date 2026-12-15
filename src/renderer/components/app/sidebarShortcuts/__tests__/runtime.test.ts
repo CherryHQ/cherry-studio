@@ -133,7 +133,7 @@ describe('sidebar conversation navigation', () => {
   it('ignores a late ordinary activation after a newer shortcut was opened', async () => {
     let resolveFirst!: (value: unknown) => void
     MockDataApiUtils.setCustomResponse(
-      '/topics/latest',
+      '/agent-sessions/latest',
       'GET',
       new Promise((resolve) => {
         resolveFirst = resolve
@@ -150,7 +150,7 @@ describe('sidebar conversation navigation', () => {
     const first = result.current(assistant, createSidebarShortcutTarget('core.assistant', 'a'), resource)
     await act(async () => result.current(knowledge, createSidebarShortcutTarget('core.knowledge-base', 'b'), resource))
     await act(async () => {
-      resolveFirst({ topic: { id: 'late-topic' } })
+      resolveFirst({ session: { id: 'late-session' } })
       await first
     })
     expect(state.activeTabId).toBe('current')
@@ -162,7 +162,7 @@ describe('sidebar conversation navigation', () => {
   it.each(['switch', 'navigate', 'unmount'] as const)('discards a pending activation on %s', async (change) => {
     let resolveEntry!: (value: unknown) => void
     MockDataApiUtils.setCustomResponse(
-      '/topics/latest',
+      '/agent-sessions/latest',
       'GET',
       new Promise((resolve) => {
         resolveEntry = resolve
@@ -187,7 +187,7 @@ describe('sidebar conversation navigation', () => {
       rerender()
     }
     await act(async () => {
-      resolveEntry({ topic: { id: 'late-topic' } })
+      resolveEntry({ session: { id: 'late-session' } })
       await first
     })
     expect(state.activeTabId).toBe(change === 'switch' ? 'other' : 'current')

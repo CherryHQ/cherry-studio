@@ -28,25 +28,25 @@ describe('PinService', () => {
 
   describe('pin', () => {
     it('should insert a new row for a fresh (entityType, entityId) pair', async () => {
-      const result = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_1 })
+      const result = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
 
-      expect(result).toMatchObject({ entityType: 'topic', entityId: ENTITY_ID_1 })
+      expect(result).toMatchObject({ entityType: 'session', entityId: ENTITY_ID_1 })
       expect(typeof result.orderKey).toBe('string')
       expect(result.orderKey.length).toBeGreaterThan(0)
 
       const [row] = await dbh.db.select().from(pinTable).where(eq(pinTable.id, result.id))
-      expect(row).toMatchObject({ entityType: 'topic', entityId: ENTITY_ID_1, orderKey: result.orderKey })
+      expect(row).toMatchObject({ entityType: 'session', entityId: ENTITY_ID_1, orderKey: result.orderKey })
       expect(notifyDataApiDataChangeMock).toHaveBeenCalledExactlyOnceWith([
         { endpoint: '/pins', kind: 'membership', entityIds: [result.id] },
         { endpoint: '/pins/:id', entityIds: [result.id] },
-        { endpoint: '/topics', kind: 'membership', dimension: 'pinned', entityIds: [ENTITY_ID_1] }
+        { endpoint: '/agent-sessions', kind: 'membership', dimension: 'pinned', entityIds: [ENTITY_ID_1] }
       ])
     })
 
     it('should return the same row on a repeat call (serial idempotency)', async () => {
-      const first = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_1 })
+      const first = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
       notifyDataApiDataChangeMock.mockClear()
-      const second = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_1 })
+      const second = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
 
       expect(second.id).toBe(first.id)
       expect(second.orderKey).toBe(first.orderKey)
@@ -61,14 +61,14 @@ describe('PinService', () => {
       // Exercises the fast-path SELECT branch of the idempotent pin().
       await dbh.db.insert(pinTable).values({
         id: PREEXISTING_PIN_ID,
-        entityType: 'topic',
+        entityType: 'session',
         entityId: ENTITY_ID_1,
         orderKey: 'a0',
         createdAt: 1_000,
         updatedAt: 1_000
       })
 
-      const result = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_1 })
+      const result = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
 
       expect(result.id).toBe(PREEXISTING_PIN_ID)
       expect(result.orderKey).toBe('a0')
@@ -78,9 +78,9 @@ describe('PinService', () => {
     })
 
     it('should return distinct rows for different (entityType, entityId) pairs', async () => {
-      const a = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_1 })
-      const b = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_2 })
-      const c = pinService.pin({ entityType: 'assistant', entityId: ENTITY_ID_1 })
+      const a = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
+      const b = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_2 })
+      const c = pinService.pin({ entityType: 'agent', entityId: ENTITY_ID_1 })
 
       const ids = new Set([a.id, b.id, c.id])
       expect(ids.size).toBe(3)
@@ -126,7 +126,7 @@ describe('PinService', () => {
 
   describe('unpin', () => {
     it('should hard delete the pin row and return void', async () => {
-      const pin = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_1 })
+      const pin = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
       notifyDataApiDataChangeMock.mockClear()
 
       expect(pinService.unpin(pin.id)).toBeUndefined()
@@ -136,7 +136,7 @@ describe('PinService', () => {
       expect(notifyDataApiDataChangeMock).toHaveBeenCalledExactlyOnceWith([
         { endpoint: '/pins', kind: 'membership', entityIds: [pin.id] },
         { endpoint: '/pins/:id', entityIds: [pin.id] },
-        { endpoint: '/topics', kind: 'membership', dimension: 'pinned', entityIds: [ENTITY_ID_1] }
+        { endpoint: '/agent-sessions', kind: 'membership', dimension: 'pinned', entityIds: [ENTITY_ID_1] }
       ])
     })
 
@@ -154,10 +154,10 @@ describe('PinService', () => {
 
   describe('getById', () => {
     it('should return a fully mapped pin when found', async () => {
-      const pin = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_1 })
+      const pin = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
 
       const result = pinService.getById(pin.id)
-      expect(result).toMatchObject({ id: pin.id, entityType: 'topic', entityId: ENTITY_ID_1 })
+      expect(result).toMatchObject({ id: pin.id, entityType: 'session', entityId: ENTITY_ID_1 })
     })
 
     it('should throw NOT_FOUND when the pin does not exist', async () => {
@@ -173,45 +173,45 @@ describe('PinService', () => {
 
   describe('listByEntityType', () => {
     it('should return pins ordered by orderKey, scoped to the requested entityType', async () => {
-      const topicA = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_1 })
-      const topicB = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_2 })
-      pinService.pin({ entityType: 'assistant', entityId: ENTITY_ID_1 })
+      const sessionA = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
+      const sessionB = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_2 })
+      pinService.pin({ entityType: 'agent', entityId: ENTITY_ID_1 })
 
-      const topics = pinService.listByEntityType('topic')
-      expect(topics.map((p) => p.id)).toEqual([topicA.id, topicB.id])
+      const sessions = pinService.listByEntityType('session')
+      expect(sessions.map((p) => p.id)).toEqual([sessionA.id, sessionB.id])
     })
 
     it('should return an empty array when no pins exist for the entityType', async () => {
-      expect(pinService.listByEntityType('assistant')).toEqual([])
+      expect(pinService.listByEntityType('agent')).toEqual([])
     })
   })
 
   describe('reorder', () => {
     it("should move a pin to the first position via { position: 'first' }", async () => {
-      const a = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_1 })
-      const b = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_2 })
-      const c = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_3 })
+      const a = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
+      const b = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_2 })
+      const c = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_3 })
       notifyDataApiDataChangeMock.mockClear()
 
       pinService.reorder(c.id, { position: 'first' })
 
-      const ids = pinService.listByEntityType('topic').map((p) => p.id)
+      const ids = pinService.listByEntityType('session').map((p) => p.id)
       expect(ids).toEqual([c.id, a.id, b.id])
       expect(notifyDataApiDataChangeMock).toHaveBeenCalledExactlyOnceWith([
         { endpoint: '/pins', kind: 'order', dimension: 'orderKey', entityIds: [c.id] },
         { endpoint: '/pins/:id', entityIds: [c.id] },
-        { endpoint: '/topics', kind: 'order', dimension: 'pinned', entityIds: [ENTITY_ID_3] }
+        { endpoint: '/agent-sessions', kind: 'order', dimension: 'pinned', entityIds: [ENTITY_ID_3] }
       ])
     })
 
     it('should move a pin to before an anchor', async () => {
-      const a = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_1 })
-      const b = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_2 })
-      const c = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_3 })
+      const a = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
+      const b = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_2 })
+      const c = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_3 })
 
       pinService.reorder(c.id, { before: b.id })
 
-      const ids = pinService.listByEntityType('topic').map((p) => p.id)
+      const ids = pinService.listByEntityType('session').map((p) => p.id)
       expect(ids).toEqual([a.id, c.id, b.id])
     })
 
@@ -228,29 +228,29 @@ describe('PinService', () => {
 
   describe('reorderBatch', () => {
     it('should apply multi-move atomically within one entityType', async () => {
-      const a = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_1 })
-      const b = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_2 })
-      const c = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_3 })
-      const d = pinService.pin({ entityType: 'topic', entityId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4' })
+      const a = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
+      const b = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_2 })
+      const c = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_3 })
+      const d = pinService.pin({ entityType: 'session', entityId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4' })
 
       pinService.reorderBatch([
         { id: d.id, anchor: { position: 'first' } },
         { id: a.id, anchor: { position: 'last' } }
       ])
 
-      const ids = pinService.listByEntityType('topic').map((p) => p.id)
+      const ids = pinService.listByEntityType('session').map((p) => p.id)
       expect(ids).toEqual([d.id, b.id, c.id, a.id])
     })
 
     it('should reject a batch spanning multiple entityTypes with VALIDATION_ERROR', async () => {
-      const topic = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_1 })
-      const assistant = pinService.pin({ entityType: 'assistant', entityId: ENTITY_ID_1 })
+      const session = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
+      const agent = pinService.pin({ entityType: 'agent', entityId: ENTITY_ID_1 })
 
       let err: unknown
       try {
         pinService.reorderBatch([
-          { id: topic.id, anchor: { position: 'first' } },
-          { id: assistant.id, anchor: { position: 'first' } }
+          { id: session.id, anchor: { position: 'first' } },
+          { id: agent.id, anchor: { position: 'first' } }
         ])
       } catch (e) {
         err = e
@@ -259,7 +259,7 @@ describe('PinService', () => {
     })
 
     it('should throw NOT_FOUND when any move id is unknown', async () => {
-      const a = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_1 })
+      const a = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
 
       let err: unknown
       try {
@@ -276,11 +276,11 @@ describe('PinService', () => {
 
   describe('purgeForEntityTx', () => {
     it('should delete only pins targeting the specified (entityType, entityId)', async () => {
-      const target = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_1 })
-      const siblingSameType = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_2 })
-      const sameIdOtherType = pinService.pin({ entityType: 'assistant', entityId: ENTITY_ID_1 })
+      const target = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
+      const siblingSameType = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_2 })
+      const sameIdOtherType = pinService.pin({ entityType: 'agent', entityId: ENTITY_ID_1 })
 
-      pinService.purgeForEntityTx(dbh.db, 'topic', ENTITY_ID_1)
+      pinService.purgeForEntityTx(dbh.db, 'session', ENTITY_ID_1)
 
       const rows = await dbh.db.select().from(pinTable)
       const remainingIds = rows.map((r) => r.id).sort()
@@ -289,22 +289,22 @@ describe('PinService', () => {
     })
 
     it('should not mutate neighbor orderKeys within the same entityType', async () => {
-      const a = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_1 })
-      const b = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_2 })
-      const c = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_3 })
+      const a = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
+      const b = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_2 })
+      const c = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_3 })
 
-      pinService.purgeForEntityTx(dbh.db, 'topic', b.entityId)
+      pinService.purgeForEntityTx(dbh.db, 'session', b.entityId)
 
-      const remaining = pinService.listByEntityType('topic')
+      const remaining = pinService.listByEntityType('session')
       expect(remaining.map((p) => p.id)).toEqual([a.id, c.id])
       expect(remaining[0].orderKey).toBe(a.orderKey)
       expect(remaining[1].orderKey).toBe(c.orderKey)
     })
 
     it('should be a no-op when no matching pin exists', async () => {
-      const existing = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_1 })
+      const existing = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
 
-      expect(pinService.purgeForEntityTx(dbh.db, 'assistant', ENTITY_ID_1)).toBeUndefined()
+      expect(pinService.purgeForEntityTx(dbh.db, 'agent', ENTITY_ID_1)).toBeUndefined()
 
       const rows = await dbh.db.select().from(pinTable)
       expect(rows.map((r) => r.id)).toEqual([existing.id])
@@ -319,31 +319,31 @@ describe('PinService', () => {
 
   describe('purgeForEntitiesTx', () => {
     it('should be a no-op when entityIds is empty', async () => {
-      const seeded = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_1 })
+      const seeded = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
 
-      expect(pinService.purgeForEntitiesTx(dbh.db, 'topic', [])).toBeUndefined()
+      expect(pinService.purgeForEntitiesTx(dbh.db, 'session', [])).toBeUndefined()
 
       const rows = await dbh.db.select().from(pinTable)
       expect(rows.map((r) => r.id)).toEqual([seeded.id])
     })
 
     it('should be equivalent to purgeForEntityTx for a single id', async () => {
-      const target = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_1 })
-      const sibling = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_2 })
+      const target = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
+      const sibling = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_2 })
 
-      pinService.purgeForEntitiesTx(dbh.db, 'topic', [target.entityId])
+      pinService.purgeForEntitiesTx(dbh.db, 'session', [target.entityId])
 
       const rows = await dbh.db.select().from(pinTable)
       expect(rows.map((r) => r.id)).toEqual([sibling.id])
     })
 
     it('should bulk-delete only the listed ids and leave other entityTypes alone', async () => {
-      const a = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_1 })
-      const b = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_2 })
-      const c = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_3 })
-      const sameIdOtherType = pinService.pin({ entityType: 'assistant', entityId: ENTITY_ID_1 })
+      const a = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
+      const b = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_2 })
+      const c = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_3 })
+      const sameIdOtherType = pinService.pin({ entityType: 'agent', entityId: ENTITY_ID_1 })
 
-      pinService.purgeForEntitiesTx(dbh.db, 'topic', [a.entityId, b.entityId])
+      pinService.purgeForEntitiesTx(dbh.db, 'session', [a.entityId, b.entityId])
 
       const rows = await dbh.db.select().from(pinTable)
       const remainingIds = rows.map((r) => r.id).sort()
@@ -351,13 +351,13 @@ describe('PinService', () => {
     })
 
     it('should not mutate neighbor orderKeys for survivors within the same entityType', async () => {
-      const a = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_1 })
-      const b = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_2 })
-      const c = pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_3 })
+      const a = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
+      const b = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_2 })
+      const c = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_3 })
 
-      pinService.purgeForEntitiesTx(dbh.db, 'topic', [b.entityId])
+      pinService.purgeForEntitiesTx(dbh.db, 'session', [b.entityId])
 
-      const remaining = pinService.listByEntityType('topic')
+      const remaining = pinService.listByEntityType('session')
       expect(remaining.map((p) => p.id)).toEqual([a.id, c.id])
       expect(remaining[0].orderKey).toBe(a.orderKey)
       expect(remaining[1].orderKey).toBe(c.orderKey)

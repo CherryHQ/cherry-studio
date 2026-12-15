@@ -10,10 +10,11 @@ import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AssistantIconType } from '@shared/data/preference/preferenceTypes'
-import { DEFAULT_ASSISTANT_EMOJI } from '@shared/data/presets/defaultAssistant'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 
 import { buildResolvedResourceEntityMenuAction } from './resourceEntityActions'
+
+const DEFAULT_AGENT_EMOJI = '😀'
 
 export const RESOURCE_ICON_TYPE_OPTIONS: readonly AssistantIconType[] = ['emoji', 'model', 'none']
 
@@ -63,10 +64,7 @@ export function renderAgentEntityIcon(
       size={size}
       className="rounded-full object-cover"
       fallback={
-        <EmojiIcon
-          emoji={getAgentAvatarFromConfiguration(agent?.configuration) || DEFAULT_ASSISTANT_EMOJI}
-          size={size}
-        />
+        <EmojiIcon emoji={getAgentAvatarFromConfiguration(agent?.configuration) || DEFAULT_AGENT_EMOJI} size={size} />
       }
     />
   )

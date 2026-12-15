@@ -64,15 +64,12 @@ function notifyPinReadModelChange(pins: readonly Pin[], kind: 'membership' | 'or
     { endpoint: '/pins/:id', entityIds: pinIds }
   ]
 
-  for (const entityType of ['topic', 'session'] as const) {
-    const entityIds = [...new Set(pins.filter((pin) => pin.entityType === entityType).map((pin) => pin.entityId))]
-    if (entityIds.length === 0) continue
-
-    const endpoint = entityType === 'topic' ? '/topics' : '/agent-sessions'
+  const sessionIds = [...new Set(pins.filter((pin) => pin.entityType === 'session').map((pin) => pin.entityId))]
+  if (sessionIds.length > 0) {
     effects.push(
       kind === 'membership'
-        ? { endpoint, kind: 'membership', dimension: 'pinned', entityIds }
-        : { endpoint, kind: 'order', dimension: 'pinned', entityIds }
+        ? { endpoint: '/agent-sessions', kind: 'membership', dimension: 'pinned', entityIds: sessionIds }
+        : { endpoint: '/agent-sessions', kind: 'order', dimension: 'pinned', entityIds: sessionIds }
     )
   }
 

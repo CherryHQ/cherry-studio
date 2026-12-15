@@ -10,16 +10,9 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { appStateTable } from '@data/db/schemas/appState'
 import { artifactTable } from '@data/db/schemas/artifact'
 import { fileEntryTable } from '@data/db/schemas/file'
-import { messageTable } from '@data/db/schemas/message'
-import { topicTable } from '@data/db/schemas/topic'
 import type { DbOrTx } from '@data/db/types'
 import { isOutsidePath } from '@main/utils/file'
-import {
-  GENERATE_IMAGE_TOOL_NAME,
-  generateImageOutputItemSchema,
-  REPORT_ARTIFACTS_TOOL_NAME,
-  reportArtifactsInputSchema
-} from '@shared/ai/builtinTools'
+import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
 import {
   ARTIFACT_LIST_LIMIT,
   type ArtifactKind,
@@ -39,16 +32,10 @@ export interface ReportedAgentArtifact {
   size: number | null
 }
 
-export type ArtifactOwner = { agentId: string } | { assistantId: string }
+export type ArtifactOwner = { agentId: string }
 
 interface PastAgentReport extends ReportedAgentArtifact {
   sessionId: string
-  reportedAt: number
-}
-
-interface PastAssistantImage {
-  fileEntryId: string
-  topicId: string
   reportedAt: number
 }
 
@@ -89,20 +76,6 @@ function getArtifactKind(fileName: SQL): SQL<ArtifactKind> {
   END`
 }
 
-type StoredToolCall = { input?: unknown; output?: unknown }
-
-/** The successful calls of a tool in a stored message's parts; malformed parts are skipped. */
-function successfulToolCalls(data: unknown, isTool: (name: string) => boolean): StoredToolCall[] {
-  const parts = (data as { parts?: unknown } | null)?.parts
-  if (!Array.isArray(parts)) return []
-  return parts.filter((part) => {
-    const type = part?.type
-    if (typeof type !== 'string' || part.state !== 'output-available') return false
-    const name = type === 'dynamic-tool' ? part.toolName : type.startsWith('tool-') ? type.slice(5) : undefined
-    return typeof name === 'string' && isTool(name)
-  })
-}
-
 export class ArtifactService {
   private get db() {
     return application.get('DbService').getDb()
@@ -132,20 +105,17 @@ export class ArtifactService {
       ])
   }
 
-  /**
-   * Index files generated in an Assistant topic, owned by that topic. Topics that are not
-   * stored (temporary chats) or have no Assistant, and files that no longer exist, are skipped.
-   */
-  recordTopicFiles(topicId: string, fileEntryIds: readonly string[]): void {
+  /** Index files generated in an Agent session, owned by that session and agent. */
+  recordSessionFiles(sessionId: string, fileEntryIds: readonly string[]): void {
     if (!fileEntryIds.length) return
     const reportedAt = Date.now()
-    const assistantId = application.get('DbService').withWriteTx((tx) => {
-      const topic = tx
-        .select({ assistantId: topicTable.assistantId })
-        .from(topicTable)
-        .where(eq(topicTable.id, topicId))
+    const agentId = application.get('DbService').withWriteTx((tx) => {
+      const session = tx
+        .select({ agentId: agentSessionTable.agentId })
+        .from(agentSessionTable)
+        .where(eq(agentSessionTable.id, sessionId))
         .get()
-      if (!topic?.assistantId) return null
+      if (!session?.agentId) return null
       const files = tx
         .select({
           id: fileEntryTable.id,
@@ -154,22 +124,22 @@ export class ArtifactService {
           size: fileEntryTable.size
         })
         .from(fileEntryTable)
-        .where(inArray(fileEntryTable.id, [...fileEntryIds]))
+        .where(and(inArray(fileEntryTable.id, [...fileEntryIds]), isNull(fileEntryTable.deletedAt)))
         .all()
       if (!files.length) return null
       tx.insert(artifactTable)
         .values(
           files.map((file) => {
             const title = file.ext ? `${file.name}.${file.ext}` : file.name
-            return { topicId, reportedAt, fileEntryId: file.id, title, size: file.size }
+            return { agentId: session.agentId!, sessionId, reportedAt, fileEntryId: file.id, title, size: file.size }
           })
         )
         .run()
-      return topic.assistantId
+      return session.agentId
     })
-    if (assistantId)
+    if (agentId)
       notifyDataApiDataChange([
-        { endpoint: '/assistants/:id/artifacts', kind: 'membership', routeParams: { id: assistantId } }
+        { endpoint: '/agents/:agentId/artifacts', kind: 'membership', routeParams: { agentId } }
       ])
   }
 
@@ -183,7 +153,7 @@ export class ArtifactService {
     )
   }
 
-  commitPastOutputs(reports: readonly PastAgentReport[], images: readonly PastAssistantImage[]): void {
+  commitPastOutputs(reports: readonly PastAgentReport[]): void {
     const changed = application.get('DbService').withWriteTx((tx) => {
       if (this.hasBackfilledPastOutputsTx(tx)) return false
       for (const report of reports) {
@@ -196,7 +166,6 @@ export class ArtifactService {
           report.reportedAt
         )
       }
-      this.insertPastAssistantImagesTx(tx, images)
       tx.delete(appStateTable)
         .where(like(appStateTable.key, `${RELOCATED_PATH_PREFIX}%`))
         .run()
@@ -206,10 +175,7 @@ export class ArtifactService {
       return true
     })
     if (changed) {
-      notifyDataApiDataChange([
-        { endpoint: '/agents/:agentId/artifacts', kind: 'membership' },
-        { endpoint: '/assistants/:id/artifacts', kind: 'membership' }
-      ])
+      notifyDataApiDataChange([{ endpoint: '/agents/:agentId/artifacts', kind: 'membership' }])
     }
   }
 
@@ -346,95 +312,16 @@ export class ArtifactService {
     return [...reports.values()]
   }
 
-  /** Images from successful tool calls, including those in restorable topics. */
-  readPastAssistantImages(): PastAssistantImage[] {
-    const messages = this.db
-      .select({ topicId: topicTable.id, data: messageTable.data, createdAt: messageTable.createdAt })
-      .from(messageTable)
-      .innerJoin(topicTable, eq(topicTable.id, messageTable.topicId))
-      .where(
-        and(
-          isNotNull(topicTable.assistantId),
-          isNull(messageTable.deletedAt),
-          sql`${messageTable.data} LIKE ${`%${GENERATE_IMAGE_TOOL_NAME}%`}`
-        )
-      )
-      .all()
-    const images = new Map<string, PastAssistantImage>()
-    for (const message of messages) {
-      for (const call of successfulToolCalls(message.data, (name) => name === GENERATE_IMAGE_TOOL_NAME)) {
-        const output = Array.isArray(call.output) ? call.output : (call.output as { content?: unknown })?.content
-        if (!Array.isArray(output)) continue
-        for (const item of output) {
-          const image = generateImageOutputItemSchema.safeParse(item)
-          if (!image.success) continue
-          const key = `${message.topicId}\n${image.data.id}`
-          if ((images.get(key)?.reportedAt ?? -1) > message.createdAt) continue
-          images.set(key, { fileEntryId: image.data.id, topicId: message.topicId, reportedAt: message.createdAt })
-        }
-      }
-    }
-    return [...images.values()]
-  }
-
-  private insertPastAssistantImagesTx(tx: DbOrTx, images: readonly PastAssistantImage[]): void {
-    if (!images.length) return
-    const indexed = new Set(
-      tx
-        .select({ topicId: artifactTable.topicId, fileEntryId: artifactTable.fileEntryId })
-        .from(artifactTable)
-        .where(isNotNull(artifactTable.topicId))
-        .all()
-        .map((row) => `${row.topicId}\n${row.fileEntryId}`)
-    )
-    for (const image of images) {
-      if (indexed.has(`${image.topicId}\n${image.fileEntryId}`)) continue
-      const topic = tx
-        .select({ assistantId: topicTable.assistantId })
-        .from(topicTable)
-        .where(eq(topicTable.id, image.topicId))
-        .get()
-      if (!topic?.assistantId) continue
-      const file = tx
-        .select({ name: fileEntryTable.name, ext: fileEntryTable.ext, size: fileEntryTable.size })
-        .from(fileEntryTable)
-        .where(eq(fileEntryTable.id, image.fileEntryId))
-        .get()
-      if (!file) continue
-      const title = file.ext ? `${file.name}.${file.ext}` : file.name
-      tx.insert(artifactTable)
-        .values({ ...image, title, size: file.size })
-        .run()
-    }
-  }
-
-  /** Outputs from the owner's live sessions or topics, newest first, with the totals of every kind. */
+  /** Outputs from the owner's live sessions, newest first, with the totals of every kind. */
   list(owner: ArtifactOwner, query: ListArtifactsQuery = {}): ArtifactList {
-    const source =
-      'agentId' in owner
-        ? {
-            owned: and(eq(artifactTable.agentId, owner.agentId), eq(agentSessionTable.agentId, owner.agentId)),
-            table: agentSessionTable,
-            join: eq(agentSessionTable.id, artifactTable.sessionId),
-            live: isNull(agentSessionTable.deletedAt),
-            id: agentSessionTable.id,
-            name: agentSessionTable.name,
-            workspacePath: sql<
-              string | null
-            >`(SELECT ${agentWorkspaceTable.path} FROM ${agentWorkspaceTable} WHERE ${agentWorkspaceTable.id} = ${agentSessionTable.workspaceId})`
-          }
-        : {
-            owned: eq(topicTable.assistantId, owner.assistantId),
-            table: topicTable,
-            join: eq(topicTable.id, artifactTable.topicId),
-            // Drop outputs whose managed file is gone; the row has no FK so it cannot pin the file.
-            live: and(isNull(topicTable.deletedAt), isNotNull(fileEntryTable.id), isNull(fileEntryTable.deletedAt)),
-            id: topicTable.id,
-            name: topicTable.name,
-            workspacePath: sql<null>`NULL`
-          }
-    const where = (...extra: (SQL | undefined)[]) => and(source.owned, source.live, ...extra)
     const fileJoin = and(eq(fileEntryTable.id, artifactTable.fileEntryId), eq(fileEntryTable.origin, 'internal'))
+    const owned = and(eq(artifactTable.agentId, owner.agentId), eq(agentSessionTable.agentId, owner.agentId))
+    // Drop generated-file outputs whose managed file is gone (no FK), while retaining workspace paths.
+    const live = and(
+      isNull(agentSessionTable.deletedAt),
+      or(isNotNull(artifactTable.path), and(isNotNull(fileEntryTable.id), isNull(fileEntryTable.deletedAt)))
+    )
+    const where = (...extra: (SQL | undefined)[]) => and(owned, live, ...extra)
     const kind = getArtifactKind(
       sql`coalesce(${artifactTable.path}, ${fileEntryTable.name} || '.' || nullif(${fileEntryTable.ext}, ''), ${fileEntryTable.name})`
     )
@@ -443,12 +330,14 @@ export class ArtifactService {
       .select({
         artifact: artifactTable,
         kind,
-        sourceId: source.id,
-        sourceName: source.name,
-        workspacePath: source.workspacePath
+        sourceId: agentSessionTable.id,
+        sourceName: agentSessionTable.name,
+        workspacePath: sql<
+          string | null
+        >`(SELECT ${agentWorkspaceTable.path} FROM ${agentWorkspaceTable} WHERE ${agentWorkspaceTable.id} = ${agentSessionTable.workspaceId})`
       })
       .from(artifactTable)
-      .innerJoin(source.table, source.join)
+      .innerJoin(agentSessionTable, eq(agentSessionTable.id, artifactTable.sessionId))
       .leftJoin(fileEntryTable, fileJoin)
       .where(where(query.kind ? eq(kind, query.kind) : undefined))
       .orderBy(desc(artifactTable.reportedAt), desc(sql`${artifactTable}.rowid`))
@@ -457,7 +346,7 @@ export class ArtifactService {
     const totals = this.db
       .select({ kind, count: count() })
       .from(artifactTable)
-      .innerJoin(source.table, source.join)
+      .innerJoin(agentSessionTable, eq(agentSessionTable.id, artifactTable.sessionId))
       .leftJoin(fileEntryTable, fileJoin)
       .where(where())
       .groupBy(kind)
