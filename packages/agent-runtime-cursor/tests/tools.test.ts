@@ -120,5 +120,15 @@ describe('@cherrystudio/agent-runtime-cursor/tools', () => {
         }
       ]
     })
+
+    expect(
+      projectCursorToolCall({
+        type: 'edit',
+        args: { path: '/repo/src/a.ts' }
+      })
+    ).toMatchObject({
+      kind: 'edit',
+      filePath: '/repo/src/a.ts'
+    })
   })
 })

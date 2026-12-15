@@ -148,8 +148,8 @@ describe('@cherrystudio/agent-runtime-acp/tools', () => {
     ])
   })
 
-  it('splits multi-@@ unified diff blocks and multiple same-file ACP diffs into multi_edit', () => {
-    const multiUnified = [
+  it('preserves new-file ACP diff blocks verbatim as writes without regex-splitting @@ headers, and combines multiple same-file diffs into multi_edit', () => {
+    const literalFileContentWithDiffText = [
       '@@ -1,2 +1,2 @@',
       '-const a = 1',
       '+const a = 2',
@@ -162,28 +162,15 @@ describe('@cherrystudio/agent-runtime-acp/tools', () => {
 
     expect(
       projectAcpToolCall({
-        title: 'Edit file',
+        title: 'Create diff fixture',
         name: 'Edit',
         kind: 'edit',
-        content: [{ type: 'diff', path: '/repo/a.ts', newText: multiUnified }]
+        content: [{ type: 'diff', path: '/repo/a.ts', oldText: null, newText: literalFileContentWithDiffText }]
       })
     ).toMatchObject({
-      kind: 'multi_edit',
+      kind: 'write',
       filePath: '/repo/a.ts',
-      edits: [
-        {
-          oldString: 'const a = 1\nexport { a }',
-          newString: 'const a = 2\nexport { a }',
-          oldStartLine: 1,
-          newStartLine: 1
-        },
-        {
-          oldString: 'const b = 1\nexport { b }',
-          newString: 'const b = 2\nexport { b }',
-          oldStartLine: 12,
-          newStartLine: 12
-        }
-      ]
+      content: literalFileContentWithDiffText
     })
 
     expect(

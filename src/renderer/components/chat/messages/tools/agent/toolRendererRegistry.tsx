@@ -1,4 +1,4 @@
-import { type CanonicalToolCall, normalizeToolDiffHunks } from '@cherrystudio/agent-runtime/tools'
+import { type CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import { isPlainRecord } from '@shared/utils/type'
 
 import { getCanonicalCoreDisplayToolName } from '../model/projectToolCall'
@@ -122,18 +122,20 @@ export function resolveCanonicalToolPresentation(
         options.hasError
       )
     case 'edit': {
-      const normalizedHunks =
+      const hunks =
         canonical.oldString === undefined && canonical.newString === undefined && canonical.hunks?.length
-          ? canonical.hunks.flatMap((h) => normalizeToolDiffHunks(h))
+          ? canonical.hunks
           : null
-      if (normalizedHunks && normalizedHunks.length > 1) {
+      if (hunks && hunks.length > 1) {
         return resolveAgentToolPresentation(
           AgentToolsType.MultiEdit,
           {
             file_path: canonical.filePath ?? '',
-            edits: normalizedHunks.map((entry) => ({
+            edits: hunks.map((entry) => ({
               old_string: entry.oldString ?? '',
               new_string: entry.newString,
+              ...(entry.oldStartLine !== undefined && { old_start_line: entry.oldStartLine }),
+              ...(entry.newStartLine !== undefined && { new_start_line: entry.newStartLine }),
               replace_all: canonical.replaceAll
             }))
           },
@@ -141,13 +143,17 @@ export function resolveCanonicalToolPresentation(
           options.hasError
         )
       }
-      const single = normalizedHunks?.[0]
+      const single = hunks?.[0]
+      const oldStartLine = single ? single.oldStartLine : canonical.oldStartLine
+      const newStartLine = single ? single.newStartLine : canonical.newStartLine
       return resolveAgentToolPresentation(
         AgentToolsType.Edit,
         {
           file_path: canonical.filePath ?? '',
           old_string: single ? (single.oldString ?? '') : (canonical.oldString ?? ''),
           new_string: single ? single.newString : (canonical.newString ?? ''),
+          ...(oldStartLine !== undefined && { old_start_line: oldStartLine }),
+          ...(newStartLine !== undefined && { new_start_line: newStartLine }),
           replace_all: canonical.replaceAll
         },
         effectiveOutput as ToolOutputMap['Edit'],
@@ -162,6 +168,8 @@ export function resolveCanonicalToolPresentation(
           edits: canonical.edits.map((entry) => ({
             old_string: entry.oldString,
             new_string: entry.newString,
+            ...(entry.oldStartLine !== undefined && { old_start_line: entry.oldStartLine }),
+            ...(entry.newStartLine !== undefined && { new_start_line: entry.newStartLine }),
             replace_all: entry.replaceAll
           }))
         },

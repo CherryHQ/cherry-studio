@@ -11,8 +11,6 @@ import {
   getCanonicalDiffBlocks,
   isAgentDiffToolPart,
   normalizeDiffDisplayPath,
-  normalizeToolDiffHunk,
-  normalizeToolDiffHunks,
   reconstructScopedFileContents,
   SESSION_ALL_SCOPE_ID,
   TOOL_CALL_SCOPE_PREFIX,
@@ -290,24 +288,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
     })
   })
 
-  it('extracts ACP generic/custom fallback diff blocks and Cursor unified-diff hunks', () => {
-    const unifiedDiff = [
-      '--- a/src/cursor.ts',
-      '+++ b/src/cursor.ts',
-      '@@ -1,3 +1,3 @@',
-      ' const keep = true',
-      '-const retries = 1',
-      '+const retries = 3',
-      ' export { keep, retries }'
-    ].join('\n')
-
-    expect(normalizeToolDiffHunk({ newString: unifiedDiff })).toEqual({
-      oldString: 'const keep = true\nconst retries = 1\nexport { keep, retries }',
-      newString: 'const keep = true\nconst retries = 3\nexport { keep, retries }',
-      oldStartLine: 1,
-      newStartLine: 1
-    })
-
+  it('extracts structured Cursor edit hunks and ACP custom fallback diff blocks with line offsets', () => {
     const cursorPart = makeToolPart({
       toolCallId: 'tc-cursor',
       toolName: 'Edit',
@@ -315,7 +296,10 @@ describe('buildAgentSessionTurnDiffModel', () => {
       canonicalTool: {
         kind: 'edit',
         filePath: '/ws/src/cursor.ts',
-        hunks: [{ newString: unifiedDiff }]
+        oldString: 'const keep = true\nconst retries = 1\nexport { keep, retries }',
+        newString: 'const keep = true\nconst retries = 3\nexport { keep, retries }',
+        oldStartLine: 10,
+        newStartLine: 10
       }
     })
     const customFallbackPart = makeToolPart({
@@ -329,7 +313,17 @@ describe('buildAgentSessionTurnDiffModel', () => {
         fallback: {
           kind: 'generic',
           title: 'Patch',
-          blocks: [{ type: 'diff', path: '/ws/src/acp.ts', oldText: 'a', newText: 'b' }]
+          blocks: [
+            {
+              type: 'diff',
+              path: '/ws/src/acp.ts',
+              oldText: '',
+              newText: 'added line',
+              oldStartLine: 1,
+              newStartLine: 1
+            },
+            { type: 'diff', path: '/ws/src/acp.ts', oldText: 'a', newText: 'b', oldStartLine: 20, newStartLine: 21 }
+          ]
         }
       }
     })
@@ -345,7 +339,19 @@ describe('buildAgentSessionTurnDiffModel', () => {
     )
     expect(model.sessionFiles).toEqual([
       expect.objectContaining({ path: 'src/cursor.ts', kind: 'modified', additions: 1, deletions: 1 }),
-      expect.objectContaining({ path: 'src/acp.ts', kind: 'modified', additions: 1, deletions: 1 })
+      expect.objectContaining({ path: 'src/acp.ts', kind: 'modified', additions: 2, deletions: 1 })
+    ])
+    expect(model.sessionFileHunks.get('src/cursor.ts')).toEqual([
+      {
+        oldString: 'const keep = true\nconst retries = 1\nexport { keep, retries }',
+        newString: 'const keep = true\nconst retries = 3\nexport { keep, retries }',
+        oldStartLine: 10,
+        newStartLine: 10
+      }
+    ])
+    expect(model.sessionFileHunks.get('src/acp.ts')).toEqual([
+      { oldString: '', newString: 'added line', oldStartLine: 1, newStartLine: 1 },
+      { oldString: 'a', newString: 'b', oldStartLine: 20, newStartLine: 21 }
     ])
   })
 
@@ -378,39 +384,39 @@ describe('buildAgentSessionTurnDiffModel', () => {
     ])
   })
 
-  it('splits multi-@@ unified diff strings into separate DiffFileHunk entries', () => {
-    const multiUnified = [
-      '--- a/src/math.ts',
-      '+++ b/src/math.ts',
-      '@@ -1,3 +1,3 @@',
-      ' export function add(a: number, b: number) {',
-      '-  return a + b',
-      '+  return Number(a) + Number(b)',
-      ' }',
-      '@@ -18,2 +18,6 @@',
-      ' export function subtract(a: number, b: number) {',
-      '   return a - b',
-      ' }',
-      '+export function multiply(a: number, b: number) {',
-      '+  return a * b',
-      '+}'
-    ].join('\n')
+  it('preserves literal @@ unified-diff syntax inside write content and edit snippets without regex splitting', () => {
+    const literalPatchFixture = ['@@ -1,2 +1,2 @@', '-const a = 1', '+const a = 2', ' export { a }'].join('\n')
+    const writeFixturePart = makeToolPart({
+      toolCallId: 'tc-write-diff-fixture',
+      toolName: 'Write',
+      input: {},
+      canonicalTool: {
+        kind: 'write',
+        filePath: '/ws/src/diff.fixture.ts',
+        content: literalPatchFixture
+      }
+    })
+    const editFixturePart = makeToolPart({
+      toolCallId: 'tc-edit-diff-fixture',
+      toolName: 'Edit',
+      input: {},
+      canonicalTool: {
+        kind: 'edit',
+        filePath: '/ws/src/other.ts',
+        newString: literalPatchFixture
+      }
+    })
 
-    const hunks = normalizeToolDiffHunks({ newString: multiUnified })
-    expect(hunks).toHaveLength(2)
-    expect(hunks[0]).toEqual({
-      oldString: 'export function add(a: number, b: number) {\n  return a + b\n}',
-      newString: 'export function add(a: number, b: number) {\n  return Number(a) + Number(b)\n}',
-      oldStartLine: 1,
-      newStartLine: 1
-    })
-    expect(hunks[1]).toEqual({
-      oldString: 'export function subtract(a: number, b: number) {\n  return a - b\n}',
-      newString:
-        'export function subtract(a: number, b: number) {\n  return a - b\n}\nexport function multiply(a: number, b: number) {\n  return a * b\n}',
-      oldStartLine: 18,
-      newStartLine: 18
-    })
+    const model = buildAgentSessionTurnDiffModel(
+      [makeMessage('a-lit', 'assistant', [writeFixturePart, editFixturePart])],
+      {},
+      '/ws'
+    )
+
+    expect(model.sessionFileHunks.get('src/diff.fixture.ts')).toEqual([
+      { oldString: '', newString: literalPatchFixture, newStartLine: 1 }
+    ])
+    expect(model.sessionFileHunks.get('src/other.ts')).toEqual([{ oldString: '', newString: literalPatchFixture }])
   })
 
   it('reconstructs scoped full-file contents across single, multi-hunk, turn, tool-call, and write steps', async () => {

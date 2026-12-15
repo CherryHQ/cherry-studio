@@ -1,10 +1,6 @@
 import { isToolUIPart } from 'ai'
 
-import {
-  type CanonicalToolCall,
-  normalizeToolDiffHunks,
-  type ToolContentBlock
-} from '@cherrystudio/agent-runtime/tools'
+import { type CanonicalToolCall, type ToolContentBlock } from '@cherrystudio/agent-runtime/tools'
 import type {
   AgentDiffSourceContext,
   AgentDiffSourceContribution,
@@ -179,16 +175,18 @@ interface ExtractedEditPayload {
   hunks: DiffFileHunk[]
 }
 
-export { normalizeToolDiffHunks }
-
-/** Converts a single Cursor/patch-style unified diff string into an `oldString`/`newString` pair. */
-export function normalizeToolDiffHunk(hunk: {
+function toDiffHunk(hunk: {
   oldString?: string
   newString?: string
   oldStartLine?: number
   newStartLine?: number
 }): DiffFileHunk {
-  return normalizeToolDiffHunks(hunk)[0] ?? { oldString: '', newString: '' }
+  return {
+    oldString: hunk.oldString ?? '',
+    newString: hunk.newString ?? '',
+    ...(hunk.oldStartLine !== undefined && hunk.oldStartLine >= 1 && { oldStartLine: hunk.oldStartLine }),
+    ...(hunk.newStartLine !== undefined && hunk.newStartLine >= 1 && { newStartLine: hunk.newStartLine })
+  }
 }
 
 export function getCanonicalDiffBlocks(
@@ -202,14 +200,6 @@ export function getCanonicalDiffBlocks(
   )
 }
 
-function inferBlockChangeKind(hunk: DiffFileHunk): DiffFileChangeKind {
-  const oldLen = (hunk.oldString ?? '').length
-  const newLen = (hunk.newString ?? '').length
-  if (oldLen > 0 && newLen === 0) return 'deleted'
-  if (oldLen === 0 && newLen > 0) return 'added'
-  return 'modified'
-}
-
 function collectLegacyEditsArray(edits: readonly unknown[]): DiffFileHunk[] {
   const hunks: DiffFileHunk[] = []
   for (const item of edits) {
@@ -218,7 +208,7 @@ function collectLegacyEditsArray(edits: readonly unknown[]): DiffFileHunk[] {
     const newRaw = item.new_string ?? item.newText
     if (oldRaw === undefined && newRaw === undefined) continue
     hunks.push(
-      ...normalizeToolDiffHunks({
+      toDiffHunk({
         oldString: typeof oldRaw === 'string' ? oldRaw : undefined,
         newString: typeof newRaw === 'string' ? newRaw : ''
       })
@@ -234,8 +224,8 @@ function extractEditPayloads(view: ToolCallView): ExtractedEditPayload[] {
       const filePath = canonical.filePath?.trim()
       if (!filePath) return []
       const hunks: DiffFileHunk[] = canonical.hunks?.length
-        ? canonical.hunks.flatMap((h) =>
-            normalizeToolDiffHunks({
+        ? canonical.hunks.map((h) =>
+            toDiffHunk({
               oldString: h.oldString,
               newString: h.newString,
               oldStartLine: h.oldStartLine,
@@ -243,20 +233,22 @@ function extractEditPayloads(view: ToolCallView): ExtractedEditPayload[] {
             })
           )
         : canonical.oldString !== undefined || canonical.newString !== undefined
-          ? normalizeToolDiffHunks({
-              oldString: canonical.oldString,
-              newString: canonical.newString,
-              oldStartLine: canonical.oldStartLine,
-              newStartLine: canonical.newStartLine
-            })
+          ? [
+              toDiffHunk({
+                oldString: canonical.oldString,
+                newString: canonical.newString,
+                oldStartLine: canonical.oldStartLine,
+                newStartLine: canonical.newStartLine
+              })
+            ]
           : []
       return hunks.length ? [{ filePath, changeKind: 'modified', hunks }] : []
     }
     if (canonical.kind === 'multi_edit') {
       const filePath = canonical.filePath?.trim()
       if (!filePath) return []
-      const hunks = canonical.edits.flatMap((entry) =>
-        normalizeToolDiffHunks({
+      const hunks = canonical.edits.map((entry) =>
+        toDiffHunk({
           oldString: entry.oldString,
           newString: entry.newString,
           oldStartLine: entry.oldStartLine,
@@ -278,22 +270,26 @@ function extractEditPayloads(view: ToolCallView): ExtractedEditPayload[] {
     }
     const diffBlocks = getCanonicalDiffBlocks(canonical)
     if (diffBlocks.length === 0) return []
-    return diffBlocks.map((block) => {
-      const hunks = normalizeToolDiffHunks({
-        oldString: block.oldText ?? undefined,
-        newString: block.newText,
-        oldStartLine: block.oldStartLine,
-        newStartLine: block.newStartLine
-      })
-      const combined: DiffFileHunk = {
-        oldString: hunks.map((h) => h.oldString ?? '').join('\n'),
-        newString: hunks.map((h) => h.newString ?? '').join('\n')
-      }
-      return {
-        filePath: block.path.trim(),
-        changeKind: inferBlockChangeKind(combined),
-        hunks
-      }
+    const blocksByPath = new Map<string, Extract<ToolContentBlock, { type: 'diff' }>[]>()
+    for (const block of diffBlocks) {
+      const targetPath = block.path.trim()
+      const group = blocksByPath.get(targetPath)
+      if (group) group.push(block)
+      else blocksByPath.set(targetPath, [block])
+    }
+    return [...blocksByPath.entries()].map(([filePath, blocks]) => {
+      const hunks = blocks.map((block) =>
+        toDiffHunk({
+          oldString: block.oldText ?? undefined,
+          newString: block.newText,
+          oldStartLine: block.oldStartLine,
+          newStartLine: block.newStartLine
+        })
+      )
+      const isAdded = hunks.every((h) => (h.oldString ?? '').length === 0 && (h.newString ?? '').length > 0)
+      const isDeleted = hunks.every((h) => (h.oldString ?? '').length > 0 && (h.newString ?? '').length === 0)
+      const changeKind: DiffFileChangeKind = isAdded ? 'added' : isDeleted ? 'deleted' : 'modified'
+      return { filePath, changeKind, hunks }
     })
   }
 
@@ -319,10 +315,12 @@ function extractEditPayloads(view: ToolCallView): ExtractedEditPayload[] {
       {
         filePath,
         changeKind: 'modified',
-        hunks: normalizeToolDiffHunks({
-          oldString: typeof oldRaw === 'string' ? oldRaw : undefined,
-          newString: typeof newRaw === 'string' ? newRaw : ''
-        })
+        hunks: [
+          toDiffHunk({
+            oldString: typeof oldRaw === 'string' ? oldRaw : undefined,
+            newString: typeof newRaw === 'string' ? newRaw : ''
+          })
+        ]
       }
     ]
   }

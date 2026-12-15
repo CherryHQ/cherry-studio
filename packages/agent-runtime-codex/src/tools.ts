@@ -1,4 +1,4 @@
-import { isPlainRecord, nonEmptyString, parseUnifiedDiffHunks } from '@cherrystudio/agent-runtime/tools'
+import { isPlainRecord, nonEmptyString } from '@cherrystudio/agent-runtime/tools'
 import type {
   CanonicalToolCall,
   GenericToolCall,
@@ -59,19 +59,82 @@ function mapCodexStatus(status: unknown, complete?: boolean, failed?: boolean): 
   return 'in_progress'
 }
 
-function codexFileChangeDiffHunks(
-  diff: string,
+const CODEX_UNIFIED_DIFF_HUNK_LINE_RE = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/
+const CODEX_UNIFIED_DIFF_HEADER_RE = new RegExp(CODEX_UNIFIED_DIFF_HUNK_LINE_RE.source, 'm')
+
+type CodexParsedDiffHunk = {
+  oldText?: string
+  newText: string
+  oldStartLine?: number
+  newStartLine?: number
+}
+
+function buildCodexDiffHunk(
+  current: { oldLines: string[]; newLines: string[]; oldStartLine?: number; newStartLine?: number },
   kind: PatchChangeKind['type']
-): Array<{ oldText?: string; newText: string; oldStartLine?: number; newStartLine?: number }> {
-  const parsed = parseUnifiedDiffHunks(diff)
-  if (parsed) {
-    return parsed.map((hunk) => ({
-      ...(hunk.oldString !== undefined && hunk.oldString.length > 0 && { oldText: hunk.oldString }),
-      newText: kind === 'delete' ? '' : hunk.newString,
-      ...(hunk.oldStartLine !== undefined && { oldStartLine: hunk.oldStartLine }),
-      ...(kind !== 'delete' && hunk.newStartLine !== undefined && { newStartLine: hunk.newStartLine })
-    }))
+): CodexParsedDiffHunk {
+  const oldText = current.oldLines.join('\n')
+  return {
+    ...(oldText.length > 0 && { oldText }),
+    newText: kind === 'delete' ? '' : current.newLines.join('\n'),
+    ...(current.oldStartLine !== undefined && { oldStartLine: current.oldStartLine }),
+    ...(kind !== 'delete' && current.newStartLine !== undefined && { newStartLine: current.newStartLine })
   }
+}
+
+function parseCodexUnifiedDiff(diffText: string, kind: PatchChangeKind['type']): CodexParsedDiffHunk[] | null {
+  if (!CODEX_UNIFIED_DIFF_HEADER_RE.test(diffText)) return null
+  const lines = diffText.split(/\r?\n/)
+  const hunks: CodexParsedDiffHunk[] = []
+  let current: { oldLines: string[]; newLines: string[]; oldStartLine?: number; newStartLine?: number } | null = null
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const headerMatch = CODEX_UNIFIED_DIFF_HUNK_LINE_RE.exec(line)
+    if (headerMatch) {
+      if (current) hunks.push(buildCodexDiffHunk(current, kind))
+      const oldStart = Number.parseInt(headerMatch[1], 10)
+      const newStart = Number.parseInt(headerMatch[2], 10)
+      current = {
+        oldLines: [],
+        newLines: [],
+        ...(oldStart >= 1 && { oldStartLine: oldStart }),
+        ...(newStart >= 1 && { newStartLine: newStart })
+      }
+      continue
+    }
+    if (!current) continue
+    if (i === lines.length - 1 && line === '') continue
+    if (
+      line.startsWith('diff --git ') ||
+      line.startsWith('index ') ||
+      line.startsWith('--- ') ||
+      line.startsWith('+++ ') ||
+      line === '\\ No newline at end of file'
+    ) {
+      continue
+    }
+    if (line.startsWith('-')) {
+      current.oldLines.push(line.slice(1))
+    } else if (line.startsWith('+')) {
+      current.newLines.push(line.slice(1))
+    } else if (line.startsWith(' ')) {
+      const text = line.slice(1)
+      current.oldLines.push(text)
+      current.newLines.push(text)
+    } else {
+      current.oldLines.push(line)
+      current.newLines.push(line)
+    }
+  }
+
+  if (current) hunks.push(buildCodexDiffHunk(current, kind))
+  return hunks.length > 0 ? hunks : null
+}
+
+function codexFileChangeDiffHunks(diff: string, kind: PatchChangeKind['type']): CodexParsedDiffHunk[] {
+  const parsed = parseCodexUnifiedDiff(diff, kind)
+  if (parsed) return parsed
   if (kind === 'delete') return [{ oldText: diff, newText: '', oldStartLine: 1 }]
   if (kind === 'add') return [{ newText: diff, newStartLine: 1 }]
   return [{ newText: diff }]

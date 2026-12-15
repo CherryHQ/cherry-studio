@@ -5,8 +5,6 @@ import {
   extractCanonicalWrittenPaths,
   formatShellCommandArgv,
   getCanonicalToolDisplayTitle,
-  normalizeToolDiffHunks,
-  parseUnifiedDiffHunks,
   patchCanonicalTerminalDelta,
   stripCanonicalToolOutput,
   ToolApprovalPromptSchema
@@ -224,73 +222,56 @@ describe('@cherrystudio/agent-runtime/tools', () => {
     )
   })
 
-  it('parses single and multi-@@ unified diff hunks and normalizes raw hunks cleanly', () => {
-    expect(parseUnifiedDiffHunks('plain text without diff headers')).toBeNull()
+  it('validates optional positive integer hunk line offsets on edit, multi_edit, and diff blocks', () => {
+    expect(
+      CanonicalToolCallSchema.parse({
+        kind: 'edit',
+        filePath: '/repo/a.ts',
+        oldString: 'const x = 1',
+        newString: 'const x = 2',
+        oldStartLine: 10,
+        newStartLine: 12
+      })
+    ).toMatchObject({ kind: 'edit', oldStartLine: 10, newStartLine: 12 })
 
-    const single = [
-      'diff --git a/src/a.ts b/src/a.ts',
-      'index 1111111..2222222 100644',
-      '--- a/src/a.ts',
-      '+++ b/src/a.ts',
-      '@@ -1,3 +1,3 @@',
-      ' const keep = true',
-      '-const x = 1',
-      '+const x = 2',
-      '\\ No newline at end of file'
-    ].join('\n')
-    expect(parseUnifiedDiffHunks(single)).toEqual([
-      {
-        oldString: 'const keep = true\nconst x = 1',
-        newString: 'const keep = true\nconst x = 2',
-        oldStartLine: 1,
-        newStartLine: 1
-      }
-    ])
+    expect(
+      CanonicalToolCallSchema.parse({
+        kind: 'multi_edit',
+        filePath: '/repo/a.ts',
+        edits: [{ oldString: 'a', newString: 'b', oldStartLine: 3, newStartLine: 4 }]
+      })
+    ).toMatchObject({
+      kind: 'multi_edit',
+      edits: [{ oldString: 'a', newString: 'b', oldStartLine: 3, newStartLine: 4 }]
+    })
 
-    const addedFile = ['@@ -0,0 +1,2 @@', '+line 1', '+line 2'].join('\n')
-    expect(parseUnifiedDiffHunks(addedFile)).toEqual([
-      {
-        oldString: '',
-        newString: 'line 1\nline 2',
-        newStartLine: 1
-      }
-    ])
+    expect(
+      CanonicalToolCallSchema.parse({
+        kind: 'generic',
+        title: 'Patch',
+        blocks: [{ type: 'diff', path: '/repo/a.ts', oldText: 'a', newText: 'b', oldStartLine: 5, newStartLine: 6 }]
+      })
+    ).toMatchObject({
+      kind: 'generic',
+      blocks: [{ type: 'diff', path: '/repo/a.ts', oldStartLine: 5, newStartLine: 6 }]
+    })
 
-    const multi = [
-      '--- a/src/math.ts',
-      '+++ b/src/math.ts',
-      '@@ -1,3 +1,4 @@',
-      '+/** Adds two numbers. */',
-      ' export function add(a: number, b: number) {',
-      '   return a + b',
-      ' }',
-      '@@ -20,2 +21,5 @@',
-      ' export function subtract(a: number, b: number) {',
-      '   return a - b',
-      ' }',
-      '+export function multiply(a: number, b: number) {',
-      '+  return a * b',
-      '+}'
-    ].join('\n')
+    expect(() =>
+      CanonicalToolCallSchema.parse({
+        kind: 'edit',
+        filePath: '/repo/a.ts',
+        oldString: 'a',
+        newString: 'b',
+        oldStartLine: 0
+      })
+    ).toThrow()
 
-    expect(normalizeToolDiffHunks({ newString: multi })).toEqual([
-      {
-        oldString: 'export function add(a: number, b: number) {\n  return a + b\n}',
-        newString: '/** Adds two numbers. */\nexport function add(a: number, b: number) {\n  return a + b\n}',
-        oldStartLine: 1,
-        newStartLine: 1
-      },
-      {
-        oldString: 'export function subtract(a: number, b: number) {\n  return a - b\n}',
-        newString:
-          'export function subtract(a: number, b: number) {\n  return a - b\n}\nexport function multiply(a: number, b: number) {\n  return a * b\n}',
-        oldStartLine: 20,
-        newStartLine: 21
-      }
-    ])
-
-    expect(normalizeToolDiffHunks({ oldString: 'raw old', newString: '@@ -1 +1 @@\n-a\n+b' })).toEqual([
-      { oldString: 'raw old', newString: '@@ -1 +1 @@\n-a\n+b' }
-    ])
+    expect(() =>
+      CanonicalToolCallSchema.parse({
+        kind: 'multi_edit',
+        filePath: '/repo/a.ts',
+        edits: [{ oldString: 'a', newString: 'b', newStartLine: -1 }]
+      })
+    ).toThrow()
   })
 })

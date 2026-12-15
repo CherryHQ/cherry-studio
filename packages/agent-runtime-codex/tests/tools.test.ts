@@ -187,7 +187,7 @@ describe('@cherrystudio/agent-runtime-codex/tools', () => {
     expect(deleteOnly).toMatchObject({
       kind: 'generic',
       writtenPaths: [],
-      blocks: [{ type: 'diff', path: 'src/legacy.ts', oldText: 'line 1\nline 2', newText: '' }]
+      blocks: [{ type: 'diff', path: 'src/legacy.ts', oldText: 'line 1\nline 2', newText: '', oldStartLine: 1 }]
     })
     expect(extractCanonicalWrittenPaths(deleteOnly!)).toEqual([])
 
