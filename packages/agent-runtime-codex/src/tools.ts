@@ -1,4 +1,4 @@
-import { isPlainRecord, nonEmptyString } from '@cherrystudio/agent-runtime/tools'
+import { isPlainRecord, nonEmptyString, parseUnifiedDiffHunks } from '@cherrystudio/agent-runtime/tools'
 import type {
   CanonicalToolCall,
   GenericToolCall,
@@ -59,40 +59,19 @@ function mapCodexStatus(status: unknown, complete?: boolean, failed?: boolean): 
   return 'in_progress'
 }
 
-function codexFileChangeDiffContent(
+function codexFileChangeDiffHunks(
   diff: string,
   kind: PatchChangeKind['type']
-): { oldText?: string; newText: string } {
-  if (/^@@ /m.test(diff)) {
-    const lines = diff.split(/\r?\n/)
-    const start = lines.findIndex((line) => line.startsWith('@@ '))
-    const oldLines: string[] = []
-    const newLines: string[] = []
-    for (let i = start; i < lines.length; i++) {
-      const line = lines[i]
-      if (line.startsWith('@@ ') || line === '\\ No newline at end of file') {
-        continue
-      }
-      if (line.startsWith('-')) {
-        oldLines.push(line.slice(1))
-      } else if (line.startsWith('+')) {
-        newLines.push(line.slice(1))
-      } else if (line.startsWith(' ')) {
-        const text = line.slice(1)
-        oldLines.push(text)
-        newLines.push(text)
-      } else {
-        oldLines.push(line)
-        newLines.push(line)
-      }
-    }
-    return {
-      ...(oldLines.length > 0 && { oldText: oldLines.join('\n') }),
-      newText: kind === 'delete' ? '' : newLines.join('\n')
-    }
+): Array<{ oldText?: string; newText: string }> {
+  const parsed = parseUnifiedDiffHunks(diff)
+  if (parsed) {
+    return parsed.map((hunk) => ({
+      ...(hunk.oldString !== undefined && hunk.oldString.length > 0 && { oldText: hunk.oldString }),
+      newText: kind === 'delete' ? '' : hunk.newString
+    }))
   }
-  if (kind === 'delete') return { oldText: diff, newText: '' }
-  return { newText: diff }
+  if (kind === 'delete') return [{ oldText: diff, newText: '' }]
+  return [{ newText: diff }]
 }
 
 function formatCommandExecution(
@@ -209,8 +188,7 @@ function formatFileChange(
   const parsedChanges: Array<{
     path: string
     kind: PatchChangeKind['type']
-    oldText?: string
-    newText: string
+    hunks: Array<{ oldText?: string; newText: string }>
     hasDiff: boolean
   }> = []
 
@@ -218,8 +196,8 @@ function formatFileChange(
     const filePath = nonEmptyString(change.path)
     if (!filePath) continue
     const hasDiff = change.diff.length > 0
-    const diff = hasDiff ? codexFileChangeDiffContent(change.diff, change.kind.type) : { newText: '' }
-    parsedChanges.push({ path: filePath, kind: change.kind.type, ...diff, hasDiff })
+    const hunks = hasDiff ? codexFileChangeDiffHunks(change.diff, change.kind.type) : [{ newText: '' }]
+    parsedChanges.push({ path: filePath, kind: change.kind.type, hunks, hasDiff })
   }
 
   if (parsedChanges.length === 1) {
@@ -231,32 +209,47 @@ function formatFileChange(
         title: only.path,
         status,
         filePath: only.path,
-        ...(only.hasDiff && { content: only.newText })
+        ...(only.hasDiff && { content: only.hunks.map((h) => h.newText).join('\n') })
       }
     }
     if (only.kind === 'update' && only.hasDiff) {
+      if (only.hunks.length > 1) {
+        return {
+          kind: 'multi_edit',
+          rawName: 'fileChange',
+          title: only.path,
+          status,
+          filePath: only.path,
+          edits: only.hunks.map((h) => ({
+            oldString: h.oldText ?? '',
+            newString: h.newText
+          }))
+        }
+      }
       return {
         kind: 'edit',
         rawName: 'fileChange',
         title: only.path,
         status,
         filePath: only.path,
-        oldString: only.oldText ?? '',
-        newString: only.newText
+        oldString: only.hunks[0]?.oldText ?? '',
+        newString: only.hunks[0]?.newText ?? ''
       }
     }
   }
 
-  const locations = parsedChanges.map((change) => ({ path: change.path }))
-  const writtenPaths = parsedChanges.filter((c) => c.kind !== 'delete').map((c) => c.path)
+  const locations = Array.from(new Set(parsedChanges.map((change) => change.path))).map((p) => ({ path: p }))
+  const writtenPaths = Array.from(new Set(parsedChanges.filter((c) => c.kind !== 'delete').map((c) => c.path)))
   const blocks: ToolContentBlock[] = parsedChanges
     .filter((change) => change.hasDiff)
-    .map((change) => ({
-      type: 'diff',
-      path: change.path,
-      ...(change.oldText !== undefined && { oldText: change.oldText }),
-      newText: change.newText
-    }))
+    .flatMap((change) =>
+      change.hunks.map((hunk) => ({
+        type: 'diff' as const,
+        path: change.path,
+        ...(hunk.oldText !== undefined && { oldText: hunk.oldText }),
+        newText: hunk.newText
+      }))
+    )
   const isDeleteOnly = parsedChanges.length > 0 && parsedChanges.every((c) => c.kind === 'delete')
 
   return {

@@ -147,4 +147,52 @@ describe('@cherrystudio/agent-runtime-acp/tools', () => {
       { content: 'Summarize', status: 'completed', priority: 'high' }
     ])
   })
+
+  it('splits multi-@@ unified diff blocks and multiple same-file ACP diffs into multi_edit', () => {
+    const multiUnified = [
+      '@@ -1,2 +1,2 @@',
+      '-const a = 1',
+      '+const a = 2',
+      ' export { a }',
+      '@@ -12,2 +12,2 @@',
+      '-const b = 1',
+      '+const b = 2',
+      ' export { b }'
+    ].join('\n')
+
+    expect(
+      projectAcpToolCall({
+        title: 'Edit file',
+        name: 'Edit',
+        kind: 'edit',
+        content: [{ type: 'diff', path: '/repo/a.ts', newText: multiUnified }]
+      })
+    ).toMatchObject({
+      kind: 'multi_edit',
+      filePath: '/repo/a.ts',
+      edits: [
+        { oldString: 'const a = 1\nexport { a }', newString: 'const a = 2\nexport { a }' },
+        { oldString: 'const b = 1\nexport { b }', newString: 'const b = 2\nexport { b }' }
+      ]
+    })
+
+    expect(
+      projectAcpToolCall({
+        title: 'Edit file',
+        name: 'Edit',
+        kind: 'edit',
+        content: [
+          { type: 'diff', path: '/repo/a.ts', oldText: 'one', newText: 'ONE' },
+          { type: 'diff', path: '/repo/a.ts', oldText: 'two', newText: 'TWO' }
+        ]
+      })
+    ).toMatchObject({
+      kind: 'multi_edit',
+      filePath: '/repo/a.ts',
+      edits: [
+        { oldString: 'one', newString: 'ONE' },
+        { oldString: 'two', newString: 'TWO' }
+      ]
+    })
+  })
 })

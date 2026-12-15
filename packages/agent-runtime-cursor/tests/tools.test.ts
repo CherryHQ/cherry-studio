@@ -57,4 +57,56 @@ describe('@cherrystudio/agent-runtime-cursor/tools', () => {
       status: 'completed'
     })
   })
+
+  it('normalizes Cursor edit diffString into edit or multi_edit canonical calls', () => {
+    const singleDiff = [
+      '--- a/src/a.ts',
+      '+++ b/src/a.ts',
+      '@@ -1,3 +1,3 @@',
+      ' const keep = true',
+      '-const retries = 1',
+      '+const retries = 3',
+      ' export { keep, retries }'
+    ].join('\n')
+
+    expect(
+      projectCursorToolCall({
+        type: 'edit',
+        args: { path: '/repo/src/a.ts' },
+        result: { status: 'success', value: { diffString: singleDiff } } as never
+      })
+    ).toMatchObject({
+      kind: 'edit',
+      filePath: '/repo/src/a.ts',
+      oldString: 'const keep = true\nconst retries = 1\nexport { keep, retries }',
+      newString: 'const keep = true\nconst retries = 3\nexport { keep, retries }',
+      status: 'completed'
+    })
+
+    const multiDiff = [
+      '@@ -1,2 +1,2 @@',
+      '-const a = 1',
+      '+const a = 2',
+      ' export { a }',
+      '@@ -10,2 +10,2 @@',
+      '-const b = 1',
+      '+const b = 2',
+      ' export { b }'
+    ].join('\n')
+
+    expect(
+      projectCursorToolCall({
+        type: 'edit',
+        args: { path: '/repo/src/a.ts' },
+        result: { status: 'success', value: { diffString: multiDiff } } as never
+      })
+    ).toMatchObject({
+      kind: 'multi_edit',
+      filePath: '/repo/src/a.ts',
+      edits: [
+        { oldString: 'const a = 1\nexport { a }', newString: 'const a = 2\nexport { a }' },
+        { oldString: 'const b = 1\nexport { b }', newString: 'const b = 2\nexport { b }' }
+      ]
+    })
+  })
 })

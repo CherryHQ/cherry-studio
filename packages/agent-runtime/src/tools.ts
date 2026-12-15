@@ -446,6 +446,69 @@ function quoteShellToken(token: string): string {
   return `'${token.replaceAll("'", "'\\''")}'`
 }
 
+const UNIFIED_DIFF_HEADER_RE = /^@@\s+-\d+(?:,\d+)?\s+\+\d+(?:,\d+)?\s+@@/m
+
+/** Splits unified diff text containing one or more `@@` hunks into structured `{ oldString, newString }` pairs. */
+export function parseUnifiedDiffHunks(diffText: string): ToolDiffHunk[] | null {
+  if (!UNIFIED_DIFF_HEADER_RE.test(diffText)) return null
+  const lines = diffText.split(/\r?\n/)
+  const hunks: ToolDiffHunk[] = []
+  let current: { oldLines: string[]; newLines: string[] } | null = null
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    if (line.startsWith('@@ ')) {
+      if (current) {
+        hunks.push({ oldString: current.oldLines.join('\n'), newString: current.newLines.join('\n') })
+      }
+      current = { oldLines: [], newLines: [] }
+      continue
+    }
+    if (!current) continue
+    if (i === lines.length - 1 && line === '') continue
+    if (
+      line.startsWith('diff --git ') ||
+      line.startsWith('index ') ||
+      line.startsWith('--- ') ||
+      line.startsWith('+++ ') ||
+      line === '\\ No newline at end of file'
+    ) {
+      continue
+    }
+    if (line.startsWith('-')) {
+      current.oldLines.push(line.slice(1))
+    } else if (line.startsWith('+')) {
+      current.newLines.push(line.slice(1))
+    } else if (line.startsWith(' ')) {
+      const text = line.slice(1)
+      current.oldLines.push(text)
+      current.newLines.push(text)
+    } else {
+      current.oldLines.push(line)
+      current.newLines.push(line)
+    }
+  }
+
+  if (current) {
+    hunks.push({ oldString: current.oldLines.join('\n'), newString: current.newLines.join('\n') })
+  }
+  return hunks.length > 0 ? hunks : null
+}
+
+/** Normalizes a raw hunk, parsing unified diff text in `newString` when `oldString` is absent. */
+export function normalizeToolDiffHunks(hunk: { oldString?: string; newString?: string }): ToolDiffHunk[] {
+  if (hunk.oldString === undefined && typeof hunk.newString === 'string') {
+    const parsed = parseUnifiedDiffHunks(hunk.newString)
+    if (parsed) return parsed
+  }
+  return [
+    {
+      oldString: hunk.oldString ?? '',
+      newString: hunk.newString ?? ''
+    }
+  ]
+}
+
 export function formatShellCommandArgv(command: string, args?: readonly string[]): string {
   if (!args?.length) return command
   return [quoteShellToken(command), ...args.map(quoteShellToken)].join(' ')

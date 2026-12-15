@@ -208,4 +208,55 @@ describe('@cherrystudio/agent-runtime-codex/tools', () => {
     })
     expect(extractCanonicalWrittenPaths(mixed!)).toEqual(['src/updated.ts'])
   })
+
+  it('splits multi-@@ fileChange patches into multi_edit or per-hunk diff blocks', () => {
+    const multiHunkDiff = [
+      '@@ -1,3 +1,4 @@',
+      '+/** Doc */',
+      ' export function add(a: number, b: number) {',
+      '   return a + b',
+      ' }',
+      '@@ -20,2 +21,5 @@',
+      ' export function sub(a: number, b: number) {',
+      '   return a - b',
+      ' }',
+      '+export function mul(a: number, b: number) {',
+      '+  return a * b',
+      '+}'
+    ].join('\n')
+
+    expect(
+      projectCodexToolCall('fc-multi-hunk', 'fileChange', {
+        changes: [{ path: 'src/math.ts', kind: 'update', diff: multiHunkDiff }],
+        status: 'completed'
+      })
+    ).toMatchObject({
+      kind: 'multi_edit',
+      filePath: 'src/math.ts',
+      edits: [
+        {
+          oldString: 'export function add(a: number, b: number) {\n  return a + b\n}',
+          newString: '/** Doc */\nexport function add(a: number, b: number) {\n  return a + b\n}'
+        },
+        {
+          oldString: 'export function sub(a: number, b: number) {\n  return a - b\n}',
+          newString:
+            'export function sub(a: number, b: number) {\n  return a - b\n}\nexport function mul(a: number, b: number) {\n  return a * b\n}'
+        }
+      ]
+    })
+
+    const multiFileWithMultiHunk = projectCodexToolCall('fc-multi-file-hunks', 'fileChange', {
+      changes: [
+        { path: 'src/math.ts', kind: 'update', diff: multiHunkDiff },
+        { path: 'src/ver.ts', kind: 'add', diff: "export const V = '1.0.0'" }
+      ],
+      status: 'completed'
+    })
+    expect(multiFileWithMultiHunk).toMatchObject({
+      kind: 'generic',
+      writtenPaths: ['src/math.ts', 'src/ver.ts']
+    })
+    expect((multiFileWithMultiHunk as { blocks?: unknown[] }).blocks).toHaveLength(3)
+  })
 })

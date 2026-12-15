@@ -15,6 +15,7 @@ import {
   type GenericToolCall,
   isPlainRecord,
   nonEmptyString,
+  parseUnifiedDiffHunks,
   type ToolAskUserQuestionItem,
   type ToolCategory,
   type ToolContentBlock,
@@ -367,12 +368,24 @@ export function mapAcpContentBlocks(
     switch (item.type) {
       case 'diff':
         if (typeof item.path === 'string' && typeof item.newText === 'string') {
-          blocks.push({
-            type: 'diff',
-            path: item.path,
-            ...(item.oldText !== undefined && { oldText: item.oldText }),
-            newText: item.newText
-          })
+          const parsedHunks = item.oldText == null ? parseUnifiedDiffHunks(item.newText) : null
+          if (parsedHunks) {
+            for (const hunk of parsedHunks) {
+              blocks.push({
+                type: 'diff',
+                path: item.path,
+                ...(hunk.oldString !== undefined && { oldText: hunk.oldString }),
+                newText: hunk.newString
+              })
+            }
+          } else {
+            blocks.push({
+              type: 'diff',
+              path: item.path,
+              ...(item.oldText !== undefined && { oldText: item.oldText }),
+              newText: item.newText
+            })
+          }
         }
         break
       case 'terminal':
@@ -559,6 +572,24 @@ export function projectAcpToolCall(tool: AcpToolCallState, output?: unknown): Ca
       filePath: only.path,
       ...(only.oldText != null && { oldString: only.oldText }),
       newString: only.newText,
+      ...(resolvedOutput !== undefined && { output: resolvedOutput })
+    }
+  }
+
+  if (
+    tool.kind === 'edit' &&
+    blocks.length === diffBlocks.length &&
+    diffBlocks.length > 1 &&
+    diffBlocks.every((block) => block.path === diffBlocks[0].path)
+  ) {
+    return {
+      kind: 'multi_edit',
+      ...common,
+      filePath: diffBlocks[0].path,
+      edits: diffBlocks.map((block) => ({
+        oldString: block.oldText ?? '',
+        newString: block.newText
+      })),
       ...(resolvedOutput !== undefined && { output: resolvedOutput })
     }
   }
