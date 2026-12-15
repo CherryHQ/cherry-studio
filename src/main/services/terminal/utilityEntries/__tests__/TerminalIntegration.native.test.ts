@@ -655,7 +655,17 @@ describe.skipIf(process.platform === 'win32').each([
           )
           await typeLine('ZZX\r')
           await expectRecallBlocked('BOUND')
-          await typeLine('\x15bind \'"\\132": self-insert\'; bind \'"\\130": self-insert\'\r')
+          await typeLine("\x15bind -r '\\130\\C-m'; bind '\"\\132\": self-insert'; bind '\"\\130\": self-insert'\r")
+          await typeLine(':\r')
+          expect(state().editor?.kind).toBe('empty')
+          await typeLine(
+            "bind '\"XX\": previous-history'; bind '\"Y\\C-m\": operate-and-get-next'; history -s 'echo PREFIX'; history -s 'echo SECOND'\r"
+          )
+          await typeLine('XXXXY\r')
+          await expectRecallBlocked('PREFIX')
+          await typeLine(
+            "\x15bind -r '\\130\\130'; bind -r '\\131\\C-m'; bind '\"\\131\": self-insert'; bind '\"\\130\": self-insert'\r"
+          )
           await typeLine(':\r')
           expect(state().editor?.kind).toBe('empty')
           await typeLine(
