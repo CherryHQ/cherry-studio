@@ -1,9 +1,18 @@
 import { APICallError, JSONParseError, RetryError, TypeValidationError } from 'ai'
 
-import { getSafeProviderErrorMessage, serializeNestedProviderError } from '@shared/ai/providerError'
+import {
+  getSafeProviderErrorDetail,
+  getSafeProviderErrorMessage,
+  serializeNestedProviderError
+} from '@shared/ai/providerError'
 import type { SerializedError } from '@shared/types/error'
 import type { Serializable } from '@shared/types/serializable'
-import { classifyErrorCategory, type ErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
+import {
+  classifyErrorCategory,
+  type ErrorCategory,
+  isErrorCategory,
+  resolveHttp400PiGatewayRelayCategory
+} from '@shared/utils/errorCategory'
 import { hasReportingOwner } from '@shared/utils/errorReporting'
 import { getSafeLocalErrorMessage } from '@shared/utils/localError'
 
@@ -172,6 +181,13 @@ export function serializeError(error: unknown): SerializedError {
           text: [safeMessage, errorType].filter(Boolean).join('\n'),
           status: statusCode
         })
+        if (statusCode === 400) {
+          category = resolveHttp400PiGatewayRelayCategory(
+            category,
+            [getSafeProviderErrorDetail({ data: error })],
+            [errorType]
+          )
+        }
       }
     }
   }

@@ -7,7 +7,8 @@ import {
   isMcpErrorMessage,
   isProxyErrorMessage,
   isQuotaErrorMessage,
-  parseInsufficientCreditMaxTokens
+  parseInsufficientCreditMaxTokens,
+  resolveHttp400PiGatewayRelayCategory
 } from '../errorCategory'
 
 describe('classifyErrorCategory unusable API responses', () => {
@@ -946,5 +947,18 @@ describe('tool-schema validation mentioning MCP tool ids (#26754)', () => {
     const text = 'Tool "mcp__schema_server__unsafe" finished successfully.'
     expect(isMcpErrorMessage(text)).toBe(false)
     expect(classifyErrorCategory({ text })).toBe('unknown')
+  })
+})
+
+describe('resolveHttp400PiGatewayRelayCategory', () => {
+  const refusal = 'Provider network-proxy cannot be routed through the internal gateway for pi agents'
+  it.each([
+    ['auth', 'invalid api key', 'invalid_api_key'],
+    ['rate_limit', 'rate limit exceeded', 'rate_limit_exceeded']
+  ] as const)('preserves independent %s evidence', (category, diagnostic, code) => {
+    const relay = `${refusal}: downstream ${diagnostic}`
+    expect(resolveHttp400PiGatewayRelayCategory(category, [relay])).toBe('bad_request')
+    expect(resolveHttp400PiGatewayRelayCategory(category, [relay, diagnostic])).toBe(category)
+    expect(resolveHttp400PiGatewayRelayCategory(category, [relay], [code])).toBe(category)
   })
 })

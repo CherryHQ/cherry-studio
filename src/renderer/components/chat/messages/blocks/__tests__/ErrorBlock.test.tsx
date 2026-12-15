@@ -217,11 +217,16 @@ describe('ErrorBlock', () => {
   const piRefusal = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
 
   it.each([
+    [
+      `${piRefusal}: ${Array.from({ length: 24 }, (_, i) => `fallback route via gateway ${i}`).join(', ')}: downstream rate limit exceeded`,
+      'error.diagnosis.bad_request'
+    ],
     [`${piRefusal}: downstream rate limit exceeded`, 'error.diagnosis.bad_request'],
     [`${piRefusal}: downstream invalid api key`, 'error.diagnosis.bad_request'],
     ['rate_limit exceeded', 'error.diagnosis.rate_limit'],
     ['Invalid API key', 'error.diagnosis.auth']
   ] as const)('shows the appropriate heading and HTTP 400 guidance for %s', (detail, heading) => {
+    mocks.translations.set('error.diagnosis.rate_limit', enUS['error.diagnosis.rate_limit'])
     mocks.translations.set(heading, enUS[heading])
     mocks.translations.set('HTTP 400', enUS['error.http.400'])
     const error = serializeError(
@@ -237,8 +242,12 @@ describe('ErrorBlock', () => {
     render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
 
     expect(screen.getByText(enUS['error.http.400'], { exact: false })).toBeVisible()
-    expect(screen.getByText(detail, { exact: false })).toBeVisible()
+    const preview = detail.length > 500 ? detail.slice(0, 500) + '…' : detail
+    expect(screen.getByText(preview, { exact: false })).toBeVisible()
     expect(screen.getByText(enUS[heading])).toBeVisible()
+    if (heading === 'error.diagnosis.bad_request') {
+      expect(screen.queryByText(enUS['error.diagnosis.rate_limit'])).not.toBeInTheDocument()
+    }
   })
 
   it.each([

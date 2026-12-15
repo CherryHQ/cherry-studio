@@ -1,4 +1,4 @@
-import { APICallError } from 'ai'
+import { APICallError, RetryError } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import type { SerializedError } from '@renderer/types/error'
@@ -357,6 +357,7 @@ describe('classifyError', () => {
   })
 
   const piRefusal = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
+  const longRefusal = `${piRefusal}: ${Array.from({ length: 24 }, (_, i) => `fallback route via gateway ${i}`).join(', ')}`
 
   it.each([
     [`${piRefusal}: downstream rate limit exceeded`, 'bad_request'],
@@ -371,6 +372,15 @@ describe('classifyError', () => {
     ['downstream invalid api key', 'auth'],
     [`Invalid API key. Previous error: ${piRefusal}`, 'auth'],
     [`Invalid API key. Previous error: ${piRefusal}: downstream invalid api key`, 'auth'],
+    [`${longRefusal}: downstream rate limit exceeded`, 'bad_request'],
+    [`${longRefusal}: downstream invalid api key`, 'bad_request'],
+    [`${piRefusal.padEnd(486, '.')}: downstream rate limit exceeded`, 'bad_request'],
+    [`${piRefusal}: downstream invalid api key`, 'auth', 'invalid_api_key'],
+    [`${longRefusal}: downstream invalid api key`, 'auth', 'invalid_api_key'],
+    [`${piRefusal}: downstream rate limit exceeded`, 'rate_limit', 'rate_limit_exceeded'],
+    [`${longRefusal}: downstream rate limit exceeded`, 'rate_limit', 'rate_limit_exceeded'],
+    [`Invalid API key. Previous error: ${longRefusal}: downstream invalid api key`, 'auth'],
+    [longRefusal, 'auth', 'invalid_api_key'],
     [piRefusal, 'auth', 'invalid_api_key'],
     [`${piRefusal}: downstream rate limit exceeded`, 'auth', 'invalid_api_key']
   ] as const)('classifies HTTP 400 "%s" as %s', (message, category, code?: string) => {
@@ -387,12 +397,44 @@ describe('classifyError', () => {
     expect(classifyError(error).category).toBe(category)
   })
 
-  it('recognizes a Pi relay in a 400-prefixed stream without a stored category', () => {
-    const error = makeError({
-      message: `HTTP 400: ${piRefusal}: downstream rate limit exceeded`,
-      streamStage: 'response-stream'
+  it.each([
+    [`${longRefusal}: downstream rate limit exceeded`, 'bad_request'],
+    [`${piRefusal}: downstream invalid api key`, 'auth', 'invalid_api_key']
+  ] as const)('preserves the terminal HTTP 400 category for retried "%s" as %s', (message, category, code?: string) => {
+    const error = new APICallError({
+      message: 'Bad Request',
+      url: 'https://gateway.example.com/v1/chat/completions',
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: JSON.stringify({ error: { message, code } })
     })
-    expect(classifyError(error).category).toBe('bad_request')
+    const retry = new RetryError({ message: 'Retry failed', reason: 'maxRetriesExceeded', errors: [error] })
+    expect(classifyError(serializeError(retry)).category).toBe(category)
+  })
+
+  it.each(['rate limit exceeded', 'invalid api key'])(
+    'keeps HTTP 400 for streamed downstream %s across preview lengths',
+    (diagnostic) => {
+      for (const refusal of [piRefusal, piRefusal.padEnd(478, '.'), longRefusal, piRefusal.padEnd(16_385, '.')]) {
+        const error = makeError({
+          message: `HTTP 400: ${refusal}: downstream ${diagnostic}`,
+          streamStage: 'response-stream'
+        })
+        expect(classifyError(error).category).toBe('bad_request')
+      }
+    }
+  )
+
+  it.each([
+    [401, 'auth'],
+    [403, 'permission'],
+    [404, 'model'],
+    [429, 'rate_limit'],
+    [503, 'server']
+  ] as const)('preserves HTTP %i for long Pi refusals', (statusCode, expected) => {
+    expect(
+      classifyError(makeError({ statusCode, message: `${longRefusal}: downstream rate limit exceeded` })).category
+    ).toBe(expected)
   })
 
   it('preserves a safety finish reason over an HTTP 400 Pi relay', () => {
@@ -423,6 +465,7 @@ describe('classifyError', () => {
 
   it.each([
     { name: null, message: piRefusal },
+    { name: null, message: `${longRefusal}: downstream rate limit exceeded` },
     {
       name: 'StreamError',
       message: 'Provider "network-proxy HTTP 400: local" cannot be routed through the internal gateway for pi agents'
