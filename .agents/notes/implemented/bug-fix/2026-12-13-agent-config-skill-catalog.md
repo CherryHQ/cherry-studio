@@ -1,4 +1,4 @@
-# Agent Note: Agent config tools accept every installed skill id
+# Agent Note: Agent config tools accept globally-enabled skill ids including builtins
 
 Status: implemented
 
@@ -10,16 +10,16 @@ English | [中文](2026-12-13-agent-config-skill-catalog.zh.md)
 
 ## Decision
 
-Validate `skillIds` against every installed skill (`agentGlobalSkillService.listAll()` with no `source` / `isGlobalEnabled` filter), matching `AgentService.createAgentWithId` and `updateAgent` existence checks. The update path still preserves builtin ids and unions them with the input. Truly unknown ids keep the existing `Unknown skill ID` error and `{ ok: false }` preview so the approval gate stays closed.
+Validate `skillIds` against every globally-enabled skill (`agentGlobalSkillService.listAll()` filtered on `isGlobalEnabled`, with no `source` filter), matching the settings `SkillCatalogPicker` which shows every globally-enabled skill including builtins. The update path still preserves builtin ids and unions them with the input. Globally-disabled and truly unknown ids keep the existing `Unknown skill ID` error and `{ ok: false }` preview so the approval gate stays closed: agent-scoped queries and runtime capabilities omit disabled skills, so approving them would persist a binding sessions cannot use.
 
 ## Alternatives considered
 
-Filtering only on `isGlobalEnabled` (builtins included) would match the settings picker but diverge from `AgentService`, letting preview and execution disagree on globally-disabled ids. Suppressing the validation in preview only would make the card approvable for input the write path still rejects.
+Accepting every installed id without the `isGlobalEnabled` filter would diverge from the picker and let preview and execution agree on ids the runtime cannot use. Suppressing the validation in preview only would make the card approvable for input the write path still rejects. Restoring a per-agent-disabled builtin by naming its id is intentional and matches the picker ("An existing Agent can restore a previously disabled builtin").
 
 ## Consequences
 
-Builtin skill ids are approvable in Agent config approvals; create and update keep builtin enablement. Unknown skill ids remain rejected with the same error and an unusable preview. Preview validation and execution validation agree because they share `applySettingsInput`.
+Globally-enabled builtin skill ids are approvable in Agent config approvals; create and update keep builtin enablement. Globally-disabled and unknown skill ids remain rejected with the same error and an unusable preview. Preview validation and execution validation agree because they share `applySettingsInput`.
 
 ## Verification
 
-- Regression — `pnpm vitest run --project main src/main/ai/mcp/servers/__tests__/agentConfigTools.integration.test.ts`: builtin skill ids create and preview as usable; unknown skill ids still reject.
+- Regression — `pnpm vitest run --project main src/main/ai/mcp/servers/__tests__/agentConfigTools.integration.test.ts`: globally-enabled builtin skill ids create and preview as usable; globally-disabled and unknown skill ids still reject with an unusable preview.

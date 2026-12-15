@@ -36,6 +36,8 @@ const DEFAULT_MODEL = 'wire::default-model'
 const OTHER_MODEL = 'wire::other-model'
 const USER_SKILL = 'user-skill'
 const BUILTIN_SKILL = 'builtin-skill'
+const DISABLED_SKILL = 'disabled-skill'
+const DISABLED_BUILTIN_SKILL = 'disabled-builtin-skill'
 const KNOWLEDGE_BASE = '6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b'
 
 describe('Agent create and configure tools', () => {
@@ -202,6 +204,22 @@ describe('Agent create and configure tools', () => {
           source: 'builtin',
           contentHash: 'b',
           isEnabled: true
+        },
+        {
+          id: DISABLED_SKILL,
+          name: 'Disabled',
+          folderName: 'disabled',
+          source: 'owner/repo',
+          contentHash: 'c',
+          isEnabled: false
+        },
+        {
+          id: DISABLED_BUILTIN_SKILL,
+          name: 'Disabled Built-in',
+          folderName: 'disabled-builtin',
+          source: 'builtin',
+          contentHash: 'd',
+          isEnabled: false
         }
       ])
       .run()
@@ -326,6 +344,20 @@ describe('Agent create and configure tools', () => {
       expect(skillEnabledFor(agentId, USER_SKILL)).toBe(true)
     })
 
+    it('rejects globally-disabled skills without creating an Agent', async () => {
+      for (const skillId of [DISABLED_SKILL, DISABLED_BUILTIN_SKILL]) {
+        const result = await callBuiltinTool(assistantServer, 'create_agent', {
+          name: 'Reviewer',
+          instructions: 'Review.',
+          skillIds: [skillId]
+        })
+
+        expect(result.isError).toBe(true)
+        expect(toolText(result)).toContain(`Unknown skill ID: ${skillId}`)
+      }
+      expect(liveAgents()).toEqual([])
+    })
+
     it('previews an update carrying skillIds instead of collapsing to an unusable preview', () => {
       seedAgent('target')
 
@@ -341,6 +373,21 @@ describe('Agent create and configure tools', () => {
           pendingApproval('mcp__assistant__update_agent', { agentId: 'target', skillIds: [USER_SKILL, BUILTIN_SKILL] })
         )
       ).toMatchObject({ ok: true })
+    })
+
+    it('previews a globally-disabled skill as unusable', () => {
+      seedAgent('target')
+
+      expect(
+        previewAgentConfigChange(
+          pendingApproval('mcp__assistant__update_agent', { agentId: 'target', skillIds: [DISABLED_SKILL] })
+        )
+      ).toEqual({ ok: false })
+      expect(
+        previewAgentConfigChange(
+          pendingApproval('mcp__assistant__update_agent', { agentId: 'target', skillIds: [DISABLED_BUILTIN_SKILL] })
+        )
+      ).toEqual({ ok: false })
     })
 
     it('refuses bypassPermissions', async () => {
