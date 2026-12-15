@@ -294,4 +294,85 @@ describe('localMcpDiscovery', () => {
     })
     expect(afterEnvChange.find((item) => item.name === 'secureApi')?.id).not.toBe(secureApi!.id)
   })
+
+  it('does not let stale reference hide changed ordinary or manual-auth server configurations', async () => {
+    const root = await makeTempDir()
+    const claudePath = path.join(root, 'claude.json')
+    const codexPath = path.join(root, 'codex.toml')
+
+    await fs.promises.writeFile(
+      claudePath,
+      JSON.stringify({
+        mcpServers: {
+          docs: {
+            type: 'streamableHttp',
+            url: 'https://docs.example.com/mcp'
+          }
+        }
+      })
+    )
+
+    await fs.promises.writeFile(
+      codexPath,
+      [
+        '[mcp_servers.secureApi]',
+        'url = "https://api.example.com/v1"',
+        'bearer_token_env_var = "CODEX_API_TOKEN"',
+        '',
+        '[mcp_servers.secureStdio]',
+        'command = "npx"',
+        'args = ["secure-mcp"]',
+        'bearer_token_env_var = "CODEX_STDIO_TOKEN"'
+      ].join('\n')
+    )
+
+    const initial = await discoverLocalMcpServers({
+      home: root,
+      sources: [
+        { id: 'claude', name: 'Claude Code', configPath: claudePath, format: 'json-mcpServers' },
+        { id: 'codex', name: 'Codex', configPath: codexPath, format: 'codex-toml' }
+      ],
+      existingServers: []
+    })
+
+    const docs = initial.find((item) => item.name === 'docs')!
+    const secureApi = initial.find((item) => item.name === 'secureApi')!
+    const secureStdio = initial.find((item) => item.name === 'secureStdio')!
+
+    const afterEdits = await discoverLocalMcpServers({
+      home: root,
+      sources: [
+        { id: 'claude', name: 'Claude Code', configPath: claudePath, format: 'json-mcpServers' },
+        { id: 'codex', name: 'Codex', configPath: codexPath, format: 'codex-toml' }
+      ],
+      existingServers: [
+        // Ordinary HTTP server edited to a different URL must NOT suppress re-import even with reference retained.
+        {
+          name: 'docs',
+          type: 'streamableHttp',
+          baseUrl: 'https://docs.edited.example.com/mcp',
+          reference: docs.id
+        },
+        // Manual-auth HTTP server edited to a different URL also becomes available again.
+        {
+          name: 'secureApi',
+          type: 'streamableHttp',
+          baseUrl: 'https://api.changed.example.com/v1',
+          headers: { Authorization: 'Bearer token' },
+          reference: secureApi.id
+        },
+        // Manual-auth stdio server edited to a different command becomes available again.
+        {
+          name: 'secureStdio',
+          type: 'stdio',
+          command: 'uvx',
+          args: ['secure-mcp'],
+          env: { CODEX_STDIO_TOKEN: 'secret' },
+          reference: secureStdio.id
+        }
+      ]
+    })
+
+    expect(afterEdits.every((item) => item.status === 'available')).toBe(true)
+  })
 })

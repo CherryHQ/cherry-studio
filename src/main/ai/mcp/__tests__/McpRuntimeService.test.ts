@@ -1230,6 +1230,120 @@ describe('McpRuntimeService connect retry gate', () => {
     expect(connectionFactoryMocks.authorizeExternalScope).toHaveBeenCalledTimes(1)
   })
 
+  it('cancels pending explicit scope authorization on stopServer and does not reconnect a disabled server', async () => {
+    const service = new McpRuntimeService()
+    const scopeError = new InsufficientScopeError({ requiredScope: 'write:repo' })
+    const initialConnection = {
+      era: 'modern' as const,
+      serverVersion: '1.0.0',
+      callTool: vi.fn().mockRejectedValueOnce(scopeError),
+      health: vi.fn().mockResolvedValue(undefined),
+      close: vi.fn().mockResolvedValue(undefined)
+    }
+    connectionFactoryMocks.createExternal.mockResolvedValueOnce(initialConnection)
+
+    await expect(service.callTool({ serverId: server.id, name: 'write_file', args: {} })).rejects.toBe(scopeError)
+    connectionFactoryMocks.createExternal.mockClear()
+
+    // Case 1: authorization aborts cleanly when stopServer cancels it.
+    let capturedSignal: AbortSignal | undefined
+    connectionFactoryMocks.authorizeExternalScope.mockImplementationOnce(
+      ({ signal }: { signal: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          capturedSignal = signal
+          signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+        })
+    )
+    const authPromise = service.authorizeServer(server.id, 'window-1')
+    await vi.waitFor(() => expect(capturedSignal).toBeDefined())
+    await service.stopServer(server.id)
+    await expect(authPromise).resolves.toBeUndefined()
+    expect(capturedSignal?.aborted).toBe(true)
+    expect(connectionFactoryMocks.createExternal).not.toHaveBeenCalled()
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${server.id}`)).toMatchObject({
+      state: 'disabled'
+    })
+
+    // Case 2: deferred authorization that ignores abort and resolves after disable still does not reconnect.
+    const activeConnection = {
+      era: 'modern' as const,
+      serverVersion: '1.0.0',
+      callTool: vi.fn().mockRejectedValueOnce(scopeError),
+      health: vi.fn().mockResolvedValue(undefined),
+      close: vi.fn().mockResolvedValue(undefined)
+    }
+    getByIdMock.mockReturnValue(server)
+    connectionFactoryMocks.createExternal.mockResolvedValueOnce(activeConnection)
+    await expect(service.callTool({ serverId: server.id, name: 'write_file', args: {} })).rejects.toBe(scopeError)
+    connectionFactoryMocks.createExternal.mockClear()
+    mcpCatalogMock.refreshTools.mockClear()
+
+    const deferredScope = createDeferred<void>()
+    connectionFactoryMocks.authorizeExternalScope.mockReturnValueOnce(deferredScope.promise)
+    const deferredAuth = service.authorizeServer(server.id, 'window-1')
+    await vi.waitFor(() => expect(connectionFactoryMocks.authorizeExternalScope).toHaveBeenCalledTimes(2))
+
+    getByIdMock.mockReturnValue({ ...server, isActive: false })
+    const stopPromise = service.stopServer(server.id)
+    deferredScope.resolve(undefined)
+    await Promise.all([deferredAuth, stopPromise])
+
+    expect(connectionFactoryMocks.createExternal).not.toHaveBeenCalled()
+    expect(mcpCatalogMock.refreshTools).not.toHaveBeenCalled()
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${server.id}`)).toMatchObject({
+      state: 'disabled'
+    })
+  })
+
+  it('captures connection-time InsufficientScopeError during restartServer and recovers via authorizeServer', async () => {
+    const service = new McpRuntimeService()
+    const resourceMetadataUrl = new URL('https://example.com/.well-known/oauth-protected-resource')
+    const scopeError = new InsufficientScopeError({
+      requiredScope: 'mcp:tools',
+      resourceMetadataUrl
+    })
+    const recoveredConnection = {
+      era: 'modern' as const,
+      serverVersion: '1.0.0',
+      listTools: vi.fn().mockResolvedValue([]),
+      health: vi.fn().mockResolvedValue(undefined),
+      close: vi.fn().mockResolvedValue(undefined)
+    }
+    connectionFactoryMocks.createExternal.mockRejectedValueOnce(scopeError).mockResolvedValueOnce(recoveredConnection)
+    connectionFactoryMocks.authorizeExternalScope.mockResolvedValueOnce(undefined)
+
+    await expect(service.restartServer(server.id)).rejects.toBe(scopeError)
+    const status = () => MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${server.id}`)
+    expect(status()).toMatchObject({ state: 'error', authRequired: true })
+
+    await expect(service.authorizeServer(server.id, 'window-1')).resolves.toBeUndefined()
+    expect(connectionFactoryMocks.authorizeExternalScope).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requiredScope: 'mcp:tools',
+        resourceMetadataUrl
+      })
+    )
+    expect(connectionFactoryMocks.createExternal).toHaveBeenCalledTimes(2)
+    expect(mcpCatalogMock.refreshTools).toHaveBeenCalledWith(server.id)
+    expect(status()).toMatchObject({ state: 'connected' })
+  })
+
+  it('skips DB lookup and fingerprint hashing on connected status updates when no scope challenge exists for that server', () => {
+    const service = new McpRuntimeService()
+    getByIdMock.mockClear()
+
+    service.setServerStatus(server.id, 'connected')
+    expect(getByIdMock).not.toHaveBeenCalled()
+
+    const otherServer = { ...server, id: 'server-2', baseUrl: 'https://other.example/mcp' } as McpServer
+    ;(service as any).pendingScopeChallenges.set(service.getServerKey(otherServer), {
+      requiredScope: 'read:all',
+      error: new InsufficientScopeError({ requiredScope: 'read:all' })
+    })
+    service.setServerStatus(server.id, 'connected')
+    expect(getByIdMock).not.toHaveBeenCalled()
+  })
+
   it('does not publish authRequired or record OAuth step-up challenges for servers with static Authorization headers', async () => {
     const service = new McpRuntimeService()
     const staticServer = {

@@ -513,7 +513,7 @@ export function ExtensionsScanPage() {
         cwd: candidate.cwd,
         baseUrl: candidate.baseUrl,
         headers: candidate.headers,
-        reference: candidate.id,
+        ...(candidate.manualAuthEnvVars?.length ? { reference: candidate.id } : {}),
         isActive: false,
         isTrusted: false,
         installSource: 'manual',

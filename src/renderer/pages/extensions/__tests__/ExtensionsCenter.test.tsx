@@ -917,6 +917,46 @@ describe('ExtensionsScanPage', () => {
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
   })
 
+  it('omits candidate reference when importing ordinary local MCP servers without manualAuthEnvVars', async () => {
+    const user = userEvent.setup()
+    mocks.toastSuccess.mockReset()
+    mocks.addMcpServer.mockResolvedValue({ id: 'mcp-http-1', name: 'docs-http' })
+    mocks.systemSkillsState.skills = []
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.discover_local') return []
+      if (route === 'mcp.server.discover_local') {
+        return [
+          {
+            id: 'local-mcp-ordinary',
+            name: 'docs-http',
+            type: 'streamableHttp',
+            baseUrl: 'https://docs.example.com/mcp',
+            status: 'available',
+            placements: [{ sourceName: 'Cursor', configPath: '/Users/demo/.cursor/mcp.json' }]
+          }
+        ]
+      }
+      return undefined
+    })
+
+    render(<ExtensionsScanPage />)
+
+    const mcpList = await screen.findByRole('list', { name: 'MCP' })
+    await user.click(within(mcpList).getByRole('button', { name: 'Import' }))
+
+    await waitFor(() => {
+      expect(mocks.addMcpServer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'docs-http',
+          baseUrl: 'https://docs.example.com/mcp',
+          isActive: false,
+          isTrusted: false
+        })
+      )
+    })
+    expect(mocks.addMcpServer.mock.calls[0]?.[0]).not.toHaveProperty('reference')
+  })
+
   it('prevents concurrent scan plugin previews from replacing an open review dialog', async () => {
     const user = userEvent.setup()
     mocks.systemSkillsState.skills = []
@@ -985,5 +1025,8 @@ describe('ExtensionsScanPage', () => {
     fireEvent.click(importButtons[1])
     expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'plugin.install.preview')).toHaveLength(1)
     expect(within(screen.getByTestId('plugin-install-review-dialog')).getByText('node a.js')).toBeVisible()
+
+    await user.click(within(reviewDialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByTestId('plugin-install-review-dialog')).not.toBeInTheDocument())
   })
 })

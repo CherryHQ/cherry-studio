@@ -255,6 +255,7 @@ async function clampToolResultImages(
 export class McpRuntimeService extends BaseService {
   private connections = new Map<string, McpConnection>()
   private pendingConnections = new Map<string, Promise<McpConnection>>()
+  private pendingAuthorizations = new Map<string, Promise<void>>()
   private pendingConnectionControllers = new Map<string, AbortController>()
   private pendingConnectionClosures = new Map<string, Promise<void>>()
   // Removal waits for initialization cleanup, but must not wait out a liveness probe.
@@ -294,6 +295,7 @@ export class McpRuntimeService extends BaseService {
         const keys = [
           ...this.connections.keys(),
           ...this.pendingConnections.keys(),
+          ...this.pendingAuthorizations.keys(),
           ...this.connectionVersionModes.keys(),
           ...this.pendingScopeChallenges.keys()
         ]
@@ -318,6 +320,7 @@ export class McpRuntimeService extends BaseService {
     await this.waitForPendingConnections()
     await this.closeAllConnections()
     this.pendingConnections.clear()
+    this.pendingAuthorizations.clear()
     this.pendingConnectionControllers.clear()
     this.pendingProbes.clear()
     this.connectFailures.clear()
@@ -344,6 +347,15 @@ export class McpRuntimeService extends BaseService {
   private getPendingScopeChallengeForServer(
     serverId: string
   ): { requiredScope?: string; resourceMetadataUrl?: URL; error: unknown } | undefined {
+    if (this.pendingScopeChallenges.size === 0) return undefined
+    let hasServerChallenge = false
+    for (const key of this.pendingScopeChallenges.keys()) {
+      if (this.isServerKeyForId(key, serverId)) {
+        hasServerChallenge = true
+        break
+      }
+    }
+    if (!hasServerChallenge) return undefined
     try {
       const currentKey = this.getServerKey(this.getServerById(serverId))
       return this.pendingScopeChallenges.get(currentKey)
@@ -556,16 +568,21 @@ export class McpRuntimeService extends BaseService {
     }
   }
 
-  private recordAuthorizationChallenge(server: McpServer, error: unknown): void {
+  private recordScopeChallenge(server: McpServer, error: unknown): boolean {
     const insufficient = findInsufficientScopeError(error)
-    if (insufficient) {
-      if (this.supportsOAuth(server)) {
-        this.pendingScopeChallenges.set(this.getServerKey(server), {
-          requiredScope: insufficient.requiredScope,
-          resourceMetadataUrl: insufficient.resourceMetadataUrl,
-          error
-        })
-      }
+    if (!insufficient) return false
+    if (this.supportsOAuth(server)) {
+      this.pendingScopeChallenges.set(this.getServerKey(server), {
+        requiredScope: insufficient.requiredScope,
+        resourceMetadataUrl: insufficient.resourceMetadataUrl,
+        error
+      })
+    }
+    return true
+  }
+
+  private recordAuthorizationChallenge(server: McpServer, error: unknown): void {
+    if (this.recordScopeChallenge(server, error)) {
       this.setServerStatus(server.id, 'error', error)
       return
     }
@@ -627,7 +644,7 @@ export class McpRuntimeService extends BaseService {
     const interactive = canAuthorizeInteractively(requestContext)
     const failure = this.connectFailures.get(serverKey)
     // A background attempt cannot open the browser, so it must not block a caller that can sign in.
-    const signInPending = failure && !failure.interactive && interactive && UnauthorizedError.isInstance(failure.error)
+    const signInPending = failure && !failure.interactive && interactive && isAuthorizationRequiredError(failure.error)
     if (failure && Date.now() < failure.retryAt && !signInPending) throw failure.error
 
     this.setServerStatus(server.id, 'connecting')
@@ -662,6 +679,7 @@ export class McpRuntimeService extends BaseService {
       } catch (error) {
         const cancelled = controller.signal.aborted && !UnauthorizedError.isInstance(controller.signal.reason)
         if (!cancelled && !this.stopping && !this.removedServerIds.has(server.id)) {
+          this.recordScopeChallenge(server, error)
           this.recordConnectionFailure(server, error, interactive)
         }
         this.logFailure(server, 'mcp.connect', error, controller.signal)
@@ -717,6 +735,7 @@ export class McpRuntimeService extends BaseService {
       } catch (error) {
         assertCurrent()
         this.logFailure(server, 'mcp.health', error)
+        this.recordScopeChallenge(server, error)
         this.recordConnectionFailure(server, error, false)
         this.setServerStatus(server.id, 'error', error)
         await this.closeConnection(serverKey, existing).catch((closeError) => {
@@ -1283,43 +1302,92 @@ export class McpRuntimeService extends BaseService {
     }
     const serverKey = this.getServerKey(server)
     const scopeChallenge = this.pendingScopeChallenges.get(serverKey)
-    await this.closeConnectionsForServer(server.id)
+    const closing = this.closeConnectionsForServer(server.id)
+    const closeGeneration = this.serverCloseGenerations.get(server.id)
+    await closing
+
+    const isSuperseded = (): boolean =>
+      this.stopping ||
+      this.isStopped ||
+      this.isDestroyed ||
+      this.removedServerIds.has(server.id) ||
+      this.serverCloseGenerations.get(server.id) !== closeGeneration
+
+    const revalidateActiveServer = (): McpServer | null => {
+      if (isSuperseded()) return null
+      let latest: McpServer
+      try {
+        latest = this.getServerById(serverId)
+      } catch {
+        return null
+      }
+      if (!latest.isActive) {
+        this.setServerStatus(latest.id, 'disabled')
+        return null
+      }
+      if (this.getServerKey(latest) !== serverKey) return null
+      return latest
+    }
+
+    const currentServer = revalidateActiveServer()
+    if (!currentServer) return
+
     this.connectFailures.delete(serverKey)
-    if (scopeChallenge && this.supportsOAuth(server)) {
-      this.setServerStatus(server.id, 'connecting')
+    if (scopeChallenge && this.supportsOAuth(currentServer)) {
+      this.setServerStatus(currentServer.id, 'connecting')
       const controller = new AbortController()
       this.pendingConnectionControllers.set(serverKey, controller)
-      try {
-        await authorizeExternalMcpScope({
-          server: resolveBuiltinExternalMcpServer(server),
-          oauthCoordinator: this.oauthCoordinator,
-          authorizationWindowId: windowId,
-          requiredScope: scopeChallenge.requiredScope,
-          resourceMetadataUrl: scopeChallenge.resourceMetadataUrl,
-          onAuthorizationStarted: () => this.setServerStatus(server.id, 'connecting', undefined, true),
-          signal: controller.signal,
-          log: {
-            info: (message, data) => getServerLogger(server).info(message, { data }),
-            warn: (message, data) => getServerLogger(server).warn(message, { data }),
-            stdio: () => undefined
+      const authorization = (async () => {
+        try {
+          await authorizeExternalMcpScope({
+            server: resolveBuiltinExternalMcpServer(currentServer),
+            oauthCoordinator: this.oauthCoordinator,
+            authorizationWindowId: windowId,
+            requiredScope: scopeChallenge.requiredScope,
+            resourceMetadataUrl: scopeChallenge.resourceMetadataUrl,
+            onAuthorizationStarted: () => {
+              if (!controller.signal.aborted && !isSuperseded()) {
+                this.setServerStatus(currentServer.id, 'connecting', undefined, true)
+              }
+            },
+            signal: controller.signal,
+            log: {
+              info: (message, data) => getServerLogger(currentServer).info(message, { data }),
+              warn: (message, data) => getServerLogger(currentServer).warn(message, { data }),
+              stdio: () => undefined
+            }
+          })
+          if (!isSuperseded() && revalidateActiveServer()) {
+            this.pendingScopeChallenges.delete(serverKey)
           }
-        })
-        this.pendingScopeChallenges.delete(serverKey)
-      } catch (error) {
-        this.logFailure(server, 'mcp.authorize', error, controller.signal)
-        this.setServerStatus(server.id, 'error', error)
-        throw error
-      } finally {
-        if (this.pendingConnectionControllers.get(serverKey) === controller) {
-          this.pendingConnectionControllers.delete(serverKey)
+        } catch (error) {
+          this.logFailure(currentServer, 'mcp.authorize', error, controller.signal)
+          if (!isSuperseded()) {
+            this.setServerStatus(currentServer.id, 'error', error)
+            throw error
+          }
+        } finally {
+          if (this.pendingConnectionControllers.get(serverKey) === controller) {
+            this.pendingConnectionControllers.delete(serverKey)
+          }
         }
-      }
+      })().finally(() => {
+        if (this.pendingAuthorizations.get(serverKey) === authorization) {
+          this.pendingAuthorizations.delete(serverKey)
+        }
+      })
+      this.pendingAuthorizations.set(serverKey, authorization)
+      await authorization
     }
-    await this.getOrCreateConnection(server, {
+
+    const nextServer = revalidateActiveServer()
+    if (!nextServer) return
+    await this.getOrCreateConnection(nextServer, {
       ...(windowId ? { windowId } : {}),
       allowInteractiveAuthorization: true
     })
-    await application.get('McpCatalogService').refreshTools(server.id)
+    if (isSuperseded()) return
+    await application.get('McpCatalogService').refreshTools(nextServer.id)
   }
 
   /** Abandons a pending browser authorization; the server stays in error until an explicit retry. */
@@ -1539,7 +1607,7 @@ export class McpRuntimeService extends BaseService {
   }
 
   private async waitForPendingConnections(): Promise<void> {
-    await Promise.allSettled([...this.pendingConnections.values()])
+    await Promise.allSettled([...this.pendingConnections.values(), ...this.pendingAuthorizations.values()])
   }
 
   private async closeAllConnections(): Promise<void> {
@@ -1578,16 +1646,28 @@ export class McpRuntimeService extends BaseService {
     for (const key of this.connectionVersionModes.keys()) {
       if (this.isServerKeyForId(key, serverId)) this.connectionVersionModes.delete(key)
     }
-    const pendingKeys = [...this.pendingConnections.keys()].filter((key) => this.isServerKeyForId(key, serverId))
-    for (const key of pendingKeys) {
+    for (const [key, controller] of this.pendingConnectionControllers) {
+      if (!this.isServerKeyForId(key, serverId)) continue
       this.connectionGenerations.delete(key)
-      this.pendingConnectionControllers.get(key)?.abort()
+      controller.abort()
     }
-    const pendingConnections = pendingKeys.flatMap((key) => {
-      const pending = this.pendingConnections.get(key)
-      return pending ? [pending.catch(() => undefined)] : []
-    })
-    if (pendingConnections.length) await Promise.all(pendingConnections)
+    const pendingOperations: Promise<void>[] = []
+    for (const [key, pending] of this.pendingConnections) {
+      if (this.isServerKeyForId(key, serverId)) {
+        pendingOperations.push(
+          pending.then(
+            () => undefined,
+            () => undefined
+          )
+        )
+      }
+    }
+    for (const [key, pending] of this.pendingAuthorizations) {
+      if (this.isServerKeyForId(key, serverId)) {
+        pendingOperations.push(pending.catch(() => undefined))
+      }
+    }
+    if (pendingOperations.length) await Promise.all(pendingOperations)
     const keys = new Set([...this.connections.keys(), ...this.pendingConnectionClosures.keys()])
     await Promise.all(
       [...keys].filter((key) => this.isServerKeyForId(key, serverId)).map((key) => this.closeConnection(key))
@@ -1616,6 +1696,13 @@ export class McpRuntimeService extends BaseService {
       await this.getOrCreateConnection(server, requestContext ?? null)
       await catalog.refreshTools(server.id)
     } catch (error) {
+      if (
+        !this.stopping &&
+        !this.removedServerIds.has(server.id) &&
+        this.serverCloseGenerations.get(server.id) === closeGeneration
+      ) {
+        this.recordScopeChallenge(server, error)
+      }
       this.logFailure(server, 'mcp.restart', error)
       this.setServerStatus(server.id, 'error', error)
       throw error

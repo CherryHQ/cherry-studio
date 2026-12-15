@@ -23,15 +23,17 @@ export interface LocalMcpSource {
   readonly format: LocalMcpSourceFormat
 }
 
+type ExistingLocalMcpServer = Pick<McpServer, 'name'> &
+  Partial<Pick<McpServer, 'type' | 'command' | 'args' | 'env' | 'cwd' | 'baseUrl' | 'headers' | 'reference'>> & {
+    manualAuthEnvVars?: readonly string[]
+  }
+
 export interface DiscoverLocalMcpOptions {
   readonly home?: string
   readonly env?: NodeJS.ProcessEnv
   readonly platform?: NodeJS.Platform
   readonly sources?: readonly LocalMcpSource[]
-  readonly existingServers?: readonly (Pick<McpServer, 'name'> &
-    Partial<Pick<McpServer, 'type' | 'command' | 'args' | 'env' | 'cwd' | 'baseUrl' | 'headers' | 'reference'>> & {
-      manualAuthEnvVars?: readonly string[]
-    })[]
+  readonly existingServers?: readonly ExistingLocalMcpServer[]
 }
 
 interface NormalizedMcpEntry {
@@ -336,6 +338,36 @@ function buildServerFingerprint(server: {
   return null
 }
 
+function recordContainsAll(actual?: Record<string, string>, expected?: Record<string, string>): boolean {
+  if (!expected) return true
+  if (!actual) return false
+  return Object.entries(expected).every(([key, value]) => actual[key] === value)
+}
+
+function isCompatibleManualAuthImport(existing: ExistingLocalMcpServer, entry: NormalizedMcpEntry): boolean {
+  if (!entry.manualAuthEnvVars?.length) return false
+  if (entry.type === 'stdio') {
+    const existingIsStdio =
+      existing.type === 'stdio' || (!existing.type && Boolean(existing.command?.trim()) && !existing.baseUrl?.trim())
+    if (!existingIsStdio) return false
+    const existingCommand = existing.command?.trim()
+    const entryCommand = entry.command?.trim()
+    if (!existingCommand || !entryCommand || existingCommand !== entryCommand) return false
+    if (JSON.stringify(existing.args ?? []) !== JSON.stringify(entry.args ?? [])) return false
+    if ((existing.cwd?.trim() ?? '') !== (entry.cwd?.trim() ?? '')) return false
+    return recordContainsAll(existing.env, entry.env)
+  }
+
+  if (existing.type === 'stdio' || existing.type === 'inMemory') return false
+  const existingUrl = existing.baseUrl?.trim()
+  const entryUrl = entry.baseUrl?.trim()
+  if (!existingUrl || !entryUrl) return false
+  const existingTransport = existing.type === 'sse' ? 'sse' : 'streamableHttp'
+  if (existingTransport !== entry.type) return false
+  if (canonicalizeUrlForFingerprint(existingUrl) !== canonicalizeUrlForFingerprint(entryUrl)) return false
+  return recordContainsAll(existing.headers, entry.headers)
+}
+
 function deriveCandidateId(fingerprint: string): string {
   return `local-mcp-${createHash('sha256').update(fingerprint).digest('hex').slice(0, 12)}`
 }
@@ -427,12 +459,14 @@ export async function discoverLocalMcpServers(options: DiscoverLocalMcpOptions =
   const existingServers = options.existingServers ?? mcpServerService.list({}).items
 
   const installedFingerprints = new Set<string>()
-  const installedCandidateIds = new Set<string>()
+  const existingByReference = new Map<string, ExistingLocalMcpServer[]>()
   for (const server of existingServers) {
     const fp = buildServerFingerprint(server)
     if (fp) installedFingerprints.add(fp)
     if (server.reference?.startsWith('local-mcp-')) {
-      installedCandidateIds.add(server.reference)
+      const list = existingByReference.get(server.reference)
+      if (list) list.push(server)
+      else existingByReference.set(server.reference, [server])
     }
   }
 
@@ -480,7 +514,12 @@ export async function discoverLocalMcpServers(options: DiscoverLocalMcpOptions =
   return [...byFingerprint.entries()]
     .map(([fingerprint, { entry, placements }]): LocalMcpCandidate => {
       const id = deriveCandidateId(fingerprint)
-      const isInstalled = installedFingerprints.has(fingerprint) || installedCandidateIds.has(id)
+      const isInstalled =
+        installedFingerprints.has(fingerprint) ||
+        Boolean(
+          entry.manualAuthEnvVars?.length &&
+          existingByReference.get(id)?.some((existing) => isCompatibleManualAuthImport(existing, entry))
+        )
       return {
         id,
         name: entry.name,
