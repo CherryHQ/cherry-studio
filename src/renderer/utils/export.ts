@@ -43,7 +43,7 @@ interface MarkdownSegment {
   isCode: boolean
 }
 
-const FENCE_OPEN_REGEX = /^[ \t]*(`{3,}|~{3,})(.*)$/
+const FENCE_OPEN_REGEX = /^[ \t]*(`{3,}|~{3,})([^\r\n]*)$/
 const FENCE_CLOSE_REGEX = /^[ \t]*(`{3,}|~{3,})[ \t]*$/
 
 /**

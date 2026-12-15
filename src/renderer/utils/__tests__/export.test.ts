@@ -787,6 +787,34 @@ const arr = [3, 4, 5];
     expect(processCitations(input, 'normalize')).toBe(`Intro [^1].\n${code}`)
   })
 
+  describe.each([
+    ['```', 'ts\u2028meta'],
+    ['```', 'ts\u2029meta'],
+    ['```', '\u2028'],
+    ['~~~', 'ts\u2028meta']
+  ])('Unicode separator in fence %s with info %j', (fence, info) => {
+    test.each(['remove', 'normalize'] as const)('preserves code and processes prose in %s mode', (mode) => {
+      const block = `${fence}${info}\nconst x = values[2]\n${fence}`
+      const body = mode === 'remove' ? 'Body .' : 'Body [^3].'
+
+      expect(processCitations(`${block}\n\nBody [3].`, mode)).toBe(`${block}\n\n${body}`)
+    })
+  })
+
+  test('preserves a line-leading inline triple-backtick span containing U+2028', () => {
+    const input = '```values[1]\u2028``` [2].'
+
+    expect(processCitations(input, 'remove')).toBe('```values[1]\u2028``` .')
+    expect(processCitations(input, 'normalize')).toBe('```values[1]\u2028``` [^2].')
+  })
+
+  test('keeps the fence open when U+2028 follows the closing delimiter', () => {
+    const input = '```ts\nvalues[2]\n```\u2028\nBody [3].'
+
+    expect(processCitations(input, 'remove')).toBe(input)
+    expect(processCitations(input, 'normalize')).toBe(input)
+  })
+
   test('does not treat a line-leading inline triple-backtick span as a fenced code block', () => {
     const input = '```values[1]``` [2].'
 
