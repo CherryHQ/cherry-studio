@@ -2,7 +2,7 @@ import { AISDKError, APICallError, EmptyResponseBodyError, JSONParseError, Retry
 
 import type { SerializedError } from '../types/error'
 import type { Serializable } from '../types/serializable'
-import { classifyErrorCategory, isDashScopeModerationError } from '../utils/errorCategory'
+import { classifyErrorCategory, extractProviderRequestStatus, isDashScopeModerationError } from '../utils/errorCategory'
 import { redactSecretText } from '../utils/redaction'
 
 const MAX_PROVIDER_ERROR_MESSAGE_LENGTH = 500
@@ -323,7 +323,9 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
               providerErrorCodes(value.responseBody),
               providerErrorCodes(value.data)
             ].join('\n'),
-            status: value.statusCode
+            // A status-less stream error may carry its 400 only as a message prefix;
+            // extracting the JSON payload above drops that marker before classification.
+            status: value.statusCode ?? extractProviderRequestStatus(value.message)
           })
     const code = (value.data as { error?: { code?: unknown } } | undefined)?.error?.code
     return {
