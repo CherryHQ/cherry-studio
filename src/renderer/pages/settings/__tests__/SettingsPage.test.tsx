@@ -71,20 +71,19 @@ vi.mock('react-i18next', () => ({
         'deviceConnections.title': '设备互联',
         'local_agents.beta_badge': 'Beta',
         'local_agents.beta_tooltip': zhCN['local_agents.beta_tooltip'],
-        'local_agents.title': '智能体服务',
+        'local_agents.title': '智能体',
         'selection.name': '划词助手',
         'settings.appearance.title': '外观',
         'settings.voice.title': '语音',
         'settings.channels.title': '频道',
-        'settings.dependencies.title': '环境依赖',
+        'settings.dependencies.title': zhCN['settings.dependencies.title'],
         'settings.dependencies.localModels.title': '本地模型',
         'settings.general.common.title': zhCN['settings.general.common.title'],
         'settings.menuGroups.automation': '效率',
-        'settings.menuGroups.builtinTools': '内置工具',
-        'settings.menuGroups.capabilities': '工具',
+        'settings.menuGroups.builtinTools': zhCN['settings.menuGroups.builtinTools'],
+        'settings.menuGroups.capabilities': '扩展',
         'settings.menuGroups.personal': '偏好',
         'settings.menuGroups.quickAccess': '快捷入口',
-        'settings.menuGroups.system': '系统',
         'settings.model': '默认模型',
         'settings.computerUse.title': '电脑操作',
         'settings.browser.title': '浏览器',
@@ -98,7 +97,8 @@ vi.mock('react-i18next', () => ({
         'settings.skills.title': '技能',
         'settings.system.title': '系统',
         'settings.tool.file_processing.features.image_to_text.title': 'OCR',
-        'settings.tool.file_processing.features.document_to_markdown.title': '文档处理'
+        'settings.tool.file_processing.features.document_to_markdown.title':
+          zhCN['settings.tool.file_processing.features.document_to_markdown.title']
       })[key] ?? key
   })
 }))
@@ -180,38 +180,31 @@ describe('SettingsPage', () => {
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/voice' })
   })
 
-  it('opens dependency settings', () => {
+  it('omits removed capability entries and opens built-in prompt management', () => {
     render(<SettingsPage />)
 
-    fireEvent.click(screen.getByRole('button', { name: '环境依赖' }))
-    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/dependencies' })
-  })
+    expect(screen.queryByText('扩展', { exact: true })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '技能' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'MCP' })).not.toBeInTheDocument()
 
-  it('opens skills and built-in prompt management', () => {
-    render(<SettingsPage />)
-
-    const skillsItem = screen.getByRole('button', { name: '技能' })
-
-    fireEvent.click(skillsItem)
-    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/skills' })
-
-    const builtinToolsItem = screen.getByRole('button', { name: '内置工具' })
+    const builtinToolsItem = screen.getByRole('button', { name: '工具' })
     fireEvent.click(builtinToolsItem)
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/prompts' })
   })
 
-  it('shows the seven built-in settings destinations in a secondary menu and preserves their routes', () => {
+  it('opens tool settings from the secondary menu', () => {
     locationMock.pathname = '/settings/browser'
     render(<SettingsPage />)
-    const menu = within(screen.getByRole('navigation', { name: '内置工具' }))
+    const menu = within(screen.getByRole('navigation', { name: '工具' }))
     const destinations = [
       ['提示词', '/settings/prompts'],
       ['电脑操作', '/settings/computer-use'],
       ['浏览器', '/settings/browser'],
       ['界面组件', '/settings/gen-ui'],
       ['网络搜索', '/settings/websearch'],
-      ['文档处理', '/settings/file-processing'],
-      ['OCR', '/settings/ocr']
+      ['文档解析', '/settings/file-processing'],
+      ['OCR', '/settings/ocr'],
+      ['本地工具', '/settings/dependencies']
     ]
     expect(menu.getAllByRole('button').map((button) => button.textContent)).toEqual(
       destinations.map(([label]) => label)
@@ -227,25 +220,25 @@ describe('SettingsPage', () => {
   it('updates the secondary selection on direct navigation and removes it on other settings pages', () => {
     locationMock.pathname = '/settings/browser'
     const { rerender } = render(<SettingsPage />)
-    const selectedItem = () => within(screen.getByRole('navigation', { name: '内置工具' }))
+    const selectedItem = () => within(screen.getByRole('navigation', { name: '工具' }))
     expect(selectedItem().getByRole('button', { name: '浏览器' })).toHaveAttribute('data-active', 'true')
-    expect(screen.getByRole('button', { name: '内置工具' })).toHaveAttribute('data-active', 'true')
+    expect(screen.getByRole('button', { name: '工具' })).toHaveAttribute('data-active', 'true')
 
-    locationMock.pathname = '/settings/ocr'
+    locationMock.pathname = '/settings/dependencies'
     rerender(<SettingsPage />)
     expect(selectedItem().getByRole('button', { name: '浏览器' })).not.toHaveAttribute('data-active')
-    expect(selectedItem().getByRole('button', { name: 'OCR' })).toHaveAttribute('data-active', 'true')
+    expect(selectedItem().getByRole('button', { name: '本地工具' })).toHaveAttribute('data-active', 'true')
 
     locationMock.pathname = '/settings/data'
     rerender(<SettingsPage />)
-    expect(screen.queryByRole('navigation', { name: '内置工具' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '内置工具' })).not.toHaveAttribute('data-active')
+    expect(screen.queryByRole('navigation', { name: '工具' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '工具' })).not.toHaveAttribute('data-active')
   })
 
-  it('shows a Beta badge with tooltip copy on the Agent services menu item and navigates when clicked', () => {
+  it('shows a Beta badge with tooltip copy on the Agents menu item and navigates when clicked', () => {
     render(<SettingsPage />)
 
-    const localAgentsItem = screen.getByRole('button', { name: '智能体服务' })
+    const localAgentsItem = screen.getByRole('button', { name: '智能体' })
     expect(within(localAgentsItem).getByText('Beta')).toBeInTheDocument()
 
     fireEvent.click(localAgentsItem)

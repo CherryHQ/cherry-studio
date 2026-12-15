@@ -37,6 +37,31 @@ const decide = (
 ) => decideApproval(gateCall(tool), host(facts), mode, attendance, undefined).kind
 
 describe('approval decisions (D34)', () => {
+  it('limits explicit unattended grants to the auto baseline and preserves rewrites', () => {
+    const facts = host({ allowUnattended: true, rewrittenArgs: { value: 1 } })
+    expect(decideApproval(gateCall('external'), facts, 'default', 'unavailable', undefined)).toEqual({
+      kind: 'allow',
+      args: { value: 1 }
+    })
+    for (const attendance of ['message', 'stream'] as const) {
+      expect(decideApproval(gateCall('external'), facts, 'default', attendance, undefined)).toMatchObject({
+        kind: 'ask',
+        presentation: attendance
+      })
+    }
+    expect(decideApproval(gateCall('external'), facts, 'default', 'unavailable', { active: true, at: 1 })).toEqual({
+      kind: 'block',
+      reason: PLAN_BLOCK
+    })
+    expect(decide('external', { ...facts, approvalRequired: true }, 'default', 'unavailable')).toBe('block')
+    expect(decide('external', { ...facts, nonBypassable: true }, 'bypassPermissions', 'unavailable')).toBe('block')
+    expect(decide('write', { ...facts, category: 'edit', withinAllowedRoots: false }, 'default', 'unavailable')).toBe(
+      'block'
+    )
+    expect(decide('bash', { ...facts, destructive: true }, 'auto', 'unavailable')).toBe('block')
+    expect(decide('bash', { ...facts, globalInstall: 'npm' }, 'auto', 'unavailable')).toBe('block')
+  })
+
   // Catch mode and auto-approval shortcuts bypassing a mandatory host policy denial.
   it.each(['default', 'acceptEdits', 'auto', 'plan', 'bypassPermissions'] as const)(
     'keeps mandatory policy denial in %s',
@@ -256,6 +281,19 @@ describe('approval decisions (D34)', () => {
       decideApproval(gateCall('write'), host({ category: 'edit', autoApproved: true }), 'plan', 'stream', undefined)
     ).toEqual({ kind: 'block', reason: PLAN_BLOCK })
     expect(decideApproval(gateCall('read'), host({ category: 'read' }), 'plan', 'stream', undefined).kind).toBe('allow')
+  })
+
+  // Catches a sandboxed shell call asking in `default`, running in plan mode, or skipping an ask the host requires.
+  it('allows a sandboxed call outside plan mode unless the host requires approval', () => {
+    expect(decide('bash', { sandboxed: true }, 'default')).toBe('allow')
+    expect(decide('bash', { sandboxed: true }, 'acceptEdits')).toBe('allow')
+    expect(decide('bash', { sandboxed: true, approvalRequired: true }, 'default')).toBe('ask')
+    expect(decide('bash', { sandboxed: true, destructive: true, approvalRequired: true }, 'acceptEdits')).toBe('ask')
+    expect(decide('bash', { sandboxed: true }, 'plan')).toBe('block')
+    expect(
+      decideApproval(gateCall('bash'), host({ sandboxed: true }), 'default', 'stream', { active: true, at: 1 })
+    ).toEqual({ kind: 'block', reason: PLAN_BLOCK })
+    expect(decide('bash', { sandboxed: true, mandatoryBlock: 'headless' }, 'default')).toBe('block')
   })
 })
 

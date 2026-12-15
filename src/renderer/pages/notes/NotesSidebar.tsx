@@ -3,6 +3,7 @@ import type { FC } from 'react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@cherrystudio/ui'
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 import { FileTree, type FileTreeNode } from '@renderer/components/FileTree'
 import HighlightText from '@renderer/components/HighlightText'
@@ -306,7 +307,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
               key={`${match.lineNumber}:${index}`}
               type="button"
               onClick={() => onLocateNoteLine(node.id, match)}
-              className="flex min-w-0 gap-2 rounded-sm px-1.5 py-1 text-left text-muted-foreground text-xs outline-none hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover">
+              className="flex min-w-0 gap-2 rounded-sm px-1.5 py-1 text-left text-muted-foreground text-xs hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover">
               <span className="w-7 shrink-0 text-foreground-tertiary tabular-nums">{match.lineNumber}</span>
               <span className="min-w-0 flex-1 truncate">
                 <HighlightText text={match.context} keyword={trimmedSearchKeyword} />
@@ -317,7 +318,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
             <button
               type="button"
               onClick={() => toggleMatchesExpanded(node.id)}
-              className="flex items-center gap-1 rounded-sm px-1.5 py-1 text-left text-muted-foreground text-xs outline-none hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover">
+              className="flex items-center gap-1 rounded-sm px-1.5 py-1 text-left text-muted-foreground text-xs hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover">
               {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
               {isExpanded
                 ? t('notes.search.show_less')
@@ -384,7 +385,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
   return (
     <div
       data-ui="notes.navigation"
-      className="relative isolate flex h-full min-h-0 w-62.5 min-w-62.5 flex-col rounded-tl-lg border-border border-r bg-background"
+      className="relative isolate flex h-full min-h-0 w-(--settings-width) flex-col rounded-tl-lg border-border border-r-[0.5px]"
       onDragOver={(e) => {
         e.preventDefault()
         setIsDragOverSidebar(true)
@@ -408,7 +409,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {isShowSearch && isSearching && (
-          <div className="flex items-center gap-2 border-border border-b bg-muted px-3 py-2 text-muted-foreground text-xs">
+          <div className="flex items-center gap-2 border-border border-b-[0.5px] bg-muted px-3 py-2 text-muted-foreground text-xs">
             <Loader2 size={14} className="animate-spin" />
             <span>{t('notes.search.searching')}</span>
             <button
@@ -421,11 +422,11 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
           </div>
         )}
         {isShowSearch && !isSearching && hasSearchKeyword && searchStats.total > 0 && (
-          <div className="flex items-center gap-2 border-border border-b bg-muted px-3 py-2 text-muted-foreground text-xs">
+          <div className="flex items-center gap-2 border-border border-b-[0.5px] bg-muted px-3 py-2 text-muted-foreground text-xs">
             <span>
               {t('notes.search.found_results', {
                 count: searchStats.total,
-                nameCount: searchStats.fileNameMatches,
+                nameCount: searchStats.fileNameMatches + searchStats.bothMatches,
                 contentCount: searchStats.contentMatches + searchStats.bothMatches
               })}
             </span>
@@ -436,8 +437,9 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
           <CommandContextMenu location="webcontents.context" extraItems={emptyAreaMenuItems}>
             <div className="h-full min-h-0">
               <FileTree
-                contentProps={{ className: 'px-2 pt-2' }}
+                contentProps={{ className: 'px-1.5 pt-1.5' }}
                 nodes={fileTreeNodes}
+                showFolderIcons={false}
                 expandedIds={expandedIds}
                 onExpandedChange={handleFileTreeExpandedChange}
                 selectedId={selectedId}
@@ -461,12 +463,15 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
         </div>
 
         {!isShowStarred && !isShowSearch && (
-          <div
-            className="mt-1.5 mb-3 flex cursor-pointer items-center gap-2 px-3.5 py-1 text-muted-foreground text-xs italic hover:text-foreground"
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="mx-1.5 my-2 h-auto justify-start gap-1.5 rounded-lg px-0.5 py-1.5 text-left text-xs whitespace-normal text-muted-foreground hover:text-foreground focus-visible:text-foreground"
             onClick={handleSelectFiles}>
-            <FilePlus size={14} className="shrink-0" />
-            <span>{t('notes.drop_markdown_hint')}</span>
-          </div>
+            <FilePlus className="size-3.5" />
+            <span className="min-w-0 text-balance">{t('notes.drop_markdown_hint')}</span>
+          </Button>
         )}
       </div>
 

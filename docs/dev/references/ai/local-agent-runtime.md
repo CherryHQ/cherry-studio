@@ -35,24 +35,27 @@ sources:
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
   - src/main/data/services/AgentProviderService.ts
   - src/main/data/db/schemas/agentProvider.ts
-  - src/main/services/codeCli
-  - src/main/services/LocalAgentAuthService.ts
+  - src/main/services/cliHost
+  - src/main/services/localRuntime
   - src/main/services/localAgentCredentials.ts
   - src/main/ai/mcp/LocalAgentMcpBridgeService.ts
   - src/main/services/deepSeekHarness
   - src/main/services/OpenClawService.ts
   - src/main/features/apiGateway/proxyStream.ts
-  - src/renderer/pages/code/components/LocalAgentDirectory.tsx
-  - src/renderer/pages/code/CodeCliPage.tsx
+  - src/renderer/pages/localAgents/components/LocalAgentDirectory.tsx
+  - src/renderer/pages/localAgents/LocalAgentsPage.tsx
 ---
 
 # Local Agent Runtime
 
-Settings → Agent Services manages local CLI installation, sign-in, models and
-configuration. The launchpad, sidebar shortcuts and legacy `/app/code` URLs open
-the same settings tab and preserve the selected Agent. The conversation sidebar
-shows enabled Agents. Local refers to the CLI process, which may call a remote
-model. A Cherry model provider is optional.
+Agent Services manages local CLI installation, sign-in, models and configuration.
+Open it as a standalone page from Launchpad or its pinned app shortcut, or open
+it from Settings. Individual tool and agent shortcuts open the selected entry
+in Settings, or on the standalone page when opened in a new tab. Legacy
+`/app/code` URLs still open Settings. Login, help and feedback links use the
+system browser. The conversation sidebar shows
+enabled Agents. Local refers to the CLI process, which may call a remote model.
+A Cherry model provider is optional.
 
 Each preset has a stable Agent ID. Custom ACP Agents have independent IDs.
 For a standalone item in the services list, Delete archives the Agent and its
@@ -349,7 +352,7 @@ the running service in a separate action. External services are open-only.
 ## Installation and connection
 
 The [preset catalog](../../../../src/shared/data/presets/localAgents.ts) and
-[installation recipes](../../../../src/main/services/codeCli/installRecipe.ts)
+[installation recipes](../../../../src/main/services/cliHost/installRecipe.ts)
 own executable names, arguments and package sources.
 
 - Discovery favors system commands and user-directory entries over legacy mise
@@ -579,10 +582,15 @@ or while the Agent configuration or the live session requires Plan mode.
   numbers open read-only previews at the reported line. Snapshots remain readable
   after the process exits. Completed writes can appear under **File changes** and
   explicit artifacts under **Outputs**.
-- ACP sends images only when the Agent advertises image input. File attachments
-  use encoded resource links or embedded content when advertised. Embedded
-  non-UTF-8 text files are sent as blobs with their original bytes.
-  Missing files fail before prompting. The CLI still governs native file access.
+- Local Agents (ACP, Codex, Cursor, and Claude Code) deliver local file
+  attachments as an `Attached files` absolute-path list in prompt text so the
+  CLI can read them directly with its own tools. ACP, Codex, Cursor, and
+  Claude Code also send native `image` blocks (and native `audio` blocks on
+  ACP when advertised) alongside the file path when the runtime supports them;
+  unsupported modalities or unreadable raster images degrade to their local
+  file path instead of blocking the composer or failing the turn. Missing
+  files and unsupported inline-only media without a local file path still fail
+  before prompting. The CLI still governs native file access.
 
 ### Failure, cancellation and usage
 

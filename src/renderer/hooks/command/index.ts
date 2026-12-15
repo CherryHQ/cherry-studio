@@ -1,4 +1,4 @@
-export type { RegisterContextKey, RendererCommandContextKey } from './useCommandContext'
+export type { PluginCommandContextKey, RegisterContextKey, RendererCommandContextKey } from './useCommandContext'
 export {
   ContextKeyRegisterContext,
   ContextKeySnapshotContext,

@@ -22,6 +22,7 @@ export interface ExecutableCommand {
   raw: string
   range: CommandRange
   pipeline: string
+  pipelines?: string[]
   words: CommandWord[]
   controls: string[]
   substitutions: string[]
@@ -34,21 +35,27 @@ export interface CommandRedirection {
   target?: CommandWord
   operator: string
   pipeline: string
+  pipelines?: string[]
+  owner?: number
+  ownerRange?: CommandRange
 }
 export interface CommandHeredoc {
   owner?: number
+  ownerRange?: CommandRange
   delimiter: string
   body: string
   quoted: boolean
   stripTabs: boolean
   line: string
   pipeline: string
+  pipelines?: string[]
   range: CommandRange
 }
 export interface CommandAnalysis {
   hasPowerShellAssignment?: boolean
   sources: { text: string; dialect?: CommandDialect; origin?: CommandRange }[]
   commands: ExecutableCommand[]
+  assignments: CommandWord[]
   redirections: CommandRedirection[]
   heredocs: CommandHeredoc[]
   diagnostics: { reason: string; range: CommandRange }[]
@@ -94,9 +101,67 @@ function descendants(node: Node, predicate: (candidate: Node) => boolean): Node[
   return result
 }
 
+function isBashQuotedNode(node: Node): boolean {
+  if (/^(?:raw_string|string|ansi_c_string|translated_string)$/.test(node.type)) return true
+  const raw = node.text
+  return (
+    (raw.startsWith("'") && raw.endsWith("'")) || (raw.startsWith('"') && raw.endsWith('"')) || raw.startsWith("$'")
+  )
+}
+
+function collectBashWordParts(node: Node, out: Node[]): void {
+  if (node.type === 'concatenation') {
+    for (const child of children(node)) collectBashWordParts(child, out)
+    return
+  }
+  out.push(node)
+}
+
+function hasBashUnescapedGlob(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '\\') {
+      i++
+      continue
+    }
+    if (text[i] === '*' || text[i] === '?' || text[i] === '[') return true
+  }
+  return false
+}
+
+// Active Bash brace expansion (`{a,b}`, `{1..5}`, `{a..z}`) runs on unquoted braces even in mixed-quoted words.
+function hasBashBraceExpansion(node: Node): boolean {
+  const parts: Node[] = []
+  collectBashWordParts(node, parts)
+  const openBraces: boolean[] = []
+  for (const part of parts) {
+    if (part.type === 'brace_expression') return true
+    if (isBashQuotedNode(part)) continue
+    const text = part.text
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i]
+      if (ch === '\\') {
+        i++
+        continue
+      }
+      if (ch === '{') {
+        openBraces.push(false)
+      } else if (ch === '}') {
+        if (openBraces.pop()) return true
+      } else if (openBraces.length > 0) {
+        if (ch === ',') {
+          openBraces[openBraces.length - 1] = true
+        } else if (ch === '.' && text[i + 1] === '.') {
+          openBraces[openBraces.length - 1] = true
+          i++
+        }
+      }
+    }
+  }
+  return false
+}
+
 function decodeWord(node: Node, dialect: CommandDialect, source: number): CommandWord {
   const raw = node.text
-  const quoted = /^['"]/.test(raw) || raw.startsWith("$'")
   const range = { start: node.startIndex, end: node.endIndex, source }
   const dynamic =
     descendants(node, (part) =>
@@ -104,10 +169,19 @@ function decodeWord(node: Node, dialect: CommandDialect, source: number): Comman
         part.type
       )
     ).length > 0
+  if (dialect === 'bash' && node.type === 'concatenation') {
+    const parts = children(node).map((child) => decodeWord(child, dialect, source))
+    const quoted = parts.length > 0 && parts.every((part) => part.quoted)
+    if (dynamic || hasBashBraceExpansion(node) || parts.some((part) => part.value === undefined)) {
+      return { raw, quoted, range }
+    }
+    return { raw, value: parts.map((part) => part.value!).join(''), quoted, range }
+  }
+  const quoted = dialect === 'bash' ? isBashQuotedNode(node) : /^['"]/.test(raw) || raw.startsWith("$'")
   if (
     (dialect === 'powershell' && (raw.match(/`+$/)?.[0].length ?? 0) % 2 === 1) ||
     dynamic ||
-    (dialect === 'bash' && !quoted && /(^|[^\\])[*?[]/.test(raw))
+    (dialect === 'bash' && (hasBashBraceExpansion(node) || (!quoted && hasBashUnescapedGlob(raw))))
   )
     return { raw, quoted, range }
   let value = raw
@@ -119,10 +193,6 @@ function decodeWord(node: Node, dialect: CommandDialect, source: number): Comman
         .replace(/`\r?\n/g, '')
         .replace(/`(.)/gs, (_, char: string) => ({ n: '\n', r: '\r', t: '\t' })[char] ?? char)
     }
-  } else if (node.type === 'concatenation') {
-    const parts = children(node).map((child) => decodeWord(child, dialect, source).value)
-    if (parts.some((part) => part === undefined)) return { raw, quoted, range }
-    value = parts.join('')
   } else if (raw.startsWith("'") && raw.endsWith("'")) value = raw.slice(1, -1)
   else if (raw.startsWith('"') && raw.endsWith('"'))
     value = raw
@@ -159,12 +229,50 @@ function decodeAssignment(node: Node, dialect: CommandDialect, source: number): 
   return { ...word, quoted, value: value === undefined ? undefined : `${name.text}=${value}` }
 }
 
+function decodeBashAssignmentWords(node: Node, source: number): CommandWord[] {
+  const valueNode = node.childForFieldName('value')
+  if (valueNode?.type === 'array') {
+    return children(valueNode).map((element) => decodeWord(element, 'bash', source))
+  }
+  return [decodeAssignment(node, 'bash', source)]
+}
+
+function decodePowerShellAssignmentValues(node: Node, source: number): CommandWord[] {
+  const valueNode = node.childForFieldName('value')
+  if (!valueNode) return []
+  const words: CommandWord[] = []
+  const pending = [valueNode]
+  let visited = 0
+  while (pending.length && visited++ < MAX_NODES) {
+    const current = pending.pop()!
+    if (current.type === 'command' || current.type === 'assignment_expression') continue
+    if (current.type === 'string_literal') {
+      words.push(decodeWord(current, 'powershell', source))
+      continue
+    }
+    const next = children(current)
+    for (let index = next.length - 1; index >= 0; index--) pending.push(next[index])
+  }
+  return words
+}
+
+function isSplitHerestringPrefix(node: Node, dialect: CommandDialect): boolean {
+  if (dialect !== 'bash' || node.type !== 'ERROR' || node.text !== '<<') return false
+  const next = node.nextSibling
+  if (!next || next.type !== 'file_redirect' || next.startIndex !== node.endIndex) return false
+  const nextOperator = next.children
+    .filter((child): child is Node => child !== null)
+    .find((child) => !child.isNamed)?.text
+  return nextOperator === '<'
+}
+
 /** Parses syntax without executing input. Call initializeCommandParser before the synchronous bridge. */
 export function parseCommandSyntax(text: string, dialect: CommandDialect, source = 0): CommandAnalysis {
   if (!languages) throw new Error('Command parser has not been initialized')
   const result: CommandAnalysis = {
     sources: [{ text, dialect }],
     commands: [],
+    assignments: [],
     redirections: [],
     heredocs: [],
     diagnostics: []
@@ -190,6 +298,7 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
     const walk = (
       node: Node,
       pipeline: string,
+      pipelines: string[],
       controls: string[],
       depth: number,
       functionSource?: string,
@@ -203,14 +312,20 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
       if (node.type === 'heredoc_redirect') heredocPipeline = true
       if (node.type === 'command_substitution' || node.type === 'process_substitution') {
         pipeline = `${source}:root`
+        pipelines = []
         controls = [...controls, node.type]
         heredocPipeline = false
       }
-      if (node.isError || node.isMissing) diagnostic('syntax-error', range(node))
-      if ((node.type === 'pipeline' || node.type === 'pipeline_chain') && !heredocPipeline)
+      if ((node.isError || node.isMissing) && !isSplitHerestringPrefix(node, dialect))
+        diagnostic('syntax-error', range(node))
+      if ((node.type === 'pipeline' || node.type === 'pipeline_chain') && !heredocPipeline) {
         pipeline = `${source}:${node.startIndex}`
-      if (pipeline === `${source}:root` && (node.type === 'command' || node.type === 'redirected_statement'))
+        pipelines = [...pipelines, pipeline]
+      }
+      if (pipeline === `${source}:root` && (node.type === 'command' || node.type === 'redirected_statement')) {
         pipeline = `${source}:statement:${node.startIndex}`
+        pipelines = [pipeline]
+      }
       if (node.type === 'list')
         controls = [
           ...controls,
@@ -242,6 +357,7 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
             raw: node.text,
             range: range(node),
             pipeline,
+            pipelines: [...pipelines],
             words,
             controls,
             assignments: children(node)
@@ -257,44 +373,103 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
       if (node.type === 'file_redirect' || node.type === 'redirection' || node.type === 'herestring_redirect') {
         const owner = node.parent?.childForFieldName('body')
         const redirectPipeline = owner?.type === 'pipeline' ? `${source}:${owner.startIndex}` : pipeline
+        const redirectPipelines =
+          owner?.type === 'pipeline'
+            ? [...pipelines, redirectPipeline]
+            : pipelines.length
+              ? [...pipelines]
+              : [redirectPipeline]
+        let ownerNode =
+          node.parent?.type === 'redirected_statement'
+            ? owner
+            : node.parent?.type === 'command'
+              ? node.parent
+              : node.parent?.type === 'command_elements' && node.parent.parent?.type === 'command'
+                ? node.parent.parent
+                : null
+        while (ownerNode?.type === 'pipeline' || ownerNode?.type === 'redirected_statement') {
+          ownerNode =
+            ownerNode.type === 'pipeline' ? (children(ownerNode).at(-1) ?? null) : ownerNode.childForFieldName('body')
+        }
         const destination = node.childForFieldName('destination') ?? children(node).at(-1)
-        const operator =
+        const rawOperator =
           node.children.filter((child): child is Node => child !== null).find((child) => !child.isNamed)?.text ??
           node.text.split(/\s/)[0]
+        const splitPrefix =
+          dialect === 'bash' &&
+          node.type === 'file_redirect' &&
+          rawOperator === '<' &&
+          node.previousSibling?.type === 'ERROR' &&
+          node.previousSibling.text === '<<' &&
+          node.previousSibling.endIndex === node.startIndex
+            ? node.previousSibling
+            : undefined
+        const operator = splitPrefix ? '<<<' : rawOperator
         result.redirections.push({
-          raw: node.text,
-          range: range(node),
+          raw: splitPrefix ? `${splitPrefix.text}${node.text}` : node.text,
+          range: splitPrefix ? { start: splitPrefix.startIndex, end: node.endIndex, source } : range(node),
           operator,
           pipeline: redirectPipeline,
+          pipelines: redirectPipelines,
+          ...(ownerNode?.type === 'command' ? { owner: ownerNode.startIndex } : {}),
+          ...(ownerNode ? { ownerRange: range(ownerNode) } : {}),
           ...(destination ? { target: decodeWord(destination, dialect, source) } : {})
         })
       }
       if (node.type === 'heredoc_redirect') {
         const owner = node.parent?.childForFieldName('body')
         const redirectPipeline = owner?.type === 'pipeline' ? `${source}:${owner.startIndex}` : pipeline
+        const redirectPipelines =
+          owner?.type === 'pipeline'
+            ? [...pipelines, redirectPipeline]
+            : pipelines.length
+              ? [...pipelines]
+              : [redirectPipeline]
+        let ownerNode = owner
+        while (ownerNode?.type === 'pipeline' || ownerNode?.type === 'redirected_statement') {
+          ownerNode =
+            ownerNode.type === 'pipeline' ? (children(ownerNode).at(-1) ?? null) : ownerNode.childForFieldName('body')
+        }
         const start = children(node).find((child) => child.type === 'heredoc_start')
         const body = children(node).find((child) => child.type === 'heredoc_body')
         if (start && body) {
           const lineStart = text.lastIndexOf('\n', node.startIndex) + 1
           const lineEnd = text.indexOf('\n', node.startIndex)
           result.heredocs.push({
-            owner: owner?.type === 'command' ? owner.startIndex : undefined,
+            ...(ownerNode?.type === 'command' ? { owner: ownerNode.startIndex } : {}),
+            ...(ownerNode ? { ownerRange: range(ownerNode) } : {}),
             delimiter: start.text.replace(/['"\\]/g, ''),
             body: body.text,
             quoted: /['"\\]/.test(start.text),
             stripTabs: node.text.startsWith('<<-'),
             line: text.slice(lineStart, lineEnd < 0 ? text.length : lineEnd),
             range: range(node),
-            pipeline: redirectPipeline
+            pipeline: redirectPipeline,
+            pipelines: redirectPipelines
           })
         }
       }
-      if (dialect === 'powershell' && node.type === 'assignment_expression') result.hasPowerShellAssignment = true
+      if (
+        dialect === 'bash' &&
+        node.type === 'variable_assignment' &&
+        node.parent?.type !== 'command' &&
+        !node.hasError &&
+        (text.length <= MAX_INPUT || node.endIndex < MAX_INPUT)
+      ) {
+        result.assignments.push(...decodeBashAssignmentWords(node, source))
+      }
+      if (dialect === 'powershell' && node.type === 'assignment_expression') {
+        result.hasPowerShellAssignment = true
+        if (!node.hasError && (text.length <= MAX_INPUT || node.endIndex < MAX_INPUT)) {
+          result.assignments.push(...decodePowerShellAssignmentValues(node, source))
+        }
+      }
       if (dialect === 'powershell' && node.type === 'invokation_expression')
         diagnostic('dynamic-executable-input', range(node))
-      for (const child of children(node)) walk(child, pipeline, controls, depth + 1, functionSource, heredocPipeline)
+      for (const child of children(node))
+        walk(child, pipeline, pipelines, controls, depth + 1, functionSource, heredocPipeline)
     }
-    walk(tree.rootNode, `${source}:root`, [], 0)
+    walk(tree.rootNode, `${source}:root`, [], [], 0)
   } finally {
     tree.delete()
     parser.delete()

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { joinCommandRuleLabels } from '@shared/ai/commandApproval'
+
 import { checkCommand } from '../checkCommand'
 
 const check = (
@@ -21,11 +23,12 @@ describe('checkCommand', () => {
 
   it('reports the matched rule and working directory as card evidence', async () => {
     const result = await check('git reset --hard', 'default')
-    expect(result.reason).toBeDefined()
     expect(result.evidence).toMatchObject({
       cwd: '/workspace',
-      rules: [{ ruleId: 'git-discard-worktree', evidence: 'git reset --hard' }]
+      rules: [{ ruleId: 'git-discard-worktree', evidence: 'git reset --hard', label: expect.any(String) }]
     })
+    // The card hides the reason sentence when it is exactly the joined rule labels.
+    expect(result.reason).toBe(joinCommandRuleLabels(result.evidence.rules.map((rule) => rule.label ?? '')))
   })
 
   // Catch a pending approval surviving a permission-mode or role change.

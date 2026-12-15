@@ -70,7 +70,7 @@ const STYLE_CONTENT = `
   align-items: center;
   gap: 4px;
   padding: 4px 8px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 0.5px solid var(--border);
   background: var(--background-subtle);
   overflow-x: auto;
   overflow-y: hidden;

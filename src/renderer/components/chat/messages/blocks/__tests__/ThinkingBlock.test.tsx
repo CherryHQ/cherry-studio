@@ -207,7 +207,10 @@ describe('ThinkingBlock', () => {
       const block = createThinkingBlock({ status: 'streaming' })
       const { rerender } = renderThinkingBlock(block)
 
-      expect(screen.getByTestId('thinking-loading-indicator')).toBeInTheDocument()
+      const indicator = screen.getByTestId('thinking-loading-indicator')
+      expect(indicator).toBeInTheDocument()
+      expect(indicator.className).toContain('animation-shimmer')
+      expect(screen.queryByTestId('beat-loader')).toBeNull()
 
       rerender(<ThinkingBlock id={block.id} content={block.content} isStreaming={false} />)
 
@@ -388,7 +391,8 @@ describe('ThinkingBlock', () => {
       height = 400
       act(() => resize?.())
       expect(panel.scrollTop).toBe(25)
-      panel.scrollTop = 300
+      fireEvent.click(screen.getByRole('button', { name: 'chat.navigation.bottom' }))
+      expect(panel.scrollTop).toBe(300)
       fireEvent.scroll(panel)
       height = 500
       act(() => resize?.())

@@ -1,6 +1,9 @@
 import { openaiCompatible } from './types'
 
-const TOKEN_FACTORY_URL = 'https://developer.amd.com.cn/radeon/tokenfactory?source=cherry-studio'
+// AMD records the sign-up channel from `source` on its sign-in page, not on Token Factory.
+// The sign-in page returns to Token Factory and forwards signed-in visitors straight there.
+const TOKEN_FACTORY_URL =
+  'https://developer.amd.com.cn/login?source=pJDtMPfnY&returnUrl=https%3A%2F%2Fdeveloper.amd.com.cn%2Fradeon%2Ftokenfactory'
 
 export default openaiCompatible({
   id: 'radeon-cloud',

@@ -11,6 +11,8 @@ export const vibeCli = {
   protocol: 'acp',
   executable: 'vibe-acp',
   modelConfig: { tool: 'mistral-vibe', target: 'vibe-config', overrides: ['VIBE_HOME', 'VIBE_ACTIVE_MODEL'] },
+  modelSupport: { endpoints: ['anthropic-messages', 'openai-chat-completions', 'openai-responses'] },
+  launchBinding: { kind: 'overlay-home', variable: 'VIBE_HOME' },
   args: [],
   helpUrl: 'https://mistral.ai/products/vibe'
 } as const satisfies AcpCliPreset<'vibe-config'>

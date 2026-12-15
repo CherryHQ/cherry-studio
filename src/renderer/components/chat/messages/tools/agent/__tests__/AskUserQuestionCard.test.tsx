@@ -2,8 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { NormalToolResponse } from '@renderer/types/mcpTool'
-
+import type { ToolCallView } from '../../model/toolCallView'
 import { AskUserQuestionCard } from '../AskUserQuestionCard'
 
 vi.mock('react-i18next', async (importOriginal) => {
@@ -13,18 +12,26 @@ vi.mock('react-i18next', async (importOriginal) => {
 
 describe('AskUserQuestionCard', () => {
   it('labels the answered box with text so the state does not depend on its color', async () => {
-    const toolResponse = {
+    const view: ToolCallView = {
       id: 'tool-1',
-      toolCallId: 'call-1',
-      status: 'done',
-      arguments: {
+      identity: {
+        toolCallId: 'call-1',
+        wireName: 'AskUserQuestion',
+        displayName: 'AskUserQuestion',
+        toolType: 'builtin'
+      },
+      input: {
         questions: [{ id: 'q1', question: 'Which database?', header: 'DB', options: [], multiSelect: false }],
         answers: { q1: 'Postgres' }
       },
-      response: undefined
-    } as unknown as NormalToolResponse
+      execution: {
+        phase: 'done',
+        output: { storage: 'inline', raw: undefined, isError: false }
+      },
+      turnEnded: false
+    }
 
-    render(<AskUserQuestionCard toolResponse={toolResponse} />)
+    render(<AskUserQuestionCard view={view} />)
     await userEvent.click(screen.getByText('agent.askUserQuestion.title'))
 
     const answer = await screen.findByText('Postgres')

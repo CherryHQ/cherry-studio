@@ -8,6 +8,8 @@ import { mapGatewayBindError } from '../bindError'
 const endpoint = { host: '127.0.0.1', port: 23333 }
 const denied = (fields = {}) =>
   Object.assign(new Error('raw bind failure'), { code: 'EACCES', syscall: 'listen', ...fields })
+const occupied = (fields = {}) =>
+  Object.assign(new Error('listen EADDRINUSE'), { code: 'EADDRINUSE', syscall: 'listen', ...fields })
 
 beforeEach(() => {
   MockMainPreferenceServiceUtils.resetMocks()
@@ -65,10 +67,45 @@ describe('gateway bind diagnostics', () => {
     expect((mapGatewayBindError(denied(params), endpoint, listener) as Error).message).toBe(chinese)
   })
 
+  it('explains an occupied public port instead of showing the raw bind error', () => {
+    const error = occupied({ address: '127.0.0.1', port: 23338 })
+    const original = Object.getOwnPropertyDescriptors(error)
+    const mapped = mapGatewayBindError(error, endpoint, 'public') as Error
+    expect(mapped.message).toContain('127.0.0.1')
+    expect(mapped.message).toContain('23338')
+    expect(mapped.message).toContain('already in use')
+    expect(mapped.message).toContain('EADDRINUSE')
+    expect(mapped.message).toContain('different Port')
+    expect(mapped.message).not.toContain('23333')
+    expect(mapped.cause).toBe(error)
+    expect(Object.getOwnPropertyDescriptors(error)).toEqual(original)
+    expect(mapped).not.toHaveProperty('code')
+    expect(mapped).not.toHaveProperty('address')
+  })
+
+  it('resolves the occupied-port copy in Chinese', () => {
+    const key = 'api_gateway.errors.public_bind_address_in_use'
+    const params = { address: '::1', port: 49152 }
+    expect(t(key, params, 'en-US')).toContain('already in use')
+    const chinese = t(key, params, 'zh-CN')
+    expect(chinese).toContain('占用')
+    expect(chinese).toContain('::1')
+    expect(chinese).toContain('49152')
+    expect(chinese).toContain('启动')
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-CN')
+    expect((mapGatewayBindError(occupied(params), endpoint, 'public') as Error).message).toBe(chinese)
+  })
+
+  it('keeps an occupied internal port by identity: port 0 is not a user-chosen collision', () => {
+    const error = occupied()
+    expect(mapGatewayBindError(error, endpoint, 'internal')).toBe(error)
+  })
+
   it.each([
-    Object.assign(new Error('occupied'), { code: 'EADDRINUSE', syscall: 'listen' }),
     Object.assign(new Error('unavailable'), { code: 'EADDRNOTAVAIL', syscall: 'listen' }),
     Object.assign(new Error('unsupported'), { code: 'EAFNOSUPPORT', syscall: 'listen' }),
+    occupied({ syscall: 'connect' }),
+    Object.assign(new Error('EADDRINUSE'), { code: 'EADDRINUSE' }),
     denied({ syscall: 'open' }),
     Object.assign(new Error('EACCES'), { code: 'EACCES' }),
     new Error('listen EACCES'),
