@@ -1180,6 +1180,17 @@ const lunomiFetcher: ModelFetcher = {
   match: (provider) => matchesPreset(provider, SystemProviderIds.lunomi),
   fetch: async (provider, signal) => {
     const result = await listOpenAICompatibleModels(provider, formatApiHost(getBaseUrl(provider)), signal)
+    // Only the unchanged preset is known to serve all three protocols.
+    // A custom host may implement chat alone and leave other preset URLs intact.
+    const configs = provider.endpointConfigs
+    const api = 'https://api.lunomi.io'
+    if (
+      provider.defaultChatEndpoint !== ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ||
+      configs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.baseUrl !== api + '/v1' ||
+      configs?.[ENDPOINT_TYPE.OPENAI_RESPONSES]?.baseUrl !== api + '/v1' ||
+      configs?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]?.baseUrl !== api
+    )
+      return result
     for (const model of result.models) {
       if (!model.apiModelId || !lunomiChatIds.has(model.apiModelId)) continue
       model.endpointTypes = [

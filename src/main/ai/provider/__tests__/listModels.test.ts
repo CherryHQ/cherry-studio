@@ -2270,6 +2270,24 @@ describe('listModels — Lunomi routing', () => {
     }
   })
 
+  it.each([chat, responses, anthropic])('keeps discovery on chat when %s has been customized', async (endpoint) => {
+    const custom = 'https://relay.example/v1'
+    const preset = makeProvider({
+      ...provider,
+      endpointConfigs: { ...provider.endpointConfigs, [endpoint]: { baseUrl: custom } }
+    })
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data: [{ id: 'deepseek-v4.1-flash-uncensored' }] } })
+    const { models } = await listModels(preset, undefined, { throwOnError: true })
+    expect(models).toHaveLength(1)
+    expect(models[0].endpointTypes).toBeUndefined()
+    for (const preferred of [anthropic, responses]) {
+      expect(resolveEffectiveEndpoint(preset, makeModel({ ...models[0] }), preferred)).toMatchObject({
+        endpointType: chat,
+        baseUrl: endpoint === chat ? custom : baseUrl
+      })
+    }
+  })
+
   it.each(['lunomi', 'lunomi-copy'])('honors supported endpoint preferences on %s', async (id) => {
     const preset = makeProvider({ ...provider, id, presetProviderId: id === 'lunomi' ? undefined : 'lunomi' })
     const data = [
