@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
+import { NoSuchModelError } from '@ai-sdk/provider'
 import type { CreateMessageRequestParamsBase, CreateMessageResult } from '@modelcontextprotocol/client'
 import {
   type EmbeddingModelUsage,
@@ -1861,7 +1862,7 @@ export class AiService extends BaseService {
       // Cherry Cloud has no model-list API; availability is the account's entitlement set.
       supportsModelListing: provider.modelListSource !== 'registry' && !isManagedCherryCloudModel(provider.id),
       isExternalCli: isExternalCliProvider(provider),
-      supportsChat: chatPrimary || !isNonChatModel(model),
+      supportsChat: model.supportsChat !== false && (chatPrimary || !isNonChatModel(model)),
       listModels: async (signal: AbortSignal) => {
         const { models } = await listModelsFromProvider(
           { ...provider, defaultChatEndpoint: endpoint.endpointType },
@@ -2049,6 +2050,9 @@ export class AiService extends BaseService {
     getRepairUsagePlugins?: () => AiPlugin[]
   ) {
     const { provider, model, assistant } = this.getProviderAndModel(request)
+    if (model.supportsChat === false) {
+      throw new NoSuchModelError({ modelId: getRawModelId(model), modelType: 'languageModel' })
+    }
     const built = await buildAgentParams({
       traceContext: request.usageContext?.traceContext,
       providerExchangeAttempt: request.usageContext?.providerExchangeAttempt,

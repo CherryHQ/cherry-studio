@@ -7,14 +7,14 @@ const siliconReasoningWire = {
       { target: 'enable_thinking' as const, value: { source: 'literal' as const, value: true } },
       { target: 'thinking_budget' as const, value: { source: 'budget' as const } }
     ],
-    budget: { min: 32_768, missing: { type: 'omit-value' as const } }
+    budget: { missing: { type: 'omit-value' as const } }
   },
   effort: {
     operations: [
       { target: 'enable_thinking' as const, value: { source: 'literal' as const, value: true } },
       { target: 'thinking_budget' as const, value: { source: 'budget' as const } }
     ],
-    budget: { min: 32_768, missing: { type: 'omit-value' as const } }
+    budget: { missing: { type: 'omit-value' as const } }
   }
 }
 

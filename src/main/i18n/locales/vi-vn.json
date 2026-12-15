@@ -294,6 +294,7 @@
   "dialog.select_folder": "Chọn thư mục",
   "dialog.word_document": "Tài liệu Word",
   "file_processing.errors.document_size_limit_exceeded": "Dịch vụ phân tích tài liệu hiện tại yêu cầu tệp nhỏ hơn {{maxSize}}. Hãy nén hoặc chia nhỏ tệp này rồi thêm lại.",
+  "file_processing.errors.local_ocr_model_not_downloaded": "Mô hình OCR cục bộ chưa được tải xuống. Vào Cài đặt → Mô hình cục bộ → OCR cục bộ để tải mô hình xuống, sau đó chọn “Lập chỉ mục lại”. Cài đặt ngôn ngữ OCR của hệ thống không ảnh hưởng đến quá trình phân tích tài liệu cục bộ vì quá trình này sử dụng mô hình PaddleOCR.",
   "file_processing.errors.open_mineru_endpoint_changed": "Địa chỉ máy chủ Open MinerU đã thay đổi. Hãy thử xử lý lại tài liệu để dùng máy chủ mới.",
   "file_processing.errors.open_mineru_invalid_response": "Open MinerU trả về phản hồi không hợp lệ hoặc không được hỗ trợ.",
   "file_processing.errors.open_mineru_request_failed": "Yêu cầu Open MinerU thất bại (HTTP {{status}}). Hãy kiểm tra địa chỉ máy chủ và khóa API.",

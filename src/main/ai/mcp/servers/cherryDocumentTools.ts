@@ -129,8 +129,7 @@ async function processScannedPdf(source: FileAttachment, bytes: Buffer, signal: 
       {
         feature: 'document_to_markdown',
         file: { kind: 'path', path: inputPath },
-        output: { kind: 'path', path: outputPath },
-        context: { dataId: randomUUID() }
+        output: { kind: 'path', path: outputPath }
       },
       signal
     )
