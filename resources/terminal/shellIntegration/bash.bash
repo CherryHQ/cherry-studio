@@ -28,10 +28,13 @@ __cherry_prompt() {
   __cherry_sequence=$((__cherry_sequence + 1))
   local cwd=$PWD
   case $OSTYPE in msys*|cygwin*) cwd=$(cygpath -w -- "$PWD");; esac
-  # operate-and-get-next can prefill history even after an ordinary Enter.
-  local bindings accept=
-  bindings=$(builtin bind -q accept-line 2>/dev/null)
-  if [[ $bindings == *'"\C-m"'* && $bindings == *'"\C-j"'* ]]; then accept=';accept-line'; fi
+  # A Readline macro can invoke operate-and-get-next even with both Enter bindings intact.
+  local bindings macros accept=
+  if bindings=$(builtin bind -q accept-line 2>/dev/null) &&
+     [[ $bindings == *'"\C-m"'* && $bindings == *'"\C-j"'* ]] &&
+     macros=$(builtin bind -s 2>/dev/null) && [[ -z $macros ]]; then
+    accept=';accept-line'
+  fi
   printf '\033]633;Cherry;%s;%s;P;%s;%s%s\007' "$__cherry_token" "$__cherry_sequence" "$result" "$(printf '%s' "$cwd" | base64 | tr -d '\r\n')" "$accept"
   __cherry_at_prompt=1
 }

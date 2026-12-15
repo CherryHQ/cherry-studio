@@ -191,6 +191,26 @@ describe.skipIf(process.platform === 'win32').each([
     await rm(home, { recursive: true, force: true })
     if (customZdotdir) await rm(profiles, { recursive: true, force: true })
   })
+  it.skipIf(shell !== 'bash')('keeps an interactive prompt when accept-line is unbound under errexit', async () => {
+    const rc = path.join(home, '.bashrc')
+    await writeFile(rc, `bind -u accept-line\nbind '"\\C-m": operate-and-get-next'\nset -e\n`)
+    try {
+      const output = execFileSync(
+        '/bin/bash',
+        ['--noprofile', '--rcfile', path.join(root, 'resources/terminal/shellIntegration/bash.bash'), '-i'],
+        {
+          input: 'exit\r',
+          encoding: 'utf8',
+          timeout: 5000,
+          env: { ...process.env, HOME: home, CHERRY_TERMINAL_USER_SHELL: '1', CHERRY_TERMINAL_TOKEN: 'check' }
+        }
+      )
+      expect(output).toContain('633;Cherry;check;1;P;')
+      expect(output).not.toContain(';accept-line')
+    } finally {
+      await rm(rc)
+    }
+  })
   it.skipIf(shell === 'powershell' && !powershell)(
     'preserves shell state, records real command failure, refuses busy commands and rejects stale REPL stdin after takeover',
     async () => {
@@ -302,6 +322,9 @@ describe.skipIf(process.platform === 'win32').each([
             await waitForHost(() => expect(state().command?.status).toBe('completed'))
             expect(output()).toContain('leftover:False')
           } else {
+            await command("printf '\\033[5n'; sleep 0.4", 'status-query')
+            await waitForHost(() => expect(state().command).toMatchObject({ id: 'status-query', status: 'completed' }))
+            expect(state().editor?.kind).toBe('empty')
             await command('printf "ready:%s" reader; read -r answer', 'single')
             await waitForHost(() => expect(output()).toContain('ready:reader'))
             await send('yes\nexport CHERRY_LEFTOVER=unexpected\n')
@@ -592,9 +615,9 @@ describe.skipIf(process.platform === 'win32').each([
             })
           }
           await typeLine(
-            "\x15bind '\"\\C-m\": operate-and-get-next'; history -s 'echo FIRST'; history -s 'echo SECOND'\r"
+            "\x15bind '\"q\\C-m\":\"\\C-p\\C-p\\C-o\"'; history -s 'echo FIRST'; history -s 'echo SECOND'\r"
           )
-          await typeLine('\x1b[A\x1b[A\r')
+          await typeLine('q\r')
           const recalled = state().shellFacts
           if (recalled?.kind !== 'prompt') throw new Error('Missing recalled prompt')
           expect(output()).toContain('FIRST\r\n')

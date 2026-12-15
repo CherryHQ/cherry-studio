@@ -855,6 +855,9 @@ it('observes lost Host cleanup with the terminal pane hidden', async () => {
   ]
   act(() => notify())
   await waitFor(() => expect(screen.getByLabelText('Cleanup warning')).toHaveTextContent('1'))
+  resources = [{ ...resources[0], cleanup: 'confirmed', revision: 3 }]
+  act(() => notify())
+  await waitFor(() => expect(screen.getByLabelText('Cleanup warning')).toHaveTextContent('0'))
 })
 
 it.each([true, false])('refreshes hidden Bash results on settlement (initial miss %s)', async (miss) => {

@@ -794,7 +794,10 @@ export class TerminalHost {
       if (resource.boundary === 'initial' || resource.boundary === 'program')
         resource.state.editor = {
           kind:
-            resource.state.shell === 'bash' && event.acceptLine && resource.bashReadyPrompt === event.revision
+            resource.state.shell === 'bash' &&
+            !resource.guardedInput &&
+            event.acceptLine &&
+            resource.bashReadyPrompt === event.revision
               ? 'empty'
               : 'unknown',
           revision: (resource.state.editor?.revision ?? 0) + 1
@@ -1193,8 +1196,8 @@ export class TerminalHost {
   ): Promise<boolean> {
     const bytes = Buffer.byteLength(data)
     if (bytes > 64 * 1024 || resource.writes >= 2 || resource.writeBytes + bytes > 128 * 1024) return false
-    if (source === 'reply' && resource.state.shell === 'bash') {
-      // An unread terminal reply can reach readline before or after the next prompt marker.
+    if (source === 'reply' && resource.state.shell === 'bash' && !resource.guardedInput) {
+      // Only replies queued before the drain delimiter are guaranteed to stay out of Readline.
       resource.bashReadyPrompt = undefined
       resource.bashEditingAt = undefined
       if (resource.state.editor?.kind === 'empty') {
