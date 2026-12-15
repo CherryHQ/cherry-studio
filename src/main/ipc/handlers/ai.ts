@@ -298,7 +298,19 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   // ── Composer follow-up queue — main memory is the authority; windows are editors/viewers. ──
   'ai.followups.enqueue': async (input, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.enqueue requires a managed window')
-    return application.get('ComposerFollowupQueueService').enqueue(input, senderId)
+    // Renderer ingress strip, same contract as ai.stream.open: hidden channel metadata is
+    // host-owned, so queued renderer parts never keep it. Trusted main-process callers enqueue
+    // through the service directly and keep authority.
+    return application.get('ComposerFollowupQueueService').enqueue(
+      {
+        ...input,
+        payload: {
+          ...input.payload,
+          userMessageParts: stripChannelContextParts(input.payload.userMessageParts)
+        }
+      },
+      senderId
+    )
   },
   'ai.followups.remove': async ({ topicId, id }, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.remove requires a managed window')
@@ -318,7 +330,15 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   },
   'ai.followups.begin_edit': async ({ topicId, id, outgoing }, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.begin_edit requires a managed window')
-    return application.get('ComposerFollowupQueueService').beginEdit(topicId, id, senderId, outgoing)
+    // Same renderer ingress strip for the edited outgoing payload.
+    const strippedOutgoing = outgoing && {
+      ...outgoing,
+      payload: {
+        ...outgoing.payload,
+        userMessageParts: stripChannelContextParts(outgoing.payload.userMessageParts)
+      }
+    }
+    return application.get('ComposerFollowupQueueService').beginEdit(topicId, id, senderId, strippedOutgoing)
   },
   'ai.followups.release_edit': async ({ topicId, id, consume }, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.release_edit requires a managed window')
@@ -512,8 +532,13 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     const sender = senderWebContents(senderId)
     if (!sender || sender.isDestroyed()) return false
     const editor = 'token' in change ? followupEditOwner(sender) : undefined
+    // Renderer ingress strip for native follow-up edits: the edit validator accepts
+    // data-channel-context because trusted stored edit targets carry it; renderer-supplied
+    // parts never keep it.
+    const strippedChange =
+      change.type === 'edit' ? { ...change, parts: stripChannelContextParts(change.parts) } : change
     return exposeAiStreamAdmission(() =>
-      application.get('AgentSessionRuntimeService').changeFollowups(topicId, change, editor)
+      application.get('AgentSessionRuntimeService').changeFollowups(topicId, strippedChange, editor)
     )
   },
   'ai.agent.session.edit_resend': ({ sessionId, target, ...input }, { senderId }) =>
